@@ -228,3 +228,53 @@ describe("Pinoria Wardrobe loadout",()=>{
     await expect(db.prepare(`INSERT INTO pinoria_character_loadout_slots(character_id,slot,variant_id,loadout_version) VALUES(?,?,?,?)`).bind(applied.characterId,'FACE',variants.face,2).run()).rejects.toThrow('PINORIA_WARDROBE_STATE_CONFLICT');
   });
 });
+
+describe("PAP-630 independent Accessories loadout",()=>{
+  it("applies, replays, advances version, and rejects stale/unowned variants",async()=>{
+    const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Accessories Contract Learner");
+    const accessoryId=createCanonicalId<"pinoria_wearable_item">(),variantId=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([
+      db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,item_type,wearable_kind,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,'ACCESSORY',NULL,NULL,'COMMON',NULL,'ACTIVE',?,?,1)`).bind(accessoryId,"pap630-accessory","PAP630 accessory",at,at),
+      db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,render_mode,asset_key,poster_asset_key,render_metadata_json) VALUES(?,?,?,?,'ACTIVE',?,?,?,'LAYER',?,NULL,?)`).bind(variantId,accessoryId,"pap630-accessory-v1","PAP630 accessory v1",at,at,"{}","pinoria/ward/pap630.png","{}"),
+    ]);
+    const empty=()=>Array.from({length:8},()=>null) as (VariantId|null)[];
+    expect(await service.accessoryLoadout(studentProfileId)).toMatchObject({version:0,slots:empty()});
+    await expect(service.applyAccessories(context,{...evidence(),studentProfileId,expectedVersion:0,slots:[variantId,...empty().slice(1)],appliedByUserId:context.actor.actorId})).rejects.toThrow();
+    await db.prepare(`INSERT INTO pinoria_manual_wearable_variant_grants(student_profile_id,variant_id,acquisition_provenance,source_reference,granted_by_user_id,granted_at,wardrobe_version_before,grant_policy) VALUES(?,?,'STAFF_GRANT','pap630-test',?,?,0,'CATALOG_ACTIVE')`).bind(studentProfileId,variantId,context.actor.actorId,at).run();
+    const command=evidence(),slots=[variantId,...empty().slice(1)];
+    const first=await service.applyAccessories(context,{...command,studentProfileId,expectedVersion:0,slots,appliedByUserId:context.actor.actorId});
+    expect(first).toMatchObject({version:1,slots});
+    expect(await service.applyAccessories(context,{...command,studentProfileId,expectedVersion:0,slots,appliedByUserId:context.actor.actorId})).toEqual(first);
+    expect(await service.accessoryLoadout(studentProfileId)).toMatchObject({version:1,slots});
+    await expect(service.applyAccessories(context,{...evidence(),studentProfileId,expectedVersion:0,slots:empty(),appliedByUserId:context.actor.actorId})).rejects.toMatchObject({httpStatus:409});
+    expect(await service.applyAccessories(context,{...evidence(),studentProfileId,expectedVersion:1,slots:empty(),appliedByUserId:context.actor.actorId})).toMatchObject({version:2,slots:empty()});
+    // Losing optimistic writer must not persist a success audit event.
+    const countAudit=async()=> (await db.prepare(`SELECT COUNT(*) AS n FROM audit_events WHERE action='PINORIA_ACCESSORY_LOADOUT_CHANGED' AND subject_id=?`).bind(studentProfileId).first<{n:number}>())?.n??0;
+    const beforeAudit=await countAudit(),loser=evidence();
+    await expect(db.batch([
+      db.prepare(`UPDATE pinoria_accessory_loadouts SET version=version+1,last_command_key_hash=? WHERE student_profile_id=? AND version=1`).bind(loser.idempotencyKeyHash,studentProfileId),
+      db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,?,?,?,?,?,?,'development','{}')`).bind(createCanonicalId<"audit_event">(),at,createCanonicalId<"request">(),"user",context.actor.actorId,"PINORIA_ACCESSORY_LOADOUT_CHANGED","student_profile",studentProfileId,"succeeded"),
+      db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),"pinoria.wardrobe.accessories.apply",loser.idempotencyKeyHash,loser.requestFingerprint,createCanonicalId<"command_receipt">(),JSON.stringify({studentProfileId,version:3,slots:empty()}),at),
+    ])).rejects.toThrow(/PINORIA_ACCESSORY_STALE_VERSION/);
+    expect(await countAudit()).toBe(beforeAudit);
+    expect((await service.accessoryLoadout(studentProfileId)).version).toBe(2);
+    // Exercise the actual service CAS race: both calls read version 2,
+    // but another committed command wins immediately before this batch.
+    const winner=evidence(),losing=evidence(),beforeServiceRace=await countAudit();
+    const racedDb=beforeFirstBatch(async()=>{
+      await service.applyAccessories(context,{...winner,studentProfileId,expectedVersion:2,slots:empty(),appliedByUserId:context.actor.actorId});
+    });
+    const racingService=new PinoriaWardrobeService(racedDb);
+    await expect(racingService.applyAccessories(context,{...losing,studentProfileId,expectedVersion:2,slots:empty(),appliedByUserId:context.actor.actorId})).rejects.toMatchObject({httpStatus:409});
+    expect((await service.accessoryLoadout(studentProfileId)).version).toBe(3);
+    expect(await countAudit()).toBe(beforeServiceRace+1);
+    // An archived learner cannot be updated after a successful preflight read.
+    const archiveRace=evidence(),beforeArchiveAudit=await countAudit();
+    const archivedDb=beforeFirstBatch(async()=>{
+      await db.prepare(`UPDATE student_profiles SET status='ARCHIVED' WHERE id=?`).bind(studentProfileId).run();
+    });
+    const archivedService=new PinoriaWardrobeService(archivedDb);
+    await expect(archivedService.applyAccessories(context,{...archiveRace,studentProfileId,expectedVersion:3,slots:empty(),appliedByUserId:context.actor.actorId})).rejects.toThrow();
+    expect((await db.prepare(`SELECT version FROM pinoria_accessory_loadouts WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>())?.version).toBe(3);
+    expect(await countAudit()).toBe(beforeArchiveAudit);  });
+});

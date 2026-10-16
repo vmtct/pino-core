@@ -62,6 +62,37 @@ export class PinoriaWardrobeService{
       ownedVariants:owned.map(row=>({id:parseCanonicalId<"pinoria_wearable_variant">(row.variant_id),key:row.variant_key,displayName:row.variant_name,slot:row.slot===null?null:canonicalWardrobeSlot(row.slot),rarity:row.rarity,wearable:{id:parseCanonicalId<"pinoria_wearable_item">(row.wearable_id),key:row.wearable_key,displayName:row.wearable_name},metadata:{wearable:parseJson(row.wearable_metadata_json),variant:parseJson(row.variant_metadata_json)},acquisition:{provenance:row.acquisition_provenance,sourceReference:row.source_reference,acquiredAt:row.acquired_at}})),
       loadout:character?await this.loadout(parseCanonicalId<"pinoria_character">(character.id),studentProfileId):null};
   }
+  async applyAccessories(context:RequestContext,input:WardrobeReplayEvidence & {studentProfileId:CanonicalId<"student_profile">;expectedVersion:number;slots:(VariantId|null)[];appliedByUserId:CanonicalId<"access_user">}){
+    validateReplay(input);
+    if(!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<0)invalid("Invalid accessory version");
+    if(!Array.isArray(input.slots)||input.slots.length!==8)invalid("Exactly eight accessory slots are required");
+    const chosen=input.slots.filter((v):v is VariantId=>v!==null);
+    if(chosen.some(v=>typeof v!=="string")||new Set(chosen).size!==chosen.length)invalid("Invalid or duplicate accessory variant");
+    const scope="pinoria.wardrobe.accessories.apply";
+    const replayed=await this.replay<Awaited<ReturnType<PinoriaWardrobeService["accessoryLoadout"]>>>(scope,input);
+    if(replayed)return replayed;
+    const current=await this.accessoryLoadout(input.studentProfileId);
+    if(current.version!==input.expectedVersion)stale();
+    const at=this.clock().toISOString(),nextVersion=current.version+1;
+    const result={studentProfileId:input.studentProfileId,version:nextVersion,slots:[...input.slots]};
+    const existingHeader=await this.db.prepare(`SELECT version FROM pinoria_accessory_loadouts WHERE student_profile_id=?`).bind(input.studentProfileId).first<{version:number}>();
+    const header=!existingHeader?this.db.prepare(`INSERT INTO pinoria_accessory_loadouts(student_profile_id,version,last_command_key_hash,updated_at,updated_by_user_id) SELECT ?,1,?,?,? WHERE NOT EXISTS(SELECT 1 FROM pinoria_accessory_loadouts WHERE student_profile_id=?)`).bind(input.studentProfileId,input.idempotencyKeyHash,at,input.appliedByUserId,input.studentProfileId):this.db.prepare(`UPDATE pinoria_accessory_loadouts SET version=version+1,last_command_key_hash=?,updated_at=?,updated_by_user_id=? WHERE student_profile_id=? AND version=?`).bind(input.idempotencyKeyHash,at,input.appliedByUserId,input.studentProfileId,current.version);
+    const statements:D1PreparedStatement[]=[header,this.db.prepare(`DELETE FROM pinoria_accessory_loadout_slots WHERE student_profile_id=? AND EXISTS(SELECT 1 FROM pinoria_accessory_loadouts WHERE student_profile_id=? AND version=? AND last_command_key_hash=?)`).bind(input.studentProfileId,input.studentProfileId,nextVersion,input.idempotencyKeyHash)];
+    for(let i=0;i<8;i++)if(input.slots[i])statements.push(this.db.prepare(`INSERT INTO pinoria_accessory_loadout_slots(student_profile_id,slot_index,variant_id) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM pinoria_accessory_loadouts WHERE student_profile_id=? AND version=? AND last_command_key_hash=?)`).bind(input.studentProfileId,i+1,input.slots[i],input.studentProfileId,nextVersion,input.idempotencyKeyHash));
+    const audit=createAuditEvent(context,"PINORIA_ACCESSORY_LOADOUT_CHANGED","student_profile",input.studentProfileId,{before:current.slots,after:result.slots,beforeVersion:current.version,afterVersion:nextVersion,idempotencyKeyHash:input.idempotencyKeyHash},undefined,at);
+    statements.push(new AuditRepository(this.db).prepareAppend(audit));
+    statements.push(this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,createCanonicalId<"command_receipt">(),JSON.stringify(result),at));
+    try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){const raced=await this.replay<typeof result>(scope,input);if(raced)return raced;mapPinoriaWardrobePersistenceError(error);}
+    const committed=await this.replay<typeof result>(scope,input);if(!committed)stale();return committed;
+  }
+  async accessoryLoadout(studentProfileId:CanonicalId<"student_profile">){
+    await this.requireLearner(studentProfileId);
+    const header=await this.db.prepare(`SELECT version FROM pinoria_accessory_loadouts WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>();
+    const rows=(await this.db.prepare(`SELECT slot_index,variant_id FROM pinoria_accessory_loadout_slots WHERE student_profile_id=? ORDER BY slot_index`).bind(studentProfileId).all<{slot_index:number;variant_id:string}>()).results;
+    const slots:(VariantId|null)[]=Array.from({length:8},()=>null);
+    for(const row of rows)slots[row.slot_index-1]=parseCanonicalId<"pinoria_wearable_variant">(row.variant_id);
+    return{studentProfileId,version:header?.version??0,slots};
+  }
   async projection(studentProfileId:CanonicalId<"student_profile">):Promise<LoadoutProjection|null>{
     const character=await this.character(studentProfileId);if(!character)return null;
     return this.loadout(parseCanonicalId<"pinoria_character">(character.id),studentProfileId);
@@ -159,4 +190,4 @@ function slotMismatch():never{throw new DomainError({code:ErrorCode.PinoriaWardr
 function stale():never{throw new DomainError({code:ErrorCode.PinoriaWardrobeStaleVersion,message:"Wardrobe loadout changed before this command could commit",category:"conflict",httpStatus:409});}
 function idempotencyConflict():never{throw new DomainError({code:ErrorCode.PinoriaWardrobeIdempotencyConflict,message:"Wardrobe idempotency key was reused with a different request",category:"conflict",httpStatus:409});}
 function revocationConflict(message:string):never{throw new DomainError({code:ErrorCode.PinoriaWardrobeRevocationConflict,message,category:"conflict",httpStatus:409});}
-export function mapPinoriaWardrobePersistenceError(error:unknown):never{const text=String(error);if(text.includes("PINORIA_WARDROBE_STATE_CONFLICT"))stale();if(text.includes("PINORIA_WARDROBE_GRANT_NOT_ALLOWED"))grantNotAllowed();if(text.includes("PINORIA_WARDROBE_CATALOG_UNAVAILABLE"))catalogUnavailable();if(text.includes("PINORIA_WARDROBE_LEARNER_UNAVAILABLE")||text.includes("PINORIA_WARDROBE_SUBJECT_UNAVAILABLE"))learnerUnavailable();if(text.includes("PINORIA_WARDROBE_SLOT_MISMATCH"))slotMismatch();if(text.includes("PINORIA_WARDROBE_UNOWNED_VARIANT"))unownedVariant();if(text.includes("PINORIA_WARDROBE_CHARACTER_MISMATCH"))characterRequired();if(text.includes("PINORIA_WARDROBE_VARIANT_EQUIPPED"))revocationConflict("Unequip this wearable before revoking ownership");if(text.includes("UNIQUE constraint failed: pinoria_wearable_variant_revocations"))revocationConflict("Wearable ownership is already revoked");if(text.includes("UNIQUE constraint failed: command_receipts"))stale();throw error;}
+export function mapPinoriaWardrobePersistenceError(error:unknown):never{const text=String(error);if(text.includes("PINORIA_ACCESSORY_STALE_VERSION"))stale();if(text.includes("PINORIA_ACCESSORY_CATALOG_UNAVAILABLE")||text.includes("PINORIA_ACCESSORY_CATALOG_IN_USE"))catalogUnavailable();if(text.includes("PINORIA_ACCESSORY_UNOWNED_VARIANT"))unownedVariant();if(text.includes("PINORIA_ACCESSORY_VARIANT_EQUIPPED"))revocationConflict("Unequip this accessory before revoking ownership");if(text.includes("PINORIA_ACCESSORY_LEARNER_UNAVAILABLE"))learnerUnavailable();if(text.includes("PINORIA_WARDROBE_STATE_CONFLICT"))stale();if(text.includes("PINORIA_WARDROBE_GRANT_NOT_ALLOWED"))grantNotAllowed();if(text.includes("PINORIA_WARDROBE_CATALOG_UNAVAILABLE"))catalogUnavailable();if(text.includes("PINORIA_WARDROBE_LEARNER_UNAVAILABLE")||text.includes("PINORIA_WARDROBE_SUBJECT_UNAVAILABLE"))learnerUnavailable();if(text.includes("PINORIA_WARDROBE_SLOT_MISMATCH"))slotMismatch();if(text.includes("PINORIA_WARDROBE_UNOWNED_VARIANT"))unownedVariant();if(text.includes("PINORIA_WARDROBE_CHARACTER_MISMATCH"))characterRequired();if(text.includes("PINORIA_WARDROBE_VARIANT_EQUIPPED"))revocationConflict("Unequip this wearable before revoking ownership");if(text.includes("UNIQUE constraint failed: pinoria_wearable_variant_revocations"))revocationConflict("Wearable ownership is already revoked");if(text.includes("UNIQUE constraint failed: command_receipts"))stale();throw error;}
