@@ -1,3 +1,6 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
@@ -154,7 +157,7 @@ export class AiDataChangeSetService {
     return detail;
   }
 
-  async approveAndApply(id:string,expectedPlanHash:string,actorUserId:CanonicalId<"access_user">):Promise<AiDataChangeSetDetail>{
+  async approveAndApply(id:string,expectedPlanHash:string,actorUserId:CanonicalId<"access_user">,context:RequestContext):Promise<AiDataChangeSetDetail>{
     const current=await this.require(id);
     if(current.status==="APPLIED")return current;
     if(current.status!=="PENDING_APPROVAL") conflict(`AI change set is not awaiting approval (status=${current.status})`);
@@ -185,11 +188,13 @@ export class AiDataChangeSetService {
     statements.push(...[...current.plan.operations]
       .sort((a,b)=>(a.resource==="operating_term"?0:1)-(b.resource==="operating_term"?0:1))
       .map(op=>applyStatement(this.db,op,at,fence)));
+    const finalizerIndex=statements.length;
     statements.push(finalizeAppliedStatement(this.db,current.plan,at,receipt,fence));
+    statements.push(...prepareApplyAuditStatements(this.db,context,current.id,expectedPlanHash,attemptId,at,current.plan,validation));
     let results:D1Result<unknown>[];
     try{results=await this.db.batch(statements);}
     catch(cause){
-      const reconciled=await this.reconcileInternal(current.id,actorUserId,"APPLY_EXCEPTION");
+      const reconciled=await this.reconcileInternal(current.id,actorUserId,"APPLY_EXCEPTION",context);
       if(reconciled.status==="APPLIED")return reconciled;
       if(reconciled.status==="PENDING_APPROVAL") conflict("Apply attempt produced no target rows; proposal returned to approval without automatic retry",cause);
       conflict("Apply outcome is uncertain and requires Founder reconciliation before any retry",cause);
@@ -198,8 +203,8 @@ export class AiDataChangeSetService {
       await this.releaseSnapshotGuardMiss(current.id,attemptId,expectedPlanHash,actorUserId);
       conflict("AI Data snapshot changed at the atomic mutation boundary; take a fresh snapshot and re-plan");
     }
-    const final=results[results.length-1];
-    if(final?.meta.changes!==1)return this.reconcileInternal(current.id,actorUserId,"POST_BATCH_CAS_MISS");
+    const final=results[finalizerIndex];
+    if(final?.meta.changes!==1)return this.reconcileInternal(current.id,actorUserId,"POST_BATCH_CAS_MISS",context);
     return this.require(current.id);
   }
 
@@ -213,8 +218,8 @@ export class AiDataChangeSetService {
     return this.require(canonical);
   }
 
-  async reconcile(id:string,actorUserId:CanonicalId<"access_user">):Promise<AiDataChangeSetDetail>{
-    return this.reconcileInternal(parseCanonicalId<"ai_change_set">(id),actorUserId,"FOUNDER_RECONCILE");
+  async reconcile(id:string,actorUserId:CanonicalId<"access_user">,context:RequestContext):Promise<AiDataChangeSetDetail>{
+    return this.reconcileInternal(parseCanonicalId<"ai_change_set">(id),actorUserId,"FOUNDER_RECONCILE",context);
   }
   private async releaseSnapshotGuardMiss(id:string,attemptId:string,planHash:string,actorUserId:CanonicalId<"access_user">):Promise<void>{
     const at=this.clock().toISOString();
@@ -224,23 +229,42 @@ export class AiDataChangeSetService {
       .bind(JSON.stringify({reason:"SNAPSHOT_GUARD_MISS",outcome:"ZERO_AI_WRITES",inspectedAt:at,actorUserId}),at,id,attemptId,planHash).run();
     if(result.meta.changes!==1)conflict("AI Data snapshot guard miss could not be safely released");
   }
-  private async reconcileInternal(id:string,actorUserId:CanonicalId<"access_user">,reason:string):Promise<AiDataChangeSetDetail>{
+  private async reconcileInternal(id:string,actorUserId:CanonicalId<"access_user">,reason:string,context:RequestContext):Promise<AiDataChangeSetDetail>{
     const current=await this.require(id);
     if(current.status==="APPLIED")return current;
     if(current.status!=="APPLYING"&&current.status!=="OUTCOME_UNKNOWN") conflict("Only an in-flight or uncertain AI change set can be reconciled");
     const inspection=await inspectAppliedRecords(this.db,current.plan,current.applyAttemptId);
     const at=this.clock().toISOString();
     if(inspection.mismatched.length===0&&inspection.present.length===current.plan.operations.length){
+      if(!current.applyAttemptId){
+        await this.db.prepare(`UPDATE ai_change_sets SET status='OUTCOME_UNKNOWN',reconcile_json=?,updated_at=?,version=version+1
+          WHERE id=? AND status IN ('APPLYING','OUTCOME_UNKNOWN')`)
+          .bind(JSON.stringify({reason,outcome:"TARGETS_PRESENT_WITHOUT_ATTEMPT_PROVENANCE",inspectedAt:at,actorUserId,...inspection}),at,current.id).run();
+        return this.require(current.id);
+      }
+      const appliedAt=current.appliedAt??at;
       const receipt=current.applyReceipt??{
         attemptId:current.applyAttemptId,planHash:current.planHash,appliedByUserId:current.approvedByUserId,
-        appliedAt:at,operationCount:current.plan.operations.length,
+        appliedAt,operationCount:current.plan.operations.length,
         records:current.plan.operations.map(op=>({ref:op.ref,resource:op.resource,targetTable:op.targetTable,recordId:op.recordId})),
         reconciled:true,
       };
-      await this.db.prepare(`UPDATE ai_change_sets SET status='APPLIED',applied_at=COALESCE(applied_at,?),
+      const reconcileEvidence={reason,outcome:"ALL_EXPECTED_ROWS_PRESENT",inspectedAt:at,actorUserId};
+      const finalize=this.db.prepare(`UPDATE ai_change_sets SET status='APPLIED',applied_at=?,
         apply_receipt_json=?,reconcile_json=?,updated_at=?,version=version+1
-        WHERE id=? AND status IN ('APPLYING','OUTCOME_UNKNOWN')`)
-        .bind(at,JSON.stringify(receipt),JSON.stringify({reason,outcome:"ALL_EXPECTED_ROWS_PRESENT",inspectedAt:at,actorUserId}),at,current.id).run();
+        WHERE id=? AND status IN ('APPLYING','OUTCOME_UNKNOWN') AND apply_attempt_id=? AND plan_hash=?`)
+        .bind(appliedAt,JSON.stringify(receipt),JSON.stringify(reconcileEvidence),at,current.id,current.applyAttemptId,current.planHash);
+      const auditStatements=prepareApplyAuditStatements(this.db,context,current.id,current.planHash,current.applyAttemptId,appliedAt,current.plan,current.validation);
+      try{
+        const results=await this.db.batch([finalize,...auditStatements]);
+        if(results[0]?.meta.changes!==1)conflict("AI Apply reconciliation lost its compare-and-set race");
+        if(results.slice(1).some(result=>result.meta.changes!==1))conflict("AI Apply reconciliation audit guard did not append every required event");
+      }catch(cause){
+        await this.db.prepare(`UPDATE ai_change_sets SET status='OUTCOME_UNKNOWN',reconcile_json=?,updated_at=?,version=version+1
+          WHERE id=? AND status IN ('APPLYING','OUTCOME_UNKNOWN') AND apply_attempt_id=? AND plan_hash=?`)
+          .bind(JSON.stringify({reason:"AUDIT_REPAIR_FAILED",outcome:"TARGETS_PRESENT_AUDIT_NOT_COMMITTED",inspectedAt:this.clock().toISOString(),actorUserId}),this.clock().toISOString(),current.id,current.applyAttemptId,current.planHash).run();
+        conflict("AI Apply target state is present, but audit repair could not commit; outcome remains uncertain",cause);
+      }
       return this.require(current.id);
     }
     if(inspection.present.length===0&&inspection.mismatched.length===0){
@@ -423,11 +447,14 @@ function normalizePlan(operations:AiDataProposalOperation[],snapshot?:AiDataSnap
     if(!capability)invalid(`Unsupported AI Data capability: ${operation.resource}.${operation.op}`);
     if(operation.resource==="operating_term"){
       if(operation.op==="update"){
-        exactKeys(operation.data,["termId","expectedUpdatedAt","displayName"],operation.ref);
-        const termId=parseCanonicalId<"term">(stringValue(operation.data.termId,`${operation.ref}.termId`));
+        exactKeys(operation.data,["id","expectedCurrentState","patch"],operation.ref);
+        const termId=parseCanonicalId<"term">(stringValue(operation.data.id,`${operation.ref}.id`));
+        if(!operation.data.patch||typeof operation.data.patch!=="object"||Array.isArray(operation.data.patch))invalid(`Update patch is invalid for ${operation.ref}`);
+        const patch=operation.data.patch as Record<string,unknown>;
+        exactKeys(patch,[...capability.input.writableFields],`${operation.ref}.patch`);
         return{
           ref:operation.ref,resource:"operating_term" as const,op:"update" as const,targetTable:"terms" as const,recordId:termId,capabilityId:capability.id,capabilityVersion:capability.version,
-          data:{termId,expectedUpdatedAt:boundedText(operation.data.expectedUpdatedAt,`${operation.ref}.expectedUpdatedAt`,64),displayName:validateText(stringValue(operation.data.displayName,`${operation.ref}.displayName`),"displayName",160)},
+          data:{termId,expectedUpdatedAt:boundedText(operation.data.expectedCurrentState,`${operation.ref}.expectedCurrentState`,64),displayName:validateText(stringValue(patch.displayName,`${operation.ref}.patch.displayName`),"displayName",160)},
         };
       }
       exactKeys(operation.data,["centerId","code","displayName","startDate","endDate"],operation.ref);
@@ -443,11 +470,14 @@ function normalizePlan(operations:AiDataProposalOperation[],snapshot?:AiDataSnap
       };
     }
     if(operation.op==="update"){
-      exactKeys(operation.data,["termWeekId","expectedUpdatedAt","code","ordinal","startDate","endDate","rhythmKey"],operation.ref);
-      const termWeekId=parseCanonicalId<"term-week">(stringValue(operation.data.termWeekId,`${operation.ref}.termWeekId`));
+      exactKeys(operation.data,["id","expectedCurrentState","patch"],operation.ref);
+      const termWeekId=parseCanonicalId<"term-week">(stringValue(operation.data.id,`${operation.ref}.id`));
+      if(!operation.data.patch||typeof operation.data.patch!=="object"||Array.isArray(operation.data.patch))invalid(`Update patch is invalid for ${operation.ref}`);
+      const patch=operation.data.patch as Record<string,unknown>;
+      exactKeys(patch,[...capability.input.writableFields],`${operation.ref}.patch`);
       return{
         ref:operation.ref,resource:"operating_term_week" as const,op:"update" as const,targetTable:"term_weeks" as const,recordId:termWeekId,capabilityId:capability.id,capabilityVersion:capability.version,
-        data:{termWeekId,expectedUpdatedAt:boundedText(operation.data.expectedUpdatedAt,`${operation.ref}.expectedUpdatedAt`,64),code:boundedText(operation.data.code,`${operation.ref}.code`,96),ordinal:positiveInteger(operation.data.ordinal,`${operation.ref}.ordinal`),startDate:isoDate(operation.data.startDate,`${operation.ref}.startDate`),endDate:isoDate(operation.data.endDate,`${operation.ref}.endDate`),rhythmKey:parseRhythmKey(stringValue(operation.data.rhythmKey,`${operation.ref}.rhythmKey`))},
+        data:{termWeekId,expectedUpdatedAt:boundedText(operation.data.expectedCurrentState,`${operation.ref}.expectedCurrentState`,64),code:boundedText(patch.code,`${operation.ref}.patch.code`,96),ordinal:positiveInteger(patch.ordinal,`${operation.ref}.patch.ordinal`),startDate:isoDate(patch.startDate,`${operation.ref}.patch.startDate`),endDate:isoDate(patch.endDate,`${operation.ref}.patch.endDate`),rhythmKey:parseRhythmKey(stringValue(patch.rhythmKey,`${operation.ref}.patch.rhythmKey`))},
       };
     }
     exactKeys(operation.data,["termId","code","ordinal","startDate","endDate","rhythmKey"],operation.ref);
@@ -480,6 +510,81 @@ function previewPlan(plan:NormalizedPlan):AiDataPreview{
   for(const operation of plan.operations){const current=counts.get(operation.targetTable)??{creates:0,updates:0};current[operation.op==="create"?"creates":"updates"]+=1;counts.set(operation.targetTable,current);}
   return{operationCount:plan.operations.length,destructiveOperationCount:0,destinationTables:[...counts.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([table,count])=>count.updates?{table,creates:count.creates,updates:count.updates}:{table,creates:count.creates})};
 }
+interface ApplyAuditDiff { ref?: string; capabilityId?: string; op?: string; before?: unknown; after?: unknown; }
+function prepareApplyAuditStatements(
+  db:D1Database,
+  context:RequestContext,
+  changeSetId:string,
+  planHash:string,
+  attemptId:string,
+  appliedAt:string,
+  plan:NormalizedPlan,
+  validation:Record<string,unknown>,
+):D1PreparedStatement[]{
+  const repository=new AuditRepository(db);
+  const guardSql=`SELECT 1 FROM ai_change_sets
+    WHERE id=? AND status='APPLIED' AND apply_attempt_id=? AND plan_hash=? AND applied_at=?`;
+  const guardValues=[changeSetId,attemptId,planHash,appliedAt];
+  const diffs=Array.isArray(validation.operationDiffs)
+    ? validation.operationDiffs.filter((item):item is ApplyAuditDiff=>!!item&&typeof item==="object"&&!Array.isArray(item))
+    : [];
+  const byRef=new Map(diffs.filter(item=>typeof item.ref==="string").map(item=>[item.ref!,item]));
+  const statements:D1PreparedStatement[]=[];
+  for(const operation of plan.operations){
+    const isTerm=operation.resource==="operating_term";
+    const subjectId=isTerm?parseCanonicalId<"term">(operation.recordId):parseCanonicalId<"term-week">(operation.recordId);
+    const action=isTerm
+      ? operation.op==="create"?"ai_data.operating_term.created":"ai_data.operating_term.display_name_updated"
+      : operation.op==="create"?"ai_data.operating_term_week.created":"ai_data.operating_term_week.updated";
+    const diff=byRef.get(operation.ref);
+    const after=diff?.after??auditAfterProjection(operation);
+    const before=diff?.before??null;
+    const event=createAuditEvent(context,action,operation.resource,subjectId,{
+      requestId:context.requestId,
+      changeSetId,
+      planHash,
+      applyAttemptId:attemptId,
+      capabilityId:operation.capabilityId??"legacy.v1",
+      capabilityVersion:operation.capabilityVersion??"1",
+      operation:operation.op,
+      targetRecordId:operation.recordId,
+      before:before===null?null:before,
+      after,
+    },undefined,appliedAt);
+    statements.push(repository.prepareAppendGuarded(event,guardSql,guardValues));
+  }
+  const terminalEvent=createAuditEvent(context,"ai_data.change_set.applied","ai_change_set",
+    parseCanonicalId<"ai_change_set">(changeSetId),{
+      requestId:context.requestId,
+      changeSetId,
+      planHash,
+      applyAttemptId:attemptId,
+      capabilityId:"ai_data.change_set.apply",
+      capabilityVersion:"1",
+      operationCount:plan.operations.length,
+      targetRecords:plan.operations.map(operation=>({
+        ref:operation.ref,
+        resource:operation.resource,
+        operation:operation.op,
+        targetRecordId:operation.recordId,
+        capabilityId:operation.capabilityId??"legacy.v1",
+        capabilityVersion:operation.capabilityVersion??"1",
+      })),
+    },undefined,appliedAt);
+  statements.push(repository.prepareAppendGuarded(terminalEvent,guardSql,guardValues));
+  return statements;
+}
+function auditAfterProjection(operation:NormalizedOperation):Record<string,unknown>{
+  if(operation.resource==="operating_term"){
+    return operation.op==="create"
+      ? {centerId:operation.data.centerId,code:operation.data.code,displayName:operation.data.displayName,startDate:operation.data.startDate,endDate:operation.data.endDate}
+      : {displayName:operation.data.displayName};
+  }
+  return operation.op==="create"
+    ? {termId:operation.data.termId,code:operation.data.code,ordinal:operation.data.ordinal,startDate:operation.data.startDate,endDate:operation.data.endDate,rhythmKey:operation.data.rhythmKey}
+    : {code:operation.data.code,ordinal:operation.data.ordinal,startDate:operation.data.startDate,endDate:operation.data.endDate,rhythmKey:operation.data.rhythmKey};
+}
+
 interface ApplyFence{changeSetId:string;attemptId:string;planHash:string;snapshotGuardToken:string|null}
 function fenceSql(fence:ApplyFence):string{return `id=? AND status='APPLYING' AND apply_attempt_id=? AND plan_hash=?${fence.snapshotGuardToken?" AND reconcile_json=?":""}`;}
 function fenceArgs(fence:ApplyFence):unknown[]{return[fence.changeSetId,fence.attemptId,fence.planHash,...(fence.snapshotGuardToken?[fence.snapshotGuardToken]:[])];}

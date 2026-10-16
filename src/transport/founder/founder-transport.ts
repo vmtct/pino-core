@@ -34,9 +34,9 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     if(method==="GET"&&path==="ai/change-sets")return ok(await aiData.list(optionalInteger(body.limit,50)),context.requestId);
     const aiChangeSet=/^ai\/change-sets\/([0-9a-f-]{36})(?:\/(approve|reject|reconcile))?$/.exec(path);
     if(method==="GET"&&aiChangeSet&&!aiChangeSet[2]){const data=await aiData.get(aiChangeSet[1]!);if(!data)notFound("AI change set not found");return ok(data,context.requestId);}
-    if(method==="POST"&&aiChangeSet?.[2]==="approve")return ok(await aiData.approveAndApply(aiChangeSet[1]!,requiredString(body.expectedPlanHash),parseCanonicalId<"access_user">(actor.subject)),context.requestId);
+    if(method==="POST"&&aiChangeSet?.[2]==="approve")return ok(await aiData.approveAndApply(aiChangeSet[1]!,requiredString(body.expectedPlanHash),parseCanonicalId<"access_user">(actor.subject),context),context.requestId);
     if(method==="POST"&&aiChangeSet?.[2]==="reject")return ok(await aiData.reject(aiChangeSet[1]!,requiredString(body.reason),parseCanonicalId<"access_user">(actor.subject)),context.requestId);
-    if(method==="POST"&&aiChangeSet?.[2]==="reconcile")return ok(await aiData.reconcile(aiChangeSet[1]!,parseCanonicalId<"access_user">(actor.subject)),context.requestId);
+    if(method==="POST"&&aiChangeSet?.[2]==="reconcile")return ok(await aiData.reconcile(aiChangeSet[1]!,parseCanonicalId<"access_user">(actor.subject),context),context.requestId);
     const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),wardCatalog=new FounderPinoriaWardCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),resources=new FounderEnergySeedCorrectionService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB),mirror=new FounderMirrorProjectionService(env.DB),studentPinoria=new StudentPinoriaReadService(env.DB);
     if(method==="POST"&&path==="web-cms/manifests/sync"){
       exactKeys(body,["site"]);
