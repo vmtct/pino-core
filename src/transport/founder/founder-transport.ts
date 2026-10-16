@@ -15,6 +15,7 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { AiDataChangeSetService, type AiDataProposalInput } from "../../modules/ai-data/application/ai-data-change-set-service";
+import { createFounderUniversalRead } from "../../modules/ai-data/application/founder-universal-read";
 import { AiDataSnapshotService, type AiDataSnapshotRequest } from "../../modules/ai-data/application/ai-data-snapshot-service";
 import { WebCmsService, type WebCmsSlotSummary } from "../../modules/web-cms/application/web-cms-service";
 import { readWebCmsSourceManifest } from "../../modules/web-cms/application/web-cms-manifest-source";
@@ -29,7 +30,15 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
     const aiData=new AiDataChangeSetService(env.DB),aiSnapshot=new AiDataSnapshotService(env.DB);
-    if(method==="POST"&&path==="ai/snapshot")return ok(await aiSnapshot.capture(body as unknown as AiDataSnapshotRequest),context.requestId);
+    if(method==="POST"&&path==="ai/read"){
+      exactKeys(body,["operation","resource","id","fields","filters","sort","limit","cursor","include"]);
+      const registry=createFounderUniversalRead(env.DB);
+      const resource=requiredString(body.resource) as import("../../modules/ai-data/application/universal-read-contract").ReadResource;
+      if(body.operation==="describe")return ok(await registry.describe(resource),context.requestId);
+      if(body.operation==="query")return ok(await registry.query({resource,...(body.fields!==undefined?{fields:body.fields as string[]}:{}),...(body.filters!==undefined?{filters:body.filters as Record<string,string|number|boolean>}:{}),...(body.sort!==undefined?{sort:body.sort as string}:{}),...(body.limit!==undefined?{limit:body.limit as number}:{}),...(body.cursor!==undefined?{cursor:body.cursor as string}:{})}),context.requestId);
+      if(body.operation==="get")return ok(await registry.get(resource,requiredString(body.id),body.include as string[]|undefined),context.requestId);
+      invalid("Unsupported AI read operation");
+    }    if(method==="POST"&&path==="ai/snapshot")return ok(await aiSnapshot.capture(body as unknown as AiDataSnapshotRequest),context.requestId);
     if(method==="POST"&&path==="ai/change-sets/proposals")return created(await aiData.submitFromGpt(body as unknown as AiDataProposalInput),context.requestId);
     if(method==="GET"&&path==="ai/change-sets")return ok(await aiData.list(optionalInteger(body.limit,50)),context.requestId);
     const aiChangeSet=/^ai\/change-sets\/([0-9a-f-]{36})(?:\/(approve|reject|reconcile))?$/.exec(path);
@@ -229,3 +238,4 @@ function validateActor(actor:FounderActorContext):FounderActorContext{
   }
   return actor;
 }
+
