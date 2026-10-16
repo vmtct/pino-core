@@ -370,7 +370,7 @@ export class WorkforceOperationalShiftPlanningService {
       return{coverageMode:mode,effectiveStartLocal:fullStart,effectiveEndLocal:fullEnd,coverageSource:{sourceType:"SHIFT_TEMPLATE",shiftTemplateId:input.shiftTemplateId},timeBasis:"SHIFT_TEMPLATE"};
     }
     if(mode==="CLASSROOM_TIME"){
-      if(hasFrontDesk) invalid("Classroom time cannot be used with Front Desk responsibility");
+      // Front Desk may coexist with classroom-based coverage when an eligible classroom obligation exists.
       if(!classroomSessions.length) invalid("Classroom time requires at least one Teacher/Teaching Assistant classroom obligation");
       return{coverageMode:mode,effectiveStartLocal:classroomSessions[0]!.scheduled_starts_local,effectiveEndLocal:classroomSessions.reduce((latest,row)=>row.scheduled_ends_local>latest?row.scheduled_ends_local:latest,classroomSessions[0]!.scheduled_ends_local),coverageSource:{sourceType:"SESSION_SET",sessionIds:classroomSessions.map(row=>row.id),runningClassIds:[...new Set(classroomSessions.flatMap(row=>row.running_class_id?[row.running_class_id]:[]))]},timeBasis:"SHIFT_TEMPLATE"};
     }
