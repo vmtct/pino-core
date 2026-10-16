@@ -248,5 +248,14 @@ describe("PAP-630 independent Accessories loadout",()=>{
     expect(await service.accessoryLoadout(studentProfileId)).toMatchObject({version:1,slots});
     await expect(service.applyAccessories(context,{...evidence(),studentProfileId,expectedVersion:0,slots:empty(),appliedByUserId:context.actor.actorId})).rejects.toMatchObject({httpStatus:409});
     expect(await service.applyAccessories(context,{...evidence(),studentProfileId,expectedVersion:1,slots:empty(),appliedByUserId:context.actor.actorId})).toMatchObject({version:2,slots:empty()});
-  });
+    // Losing optimistic writer must not persist a success audit event.
+    const countAudit=async()=> (await db.prepare(`SELECT COUNT(*) AS n FROM audit_events WHERE action='PINORIA_ACCESSORY_LOADOUT_CHANGED' AND subject_id=?`).bind(studentProfileId).first<{n:number}>())?.n??0;
+    const beforeAudit=await countAudit(),loser=evidence();
+    await expect(db.batch([
+      db.prepare(`UPDATE pinoria_accessory_loadouts SET version=version+1,last_command_key_hash=? WHERE student_profile_id=? AND version=1`).bind(loser.idempotencyKeyHash,studentProfileId),
+      db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,?,?,?,?,?,?,'development','{}')`).bind(createCanonicalId<"audit_event">(),at,createCanonicalId<"request">(),"user",context.actor.actorId,"PINORIA_ACCESSORY_LOADOUT_CHANGED","student_profile",studentProfileId,"succeeded"),
+      db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),"pinoria.wardrobe.accessories.apply",loser.idempotencyKeyHash,loser.requestFingerprint,createCanonicalId<"command_receipt">(),JSON.stringify({studentProfileId,version:3,slots:empty()}),at),
+    ])).rejects.toThrow(/PINORIA_ACCESSORY_STALE_VERSION/);
+    expect(await countAudit()).toBe(beforeAudit);
+    expect((await service.accessoryLoadout(studentProfileId)).version).toBe(2);  });
 });
