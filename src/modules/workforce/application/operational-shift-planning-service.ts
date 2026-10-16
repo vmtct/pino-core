@@ -23,7 +23,7 @@ interface SessionRow {
   local_date:string; scheduled_starts_local:string; scheduled_ends_local:string; status:string;
 }
 interface RoleRow {
-  id:string; shift_assignment_id:string; role_type:"FRONT_DESK"|"TEACHER"; target_type:"CENTER"|"SESSION"; target_id:string;
+  id:string; shift_assignment_id:string; role_type:"FRONT_DESK"|"SHIFT_LEADER"|"TEACHER"; target_type:"CENTER"|"SESSION"; target_id:string;
   status:"ACTIVE"|"CANCELLED"; version:number; assigned_by_user_id:string; assigned_at:string;
   cancelled_by_user_id:string|null; cancelled_at:string|null; cancellation_reason:string|null; created_at:string; updated_at:string;
 }
@@ -356,7 +356,7 @@ export class WorkforceOperationalShiftPlanningService {
   private async resolveCoverage(
     input:OperationalShiftPlanInput,
     template:TemplateRow,
-    legacyRoles:Array<{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan>,
+    legacyRoles:Array<{roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan>,
     runningClassRoles:RunningClassOperationalRolePlan[],
     legacySessions:Map<string,SessionRow>,
   ):Promise<{coverageMode:ShiftCoverageMode;effectiveStartLocal:string|null;effectiveEndLocal:string|null;coverageSource:Readonly<Record<string,unknown>>|null;timeBasis:ShiftTimeBasis}>{
@@ -364,7 +364,6 @@ export class WorkforceOperationalShiftPlanningService {
     const fullStart=`${input.workDate}T${template.start_local_time}`;
     const fullEnd=`${input.workDate}T${template.end_local_time}`;
     const classroomSessions=await this.classroomSessions(input,template,runningClassRoles,legacySessions);
-    const hasFrontDesk=legacyRoles.some(role=>role.roleType==="FRONT_DESK");
     if(mode==="FULL_SHIFT"){
       if(input.customStartLocal!==undefined||input.customEndLocal!==undefined) invalid("Custom time range is only valid for CUSTOM_RANGE");
       return{coverageMode:mode,effectiveStartLocal:fullStart,effectiveEndLocal:fullEnd,coverageSource:{sourceType:"SHIFT_TEMPLATE",shiftTemplateId:input.shiftTemplateId},timeBasis:"SHIFT_TEMPLATE"};
@@ -397,7 +396,7 @@ export class WorkforceOperationalShiftPlanningService {
     return [...byId.values()].sort((a,b)=>a.scheduled_starts_local.localeCompare(b.scheduled_starts_local)||a.scheduled_ends_local.localeCompare(b.scheduled_ends_local)||a.id.localeCompare(b.id));
   }
 
-  private async validateTeacherSessions(principal:AccessPrincipal,input:OperationalShiftPlanInput,template:TemplateRow,roles:Array<{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan>):Promise<Map<string,SessionRow>>{
+  private async validateTeacherSessions(principal:AccessPrincipal,input:OperationalShiftPlanInput,template:TemplateRow,roles:Array<{roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan>):Promise<Map<string,SessionRow>>{
     const result=new Map<string,SessionRow>();
     for(const role of roles){
       if(role.roleType!=="TEACHER")continue;
@@ -481,7 +480,7 @@ export class WorkforceOperationalShiftPlanningService {
       legacyRoleAssignmentIds:receipt.legacyRoleAssignmentIds.map(id=>parseCanonicalId<"shift_role_assignment">(id)).sort(),
     };
   }
-  private async learningOwnersForPlan(roles:Array<{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan>):Promise<SessionLearningOwner[]>{
+  private async learningOwnersForPlan(roles:Array<{roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan>):Promise<SessionLearningOwner[]>{
     const owners=await Promise.all(roles.flatMap(role=>role.roleType==="TEACHER"&&role.makeLearningOwner?[this.owners.get(role.sessionId)]:[]));
     return owners.filter((owner):owner is SessionLearningOwner=>owner!==null);
   }
@@ -508,17 +507,17 @@ function sessionAccessResource(row:SessionRow):AccessResourceContext{
 function normalizeRoles(input:OperationalRolePlan[]):OperationalRolePlan[]{
   const seen=new Set<string>(),result:OperationalRolePlan[]=[];
   for(const role of input){
-    const key=role.roleType==="FRONT_DESK"?"FRONT_DESK":isRunningClassRole(role)?`${role.roleType}:RUNNING_CLASS:${role.runningClassId}`:`TEACHER:SESSION:${role.sessionId}`;
+    const key=(role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER")?role.roleType:isRunningClassRole(role)?`${role.roleType}:RUNNING_CLASS:${role.runningClassId}`:`TEACHER:SESSION:${role.sessionId}`;
     if(seen.has(key))invalid("Duplicate operational role assignment");
     seen.add(key);result.push(role);
   }
   return result;
 }
 function isRunningClassRole(role:OperationalRolePlan):role is RunningClassOperationalRolePlan{return "runningClassId" in role;}
-function isLegacyRole(role:OperationalRolePlan):role is {roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan{return !isRunningClassRole(role);}
-function roleRecord(assignmentId:ShiftAssignmentId,input:OperationalShiftPlanInput,role:{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):ShiftRoleAssignment{
-  const targetType=role.roleType==="FRONT_DESK"?"CENTER":"SESSION";
-  const targetId=role.roleType==="FRONT_DESK"?input.centerId:role.sessionId;
+function isLegacyRole(role:OperationalRolePlan):role is {roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan{return !isRunningClassRole(role);}
+function roleRecord(assignmentId:ShiftAssignmentId,input:OperationalShiftPlanInput,role:{roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):ShiftRoleAssignment{
+  const targetType=(role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER")?"CENTER":"SESSION";
+  const targetId=(role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER")?input.centerId:role.sessionId;
   return {id:createCanonicalId<"shift_role_assignment">(Date.parse(at)+index+1),shiftAssignmentId:assignmentId,roleType:role.roleType,targetType,targetId,status:"ACTIVE",version:1,assignedByUserId:userId,assignedAt:at,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,createdAt:at,updatedAt:at};
 }
 function runningClassResponsibilityRecord(assignmentId:ShiftAssignmentId,role:RunningClassOperationalRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):RunningClassOperationalResponsibility{return{id:createCanonicalId<"running_class_responsibility">(Date.parse(at)+index+1),shiftAssignmentId:assignmentId,roleType:role.roleType,runningClassId:role.runningClassId,status:"ACTIVE",version:1,assignedByUserId:userId,assignedAt:at,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,createdAt:at,updatedAt:at};}
