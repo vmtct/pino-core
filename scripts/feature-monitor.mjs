@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { derivePlannerRow } from "./lib/control-plane.mjs";
-import { resolveReleasePlan } from "./lib/release-risk.mjs";
+import { resolveReleasePlan } from "./lib/release-authority.mjs";
 import { listCare, loadCareConfig } from "./slice-care-lib.mjs";
 import {
   buildActivity,
