@@ -80,6 +80,28 @@ describe("AI Data change-set Founder gate",()=>{
     await expect(applyWithFounderContext(service,applied.id,applied.planHash)).resolves.toMatchObject({status:"APPLIED"});
   });
 
+  it("applies a full 12-week Term without exceeding D1's SQL parameter limit",async()=>{
+    const code="AI-TERM-12-WEEK";
+    const start=new Date("2026-11-02T00:00:00.000Z");
+    const date=(offset:number)=>new Date(start.getTime()+offset*86400000).toISOString().slice(0,10);
+    const operations:AiDataProposalInput["operations"]=[
+      {ref:"term",resource:"operating_term",op:"create",data:{centerId,code,displayName:code,startDate:date(0),endDate:date(83)}},
+      ...Array.from({length:12},(_,index)=>({
+        ref:`week${index+1}`,resource:"operating_term_week" as const,op:"create" as const,
+        data:{termId:"$term",code:`W${String(index+1).padStart(2,"0")}`,ordinal:index+1,startDate:date(index*7),endDate:date(index*7+6),rhythmKey:"OPENING"},
+      })),
+    ];
+    const pending=await service.submitFromGpt({purpose:"Full 12-week Term finalization parameter regression",idempotencyKey:"ai-data-12-week-d1-limit-v1",operations});
+    expect(pending.preview.operationCount).toBe(13);
+    const applied=await applyWithFounderContext(service,pending.id,pending.planHash);
+    expect(applied.status).toBe("APPLIED");
+    expect(applied.applyReceipt).toMatchObject({operationCount:13});
+    const term=applied.plan.operations.find(op=>op.resource==="operating_term")!;
+    expect(await db.prepare("SELECT count(*) count FROM term_weeks WHERE term_id=?").bind(term.recordId).first()).toEqual({count:12});
+    const audit=await db.prepare("SELECT count(*) count FROM audit_events WHERE json_extract(payload_json,'$.changeSetId')=?").bind(applied.id).first();
+    expect(audit).toEqual({count:14});
+  });
+
   it("rolls back destination mutation and terminal receipt when a required audit insert fails",async()=>{
     const pending=await service.submitFromGpt(proposal("ai-data-audit-failure","Atomic audit failure","AI-TERM-AUDIT-FAIL"));
     await db.prepare(`CREATE TRIGGER ai_data_test_fail_audit

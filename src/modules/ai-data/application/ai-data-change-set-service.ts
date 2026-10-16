@@ -645,17 +645,42 @@ function applyStatement(db:D1Database,operation:NormalizedOperation,at:string,fe
     operation.data.endDate,operation.data.rhythmKey,at,at,fence.attemptId,...fenceArgs(fence));
 }
 function finalizeAppliedStatement(db:D1Database,plan:NormalizedPlan,at:string,receipt:Record<string,unknown>,fence:ApplyFence):D1PreparedStatement{
-  const clauses:string[]=[],args:unknown[]=[];
-  for(const operation of plan.operations){
-    if(operation.resource==="operating_term"){
-      if(operation.op==="update"){clauses.push(`EXISTS (SELECT 1 FROM terms WHERE id=? AND display_name=? AND updated_at<>? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.displayName,operation.data.expectedUpdatedAt,fence.attemptId);continue;}
-      clauses.push(`EXISTS (SELECT 1 FROM terms WHERE id=? AND center_id=? AND code=? AND display_name=? AND start_date=? AND end_date=? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.centerId,operation.data.code,operation.data.displayName,operation.data.startDate,operation.data.endDate,fence.attemptId);continue;
-    }
-    if(operation.op==="update"){clauses.push(`EXISTS (SELECT 1 FROM term_weeks WHERE id=? AND code=? AND ordinal=? AND start_date=? AND end_date=? AND rhythm_key=? AND updated_at<>? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.code,operation.data.ordinal,operation.data.startDate,operation.data.endDate,operation.data.rhythmKey,operation.data.expectedUpdatedAt,fence.attemptId);continue;}
-    clauses.push(`EXISTS (SELECT 1 FROM term_weeks WHERE id=? AND term_id=? AND code=? AND ordinal=? AND start_date=? AND end_date=? AND rhythm_key=? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.termId,operation.data.code,operation.data.ordinal,operation.data.startDate,operation.data.endDate,operation.data.rhythmKey,fence.attemptId);
-  }
-  const evidence=clauses.length?` AND ${clauses.join(" AND ")}`:"";
-  return db.prepare(`UPDATE ai_change_sets SET status='APPLIED',applied_at=?,apply_receipt_json=?,reconcile_json=NULL,updated_at=?,version=version+1 WHERE ${fenceSql(fence)}${evidence}`).bind(at,JSON.stringify(receipt),at,...fenceArgs(fence),...args);
+  // D1 permits at most 100 bind parameters per statement. Encode the evidence
+  // values in one JSON argument; json_each expands them inside SQLite.
+  const evidenceRows=plan.operations.map(operation=>({
+    table:operation.targetTable,op:operation.op,id:operation.recordId,
+    expected:operation.data,attemptId:fence.attemptId,
+  }));
+  const evidence=` AND NOT EXISTS (
+    SELECT 1 FROM json_each(?) AS evidence_row
+    WHERE NOT (
+      CASE WHEN json_extract(evidence_row.value,'$.table')='terms' THEN EXISTS (
+        SELECT 1 FROM terms t WHERE t.id=json_extract(evidence_row.value,'$.id')
+          AND t.ai_apply_attempt_id=json_extract(evidence_row.value,'$.attemptId')
+          AND (CASE WHEN json_extract(evidence_row.value,'$.op')='update'
+            THEN t.display_name=json_extract(evidence_row.value,'$.expected.displayName')
+              AND t.updated_at<>json_extract(evidence_row.value,'$.expected.expectedUpdatedAt')
+            ELSE t.center_id=json_extract(evidence_row.value,'$.expected.centerId')
+              AND t.code=json_extract(evidence_row.value,'$.expected.code')
+              AND t.display_name=json_extract(evidence_row.value,'$.expected.displayName')
+              AND t.start_date=json_extract(evidence_row.value,'$.expected.startDate')
+              AND t.end_date=json_extract(evidence_row.value,'$.expected.endDate') END)
+      ) ELSE EXISTS (
+        SELECT 1 FROM term_weeks w WHERE w.id=json_extract(evidence_row.value,'$.id')
+          AND w.ai_apply_attempt_id=json_extract(evidence_row.value,'$.attemptId')
+          AND w.code=json_extract(evidence_row.value,'$.expected.code')
+          AND w.ordinal=json_extract(evidence_row.value,'$.expected.ordinal')
+          AND w.start_date=json_extract(evidence_row.value,'$.expected.startDate')
+          AND w.end_date=json_extract(evidence_row.value,'$.expected.endDate')
+          AND w.rhythm_key=json_extract(evidence_row.value,'$.expected.rhythmKey')
+          AND (json_extract(evidence_row.value,'$.op')='create'
+            AND w.term_id=json_extract(evidence_row.value,'$.expected.termId')
+            OR json_extract(evidence_row.value,'$.op')='update'
+            AND w.updated_at<>json_extract(evidence_row.value,'$.expected.expectedUpdatedAt'))
+      ) END
+    )
+  )`;
+  return db.prepare(`UPDATE ai_change_sets SET status='APPLIED',applied_at=?,apply_receipt_json=?,reconcile_json=NULL,updated_at=?,version=version+1 WHERE ${fenceSql(fence)}${evidence}`).bind(at,JSON.stringify(receipt),at,...fenceArgs(fence),JSON.stringify(evidenceRows));
 }
 async function inspectAppliedRecords(db:D1Database,plan:NormalizedPlan,attemptId:string|null):Promise<{present:string[];missing:string[];mismatched:string[]}>{
   const present:string[]=[],missing:string[]=[],mismatched:string[]=[];
