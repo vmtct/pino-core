@@ -507,7 +507,7 @@ function sessionAccessResource(row:SessionRow):AccessResourceContext{
 function normalizeRoles(input:OperationalRolePlan[]):OperationalRolePlan[]{
   const seen=new Set<string>(),result:OperationalRolePlan[]=[];
   for(const role of input){
-    const key=(role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER")?role.roleType:isRunningClassRole(role)?`${role.roleType}:RUNNING_CLASS:${role.runningClassId}`:`TEACHER:SESSION:${role.sessionId}`;
+    const key=(role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER")?role.roleType:isRunningClassRole(role)?`${role.roleType}:RUNNING_CLASS:${role.runningClassId}`:"sessionId" in role?`TEACHER:SESSION:${role.sessionId}`:role.roleType;
     if(seen.has(key))invalid("Duplicate operational role assignment");
     seen.add(key);result.push(role);
   }
@@ -515,9 +515,10 @@ function normalizeRoles(input:OperationalRolePlan[]):OperationalRolePlan[]{
 }
 function isRunningClassRole(role:OperationalRolePlan):role is RunningClassOperationalRolePlan{return "runningClassId" in role;}
 function isLegacyRole(role:OperationalRolePlan):role is {roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan{return !isRunningClassRole(role);}
+function isCenterRole(role:{roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan):role is {roleType:"FRONT_DESK"|"SHIFT_LEADER"}{return role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER";}
 function roleRecord(assignmentId:ShiftAssignmentId,input:OperationalShiftPlanInput,role:{roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):ShiftRoleAssignment{
   const targetType=(role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER")?"CENTER":"SESSION";
-  const targetId=(role.roleType==="FRONT_DESK"||role.roleType==="SHIFT_LEADER")?input.centerId:role.sessionId;
+  const targetId=isCenterRole(role)?input.centerId:role.sessionId;
   return {id:createCanonicalId<"shift_role_assignment">(Date.parse(at)+index+1),shiftAssignmentId:assignmentId,roleType:role.roleType,targetType,targetId,status:"ACTIVE",version:1,assignedByUserId:userId,assignedAt:at,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,createdAt:at,updatedAt:at};
 }
 function runningClassResponsibilityRecord(assignmentId:ShiftAssignmentId,role:RunningClassOperationalRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):RunningClassOperationalResponsibility{return{id:createCanonicalId<"running_class_responsibility">(Date.parse(at)+index+1),shiftAssignmentId:assignmentId,roleType:role.roleType,runningClassId:role.runningClassId,status:"ACTIVE",version:1,assignedByUserId:userId,assignedAt:at,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,createdAt:at,updatedAt:at};}
