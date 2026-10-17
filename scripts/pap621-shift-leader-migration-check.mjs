@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
     const db = new DatabaseSync(":memory:");
     db.exec("CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,status TEXT,center_id TEXT,shift_template_id TEXT,work_date TEXT); CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY); CREATE TABLE access_users(id TEXT PRIMARY KEY);");
-    db.exec(readFileSync("migrations/0115_workforce_shift_leader.sql", "utf8"));
+    db.exec(readFileSync("migrations/0116_workforce_shift_leader.sql", "utf8"));
     const id = (n) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
     const [a,b,center,shift,user] = [1,2,3,4,5].map(id);
     db.prepare("INSERT INTO workforce_shift_templates(id) VALUES(?)").run(shift);
