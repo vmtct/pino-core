@@ -38,11 +38,29 @@ describe("PAP-617 center-bound founder reads", () => {
       await registry.query({ resource, limit: 5, filters: { code: "TEST" } });
       await registry.get(resource, termId);
       expect(sql).toHaveLength(2);
-      expect(sql[0]).toContain("t.center_id=?");
-      expect(sql[1]).toContain("t.center_id=?");
+      expect(sql[0]).toContain("center_id=?");
+      expect(sql[1]).toContain("center_id=?");
       expect(binds[0]).toEqual([centerA, "TEST", 6, 0]);
       expect(binds[1]).toEqual([centerA, termId]);
       expect(binds.flat()).not.toContain(centerB);
+    });
+  }
+});
+
+describe("PAP-617 additional center-bound resources", () => {
+  for (const resource of ["classes", "students", "subscriptions"] as const) {
+    it("restricts both query and get for " + resource, async () => {
+      const { db, binds, sql } = dbStub();
+      const registry = createFounderUniversalRead(db, centerA);
+      await registry.query({ resource, limit: 2 });
+      await registry.get(resource, termId);
+      expect(sql).toHaveLength(2);
+      expect(sql[0]).toContain("center_id=?");
+      expect(sql[1]).toContain("center_id=?");
+      expect(binds[0]).toContain(centerA);
+      expect(binds[1]).toContain(centerA);
+      expect(binds[0]).not.toContain(centerB);
+      expect(binds[1]).not.toContain(centerB);
     });
   }
 });
