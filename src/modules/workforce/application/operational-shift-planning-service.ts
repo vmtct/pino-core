@@ -313,7 +313,13 @@ export class WorkforceOperationalShiftPlanningService {
           shiftAssignmentId:assignmentId,roleType:role.roleType,targetType:role.targetType,targetId:role.targetId,
         },{type:"user",id:principal.userId},at)),
       ]),
-      ...(legacyRoles.some(role=>role.roleType==="SHIFT_LEADER")?[this.db.prepare(`INSERT INTO workforce_shift_leader_responsibilities(id,shift_assignment_id,center_id,shift_template_id,work_date,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,?,?,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(createCanonicalId<"shift_role_assignment">(Date.parse(at)+roleRecords.length+1),assignmentId,input.centerId,input.shiftTemplateId,input.workDate,principal.userId,at,at,at)]:[]),
+      ...(legacyRoles.some(role=>role.roleType==="SHIFT_LEADER")?(()=>{
+        const leaderId=createCanonicalId<"shift_role_assignment">(Date.parse(at)+roleRecords.length+1);
+        return [
+          this.db.prepare(`INSERT INTO workforce_shift_leader_responsibilities(id,shift_assignment_id,center_id,shift_template_id,work_date,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,?,?,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(leaderId,assignmentId,input.centerId,input.shiftTemplateId,input.workDate,principal.userId,at,at,at),
+          new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_SHIFT_LEADER_ASSIGNED","shift_role_assignment",leaderId,{shiftAssignmentId:assignmentId,centerId:input.centerId,shiftTemplateId:input.shiftTemplateId,workDate:input.workDate},{type:"user",id:principal.userId},at)),
+        ];
+      })():[]),
       ...runningClassRecords.flatMap(role=>[
         this.db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at)
           VALUES(?,?,?,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(role.id,role.shiftAssignmentId,role.roleType,role.runningClassId,principal.userId,at,at,at),
