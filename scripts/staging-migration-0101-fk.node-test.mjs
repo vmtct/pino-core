@@ -33,7 +33,7 @@ test('populated child rejects transactional rebuild and rolls back safely', () =
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });
 test('0101 must back up and detach referenced child before parent rebuild', () => {
-  const save = migration.indexOf('CREATE TEMP TABLE pap722_saved_loadouts AS SELECT * FROM pinoria_character_loadouts;');
+  const save = migration.indexOf('CREATE TABLE pap722_saved_loadouts AS SELECT * FROM pinoria_character_loadouts;');
   const childDrop = migration.indexOf('DROP TABLE pinoria_character_loadouts;', save);
   const parentDrop = migration.indexOf('DROP TABLE pinoria_characters;', childDrop);
   const restore = migration.indexOf('FROM pap722_saved_loadouts l');
