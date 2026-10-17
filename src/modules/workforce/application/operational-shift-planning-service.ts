@@ -243,7 +243,7 @@ export class WorkforceOperationalShiftPlanningService {
     const hasFrontDesk=legacyRoles.some(role=>role.roleType==="FRONT_DESK");
     const teacherCount=legacyRoles.filter(role=>role.roleType==="TEACHER").length;
     const legacyTeachingTime=input.coverageMode===undefined&&input.timeBasis==="TEACHING_SESSIONS";
-    if(legacyTeachingTime&&(hasFrontDesk||teacherCount===0)) invalid("Theo giờ lớp requires Teacher-only responsibility");
+    if(legacyTeachingTime&&teacherCount===0) invalid("Theo giờ lớp requires at least one Teacher responsibility");
     if(input.coverageMode&&input.timeBasis==="TEACHING_SESSIONS"&&input.coverageMode!=="CLASSROOM_TIME") invalid("Legacy teaching time basis conflicts with coverage mode");
     const template=await this.requireTemplate(input.centerId,input.shiftTemplateId);
     const governedWeekId=await this.resolvePlanningWeek(input.centerId,input.workDate,input.termWeekId??null);
