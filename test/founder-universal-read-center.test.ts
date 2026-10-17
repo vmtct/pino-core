@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createFounderUniversalRead } from "../src/modules/ai-data/application/founder-universal-read";
 
 const centerA = "77777777-7777-7777-7777-777777777777";
@@ -15,8 +15,8 @@ function dbStub() {
         bind(...args: unknown[]) {
           binds.push(args);
           return {
-            async all() { return { results: [] }; },
-            async first() { return null; },
+            all() { return Promise.resolve({ results: [] }); },
+            first() { return Promise.resolve(null); },
           };
         },
       };

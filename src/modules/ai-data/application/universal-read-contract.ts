@@ -23,7 +23,7 @@ export class UniversalReadRegistry {
     if (input.sort && !allowed.get(input.sort)?.sortable) throw new Error("UNIVERSAL_READ_SORT_DENIED");
     const page = await adapter.query(input);
     const selected = input.fields ?? descriptor.fields.map(field => field.name);
-    if (!Array.isArray(page.records) || page.records.length > (input.limit ?? 25)) throw new Error("UNIVERSAL_READ_ADAPTER_LIMIT_VIOLATION");
+    if (page.records.length > (input.limit ?? 25)) throw new Error("UNIVERSAL_READ_ADAPTER_LIMIT_VIOLATION");
     return { records: page.records.map(record => project(record, selected)), nextCursor: page.nextCursor };
   }
   async get(resource: ReadResource, id: string, include: readonly string[] = []): Promise<Readonly<Record<string, unknown>> | null> {

@@ -24,7 +24,6 @@ const specs = {
   },
 } as const;
 type Supported = keyof typeof specs;
-const types = new Set<ReadResource>(["operating_terms", "term_weeks"]);
 
 export function createFounderUniversalRead(db: D1Database, centerId: string): UniversalReadRegistry {
   if (!/^[0-9a-f-]{36}$/i.test(centerId)) throw new Error("UNIVERSAL_READ_CENTER_REQUIRED");
@@ -50,7 +49,7 @@ export function createFounderUniversalRead(db: D1Database, centerId: string): Un
     // This adapter is reachable ONLY through the authenticated FounderControlPlane.
     // Column and table names are static allowlists; caller values are bound.
     adapters[resource] = {
-      async describe() { return descriptor; },
+      describe() { return Promise.resolve(descriptor); },
       async query(input: ReadQuery): Promise<ReadPage> {
         if (input.cursor !== undefined && !/^[0-9]{1,7}$/.test(input.cursor)) throw new Error("UNIVERSAL_READ_INVALID_CURSOR");
         const offset = Number(input.cursor ?? 0);
