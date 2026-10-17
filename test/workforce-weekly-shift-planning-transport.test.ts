@@ -374,6 +374,22 @@ describe("private Workforce weekly planning transport", () => {
     }, principal);
     expect(second.status).toBe(201);
     expect(second.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
+    const firstId = (first.body as { data: { assignment: { id: string } } }).data.assignment.id;
+    const secondId = (second.body as { data: { assignment: { id: string } } }).data.assignment.id;
+    expect(firstId).not.toBe(secondId);
+    const weekly = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(weekly.status).toBe(200);
+    const roles = (weekly.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string }> } }).data.roleAssignments;
+    expect(roles.filter((role) => role.roleType === "SHIFT_LEADER" && [firstId, secondId].includes(role.shiftAssignmentId))).toHaveLength(2);
+    const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "assignment/cancel", idempotencyKey: `pap621-leader-cancel-${createCanonicalId()}`,
+      body: { assignmentId: firstId, reason: "Leader coverage adjustment" },
+    }, principal);
+    expect(cancelled.status).toBe(200);
+    const after = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(after.status).toBe(200);
+    const remaining = (after.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string }> } }).data.roleAssignments;
+    expect(remaining.some((role) => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === secondId)).toBe(true);
   });
   it("plans Teacher-only time from exact Session windows and reprojects reschedules", async () => {
     const planned = await executeWorkforcePlanningAsPrincipal(env, {
