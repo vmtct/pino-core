@@ -241,7 +241,6 @@ export class WorkforceOperationalShiftPlanningService {
     if(!roles.length) invalid("At least one operational role is required");
     const legacyRoles=roles.filter(isLegacyRole);
     const runningClassRoles=roles.filter(isRunningClassRole);
-    const hasFrontDesk=legacyRoles.some(role=>role.roleType==="FRONT_DESK");
     const teacherCount=legacyRoles.filter(role=>role.roleType==="TEACHER").length;
     const legacyTeachingTime=input.coverageMode===undefined&&input.timeBasis==="TEACHING_SESSIONS";
     if(legacyTeachingTime&&teacherCount===0) invalid("Theo giờ lớp requires at least one Teacher responsibility");
