@@ -211,15 +211,7 @@ async function executePlanningWithPrincipal(
       return { status: 200, body: { data: result }, requestId: context.requestId };
     }
 
-    const leaderTransfer = path.match(/^operational-assignment\/([0-9a-f-]{36})\/transfer-shift-leader$/);
-    if (leaderTransfer && method === "POST") {
-      const replay = await replayEvidence(request, input);
-      await operational.transferShiftLeader(context, principal,
-        parseCanonicalId<"shift_assignment">(leaderTransfer[1]!),
-        parseCanonicalId<"shift_assignment">(stringField(input.toAssignmentId)),
-        integerField(input.expectedVersion), stringField(input.reason), replay);
-      return { status: 200, body: { data: { transferred: true } }, requestId: context.requestId };
-    }
+
     if (path === "operational-assignment" && method === "POST") {
       const replay = await replayEvidence(request, input);
       const result = await operational.plan(context, principal, {

@@ -17,7 +17,6 @@ CREATE TABLE workforce_shift_leader_responsibilities (
  updated_at TEXT NOT NULL,
  CHECK((status='ACTIVE' AND cancelled_by_user_id IS NULL AND cancelled_at IS NULL AND cancellation_reason IS NULL) OR (status='CANCELLED' AND cancelled_by_user_id IS NOT NULL AND cancelled_at IS NOT NULL AND cancellation_reason IS NOT NULL))
 );
-CREATE UNIQUE INDEX idx_workforce_shift_leader_active_singleton ON workforce_shift_leader_responsibilities(center_id,shift_template_id,work_date) WHERE status='ACTIVE';
 CREATE UNIQUE INDEX idx_workforce_shift_leader_assignment_active ON workforce_shift_leader_responsibilities(shift_assignment_id) WHERE status='ACTIVE';
 CREATE TRIGGER workforce_shift_leader_context_insert BEFORE INSERT ON workforce_shift_leader_responsibilities BEGIN
  SELECT RAISE(ABORT,'WORKFORCE_SHIFT_LEADER_CONTEXT_INVALID') WHERE NOT EXISTS (SELECT 1 FROM workforce_shift_assignments a WHERE a.id=NEW.shift_assignment_id AND a.status='ACTIVE' AND a.center_id=NEW.center_id AND a.shift_template_id=NEW.shift_template_id AND a.work_date=NEW.work_date);
