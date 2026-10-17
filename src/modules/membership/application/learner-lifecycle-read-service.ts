@@ -44,41 +44,43 @@ export interface LearnerLifecycleProjection {
 export class LearnerLifecycleReadService {
   constructor(private readonly db: D1Database) {}
 
-  async directory(input: { query?: string; limit?: number; beforeStudentId?: CanonicalId<"student_profile">; centerId?: CanonicalId<"center"> } = {}): Promise<LearnerDirectoryItem[]> {
+  async directory(input: { query?: string; limit?: number; beforeStudentId?: CanonicalId<"student_profile">; centerId?: CanonicalId<"center">; centerIds?: readonly CanonicalId<"center">[] } = {}): Promise<LearnerDirectoryItem[]> {
     const query = (input.query ?? "").trim().toLowerCase();
     const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
     const beforeStudentId = input.beforeStudentId ?? null;
-    const centerId = input.centerId ?? null;
+    const centerIds = normalizeCenterIds(input.centerIds ?? (input.centerId ? [input.centerId] : null));
+    const centerFilter = centerIds ? ` AND EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id WHERE s.student_profile_id=student_profiles.id AND rc.center_id IN (${centerIds.map(() => "?").join(",")}))` : "";
     const rows = (await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version
       FROM student_profiles
-      WHERE status='ACTIVE'
-        AND (? IS NULL OR EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id WHERE s.student_profile_id=student_profiles.id AND rc.center_id=?))
+      WHERE status='ACTIVE'${centerFilter}
         AND (?='' OR lower(display_name) LIKE '%'||?||'%')
         AND (? IS NULL OR id < ?)
       ORDER BY id DESC LIMIT ?`)
-      .bind(centerId, centerId, query, query, beforeStudentId, beforeStudentId, limit).all<StudentRow>()).results;
+      .bind(...(centerIds ?? []), query, query, beforeStudentId, beforeStudentId, limit).all<StudentRow>()).results;
     if (!rows.length) return [];
     const ids = rows.map((row) => row.id);
     const houses = await this.houseMap(ids);
-    const paths = await this.activePathMap(ids, centerId);
+    const paths = await this.activePathMap(ids, centerIds);
     return rows.map((row) => this.directoryItem(row, houses.has(row.id), paths.get(row.id) ?? []));
   }
 
-  async lifecycle(studentId: CanonicalId<"student_profile">, effectiveAt = new Date().toISOString(), centerId: CanonicalId<"center"> | null = null): Promise<LearnerLifecycleProjection> {
-    const student = await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version FROM student_profiles WHERE id=? AND (? IS NULL OR EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id WHERE s.student_profile_id=student_profiles.id AND rc.center_id=?))`)
-      .bind(studentId,centerId,centerId).first<StudentRow>();
+  async lifecycle(studentId: CanonicalId<"student_profile">, effectiveAt = new Date().toISOString(), centerScope: CanonicalId<"center"> | readonly CanonicalId<"center">[] | null = null): Promise<LearnerLifecycleProjection> {
+    const centerIds = normalizeCenterIds(Array.isArray(centerScope) ? centerScope : centerScope ? [centerScope] : null);
+    const studentCenterFilter = centerIds ? ` AND EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id WHERE s.student_profile_id=student_profiles.id AND rc.center_id IN (${centerIds.map(() => "?").join(",")}))` : "";
+    const student = await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version FROM student_profiles WHERE id=?${studentCenterFilter}`)
+      .bind(studentId,...(centerIds ?? [])).first<StudentRow>();
     if (!student) notFound("Student Profile");
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
     const subscriptions = (await this.db.prepare(`SELECT s.id,s.student_profile_id,s.path_program_id,p.display_name path_display_name,s.lifecycle,s.service_starts_on,s.contractual_starts_on,s.contractual_ends_on,s.product_plan_id,s.term_weeks,s.weekly_session_commitment,s.predecessor_subscription_id,s.transition_kind,s.commercial_reference,s.completed_at,s.version,
       COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) historical_balance
-      FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.student_profile_id=? AND (? IS NULL OR EXISTS (SELECT 1 FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id WHERE e.subscription_id=s.id AND rc.center_id=?)) ORDER BY s.created_at DESC,s.id DESC`)
-      .bind(studentId,centerId,centerId).all<SubscriptionRow>()).results;
+      FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.student_profile_id=?${centerIds ? ` AND EXISTS (SELECT 1 FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id WHERE e.subscription_id=s.id AND rc.center_id IN (${centerIds.map(() => "?").join(",")}))` : ""} ORDER BY s.created_at DESC,s.id DESC`)
+      .bind(studentId,...(centerIds ?? [])).all<SubscriptionRow>()).results;
     const subscriptionIds = subscriptions.map((row) => row.id);
     const enrollments = subscriptionIds.length
       ? (await this.db.prepare(`SELECT e.id,e.subscription_id,e.running_class_id,rc.operational_name,e.effective_from_local_date,e.effective_until_exclusive_local_date,e.planned_entry_local_time,e.planned_duration_minutes,e.predecessor_enrollment_id,e.transition_kind,e.version
           FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id
-          WHERE e.subscription_id IN (${subscriptionIds.map(() => "?").join(",")}) AND (? IS NULL OR rc.center_id=?)
-          ORDER BY e.effective_from_local_date DESC,e.id DESC`).bind(...subscriptionIds,centerId,centerId).all<EnrollmentRow>()).results
+          WHERE e.subscription_id IN (${subscriptionIds.map(() => "?").join(",")})${centerIds ? ` AND rc.center_id IN (${centerIds.map(() => "?").join(",")})` : ""}
+          ORDER BY e.effective_from_local_date DESC,e.id DESC`).bind(...subscriptionIds,...(centerIds ?? [])).all<EnrollmentRow>()).results
       : [];
     const enrollmentMap = new Map<string, EnrollmentRow[]>();
     for (const row of enrollments) enrollmentMap.set(row.subscription_id, [...(enrollmentMap.get(row.subscription_id) ?? []), row]);
@@ -105,11 +107,11 @@ export class LearnerLifecycleReadService {
     return result;
   }
 
-  private async activePathMap(studentIds: string[], centerId: CanonicalId<"center"> | null = null): Promise<Map<string, LearnerDirectoryItem["activePaths"]>> {
+  private async activePathMap(studentIds: string[], centerIds: readonly CanonicalId<"center">[] | null = null): Promise<Map<string, LearnerDirectoryItem["activePaths"]>> {
     const result = new Map<string, LearnerDirectoryItem["activePaths"]>();
     for (let offset = 0; offset < studentIds.length; offset += 80) {
       const batch = studentIds.slice(offset, offset + 80);
-      const rows = (await this.db.prepare(`SELECT s.student_profile_id,s.path_program_id,p.display_name FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.lifecycle='ACTIVE' AND s.student_profile_id IN (${batch.map(() => "?").join(",")}) AND (? IS NULL OR EXISTS (SELECT 1 FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id WHERE e.subscription_id=s.id AND rc.center_id=?)) ORDER BY p.display_name`).bind(...batch, centerId, centerId).all<{ student_profile_id: string; path_program_id: string; display_name: string }>()).results;
+      const rows = (await this.db.prepare(`SELECT s.student_profile_id,s.path_program_id,p.display_name FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.lifecycle='ACTIVE' AND s.student_profile_id IN (${batch.map(() => "?").join(",")})${centerIds ? ` AND EXISTS (SELECT 1 FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id WHERE e.subscription_id=s.id AND rc.center_id IN (${centerIds.map(() => "?").join(",")}))` : ""} ORDER BY p.display_name`).bind(...batch, ...(centerIds ?? [])).all<{ student_profile_id: string; path_program_id: string; display_name: string }>()).results;
       for (const row of rows) result.set(row.student_profile_id, uniquePaths([...(result.get(row.student_profile_id) ?? []), { id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.display_name }]));
     }
     return result;
@@ -122,6 +124,11 @@ export class LearnerLifecycleReadService {
     return rows.map((row) => ({ relationshipId: parseCanonicalId<"guardian_relationship">(row.relationship_id), relationshipType: row.relationship_type, parent: { id: parseCanonicalId<"parent_user">(row.parent_user_id), displayName: row.parent_display_name, status: row.parent_status, contacts: contacts.filter((contact) => contact.parent_user_id === row.parent_user_id && contact.retired_at === null).map((contact) => ({ id: parseCanonicalId<"parent_contact_identifier">(contact.id), type: contact.identifier_type, value: contact.normalized_value, primary: contact.is_primary === 1, verifiedAt: contact.verified_at })) } }));
   }
 }
+function normalizeCenterIds(centerIds: readonly CanonicalId<"center">[] | null): CanonicalId<"center">[] | null {
+  if (centerIds === null) return null;
+  return [...new Set(centerIds)];
+}
+
 function mapSubscription(row: SubscriptionRow) {
   return {
     id: parseCanonicalId<"subscription">(row.id),
