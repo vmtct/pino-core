@@ -40,13 +40,13 @@ FROM pinoria_characters;
 -- Preserve learner loadouts before replacing their referenced character parent.
 -- D1 migration runner keeps foreign_keys=ON inside its transaction.
 
-CREATE TEMP TABLE pap722_saved_house_projection AS SELECT * FROM pinoria_house_projection_stream;
-CREATE TEMP TABLE pap722_saved_house_events AS SELECT * FROM pinoria_house_events;
+CREATE TABLE pap722_saved_house_projection AS SELECT * FROM pinoria_house_projection_stream;
+CREATE TABLE pap722_saved_house_events AS SELECT * FROM pinoria_house_events;
 DROP TABLE pinoria_house_projection_stream;
 DROP TABLE pinoria_house_events;
-CREATE TEMP TABLE pap722_saved_slots AS SELECT * FROM pinoria_character_loadout_slots;
+CREATE TABLE pap722_saved_slots AS SELECT * FROM pinoria_character_loadout_slots;
 DROP TABLE pinoria_character_loadout_slots;
-CREATE TEMP TABLE pap722_saved_loadouts AS SELECT * FROM pinoria_character_loadouts;
+CREATE TABLE pap722_saved_loadouts AS SELECT * FROM pinoria_character_loadouts;
 DROP TABLE pinoria_character_loadouts;
 DROP TABLE pinoria_characters;
 ALTER TABLE pinoria_characters_v0100 RENAME TO pinoria_characters;
@@ -411,7 +411,7 @@ INSERT INTO pinoria_tv_presentation_events_v0100(sequence,id,center_id,student_p
 SELECT sequence,id,center_id,student_profile_id,visit_id,NULL,event_kind,payload_json,created_at,claimed_at,completed_at
 FROM pinoria_tv_presentation_events;
 -- Preserve dependent materialization receipts before rebuilding the referenced TV event parent.
-CREATE TEMP TABLE pap722_saved_materialization_events AS SELECT * FROM pinoria_companion_materialization_events;
+CREATE TABLE pap722_saved_materialization_events AS SELECT * FROM pinoria_companion_materialization_events;
 DROP TABLE pinoria_companion_materialization_events;
 DROP TABLE pinoria_tv_presentation_events;
 ALTER TABLE pinoria_tv_presentation_events_v0100 RENAME TO pinoria_tv_presentation_events;
