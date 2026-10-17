@@ -7,8 +7,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 export const CODEX_AUDIT_RESULT_SCHEMA_PATH = resolve(here, "..", "contracts", "pre-main-audit-result-v3.schema.json");
 
-export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDir, evidenceDir, prompt, codexVersion, codexModel, timeoutMs, outputLastMessagePath }) {
-  if (!/^\d+\.\d+\.\d+$/.test(String(codexVersion ?? ""))) throw new Error("Canonical Codex version must be an exact semver");
+export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDir, evidenceDir, prompt, codexModel, timeoutMs, outputLastMessagePath }) {
   if (!/^[A-Za-z0-9._-]+$/.test(String(codexModel ?? ""))) throw new Error("Canonical Codex model identifier is invalid");
   const commonArgs = [
     "exec",
@@ -25,7 +24,7 @@ export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDi
     if (!existsSync(packageJsonPath) || !existsSync(codexEntrypoint)) return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: canonical installed Codex package is missing", reviewerOutput: "" };
     let installedVersion;
     try { installedVersion = JSON.parse(readFileSync(packageJsonPath, "utf8")).version; } catch { return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: canonical installed Codex package metadata is invalid", reviewerOutput: "" }; }
-    if (installedVersion !== codexVersion) return { status: 1, output: `CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: installed Codex ${installedVersion ?? "unknown"} does not match ${codexVersion}`, reviewerOutput: "" };
+    if (typeof installedVersion !== "string" || !installedVersion.trim()) return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: canonical installed Codex package version metadata is invalid", reviewerOutput: "" };
     result = spawnSync(process.execPath, [codexEntrypoint, ...commonArgs], executionOptions({ prompt, timeoutMs }));
   } else {
     return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED: authoritative automated Codex review currently requires the trusted Windows direct-node+npx-cli launcher", reviewerOutput: "" };

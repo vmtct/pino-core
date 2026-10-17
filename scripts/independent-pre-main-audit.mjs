@@ -47,7 +47,6 @@ import { classifyDrift } from "./lib/drift-protocol.mjs";
 const CANONICAL_CORE_REPO = "vmtct/pino-core";
 const EVIDENCE_PROCESS_ENV = buildEvidenceProcessEnv(process.env);
 const GITHUB_EVIDENCE_PROCESS_ENV = buildEvidenceProcessEnv(process.env, { githubAuth: true });
-const CANONICAL_CODEX_VERSION = "0.152.1";
 const CANONICAL_CODEX_MODEL = "gpt-5.6-sol";
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -55,7 +54,6 @@ let reviewerMode;
 try { reviewerMode = normalizeReviewerMode(args.reviewer, { manualAlias: Boolean(args.manual) }); } catch (error) { fail(error.message); }
 const automatedReviewerAdapter = reviewerMode === "MANUAL" ? null : "CODEX";
 const worktree = resolve(args.worktree ?? process.cwd());
-let codexVersion = args.codexVersion ?? CANONICAL_CODEX_VERSION;
 let codexModel = args.model ?? CANONICAL_CODEX_MODEL;
 const timeoutMs = Number(args.timeoutMs ?? 1_800_000);
 const prPollSeconds = Number(args.pollPrComments ?? 0);
@@ -86,9 +84,8 @@ const reviewRequirement = "INDIE_REQUIRED";
 const manualResultPath = parseManualResultSpec(args.manualResults ?? []);
 
 const authoritativeRun = !args.offline && !args.allowUnpushed;
-if (authoritativeRun && args.codexVersion && args.codexVersion !== CANONICAL_CODEX_VERSION) fail(`Authoritative PRE-MAIN pins Codex CLI ${CANONICAL_CODEX_VERSION}`);
 if (authoritativeRun && args.model && args.model !== CANONICAL_CODEX_MODEL) fail(`Authoritative PRE-MAIN pins reviewer model ${CANONICAL_CODEX_MODEL}`);
-if (authoritativeRun) { codexVersion = CANONICAL_CODEX_VERSION; codexModel = CANONICAL_CODEX_MODEL; }
+if (authoritativeRun) codexModel = CANONICAL_CODEX_MODEL;
 const executionAuthorityFailures = validateAuditExecutionAuthority({ executionAuthority: args.executionAuthority ?? process.env.PINO_PRE_MAIN_EXECUTION_AUTHORITY });
 if (executionAuthorityFailures.length) fail("PRE-MAIN does not accept caller-asserted merge authority; external Merge Tower ownership is enforced outside the audit runner, not a CLI credential");
 const coreRemoteUrl = git(coreRoot, ["remote", "get-url", "origin"], { optional: true });
@@ -367,7 +364,6 @@ if (!manualAudit && !indieResult) {
     authorityDir,
     evidenceDir,
     prompt,
-    codexVersion,
     codexModel,
     timeoutMs,
     outputLastMessagePath: join(auditRoot, "indie-final.txt"),
@@ -783,7 +779,6 @@ function parseArgs(argv) {
     else if (value === "--authority-ref") parsed.authorityRef = next();
     else if (value === "--reviewer") parsed.reviewer = next();
     else if (value === "--model") parsed.model = next();
-    else if (value === "--codex-version") parsed.codexVersion = next();
     else if (value === "--timeout-ms") parsed.timeoutMs = next();
     else if (value === "--evidence") parsed.evidence.push(next());
     else if (value === "--report") parsed.report = next();

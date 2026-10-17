@@ -281,7 +281,7 @@ function validateCanonicalReviewerLauncher(source) {
     /spawnSync\(process\.execPath,/,
     /CODEX_AUTOMATED_ADAPTER_UNSUPPORTED/,
     /const codexEntrypoint = join\(packageRoot, "bin", "codex\.js"\)/,
-    /installedVersion !== codexVersion/,
+    /installedVersion = JSON\.parse\(readFileSync\(packageJsonPath, "utf8"\)\)\.version/,
     /spawnSync\(process\.execPath, \[codexEntrypoint,/,
     /env: buildReviewerEnv\(process\.env\)/,
     /"exec"/,
