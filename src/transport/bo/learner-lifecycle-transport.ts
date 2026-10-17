@@ -51,19 +51,17 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   if(method==="POST"&&intakeVoid){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body);return ok(await new StudentIntakeService(db).voidIntake(context,{...replay,studentProfileId:id<"student_profile">(intakeVoid[1]!),expectedStudentVersion:integer(body.expectedStudentVersion,1),reason:string(body.reason)}));}
   const openStudioDirectory=path==="open-studio/learners";
   if(method==="GET"&&(path==="learners"||openStudioDirectory)){
-    const centerId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined,resource=centerId?{centerId}:{};
-    if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",resource);
-    await authorize(access,principal,"student.profile.view",resource);
-    await authorize(access,principal,"membership.subscription.view",resource);
-    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),...(body.beforeStudentId===undefined?{}:{beforeStudentId:id<"student_profile">(body.beforeStudentId)}),...(centerId?{centerId}:{})}));
+    const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
+    const centerIds=await learnerReadCenterIds(access,principal,explicitCenterId);
+    if(openStudioDirectory){if(explicitCenterId)await authorize(access,principal,"open_studio.manage",{centerId:explicitCenterId});else await requireScopedFeatureCenters(access,principal,"open_studio.manage",centerIds);}
+    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),...(body.beforeStudentId===undefined?{}:{beforeStudentId:id<"student_profile">(body.beforeStudentId)}),...(centerIds===null?{}:{centerIds})}));
   }
   const lifecycleMatch=/^(open-studio\/)?students\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
   if(method==="GET"&&lifecycleMatch){
-    const centerId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined,resource=centerId?{centerId}:{};
-    if(lifecycleMatch[1])await authorize(access,principal,"open_studio.manage",resource);
-    await authorize(access,principal,"student.profile.view",resource);
-    await authorize(access,principal,"membership.subscription.view",resource);
-    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerId));
+    const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
+    const centerIds=await learnerReadCenterIds(access,principal,explicitCenterId);
+    if(lifecycleMatch[1]){if(explicitCenterId)await authorize(access,principal,"open_studio.manage",{centerId:explicitCenterId});else await requireScopedFeatureCenters(access,principal,"open_studio.manage",centerIds);}
+    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerIds));
   }
   const pinoriaMatch=/^students\/([0-9a-f-]{36})\/pinoria$/.exec(path);
   if(method==="GET"&&pinoriaMatch){const studentId=id<"student_profile">(pinoriaMatch[1]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const summary=await new StudentPinoriaReadService(db).summary(studentId),feedCenter=summary.operationContext.openVisit?.centerId,feedAuthorized=feedCenter?await canAuthorize(access,principal,"pinoria.companion.feed",{centerId:feedCenter}):false;return ok({...summary,operationContext:{...summary.operationContext,feedAuthorized},companions:summary.companions.map(companion=>({...companion,actions:{feed:companion.actions.feed.available&&!feedAuthorized?{available:false as const,reason:"NOT_AUTHORIZED" as const}:companion.actions.feed}}))});}
@@ -125,6 +123,20 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   return null;
 }
 
+async function learnerReadCenterIds(access:AccessService,principal:AccessPrincipal,explicitCenterId?:CanonicalId<"center">):Promise<CanonicalId<"center">[]|null>{
+  if(explicitCenterId){await authorize(access,principal,"student.profile.view",{centerId:explicitCenterId});await authorize(access,principal,"membership.subscription.view",{centerId:explicitCenterId});return[explicitCenterId];}
+  const [studentScope,subscriptionScope]=await Promise.all([access.getAuthorizedBoFeatureCenterScope(principal,"student.profile.view"),access.getAuthorizedBoFeatureCenterScope(principal,"membership.subscription.view")]);
+  if(studentScope.global&&subscriptionScope.global)return null;
+  if(studentScope.global)return subscriptionScope.centerIds;
+  if(subscriptionScope.global)return studentScope.centerIds;
+  const subscriptionCenters=new Set(subscriptionScope.centerIds),centerIds=studentScope.centerIds.filter(centerId=>subscriptionCenters.has(centerId));
+  if(centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"This action is not permitted",category:"forbidden",httpStatus:403,details:{permissionKey:"student.profile.view+membership.subscription.view",reason:"SCOPE_MISMATCH"}});
+  return centerIds;
+}
+async function requireScopedFeatureCenters(access:AccessService,principal:AccessPrincipal,permissionKey:string,requiredCenterIds:readonly CanonicalId<"center">[]|null):Promise<void>{
+  if(requiredCenterIds===null){await authorize(access,principal,permissionKey,{});return;}
+  for(const centerId of requiredCenterIds)await authorize(access,principal,permissionKey,{centerId});
+}
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){const definition=getPermissionDefinition(permission);if(!definition||!isPermissionApplicableToSurface(definition,"BO"))forbiddenSurfacePermission();await access.authorizeSurface(principal,"BO",resource);await access.authorize(principal,permission,resource);}
 async function canAuthorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){try{await authorize(access,principal,permission,resource);return true;}catch(error){if(error instanceof DomainError&&error.httpStatus===403)return false;throw error;}}
 function ok(data:unknown):BoDispatchResult{return{status:200,body:{data}};}function created(data:unknown):BoDispatchResult{return{status:201,body:{data}};}

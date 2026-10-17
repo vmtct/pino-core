@@ -185,11 +185,17 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     ]);
     const directory=await call(manager,{method:"GET",path:"learners",resource:{centerId:centerA},body:{query:"center scoped learner",limit:10}});
     expect(directory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
+    const inferredDirectory=await call(manager,{method:"GET",path:"learners",body:{query:"center scoped learner",limit:10}});
+    expect(inferredDirectory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
     const openStudioDirectory=await call(openStudioManager,{method:"GET",path:"open-studio/learners",resource:{centerId:centerA},body:{query:"center scoped learner",limit:10}});
     expect(openStudioDirectory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
     expect((await call(openStudioManager,{method:"GET",path:"open-studio/learners",resource:{centerId:centerB},body:{query:"center scoped learner",limit:10}})).status).toBe(403);
     const lifecycle=await call(manager,{method:"GET",path:`students/${studentId}/lifecycle`,resource:{centerId:centerA}});
     expect(lifecycle.status).toBe(200);
+    const inferredLifecycle=await call(manager,{method:"GET",path:`students/${studentId}/lifecycle`});
+    expect(inferredLifecycle.status).toBe(200);
+    const inferredScoped=data<{subscriptions:Array<{subscription:{id:string;pathProgramId:string};enrollments:Array<{id:string;runningClassId:string}>}>}>(inferredLifecycle);
+    expect(inferredScoped.subscriptions).toHaveLength(1);expect(inferredScoped.subscriptions[0]?.subscription.id).toBe(subscriptionA);expect(JSON.stringify(inferredScoped)).not.toContain(subscriptionB);
     const scoped=data<{subscriptions:Array<{subscription:{id:string;pathProgramId:string};enrollments:Array<{id:string;runningClassId:string}>}>}>(lifecycle);
     expect(scoped.subscriptions).toHaveLength(1); expect(scoped.subscriptions[0]?.subscription.id).toBe(subscriptionA); expect(scoped.subscriptions[0]?.subscription.pathProgramId).toBe(pathA); expect(scoped.subscriptions[0]?.enrollments).toHaveLength(1); expect(scoped.subscriptions[0]?.enrollments[0]?.id).toBe(enrollmentA); expect(scoped.subscriptions[0]?.enrollments[0]?.runningClassId).toBe(classA);
     expect(JSON.stringify(scoped)).not.toContain(subscriptionB);expect(JSON.stringify(scoped)).not.toContain(enrollmentB);expect(JSON.stringify(scoped)).not.toContain(classB);
@@ -197,6 +203,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const otherStudent=await seedStudent("Other Center only"),otherSubscription=createCanonicalId<"subscription">(),otherMovement=createCanonicalId<"service_unit_movement">(),otherEnrollment=createCanonicalId<"enrollment">(),otherContinuity=createCanonicalId<"seat_continuity">();
     await db.batch([db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,created_at,updated_at,version) VALUES(?,?,?,'DRAFT','2026-09-01',1,?,?,1)`).bind(otherSubscription,otherStudent,pathB,at,at),db.prepare(`INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,created_at) VALUES(?,?,'PURCHASED',4,?)`).bind(otherMovement,otherSubscription,at),db.prepare(`UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=2 WHERE id=?`).bind(at,at,otherSubscription),db.prepare(`INSERT INTO enrollments(id,subscription_id,running_class_id,effective_from_local_date,seat_continuity_key,created_at,updated_at,version) VALUES(?,?,?,'2026-09-01',?,?,?,1)`).bind(otherEnrollment,otherSubscription,classB,otherContinuity,at,at)]);
     expect((await call(manager,{method:"GET",path:`students/${otherStudent}/lifecycle`,resource:{centerId:centerA}})).status).toBe(404);
+    expect((await call(manager,{method:"GET",path:`students/${otherStudent}/lifecycle`})).status).toBe(404);
   });
 
   it("pages the canonical Learner directory beyond 200 rows with descending keysets",async()=>{
