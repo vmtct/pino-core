@@ -14,7 +14,8 @@ const specs = {
 type Supported = keyof typeof specs;
 const types = new Set<ReadResource>(["operating_terms", "term_weeks"]);
 
-export function createFounderUniversalRead(db: D1Database): UniversalReadRegistry {
+export function createFounderUniversalRead(db: D1Database, centerId: string): UniversalReadRegistry {
+  if (!/^[0-9a-f-]{36}$/i.test(centerId)) throw new Error("UNIVERSAL_READ_CENTER_REQUIRED");
   const adapters: Partial<Record<ReadResource, AuthorizedReadAdapter>> = {};
   for (const resource of Object.keys(specs) as Supported[]) {
     const spec = specs[resource];
@@ -26,7 +27,7 @@ export function createFounderUniversalRead(db: D1Database): UniversalReadRegistr
     };
     const select = fields.map(name => columns[name] + ' AS "' + name + '"').join(", ");
     const base = resource === "operating_terms"
-      ? " FROM terms r"
+      ? " FROM terms r JOIN terms t ON t.id=r.id"
       : " FROM term_weeks r JOIN terms t ON t.id=r.term_id";
     // This adapter is reachable ONLY through the authenticated FounderControlPlane.
     // Column and table names are static allowlists; caller values are bound.
@@ -39,8 +40,9 @@ export function createFounderUniversalRead(db: D1Database): UniversalReadRegistr
         const limit = input.limit ?? 25;
         const filters = Object.entries(input.filters ?? {});
         if (filters.length > 8) throw new Error("UNIVERSAL_READ_TOO_MANY_FILTERS");
-        const where = filters.map(([key]) => 'r.' + columns[key] + '=?');
-        const params = filters.map(([, value]) => value);
+        const where = ["t.center_id=?"];
+        where.push(...filters.map(([key]) => 'r.' + columns[key] + '=?'));
+        const params = [centerId, ...filters.map(([, value]) => value)];
         const sort = input.sort ? columns[input.sort] : spec.order;
         const sql = "SELECT " + select.replaceAll(/(^|, )/g, "$1r.") + base +
           (where.length ? " WHERE " + where.join(" AND ") : "") +
@@ -51,8 +53,8 @@ export function createFounderUniversalRead(db: D1Database): UniversalReadRegistr
       },
       async get(id: string): Promise<Row | null> {
         if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("UNIVERSAL_READ_INVALID_ID");
-        const sql = "SELECT " + select.replaceAll(/(^|, )/g, "$1r.") + base + " WHERE r.id=? LIMIT 1";
-        return await db.prepare(sql).bind(id).first<Row>();
+        const sql = "SELECT " + select.replaceAll(/(^|, )/g, "$1r.") + base + " WHERE t.center_id=? AND r.id=? LIMIT 1";
+        return await db.prepare(sql).bind(centerId,id).first<Row>();
       },
     };
   }

@@ -31,8 +31,8 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
     const aiData=new AiDataChangeSetService(env.DB),aiSnapshot=new AiDataSnapshotService(env.DB);
     if(method==="POST"&&path==="ai/read"){
-      exactKeys(body,["operation","resource","id","fields","filters","sort","limit","cursor","include"]);
-      const registry=createFounderUniversalRead(env.DB);
+      exactKeys(body,["operation","resource","id","fields","filters","sort","limit","cursor","include","centerId"]);
+      const registry=createFounderUniversalRead(env.DB,requiredString(body.centerId));
       const resource=requiredString(body.resource) as import("../../modules/ai-data/application/universal-read-contract").ReadResource;
       if(body.operation==="describe")return ok(await registry.describe(resource),context.requestId);
       if(body.operation==="query")return ok(await registry.query({resource,...(body.fields!==undefined?{fields:body.fields as string[]}:{}),...(body.filters!==undefined?{filters:body.filters as Record<string,string|number|boolean>}:{}),...(body.sort!==undefined?{sort:body.sort as string}:{}),...(body.limit!==undefined?{limit:body.limit as number}:{}),...(body.cursor!==undefined?{cursor:body.cursor as string}:{})}),context.requestId);
