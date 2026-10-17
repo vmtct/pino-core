@@ -351,6 +351,15 @@ describe("private Workforce weekly planning transport", () => {
     });
   });
 
+  it("PAP621 accepts Shift Leader as a standalone operational role", async () => {
+    const result = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment",
+      idempotencyKey: `pap621-shift-leader-${createCanonicalId()}`,
+      body: { staffMemberId: timeBasisStaffId, centerId, workDate: "2026-10-07", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
+    }, principal);
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
+  });
   it("plans Teacher-only time from exact Session windows and reprojects reschedules", async () => {
     const planned = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",

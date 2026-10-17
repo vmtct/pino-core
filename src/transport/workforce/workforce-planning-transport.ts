@@ -407,6 +407,7 @@ function operationalRoles(value: unknown): OperationalRolePlan[] {
   return value.map((raw) => {
     const item = objectBody(raw);
     if (item.roleType === "FRONT_DESK") return { roleType: "FRONT_DESK" };
+    if (item.roleType === "SHIFT_LEADER") return { roleType: "SHIFT_LEADER" };
     if (item.roleType === "TEACHING_ASSISTANT") {
       return { roleType: "TEACHING_ASSISTANT", runningClassId: parseCanonicalId<"running_class">(stringField(item.runningClassId)) };
     }
