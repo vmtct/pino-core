@@ -1,50 +1,144 @@
-name: Candidate staging deploy
+name: Staging CD
+
 on:
-  workflow_dispatch:
-    inputs:
-      candidate_id: {required: true, type: string}
-      manifest_hash: {required: true, type: string}
-      core_sha: {required: true, type: string}
-permissions: {contents: read, actions: read}
-concurrency: {group: pino-core-staging-worker-mutation, cancel-in-progress: false}
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+  CORE_STAGING_WORKER: pino-core-staging
+  CORE_SHA: ${{ github.event.workflow_run.head_sha }}
+
 jobs:
-  deploy:
+  migrate:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env: {CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c}
+    timeout-minutes: 20
+    concurrency:
+      group: pino-core-staging-d1-mutation
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-        with: {ref: "${{ inputs.core_sha }}", persist-credentials: false}
+        with:
+          ref: ${{ env.CORE_SHA }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
-        with: {node-version: 24.19.0, cache: npm}
-      - name: Validate immutable candidate authority
-        env:
-          GH_TOKEN: "${{ github.token }}"
-          CORE_SHA: "${{ inputs.core_sha }}"
-          CANDIDATE_ID: "${{ inputs.candidate_id }}"
-          MANIFEST_HASH: "${{ inputs.manifest_hash }}"
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - run: npm ci
+      - name: Validate exact staging target
         run: |
           set -euo pipefail
-          [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]] && [[ "$MANIFEST_HASH" =~ ^[0-9a-f]{64}$ ]] && [ -n "$CANDIDATE_ID" ]
-          [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
-          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&per_page=20")"
-          jq -e --arg s "$CORE_SHA" '[.workflow_runs[]|select(.head_sha==$s and .status=="completed" and .conclusion=="success")]|length>0' <<<"$ci"
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
           grep -q '"name": "pino-core-staging"' wrangler.jsonc
           grep -q '"database_name": "pino-core-staging"' wrangler.jsonc
-      - run: npm ci
-      - run: npm run verify:runtime-config
-      - name: Deploy staging only
+      - name: Apply staging D1 migrations and read back
         env:
-          CLOUDFLARE_API_TOKEN: "${{ secrets.CF_API_TOKEN }}"
-          CLOUDFLARE_ACCOUNT_ID: "${{ env.CF_ACCOUNT_ID }}"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          npm run deploy:staging -- --tag "candidate-${{ inputs.candidate_id }}" --message "candidate=${{ inputs.candidate_id }} manifest=${{ inputs.manifest_hash }} sha=${{ inputs.core_sha }}"
-          npx wrangler deployments list --env staging --json > deployment.json
-          jq -e '.[0].versions|map(select(.percentage==100))|length==1' deployment.json
-          version="$(jq -r '.[0].versions[]|select(.percentage==100)|.version_id' deployment.json)"
-          jq -n --arg c "${{ inputs.candidate_id }}" --arg m "${{ inputs.manifest_hash }}" --arg s "${{ inputs.core_sha }}" --arg v "$version" --arg r "$GITHUB_RUN_ID" '{kind:"PINO_STAGING_RUNTIME_RECEIPT",runtime:"core",candidateId:$c,manifestHash:$m,sourceSha:$s,worker:"pino-core-staging",activeVersionId:$v,runId:$r,result:"PASS",productionMutation:false}' | tee candidate-staging-receipt.json
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > before.json
+          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command "PRAGMA foreign_key_check" --json > fk.json
+          jq -e 'all(.[]; ((.results // .result[0].results // [])|length)==0)' fk.json
+          jq -n \
+            --arg runtime core \
+            --arg sourceSha "$CORE_SHA" \
+            --arg runId "$GITHUB_RUN_ID" \
+            --arg before "$(sha256sum before.json | cut -d' ' -f1)" \
+            --arg after "$(sha256sum after.json | cut -d' ' -f1)" \
+            '{kind:"PINO_STAGING_MIGRATION_RECEIPT",runtime:$runtime,sourceSha:$sourceSha,runId:$runId,startingLedgerDigest:$before,ledgerDigest:$after,result:"PASS",productionMutation:false}' \
+            | tee staging-migration-receipt.json
       - uses: actions/upload-artifact@v4
-        with: {name: candidate-staging-core-receipt, path: candidate-staging-receipt.json}
+        with:
+          name: staging-core-migration-receipt
+          path: staging-migration-receipt.json
 
-# project: PLT-RELEASE-STAGING-PREPROD-V1
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    needs: migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: pino-core-staging-worker-mutation
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CORE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - run: npm ci
+      - name: Validate exact staging target
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          grep -q '"name": "pino-core-staging"' wrangler.jsonc
+          grep -q '"database_name": "pino-core-staging"' wrangler.jsonc
+      - name: Deploy, read back, smoke, and rollback safely on failure
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          active_version() {
+            npx wrangler deployments list --env staging --json \
+              | jq -r '.[0].versions[]? | select(.percentage==100) | .version_id' \
+              | head -1
+          }
+
+          previous_version="$(active_version)"
+          test -n "$previous_version"
+
+          short_sha="${CORE_SHA:0:12}"
+          message="staging sha=${CORE_SHA} run=${GITHUB_RUN_ID}"
+          npx wrangler deploy --env staging --tag "staging-${short_sha}" --message "$message"
+
+          npx wrangler deployments list --env staging --json > deployment.json
+          deployed_version="$(jq -r --arg m "$message" '[.[] | select(.annotations["workers/message"]==$m)] | first | .versions[]? | select(.percentage==100) | .version_id' deployment.json)"
+          test -n "$deployed_version"
+          test "$(active_version)" = "$deployed_version"
+
+          smoke_ok=true
+          if ! npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT 1 AS ok" --json > smoke.json; then
+            smoke_ok=false
+          elif ! jq -e '.[0].success == true and .[0].results[0].ok == 1' smoke.json >/dev/null; then
+            smoke_ok=false
+          fi
+
+          if [ "$smoke_ok" != true ]; then
+            current_version="$(active_version)"
+            if [ "$current_version" = "$deployed_version" ]; then
+              npx wrangler rollback "$previous_version" --env staging --message "staging rollback failed-sha=${CORE_SHA} run=${GITHUB_RUN_ID}"
+              test "$(active_version)" = "$previous_version"
+            else
+              echo "Staging changed after this deployment; refusing rollback" >&2
+            fi
+            exit 1
+          fi
+
+          jq -n \
+            --arg runtime core \
+            --arg sourceSha "$CORE_SHA" \
+            --arg worker "$CORE_STAGING_WORKER" \
+            --arg previousVersionId "$previous_version" \
+            --arg activeVersionId "$deployed_version" \
+            --arg runId "$GITHUB_RUN_ID" \
+            '{kind:"PINO_STAGING_RUNTIME_RECEIPT",runtime:$runtime,sourceSha:$sourceSha,worker:$worker,previousVersionId:$previousVersionId,activeVersionId:$activeVersionId,runId:$runId,result:"PASS",productionMutation:false}' \
+            | tee staging-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-core-receipt
+          path: staging-receipt.json

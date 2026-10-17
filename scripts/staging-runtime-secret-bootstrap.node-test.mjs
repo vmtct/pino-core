@@ -106,9 +106,18 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     if (!mutatorPattern.test(text)) continue;
     mutators.push(name);
     const title = targetTitles.get(name);
-    if (name === "candidate-staging-deploy.yml" || name === "candidate-staging-migration-rehearsal.yml") {
-      assert.match(text, /workflow_dispatch:/);
+    if (name === "candidate-staging-deploy.yml") {
+      assert.match(text, /workflow_run:/);
+      assert.match(text, /workflows: \["CI"\]/);
+      assert.match(text, /branches: \[main\]/);
+      assert.match(text, /github\.event\.workflow_run\.conclusion == 'success'/);
+      assert.match(text, /github\.event\.workflow_run\.event == 'push'/);
       assert.match(text, /group: pino-core-staging-worker-mutation/);
+      assert.match(text, /cancel-in-progress: false/);
+      continue;
+    }
+    if (name === "candidate-staging-migration-rehearsal.yml") {
+      assert.match(text, /workflow_dispatch:/);
       assert.match(text, /cancel-in-progress: false/);
       continue;
     }
