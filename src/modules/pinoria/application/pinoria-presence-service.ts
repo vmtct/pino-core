@@ -1,7 +1,7 @@
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
-import type { PinoriaPresenceActor, PinoriaPresenceActorType, PinoriaPresenceSnapshot, PinoriaPresenceSourceType } from "../domain/pinoria-presence";
+import type { PinoriaPresenceActor, PinoriaPresenceActorType, PinoriaPresenceExperience, PinoriaPresenceSnapshot, PinoriaPresenceSourceType } from "../domain/pinoria-presence";
 import type { PinoriaSelfId } from "../domain/pinoria-self";
 
 interface SourceRow {
@@ -18,6 +18,7 @@ interface SourceRow {
   loadout_slots_json: string | null;
   ward_render_variants_json: string | null;
   ward_active_sets_json: string | null;
+  experience_json: string | null;
 }
 interface StreamRow {
   sequence: number;
@@ -151,6 +152,88 @@ export class PinoriaPresenceService {
         FROM pinoria_ward_sets ws
         WHERE ws.status='ACTIVE' AND ws.webm_asset_key IS NOT NULL
           AND EXISTS(SELECT 1 FROM pinoria_ward_set_members wm WHERE wm.set_id=ws.id)
+      ), learner_path_context AS (
+        SELECT v.id visit_id,
+          COALESCE(
+            (SELECT json_object('id',p.id,'code',p.code,'displayName',p.display_name)
+             FROM registrations r
+             JOIN sessions x ON x.id=r.session_id
+             JOIN path_programs p ON p.id=x.path_program_id
+             WHERE r.id=v.source_registration_id AND r.resolved_student_profile_id=v.student_profile_id AND x.center_id=v.center_id
+             LIMIT 1),
+            CASE WHEN (SELECT count(DISTINCT s.path_program_id) FROM subscriptions s WHERE s.student_profile_id=v.student_profile_id AND s.lifecycle='ACTIVE')=1
+              THEN (SELECT json_object('id',p.id,'code',p.code,'displayName',p.display_name)
+                    FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id
+                    WHERE s.student_profile_id=v.student_profile_id AND s.lifecycle='ACTIVE'
+                    ORDER BY s.activated_at DESC,s.id LIMIT 1)
+              ELSE NULL END
+          ) path_json
+        FROM student_visits v WHERE v.checked_out_at IS NULL
+      ), learner_class_context AS (
+        SELECT v.id visit_id,
+          COALESCE(
+            (SELECT json_object(
+              'runningClass',json_object('id',rc.id,'operationalName',rc.operational_name),
+              'learningSpace',json_object('id',ls.id,'code',ls.code,'displayName',ls.display_name)
+            )
+             FROM registrations r
+             JOIN sessions x ON x.id=r.session_id
+             JOIN running_classes rc ON rc.id=x.running_class_id
+             JOIN learning_spaces ls ON ls.id=rc.learning_space_id
+             WHERE r.id=v.source_registration_id AND r.resolved_student_profile_id=v.student_profile_id AND x.center_id=v.center_id
+             LIMIT 1),
+            CASE WHEN (
+              SELECT count(DISTINCT e.running_class_id)
+              FROM subscriptions s
+              JOIN enrollments e ON e.subscription_id=s.id
+              JOIN running_classes rc ON rc.id=e.running_class_id
+              JOIN learning_spaces ls ON ls.id=rc.learning_space_id
+              WHERE s.student_profile_id=v.student_profile_id AND s.lifecycle='ACTIVE'
+                AND e.ended_at IS NULL
+                AND e.effective_from_local_date<=date(v.checked_in_at)
+                AND (e.effective_until_exclusive_local_date IS NULL OR date(v.checked_in_at)<e.effective_until_exclusive_local_date)
+                AND rc.center_id=v.center_id AND rc.status='ACTIVE' AND ls.status='ACTIVE'
+            )=1 THEN (
+              SELECT json_object(
+                'runningClass',json_object('id',rc.id,'operationalName',rc.operational_name),
+                'learningSpace',json_object('id',ls.id,'code',ls.code,'displayName',ls.display_name)
+              )
+              FROM subscriptions s
+              JOIN enrollments e ON e.subscription_id=s.id
+              JOIN running_classes rc ON rc.id=e.running_class_id
+              JOIN learning_spaces ls ON ls.id=rc.learning_space_id
+              WHERE s.student_profile_id=v.student_profile_id AND s.lifecycle='ACTIVE'
+                AND e.ended_at IS NULL
+                AND e.effective_from_local_date<=date(v.checked_in_at)
+                AND (e.effective_until_exclusive_local_date IS NULL OR date(v.checked_in_at)<e.effective_until_exclusive_local_date)
+                AND rc.center_id=v.center_id AND rc.status='ACTIVE' AND ls.status='ACTIVE'
+              ORDER BY e.effective_from_local_date DESC,e.id LIMIT 1
+            ) ELSE NULL END
+          ) context_json
+        FROM student_visits v WHERE v.checked_out_at IS NULL
+      ), learner_companion_context AS (
+        SELECT v.id visit_id,
+          CASE WHEN (
+            SELECT count(*) FROM pinoria_companions c
+            JOIN pinoria_companion_species s ON s.id=c.species_id AND s.status='ACTIVE'
+            JOIN pinoria_companion_progression p ON p.companion_id=c.id
+            WHERE c.student_profile_id=v.student_profile_id AND c.status='ACTIVE'
+          )=1 THEN (
+            SELECT json_object(
+              'id',c.id,
+              'species',json_object(
+                'id',s.id,'key',s.species_key,'displayName',s.display_name,
+                'assetKey',s.companion_asset_key,'presentationProfileKey',s.presentation_profile_key
+              ),
+              'materializationLevel',p.materialization_level,'state',p.state,'stageFeedCount',p.stage_feed_count
+            )
+            FROM pinoria_companions c
+            JOIN pinoria_companion_species s ON s.id=c.species_id AND s.status='ACTIVE'
+            JOIN pinoria_companion_progression p ON p.companion_id=c.id
+            WHERE c.student_profile_id=v.student_profile_id AND c.status='ACTIVE'
+            ORDER BY c.acquired_at,c.id LIMIT 1
+          ) ELSE NULL END companion_json
+        FROM student_visits v WHERE v.checked_out_at IS NULL
       ), active_sources AS (
         SELECT ps.id pinoria_self_id,'LEARNER' actor_type,'STUDENT_VISIT' source_type,v.id source_id,v.checked_in_at opened_at,
           s.display_name,c.id character_id,c.config_json,l.version loadout_version,
@@ -163,13 +246,28 @@ export class PinoriaPresenceService {
           JOIN pinoria_wearable_variants wv ON wv.id=rls.variant_id AND wv.status='ACTIVE'
           JOIN pinoria_wearable_items wi ON wi.id=wv.wearable_id AND wi.status='ACTIVE'
           WHERE rls.character_id=c.id),'[]') ward_render_variants_json,
-          (SELECT payload FROM ward_set_catalog) ward_active_sets_json
+          (SELECT payload FROM ward_set_catalog) ward_active_sets_json,
+          json_object(
+            'schemaVersion',1,
+            'studentProfileId',v.student_profile_id,
+            'path',CASE WHEN lp.path_json IS NULL THEN NULL ELSE json(lp.path_json) END,
+            'runningClass',CASE WHEN lc.context_json IS NULL THEN NULL ELSE json_extract(lc.context_json,'$.runningClass') END,
+            'learningSpace',CASE WHEN lc.context_json IS NULL THEN NULL ELSE json_extract(lc.context_json,'$.learningSpace') END,
+            'companion',CASE WHEN lco.companion_json IS NULL THEN NULL ELSE json(lco.companion_json) END,
+            'resources',json_object(
+              'plsBalance',COALESCE((SELECT SUM(CAST(json_extract(cr.result_json,'$.amount') AS INTEGER)) FROM command_receipts cr WHERE cr.command_scope='pinoria.pls.toppi_practice.v1' AND cr.subject_id=v.student_profile_id),0),
+              'fruitBalance',COALESCE((SELECT rw.balance FROM pinoria_resource_wallets rw WHERE rw.student_profile_id=v.student_profile_id AND rw.resource_type='FRUIT'),0)
+            )
+          ) experience_json
         FROM student_visits v
         JOIN person_student_profile_links pl ON pl.student_profile_id=v.student_profile_id
         JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
         JOIN student_profiles s ON s.id=v.student_profile_id
         LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
         LEFT JOIN pinoria_character_loadouts l ON l.character_id=c.id
+        LEFT JOIN learner_path_context lp ON lp.visit_id=v.id
+        LEFT JOIN learner_class_context lc ON lc.visit_id=v.id
+        LEFT JOIN learner_companion_context lco ON lco.visit_id=v.id
         WHERE v.center_id=? AND v.checked_out_at IS NULL
         UNION ALL
         SELECT ps.id pinoria_self_id,'STAFF' actor_type,'TIMEKEEPING_SESSION' source_type,t.id source_id,t.check_in_at opened_at,
@@ -183,7 +281,8 @@ export class PinoriaPresenceService {
           JOIN pinoria_wearable_variants wv ON wv.id=rls.variant_id AND wv.status='ACTIVE'
           JOIN pinoria_wearable_items wi ON wi.id=wv.wearable_id AND wi.status='ACTIVE'
           WHERE rls.character_id=c.id),'[]') ward_render_variants_json,
-          (SELECT payload FROM ward_set_catalog) ward_active_sets_json
+          (SELECT payload FROM ward_set_catalog) ward_active_sets_json,
+          NULL experience_json
         FROM workforce_timekeeping_sessions t
         JOIN person_staff_member_links pl ON pl.staff_member_id=t.staff_member_id
         JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
@@ -204,6 +303,7 @@ export class PinoriaPresenceService {
       if (!row.actor_type || !row.source_type || !row.source_id || !row.opened_at || row.display_name === null || row.loadout_slots_json === null || row.ward_render_variants_json === null || row.ward_active_sets_json === null) invalid("Presence snapshot source is incomplete");
       const pinoriaSelfId = parseCanonicalId<"pinoria_self">(row.pinoria_self_id);
       const source = { actorType: row.actor_type, sourceType: row.source_type, sourceId: parseCanonicalId(row.source_id), openedAt: row.opened_at };
+      const experience = row.experience_json ? parseExperience(row.experience_json) : null;
       const existing = actors.get(row.pinoria_self_id);
       if (!existing) {
         actors.set(row.pinoria_self_id, {
@@ -214,6 +314,7 @@ export class PinoriaPresenceService {
           character: row.config_json ? parseJson(row.config_json) : null,
           loadout: row.character_id ? { version: row.loadout_version ?? 0, slots: parseLoadoutSlots(row.loadout_slots_json) } : null,
           wardRender: row.character_id ? parseWardRender(row.ward_render_variants_json, row.ward_active_sets_json ?? "[]") : null,
+          experience,
           sources: [source],
         });
         continue;
@@ -222,6 +323,10 @@ export class PinoriaPresenceService {
       if (row.actor_type === "STAFF") {
         existing.actorType = "STAFF";
         existing.displayName = row.display_name;
+      }
+      if (experience) {
+        if (existing.experience && existing.experience.studentProfileId !== experience.studentProfileId) invalid("Presence learner context conflicts across sources");
+        existing.experience = experience;
       }
       if (!existing.characterId && row.character_id) {
         existing.characterId = parseCanonicalId<"pinoria_character">(row.character_id);
@@ -232,7 +337,6 @@ export class PinoriaPresenceService {
     }
     return { centerId, cursor, actors: [...actors.values()] };
   }
-
   async events(centerId: CanonicalId<"center">, after: number, limit = 100) {
     if (!Number.isSafeInteger(after) || after < 0) invalid("Presence cursor is invalid");
     const bounded = Math.min(Math.max(limit, 1), 200);
@@ -313,7 +417,74 @@ function presenceEvent(row: StreamRow) {
 }
 function requiredMutation(value: CanonicalId<"workforce_mutation"> | undefined): CanonicalId<"workforce_mutation"> { if (!value) invalid("Close mutation is required for Staff departure"); return value; }
 function parseJson(value: string): unknown { return JSON.parse(value) as unknown; }
-function parseLoadoutSlots(value: string): Record<string, CanonicalId<"pinoria_wearable_variant">> {
+function parseExperience(value: string): PinoriaPresenceExperience {
+  const raw = parseJson(value);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid("Presence learner experience projection is invalid");
+  const row = raw as Record<string, unknown>;
+  if (row.schemaVersion !== 1 || typeof row.studentProfileId !== "string") invalid("Presence learner experience projection is invalid");
+  const resources = requiredObject(row.resources, "Presence learner resource projection is invalid");
+  const plsBalance = resourceBalance(resources.plsBalance);
+  const fruitBalance = resourceBalance(resources.fruitBalance);
+  return {
+    schemaVersion: 1,
+    studentProfileId: parseCanonicalId<"student_profile">(row.studentProfileId),
+    path: parsePathContext(row.path),
+    runningClass: parseRunningClassContext(row.runningClass),
+    learningSpace: parseLearningSpaceContext(row.learningSpace),
+    companion: parseCompanionContext(row.companion),
+    resources: { plsBalance, fruitBalance },
+  };
+}
+function parsePathContext(value: unknown): PinoriaPresenceExperience["path"] {
+  if (value === null) return null;
+  const row = requiredObject(value, "Presence learner Path projection is invalid");
+  if (typeof row.id !== "string" || typeof row.code !== "string" || typeof row.displayName !== "string" || !row.code.trim() || !row.displayName.trim()) invalid("Presence learner Path projection is invalid");
+  return { id: parseCanonicalId<"path_program">(row.id), code: row.code, displayName: row.displayName };
+}
+function parseRunningClassContext(value: unknown): PinoriaPresenceExperience["runningClass"] {
+  if (value === null) return null;
+  const row = requiredObject(value, "Presence learner Running Class projection is invalid");
+  if (typeof row.id !== "string" || typeof row.operationalName !== "string" || !row.operationalName.trim()) invalid("Presence learner Running Class projection is invalid");
+  return { id: parseCanonicalId<"running_class">(row.id), operationalName: row.operationalName };
+}
+function parseLearningSpaceContext(value: unknown): PinoriaPresenceExperience["learningSpace"] {
+  if (value === null) return null;
+  const row = requiredObject(value, "Presence learner Learning Space projection is invalid");
+  if (typeof row.id !== "string" || typeof row.code !== "string" || typeof row.displayName !== "string" || !row.code.trim() || !row.displayName.trim()) invalid("Presence learner Learning Space projection is invalid");
+  return { id: parseCanonicalId<"learning_space">(row.id), code: row.code, displayName: row.displayName };
+}
+function parseCompanionContext(value: unknown): PinoriaPresenceExperience["companion"] {
+  if (value === null) return null;
+  const row = requiredObject(value, "Presence learner Companion projection is invalid");
+  const species = requiredObject(row.species, "Presence learner Companion projection is invalid");
+  if (
+    typeof row.id !== "string" || typeof species.id !== "string" || typeof species.key !== "string" || typeof species.displayName !== "string" ||
+    typeof species.assetKey !== "string" || typeof species.presentationProfileKey !== "string" || !species.key.trim() || !species.displayName.trim() || !species.assetKey.trim() || !species.presentationProfileKey.trim() ||
+    !Number.isSafeInteger(row.materializationLevel) || Number(row.materializationLevel) < 1 ||
+    (row.state !== "GROWING" && row.state !== "READY_FOR_RITUAL") || !Number.isSafeInteger(row.stageFeedCount) || Number(row.stageFeedCount) < 0
+  ) invalid("Presence learner Companion projection is invalid");
+  return {
+    id: parseCanonicalId<"pinoria_companion">(row.id),
+    species: {
+      id: parseCanonicalId<"pinoria_companion_species">(species.id),
+      key: species.key,
+      displayName: species.displayName,
+      assetKey: species.assetKey,
+      presentationProfileKey: species.presentationProfileKey,
+    },
+    materializationLevel: Number(row.materializationLevel),
+    state: row.state,
+    stageFeedCount: Number(row.stageFeedCount),
+  };
+}
+function requiredObject(value: unknown, message: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid(message);
+  return value as Record<string, unknown>;
+}
+function resourceBalance(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 0) invalid("Presence learner resource projection is invalid");
+  return Number(value);
+}function parseLoadoutSlots(value: string): Record<string, CanonicalId<"pinoria_wearable_variant">> {
   const parsed = parseJson(value);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) invalid("Presence loadout projection is invalid");
   const result: Record<string, CanonicalId<"pinoria_wearable_variant">> = {};

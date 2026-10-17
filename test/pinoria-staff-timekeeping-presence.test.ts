@@ -94,7 +94,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const projection = new PinoriaPresenceService(db);
     const snapshot = await projection.snapshot(centerId);
     const actor = snapshot.actors.find((item) => item.sources.some((source) => source.sourceId === checkedIn.id));
-    expect(actor).toMatchObject({ actorType: "STAFF", characterId: null });
+    expect(actor).toMatchObject({ actorType: "STAFF", characterId: null, experience: null });
     expect(actor?.sources).toEqual([{ actorType: "STAFF", sourceType: "TIMEKEEPING_SESSION", sourceId: checkedIn.id, openedAt: checkedIn.checkInAt }]);
     const arrival = await projection.events(centerId, 0, 200);
     const ownArrival = arrival.events.filter((item) => item.kind === "PRESENCE_EVENT" && item.sourceId === checkedIn.id);
@@ -183,6 +183,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const actor = dual.actors.find((item) => item.sources.some((source) => source.sourceId === staffSession.id));
     expect(actor?.actorType).toBe("STAFF");
     expect(new Set(actor?.sources.map((source) => source.sourceType))).toEqual(new Set(["STUDENT_VISIT", "TIMEKEEPING_SESSION"]));
+    expect(actor?.experience?.studentProfileId).toBe(learnerId);
     expect(dual.actors.filter((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)).toHaveLength(1);
     const afterStaff = await projection.events(centerId, afterLearner.cursor, 200);
     expect(afterStaff.events).toHaveLength(1);
@@ -193,6 +194,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const retained = await projection.snapshot(centerId);
     expect(retained.actors.find((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)?.sources).toHaveLength(1);
     expect(retained.actors.find((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)?.sources[0]?.sourceType).toBe("TIMEKEEPING_SESSION");
+    expect(retained.actors.find((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)?.experience).toBeNull();
     const afterLearnerClose = await projection.events(centerId, afterStaff.cursor, 200);
     expect(afterLearnerClose.events).toHaveLength(1);
     expect(afterLearnerClose.events[0]).toMatchObject({ kind: "RECONCILE_REQUIRED", sourceType: "STUDENT_VISIT" });

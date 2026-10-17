@@ -27,6 +27,42 @@ export interface PinoriaPresenceWardRender {
   variants: PinoriaPresenceWardRenderVariant[];
 }
 
+export interface PinoriaPresenceExperience {
+  schemaVersion: 1;
+  studentProfileId: CanonicalId<"student_profile">;
+  path: {
+    id: CanonicalId<"path_program">;
+    code: string;
+    displayName: string;
+  } | null;
+  runningClass: {
+    id: CanonicalId<"running_class">;
+    operationalName: string;
+  } | null;
+  learningSpace: {
+    id: CanonicalId<"learning_space">;
+    code: string;
+    displayName: string;
+  } | null;
+  companion: {
+    id: CanonicalId<"pinoria_companion">;
+    species: {
+      id: CanonicalId<"pinoria_companion_species">;
+      key: string;
+      displayName: string;
+      assetKey: string;
+      presentationProfileKey: string;
+    };
+    materializationLevel: number;
+    state: "GROWING" | "READY_FOR_RITUAL";
+    stageFeedCount: number;
+  } | null;
+  resources: {
+    plsBalance: number;
+    fruitBalance: number;
+  };
+}
+
 export interface PinoriaPresenceActor {
   pinoriaSelfId: PinoriaSelfId;
   actorType: PinoriaPresenceActorType;
@@ -38,6 +74,7 @@ export interface PinoriaPresenceActor {
     slots: Record<string, CanonicalId<"pinoria_wearable_variant">>;
   } | null;
   wardRender: PinoriaPresenceWardRender | null;
+  experience: PinoriaPresenceExperience | null;
   sources: PinoriaPresenceSource[];
 }
 
