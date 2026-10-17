@@ -230,6 +230,26 @@ export class WorkforceOperationalShiftPlanningService {
     return this.legacyBridgeResult(receipt);
   }
 
+  async transferShiftLeader(context: RequestContext, principal: AccessPrincipal, fromAssignmentId: ShiftAssignmentId, toAssignmentId: ShiftAssignmentId, expectedVersion: number, reason: string): Promise<void> {
+    const from = await this.requireAssignment(fromAssignmentId);
+    const to = await this.requireAssignment(toAssignmentId);
+    await this.requireBo(principal, "workforce.assignment.assign", from.centerId);
+    if (from.id === to.id || from.status !== "ACTIVE" || to.status !== "ACTIVE" || from.centerId !== to.centerId || from.shiftTemplateId !== to.shiftTemplateId || from.workDate !== to.workDate) conflict("Shift Leader transfer requires distinct active assignments in the same center, shift and date");
+    const leader = await this.db.prepare(`SELECT id,version FROM workforce_shift_leader_responsibilities WHERE shift_assignment_id=? AND status='ACTIVE'`).bind(fromAssignmentId).first<{id:string;version:number}>();
+    if (!leader || leader.version !== expectedVersion) conflict("Shift Leader changed; reload planning and retry");
+    const at = this.clock().toISOString();
+    const normalizedReason = reason.trim();
+    if (!normalizedReason || normalizedReason.length > 240) invalid("Shift Leader transfer reason must be 1-240 characters");
+    const newId = createCanonicalId<"shift_role_assignment">();
+    const oldId = parseCanonicalId<"shift_role_assignment">(leader.id);
+    const statements = [
+      this.db.prepare(`UPDATE workforce_shift_leader_responsibilities SET status='CANCELLED',version=version+1,cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,updated_at=? WHERE id=? AND status='ACTIVE' AND version=?`).bind(principal.userId,at,normalizedReason,at,oldId,expectedVersion),
+      this.db.prepare(`INSERT INTO workforce_shift_leader_responsibilities(id,shift_assignment_id,center_id,shift_template_id,work_date,status,version,assigned_by_user_id,assigned_at,created_at,updated_at) VALUES(?,?,?,?,?,'ACTIVE',1,?,?,?,?)`).bind(newId,toAssignmentId,to.centerId,to.shiftTemplateId,to.workDate,principal.userId,at,at,at),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_SHIFT_LEADER_TRANSFERRED","shift_role_assignment",newId,{fromAssignmentId,toAssignmentId,previousLeaderId:oldId,reason:normalizedReason},{type:"user",id:principal.userId},at)),
+    ];
+    try { const results = await new D1AtomicWriter(this.db).commit(statements); if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Shift Leader changed concurrently; reload planning and retry"); }
+    catch (error) { mapWriteError(error); }
+  }
   async plan(context: RequestContext, principal: AccessPrincipal, input: OperationalShiftPlanInput): Promise<OperationalShiftPlanResult> {
     validateReplay(input);
     validateIsoDate(input.workDate, "workDate");
