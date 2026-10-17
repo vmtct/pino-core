@@ -90,7 +90,8 @@ export class WorkforceOperationalShiftPlanningService {
       JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id
       WHERE a.center_id=? AND a.work_date BETWEEN ? AND ? ORDER BY a.work_date,r.assigned_at,r.id`)
       .bind(centerId,startDate,endDate).all<RoleRow>();
-    return rows.results.map(mapRole);
+    const leaders=await this.db.prepare(`SELECT l.id,l.shift_assignment_id,'SHIFT_LEADER' AS role_type,'CENTER' AS target_type,l.center_id AS target_id,l.status,l.version,l.assigned_by_user_id,l.assigned_at,l.cancelled_by_user_id,l.cancelled_at,l.cancellation_reason,l.created_at,l.updated_at FROM workforce_shift_leader_responsibilities l JOIN workforce_shift_assignments a ON a.id=l.shift_assignment_id WHERE a.center_id=? AND a.work_date BETWEEN ? AND ?`).bind(centerId,startDate,endDate).all<RoleRow>();
+    return [...rows.results,...leaders.results].map(mapRole).sort((a,b)=>a.assignedAt.localeCompare(b.assignedAt)||a.id.localeCompare(b.id));
   }
 
   async listRunningClassResponsibilities(centerId: CenterId, startDate: string, endDate: string): Promise<RunningClassOperationalResponsibility[]> {
@@ -274,7 +275,7 @@ export class WorkforceOperationalShiftPlanningService {
     const assignmentId=createCanonicalId<"shift_assignment">(this.clock().valueOf());
     const at=this.clock().toISOString();
     const assignmentCreate={...input,...(governedWeekId?{termWeekId:governedWeekId}:{}),...coverage,coverageDecidedByUserId:principal.userId,coverageDecidedAt:at};
-    const roleRecords=legacyRoles.map((role,index)=>roleRecord(assignmentId,input,role,principal.userId,at,index));
+    const roleRecords=legacyRoles.filter(role=>role.roleType!=="SHIFT_LEADER").map((role,index)=>roleRecord(assignmentId,input,role,principal.userId,at,index));
     const runningClassRecords=runningClassRoles.map((role,index)=>runningClassResponsibilityRecord(assignmentId,role,principal.userId,at,roleRecords.length+index));
     const ownerPreparations:Array<{
       owner:SessionLearningOwner;
@@ -312,6 +313,7 @@ export class WorkforceOperationalShiftPlanningService {
           shiftAssignmentId:assignmentId,roleType:role.roleType,targetType:role.targetType,targetId:role.targetId,
         },{type:"user",id:principal.userId},at)),
       ]),
+      ...(legacyRoles.some(role=>role.roleType==="SHIFT_LEADER")?[this.db.prepare(`INSERT INTO workforce_shift_leader_responsibilities(id,shift_assignment_id,center_id,shift_template_id,work_date,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,?,?,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(createCanonicalId<"shift_role_assignment">(Date.parse(at)+roleRecords.length+1),assignmentId,input.centerId,input.shiftTemplateId,input.workDate,principal.userId,at,at,at)]:[]),
       ...runningClassRecords.flatMap(role=>[
         this.db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at)
           VALUES(?,?,?,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(role.id,role.shiftAssignmentId,role.roleType,role.runningClassId,principal.userId,at,at,at),
@@ -455,7 +457,8 @@ export class WorkforceOperationalShiftPlanningService {
   }
   private async rolesForAssignment(id:ShiftAssignmentId):Promise<ShiftRoleAssignment[]>{
     const rows=await this.db.prepare(`SELECT * FROM workforce_shift_role_assignments WHERE shift_assignment_id=? ORDER BY assigned_at,id`).bind(id).all<RoleRow>();
-    return rows.results.map(mapRole);
+    const leaders=await this.db.prepare(`SELECT id,shift_assignment_id,'SHIFT_LEADER' AS role_type,'CENTER' AS target_type,center_id AS target_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at FROM workforce_shift_leader_responsibilities WHERE shift_assignment_id=?`).bind(id).all<RoleRow>();
+    return [...rows.results,...leaders.results].map(mapRole).sort((a,b)=>a.assignedAt.localeCompare(b.assignedAt)||a.id.localeCompare(b.id));
   }
   private async runningClassResponsibilitiesForAssignment(id:ShiftAssignmentId):Promise<RunningClassOperationalResponsibility[]>{
     const rows=await this.db.prepare(`SELECT * FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? ORDER BY assigned_at,id`).bind(id).all<RunningClassResponsibilityRow>();
