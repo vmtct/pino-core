@@ -230,7 +230,11 @@ export class WorkforceOperationalShiftPlanningService {
     return this.legacyBridgeResult(receipt);
   }
 
-  async transferShiftLeader(context: RequestContext, principal: AccessPrincipal, fromAssignmentId: ShiftAssignmentId, toAssignmentId: ShiftAssignmentId, expectedVersion: number, reason: string): Promise<void> {
+  async transferShiftLeader(context: RequestContext, principal: AccessPrincipal, fromAssignmentId: ShiftAssignmentId, toAssignmentId: ShiftAssignmentId, expectedVersion: number, reason: string, replay: WorkforceCommandReplay): Promise<void> {
+    validateReplay(replay);
+    const scope="workforce.operational_shift.transfer_leader";
+    const prior=await this.replay(scope,replay);
+    if(prior){if(prior.assignmentId!==fromAssignmentId)idempotencyConflict();return;}
     const from = await this.requireAssignment(fromAssignmentId);
     const to = await this.requireAssignment(toAssignmentId);
     await this.requireBo(principal, "workforce.assignment.assign", from.centerId);
@@ -245,6 +249,7 @@ export class WorkforceOperationalShiftPlanningService {
     const statements = [
       this.db.prepare(`UPDATE workforce_shift_leader_responsibilities SET status='CANCELLED',version=version+1,cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,updated_at=? WHERE id=? AND status='ACTIVE' AND version=?`).bind(principal.userId,at,normalizedReason,at,oldId,expectedVersion),
       this.db.prepare(`INSERT INTO workforce_shift_leader_responsibilities(id,shift_assignment_id,center_id,shift_template_id,work_date,status,version,assigned_by_user_id,assigned_at,created_at,updated_at) SELECT ?,?,?,?,? ,'ACTIVE',1,?,?,?,? WHERE EXISTS (SELECT 1 FROM workforce_shift_leader_responsibilities WHERE id=? AND status='CANCELLED' AND version=? AND cancelled_by_user_id=? AND cancelled_at=?)`).bind(newId,toAssignmentId,to.centerId,to.shiftTemplateId,to.workDate,principal.userId,at,at,at,oldId,expectedVersion+1,principal.userId,at),
+      this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,fromAssignmentId,JSON.stringify({assignmentId:fromAssignmentId}),at),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_SHIFT_LEADER_TRANSFERRED","shift_role_assignment",newId,{fromAssignmentId,toAssignmentId,previousLeaderId:oldId,reason:normalizedReason},{type:"user",id:principal.userId},at)),
     ];
     try { const results = await new D1AtomicWriter(this.db).commit(statements); if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Shift Leader changed concurrently; reload planning and retry"); }
