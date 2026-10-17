@@ -5,7 +5,7 @@ import type { SessionLearningOwner } from "../../participation/domain/session-le
 
 export type ShiftRoleAssignmentId = CanonicalId<"shift_role_assignment">;
 export type RunningClassResponsibilityId = CanonicalId<"running_class_responsibility">;
-export type ShiftOperationalRole = "FRONT_DESK" | "TEACHER";
+export type ShiftOperationalRole = "FRONT_DESK" | "SHIFT_LEADER" | "TEACHER";
 export type ShiftRoleTargetType = "CENTER" | "SESSION";
 
 export interface ShiftRoleAssignment {
@@ -68,6 +68,6 @@ export type RunningClassOperationalRolePlan = {
 };
 
 export type OperationalRolePlan =
-  | { roleType: "FRONT_DESK" }
+  | { roleType: "FRONT_DESK" | "SHIFT_LEADER" }
   | LegacyTeacherSessionRolePlan
   | RunningClassOperationalRolePlan;

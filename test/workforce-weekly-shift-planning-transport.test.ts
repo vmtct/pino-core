@@ -351,6 +351,46 @@ describe("private Workforce weekly planning transport", () => {
     });
   });
 
+  it("PAP621 accepts Shift Leader as a standalone operational role", async () => {
+    const result = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment",
+      idempotencyKey: `pap621-shift-leader-${createCanonicalId()}`,
+      body: { staffMemberId: timeBasisStaffId, centerId, workDate: "2026-10-07", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
+    }, principal);
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
+  });
+  it("PAP621 permits multiple Shift Leaders on the same center/date/shift", async () => {
+    const first = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment",
+      idempotencyKey: `pap621-leader-a-${createCanonicalId()}`,
+      body: { staffMemberId: timeBasisStaffId, centerId, workDate: "2026-10-08", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
+    }, principal);
+    expect(first.status).toBe(201);
+    const second = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment",
+      idempotencyKey: `pap621-leader-b-${createCanonicalId()}`,
+      body: { staffMemberId: availableStaffId, centerId, workDate: "2026-10-08", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
+    }, principal);
+    expect(second.status).toBe(201);
+    expect(second.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
+    const firstId = (first.body as { data: { assignment: { id: string } } }).data.assignment.id;
+    const secondId = (second.body as { data: { assignment: { id: string } } }).data.assignment.id;
+    expect(firstId).not.toBe(secondId);
+    const weekly = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(weekly.status).toBe(200);
+    const roles = (weekly.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string }> } }).data.roleAssignments;
+    expect(roles.filter((role) => role.roleType === "SHIFT_LEADER" && [firstId, secondId].includes(role.shiftAssignmentId))).toHaveLength(2);
+    const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "assignment/cancel", idempotencyKey: `pap621-leader-cancel-${createCanonicalId()}`,
+      body: { assignmentId: firstId, reason: "Leader coverage adjustment" },
+    }, principal);
+    expect(cancelled.status).toBe(200);
+    const after = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(after.status).toBe(200);
+    const remaining = (after.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string }> } }).data.roleAssignments;
+    expect(remaining.some((role) => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === secondId)).toBe(true);
+  });
   it("plans Teacher-only time from exact Session windows and reprojects reschedules", async () => {
     const planned = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",
@@ -391,7 +431,8 @@ describe("private Workforce weekly planning transport", () => {
       method:"POST", path:"operational-assignment", idempotencyKey:`wftb-fd-invalid-${createCanonicalId()}`,
       body:{ staffMemberId:draftStaffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,timeBasis:"TEACHING_SESSIONS",termWeekId,roles:[{roleType:"FRONT_DESK"},{roleType:"TEACHER",sessionId:teachingSessionId,makeLearningOwner:false}] },
     }, principal);
-    expect(invalid.status).toBe(400);
+    expect(invalid.status).toBe(409);
+    expect(invalid.body).toMatchObject({error:{code:"PLATFORM_CONFLICT"}});
   });
 
   it("PAP485 operational coverage respects a locked Planning Window and resolves an omitted TermWeek", async () => {
