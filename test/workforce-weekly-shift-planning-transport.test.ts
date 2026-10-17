@@ -360,6 +360,21 @@ describe("private Workforce weekly planning transport", () => {
     expect(result.status).toBe(201);
     expect(result.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
   });
+  it("PAP621 permits multiple Shift Leaders on the same center/date/shift", async () => {
+    const first = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment",
+      idempotencyKey: `pap621-leader-a-${createCanonicalId()}`,
+      body: { staffMemberId: timeBasisStaffId, centerId, workDate: "2026-10-08", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
+    }, principal);
+    expect(first.status).toBe(201);
+    const second = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment",
+      idempotencyKey: `pap621-leader-b-${createCanonicalId()}`,
+      body: { staffMemberId: availableStaffId, centerId, workDate: "2026-10-08", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
+    }, principal);
+    expect(second.status).toBe(201);
+    expect(second.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
+  });
   it("plans Teacher-only time from exact Session windows and reprojects reschedules", async () => {
     const planned = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",
