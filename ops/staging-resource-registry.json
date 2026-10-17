@@ -11,9 +11,9 @@
       "worker": true,
       "d1": true,
       "owner": "pinoria-wish",
-      "status": "temporary-active",
+      "status": "retired-2026-10-17",
       "created_on": "2026-08-29",
-      "retirement_condition": "Retire after the active Pinoria Wish staging stream no longer needs its destructive fixture isolation."
+      "retirement_condition": "Worker deleted from Cloudflare on 2026-10-17 under PAP-644; historical D1 resource not deleted or verified."
     },
     {
       "name": "pino-core-toppi-staging",
