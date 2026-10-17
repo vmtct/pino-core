@@ -424,6 +424,7 @@ export class WorkforceShiftOperationsService {
     }
     const activeRunningClassResponsibilities = (await this.db.prepare(`SELECT id,role_type,running_class_id,version FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? AND status='ACTIVE' ORDER BY id`)
       .bind(assignmentId).all<{id:string;role_type:"TEACHER"|"TEACHING_ASSISTANT";running_class_id:string;version:number}>()).results;
+    const activeShiftLeaders=(await this.db.prepare(`SELECT id,version FROM workforce_shift_leader_responsibilities WHERE shift_assignment_id=? AND status='ACTIVE' ORDER BY id`).bind(assignmentId).all<{id:string;version:number}>()).results;
     const normalizedReason = text(reason, "cancellationReason", 240);
     const at = this.now();
     const mutationId = createCanonicalId<"workforce_mutation">();
@@ -448,10 +449,18 @@ export class WorkforceShiftOperationsService {
         prepareConditionalAudit(this.db,roleEvent,`EXISTS(SELECT 1 FROM workforce_running_class_responsibilities WHERE id=? AND status='CANCELLED' AND cancelled_by_user_id=? AND cancelled_at=?)`,[role.id,principal.userId,at]),
       ];
     });
+    const shiftLeaderStatements=activeShiftLeaders.flatMap((leader)=>{
+      const leaderEvent=createAuditEvent(context,"WORKFORCE_SHIFT_LEADER_CANCELLED","shift_role_assignment",parseCanonicalId<"shift_role_assignment">(leader.id),{shiftAssignmentId:assignmentId,reason:normalizedReason},{type:"user",id:principal.userId},at);
+      return [
+        this.db.prepare(`UPDATE workforce_shift_leader_responsibilities SET status='CANCELLED',version=version+1,cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,updated_at=? WHERE id=? AND status='ACTIVE' AND version=? AND EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND cancellation_mutation_id=?)`).bind(principal.userId,at,normalizedReason,at,leader.id,leader.version,assignmentId,mutationId),
+        prepareConditionalAudit(this.db,leaderEvent,`EXISTS(SELECT 1 FROM workforce_shift_leader_responsibilities WHERE id=? AND status='CANCELLED' AND cancelled_by_user_id=? AND cancelled_at=?)`,[leader.id,principal.userId,at]),
+      ];
+    });
     const results = await new D1AtomicWriter(this.db).commit([
       this.db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,cancellation_mutation_id=?,updated_at=? WHERE id=? AND status='ACTIVE' AND ${fence.sql}`).bind(principal.userId, at, normalizedReason, mutationId, at, assignmentId, ...fence.args),
       ...roleStatements,
       ...runningClassStatements,
+      ...shiftLeaderStatements,
       prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='CANCELLED' AND cancellation_mutation_id=?)`, [assignmentId, mutationId]),
       conditionalAssignmentReceipt(this.db, "workforce.assignment.cancel", replay, assignmentId, { assignmentId }, at, mutationId),
     ]);
