@@ -391,7 +391,8 @@ describe("private Workforce weekly planning transport", () => {
       method:"POST", path:"operational-assignment", idempotencyKey:`wftb-fd-invalid-${createCanonicalId()}`,
       body:{ staffMemberId:draftStaffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,timeBasis:"TEACHING_SESSIONS",termWeekId,roles:[{roleType:"FRONT_DESK"},{roleType:"TEACHER",sessionId:teachingSessionId,makeLearningOwner:false}] },
     }, principal);
-    expect(invalid.status).toBe(400);
+    expect(invalid.status).toBe(409);
+    expect(invalid.body).toMatchObject({error:{code:"PLATFORM_CONFLICT"}});
   });
 
   it("PAP485 operational coverage respects a locked Planning Window and resolves an omitted TermWeek", async () => {
