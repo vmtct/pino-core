@@ -19,5 +19,11 @@ import assert from "node:assert/strict";
     db.prepare("UPDATE workforce_shift_leader_responsibilities SET status='CANCELLED',version=2,cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,updated_at=? WHERE id=?").run(user,"later","handoff","later",id(6));
     put(7,b);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM workforce_shift_leader_responsibilities WHERE status='ACTIVE'").get().n,1);
-    db.close();
+    // A cancelled leader is immutable and cannot be revived.
+    assert.throws(() => db.prepare("UPDATE workforce_shift_leader_responsibilities SET status='ACTIVE',version=3,cancelled_by_user_id=NULL,cancelled_at=NULL,cancellation_reason=NULL WHERE id=?").run(id(6)));
+    assert.throws(() => db.prepare("DELETE FROM workforce_shift_leader_responsibilities WHERE id=?").run(id(6)));
+    // A new leader must match the canonical assignment context and an active parent.
+    assert.throws(() => insert.run(id(8),a,id(9),shift,"2026-10-17",user,"now","now","now"));
+    db.prepare("UPDATE workforce_shift_assignments SET status='CANCELLED' WHERE id=?").run(a);
+    assert.throws(() => insert.run(id(9),a,center,shift,"2026-10-17",user,"now","now","now"));    db.close();
 console.log("SHIFT_LEADER_SINGLETON_HANDOFF_PASS");
