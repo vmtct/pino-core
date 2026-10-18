@@ -96,8 +96,9 @@ export class WorkforceTimekeepingService {
     const now = instant.toISOString();
     const workDate = await this.resolveWorkDate(centerId, instant);
     const assignment = await this.requireEligibleAssignment(assignmentId, staffId, centerId, workDate);
+    // Teaching coverage is derived later. A cancelled/missing Session cannot erase
+    // the fact that an authorized StaffMember physically checked in.
     const effectiveWork = await new WorkforceEffectiveWorkWindowService(this.db).resolve(assignment.id);
-    if (effectiveWork.reconciliationRequired) conflict("Shift has unresolved teaching Session changes; Manager reconciliation is required");
     const evidence = await this.resolvePolicyEvidence(context, centerId, "CHECK_IN", now);
     await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, effectiveWork, ...(evidence ? { evidence } : {}) });
     const id = createCanonicalId<"timekeeping_session">(instant.valueOf());
