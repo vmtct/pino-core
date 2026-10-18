@@ -72,7 +72,7 @@ describe("Workforce timekeeping", () => {
     await closeCurrent();
   });
 
-  it("uses exact teaching Session windows as Timekeeping expected-work context and blocks empty teaching schedules", async () => {
+  it("records physical check-in even when teaching Session windows require Manager reconciliation", async () => {
     const { assignmentId, sessionId } = await insertTeachingTimeAssignment();
     await service.checkInSelf(context(), principal, centerId, assignmentId);
     expect(policyCalls[0]?.effectiveWork).toMatchObject({
@@ -92,13 +92,17 @@ describe("Workforce timekeeping", () => {
       cancelledByUserId: userId,
       reason: "Teaching schedule cancelled",
     });
-    await expect(service.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({
-      code: "WORKFORCE_TIMEKEEPING_CONFLICT",
-      message: "Shift has unresolved teaching Session changes; Manager reconciliation is required",
+    const physicalCheckIn = await service.checkInSelf(context(), principal, centerId, assignmentId);
+    expect(physicalCheckIn).toMatchObject({ status: "OPEN", staffMemberId: staffId, assignmentId });
+    expect(policyCalls.at(-1)?.effectiveWork).toMatchObject({
+      timeBasis: "TEACHING_SESSIONS",
+      reconciliationRequired: true,
+      windows: [],
     });
+    await closeCurrent();
   });
 
-  it("fails atomically when the last teaching Session is cancelled after eligibility resolution", async () => {
+  it("commits physical presence, audit and replay even if Session coverage is cancelled during policy evaluation", async () => {
     await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='test cleanup',cancellation_mutation_id=?,updated_at=? WHERE staff_member_id=? AND work_date='2026-08-22' AND status='ACTIVE'`).bind(userId,now.toISOString(),createCanonicalId<"workforce_mutation">(),now.toISOString(),staffId).run();
     const { assignmentId, sessionId } = await insertTeachingTimeAssignment();
     await db.prepare(`CREATE TABLE IF NOT EXISTS wftb_presence_probe(id TEXT PRIMARY KEY)`).run();
@@ -119,17 +123,21 @@ describe("Workforce timekeeping", () => {
       return { allowed: true };
     } };
     const racing = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, racingPolicy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters), presence);
-    await expect(racing.checkInSelf(context(), principal, centerId, assignmentId, replay)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
+    const checkedIn = await racing.checkInSelf(context(), principal, centerId, assignmentId, replay);
+    expect(checkedIn).toMatchObject({ assignmentId, staffMemberId: staffId, status: "OPEN" });
     const [persisted,afterAudit,receipt,probe] = await Promise.all([
       db.prepare(`SELECT COUNT(*) count FROM workforce_timekeeping_sessions WHERE assignment_id=?`).bind(assignmentId).first<{count:number}>(),
       db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CHECKED_IN'`).first<{count:number}>(),
       db.prepare(`SELECT COUNT(*) count FROM command_receipts WHERE command_scope='workforce.timekeeping.check-in' AND idempotency_key_hash=?`).bind(replay.idempotencyKeyHash).first<{count:number}>(),
       db.prepare(`SELECT COUNT(*) count FROM wftb_presence_probe`).first<{count:number}>(),
     ]);
-    expect(persisted?.count).toBe(0);
-    expect(afterAudit?.count).toBe(beforeAudit?.count);
-    expect(receipt?.count).toBe(0);
-    expect(probe?.count).toBe(0);
+    expect(persisted?.count).toBe(1);
+    expect(afterAudit?.count).toBe((beforeAudit?.count ?? 0) + 1);
+    expect(receipt?.count).toBe(1);
+    expect(probe?.count).toBe(1);
+    const replayed = await racing.checkInSelf(context(), principal, centerId, assignmentId, replay);
+    expect(replayed.id).toBe(checkedIn.id);
+    await closeCurrent();
   });
 
   it("converges legacy no-key check-in/out retries by canonical session state", async () => {
