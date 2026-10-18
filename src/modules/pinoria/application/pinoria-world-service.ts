@@ -129,7 +129,7 @@ export class PinoriaWorldService {
     return { learners:rows.map(row=>({id:parseCanonicalId<"student_profile">(row.id),displayName:row.displayName,status:row.status,instanceCount:Number(row.instanceCount),liveInstanceId:row.liveInstanceId?parseCanonicalId<"pinoria_world_instance">(row.liveInstanceId):null})) };
   }
 
-  async instanceDirectory(filter:{query?:string;worldId?:string;status?:PinoriaWorldInstanceStatus;limit?:number;offset?:number;sortKey?:string;sortDirection?:"ASC"|"DESC"}={}) {
+  async instanceDirectory(filter:{query?:string|undefined;worldId?:string|undefined;status?:PinoriaWorldInstanceStatus|undefined;limit?:number|undefined;offset?:number|undefined;sortKey?:string|undefined;sortDirection?:"ASC"|"DESC"|undefined}={}) {
     const limit=filter.limit??25,offset=filter.offset??0;
     if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)invalid("Invalid instance directory page");
     const sortColumns:Record<string,string>={grantedAt:"wi.granted_at",studentName:"s.display_name",worldName:"w.display_name",status:"wi.status",label:"wi.display_label"};
