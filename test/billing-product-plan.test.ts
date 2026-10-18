@@ -165,6 +165,24 @@ describe("PLT-BILLING atomic sale",()=>{
   });
 });
 
+describe("PAP-624 independent LP Paths and deferred sale",()=>{
+  it("preserves Little Piner Art and Little Piner Piano without a merged LP identity",async()=>{
+    const rows=(await db.prepare("SELECT code FROM path_programs WHERE code IN ('little-piner','little-piner-art','little-piner-piano') ORDER BY code").all<{code:string}>()).results;
+    expect(rows.map(row=>row.code)).toEqual(["little-piner-art","little-piner-piano"]);
+  });
+  it("keeps a new subscription DRAFT with null contractual end, rejects premature activation",async()=>{
+    const plan=(await billing.listProductPlans()).find(item=>item.cadence===1&&item.termWeeks===12)!;
+    const input={...saleInput("pap624-deferred",plan.id,0,0),deferActivation:true,contractualEndsOn:null};
+    const sale=await billing.createSale(context(),input);
+    expect(sale.contractualEndsOn).toBeNull();
+    expect(await subscriptions.get(sale.subscriptionId)).toMatchObject({lifecycle:"DRAFT",contractualEndsOn:null,weeklyCommitment:1});
+    expect(await auditCount("membership.subscription_activated",sale.subscriptionId)).toBe(0);
+    await expect(subscriptions.activateDraft(context(),sale.subscriptionId,{serviceStartsOn:"2026-10-01",expectedVersion:1,activatedByUserId:actorId})).rejects.toBeDefined();
+    await expect(db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE' WHERE id=?").bind(sale.subscriptionId).run()).rejects.toThrow(/MEMBERSHIP_ENROLLMENT_COMMITMENT_EXCEEDED/);
+    expect((await subscriptions.get(sale.subscriptionId))?.lifecycle).toBe("DRAFT");
+  });
+});
+
 describe("JCS-03 Subscription / Enrollment neutralization",()=>{
   it("JCS03-TC01..04 closes sale + exact-N placement without rewriting commercial history",async()=>{
     const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;

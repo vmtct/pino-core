@@ -29,6 +29,26 @@ interface ContactRow {
   is_primary: number; verified_at: string | null; retired_at: string | null;
 }
 
+interface SubscriptionDirectoryRow {
+  id:string;student_profile_id:string;student_display_name:string;path_program_id:string;path_display_name:string;
+  lifecycle:string;service_starts_on:string|null;contractual_ends_on:string|null;weekly_session_commitment:number;
+  term_weeks:number|null;commercial_reference:string|null;created_at:string;updated_at:string;version:number;
+  product_plan_id:string|null;list_price_minor:number|null;item_discount_minor:number|null;bill_discount_minor:number|null;
+  unit_balance:number;
+}
+export interface SubscriptionDirectoryItem {
+  id:CanonicalId<"subscription">;studentProfileId:CanonicalId<"student_profile">;studentDisplayName:string;
+  pathProgramId:CanonicalId<"path_program">;pathDisplayName:string;lifecycle:string;
+  serviceStartsOn:string|null;contractualEndsOn:string|null;weeklyCommitment:number;termWeeks:number|null;
+  commercialReference:string|null;productPlanId:CanonicalId<"product_plan">|null;
+  listPriceMinor:number|null;itemDiscountMinor:number;billDiscountMinor:number;finalAmountMinor:number|null;
+  historicalBalance:number;effectiveAvailableUnits:number;createdAt:string;updatedAt:string;version:number;
+}
+export interface SubscriptionDirectoryPage {
+  items:SubscriptionDirectoryItem[];limit:number;total:number;
+  nextCursor:{createdAt:string;id:CanonicalId<"subscription">}|null;
+}
+
 export interface LearnerDirectoryItem {
   id: CanonicalId<"student_profile">; displayName: string; birthYear: number | null;
   birthPrecision: string; status: string; houseMember: boolean;
@@ -62,6 +82,49 @@ export class LearnerLifecycleReadService {
     const houses = await this.houseMap(ids);
     const paths = await this.activePathMap(ids, centerIds);
     return rows.map((row) => this.directoryItem(row, houses.has(row.id), paths.get(row.id) ?? []));
+  }
+
+  async subscriptionsDirectory(input:{
+    query?:string;lifecycle?:string;pathProgramId?:CanonicalId<"path_program">;limit?:number;
+    beforeCreatedAt?:string;beforeSubscriptionId?:CanonicalId<"subscription">;centerIds?:readonly CanonicalId<"center">[]|null;
+  }={}):Promise<SubscriptionDirectoryPage>{
+    const query=(input.query??"").trim().toLowerCase(),lifecycle=input.lifecycle??"",limit=Math.min(Math.max(input.limit??50,1),100),
+      pathProgramId=input.pathProgramId??null,beforeCreatedAt=input.beforeCreatedAt??null,beforeSubscriptionId=input.beforeSubscriptionId??null;
+    if((beforeCreatedAt===null)!==(beforeSubscriptionId===null))throw new DomainError({code:ErrorCode.InvalidInput,message:"Both subscription cursor fields are required",category:"validation",httpStatus:400});
+    const filters=["(?='' OR lower(sp.display_name||' '||s.id||' '||p.display_name||' '||COALESCE(s.commercial_reference,'')) LIKE '%'||?||'%')",
+      "(?='' OR s.lifecycle=?)","(? IS NULL OR s.path_program_id=?)"];
+    const filterParams:(string|number|null)[]=[query,query,lifecycle,lifecycle,pathProgramId,pathProgramId];
+    const centerIds=input.centerIds??null;
+    const centerClause=centerIds===null?"1=1":centerIds.length===0?"1=0":"EXISTS (SELECT 1 FROM enrollments en JOIN running_classes rc ON rc.id=en.running_class_id WHERE en.subscription_id=s.id AND rc.center_id IN ("+centerIds.map(()=>"?").join(",")+"))";
+    filters.push(centerClause);
+    if(centerIds!==null)filterParams.push(...centerIds);
+    const filterWhere=filters.join(" AND "),cursorClause="(? IS NULL OR s.created_at<? OR (s.created_at=? AND s.id<?))";
+    const totalRow=await this.db.prepare(`SELECT count(*) total FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id WHERE ${filterWhere}`)
+      .bind(...filterParams).first<{total:number}>();
+    const pageParams:(string|number|null)[]=[...filterParams,beforeCreatedAt,beforeCreatedAt,beforeCreatedAt,beforeSubscriptionId,limit+1];
+    const rows=(await this.db.prepare(`SELECT s.id,s.student_profile_id,sp.display_name student_display_name,s.path_program_id,p.display_name path_display_name,
+      s.lifecycle,s.service_starts_on,s.contractual_ends_on,s.weekly_session_commitment,s.term_weeks,s.commercial_reference,
+      s.product_plan_id,s.created_at,s.updated_at,s.version,
+      COALESCE((SELECT bi.unit_price_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),
+        (SELECT pp.list_price_minor FROM product_plans pp WHERE pp.id=s.product_plan_id)) list_price_minor,
+      COALESCE((SELECT bi.discount_amount_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) item_discount_minor,
+      COALESCE((SELECT b.bill_discount_minor FROM bill_items bi JOIN bills b ON b.id=bi.bill_id WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) bill_discount_minor,
+      COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) unit_balance
+      FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id
+      WHERE ${filterWhere} AND ${cursorClause} ORDER BY s.created_at DESC,s.id DESC LIMIT ?`)
+      .bind(...pageParams).all<SubscriptionDirectoryRow>()).results;
+    const hasMore=rows.length>limit,selected=rows.slice(0,limit);
+    const items=selected.map(row=>{
+      const list=row.list_price_minor===null?null:Number(row.list_price_minor),itemDiscount=Number(row.item_discount_minor??0),billDiscount=Number(row.bill_discount_minor??0),balance=Number(row.unit_balance??0);
+      return{id:parseCanonicalId<"subscription">(row.id),studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),studentDisplayName:row.student_display_name,
+        pathProgramId:parseCanonicalId<"path_program">(row.path_program_id),pathDisplayName:row.path_display_name,lifecycle:row.lifecycle,
+        serviceStartsOn:row.service_starts_on,contractualEndsOn:row.contractual_ends_on,weeklyCommitment:row.weekly_session_commitment,termWeeks:row.term_weeks,
+        commercialReference:row.commercial_reference,productPlanId:row.product_plan_id?parseCanonicalId<"product_plan">(row.product_plan_id):null,
+        listPriceMinor:list,itemDiscountMinor:itemDiscount,billDiscountMinor:billDiscount,finalAmountMinor:list===null?null:Math.max(0,list-itemDiscount-billDiscount),
+        historicalBalance:balance,effectiveAvailableUnits:row.lifecycle==="ACTIVE"?balance:0,createdAt:row.created_at,updatedAt:row.updated_at,version:row.version};
+    });
+    const last=hasMore?selected[selected.length-1]:undefined;
+    return{items,limit,total:Number(totalRow?.total??0),nextCursor:last?{createdAt:last.created_at,id:parseCanonicalId<"subscription">(last.id)}:null};
   }
 
   async lifecycle(studentId: CanonicalId<"student_profile">, effectiveAt = new Date().toISOString(), centerScope: CanonicalId<"center"> | readonly CanonicalId<"center">[] | null = null): Promise<LearnerLifecycleProjection> {
