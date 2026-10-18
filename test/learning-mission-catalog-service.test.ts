@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createCanonicalId} from '../src/platform/ids/canonical-id';
 import type {RequestContext} from '../src/app/request-context';
 import {MissionCatalogService} from '../src/modules/learning-mission/application/mission-catalog-service';
+import {dispatchLearningMissionTransport} from '../src/transport/bo/learning-mission-transport';
 function setup(){
  const s=new DatabaseSync(':memory:');
  s.exec(readFileSync(new URL('../migrations/0117_learning_mission_catalog_greenfield.sql',import.meta.url),'utf8'));
@@ -11,18 +12,18 @@ function setup(){
  class Stmt{
   constructor(readonly sql:string,readonly args:unknown[]=[]){}
   bind(...args:unknown[]){return new Stmt(this.sql,args);}
-  async first<T>(){return (s.prepare(this.sql).get(...this.args as [])??null) as T|null;}
-  async all<T>(){return {results:s.prepare(this.sql).all(...this.args as []) as T[]};}
-  async run(){return s.prepare(this.sql).run(...this.args as []);}
+  first<T>(){return Promise.resolve((s.prepare(this.sql).get(...this.args as [])??null) as T|null);}
+  all<T>(){return Promise.resolve({results:s.prepare(this.sql).all(...this.args as []) as T[]});}
+  run(){return Promise.resolve(s.prepare(this.sql).run(...this.args as []));}
  }
  let beforeCommit:(()=>void)|null=null;
  const db={prepare:(sql:string)=>new Stmt(sql),batch:async(items:Stmt[])=>{if(beforeCommit){const run=beforeCommit;beforeCommit=null;run();}s.exec('BEGIN');try{for(const x of items)await x.run();s.exec('COMMIT');return [];}catch(e){s.exec('ROLLBACK');throw e;}}};
  const ctx={requestId:createCanonicalId<'request'>(),environment:'development',actor:{actorType:'user',actorId:createCanonicalId<'access_user'>(),subject:'test'}} as RequestContext;
- let blocked=false;const access={authorize:async()=>{if(blocked)throw Error('DENIED');}};
+ let blocked=false;const access={authorize:()=>blocked?Promise.reject(new Error('DENIED')):Promise.resolve()};
  const svc=new MissionCatalogService(db as unknown as D1Database,access);
  const key=(x:string)=>({idempotencyKeyHash:x.repeat(64),requestFingerprint:x.repeat(64)});
  const mission={code:'M-001',name:'Drawing',level:2,status:'ACTIVE' as const,plsValue:50,...key('a')};
- return {s,ctx,svc,key,mission,block:()=>{blocked=true;},beforeNextCommit:(fn:()=>void)=>{beforeCommit=fn;}};
+ return {s,db,access,ctx,svc,key,mission,block:()=>{blocked=true;},beforeNextCommit:(fn:()=>void)=>{beforeCommit=fn;}};
 }
 describe('PAP-723 MissionCatalogService',()=>{
  it('creates durable audited record and replays idempotently',async()=>{
@@ -56,5 +57,28 @@ describe('PAP-723 MissionCatalogService',()=>{
   expect(x.s.prepare('SELECT name,version FROM learning_missions WHERE id=?').get(r.id)).toMatchObject({name:'Drawing',version:2});
   expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:1});
   expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:1});
+ });
+});
+
+describe('PAP-723 BO transport guard',()=>{
+ it('returns canonical Mission list through authorized BO route',async()=>{
+  const x=setup();await x.svc.create(x.ctx,x.mission);
+  const principal={userId:(x.ctx.actor as {actorId:string}).actorId};
+  const access={authorizeSurface:async()=>{},authorize:async()=>{}};
+  const r=await dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions?search=M-001'});
+  expect(r?.status).toBe(200);
+  expect((r?.body.data as Array<{code:string}>)).toHaveLength(1);
+ });
+ it('returns 403 when actor identity cannot match principal',async()=>{
+  const x=setup();const principal={userId:createCanonicalId<'access_user'>()};
+  const access={authorizeSurface:async()=>{},authorize:async()=>{}};
+  await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions'}))
+   .rejects.toMatchObject({httpStatus:403});
+ });
+ it('returns 404 for a missing canonical Mission',async()=>{
+  const x=setup(),principal={userId:(x.ctx.actor as {actorId:string}).actorId};
+  const access={authorizeSurface:async()=>{},authorize:async()=>{}};
+  await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions/'+createCanonicalId<'learning_mission'>()}))
+   .rejects.toMatchObject({httpStatus:404});
  });
 });

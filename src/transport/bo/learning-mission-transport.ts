@@ -1,0 +1,53 @@
+import type {RequestContext} from '../../app/request-context';
+import type {AccessService} from '../../modules/access-control/application/access-service';
+import type {AccessPrincipal} from '../../modules/access-control/domain/types';
+import {MissionCatalogService} from '../../modules/learning-mission/application/mission-catalog-service';
+import {MissionDefinitionError,type MissionDefinitionInput} from '../../modules/learning-mission/domain/mission-definition';
+import {DomainError} from '../../platform/errors/domain-error';
+import {ErrorCode} from '../../platform/errors/error-codes';
+import {parseCanonicalId} from '../../platform/ids/canonical-id';
+import {commandReplayEvidence} from '../command-replay-evidence';
+import type {BoAccessRequest} from './bo-transport';
+
+interface Result{status:number;body:{data:unknown}}
+/** Isolated PAP-723 transport. Caller must wire into BO dispatcher only after verifying source ownership. */
+export async function dispatchLearningMissionTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
+ const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
+ const path=url.pathname.replace(/^\/+|\/+$/g,'');
+ if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}$/.test(path))return null;
+ const method=request.method.toUpperCase();
+ const service=new MissionCatalogService(env.DB,{authorize:async(permission,actor)=>{
+   if(actor!==principal.userId)throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
+   await access.authorizeSurface(principal,'BO',{});
+   await access.authorize(principal,permission==='MANAGE'?'catalog.learning.manage':'catalog.learning.view',{});
+ }});
+ const body=typeof request.body==='object'&&request.body&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
+ const detail=path==='learning/missions'?null:parseCanonicalId<'learning_mission'>(path.split('/')[2]!);
+ try{
+  if(!detail&&method==='GET'){
+   const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
+   return {status:200,body:{data:await service.list(context,limit,offset,{search:url.searchParams.get('search')??undefined,status:(url.searchParams.get('status')??undefined) as 'ACTIVE'|'INACTIVE'|undefined,level:url.searchParams.has('level')?Number(url.searchParams.get('level')):undefined,pathProgramId:url.searchParams.get('pathProgramId')??undefined})}};
+  }
+  if(detail&&method==='GET'){const value=await service.get(context,detail);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
+  if(!detail&&method==='POST'){
+   const proof=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+   return {status:201,body:{data:await service.create(context,{...body as unknown as MissionDefinitionInput,...proof})}};
+  }
+  if(detail&&method==='PUT'){
+   const proof=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+   const expectedVersion=body.expectedVersion;
+   if(!Number.isSafeInteger(expectedVersion)||Number(expectedVersion)<1)throw new MissionDefinitionError('MISSION_VERSION_INVALID');
+   return {status:200,body:{data:await service.update(context,detail,{...body as unknown as MissionDefinitionInput,...proof,expectedVersion:Number(expectedVersion)})}};
+  }
+  throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
+ }catch(error){
+  if(!(error instanceof MissionDefinitionError))throw error;
+  const conflict=['MISSION_CODE_DUPLICATE','MISSION_VERSION_CONFLICT','MISSION_REPLAY_MISSING'].includes(error.code);
+  const notFound=error.code==='MISSION_NOT_FOUND';
+  const accessDenied=['MISSION_ACTOR_REQUIRED','MISSION_ACTOR_MISMATCH'].includes(error.code);
+  const wrongMethod=error.code==='MISSION_METHOD_NOT_ALLOWED';
+  throw new DomainError({code:accessDenied?ErrorCode.AccessPermissionDenied:notFound?ErrorCode.NotFound:wrongMethod?ErrorCode.MethodNotAllowed:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
+    message:error.code,category:accessDenied?'forbidden':notFound?'not_found':conflict?'conflict':'validation',
+    httpStatus:accessDenied?403:notFound?404:wrongMethod?405:conflict?409:400,cause:error});
+ }
+}

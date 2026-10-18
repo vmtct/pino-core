@@ -19,6 +19,7 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
+import {dispatchTosMissionRead} from "./learning-mission-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
@@ -60,6 +61,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request);
+    if(missionRead)return{status:missionRead.status,body:missionRead.body,requestId:context.requestId};
     const path=request.path.replace(/^\/+|\/+$/g,"");
     if(request.method.toUpperCase()==="GET"&&path==="arrival-desk"){
       const body=objectBody(request.body),centerId=parseCanonicalId<"center">(requiredString(body.centerId));
