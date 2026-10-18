@@ -17,17 +17,17 @@ let allowPrivate=true;
 let allowWrite=true;
 let requestedPermissions:string[]=[];
 const privateData={
-  authorize:async()=>{
+  authorize:()=>Promise.resolve().then(()=>{
     if(!allowPrivate) throw new DomainError({code:ErrorCode.AccessPermissionDenied,
       message:"Private Staff access denied",category:"forbidden",httpStatus:403});
-  },
+  }),
 } as unknown as Pick<StaffPrivateDataService,"authorize">;
 const access={
-  authorize:async(_principal:AccessPrincipal,permission:string)=>{
+  authorize:(_principal:AccessPrincipal,permission:string)=>Promise.resolve().then(()=>{
     requestedPermissions.push(permission);
     if(!allowWrite) throw new DomainError({code:ErrorCode.AccessPermissionDenied,
       message:"Staff mutation denied",category:"forbidden",httpStatus:403});
-  },
+  }),
 } as unknown as Pick<AccessService,"authorize">;
 const clock=()=>new Date("2026-10-18T04:00:00.000Z");
 const service=new StaffCompensationService(db,privateData,access,clock);

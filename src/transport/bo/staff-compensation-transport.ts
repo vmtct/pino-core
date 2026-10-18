@@ -34,7 +34,7 @@ export async function dispatchStaffCompensationTransport(
     if(values.note!==undefined&&values.note!==null&&typeof values.note!=="string") invalid();
     const result=await service.create(context,principal,staffId,{
       effectiveFrom:values.effectiveFrom,amountMinor:values.amountMinor,
-      ...(values.note===undefined?{}:{note:values.note as string|null}),
+      ...(values.note===undefined?{}:{note:values.note}),
     },centerId);
     return {status:201,body:{data:result}};
   }
@@ -43,7 +43,7 @@ export async function dispatchStaffCompensationTransport(
   const result=await service.correct(context,principal,staffId,
     parseCanonicalId<"staff_compensation">(parts[5]!),{
       amountMinor:values.amountMinor,expectedVersion:values.expectedVersion,
-      ...(values.note===undefined?{}:{note:values.note as string|null}),
+      ...(values.note===undefined?{}:{note:values.note}),
     },centerId);
   return {status:200,body:{data:result}};
 }
