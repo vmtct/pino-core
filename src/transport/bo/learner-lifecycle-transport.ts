@@ -70,6 +70,21 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
+  if(method==="GET"&&path==="subscriptions"){
+    await authorize(access,principal,"membership.subscription.view",{});
+    const centerIds=await learnerReadCenterIds(access,principal,body.centerId===undefined?undefined:id<"center">(body.centerId));
+    const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
+    if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))invalid("Subscription lifecycle filter is invalid");
+    const pathProgramId=body.pathProgramId===undefined?undefined:id<"path_program">(body.pathProgramId);
+    return ok(await lifecycleReads.subscriptionsDirectory({
+      ...(typeof body.query==="string"?{query:body.query}:{}),
+      ...(lifecycle?{lifecycle}:{}),...(pathProgramId?{pathProgramId}:{}),
+      ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
+      ...(body.beforeCreatedAt===undefined?{}:{beforeCreatedAt:string(body.beforeCreatedAt)}),
+      ...(body.beforeSubscriptionId===undefined?{}:{beforeSubscriptionId:id<"subscription">(body.beforeSubscriptionId)}),
+      centerIds
+    }));
+  }
   if(method==="POST"&&path==="subscriptions"){const studentProfileId=id<"student_profile">(body.studentProfileId),pathProgramId=id<"path_program">(body.pathProgramId);await required(await students.get(studentProfileId),"Student Profile");await authorize(access,principal,"membership.subscription.manage",{pathId:pathProgramId});const replay=await replayEvidence(request,body);return created(await subscriptions.createAndActivate(context,{...replay,studentProfileId,pathProgramId,serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
   const subscriptionMatch=/^subscriptions\/([0-9a-f-]{36})(?:\/(summary|activate|renew|supersede|cancel|neutralize|service-grants|pauses|enrollments|placement|projected-completion|renewal-grace))?$/.exec(path);
   if(subscriptionMatch){const subscriptionId=id<"subscription">(subscriptionMatch[1]!),subscription=await required(await subscriptions.get(subscriptionId),"Subscription"),action=subscriptionMatch[2]??"";await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
