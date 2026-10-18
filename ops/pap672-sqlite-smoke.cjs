@@ -1,0 +1,16 @@
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const {DatabaseSync}=require('node:sqlite');
+const db=new DatabaseSync(':memory:');
+db.exec(fs.readFileSync(process.argv[2],'utf8'));
+const id='duty-1',now='2026-10-19T03:32:00+07:00';
+const insert=db.prepare(`INSERT INTO workforce_duty_definitions(id,definition_key,display_name,handler_key,generation_mode,created_by_user_id,updated_by_user_id,created_at,updated_at,soft_context_json) VALUES(?,?,?,?,?,?,?,?,?,?)`);
+insert.run(id,'DIARY_CLOSE','Close Diary','DIARY_CLOSED','MANUAL','actor','actor',now,now,JSON.stringify({sessionId:'missing-session'}));
+assert.equal(db.prepare('SELECT active FROM workforce_duty_definitions WHERE id=?').get(id).active,0);
+assert.throws(()=>insert.run('duty-2','DIARY_CLOSE','Other','DIARY_CLOSED','MANUAL','actor','actor',now,now,'{}'));
+assert.throws(()=>db.prepare("UPDATE workforce_duty_definitions SET definition_key='MUTATED',version=2 WHERE id=?").run(id));
+assert.throws(()=>db.prepare('UPDATE workforce_duty_definitions SET active=1 WHERE id=?').run(id));
+db.prepare('UPDATE workforce_duty_definitions SET active=1,version=2 WHERE id=?').run(id);
+assert.equal(db.prepare('SELECT active FROM workforce_duty_definitions WHERE id=?').get(id).active,1);
+assert.throws(()=>db.prepare("INSERT INTO workforce_duty_definitions(id,definition_key,display_name,handler_key,generation_mode,created_by_user_id,updated_by_user_id,created_at,updated_at,handler_config_json) VALUES('bad','BAD','Bad','X','MANUAL','actor','actor','now','now','[]')").run());
+console.log('PAP-672 SQLite smoke PASS: soft reference, unique key, immutable identity, version, enable, JSON object');
