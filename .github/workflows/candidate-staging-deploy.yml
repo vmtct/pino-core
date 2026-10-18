@@ -108,7 +108,7 @@ jobs:
 
           npx wrangler deployments list --env staging --json > deployment.json
           # Index the matched deployment object; jq first would return the array itself.
-          deployed_version="$(jq -r --arg m "$message" '[.[] | select(.annotations["workers/message"]==$m)] | .[0] | .versions[]? | select(.percentage==100) | .version_id' deployment.json)"
+          deployed_version="$(jq -r --arg m "$message" '[.[] | select(.annotations["workers/message"]==$m) | .versions[]? | select(.percentage==100) | .version_id] | first // empty' deployment.json)"
           test -n "$deployed_version"
           test "$(active_version)" = "$deployed_version"
 
