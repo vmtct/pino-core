@@ -70,10 +70,12 @@ describe("PAP-751 fail-closed Learning Duty evidence", () => {
     expect(deriveLearningStaffDutyEvidence(input)).toMatchObject({ attendanceSettled: false, diaryComplete: false });
   });
 
-  it("does not count an absent-only session as Diary complete without explicit no-work evidence", () => {
+  it("waives Diary only for a positive roster conclusively settled as ABSENT", () => {
     const input = roster();
     input.resolvedParticipations[0]!.attendanceStatus = "ABSENT";
-    expect(deriveLearningStaffDutyEvidence(input)).toMatchObject({ attendanceSettled: true, diaryComplete: false, presentCount: 0 });
+    expect(deriveLearningStaffDutyEvidence(input)).toMatchObject({ attendanceSettled: true, diaryComplete: true, expectedCount: 1, presentCount: 0 });
+    input.resolvedParticipations = [];
+    expect(deriveLearningStaffDutyEvidence(input)).toMatchObject({ attendanceSettled: false, diaryComplete: false });
   });
 
   it("keeps Attendance settled but Diary pending when PRESENT evidence is missing or VOIDED", () => {

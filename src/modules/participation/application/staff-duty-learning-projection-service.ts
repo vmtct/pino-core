@@ -79,10 +79,9 @@ export function deriveLearningStaffDutyEvidence(
     && roster.unresolvedRegistrations.length === 0
     && [...expectedIds].every((studentId) => resolvedIds.has(studentId));
 
-  // An empty set of PRESENT students does not prove a Diary obligation was met.
+  // Only a positively settled roster can establish zero required Diary entries.
   // Keep the legacy ACTIVE compatibility only until PAP-724/PAP-676 replace it.
   const diaryComplete = attendanceSettled
-    && present.length > 0
     && present.every((entry) => entry.diaryId != null && entry.diaryRecordState === "ACTIVE");
 
   return {
