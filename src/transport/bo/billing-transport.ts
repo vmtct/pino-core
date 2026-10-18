@@ -53,7 +53,7 @@ export async function dispatchBillingTransport(
       productPlanId:id<"product_plan">(requiredString(body.productPlanId)),
       contractualStartsOn:requiredString(body.contractualStartsOn),
       ...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),
-      deferActivation:body.deferActivation===true,
+      deferActivation:true,
       itemDiscountMinor:body.itemDiscountMinor===undefined?0:integer(body.itemDiscountMinor,0),
       billDiscountMinor:body.billDiscountMinor===undefined?0:integer(body.billDiscountMinor,0),
       dueOn:nullableString(body.dueOn),
