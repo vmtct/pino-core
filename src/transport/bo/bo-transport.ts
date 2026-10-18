@@ -14,6 +14,7 @@ import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
+import { dispatchStaffCompensationTransport } from "./staff-compensation-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchPinoriaEffectCatalogTransport } from "./pinoria-effect-catalog-transport";
 import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
@@ -118,6 +119,8 @@ async function executeBoWithPrincipal(
     }
     const bootstrap=await dispatchDeliveryBootstrapRead(env,access,principal,request);
     if(bootstrap)return{status:bootstrap.status,body:bootstrap.body,requestId:context.requestId};
+    const compensation=await dispatchStaffCompensationTransport(env,actorContext,access,principal,request);
+    if(compensation)return{status:compensation.status,body:compensation.body,requestId:context.requestId};
     const onboarding=await dispatchStaffOnboardingTransport(env,actorContext,principal,request);
     if(onboarding)return{status:onboarding.status,body:onboarding.body,requestId:context.requestId};
     const acquisition=await dispatchAcquisitionTransport(env,actorContext,access,principal,request);
