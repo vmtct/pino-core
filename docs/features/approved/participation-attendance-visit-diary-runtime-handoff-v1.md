@@ -18,6 +18,12 @@ Authorize Slice C Registration, Booking, resolved participation, Attendance, Vis
 
 ## Scope
 
+PAP-738 additive Core BO slice: `GET student-visits` and `GET student-visits/:id` accept query fields in `request.body`, with mandatory `centerId`. `POST student-visits/:id/check-out` and `PATCH student-visits/:id` require `student.visit.manage` plus view permission, BO surface authorization, idempotency key, positive expectedVersion, canonical UTC timestamps and a trimmed 8–500 character reason. Same-ID correction cannot reopen or close. `POST student-visits/check-in` remains NOT_READY (409), including for Founder, until selected-student Center membership proof is resolved. Existing TOS transports remain unchanged.
+
+Read query: status OPEN/CLOSED, literal student name/ID `search` (max 120), inclusive `from` / exclusive `to` canonical UTC check-in instants, `sort` checkedInAt/checkedOutAt/studentName, `direction` asc/desc, `offset` 0–100000, `limit` 1–100 (default 25). ID breaks ties. Summary `total/open/closed` is for the entire filtered set, not the page. `asOf` anchors open duration; no overdue count without policy. Identity/Center display values come from owning read contracts, not request labels. Detail has bounded paged audit provenance; missing original facts are never fabricated.
+
+Permission keys are additive code definitions. Existing append-only registry provisioning must run through the authorized control plane before custom roles can enroll; no request-time registry writes or historical role edits. Founder retains the existing protected full-access semantics. Local tests cover real ACL, Center isolation, stable search/paging, stale/concurrent updates, receipts and BO audit source. This handoff does not assert tests passed or PAP-738 deployed.
+
 Implement bounded schemas/state machines and public/member/staff contracts for the exact parent-spec concepts, including MM/YYYY precision, sponsor/intended participant separation, Enrollment-derived expected roster, trusted Attendance settlement, one Visit interval, one Diary obligation, and promotion provenance.
 
 ## Non-goals
