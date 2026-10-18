@@ -23,7 +23,15 @@ describe("BO Student Visit transport safety", () => {
     const result = await executeBoAccessAsPrincipal(env,{method:"GET",path:`student-visits/${createCanonicalId<"student_visit">()}`,body:{centerId}},founder);
     expect(result.status).toBe(404);
   });
-  it("does not admit manual check-in without enrollment authority", async () => {
+  it("denies a non-privileged principal before returning Center Visit data", async () => {
+    const userId = createCanonicalId<"access_user">();
+    const now = new Date().toISOString();
+    await env.DB.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,?,?,?)`)
+      .bind(userId,"active",now,now).run();
+    const visitor: AccessPrincipal = { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`local-password:${userId}`, email:"bo-visit-unprivileged@pino.invalid" };
+    const result = await executeBoAccessAsPrincipal(env,{method:"GET",path:"student-visits",body:{centerId}},visitor);
+    expect(result.status).toBe(403);
+  });  it("does not admit manual check-in without enrollment authority", async () => {
     const result = await executeBoAccessAsPrincipal(env,{method:"POST",path:"student-visits/check-in",body:{centerId}},founder);
     expect(result.status).toBe(501);
     expect(JSON.stringify(result.body)).toContain("STUDENT_VISIT_BO_CHECK_IN_NOT_READY");
