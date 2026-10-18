@@ -49,6 +49,14 @@ describe("BO Student Visit transport safety", () => {
     expect(stale.status).toBe(409);
     const unchanged=await env.DB.prepare(`SELECT version,checked_out_at FROM student_visits WHERE id=?`).bind(visitId).first<{version:number;checked_out_at:string|null}>();
     expect(unchanged).toEqual({version:1,checked_out_at:null});
+const checkoutRequest={method:"POST",path:`student-visits/${visitId}/check-out`,idempotencyKey:"pap738-successful-checkout",body:{centerId:ownCenter,expectedVersion:1,checkedOutAt:"2026-09-02T15:00:00.000Z",reason:"Parent collected student"}};
+    const first=await executeBoAccessAsPrincipal(env,checkoutRequest,founder);
+    expect(first.status).toBe(200);
+    const repeated=await executeBoAccessAsPrincipal(env,checkoutRequest,founder);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body).toEqual(first.body);
+    const saved=await env.DB.prepare(`SELECT version,checked_out_at FROM student_visits WHERE id=?`).bind(visitId).first<{version:number;checked_out_at:string|null}>();
+    expect(saved).toEqual({version:2,checked_out_at:"2026-09-02T15:00:00.000Z"});
   });
   it("does not admit manual check-in without enrollment authority", async () => {
     const result = await executeBoAccessAsPrincipal(env,{method:"POST",path:"student-visits/check-in",body:{centerId}},founder);

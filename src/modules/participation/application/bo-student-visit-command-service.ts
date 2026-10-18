@@ -25,7 +25,7 @@ export class BoStudentVisitCommandService {
 
   async execute(context: RequestContext, actor: CanonicalId<"access_user">, current: StudentVisit,
     action: "check-out" | "correct", input: BoVisitCommand): Promise<BoVisitResult> {
-    const scope = `bo.student-visit.${action}:${actor}:${current.centerId}:${current.id}`;
+    const scope = `bo.visit.${action}:${current.id}`;
     const prior = await replay<BoVisitResult>(this.db, scope, input);
     if (prior) return prior;
     const visits = new StudentVisitService(this.db);
