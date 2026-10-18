@@ -46,26 +46,50 @@ export class StaffDutyLearningProjectionService {
     for (const row of rows) {
       const sessionId = parseCanonicalId<"session">(row.id);
       const roster = await this.rosters.project(sessionId);
-      const expectedIds = new Set(roster.entries.map((entry) => entry.studentProfileId));
-      const resolvedIds = new Set(roster.resolvedParticipations.map((entry) => entry.studentProfileId));
-      const hasRosterConflict = roster.entries.some((entry) => entry.status === "CONFLICT");
-      const attendanceSettled = !hasRosterConflict
-        && roster.unresolvedRegistrations.length === 0
-        && [...expectedIds].every((studentId) => resolvedIds.has(studentId));
-      const present = roster.resolvedParticipations.filter((entry) => entry.attendanceStatus === "PRESENT");
-      const diaryComplete = present.every((entry) => entry.diaryId != null && entry.diaryRecordState === "ACTIVE");
+      const evidence = deriveLearningStaffDutyEvidence(roster);
       projections.push({
         sessionId,
         centerId: parseCanonicalId<"center">(row.center_id),
         workDate: row.local_date,
         scheduledEndsAt: row.scheduled_ends_at,
-        attendanceSettled,
-        diaryComplete,
-        expectedCount: expectedIds.size + roster.unresolvedRegistrations.length,
-        resolvedCount: roster.resolvedParticipations.length,
-        presentCount: present.length,
+        ...evidence,
       });
     }
     return projections;
   }
+}
+
+/**
+ * Legacy Duty projection must never infer successful work from an empty or
+ * unresolved roster. An explicitly approved zero-work outcome belongs to the
+ * future Duty source contract (PAP-676), not Array.every on an empty set.
+ */
+export function deriveLearningStaffDutyEvidence(
+  roster: Awaited<ReturnType<ExpectedRosterService["project"]>>,
+): Pick<LearningStaffDutyProjection, "attendanceSettled" | "diaryComplete" | "expectedCount" | "resolvedCount" | "presentCount"> {
+  const expectedIds = new Set(roster.entries.map((entry) => entry.studentProfileId));
+  const resolvedIds = new Set(roster.resolvedParticipations.map((entry) => entry.studentProfileId));
+  const hasRosterConflict = roster.entries.some((entry) => entry.status === "CONFLICT");
+  const present = roster.resolvedParticipations.filter((entry) => entry.attendanceStatus === "PRESENT");
+
+  // Without a positive, unambiguous expected roster there is no evidence that
+  // every required student has been settled. Do not turn "nothing known" into done.
+  const attendanceSettled = expectedIds.size > 0
+    && !hasRosterConflict
+    && roster.unresolvedRegistrations.length === 0
+    && [...expectedIds].every((studentId) => resolvedIds.has(studentId));
+
+  // An empty set of PRESENT students does not prove a Diary obligation was met.
+  // Keep the legacy ACTIVE compatibility only until PAP-724/PAP-676 replace it.
+  const diaryComplete = attendanceSettled
+    && present.length > 0
+    && present.every((entry) => entry.diaryId != null && entry.diaryRecordState === "ACTIVE");
+
+  return {
+    attendanceSettled,
+    diaryComplete,
+    expectedCount: expectedIds.size + roster.unresolvedRegistrations.length,
+    resolvedCount: roster.resolvedParticipations.length,
+    presentCount: present.length,
+  };
 }
