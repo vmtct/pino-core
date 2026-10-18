@@ -31,6 +31,20 @@ describe("BO Student Visit transport safety", () => {
     const visitor: AccessPrincipal = { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`local-password:${userId}`, email:"bo-visit-unprivileged@pino.invalid" };
     const result = await executeBoAccessAsPrincipal(env,{method:"GET",path:"student-visits",body:{centerId}},visitor);
     expect(result.status).toBe(403);
+  });  it("isolates list, detail, and mutations across Center boundaries", async () => {
+    const at="2026-09-02T14:00:00.000Z";
+    const ownCenter=createCanonicalId<"center">(),otherCenter=createCanonicalId<"center">();
+    const studentId=createCanonicalId<"student_profile">(),visitId=createCanonicalId<"student_visit">();
+    for(const id of [ownCenter,otherCenter]) await env.DB.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id,`bo-visit-${id.slice(-6)}`,"BO Visit Center",at,at).run();
+    await env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Visit Isolation Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(studentId,at,at).run();
+    await env.DB.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(visitId,studentId,ownCenter,at,at,at).run();
+    const listed=await executeBoAccessAsPrincipal(env,{method:"GET",path:"student-visits",body:{centerId:otherCenter}},founder);
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(listed.body)).not.toContain(visitId);
+    const detail=await executeBoAccessAsPrincipal(env,{method:"GET",path:`student-visits/${visitId}`,body:{centerId:otherCenter}},founder);
+    expect(detail.status).toBe(404);
+    const mutation=await executeBoAccessAsPrincipal(env,{method:"POST",path:`student-visits/${visitId}/check-out`,body:{centerId:otherCenter,expectedVersion:1,checkedOutAt:"2026-09-02T15:00:00.000Z",reason:"Center isolation check"}},founder);
+    expect(mutation.status).toBe(404);
   });  it("does not admit manual check-in without enrollment authority", async () => {
     const result = await executeBoAccessAsPrincipal(env,{method:"POST",path:"student-visits/check-in",body:{centerId}},founder);
     expect(result.status).toBe(501);
