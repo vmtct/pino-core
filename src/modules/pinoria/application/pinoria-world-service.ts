@@ -139,7 +139,7 @@ export class PinoriaWorldService {
     const clauses:string[]=[],values:(string|number)[]=[];
     if(filter.query?.trim()){
       const q=filter.query.trim().toLowerCase().slice(0,120);
-      clauses.push("(INSTR(LOWER(s.display_name),?)>0 OR INSTR(LOWER(s.id),?)>0 OR INSTR(LOWER(w.display_name),?)>0 OR INSTR(LOWER(w.key),?)>0 OR INSTR(LOWER(wi.display_label),?)>0 OR INSTR(LOWER(wi.id),?)>0)");
+      clauses.push("(INSTR(LOWER(s.display_name),?)>0 OR INSTR(LOWER(s.id),?)>0 OR INSTR(LOWER(w.display_name),?)>0 OR INSTR(LOWER(w.world_key),?)>0 OR INSTR(LOWER(wi.display_label),?)>0 OR INSTR(LOWER(wi.id),?)>0)");
       values.push(q,q,q,q,q,q);
     }
     if(filter.worldId){clauses.push("wi.world_id=?");values.push(filter.worldId);}
@@ -148,7 +148,7 @@ export class PinoriaWorldService {
     const where=clauses.length?" WHERE "+clauses.join(" AND "):"";
     const count=await this.db.prepare("SELECT COUNT(*) total"+from+where).bind(...values).first<{total:number}>();
     const direction=filter.sortDirection??"DESC";
-    const rows=(await this.db.prepare("SELECT wi.id,wi.student_profile_id studentProfileId,s.display_name studentDisplayName,wi.world_id worldId,w.display_name worldName,w.key worldKey,w.world_type worldType,wi.display_label displayLabel,wi.status,wi.granted_at grantedAt"+from+where+" ORDER BY "+sort+" "+direction+",wi.id ASC LIMIT ? OFFSET ?").bind(...values,limit,offset).all<{
+    const rows=(await this.db.prepare("SELECT wi.id,wi.student_profile_id studentProfileId,s.display_name studentDisplayName,wi.world_id worldId,w.display_name worldName,w.world_key worldKey,w.world_type worldType,wi.display_label displayLabel,wi.status,wi.granted_at grantedAt"+from+where+" ORDER BY "+sort+" "+direction+",wi.id ASC LIMIT ? OFFSET ?").bind(...values,limit,offset).all<{
       id:string;studentProfileId:string;studentDisplayName:string;worldId:string;worldName:string;worldKey:string;worldType:string;displayLabel:string;status:PinoriaWorldInstanceStatus;grantedAt:string
     }>()).results;
     return {items:rows,total:Number(count?.total??0),limit,offset};
