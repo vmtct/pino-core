@@ -75,7 +75,7 @@ export class StaffPrivateDataService {
     return { metadata: publicDocument(row), bytes };
   }
 
-  private async authorize(principal: AccessPrincipal, staffMemberId: CanonicalId<"staff_member">, centerId?: CanonicalId<"center">): Promise<void> {
+  async authorize(principal: AccessPrincipal, staffMemberId: CanonicalId<"staff_member">, centerId?: CanonicalId<"center">): Promise<void> {
     const resource = { ...(centerId ? { centerId } : {}), targetStaffMemberId: staffMemberId };
     await this.access.authorize(principal, "staff.record.private.view", resource);
     if (centerId) await this.requireDirectTargetCenter(staffMemberId, centerId);
