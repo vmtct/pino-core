@@ -31,7 +31,7 @@ describe("Subscription directory read model",()=>{
     const first=await reads.subscriptionsDirectory({limit:2});
     expect(first).toMatchObject({limit:2,total:3});
     expect(first.items).toHaveLength(2);
-    expect(first.nextCursor).toMatchObject({createdAt:expect.any(String),id:expect.any(String)});
+    expect(typeof first.nextCursor?.createdAt).toBe("string");expect(typeof first.nextCursor?.id).toBe("string");
     const second=await reads.subscriptionsDirectory({limit:2,beforeCreatedAt:first.nextCursor!.createdAt,beforeSubscriptionId:first.nextCursor!.id});
     expect(second.total).toBe(3);
     expect(second.items).toHaveLength(1);
