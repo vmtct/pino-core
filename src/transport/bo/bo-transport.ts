@@ -13,6 +13,7 @@ import { dispatchAcquisitionTransport } from "./acquisition-transport";
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
+import { dispatchLearningMissionTransport } from "./learning-mission-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchPinoriaEffectCatalogTransport } from "./pinoria-effect-catalog-transport";
@@ -125,6 +126,8 @@ async function executeBoWithPrincipal(
     if(displayPlatform)return{status:displayPlatform.status,body:displayPlatform.body,requestId:context.requestId};
     const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request);
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
+    const mission=await dispatchLearningMissionTransport(env,actorContext,access,principal,request);
+    if(mission)return{status:mission.status,body:mission.body,requestId:context.requestId};
     const syllabus=await dispatchLearningSyllabusTransport(env,actorContext,access,principal,request);
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);

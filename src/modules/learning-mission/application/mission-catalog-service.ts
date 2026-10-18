@@ -41,10 +41,16 @@ export class MissionCatalogService {
  async get(context:RequestContext,id:CanonicalId<'learning_mission'>):Promise<MissionRecord|null>{
   await this.require(context,'READ');const row=await this.raw(id);return row?map(row):null;
  }
- async list(context:RequestContext,limit=50,offset=0):Promise<MissionRecord[]>{
+ async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string}={}):Promise<MissionRecord[]>{
   await this.require(context,'READ');
   if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)throw new MissionDefinitionError('MISSION_PAGE_INVALID');
-  const r=await this.db.prepare('SELECT * FROM learning_missions ORDER BY code,id LIMIT ? OFFSET ?').bind(limit,offset).all<Row>();
+  const where:string[]=[],args:unknown[]=[];
+  if(filters.search){const q=filters.search.trim();if(q.length>100)throw new MissionDefinitionError('MISSION_SEARCH_INVALID');where.push('(code LIKE ? OR name LIKE ?)');args.push('%'+q+'%','%'+q+'%');}
+  if(filters.status){if(!['ACTIVE','INACTIVE'].includes(filters.status))throw new MissionDefinitionError('MISSION_STATUS_INVALID');where.push('status=?');args.push(filters.status);}
+  if(filters.level!==undefined){if(!Number.isInteger(filters.level)||filters.level<1||filters.level>5)throw new MissionDefinitionError('MISSION_LEVEL_INVALID');where.push('level=?');args.push(filters.level);}
+  if(filters.pathProgramId){where.push('path_program_id=?');args.push(filters.pathProgramId);}
+  const sql='SELECT * FROM learning_missions'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY code,id LIMIT ? OFFSET ?';
+  const r=await this.db.prepare(sql).bind(...args,limit,offset).all<Row>();
   return r.results.map(map);
  }
  async create(context:RequestContext,input:MissionDefinitionInput&MissionCommand):Promise<MissionRecord>{
