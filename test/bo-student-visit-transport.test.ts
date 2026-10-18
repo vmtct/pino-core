@@ -44,11 +44,13 @@ describe("BO Student Visit transport safety", () => {
     const detail=await executeBoAccessAsPrincipal(env,{method:"GET",path:`student-visits/${visitId}`,body:{centerId:otherCenter}},founder);
     expect(detail.status).toBe(404);
     const mutation=await executeBoAccessAsPrincipal(env,{method:"POST",path:`student-visits/${visitId}/check-out`,body:{centerId:otherCenter,expectedVersion:1,checkedOutAt:"2026-09-02T15:00:00.000Z",reason:"Center isolation check"}},founder);
-    expect(mutation.status).toBe(404);    const stale=await executeBoAccessAsPrincipal(env,{method:"POST",path:`student-visits/${visitId}/check-out`,idempotencyKey:"pap738-stale-visit-checkout",body:{centerId:ownCenter,expectedVersion:2,checkedOutAt:"2026-09-02T15:00:00.000Z",reason:"Stale version must reject"}},founder);
+    expect(mutation.status).toBe(404);
+    const stale=await executeBoAccessAsPrincipal(env,{method:"POST",path:`student-visits/${visitId}/check-out`,idempotencyKey:"pap738-stale-visit-checkout",body:{centerId:ownCenter,expectedVersion:2,checkedOutAt:"2026-09-02T15:00:00.000Z",reason:"Stale version must reject"}},founder);
     expect(stale.status).toBe(409);
     const unchanged=await env.DB.prepare(`SELECT version,checked_out_at FROM student_visits WHERE id=?`).bind(visitId).first<{version:number;checked_out_at:string|null}>();
     expect(unchanged).toEqual({version:1,checked_out_at:null});
-  });  it("does not admit manual check-in without enrollment authority", async () => {
+  });
+  it("does not admit manual check-in without enrollment authority", async () => {
     const result = await executeBoAccessAsPrincipal(env,{method:"POST",path:"student-visits/check-in",body:{centerId}},founder);
     expect(result.status).toBe(501);
     expect(JSON.stringify(result.body)).toContain("STUDENT_VISIT_BO_CHECK_IN_NOT_READY");
