@@ -37,6 +37,20 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
     await authorize(access,principal,"pinoria.world.manage");
     return created(await service.createWorld(context,principal.userId,{key:string(body.key),displayName:optionalText(body.displayName)??"",descriptionText:optionalText(body.descriptionText)??"",worldType:worldType(body.worldType),thumbnailAssetKey:nullable(body.thumbnailAssetKey),metadata:optionalObject(body.metadata)??{}}));
   }
+  if(path==="pinoria/worlds/instances"&&method==="GET"){
+    await authorize(access,principal,"pinoria.world.instance.view");
+    const status=optionalText(body.status),sortDirection=optionalText(body.sortDirection);
+    if(status&&!["LIVE","INACTIVE","REVOKED"].includes(status))invalid("Invalid status");
+    if(sortDirection&&!["ASC","DESC"].includes(sortDirection))invalid("Invalid sort direction");
+    return ok(await service.instanceDirectory({
+      query:optionalText(body.query)??undefined,worldId:optionalText(body.worldId)??undefined,
+      status:status as "LIVE"|"INACTIVE"|"REVOKED"|undefined,
+      limit:body.limit===undefined?undefined:integer(body.limit),
+      offset:body.offset===undefined?undefined:integer(body.offset),
+      sortKey:optionalText(body.sortKey)??undefined,
+      sortDirection:sortDirection as "ASC"|"DESC"|undefined
+    }));
+  }
   if(path==="pinoria/worlds/learners"&&method==="GET"){await authorize(access,principal,"pinoria.world.instance.view");return ok(await service.learners());}
   const learner=/^pinoria\/worlds\/learners\/([0-9a-f-]{36})$/.exec(path);
   if(learner&&method==="GET"){await authorize(access,principal,"pinoria.world.instance.view");return ok(await service.studentInstances(id<"student_profile">(learner[1])));}

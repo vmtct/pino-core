@@ -129,6 +129,31 @@ export class PinoriaWorldService {
     return { learners:rows.map(row=>({id:parseCanonicalId<"student_profile">(row.id),displayName:row.displayName,status:row.status,instanceCount:Number(row.instanceCount),liveInstanceId:row.liveInstanceId?parseCanonicalId<"pinoria_world_instance">(row.liveInstanceId):null})) };
   }
 
+  async instanceDirectory(filter:{query?:string|undefined;worldId?:string|undefined;status?:PinoriaWorldInstanceStatus|undefined;limit?:number|undefined;offset?:number|undefined;sortKey?:string|undefined;sortDirection?:"ASC"|"DESC"|undefined}={}) {
+    const limit=filter.limit??25,offset=filter.offset??0;
+    if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)invalid("Invalid instance directory page");
+    const sortColumns:Record<string,string>={grantedAt:"wi.granted_at",studentName:"s.display_name",worldName:"w.display_name",status:"wi.status",label:"wi.display_label"};
+    const sortKey=filter.sortKey??"grantedAt",sort=sortColumns[sortKey];
+    if(!sort||!["ASC","DESC"].includes(filter.sortDirection??"DESC"))invalid("Invalid instance directory sort");
+    if(filter.status&&!["LIVE","INACTIVE","REVOKED"].includes(filter.status))invalid("Invalid instance status");
+    const clauses:string[]=[],values:(string|number)[]=[];
+    if(filter.query?.trim()){
+      const q=filter.query.trim().toLowerCase().slice(0,120);
+      clauses.push("(INSTR(LOWER(s.display_name),?)>0 OR INSTR(LOWER(s.id),?)>0 OR INSTR(LOWER(w.display_name),?)>0 OR INSTR(LOWER(w.world_key),?)>0 OR INSTR(LOWER(wi.display_label),?)>0 OR INSTR(LOWER(wi.id),?)>0)");
+      values.push(q,q,q,q,q,q);
+    }
+    if(filter.worldId){clauses.push("wi.world_id=?");values.push(filter.worldId);}
+    if(filter.status){clauses.push("wi.status=?");values.push(filter.status);}
+    const from=" FROM pinoria_world_instances wi JOIN student_profiles s ON s.id=wi.student_profile_id JOIN pinoria_worlds w ON w.id=wi.world_id";
+    const where=clauses.length?" WHERE "+clauses.join(" AND "):"";
+    const count=await this.db.prepare("SELECT COUNT(*) total"+from+where).bind(...values).first<{total:number}>();
+    const direction=filter.sortDirection??"DESC";
+    const rows=(await this.db.prepare("SELECT wi.id,wi.student_profile_id studentProfileId,s.display_name studentDisplayName,wi.world_id worldId,w.display_name worldName,w.world_key worldKey,w.world_type worldType,wi.display_label displayLabel,wi.status,wi.granted_at grantedAt"+from+where+" ORDER BY "+sort+" "+direction+",wi.id ASC LIMIT ? OFFSET ?").bind(...values,limit,offset).all<{
+      id:string;studentProfileId:string;studentDisplayName:string;worldId:string;worldName:string;worldKey:string;worldType:string;displayLabel:string;status:PinoriaWorldInstanceStatus;grantedAt:string
+    }>()).results;
+    return {items:rows,total:Number(count?.total??0),limit,offset};
+  }
+
   async studentInstances(studentProfileId:CanonicalId<"student_profile">) {
     const student=await this.requireStudent(studentProfileId),instances=await this.instanceRows(studentProfileId);
     return { student:{id:studentProfileId,displayName:student.display_name}, instances:await Promise.all(instances.map(row=>this.projectInstance(row,false))) };
