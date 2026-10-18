@@ -185,8 +185,8 @@ describe.sequential("WFM-DUTY F5 advisory dogfood", () => {
     const before = await f.duty.getSelfBoard(f.staffPrincipal, { centerId: f.center.id, workDate, action: "CHECK_OUT" });
     expect(before.gate.mode).toBe("ADVISORY");
     expect(source(before, f.sessions[0]!.id, "attendance")?.status).toBe("PENDING");
-    expect(source(before, f.sessions[0]!.id, "diary")?.status).toBe("SATISFIED");
-    expect(unresolved(before).map((item) => item.sourceRef)).toEqual([`session:${f.sessions[0]!.id}:attendance`]);
+    expect(source(before, f.sessions[0]!.id, "diary")?.status).toBe("PENDING");
+    expect(unresolved(before).map((item) => item.sourceRef).sort()).toEqual([`session:${f.sessions[0]!.id}:attendance`, `session:${f.sessions[0]!.id}:diary`].sort());
 
     const settled = await settleAbsent(f, 0);
     const after = await f.duty.getSelfBoard(f.staffPrincipal, { centerId: f.center.id, workDate, action: "CHECK_OUT" });
@@ -211,7 +211,7 @@ describe.sequential("WFM-DUTY F5 advisory dogfood", () => {
     expect(source(initial, f.sessions[0]!.id, "attendance")?.status).toBe("SATISFIED");
     expect(source(initial, f.sessions[0]!.id, "diary")?.status).toBe("PENDING");
     expect(source(initial, f.sessions[1]!.id, "attendance")?.status).toBe("PENDING");
-    expect(source(initial, f.sessions[1]!.id, "diary")?.status).toBe("SATISFIED");
+    expect(source(initial, f.sessions[1]!.id, "diary")?.status).toBe("PENDING");
     expect(new Set(initial.duties.map((item) => item.sourceRef)).size).toBe(initial.duties.length);
 
     const first = await f.duty.requestCheckoutException(ctx(), f.staffPrincipal, { reason: "Need governed checkout while two source duties remain" });
@@ -219,6 +219,7 @@ describe.sequential("WFM-DUTY F5 advisory dogfood", () => {
     expect(first.obligationRefs).toEqual([
       `LEARNING::CLASSROOM_DIARY_COMPLETION::session:${f.sessions[0]!.id}:diary`,
       `LEARNING::LEARNING_SESSION_ATTENDANCE_SETTLEMENT::session:${f.sessions[1]!.id}:attendance`,
+      `LEARNING::CLASSROOM_DIARY_COMPLETION::session:${f.sessions[1]!.id}:diary`,
     ].sort());
     expect(first.status).toBe("REQUESTED");
 
