@@ -246,7 +246,18 @@ async function contextProjection(db: D1Database, principal: AccessPrincipal) {
 async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnType<WorkforceShiftOperationsService["listOwnAssignments"]>>) {
   const templates = await db.prepare(`SELECT id,code,display_label,start_local_time,end_local_time FROM workforce_shift_templates`).all<{ id:string;code:string;display_label:string;start_local_time:string;end_local_time:string }>();
   const byId = new Map(templates.results.map((row) => [row.id, row]));
-  return Promise.all(assignments.map(async (assignment) => { const template=byId.get(assignment.shiftTemplateId); return { ...assignment, effectiveWork: await new WorkforceEffectiveWorkWindowService(db).resolve(assignment.id), shift: template ? { code:template.code, displayLabel:template.display_label, startLocalTime:template.start_local_time, endLocalTime:template.end_local_time } : null }; }));
+  // Only expose the authenticated Staff's already-authorized assignment IDs.
+  // Query all roles in two bounded batches; never infer app authority from profile.roleLabel.
+  const roleMap = new Map<string, Array<{ roleType: "FRONT_DESK" | "TEACHER" | "SHIFT_LEADER"; targetType: "CENTER" | "SESSION"; targetId: string }>>();
+  const assignmentIds = assignments.map((row) => row.id);
+  if (assignmentIds.length) {
+    const placeholders = assignmentIds.map(() => "?").join(",");
+    const roles = await db.prepare(`SELECT shift_assignment_id assignmentId,role_type roleType,target_type targetType,target_id targetId FROM workforce_shift_role_assignments WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;roleType:"FRONT_DESK"|"TEACHER";targetType:"CENTER"|"SESSION";targetId:string}>();
+    const leaders = await db.prepare(`SELECT shift_assignment_id assignmentId,center_id targetId FROM workforce_shift_leader_responsibilities WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;targetId:string}>();
+    for (const role of roles.results) roleMap.set(role.assignmentId,[...(roleMap.get(role.assignmentId) ?? []),{roleType:role.roleType,targetType:role.targetType,targetId:role.targetId}]);
+    for (const leader of leaders.results) roleMap.set(leader.assignmentId,[...(roleMap.get(leader.assignmentId) ?? []),{roleType:"SHIFT_LEADER",targetType:"CENTER",targetId:leader.targetId}]);
+  }
+  return Promise.all(assignments.map(async (assignment) => { const template=byId.get(assignment.shiftTemplateId); return { ...assignment, roleAssignments:roleMap.get(assignment.id) ?? [], effectiveWork: await new WorkforceEffectiveWorkWindowService(db).resolve(assignment.id), shift: template ? { code:template.code, displayLabel:template.display_label, startLocalTime:template.start_local_time, endLocalTime:template.end_local_time } : null }; }));
 }
 
 function documentUpload(input: Record<string, unknown>): { body: ArrayBuffer; mimeType: string; side: "front" | "back" | "unspecified"; extension: string } {
