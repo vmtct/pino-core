@@ -9,6 +9,7 @@ import {RunningClassService} from "../../modules/delivery/application/running-cl
 import {SessionService} from "../../modules/delivery/application/session-service";
 import {GuardianRelationshipService} from "../../modules/identity/application/guardian-relationship-service";
 import {ParentUserService} from "../../modules/identity/application/parent-user-service";
+import {ParentGuardianDirectoryService} from "../../modules/identity/application/parent-guardian-directory-service";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
@@ -45,6 +46,32 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  if(method==="GET"&&path==="identity/parents-directory"){
+    // PAP-739 read-only implementation. Write endpoints stay fail-closed
+    // until canonical current-link migration + Audit are atomic.
+    const readCenters=await learnerReadCenterIds(access,principal);
+    const manageCenters=await access.getAuthorizedBoFeatureCenterScope(principal,"student.profile.manage");
+    const centers:CanonicalId<"center">[]|null=manageCenters.global?readCenters:
+      readCenters===null?manageCenters.centerIds:
+      manageCenters.centerIds.filter(centerId=>readCenters.includes(centerId));
+    const limit=body.limit===undefined?25:integerRange(body.limit,1,100);
+    const directory=new ParentGuardianDirectoryService(db);
+    const items=await directory.list({query:typeof body.query==="string"?body.query:"",
+      limit:Math.min(100,limit+1),
+      beforeParentId:typeof body.beforeParentId==="string"?body.beforeParentId:null,centerIds:centers});
+    return ok({items:items.slice(0,limit),nextCursor:items.length>limit?items[limit-1]?.id??null:null});
+  }
+  const parentDirectoryDetail=/^identity\/parents-directory\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="GET"&&parentDirectoryDetail){
+    const readCenters=await learnerReadCenterIds(access,principal);
+    const manageCenters=await access.getAuthorizedBoFeatureCenterScope(principal,"student.profile.manage");
+    const centers:CanonicalId<"center">[]|null=manageCenters.global?readCenters:
+      readCenters===null?manageCenters.centerIds:
+      manageCenters.centerIds.filter(centerId=>readCenters.includes(centerId));
+    const detail=await new ParentGuardianDirectoryService(db).detail(parentDirectoryDetail[1]!,centers);
+    // Scope denials are indistinguishable from a missing Parent ID.
+    return ok(await required(detail,"Parent User"));
+  }
   if(method==="GET"&&path==="identity/parents"){await authorize(access,principal,"student.profile.manage",{});return ok(await parents.searchActive(typeof body.query==="string"?body.query:"",body.limit===undefined?20:integerRange(body.limit,1,25)));}
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
