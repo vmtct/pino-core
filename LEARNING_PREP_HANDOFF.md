@@ -22,3 +22,11 @@ Base: `pino-core origin/main@5d793c7`. This is a **non-merged prep candidate**, 
 - The i3 source `D:\PINO\prototype\pino-core` is dirty and must not be used as a work base. Separate worktree was created from `origin/main`.
 - The i3 `node_modules` directory in prep worktree is a local junction to PAP-663-core's dependencies for isolated tests. Do not copy or commit it; before cleaning worktrees, remove junction safely, not its target.
 - No R2 bucket or Cloudflare remote mutation. Existing visits and commercial truth remain untouched.
+
+## i5 follow-up — PAP-723 Core service candidate (2026-10-18)
+- Added `src/modules/learning-mission/application/mission-catalog-service.ts`: caller-injected mandatory READ/MANAGE authorization, create/list/get/update, canonical record normalization, optimistic version, atomic Audit + idempotency receipt via D1.batch, replays and unique code handling.
+- Added `mission-guarded-audit.ts` for fail-closed versioned update: if another writer advanced the record after read, SQLite deliberately aborts the batch rather than emitting false Audit/receipt. Tested with deterministic pre-commit race.
+- Isolated `vitest.learning.local.config.ts` uses Node environment for native `node:sqlite`, avoiding Cloudflare Worker test pool's unsupported constructor. Three test files **25/25 PASS**; isolated migration **6 SQL checks PASS**.
+- These are **Core service source-level proofs only**. BO/TOS handlers are not yet wired, full repo CI/typecheck and exact-head PR review are NOT green; in this i5 worktree `tsc --noEmit` cannot resolve D1 globals across the repository while reusing external node_modules, so do not claim typecheck success. Complete isolated deps/tooling and source-bound CI before PR-ready.
+- Migration `0117_` is **provisional** and must be rebased against live main migration ledger (no remote D1 apply). No R2 or PAP-753 integration implemented.
+- The source branch belongs to this authorized external DEV lane. Never merge/deploy from here; FC1 sole MERGER under PAP-512.
