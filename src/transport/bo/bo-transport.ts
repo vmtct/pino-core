@@ -25,6 +25,7 @@ import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 import { dispatchWebCmsTransport } from "./web-cms-transport";
 import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exception-transport";
 import { dispatchWorkforceTimekeepingTransport } from "./workforce-timekeeping-transport";
+import { dispatchBoStudentVisitTransport } from "./student-visit-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
 import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transport";
 
@@ -145,6 +146,8 @@ async function executeBoWithPrincipal(
     if(pinoriaWorld)return{status:pinoriaWorld.status,body:pinoriaWorld.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
+    const studentVisits=await dispatchBoStudentVisitTransport(env,actorContext,access,principal,request);
+    if(studentVisits)return{status:studentVisits.status,body:studentVisits.body,requestId:context.requestId};
     const dutyException=await dispatchBoWorkforceDutyExceptionTransport(env,actorContext,access,principal,request);
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
     const workforceTimekeeping=await dispatchWorkforceTimekeepingTransport(env,actorContext,access,principal,request);
