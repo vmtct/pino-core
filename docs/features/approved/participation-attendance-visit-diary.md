@@ -88,6 +88,18 @@ This explanation is authoritative domain evidence, not a frontend label or gener
 
 ## Student Visit
 
+### PAP-738 BO ledger amendment (2026-10-18)
+
+Live PAP-738 and PAP-512 record Founder prototype approval and bounded implementation authority. This extends `PLT-PARTICIPATION` / `participation-attendance-visit-diary`; it does not introduce another domain store. The registered runtime handoff below includes the BO contract. Local verification of this amendment is pending; existing feature delivery labels describe the earlier runtime, not PAP-738 staging readiness.
+
+- F1: Participation owns Visit state; Identity and Center remain canonical identity owners. BO composes a bounded read projection only; no migrations or data rewrite.
+- F2: dedicated `student.visit.view` and `student.visit.manage`, BO, GLOBAL/CENTER only, plus `team.bo.access` evaluated against the selected Center. Every detail/mutation matches the stored Visit Center before returning facts. TOS permission alone grants nothing in BO. No automatic custom-role enrollment; existing append-only permission identity provisioning and explicit role administration apply.
+- F3: OPEN/CLOSED derives from checkout; canonical UTC instants, explicit query range, Center timezone in responses. Corrections preserve identity and open/closed state. Summary counts describe matched facts; no invented overdue policy.
+- F4: bounded stable pagination; atomic Visit + audit + command receipt, actor/Center/action-bound replay, expected version and same-ID checkout. Failed CAS aborts the batch rather than appending ghost audit. No migrations.
+- F5: existing Visit audit retains before/after timestamps and reason; BO source is explicit. Missing historical actor/source facts remain null/unknown. No audit rewriting.
+- F6: identity, scope, version, lifecycle and replay are INVARIANT; checkout/correction are OPERATIONAL_DECISION; no new POLICY or DEPLOYMENT_CONFIG.
+- F7: 400 invalid input, 403 permission/scope denial, 404 absent/out-of-Center Visit, 409 stale/duplicate, and bounded dependency failure. Manual check-in is explicitly NOT_READY until an approved selected-student Center proof is available; no unaudited fallback.
+
 `StudentVisit` is one physical Center-presence interval for the canonical shared StudentProfile; Visit by itself does not establish House Membership or paid-learning state:
 
 `CHECKED_IN -> CHECKED_OUT`
