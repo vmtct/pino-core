@@ -140,7 +140,7 @@ export class PinoriaWorldService {
     if(filter.query?.trim()){
       const q=filter.query.trim().toLowerCase().slice(0,120);
       clauses.push("(INSTR(LOWER(s.display_name),?)>0 OR INSTR(LOWER(s.id),?)>0 OR INSTR(LOWER(w.display_name),?)>0 OR INSTR(LOWER(w.key),?)>0 OR INSTR(LOWER(wi.display_label),?)>0 OR INSTR(LOWER(wi.id),?)>0)");
-      values.push(...Array(6).fill(q));
+      values.push(q,q,q,q,q,q);
     }
     if(filter.worldId){clauses.push("wi.world_id=?");values.push(filter.worldId);}
     if(filter.status){clauses.push("wi.status=?");values.push(filter.status);}
