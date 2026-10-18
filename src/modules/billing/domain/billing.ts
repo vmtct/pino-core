@@ -83,6 +83,6 @@ export interface SaleResult {
   billItem:BillItem;
   subscriptionId:CanonicalId<"subscription">;
   contractualStartsOn:string;
-  contractualEndsOn:string;
+  contractualEndsOn:string|null;
   purchasedUnits:number;
 }

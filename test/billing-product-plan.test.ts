@@ -94,6 +94,17 @@ describe("PLT-BILLING atomic sale",()=>{
     expect((await subscriptions.get(sale.subscriptionId))?.termWeeks).toBe(12);
   });
 
+  it("supports manual contractual end, null end, and deferred activation before placement",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const manual=await billing.createSale(context(),{...saleInput("manual-contract-end",plan.id,0,0),contractualEndsOn:"2026-11-17",deferActivation:true});
+    expect(manual.contractualEndsOn).toBe("2026-11-17");
+    expect((await subscriptions.get(manual.subscriptionId))).toMatchObject({lifecycle:"DRAFT",contractualEndsOn:"2026-11-17",weeklyCommitment:2,termWeeks:12});
+    await expect(subscriptions.activateDraft(context(),manual.subscriptionId,{serviceStartsOn:"2026-09-23",expectedVersion:1,activatedByUserId:actorId})).rejects.toMatchObject({code:ErrorCode.MembershipEnrollmentCommitmentExceeded});
+    const noContractEnd=await billing.createSale(context(),{...saleInput("nullable-contract-end",plan.id,0,0),contractualEndsOn:null,deferActivation:true});
+    expect(noContractEnd.contractualEndsOn).toBeNull();
+    expect((await subscriptions.get(noContractEnd.subscriptionId))).toMatchObject({lifecycle:"DRAFT",contractualEndsOn:null});
+  });
+
   it("rejects payer without Guardian authority and discounts beyond the sold value",async()=>{
     const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===24)!;
     await expect(billing.createSale(context(),{...saleInput("wrong-parent",plan.id),payerParentUserId:otherParentId}))

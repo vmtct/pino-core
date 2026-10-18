@@ -45,6 +45,8 @@ export interface CreateSaleInput {
   pathProgramId:CanonicalId<"path_program">;
   productPlanId:ProductPlanId;
   contractualStartsOn:string;
+  contractualEndsOn?:string|null;
+  deferActivation?:boolean;
   itemDiscountMinor?:number;
   billDiscountMinor?:number;
   dueOn?:string|null;
@@ -109,7 +111,7 @@ export class BillingService {
     if(replay)return this.saleResult(replay.billId,replay.subscriptionId,input.contractualStartsOn);
     const plan=await this.requireProductPlan(input.productPlanId);
     if(!plan.enabled)unavailable("Product Plan is disabled");
-    const starts=localDate(input.contractualStartsOn,"contractualStartsOn"),ends=addCalendarWeeks(starts,plan.termWeeks);
+    const starts=localDate(input.contractualStartsOn,"contractualStartsOn"),ends=input.contractualEndsOn===undefined?addCalendarWeeks(starts,plan.termWeeks):input.contractualEndsOn===null?null:localDate(input.contractualEndsOn,"contractualEndsOn");if(ends!==null&&ends<starts)invalid("contractualEndsOn must be on or after contractualStartsOn");
     const itemDiscount=money(input.itemDiscountMinor??0,"itemDiscountMinor"),billDiscount=money(input.billDiscountMinor??0,"billDiscountMinor");
     if(itemDiscount>plan.listPriceMinor)financial("Item discount exceeds item price");
     if(billDiscount>plan.listPriceMinor-itemDiscount)financial("Bill discount exceeds item net amount");
@@ -119,23 +121,26 @@ export class BillingService {
       subscriptionId=createCanonicalId<"subscription">(),movementId=createCanonicalId<"service_unit_movement">();
     const campaign=optionalText(input.campaignReference,200),description=plan.cadence+" session/week · "+plan.termWeeks+" weeks";
     const commercialReference="bill:"+billId;
+    const activateImmediately=input.deferActivation!==true;
     const statements:D1PreparedStatement[]=[
       this.db.prepare("INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,due_on,campaign_reference,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,1)")
         .bind(billId,input.payerParentUserId,plan.currency,billDiscount,input.dueOn??null,campaign,at,at),
-      this.db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,?,?,?,?,?, ?,1)")
-        .bind(subscriptionId,input.studentProfileId,input.pathProgramId,starts,ends,plan.cadence,commercialReference,plan.id,plan.termWeeks,at,at),
+      this.db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,1)")
+        .bind(subscriptionId,input.studentProfileId,input.pathProgramId,starts,ends,plan.cadence,commercialReference,plan.id,plan.termWeeks,activateImmediately?0:1,at,at),
       this.db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES(?,?,'PURCHASED',?,?,?)")
         .bind(movementId,subscriptionId,plan.purchasedUnits,input.createdByUserId,at),
       this.db.prepare("INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) VALUES(?,?,?,?,?,1,?,?,?,?)")
         .bind(itemId,billId,plan.id,input.studentProfileId,subscriptionId,plan.listPriceMinor,itemDiscount,description,at),
-      this.db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'")
-        .bind(at,at,subscriptionId),
+      ...(activateImmediately?[
+        this.db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'")
+          .bind(at,at,subscriptionId),
+      ]:[]),
       audit(this.db,context,"billing.sale_created","bill",billId,{
         payerParentUserId:input.payerParentUserId,studentProfileId:input.studentProfileId,
         pathProgramId:input.pathProgramId,productPlanId:plan.id,subscriptionId,
         listPriceMinor:plan.listPriceMinor,itemDiscountMinor:itemDiscount,billDiscountMinor:billDiscount,
         cadence:plan.cadence,termWeeks:plan.termWeeks,purchasedUnits:plan.purchasedUnits,
-        contractualStartsOn:starts,contractualEndsOn:ends
+        contractualStartsOn:starts,contractualEndsOn:ends,deferredActivation:!activateImmediately
       },at),
       audit(this.db,context,"membership.subscription_created","subscription",subscriptionId,{
         studentProfileId:input.studentProfileId,pathProgramId:input.pathProgramId,productPlanId:plan.id
@@ -143,9 +148,11 @@ export class BillingService {
       audit(this.db,context,"membership.service_unit_purchased","service_unit_movement",movementId,{
         subscriptionId,quantity:plan.purchasedUnits,productPlanId:plan.id
       },at),
-      audit(this.db,context,"membership.subscription_activated","subscription",subscriptionId,{serviceStartsOn:starts},at),
+      ...(activateImmediately?[
+        audit(this.db,context,"membership.subscription_activated","subscription",subscriptionId,{serviceStartsOn:starts},at),
+      ]:[]),
       receipt(this.db,"billing.sale.create",input.idempotencyKeyHash,input.requestFingerprint,billId,{
-        billId,subscriptionId
+        billId,subscriptionId,deferredActivation:!activateImmediately
       },at),
     ];
     try {await new D1AtomicWriter(this.db).commit(statements);}
@@ -277,8 +284,10 @@ export class BillingService {
     const bill=await this.billSummary(billId),item=bill.items.find(row=>row.subscriptionId===subscriptionId);
     if(!item)financial("Bill Item is missing for Subscription");
     const plan=await this.requireProductPlan(item.productPlanId);
-    return {productPlan:plan,bill,billItem:item,subscriptionId,contractualStartsOn:starts,
-      contractualEndsOn:addCalendarWeeks(starts,plan.termWeeks),purchasedUnits:plan.purchasedUnits};
+    const subscription=await this.db.prepare("SELECT contractual_ends_on,service_starts_on FROM subscriptions WHERE id=?").bind(subscriptionId).first<{contractual_ends_on:string|null;service_starts_on:string|null}>();
+    if(!subscription)notFound("Subscription");
+    return {productPlan:plan,bill,billItem:item,subscriptionId,contractualStartsOn:subscription.service_starts_on??starts,
+      contractualEndsOn:subscription.contractual_ends_on,purchasedUnits:plan.purchasedUnits};
   }
 }
 
