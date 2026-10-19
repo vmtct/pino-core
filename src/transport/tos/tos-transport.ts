@@ -93,11 +93,15 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="GET"&&path==="pinoria/presentations/replay-target"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       const displayId=parseCanonicalId<"display_definition">(requiredString(body.displayId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
       await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      // The target is only meaningful for this Center's *currently active* immutable
+      // presentation. A closed or queued event must never be advertised as replayable.
+      await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
       const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED","center",centerId,
-        {displayId,targetAvailable:target!==null},
+        {displayId,presentationId,targetAvailable:target!==null},
       )).run();
       // Do not return browser token or claim replay has reached a renderer.
       return{status:200,body:{data:{available:target!==null,target}},requestId:context.requestId};

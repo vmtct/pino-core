@@ -381,10 +381,18 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const now=new Date().toISOString();
     await db.prepare("INSERT INTO display_definitions(id,display_key,display_name,runtime_type,scope_type,scope_id,orientation,target_aspect_ratio,definition_version,status,config_json,sort_order,created_at,updated_at) VALUES(?,?,?,'PINORIA_HOUSE','CENTER',?,'LANDSCAPE','16:9',1,'ACTIVE','{}',10,?,?)")
       .bind(definition,`replay-target-${definition.slice(-8)}`,"Target TV",target,now,now).run();
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const presentation=createCanonicalId<"pinoria_tv_presentation_event">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Replay Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,now,now),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,target,now,now,now),
+    ]);
+    await db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,?,'EGG_HATCH',?,?,?)")
+      .bind(presentation,target,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{sensitive:"never-return"}}),now,now).run();
     const reader=await staff("replay-target-reader",["pinoria.presentation.view"],target);
     const controller=await staff("replay-target-controller",["pinoria.presentation.control"],target);
     const outsider=await staff("replay-target-outsider",["pinoria.presentation.control"],other);
-    const query={method:"GET",path:"pinoria/presentations/replay-target",body:{centerId:target,displayId:definition}};
+    const query={method:"GET",path:"pinoria/presentations/replay-target",body:{centerId:target,displayId:definition,presentationId:presentation}};
     expect((await executeTosLearningAsPrincipal(env,query,reader.principal)).status).toBe(403);
     expect((await executeTosLearningAsPrincipal(env,query,outsider.principal)).status).toBe(403);
     const result=await executeTosLearningAsPrincipal(env,query,controller.principal);
@@ -394,7 +402,11 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const audit=await db.prepare("SELECT action,actor_id,payload_json FROM audit_events WHERE action='PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1")
       .bind(target).first<{action:string;actor_id:string;payload_json:string}>();
     expect(audit?.actor_id).toBe(controller.userId);
-    expect(JSON.parse(audit!.payload_json) as Record<string,unknown>).toMatchObject({displayId:definition,targetAvailable:false});
+    expect(JSON.parse(audit!.payload_json) as Record<string,unknown>).toMatchObject({displayId:definition,presentationId:presentation,targetAvailable:false});
+    const wrongPresentation={...query,body:{...query.body,presentationId:createCanonicalId<"pinoria_tv_presentation_event">()}};
+    expect((await executeTosLearningAsPrincipal(env,wrongPresentation,controller.principal)).status).toBe(409);
+    await db.prepare("UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=?").bind(new Date().toISOString(),presentation).run();
+    expect((await executeTosLearningAsPrincipal(env,query,controller.principal)).status).toBe(409);
   });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
