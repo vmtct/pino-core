@@ -32,10 +32,12 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
+    expect(await countAudits(operator.userId)).toBe(0);
   });
   it("denies a valid inspector crossing into another Center",async()=>{
     const operator=await staff("queue-other-center",["pinoria.presentation.view"],center);
     expect((await call(operator,other)).status).toBe(403);
+    expect(await countAudits(operator.userId)).toBe(0);
   });
 });
 
@@ -58,4 +60,8 @@ async function staff(prefix:string,permissionKeys:string[],scopeId:CanonicalId<"
 }
 async function call(operator:Awaited<ReturnType<typeof staff>>,centerId:CanonicalId<"center">){
   return executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/queue",body:{centerId}},operator.principal);
+}
+async function countAudits(userId:CanonicalId<"access_user">){
+  const result=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action=? AND actor_id=?").bind("PINORIA_PRESENTATION_QUEUE_INSPECTED",userId).first<{total:number}>();
+  return result?.total??0;
 }
