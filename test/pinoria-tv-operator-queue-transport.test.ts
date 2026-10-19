@@ -319,6 +319,39 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const audit=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(target).first<{total:number}>();
     expect(audit?.total).toBe(0);
   });
+  it("returns to Ambient and reads replay snapshot without claiming queued events",async()=>{
+    const target=await seedCenter("queue-ambient-replay");
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const current=createCanonicalId<"pinoria_tv_presentation_event">(),queued=createCanonicalId<"pinoria_tv_presentation_event">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Ambient Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,target,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,? ,'EGG_HATCH',?,?,?)").bind(current,target,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{source:"original"}}),at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at) VALUES(?,?,?,? ,'EGG_HATCH',?,?)").bind(queued,target,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{source:"queued"}}),at),
+    ]);
+    const controller=await staff("ambient-controller",["pinoria.presentation.control"],target);
+    const reader=await staff("ambient-reader",["pinoria.presentation.view"],target);
+    const replay={method:"POST",path:"pinoria/presentations/replay-snapshot",body:{centerId:target,presentationId:current}};
+    expect((await executeTosLearningAsPrincipal(env,replay,reader.principal)).status).toBe(403);
+    const snapshot=await executeTosLearningAsPrincipal(env,replay,controller.principal);
+    expect(snapshot.status).toBe(200);
+    expect((snapshot.body as {data:{id:string;projection:unknown}}).data).toMatchObject({id:current,projection:{source:"original"}});
+    expect((await executeTosLearningAsPrincipal(env,{...replay,body:{centerId:target,presentationId:queued}},controller.principal)).status).toBe(409);
+    const before=await new PinoriaTvPresentationService(db).inspect(target);
+    expect(before.current?.id).toBe(current);expect(before.queued).toEqual([{id:queued,kind:"EGG_HATCH"}]);
+    const ambient={method:"POST",path:"pinoria/presentations/return-to-ambient",idempotencyKey:"ambient-return-1",body:{centerId:target,presentationId:current,expectedClaimedAt:at}};
+    expect((await executeTosLearningAsPrincipal(env,ambient,reader.principal)).status).toBe(403);
+    const completed=await executeTosLearningAsPrincipal(env,ambient,controller.principal);
+    expect(completed.status).toBe(200);
+    expect((await executeTosLearningAsPrincipal(env,ambient,controller.principal)).body).toEqual(completed.body);
+    const after=await new PinoriaTvPresentationService(db).inspect(target);
+    expect(after.current).toBeNull();expect(after.queued).toEqual([{id:queued,kind:"EGG_HATCH"}]);
+    expect((await executeTosLearningAsPrincipal(env,replay,controller.principal)).status).toBe(409);
+    const replayAudit=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_REPLAY_SNAPSHOT_INSPECTED' AND subject_id=?").bind(target).first<{total:number}>();
+    expect(replayAudit?.total).toBe(1);
+    const receipts=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?").bind(current).first<{total:number}>();
+    expect(receipts?.total).toBe(1);
+  });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);

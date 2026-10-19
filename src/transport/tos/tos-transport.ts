@@ -79,7 +79,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const deviceId=body.deviceId===undefined||body.deviceId===null?null:parseCanonicalId<"display_device">(requiredString(body.deviceId));
       return{status:201,body:{data:await displays.launch(access,principal,parseCanonicalId<"display_definition">(tvLaunch[1]!),deviceId,operatorContext)},requestId:context.requestId};
     }
-    if(method==="POST"&&path==="pinoria/presentations/close"){
+    if(method==="POST"&&(path==="pinoria/presentations/close"||path==="pinoria/presentations/return-to-ambient")){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
       await access.authorize(principal,"pinoria.presentation.control",{centerId});
@@ -89,7 +89,20 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
         evidence.idempotencyKeyHash,evidence.requestFingerprint,
       );
       return{status:200,body:{data:closed},requestId:context.requestId};
-    }    if(method==="GET"&&path==="pinoria/presentations/snapshot"){
+    }
+    if(method==="POST"&&path==="pinoria/presentations/replay-snapshot"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      const snapshot=await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_OPERATOR_REPLAY_SNAPSHOT_INSPECTED","center",centerId,
+        {presentationId:snapshot.id,kind:snapshot.kind},
+      )).run();
+      // Pure immutable projection. No TV/device dispatch or domain replay occurs.
+      return{status:200,body:{data:snapshot},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/presentations/snapshot"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       const presentationId=requiredString(body.presentationId);
       await access.authorize(principal,"pinoria.presentation.view",{centerId});
