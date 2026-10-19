@@ -30,7 +30,7 @@ export const PROCESS_LAUNCH_POLICY = Object.freeze({
   "scripts/slice-care.node-test.mjs": { apis: ["spawnSync"], executables: ["$NODE"] },
   "scripts/slices.node-test.mjs": { apis: ["spawnSync"], executables: ["$NODE"] },
   "scripts/verify-drift-protocol.mjs": { apis: ["execFileSync"], executables: ["git"] },
-  "scripts/verify-pr-feature-metadata.node-test.mjs": { apis: ["spawnSync"], executables: ["$NODE"] },
+  "scripts/verify-pr-jira-key.node-test.mjs": { apis: ["spawnSync"], executables: ["$NODE"] },
   "tools/pino-local/pino-local.ps1": { powershell: true, purpose: "local-dev-tooling" },
 });
 
