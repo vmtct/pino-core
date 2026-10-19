@@ -112,7 +112,36 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     await expect(access.authorize(controller.principal,"pinoria.presentation.control",{centerId:other}))
       .rejects.toMatchObject({httpStatus:403});
     expect((await call(controller,center)).status).toBe(403);
-  });  it("denies an operator with only TV launch permissions",async()=>{
+  });  it("concurrent close requests converge on one persisted completion without double effects",async()=>{
+    const raceCenter=await seedCenter("queue-race");
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const presentation=createCanonicalId<"pinoria_tv_presentation_event">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Race Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,raceCenter,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,?,'EGG_HATCH',?,?,?)")
+        .bind(presentation,raceCenter,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{immutable:true}}),at,at),
+    ]);
+    const a=new PinoriaTvPresentationService(db,()=>new Date("2026-10-19T06:20:00.000Z"));
+    const b=new PinoriaTvPresentationService(db,()=>new Date("2026-10-19T06:21:00.000Z"));
+    const results=await Promise.allSettled([
+      a.closeActiveWithClaimToken(raceCenter,presentation,at),
+      b.closeActiveWithClaimToken(raceCenter,presentation,at),
+    ]);
+    const successes=results.filter(result=>result.status==="fulfilled");
+    expect(successes.length).toBeGreaterThanOrEqual(1);
+    for(const result of results){
+      if(result.status==="rejected")expect(result.reason).toMatchObject({httpStatus:409});
+    }
+    const persisted=await db.prepare("SELECT claimed_at,completed_at FROM pinoria_tv_presentation_events WHERE id=?")
+      .bind(presentation).first<{claimed_at:string|null;completed_at:string|null}>();
+    expect(persisted?.claimed_at).toBe(at);
+    expect(["2026-10-19T06:20:00.000Z","2026-10-19T06:21:00.000Z"]).toContain(persisted?.completed_at);
+    for(const result of successes){
+      if(result.status==="fulfilled")expect(result.value.completedAt).toBe(persisted?.completed_at);
+    }
+  });
+  it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
     expect(await countAudits(operator.userId)).toBe(0);
