@@ -7,6 +7,11 @@ describe('PAP-674 explicit lifecycle wake',()=>{
   it('rejects untraceable wakes',async()=>{
     await expect(processDutyLifecycleWake({prepare:vi.fn()} as never,{eventKey:' ',commands:[command]})).rejects.toThrow('DUTY_LIFECYCLE_EVENT_REQUIRED');
   });
+  it('skips empty wakes without touching storage',async()=>{
+    const db={prepare:vi.fn()};
+    expect(await processDutyLifecycleWake(db as never,{eventKey:'CLASS_OPENED',commands:[]})).toEqual([]);
+    expect(db.prepare).not.toHaveBeenCalled();
+  });
   it('bounds each explicit wake to 100 facts',async()=>{
     await expect(processDutyLifecycleWake({prepare:vi.fn()} as never,{eventKey:'BATCH',commands:Array(101).fill(command)})).rejects.toThrow('DUTY_LIFECYCLE_WAKE_TOO_LARGE');
   });
