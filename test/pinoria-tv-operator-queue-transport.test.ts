@@ -271,11 +271,17 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const request={method:"POST",path:"pinoria/presentations/close",idempotencyKey:"post-presentation-close-1",body:{centerId:target,presentationId:presentation,expectedClaimedAt:at}};
     expect((await executeTosLearningAsPrincipal(env,request,reader.principal)).status).toBe(403);
     expect((await executeTosLearningAsPrincipal(env,request,outsider.principal)).status).toBe(403);
+    const staleBefore=await executeTosLearningAsPrincipal(env,{...request,idempotencyKey:"post-presentation-close-stale",body:{...request.body,expectedClaimedAt:"2026-10-19T00:00:00.000Z"}},operator.principal);
+    expect(staleBefore.status).toBe(409);
     const first=await executeTosLearningAsPrincipal(env,request,operator.principal);
     expect(first.status).toBe(200);
     const repeated=await executeTosLearningAsPrincipal(env,request,operator.principal);
     expect(repeated.status).toBe(200);
     expect((repeated.body as {data:unknown}).data).toEqual((first.body as {data:unknown}).data);
+    const changedPayload=await executeTosLearningAsPrincipal(env,{...request,body:{...request.body,expectedClaimedAt:"2026-10-19T00:00:00.000Z"}},operator.principal);
+    expect(changedPayload.status).toBe(409);
+    const alternateKey=await executeTosLearningAsPrincipal(env,{...request,idempotencyKey:"post-presentation-close-alternate"},operator.principal);
+    expect(alternateKey.status).toBe(409);
     const receipt=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?").bind(presentation).first<{total:number}>();
     expect(receipt?.total).toBe(1);
     const audits=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(target).first<{total:number}>();
