@@ -4,6 +4,7 @@ import {preflightAccessRuntime} from "../../modules/access-control/application/a
 
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
+import {PinoriaTvPresentationService} from "../../modules/pinoria/application/pinoria-tv-presentation-service";
 import {PinoriaOnboardingService} from "../../modules/pinoria/application/pinoria-onboarding-service";
 import {PinoriaActivityRuntimeService} from "../../modules/pinoria/application/pinoria-activity-runtime-service";
 import {PinoriaCompanionHatchService} from "../../modules/pinoria/application/pinoria-companion-hatch-service";
@@ -75,6 +76,11 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="POST"&&tvLaunch){
       const deviceId=body.deviceId===undefined||body.deviceId===null?null:parseCanonicalId<"display_device">(requiredString(body.deviceId));
       return{status:201,body:{data:await displays.launch(access,principal,parseCanonicalId<"display_definition">(tvLaunch[1]!),deviceId,operatorContext)},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/presentations/queue"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.presentation.view",{centerId});
+      return{status:200,body:{data:await new PinoriaTvPresentationService(env.DB).inspect(centerId)},requestId:context.requestId};
     }
     const pinoria=new PinoriaHouseService(env.DB);
     const wishQuery=new PinoriaWishQueryService(env.DB);

@@ -1,0 +1,58 @@
+import {env} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {AccessService} from "../src/modules/access-control/application/access-service";
+import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
+import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
+
+const db=env.DB,at="2026-10-19T05:00:00.000Z";
+let access:AccessService,founder:AccessPrincipal,center:CanonicalId<"center">,other:CanonicalId<"center">;
+beforeAll(async()=>{
+  const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"tv-queue-founder@pino.invalid");
+  await ensurePermissionRegistry(db,createRequestContext("development"));
+  access=new AccessService(db);
+  founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"tv-queue-founder",email:bootstrap.normalizedEmail};
+  center=await seedCenter("queue-main");
+  other=await seedCenter("queue-other");
+});
+
+describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=>{
+  it("reads empty queue for authorized Center-scoped operator without claiming",async()=>{
+    const operator=await staff("queue-inspector",["pinoria.presentation.view"],center);
+    const response=await call(operator,center);
+    expect(response.status).toBe(200);
+    expect((response.body as {data:unknown}).data).toEqual({current:null,queued:[],hasMore:false});
+  });
+  it("denies an operator with only TV launch permissions",async()=>{
+    const operator=await staff("queue-launch-only",["tv.launch"],center);
+    expect((await call(operator,center)).status).toBe(403);
+  });
+  it("denies a valid inspector crossing into another Center",async()=>{
+    const operator=await staff("queue-other-center",["pinoria.presentation.view"],center);
+    expect((await call(operator,other)).status).toBe(403);
+  });
+});
+
+async function seedCenter(prefix:string){
+  const id=createCanonicalId<"center">();
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+    .bind(id,`${prefix}-${id.slice(-6)}`,prefix,at,at).run();
+  return id;
+}
+async function staff(prefix:string,permissionKeys:string[],scopeId:CanonicalId<"center">){
+  const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">();
+  const email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
+  await db.batch([
+    db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)").bind(staffId,prefix,email,at,at),
+    db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(userId,staffId,at,at),
+  ]);
+  const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`${prefix}-${userId.slice(-8)}`,displayName:prefix,permissionKeys});
+  await access.assignRole(createRequestContext("development"),founder,{userId,roleId,scopeType:"CENTER",scopeId});
+  return{userId,principal:{userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:`local-password:${userId}`,email} satisfies AccessPrincipal};
+}
+async function call(operator:Awaited<ReturnType<typeof staff>>,centerId:CanonicalId<"center">){
+  return executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/queue",body:{centerId}},operator.principal);
+}
