@@ -20,6 +20,13 @@ describe('PAP-674 bounded Duty reconciliation', () => {
     expect(planDutyReconcile({...base,definitionActive:false}).inactive).toBe(true);
     expect(planDutyReconcile({...base,targetRef:'old',candidateRefs:['new']}).state).toBe('STALE');
   });
+  it('rejects identity keys that would violate the SQLite schema', () => {
+    expect(() => planDutyReconcile({...base,definitionKey:'x'.repeat(161)})).toThrow('DUTY_LOCAL_INVALID_DEFINITION');
+    expect(() => planDutyReconcile({...base,assigneeKey:'x'.repeat(161)})).toThrow('DUTY_LOCAL_INVALID_ASSIGNEE');
+    expect(() => planDutyReconcile({...base,effectiveBasis:'x'.repeat(161)})).toThrow('DUTY_LOCAL_INVALID_BASIS');
+    expect(() => planDutyReconcile({...base,targetKey:'x'.repeat(241)})).toThrow('DUTY_LOCAL_INVALID_TARGET');
+    expect(planDutyReconcile({...base,definitionKey:'x'.repeat(160)}).state).toBe('PENDING');
+  });
   it('isolates malformed local data in a batch', () => {
     const results=planDutyReconcileBatch([base,{...base,targetType:'INVALID' as DutyReconcileFact['targetType']},{...base,targetRef:'resolved'}]);
     expect(results.map(r=>r.state)).toEqual(['PENDING','ERROR_LOCAL','RESOLVED']);
