@@ -256,6 +256,8 @@ export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
   async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async presenceEvents(centerId:string,after:number,limit?:number){return new PinoriaPresenceService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
+  /** Internal RPC only; callers must independently enforce operator ACL/audit before exposing inspection. */
+  async inspectPresentation(centerId:string){return new PinoriaTvPresentationService(this.env.DB).inspect(parseCanonicalId<"center">(centerId));}
   async claimPresentation(centerId:string){return new PinoriaTvPresentationService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}
   async completePresentation(centerId:string,presentationId:string){return new PinoriaTvPresentationService(this.env.DB).complete(parseCanonicalId<"center">(centerId),presentationId);}
   async claimWishReveal(centerId:string){return new PinoriaWishTvRevealService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}
