@@ -1,5 +1,6 @@
 /** PAP-674: explicit command-side persistence. Never call from BO/TOS reads. */
 import { planDutyReconcile, type DutyReconcileFact, type DutyReconcileResult } from '../domain/duty-materializer';
+import { projectDiaryDutyCompletion, type DutyDiaryCoverage } from '../domain/duty-completion-projection';
 export interface DutyTargetStore {
   prepare(sql: string): { bind(...values: unknown[]): { run(): Promise<unknown> } };
   batch?(statements: unknown[]): Promise<unknown>;
@@ -11,11 +12,14 @@ export interface DutyReconcileCommand {
   id: string;
   centerRef?: string | null;
   workDate?: string | null;
+  diaryCoverage?: DutyDiaryCoverage;
 }
 /** Logical uniqueness is DB-enforced. The no-op WHERE avoids version churn on retries. */
 export async function reconcileDutyTarget(db: DutyTargetStore, command: DutyReconcileCommand): Promise<DutyReconcileResult> {
   const result = planDutyReconcile(command.fact);
   const { definitionKey, assigneeKey, targetType, targetKey, effectiveBasis } = command.fact;
+  const completion = result.state === 'RESOLVED' && command.diaryCoverage
+    ? projectDiaryDutyCompletion(command.diaryCoverage) : 'UNKNOWN';
   const context = JSON.stringify({ sourceEvent: result.sourceEvent, inactive: result.inactive });
   const sql = `INSERT INTO workforce_duty_target_identities
     (id,definition_key,assignee_key,target_type,target_key,effective_basis,target_ref,center_ref,work_date,context_json,reconciliation_state,diagnostic,created_by_user_id,updated_by_user_id,created_at,updated_at)
@@ -38,14 +42,16 @@ export async function reconcileDutyTarget(db: DutyTargetStore, command: DutyReco
   const lifecycle = command.fact.cancelled ? 'CANCELLED' : !command.fact.definitionActive ? 'INACTIVE' : result.state === 'RESOLVED' ? 'OPEN' : 'PENDING';
   const lifecycleStatement = db.prepare(`INSERT INTO workforce_duty_instance_lifecycle
     (identity_id,lifecycle_state,completion_projection,last_source_event,updated_at)
-    SELECT id,?,'UNKNOWN',?,? FROM workforce_duty_target_identities
+    SELECT id,?,?,?,? FROM workforce_duty_target_identities
     WHERE definition_key=? AND assignee_key=? AND target_type=? AND target_key=? AND effective_basis=?
     ON CONFLICT(identity_id) DO UPDATE SET lifecycle_state=excluded.lifecycle_state,
+      completion_projection=excluded.completion_projection,
       last_source_event=excluded.last_source_event,updated_at=excluded.updated_at,
       version=workforce_duty_instance_lifecycle.version+1
-    WHERE workforce_duty_instance_lifecycle.lifecycle_state IS NOT excluded.lifecycle_state
+    WHERE workforce_duty_instance_lifecycle.completion_projection IS NOT excluded.completion_projection
+       OR workforce_duty_instance_lifecycle.lifecycle_state IS NOT excluded.lifecycle_state
        OR workforce_duty_instance_lifecycle.last_source_event IS NOT excluded.last_source_event`)
-    .bind(lifecycle,result.sourceEvent,command.now,definitionKey,assigneeKey,targetType,targetKey,effectiveBasis);
+    .bind(lifecycle,completion,result.sourceEvent,command.now,definitionKey,assigneeKey,targetType,targetKey,effectiveBasis);
   const attemptStatement = db.prepare(`INSERT INTO workforce_duty_reconcile_attempts
     (id,identity_id,definition_key,assignee_key,target_type,target_key,effective_basis,source_event,reconciliation_state,diagnostic,attempted_at,actor_id)
     SELECT ?,id,?,?,?,?,?,?,?,?,?,? FROM workforce_duty_target_identities
