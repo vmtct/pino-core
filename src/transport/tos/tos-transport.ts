@@ -5,6 +5,7 @@ import {preflightAccessRuntime} from "../../modules/access-control/application/a
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
 import {PinoriaTvPresentationService} from "../../modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaTvReplayOutbox} from "../../modules/pinoria/application/pinoria-tv-replay-outbox";
 import {createAuditEvent} from "../../platform/audit/audit-factory";
 import {AuditRepository} from "../../platform/audit/audit-repository";
 import {PinoriaOnboardingService} from "../../modules/pinoria/application/pinoria-onboarding-service";
@@ -89,6 +90,22 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
         evidence.idempotencyKeyHash,evidence.requestFingerprint,
       );
       return{status:200,body:{data:closed},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/presentations/replay-dispatch"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const displayId=parseCanonicalId<"display_definition">(requiredString(body.displayId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const outbox=new PinoriaTvReplayOutbox(env.DB);
+      const prior=await outbox.readDispatchReceipt(evidence.idempotencyKeyHash,evidence.requestFingerprint,centerId,displayId,presentationId);
+      if(prior)return{status:200,body:{data:prior},requestId:context.requestId};
+      await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
+      const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
+      if(!target?.deviceId)throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV is not uniquely active",category:"conflict",httpStatus:409});
+      const saved=await outbox.dispatchWithReceipt(operatorContext,centerId,displayId,target.sessionId,presentationId,
+        evidence.idempotencyKeyHash,evidence.requestFingerprint);
+      return{status:201,body:{data:saved},requestId:context.requestId};
     }
     if(method==="GET"&&path==="pinoria/presentations/replay-target"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));

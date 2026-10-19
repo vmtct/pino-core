@@ -1,4 +1,7 @@
 import {createCanonicalId} from "../../../platform/ids/canonical-id";
+import type {RequestContext} from "../../../app/request-context";
+import {AuditRepository} from "../../../platform/audit/audit-repository";
+import {createAuditEvent} from "../../../platform/audit/audit-factory";
 /** PAP-665 internal outbox reader. The caller MUST first authenticate the
  * display runtime token with DisplayPlatformService.runtimeContext and pass
  * the resulting server-side session ID. Never expose operator data to TVs.
@@ -61,6 +64,47 @@ export class PinoriaTvReplayOutbox {
     `).bind(createCanonicalId<"command_receipt">(),idempotencyKeyHash,requestFingerprint,
       commandId,commandId,presentationId,idempotencyKeyHash,requestFingerprint,
       JSON.stringify({commandId,presentationId}),now);
+  }
+  /** Atomically commits operator dispatch, replay receipt and audit in one D1 batch.
+   * ACL and target resolution must be performed by the calling TOS transport.
+   */
+  async dispatchWithReceipt(context:RequestContext,centerId:string,displayId:string,
+    sessionId:string,presentationId:string,idempotencyKeyHash:string,requestFingerprint:string){
+    const existing=await this.readDispatchReceipt(idempotencyKeyHash,requestFingerprint,centerId,displayId,presentationId);
+    if(existing)return existing;
+    const now=new Date().toISOString();
+    const dispatch=this.prepareDispatch(centerId,displayId,sessionId,presentationId,idempotencyKeyHash,requestFingerprint,now);
+    const receipt=this.prepareDispatchReceipt(dispatch.commandId,presentationId,idempotencyKeyHash,requestFingerprint,now);
+    const audit=createAuditEvent(context,"PINORIA_PRESENTATION_REPLAY_DISPATCHED","center",centerId as Parameters<typeof createAuditEvent>[3],
+      {commandId:dispatch.commandId,displayId,sessionId,presentationId});
+    try{
+      const result=await this.db.batch([dispatch.statement,receipt,new AuditRepository(this.db).prepareAppend(audit)]);
+      if(Number(result[0]?.meta.changes??0)!==1)throw new Error("Replay dispatch rejected by CAS");
+    }catch(error){
+      const raced=await this.readDispatchReceipt(idempotencyKeyHash,requestFingerprint,centerId,displayId,presentationId);
+      if(raced)return raced;
+      throw error;
+    }
+    return{commandId:dispatch.commandId,presentationId,displayId,centerId};
+  }
+  async readDispatchReceipt(idempotencyKeyHash:string,requestFingerprint:string,centerId:string,displayId:string,presentationId:string){
+    if(!/^[0-9a-f]{64}$/.test(idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(requestFingerprint))throw new TypeError("Invalid replay receipt evidence");
+    const row=await this.db.prepare(`
+      SELECT c.subject_id,c.request_fingerprint,c.result_json,r.center_id,r.display_id,r.presentation_id
+      FROM command_receipts c JOIN pinoria_tv_replay_commands r ON r.id=c.subject_id
+      WHERE c.command_scope='pinoria.presentation.replay' AND c.idempotency_key_hash=? LIMIT 1
+    `).bind(idempotencyKeyHash).first<{
+      subject_id:string;request_fingerprint:string;result_json:string;
+      center_id:string;display_id:string;presentation_id:string;
+    }>();
+    if(!row)return null;
+    if(row.request_fingerprint!==requestFingerprint||row.center_id!==centerId||
+      row.display_id!==displayId||row.presentation_id!==presentationId)throw new Error("Replay idempotency key collision");
+    const saved:unknown=JSON.parse(row.result_json);
+    if(!saved||typeof saved!=="object"||Array.isArray(saved)||
+      (saved as Record<string,unknown>).commandId!==row.subject_id||
+      (saved as Record<string,unknown>).presentationId!==presentationId)throw new Error("Invalid replay receipt");
+    return{commandId:row.subject_id,presentationId,displayId,centerId};
   }
   /** Idempotent ACK, fenced by the authenticated Core runtime session.
    * This updates only replay receipt metadata, never domain presentation state.

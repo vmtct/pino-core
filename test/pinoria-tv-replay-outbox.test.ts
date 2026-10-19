@@ -69,3 +69,25 @@ describe("PAP-665 atomic replay receipt preparation",()=>{
     expect(JSON.parse(params[8] as string)).toEqual({commandId:"command",presentationId:"presentation"});
   });
 });
+
+describe("PAP-665 atomic operator replay writer",()=>{
+  it("batches command CAS, durable receipt and audit in that exact order",async()=>{
+    const prepared:string[]=[],bound:unknown[][]=[];
+    let batchSql:string[]=[];
+    const db={
+      prepare:(sql:string)=>{prepared.push(sql);return{bind:(...args:unknown[])=>{
+        bound.push(args);return{sql,first:async()=>null};
+      }};},
+      batch:async(statements:{sql:string}[])=>{batchSql=statements.map(s=>s.sql);return[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}];},
+    } as unknown as D1Database;
+    const ctx={requestId:"req",environment:"test"} as unknown as Parameters<PinoriaTvReplayOutbox["dispatchWithReceipt"]>[0];
+    const result=await new PinoriaTvReplayOutbox(db).dispatchWithReceipt(ctx,"center","display","session","presentation","a".repeat(64),"b".repeat(64));
+    expect(result.commandId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(batchSql).toHaveLength(3);
+    expect(batchSql[0]).toContain("INSERT INTO pinoria_tv_replay_commands");
+    expect(batchSql[1]).toContain("INSERT INTO command_receipts");
+    expect(batchSql[1]).toContain("ELSE '!' END");
+    expect(batchSql[2]).toContain("INSERT INTO audit_events");
+    expect(bound.some(values=>values.includes("PINORIA_PRESENTATION_REPLAY_DISPATCHED"))).toBe(true);
+  });
+});
