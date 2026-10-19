@@ -1,0 +1,18 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(':memory:');
+db.exec(fs.readFileSync(require('node:path').join(__dirname,'../migrations/0122_workforce_duty_target_identity.sql'),'utf8'));
+const add=db.prepare(`INSERT INTO workforce_duty_target_identities(id,definition_key,assignee_key,target_type,target_key,effective_basis,created_by_user_id,updated_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`);
+const args=['a','DIARY_CLOSE','teacher-1','SESSION','unresolved-session','2026-10-19','actor','actor','now','now'];
+add.run(...args);
+assert.equal(db.prepare('SELECT reconciliation_state FROM workforce_duty_target_identities WHERE id=?').get('a').reconciliation_state,'PENDING');
+assert.throws(()=>add.run('b',...args.slice(1)),'duplicate logical key must reject');
+assert.throws(()=>add.run('c','DIARY_CLOSE','teacher-1','BAD','bad','today','actor','actor','now','now'));
+assert.throws(()=>db.prepare(`UPDATE workforce_duty_target_identities SET target_key='different',version=2 WHERE id='a'`).run());
+assert.throws(()=>db.prepare(`UPDATE workforce_duty_target_identities SET target_ref='session-1' WHERE id='a'`).run());
+db.prepare(`UPDATE workforce_duty_target_identities SET target_ref='session-1',reconciliation_state='RESOLVED',version=2 WHERE id='a'`).run();
+assert.equal(db.prepare(`SELECT id FROM workforce_duty_target_identities WHERE id='a'`).get().id,'a');
+assert.equal(db.prepare(`SELECT target_ref FROM workforce_duty_target_identities WHERE id='a'`).get().target_ref,'session-1');
+add.run('legacy','DIARY_CLOSE','teacher-1','SHIFT_SPACE','old-space','2026-10-19','actor','actor','now','now');
+console.log('PAP-675 SQLite smoke PASS: soft unresolved, dedupe, enum, identity, version, reconcile, legacy target');
