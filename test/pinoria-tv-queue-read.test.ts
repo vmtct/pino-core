@@ -16,7 +16,7 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
       },
     } as unknown as D1Database;
     const service=new PinoriaTvPresentationService(db);
-    const view=await service.inspect(createCanonicalId<"center">("00000000-0000-4000-8000-000000000001"));
+    const view=await service.inspect(createCanonicalId<"center">());
     expect(view.current).toMatchObject({id:"active-id",projection:{secret:"claimed-only"}});
     expect(view.queued).toEqual([{id:"queued-id",kind:"WISH_REVEAL"}]);
     expect(sql).toHaveLength(2);
@@ -25,7 +25,7 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
   });
   it("returns empty current/queue without touching completed presentations",async()=>{
     const db={prepare:()=>({bind:()=>({first:async()=>null,all:async()=>({results:[]})})})} as unknown as D1Database;
-    const view=await new PinoriaTvPresentationService(db).inspect(createCanonicalId<"center">("00000000-0000-4000-8000-000000000001"));
+    const view=await new PinoriaTvPresentationService(db).inspect(createCanonicalId<"center">());
     expect(view).toEqual({current:null,queued:[]});
   });
 });
