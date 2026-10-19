@@ -102,7 +102,17 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       .first<{claimed_at:string|null;completed_at:string|null}>();
     expect(unchanged).toEqual({claimed_at:at,completed_at:null});
   });
-  it("denies an operator with only TV launch permissions",async()=>{
+  it("separates presentation control permission from view and scopes it to Center",async()=>{
+    const reader=await staff("queue-read-without-control",["pinoria.presentation.view"],center);
+    await expect(access.authorize(reader.principal,"pinoria.presentation.control",{centerId:center}))
+      .rejects.toMatchObject({httpStatus:403});
+    const controller=await staff("queue-control-only",["pinoria.presentation.control"],center);
+    await expect(access.authorize(controller.principal,"pinoria.presentation.control",{centerId:center}))
+      .resolves.toBeUndefined();
+    await expect(access.authorize(controller.principal,"pinoria.presentation.control",{centerId:other}))
+      .rejects.toMatchObject({httpStatus:403});
+    expect((await call(controller,center)).status).toBe(403);
+  });  it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
     expect(await countAudits(operator.userId)).toBe(0);

@@ -78,6 +78,7 @@ export const PERMISSION_REGISTRY = [
   permission("tv.view", "tv", "View TVs", "View code-provisioned TV definitions and registered display devices within authorized scope.", "read", "BOTH", CENTER_SCOPES),
   permission("tv.launch", "tv", "Launch TVs", "Launch a bounded TV runtime session for an authorized Global or Center TV definition.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.presentation.view", "pinoria", "View Pinoria presentation queue", "Inspect a Center-scoped active presentation and bounded queue as an authorized TOS operator without claiming or executing domain events.", "read", "TOS", CENTER_SCOPES),
+  permission("pinoria.presentation.control", "pinoria", "Control Pinoria presentations", "Issue authorized Center-scoped presentation replay, return-to-Ambient and close commands without executing domain effects.", "mutation", "TOS", CENTER_SCOPES),
   permission("tv.manage", "tv", "Manage TV devices", "Register and manage physical display devices and their default TV within authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
