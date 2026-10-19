@@ -11,6 +11,7 @@ import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-s
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaTvReplayOutbox} from "./modules/pinoria/application/pinoria-tv-replay-outbox";
 import {PinoriaOnboardingService} from "./modules/pinoria/application/pinoria-onboarding-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { DomainError } from "./platform/errors/domain-error";
@@ -245,6 +246,13 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async presentationStatus(token:string,displayId:string){return this.guard(
     ()=>readTvRuntimePresentationStatus(this.env.DB,token,displayId),
   );}
+  /** Session-authenticated replay command read: metadata only, never mutates the queue. */
+  async pendingReplay(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    const centerId=this.pinoriaCenter(ctx);
+    const pending=await new PinoriaTvReplayOutbox(this.env.DB).pendingForRuntime(centerId,displayId,ctx.sessionId);
+    return{data:{pending}};
+  });}
   async completePresentation(token:string,displayId:string,presentationId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return{data:await new PinoriaTvPresentationService(this.env.DB).complete(this.pinoriaCenter(ctx),presentationId)};
