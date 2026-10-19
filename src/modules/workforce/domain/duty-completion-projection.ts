@@ -11,6 +11,7 @@ export function projectDiaryDutyCompletion(input: DutyDiaryCoverage): DutyComple
   if (!input.expectedParticipantIds?.length) return 'UNKNOWN';
   const expected = new Set(input.expectedParticipantIds);
   if (expected.size !== input.expectedParticipantIds.length || [...expected].some(id => !id.trim())) return 'UNKNOWN';
+  if (input.closedDiaryParticipantIds.some(id => !id.trim())) return 'UNKNOWN';
   const covered = new Set(input.closedDiaryParticipantIds);
   return [...expected].every(id => covered.has(id)) ? 'SATISFIED' : 'NOT_SATISFIED';
 }

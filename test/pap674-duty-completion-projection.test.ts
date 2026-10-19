@@ -6,5 +6,6 @@ describe('PAP-674 diary completion projection', () => {
   it('does not complete when expected roster is unavailable', () => expect(project({ lifecycle:'CLOSED', expectedParticipantIds:null, closedDiaryParticipantIds:['a'] })).toBe('UNKNOWN'));
   it('requires full expected coverage', () => expect(project({ lifecycle:'CLOSED', expectedParticipantIds:['a','b'], closedDiaryParticipantIds:['a'] })).toBe('NOT_SATISFIED'));
   it('completes only on CLOSED and complete coverage', () => expect(project({ lifecycle:'CLOSED', expectedParticipantIds:['a','b'], closedDiaryParticipantIds:['b','a'] })).toBe('SATISFIED'));
+  it('rejects malformed closed diary participant evidence', () => expect(project({ lifecycle:'CLOSED', expectedParticipantIds:['a'], closedDiaryParticipantIds:['a',' '] })).toBe('UNKNOWN'));
   it('rejects ambiguous duplicate expected participants', () => expect(project({ lifecycle:'CLOSED', expectedParticipantIds:['a','a'], closedDiaryParticipantIds:['a'] })).toBe('UNKNOWN'));
 });
