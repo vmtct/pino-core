@@ -29,6 +29,34 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     expect(audits.results[0]).toMatchObject({action:"PINORIA_PRESENTATION_QUEUE_INSPECTED",actor_id:operator.userId,subject_id:center});
     expect(JSON.parse(audits.results[0]!.payload_json) as Record<string,unknown>).toMatchObject({queuedCount:0,hasMore:false,currentPresentationPresent:false});
   });
+  it("reads active and pending D1 presentations without claiming or completing",async()=>{
+    const operator=await staff("queue-live-read",["pinoria.presentation.view"],center);
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const active=createCanonicalId<"pinoria_tv_presentation_event">(),pending=createCanonicalId<"pinoria_tv_presentation_event">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Queue Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,center,at,at,at),
+    ]);
+    await db.batch([
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,?,'EGG_HATCH',?,?,?)")
+        .bind(active,center,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{visible:"immutable"}}),at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at) VALUES(?,?,?,?,'COMPANION_RITUAL',?,?)")
+        .bind(pending,center,student,visit,JSON.stringify({kind:"COMPANION_RITUAL",projection:{private:"do-not-expose"}}),at),
+    ]);
+    const response=await call(operator,center);
+    expect(response.status).toBe(200);
+    expect((response.body as {data:unknown}).data).toMatchObject({
+      current:{id:active,kind:"EGG_HATCH",projection:{visible:"immutable"}},
+      queued:[{id:pending,kind:"COMPANION_RITUAL"}],hasMore:false,
+    });
+    const after=(await db.prepare("SELECT id,claimed_at,completed_at FROM pinoria_tv_presentation_events WHERE id IN (?,?) ORDER BY sequence")
+      .bind(active,pending).all<{id:string;claimed_at:string|null;completed_at:string|null}>()).results;
+    expect(after).toEqual([
+      {id:active,claimed_at:at,completed_at:null},
+      {id:pending,claimed_at:null,completed_at:null},
+    ]);
+    expect(await countAudits(operator.userId)).toBe(1);
+  });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
