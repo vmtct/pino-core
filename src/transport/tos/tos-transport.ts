@@ -90,6 +90,18 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       );
       return{status:200,body:{data:closed},requestId:context.requestId};
     }
+    if(method==="GET"&&path==="pinoria/presentations/replay-target"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const displayId=parseCanonicalId<"display_definition">(requiredString(body.displayId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED","center",centerId,
+        {displayId,targetAvailable:target!==null},
+      )).run();
+      // Do not return browser token or claim replay has reached a renderer.
+      return{status:200,body:{data:{available:target!==null,target}},requestId:context.requestId};
+    }
     if(method==="POST"&&path==="pinoria/presentations/replay-snapshot"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));

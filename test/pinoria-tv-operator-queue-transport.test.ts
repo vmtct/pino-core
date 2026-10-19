@@ -375,6 +375,27 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     expect(completed.queued).toEqual([]);
     expect((await service.inspect(target)).revision).toBe(3);
   });
+  it("restricts replay-target availability to Center-control authority without token leakage",async()=>{
+    const target=await seedCenter("queue-replay-target");
+    const definition=createCanonicalId<"display_definition">();
+    const now=new Date().toISOString();
+    await db.prepare("INSERT INTO display_definitions(id,display_key,display_name,runtime_type,scope_type,scope_id,orientation,target_aspect_ratio,definition_version,status,config_json,sort_order,created_at,updated_at) VALUES(?,?,?,'PINORIA_HOUSE','CENTER',?,'LANDSCAPE','16:9',1,'ACTIVE','{}',10,?,?)")
+      .bind(definition,`replay-target-${definition.slice(-8)}`,"Target TV",target,now,now).run();
+    const reader=await staff("replay-target-reader",["pinoria.presentation.view"],target);
+    const controller=await staff("replay-target-controller",["pinoria.presentation.control"],target);
+    const outsider=await staff("replay-target-outsider",["pinoria.presentation.control"],other);
+    const query={method:"GET",path:"pinoria/presentations/replay-target",body:{centerId:target,displayId:definition}};
+    expect((await executeTosLearningAsPrincipal(env,query,reader.principal)).status).toBe(403);
+    expect((await executeTosLearningAsPrincipal(env,query,outsider.principal)).status).toBe(403);
+    const result=await executeTosLearningAsPrincipal(env,query,controller.principal);
+    expect(result.status).toBe(200);
+    expect((result.body as {data:unknown}).data).toEqual({available:false,target:null});
+    expect(JSON.stringify(result.body)).not.toMatch(/token|projection|queued/i);
+    const audit=await db.prepare("SELECT action,actor_id,payload_json FROM audit_events WHERE action='PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1")
+      .bind(target).first<{action:string;actor_id:string;payload_json:string}>();
+    expect(audit?.actor_id).toBe(controller.userId);
+    expect(JSON.parse(audit!.payload_json) as Record<string,unknown>).toMatchObject({displayId:definition,targetAvailable:false});
+  });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
