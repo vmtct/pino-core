@@ -14,6 +14,7 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
           all:()=>Promise.resolve({results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}),
         })};
       },
+      batch:()=>Promise.resolve([{results:[active]},{results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}]),
     } as unknown as D1Database;
     const service=new PinoriaTvPresentationService(db);
     const view=await service.inspect(createCanonicalId<"center">());
@@ -29,20 +30,20 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
     expect(sql[1]).not.toContain("payload_json");
   });
   it("returns empty current/queue without touching completed presentations",async()=>{
-    const db={prepare:()=>({bind:()=>({first:()=>Promise.resolve(null),all:()=>Promise.resolve({results:[]})})})} as unknown as D1Database;
+    const db={prepare:()=>({bind:()=>({})}),batch:()=>Promise.resolve([{results:[]},{results:[]}])} as unknown as D1Database;
     const view=await new PinoriaTvPresentationService(db).inspect(createCanonicalId<"center">());
     expect(view).toEqual({current:null,queued:[],hasMore:false});
   });
 
   it("signals truncation without exposing a fifty-first queued record",async()=>{
     const records=Array.from({length:51},(_,index)=>({id:`queued-${index}`,event_kind:"WISH_REVEAL"}));
-    const db={prepare:()=>({bind:()=>({first:()=>Promise.resolve(null),all:()=>Promise.resolve({results:records})})})} as unknown as D1Database;
+    const db={prepare:()=>({bind:()=>({})}),batch:()=>Promise.resolve([{results:[]},{results:records}])} as unknown as D1Database;
     const view=await new PinoriaTvPresentationService(db).inspect(createCanonicalId<"center">());
     expect(view.queued).toHaveLength(50);
     expect(view.queued[49]?.id).toBe("queued-49");
     expect(view.hasMore).toBe(true);
   });
-  it("binds the authorized center to both independent SELECT reads",async()=>{
+  it("binds the authorized center to both transactional SELECT reads",async()=>{
     const bound:string[]=[];
     const center=createCanonicalId<"center">();
     const db={prepare:(query:string)=>{
@@ -51,7 +52,7 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
         first:()=>Promise.resolve(null),
         all:()=>Promise.resolve({results:[]}),
       };}};
-    }} as unknown as D1Database;
+    },batch:()=>Promise.resolve([{results:[]},{results:[]}])} as unknown as D1Database;
     await new PinoriaTvPresentationService(db).inspect(center);
     expect(bound).toEqual([center,center]);
   });});

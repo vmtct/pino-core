@@ -19,12 +19,17 @@ export class PinoriaTvPresentationService{
     queued:readonly {id:string;kind:PinoriaPresentationKind}[];
     hasMore:boolean;
   }>{
-    const current=await this.active(centerId);
-    const pending=await this.db.prepare(`SELECT id,event_kind FROM pinoria_tv_presentation_events WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 51`).bind(centerId).all<Pick<Row,"id"|"event_kind">>();
+    // Both reads share one D1 batch transaction to avoid mixed queue states.
+    const [activeResult,pendingResult]=await this.db.batch([
+      this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId),
+      this.db.prepare(`SELECT id,event_kind FROM pinoria_tv_presentation_events WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 51`).bind(centerId),
+    ]);
+    const active=activeResult?.results?.[0] as Row|undefined;
+    const pending=(pendingResult?.results??[]) as Pick<Row,"id"|"event_kind">[];
     return {
-      current:current?project(current):null,
-      queued:(pending.results??[]).slice(0,50).map((row)=>({id:row.id,kind:row.event_kind})),
-      hasMore:(pending.results?.length??0)>50,
+      current:active?project(active):null,
+      queued:pending.slice(0,50).map((row)=>({id:row.id,kind:row.event_kind})),
+      hasMore:pending.length>50,
     };
   }  /** Replay reads only the active singleton's immutable projection; no claim, complete, or domain effects. */
   async snapshotForReplay(centerId:CanonicalId<"center">,presentationId:string):Promise<ClaimedPinoriaPresentation>{
