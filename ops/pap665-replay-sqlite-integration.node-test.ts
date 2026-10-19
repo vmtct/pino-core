@@ -1,0 +1,62 @@
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {describe,it} from "node:test";
+import assert from "node:assert/strict";
+import {PinoriaTvReplayOutbox} from "../src/modules/pinoria/application/pinoria-tv-replay-outbox";
+
+/** Execute REAL outbox SQL against SQLite and migration 0123, not only D1 mocks. */
+function fixture(){
+  const sql=new DatabaseSync(":memory:");
+  sql.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE centers(id TEXT PRIMARY KEY);
+    CREATE TABLE display_definitions(id TEXT PRIMARY KEY, status TEXT, runtime_type TEXT,scope_type TEXT,scope_id TEXT);
+    CREATE TABLE display_devices(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE display_runtime_sessions(id TEXT PRIMARY KEY,display_id TEXT,device_id TEXT,status TEXT,expires_at TEXT,last_seen_at TEXT,effective_scope_type TEXT,effective_scope_id TEXT);
+    CREATE TABLE pinoria_tv_presentation_events(id TEXT PRIMARY KEY,center_id TEXT,claimed_at TEXT,completed_at TEXT);
+    CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT CHECK(json_valid(result_json)),completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));
+  `);
+  sql.exec(readFileSync(new URL("../migrations/0123_pinoria_tv_replay_commands.sql",import.meta.url),"utf8"));
+  const now=new Date().toISOString();
+  sql.prepare("INSERT INTO centers VALUES (?)").run("center");
+  sql.prepare("INSERT INTO display_definitions VALUES (?,?,?,?,?)").run("display","ACTIVE","PINORIA_HOUSE","CENTER","center");
+  sql.prepare("INSERT INTO display_devices VALUES (?,?)").run("device","ACTIVE");
+  sql.prepare("INSERT INTO display_runtime_sessions VALUES (?,?,?,?,?,?,?,?)").run("session","display","device","ACTIVE",new Date(Date.now()+180000).toISOString(),now,"CENTER","center");
+  sql.prepare("INSERT INTO pinoria_tv_presentation_events VALUES (?,?,?,?)").run("presentation","center",now,null);
+  const d1={prepare:(statement:string)=>({bind:(...values:unknown[])=>({
+    run:()=>Promise.resolve({meta:{changes:Number(sql.prepare(statement).run(...values as (string|number|null)[]).changes)}}),
+    first:()=>Promise.resolve(sql.prepare(statement).get(...values as (string|number|null)[])??null),
+  })})} as unknown as D1Database;
+  return {sql,outbox:new PinoriaTvReplayOutbox(d1)};
+}
+
+void describe("PAP-665 actual SQLite replay command runtime SQL",()=>{
+  void it("dispatches once, enforces one pending, reads by live session, ACKs and retries safely",async()=>{
+    const {sql,outbox}=fixture();
+    try{
+      const now=new Date().toISOString();
+      const dispatch=outbox.prepareDispatch("center","display","session","presentation","a".repeat(64),"b".repeat(64),now);
+      const result=await dispatch.statement.run();
+      assert.equal(result.meta.changes,1);
+      const pending=await outbox.pendingForRuntime("center","display","session");
+      assert.equal(pending?.id,dispatch.commandId);
+      assert.equal(pending?.revision,1);
+      assert.equal(pending?.presentationId,"presentation");
+      const second=outbox.prepareDispatch("center","display","session","presentation","c".repeat(64),"d".repeat(64),now);
+      assert.equal((await second.statement.run()).meta.changes,0);
+      await outbox.prepareDispatchReceipt(dispatch.commandId,"presentation","a".repeat(64),"b".repeat(64),now).run();
+      assert.equal(sql.prepare("SELECT json_valid(result_json) AS valid FROM command_receipts").get()?.valid,1);
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",dispatch.commandId,1),true);
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",dispatch.commandId,1),true);
+      assert.equal(await outbox.pendingForRuntime("center","display","session"),null);
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",dispatch.commandId,2),false);
+    }finally{sql.close();}
+  });
+  void it("does not admit dispatch when device is revoked",async()=>{
+    const {sql,outbox}=fixture();
+    try{
+      sql.prepare("UPDATE display_devices SET status='REVOKED' WHERE id='device'").run();
+      const statement=outbox.prepareDispatch("center","display","session","presentation","a".repeat(64),"b".repeat(64),new Date().toISOString()).statement;
+      assert.equal((await statement.run()).meta.changes,0);
+    }finally{sql.close();}
+  });
+});
