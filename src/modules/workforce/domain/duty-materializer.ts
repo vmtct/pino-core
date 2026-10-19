@@ -35,15 +35,16 @@ export function planDutyReconcile(fact: DutyReconcileFact): DutyReconcileResult 
   required(effectiveBasis, 'BASIS', 160);
   if (!kinds.has(targetType)) throw new Error('DUTY_LOCAL_INVALID_TARGET_TYPE');
   const logicalKey = JSON.stringify([definitionKey, assigneeKey, targetType, targetKey, effectiveBasis]);
-  const candidates = [...new Set(fact.candidateRefs ?? [])].filter(ref => Boolean(ref?.trim()));
+  const candidates = [...new Set((fact.candidateRefs ?? []).map(ref => ref.trim()).filter(Boolean))];
+  const suppliedRef = fact.targetRef?.trim() || null;
   const inactive = !fact.definitionActive || Boolean(fact.cancelled);
   let state: DutyTargetState = 'PENDING';
   let diagnostic = 'TARGET_UNRESOLVED';
   let targetRef: string | null = null;
   if (inactive) { state = 'STALE'; diagnostic = fact.cancelled ? 'SOURCE_CANCELLED' : 'DEFINITION_DISABLED'; }
   else if (candidates.length > 1) { state = 'AMBIGUOUS'; diagnostic = 'MULTIPLE_TARGET_CANDIDATES'; }
-  else if (fact.targetRef && candidates.length && !candidates.includes(fact.targetRef)) { state = 'STALE'; diagnostic = 'TARGET_REFERENCE_STALE'; }
-  else if (fact.targetRef || candidates.length === 1) { state = 'RESOLVED'; diagnostic = 'TARGET_RESOLVED'; targetRef = fact.targetRef ?? candidates[0] ?? null; }
+  else if (suppliedRef && candidates.length && !candidates.includes(suppliedRef)) { state = 'STALE'; diagnostic = 'TARGET_REFERENCE_STALE'; }
+  else if (suppliedRef || candidates.length === 1) { state = 'RESOLVED'; diagnostic = 'TARGET_RESOLVED'; targetRef = suppliedRef ?? candidates[0] ?? null; }
   return { logicalKey, state, targetRef, diagnostic, inactive, sourceEvent: required(fact.sourceEvent, 'EVENT') };
 }
 /** A corrupt fact is isolated; unrelated facts in the same bounded wake still reconcile. */
