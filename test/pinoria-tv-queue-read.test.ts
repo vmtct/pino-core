@@ -28,4 +28,17 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
     const view=await new PinoriaTvPresentationService(db).inspect(createCanonicalId<"center">());
     expect(view).toEqual({current:null,queued:[]});
   });
-});
+
+  it("binds the authorized center to both independent SELECT reads",async()=>{
+    const bound:string[]=[];
+    const center=createCanonicalId<"center">();
+    const db={prepare:(query:string)=>{
+      if (!query.trimStart().startsWith("SELECT") || !query.includes("center_id=?")) throw new Error("unsafe query");
+      return {bind:(id:string)=>{bound.push(id);return {
+        first:async()=>null,
+        all:async()=>({results:[]}),
+      };}};
+    }} as unknown as D1Database;
+    await new PinoriaTvPresentationService(db).inspect(center);
+    expect(bound).toEqual([center,center]);
+  });});
