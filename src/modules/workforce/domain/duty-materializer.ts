@@ -22,14 +22,17 @@ export interface DutyReconcileResult {
   sourceEvent: string;
 }
 const kinds = new Set<DutyTargetKind>(['SPACE','SHIFT_SPACE','SHIFT','RUNNING_CLASS','SESSION','MANUAL']);
-const required = (value: string, name: string): string => {
-  if (!value || !value.trim() || value.length > 240) throw new Error(`DUTY_LOCAL_INVALID_${name}`);
+const required = (value: string, name: string, maxLength = 240): string => {
+  if (!value || !value.trim() || value.trim().length > maxLength) throw new Error(`DUTY_LOCAL_INVALID_${name}`);
   return value;
 };
 /** The logical key never depends on a late canonical reference, preserving instance identity. */
 export function planDutyReconcile(fact: DutyReconcileFact): DutyReconcileResult {
   const { definitionKey, assigneeKey, targetType, targetKey, effectiveBasis } = fact;
-  [definitionKey, assigneeKey, targetKey, effectiveBasis].forEach((value, i) => required(value, (['DEFINITION','ASSIGNEE','TARGET','BASIS'][i] ?? 'FIELD')));
+  required(definitionKey, 'DEFINITION', 160);
+  required(assigneeKey, 'ASSIGNEE', 160);
+  required(targetKey, 'TARGET');
+  required(effectiveBasis, 'BASIS', 160);
   if (!kinds.has(targetType)) throw new Error('DUTY_LOCAL_INVALID_TARGET_TYPE');
   const logicalKey = JSON.stringify([definitionKey, assigneeKey, targetType, targetKey, effectiveBasis]);
   const candidates = [...new Set(fact.candidateRefs ?? [])].filter(Boolean);
