@@ -10,11 +10,14 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
       prepare:(query:string)=>{
         sql.push(query);
         return {bind:()=>({
-          first:()=>Promise.resolve(active),
-          all:()=>Promise.resolve({results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}),
+          first:()=>Promise.reject(new Error("inspection must use transactional batch")),
+          all:()=>Promise.reject(new Error("inspection must use transactional batch")),
         })};
       },
-      batch:()=>Promise.resolve([{results:[active]},{results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}]),
+      batch:(queries:D1PreparedStatement[])=>{
+        expect(queries).toHaveLength(2);
+        return Promise.resolve([{results:[active]},{results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}]);
+      },
     } as unknown as D1Database;
     const service=new PinoriaTvPresentationService(db);
     const view=await service.inspect(createCanonicalId<"center">());
