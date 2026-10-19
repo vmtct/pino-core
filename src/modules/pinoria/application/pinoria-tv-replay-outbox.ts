@@ -118,12 +118,15 @@ export class PinoriaTvReplayOutbox {
         AND resolution='PENDING' AND EXISTS (
           SELECT 1 FROM display_runtime_sessions s
           JOIN display_definitions d ON d.id=s.display_id
+          JOIN display_devices device ON device.id=s.device_id
           JOIN pinoria_tv_presentation_events p ON p.id=pinoria_tv_replay_commands.presentation_id
           WHERE s.id=pinoria_tv_replay_commands.session_id AND s.status='ACTIVE'
             AND s.expires_at>? AND s.display_id=pinoria_tv_replay_commands.display_id
             AND s.device_id=pinoria_tv_replay_commands.device_id
             AND s.effective_scope_type='CENTER' AND s.effective_scope_id=pinoria_tv_replay_commands.center_id
-            AND d.status='ACTIVE' AND d.runtime_type='PINORIA_HOUSE'
+            AND device.status='ACTIVE'
+            AND device.status='ACTIVE'
+        AND d.status='ACTIVE' AND d.runtime_type='PINORIA_HOUSE'
             AND d.scope_type='CENTER' AND d.scope_id=pinoria_tv_replay_commands.center_id
             AND p.center_id=pinoria_tv_replay_commands.center_id
             AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
@@ -135,10 +138,12 @@ export class PinoriaTvReplayOutbox {
     const prior=await this.db.prepare(`
       SELECT 1 AS acknowledged FROM pinoria_tv_replay_commands r
       JOIN display_runtime_sessions s ON s.id=r.session_id
+      JOIN display_devices device ON device.id=s.device_id
       WHERE r.id=? AND r.center_id=? AND r.display_id=? AND r.session_id=?
         AND r.command_revision=? AND r.resolution='ACKED'
         AND s.status='ACTIVE' AND s.expires_at>? AND s.display_id=r.display_id
-        AND s.device_id=r.device_id AND s.effective_scope_type='CENTER'
+        AND s.device_id=r.device_id AND device.status='ACTIVE'
+        AND s.effective_scope_type='CENTER'
         AND s.effective_scope_id=r.center_id
       LIMIT 1
     `).bind(commandId,centerId,displayId,sessionId,revision,now).first<{acknowledged:number}>();
@@ -151,12 +156,14 @@ export class PinoriaTvReplayOutbox {
       FROM pinoria_tv_replay_commands r
       JOIN display_runtime_sessions s ON s.id=r.session_id
       JOIN display_definitions d ON d.id=r.display_id
+      JOIN display_devices device ON device.id=s.device_id
       JOIN pinoria_tv_presentation_events p ON p.id=r.presentation_id
       WHERE r.center_id=? AND r.display_id=? AND r.session_id=?
         AND r.resolution='PENDING' AND s.status='ACTIVE'
         AND s.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
         AND s.display_id=r.display_id AND s.device_id=r.device_id
         AND s.effective_scope_type='CENTER' AND s.effective_scope_id=r.center_id
+        AND device.status='ACTIVE'
         AND d.status='ACTIVE' AND d.runtime_type='PINORIA_HOUSE'
         AND d.scope_type='CENTER' AND d.scope_id=r.center_id
         AND p.center_id=r.center_id AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL

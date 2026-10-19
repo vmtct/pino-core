@@ -83,6 +83,22 @@ void describe("PAP-665 actual SQLite replay command runtime SQL",()=>{
       assert.equal(sql.prepare("SELECT resolution FROM pinoria_tv_replay_commands WHERE id=?").get(command.commandId)?.resolution,"PENDING");
     }finally{sql.close();}
   });
+  void it("revocation after dispatch fences read, ACK and ACK retry",async()=>{
+    const {sql,outbox}=fixture();
+    try{
+      const now=new Date().toISOString();
+      const first=outbox.prepareDispatch("center","display","session","presentation","a".repeat(64),"b".repeat(64),now);
+      assert.equal((await first.statement.run()).meta.changes,1);
+      sql.prepare("UPDATE display_devices SET status='REVOKED' WHERE id='device'").run();
+      assert.equal(await outbox.pendingForRuntime("center","display","session"),null);
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",first.commandId,1),false);
+      assert.equal(sql.prepare("SELECT resolution FROM pinoria_tv_replay_commands WHERE id=?").get(first.commandId)?.resolution,"PENDING");
+      sql.prepare("UPDATE display_devices SET status='ACTIVE' WHERE id='device'").run();
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",first.commandId,1),true);
+      sql.prepare("UPDATE display_devices SET status='REVOKED' WHERE id='device'").run();
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",first.commandId,1),false);
+    }finally{sql.close();}
+  });
   void it("does not admit dispatch when device is revoked",async()=>{
     const {sql,outbox}=fixture();
     try{
