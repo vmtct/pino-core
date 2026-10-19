@@ -286,6 +286,16 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     expect(receipt?.total).toBe(1);
     const audits=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(target).first<{total:number}>();
     expect(audits?.total).toBe(1);
+    const auditProof=await db.prepare("SELECT actor_id,payload_json FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(target)
+      .first<{actor_id:string;payload_json:string}>();
+    expect(auditProof?.actor_id).toBe(operator.userId);
+    expect(JSON.parse(auditProof!.payload_json)).toMatchObject({presentationId:presentation,kind:"EGG_HATCH"});
+    const after=await db.prepare("SELECT completed_at,payload_json FROM pinoria_tv_presentation_events WHERE id=?").bind(presentation)
+      .first<{completed_at:string|null;payload_json:string}>();
+    expect(after?.completed_at).toBe((first.body as {data:{completedAt:string}}).data.completedAt);
+    expect(JSON.parse(after!.payload_json)).toEqual({kind:"EGG_HATCH",projection:{immutable:true}});
+    const queue=await new PinoriaTvPresentationService(db).inspect(target);
+    expect(queue.current).toBeNull();
   });
   it("rejects WISH operator close and missing idempotency evidence without side effects",async()=>{
     const target=await seedCenter("queue-post-wish-guard");
