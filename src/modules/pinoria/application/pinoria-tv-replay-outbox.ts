@@ -1,3 +1,4 @@
+import {createCanonicalId} from "../../../platform/ids/canonical-id";
 /** PAP-665 internal outbox reader. The caller MUST first authenticate the
  * display runtime token with DisplayPlatformService.runtimeContext and pass
  * the resulting server-side session ID. Never expose operator data to TVs.
@@ -8,6 +9,38 @@ export type TvReplayDelivery = {
 };
 export class PinoriaTvReplayOutbox {
   constructor(private readonly db:D1Database){}
+  /** Internal prepared CAS only. The operator endpoint MUST batch this with its
+   * durable idempotency receipt and audit; never run this statement alone.
+   * A stale/revoked session, anonymous device, inactive event or pending replay
+   * produces zero rows; SQL uniqueness fences concurrent writers.
+   */
+  prepareDispatch(centerId:string,displayId:string,sessionId:string,presentationId:string,
+    idempotencyKeyHash:string,requestFingerprint:string,now:string){
+    if(!centerId||!displayId||!sessionId||!presentationId||
+      !/^[0-9a-f]{64}$/.test(idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(requestFingerprint)||
+      !Number.isFinite(Date.parse(now)))throw new TypeError("Invalid replay dispatch evidence");
+    const commandId=createCanonicalId<"pinoria_tv_replay_command">();
+    return {commandId,statement:this.db.prepare(`
+      INSERT INTO pinoria_tv_replay_commands(
+        id,center_id,display_id,session_id,device_id,presentation_id,command_revision,
+        idempotency_key_hash,request_fingerprint,created_at)
+      SELECT ?,p.center_id,s.display_id,s.id,s.device_id,p.id,
+        (SELECT COALESCE(MAX(r.command_revision),0)+1 FROM pinoria_tv_replay_commands r WHERE r.display_id=s.display_id),
+        ?,?,?
+      FROM display_runtime_sessions s
+      JOIN display_definitions d ON d.id=s.display_id
+      JOIN display_devices device ON device.id=s.device_id
+      JOIN pinoria_tv_presentation_events p ON p.center_id=d.scope_id AND p.id=?
+      WHERE s.id=? AND s.display_id=? AND d.scope_id=?
+        AND s.status='ACTIVE' AND s.expires_at>? AND s.last_seen_at>=?
+        AND s.effective_scope_type='CENTER' AND s.effective_scope_id=?
+        AND d.scope_type='CENTER' AND d.runtime_type='PINORIA_HOUSE' AND d.status='ACTIVE'
+        AND device.status='ACTIVE' AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM pinoria_tv_replay_commands pending
+          WHERE pending.display_id=s.display_id AND pending.resolution='PENDING')
+    `).bind(commandId,idempotencyKeyHash,requestFingerprint,now,presentationId,
+      sessionId,displayId,centerId,now,new Date(Date.parse(now)-30_000).toISOString(),centerId)};
+  }
   /** Idempotent ACK, fenced by the authenticated Core runtime session.
    * This updates only replay receipt metadata, never domain presentation state.
    */

@@ -35,3 +35,24 @@ describe("PAP-665 runtime replay ACK",()=>{
     expect(await new PinoriaTvReplayOutbox(lost).acknowledgeForRuntime("center","display","session","command",3)).toBe(false);
   });
 });
+describe("PAP-665 prepared replay command CAS",()=>{
+  it("prepares an active unique-device/session/presentation fenced write without executing it",()=>{
+    let sql="",bindings:unknown[]=[];
+    const db={prepare:(q:string)=>{sql=q;return{bind:(...values:unknown[])=>{bindings=values;return {sql:q};}};}} as unknown as D1Database;
+    const result=new PinoriaTvReplayOutbox(db).prepareDispatch("center","display","session","presentation","a".repeat(64),"b".repeat(64),"2026-10-19T13:53:00.000Z");
+    expect(result.commandId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sql).toContain("INSERT INTO pinoria_tv_replay_commands");
+    expect(sql).toContain("s.last_seen_at>=?");
+    expect(sql).toContain("device.status='ACTIVE'");
+    expect(sql).toContain("p.completed_at IS NULL");
+    expect(sql).toContain("pending.resolution='PENDING'");
+    expect(sql).toContain("COALESCE(MAX(r.command_revision),0)+1");
+    expect(bindings.slice(4,8)).toEqual(["presentation","session","display","center"]);
+  });
+  it("rejects malformed idempotency and clock evidence before preparing",()=>{
+    const db={prepare:()=>{throw Error("unexpected query")}} as unknown as D1Database;
+    const outbox=new PinoriaTvReplayOutbox(db);
+    expect(()=>outbox.prepareDispatch("c","d","s","p","bad","b".repeat(64),"2026-10-19T13:53:00Z")).toThrow();
+    expect(()=>outbox.prepareDispatch("c","d","s","p","a".repeat(64),"b".repeat(64),"invalid")).toThrow();
+  });
+});
