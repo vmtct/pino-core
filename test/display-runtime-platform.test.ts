@@ -124,6 +124,13 @@ describe("TV Platform foundation",()=>{
       .bind(first.session.id).run();
     expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display))
       .toEqual({sessionId:second.session.id,deviceId:null});
+    // A nonexpired ACTIVE session with an old heartbeat is not a live TV target.
+    await db.prepare("UPDATE display_runtime_sessions SET last_seen_at=? WHERE id=?")
+      .bind(new Date(Date.now()-90_000).toISOString(),second.session.id).run();
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display)).toBeNull();
+    await service.runtimeContext(second.runtimeToken,display);
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display))
+      .toEqual({sessionId:second.session.id,deviceId:null});
     await db.prepare("UPDATE display_runtime_sessions SET started_at='1999-01-01T00:00:00Z',expires_at='2000-01-01T00:00:00Z' WHERE id=?")
       .bind(second.session.id).run();
     expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display)).toBeNull();
