@@ -99,12 +99,14 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       // presentation. A closed or queued event must never be advertised as replayable.
       await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
       const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
+      // An anonymous display session is not an addressable physical TV.
+      // Keep session IDs and opaque tokens server-side; readiness is not a renderer ACK.
+      const deviceTarget=target?.deviceId?{displayId,deviceId:target.deviceId}:null;
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED","center",centerId,
-        {displayId,presentationId,targetAvailable:target!==null},
+        {displayId,presentationId,targetAvailable:deviceTarget!==null},
       )).run();
-      // Do not return browser token or claim replay has reached a renderer.
-      return{status:200,body:{data:{available:target!==null,target}},requestId:context.requestId};
+      return{status:200,body:{data:{available:deviceTarget!==null,target:deviceTarget}},requestId:context.requestId};
     }
     if(method==="POST"&&path==="pinoria/presentations/replay-snapshot"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));

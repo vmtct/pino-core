@@ -403,6 +403,24 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       .bind(target).first<{action:string;actor_id:string;payload_json:string}>();
     expect(audit?.actor_id).toBe(controller.userId);
     expect(JSON.parse(audit!.payload_json) as Record<string,unknown>).toMatchObject({displayId:definition,presentationId:presentation,targetAvailable:false});
+    // A live anonymous display session must never be shown as an addressable TV.
+    const anonymous=createCanonicalId<"display_runtime_session">();
+    const expiresAt=new Date(Date.now()+3600_000).toISOString();
+    await db.prepare("INSERT INTO display_runtime_sessions(id,display_id,device_id,launched_by_user_id,token_hash,effective_scope_type,effective_scope_id,status,started_at,expires_at,last_seen_at,created_at) VALUES(?,?,NULL,?,?,'CENTER',?,'ACTIVE',?,?,?,?)")
+      .bind(anonymous,definition,controller.userId,"f".repeat(64),target,now,expiresAt,now,now).run();
+    const anonymousRead=await executeTosLearningAsPrincipal(env,query,controller.principal);
+    expect((anonymousRead.body as {data:unknown}).data).toEqual({available:false,target:null});
+    await db.prepare("UPDATE display_runtime_sessions SET status='ENDED',ended_at=? WHERE id=?").bind(now,anonymous).run();
+    // Registered physical device is addressable but the private session ID isn't.
+    const device=createCanonicalId<"display_device">(),physicalSession=createCanonicalId<"display_runtime_session">();
+    await db.prepare("INSERT INTO display_devices(id,device_key,display_name,center_id,status,default_display_id,metadata_json,created_at,updated_at) VALUES(?,?,?,?,'ACTIVE',?,'{}',?,?)")
+      .bind(device,`replay-target-device-${device.slice(-8)}`,"Physical TV",target,definition,now,now).run();
+    await db.prepare("INSERT INTO display_runtime_sessions(id,display_id,device_id,launched_by_user_id,token_hash,effective_scope_type,effective_scope_id,status,started_at,expires_at,last_seen_at,created_at) VALUES(?,?,?,?,?,'CENTER',?,'ACTIVE',?,?,?,?)")
+      .bind(physicalSession,definition,device,controller.userId,"e".repeat(64),target,now,expiresAt,now,now).run();
+    const physicalRead=await executeTosLearningAsPrincipal(env,query,controller.principal);
+    expect((physicalRead.body as {data:unknown}).data).toEqual({available:true,target:{displayId:definition,deviceId:device}});
+    expect(JSON.stringify(physicalRead.body)).not.toContain(physicalSession);
+    expect(JSON.stringify(physicalRead.body)).not.toMatch(/token|projection|queued/i);
     const wrongPresentation={...query,body:{...query.body,presentationId:createCanonicalId<"pinoria_tv_presentation_event">()}};
     expect((await executeTosLearningAsPrincipal(env,wrongPresentation,controller.principal)).status).toBe(409);
     await db.prepare("UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=?").bind(new Date().toISOString(),presentation).run();
