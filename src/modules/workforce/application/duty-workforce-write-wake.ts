@@ -1,11 +1,7 @@
 /** PAP-674: best-effort bounded reconciliation after canonical Workforce write commits. */
 import { tryProcessDutyLifecycleWake } from './duty-reconcile-lifecycle';
-import type { DutyTargetStore } from './duty-target-reconcile';
 
 interface DutyDefinitionRow { definition_key: string; }
-export interface WorkforceDutyWakeStore extends DutyTargetStore {
-  prepare(sql: string): DutyTargetStore['prepare'] extends (...args: never[]) => infer R ? R : never;
-}
 export interface WorkforceDutyWriteFact {
   responsibilityId: string;
   runningClassId: string;
