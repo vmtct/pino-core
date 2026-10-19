@@ -78,6 +78,34 @@ describe("TV Platform foundation",()=>{
     await expect(readTvRuntimePresentationStatus(db,"invalid-token",display!.id)).rejects.toMatchObject({httpStatus:403});
     expect(JSON.stringify(empty)).not.toContain("projection");
   });
+  it("reflects active-to-closed presentation through authorized runtime status without a new claim",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id));
+    const {readTvRuntimePresentationStatus}=await import("../src/index");
+    const {PinoriaTvPresentationService}=await import("../src/modules/pinoria/application/pinoria-tv-presentation-service");
+    const student=createCanonicalId<"student_profile">();
+    const visit=createCanonicalId<"student_visit">();
+    const presentation=createCanonicalId<"pinoria_tv_presentation_event">();
+    const at=new Date().toISOString();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'TV Status Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,canThoId,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,?,'EGG_HATCH',?,?,?)")
+        .bind(presentation,canThoId,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{private:"do-not-emit"}}),at,at),
+    ]);
+    expect(await readTvRuntimePresentationStatus(db,launched.runtimeToken,display!.id))
+      .toEqual({data:{activePresentationId:presentation}});
+    const projector=new PinoriaTvPresentationService(db);
+    const key="d".repeat(64),fingerprint="e".repeat(64);
+    const closed=await projector.closeWithReceipt(context(),canThoId,presentation,at,key,fingerprint);
+    expect(closed.presentationId).toBe(presentation);
+    expect(await readTvRuntimePresentationStatus(db,launched.runtimeToken,display!.id))
+      .toEqual({data:{activePresentationId:null}});
+    const receipt=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?")
+      .bind(presentation).first<{total:number}>();
+    expect(receipt?.total).toBe(1);
+  });
   it("fails closed for foreign scope and expired runtime sessions",async()=>{
     const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
     const staff=await staffPrincipal("tv-foreign@pino.invalid");
