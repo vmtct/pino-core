@@ -13,6 +13,7 @@ import { SessionLearningOwnerService } from "../../participation/application/ses
 import type { SessionLearningOwner } from "../../participation/domain/session-learning-owner";
 import type { ActiveStaffProvider, WorkforceCommandReplay, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
+import { wakeAfterWorkforceResponsibilityWrite } from "./duty-workforce-write-wake";
 import type { WorkforceWeekControlService, WorkforceWindowDecision } from "./workforce-week-control-service";
 import { parseShiftCoverageSource, type ShiftAssignmentId, type ShiftCoverageMode, type ShiftTemplateId, type ShiftTimeBasis, type StaffShiftAssignment, type TermWeekContextProvider } from "../domain/shift-operations";
 import type { LegacyTeacherSessionRolePlan, OperationalRolePlan, RunningClassOperationalResponsibility, RunningClassOperationalRolePlan, ShiftRoleAssignment, ShiftRoleAssignmentId, WorkforceTeachingSessionOption } from "../domain/shift-role-assignment";
@@ -352,6 +353,7 @@ export class WorkforceOperationalShiftPlanningService {
       }
       mapWriteError(error);
     }
+    await wakeAfterWorkforceResponsibilityWrite(this.db,runningClassRecords.map(role=>({ responsibilityId:role.id,runningClassId:role.runningClassId,staffMemberId:input.staffMemberId,centerId:input.centerId,workDate:input.workDate,actorUserId:principal.userId,eventKey:"WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_ASSIGNED",now:at })));
     return {
       assignment:await this.requireAssignment(assignmentId),
       roleAssignments:await this.rolesForAssignment(assignmentId),
