@@ -43,6 +43,15 @@ describe('PAP-674 atomic command persistence',()=>{
     const lifecycle=db.bound.find(row=>String(row[0]).includes('INSERT INTO workforce_duty_instance_lifecycle'));
     expect(lifecycle?.[2]).toBe('UNKNOWN');
   });
+  it('clears completion when the source is cancelled or becomes unresolved',async()=>{
+    const db=mockStore();
+    const coverage={lifecycle:'CLOSED' as const,expectedParticipantIds:['a'],closedDiaryParticipantIds:['a']};
+    await reconcileDutyTarget(db,{...command,fact:{...fact,targetRef:'session-1'},diaryCoverage:coverage});
+    await reconcileDutyTarget(db,{...command,fact:{...fact,targetRef:'session-1',cancelled:true},diaryCoverage:coverage});
+    await reconcileDutyTarget(db,{...command,diaryCoverage:coverage});
+    const lifecycle=db.bound.filter(row=>String(row[0]).includes('INSERT INTO workforce_duty_instance_lifecycle'));
+    expect(lifecycle.map(row=>row[2])).toEqual(['SATISFIED','UNKNOWN','UNKNOWN']);
+  });
   it('refuses a non-atomic store',async()=>{
     const db=mockStore();
     const nonAtomic={prepare:db.prepare};
