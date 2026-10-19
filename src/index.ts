@@ -253,6 +253,18 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
     const pending=await new PinoriaTvReplayOutbox(this.env.DB).pendingForRuntime(centerId,displayId,ctx.sessionId);
     return{data:{pending}};
   });}
+  /** Authenticated TV replay ACK. Only the matching active runtime may resolve its pending command. */
+  async acknowledgeReplay(token:string,displayId:string,commandId:string,revision:number){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    const centerId=this.pinoriaCenter(ctx);
+    const acknowledged=await new PinoriaTvReplayOutbox(this.env.DB).acknowledgeForRuntime(
+      centerId,displayId,ctx.sessionId,commandId,revision,
+    );
+    if(!acknowledged){
+      throw new DomainError({code:ErrorCode.Conflict,message:"Replay command was not pending for this runtime session",category:"conflict",httpStatus:409});
+    }
+    return{data:{acknowledged:true,commandId,revision}};
+  });}
   async completePresentation(token:string,displayId:string,presentationId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return{data:await new PinoriaTvPresentationService(this.env.DB).complete(this.pinoriaCenter(ctx),presentationId)};
