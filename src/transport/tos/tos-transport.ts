@@ -5,6 +5,8 @@ import {preflightAccessRuntime} from "../../modules/access-control/application/a
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
 import {PinoriaTvPresentationService} from "../../modules/pinoria/application/pinoria-tv-presentation-service";
+import {createAuditEvent} from "../../platform/audit/audit-factory";
+import {AuditRepository} from "../../platform/audit/audit-repository";
 import {PinoriaOnboardingService} from "../../modules/pinoria/application/pinoria-onboarding-service";
 import {PinoriaActivityRuntimeService} from "../../modules/pinoria/application/pinoria-activity-runtime-service";
 import {PinoriaCompanionHatchService} from "../../modules/pinoria/application/pinoria-companion-hatch-service";
@@ -80,7 +82,12 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="GET"&&path==="pinoria/presentations/queue"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       await access.authorize(principal,"pinoria.presentation.view",{centerId});
-      return{status:200,body:{data:await new PinoriaTvPresentationService(env.DB).inspect(centerId)},requestId:context.requestId};
+      const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_QUEUE_INSPECTED","center",centerId,
+        {queuedCount:queue.queued.length,hasMore:queue.hasMore,currentPresentationPresent:queue.current!==null},
+      )).run();
+      return{status:200,body:{data:queue},requestId:context.requestId};
     }
     const pinoria=new PinoriaHouseService(env.DB);
     const wishQuery=new PinoriaWishQueryService(env.DB);

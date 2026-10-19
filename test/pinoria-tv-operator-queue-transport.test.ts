@@ -25,6 +25,9 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const response=await call(operator,center);
     expect(response.status).toBe(200);
     expect((response.body as {data:unknown}).data).toEqual({current:null,queued:[],hasMore:false});
+    const audits=await db.prepare("SELECT action,actor_id,subject_id,payload_json FROM audit_events WHERE action=? AND subject_id=? ORDER BY occurred_at DESC LIMIT 1").bind("PINORIA_PRESENTATION_QUEUE_INSPECTED",center).all<{action:string;actor_id:string;subject_id:string;payload_json:string}>();
+    expect(audits.results[0]).toMatchObject({action:"PINORIA_PRESENTATION_QUEUE_INSPECTED",actor_id:operator.userId,subject_id:center});
+    expect(JSON.parse(audits.results[0]!.payload_json) as Record<string,unknown>).toMatchObject({queuedCount:0,hasMore:false,currentPresentationPresent:false});
   });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
