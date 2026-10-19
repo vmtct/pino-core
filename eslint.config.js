@@ -13,6 +13,7 @@ export default tseslint.config(
       "eslint.config.js",
       "scripts/**",
       "ops/**/*.mjs",
+      "ops/pap672-*.cjs",
       "tools/codex-control-plane-runner/**/*.mjs",
       "tools/feature-monitor/**/*.js",
     ],
