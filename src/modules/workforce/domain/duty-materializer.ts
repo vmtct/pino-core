@@ -29,7 +29,7 @@ const required = (value: string, name: string): string => {
 /** The logical key never depends on a late canonical reference, preserving instance identity. */
 export function planDutyReconcile(fact: DutyReconcileFact): DutyReconcileResult {
   const { definitionKey, assigneeKey, targetType, targetKey, effectiveBasis } = fact;
-  [definitionKey, assigneeKey, targetKey, effectiveBasis].forEach((value, i) => required(value, ['DEFINITION','ASSIGNEE','TARGET','BASIS'][i]));
+  [definitionKey, assigneeKey, targetKey, effectiveBasis].forEach((value, i) => required(value, (['DEFINITION','ASSIGNEE','TARGET','BASIS'][i] ?? 'FIELD')));
   if (!kinds.has(targetType)) throw new Error('DUTY_LOCAL_INVALID_TARGET_TYPE');
   const logicalKey = JSON.stringify([definitionKey, assigneeKey, targetType, targetKey, effectiveBasis]);
   const candidates = [...new Set(fact.candidateRefs ?? [])].filter(Boolean);
@@ -40,7 +40,7 @@ export function planDutyReconcile(fact: DutyReconcileFact): DutyReconcileResult 
   if (inactive) { state = 'STALE'; diagnostic = fact.cancelled ? 'SOURCE_CANCELLED' : 'DEFINITION_DISABLED'; }
   else if (candidates.length > 1) { state = 'AMBIGUOUS'; diagnostic = 'MULTIPLE_TARGET_CANDIDATES'; }
   else if (fact.targetRef && candidates.length && !candidates.includes(fact.targetRef)) { state = 'STALE'; diagnostic = 'TARGET_REFERENCE_STALE'; }
-  else if (fact.targetRef || candidates.length === 1) { state = 'RESOLVED'; diagnostic = 'TARGET_RESOLVED'; targetRef = fact.targetRef ?? candidates[0]; }
+  else if (fact.targetRef || candidates.length === 1) { state = 'RESOLVED'; diagnostic = 'TARGET_RESOLVED'; targetRef = fact.targetRef ?? candidates[0] ?? null; }
   return { logicalKey, state, targetRef, diagnostic, inactive, sourceEvent: required(fact.sourceEvent, 'EVENT') };
 }
 /** A corrupt fact is isolated; unrelated facts in the same bounded wake still reconcile. */
