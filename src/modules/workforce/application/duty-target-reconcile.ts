@@ -2,6 +2,7 @@
 import { planDutyReconcile, type DutyReconcileFact, type DutyReconcileResult } from '../domain/duty-materializer';
 export interface DutyTargetStore {
   prepare(sql: string): { bind(...values: unknown[]): { run(): Promise<unknown> } };
+  batch?(statements: unknown[]): Promise<unknown>;
 }
 export interface DutyReconcileCommand {
   fact: DutyReconcileFact;
@@ -30,9 +31,30 @@ export async function reconcileDutyTarget(db: DutyTargetStore, command: DutyReco
        OR workforce_duty_target_identities.context_json IS NOT excluded.context_json
        OR workforce_duty_target_identities.reconciliation_state IS NOT excluded.reconciliation_state
        OR workforce_duty_target_identities.diagnostic IS NOT excluded.diagnostic`;
-  await db.prepare(sql).bind(command.id, definitionKey, assigneeKey, targetType, targetKey, effectiveBasis,
+  const identityStatement = db.prepare(sql).bind(command.id, definitionKey, assigneeKey, targetType, targetKey, effectiveBasis,
     result.targetRef, command.centerRef ?? null, command.workDate ?? null, context, result.state,
-    result.diagnostic, command.actorId, command.actorId, command.now, command.now).run();
+    result.diagnostic, command.actorId, command.actorId, command.now, command.now);
+  // Record the converged lifecycle independently of the immutable legacy DutyInstance.
+  const lifecycle = command.fact.cancelled ? 'CANCELLED' : !command.fact.definitionActive ? 'INACTIVE' : result.state === 'RESOLVED' ? 'OPEN' : 'PENDING';
+  const lifecycleStatement = db.prepare(`INSERT INTO workforce_duty_instance_lifecycle
+    (identity_id,lifecycle_state,completion_projection,last_source_event,updated_at)
+    SELECT id,?,'UNKNOWN',?,? FROM workforce_duty_target_identities
+    WHERE definition_key=? AND assignee_key=? AND target_type=? AND target_key=? AND effective_basis=?
+    ON CONFLICT(identity_id) DO UPDATE SET lifecycle_state=excluded.lifecycle_state,
+      last_source_event=excluded.last_source_event,updated_at=excluded.updated_at,
+      version=workforce_duty_instance_lifecycle.version+1
+    WHERE workforce_duty_instance_lifecycle.lifecycle_state IS NOT excluded.lifecycle_state
+       OR workforce_duty_instance_lifecycle.last_source_event IS NOT excluded.last_source_event`)
+    .bind(lifecycle,result.sourceEvent,command.now,definitionKey,assigneeKey,targetType,targetKey,effectiveBasis);
+  const attemptStatement = db.prepare(`INSERT INTO workforce_duty_reconcile_attempts
+    (id,identity_id,definition_key,assignee_key,target_type,target_key,effective_basis,source_event,reconciliation_state,diagnostic,attempted_at,actor_id)
+    SELECT ?,id,?,?,?,?,?,?,?,?,?,? FROM workforce_duty_target_identities
+    WHERE definition_key=? AND assignee_key=? AND target_type=? AND target_key=? AND effective_basis=?`)
+    .bind(crypto.randomUUID(),definitionKey,assigneeKey,targetType,targetKey,effectiveBasis,
+      result.sourceEvent,result.state,result.diagnostic,command.now,command.actorId,
+      definitionKey,assigneeKey,targetType,targetKey,effectiveBasis);
+  if (!db.batch) throw new Error('DUTY_LOCAL_ATOMIC_BATCH_UNAVAILABLE');
+  await db.batch([identityStatement, lifecycleStatement, attemptStatement]);
   return result;
 }
 /** A bad fact or local storage failure cannot abort unrelated reconciliation facts. */
