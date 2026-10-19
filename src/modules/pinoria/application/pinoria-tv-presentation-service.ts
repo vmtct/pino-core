@@ -18,7 +18,13 @@ export class PinoriaTvPresentationService{
    * only active snapshot content may be displayed by an authorized caller.
    * The Core transport is responsible for operator ACL and audit.
    */
-  async inspect(centerId:CanonicalId<"center">):Promise<{
+  /** Minimal TV status read; no payload/queue/aggregate reads or mutation. */
+  async activePresentationId(centerId:CanonicalId<"center">):Promise<string|null>{
+    const row=await this.db.prepare(
+      "SELECT id FROM pinoria_tv_presentation_events WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1",
+    ).bind(centerId).first<{id:string}>();
+    return row?.id??null;
+  }  async inspect(centerId:CanonicalId<"center">):Promise<{
     current:ClaimedPinoriaPresentation|null;
     queued:readonly {id:string;kind:PinoriaPresentationKind}[];
     hasMore:boolean;

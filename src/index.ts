@@ -215,8 +215,8 @@ export async function readTvRuntimePresentationStatus(db:D1Database,token:string
     throw new DomainError({code:ErrorCode.InvalidInput,message:"TV runtime is not a Center Pinoria House",category:"validation",httpStatus:400});
   }
   const centerId=parseCanonicalId<"center">(ctx.display.scopeId);
-  const state=await new PinoriaTvPresentationService(db).inspect(centerId);
-  return{data:{activePresentationId:state.current?.id??null}};
+  const activePresentationId=await new PinoriaTvPresentationService(db).activePresentationId(centerId);
+  return{data:{activePresentationId}};
 }
 export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
