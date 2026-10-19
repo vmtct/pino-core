@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { planDutyReconcile, planDutyReconcileBatch, type DutyReconcileFact } from '../src/modules/workforce/domain/duty-materializer';
+const base: DutyReconcileFact = { definitionKey:'DIARY_CLOSE', assigneeKey:'teacher-1', targetType:'SESSION', targetKey:'session-snapshot-1', effectiveBasis:'2026-10-19', definitionActive:true, sourceEvent:'CLASS_OPENED' };
+describe('PAP-674 bounded Duty reconciliation', () => {
+  it('keeps identity stable through missing then resolved relationship', () => {
+    const pending=planDutyReconcile(base);
+    const resolved=planDutyReconcile({...base,candidateRefs:['session-123'],sourceEvent:'SESSION_REPAIRED'});
+    expect(pending.state).toBe('PENDING');
+    expect(resolved.state).toBe('RESOLVED');
+    expect(resolved.targetRef).toBe('session-123');
+    expect(pending.logicalKey).toBe(resolved.logicalKey);
+    expect(planDutyReconcile({...base,candidateRefs:['session-123']})).toEqual(planDutyReconcile({...base,candidateRefs:['session-123']}));
+  });
+  it('does not guess an ambiguous target', () => {
+    expect(planDutyReconcile({...base,candidateRefs:['a','b']}).state).toBe('AMBIGUOUS');
+    expect(planDutyReconcile({...base,candidateRefs:['a','b']}).targetRef).toBeNull();
+  });
+  it('marks cancelled, disabled and stale sources without changing identity', () => {
+    expect(planDutyReconcile({...base,cancelled:true}).diagnostic).toBe('SOURCE_CANCELLED');
+    expect(planDutyReconcile({...base,definitionActive:false}).inactive).toBe(true);
+    expect(planDutyReconcile({...base,targetRef:'old',candidateRefs:['new']}).state).toBe('STALE');
+  });
+  it('isolates malformed local data in a batch', () => {
+    const results=planDutyReconcileBatch([base,{...base,targetType:'INVALID' as DutyReconcileFact['targetType']},{...base,targetRef:'resolved'}]);
+    expect(results.map(r=>r.state)).toEqual(['PENDING','ERROR_LOCAL','RESOLVED']);
+  });
+});
