@@ -15,8 +15,8 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
         })};
       },
       batch:(queries:D1PreparedStatement[])=>{
-        expect(queries).toHaveLength(2);
-        return Promise.resolve([{results:[active]},{results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}]);
+        expect(queries).toHaveLength(3);
+        return Promise.resolve([{results:[active]},{results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]},{results:[{revision:3}]}]);
       },
     } as unknown as D1Database;
     const service=new PinoriaTvPresentationService(db);
@@ -24,18 +24,20 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
     expect(view.current).toMatchObject({id:"active-id",projection:{secret:"claimed-only"}});
     expect(view.queued).toEqual([{id:"queued-id",kind:"WISH_REVEAL"}]);
     expect(view.hasMore).toBe(false);
-    expect(sql).toHaveLength(2);
+    expect(sql).toHaveLength(3);
     expect(sql.every((query)=>query.trimStart().startsWith("SELECT"))).toBe(true);
     expect(sql[0]).toContain("claimed_at IS NOT NULL AND completed_at IS NULL");
     expect(sql[1]).toContain("claimed_at IS NULL AND completed_at IS NULL");
     expect(sql[1]).toContain("ORDER BY sequence");
     expect(sql[1]).toContain("LIMIT 51");
     expect(sql[1]).not.toContain("payload_json");
+    expect(sql[2]).toContain(" AS revision ");
+    expect(view.revision).toBe(3);
   });
   it("returns empty current/queue without touching completed presentations",async()=>{
     const db={prepare:()=>({bind:()=>({})}),batch:()=>Promise.resolve([{results:[]},{results:[]}])} as unknown as D1Database;
     const view=await new PinoriaTvPresentationService(db).inspect(createCanonicalId<"center">());
-    expect(view).toEqual({current:null,queued:[],hasMore:false});
+    expect(view).toEqual({current:null,queued:[],hasMore:false,revision:0});
   });
 
   it("signals truncation without exposing a fifty-first queued record",async()=>{
@@ -57,5 +59,5 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
       };}};
     },batch:()=>Promise.resolve([{results:[]},{results:[]}])} as unknown as D1Database;
     await new PinoriaTvPresentationService(db).inspect(center);
-    expect(bound).toEqual([center,center]);
+    expect(bound).toEqual([center,center,center]);
   });});
