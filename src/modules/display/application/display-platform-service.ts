@@ -184,6 +184,28 @@ export class DisplayPlatformService {
     return {runtimeToken:token,session:{id,display:projectDisplay(display),deviceId:deviceId??null,startedAt:startedAt.toISOString(),expiresAt:expiresAt.toISOString()}};
   }
 
+  /**
+   * Read-only replay target resolution. Center and Display must match.
+   * Ambiguous or expired sessions cannot receive a replay command.
+   * No browser token is exposed to an operator.
+   */
+  async resolveUniqueActiveRuntimeTarget(centerId:CanonicalId<"center">,displayId:CanonicalId<"display_definition">){
+    const now=new Date().toISOString();
+    const result=await this.db.prepare(`
+      SELECT s.id session_id,s.device_id
+      FROM display_runtime_sessions s
+      JOIN display_definitions d ON d.id=s.display_id
+      LEFT JOIN display_devices dv ON dv.id=s.device_id
+      WHERE s.display_id=? AND d.scope_type='CENTER' AND d.scope_id=?
+        AND d.runtime_type='PINORIA_HOUSE' AND d.status='ACTIVE'
+        AND s.effective_scope_type='CENTER' AND s.effective_scope_id=?
+        AND s.status='ACTIVE' AND s.expires_at>?
+        AND (s.device_id IS NULL OR dv.status='ACTIVE')
+      ORDER BY s.started_at DESC,s.id DESC LIMIT 2
+    `).bind(displayId,centerId,centerId,now).all<{session_id:string;device_id:string|null}>();
+    if(result.results.length!==1) return null;
+    return {sessionId:result.results[0]!.session_id,deviceId:result.results[0]!.device_id};
+  }
   async runtimeContext(token:string, displayId:string){
     const id=parseCanonicalId<"display_definition">(displayId),tokenHash=await sha256(requiredToken(token)),now=new Date().toISOString();
     const row=await this.db.prepare(`

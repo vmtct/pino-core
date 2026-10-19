@@ -106,6 +106,29 @@ describe("TV Platform foundation",()=>{
       .bind(presentation).first<{total:number}>();
     expect(receipt?.total).toBe(1);
   });
+  it("resolves only one authorized active TV session for replay target, never exposes token",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const row=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'")
+      .first<{id:string}>();
+    const display=parseCanonicalId<"display_definition">(row!.id);
+    // Isolate this local D1 test from prior launched display sessions.
+    await db.prepare("UPDATE display_runtime_sessions SET status='ENDED' WHERE display_id=? AND status='ACTIVE'")
+      .bind(display).run();
+    const first=await service.launch(access,founder,display);
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display))
+      .toEqual({sessionId:first.session.id,deviceId:null});
+    expect(await service.resolveUniqueActiveRuntimeTarget(otherCenterId,display)).toBeNull();
+    const second=await service.launch(access,founder,display);
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display)).toBeNull();
+    await db.prepare("UPDATE display_runtime_sessions SET status='ENDED' WHERE id=?")
+      .bind(first.session.id).run();
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display))
+      .toEqual({sessionId:second.session.id,deviceId:null});
+    await db.prepare("UPDATE display_runtime_sessions SET started_at='1999-01-01T00:00:00Z',expires_at='2000-01-01T00:00:00Z' WHERE id=?")
+      .bind(second.session.id).run();
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display)).toBeNull();
+  });
+
   it("fails closed for foreign scope and expired runtime sessions",async()=>{
     const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
     const staff=await staffPrincipal("tv-foreign@pino.invalid");
