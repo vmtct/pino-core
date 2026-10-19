@@ -8,7 +8,23 @@ export interface ClaimedPinoriaPresentation{id:string;kind:PinoriaPresentationKi
 
 export class PinoriaTvPresentationService{
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
-  async claim(centerId:CanonicalId<"center">,expectedKind?:PinoriaPresentationKind):Promise<ClaimedPinoriaPresentation|null>{
+  /**
+   * Read-only operator queue projection. Never claims, completes, replays or
+   * re-publishes domain events. Queue payloads remain private until claimed;
+   * only active snapshot content may be displayed by an authorized caller.
+   * The Core transport is responsible for operator ACL and audit.
+   */
+  async inspect(centerId:CanonicalId<"center">):Promise<{
+    current:ClaimedPinoriaPresentation|null;
+    queued:readonly {id:string;kind:PinoriaPresentationKind}[];
+  }>{
+    const current=await this.active(centerId);
+    const pending=await this.db.prepare(`SELECT id,event_kind FROM pinoria_tv_presentation_events WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 50`).bind(centerId).all<Pick<Row,"id"|"event_kind">>();
+    return {
+      current:current?project(current):null,
+      queued:(pending.results??[]).map((row)=>({id:row.id,kind:row.event_kind})),
+    };
+  }  async claim(centerId:CanonicalId<"center">,expectedKind?:PinoriaPresentationKind):Promise<ClaimedPinoriaPresentation|null>{
     const current=await this.active(centerId);
     if(current)return expectedKind&&current.event_kind!==expectedKind?null:project(current);
     const next=await this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();
