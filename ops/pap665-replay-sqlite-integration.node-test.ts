@@ -51,6 +51,38 @@ void describe("PAP-665 actual SQLite replay command runtime SQL",()=>{
       assert.equal(await outbox.acknowledgeForRuntime("center","display","session",dispatch.commandId,2),false);
     }finally{sql.close();}
   });
+  void it("fail-closed receipt rolls back transaction when dispatch CAS rejects",async()=>{
+    const {sql,outbox}=fixture();
+    try{
+      const now=new Date().toISOString();
+      const first=outbox.prepareDispatch("center","display","session","presentation","a".repeat(64),"b".repeat(64),now);
+      assert.equal((await first.statement.run()).meta.changes,1);
+      const second=outbox.prepareDispatch("center","display","session","presentation","c".repeat(64),"d".repeat(64),now);
+      const receipt=outbox.prepareDispatchReceipt(second.commandId,"presentation","c".repeat(64),"d".repeat(64),now);
+      sql.exec("BEGIN IMMEDIATE");
+      try{
+        assert.equal((await second.statement.run()).meta.changes,0);
+        await assert.rejects(receipt.run(),/CHECK constraint failed/);
+        sql.exec("COMMIT");
+        assert.fail("invalid receipt must abort transaction");
+      }catch(error){
+        if(sql.isTransaction)sql.exec("ROLLBACK");
+        if(error instanceof assert.AssertionError)throw error;
+      }
+      assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM pinoria_tv_replay_commands").get()?.total,1);
+      assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM command_receipts").get()?.total,0);
+    }finally{sql.close();}
+  });
+  void it("rejects ACK after session expires without mutating pending command",async()=>{
+    const {sql,outbox}=fixture();
+    try{
+      const command=outbox.prepareDispatch("center","display","session","presentation","a".repeat(64),"b".repeat(64),new Date().toISOString());
+      assert.equal((await command.statement.run()).meta.changes,1);
+      sql.prepare("UPDATE display_runtime_sessions SET expires_at=? WHERE id='session'").run("2020-01-01T00:00:00.000Z");
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",command.commandId,1),false);
+      assert.equal(sql.prepare("SELECT resolution FROM pinoria_tv_replay_commands WHERE id=?").get(command.commandId)?.resolution,"PENDING");
+    }finally{sql.close();}
+  });
   void it("does not admit dispatch when device is revoked",async()=>{
     const {sql,outbox}=fixture();
     try{
