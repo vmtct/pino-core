@@ -87,6 +87,21 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       .bind("PINORIA_PRESENTATION_SNAPSHOT_INSPECTED",center).first<{total:number}>();
     expect(afterReceipts?.total).toBe(1);
   });
+  it("refuses WISH close if its mirrored outbox is absent, without completing TV event",async()=>{
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const wish=createCanonicalId<"pinoria_tv_presentation_event">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Orphan Wish',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,other,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,?,'WISH_REVEAL',?,?,?)")
+        .bind(wish,other,student,visit,JSON.stringify({kind:"WISH_REVEAL",projection:{status:"original"}}),at,at),
+    ]);
+    const closer=new PinoriaTvPresentationService(db,()=>new Date("2026-10-19T06:00:00.000Z"));
+    await expect(closer.closeActiveWithClaimToken(other,wish,at)).rejects.toMatchObject({httpStatus:409});
+    const unchanged=await db.prepare("SELECT claimed_at,completed_at FROM pinoria_tv_presentation_events WHERE id=?").bind(wish)
+      .first<{claimed_at:string|null;completed_at:string|null}>();
+    expect(unchanged).toEqual({claimed_at:at,completed_at:null});
+  });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
