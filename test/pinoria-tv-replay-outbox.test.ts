@@ -31,7 +31,7 @@ describe("PAP-665 runtime replay ACK",()=>{
   it("fails closed on malformed revisions and lost CAS",async()=>{
     const noQuery={prepare:()=>{throw new Error("never query")}} as unknown as D1Database;
     expect(await new PinoriaTvReplayOutbox(noQuery).acknowledgeForRuntime("center","display","session","command",0)).toBe(false);
-    const lost={prepare:()=>({bind:()=>({run:()=>Promise.resolve({meta:{changes:0}})})})} as unknown as D1Database;
+    const lost={prepare:()=>({bind:()=>({run:()=>Promise.resolve({meta:{changes:0}}),first:()=>Promise.resolve(null)})})} as unknown as D1Database;
     expect(await new PinoriaTvReplayOutbox(lost).acknowledgeForRuntime("center","display","session","command",3)).toBe(false);
   });
 });
@@ -89,5 +89,27 @@ describe("PAP-665 atomic operator replay writer",()=>{
     expect(batchSql[1]).toContain("ELSE '!' END");
     expect(batchSql[2]).toContain("INSERT INTO audit_events");
     expect(bound.some(values=>values.includes("PINORIA_PRESENTATION_REPLAY_DISPATCHED"))).toBe(true);
+  });
+});
+describe("PAP-665 ACK lost-response idempotency",()=>{
+  it("accepts exact previously ACKed command for the same live session",async()=>{
+    const sql:string[]=[];let priorArgs:unknown[]=[];
+    const db={prepare:(q:string)=>{sql.push(q);return{bind:(...args:unknown[])=>({
+      run:()=>Promise.resolve({meta:{changes:0}}),
+      first:()=>{priorArgs=args;return Promise.resolve({acknowledged:1});},
+    })};}} as unknown as D1Database;
+    const ok=await new PinoriaTvReplayOutbox(db).acknowledgeForRuntime("center","display","session","command",5);
+    expect(ok).toBe(true);
+    expect(sql).toHaveLength(2);
+    expect(sql[1]).toContain("r.resolution='ACKED'");
+    expect(sql[1]).toContain("s.status='ACTIVE'");
+    expect(priorArgs.slice(0,5)).toEqual(["command","center","display","session",5]);
+  });
+  it("does not claim success for unrecognized ACK after a lost CAS",async()=>{
+    const db={prepare:()=>({bind:()=>({
+      run:()=>Promise.resolve({meta:{changes:0}}),
+      first:()=>Promise.resolve(null),
+    })})} as unknown as D1Database;
+    expect(await new PinoriaTvReplayOutbox(db).acknowledgeForRuntime("center","display","session","command",5)).toBe(false);
   });
 });

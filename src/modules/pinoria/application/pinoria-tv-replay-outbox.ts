@@ -129,7 +129,20 @@ export class PinoriaTvReplayOutbox {
             AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
         )
     `).bind(now,commandId,centerId,displayId,sessionId,revision,now).run();
-    return Number(result.meta.changes??0)===1;
+    if(Number(result.meta.changes??0)===1)return true;
+    // Network response loss after a successful CAS: the exact same live session
+    // may retry without mutating the immutable ACK or re-triggering the domain.
+    const prior=await this.db.prepare(`
+      SELECT 1 AS acknowledged FROM pinoria_tv_replay_commands r
+      JOIN display_runtime_sessions s ON s.id=r.session_id
+      WHERE r.id=? AND r.center_id=? AND r.display_id=? AND r.session_id=?
+        AND r.command_revision=? AND r.resolution='ACKED'
+        AND s.status='ACTIVE' AND s.expires_at>? AND s.display_id=r.display_id
+        AND s.device_id=r.device_id AND s.effective_scope_type='CENTER'
+        AND s.effective_scope_id=r.center_id
+      LIMIT 1
+    `).bind(commandId,centerId,displayId,sessionId,revision,now).first<{acknowledged:number}>();
+    return prior?.acknowledged===1;
   }
   async pendingForRuntime(centerId:string,displayId:string,sessionId:string):Promise<TvReplayDelivery|null>{
     if(!centerId||!displayId||!sessionId)return null;
