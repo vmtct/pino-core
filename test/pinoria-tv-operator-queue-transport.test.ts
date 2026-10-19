@@ -426,7 +426,8 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     expect(repeated.status).toBe(200);
     expect(repeated.body).toEqual(dispatched.body);
     const deniedDispatch=await executeTosLearningAsPrincipal(env,{...dispatchRequest,idempotencyKey:`replay-denied-${presentation}`},reader.principal);
-    expect(deniedDispatch.status).toBe(403);    expect(JSON.stringify(physicalRead.body)).not.toContain(physicalSession);
+    expect(deniedDispatch.status).toBe(403);
+    expect(JSON.stringify(physicalRead.body)).not.toContain(physicalSession);
     expect(JSON.stringify(physicalRead.body)).not.toMatch(/token|projection|queued/i);
     const wrongPresentation={...query,body:{...query.body,presentationId:createCanonicalId<"pinoria_tv_presentation_event">()}};
     expect((await executeTosLearningAsPrincipal(env,wrongPresentation,controller.principal)).status).toBe(409);
