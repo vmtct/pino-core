@@ -1,18 +1,13 @@
-## PINO Delivery Entry
+## Jira scope
 
-Feature-Code: 
-Feature-Id: 
-Feature-Domain: 
-Project-Code:
-Entry-Class: 
-Exemption-Reason: 
+Jira-Key: PAP-
 
-Use `Entry-Class: NON_MATERIAL_APP_LOCAL` only for genuinely non-material app/docs/tooling work and provide a concrete exemption reason. Material work must resolve a canonical Core feature code + ID.
+Link the owning Jira issue. Jira owns task scope; PRs contain code and verification evidence. No separate feature registration is required for PR admission.
 
 ## Change
 
-Describe the bounded change and its current delivery gate.
+Describe the bounded change and its dependencies.
 
 ## Validation
 
-List exact commands/evidence. Green CI is not production authorization.
+Include commands, exact SHA and CI receipt. CI success is not deployment authority.
