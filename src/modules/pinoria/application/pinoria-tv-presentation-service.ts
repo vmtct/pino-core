@@ -17,12 +17,14 @@ export class PinoriaTvPresentationService{
   async inspect(centerId:CanonicalId<"center">):Promise<{
     current:ClaimedPinoriaPresentation|null;
     queued:readonly {id:string;kind:PinoriaPresentationKind}[];
+    hasMore:boolean;
   }>{
     const current=await this.active(centerId);
-    const pending=await this.db.prepare(`SELECT id,event_kind FROM pinoria_tv_presentation_events WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 50`).bind(centerId).all<Pick<Row,"id"|"event_kind">>();
+    const pending=await this.db.prepare(`SELECT id,event_kind FROM pinoria_tv_presentation_events WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 51`).bind(centerId).all<Pick<Row,"id"|"event_kind">>();
     return {
       current:current?project(current):null,
-      queued:(pending.results??[]).map((row)=>({id:row.id,kind:row.event_kind})),
+      queued:(pending.results??[]).slice(0,50).map((row)=>({id:row.id,kind:row.event_kind})),
+      hasMore:(pending.results?.length??0)>50,
     };
   }  async claim(centerId:CanonicalId<"center">,expectedKind?:PinoriaPresentationKind):Promise<ClaimedPinoriaPresentation|null>{
     const current=await this.active(centerId);
