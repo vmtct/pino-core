@@ -25,7 +25,8 @@ describe("PAP-665 runtime replay ACK",()=>{
     expect(query).toContain("resolution='PENDING'");
     expect(query).toContain("p.completed_at IS NULL");
     expect(query).toContain("s.status='ACTIVE'");
-    expect(args.slice(1,6)).toEqual(["command","center","display","session",8]);
+    expect(args.slice(1,6)).toEqual(["command","center","display","session",8 ]);
+    expect(args[0]).toBe(args[6]);
   });
   it("fails closed on malformed revisions and lost CAS",async()=>{
     const noQuery={prepare:()=>{throw new Error("never query")}} as unknown as D1Database;

@@ -13,6 +13,7 @@ export class PinoriaTvReplayOutbox {
    */
   async acknowledgeForRuntime(centerId:string,displayId:string,sessionId:string,commandId:string,revision:number){
     if(!centerId||!displayId||!sessionId||!commandId||!Number.isSafeInteger(revision)||revision<=0)return false;
+    const now=new Date().toISOString();
     const result=await this.db.prepare(`
       UPDATE pinoria_tv_replay_commands SET resolution='ACKED',resolved_at=?
       WHERE id=? AND center_id=? AND display_id=? AND session_id=? AND command_revision=?
@@ -29,7 +30,7 @@ export class PinoriaTvReplayOutbox {
             AND p.center_id=pinoria_tv_replay_commands.center_id
             AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
         )
-    `).bind(new Date().toISOString(),commandId,centerId,displayId,sessionId,revision,new Date().toISOString()).run();
+    `).bind(now,commandId,centerId,displayId,sessionId,revision,now).run();
     return Number(result.meta.changes??0)===1;
   }
   async pendingForRuntime(centerId:string,displayId:string,sessionId:string):Promise<TvReplayDelivery|null>{
