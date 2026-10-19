@@ -90,7 +90,24 @@ export class PinoriaTvPresentationService{
     const results=await this.db.batch(updates);
     if(Number(results[0]?.meta.changes??0)!==1)conflict("Presentation close CAS conflicted");
     return{presentationId,completedAt};
-  }  private active(centerId:CanonicalId<"center">){return this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();}
+  }  /**
+   * Internal durable close replay lookup. This never executes a command.
+   * The future writer must insert this receipt atomically with CAS + audit.
+   */
+  async readCloseReceipt(presentationId:string,idempotencyKeyHash:string,requestFingerprint:string):Promise<{presentationId:string;completedAt:string}|null>{
+    const hash=/^[0-9a-f]{64}$/;
+    if(!hash.test(idempotencyKeyHash)||!hash.test(requestFingerprint))conflict("Invalid operator command idempotency evidence");
+    const row=await this.db.prepare(`SELECT subject_id,request_fingerprint,result_json FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND idempotency_key_hash=?`)
+      .bind(idempotencyKeyHash).first<{subject_id:string;request_fingerprint:string;result_json:string}>();
+    if(!row)return null;
+    if(row.subject_id!==presentationId||row.request_fingerprint!==requestFingerprint)conflict("Presentation command idempotency collision");
+    const result:unknown=JSON.parse(row.result_json);
+    if(!result||typeof result!=="object"||Array.isArray(result))conflict("Presentation command receipt is invalid");
+    const value=result as Record<string,unknown>;
+    if(value.presentationId!==presentationId||typeof value.completedAt!=="string"||!value.completedAt)conflict("Presentation command receipt is invalid");
+    return{presentationId,completedAt:value.completedAt};
+  }
+  private active(centerId:CanonicalId<"center">){return this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();}
 }
 function selectSql(){return`SELECT id,center_id,event_kind,payload_json,claimed_at,completed_at FROM pinoria_tv_presentation_events`;}
 function project(row:Row):ClaimedPinoriaPresentation{

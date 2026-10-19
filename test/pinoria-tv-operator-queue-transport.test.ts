@@ -141,6 +141,23 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       if(result.status==="fulfilled")expect(result.value.completedAt).toBe(persisted?.completed_at);
     }
   });
+  it("reads durable close receipts without executing a command and detects key reuse",async()=>{
+    const presentation=createCanonicalId<"pinoria_tv_presentation_event">();
+    const receipt=createCanonicalId<"command_receipt">();
+    const key="a".repeat(64),fingerprint="b".repeat(64);
+    const result={presentationId:presentation,completedAt:"2026-10-19T06:31:00.000Z"};
+    const service=new PinoriaTvPresentationService(db);
+    expect(await service.readCloseReceipt(presentation,key,fingerprint)).toBeNull();
+    await db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,'pinoria.presentation.close',?,?,?,?,?)")
+      .bind(receipt,key,fingerprint,presentation,JSON.stringify(result),result.completedAt).run();
+    expect(await service.readCloseReceipt(presentation,key,fingerprint)).toEqual(result);
+    await expect(service.readCloseReceipt(presentation,key,"c".repeat(64))).rejects.toMatchObject({httpStatus:409});
+    await expect(service.readCloseReceipt(createCanonicalId<"pinoria_tv_presentation_event">(),key,fingerprint)).rejects.toMatchObject({httpStatus:409});
+    await expect(service.readCloseReceipt(presentation,"not-a-hash",fingerprint)).rejects.toMatchObject({httpStatus:409});
+    const count=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close'")
+      .first<{total:number}>();
+    expect(count?.total).toBe(1);
+  });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
