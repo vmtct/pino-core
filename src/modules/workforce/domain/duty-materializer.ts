@@ -35,7 +35,7 @@ export function planDutyReconcile(fact: DutyReconcileFact): DutyReconcileResult 
   required(effectiveBasis, 'BASIS', 160);
   if (!kinds.has(targetType)) throw new Error('DUTY_LOCAL_INVALID_TARGET_TYPE');
   const logicalKey = JSON.stringify([definitionKey, assigneeKey, targetType, targetKey, effectiveBasis]);
-  const candidates = [...new Set(fact.candidateRefs ?? [])].filter(Boolean);
+  const candidates = [...new Set(fact.candidateRefs ?? [])].filter(ref => Boolean(ref?.trim()));
   const inactive = !fact.definitionActive || Boolean(fact.cancelled);
   let state: DutyTargetState = 'PENDING';
   let diagnostic = 'TARGET_UNRESOLVED';

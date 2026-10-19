@@ -11,6 +11,10 @@ describe('PAP-674 bounded Duty reconciliation', () => {
     expect(pending.logicalKey).toBe(resolved.logicalKey);
     expect(planDutyReconcile({...base,candidateRefs:['session-123']})).toEqual(planDutyReconcile({...base,candidateRefs:['session-123']}));
   });
+  it('ignores whitespace-only candidate refs', () => {
+    expect(planDutyReconcile({...base,candidateRefs:['  ']}).state).toBe('PENDING');
+    expect(planDutyReconcile({...base,candidateRefs:['  ','session-123']}).targetRef).toBe('session-123');
+  });
   it('does not guess an ambiguous target', () => {
     expect(planDutyReconcile({...base,candidateRefs:['a','b']}).state).toBe('AMBIGUOUS');
     expect(planDutyReconcile({...base,candidateRefs:['a','b']}).targetRef).toBeNull();
