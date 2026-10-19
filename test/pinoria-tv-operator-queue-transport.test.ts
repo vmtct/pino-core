@@ -25,7 +25,7 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const operator=await staff("queue-inspector",["pinoria.presentation.view"],center);
     const response=await call(operator,center);
     expect(response.status).toBe(200);
-    expect((response.body as {data:unknown}).data).toEqual({current:null,queued:[],hasMore:false});
+    expect((response.body as {data:unknown}).data).toEqual({current:null,queued:[],hasMore:false,revision:0});
     const audits=await db.prepare("SELECT action,actor_id,subject_id,payload_json FROM audit_events WHERE action=? AND subject_id=? ORDER BY occurred_at DESC LIMIT 1").bind("PINORIA_PRESENTATION_QUEUE_INSPECTED",center).all<{action:string;actor_id:string;subject_id:string;payload_json:string}>();
     expect(audits.results[0]).toMatchObject({action:"PINORIA_PRESENTATION_QUEUE_INSPECTED",actor_id:operator.userId,subject_id:center});
     expect(JSON.parse(audits.results[0]!.payload_json) as Record<string,unknown>).toMatchObject({queuedCount:0,hasMore:false,currentPresentationPresent:false});
@@ -351,6 +351,29 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     expect(replayAudit?.total).toBe(1);
     const receipts=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?").bind(current).first<{total:number}>();
     expect(receipts?.total).toBe(1);
+  });
+  it("derives a monotonic Center-scoped revision from durable enqueue, claim and completion",async()=>{
+    const target=await seedCenter("queue-revision");
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const event=createCanonicalId<"pinoria_tv_presentation_event">();
+    const service=new PinoriaTvPresentationService(db,()=>new Date("2026-10-19T07:35:00.000Z"));
+    expect((await service.inspect(target)).revision).toBe(0);
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Revision Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,target,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at) VALUES(?,?,?,? ,'EGG_HATCH',?,?)").bind(event,target,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{stable:true}}),at),
+    ]);
+    expect((await service.inspect(target)).revision).toBe(1);
+    const claimed=await service.claim(target,"EGG_HATCH");
+    expect(claimed?.id).toBe(event);
+    expect((await service.inspect(target)).revision).toBe(2);
+    expect((await service.inspect(other)).revision).toBeGreaterThanOrEqual(0);
+    await service.complete(target,event,"EGG_HATCH");
+    const completed=await service.inspect(target);
+    expect(completed.revision).toBe(3);
+    expect(completed.current).toBeNull();
+    expect(completed.queued).toEqual([]);
+    expect((await service.inspect(target)).revision).toBe(3);
   });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);

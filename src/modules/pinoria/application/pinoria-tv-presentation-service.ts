@@ -22,18 +22,24 @@ export class PinoriaTvPresentationService{
     current:ClaimedPinoriaPresentation|null;
     queued:readonly {id:string;kind:PinoriaPresentationKind}[];
     hasMore:boolean;
+    revision:number;
   }>{
-    // Both reads share one D1 batch transaction to avoid mixed queue states.
-    const [activeResult,pendingResult]=await this.db.batch([
+    // One D1 batch keeps the queue and monotonic persisted revision coherent.
+    const [activeResult,pendingResult,revisionResult]=await this.db.batch([
       this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId),
       this.db.prepare(`SELECT id,event_kind FROM pinoria_tv_presentation_events WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 51`).bind(centerId),
+      // Insert, claim, completion each add one irrevocable revision step.
+      this.db.prepare(`SELECT COALESCE(SUM(1 + CASE WHEN claimed_at IS NOT NULL THEN 1 ELSE 0 END + CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END),0) AS revision FROM pinoria_tv_presentation_events WHERE center_id=?`).bind(centerId),
     ]);
     const active=activeResult?.results?.[0] as Row|undefined;
     const pending=(pendingResult?.results??[]) as Pick<Row,"id"|"event_kind">[];
+    const revision=Number((revisionResult?.results?.[0] as {revision:number|string}|undefined)?.revision??0);
+    if(!Number.isSafeInteger(revision)||revision<0)conflict("Presentation queue revision is invalid");
     return {
       current:active?project(active):null,
       queued:pending.slice(0,50).map((row)=>({id:row.id,kind:row.event_kind})),
       hasMore:pending.length>50,
+      revision,
     };
   }  /** Replay reads only the active singleton's immutable projection; no claim, complete, or domain effects. */
   async snapshotForReplay(centerId:CanonicalId<"center">,presentationId:string):Promise<ClaimedPinoriaPresentation>{
