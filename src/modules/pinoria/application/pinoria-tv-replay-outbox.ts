@@ -41,6 +41,27 @@ export class PinoriaTvReplayOutbox {
     `).bind(commandId,idempotencyKeyHash,requestFingerprint,now,presentationId,
       sessionId,displayId,centerId,now,new Date(Date.parse(now)-30_000).toISOString(),centerId)};
   }
+  /** Prepared durable command receipt to batch AFTER prepareDispatch.statement.
+   * The invalid JSON sentinel fails the entire batch if dispatch admitted zero rows.
+   * The operator writer must also append an audit in the SAME D1 batch.
+   */
+  prepareDispatchReceipt(commandId:string,presentationId:string,idempotencyKeyHash:string,
+    requestFingerprint:string,now:string){
+    if(!commandId||!presentationId||!/^[0-9a-f]{64}$/.test(idempotencyKeyHash)||
+      !/^[0-9a-f]{64}$/.test(requestFingerprint)||!Number.isFinite(Date.parse(now))){
+      throw new TypeError("Invalid replay dispatch receipt evidence");
+    }
+    return this.db.prepare(`
+      INSERT INTO command_receipts(
+        id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
+      VALUES(?, 'pinoria.presentation.replay', ?, ?, ?,
+        CASE WHEN EXISTS(SELECT 1 FROM pinoria_tv_replay_commands
+          WHERE id=? AND presentation_id=? AND idempotency_key_hash=? AND request_fingerprint=?)
+          THEN ? ELSE '!' END, ?)
+    `).bind(createCanonicalId<"command_receipt">(),idempotencyKeyHash,requestFingerprint,
+      commandId,commandId,presentationId,idempotencyKeyHash,requestFingerprint,
+      JSON.stringify({commandId,presentationId}),now);
+  }
   /** Idempotent ACK, fenced by the authenticated Core runtime session.
    * This updates only replay receipt metadata, never domain presentation state.
    */

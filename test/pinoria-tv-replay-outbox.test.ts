@@ -56,3 +56,16 @@ describe("PAP-665 prepared replay command CAS",()=>{
     expect(()=>outbox.prepareDispatch("c","d","s","p","a".repeat(64),"b".repeat(64),"invalid")).toThrow();
   });
 });
+describe("PAP-665 atomic replay receipt preparation",()=>{
+  it("prepares a fail-closed receipt that only succeeds after same-command dispatch",()=>{
+    let statement="",params:unknown[]=[];
+    const db={prepare:(sql:string)=>{statement=sql;return{bind:(...a:unknown[])=>{params=a;return {} as D1PreparedStatement;}};}} as unknown as D1Database;
+    new PinoriaTvReplayOutbox(db).prepareDispatchReceipt("command","presentation","a".repeat(64),"b".repeat(64),"2026-10-19T13:57:00Z");
+    expect(statement).toContain("command_scope,idempotency_key_hash");
+    expect(statement).toContain("SELECT 1 FROM pinoria_tv_replay_commands");
+    expect(statement).toContain("THEN ? ELSE '!' END");
+    expect(params[3]).toBe("command");
+    expect(params[4]).toBe("command");
+    expect(JSON.parse(params[8] as string)).toEqual({commandId:"command",presentationId:"presentation"});
+  });
+});
