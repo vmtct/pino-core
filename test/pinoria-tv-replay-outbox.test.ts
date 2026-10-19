@@ -3,7 +3,7 @@ import {PinoriaTvReplayOutbox} from "../src/modules/pinoria/application/pinoria-
 describe("PAP-665 authenticated runtime replay delivery read",()=>{
   it("binds exact center, display and session and returns only instruction metadata",async()=>{
     let sql="",bindings:unknown[]=[];
-    const db={prepare:(query:string)=>{sql=query;return {bind:(...args:unknown[])=>{bindings=args;return {first:async()=>({id:"command",center_id:"center",display_id:"display",session_id:"session",presentation_id:"presentation",command_revision:8})};}};}} as unknown as D1Database;
+    const db={prepare:(query:string)=>{sql=query;return {bind:(...args:unknown[])=>{bindings=args;return {first:()=>Promise.resolve({id:"command",center_id:"center",display_id:"display",session_id:"session",presentation_id:"presentation",command_revision:8})};}};}} as unknown as D1Database;
     const result=await new PinoriaTvReplayOutbox(db).pendingForRuntime("center","display","session");
     expect(bindings).toEqual(["center","display","session"]);
     expect(sql).toContain("s.status='ACTIVE'");
@@ -20,7 +20,7 @@ describe("PAP-665 authenticated runtime replay delivery read",()=>{
 describe("PAP-665 runtime replay ACK",()=>{
   it("requires exact command and authenticated session fields for CAS",async()=>{
     let query="",args:unknown[]=[];
-    const db={prepare:(sql:string)=>{query=sql;return {bind:(...values:unknown[])=>{args=values;return {run:async()=>({meta:{changes:1}})};}};}} as unknown as D1Database;
+    const db={prepare:(sql:string)=>{query=sql;return {bind:(...values:unknown[])=>{args=values;return {run:()=>Promise.resolve({meta:{changes:1}})};}};}} as unknown as D1Database;
     expect(await new PinoriaTvReplayOutbox(db).acknowledgeForRuntime("center","display","session","command",8)).toBe(true);
     expect(query).toContain("resolution='PENDING'");
     expect(query).toContain("p.completed_at IS NULL");
@@ -31,7 +31,7 @@ describe("PAP-665 runtime replay ACK",()=>{
   it("fails closed on malformed revisions and lost CAS",async()=>{
     const noQuery={prepare:()=>{throw new Error("never query")}} as unknown as D1Database;
     expect(await new PinoriaTvReplayOutbox(noQuery).acknowledgeForRuntime("center","display","session","command",0)).toBe(false);
-    const lost={prepare:()=>({bind:()=>({run:async()=>({meta:{changes:0}})})})} as unknown as D1Database;
+    const lost={prepare:()=>({bind:()=>({run:()=>Promise.resolve({meta:{changes:0}})})})} as unknown as D1Database;
     expect(await new PinoriaTvReplayOutbox(lost).acknowledgeForRuntime("center","display","session","command",3)).toBe(false);
   });
 });
@@ -76,9 +76,9 @@ describe("PAP-665 atomic operator replay writer",()=>{
     let batchSql:string[]=[];
     const db={
       prepare:(sql:string)=>{prepared.push(sql);return{bind:(...args:unknown[])=>{
-        bound.push(args);return{sql,first:async()=>null};
+        bound.push(args);return{sql,first:()=>Promise.resolve(null)};
       }};},
-      batch:async(statements:{sql:string}[])=>{batchSql=statements.map(s=>s.sql);return[{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}];},
+      batch:(statements:{sql:string}[])=>{batchSql=statements.map(s=>s.sql);return Promise.resolve([{meta:{changes:1}},{meta:{changes:1}},{meta:{changes:1}}]);},
     } as unknown as D1Database;
     const ctx={requestId:"req",environment:"test"} as unknown as Parameters<PinoriaTvReplayOutbox["dispatchWithReceipt"]>[0];
     const result=await new PinoriaTvReplayOutbox(db).dispatchWithReceipt(ctx,"center","display","session","presentation","a".repeat(64),"b".repeat(64));
