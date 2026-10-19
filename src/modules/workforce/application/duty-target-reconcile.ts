@@ -18,7 +18,7 @@ export interface DutyReconcileCommand {
 export async function reconcileDutyTarget(db: DutyTargetStore, command: DutyReconcileCommand): Promise<DutyReconcileResult> {
   const result = planDutyReconcile(command.fact);
   const { definitionKey, assigneeKey, targetType, targetKey, effectiveBasis } = command.fact;
-  const completion = result.state === 'RESOLVED' && command.diaryCoverage
+  const completion = result.state === 'RESOLVED' && command.fact.targetType === 'SESSION' && command.diaryCoverage
     ? projectDiaryDutyCompletion(command.diaryCoverage) : 'UNKNOWN';
   const context = JSON.stringify({ sourceEvent: result.sourceEvent, inactive: result.inactive });
   const sql = `INSERT INTO workforce_duty_target_identities

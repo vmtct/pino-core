@@ -37,6 +37,12 @@ describe('PAP-674 atomic command persistence',()=>{
     expect(lifecycleStatements.map(row=>row[2])).toEqual(['NOT_SATISFIED','SATISFIED']);
     expect(String(lifecycleStatements[1]?.[0])).toContain('completion_projection=excluded.completion_projection');
   });
+  it('never applies diary evidence to non-session targets',async()=>{
+    const db=mockStore();
+    await reconcileDutyTarget(db,{...command,fact:{...fact,targetType:'SPACE',targetRef:'space-1'},diaryCoverage:{lifecycle:'CLOSED',expectedParticipantIds:['a'],closedDiaryParticipantIds:['a']}});
+    const lifecycle=db.bound.find(row=>String(row[0]).includes('INSERT INTO workforce_duty_instance_lifecycle'));
+    expect(lifecycle?.[2]).toBe('UNKNOWN');
+  });
   it('refuses a non-atomic store',async()=>{
     const db=mockStore();
     const nonAtomic={prepare:db.prepare};
