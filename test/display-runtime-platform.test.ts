@@ -68,6 +68,16 @@ describe("TV Platform foundation",()=>{
     expect(persisted?.token_hash).not.toBe(launched.runtimeToken);
   });
 
+  it("reads minimal active presentation status through a valid runtime session only",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id));
+    const {readTvRuntimePresentationStatus}=await import("../src/index");
+    const empty=await readTvRuntimePresentationStatus(db,launched.runtimeToken,display!.id);
+    expect(empty).toEqual({data:{activePresentationId:null}});
+    await expect(readTvRuntimePresentationStatus(db,"invalid-token",display!.id)).rejects.toMatchObject({httpStatus:403});
+    expect(JSON.stringify(empty)).not.toContain("projection");
+  });
   it("fails closed for foreign scope and expired runtime sessions",async()=>{
     const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
     const staff=await staffPrincipal("tv-foreign@pino.invalid");

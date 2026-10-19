@@ -208,6 +208,16 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   async logout(token:string){await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(token);return {revoked:true};}
 }
 
+/** A scoped TV status read. Reuses the session/device authorization of every runtime action. */
+export async function readTvRuntimePresentationStatus(db:D1Database,token:string,displayId:string){
+  const ctx=await new DisplayPlatformService(db).runtimeContext(token,displayId);
+  if(ctx.display.runtimeType!=="PINORIA_HOUSE"||ctx.display.scopeType!=="CENTER"||!ctx.display.scopeId){
+    throw new DomainError({code:ErrorCode.InvalidInput,message:"TV runtime is not a Center Pinoria House",category:"validation",httpStatus:400});
+  }
+  const centerId=parseCanonicalId<"center">(ctx.display.scopeId);
+  const state=await new PinoriaTvPresentationService(db).inspect(centerId);
+  return{data:{activePresentationId:state.current?.id??null}};
+}
 export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
   async snapshot(token:string,displayId:string){return this.guard(async()=>{
@@ -231,6 +241,10 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return{data:await new PinoriaTvPresentationService(this.env.DB).claim(this.pinoriaCenter(ctx))};
   });}
+  /** Session-scoped read: never claims, completes or exposes projections/queue. */
+  async presentationStatus(token:string,displayId:string){return this.guard(
+    ()=>readTvRuntimePresentationStatus(this.env.DB,token,displayId),
+  );}
   async completePresentation(token:string,displayId:string,presentationId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return{data:await new PinoriaTvPresentationService(this.env.DB).complete(this.pinoriaCenter(ctx),presentationId)};
