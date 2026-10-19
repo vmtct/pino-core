@@ -6,7 +6,7 @@ const command = { fact, actorId:'operator', now:'2026-10-19T00:00:00Z', id:'iden
 function mockStore() {
   const bound: unknown[][]=[];
   const prepare=vi.fn((sql:string)=>({bind:(...args:unknown[])=>{bound.push([sql,...args]);return {run:vi.fn()};}}));
-  const batch=vi.fn(async (_statements:unknown[])=>[]);
+  const batch=vi.fn((_statements:unknown[])=>Promise.resolve(_statements.slice(0,0)));
   return {prepare,batch,bound};
 }
 describe('PAP-674 atomic command persistence',()=>{
@@ -30,7 +30,7 @@ describe('PAP-674 atomic command persistence',()=>{
   });
   it('refuses a non-atomic store',async()=>{
     const db=mockStore();
-    const {batch: _batch,...nonAtomic}=db;
+    const nonAtomic={prepare:db.prepare};
     await expect(reconcileDutyTarget(nonAtomic,command)).rejects.toThrow('DUTY_LOCAL_ATOMIC_BATCH_UNAVAILABLE');
   });
 });
