@@ -158,6 +158,31 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       .first<{total:number}>();
     expect(count?.total).toBe(1);
   });
+  it("atomically closes non-Wish with command receipt and audit, then replays safely",async()=>{
+    const target=await seedCenter("queue-atomic-close");
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const presentation=createCanonicalId<"pinoria_tv_presentation_event">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Atomic Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,target,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,? ,'EGG_HATCH',?,?,?)")
+        .bind(presentation,target,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{ready:true}}),at,at),
+    ]);
+    const service=new PinoriaTvPresentationService(db,()=>new Date("2026-10-19T06:38:00.000Z"));
+    const key="d".repeat(64),fingerprint="e".repeat(64);
+    const context=createRequestContext("development");
+    const first=await service.closeWithReceipt(context,target,presentation,at,key,fingerprint);
+    expect(first).toEqual({presentationId:presentation,completedAt:"2026-10-19T06:38:00.000Z"});
+    expect(await service.closeWithReceipt(context,target,presentation,at,key,fingerprint)).toEqual(first);
+    await expect(service.closeWithReceipt(context,center,presentation,at,key,fingerprint)).rejects.toMatchObject({httpStatus:409});
+    await expect(service.closeWithReceipt(context,target,presentation,at,key,"f".repeat(64))).rejects.toMatchObject({httpStatus:409});
+    const record=await db.prepare("SELECT completed_at FROM pinoria_tv_presentation_events WHERE id=?").bind(presentation).first<{completed_at:string}>();
+    expect(record?.completed_at).toBe(first.completedAt);
+    const receipts=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?").bind(presentation).first<{total:number}>();
+    expect(receipts?.total).toBe(1);
+    const audits=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(target).first<{total:number}>();
+    expect(audits?.total).toBe(1);
+  });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);

@@ -1,3 +1,7 @@
+import type {RequestContext} from "../../../app/request-context";
+import {AuditRepository} from "../../../platform/audit/audit-repository";
+import {createAuditEvent} from "../../../platform/audit/audit-factory";
+import {createCanonicalId} from "../../../platform/ids/canonical-id";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import type {CanonicalId} from "../../../platform/ids/canonical-id";
@@ -106,6 +110,35 @@ export class PinoriaTvPresentationService{
     const value=result as Record<string,unknown>;
     if(value.presentationId!==presentationId||typeof value.completedAt!=="string"||!value.completedAt)conflict("Presentation command receipt is invalid");
     return{presentationId,completedAt:value.completedAt};
+  }
+  /** Internal non-Wish close. CAS, receipt and audit share one D1 transaction. */
+  async closeWithReceipt(context:RequestContext,centerId:CanonicalId<"center">,presentationId:string,
+    expectedClaimedAt:string,idempotencyKeyHash:string,requestFingerprint:string){
+    const scoped=await this.db.prepare(`SELECT 1 AS found FROM pinoria_tv_presentation_events WHERE id=? AND center_id=?`).bind(presentationId,centerId).first<{found:number}>();
+    if(!scoped)conflict("Presentation does not belong to this Center");
+    const existing=await this.readCloseReceipt(presentationId,idempotencyKeyHash,requestFingerprint);
+    if(existing)return existing;
+    const row=await this.db.prepare(`${selectSql()} WHERE id=? AND center_id=?`).bind(presentationId,centerId).first<Row>();
+    if(!row||row.claimed_at!==expectedClaimedAt||row.completed_at||row.event_kind==="WISH_REVEAL")conflict("Presentation close is stale or requires mirrored Wish flow");
+    const active=await this.active(centerId);
+    if(!active||active.id!==presentationId)conflict("Presentation is not active for Center");
+    const completedAt=this.clock().toISOString();
+    const audit=createAuditEvent(context,"PINORIA_PRESENTATION_OPERATOR_CLOSED","center",centerId,{presentationId,kind:row.event_kind,completedAt});
+    try{
+      const results=await this.db.batch([
+        this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL`).bind(completedAt,presentationId,centerId,expectedClaimedAt),
+        // The invalid JSON sentinel forces a rollback when CAS affected zero rows.
+        this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,"pinoria.presentation.close",?,?,?,CASE WHEN changes()=1 THEN ? ELSE '!' END,?)`).bind(
+          createCanonicalId<"command_receipt">(),idempotencyKeyHash,requestFingerprint,presentationId,JSON.stringify({presentationId,completedAt}),completedAt),
+        new AuditRepository(this.db).prepareAppend(audit),
+      ]);
+      if(Number(results[0]?.meta.changes??0)!==1)conflict("Presentation close CAS conflicted");
+    }catch(error){
+      const raced=await this.readCloseReceipt(presentationId,idempotencyKeyHash,requestFingerprint);
+      if(raced)return raced;
+      throw error;
+    }
+    return{presentationId,completedAt};
   }
   private active(centerId:CanonicalId<"center">){return this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();}
 }
