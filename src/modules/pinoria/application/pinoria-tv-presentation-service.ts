@@ -126,7 +126,7 @@ export class PinoriaTvPresentationService{
     const audit=createAuditEvent(context,"PINORIA_PRESENTATION_OPERATOR_CLOSED","center",centerId,{presentationId,kind:row.event_kind,completedAt});
     try{
       const results=await this.db.batch([
-        this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL`).bind(completedAt,presentationId,centerId,expectedClaimedAt),
+        this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL AND NOT EXISTS (SELECT 1 FROM command_receipts r WHERE r.command_scope='pinoria.presentation.close' AND r.subject_id=pinoria_tv_presentation_events.id)`).bind(completedAt,presentationId,centerId,expectedClaimedAt),
         // The invalid JSON sentinel forces a rollback when CAS affected zero rows.
         this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,"pinoria.presentation.close",?,?,?,CASE WHEN changes()=1 THEN ? ELSE '!' END,?)`).bind(
           createCanonicalId<"command_receipt">(),idempotencyKeyHash,requestFingerprint,presentationId,JSON.stringify({presentationId,completedAt}),completedAt),
