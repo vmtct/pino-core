@@ -70,6 +70,19 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const receipts=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action=? AND subject_id=?")
       .bind("PINORIA_PRESENTATION_SNAPSHOT_INSPECTED",center).first<{total:number}>();
     expect(receipts?.total).toBe(1);
+    const outsider=await staff("queue-snapshot-other-center",["pinoria.presentation.view"],other);
+    const crossCenter=await executeTosLearningAsPrincipal(env,
+      {method:"GET",path:"pinoria/presentations/snapshot",body:{centerId:center,presentationId:active}},outsider.principal);
+    expect(crossCenter.status).toBe(403);
+    const completed=await db.prepare("UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=?")
+      .bind("2026-10-19T05:02:00.000Z",active,center).run();
+    expect(completed.meta.changes).toBe(1);
+    const stale=await executeTosLearningAsPrincipal(env,
+      {method:"GET",path:"pinoria/presentations/snapshot",body:{centerId:center,presentationId:active}},operator.principal);
+    expect(stale.status).toBe(409);
+    const afterReceipts=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action=? AND subject_id=?")
+      .bind("PINORIA_PRESENTATION_SNAPSHOT_INSPECTED",center).first<{total:number}>();
+    expect(afterReceipts?.total).toBe(1);
   });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
