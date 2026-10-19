@@ -7,6 +7,9 @@ describe('PAP-674 explicit lifecycle wake',()=>{
   it('rejects untraceable wakes',async()=>{
     await expect(processDutyLifecycleWake({prepare:vi.fn()} as never,{eventKey:' ',commands:[command]})).rejects.toThrow('DUTY_LIFECYCLE_EVENT_REQUIRED');
   });
+  it('bounds each explicit wake to 100 facts',async()=>{
+    await expect(processDutyLifecycleWake({prepare:vi.fn()} as never,{eventKey:'BATCH',commands:Array(101).fill(command)})).rejects.toThrow('DUTY_LIFECYCLE_WAKE_TOO_LARGE');
+  });
   it('isolates invalid facts without blocking the remaining wake',async()=>{
     const db={prepare:vi.fn((sql:string)=>({bind:vi.fn((..._args:unknown[])=>({run:vi.fn()}))})),batch:vi.fn(async(_rows:unknown[])=>[])};
     const result=await processDutyLifecycleWake(db,{eventKey:'CLASS_OPENED',commands:[{...command,fact:{...fact,targetType:'BAD' as DutyReconcileFact['targetType']}},command]});

@@ -13,6 +13,7 @@ export async function processDutyLifecycleWake(
   wake: DutyLifecycleWake,
 ): Promise<Array<DutyReconcileResult | { state: 'ERROR_LOCAL'; diagnostic: string; index: number }>> {
   if (!wake.eventKey.trim()) throw new Error('DUTY_LIFECYCLE_EVENT_REQUIRED');
+  if (wake.commands.length > 100) throw new Error('DUTY_LIFECYCLE_WAKE_TOO_LARGE');
   return reconcileDutyTargetBatch(db, wake.commands.map(command => ({
     ...command,
     fact: { ...command.fact, sourceEvent: wake.eventKey },
