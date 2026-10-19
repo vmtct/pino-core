@@ -8,6 +8,30 @@ export type TvReplayDelivery = {
 };
 export class PinoriaTvReplayOutbox {
   constructor(private readonly db:D1Database){}
+  /** Idempotent ACK, fenced by the authenticated Core runtime session.
+   * This updates only replay receipt metadata, never domain presentation state.
+   */
+  async acknowledgeForRuntime(centerId:string,displayId:string,sessionId:string,commandId:string,revision:number){
+    if(!centerId||!displayId||!sessionId||!commandId||!Number.isSafeInteger(revision)||revision<=0)return false;
+    const result=await this.db.prepare(`
+      UPDATE pinoria_tv_replay_commands SET resolution='ACKED',resolved_at=?
+      WHERE id=? AND center_id=? AND display_id=? AND session_id=? AND command_revision=?
+        AND resolution='PENDING' AND EXISTS (
+          SELECT 1 FROM display_runtime_sessions s
+          JOIN display_definitions d ON d.id=s.display_id
+          JOIN pinoria_tv_presentation_events p ON p.id=pinoria_tv_replay_commands.presentation_id
+          WHERE s.id=pinoria_tv_replay_commands.session_id AND s.status='ACTIVE'
+            AND s.expires_at>? AND s.display_id=pinoria_tv_replay_commands.display_id
+            AND s.device_id=pinoria_tv_replay_commands.device_id
+            AND s.effective_scope_type='CENTER' AND s.effective_scope_id=pinoria_tv_replay_commands.center_id
+            AND d.status='ACTIVE' AND d.runtime_type='PINORIA_HOUSE'
+            AND d.scope_type='CENTER' AND d.scope_id=pinoria_tv_replay_commands.center_id
+            AND p.center_id=pinoria_tv_replay_commands.center_id
+            AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
+        )
+    `).bind(new Date().toISOString(),commandId,centerId,displayId,sessionId,revision,new Date().toISOString()).run();
+    return Number(result.meta.changes??0)===1;
+  }
   async pendingForRuntime(centerId:string,displayId:string,sessionId:string):Promise<TvReplayDelivery|null>{
     if(!centerId||!displayId||!sessionId)return null;
     const row=await this.db.prepare(`
