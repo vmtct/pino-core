@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { processDutyLifecycleWake } from '../src/modules/workforce/application/duty-reconcile-lifecycle';
+import { processDutyLifecycleWake, tryProcessDutyLifecycleWake } from '../src/modules/workforce/application/duty-reconcile-lifecycle';
 import type { DutyReconcileFact } from '../src/modules/workforce/domain/duty-materializer';
 const fact: DutyReconcileFact = {definitionKey:'DIARY',assigneeKey:'staff',targetType:'SESSION',targetKey:'soft',effectiveBasis:'2026-10-19',definitionActive:true,sourceEvent:'OLD'};
 const command = {fact,actorId:'operator',now:'2026-10-19T00:00:00Z',id:'identity'};
 describe('PAP-674 explicit lifecycle wake',()=>{
+  it('returns diagnostic instead of throwing for best-effort post-commit wake',async()=>{
+    expect(await tryProcessDutyLifecycleWake({prepare:vi.fn()} as never,{eventKey:' ',commands:[command]})).toEqual({ok:false,diagnostic:'DUTY_LIFECYCLE_EVENT_REQUIRED'});
+  });
   it('rejects untraceable wakes',async()=>{
     await expect(processDutyLifecycleWake({prepare:vi.fn()} as never,{eventKey:' ',commands:[command]})).rejects.toThrow('DUTY_LIFECYCLE_EVENT_REQUIRED');
   });

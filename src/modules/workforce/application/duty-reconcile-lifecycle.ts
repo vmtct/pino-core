@@ -21,3 +21,8 @@ export async function processDutyLifecycleWake(
     fact: { ...command.fact, sourceEvent: wake.eventKey },
   })));
 }
+/** Best-effort post-commit wake: a Duty failure cannot roll back the source write. */
+export async function tryProcessDutyLifecycleWake(db: DutyTargetStore, wake: DutyLifecycleWake): Promise<{ok:true;results:Awaited<ReturnType<typeof processDutyLifecycleWake>>}|{ok:false;diagnostic:string}> {
+  try { return {ok:true,results:await processDutyLifecycleWake(db,wake)}; }
+  catch(error) { return {ok:false,diagnostic:error instanceof Error?error.message:'DUTY_WAKE_UNKNOWN_FAILURE'}; }
+}
