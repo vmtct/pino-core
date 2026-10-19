@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 107,
+      "epoch": 109,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -99,7 +99,7 @@
         },
         {
           "repo": "pino-core",
-          "prefix": "scripts/lib/release-risk.mjs"
+          "prefix": "scripts/lib/release-authority.mjs"
         },
         {
           "repo": "pino-core",

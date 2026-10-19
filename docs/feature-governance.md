@@ -142,7 +142,7 @@ The registry uses these delivery meanings:
 - `READY_FOR_IMPLEMENTATION` — implementation may begin against the named handoff.
 - `IMPLEMENTING` — code work is active; production remains unauthorized.
 - `LOCAL_INTEGRATED` — implementation has passed local integrated validation.
-- `STAGING_READY` — required staging evidence is complete when the feature release policy uses staging; this is not a mandatory state for Class A.
+- `STAGING_READY` — the staging obligations in the live Jira Release Job and applicable Directives are complete; it is not a mandatory state for every feature.
 - `PROD_READY` — explicit release gate complete; production promotion may be requested.
 - `LIVE` — production promotion plus verification recorded.
 
@@ -150,9 +150,9 @@ A feature may skip staging when its approved risk/rollout contract says staging 
 
 ## Release risk and staging policy
 
-Readiness and release risk are separate axes. PAP-185 plus the current Jira release Job/applicable Directives own Production authority and release strategy. `docs/release-risk-policy.json` is a fail-closed safety-profile tool only: explicit slice metadata may set `releasePolicy.riskClass` and `releasePolicy.riskSignals`; absent metadata resolves to Class C fail-closed and cannot be treated as implicit low-risk release or as release authorization.
+Readiness and release authority are separate axes. The legacy Class A/B/C classifier and `releasePolicy.riskClass` fallback are retired under PAP-612. PAP-185 plus the live Jira Release Job and applicable Directives own Production authority, staging obligations, and required evidence. Missing or ambiguous release authority still blocks Production; no repository-local risk default synthesizes staging gates.
 
-Class A may skip staging. Class B requires an ephemeral staging smoke. Class C requires full staging E2E plus production preflight and controlled promotion. `STAGING_READY` therefore means required staging evidence is complete for a slice whose release contract uses staging; it is not a mandatory state every feature must traverse. `PROD_READY` and `LIVE` require an explicit release classification.
+Staging requirements are supplied by the current governed Release Job and applicable Directives, not inferred from feature metadata. `STAGING_READY` means that job-specific staging obligations are complete; it is not a mandatory state every feature must traverse. `PROD_READY` and `LIVE` require explicit current release authority and exact evidence.
 
 Staging data should be minimal, synthetic/recreateable, and non-authoritative. Long-lived staging state, manual business-data reconciliation, or staging-to-production data promotion is not part of the default release model.
 
