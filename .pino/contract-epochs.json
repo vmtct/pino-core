@@ -211,7 +211,8 @@
       ]
     },
     {
-      $148,
+      "id": "workforce",
+      "epoch": 48,
       "domains": [
         "WORKFORCE"
       ],
