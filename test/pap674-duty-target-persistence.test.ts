@@ -28,6 +28,15 @@ describe('PAP-674 atomic command persistence',()=>{
     const output=await reconcileDutyTargetBatch(db,[command,command]);
     expect(output.map(item=>item.state)).toEqual(['ERROR_LOCAL','PENDING']);
   });
+  it('persists CLOSED diary coverage and refuses REGISTERED completion',async()=>{
+    const db=mockStore();
+    const resolved={...command,fact:{...fact,targetRef:'session-1'}};
+    await reconcileDutyTarget(db,{...resolved,diaryCoverage:{lifecycle:'REGISTERED',expectedParticipantIds:['a'],closedDiaryParticipantIds:['a']}});
+    await reconcileDutyTarget(db,{...resolved,diaryCoverage:{lifecycle:'CLOSED',expectedParticipantIds:['a'],closedDiaryParticipantIds:['a']}});
+    const lifecycleStatements=db.bound.filter(row=>String(row[0]).includes('INSERT INTO workforce_duty_instance_lifecycle'));
+    expect(lifecycleStatements.map(row=>row[2])).toEqual(['NOT_SATISFIED','SATISFIED']);
+    expect(String(lifecycleStatements[1]?.[0])).toContain('completion_projection=excluded.completion_projection');
+  });
   it('refuses a non-atomic store',async()=>{
     const db=mockStore();
     const nonAtomic={prepare:db.prepare};
