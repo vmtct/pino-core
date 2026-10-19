@@ -79,7 +79,17 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const deviceId=body.deviceId===undefined||body.deviceId===null?null:parseCanonicalId<"display_device">(requiredString(body.deviceId));
       return{status:201,body:{data:await displays.launch(access,principal,parseCanonicalId<"display_definition">(tvLaunch[1]!),deviceId,operatorContext)},requestId:context.requestId};
     }
-    if(method==="GET"&&path==="pinoria/presentations/snapshot"){
+    if(method==="POST"&&path==="pinoria/presentations/close"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const closed=await new PinoriaTvPresentationService(env.DB).closeWithReceipt(
+        operatorContext,centerId,presentationId,requiredString(body.expectedClaimedAt),
+        evidence.idempotencyKeyHash,evidence.requestFingerprint,
+      );
+      return{status:200,body:{data:closed},requestId:context.requestId};
+    }    if(method==="GET"&&path==="pinoria/presentations/snapshot"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       const presentationId=requiredString(body.presentationId);
       await access.authorize(principal,"pinoria.presentation.view",{centerId});

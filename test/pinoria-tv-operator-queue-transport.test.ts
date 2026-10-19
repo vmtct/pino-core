@@ -256,6 +256,31 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const audit=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(target).first<{total:number}>();
     expect(audit?.total).toBe(1);
   });
+  it("enforces Center-scoped control ACL and idempotent non-Wish close over TOS POST",async()=>{
+    const target=await seedCenter("queue-post-close");
+    const student=createCanonicalId<"student_profile">(),visit=createCanonicalId<"student_visit">();
+    const presentation=createCanonicalId<"pinoria_tv_presentation_event">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'TOS Close Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,target,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,? ,'EGG_HATCH',?,?,?)").bind(presentation,target,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{immutable:true}}),at,at),
+    ]);
+    const reader=await staff("post-reader",["pinoria.presentation.view"],target);
+    const operator=await staff("post-controller",["pinoria.presentation.control"],target);
+    const outsider=await staff("post-outsider",["pinoria.presentation.control"],center);
+    const request={method:"POST",path:"pinoria/presentations/close",idempotencyKey:"post-presentation-close-1",body:{centerId:target,presentationId:presentation,expectedClaimedAt:at}};
+    expect((await executeTosLearningAsPrincipal(env,request,reader.principal)).status).toBe(403);
+    expect((await executeTosLearningAsPrincipal(env,request,outsider.principal)).status).toBe(403);
+    const first=await executeTosLearningAsPrincipal(env,request,operator.principal);
+    expect(first.status).toBe(200);
+    const repeated=await executeTosLearningAsPrincipal(env,request,operator.principal);
+    expect(repeated.status).toBe(200);
+    expect((repeated.body as {data:unknown}).data).toEqual((first.body as {data:unknown}).data);
+    const receipt=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?").bind(presentation).first<{total:number}>();
+    expect(receipt?.total).toBe(1);
+    const audits=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(target).first<{total:number}>();
+    expect(audits?.total).toBe(1);
+  });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
     expect((await call(operator,center)).status).toBe(403);
