@@ -125,7 +125,6 @@ export class PinoriaTvReplayOutbox {
             AND s.device_id=pinoria_tv_replay_commands.device_id
             AND s.effective_scope_type='CENTER' AND s.effective_scope_id=pinoria_tv_replay_commands.center_id
             AND device.status='ACTIVE'
-            AND device.status='ACTIVE'
         AND d.status='ACTIVE' AND d.runtime_type='PINORIA_HOUSE'
             AND d.scope_type='CENTER' AND d.scope_id=pinoria_tv_replay_commands.center_id
             AND p.center_id=pinoria_tv_replay_commands.center_id
