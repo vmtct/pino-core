@@ -220,6 +220,7 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       b.closeWithReceipt(context,target,presentation,at,"8".repeat(64),fingerprint),
     ]);
     expect(attempts.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+    for(const attempt of attempts){if(attempt.status==="rejected")expect(attempt.reason).toMatchObject({httpStatus:409});}
     const state=await db.prepare("SELECT completed_at FROM pinoria_tv_presentation_events WHERE id=?").bind(presentation).first<{completed_at:string}>();
     expect(["2026-10-19T06:50:00.000Z","2026-10-19T06:51:00.000Z"]).toContain(state?.completed_at);
     const receipts=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?").bind(presentation).first<{total:number}>();

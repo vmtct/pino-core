@@ -136,6 +136,14 @@ export class PinoriaTvPresentationService{
     }catch(error){
       const raced=await this.readCloseReceipt(presentationId,idempotencyKeyHash,requestFingerprint);
       if(raced)return raced;
+      // A competing operator may complete under another key after our preflight.
+      // Map only observed competing completions to canonical Conflict.
+      const [latest,otherReceipt]=await this.db.batch([
+        this.db.prepare(`SELECT completed_at FROM pinoria_tv_presentation_events WHERE id=? AND center_id=?`).bind(presentationId,centerId),
+        this.db.prepare(`SELECT id FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=? LIMIT 1`).bind(presentationId),
+      ]);
+      const settled=latest?.results?.[0] as {completed_at:string|null}|undefined;
+      if(settled?.completed_at||(otherReceipt?.results?.length??0)>0)conflict("Presentation close CAS conflicted");
       throw error;
     }
     return{presentationId,completedAt};
