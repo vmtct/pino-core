@@ -10,8 +10,8 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
       prepare:(query:string)=>{
         sql.push(query);
         return {bind:()=>({
-          first:async()=>active,
-          all:async()=>({results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}),
+          first:()=>Promise.resolve(active),
+          all:()=>Promise.resolve({results:[{id:"queued-id",event_kind:"WISH_REVEAL"}]}),
         })};
       },
     } as unknown as D1Database;
@@ -24,7 +24,7 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
     expect(sql[1]).toContain("LIMIT 50");
   });
   it("returns empty current/queue without touching completed presentations",async()=>{
-    const db={prepare:()=>({bind:()=>({first:async()=>null,all:async()=>({results:[]})})})} as unknown as D1Database;
+    const db={prepare:()=>({bind:()=>({first:()=>Promise.resolve(null),all:()=>Promise.resolve({results:[]})})})} as unknown as D1Database;
     const view=await new PinoriaTvPresentationService(db).inspect(createCanonicalId<"center">());
     expect(view).toEqual({current:null,queued:[]});
   });
@@ -35,8 +35,8 @@ describe("PAP-665 operator queue read is side-effect free",()=>{
     const db={prepare:(query:string)=>{
       if (!query.trimStart().startsWith("SELECT") || !query.includes("center_id=?")) throw new Error("unsafe query");
       return {bind:(id:string)=>{bound.push(id);return {
-        first:async()=>null,
-        all:async()=>({results:[]}),
+        first:()=>Promise.resolve(null),
+        all:()=>Promise.resolve({results:[]}),
       };}};
     }} as unknown as D1Database;
     await new PinoriaTvPresentationService(db).inspect(center);
