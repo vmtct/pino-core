@@ -26,6 +26,11 @@ export class PinoriaTvPresentationService{
       queued:(pending.results??[]).slice(0,50).map((row)=>({id:row.id,kind:row.event_kind})),
       hasMore:(pending.results?.length??0)>50,
     };
+  }  /** Replay reads only the active singleton's immutable projection; no claim, complete, or domain effects. */
+  async snapshotForReplay(centerId:CanonicalId<"center">,presentationId:string):Promise<ClaimedPinoriaPresentation>{
+    const row=await this.active(centerId);
+    if(!row||row.id!==presentationId)conflict("Presentation is not active for this Center");
+    return project(row);
   }  async claim(centerId:CanonicalId<"center">,expectedKind?:PinoriaPresentationKind):Promise<ClaimedPinoriaPresentation|null>{
     const current=await this.active(centerId);
     if(current)return expectedKind&&current.event_kind!==expectedKind?null:project(current);

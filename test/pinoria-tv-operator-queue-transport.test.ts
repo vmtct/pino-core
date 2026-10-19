@@ -56,6 +56,20 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       {id:pending,claimed_at:null,completed_at:null},
     ]);
     expect(await countAudits(operator.userId)).toBe(1);
+    const replay=await executeTosLearningAsPrincipal(env,
+      {method:"GET",path:"pinoria/presentations/snapshot",body:{centerId:center,presentationId:active}},operator.principal);
+    expect(replay.status).toBe(200);
+    expect((replay.body as {data:unknown}).data).toMatchObject({id:active,kind:"EGG_HATCH",projection:{visible:"immutable"}});
+    const wrong=await executeTosLearningAsPrincipal(env,
+      {method:"GET",path:"pinoria/presentations/snapshot",body:{centerId:center,presentationId:pending}},operator.principal);
+    expect(wrong.status).toBe(409);
+    const unauthorized=await staff("queue-replay-denied",["tv.launch"],center);
+    const denied=await executeTosLearningAsPrincipal(env,
+      {method:"GET",path:"pinoria/presentations/snapshot",body:{centerId:center,presentationId:active}},unauthorized.principal);
+    expect(denied.status).toBe(403);
+    const receipts=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action=? AND subject_id=?")
+      .bind("PINORIA_PRESENTATION_SNAPSHOT_INSPECTED",center).first<{total:number}>();
+    expect(receipts?.total).toBe(1);
   });
   it("denies an operator with only TV launch permissions",async()=>{
     const operator=await staff("queue-launch-only",["tv.launch"],center);
