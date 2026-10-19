@@ -419,7 +419,14 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       .bind(physicalSession,definition,device,controller.userId,"e".repeat(64),target,now,expiresAt,now,now).run();
     const physicalRead=await executeTosLearningAsPrincipal(env,query,controller.principal);
     expect((physicalRead.body as {data:unknown}).data).toEqual({available:true,target:{displayId:definition,deviceId:device}});
-    expect(JSON.stringify(physicalRead.body)).not.toContain(physicalSession);
+    const dispatchRequest={method:"POST",path:"pinoria/presentations/replay-dispatch",idempotencyKey:`replay-${presentation}`,body:{centerId:target,displayId:definition,presentationId:presentation}};
+    const dispatched=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
+    expect(dispatched.status).toBe(201);
+    const repeated=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body).toEqual(dispatched.body);
+    const deniedDispatch=await executeTosLearningAsPrincipal(env,{...dispatchRequest,idempotencyKey:`replay-denied-${presentation}`},reader.principal);
+    expect(deniedDispatch.status).toBe(403);    expect(JSON.stringify(physicalRead.body)).not.toContain(physicalSession);
     expect(JSON.stringify(physicalRead.body)).not.toMatch(/token|projection|queued/i);
     const wrongPresentation={...query,body:{...query.body,presentationId:createCanonicalId<"pinoria_tv_presentation_event">()}};
     expect((await executeTosLearningAsPrincipal(env,wrongPresentation,controller.principal)).status).toBe(409);
