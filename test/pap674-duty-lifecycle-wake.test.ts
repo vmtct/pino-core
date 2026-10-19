@@ -21,7 +21,20 @@ describe('PAP-674 explicit lifecycle wake',()=>{
   it('bounds each explicit wake to 100 facts',async()=>{
     await expect(processDutyLifecycleWake({prepare:vi.fn()},{eventKey:'BATCH',commands:Array(101).fill(command)})).rejects.toThrow('DUTY_LIFECYCLE_WAKE_TOO_LARGE');
   });
-  it('isolates invalid facts without blocking the remaining wake',async()=>{
+  it('continues after a transient local storage failure on an earlier fact',async()=>{
+    let attempts=0;
+    const db={prepare:vi.fn(()=>({bind:vi.fn(()=>({run:vi.fn()}))})),batch:vi.fn(()=>{
+      attempts++;
+      if(attempts===1)throw new Error('LOCAL_DB_BUSY');
+      return Promise.resolve([]);
+    })};
+    const first={...command,fact:{...fact,sourceEvent:'CLASS_OPENED',targetKey:'first'}};
+    const second={...command,fact:{...fact,sourceEvent:'CLASS_OPENED',targetKey:'second'}};
+    const results=await processDutyLifecycleWake(db,{eventKey:'CLASS_OPENED',commands:[first,second]});
+    expect(results[0]).toMatchObject({state:'ERROR_LOCAL',diagnostic:'LOCAL_DB_BUSY',index:0});
+    expect(results[1]).toMatchObject({state:'PENDING'});
+    expect(db.batch).toHaveBeenCalledTimes(2);
+  });  it('isolates invalid facts without blocking the remaining wake',async()=>{
     const db={prepare:vi.fn(()=>({bind:vi.fn(()=>({run:vi.fn()}))})),batch:vi.fn(()=>Promise.resolve([]))};
     const result=await processDutyLifecycleWake(db,{eventKey:'CLASS_OPENED',commands:[{...command,fact:{...fact,sourceEvent:'CLASS_OPENED',targetType:'BAD' as DutyReconcileFact['targetType']}},{...command,fact:{...fact,sourceEvent:'CLASS_OPENED'}}]});
     expect(result.map(row=>row.state)).toEqual(['ERROR_LOCAL','PENDING']);
