@@ -119,19 +119,28 @@ export class PinoriaTvPresentationService{
     const existing=await this.readCloseReceipt(presentationId,idempotencyKeyHash,requestFingerprint);
     if(existing)return existing;
     const row=await this.db.prepare(`${selectSql()} WHERE id=? AND center_id=?`).bind(presentationId,centerId).first<Row>();
-    if(!row||row.claimed_at!==expectedClaimedAt||row.completed_at||row.event_kind==="WISH_REVEAL")conflict("Presentation close is stale or requires mirrored Wish flow");
+    if(!row||row.claimed_at!==expectedClaimedAt||row.completed_at)conflict("Presentation close is stale");
     const active=await this.active(centerId);
     if(!active||active.id!==presentationId)conflict("Presentation is not active for Center");
+    if(row.event_kind==="WISH_REVEAL"){
+      const mirror=await this.db.prepare("SELECT published_at,completed_at FROM pinoria_wish_outbox_events WHERE id=? AND center_id=?")
+        .bind(presentationId,centerId).first<{published_at:string|null;completed_at:string|null}>();
+      if(!mirror||mirror.published_at!==expectedClaimedAt||mirror.completed_at)conflict("Wish mirror is unavailable for operator close");
+    }
     const completedAt=this.clock().toISOString();
     const audit=createAuditEvent(context,"PINORIA_PRESENTATION_OPERATOR_CLOSED","center",centerId,{presentationId,kind:row.event_kind,completedAt});
+    const wish=row.event_kind==="WISH_REVEAL";
+    const mirrorFence=wish?` AND EXISTS (SELECT 1 FROM pinoria_wish_outbox_events w WHERE w.id=pinoria_tv_presentation_events.id AND w.center_id=pinoria_tv_presentation_events.center_id AND w.published_at=pinoria_tv_presentation_events.claimed_at AND w.completed_at IS NULL)`:"";
+    const updates=[
+      this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL AND NOT EXISTS (SELECT 1 FROM command_receipts r WHERE r.command_scope='pinoria.presentation.close' AND r.subject_id=pinoria_tv_presentation_events.id)${mirrorFence}`).bind(completedAt,presentationId,centerId,expectedClaimedAt),
+    ];
+    if(wish)updates.push(this.db.prepare(`UPDATE pinoria_wish_outbox_events SET completed_at=? WHERE id=? AND center_id=? AND published_at=? AND completed_at IS NULL`).bind(completedAt,presentationId,centerId,expectedClaimedAt));
+    // The invalid JSON sentinel aborts the full batch on a lost CAS or missing mirror.
+    updates.push(this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,"pinoria.presentation.close",?,?,?,CASE WHEN changes()=1 THEN ? ELSE '!' END,?)`).bind(
+      createCanonicalId<"command_receipt">(),idempotencyKeyHash,requestFingerprint,presentationId,JSON.stringify({presentationId,completedAt}),completedAt));
+    updates.push(new AuditRepository(this.db).prepareAppend(audit));
     try{
-      const results=await this.db.batch([
-        this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL AND NOT EXISTS (SELECT 1 FROM command_receipts r WHERE r.command_scope='pinoria.presentation.close' AND r.subject_id=pinoria_tv_presentation_events.id)`).bind(completedAt,presentationId,centerId,expectedClaimedAt),
-        // The invalid JSON sentinel forces a rollback when CAS affected zero rows.
-        this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,"pinoria.presentation.close",?,?,?,CASE WHEN changes()=1 THEN ? ELSE '!' END,?)`).bind(
-          createCanonicalId<"command_receipt">(),idempotencyKeyHash,requestFingerprint,presentationId,JSON.stringify({presentationId,completedAt}),completedAt),
-        new AuditRepository(this.db).prepareAppend(audit),
-      ]);
+      const results=await this.db.batch(updates);
       if(Number(results[0]?.meta.changes??0)!==1)conflict("Presentation close CAS conflicted");
     }catch(error){
       const raced=await this.readCloseReceipt(presentationId,idempotencyKeyHash,requestFingerprint);
