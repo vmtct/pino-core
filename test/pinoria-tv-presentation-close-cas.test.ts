@@ -33,6 +33,8 @@ describe("PAP-665 internal operator close CAS",()=>{
       expect(sql.some(query=>query.includes("claimed_at=? AND completed_at IS NULL"))).toBe(true);
       expect(bindings.some(values=>values.includes(center)&&values.includes(claimedAt))).toBe(true);
       expect(sql.filter(query=>query.includes("UPDATE pinoria_wish_outbox_events"))).toHaveLength(kind==="WISH_REVEAL"?1:0);
+      const tvUpdate=sql.find(query=>query.includes("UPDATE pinoria_tv_presentation_events"));
+      expect(tvUpdate?.includes("EXISTS (SELECT 1 FROM pinoria_wish_outbox_events")).toBe(kind==="WISH_REVEAL");
     });
   }
 });

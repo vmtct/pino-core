@@ -78,7 +78,12 @@ export class PinoriaTvPresentationService{
     const active=await this.active(centerId);
     if(!active||active.id!==presentationId)conflict("Presentation is not the active Center singleton");
     const completedAt=this.clock().toISOString();
-    const updates=[this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL`)
+    // For mirrored Wishes, fail the primary CAS unless its dependent outbox is
+    // still eligible in the same D1 transaction; never complete only the TV row.
+    const wishGuard=row.event_kind==="WISH_REVEAL"
+      ?` AND EXISTS (SELECT 1 FROM pinoria_wish_outbox_events w WHERE w.id=pinoria_tv_presentation_events.id AND w.center_id=pinoria_tv_presentation_events.center_id AND w.published_at=pinoria_tv_presentation_events.claimed_at AND w.completed_at IS NULL)`
+      :"";
+    const updates=[this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL${wishGuard}`)
       .bind(completedAt,presentationId,centerId,expectedClaimedAt)];
     if(row.event_kind==="WISH_REVEAL")updates.push(this.db.prepare(`UPDATE pinoria_wish_outbox_events SET completed_at=? WHERE id=? AND center_id=? AND published_at=? AND completed_at IS NULL`)
       .bind(completedAt,presentationId,centerId,expectedClaimedAt));
