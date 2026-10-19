@@ -66,7 +66,26 @@ export class PinoriaTvPresentationService{
     if(Number(results[0]?.meta.changes??0)!==1)conflict("Pinoria presentation completion conflicted");
     return{presentationId,completedAt};
   }
-  private active(centerId:CanonicalId<"center">){return this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();}
+  /**
+   * Internal operator close primitive: the claimedAt token is a persisted CAS
+   * fence against stale operators. A TOS mutation endpoint MUST enforce role,
+   * audited command receipts and replay idempotency before calling this.
+   */
+  async closeActiveWithClaimToken(centerId:CanonicalId<"center">,presentationId:string,expectedClaimedAt:string){
+    const row=await this.db.prepare(`${selectSql()} WHERE id=? AND center_id=?`).bind(presentationId,centerId).first<Row>();
+    if(!row||!row.claimed_at||row.claimed_at!==expectedClaimedAt)conflict("Presentation claim token is stale");
+    if(row.completed_at)return{presentationId,completedAt:row.completed_at};
+    const active=await this.active(centerId);
+    if(!active||active.id!==presentationId)conflict("Presentation is not the active Center singleton");
+    const completedAt=this.clock().toISOString();
+    const updates=[this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at=? AND completed_at IS NULL`)
+      .bind(completedAt,presentationId,centerId,expectedClaimedAt)];
+    if(row.event_kind==="WISH_REVEAL")updates.push(this.db.prepare(`UPDATE pinoria_wish_outbox_events SET completed_at=? WHERE id=? AND center_id=? AND published_at=? AND completed_at IS NULL`)
+      .bind(completedAt,presentationId,centerId,expectedClaimedAt));
+    const results=await this.db.batch(updates);
+    if(Number(results[0]?.meta.changes??0)!==1)conflict("Presentation close CAS conflicted");
+    return{presentationId,completedAt};
+  }  private active(centerId:CanonicalId<"center">){return this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();}
 }
 function selectSql(){return`SELECT id,center_id,event_kind,payload_json,claimed_at,completed_at FROM pinoria_tv_presentation_events`;}
 function project(row:Row):ClaimedPinoriaPresentation{

@@ -6,6 +6,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {PinoriaTvPresentationService} from "../src/modules/pinoria/application/pinoria-tv-presentation-service";
 import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,at="2026-10-19T05:00:00.000Z";
@@ -74,9 +75,11 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const crossCenter=await executeTosLearningAsPrincipal(env,
       {method:"GET",path:"pinoria/presentations/snapshot",body:{centerId:center,presentationId:active}},outsider.principal);
     expect(crossCenter.status).toBe(403);
-    const completed=await db.prepare("UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=?")
-      .bind("2026-10-19T05:02:00.000Z",active,center).run();
-    expect(completed.meta.changes).toBe(1);
+    const closer=new PinoriaTvPresentationService(db,()=>new Date("2026-10-19T05:02:00.000Z"));
+    await expect(closer.closeActiveWithClaimToken(center,active,"stale-claim")).rejects.toMatchObject({httpStatus:409});
+    const closed=await closer.closeActiveWithClaimToken(center,active,at);
+    expect(closed).toEqual({presentationId:active,completedAt:"2026-10-19T05:02:00.000Z"});
+    expect(await closer.closeActiveWithClaimToken(center,active,at)).toEqual(closed);
     const stale=await executeTosLearningAsPrincipal(env,
       {method:"GET",path:"pinoria/presentations/snapshot",body:{centerId:center,presentationId:active}},operator.principal);
     expect(stale.status).toBe(409);
