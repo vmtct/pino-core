@@ -10,6 +10,9 @@ import {OpenStudioClaimSettlementService} from "../../modules/open-studio/applic
 import {OpenStudioOperationsReadService} from "../../modules/open-studio/application/open-studio-operations-read-service";
 import {ClassroomDiaryService} from "../../modules/participation/application/classroom-diary-service";
 import {ExpectedRosterService} from "../../modules/participation/application/expected-roster-service";
+import {SessionFreeClassroomTodayService} from "../../modules/participation/application/session-free-classroom-today-service";
+import {ClassroomRosterInclusionService} from "../../modules/participation/application/classroom-roster-inclusion-service";
+import {SessionFreeBookingRequestService,type SessionFreeBookingBasis} from "../../modules/participation/application/session-free-booking-request-service";
 import {FirstAttendancePromotionService} from "../../modules/participation/application/first-attendance-promotion-service";
 import {ParticipationSettlementService} from "../../modules/participation/application/participation-settlement-service";
 import {SessionLearningOwnerService} from "../../modules/participation/application/session-learning-owner-service";
@@ -18,6 +21,7 @@ import {StudentVisitService} from "../../modules/participation/application/stude
 import type {DiaryInput} from "../../modules/participation/domain/learning-record";
 import type {AttendanceStatus,CommercialConsequence,ParticipationBasis,SettlementInput} from "../../modules/participation/domain/settlement";
 import {StaffMemberService} from "../../modules/workforce/application/staff-member-service";
+import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
@@ -28,6 +32,100 @@ export interface DayOfLearningResult{status:number;body:{data:unknown}}
 export async function dispatchDayOfLearningTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:DayOfLearningRequest,surface:TeamSurface):Promise<DayOfLearningResult|null>{
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
   const sessions=new SessionService(db),rosters=new ExpectedRosterService(db),visits=new StudentVisitService(db),registrations=new RegistrationService(db),settlements=new ParticipationSettlementService(db),diaries=new ClassroomDiaryService(db),learningOwners=new SessionLearningOwnerService(db),promotions=new FirstAttendancePromotionService(db),openStudio=new OpenStudioClaimSettlementService(db),openStudioOperations=new OpenStudioOperationsReadService(db),sharedSyllabi=new LearningSyllabusService(db),catalog=new PianoCatalogService(db),piano=new PianoProgressService(db,catalog),staff=new StaffMemberService(db),students=new StudentProfileService(db);
+
+  // PAP-798: session-free recurring Classroom Today; no materialization side effect.
+  if(method==="GET"&&path==="classroom/day"&&surface==="TOS"){
+    const centerId=id<"center">(body.centerId),localDate=localDateValue(body.localDate);
+    const featureKeys=["session.roster.view","session.evidence.submit"] as const;
+    await authorizeAnyFeatureEntry(access,principal,featureKeys);
+    const day=await new SessionFreeClassroomTodayService(db).projectDay({
+      centerId,localDate,asOfEffectiveInstant:new Date().toISOString(),
+    });
+    // Center-wide TOS readers and narrowly Path/Running-Class-scoped teachers
+    // receive only resources for which the canonical access engine grants read
+    // or learning-evidence authoring. Never trust a caller-supplied Path.
+    const candidates=[...day.occurrences,...day.suppressed];
+    const resources=candidates.map(item=>({
+      centerId,
+      pathId:"occurrence" in item?item.occurrence.pathProgramId:item.pathProgramId,
+      runningClassId:item.runningClassId,
+    }));
+    // Resource batching re-checks surface entitlement; pass the same canonical
+    // active-staff proof already required by the outer TOS transport.
+    const staffProof=principal.staffMemberId
+      ?await new WorkforceStaffMemberAccessProofProvider(db).getProof(principal.staffMemberId):null;
+    const permissions=candidates.length
+      ?await access.evaluateAnyFeatureResources(principal,surface,featureKeys,resources,staffProof):[];
+    const centerPermission=(await access.evaluateAnyFeatureResources(
+      principal,surface,featureKeys,[{centerId}],staffProof,
+    ))[0]??false;
+    if(!centerPermission&&!permissions.some(Boolean)){
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+        message:"No authorized classroom for the selected Center",
+        category:"forbidden",httpStatus:403});
+    }
+    return ok({...day,
+      occurrences:day.occurrences.filter((_,index)=>permissions[index]),
+      suppressed:day.suppressed.filter((_,index)=>permissions[day.occurrences.length+index]),
+    });
+  }
+
+  // Persist immediate cross-staff roster inclusion, independently of Attendance,
+  // Visit, Diary, Subscription or Mission assignment.
+  if(method==="POST"&&path==="classroom/roster-inclusions"&&surface==="TOS"){
+    const runningClassId=id<"running_class">(body.runningClassId),
+      studentProfileId=id<"student_profile">(body.studentProfileId),
+      centerId=id<"center">(body.centerId),
+      localDate=localDateValue(body.localDate);
+    const classRow=await db.prepare(
+      "SELECT center_id,path_program_id FROM running_classes WHERE id=?",
+    ).bind(runningClassId).first<{center_id:string;path_program_id:string}>();
+    if(!classRow)notFound("Running Class");
+    const resource={
+      centerId:id<"center">(classRow.center_id),
+      pathId:id<"path_program">(classRow.path_program_id),
+      runningClassId,
+    };
+    await permit(access,principal,surface,"session.evidence.submit",resource);
+    if(centerId!==resource.centerId)notFound("Running Class in Center");
+    const replay=await replayEvidence(request,body);
+    return created(await new ClassroomRosterInclusionService(db).add(context,{
+      ...replay,centerId,runningClassId,localDate,studentProfileId,
+      addedByUserId:principal.userId,
+      reason:optionalString(body.reason),
+    }));
+  }
+
+  // PAP-814: Session-free booking *request* only, never a booked seat,
+  // actual attendance, Diary, subscription debit or materialized Session.
+  if((method==="GET"&&path==="classroom/booking-requests")
+    ||(method==="POST"&&path==="classroom/booking-requests"&&surface==="TOS")){
+    const centerId=id<"center">(body.centerId),
+      runningClassId=id<"running_class">(body.targetRunningClassId),
+      localDate=localDateValue(body.targetLocalDate);
+    const actual=await db.prepare("SELECT center_id,path_program_id FROM running_classes WHERE id=?")
+      .bind(runningClassId).first<{center_id:string;path_program_id:string}>();
+    if(!actual)notFound("Running Class");
+    const resource={
+      centerId:id<"center">(actual.center_id),
+      pathId:id<"path_program">(actual.path_program_id),
+      runningClassId,
+    };
+    await permit(access,principal,surface,
+      method==="POST"?"session.evidence.submit":"session.roster.view",resource);
+    if(centerId!==resource.centerId)notFound("Running Class in Center");
+    const service=new SessionFreeBookingRequestService(db);
+    if(method==="GET")return ok(await service.list(centerId,runningClassId,localDate));
+    const evidence=await replayEvidence(request,body);
+    return created(await service.request(context,{
+      ...evidence,centerId,studentProfileId:id<"student_profile">(body.studentProfileId),
+      targetRunningClassId:runningClassId,targetLocalDate:localDate,
+      sourceRunningClassId:optionalId<"running_class">(body.sourceRunningClassId),
+      sourceLocalDate:body.sourceLocalDate==null?null:localDateValue(body.sourceLocalDate),
+      basis:string(body.basis) as SessionFreeBookingBasis,
+      reason:string(body.reason),requestedByUserId:principal.userId,
+    }));
+  }
 
   if(method==="GET"&&path==="open-studio/day"&&surface==="TOS"){const centerId=id<"center">(body.centerId),localDate=localDateValue(body.localDate);await permit(access,principal,surface,"open_studio.manage",{centerId});return ok(await openStudioOperations.day(centerId,localDate));}
 
