@@ -11,6 +11,7 @@ import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-s
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaTvSpatialConfigService} from "./modules/pinoria/application/pinoria-tv-spatial-config-service";
 import {PinoriaOnboardingService} from "./modules/pinoria/application/pinoria-onboarding-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { DomainError } from "./platform/errors/domain-error";
@@ -252,6 +253,7 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
 }
 
 export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
+  async spatialConfig(centerId:string){return new PinoriaTvSpatialConfigService(this.env.DB).active(parseCanonicalId<"center">(centerId));}
   async snapshot(centerId:string){return new PinoriaHouseService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
   async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
