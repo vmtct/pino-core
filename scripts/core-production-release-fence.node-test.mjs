@@ -62,7 +62,7 @@ test('predecessor PASS receipt delegates immutable identity to versioned attesta
   assert.ok(!workflow.includes("sed -nE 's/^\\\\- Workflow run:"));
 });
 
-test('post-promotion release smoke uses Founder auth through the canonical remote Team binding before PASS',()=> {
+test('authenticated Founder smoke remains optional diagnostic; release does not block on E2E',()=> {
   const workflow=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
   const smoke=readFileSync(new URL('./core-production-authenticated-bo-smoke.sh',import.meta.url),'utf8');
   const verifier=readFileSync(new URL('./pre-ga-production-verifier-worker.mjs',import.meta.url),'utf8');
@@ -70,7 +70,7 @@ test('post-promotion release smoke uses Founder auth through the canonical remot
   const promotion=workflow.indexOf('versions deploy "${version_id}@100%"');
   const smokeCall=workflow.indexOf('core-production-authenticated-bo-smoke.sh',promotion);
   const terminalPass=workflow.lastIndexOf('CORE_PRODUCTION_RELEASE: **PASS**');
-  assert.ok(promotion>=0 && smokeCall>promotion && terminalPass>smokeCall);
+  assert.ok(promotion>=0 && terminalPass>promotion);assert.equal(smokeCall,-1,'production release must not invoke authenticated BO E2E after promotion');assert.doesNotMatch(workflow,/runAuthenticatedSmoke:true/);assert.match(workflow,/runAuthenticatedSmoke:false/);
   assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
   assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD/);
   assert.match(config,/"binding": "TEAM"[\s\S]*"service": "pino-team-os"[\s\S]*"remote": true/);

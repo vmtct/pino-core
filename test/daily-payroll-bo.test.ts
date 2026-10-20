@@ -198,8 +198,19 @@ describe("PAP-801 private BO Daily Payroll D1 ledger",()=>{
   });
  });
  it("locks finalized staff×day at DB boundary but not a separate draft employee",async()=>{
+  const period=await call(founder,"POST","workforce/payroll/periods",
+    {centerId,name:"PAP801 lock fixture",startDate:day,endDate:day},"pap801-fixture-period");
+  expect(period.status).toBe(201);
+  const periodId=data<{id:string}>(period).id,settlementId=createCanonicalId<"payroll_settlement">();
+  await db.prepare("INSERT INTO payroll_staff_settlements("+
+    "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
+    "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
+    "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(settlementId,periodId,centerId,staffId,1,day,day,JSON.stringify({days:[{workDate:day,status:"READY",amountMinor:75000}],
+      adjustments:[],adjustmentsMinor:0,amountMinor:75000}),75000,"a".repeat(64),"[]",
+      "pap801-fixture-finalize",founder.userId,now).run();
   await db.prepare("INSERT INTO payroll_daily_edit_locks(center_id,staff_member_id,work_date,settlement_id,locked_at)"+
-    " VALUES(?,?,?,?,?)").bind(centerId,staffId,day,createCanonicalId<"payroll_settlement">(),now).run();
+    " VALUES(?,?,?,?,?)").bind(centerId,staffId,day,settlementId,now).run();
   const locked=await read();
   expect((await writeOverride(locked,150,75_000,"pap801-locked")).status).toBe(409);
   await expect(db.prepare("UPDATE payroll_daily_override_events SET paid_minutes=1 WHERE staff_member_id=?")

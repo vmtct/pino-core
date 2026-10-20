@@ -118,8 +118,18 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     expect((await call(reader,"GET",route+"/"+createCanonicalId<"payroll_period">()+"?centerId="+centerId)).status).toBe(404);
   });
   it("locks dates at DB boundary after first settlement proof, but permits renaming",async()=>{
+    const staffId=createCanonicalId<"staff_member">(),settlementId=createCanonicalId<"payroll_settlement">();
+    const at="2026-10-20T00:00:00Z";
+    await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)"+
+      " VALUES(?,'PAP804 lock fixture','active',?,?)").bind(staffId,at,at).run();
+    await db.prepare("INSERT INTO payroll_staff_settlements("+
+      "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
+      "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
+      "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(settlementId,initialId,centerId,staffId,2,"2026-10-01","2026-10-18",
+        JSON.stringify({days:[],adjustments:[],adjustmentsMinor:0,amountMinor:0}),0,"a".repeat(64),"[]","pap804-fixture-finalize",founder.userId,at).run();
     await db.prepare("INSERT INTO payroll_period_date_locks(period_id,first_settlement_id,locked_by_user_id,locked_at) VALUES(?,?,?,?)")
-      .bind(initialId,createCanonicalId<"payroll_settlement">(),founder.userId,"2026-10-20T00:00:00Z").run();
+      .bind(initialId,settlementId,founder.userId,at).run();
     const locked=await call(founder,"GET",route+"/"+initialId+"?centerId="+centerId);
     expect(data<{dateLocked:boolean}>(locked).dateLocked).toBe(true);
     expect((await call(founder,"PATCH",route+"/"+initialId,{centerId,name:"Cannot",startDate:"2026-10-02",endDate:"2026-10-18",expectedVersion:2})).status).toBe(409);
