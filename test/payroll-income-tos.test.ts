@@ -94,6 +94,16 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   const foreign=await call(other,"GET",{centerId:center});
   expect(JSON.stringify(foreign.body)).not.toContain("12500");
  });
+ it("fails closed when draft adjustments would make payable earnings negative",async()=>{
+  await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
+   "(id,period_id,center_id,staff_member_id,amount_minor,reason,idempotency_key,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,?,?,?,?)")
+   .bind(createCanonicalId<"payroll_adjustment">(),period,center,ownId,-15000,
+    "Correction reversal","pap809-test-negative",own.userId,now).run();
+  const result=await call(own,"GET",{centerId:center});
+  expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
+   .toMatchObject({amountMinor:null,estimateAvailable:false});
+ });
  it("rejects pagination abuse and foreign center",async()=>{
   expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
   expect((await call(own,"GET",{centerId:center,staffMemberId:ownId})).status).toBe(400);
