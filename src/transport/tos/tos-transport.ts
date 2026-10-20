@@ -21,6 +21,7 @@ import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
 import {dispatchTosMissionRead} from "./learning-mission-transport";
 import {dispatchTosExtraTimeRequest} from "./payroll-extra-time-transport";
+import {dispatchTosIncomeRequest} from "./payroll-income-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
@@ -62,6 +63,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const ownIncome=await dispatchTosIncomeRequest(env,access,principal,request);
+    if(ownIncome)return{status:ownIncome.status,body:ownIncome.body,requestId:context.requestId};
     const extraTime=await dispatchTosExtraTimeRequest(env,operatorContext,access,principal,request);
     if(extraTime)return{status:extraTime.status,body:extraTime.body,requestId:context.requestId};
     const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request);

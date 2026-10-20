@@ -1,0 +1,69 @@
+import {env} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {AccessService} from "../src/modules/access-control/application/access-service";
+import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
+import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {ensureInitialCenter} from "../src/modules/center/application/bootstrap";
+import {D1CenterRepository} from "../src/modules/center/infrastructure/d1/center-repository";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
+
+const db=env.DB,now="2026-10-20T00:00:00.000Z",ctx=()=>createRequestContext("development");
+let center:CanonicalId<"center">,own:AccessPrincipal,other:AccessPrincipal,limited:AccessPrincipal;
+let ownId:CanonicalId<"staff_member">,otherId:CanonicalId<"staff_member">,period:string;
+async function staff(access:AccessService,founder:AccessPrincipal,prefix:string,granted:boolean){
+ const id=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">();
+ await db.batch([
+  db.prepare("INSERT INTO workforce_staff_members(id,display_label,email,status,created_at,updated_at) VALUES(?,?,?,'active',?,?)")
+   .bind(id,prefix,prefix+userId.slice(-8)+"@pino.invalid",now,now),
+  db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)")
+   .bind(userId,id,now,now),
+ ]);
+ const role=await access.createRole(ctx(),founder,{roleKey:prefix+userId.slice(-8),
+  displayName:prefix,permissionKeys:granted?["payroll.income.view_own"]:["staff.profile.view_self"]});
+ await access.assignRole(ctx(),founder,{userId,roleId:role,scopeType:"CENTER",scopeId:center});
+ return {id,principal:{userId,staffMemberId:id,externalProvider:"local_password",
+  externalSubject:"local-password:"+userId,email:prefix+userId.slice(-8)+"@pino.invalid"} satisfies AccessPrincipal};
+}
+const call=(principal:AccessPrincipal,method:string,body:Record<string,unknown>)=>
+ executeTosLearningAsPrincipal(env,{method,path:"workforce/payroll/income",body},principal);
+describe("PAP-809 TOS own-income fail-closed access",()=>{
+ beforeAll(async()=>{
+  const boot=await ensureFounderBootstrap(db,ctx(),"pap809-founder@pino.invalid");
+  const founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,
+   externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,
+   email:boot.normalizedEmail};
+  await ensurePermissionRegistry(db,ctx());
+  const access=new AccessService(db);
+  center=(await ensureInitialCenter(new D1CenterRepository(db))).id;
+  const a=await staff(access,founder,"pap809-own",true);
+  const b=await staff(access,founder,"pap809-other",true);
+  const c=await staff(access,founder,"pap809-denied",false);
+  own=a.principal;ownId=a.id;other=b.principal;otherId=b.id;limited=c.principal;
+  period=createCanonicalId<"payroll_period">();
+  await db.prepare("INSERT INTO payroll_periods(id,center_id,name,start_date,end_date,status,version,created_idempotency_key,created_input_json,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,'ACTIVE',1,?,?,?,?)")
+   .bind(period,center,"October","2026-10-01","2026-10-31",
+    "pap809-test-01",'{"name":"October","startDate":"2026-10-01","endDate":"2026-10-31"}',
+    founder.userId,now).run();
+ });
+ it("does not expose another staff identity or BO aggregates",async()=>{
+  const a=await call(own,"GET",{centerId:center});
+  expect(a.status).toBe(200);
+  const data=(a.body as {data:{data:{periodId:string;amountMinor:number|null}[]}}).data.data;
+  expect(data).toHaveLength(1);
+  expect(data[0]).toMatchObject({periodId:period,amountMinor:null});
+  expect(JSON.stringify(a.body)).not.toContain(otherId);
+  expect((await call(own,"GET",{centerId:center,staffMemberId:otherId})).status).toBe(400);
+  expect((await call(other,"GET",{centerId:center,staffMemberId:ownId})).status).toBe(400);
+  expect((await call(limited,"GET",{centerId:center})).status).toBe(403);
+  expect((await call(own,"POST",{centerId:center})).status).toBe(400);
+ });
+ it("rejects pagination abuse and foreign center",async()=>{
+  expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
+  expect((await call(own,"GET",{centerId:center,offset:-1})).status).toBe(400);
+  expect((await call(own,"GET",{centerId:createCanonicalId<"center">()})).status).toBe(403);
+ });
+});
