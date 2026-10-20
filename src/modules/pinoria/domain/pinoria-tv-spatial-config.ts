@@ -1,3 +1,4 @@
+import {isValidHousePolygon,polygonBounds,pointInsideHousePolygon} from "./pinoria-tv-polygon";
 /**
  * PAP-664: immutable publication contract for the Reception TV House canvas.
  * This module contains no D1, React, domain rewards, or business-side effects.
@@ -14,10 +15,11 @@ type Area = {
   id: string;
   laneIds: string[];
   bounds: { x: number; y: number; width: number; height: number };
+  points?: Point[];
   pathCodes?: string[];
   learningSpaceCodes?: string[];
 };
-type Emergence = { id: string; areaId: string; laneId: string; x: number; y: number };
+type Emergence = { id: string; areaId?: string; laneId: string; x: number; y: number };
 export type HouseSpatialConfiguration = {
   schemaVersion: 1;
   canvas: { width: 1920; height: 1080 };
@@ -96,6 +98,15 @@ export function validateHouseSpatialConfig(input: unknown): SpatialValidation {
     if (raw.bounds.x < 0 || raw.bounds.y < 0 || raw.bounds.width <= 0 || raw.bounds.height <= 0
         || raw.bounds.x + raw.bounds.width > HOUSE_CANVAS.width
         || raw.bounds.y + raw.bounds.height > HOUSE_CANVAS.height) bad(p, "AREA_OUT_OF_BOUNDS");
+    if(raw.points!==undefined){
+      if(!list(raw.points)||!raw.points.every(point)||!isValidHousePolygon(raw.points))bad(p,"INVALID_AREA_POLYGON");
+      else {
+        const polygon=polygonBounds(raw.points);
+        if(polygon.x<raw.bounds.x||polygon.y<raw.bounds.y
+          ||polygon.x+polygon.width>raw.bounds.x+raw.bounds.width
+          ||polygon.y+polygon.height>raw.bounds.y+raw.bounds.height)bad(p,"POLYGON_OUTSIDE_AREA_BOUNDS");
+      }
+    }
     if (raw.laneIds.length === 0 || new Set(raw.laneIds).size !== raw.laneIds.length
         || raw.laneIds.some((lane) => !laneIds.has(lane))) bad(p, "AREA_LANE_MISSING_OR_DUPLICATE");
     const areaId = raw.id;
@@ -108,6 +119,7 @@ export function validateHouseSpatialConfig(input: unknown): SpatialValidation {
     };
     own(pathOwner, raw.pathCodes, "PATH"); own(spaceOwner, raw.learningSpaceCodes, "SPACE");
     areas.push({ id: raw.id, laneIds: [...raw.laneIds], bounds: { x: raw.bounds.x, y: raw.bounds.y, width: raw.bounds.width, height: raw.bounds.height },
+      ...(raw.points !== undefined && list(raw.points) ? {points:raw.points.filter(point)} : {}),
       ...(raw.pathCodes !== undefined ? { pathCodes: raw.pathCodes } : {}),
       ...(raw.learningSpaceCodes !== undefined ? { learningSpaceCodes: raw.learningSpaceCodes } : {}) });
   }
@@ -115,16 +127,17 @@ export function validateHouseSpatialConfig(input: unknown): SpatialValidation {
   if (input.emergencePins.length > 200) bad("emergencePins", "TOO_MANY_PINS");
   for (const [i, raw] of input.emergencePins.entries()) {
     const p = `emergencePins[${i}]`;
-    if (!record(raw) || !id(raw.id) || !id(raw.areaId) || !id(raw.laneId) || !finite(raw.x) || !finite(raw.y)) { bad(p, "INVALID_PIN"); continue; }
+    if (!record(raw) || !id(raw.id) || (raw.areaId !== undefined && !id(raw.areaId)) || !id(raw.laneId) || !finite(raw.x) || !finite(raw.y)) { bad(p, "INVALID_PIN"); continue; }
     if (pinIds.has(raw.id)) bad(p, "DUPLICATE_PIN_ID");
     pinIds.add(raw.id);
-    const area = areas.find((a) => a.id === raw.areaId);
+    const area = raw.areaId ? areas.find((a) => a.id === raw.areaId) : undefined;
     const lane = lanes.find((l) => l.id === raw.laneId);
-    if (!area || !lane || !area.laneIds.includes(lane.id)
+    if (!lane || (raw.areaId !== undefined && (!area || !area.laneIds.includes(lane.id)))
         || raw.x < lane.x1 + HOUSE_MIN_CLEARANCE_PX / 2 || raw.x > lane.x2 - HOUSE_MIN_CLEARANCE_PX / 2
         || Math.abs(raw.y - lane.y) > 0.01 || !inCanvas({ x: raw.x, y: raw.y })
-        || raw.x < area.bounds.x || raw.x > area.bounds.x + area.bounds.width
-        || raw.y < area.bounds.y || raw.y > area.bounds.y + area.bounds.height) bad(p, "PIN_NOT_REACHABLE_IN_AREA");
+        || (area && (raw.x < area.bounds.x || raw.x > area.bounds.x + area.bounds.width
+          || raw.y < area.bounds.y || raw.y > area.bounds.y + area.bounds.height
+          || (area.points && !pointInsideHousePolygon({x:raw.x,y:raw.y},area.points))))) bad(p, "PIN_NOT_REACHABLE_IN_AREA");
   }
   // An Area using more than one lane must be traversable without teleporting.
   for (const [i, area] of areas.entries()) {
