@@ -10,6 +10,7 @@ export default tseslint.config(
       ".wrangler/**",
       "coverage/**",
       "worker-configuration.d.ts",
+      "vitest.learning.local.config.ts",
       "eslint.config.js",
       "scripts/**",
       "ops/**/*.mjs",
