@@ -226,12 +226,10 @@ jobs:
             echo "PRODUCTION_SECRET_BOOTSTRAP_ISSUE=$bootstrap_issue"
           } >> "$GITHUB_ENV"
 
-      - name: Pin authenticated post-promotion smoke helper
+      - name: Pin pre-production authority simulation tools
         shell: bash
         run: |
           set -euo pipefail
-          cp scripts/core-production-authenticated-bo-smoke.sh "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh"
-          chmod 700 "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh"
           mkdir -p "$RUNNER_TEMP/preprod-release-simulation"
           cp scripts/production-authority/pre-production-release-simulation.mjs "$RUNNER_TEMP/preprod-release-simulation/pre-production-release-simulation.mjs"
           cp scripts/production-authority/release-request.mjs "$RUNNER_TEMP/preprod-release-simulation/release-request.mjs"
@@ -587,9 +585,8 @@ jobs:
             --arg startHash "$PRODUCTION_SECRET_START_HASH" \
             --arg custodyHash "$PRODUCTION_SECRET_CUSTODY_HASH" \
             --arg finalVersionId "$PRODUCTION_SECRET_FINAL_VERSION_ID" \
-            --arg smokeHelperPath "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh" \
             --argjson predecessor "$preprod_predecessor" \
-            '{candidateSha:$candidateSha,title:$title,body:$body,repoRoot:".",runAuthenticatedSmoke:true,smokeHelperPath:$smokeHelperPath,
+            '{candidateSha:$candidateSha,title:$title,body:$body,repoRoot:".",runAuthenticatedSmoke:false,
               bootstrap:{candidateSha:$candidateSha,issue:($bootstrapIssue|tonumber),runId:($bootstrapRun|tonumber),workflowId:($bootstrapWorkflow|tonumber),status:"completed",conclusion:"success",actor:"vmtct",startHash:$startHash,custodyHash:$custodyHash,finalVersionId:$finalVersionId},
               predecessor:$predecessor}' > "$preprod_input"
           node "$RUNNER_TEMP/preprod-release-simulation/pre-production-release-simulation.mjs" --input-file "$preprod_input" > "$preprod_evidence" \
@@ -930,8 +927,8 @@ jobs:
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null \
             || fail "Core workers.dev or preview URLs changed after rollout."
 
-          bash "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh" \
-            || fail "Authenticated Founder BO context smoke through the real Team service binding failed."
+          # Founder performs manual product acceptance after independently authorized release.
+          # Automated authenticated BO E2E is diagnostic-only, not a release gate (PAP-817).
 
           main_final="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main before terminal PASS."
           node scripts/production-authority/release-candidate-authority.mjs verify \
