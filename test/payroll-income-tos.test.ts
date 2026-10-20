@@ -171,6 +171,34 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    .preview(ctx(),founder,center,period,otherId);
   expect(preview.warnings.length).toBeGreaterThan(0);
  });
+ it("reconciles a completed paid workday to BO preview",async()=>{
+  const assignment=await db.prepare("SELECT id FROM workforce_shift_assignments WHERE staff_member_id=? AND center_id=?")
+   .bind(otherId,center).first<{id:string}>();
+  expect(assignment?.id).toBeTruthy();
+  const session=createCanonicalId<"timekeeping_session">();
+  await db.prepare("INSERT INTO workforce_timekeeping_sessions("+
+   "id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at)"+
+   " VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)")
+   .bind(session,otherId,center,assignment!.id,"2026-10-20",
+    "2026-10-20T18:00:00+07:00",now,now).run();
+  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,"+
+   "close_mutation_id=?,updated_at=? WHERE id=?")
+   .bind("2026-10-20T21:00:00+07:00",createCanonicalId<"payroll_test_mutation">(),now,session).run();
+  await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+   "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
+   "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
+   " VALUES(?,?,?,25000,'VND',NULL,1,?,?,?,?,?)")
+   .bind(createCanonicalId<"staff_compensation">(),otherId,"2026-10-01",
+    createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+  const preview=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,otherId);
+  const result=await call(other,"GET",{centerId:center});
+  const row=(result.body as {data:{data:{amountMinor:number|null;standardMinor:number|null;paidMinutes:number|null;estimateAvailable:boolean}[]}}).data.data[0];
+  expect(preview.warnings).toEqual([]);
+  expect(row).toMatchObject({amountMinor:preview.amountMinor,
+   standardMinor:preview.days.reduce((sum,day)=>sum+(day.amountMinor??0),0),
+   paidMinutes:preview.days.reduce((sum,day)=>sum+(day.paidMinutes??0),0),estimateAvailable:true});
+ });
  it("never projects an archived period without immutable settlement",async()=>{
   await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
    .bind(period,center).run();
