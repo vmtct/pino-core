@@ -25,6 +25,6 @@ export async function dispatchTosMissionRead(env:Env,context:RequestContext,acce
  }
  const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50;
  const offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
- const filters={search:url.searchParams.get('search')??undefined,status:'ACTIVE' as const};
+ const filters={...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),status:'ACTIVE' as const};
  return {status:200,body:{data:await svc.list(context,limit,offset,filters)}};
 }

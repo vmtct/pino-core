@@ -26,7 +26,7 @@ export async function dispatchLearningMissionTransport(env:Env,context:RequestCo
  try{
   if(!detail&&method==='GET'){
    const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
-   return {status:200,body:{data:await service.list(context,limit,offset,{search:url.searchParams.get('search')??undefined,status:(url.searchParams.get('status')??undefined) as 'ACTIVE'|'INACTIVE'|undefined,level:url.searchParams.has('level')?Number(url.searchParams.get('level')):undefined,pathProgramId:url.searchParams.get('pathProgramId')??undefined})}};
+   return {status:200,body:{data:await service.list(context,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{})})}};
   }
   if(detail&&method==='GET'){const value=await service.get(context,detail);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
   if(!detail&&method==='POST'){
