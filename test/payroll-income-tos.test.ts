@@ -239,6 +239,21 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({amountMinor:null,estimateAvailable:false});
  });
+ it("resumes matching BO income when pending extra-time is rejected",async()=>{
+  const req=await db.prepare("SELECT id FROM payroll_extra_time_requests WHERE staff_member_id=? AND idempotency_key=?")
+   .bind(otherId,"pap809-pending-extra").first<{id:string}>();
+  expect(req?.id).toBeTruthy();
+  await db.prepare("INSERT INTO payroll_extra_time_decisions("+
+   "id,request_id,center_id,staff_member_id,work_date,decision,reason,idempotency_key,reviewed_by_user_id,reviewed_at)"+
+   " VALUES(?,?,?,?,?,'REJECTED',?,?,?,?)")
+   .bind(createCanonicalId<"payroll_extra_time_decision">(),req!.id,center,otherId,"2026-10-20",
+    "Not eligible for paid overtime","pap809-rejected-extra",founder.userId,now).run();
+  const preview=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,otherId);
+  const result=await call(other,"GET",{centerId:center});
+  expect((result.body as {data:{data:{amountMinor:number|null;extraTimeMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
+   .toMatchObject({amountMinor:preview.amountMinor,extraTimeMinor:0,estimateAvailable:true});
+ });
  it("never projects an archived period without immutable settlement",async()=>{
   await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
    .bind(period,center).run();
