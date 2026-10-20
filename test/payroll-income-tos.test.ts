@@ -72,12 +72,16 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    .rejects.toMatchObject({httpStatus:403});
   await expect(daily.getForOwnIncome(own,center,"invalid-date"))
    .rejects.toMatchObject({httpStatus:400});
+  await expect(daily.getForOwnIncome(own,createCanonicalId<"center">(),"2026-10-20"))
+   .rejects.toMatchObject({httpStatus:403});
  });
  it("self-only adjustment ledger rejects unlinked and foreign access",async()=>{
   const adjustments=new PayrollAdjustmentService(db,new AccessService(db));
   await expect(adjustments.listForOwnIncome({...own,staffMemberId:null},center,period))
    .rejects.toMatchObject({httpStatus:403});
   await expect(adjustments.listForOwnIncome(limited,center,period))
+   .rejects.toMatchObject({httpStatus:403});
+  await expect(adjustments.listForOwnIncome(own,createCanonicalId<"center">(),period))
    .rejects.toMatchObject({httpStatus:403});
   expect(await adjustments.listForOwnIncome(own,center,period))
    .toMatchObject({adjustments:[],totalMinor:0});
