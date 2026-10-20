@@ -28,6 +28,7 @@ import { dispatchWebCmsTransport } from "./web-cms-transport";
 import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exception-transport";
 import { dispatchWorkforceTimekeepingTransport } from "./workforce-timekeeping-transport";
 import { dispatchPayrollPeriodTransport } from "./payroll-period-transport";
+import { dispatchDailyPayrollTransport } from "./daily-payroll-transport";
 import { dispatchBoStudentVisitTransport } from "./student-visit-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
 import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transport";
@@ -157,6 +158,8 @@ async function executeBoWithPrincipal(
     if(studentVisits)return{status:studentVisits.status,body:studentVisits.body,requestId:context.requestId};
     const dutyException=await dispatchBoWorkforceDutyExceptionTransport(env,actorContext,access,principal,request);
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
+    const dailyPayroll=await dispatchDailyPayrollTransport(env,actorContext,access,principal,request);
+    if(dailyPayroll)return{status:dailyPayroll.status,body:dailyPayroll.body,requestId:context.requestId};
     const payrollPeriod=await dispatchPayrollPeriodTransport(env,actorContext,access,principal,request);
     if(payrollPeriod)return{status:payrollPeriod.status,body:payrollPeriod.body,requestId:context.requestId};
     const workforceTimekeeping=await dispatchWorkforceTimekeepingTransport(env,actorContext,access,principal,request);
