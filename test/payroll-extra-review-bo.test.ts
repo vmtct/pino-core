@@ -95,7 +95,7 @@ async function fixture(options?:{lock?:boolean;from?:string;to?:string}):Promise
         "finalize_idempotency_key,finalized_by_user_id,finalized_at)"+
         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(settlementId,periodId,centerId,staff,1,day,day,
-          JSON.stringify({source:"PAP-803 fixture",daily:[{workDate:day,amountMinor:62_500}],
+          JSON.stringify({source:"PAP-803 fixture",days:[{workDate:day,status:"READY",amountMinor:62_500}],
             adjustments:[],adjustmentsMinor:0,amountMinor:62_500}),
           62_500,"b".repeat(64),JSON.stringify(["PENDING_EXTRA_TIME_REQUEST"]),
           "pay803-lock-finalize-"+index,founder.userId,now),
