@@ -33,11 +33,11 @@ export interface PeriodStaffPage {
 }
 const union = [
  "SELECT staff_member_id FROM workforce_shift_assignments WHERE center_id=? AND work_date BETWEEN ? AND ?",
- "SELECT staff_member_id FROM workforce_timekeeping_sessions WHERE center_id=? AND work_date BETWEEN ? AND ?",
  "SELECT staff_member_id FROM payroll_daily_override_events WHERE center_id=? AND work_date BETWEEN ? AND ?",
  "SELECT staff_member_id FROM payroll_period_staff_adjustments WHERE center_id=? AND period_id=?",
+ "SELECT staff_member_id FROM payroll_extra_time_decisions WHERE center_id=? AND work_date BETWEEN ? AND ?",
  "SELECT staff_member_id FROM payroll_staff_settlements WHERE center_id=? AND period_id=?",
-].join(" UNION ");
+].join(" UNION ALL ");
 const MAX_STAFF = 1000;
 function buckets(): PeriodAmountBuckets {
  return {draftMinor: 0, finalizedMinor: 0, paidMinor: 0, pendingProvisionalMinor: 0,
@@ -68,10 +68,13 @@ export class PayrollPeriodRollupService {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50 ||
    !Number.isSafeInteger(offset) || offset < 0 || offset > 10000) invalid();
   const period = await new PayrollPeriodService(this.db, this.access, this.clock).get(principal, centerId, periodId);
-  const args = [centerId, period.startDate, period.endDate, centerId, period.startDate, period.endDate,
-   centerId, period.startDate, period.endDate, centerId, periodId, centerId, periodId];
+  // Timekeeping always references a shift assignment, so that source is already covered.
+  // Keep at most five compound SELECT terms for the D1 SQLite query limit.
+  const args = [centerId, period.startDate, period.endDate,
+   centerId, period.startDate, period.endDate, centerId, periodId,
+   centerId, period.startDate, period.endDate, centerId, periodId];
   // Deduplicate before pagination. A hard bound prevents silently truncated D1 .all() results.
-  const candidates = await this.db.prepare("SELECT staff_member_id FROM (" + union +
+  const candidates = await this.db.prepare("SELECT DISTINCT staff_member_id FROM (" + union +
    ") ORDER BY staff_member_id LIMIT ?").bind(...args, MAX_STAFF + 1).all<{staff_member_id: string}>();
   if (candidates.results.length > MAX_STAFF) conflict("PAYROLL_PERIOD_STAFF_LIMIT");
   const settlementService = new PayrollSettlementService(this.db, this.access, this.clock);
