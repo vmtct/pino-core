@@ -107,13 +107,17 @@ export class PinoriaTvSpatialConfigService {
       "SELECT v.id,v.payload_json FROM pinoria_tv_config_heads h JOIN pinoria_tv_config_versions v ON v.id=h.active_version_id WHERE h.scope_key=? AND h.config_kind='SPATIAL'"
     ).bind(scopeKey).first<{ id: string; payload_json: string }>();
     const centerKey = `CENTER:${centerId}`;
-    const scoped = await read(centerKey);
-    const selected = scoped ?? await read("DEFAULT");
-    if (!selected) return null;
-    let payload: unknown;
-    try { payload = JSON.parse(selected.payload_json); } catch { return null; }
-    const validated = validateHouseSpatialConfig(payload);
-    if (!validated.valid) return null;
-    return { configuration: validated.value, appliedVersion: selected.id, scope: scoped ? centerKey : "DEFAULT" };
+    // A corrupt/stale center override must not mask a valid published default.
+    // The consumer still owns last-known-good for a transport/D1 outage.
+    for (const scopeKey of [centerKey, "DEFAULT"]) {
+      const selected = await read(scopeKey);
+      if (!selected) continue;
+      let payload: unknown;
+      try { payload = JSON.parse(selected.payload_json); } catch { continue; }
+      const validated = validateHouseSpatialConfig(payload);
+      if (!validated.valid) continue;
+      return { configuration: validated.value, appliedVersion: selected.id, scope: scopeKey };
+    }
+    return null;
   }
 }

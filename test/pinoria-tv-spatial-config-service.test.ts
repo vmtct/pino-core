@@ -61,6 +61,27 @@ describe("PAP-664 durable TV config service", () => {
     await service.publish(overrideScope, override.revision, override.id, context());
     expect((await service.active(center))?.appliedVersion).toBe(override.id);
   });
+  it("falls back to published default if legacy center active payload fails validation", async () => {
+    const service = new PinoriaTvSpatialConfigService(env.DB);
+    const defaultScope = { kind: "DEFAULT" as const };
+    const revision = (await service.head(defaultScope))?.revision ?? 0;
+    const saved = await service.draft(defaultScope, revision, validConfig(), "founder", context());
+    await service.publish(defaultScope, saved.revision, saved.id, context());
+
+    const center = createCanonicalId<"center">();
+    const versionId = createCanonicalId<"pinoria_tv_config_version">();
+    const key = `CENTER:${center}`;
+    const now = new Date().toISOString();
+    // Model a legacy/imported invalid published payload: normal publish rejects it.
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO pinoria_tv_config_heads(scope_key,config_kind,revision,active_version_id,updated_at) VALUES(?,'SPATIAL',1,NULL,?)").bind(key, now),
+      env.DB.prepare("INSERT INTO pinoria_tv_config_versions(id,scope_key,config_kind,revision,payload_json,created_by,created_at) VALUES(?,?,'SPATIAL',1,'{}','legacy',?)").bind(versionId, key, now),
+    ]);
+    await env.DB.prepare("UPDATE pinoria_tv_config_heads SET active_version_id=? WHERE scope_key=?").bind(versionId, key).run();
+    const active = await service.active(center);
+    expect(active?.scope).toBe("DEFAULT");
+    expect(active?.appliedVersion).toBe(saved.id);
+  });
   it("reverts by repointing an old immutable revision, without mutating the original", async () => {
     const service = new PinoriaTvSpatialConfigService(env.DB);
     const scope = { kind: "CENTER" as const, centerId: createCanonicalId<"center">() };
