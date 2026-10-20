@@ -54,7 +54,7 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect(a.status).toBe(200);
   const data=(a.body as {data:{data:{periodId:string;amountMinor:number|null}[]}}).data.data;
   expect(data).toHaveLength(1);
-  expect(data[0]).toMatchObject({periodId:period,amountMinor:null});
+  expect(data[0]).toMatchObject({periodId:period,status:"DRAFT",amountMinor:null,estimateAvailable:false,standardMinor:null,extraTimeMinor:null,adjustmentsMinor:null,paidMinutes:null});
   expect(JSON.stringify(a.body)).not.toContain(otherId);
   expect((await call(own,"GET",{centerId:center,staffMemberId:otherId})).status).toBe(400);
   expect((await call(other,"GET",{centerId:center,staffMemberId:ownId})).status).toBe(400);
