@@ -63,6 +63,9 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     expect((await call(outsider,"POST",route,{centerId,...input},"no-access-100")).status).toBe(403);
     expect((await call(reader,"POST",route,{centerId,...input},"read-only-100")).status).toBe(403);
     expect((await call(manageOnly,"POST",route,{centerId,...input},"manage-only-100")).status).toBe(403);
+    expect((await call(manageOnly,"GET",url)).status).toBe(403);
+    expect((await call(reader,"PATCH",route+"/"+createCanonicalId<"payroll_period">(),
+      {centerId,...input,expectedVersion:1})).status).toBe(403);
   });
   it("requires idempotency key, validates inputs, creates a scoped manual period and audits",async()=>{
     expect((await call(founder,"POST",route,{centerId,...input})).status).toBe(400);
