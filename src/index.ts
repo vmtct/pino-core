@@ -12,6 +12,7 @@ import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-pres
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
 import {PinoriaTvReplayOutbox} from "./modules/pinoria/application/pinoria-tv-replay-outbox";
+import {PinoriaTvSpatialConfigService} from "./modules/pinoria/application/pinoria-tv-spatial-config-service";
 import {PinoriaOnboardingService} from "./modules/pinoria/application/pinoria-onboarding-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { DomainError } from "./platform/errors/domain-error";
@@ -221,6 +222,10 @@ export async function readTvRuntimePresentationStatus(db:D1Database,token:string
 }
 export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
+  async spatialConfig(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return {data:await new PinoriaTvSpatialConfigService(this.env.DB).active(this.pinoriaCenter(ctx))};
+  });}
   async snapshot(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     const centerId=this.pinoriaCenter(ctx);
