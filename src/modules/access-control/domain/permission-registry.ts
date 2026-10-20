@@ -35,6 +35,8 @@ export const PERMISSION_REGISTRY = [
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
+  permission("payroll.period.view", "payroll", "View payroll periods", "Read sensitive pay period definitions for an authorized Center.", "read", "BO", CENTER_SCOPES),
+  permission("payroll.period.manage", "payroll", "Manage payroll periods", "Create or update manual pay periods within an authorized Center; no settlement or payment authority.", "mutation", "BO", CENTER_SCOPES),
   permission("staff.timekeeping.view", "staff", "View staff timekeeping", "View canonical staff TimekeepingSession attendance within authorized Center scope.", "read", "BO", CENTER_SCOPES),
   permission("staff.timekeeping.correct", "staff", "Correct staff timekeeping", "Append bounded manager corrections or resolve missed checkout for canonical TimekeepingSession attendance within authorized Center scope.", "mutation", "BO", CENTER_SCOPES),
   permission("workforce.plan.edit", "workforce", "Edit workforce plans", "Edit workforce planning state within assigned scope.", "mutation", "BO", ALL_SCOPES),

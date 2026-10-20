@@ -1,0 +1,135 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
+import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
+
+type Raw = {status:number;body:unknown};
+const db=env.DB;
+let founder:AccessPrincipal,outsider:AccessPrincipal,reader:AccessPrincipal,manageOnly:AccessPrincipal;
+let centerId:CanonicalId<"center">;
+const route="workforce/payroll/periods";
+const input={name:"Kỳ 01–15/10",startDate:"2026-10-01",endDate:"2026-10-15"};
+let initialId="";
+function call(principal:AccessPrincipal,method:string,path=route,body?:unknown,idempotencyKey?:string):Promise<Raw> {
+  return executeBoAccessAsPrincipal(env,{method,path,body,...(idempotencyKey===undefined?{}:{idempotencyKey})},principal);
+}
+function data<T>(r:Raw):T { return (r.body as {data:T}).data; }
+describe("PAP-804 private BO manual Pay Period CRUD",()=>{
+  beforeAll(async()=>{
+    const ctx=createRequestContext("development");
+    const bootstrap=await ensureFounderBootstrap(db,ctx,"period-founder@pino.invalid");
+    founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",
+      externalSubject:"local-password:"+bootstrap.founderUserId,email:bootstrap.normalizedEmail};
+    await ensurePermissionRegistry(db,ctx);
+    centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
+    const now="2026-10-20T00:00:00.000Z";
+    const readerId=createCanonicalId<"access_user">(),outsiderId=createCanonicalId<"access_user">(),managerId=createCanonicalId<"access_user">();
+    for(const id of [readerId,outsiderId,managerId])
+      await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)")
+        .bind(id,now,now).run();
+    const access=new AccessService(db);
+    const readerRole=await access.createRole(ctx,founder,{
+      roleKey:"payroll-period-read-"+readerId.slice(-6),displayName:"Payroll read",
+      permissionKeys:["team.bo.access","payroll.period.view"],
+    });
+    const outsiderRole=await access.createRole(ctx,founder,{
+      roleKey:"payroll-period-no-read-"+outsiderId.slice(-6),displayName:"BO no Payroll",
+      permissionKeys:["team.bo.access"],
+    });
+    const managerRole=await access.createRole(ctx,founder,{
+      roleKey:"payroll-period-no-read-manage-"+managerId.slice(-6),displayName:"BO manage only",
+      permissionKeys:["team.bo.access","payroll.period.manage"],
+    });
+    await access.assignRole(ctx,founder,{userId:readerId,roleId:readerRole,scopeType:"CENTER",scopeId:centerId});
+    await access.assignRole(ctx,founder,{userId:outsiderId,roleId:outsiderRole,scopeType:"CENTER",scopeId:centerId});
+    await access.assignRole(ctx,founder,{userId:managerId,roleId:managerRole,scopeType:"CENTER",scopeId:centerId});
+    reader={userId:readerId,staffMemberId:null,externalProvider:"local_password",
+      externalSubject:"local-password:"+readerId,email:"period-reader@pino.invalid"};
+    outsider={userId:outsiderId,staffMemberId:null,externalProvider:"local_password",
+      externalSubject:"local-password:"+outsiderId,email:"period-outsider@pino.invalid"};
+    manageOnly={userId:managerId,staffMemberId:null,externalProvider:"local_password",
+      externalSubject:"local-password:"+managerId,email:"period-manage-only@pino.invalid"};
+  });
+  it("denies salary period reads and mutations without explicit payroll privileges",async()=>{
+    const url=route+"?centerId="+centerId;
+    expect((await call(outsider,"GET",url)).status).toBe(403);
+    expect((await call(outsider,"POST",route,{centerId,...input},"no-access-100")).status).toBe(403);
+    expect((await call(reader,"POST",route,{centerId,...input},"read-only-100")).status).toBe(403);
+    expect((await call(manageOnly,"POST",route,{centerId,...input},"manage-only-100")).status).toBe(403);
+  });
+  it("requires idempotency key, validates inputs, creates a scoped manual period and audits",async()=>{
+    expect((await call(founder,"POST",route,{centerId,...input})).status).toBe(400);
+    expect((await call(founder,"POST",route,{centerId,...input,startDate:"2026-02-30"},"bad-date-01")).status).toBe(400);
+    const created=await call(founder,"POST",route,{centerId,...input},"create-period-01");
+    expect(created.status).toBe(201);
+    const row=data<{id:string;status:string;version:number;dateLocked:boolean;startDate:string}>(created);
+    initialId=row.id;
+    expect(row).toMatchObject({status:"ACTIVE",version:1,dateLocked:false,startDate:input.startDate});
+    expect((await call(reader,"GET",route+"?centerId="+centerId)).status).toBe(200);
+    const page=data<{total:number;data:Array<{id:string}>}>(await call(founder,"GET",route+"?centerId="+centerId));
+    expect(page.total).toBe(1);expect(page.data[0]?.id).toBe(initialId);
+    const audit=await db.prepare("SELECT count(*) total FROM audit_events WHERE subject_id=? AND action='PAYROLL_PERIOD_CREATED'")
+      .bind(initialId).first<{total:number}>();
+    expect(audit?.total).toBe(1);
+  });
+  it("replays same create key exactly once; rejects reused key with different payload",async()=>{
+    const retry=await call(founder,"POST",route,{centerId,...input},"create-period-01");
+    expect(retry.status).toBe(201);
+    expect(data<{id:string}>(retry).id).toBe(initialId);
+    expect((await call(founder,"POST",route,{centerId,...input,name:"Other"},"create-period-01")).status).toBe(409);
+    const count=await db.prepare("SELECT count(*) total FROM payroll_periods WHERE center_id=?")
+      .bind(centerId).first<{total:number}>();
+    expect(count?.total).toBe(1);
+  });
+  it("blocks shared-inclusive-boundary overlaps, including archived historical ranges",async()=>{
+    expect((await call(founder,"POST",route,{centerId,name:"Overlap",startDate:"2026-10-15",endDate:"2026-10-31"},"overlap-date-01")).status).toBe(409);
+    const history=await call(founder,"POST",route,{centerId,name:"September",startDate:"2026-09-01",endDate:"2026-09-15"},"sept-history-01");
+    expect(history.status).toBe(201);
+    const historyId=data<{id:string}>(history).id;
+    await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=?").bind(historyId).run();
+    expect((await call(founder,"POST",route,{centerId,name:"Overlap archive",startDate:"2026-09-10",endDate:"2026-09-12"},"overlap-arch-01")).status).toBe(409);
+    expect((await call(founder,"PATCH",route+"/"+historyId,{centerId,name:"Should fail",startDate:"2026-09-01",endDate:"2026-09-15",expectedVersion:1})).status).toBe(409);
+  });
+  it("edits by expected version, rechecks overlap, audit, and stale CAS",async()=>{
+    const edit=await call(founder,"PATCH",route+"/"+initialId,{centerId,name:"Kỳ chỉnh",startDate:"2026-10-01",endDate:"2026-10-18",expectedVersion:1});
+    expect(edit.status).toBe(200);
+    expect(data<{version:number;endDate:string}>(edit)).toMatchObject({version:2,endDate:"2026-10-18"});
+    expect((await call(founder,"PATCH",route+"/"+initialId,{centerId,...input,expectedVersion:1})).status).toBe(409);
+    const audit=await db.prepare("SELECT count(*) total FROM audit_events WHERE subject_id=? AND action='PAYROLL_PERIOD_UPDATED'")
+      .bind(initialId).first<{total:number}>();
+    expect(audit?.total).toBe(1);
+  });
+  it("creates adjacent new period, lists period definitions sorted and reads detail",async()=>{
+    const r=await call(founder,"POST",route,{centerId,name:"Kỳ 19–31",startDate:"2026-10-19",endDate:"2026-10-31"},"adjacent-new-01");
+    expect(r.status).toBe(201);
+    const row=data<{id:string}>(r);
+    expect((await call(reader,"GET",route+"/"+row.id+"?centerId="+centerId)).status).toBe(200);
+    const result=data<{data:Array<{id:string}>;total:number}>(await call(reader,"GET",route+"?centerId="+centerId+"&limit=1"));
+    expect(result.data[0]?.id).toBe(row.id);
+    expect(result.total).toBe(3);
+    expect((await call(reader,"GET",route+"/"+initialId+"?centerId="+createCanonicalId<"center">())).status).toBe(403);
+    expect((await call(reader,"GET",route+"/"+createCanonicalId<"payroll_period">()+"?centerId="+centerId)).status).toBe(404);
+  });
+  it("locks dates at DB boundary after first settlement proof, but permits renaming",async()=>{
+    await db.prepare("INSERT INTO payroll_period_date_locks(period_id,first_settlement_id,locked_by_user_id,locked_at) VALUES(?,?,?,?)")
+      .bind(initialId,createCanonicalId<"payroll_settlement">(),founder.userId,"2026-10-20T00:00:00Z").run();
+    const locked=await call(founder,"GET",route+"/"+initialId+"?centerId="+centerId);
+    expect(data<{dateLocked:boolean}>(locked).dateLocked).toBe(true);
+    expect((await call(founder,"PATCH",route+"/"+initialId,{centerId,name:"Cannot",startDate:"2026-10-02",endDate:"2026-10-18",expectedVersion:2})).status).toBe(409);
+    await expect(db.prepare("UPDATE payroll_periods SET end_date=? WHERE id=?").bind("2026-10-17",initialId).run()).rejects.toThrow();
+    const rename=await call(founder,"PATCH",route+"/"+initialId,{centerId,name:"Locked but renamed",startDate:"2026-10-01",endDate:"2026-10-18",expectedVersion:2});
+    expect(rename.status).toBe(200);
+    expect(data<{version:number;dateLocked:boolean}>(rename)).toMatchObject({version:3,dateLocked:true});
+    const replayAfterEdit=await call(founder,"POST",route,{centerId,...input},"create-period-01");
+    expect(replayAfterEdit.status).toBe(201);
+    expect(data<{id:string;version:number}>(replayAfterEdit)).toMatchObject({id:initialId,version:3});
+    await expect(db.prepare("DELETE FROM payroll_periods WHERE id=?").bind(initialId).run()).rejects.toThrow();
+  });
+});
