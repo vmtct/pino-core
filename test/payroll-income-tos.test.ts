@@ -98,6 +98,17 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   const foreign=await call(other,"GET",{centerId:center});
   expect(JSON.stringify(foreign.body)).not.toContain("12500");
  });
+ it("isolates simultaneous adjustment totals for different staff in one period",async()=>{
+  await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
+   "(id,period_id,center_id,staff_member_id,amount_minor,reason,idempotency_key,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,?,?,?,?)")
+   .bind(createCanonicalId<"payroll_adjustment">(),period,center,otherId,9800,
+    "Separate staff bonus","pap809-test-other-bonus",other.userId,now).run();
+  const a=await call(own,"GET",{centerId:center});
+  const b=await call(other,"GET",{centerId:center});
+  expect((a.body as {data:{data:{amountMinor:number}[]}}).data.data[0].amountMinor).toBe(12500);
+  expect((b.body as {data:{data:{amountMinor:number}[]}}).data.data[0].amountMinor).toBe(9800);
+ });
  it("fails closed when draft adjustments would make payable earnings negative",async()=>{
   await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
    "(id,period_id,center_id,staff_member_id,amount_minor,reason,idempotency_key,created_by_user_id,created_at)"+
