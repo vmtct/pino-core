@@ -31,6 +31,7 @@ import { dispatchPayrollPeriodTransport } from "./payroll-period-transport";
 import { dispatchPayrollSettlementTransport } from "./payroll-settlement-transport";
 import { dispatchPayrollAdjustmentTransport } from "./payroll-adjustment-transport";
 import { dispatchDailyPayrollTransport } from "./daily-payroll-transport";
+import { dispatchBoExtraTimeReview } from "./payroll-extra-time-review-transport";
 import { dispatchBoStudentVisitTransport } from "./student-visit-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
 import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transport";
@@ -160,6 +161,8 @@ async function executeBoWithPrincipal(
     if(studentVisits)return{status:studentVisits.status,body:studentVisits.body,requestId:context.requestId};
     const dutyException=await dispatchBoWorkforceDutyExceptionTransport(env,actorContext,access,principal,request);
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
+    const extraTimeReview=await dispatchBoExtraTimeReview(env,actorContext,access,principal,request);
+    if(extraTimeReview)return{status:extraTimeReview.status,body:extraTimeReview.body,requestId:context.requestId};
     const dailyPayroll=await dispatchDailyPayrollTransport(env,actorContext,access,principal,request);
     if(dailyPayroll)return{status:dailyPayroll.status,body:dailyPayroll.body,requestId:context.requestId};
     const payrollAdjustment=await dispatchPayrollAdjustmentTransport(env,actorContext,access,principal,request);
