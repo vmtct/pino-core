@@ -171,7 +171,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
         queuedCount:queue.queued.length,hasMore:queue.hasMore,
         runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,
         rendererAcknowledged:false}},requestId:context.requestId};
-    }    if(method==="GET"&&path==="pinoria/presentations/queue"){
+    }
+    if(method==="GET"&&path==="pinoria/presentations/queue"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       await access.authorize(principal,"pinoria.presentation.view",{centerId});
       const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
