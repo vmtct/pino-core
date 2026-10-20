@@ -109,6 +109,10 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   const b=await call(other,"GET",{centerId:center});
   expect((a.body as {data:{data:{amountMinor:number}[]}}).data.data[0]!.amountMinor).toBe(12500);
   expect((b.body as {data:{data:{amountMinor:number}[]}}).data.data[0]!.amountMinor).toBe(9800);
+  const bo=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,otherId);
+  expect(bo.amountMinor).toBe(9800);
+  expect(bo.adjustmentsMinor).toBe(9800);
  });
  it("matches BO settlement preview on identical adjustment-only fixtures",async()=>{
   const bo=new PayrollSettlementService(db,new AccessService(db));
