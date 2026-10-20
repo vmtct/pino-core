@@ -12,6 +12,7 @@ import {ClassroomDiaryService} from "../../modules/participation/application/cla
 import {ExpectedRosterService} from "../../modules/participation/application/expected-roster-service";
 import {SessionFreeClassroomTodayService} from "../../modules/participation/application/session-free-classroom-today-service";
 import {ClassroomRosterInclusionService} from "../../modules/participation/application/classroom-roster-inclusion-service";
+import {SessionFreeBookingRequestService,type SessionFreeBookingBasis} from "../../modules/participation/application/session-free-booking-request-service";
 import {FirstAttendancePromotionService} from "../../modules/participation/application/first-attendance-promotion-service";
 import {ParticipationSettlementService} from "../../modules/participation/application/participation-settlement-service";
 import {SessionLearningOwnerService} from "../../modules/participation/application/session-learning-owner-service";
@@ -92,6 +93,37 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
       ...replay,centerId,runningClassId,localDate,studentProfileId,
       addedByUserId:principal.userId,
       reason:optionalString(body.reason),
+    }));
+  }
+
+  // PAP-814: Session-free booking *request* only, never a booked seat,
+  // actual attendance, Diary, subscription debit or materialized Session.
+  if((method==="GET"&&path==="classroom/booking-requests")
+    ||(method==="POST"&&path==="classroom/booking-requests"&&surface==="TOS")){
+    const centerId=id<"center">(body.centerId),
+      runningClassId=id<"running_class">(body.targetRunningClassId),
+      localDate=localDateValue(body.targetLocalDate);
+    const actual=await db.prepare("SELECT center_id,path_program_id FROM running_classes WHERE id=?")
+      .bind(runningClassId).first<{center_id:string;path_program_id:string}>();
+    if(!actual)notFound("Running Class");
+    const resource={
+      centerId:id<"center">(actual.center_id),
+      pathId:id<"path_program">(actual.path_program_id),
+      runningClassId,
+    };
+    await permit(access,principal,surface,
+      method==="POST"?"session.evidence.submit":"session.roster.view",resource);
+    if(centerId!==resource.centerId)notFound("Running Class in Center");
+    const service=new SessionFreeBookingRequestService(db);
+    if(method==="GET")return ok(await service.list(centerId,runningClassId,localDate));
+    const evidence=await replayEvidence(request,body);
+    return created(await service.request(context,{
+      ...evidence,centerId,studentProfileId:id<"student_profile">(body.studentProfileId),
+      targetRunningClassId:runningClassId,targetLocalDate:localDate,
+      sourceRunningClassId:optionalId<"running_class">(body.sourceRunningClassId),
+      sourceLocalDate:body.sourceLocalDate==null?null:localDateValue(body.sourceLocalDate),
+      basis:string(body.basis) as SessionFreeBookingBasis,
+      reason:string(body.reason),requestedByUserId:principal.userId,
     }));
   }
 
