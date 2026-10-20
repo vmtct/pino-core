@@ -29,6 +29,7 @@ import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exce
 import { dispatchWorkforceTimekeepingTransport } from "./workforce-timekeeping-transport";
 import { dispatchPayrollPeriodTransport } from "./payroll-period-transport";
 import { dispatchPayrollSettlementTransport } from "./payroll-settlement-transport";
+import { dispatchPayrollAdjustmentTransport } from "./payroll-adjustment-transport";
 import { dispatchDailyPayrollTransport } from "./daily-payroll-transport";
 import { dispatchBoStudentVisitTransport } from "./student-visit-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
@@ -161,6 +162,8 @@ async function executeBoWithPrincipal(
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
     const dailyPayroll=await dispatchDailyPayrollTransport(env,actorContext,access,principal,request);
     if(dailyPayroll)return{status:dailyPayroll.status,body:dailyPayroll.body,requestId:context.requestId};
+    const payrollAdjustment=await dispatchPayrollAdjustmentTransport(env,actorContext,access,principal,request);
+    if(payrollAdjustment)return{status:payrollAdjustment.status,body:payrollAdjustment.body,requestId:context.requestId};
     const payrollSettlement=await dispatchPayrollSettlementTransport(env,actorContext,access,principal,request);
     if(payrollSettlement)return{status:payrollSettlement.status,body:payrollSettlement.body,requestId:context.requestId};
     const payrollPeriod=await dispatchPayrollPeriodTransport(env,actorContext,access,principal,request);
