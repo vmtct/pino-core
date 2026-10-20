@@ -29,7 +29,7 @@ async function createStaff(label:string){
     " VALUES(?,?,'active',?,?)").bind(id,label,now,now).run();
   return id;
 }
-async function recordWork(staffId:string,checkOut:boolean){
+async function recordWork(staffId:string,checkOut:boolean,earlyStart=false){
   const shift=createCanonicalId<"shift_template">(),assignment=createCanonicalId<"shift_assignment">();
   await db.prepare("INSERT INTO workforce_shift_templates("+
     "id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at)"+
@@ -48,7 +48,7 @@ async function recordWork(staffId:string,checkOut:boolean){
   await db.prepare("INSERT INTO workforce_timekeeping_sessions("+
     "id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,"+
     "created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)")
-    .bind(session,staffId,centerId,assignment,day,day+"T18:00:00+07:00",now,now).run();
+    .bind(session,staffId,centerId,assignment,day,day+(earlyStart?"T17:45:00+07:00":"T18:00:00+07:00"),now,now).run();
   if(checkOut)
     await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,"+
       "close_mutation_id=?,updated_at=? WHERE id=?")
@@ -69,7 +69,7 @@ async function scopedUser(permissions:string[]):Promise<AccessPrincipal>{
     roleKey:"payroll807-"+id.slice(-8),displayName:"Payroll 807 scoped",
     permissionKeys:permissions
   });
-  await access.assignRole(ctx,founder,{userId:id,roleId:role,scopeType:"CENTER",scopeId:centerId as CanonicalId<"center">});
+  await access.assignRole(ctx,founder,{userId:id,roleId:role as CanonicalId<"access_role">,scopeType:"CENTER",scopeId:centerId as CanonicalId<"center">});
   return {userId:id,staffMemberId:null,externalProvider:"local_password",
     externalSubject:"local-password:"+id,email:"pay807-"+id.slice(-8)+"@pino.invalid"};
 }
@@ -87,7 +87,7 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     staffA=await createStaff("Payroll settlement A");
     staffB=await createStaff("Payroll settlement B");
     staffC=await createStaff("Payroll settlement pending");
-    await recordWork(staffA,true);await recordWork(staffB,true);await recordWork(staffC,false);
+    await recordWork(staffA,true);await recordWork(staffB,true,true);await recordWork(staffC,false);
     const p=await call(founder,"POST","workforce/payroll/periods",
       {centerId,name:"Kỳ ngày 20",startDate:day,endDate:day},"period-807-create");
     expect(p.status).toBe(201);
@@ -146,14 +146,31 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     expect(audit?.n).toBe(2);
   });
 
-  it("fails closed on stale preview and enforces one immutable settlement per Staff",async()=>{
-    const p=data<SettlementPreview>(await call(founder,"GET",previewPath(staffB)));
+  it("includes PAP-802 Pending exceptions in fingerprint and requires explicit acknowledgement",async()=>{
+    const before=data<SettlementPreview>(await call(founder,"GET",previewPath(staffB)));
+    const shift=await db.prepare("SELECT id FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date=?")
+      .bind(staffB,day).first<{id:string}>();
+    expect(shift?.id).toBeTruthy();
+    await db.prepare("INSERT INTO payroll_extra_time_requests("+
+      "id,center_id,staff_member_id,assignment_id,work_date,requested_start_at,requested_end_at,"+
+      "reason,created_by_user_id,created_at,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(createCanonicalId<"payroll_extra_time_request">(),centerId,staffB,shift!.id,day,
+        "2026-10-20T10:45:00.000Z","2026-10-20T11:00:00.000Z",
+        "Requested extra setup before scheduled shift",founder.userId,now,"pending-staff-b-807").run();
+    const pending=data<SettlementPreview>(await call(founder,"GET",previewPath(staffB)));
+    expect(pending.warnings).toContain("EXTRA_TIME_PENDING:"+day+":1");
+    expect(pending.sourceFingerprint).not.toBe(before.sourceFingerprint);
+    expect(pending.amountMinor).toBe(before.amountMinor); // Pending never adds wages.
     expect((await call(founder,"POST",finalizePath(staffB),
-      {centerId,expectedFingerprint:"e".repeat(64),acknowledgedWarnings:[]},"stale-preview-807")).status).toBe(409);
-    const r=await call(founder,"POST",finalizePath(staffB),
-      {centerId,expectedFingerprint:p.sourceFingerprint,acknowledgedWarnings:[]},"finalize-staff-b-807");
-    expect(r.status).toBe(201);
-    const row=data<Settlement>(r);
+      {centerId,expectedFingerprint:before.sourceFingerprint,acknowledgedWarnings:[]},"stale-preview-807")).status).toBe(409);
+    expect((await call(founder,"POST",finalizePath(staffB),
+      {centerId,expectedFingerprint:pending.sourceFingerprint,acknowledgedWarnings:[]},"unack-pending-807")).status).toBe(409);
+    const finalized=await call(founder,"POST",finalizePath(staffB),
+      {centerId,expectedFingerprint:pending.sourceFingerprint,acknowledgedWarnings:pending.warnings},
+      "finalize-staff-b-807");
+    expect(finalized.status).toBe(201);
+    const row=data<Settlement>(finalized);
+    expect(row.acknowledgedWarnings).toEqual(pending.warnings);
     await expect(db.prepare("UPDATE payroll_staff_settlements SET amount_minor=1 WHERE id=?")
       .bind(row.id).run()).rejects.toThrow(/PAYROLL_SETTLEMENT_IMMUTABLE/);
   });

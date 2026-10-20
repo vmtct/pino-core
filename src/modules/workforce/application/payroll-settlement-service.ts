@@ -101,6 +101,17 @@ export class PayrollSettlementService {
         sourceFingerprint:entry.sourceFingerprint,overrideVersion:entry.overrideVersion,
         overrideStale:entry.overrideStale,source:entry.source,base:entry.base,override:entry.override});
     }
+    // PAP-802 requests are only PENDING/WITHDRAWN until PAP-803 decision ledger ships.
+    // Never silently finalize a Staff with outstanding requested intervals: include each
+    // pending day/count in the fingerprint and require exact explicit acknowledgement.
+    const pending=await this.db.prepare(
+      "SELECT work_date,count(*) pending_count FROM payroll_extra_time_requests"+
+      " WHERE center_id=? AND staff_member_id=? AND status='PENDING'"+
+      " AND work_date BETWEEN ? AND ? GROUP BY work_date ORDER BY work_date"
+    ).bind(centerId,staffId,period.startDate,period.endDate)
+      .all<{work_date:string;pending_count:number}>();
+    for(const request of pending.results)
+      warnings.push("EXTRA_TIME_PENDING:"+request.work_date+":"+request.pending_count);
     const core={centerId,periodId,periodVersion:period.version,periodStartDate:period.startDate,
       periodEndDate:period.endDate,staffMemberId:staffId,days,amountMinor:total,
       warnings:[...new Set(warnings)].sort()};
