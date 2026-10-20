@@ -5,6 +5,7 @@ import { canonicalInstant, isoWeekday, type ProjectedOccurrence } from "../../de
 import { canonicalLocalDate } from "../../delivery/domain/calendar-exclusion";
 import { OccurrenceResolver } from "../../delivery/application/occurrence-resolver";
 import type { RunningClassId } from "../../delivery/domain/topology";
+import { ClassroomRosterInclusionService, type ClassroomRosterInclusion } from "./classroom-roster-inclusion-service";
 
 /** PAP-797: read-only recurring class view without materializing a Session. */
 export interface ClassroomTodayInput {
@@ -32,12 +33,25 @@ export interface ScheduledClassroomOccurrence {
   operationalName: string;
   occurrence: ProjectedOccurrence;
   expectedRoster: PlannedRosterLearner[];
+  manualRosterInclusions: ClassroomRosterInclusion[];
+  roster: ClassroomRosterMember[];
   rosterCoverage: ClassroomRosterCoverage;
+}
+/** One visible student, with expected and manual truth kept independent. */
+export interface ClassroomRosterMember {
+  studentProfileId: CanonicalId<"student_profile">;
+  studentDisplayName: string;
+  status: "CANDIDATE" | "CONFLICT";
+  planned: boolean;
+  includedManually: boolean;
+  expectedSources: PlannedRosterSource[];
+  inclusionId: CanonicalId<"classroom_roster_inclusion"> | null;
 }
 export interface SuppressedClassroomOccurrence {
   runningClassId: RunningClassId;
   operationalName: string;
   teachingContextKey: string;
+  pathProgramId: CanonicalId<"path_program">;
   status: "EXCLUDED" | "NO_OCCURRENCE";
   exclusionIds: string[];
 }
@@ -102,15 +116,49 @@ export class SessionFreeClassroomTodayService {
       if (occurrence.status !== "PROJECTED") {
         suppressed.push({
           runningClassId, operationalName: row.operational_name, teachingContextKey,
+          pathProgramId: occurrence.pathProgramId,
           status: occurrence.status,
           exclusionIds: occurrence.matchingExclusions.map(item => item.id),
         });
         continue;
       }
+      const expectedRoster = await this.expectedRoster(
+        runningClassId, localDate, occurrence.pathProgramId,
+      );
+      const manualRosterInclusions = await new ClassroomRosterInclusionService(this.db)
+        .list(runningClassId, localDate);
+      const members = new Map<string, ClassroomRosterMember>();
+      for (const learner of expectedRoster) {
+        members.set(learner.studentProfileId, {
+          studentProfileId: learner.studentProfileId,
+          studentDisplayName: learner.studentDisplayName,
+          status: learner.status,
+          planned: true,
+          includedManually: false,
+          expectedSources: learner.sources,
+          inclusionId: null,
+        });
+      }
+      for (const inclusion of manualRosterInclusions) {
+        const prior = members.get(inclusion.studentProfileId);
+        members.set(inclusion.studentProfileId, prior ? {
+          ...prior, includedManually: true, inclusionId: inclusion.id,
+        } : {
+          studentProfileId: inclusion.studentProfileId,
+          studentDisplayName: inclusion.studentDisplayName,
+          status: "CANDIDATE",
+          planned: false,
+          includedManually: true,
+          expectedSources: [],
+          inclusionId: inclusion.id,
+        });
+      }
       occurrences.push({
         teachingContextKey, runningClassId, operationalName: row.operational_name,
-        occurrence,
-        expectedRoster: await this.expectedRoster(runningClassId, localDate, occurrence.pathProgramId),
+        occurrence, expectedRoster, manualRosterInclusions,
+        roster: [...members.values()].sort((a,b) =>
+          a.studentDisplayName.localeCompare(b.studentDisplayName, "vi")
+          || a.studentProfileId.localeCompare(b.studentProfileId)),
         rosterCoverage: "ENROLLMENTS_AND_GRACE_ONLY",
       });
     }
