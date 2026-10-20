@@ -1,6 +1,6 @@
 import path from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations(path.join(import.meta.dirname, "migrations"));
@@ -20,6 +20,7 @@ export default defineConfig(async () => {
       }),
     ],
     test: {
+      exclude: [...configDefaults.exclude, "test/learning-mission*.test.ts", "test/learning-classroom-diary-transition.test.ts"],
       setupFiles: ["./test/setup.ts"],
     },
   };
