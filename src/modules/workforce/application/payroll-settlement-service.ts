@@ -10,6 +10,7 @@ import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canon
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { DailyPayrollService, type DailyPayrollRow } from "./daily-payroll-service";
 import { PayrollPeriodService } from "./payroll-period-service";
+import { PayrollAdjustmentService, type PayrollAdjustment } from "./payroll-adjustment-service";
 import { isCalendarDate } from "../domain/payroll-period";
 
 type StaffId = CanonicalId<"staff_member">;
@@ -39,7 +40,8 @@ export interface SettlementDay {
 export interface SettlementPreview {
   centerId:CenterId;periodId:PeriodId;periodVersion:number;
   periodStartDate:string;periodEndDate:string;staffMemberId:StaffId;
-  days:SettlementDay[];amountMinor:number;warnings:string[];sourceFingerprint:string;
+  days:SettlementDay[];adjustments:PayrollAdjustment[];adjustmentsMinor:number;
+  amountMinor:number;warnings:string[];sourceFingerprint:string;
 }
 export interface Settlement {
   id:SettlementId;periodId:PeriodId;centerId:CenterId;staffMemberId:StaffId;
@@ -82,7 +84,9 @@ export class PayrollSettlementService {
     ).bind(centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate).all<{work_date:string}>();
-    if(!sources.results.length)conflict("PAYROLL_SETTLEMENT_NO_SOURCE");
+    const adjustmentLedger=await new PayrollAdjustmentService(this.db,this.access,this.clock)
+      .list(principal,centerId,periodId,staffId);
+    if(!sources.results.length&&!adjustmentLedger.adjustments.length)conflict("PAYROLL_SETTLEMENT_NO_SOURCE");
     const daily=new DailyPayrollService(this.db,this.access,this.clock);
     const days:SettlementDay[]=[],warnings:string[]=[];
     let total=0;
@@ -112,8 +116,13 @@ export class PayrollSettlementService {
       .all<{work_date:string;pending_count:number}>();
     for(const request of pending.results)
       warnings.push("EXTRA_TIME_PENDING:"+request.work_date+":"+request.pending_count);
+    const amountMinor=total+adjustmentLedger.totalMinor;
+    if(!Number.isSafeInteger(amountMinor)||amountMinor<0||amountMinor>MAX_AMOUNT)
+      conflict("PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW");
     const core={centerId,periodId,periodVersion:period.version,periodStartDate:period.startDate,
-      periodEndDate:period.endDate,staffMemberId:staffId,days,amountMinor:total,
+      periodEndDate:period.endDate,staffMemberId:staffId,days,
+      adjustments:adjustmentLedger.adjustments,adjustmentsMinor:adjustmentLedger.totalMinor,
+      amountMinor,
       warnings:[...new Set(warnings)].sort()};
     const sourceFingerprint=await sha256(JSON.stringify(core));
     return {...core,sourceFingerprint};
@@ -236,8 +245,10 @@ export class PayrollSettlementService {
       "SELECT staff_member_id FROM workforce_shift_assignments WHERE center_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT staff_member_id FROM workforce_timekeeping_sessions WHERE center_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT staff_member_id FROM payroll_daily_override_events WHERE center_id=? AND work_date BETWEEN ? AND ?"+
+      " UNION SELECT staff_member_id FROM payroll_period_staff_adjustments WHERE center_id=? AND period_id=?"+
       ")").bind(centerId,period.startDate,period.endDate,
-        centerId,period.startDate,period.endDate,centerId,period.startDate,period.endDate)
+        centerId,period.startDate,period.endDate,centerId,period.startDate,period.endDate,
+        centerId,periodId)
       .first<{n:number}>();
     const settlements=rows.results.map(project);
     const count=settlements.length,paid=settlements.filter(x=>x.status==="PAID").length,eligibleCount=eligible?.n??0;
