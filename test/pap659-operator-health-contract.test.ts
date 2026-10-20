@@ -1,6 +1,7 @@
 import {readFileSync} from "node:fs";
+import {resolve} from "node:path";
 import {describe,expect,it} from "vitest";
-const source=readFileSync(new URL("../src/transport/tos/tos-transport.ts",import.meta.url),"utf8");
+const source=readFileSync(resolve(process.cwd(),"src/transport/tos/tos-transport.ts"),"utf8");
 const start=source.indexOf('path==="pinoria/presentations/operator-health"');
 const end=source.indexOf('path==="pinoria/presentations/queue"',start);
 const handler=source.slice(start,end);
