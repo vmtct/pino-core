@@ -13,6 +13,7 @@ export default tseslint.config(
       "eslint.config.js",
       "scripts/**",
       "ops/**/*.mjs",
+      "migrations/verify_0117_mission_local.mjs",
       "ops/pap672-*.cjs",
     "ops/pap675-*.cjs",
       "tools/codex-control-plane-runner/**/*.mjs",
