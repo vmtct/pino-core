@@ -4,7 +4,7 @@ import {describe,it} from "node:test";
 import assert from "node:assert/strict";
 import {PinoriaTvReplayOutbox} from "../src/modules/pinoria/application/pinoria-tv-replay-outbox";
 
-/** Execute REAL outbox SQL against SQLite and migration 0134, not only D1 mocks. */
+/** Execute REAL outbox SQL against SQLite and migration 0136, not only D1 mocks. */
 function fixture(){
   const sql=new DatabaseSync(":memory:");
   sql.exec(`PRAGMA foreign_keys=ON;
@@ -15,7 +15,7 @@ function fixture(){
     CREATE TABLE pinoria_tv_presentation_events(id TEXT PRIMARY KEY,center_id TEXT,claimed_at TEXT,completed_at TEXT);
     CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT CHECK(json_valid(result_json)),completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));
   `);
-  sql.exec(readFileSync(new URL("../migrations/0134_pinoria_tv_replay_commands.sql",import.meta.url),"utf8"));
+  sql.exec(readFileSync(new URL("../migrations/0136_pinoria_tv_replay_commands.sql",import.meta.url),"utf8"));
   const now=new Date().toISOString();
   sql.prepare("INSERT INTO centers VALUES (?)").run("center");
   sql.prepare("INSERT INTO display_definitions VALUES (?,?,?,?,?)").run("display","ACTIVE","PINORIA_HOUSE","CENTER","center");
