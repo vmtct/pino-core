@@ -219,6 +219,26 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    standardMinor:preview.days.reduce((sum,day)=>sum+(day.amountMinor??0),0),
    paidMinutes:preview.days.reduce((sum,day)=>sum+(day.paidMinutes??0),0),estimateAvailable:true});
  });
+ it("withholds a draft estimate while extra-time awaits BO decision",async()=>{
+  const assignment=await db.prepare("SELECT id FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date='2026-10-20'")
+   .bind(otherId).first<{id:string}>();
+  expect(assignment?.id).toBeTruthy();
+  const previewBefore=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,otherId);
+  await db.prepare("INSERT INTO payroll_extra_time_requests("+
+   "id,center_id,staff_member_id,assignment_id,work_date,requested_start_at,requested_end_at,"+
+   "reason,created_by_user_id,created_at,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+   .bind(createCanonicalId<"payroll_extra_time_request">(),center,otherId,assignment!.id,"2026-10-20",
+    "2026-10-20T11:00:00.000Z","2026-10-20T11:15:00.000Z",
+    "Extra setup time awaiting manager decision",other.userId,now,"pap809-pending-extra").run();
+  const previewAfter=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,otherId);
+  expect(previewAfter.amountMinor).toBe(previewBefore.amountMinor);
+  expect(previewAfter.warnings).toContain("EXTRA_TIME_PENDING:2026-10-20:1");
+  const result=await call(other,"GET",{centerId:center});
+  expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
+   .toMatchObject({amountMinor:null,estimateAvailable:false});
+ });
  it("never projects an archived period without immutable settlement",async()=>{
   await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
    .bind(period,center).run();
