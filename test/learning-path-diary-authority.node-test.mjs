@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {TosPathDiaryAuthority} from '../src/modules/learning-mission/application/tos-path-diary-authority.ts';
+const id='018dfafb-8840-7a22-a95f-785cc68d4f01',center='018dfafb-8840-7a22-a95f-785cc68d4f02',
+ path='018dfafb-8840-7a22-a95f-785cc68d4f03',student='018dfafb-8840-7a22-a95f-785cc68d4f04',
+ user='018dfafb-8840-7a22-a95f-785cc68d4f05',staff='018dfafb-8840-7a22-a95f-785cc68d4f06',
+ mission='018dfafb-8840-7a22-a95f-785cc68d4f07',prior='018dfafb-8840-7a22-a95f-785cc68d4f08';
+function setup(){
+ const sqlite=new DatabaseSync(':memory:');
+ sqlite.exec(readFileSync(new URL('../migrations/0127_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
+ sqlite.exec('CREATE TABLE running_classes(id TEXT,center_id TEXT,path_program_id TEXT,status TEXT);CREATE TABLE learning_missions(id TEXT,code TEXT,name TEXT,status TEXT,path_program_id TEXT,path_key_snapshot TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT);');
+ sqlite.prepare('INSERT INTO running_classes VALUES(?,?,?,?)').run(id,center,path,'ACTIVE');
+ sqlite.prepare('INSERT INTO learning_missions VALUES(?,?,?,?,?,?,?,?)').run(mission,'ART-01','Drawing','ACTIVE',path,null,null,null);
+ class Stmt{
+  constructor(sql,args=[]){this.sql=sql;this.args=args;}
+  bind(...args){return new Stmt(this.sql,args);}
+  first(){return Promise.resolve(sqlite.prepare(this.sql).get(...this.args)??null);}
+ }
+ const db={prepare:sql=>new Stmt(sql)};
+ let studentInRoster=true,permissions=true,projectionActive=true;
+ const permLog=[];
+ const access={
+  authorizeSurface:async()=>{if(!permissions)throw new Error('FORBIDDEN')},
+  authorize:async(_principal,permission,resource)=>{permLog.push({permission,resource});if(!permissions)throw new Error('FORBIDDEN')},
+ };
+ const projector={projectDay:async()=>({
+  occurrences:projectionActive?[{runningClassId:id,teachingContextKey:id+':2026-10-20',
+   roster:studentInRoster?[{studentProfileId:student}]:[]}]:[],
+ })};
+ const principal={userId:user,staffMemberId:staff,externalProvider:'staff_pin',externalSubject:'test',email:'staff@local.invalid'};
+ const ctx={actor:{actorType:'user',actorId:user},environment:'development',requestId:'r1'};
+ const scope={centerId:center,studentId:student,teachingContextKey:id+':2026-10-20',pathKey:path,runningClassId:id};
+ const auth=new TosPathDiaryAuthority(db,access,principal,projector,()=>new Date('2026-10-20T05:00:00Z'));
+ return {sqlite,ctx,scope,auth,principal,permLog,disable:()=>{permissions=false},
+  removeRoster:()=>{studentInRoster=false},cancel:()=>{projectionActive=false}};
+}
+test('verified roster/class scope authorizes exact TOS resource and not client global flag',async()=>{
+ const x=setup();await x.auth.authorize(x.ctx,'WRITE',x.scope);
+ assert.equal(x.permLog[0].permission,'session.evidence.submit');
+ assert.equal(x.permLog[0].resource.centerId,center);
+ assert.equal(x.permLog[0].resource.pathId,path);
+ assert.equal(x.permLog[0].resource.runningClassId,id);
+ await x.auth.authorize(x.ctx,'READ',x.scope);
+ assert.equal(x.permLog[1].permission,'session.roster.view');
+ x.sqlite.close();
+});
+test('forged Center/Path/occurrence and unsupported classroom fail closed',async()=>{
+ const x=setup();
+ await assert.rejects(x.auth.authorize(x.ctx,'WRITE',{...x.scope,pathKey:prior}),/DIARY_CONTEXT_SCOPE_MISMATCH/);
+ await assert.rejects(x.auth.authorize(x.ctx,'WRITE',{...x.scope,centerId:prior}),/DIARY_CONTEXT_SCOPE_MISMATCH/);
+ await assert.rejects(x.auth.authorize(x.ctx,'WRITE',{...x.scope,teachingContextKey:id+':2026-10-21'}),/DIARY_OCCURRENCE_NOT_PROJECTED/);
+ x.cancel();
+ await assert.rejects(x.auth.authorize(x.ctx,'WRITE',x.scope),/DIARY_OCCURRENCE_NOT_PROJECTED/);
+ x.sqlite.close();
+});
+test('must be assigned roster member and authorized staff identity',async()=>{
+ const x=setup();x.removeRoster();
+ await assert.rejects(x.auth.authorize(x.ctx,'WRITE',x.scope),/DIARY_STUDENT_NOT_IN_ROSTER/);
+ const y=setup();y.disable();
+ await assert.rejects(y.auth.authorize(y.ctx,'WRITE',y.scope),/FORBIDDEN/);
+ await assert.rejects(y.auth.authorize({...y.ctx,actor:{actorType:'user',actorId:prior}},'WRITE',y.scope),/DIARY_TOS_ACTOR_REQUIRED/);
+ x.sqlite.close();y.sqlite.close();
+});
+test('catalog Mission must be active, Path-matching, and fresh server snapshot',async()=>{
+ const x=setup();const selected={id:'local-entry',missionId:mission,code:'ART-01',name:'Drawing'};
+ assert.deepEqual(await x.auth.resolveMission(x.ctx,x.scope,selected),selected);
+ await assert.rejects(x.auth.resolveMission(x.ctx,x.scope,{...selected,name:'Forged'}),/DIARY_MISSION_SNAPSHOT_STALE/);
+ x.sqlite.prepare("UPDATE learning_missions SET path_program_id=? WHERE id=?").run(prior,mission);
+ await assert.rejects(x.auth.resolveMission(x.ctx,x.scope,selected),/DIARY_MISSION_WRONG_PATH/);
+ x.sqlite.prepare("UPDATE learning_missions SET path_program_id=?,status='INACTIVE' WHERE id=?").run(path,mission);
+ await assert.rejects(x.auth.resolveMission(x.ctx,x.scope,selected),/DIARY_MISSION_NOT_ACTIVE/);
+ x.sqlite.close();
+});
+test('catalog prerequisite requires persisted completed Mission for same learner and Path',async()=>{
+ const x=setup();
+ x.sqlite.prepare('UPDATE learning_missions SET prerequisite_mission_id=?,prerequisite_code_snapshot=? WHERE id=?').run(prior,'ART-00',mission);
+ const selected={id:'local-entry',missionId:mission,code:'ART-01',name:'Drawing'};
+ await assert.rejects(x.auth.resolveMission(x.ctx,x.scope,selected),/DIARY_MISSION_PREREQUISITE_UNMET/);
+ x.sqlite.prepare('INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+  .run('diary-1',center,student,id+':2026-10-13',path,'now',user,'now','now');
+ x.sqlite.prepare('INSERT INTO learning_path_diary_missions(id,diary_id,mission_id,mission_code_snapshot,mission_name_snapshot,ordinal,completed,outcome_saved_at,outcome_saved_by_user_id,assigned_at,assigned_by_user_id) VALUES(?,?,?,?,?,1,1,?,?,?,?)')
+  .run('entry-1','diary-1',prior,'ART-00','Previous','now',user,'now',user);
+ assert.deepEqual(await x.auth.resolveMission(x.ctx,x.scope,selected),selected);
+ x.sqlite.close();
+});
+test('Close rejects absence of server-confirmed private media until audited R2 integration',async()=>{
+ const x=setup();
+ assert.equal(await x.auth.countConfirmedEvidence(x.ctx,'diary-1',x.scope),0);
+ x.sqlite.close();
+});
+
+test('canonical lowercase Path survives a full Diary register/read authorization roundtrip',async()=>{
+ const x=setup();
+ const {registerPathDiary}=await import('../src/modules/learning-mission/domain/path-diary.ts');
+ const item=registerPathDiary({id:'new-diary',studentId:student,
+   teachingContextKey:x.scope.teachingContextKey,pathKey:path.toUpperCase(),
+   mission:{id:'entry1',missionId:mission,code:'ART-01',name:'Drawing'}});
+ assert.equal(item.pathKey,path);
+ await x.auth.authorize(x.ctx,'READ',{...x.scope,pathKey:item.pathKey});
+ x.sqlite.close();
+});

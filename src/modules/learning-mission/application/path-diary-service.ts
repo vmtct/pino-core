@@ -25,6 +25,7 @@ export interface DiaryAccess {
  authorize(ctx:RequestContext,verb:'READ'|'WRITE',scope:DiaryScope):Promise<void>;
  /** MUST count authenticated, confirmed private-R2 references; never trust the client. */
  countConfirmedEvidence(ctx:RequestContext,diaryId:string,scope:DiaryScope):Promise<number>;
+ resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NewPathDiary['mission']):Promise<NewPathDiary['mission']>;
 }
 export interface DiaryCommand {idempotencyKeyHash:string;requestFingerprint:string}
 export interface DiaryRegister extends DiaryCommand,DiaryScope {mission:NewPathDiary['mission']}
@@ -96,7 +97,8 @@ export class PathDiaryService {
   const key='learning.path_diary.register';
   const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,input.centerId);
   const id=createCanonicalId<'learning_path_diary'>(),childId=createCanonicalId<'learning_path_diary_mission'>();
-  const item=registerPathDiary({...input,id,mission:{...input.mission,id:childId}});const mission=item.missions[0]!;
+  const verifiedMission=await this.auth.resolveMission(ctx,input,input.mission);
+  const item=registerPathDiary({...input,id,mission:{...verifiedMission,id:childId}});const mission=item.missions[0]!;
   const at=this.clock().toISOString();
   return this.write(ctx,id,input.centerId,key,input,[
    this.db.prepare('INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,running_class_id,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
@@ -132,10 +134,11 @@ export class PathDiaryService {
  }
  async append(ctx:RequestContext,id:string,centerId:string,input:DiaryAppend):Promise<PathDiary> {
   actor(ctx);validateReplay(input);
-  const {diary}=await this.current(ctx,id,centerId);const key='learning.path_diary.append';
+  const {diary,row}=await this.current(ctx,id,centerId);const key='learning.path_diary.append';
   const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,centerId);
+  const verifiedMission=await this.auth.resolveMission(ctx,scopeOf(row),input.mission);
   const entryId=createCanonicalId<'learning_path_diary_mission'>();
-  const next=appendPathMission(diary,input.expectedVersion,{...input.mission,id:entryId});
+  const next=appendPathMission(diary,input.expectedVersion,{...verifiedMission,id:entryId});
   const mission=next.missions.at(-1)!,at=this.clock().toISOString(),by=actor(ctx);
   return this.write(ctx,id,centerId,key,input,[
    this.db.prepare("UPDATE learning_path_diaries SET version=version+1,updated_at=? WHERE id=? AND center_id=? AND status='REGISTERED' AND version=?").bind(at,id,centerId,diary.version),

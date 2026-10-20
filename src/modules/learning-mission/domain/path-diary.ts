@@ -58,14 +58,14 @@ export function pathDiaryIdentity(input: Pick<NewPathDiary,'studentId'|'teaching
   return JSON.stringify([
     required(input.studentId, 'STUDENT_REQUIRED'),
     required(input.teachingContextKey, 'TEACHING_CONTEXT_REQUIRED'),
-    required(input.pathKey, 'PATH_REQUIRED').toUpperCase(),
+    required(input.pathKey, 'PATH_REQUIRED').toLowerCase(),
   ]);
 }
 export function registerPathDiary(input: NewPathDiary): PathDiary {
   pathDiaryIdentity(input);
   return {
     id: required(input.id,'DIARY_ID_REQUIRED'), studentId: input.studentId.trim(),
-    teachingContextKey: input.teachingContextKey.trim(), pathKey: input.pathKey.trim().toUpperCase(),
+    teachingContextKey: input.teachingContextKey.trim(), pathKey: input.pathKey.trim().toLowerCase(),
     status:'REGISTERED',missions:[normalizedMission(input.mission)],interest:null,notes:null,
     difficulty:null,draftSavedVersion:null,version:1,
   };

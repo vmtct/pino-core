@@ -27,6 +27,7 @@ function setup(){
   actor:{actorType:'user',actorId:'teacher-01',subject:'local-test'}};
  let deny=false,evidence=0;
  const access={authorize:async()=>{if(deny)throw new Error('FORBIDDEN')},
+  resolveMission:async(_ctx,_scope,selection)=>selection,
   countConfirmedEvidence:async()=>evidence};
  const svc=new PathDiaryService(db,access,()=>new Date('2026-10-20T05:00:00.000Z'));
  let idx=0;
