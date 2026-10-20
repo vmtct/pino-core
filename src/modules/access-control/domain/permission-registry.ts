@@ -72,6 +72,7 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.availability.submit", "workforce", "Submit availability", "Submit own workforce availability.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.preference.submit", "workforce", "Submit preference", "Submit own workforce preferences.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.absence.report", "workforce", "Report absence", "Report own workforce absence.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("payroll.income.view_own", "payroll", "View own income", "Read only the authenticated Staff own pay-period income and immutable settlement history for an authorized Center.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("payroll.extra_time.view_own", "payroll", "View own extra-time requests", "Read only the authenticated Staff extra-time request history for authorized Center.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("payroll.extra_time.request", "payroll", "Request extra paid time", "Create a reasoned extra-time request for one authenticated Staff shift; no salary is added automatically.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.support.request", "workforce", "Request workforce support", "Request support for own workforce context.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),

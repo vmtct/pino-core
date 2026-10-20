@@ -57,6 +57,19 @@ describe("PAP-800 daily salary rounding and source safety",()=>{
     const rounded=calc({sessions:two,hourlyRate:{id:"comp",effectiveFrom:date,version:1,amountMinor:1002}});
     expect(rounded).toMatchObject({paidMinutes:30,amountMinor:501});
   });
+  it("exhaustively rounds minute-boundary arrivals and departures without overpayment",()=>{
+    // Independent oracle: 18:00-21:00 scheduled, late ceil 15', early floor 15'.
+    const stamp=(minutes:number)=>`${String(18+Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;
+    for(let arrival=0;arrival<=180;arrival++){
+      for(let departure=arrival+1;departure<=180;departure++){
+        const expected=Math.max(0,Math.floor(departure/15)*15-Math.ceil(arrival/15)*15);
+        const result=calc({sessions:[presence(stamp(arrival),stamp(departure))]});
+        expect(result.status).toBe("READY");
+        expect(result.paidMinutes).toBe(expected);
+        expect(result.amountMinor).toBe(Math.floor((expected*25_000+30)/60));
+      }
+    }
+  });
   it("OPEN attendance remains pending even with previous closed session",()=>{
     expect(calc({sessions:[presence("18:00","19:00","a"),presence("19:00",null,"b")]}))
       .toMatchObject({status:"PENDING_CHECKOUT",amountMinor:null,paidMinutes:null});
