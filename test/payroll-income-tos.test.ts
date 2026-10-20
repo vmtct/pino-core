@@ -109,6 +109,16 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((a.body as {data:{data:{amountMinor:number}[]}}).data.data[0].amountMinor).toBe(12500);
   expect((b.body as {data:{data:{amountMinor:number}[]}}).data.data[0].amountMinor).toBe(9800);
  });
+ it("treats an exactly zero DRAFT balance as a valid estimate",async()=>{
+  await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
+   "(id,period_id,center_id,staff_member_id,amount_minor,reason,idempotency_key,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,?,?,?,?)")
+   .bind(createCanonicalId<"payroll_adjustment">(),period,center,ownId,-12500,
+    "Offsetting correction","pap809-test-zero",own.userId,now).run();
+  const result=await call(own,"GET",{centerId:center});
+  expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
+   .toMatchObject({amountMinor:0,estimateAvailable:true});
+ });
  it("fails closed when draft adjustments would make payable earnings negative",async()=>{
   await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
    "(id,period_id,center_id,staff_member_id,amount_minor,reason,idempotency_key,created_by_user_id,created_at)"+
