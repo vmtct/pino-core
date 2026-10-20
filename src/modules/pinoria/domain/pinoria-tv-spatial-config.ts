@@ -108,8 +108,8 @@ export function validateHouseSpatialConfig(input: unknown): SpatialValidation {
     };
     own(pathOwner, raw.pathCodes, "PATH"); own(spaceOwner, raw.learningSpaceCodes, "SPACE");
     areas.push({ id: raw.id, laneIds: [...raw.laneIds], bounds: { x: raw.bounds.x, y: raw.bounds.y, width: raw.bounds.width, height: raw.bounds.height },
-      ...(raw.pathCodes !== undefined ? { pathCodes: raw.pathCodes as string[] } : {}),
-      ...(raw.learningSpaceCodes !== undefined ? { learningSpaceCodes: raw.learningSpaceCodes as string[] } : {}) });
+      ...(raw.pathCodes !== undefined ? { pathCodes: raw.pathCodes } : {}),
+      ...(raw.learningSpaceCodes !== undefined ? { learningSpaceCodes: raw.learningSpaceCodes } : {}) });
   }
   const pinIds = new Set<string>();
   if (input.emergencePins.length > 200) bad("emergencePins", "TOO_MANY_PINS");
