@@ -141,6 +141,9 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   const result=await call(own,"GET",{centerId:center});
   expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({amountMinor:null,estimateAvailable:false});
+  await expect(new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,ownId))
+   .rejects.toMatchObject({httpStatus:409});
  });
  it("never projects an archived period without immutable settlement",async()=>{
   await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
