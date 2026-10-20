@@ -1,0 +1,38 @@
+# PAP-724 V18b Core — isolated DEV save boundary (2026-10-20)
+
+Status: IN PROGRESS, SOURCE CHECKPOINT ONLY. NOT REVIEW / PR-READY / MERGED.
+
+## Authority, ownership and preserved source
+- Founder V18b UI acceptance PAP-727 #13970 / PAP-728 #13969.
+- PAP-512 front-of-description FC1 DO-NOT-PICK fence and comment #14101.
+- External DEV owner for PAP-724/PAP-728/PAP-753 until explicit Review handoff; FC1 solely merges afterward.
+- Worktree: D:\pino-worktrees\pap724-v18b-core-20261020
+- Branch: dev/pap724-v18b-core-20261020
+- Source base: pino-core main at 8929c9232db7dc45f005f1abc7ab61f64595184a.
+- Old PAP-724 worktree at D:\pino-worktrees\pap724-diary-author retained without resets, including its uncommitted test diff and obsolete one-Mission-per-Diary branch @ 992e665a.
+- V18b i5 prototype worktree retained without edits.
+
+## Saved additive source
+1. src/modules/learning-mission/domain/path-diary.ts — pure Student x teachingContext x Path Diary aggregate; 1:N child Missions; REGISTERED/SaveDraft/Append/Close; server contract distinguishes persisted true/false/null Mission results from final closure, includes version and verified evidence guard; no Session/Attendance/fee/PLS side effects.
+2. migrations/0126_learning_path_diaries_v18b.sql — additive isolated parent and child tables with local FK, unique Path Diary identity, append requires saved draft/all existing Missions true, closure requires durable child outcomes, identity and post-close guards; no global Session FK, no legacy table deletion. Contract schema epoch 71 -> 72. SOURCE ONLY, not applied to any remote D1.
+3. test/learning-path-diary-v18b.test.ts plus test/learning-path-diary-schema.node-test.mjs for pure domain and native SQLite trigger regression.
+
+## Verified quality and caveat
+- Vitest domain: 5/5 PASS.
+- Node native SQLite migration/trigger: 3/3 PASS.
+- Targeted standalone TypeScript compilation of new domain module: PASS.
+- Drift protocol verification: PASS (7 contract epochs).
+- Migration portability: PASS (127 migrations).
+- Entire repository TypeScript tsc --noEmit is NOT green in this isolated worktree: missing generated Cloudflare worker declarations (Env, D1Database, R2Bucket, etc.) across extensive pre-existing files. Generate local Wrangler types and rerun before PR; do not claim full typecheck.
+- Targeted ESLint on new TypeScript module/tests: PASS; Node --check for SQL test runner: PASS. Exact-head PR CI not run; no PR yet.
+
+## Remaining before actual In Review handoff
+- Authenticated Core persistence/reader and actual transport, Teacher/TA center-scoped ACL, Mission catalog Path/prerequisite validation, optimistic concurrency CAS, idempotent receipts, audit, same-ID reload across staff/devices.
+- Private R2 confirmed attachment writer/readback and authorized access; Core must derive verified evidence count from persisted protected objects, never trust caller count.
+- Bind V18b TOS to Core and BO to same read-only Core Diary ledger; no separate BO CRUD store.
+- Execute exact-code local pre-merge E2E and integration tests, 403/409, refresh/mobile/BO.
+- Map existing Diary/Attendance/Visit/First Presence consumers before retiring old paths; PAP-753 dependent until PAP-724 Core interface exists.
+- Global Session retirement and Subscription consumption are separate Founder decisions; never invent REGISTERED/CLOSED billing eligibility, two-Path debit, or overage policy.
+- Before PR, reconcile fresh origin/main, migration numbering, schema epoch, Cloudflare generated types and exact-head CI.
+
+Boundary is a source checkpoint only. FC1 MUST NOT pick PAP-724/728/753 before explicit genuine Review/PR-ready handoff.
