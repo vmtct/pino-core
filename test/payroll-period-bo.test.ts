@@ -12,7 +12,7 @@ import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
 type Raw = {status:number;body:unknown};
 const db=env.DB;
-let founder:AccessPrincipal,outsider:AccessPrincipal,reader:AccessPrincipal;
+let founder:AccessPrincipal,outsider:AccessPrincipal,reader:AccessPrincipal,manageOnly:AccessPrincipal;
 let centerId:CanonicalId<"center">;
 const route="workforce/payroll/periods";
 const input={name:"Kỳ 01–15/10",startDate:"2026-10-01",endDate:"2026-10-15"};
@@ -30,8 +30,8 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     await ensurePermissionRegistry(db,ctx);
     centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
     const now="2026-10-20T00:00:00.000Z";
-    const readerId=createCanonicalId<"access_user">(),outsiderId=createCanonicalId<"access_user">();
-    for(const id of [readerId,outsiderId])
+    const readerId=createCanonicalId<"access_user">(),outsiderId=createCanonicalId<"access_user">(),managerId=createCanonicalId<"access_user">();
+    for(const id of [readerId,outsiderId,managerId])
       await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)")
         .bind(id,now,now).run();
     const access=new AccessService(db);
@@ -43,18 +43,26 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
       roleKey:"payroll-period-no-read-"+outsiderId.slice(-6),displayName:"BO no Payroll",
       permissionKeys:["team.bo.access"],
     });
+    const managerRole=await access.createRole(ctx,founder,{
+      roleKey:"payroll-period-no-read-manage-"+managerId.slice(-6),displayName:"BO manage only",
+      permissionKeys:["team.bo.access","payroll.period.manage"],
+    });
     await access.assignRole(ctx,founder,{userId:readerId,roleId:readerRole,scopeType:"CENTER",scopeId:centerId});
     await access.assignRole(ctx,founder,{userId:outsiderId,roleId:outsiderRole,scopeType:"CENTER",scopeId:centerId});
+    await access.assignRole(ctx,founder,{userId:managerId,roleId:managerRole,scopeType:"CENTER",scopeId:centerId});
     reader={userId:readerId,staffMemberId:null,externalProvider:"local_password",
       externalSubject:"local-password:"+readerId,email:"period-reader@pino.invalid"};
     outsider={userId:outsiderId,staffMemberId:null,externalProvider:"local_password",
       externalSubject:"local-password:"+outsiderId,email:"period-outsider@pino.invalid"};
+    manageOnly={userId:managerId,staffMemberId:null,externalProvider:"local_password",
+      externalSubject:"local-password:"+managerId,email:"period-manage-only@pino.invalid"};
   });
   it("denies salary period reads and mutations without explicit payroll privileges",async()=>{
     const url=route+"?centerId="+centerId;
     expect((await call(outsider,"GET",url)).status).toBe(403);
     expect((await call(outsider,"POST",route,{centerId,...input},"no-access-100")).status).toBe(403);
     expect((await call(reader,"POST",route,{centerId,...input},"read-only-100")).status).toBe(403);
+    expect((await call(manageOnly,"POST",route,{centerId,...input},"manage-only-100")).status).toBe(403);
   });
   it("requires idempotency key, validates inputs, creates a scoped manual period and audits",async()=>{
     expect((await call(founder,"POST",route,{centerId,...input})).status).toBe(400);
