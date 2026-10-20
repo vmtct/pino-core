@@ -5,6 +5,7 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {PathDiaryService,type DiaryAccess,type DiaryScope} from '../../modules/learning-mission/application/path-diary-service';
+import {PathDiaryPrivateEvidenceReader} from '../../modules/learning-mission/application/path-diary-private-evidence-reader';
 import {PathDiaryError} from '../../modules/learning-mission/domain/path-diary';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -40,17 +41,38 @@ function localDate(value:string):string{
 type Result={status:number;body:{data:unknown}};
 export async function dispatchBoPathDiaryRead(
  env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,
- injected?:{service:Pick<PathDiaryService,'get'>;list:(centerId:string,day:string,limit:number,offset:number)=>Promise<Array<{id:string}>>},
+ injected?:{service:Pick<PathDiaryService,'get'>;list:(centerId:string,day:string,limit:number,offset:number)=>Promise<Array<{id:string}>>;
+  reader?:Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>},
 ):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  const detail=/^learning\/path-diaries\/([0-9a-f-]{36})$/.exec(path);
- if(path!=='learning/path-diaries'&&!detail)return null;
+ const evidence=/^learning\/path-diaries\/([0-9a-f-]{36})\/evidence(?:\/([0-9a-f-]{36}))?$/.exec(path);
+ if(path!=='learning/path-diaries'&&!detail&&!evidence)return null;
  if(request.method.toUpperCase()!=='GET')
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'BO Path Diary is read only',category:'validation',httpStatus:405});
  const centerId=parseCanonicalId<'center'>(required(url.searchParams.get('centerId'),'centerId'));
  const auth=new BoDiaryReadAuthority(access,principal);
  const service=injected?.service??new PathDiaryService(env.DB,auth);
+ if(evidence){
+  const diaryId=parseCanonicalId<'learning_path_diary'>(evidence[1]!);
+  const reader=injected?.reader??new PathDiaryPrivateEvidenceReader(env.DB,auth,
+   env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null);
+  try {
+   const data=evidence[2]?await reader.read(ctx,diaryId,centerId,parseCanonicalId<'learning_path_diary_evidence'>(evidence[2])):
+    await reader.list(ctx,diaryId,centerId);
+   return {status:200,body:{data}};
+  }catch(error){
+   if(!(error instanceof PathDiaryError))throw error;
+   const denied=error.code.includes('ACTOR_REQUIRED');
+   const absent=error.code.includes('NOT_FOUND');
+   const unavailable=error.code==='DIARY_PRIVATE_MEDIA_UNAVAILABLE';
+   throw new DomainError({code:denied?ErrorCode.AccessPermissionDenied:absent?ErrorCode.NotFound:
+    unavailable?ErrorCode.Internal:ErrorCode.Conflict,message:error.code,
+    category:denied?'forbidden':absent?'not_found':unavailable?'infrastructure':'conflict',
+    httpStatus:denied?403:absent?404:unavailable?503:409,cause:error});
+  }
+ }
  if(detail){
   const diaryId=parseCanonicalId<'learning_path_diary'>(detail[1]!);
   const value=await service.get(ctx,diaryId,centerId);

@@ -79,7 +79,13 @@ test('TOS private evidence upload forwards only bounded input to authenticated w
  assert.equal(calls[0][3].base64,'iVBORw0KGgo=');
  assert.equal(calls[0][3].objectKey,undefined);
  assert.equal(calls[0][3].confirmedEvidenceCount,undefined);
- await assert.rejects(x.run('GET','learning/path-diaries/'+id+'/evidence?centerId='+center),e=>e.httpStatus===405);
+ const reader={list:async()=>[{id:entry,diaryId:id}],read:async()=>({id:entry,diaryId:id,base64:'iVBORw0KGgo='})};
+ const list=await dispatchTosPathDiaryTransport({}, {actor:{actorType:'user',actorId:'staff'}}, {},{userId:'staff',staffMemberId:'member'},
+  {method:'GET',path:'learning/path-diaries/'+id+'/evidence?centerId='+center},undefined,undefined,reader);
+ assert.equal(list.body.data[0].id,entry);
+ const one=await dispatchTosPathDiaryTransport({}, {actor:{actorType:'user',actorId:'staff'}}, {},{userId:'staff',staffMemberId:'member'},
+  {method:'GET',path:'learning/path-diaries/'+id+'/evidence/'+entry+'?centerId='+center},undefined,undefined,reader);
+ assert.equal(one.body.data.base64,'iVBORw0KGgo=');
 });
 
 test('missing private R2 binding is an infrastructure failure, never a successful upload',async()=>{

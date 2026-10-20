@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {PathDiaryEvidenceService} from '../src/modules/learning-mission/application/path-diary-evidence-service.ts';
 import {countVerifiedPrivateDiaryEvidence} from '../src/modules/learning-mission/application/private-diary-evidence.ts';
+import {PathDiaryPrivateEvidenceReader} from '../src/modules/learning-mission/application/path-diary-private-evidence-reader.ts';
 
 const diary='018dfafb-8840-7a22-a95f-785cc68d4f09';
 const center='018dfafb-8840-7a22-a95f-785cc68d4f02';
@@ -127,5 +128,32 @@ test('immutable evidence receipt cannot be updated, deleted or linked to forged 
  assert.throws(()=>x.sql.prepare('UPDATE learning_path_diary_private_evidence SET mime_type=? WHERE id=?').run('image/jpeg',proof.id),/PATH_DIARY_EVIDENCE_IMMUTABLE/);
  assert.throws(()=>x.sql.prepare('DELETE FROM learning_path_diary_private_evidence WHERE id=?').run(proof.id),/PATH_DIARY_EVIDENCE_DELETE_DENIED/);
  assert.throws(()=>x.sql.prepare("UPDATE learning_path_diary_private_evidence SET object_key='learning/path-diaries/forged/1.png' WHERE id=?").run(proof.id),/PATH_DIARY_EVIDENCE_IMMUTABLE/);
+ x.sql.close();
+});
+
+test('authenticated private photo listing and byte-verified read hide R2 keys',async()=>{
+ const x=setup();const rec=await x.service.upload(x.ctx,diary,center,x.command());
+ const privateBucket={head:x.bucket.head,
+  get:async key=>{const value=x.objects.get(key);return value?{...value,arrayBuffer:async()=>img.buffer.slice(0)}:null}};
+ const reader=new PathDiaryPrivateEvidenceReader(x.db,x.auth,privateBucket,'pino-private');
+ const list=await reader.list(x.ctx,diary,center);
+ assert.equal(list.length,1);assert.equal(list[0].id,rec.id);
+ assert.equal(list[0].objectKey,undefined);
+ const read=await reader.read(x.ctx,diary,center,rec.id);
+ assert.equal(read.base64,encoded);assert.equal(read.id,rec.id);
+ assert.equal(read.objectKey,undefined);
+ await assert.rejects(reader.read(x.ctx,diary,'wrong-center',rec.id),/DIARY_NOT_FOUND/);
+ await assert.rejects(reader.read(x.ctx,diary,center,'other-photo'),/DIARY_EVIDENCE_NOT_FOUND/);
+ x.sql.close();
+});
+test('private photo read rejects mismatched bytes, changed metadata and denied actors',async()=>{
+ const x=setup();const rec=await x.service.upload(x.ctx,diary,center,x.command());
+ const bucket={head:x.bucket.head,get:async key=>{const value=x.objects.get(key);
+  return value?{...value,arrayBuffer:async()=>Uint8Array.from([1,...img.slice(1)]).buffer}:null}};
+ const reader=new PathDiaryPrivateEvidenceReader(x.db,x.auth,bucket,'pino-private');
+ await assert.rejects(reader.read(x.ctx,diary,center,rec.id),/DIARY_EVIDENCE_UNAVAILABLE/);
+ x.deny();
+ await assert.rejects(reader.list(x.ctx,diary,center),/DENIED/);
+ assert.equal(x.count('learning_path_diary_private_evidence'),1);
  x.sql.close();
 });

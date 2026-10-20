@@ -6,6 +6,7 @@ import type {AccessService} from '../../modules/access-control/application/acces
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {PathDiaryService} from '../../modules/learning-mission/application/path-diary-service';
 import {PathDiaryEvidenceService} from '../../modules/learning-mission/application/path-diary-evidence-service';
+import {PathDiaryPrivateEvidenceReader} from '../../modules/learning-mission/application/path-diary-private-evidence-reader';
 import {TosPathDiaryAuthority} from '../../modules/learning-mission/application/tos-path-diary-authority';
 import {PathDiaryError,type MissionCompletion} from '../../modules/learning-mission/domain/path-diary';
 import {DomainError} from '../../platform/errors/domain-error';
@@ -57,7 +58,7 @@ function knownError(error:PathDiaryError):never {
  const forbidden=/ACTOR_REQUIRED|USER_ACTOR_REQUIRED|TOS_ACTOR_REQUIRED/.test(code);
  const missing=/NOT_FOUND|COMMIT_MISSING|MISSION_NOT_ACTIVE/.test(code);
  const unavailable=/PRIVATE_MEDIA_UNAVAILABLE/.test(code);
- const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|EVIDENCE_R2_UNCONFIRMED|EVIDENCE_R2_WRITE_REJECTED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
+ const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|EVIDENCE_UNAVAILABLE|EVIDENCE_R2_UNCONFIRMED|EVIDENCE_R2_WRITE_REJECTED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
  throw new DomainError({
   code:forbidden?ErrorCode.AccessPermissionDenied:missing?ErrorCode.NotFound:unavailable?ErrorCode.Internal:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
   message:code,
@@ -70,14 +71,16 @@ export async function dispatchTosPathDiaryTransport(
  env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:TosLearningRequest,
  testService?:Service,
  testEvidenceService?:Pick<PathDiaryEvidenceService,'upload'>,
+ testEvidenceReader?:Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>,
 ):Promise<Answer|null> {
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  const isIndex=path==='learning/path-diaries';
- const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|close|evidence))?$/.exec(path);
+ const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|close|evidence)(?:\/([0-9a-f-]{36}))?)?$/.exec(path);
  if(!isIndex&&!match)return null;
  const method=request.method.toUpperCase();
- if(!((isIndex&&method==='POST')||(match&&method==='GET'&&!match[2])||(match&&method==='POST'&&match[2])))
+ if(!((isIndex&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'))||
+   (match&&method==='POST'&&match[2]&&!match[3])))
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
  const body=method==='POST'?object(request.body):{};
  const centerId=parseCanonicalId<'center'>(required(method==='GET'?url.searchParams.get('centerId'):body.centerId,'centerId'));
@@ -95,6 +98,13 @@ export async function dispatchTosPathDiaryTransport(
    return {status:201,body:{data}};
   }
   const diaryId=parseCanonicalId<'learning_path_diary'>(match![1]!);
+  if(method==='GET'&&match![2]==='evidence'){
+   const media=testEvidenceReader??new PathDiaryPrivateEvidenceReader(env.DB,
+    new TosPathDiaryAuthority(env.DB,access,principal),env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null);
+   const data=match![3]?await media.read(ctx,diaryId,centerId,parseCanonicalId<'learning_path_diary_evidence'>(match![3])):
+    await media.list(ctx,diaryId,centerId);
+   return {status:200,body:{data}};
+  }
   if(method==='GET'){
    const data=await svc.get(ctx,diaryId,centerId);
    if(!data)throw new PathDiaryError('DIARY_NOT_FOUND');
