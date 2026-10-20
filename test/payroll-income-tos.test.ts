@@ -149,6 +149,28 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    .preview(ctx(),founder,center,period,ownId))
    .rejects.toMatchObject({httpStatus:409});
  });
+ it("fails closed on an unresolved assigned workday while BO preview warns",async()=>{
+  const shift=createCanonicalId<"shift_template">(),assignment=createCanonicalId<"shift_assignment">();
+  await db.prepare("INSERT INTO workforce_shift_templates("+
+   "id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at)"+
+   " VALUES(?,?,?,'Income test shift','18:00','21:00','ACTIVE',?,?)")
+   .bind(shift,center,"pay809-"+shift.slice(-8),now,now).run();
+  await db.prepare("INSERT INTO workforce_shift_assignments("+
+   "id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,"+
+   "effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,"+
+   "coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,"+
+   "cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at)"+
+   " VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)")
+   .bind(assignment,otherId,center,"2026-10-20",shift,"2026-10-20T18:00","2026-10-20T21:00",
+    JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:shift}),
+    founder.userId,now,founder.userId,now,now,now).run();
+  const result=await call(other,"GET",{centerId:center});
+  expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
+   .toMatchObject({amountMinor:null,estimateAvailable:false});
+  const preview=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,otherId);
+  expect(preview.warnings.length).toBeGreaterThan(0);
+ });
  it("never projects an archived period without immutable settlement",async()=>{
   await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
    .bind(period,center).run();
