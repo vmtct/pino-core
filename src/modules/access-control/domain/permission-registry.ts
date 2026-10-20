@@ -89,6 +89,8 @@ export const PERMISSION_REGISTRY = [
   permission("session.roster.view", "session", "View session roster", "View bounded expected and resolved rosters in an authorized operational or management context.", "read", "BOTH", ALL_SCOPES),
   permission("tv.view", "tv", "View TVs", "View code-provisioned TV definitions and registered display devices within authorized scope.", "read", "BOTH", CENTER_SCOPES),
   permission("tv.launch", "tv", "Launch TVs", "Launch a bounded TV runtime session for an authorized Global or Center TV definition.", "mutation", "TOS", CENTER_SCOPES),
+  permission("pinoria.presentation.view", "pinoria", "View Pinoria presentation queue", "Inspect a Center-scoped active presentation and bounded queue as an authorized TOS operator without claiming or executing domain events.", "read", "TOS", CENTER_SCOPES),
+  permission("pinoria.presentation.control", "pinoria", "Control Pinoria presentations", "Issue authorized Center-scoped presentation replay, return-to-Ambient and close commands without executing domain effects.", "mutation", "TOS", CENTER_SCOPES),
   permission("tv.manage", "tv", "Manage TV devices", "Register and manage physical display devices and their default TV within authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.tv.config.view", "pinoria", "View Pinoria TV configuration", "Inspect private TV spatial configuration revisions and active version in authorized scope.", "read", "BO", CENTER_SCOPES),
   permission("pinoria.tv.config.manage", "pinoria", "Edit Pinoria TV configuration", "Save private drafts of spatial TV configuration without publishing.", "mutation", "BO", CENTER_SCOPES),
