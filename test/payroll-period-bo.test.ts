@@ -63,6 +63,9 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     expect((await call(outsider,"POST",route,{centerId,...input},"no-access-100")).status).toBe(403);
     expect((await call(reader,"POST",route,{centerId,...input},"read-only-100")).status).toBe(403);
     expect((await call(manageOnly,"POST",route,{centerId,...input},"manage-only-100")).status).toBe(403);
+    expect((await call(manageOnly,"GET",url)).status).toBe(403);
+    expect((await call(reader,"PATCH",route+"/"+createCanonicalId<"payroll_period">(),
+      {centerId,...input,expectedVersion:1})).status).toBe(403);
   });
   it("requires idempotency key, validates inputs, creates a scoped manual period and audits",async()=>{
     expect((await call(founder,"POST",route,{centerId,...input})).status).toBe(400);
@@ -116,6 +119,16 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     expect(result.total).toBe(3);
     expect((await call(reader,"GET",route+"/"+initialId+"?centerId="+createCanonicalId<"center">())).status).toBe(403);
     expect((await call(reader,"GET",route+"/"+createCanonicalId<"payroll_period">()+"?centerId="+centerId)).status).toBe(404);
+  });
+  it("serializes concurrent overlapping period creates without duplicate payroll periods",async()=>{
+    const requests=await Promise.all([
+      call(founder,"POST",route,{centerId,name:"Concurrent Nov A",startDate:"2026-11-01",endDate:"2026-11-20"},"concurrent-nov-a"),
+      call(founder,"POST",route,{centerId,name:"Concurrent Nov B",startDate:"2026-11-15",endDate:"2026-11-30"},"concurrent-nov-b"),
+    ]);
+    expect(requests.map(x=>x.status).sort()).toEqual([201,409]);
+    const persisted=await db.prepare("SELECT count(*) AS total FROM payroll_periods WHERE center_id=? AND start_date>='2026-11-01'")
+      .bind(centerId).first<{total:number}>();
+    expect(persisted?.total).toBe(1);
   });
   it("locks dates at DB boundary after first settlement proof, but permits renaming",async()=>{
     const staffId=createCanonicalId<"staff_member">(),settlementId=createCanonicalId<"payroll_settlement">();
