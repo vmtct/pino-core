@@ -1,0 +1,123 @@
+/** PAP-724 V18b staff Diary endpoints. Caller already resolves a verified TOS principal.
+ * Routes use the canonical Core PathDiaryService only: no Session/Attendance/fee writes.
+ */
+import type {RequestContext} from '../../app/request-context';
+import type {AccessService} from '../../modules/access-control/application/access-service';
+import type {AccessPrincipal} from '../../modules/access-control/domain/types';
+import {PathDiaryService} from '../../modules/learning-mission/application/path-diary-service';
+import {TosPathDiaryAuthority} from '../../modules/learning-mission/application/tos-path-diary-authority';
+import {PathDiaryError,type MissionCompletion} from '../../modules/learning-mission/domain/path-diary';
+import {DomainError} from '../../platform/errors/domain-error';
+import {ErrorCode} from '../../platform/errors/error-codes';
+import {parseCanonicalId} from '../../platform/ids/canonical-id';
+import {commandReplayEvidence} from '../command-replay-evidence';
+import type {TosLearningRequest} from './tos-transport';
+
+type Answer={status:number;body:{data:unknown}};
+type Service=Pick<PathDiaryService,'get'|'register'|'saveDraft'|'append'|'close'>;
+function invalid(message:string):never{
+ throw new DomainError({code:ErrorCode.InvalidInput,message,category:'validation',httpStatus:400});
+}
+function object(value:unknown):Record<string,unknown>{
+ if(!value||typeof value!=='object'||Array.isArray(value))return invalid('Diary request body must be an object');
+ return value as Record<string,unknown>;
+}
+function required(value:unknown,name:string):string{
+ if(typeof value!=='string'||!value.trim())return invalid('Missing '+name);
+ return value.trim();
+}
+function opt(value:unknown,name:string):string|null{
+ return value==null?null:required(value,name);
+}
+function version(value:unknown):number {
+ if(typeof value!=='number'||!Number.isSafeInteger(value)||value<1)return invalid('Invalid expectedVersion');
+ return value;
+}
+function interest(value:unknown):number {
+ if(typeof value!=='number'||!Number.isInteger(value)||value<1||value>4)return invalid('Interest must be 1 to 4');
+ return value;
+}
+function mission(value:unknown) {
+ const v=object(value);
+ return {id:'new',missionId:parseCanonicalId<'learning_mission'>(required(v.missionId,'missionId')),
+  code:required(v.code,'mission.code'),name:required(v.name,'mission.name')};
+}
+function outcomes(value:unknown):Record<string,MissionCompletion>{
+ const v=object(value),pairs=Object.entries(v);
+ if(pairs.length>100)return invalid('Too many Mission outcomes');
+ for(const [id,complete] of pairs) {
+  parseCanonicalId<'learning_path_diary_mission'>(id);
+  if(complete!==null&&typeof complete!=='boolean')return invalid('Mission completion must be true, false or null');
+ }
+ return v as Record<string,MissionCompletion>;
+}
+function knownError(error:PathDiaryError):never {
+ const code=error.code;
+ const forbidden=/ACTOR_REQUIRED|USER_ACTOR_REQUIRED|TOS_ACTOR_REQUIRED/.test(code);
+ const missing=/NOT_FOUND|COMMIT_MISSING|MISSION_NOT_ACTIVE/.test(code);
+ const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
+ throw new DomainError({
+  code:forbidden?ErrorCode.AccessPermissionDenied:missing?ErrorCode.NotFound:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
+  message:code,
+  category:forbidden?'forbidden':missing?'not_found':conflict?'conflict':'validation',
+  httpStatus:forbidden?403:missing?404:conflict?409:400,
+  cause:error,
+ });
+}
+export async function dispatchTosPathDiaryTransport(
+ env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:TosLearningRequest,
+ testService?:Service,
+):Promise<Answer|null> {
+ const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
+ const path=url.pathname.replace(/^\/+|\/+$/g,'');
+ const isIndex=path==='learning/path-diaries';
+ const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|close))?$/.exec(path);
+ if(!isIndex&&!match)return null;
+ const method=request.method.toUpperCase();
+ if(!((isIndex&&method==='POST')||(match&&method==='GET'&&!match[2])||(match&&method==='POST'&&match[2])))
+  throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
+ const body=method==='POST'?object(request.body):{};
+ const centerId=parseCanonicalId<'center'>(required(method==='GET'?url.searchParams.get('centerId'):body.centerId,'centerId'));
+ const svc=testService??new PathDiaryService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal));
+ try {
+  if(isIndex){
+   const runningClassId=parseCanonicalId<'running_class'>(required(body.runningClassId,'runningClassId'));
+   const studentId=parseCanonicalId<'student_profile'>(required(body.studentId,'studentId'));
+   const pathKey=parseCanonicalId<'path_program'>(required(body.pathKey,'pathKey'));
+   const data=await svc.register(ctx,{
+    ...await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body}),
+    centerId,runningClassId,studentId,pathKey,
+    teachingContextKey:required(body.teachingContextKey,'teachingContextKey'),mission:mission(body.mission),
+   });
+   return {status:201,body:{data}};
+  }
+  const diaryId=parseCanonicalId<'learning_path_diary'>(match![1]!);
+  if(method==='GET'){
+   const data=await svc.get(ctx,diaryId,centerId);
+   if(!data)throw new PathDiaryError('DIARY_NOT_FOUND');
+   return {status:200,body:{data}};
+  }
+  const proof=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+  const expectedVersion=version(body.expectedVersion);
+  if(match![2]==='draft'){
+   const data=await svc.saveDraft(ctx,diaryId,centerId,{...proof,expectedVersion,
+    outcomes:outcomes(body.outcomes),
+    ...(Object.prototype.hasOwnProperty.call(body,'interest')?{interest:body.interest===null?null:interest(body.interest)}:{}),
+    ...(Object.prototype.hasOwnProperty.call(body,'notes')?{notes:opt(body.notes,'notes')}:{}),
+    ...(Object.prototype.hasOwnProperty.call(body,'difficulty')?{difficulty:opt(body.difficulty,'difficulty')}:{}),
+   });
+   return {status:200,body:{data}};
+  }
+  if(match![2]==='missions'){
+   const data=await svc.append(ctx,diaryId,centerId,{...proof,expectedVersion,mission:mission(body.mission)});
+   return {status:201,body:{data}};
+  }
+  const data=await svc.close(ctx,diaryId,centerId,{...proof,expectedVersion,
+   interest:interest(body.interest),notes:required(body.notes,'notes'),
+   ...(Object.prototype.hasOwnProperty.call(body,'difficulty')?{difficulty:opt(body.difficulty,'difficulty')}:{})});
+  return {status:200,body:{data}};
+ }catch(error) {
+  if(error instanceof PathDiaryError)return knownError(error);
+  throw error;
+ }
+}

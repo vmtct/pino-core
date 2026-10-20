@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {dispatchTosPathDiaryTransport} from '../src/transport/tos/path-diary-transport.ts';
+import {PathDiaryError} from '../src/modules/learning-mission/domain/path-diary.ts';
+const id='018dfafb-8840-7a22-a95f-785cc68d4f01';
+const center='018dfafb-8840-7a22-a95f-785cc68d4f02';
+const path='018dfafb-8840-7a22-a95f-785cc68d4f03';
+const student='018dfafb-8840-7a22-a95f-785cc68d4f04';
+const mission='018dfafb-8840-7a22-a95f-785cc68d4f07';
+const entry='018dfafb-8840-7a22-a95f-785cc68d4f08';
+const source={status:'REGISTERED',id,studentId:student,teachingContextKey:id+':2026-10-20',pathKey:path,missions:[],version:1};
+function harness() {
+ const requests=[];
+ const svc={
+  get:async(...args)=>{requests.push(['get',...args]);return source;},
+  register:async(...args)=>{requests.push(['register',...args]);return source;},
+  saveDraft:async(...args)=>{requests.push(['draft',...args]);return source;},
+  append:async(...args)=>{requests.push(['append',...args]);return source;},
+  close:async(...args)=>{requests.push(['close',...args]);throw new PathDiaryError('PRIVATE_EVIDENCE_REQUIRED');},
+ };
+ const ctx={actor:{actorType:'user',actorId:'staff'},requestId:'req'};
+ const principal={userId:'staff',staffMemberId:'staff-member'};
+ const run=(method,route,body)=>dispatchTosPathDiaryTransport(
+  {},ctx,{},principal,{method,path:route,idempotencyKey:'idem-1',...(body===undefined?{}:{body})},svc
+ );
+ return {run,requests};
+}
+const choice={missionId:mission,code:'ART-01',name:'Drawing'};
+test('POST creates REGISTERED Diary only via Core service, with hashed idempotency',async()=>{
+ const x=harness(),res=await x.run('POST','learning/path-diaries',{centerId:center,studentId:student,runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20',mission:choice});
+ assert.equal(res.status,201);assert.equal(x.requests[0][0],'register');
+ const input=x.requests[0][2];assert.equal(input.centerId,center);assert.equal(input.pathKey,path);
+ assert.equal(input.mission.missionId,mission);assert.match(input.idempotencyKeyHash,/^[0-9a-f]{64}$/);
+ assert.match(input.requestFingerprint,/^[0-9a-f]{64}$/);
+});
+test('GET resolves Diary scoped to Center; unrelated paths pass through',async()=>{
+ const x=harness(),res=await x.run('GET','learning/path-diaries/'+id+'?centerId='+center);
+ assert.equal(res.status,200);assert.equal(x.requests[0][0],'get');
+ assert.equal(x.requests[0][2],id);assert.equal(x.requests[0][3],center);
+ assert.equal(await x.run('GET','learning/missions'),null);
+});
+test('Draft preserves explicit false; Append routes only validated Mission selection',async()=>{
+ const x=harness();await x.run('POST','learning/path-diaries/'+id+'/draft',
+  {centerId:center,expectedVersion:1,outcomes:{[entry]:false},notes:'OK'});
+ const draft=x.requests[0][4];
+ assert.equal(draft.outcomes[entry],false);assert.equal(draft.expectedVersion,1);assert.equal(draft.notes,'OK');
+ await x.run('POST','learning/path-diaries/'+id+'/missions',
+  {centerId:center,expectedVersion:2,mission:choice});
+ assert.equal(x.requests[1][0],'append');
+ assert.equal(x.requests[1][4].mission.missionId,mission);
+});
+test('Close rejects unverified proof with HTTP 409; ignores caller photo count',async()=>{
+ const x=harness();
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/close',
+  {centerId:center,expectedVersion:2,interest:3,notes:'Class ended',confirmedEvidenceCount:999}),
+  e=>{assert.equal(e.httpStatus,409);assert.equal(e.message,'PRIVATE_EVIDENCE_REQUIRED');return true;});
+ assert.equal(x.requests[0][4].confirmedEvidenceCount,undefined);
+});
+test('Invalid verb, missing field and invalid completion reject with 400/405',async()=>{
+ const x=harness();
+ await assert.rejects(x.run('DELETE','learning/path-diaries/'+id,{}),e=>e.httpStatus===405);
+ await assert.rejects(x.run('POST','learning/path-diaries',{centerId:center}),e=>e.httpStatus===400);
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/draft',
+  {centerId:center,expectedVersion:1,outcomes:{[entry]:'yes'}}),e=>e.httpStatus===400);
+});
