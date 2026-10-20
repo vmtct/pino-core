@@ -14,7 +14,7 @@ Status: IN PROGRESS, SOURCE CHECKPOINT ONLY. NOT REVIEW / PR-READY / MERGED.
 
 ## Saved additive source
 1. src/modules/learning-mission/domain/path-diary.ts — pure Student x teachingContext x Path Diary aggregate; 1:N child Missions; REGISTERED/SaveDraft/Append/Close; server contract distinguishes persisted true/false/null Mission results from final closure, includes version and verified evidence guard; no Session/Attendance/fee/PLS side effects.
-2. migrations/0126_learning_path_diaries_v18b.sql — additive isolated parent and child tables with local FK, unique Path Diary identity, append requires saved draft/all existing Missions true, closure requires durable child outcomes, identity and post-close guards; no global Session FK, no legacy table deletion. Contract schema epoch 71 -> 72. SOURCE ONLY, not applied to any remote D1.
+2. migrations/0127_learning_path_diaries_v18b.sql — additive isolated parent and child tables with local FK, unique Path Diary identity, append requires saved draft/all existing Missions true, closure requires durable child outcomes, identity and post-close guards; no global Session FK, no legacy table deletion. Contract schema epoch 72 -> 73. SOURCE ONLY, not applied to any remote D1.
 3. test/learning-path-diary-v18b.test.ts plus test/learning-path-diary-schema.node-test.mjs for pure domain and native SQLite trigger regression.
 
 ## Verified quality and caveat
@@ -36,3 +36,19 @@ Status: IN PROGRESS, SOURCE CHECKPOINT ONLY. NOT REVIEW / PR-READY / MERGED.
 - Before PR, reconcile fresh origin/main, migration numbering, schema epoch, Cloudflare generated types and exact-head CI.
 
 Boundary is a source checkpoint only. FC1 MUST NOT pick PAP-724/728/753 before explicit genuine Review/PR-ready handoff.
+
+
+## Checkpoint 2 — V18b Core persistence — 2026-10-20 ~13:07 +07
+
+- Latest Core main: 4f3c08e2499bba85c6db34d0c794fa93dc779ce2 (PAP-801), latest main migration 0126 payroll, schema epoch 72. External PAP-724 branch rebased to main; Diary migration renumbered to 0127 and schema epoch advanced to 73; no remote migration.
+- Added src/modules/learning-mission/application/path-diary-service.ts: Core writer using canonical D1 Path Diary identity, Register / Get / SaveDraft / Append / Close. Atomic batch, idempotent receipt, guarded audit, optimistic CAS; losing races cannot commit fake audit/receipt. Center-scope read, authorization injected before writes, private evidence provider required for Close. Single Diary ID, separate same-Path child Mission outcomes.
+- Native SQLite integration tests test/learning-path-diary-service.node-test.mjs: 5/5 PASS covering registration replay, draft/append, evidence closure, denied ACL and concurrent CAS. Schema SQLite 3/3 PASS; drift protocol PASS; portability PASS for 128 migrations.
+- Generated Cloudflare worker types locally using Wrangler types. Full-project TypeScript PASS after generation; old worktree-wide TypeScript caveat above is superseded.
+- NOT authenticated TOS/BO transport integration yet. DiaryAccess must be bound to verified role/center/roster scope, Mission catalog Path/prerequisite selection validated, and evidence provider wired to real authorized private R2 metadata. No routes, UI bindings, security integration acceptance, PR, deployed migration or Production changes.
+- Close evidence count is NOT supplied by a client. No Subscription debit, Attendance, Duty or PLS writes.
+- Next source slice: scoped authenticated API, Mission selection and private-media authority, real TOS/BO same-ledger, E2E then exact-head PR CI. Not PR-ready or FC1-pickable until an explicit Review handoff.
+
+## Branch rollover / clean checkpoint 2
+- New non-destructive branch: dev/pap724-v18b-core-main-20261020. Supersedes development branch dev/pap724-v18b-core-20261020 for NEW source only; do not force push or delete the old remote history.
+- New source base after rebase: pino-core main 4f3c08e2499bba85c6db34d0c794fa93dc779ce2. Migration 0127 and schema epoch 73 confirmed distinct from merged PAP-801 migration 0126.
+- Source gate results: Core full-project TypeScript PASS; targeted ESLint PASS; Node native combined writer/schema 8/8 PASS; drift protocol PASS; 128 migrations portability PASS. Domain Vitest earlier 5/5 PASS. No PR, authenticated browser E2E, merge, staging, deployment or remote D1 changes.

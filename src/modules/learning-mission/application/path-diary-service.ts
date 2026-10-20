@@ -1,0 +1,162 @@
+/** PAP-724 V18b Core writer: additive Path Diary truth, never Session/fee/PLS. */
+import type {RequestContext} from '../../../app/request-context';
+import {createCanonicalId,type CanonicalId} from '../../../platform/ids/canonical-id';
+import {D1AtomicWriter} from '../../../platform/persistence/atomic-writer';
+import {AuditRepository} from '../../../platform/audit/audit-repository';
+import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
+import {
+ registerPathDiary,savePathDiaryDraft,appendPathMission,closePathDiary,PathDiaryError,
+ type PathDiary,type NewPathDiary,type MissionCompletion,
+} from '../domain/path-diary';
+
+interface DiaryRow {
+ id:string;center_id:string;student_id:string;teaching_context_key:string;path_key:string;running_class_id:string|null;
+ status:'REGISTERED'|'CLOSED';interest:number|null;notes:string|null;difficulty:string|null;
+ draft_saved_at:string|null;version:number;
+}
+interface ChildRow {
+ id:string;mission_id:string|null;mission_code_snapshot:string;mission_name_snapshot:string;
+ completed:number|null;outcome_saved_at:string|null;ordinal:number;
+}
+export interface DiaryScope {
+ centerId:string;studentId:string;teachingContextKey:string;pathKey:string;runningClassId?:string|null;
+}
+export interface DiaryAccess {
+ authorize(ctx:RequestContext,verb:'READ'|'WRITE',scope:DiaryScope):Promise<void>;
+ /** MUST count authenticated, confirmed private-R2 references; never trust the client. */
+ countConfirmedEvidence(ctx:RequestContext,diaryId:string,scope:DiaryScope):Promise<number>;
+}
+export interface DiaryCommand {idempotencyKeyHash:string;requestFingerprint:string}
+export interface DiaryRegister extends DiaryCommand,DiaryScope {mission:NewPathDiary['mission']}
+export interface DiaryDraft extends DiaryCommand {
+ expectedVersion:number;outcomes:Record<string,MissionCompletion>;
+ interest?:number|null;notes?:string|null;difficulty?:string|null;
+}
+export interface DiaryAppend extends DiaryCommand {expectedVersion:number;mission:NewPathDiary['mission']}
+export interface DiaryClose extends DiaryCommand {expectedVersion:number;interest:number;notes:string;difficulty?:string|null}
+
+function actor(ctx:RequestContext):string {
+ if(ctx.actor?.actorType!=='user')throw new PathDiaryError('DIARY_USER_ACTOR_REQUIRED');
+ return ctx.actor.actorId;
+}
+function scopeOf(r:DiaryRow):DiaryScope {
+ return {centerId:r.center_id,studentId:r.student_id,teachingContextKey:r.teaching_context_key,
+  pathKey:r.path_key,runningClassId:r.running_class_id};
+}
+function mapped(r:DiaryRow,children:ChildRow[]):PathDiary {
+ return {id:r.id,studentId:r.student_id,teachingContextKey:r.teaching_context_key,pathKey:r.path_key,
+  status:r.status,interest:r.interest,notes:r.notes,difficulty:r.difficulty,
+  draftSavedVersion:r.draft_saved_at?r.version:null,version:r.version,
+  missions:children.map(c=>({id:c.id,missionId:c.mission_id,code:c.mission_code_snapshot,name:c.mission_name_snapshot,
+   completed:c.completed===null?null:c.completed===1,outcomeSavedVersion:c.outcome_saved_at?r.version:null}))};
+}
+function guard(db:D1Database,ctx:RequestContext,id:string,action:string,version:number,at:string):D1PreparedStatement {
+ const ev=participationAudit(ctx,action,'learning_path_diary',id as CanonicalId,{version},at);
+ return db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) "+
+ "SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN changes()=1 AND EXISTS (SELECT 1 FROM learning_path_diaries WHERE id=? AND version=? AND updated_at=?) "+
+ "THEN ? ELSE json_extract('!','$') END,?").bind(
+ ev.id,ev.occurredAt,ev.requestId,ev.actorType,ev.actorId,ev.action,ev.subjectType,ev.subjectId,ev.outcome,ev.environment,
+ id,version,at,JSON.stringify(ev.payload),ev.schemaVersion);
+}
+export class PathDiaryService {
+ constructor(private readonly db:D1Database,private readonly auth:DiaryAccess,private readonly clock:()=>Date=()=>new Date()){}
+ private async raw(id:string,centerId:string):Promise<DiaryRow|null> {
+  return this.db.prepare('SELECT * FROM learning_path_diaries WHERE id=? AND center_id=?').bind(id,centerId).first<DiaryRow>();
+ }
+ async get(ctx:RequestContext,id:string,centerId:string):Promise<PathDiary|null> {
+  actor(ctx);const r=await this.raw(id,centerId);if(!r)return null;
+  await this.auth.authorize(ctx,'READ',scopeOf(r));
+  const m=await this.db.prepare('SELECT * FROM learning_path_diary_missions WHERE diary_id=? ORDER BY ordinal,id').bind(id).all<ChildRow>();
+  return mapped(r,m.results);
+ }
+ private async current(ctx:RequestContext,id:string,centerId:string) {
+  const r=await this.raw(id,centerId);if(!r)throw new PathDiaryError('DIARY_NOT_FOUND');
+  await this.auth.authorize(ctx,'WRITE',scopeOf(r));
+  const m=await this.db.prepare('SELECT * FROM learning_path_diary_missions WHERE diary_id=? ORDER BY ordinal,id').bind(id).all<ChildRow>();
+  return {row:r,diary:mapped(r,m.results)};
+ }
+ private async saved(ctx:RequestContext,id:string,centerId:string):Promise<PathDiary> {
+  const d=await this.get(ctx,id,centerId);if(!d)throw new PathDiaryError('DIARY_COMMIT_MISSING');return d;
+ }
+ private async write(ctx:RequestContext,id:string,centerId:string,key:string,input:DiaryCommand,statements:D1PreparedStatement[]):Promise<PathDiary> {
+  try{await new D1AtomicWriter(this.db).commit(statements);}
+  catch(error){
+   const previous=await replay<{id:string}>(this.db,key,input);
+   if(previous)return this.saved(ctx,previous.id,centerId);
+   if(String(error).includes('UNIQUE constraint'))throw new PathDiaryError('DIARY_DUPLICATE');
+   if(String(error).includes('PATH_DIARY_')||String(error).includes('malformed JSON'))
+    throw new PathDiaryError('DIARY_CONCURRENT_CONFLICT');
+   throw error;
+  }
+  return this.saved(ctx,id,centerId);
+ }
+ async register(ctx:RequestContext,input:DiaryRegister):Promise<PathDiary> {
+  const by=actor(ctx);validateReplay(input);
+  await this.auth.authorize(ctx,'WRITE',input);
+  const key='learning.path_diary.register';
+  const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,input.centerId);
+  const id=createCanonicalId<'learning_path_diary'>(),childId=createCanonicalId<'learning_path_diary_mission'>();
+  const item=registerPathDiary({...input,id,mission:{...input.mission,id:childId}});const mission=item.missions[0]!;
+  const at=this.clock().toISOString();
+  return this.write(ctx,id,input.centerId,key,input,[
+   this.db.prepare('INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,running_class_id,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .bind(id,input.centerId,item.studentId,item.teachingContextKey,item.pathKey,input.runningClassId??null,at,by,at,at),
+   this.db.prepare('INSERT INTO learning_path_diary_missions(id,diary_id,mission_id,mission_code_snapshot,mission_name_snapshot,ordinal,assigned_at,assigned_by_user_id) VALUES(?,?,?,?,?,1,?,?)')
+    .bind(childId,id,mission.missionId,mission.code,mission.name,at,by),
+   new AuditRepository(this.db).prepareAppend(participationAudit(ctx,'learning.path_diary_registered','learning_path_diary',
+    id,{studentId:item.studentId,teachingContextKey:item.teachingContextKey,pathKey:item.pathKey},at)),
+   receipt(this.db,key,input,id,{id},at),
+  ]);
+ }
+ async saveDraft(ctx:RequestContext,id:string,centerId:string,input:DiaryDraft):Promise<PathDiary> {
+  actor(ctx);validateReplay(input);
+  const {diary}=await this.current(ctx,id,centerId);const key='learning.path_diary.save_draft';
+  const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,centerId);
+  const next=savePathDiaryDraft(diary,input.expectedVersion,input.outcomes,{
+   ...(input.interest===undefined?{}:{interest:input.interest}),
+   ...(input.notes===undefined?{}:{notes:input.notes}),
+   ...(input.difficulty===undefined?{}:{difficulty:input.difficulty}),
+  });
+  const at=this.clock().toISOString(),by=actor(ctx);
+  const statements:D1PreparedStatement[]=[
+   this.db.prepare("UPDATE learning_path_diaries SET interest=?,notes=?,difficulty=?,draft_saved_at=?,draft_saved_by_user_id=?,updated_at=?,version=version+1 WHERE id=? AND center_id=? AND status='REGISTERED' AND version=?")
+    .bind(next.interest,next.notes,next.difficulty,at,by,at,id,centerId,diary.version),
+   guard(this.db,ctx,id,'learning.path_diary_draft_saved',next.version,at),
+  ];
+  for(const m of next.missions)if(Object.prototype.hasOwnProperty.call(input.outcomes,m.id)){
+   statements.push(this.db.prepare('UPDATE learning_path_diary_missions SET completed=?,outcome_saved_at=?,outcome_saved_by_user_id=? WHERE id=? AND diary_id=?')
+    .bind(m.completed===null?null:m.completed?1:0,m.completed===null?null:at,m.completed===null?null:by,m.id,id));
+  }
+  statements.push(receipt(this.db,key,input,id as CanonicalId,{id},at));
+  return this.write(ctx,id,centerId,key,input,statements);
+ }
+ async append(ctx:RequestContext,id:string,centerId:string,input:DiaryAppend):Promise<PathDiary> {
+  actor(ctx);validateReplay(input);
+  const {diary}=await this.current(ctx,id,centerId);const key='learning.path_diary.append';
+  const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,centerId);
+  const entryId=createCanonicalId<'learning_path_diary_mission'>();
+  const next=appendPathMission(diary,input.expectedVersion,{...input.mission,id:entryId});
+  const mission=next.missions.at(-1)!,at=this.clock().toISOString(),by=actor(ctx);
+  return this.write(ctx,id,centerId,key,input,[
+   this.db.prepare("UPDATE learning_path_diaries SET version=version+1,updated_at=? WHERE id=? AND center_id=? AND status='REGISTERED' AND version=?").bind(at,id,centerId,diary.version),
+   guard(this.db,ctx,id,'learning.path_diary_mission_appended',next.version,at),
+   this.db.prepare('INSERT INTO learning_path_diary_missions(id,diary_id,mission_id,mission_code_snapshot,mission_name_snapshot,ordinal,assigned_at,assigned_by_user_id) VALUES(?,?,?,?,?,?,?,?)')
+    .bind(entryId,id,mission.missionId,mission.code,mission.name,next.missions.length,at,by),
+   receipt(this.db,key,input,id as CanonicalId,{id},at),
+  ]);
+ }
+ async close(ctx:RequestContext,id:string,centerId:string,input:DiaryClose):Promise<PathDiary> {
+  actor(ctx);validateReplay(input);
+  const {row,diary}=await this.current(ctx,id,centerId);const key='learning.path_diary.close';
+  const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,centerId);
+  const evidence=await this.auth.countConfirmedEvidence(ctx,id,scopeOf(row));
+  const next=closePathDiary(diary,input.expectedVersion,{...input,confirmedEvidenceCount:evidence});
+  const at=this.clock().toISOString(),by=actor(ctx);
+  return this.write(ctx,id,centerId,key,input,[
+   this.db.prepare("UPDATE learning_path_diaries SET status='CLOSED',interest=?,notes=?,difficulty=?,closed_at=?,closed_by_user_id=?,version=version+1,updated_at=? WHERE id=? AND center_id=? AND status='REGISTERED' AND version=?")
+    .bind(next.interest,next.notes,next.difficulty,at,by,at,id,centerId,diary.version),
+   guard(this.db,ctx,id,'learning.path_diary_closed',next.version,at),
+   receipt(this.db,key,input,id as CanonicalId,{id},at),
+  ]);
+ }
+}

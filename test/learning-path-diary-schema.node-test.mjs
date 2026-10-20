@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 function db() {
  const s=new DatabaseSync(':memory:');
  s.exec('PRAGMA foreign_keys=ON;');
- s.exec(readFileSync(new URL('../migrations/0126_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
+ s.exec(readFileSync(new URL('../migrations/0127_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
  const addDiary=(id='d1',path='ART')=>s.prepare(
   'INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)'
  ).run(id,'center1','student1','rc1:2026-10-20',path,'now','teacher1','now','now');

@@ -90,7 +90,7 @@ export function savePathDiaryDraft(
     notes:fields.notes===undefined?current.notes:fields.notes,
     difficulty:fields.difficulty===undefined?current.difficulty:fields.difficulty,
     missions:current.missions.map(m=>Object.prototype.hasOwnProperty.call(outcomes,m.id)
-      ? {...m,completed:outcomes[m.id],outcomeSavedVersion:outcomes[m.id]===null?null:nextVersion}
+      ? {...m,completed:outcomes[m.id]??null,outcomeSavedVersion:outcomes[m.id]==null?null:nextVersion}
       : {...m}),
   };
 }

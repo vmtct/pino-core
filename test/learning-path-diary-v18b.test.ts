@@ -7,7 +7,8 @@ const next={id:'entry2',missionId:'m2',code:'A-002',name:'Next Color'};
 
 describe('PAP-724 V18b Path Diary domain',()=>{
  it('uses Student x context x Path, not Mission identity',()=>{
-   expect(pathDiaryIdentity(first)).toBe(pathDiaryIdentity({...first,mission:{...next}}));
+   const withDifferentMission={...first,mission:next};
+   expect(pathDiaryIdentity(first)).toBe(pathDiaryIdentity(withDifferentMission));
    expect(pathDiaryIdentity(first)).not.toBe(pathDiaryIdentity({...first,pathKey:'PIANO'}));
    expect(pathDiaryIdentity(first)).not.toBe(pathDiaryIdentity({...first,teachingContextKey:'ad-hoc:2'}));
  });
@@ -36,7 +37,7 @@ describe('PAP-724 V18b Path Diary domain',()=>{
    expect(()=>closePathDiary(a,2,{...form,difficulty:null})).toThrow('DIFFICULTY_REQUIRED');
    expect(()=>closePathDiary(a,2,{...form,confirmedEvidenceCount:0})).toThrow('PRIVATE_EVIDENCE_REQUIRED');
    const closed=closePathDiary(a,2,form);
-   expect(closed.missions[0].completed).toBe(false);
+   expect(closed.missions[0]!.completed).toBe(false);
    expect(isPathDiaryClosed(closed)).toBe(true);
    expect(()=>savePathDiaryDraft(closed,closed.version,{})).toThrow('DIARY_CLOSED');
  });
