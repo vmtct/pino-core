@@ -92,7 +92,8 @@ describe("PAP-805 BO period staff rollup page",()=>{
  type Page={rows:Array<{staffMemberId:string;status:string;amountMinor:number|null;
   provisionalAmountMinor:number|null;preview:SettlementPreview|null;settlementId:string|null}>;
   totalStaffCount:number;nextOffset:number|null;totalsScope:string;
-  pageTotals:{draftMinor:number;pendingCount:number;finalizedMinor:number;paidMinor:number}};
+  pageTotals:{draftMinor:number;pendingCount:number;finalizedMinor:number;paidMinor:number};
+  periodTotals:{draftMinor:number;pendingCount:number;paidMinor:number;finalizedMinor:number;knownMinor:number;hasPending:boolean}};
  it("denies unauthorized read, validates pagination and handles empty period",async()=>{
   expect((await call(outsider,"GET",url())).status).toBe(403);
   expect((await call(reader,"GET",url("&limit=0"))).status).toBe(400);
@@ -101,7 +102,7 @@ describe("PAP-805 BO period staff rollup page",()=>{
   expect((await call(reader,"GET",url("&offset=1.3"))).status).toBe(400);
   const empty=await call(reader,"GET",url());
   expect(empty.status).toBe(200);
-  expect(data<Page>(empty)).toMatchObject({totalStaffCount:0,rows:[],totalsScope:"PAGE_ONLY",
+  expect(data<Page>(empty)).toMatchObject({totalStaffCount:0,rows:[],totalsScope:"FULL_PERIOD",
    pageTotals:{draftMinor:0,finalizedMinor:0,paidMinor:0,pendingCount:0}});
  });
  it("deduplicates staff, distinguishes pending projection, and pages by canonical ID",async()=>{
@@ -117,7 +118,9 @@ describe("PAP-805 BO period staff rollup page",()=>{
   expect(paged.totalStaffCount).toBe(3);
   expect(paged.rows).toHaveLength(1);
   expect(paged.nextOffset).toBe(1);
-  expect(paged.totalsScope).toBe("PAGE_ONLY");
+  expect(paged.totalsScope).toBe("FULL_PERIOD");
+  expect(paged.periodTotals).toMatchObject({draftMinor:77000,pendingCount:1,knownMinor:77000,hasPending:true});
+  expect(paged.pageTotals.draftMinor).toBeLessThanOrEqual(75000);
   const all=data<Page>(await call(reader,"GET",url("&limit=10")));
   expect(all.totalStaffCount).toBe(3);
   expect(all.nextOffset).toBeNull();
@@ -136,6 +139,7 @@ describe("PAP-805 BO period staff rollup page",()=>{
   const locked=data<Page>(await call(founder,"GET",url("&limit=10")));
   expect(locked.rows.find(x=>x.staffMemberId===staffA)).toMatchObject({status:"FINALIZED",amountMinor:75000});
   expect(locked.pageTotals.finalizedMinor).toBe(75000);
+  expect(locked.periodTotals).toMatchObject({finalizedMinor:75000,draftMinor:2000,knownMinor:77000});
   expect((await call(founder,"POST",base()+"/staff/"+staffC+"/adjustments",
    {centerId,amountMinor:3000,reason:"Additional bonus"},"pap805-second-award")).status).toBe(201);
   const refreshed=data<Page>(await call(founder,"GET",url("&limit=10")));
@@ -151,5 +155,9 @@ describe("PAP-805 BO period staff rollup page",()=>{
   expect(after.rows.find(x=>x.staffMemberId===staffA)).toMatchObject({status:"PAID",amountMinor:75000});
   expect(after.pageTotals.paidMinor).toBe(75000);
   expect(after.pageTotals.finalizedMinor).toBe(0);
+  expect(after.periodTotals).toMatchObject({paidMinor:75000,finalizedMinor:0,draftMinor:5000,knownMinor:80000});
+  const finalPage=data<Page>(await call(founder,"GET",url("&limit=1&offset=2")));
+  expect(finalPage.rows).toHaveLength(1);
+  expect(finalPage.periodTotals).toEqual(after.periodTotals);
  });
 });
