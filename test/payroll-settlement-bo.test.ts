@@ -112,8 +112,12 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
   it("finalizes only Staff A with atomic period/day locks; replays idempotently",async()=>{
     const preview=data<SettlementPreview>(await call(founder,"GET",previewPath(staffA)));
     const body={centerId,expectedFingerprint:preview.sourceFingerprint,acknowledgedWarnings:[]};
-    const first=await call(founder,"POST",finalizePath(staffA),body,"finalize-staff-a-807");
-    expect(first.status).toBe(201);
+    const concurrent=await Promise.all([
+      call(founder,"POST",finalizePath(staffA),body,"finalize-staff-a-807"),
+      call(founder,"POST",finalizePath(staffA),body,"race-different-key-staff-a"),
+    ]);
+    expect(concurrent.map(x=>x.status).sort()).toEqual([201,409]);
+    const first=concurrent.find(x=>x.status===201)!;
     const row=data<Settlement>(first);
     expect(row.status).toBe("FINALIZED");
     expect(row.amountMinor).toBe(75_000);
