@@ -211,6 +211,10 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
 
 export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
+  async spatialConfig(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return {data:await new PinoriaTvSpatialConfigService(this.env.DB).active(this.pinoriaCenter(ctx))};
+  });}
   async snapshot(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     const centerId=this.pinoriaCenter(ctx);
@@ -253,7 +257,6 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
 }
 
 export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
-  async spatialConfig(centerId:string){return new PinoriaTvSpatialConfigService(this.env.DB).active(parseCanonicalId<"center">(centerId));}
   async snapshot(centerId:string){return new PinoriaHouseService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
   async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
