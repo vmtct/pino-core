@@ -35,6 +35,8 @@ export const PERMISSION_REGISTRY = [
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
+  permission("payroll.extra_time.review.view", "payroll", "View extra-time reviews", "Read authorized Center staff extra-time requests, decision reasons and amounts in BO.", "read", "BO", CENTER_SCOPES),
+  permission("payroll.extra_time.review.manage", "payroll", "Review extra-time requests", "Approve full or partial, or reject staff extra-time requests, creating immutable financial decision facts.", "mutation", "BO", CENTER_SCOPES),
   permission("payroll.daily.view", "payroll", "View daily payroll", "Read private staff payroll calculations and authorized Center daily amounts.", "read", "BO", CENTER_SCOPES),
   permission("payroll.daily.manage", "payroll", "Correct daily payroll", "Append reasoned staff daily payroll manual overrides without changing Timekeeping truth.", "mutation", "BO", CENTER_SCOPES),
   permission("payroll.period.view", "payroll", "View payroll periods", "Read sensitive pay period definitions for an authorized Center.", "read", "BO", CENTER_SCOPES),
