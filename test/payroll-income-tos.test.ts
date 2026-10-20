@@ -108,6 +108,13 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({amountMinor:null,estimateAvailable:false});
  });
+ it("never projects an archived period without immutable settlement",async()=>{
+  await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
+   .bind(period,center).run();
+  const result=await call(own,"GET",{centerId:center});
+  expect((result.body as {data:{data:{status:string;amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
+   .toMatchObject({status:"ARCHIVED_UNAVAILABLE",amountMinor:null,estimateAvailable:false});
+ });
  it("rejects pagination abuse and foreign center",async()=>{
   expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
   expect((await call(own,"GET",{centerId:center,staffMemberId:ownId})).status).toBe(400);
