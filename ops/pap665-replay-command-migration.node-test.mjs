@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-const sql = readFileSync(new URL('../migrations/0123_pinoria_tv_replay_commands.sql', import.meta.url), 'utf8');
+const sql = readFileSync(new URL('../migrations/0134_pinoria_tv_replay_commands.sql', import.meta.url), 'utf8');
 const idHash = 'a'.repeat(64);
 function dbWithSchema() { const db = new DatabaseSync(':memory:'); for (const name of ['centers','display_definitions','display_runtime_sessions','display_devices','pinoria_tv_presentation_events']) db.exec('CREATE TABLE '+name+' (id TEXT PRIMARY KEY)'); db.exec(sql); for (const [table,id] of [['centers','center'],['display_definitions','tv'],['display_runtime_sessions','session'],['display_devices','device'],['pinoria_tv_presentation_events','presentation']]) db.prepare('INSERT INTO '+table+'(id) VALUES (?)').run(id); return db; }
 function insert(db, id, display, revision, hash) {
