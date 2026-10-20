@@ -8,12 +8,13 @@ import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {ensureInitialCenter} from "../src/modules/center/application/bootstrap";
 import {DailyPayrollService} from "../src/modules/workforce/application/daily-payroll-service";
 import {PayrollAdjustmentService} from "../src/modules/workforce/application/payroll-adjustment-service";
+import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
 import {D1CenterRepository} from "../src/modules/center/infrastructure/d1/center-repository";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,now="2026-10-20T00:00:00.000Z",ctx=()=>createRequestContext("development");
-let center:CanonicalId<"center">,own:AccessPrincipal,other:AccessPrincipal,limited:AccessPrincipal;
+let center:CanonicalId<"center">,own:AccessPrincipal,other:AccessPrincipal,limited:AccessPrincipal,founder:AccessPrincipal;
 let ownId:CanonicalId<"staff_member">,otherId:CanonicalId<"staff_member">,period:CanonicalId<"payroll_period">;
 async function staff(access:AccessService,founder:AccessPrincipal,prefix:string,granted:boolean){
  const id=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">();
@@ -34,7 +35,7 @@ const call=(principal:AccessPrincipal,method:string,body:Record<string,unknown>)
 describe("PAP-809 TOS own-income fail-closed access",()=>{
  beforeAll(async()=>{
   const boot=await ensureFounderBootstrap(db,ctx(),"pap809-founder@pino.invalid");
-  const founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,
+  founder={userId:boot.founderUserId,staffMemberId:null,
    externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,
    email:boot.normalizedEmail};
   await ensurePermissionRegistry(db,ctx());
@@ -106,8 +107,16 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
     "Separate staff bonus","pap809-test-other-bonus",other.userId,now).run();
   const a=await call(own,"GET",{centerId:center});
   const b=await call(other,"GET",{centerId:center});
-  expect((a.body as {data:{data:{amountMinor:number}[]}}).data.data[0].amountMinor).toBe(12500);
-  expect((b.body as {data:{data:{amountMinor:number}[]}}).data.data[0].amountMinor).toBe(9800);
+  expect((a.body as {data:{data:{amountMinor:number}[]}}).data.data[0]!.amountMinor).toBe(12500);
+  expect((b.body as {data:{data:{amountMinor:number}[]}}).data.data[0]!.amountMinor).toBe(9800);
+ });
+ it("matches BO settlement preview on identical adjustment-only fixtures",async()=>{
+  const bo=new PayrollSettlementService(db,new AccessService(db));
+  const preview=await bo.preview(ctx(),founder,center,period,ownId);
+  const result=await call(own,"GET",{centerId:center});
+  const row=(result.body as {data:{data:{amountMinor:number;adjustmentsMinor:number;standardMinor:number;extraTimeMinor:number}[]}}).data.data[0];
+  expect(row).toMatchObject({amountMinor:preview.amountMinor,
+   adjustmentsMinor:preview.adjustmentsMinor,extraTimeMinor:preview.extraTimeMinor,standardMinor:0});
  });
  it("treats an exactly zero DRAFT balance as a valid estimate",async()=>{
   await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
