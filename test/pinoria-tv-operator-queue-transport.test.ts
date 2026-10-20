@@ -21,6 +21,15 @@ beforeAll(async()=>{
 });
 
 describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=>{
+  it("PAP-659 health enforces center ACL and omits unverified device facts",async()=>{
+    const viewer=await staff("health-viewer",["pinoria.presentation.view"],center);
+    const health=await executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:center}},viewer.principal);
+    expect(health.status).toBe(200);
+    expect((health.body as {data:unknown}).data).toMatchObject({centerId:center,runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,rendererAcknowledged:false});
+    const outsider=await staff("health-outsider",["pinoria.presentation.view"],other);
+    const denied=await executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:center}},outsider.principal);
+    expect(denied.status).toBe(403);
+  });
   it("reads empty queue for authorized Center-scoped operator without claiming",async()=>{
     const operator=await staff("queue-inspector",["pinoria.presentation.view"],center);
     const response=await call(operator,center);
