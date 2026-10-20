@@ -20,7 +20,8 @@ function settlement(id:string, staffId:string, version=1) {
     "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
     "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
     .bind(id,periodId,centerId,staffId,version,from,to,
-      JSON.stringify({source:"test",daily:[{workDate:from,amountMinor:25_000}]}),
+      JSON.stringify({source:"test",days:[{workDate:from,status:"READY",amountMinor:25_000}],
+        adjustments:[],adjustmentsMinor:0,amountMinor:25_000}),
       25_000,hash,"[]","fin-"+id,founderId,at);
 }
 function periodLock(id:string) {

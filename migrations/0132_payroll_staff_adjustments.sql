@@ -36,7 +36,9 @@ BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_INVALID_REVERSAL'); END;
 CREATE TRIGGER payroll_adjustment_no_update BEFORE UPDATE ON payroll_period_staff_adjustments
 BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_IMMUTABLE'); END;
 CREATE TRIGGER payroll_adjustment_no_delete BEFORE DELETE ON payroll_period_staff_adjustments
-BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_IMMUTABLE'); END;-- Finalize and adjustment inserts serialize in D1. Fail closed if the DB truth
+BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_IMMUTABLE'); END;
+
+-- Finalize and adjustment inserts serialize in D1. Fail closed if the DB truth
 -- changed after application preview; no stale amount/snapshot may be committed.
 CREATE TRIGGER payroll_settlement_adjustment_snapshot_guard
 BEFORE INSERT ON payroll_staff_settlements
@@ -50,6 +52,16 @@ WHEN
      <> (SELECT count(*) FROM payroll_period_staff_adjustments a
           WHERE a.center_id=NEW.center_id AND a.period_id=NEW.period_id
             AND a.staff_member_id=NEW.staff_member_id)
+  OR NEW.amount_minor<>(
+    COALESCE((SELECT sum(CASE WHEN json_extract(value,'$.status')='READY'
+       THEN CAST(json_extract(value,'$.amountMinor') AS INTEGER) ELSE 0 END)
+       FROM json_each(NEW.snapshot_json,'$.days')),0)
+    + COALESCE((SELECT sum(a.amount_minor) FROM payroll_period_staff_adjustments a
+       WHERE a.center_id=NEW.center_id AND a.period_id=NEW.period_id
+         AND a.staff_member_id=NEW.staff_member_id),0))  OR NEW.amount_minor<>COALESCE(json_extract(NEW.snapshot_json,'$.amountMinor'),-1)
+  OR (SELECT count(DISTINCT json_extract(value,'$.id'))
+      FROM json_each(NEW.snapshot_json,'$.adjustments'))
+     <> (SELECT count(*) FROM json_each(NEW.snapshot_json,'$.adjustments'))
   OR EXISTS(
       SELECT 1 FROM json_each(NEW.snapshot_json,'$.adjustments') entry
       WHERE NOT EXISTS(

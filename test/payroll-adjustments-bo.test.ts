@@ -163,6 +163,21 @@ describe("PAP-806 immutable payroll adjustments",()=>{
   const current=data<SettlementPreview>(await call(founder,"GET",previewPath(worker)));
   expect(current.amountMinor).toBe(4000);
   expect(current.sourceFingerprint).not.toBe(old.sourceFingerprint);
+  const tryForged=async(snapshot:SettlementPreview,amount:number)=>{
+    const row=db.prepare("INSERT INTO payroll_staff_settlements("+
+      "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
+      "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
+      "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(createCanonicalId<"payroll_staff_settlement">(),periodId,centerId,worker,current.periodVersion,
+        current.periodStartDate,current.periodEndDate,JSON.stringify(snapshot),amount,current.sourceFingerprint,
+        "[]","race-forged-"+createCanonicalId<"payroll_test_mutation">(),founder.userId,now);
+    await expect(row.run()).rejects.toThrow(/PAYROLL_ADJUSTMENT_STALE_AT_FINALIZE/);
+  };
+  const duplicate: SettlementPreview={...current,adjustments:[current.adjustments[0]!,current.adjustments[0]!]};
+  await tryForged(duplicate,current.amountMinor);
+  const tampered: SettlementPreview={...current,amountMinor:current.amountMinor+1000};
+  await tryForged(tampered,current.amountMinor+1000);
+  await tryForged(current,current.amountMinor+1000);
   const settled=await call(founder,"POST",finalizePath(worker),
     {centerId,expectedFingerprint:current.sourceFingerprint,acknowledgedWarnings:[]},"race-fresh-finalize-806");
   expect(settled.status).toBe(201);

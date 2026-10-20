@@ -127,7 +127,7 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
       "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
       "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
       .bind(settlementId,initialId,centerId,staffId,2,"2026-10-01","2026-10-18",
-        "{}",0,"a".repeat(64),"[]","pap804-fixture-finalize",founder.userId,at).run();
+        JSON.stringify({days:[],adjustments:[],adjustmentsMinor:0,amountMinor:0}),0,"a".repeat(64),"[]","pap804-fixture-finalize",founder.userId,at).run();
     await db.prepare("INSERT INTO payroll_period_date_locks(period_id,first_settlement_id,locked_by_user_id,locked_at) VALUES(?,?,?,?)")
       .bind(initialId,settlementId,founder.userId,at).run();
     const locked=await call(founder,"GET",route+"/"+initialId+"?centerId="+centerId);
