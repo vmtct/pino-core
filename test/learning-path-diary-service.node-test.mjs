@@ -6,7 +6,7 @@ import {PathDiaryService} from '../src/modules/learning-mission/application/path
 function setup(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON');
- sqlite.exec(readFileSync(new URL('../migrations/0127_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0130_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
  sqlite.exec("CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),schema_version INTEGER);"+
  "CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));");
  class Statement{

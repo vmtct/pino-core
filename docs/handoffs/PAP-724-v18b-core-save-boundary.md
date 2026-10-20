@@ -14,7 +14,7 @@ Status: IN PROGRESS, SOURCE CHECKPOINT ONLY. NOT REVIEW / PR-READY / MERGED.
 
 ## Saved additive source
 1. src/modules/learning-mission/domain/path-diary.ts — pure Student x teachingContext x Path Diary aggregate; 1:N child Missions; REGISTERED/SaveDraft/Append/Close; server contract distinguishes persisted true/false/null Mission results from final closure, includes version and verified evidence guard; no Session/Attendance/fee/PLS side effects.
-2. migrations/0127_learning_path_diaries_v18b.sql — additive isolated parent and child tables with local FK, unique Path Diary identity, append requires saved draft/all existing Missions true, closure requires durable child outcomes, identity and post-close guards; no global Session FK, no legacy table deletion. Contract schema epoch 72 -> 73. SOURCE ONLY, not applied to any remote D1.
+2. migrations/0130_learning_path_diaries_v18b.sql — additive isolated parent and child tables with local FK, unique Path Diary identity, append requires saved draft/all existing Missions true, closure requires durable child outcomes, identity and post-close guards; no global Session FK, no legacy table deletion. Contract schema epoch 72 -> 73. SOURCE ONLY, not applied to any remote D1.
 3. test/learning-path-diary-v18b.test.ts plus test/learning-path-diary-schema.node-test.mjs for pure domain and native SQLite trigger regression.
 
 ## Verified quality and caveat
@@ -85,3 +85,9 @@ Boundary is a source checkpoint only. FC1 MUST NOT pick PAP-724/728/753 before e
 - Added negative tests for wrong Center, wrong evidence, modified image bytes and denied users; separate TOS+BO dispatch tests; full native Node tests 37/37 PASS, TypeScript PASS, lint and drift under final readback. Source-only; no deployed runtime or external D1 mutation.
 - Core service can now Register, Save Draft, Append Mission, upload/verify private photos and Close, plus TOS/BO protected photo metadata and read. PAP-728 real TOS/BO presentation remains distinct, source owner reserved outside this Core PR; do not claim PAP-728 Done from Core APIs.
 - Next: non-destructive merge latest origin/main into source branch (currently PAP-802 HEAD, schema epoch 73 and payroll migration 0128), rerun gates, exact-head GitHub PR + CI and Founder waiver receipt. FC1 still excluded from unreviewed external-owned tickets until explicit Review handoff.
+## Checkpoint 7 — Pre-merge cross-PR migration reservation — 2026-10-20
+
+- Known concurrent Payroll PR #1767 (PAP-807) owns `0127_payroll_staff_settlements.sql` and raises schema 73 → 74. Another concurrent Payroll PR #1769 (PAP-803) owns `0129_payroll_extra_time_decisions.sql`. Main already owns `0128_payroll_extra_time_requests.sql` (PAP-802). No production D1 writes.
+- To avoid FC1 inheriting known collisions, **final PAP-724 source migration names are `0130_learning_path_diaries_v18b.sql` and `0131_learning_path_diary_private_evidence.sql`**. The branch schema epoch is `76`, reserving monotonic space for both concurrent Payroll PRs; this must be reconciled against actual main at merge time if more migration PRs land.
+- All Node fixture paths and handoff references reconciled. Revalidate exact-head CI after this source change before marking Review; never claim CI for previous head applies to the renamed migration candidate.
+- PAP-724 remains external DEV until explicit GitHub PR #1770 exact-head CI success and Jira handoff; PAP-728/753 remain separately external-owned.
