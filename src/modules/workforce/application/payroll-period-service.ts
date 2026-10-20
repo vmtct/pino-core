@@ -127,7 +127,8 @@ export class PayrollPeriodService {
   private async authorize(principal:AccessPrincipal,centerId:CenterId,mutate:boolean) {
     const scope={centerId};
     await this.access.authorizeSurface(principal,"BO",scope);
-    await this.access.authorize(principal,mutate?"payroll.period.manage":"payroll.period.view",scope);
+    await this.access.authorize(principal,"payroll.period.view",scope);
+    if(mutate) await this.access.authorize(principal,"payroll.period.manage",scope);
   }
   private async requireActiveCenter(centerId:CenterId) {
     const center=await this.db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'")
