@@ -161,3 +161,53 @@ describe("PAP-805 BO period staff rollup page",()=>{
   expect(finalPage.periodTotals).toEqual(after.periodTotals);
  });
 });
+
+describe("PAP-805 period boundary and archived financial truth", () => {
+ it("excludes staff whose only assignment is outside inclusive Pay Period dates",async()=>{
+  const worker=await createStaff("Out of period only");
+  const template=await db.prepare("SELECT id FROM workforce_shift_templates WHERE center_id=? LIMIT 1")
+   .bind(centerId).first<{id:string}>();
+  expect(template?.id).toBeTruthy();
+  await db.prepare("INSERT INTO workforce_shift_assignments("+
+   "id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,"+
+   "effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,"+
+   "coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,"+
+   "cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at)"+
+   " VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)")
+   .bind(createCanonicalId<"shift_assignment">(),worker,centerId,"2026-10-21",template!.id,
+    "2026-10-21T18:00","2026-10-21T21:00",JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:template!.id}),
+    founder.userId,now,founder.userId,now,now,now).run();
+  const page=data<{rows:Array<{staffMemberId:string}>;totalStaffCount:number}>(
+   await call(reader,"GET",base()+"/staff-rollup?centerId="+centerId+"&limit=20"));
+  expect(page.totalStaffCount).toBe(3);
+  expect(page.rows.some(x=>x.staffMemberId===worker)).toBe(false);
+ });
+ it("recomputes a live Draft after a dated compensation rate change without rewriting paid Staff",async()=>{
+  const worker=await createStaff("PAP805 dated rate");
+  await recordWork(worker,true);
+  const url=base()+"/staff-rollup?centerId="+centerId+"&limit=20";
+  const before=data<{rows:Array<{staffMemberId:string;amountMinor:number|null}>;
+   periodTotals:{knownMinor:number}}>(await call(founder,"GET",url));
+  expect(before.rows.find(x=>x.staffMemberId===worker)?.amountMinor).toBe(75000);
+  await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+    "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
+    "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
+    " VALUES(?,?,?,50000,'VND',NULL,2,?,?,?,?,?)")
+    .bind(createCanonicalId<"staff_compensation">(),worker,day,
+      createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+  const after=data<{rows:Array<{staffMemberId:string;amountMinor:number|null;status:string}>;
+   periodTotals:{knownMinor:number}}>(await call(founder,"GET",url));
+  expect(after.rows.find(x=>x.staffMemberId===worker)).toMatchObject({status:"DRAFT",amountMinor:150000});
+  expect(after.rows.find(x=>x.staffMemberId===staffA)).toMatchObject({status:"PAID",amountMinor:75000});
+  expect(after.periodTotals.knownMinor).toBe(before.periodTotals.knownMinor+75000);
+ }); it("preserves paid truth while treating unsnapshotted archived drafts as unavailable",async()=>{
+  await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=?").bind(periodId).run();
+  const result=data<{rows:Array<{staffMemberId:string;status:string;amountMinor:number|null}>;
+   periodTotals:{paidMinor:number;draftMinor:number;hasUnavailable:boolean;archivedUnavailableCount:number};
+   period:{status:string}}> (await call(reader,"GET",base()+"/staff-rollup?centerId="+centerId+"&limit=20"));
+  expect(result.period.status).toBe("ARCHIVED");
+  expect(result.rows.find(x=>x.staffMemberId===staffA)).toMatchObject({status:"PAID",amountMinor:75000});
+  expect(result.rows.find(x=>x.staffMemberId===staffC)).toMatchObject({status:"ARCHIVED_UNAVAILABLE",amountMinor:null});
+  expect(result.periodTotals).toMatchObject({paidMinor:75000,draftMinor:0,hasUnavailable:true});
+ });
+});
