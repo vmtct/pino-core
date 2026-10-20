@@ -82,6 +82,18 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect(await adjustments.listForOwnIncome(own,center,period))
    .toMatchObject({adjustments:[],totalMinor:0});
  });
+ it("projects a staff-only DRAFT adjustment without exposing another staff",async()=>{
+  const adjustmentId=createCanonicalId<"payroll_adjustment">();
+  await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
+   "(id,period_id,center_id,staff_member_id,amount_minor,reason,idempotency_key,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,?,?,?,?)")
+   .bind(adjustmentId,period,center,ownId,12500,"Approved bonus","pap809-test-adjustment",own.userId,now).run();
+  const result=await call(own,"GET",{centerId:center});
+  const row=(result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean;adjustmentsMinor:number|null}[]}}).data.data[0];
+  expect(row).toMatchObject({amountMinor:12500,adjustmentsMinor:12500,estimateAvailable:true});
+  const foreign=await call(other,"GET",{centerId:center});
+  expect(JSON.stringify(foreign.body)).not.toContain("12500");
+ });
  it("rejects pagination abuse and foreign center",async()=>{
   expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
   expect((await call(own,"GET",{centerId:center,staffMemberId:ownId})).status).toBe(400);
