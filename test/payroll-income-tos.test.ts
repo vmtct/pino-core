@@ -6,6 +6,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {ensureInitialCenter} from "../src/modules/center/application/bootstrap";
+import {DailyPayrollService} from "../src/modules/workforce/application/daily-payroll-service";
 import {D1CenterRepository} from "../src/modules/center/infrastructure/d1/center-repository";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
@@ -61,6 +62,15 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((await call(limited,"GET",{centerId:center})).status).toBe(403);
   expect((await call({...own,staffMemberId:null},"GET",{centerId:center})).status).toBe(403);
   expect((await call(own,"POST",{centerId:center})).status).toBe(400);
+ });
+ it("canonical own-day calculator rejects unlinked and unprivileged identities",async()=>{
+  const daily=new DailyPayrollService(db,new AccessService(db));
+  await expect(daily.getForOwnIncome({...own,staffMemberId:null},center,"2026-10-20"))
+   .rejects.toMatchObject({httpStatus:403});
+  await expect(daily.getForOwnIncome(limited,center,"2026-10-20"))
+   .rejects.toMatchObject({httpStatus:403});
+  await expect(daily.getForOwnIncome(own,center,"invalid-date"))
+   .rejects.toMatchObject({httpStatus:400});
  });
  it("rejects pagination abuse and foreign center",async()=>{
   expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
