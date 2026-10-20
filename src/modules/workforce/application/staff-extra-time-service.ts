@@ -15,13 +15,17 @@ type AssignmentId=CanonicalId<"shift_assignment">;
 export interface ExtraTimeRequest {
   id:string;centerId:CenterId;staffMemberId:StaffId;assignmentId:AssignmentId;
   workDate:string;startAt:string;endAt:string;reason:string;
-  status:"PENDING"|"WITHDRAWN";createdAt:string;createdByUserId:string;
+  status:"PENDING"|"WITHDRAWN"|"APPROVED"|"REJECTED";createdAt:string;createdByUserId:string;
+  review: {type:"APPROVED"|"REJECTED";reason:string;approvedStartAt:string|null;
+    approvedEndAt:string|null;reviewedAt:string}|null;
 }
 interface Row {
   id:string;center_id:string;staff_member_id:string;assignment_id:string;
   work_date:string;requested_start_at:string;requested_end_at:string;
   reason:string;status:"PENDING"|"WITHDRAWN";created_at:string;
   created_by_user_id:string;idempotency_key:string;
+  review_type?:"APPROVED"|"REJECTED"|null;review_reason?:string|null;
+  approved_start_at?:string|null;approved_end_at?:string|null;reviewed_at?:string|null;
 }
 export interface ExtraTimeCreateInput {
   centerId:CenterId;assignmentId:AssignmentId;workDate:string;
@@ -42,8 +46,11 @@ export class StaffExtraTimeRequestService {
     const where="staff_member_id=? AND center_id=?"+(workDate?" AND work_date=?":"");
     const bind=[staffId,centerId,...(workDate?[workDate]:[])];
     const [rows,count]=await Promise.all([
-      this.db.prepare("SELECT * FROM payroll_extra_time_requests WHERE "+where+
-        " ORDER BY work_date DESC,created_at DESC,id DESC LIMIT ? OFFSET ?")
+      this.db.prepare("SELECT r.*,d.decision review_type,d.reason review_reason,"+
+        "d.approved_start_at,d.approved_end_at,d.reviewed_at "+
+        "FROM payroll_extra_time_requests r LEFT JOIN payroll_extra_time_decisions d ON d.request_id=r.id "+
+        "WHERE "+where.replaceAll("staff_member_id","r.staff_member_id").replaceAll("center_id","r.center_id").replaceAll("work_date","r.work_date")+
+        " ORDER BY r.work_date DESC,r.created_at DESC,r.id DESC LIMIT ? OFFSET ?")
         .bind(...bind,limit,offset).all<Row>(),
       this.db.prepare("SELECT count(*) total FROM payroll_extra_time_requests WHERE "+where)
         .bind(...bind).first<{total:number}>(),
@@ -99,7 +106,10 @@ export class StaffExtraTimeRequestService {
     return staffId;
   }
   private async findByKey(staffId:StaffId,key:string):Promise<Row|null>{
-    return this.db.prepare("SELECT * FROM payroll_extra_time_requests WHERE staff_member_id=? AND idempotency_key=?")
+    return this.db.prepare("SELECT r.*,d.decision review_type,d.reason review_reason,"+
+      "d.approved_start_at,d.approved_end_at,d.reviewed_at "+
+      "FROM payroll_extra_time_requests r LEFT JOIN payroll_extra_time_decisions d ON d.request_id=r.id "+
+      "WHERE r.staff_member_id=? AND r.idempotency_key=?")
       .bind(staffId,key).first<Row>();
   }
 }
@@ -108,7 +118,10 @@ function project(row:Row):ExtraTimeRequest {
     id:row.id,centerId:row.center_id as CenterId,staffMemberId:row.staff_member_id as StaffId,
     assignmentId:row.assignment_id as AssignmentId,workDate:row.work_date,
     startAt:row.requested_start_at,endAt:row.requested_end_at,reason:row.reason,
-    status:row.status,createdAt:row.created_at,createdByUserId:row.created_by_user_id,
+    status:row.review_type??row.status,createdAt:row.created_at,createdByUserId:row.created_by_user_id,
+    review:row.review_type?{type:row.review_type,reason:row.review_reason!,
+      approvedStartAt:row.approved_start_at??null,approvedEndAt:row.approved_end_at??null,
+      reviewedAt:row.reviewed_at!}:null,
   };
 }
 function sameRequest(row:Row,input:ExtraTimeCreateInput,staffId:StaffId,start:number,end:number,reason:string):ExtraTimeRequest{
