@@ -8,6 +8,9 @@ CREATE TABLE payroll_staff_settlements (
   period_id TEXT NOT NULL REFERENCES payroll_periods(id) ON DELETE RESTRICT,
   center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,
   staff_member_id TEXT NOT NULL REFERENCES workforce_staff_members(id) ON DELETE RESTRICT,
+  period_version INTEGER NOT NULL CHECK(period_version>=1),
+  period_start_date TEXT NOT NULL CHECK(date(period_start_date,'+0 days')=period_start_date),
+  period_end_date TEXT NOT NULL CHECK(date(period_end_date,'+0 days')=period_end_date),
   status TEXT NOT NULL DEFAULT 'FINALIZED' CHECK(status='FINALIZED'),
   -- Exact source references, effective rate inputs, daily outputs and acknowledged warnings;
   -- immutable once FINALIZED. No generic Staff-list projection may expose this blob.
@@ -39,11 +42,33 @@ CREATE TABLE payroll_staff_payment_events (
 );
 
 -- The paid event is a ledger receipt, NOT an instruction to transfer money.
+-- The version and boundaries used to calculate the immutable snapshot must still
+-- match the period inside the same D1 write transaction; a concurrent edit aborts.
 CREATE TRIGGER payroll_staff_settlement_period_center
 BEFORE INSERT ON payroll_staff_settlements
 WHEN NOT EXISTS(SELECT 1 FROM payroll_periods p WHERE p.id=NEW.period_id
-  AND p.center_id=NEW.center_id AND p.status='ACTIVE')
-BEGIN SELECT RAISE(ABORT,'PAYROLL_SETTLEMENT_PERIOD_INVALID'); END;
+  AND p.center_id=NEW.center_id AND p.status='ACTIVE'
+  AND p.version=NEW.period_version
+  AND p.start_date=NEW.period_start_date AND p.end_date=NEW.period_end_date
+  AND NEW.period_start_date<=NEW.period_end_date)
+BEGIN SELECT RAISE(ABORT,'PAYROLL_SETTLEMENT_PERIOD_STALE'); END;
+
+-- Preexisting period/day lock tables were provisioned by PAP-804/PAP-801.
+-- A settlement transaction may only create locks referencing an actual, same-scope
+-- immutable settlement. This forbids orphan locks when a guarded insert skips.
+CREATE TRIGGER payroll_period_lock_requires_settlement
+BEFORE INSERT ON payroll_period_date_locks
+WHEN NOT EXISTS(SELECT 1 FROM payroll_staff_settlements s
+  WHERE s.id=NEW.first_settlement_id AND s.period_id=NEW.period_id)
+BEGIN SELECT RAISE(ABORT,'PAYROLL_PERIOD_LOCK_ORPHAN'); END;
+
+CREATE TRIGGER payroll_daily_lock_requires_settlement
+BEFORE INSERT ON payroll_daily_edit_locks
+WHEN NOT EXISTS(SELECT 1 FROM payroll_staff_settlements s
+  WHERE s.id=NEW.settlement_id AND s.center_id=NEW.center_id
+  AND s.staff_member_id=NEW.staff_member_id
+  AND NEW.work_date BETWEEN s.period_start_date AND s.period_end_date)
+BEGIN SELECT RAISE(ABORT,'PAYROLL_DAILY_LOCK_ORPHAN'); END;
 
 CREATE TRIGGER payroll_staff_settlement_no_update
 BEFORE UPDATE ON payroll_staff_settlements
