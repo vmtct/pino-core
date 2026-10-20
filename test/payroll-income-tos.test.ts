@@ -190,6 +190,26 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    " VALUES(?,?,?,25000,'VND',NULL,1,?,?,?,?,?)")
    .bind(createCanonicalId<"staff_compensation">(),otherId,"2026-10-01",
     createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+  const secondAssignment=createCanonicalId<"shift_assignment">();
+  await db.prepare("INSERT INTO workforce_shift_assignments("+
+   "id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,"+
+   "effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,"+
+   "coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,"+
+   "cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at)"+
+   " SELECT ?,staff_member_id,center_id,'2026-10-21',shift_template_id,time_basis,coverage_mode,"+
+   " '2026-10-21T18:00','2026-10-21T21:00',coverage_source_json,coverage_decided_by_user_id,"+
+   " coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,NULL,"+
+   " NULL,NULL,NULL,NULL,created_at,updated_at FROM workforce_shift_assignments WHERE id=?")
+   .bind(secondAssignment,assignment!.id).run();
+  const secondSession=createCanonicalId<"timekeeping_session">();
+  await db.prepare("INSERT INTO workforce_timekeeping_sessions("+
+   "id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at)"+
+   " VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)")
+   .bind(secondSession,otherId,center,secondAssignment,'2026-10-21',
+    '2026-10-21T18:00:00+07:00',now,now).run();
+  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,"+
+   "close_mutation_id=?,updated_at=? WHERE id=?")
+   .bind('2026-10-21T20:00:00+07:00',createCanonicalId<"payroll_test_mutation">(),now,secondSession).run();
   const preview=await new PayrollSettlementService(db,new AccessService(db))
    .preview(ctx(),founder,center,period,otherId);
   const result=await call(other,"GET",{centerId:center});
