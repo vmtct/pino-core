@@ -59,6 +59,7 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((await call(own,"GET",{centerId:center,staffMemberId:otherId})).status).toBe(400);
   expect((await call(other,"GET",{centerId:center,staffMemberId:ownId})).status).toBe(400);
   expect((await call(limited,"GET",{centerId:center})).status).toBe(403);
+  expect((await call({...own,staffMemberId:null},"GET",{centerId:center})).status).toBe(403);
   expect((await call(own,"POST",{centerId:center})).status).toBe(400);
  });
  it("rejects pagination abuse and foreign center",async()=>{
