@@ -157,7 +157,21 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       )).run();
       return{status:200,body:{data:snapshot},requestId:context.requestId};
     }
-    if(method==="GET"&&path==="pinoria/presentations/queue"){
+    if(method==="GET"&&path==="pinoria/presentations/operator-health"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.presentation.view",{centerId});
+      const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED","center",centerId,
+        {active:queue.current!==null,queuedCount:queue.queued.length},
+      )).run();
+      // Explicitly unavailable rather than counterfeit device health or renderer ACK.
+      return{status:200,body:{data:{centerId,queueRevision:queue.revision,
+        activePresentation:queue.current?{id:queue.current.id,kind:queue.current.kind,claimedAt:queue.current.claimedAt}:null,
+        queuedCount:queue.queued.length,hasMore:queue.hasMore,
+        runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,
+        rendererAcknowledged:false}},requestId:context.requestId};
+    }    if(method==="GET"&&path==="pinoria/presentations/queue"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       await access.authorize(principal,"pinoria.presentation.view",{centerId});
       const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
