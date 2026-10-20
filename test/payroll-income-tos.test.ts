@@ -254,6 +254,34 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((result.body as {data:{data:{amountMinor:number|null;extraTimeMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({amountMinor:preview.amountMinor,extraTimeMinor:0,estimateAvailable:true});
  });
+ it("includes BO-approved extra time in the own income estimate",async()=>{
+  const assignment=await db.prepare("SELECT id FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date='2026-10-21'")
+   .bind(otherId).first<{id:string}>();
+  const rate=await db.prepare("SELECT id,amount_minor,version FROM workforce_staff_compensation_history WHERE staff_member_id=? ORDER BY effective_from DESC LIMIT 1")
+   .bind(otherId).first<{id:string;amount_minor:number;version:number}>();
+  expect(assignment?.id).toBeTruthy();expect(rate?.id).toBeTruthy();
+  const request=createCanonicalId<"payroll_extra_time_request">();
+  await db.prepare("INSERT INTO payroll_extra_time_requests("+
+   "id,center_id,staff_member_id,assignment_id,work_date,requested_start_at,requested_end_at,reason,created_by_user_id,created_at,idempotency_key)"+
+   " VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+   .bind(request,center,otherId,assignment!.id,"2026-10-21",
+    "2026-10-21T11:00:00.000Z","2026-10-21T11:15:00.000Z",
+    "Approved additional setup work",other.userId,now,"pap809-approved-request").run();
+  await db.prepare("INSERT INTO payroll_extra_time_decisions("+
+   "id,request_id,center_id,staff_member_id,work_date,decision,approved_start_at,approved_end_at,"+
+   "approved_minutes,hourly_rate_minor,rate_entry_id,rate_version,amount_minor,source_fingerprint,reason,"+
+   "idempotency_key,reviewed_by_user_id,reviewed_at) VALUES(?,?,?,?,?,'APPROVED',?,?,?,?,?,?,?,?,?,?,?,?)")
+   .bind(createCanonicalId<"payroll_extra_time_decision">(),request,center,otherId,"2026-10-21",
+    "2026-10-21T11:00:00.000Z","2026-10-21T11:15:00.000Z",
+    15,rate!.amount_minor,rate!.id,rate!.version,6250,"a".repeat(64),
+    "Manager approved actual setup work","pap809-approved-decision",founder.userId,now).run();
+  const preview=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,otherId);
+  const result=await call(other,"GET",{centerId:center});
+  expect((result.body as {data:{data:{amountMinor:number|null;extraTimeMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
+   .toMatchObject({amountMinor:preview.amountMinor,extraTimeMinor:6250,estimateAvailable:true});
+  expect(preview.extraTimeMinor).toBe(6250);
+ });
  it("never projects an archived period without immutable settlement",async()=>{
   await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
    .bind(period,center).run();
