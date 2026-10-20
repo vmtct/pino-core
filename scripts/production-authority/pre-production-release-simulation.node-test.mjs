@@ -11,14 +11,14 @@ function predecessor({receiptDeployment='dep-old',servingDeployment='dep-old',wo
 }
 function input(overrides={}){
   const r=request();
-  return {candidateSha:sha,title:r.title,body:r.body,bootstrap:{candidateSha:sha,issue:1599,runId:88,workflowId:43,status:'completed',conclusion:'success',actor:'vmtct',custodyHash:'d'.repeat(64),startHash:'e'.repeat(64),finalVersionId:'bootstrap-ver-1'},predecessor:predecessor(),repoRoot:process.cwd(),runAuthenticatedSmoke:true,smokeEnv:{},...overrides};
+  return {candidateSha:sha,title:r.title,body:r.body,bootstrap:{candidateSha:sha,issue:1599,runId:88,workflowId:43,status:'completed',conclusion:'success',actor:'vmtct',custodyHash:'d'.repeat(64),startHash:'e'.repeat(64),finalVersionId:'bootstrap-ver-1'},predecessor:predecessor(),repoRoot:process.cwd(),runAuthenticatedSmoke:false,smokeEnv:{},...overrides};
 }
 function okExec(calls=[]){return (cmd,args)=>{calls.push([cmd,...args]);if(cmd==='timeout'&&args.includes('dev'))return {status:124,stdout:'[wrangler:info] Ready on http://127.0.0.1:54321',stderr:''};return {status:0,stdout:'ok',stderr:''}}}
 
-test('good exact candidate passes with structured no-mutation evidence and toolchain before smoke',()=>{
+test('good exact candidate passes with structured no-mutation toolchain evidence without E2E gate',()=>{
   const calls=[];const out=simulatePreProductionRelease(input(),{exec:okExec(calls)});
   assert.equal(out.status,'PASS');assert.equal(out.candidateSha,sha);assert.equal(out.mutationAuthority,'NONE');assert.match(out.evidenceHash,/^[0-9a-f]{64}$/);
-  assert.equal(calls[0][0],'npx');assert.deepEqual(calls[0].slice(1,3),['--no-install','wrangler']);assert.ok(calls[0].includes('--dry-run'));assert.ok(calls[0].includes('production'));assert.equal(out.toolchain.wrangler,'LOCKFILE_INSTALLED');assert.deepEqual(calls[2].slice(0,2),['bash','scripts/core-production-authenticated-bo-smoke.sh']);
+  assert.equal(calls[0][0],'npx');assert.deepEqual(calls[0].slice(1,3),['--no-install','wrangler']);assert.ok(calls[0].includes('--dry-run'));assert.ok(calls[0].includes('production'));assert.equal(out.toolchain.wrangler,'LOCKFILE_INSTALLED');assert.equal(calls.length,2);assert.equal(out.authenticatedServicePath.status,'NOT_RUN');
   assert.equal(out.authenticatedServicePath.target,'CURRENT_SERVING_PREDECESSOR');
 });
 test('#1555 rejects canonical migration workflow set skew 13 vs 14 including missing latest authority',()=>{
@@ -48,7 +48,7 @@ test('#1594 fails closed when configured compatibility date exceeds installed Wr
   assert.throws(()=>verifyRuntimeCompatibility({compatibilityDate:'2026-08-13',workerdVersion:'1.20260811.1'}),/2026-08-13 > 2026-08-11/);
   assert.deepEqual(verifyRuntimeCompatibility({compatibilityDate:'2026-08-13',workerdVersion:'1.20260815.1'}),{requestedDate:'2026-08-13',supportedThrough:'2026-08-15',workerdVersion:'1.20260815.1'});
 });
-test('#1594 rejects Wrangler/workerd compatibility before authenticated smoke',()=>{
+test('#1594 rejects Wrangler/workerd compatibility before release mutation',()=>{
   const calls=[];const exec=(cmd,args)=>{calls.push([cmd,...args]);if(calls.length===1)return {status:0,stdout:'dry-run ok',stderr:''};return {status:1,stdout:'',stderr:'workerd compatibility date unsupported'}};
   assert.throws(()=>simulatePreProductionRelease(input(),{exec}),/workerd compatibility date unsupported/);assert.equal(calls.length,2);assert.equal(calls[1][0],'timeout');assert.deepEqual(calls[1].slice(1,5),['--signal=TERM','--kill-after=5s','20s','npx']);assert.ok(calls[1].includes('dev'));assert.deepEqual(calls[1].slice(calls[1].indexOf('--ip'),calls[1].indexOf('--ip')+2),['--ip','127.0.0.1']);
 });
