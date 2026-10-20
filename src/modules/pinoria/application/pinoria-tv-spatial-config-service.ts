@@ -33,6 +33,7 @@ export class PinoriaTvSpatialConfigService {
     catch { throw invalid("Config draft is not serializable"); }
     if (!json || new TextEncoder().encode(json).length > MAX_JSON_BYTES) throw invalid("Config draft exceeds size limit");
     const scopeKey = keyOf(scope);
+    if (((await this.head(scope))?.revision ?? 0) !== expectedRevision) throw conflict("Stale config draft revision");
     const id = createCanonicalId<"pinoria_tv_config_version">();
     const now = this.clock().toISOString();
     const audit = new AuditRepository(this.db).prepareAppend(
@@ -58,6 +59,7 @@ export class PinoriaTvSpatialConfigService {
   private async activate(scope: TvConfigScope, expectedRevision: number, versionId: string, context: RequestContext, action: "PUBLISHED" | "REVERTED") {
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw invalid("Invalid revision");
     const scopeKey = keyOf(scope);
+    if (((await this.head(scope))?.revision ?? 0) !== expectedRevision) throw conflict("Stale config publish revision");
     const row = await this.db.prepare(
       "SELECT id,scope_key,revision,payload_json FROM pinoria_tv_config_versions WHERE id=? AND scope_key=? AND config_kind='SPATIAL'"
     ).bind(versionId,scopeKey).first<VersionRow>();
@@ -83,6 +85,21 @@ export class PinoriaTvSpatialConfigService {
   /** Same CAS operation as publish: selecting an older immutable version is an audited revert. */
   async revert(scope: TvConfigScope, expectedRevision: number, olderVersionId: string, context: RequestContext) {
     return this.activate(scope, expectedRevision, olderVersionId, context, "REVERTED");
+  }
+  /** BO editor list: immutable history with explicit applied marker. */
+  async versions(scope: TvConfigScope) {
+    return this.db.prepare(
+      "SELECT v.id,v.revision,v.created_by,v.created_at,CASE WHEN h.active_version_id=v.id THEN 1 ELSE 0 END AS applied FROM pinoria_tv_config_versions v JOIN pinoria_tv_config_heads h ON h.scope_key=v.scope_key AND h.config_kind=v.config_kind WHERE v.scope_key=? AND v.config_kind='SPATIAL' ORDER BY v.revision DESC LIMIT 50"
+    ).bind(keyOf(scope)).all<{id:string;revision:number;created_by:string;created_at:string;applied:number}>()
+      .then((result) => result.results.map((row) => ({ id:row.id,revision:row.revision,createdBy:row.created_by,createdAt:row.created_at,applied:row.applied===1 })));
+  }
+  /** BO editor fetches its own scoped immutable draft; no client-local authority. */
+  async version(scope: TvConfigScope, versionId: string) {
+    const row = await this.db.prepare(
+      "SELECT v.id,v.revision,v.payload_json,h.active_version_id FROM pinoria_tv_config_versions v JOIN pinoria_tv_config_heads h ON h.scope_key=v.scope_key AND h.config_kind=v.config_kind WHERE v.scope_key=? AND v.config_kind='SPATIAL' AND v.id=?"
+    ).bind(keyOf(scope),versionId).first<{id:string;revision:number;payload_json:string;active_version_id:string|null}>();
+    if(!row)return null;
+    return {id:row.id,revision:row.revision,applied:row.active_version_id===row.id,configuration:JSON.parse(row.payload_json) as unknown};
   }
   /** Read-only TV resolution. Caller owns a last-known-good cache for service outages. */
   async active(centerId: CanonicalId<"center">): Promise<{ configuration: HouseSpatialConfiguration; appliedVersion: string; scope: string } | null> {

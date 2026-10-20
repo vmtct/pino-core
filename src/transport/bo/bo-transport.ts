@@ -18,6 +18,7 @@ import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchStaffCompensationTransport } from "./staff-compensation-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchPinoriaEffectCatalogTransport } from "./pinoria-effect-catalog-transport";
+import { dispatchPinoriaTvConfigTransport } from "./pinoria-tv-config-transport";
 import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
 import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchPinoriaOnboardingTransport } from "./pinoria-onboarding-transport";
@@ -138,6 +139,8 @@ async function executeBoWithPrincipal(
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
     if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
+    const tvConfig=await dispatchPinoriaTvConfigTransport(env,actorContext,access,principal,request);
+    if(tvConfig)return{status:tvConfig.status,body:tvConfig.body,requestId:context.requestId};
     const effectCatalog=await dispatchPinoriaEffectCatalogTransport(access,principal,request);
     if(effectCatalog)return{status:effectCatalog.status,body:effectCatalog.body,requestId:context.requestId};
     const wardCatalog=await dispatchPinoriaWardCatalogTransport(env,actorContext,access,principal,request);
