@@ -127,6 +127,10 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   const result=await call(own,"GET",{centerId:center});
   expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({amountMinor:0,estimateAvailable:true});
+  const bo=await new PayrollSettlementService(db,new AccessService(db))
+   .preview(ctx(),founder,center,period,ownId);
+  expect(bo.amountMinor).toBe(0);
+  expect(bo.adjustmentsMinor).toBe(0);
  });
  it("fails closed when draft adjustments would make payable earnings negative",async()=>{
   await db.prepare("INSERT INTO payroll_period_staff_adjustments"+
