@@ -1,0 +1,87 @@
+import type {RequestContext} from '../../../app/request-context';
+import {createCanonicalId,type CanonicalId} from '../../../platform/ids/canonical-id';
+import {AuditRepository} from '../../../platform/audit/audit-repository';
+import {D1AtomicWriter} from '../../../platform/persistence/atomic-writer';
+import {guardedMissionAudit} from './mission-guarded-audit';
+import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
+import {assertMissionVersion,normalizeMissionDefinition,type MissionDefinitionInput,MissionDefinitionError} from '../domain/mission-definition';
+
+export interface MissionAccess { authorize(permission:'READ'|'MANAGE',actorUserId:string):Promise<void> }
+export interface MissionCommand { idempotencyKeyHash:string;requestFingerprint:string }
+export interface MissionRecord extends ReturnType<typeof normalizeMissionDefinition> {
+ id:string;version:number;createdAt:string;updatedAt:string;
+}
+interface Row {
+ id:string;code:string;name:string;level:number;status:'ACTIVE'|'INACTIVE';description:string|null;guideline:string|null;
+ pls_value:number;paper_size:'B5'|'A4'|'A3'|null;path_program_id:string|null;path_key_snapshot:string|null;
+ prerequisite_mission_id:string|null;prerequisite_code_snapshot:string|null;
+ reconciliation_status:'READY'|'PENDING';reconciliation_diagnostics_json:string;version:number;created_at:string;updated_at:string;
+}
+function map(row:Row):MissionRecord{
+ return {id:row.id,code:row.code,name:row.name,level:row.level,status:row.status,
+ description:row.description,guideline:row.guideline,plsValue:row.pls_value,paperSize:row.paper_size,
+ pathProgramId:row.path_program_id,pathKeySnapshot:row.path_key_snapshot,
+ prerequisiteMissionId:row.prerequisite_mission_id,prerequisiteCodeSnapshot:row.prerequisite_code_snapshot,
+ reconciliation:row.reconciliation_status,diagnostics:JSON.parse(row.reconciliation_diagnostics_json) as string[],
+ version:row.version,createdAt:row.created_at,updatedAt:row.updated_at};
+}
+const fields='code=?,name=?,level=?,status=?,description=?,guideline=?,pls_value=?,paper_size=?,path_program_id=?,path_key_snapshot=?,prerequisite_mission_id=?,prerequisite_code_snapshot=?,reconciliation_status=?,reconciliation_diagnostics_json=?';
+function vals(data:ReturnType<typeof normalizeMissionDefinition>):unknown[]{
+ return [data.code,data.name,data.level,data.status,data.description,data.guideline,data.plsValue,data.paperSize,
+ data.pathProgramId,data.pathKeySnapshot,data.prerequisiteMissionId,data.prerequisiteCodeSnapshot,
+ data.reconciliation,JSON.stringify(data.diagnostics)];
+}
+export class MissionCatalogService {
+ constructor(private readonly db:D1Database,private readonly access:MissionAccess,private readonly clock:()=>Date=()=>new Date()){}
+ private async require(context:RequestContext,permission:'READ'|'MANAGE'):Promise<string>{
+  if(context.actor?.actorType!=='user')throw new MissionDefinitionError('MISSION_ACTOR_REQUIRED');
+  await this.access.authorize(permission,context.actor.actorId);return context.actor.actorId;
+ }
+ private async raw(id:string){return this.db.prepare('SELECT * FROM learning_missions WHERE id=?').bind(id).first<Row>();}
+ async get(context:RequestContext,id:CanonicalId<'learning_mission'>):Promise<MissionRecord|null>{
+  await this.require(context,'READ');const row=await this.raw(id);return row?map(row):null;
+ }
+ async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string}={}):Promise<MissionRecord[]>{
+  await this.require(context,'READ');
+  if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)throw new MissionDefinitionError('MISSION_PAGE_INVALID');
+  const where:string[]=[],args:unknown[]=[];
+  if(filters.search){const q=filters.search.trim();if(q.length>100)throw new MissionDefinitionError('MISSION_SEARCH_INVALID');where.push('(code LIKE ? OR name LIKE ?)');args.push('%'+q+'%','%'+q+'%');}
+  if(filters.status){if(!['ACTIVE','INACTIVE'].includes(filters.status))throw new MissionDefinitionError('MISSION_STATUS_INVALID');where.push('status=?');args.push(filters.status);}
+  if(filters.level!==undefined){if(!Number.isInteger(filters.level)||filters.level<1||filters.level>5)throw new MissionDefinitionError('MISSION_LEVEL_INVALID');where.push('level=?');args.push(filters.level);}
+  if(filters.pathProgramId){where.push('path_program_id=?');args.push(filters.pathProgramId);}
+  const sql='SELECT * FROM learning_missions'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY code,id LIMIT ? OFFSET ?';
+  const r=await this.db.prepare(sql).bind(...args,limit,offset).all<Row>();
+  return r.results.map(map);
+ }
+ async create(context:RequestContext,input:MissionDefinitionInput&MissionCommand):Promise<MissionRecord>{
+  const actor=await this.require(context,'MANAGE');validateReplay(input);
+  const scope='learning.mission.create',prior=await replay<{id:string}>(this.db,scope,input);
+  if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
+  const data=normalizeMissionDefinition(input),id=createCanonicalId<'learning_mission'>(),at=this.clock().toISOString();
+  const sql='INSERT INTO learning_missions(id,code,name,level,status,description,guideline,pls_value,paper_size,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot,reconciliation_status,reconciliation_diagnostics_json,created_at,updated_at,created_by_user_id,updated_by_user_id,version) VALUES('+Array(19).fill('?').join(',')+',1)';
+  const statements=[
+   this.db.prepare(sql).bind(id,...vals(data),at,at,actor,actor),
+   new AuditRepository(this.db).prepareAppend(participationAudit(context,'learning.mission_created','learning_mission',id,{after:data},at)),
+   receipt(this.db,scope,input,id,{id},at)
+  ];
+  try{await new D1AtomicWriter(this.db).commit(statements);}
+  catch(error){const earlier=await replay<{id:string}>(this.db,scope,input);if(earlier){const r=await this.raw(earlier.id);if(r)return map(r);}if(String(error).includes('UNIQUE constraint failed'))throw new MissionDefinitionError('MISSION_CODE_DUPLICATE');throw error;}
+  const r=await this.raw(id);if(!r)throw new MissionDefinitionError('MISSION_COMMIT_UNVERIFIED');return map(r);
+ }
+ async update(context:RequestContext,id:CanonicalId<'learning_mission'>,input:MissionDefinitionInput&MissionCommand&{expectedVersion:number}):Promise<MissionRecord>{
+  const actor=await this.require(context,'MANAGE');validateReplay(input);
+  const scope='learning.mission.update',prior=await replay<{id:string}>(this.db,scope,input);
+  if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
+  const existing=await this.raw(id);if(!existing)throw new MissionDefinitionError('MISSION_NOT_FOUND');
+  assertMissionVersion(input.expectedVersion,existing.version);
+  const data=normalizeMissionDefinition(input),at=this.clock().toISOString();
+  const statements=[
+   this.db.prepare('UPDATE learning_missions SET '+fields+',updated_at=?,updated_by_user_id=?,version=version+1 WHERE id=? AND version=?').bind(...vals(data),at,actor,id,existing.version),
+   guardedMissionAudit(this.db,participationAudit(context,'learning.mission_updated','learning_mission',id,{before:map(existing),after:data},at),id,existing.version+1,at),
+   receipt(this.db,scope,input,id,{id},at)
+  ];
+  try{await new D1AtomicWriter(this.db).commit(statements);}
+  catch(error){const earlier=await replay<{id:string}>(this.db,scope,input);if(earlier){const r=await this.raw(earlier.id);if(r)return map(r);}if(String(error).includes('UNIQUE constraint failed'))throw new MissionDefinitionError('MISSION_CODE_DUPLICATE');if(String(error).includes('malformed JSON'))throw new MissionDefinitionError('MISSION_VERSION_CONFLICT');throw error;}
+  const r=await this.raw(id);if(!r||r.version!==existing.version+1)throw new MissionDefinitionError('MISSION_COMMIT_UNVERIFIED');return map(r);
+ }
+}
