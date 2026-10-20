@@ -78,7 +78,7 @@ export function validateTvProjectionPolicy(input: unknown):
   }
   if (issues.length) return { valid: false, issues };
   return { valid: true, value: {
-    schemaVersion: 1, quietMode: input.quietMode as boolean, events, visibleContext,
+    schemaVersion: 1, quietMode: input.quietMode, events, visibleContext,
   }, issues: [] };
 }
 export type TvPolicyCandidate = { id: string; kind: string; occurredAt: string; context?: unknown };
