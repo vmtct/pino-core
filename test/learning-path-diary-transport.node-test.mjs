@@ -63,3 +63,30 @@ test('Invalid verb, missing field and invalid completion reject with 400/405',as
  await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/draft',
   {centerId:center,expectedVersion:1,outcomes:{[entry]:'yes'}}),e=>e.httpStatus===400);
 });
+
+test('TOS private evidence upload forwards only bounded input to authenticated writer, never client object keys',async()=>{
+ const calls=[];const media={upload:async(...args)=>{calls.push(args);return {id:entry,diaryId:id,byteSize:12}}};
+ const x=harness();
+ const result=await dispatchTosPathDiaryTransport({},{
+  actor:{actorType:'user',actorId:'staff'},requestId:'r1'}, {},{userId:'staff',staffMemberId:'member'},
+  {method:'POST',path:'learning/path-diaries/'+id+'/evidence',idempotencyKey:'photo-1',
+   body:{centerId:center,mimeType:'image/png',base64:'iVBORw0KGgo=',objectKey:'public/forged',
+    confirmedEvidenceCount:999}},undefined,media);
+ assert.equal(result.status,201);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][1],id);
+ assert.equal(calls[0][3].mimeType,'image/png');
+ assert.equal(calls[0][3].base64,'iVBORw0KGgo=');
+ assert.equal(calls[0][3].objectKey,undefined);
+ assert.equal(calls[0][3].confirmedEvidenceCount,undefined);
+ await assert.rejects(x.run('GET','learning/path-diaries/'+id+'/evidence?centerId='+center),e=>e.httpStatus===405);
+});
+
+test('missing private R2 binding is an infrastructure failure, never a successful upload',async()=>{
+ const media={upload:async()=>{throw new PathDiaryError('DIARY_PRIVATE_MEDIA_UNAVAILABLE')}};
+ await assert.rejects(dispatchTosPathDiaryTransport({},{actor:{actorType:'user',actorId:'staff'}},
+  {},{userId:'staff',staffMemberId:'member'},
+  {method:'POST',path:'learning/path-diaries/'+id+'/evidence',idempotencyKey:'photo-2',
+   body:{centerId:center,mimeType:'image/png',base64:'iVBORw0KGgo='}},undefined,media),
+  error=>error.httpStatus===503);
+});

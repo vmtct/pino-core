@@ -9,6 +9,7 @@ import {SessionFreeClassroomTodayService} from '../../participation/application/
 import {parseCanonicalId} from '../../../platform/ids/canonical-id';
 import {PathDiaryError,type NewPathDiary} from '../domain/path-diary';
 import type {DiaryAccess,DiaryScope} from './path-diary-service';
+import {countVerifiedPrivateDiaryEvidence} from './private-diary-evidence';
 
 interface ClassRow {id:string;center_id:string;path_program_id:string;status:string}
 interface MissionRow {
@@ -19,7 +20,9 @@ type ClassroomProjector=Pick<SessionFreeClassroomTodayService,'projectDay'>;
 export class TosPathDiaryAuthority implements DiaryAccess {
  constructor(private readonly db:D1Database,private readonly access:AccessService,private readonly principal:AccessPrincipal,
   private readonly projector:ClassroomProjector=new SessionFreeClassroomTodayService(db),
-  private readonly clock:()=>Date=()=>new Date()){}
+  private readonly clock:()=>Date=()=>new Date(),
+  private readonly evidenceBucket:Pick<R2Bucket,'head'>|null=null,
+  private readonly evidenceBucketIdentity:string|null=null){}
  async authorize(ctx:RequestContext,verb:'READ'|'WRITE',scope:DiaryScope):Promise<void> {
   if(ctx.actor?.actorType!=='user'||ctx.actor.actorId!==this.principal.userId||!this.principal.staffMemberId)
    throw new PathDiaryError('DIARY_TOS_ACTOR_REQUIRED');
@@ -66,9 +69,8 @@ export class TosPathDiaryAuthority implements DiaryAccess {
   }
   return {id:requested.id,missionId:row.id,code:row.code,name:row.name};
  }
- countConfirmedEvidence():Promise<number> {
-  // Fail closed until private R2 metadata and object-existence readback ship.
-  // The Core writer will never accept a caller-supplied evidence count.
-  return Promise.resolve(0);
+ async countConfirmedEvidence(ctx:RequestContext,diaryId:string,scope:DiaryScope):Promise<number> {
+  await this.authorize(ctx,'WRITE',scope);
+  return countVerifiedPrivateDiaryEvidence(this.db,this.evidenceBucket,this.evidenceBucketIdentity,diaryId,scope.centerId);
  }
 }

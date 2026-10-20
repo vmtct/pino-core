@@ -5,6 +5,7 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {PathDiaryService} from '../../modules/learning-mission/application/path-diary-service';
+import {PathDiaryEvidenceService} from '../../modules/learning-mission/application/path-diary-evidence-service';
 import {TosPathDiaryAuthority} from '../../modules/learning-mission/application/tos-path-diary-authority';
 import {PathDiaryError,type MissionCompletion} from '../../modules/learning-mission/domain/path-diary';
 import {DomainError} from '../../platform/errors/domain-error';
@@ -55,30 +56,32 @@ function knownError(error:PathDiaryError):never {
  const code=error.code;
  const forbidden=/ACTOR_REQUIRED|USER_ACTOR_REQUIRED|TOS_ACTOR_REQUIRED/.test(code);
  const missing=/NOT_FOUND|COMMIT_MISSING|MISSION_NOT_ACTIVE/.test(code);
- const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
+ const unavailable=/PRIVATE_MEDIA_UNAVAILABLE/.test(code);
+ const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|EVIDENCE_R2_UNCONFIRMED|EVIDENCE_R2_WRITE_REJECTED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
  throw new DomainError({
-  code:forbidden?ErrorCode.AccessPermissionDenied:missing?ErrorCode.NotFound:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
+  code:forbidden?ErrorCode.AccessPermissionDenied:missing?ErrorCode.NotFound:unavailable?ErrorCode.Internal:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
   message:code,
-  category:forbidden?'forbidden':missing?'not_found':conflict?'conflict':'validation',
-  httpStatus:forbidden?403:missing?404:conflict?409:400,
+  category:forbidden?'forbidden':missing?'not_found':unavailable?'infrastructure':conflict?'conflict':'validation',
+  httpStatus:forbidden?403:missing?404:unavailable?503:conflict?409:400,
   cause:error,
  });
 }
 export async function dispatchTosPathDiaryTransport(
  env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:TosLearningRequest,
  testService?:Service,
+ testEvidenceService?:Pick<PathDiaryEvidenceService,'upload'>,
 ):Promise<Answer|null> {
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  const isIndex=path==='learning/path-diaries';
- const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|close))?$/.exec(path);
+ const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|close|evidence))?$/.exec(path);
  if(!isIndex&&!match)return null;
  const method=request.method.toUpperCase();
  if(!((isIndex&&method==='POST')||(match&&method==='GET'&&!match[2])||(match&&method==='POST'&&match[2])))
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
  const body=method==='POST'?object(request.body):{};
  const centerId=parseCanonicalId<'center'>(required(method==='GET'?url.searchParams.get('centerId'):body.centerId,'centerId'));
- const svc=testService??new PathDiaryService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal));
+ const svc=testService??new PathDiaryService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal,undefined,undefined,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null));
  try {
   if(isIndex){
    const runningClassId=parseCanonicalId<'running_class'>(required(body.runningClassId,'runningClassId'));
@@ -98,6 +101,14 @@ export async function dispatchTosPathDiaryTransport(
    return {status:200,body:{data}};
   }
   const proof=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+  if(match![2]==='evidence'){
+   const media=testEvidenceService??new PathDiaryEvidenceService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal),
+    env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null);
+   const mimeType=required(body.mimeType,'mimeType');
+   if(mimeType!=='image/jpeg'&&mimeType!=='image/png'&&mimeType!=='image/webp')invalid('Unsupported Diary evidence image type');
+   const data=await media.upload(ctx,diaryId,centerId,{...proof,mimeType,base64:required(body.base64,'base64')});
+   return {status:201,body:{data}};
+  }
   const expectedVersion=version(body.expectedVersion);
   if(match![2]==='draft'){
    const data=await svc.saveDraft(ctx,diaryId,centerId,{...proof,expectedVersion,
