@@ -66,7 +66,6 @@ test('Invalid verb, missing field and invalid completion reject with 400/405',as
 
 test('TOS private evidence upload forwards only bounded input to authenticated writer, never client object keys',async()=>{
  const calls=[];const media={upload:async(...args)=>{calls.push(args);return {id:entry,diaryId:id,byteSize:12}}};
- const x=harness();
  const result=await dispatchTosPathDiaryTransport({},{
   actor:{actorType:'user',actorId:'staff'},requestId:'r1'}, {},{userId:'staff',staffMemberId:'member'},
   {method:'POST',path:'learning/path-diaries/'+id+'/evidence',idempotencyKey:'photo-1',

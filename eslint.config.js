@@ -22,6 +22,12 @@ export default tseslint.config(
     ],
   },
   {
+    // Native Node .mjs tests are linted, but do not belong to TypeScript projectService.
+    files: ["test/**/*.node-test.mjs"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: {globals: {URL: "readonly", btoa: "readonly"}},
+  },
+  {
     files: ["**/*.ts"],
     languageOptions: {
       parserOptions: {
