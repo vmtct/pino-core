@@ -34,6 +34,21 @@ export class PayrollAdjustmentService {
   if(!Number.isSafeInteger(total))conflict("PAYROLL_ADJUSTMENT_OVERFLOW");
   return {adjustments,totalMinor:total};
  }
+ /** Read-only staff-self ledger. Staff identity is never caller-selected. */
+ async listForOwnIncome(principal:AccessPrincipal,centerId:CenterId,periodId:PeriodId){
+  const staffId=principal.staffMemberId;
+  if(!staffId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+   message:"Linked StaffMember required",category:"forbidden",httpStatus:403});
+  await this.access.authorize(principal,"payroll.income.view_own",
+   {centerId,targetStaffMemberId:staffId});
+  const rows=await this.db.prepare("SELECT * FROM payroll_period_staff_adjustments"+
+   " WHERE center_id=? AND period_id=? AND staff_member_id=? ORDER BY created_at,id")
+   .bind(centerId,periodId,staffId).all<Row>();
+  const adjustments=rows.results.map(project);
+  const totalMinor=adjustments.reduce((sum,row)=>sum+row.amountMinor,0);
+  if(!Number.isSafeInteger(totalMinor))conflict("PAYROLL_ADJUSTMENT_OVERFLOW");
+  return {adjustments,totalMinor};
+ }
  async add(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,periodId:PeriodId,
   staffId:StaffId,amountMinor:number,reason:string,category:string|null,
   idempotencyKey:string,reversesAdjustmentId:AdjustmentId|null=null):Promise<PayrollAdjustment>{

@@ -7,13 +7,14 @@ import {ensurePermissionRegistry} from "../src/modules/access-control/applicatio
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {ensureInitialCenter} from "../src/modules/center/application/bootstrap";
 import {DailyPayrollService} from "../src/modules/workforce/application/daily-payroll-service";
+import {PayrollAdjustmentService} from "../src/modules/workforce/application/payroll-adjustment-service";
 import {D1CenterRepository} from "../src/modules/center/infrastructure/d1/center-repository";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,now="2026-10-20T00:00:00.000Z",ctx=()=>createRequestContext("development");
 let center:CanonicalId<"center">,own:AccessPrincipal,other:AccessPrincipal,limited:AccessPrincipal;
-let ownId:CanonicalId<"staff_member">,otherId:CanonicalId<"staff_member">,period:string;
+let ownId:CanonicalId<"staff_member">,otherId:CanonicalId<"staff_member">,period:CanonicalId<"payroll_period">;
 async function staff(access:AccessService,founder:AccessPrincipal,prefix:string,granted:boolean){
  const id=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">();
  await db.batch([
@@ -71,6 +72,15 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    .rejects.toMatchObject({httpStatus:403});
   await expect(daily.getForOwnIncome(own,center,"invalid-date"))
    .rejects.toMatchObject({httpStatus:400});
+ });
+ it("self-only adjustment ledger rejects unlinked and foreign access",async()=>{
+  const adjustments=new PayrollAdjustmentService(db,new AccessService(db));
+  await expect(adjustments.listForOwnIncome({...own,staffMemberId:null},center,period))
+   .rejects.toMatchObject({httpStatus:403});
+  await expect(adjustments.listForOwnIncome(limited,center,period))
+   .rejects.toMatchObject({httpStatus:403});
+  expect(await adjustments.listForOwnIncome(own,center,period))
+   .toMatchObject({adjustments:[],totalMinor:0});
  });
  it("rejects pagination abuse and foreign center",async()=>{
   expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
