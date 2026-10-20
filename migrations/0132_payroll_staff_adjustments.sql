@@ -36,4 +36,33 @@ BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_INVALID_REVERSAL'); END;
 CREATE TRIGGER payroll_adjustment_no_update BEFORE UPDATE ON payroll_period_staff_adjustments
 BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_IMMUTABLE'); END;
 CREATE TRIGGER payroll_adjustment_no_delete BEFORE DELETE ON payroll_period_staff_adjustments
-BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_IMMUTABLE'); END;
+BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_IMMUTABLE'); END;-- Finalize and adjustment inserts serialize in D1. Fail closed if the DB truth
+-- changed after application preview; no stale amount/snapshot may be committed.
+CREATE TRIGGER payroll_settlement_adjustment_snapshot_guard
+BEFORE INSERT ON payroll_staff_settlements
+WHEN
+  COALESCE(json_type(NEW.snapshot_json,'$.adjustments'),'null')<>'array'
+  OR COALESCE(json_extract(NEW.snapshot_json,'$.adjustmentsMinor'),0)
+     <> COALESCE((SELECT sum(a.amount_minor) FROM payroll_period_staff_adjustments a
+           WHERE a.center_id=NEW.center_id AND a.period_id=NEW.period_id
+             AND a.staff_member_id=NEW.staff_member_id),0)
+  OR (SELECT count(*) FROM json_each(NEW.snapshot_json,'$.adjustments'))
+     <> (SELECT count(*) FROM payroll_period_staff_adjustments a
+          WHERE a.center_id=NEW.center_id AND a.period_id=NEW.period_id
+            AND a.staff_member_id=NEW.staff_member_id)
+  OR EXISTS(
+      SELECT 1 FROM json_each(NEW.snapshot_json,'$.adjustments') entry
+      WHERE NOT EXISTS(
+        SELECT 1 FROM payroll_period_staff_adjustments a
+        WHERE a.center_id=NEW.center_id AND a.period_id=NEW.period_id
+          AND a.staff_member_id=NEW.staff_member_id
+          AND a.id=json_extract(entry.value,'$.id')
+          AND a.amount_minor=json_extract(entry.value,'$.amountMinor')
+          AND a.reason=json_extract(entry.value,'$.reason')
+          AND a.created_at=json_extract(entry.value,'$.createdAt')
+          AND a.created_by_user_id=json_extract(entry.value,'$.createdByUserId')
+          AND a.category IS json_extract(entry.value,'$.category')
+          AND a.reverses_adjustment_id IS json_extract(entry.value,'$.reversesAdjustmentId')
+      )
+  )
+BEGIN SELECT RAISE(ABORT,'PAYROLL_ADJUSTMENT_STALE_AT_FINALIZE'); END;

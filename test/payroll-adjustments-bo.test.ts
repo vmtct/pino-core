@@ -146,4 +146,26 @@ describe("PAP-806 immutable payroll adjustments",()=>{
   expect((await call(founder,"POST",finalizePath(staffB),
     {centerId,expectedFingerprint:b.sourceFingerprint,acknowledgedWarnings:[]},"finalize-806-b")).status).toBe(201);
  });
-});
+ it("rejects stale settlement snapshot at database insertion even if a concurrent adjustment slips in",async()=>{
+  const worker=await createStaff("Adjustment race worker");
+  expect((await call(founder,"POST",path(worker),payload(3000,"Original bonus"),"race-first-806")).status).toBe(201);
+  const old=data<SettlementPreview>(await call(founder,"GET",previewPath(worker)));
+  expect((await call(founder,"POST",path(worker),payload(1000,"Second bonus"),"race-second-806")).status).toBe(201);
+  // Insert the stale preview directly, emulating an append after preview but before finalize's atomic batch.
+  const insert=db.prepare("INSERT INTO payroll_staff_settlements("+
+    "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
+    "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
+    "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(createCanonicalId<"payroll_staff_settlement">(),periodId,centerId,worker,old.periodVersion,
+      old.periodStartDate,old.periodEndDate,JSON.stringify(old),old.amountMinor,old.sourceFingerprint,
+      "[]","race-stale-proof-806",founder.userId,now);
+  await expect(insert.run()).rejects.toThrow(/PAYROLL_ADJUSTMENT_STALE_AT_FINALIZE/);
+  const current=data<SettlementPreview>(await call(founder,"GET",previewPath(worker)));
+  expect(current.amountMinor).toBe(4000);
+  expect(current.sourceFingerprint).not.toBe(old.sourceFingerprint);
+  const settled=await call(founder,"POST",finalizePath(worker),
+    {centerId,expectedFingerprint:current.sourceFingerprint,acknowledgedWarnings:[]},"race-fresh-finalize-806");
+  expect(settled.status).toBe(201);
+  expect(data<{amountMinor:number}>(settled).amountMinor).toBe(4000);
+  expect((await call(founder,"POST",path(worker),payload(1000,"Forbidden post-finalize"),"race-post-806")).status).toBe(409);
+ });});
