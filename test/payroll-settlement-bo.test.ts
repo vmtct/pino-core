@@ -7,7 +7,7 @@ import { ensurePermissionRegistry } from "../src/modules/access-control/applicat
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
-import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import type { SettlementPreview,Settlement } from "../src/modules/workforce/application/payroll-settlement-service";
 
@@ -69,7 +69,7 @@ async function scopedUser(permissions:string[]):Promise<AccessPrincipal>{
     roleKey:"payroll807-"+id.slice(-8),displayName:"Payroll 807 scoped",
     permissionKeys:permissions
   });
-  await access.assignRole(ctx,founder,{userId:id,roleId:role,scopeType:"CENTER",scopeId:centerId});
+  await access.assignRole(ctx,founder,{userId:id,roleId:role,scopeType:"CENTER",scopeId:centerId as CanonicalId<"center">});
   return {userId:id,staffMemberId:null,externalProvider:"local_password",
     externalSubject:"local-password:"+id,email:"pay807-"+id.slice(-8)+"@pino.invalid"};
 }
