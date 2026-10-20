@@ -11,6 +11,7 @@ import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonic
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import type { ExtraTimeReviewRow,ExtraTimeReviewPage } from "../src/modules/workforce/application/bo-extra-time-review-service";
 import { StaffExtraTimeRequestService } from "../src/modules/workforce/application/staff-extra-time-service";
+import { PayrollSettlementService } from "../src/modules/workforce/application/payroll-settlement-service";
 const db=env.DB,day="2026-10-20",now="2026-10-20T00:00:00.000Z";
 const local=(time:string)=>day+"T"+time+":00+07:00";
 const iso=(time:string)=>new Date(local(time)).toISOString();
@@ -208,5 +209,44 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     const count=await db.prepare("SELECT count(*) total FROM payroll_extra_time_decisions WHERE request_id=?")
       .bind(f.request).first<{total:number}>();
     expect(count!.total).toBe(1);
+  });
+  it("PAP-805 includes approved minutes once, clears decided pending, and rejects stale finalization",async()=>{
+    const f=await fixture();
+    const approved=await review(manager,f,action(f),"pay805-approved-extra-ledger");
+    expect(approved.status).toBe(201);
+    const amount=data<ExtraTimeReviewRow>(approved).decision!.amountMinor;
+    expect(amount).toBe(2500);
+    // Reuse the existing same-center period seeded by the finalized-lock fixture:
+    // overlapping payroll periods are deliberately prohibited by the DB.
+    const periodRow=await db.prepare("SELECT id FROM payroll_periods WHERE center_id=?"+
+      " AND start_date=? AND end_date=? ORDER BY created_at,id LIMIT 1")
+      .bind(centerId,day,day).first<{id:string}>();
+    expect(periodRow?.id).toBeTruthy();
+    const periodId=periodRow!.id as CanonicalId<"payroll_period">;
+    const service=new PayrollSettlementService(db,new AccessService(db));
+    const preview=await service.preview(createRequestContext("development"),founder,centerId,periodId,
+      f.staff as CanonicalId<"staff_member">);
+    expect(preview.extraTimeMinor).toBe(2500);
+    expect(preview.extraTimeDecisions).toMatchObject([{
+      requestId:f.request,decision:"APPROVED",amountMinor:2500,approvedMinutes:6,
+    }]);
+    expect(preview.warnings.some(w=>w.startsWith("EXTRA_TIME_PENDING:"))).toBe(false);
+    const dailyMinor=preview.days.filter(d=>d.status==="READY")
+      .reduce((sum,d)=>sum+(d.amountMinor??0),0);
+    expect(preview.amountMinor).toBe(dailyMinor+2500);
+    const stale={...preview,extraTimeDecisions:[],extraTimeMinor:0};
+    await expect(db.prepare("INSERT INTO payroll_staff_settlements("+
+      "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
+      "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
+      "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(createCanonicalId<"payroll_staff_settlement">(),periodId,centerId,f.staff,preview.periodVersion,
+        day,day,JSON.stringify(stale),preview.amountMinor,preview.sourceFingerprint,"[]",
+        "pap805-stale-ledger",founder.userId,now).run())
+      .rejects.toThrow(/PAYROLL_EXTRA_DECISION_STALE_AT_FINALIZE/);
+    const saved=await service.finalize(createRequestContext("development"),founder,centerId,periodId,
+      f.staff as CanonicalId<"staff_member">,preview.sourceFingerprint,preview.warnings,
+      "pap805-finalize-extra-ledger");
+    expect(saved.amountMinor).toBe(preview.amountMinor);
+    expect(saved.snapshot.extraTimeDecisions).toHaveLength(1);
   });
 });
