@@ -28,8 +28,10 @@ export class PinoriaTvSocialDialogueConfigService {
   }
   async draft(scope: TvConfigScope, expectedRevision: number, content: unknown, authorId: string, context: RequestContext) {
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || !authorId.trim()) throw invalid("Invalid draft revision or author");
+    const validatedDraft = validateSocialDialogueConfig(content);
+    if (!validatedDraft.valid) throw invalid("Invalid social dialogue draft", { issues: validatedDraft.issues });
     let json: string;
-    try { json = JSON.stringify(content); }
+    try { json = JSON.stringify(validatedDraft.value); }
     catch { throw invalid("Config draft is not serializable"); }
     if (!json || new TextEncoder().encode(json).length > MAX_JSON_BYTES) throw invalid("Config draft exceeds size limit");
     const scopeKey = keyOf(scope);
