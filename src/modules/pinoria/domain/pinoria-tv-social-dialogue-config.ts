@@ -16,7 +16,8 @@ export function validateSocialDialogueConfig(value: unknown):
   if (!Number.isSafeInteger(proximityPx) || Number(proximityPx) < 40 || Number(proximityPx) > 140) issues.push("Invalid proximity");
   if (maxTvBubbles !== 3 || maxZoneBubbles !== 1) issues.push("Invalid concurrency caps");
   const safe = (v: unknown): v is string => typeof v === "string" && v.length > 0 &&
-    v.length <= 120 && v.trim() === v && !/[<>\u0000-\u001f]/.test(v);
+    v.length <= 120 && v.trim() === v && !/[<>]/.test(v) &&
+    [...v].every(ch => ch.charCodeAt(0) >= 32);
   if (!Array.isArray(pool) || pool.length < 1 || pool.length > 40 ||
     !pool.every(p => Array.isArray(p) && p.length === 2 && p.every(safe)))
     issues.push("Invalid dialogue pool");
