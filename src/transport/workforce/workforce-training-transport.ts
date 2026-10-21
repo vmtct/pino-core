@@ -4,6 +4,8 @@ import { preflightAccessRuntime } from "../../modules/access-control/application
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { WorkforceInternalTrainingService, type TrainingDraftInput } from "../../modules/workforce/application/internal-training-service";
+import { TrainingCatalogV5Service } from "../../modules/workforce/application/training-catalog-v5-service";
+import type { TrainingCatalogV5Input } from "../../modules/workforce/domain/training-catalog-v5";
 import type { TrainingLesson } from "../../modules/workforce/domain/internal-training";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -28,6 +30,29 @@ async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTr
     await access.authorizeSurface(principal,"BO",{});
     const service=new WorkforceInternalTrainingService(env.DB,access);
     const method=request.method.toUpperCase(); const path=request.path.replace(/^\/+|\/+$/g,""); const body=objectBody(request.body);
+    const v5=new TrainingCatalogV5Service(env.DB,access);
+    if(path==="catalog-v5"&&method==="GET")return ok({data:await v5.list(principal,{
+      query:optionalString(body.query),path:optionalString(body.path),
+      popularOnly:body.popularOnly===true||body.popularOnly==="true",
+      activeOnly:body.activeOnly===false||body.activeOnly==="false"?false:true,
+      limit:body.limit===undefined?10:queryInt(body.limit,10,1,100,"limit"),
+      offset:body.offset===undefined?0:queryInt(body.offset,0,0,1_000_000,"offset"),
+    })},context.requestId);
+    if(path==="catalog-v5"&&method==="POST"){
+      const data=await v5.create(context,principal,{catalog:v5Draft(body),replay:await replayEvidence(request,body)});
+      return created({data},context.requestId);
+    }
+    const catalogV5Match=path.match(/^catalog-v5\/([0-9a-f-]{36})$/);
+    if(catalogV5Match&&(method==="GET"||method==="PUT")){
+      const moduleId=parseCanonicalId<"workforce_training_module">(catalogV5Match[1]!);
+      if(method==="GET")return ok({data:await v5.get(principal,moduleId)},context.requestId);
+      const data=await v5.update(context,principal,moduleId,{
+        catalog:v5Draft(body),expectedRevision:positiveInt(body.expectedRevision),
+        replay:await replayEvidence(request,body),
+      });
+      return ok({data},context.requestId);
+    }
+
     if(path==="catalog"&&method==="GET")return ok({data:await service.listCatalog(principal)},context.requestId);
     if(path==="assignments"&&method==="GET")return ok({data:await service.listAssignments(principal,{
       limit:queryInt(body.limit,25,1,100,"limit"),offset:queryInt(body.offset,0,0,1_000_000,"offset"),query:optionalString(body.query),
@@ -97,6 +122,19 @@ async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTr
 function ok(body:unknown,requestId:string):WorkforceTrainingResponse{return{status:200,body,requestId};}
 function created(body:unknown,requestId:string):WorkforceTrainingResponse{return{status:201,body,requestId};}
 
+function v5Draft(body:Record<string,unknown>):TrainingCatalogV5Input {
+  return {
+    code:body.code as string,title:body.title as string,path:body.path as string,track:body.track as string,
+    ...(body.summary !== undefined ? {summary:body.summary as string}:{}),
+    ...(body.description !== undefined ? {description:body.description as string}:{}),
+    ...(body.popular !== undefined ? {popular:body.popular as boolean}:{}),
+    ...(body.popularityRank !== undefined ? {popularityRank:body.popularityRank as number}:{}),
+    ...(body.minHours !== undefined ? {minHours:body.minHours as number}:{}),
+    ...(body.guideUrl !== undefined ? {guideUrl:body.guideUrl as string|null}:{}),
+    ...(body.active !== undefined ? {active:body.active as boolean}:{}),
+    ...(body.prerequisiteModuleIds !== undefined ? {prerequisiteModuleIds:body.prerequisiteModuleIds as TrainingCatalogV5Input["prerequisiteModuleIds"]}:{}),
+  } as TrainingCatalogV5Input;
+}
 function draftInput(body:Record<string,unknown>):TrainingDraftInput{
   const raw=body.lessons; if(!Array.isArray(raw))invalid("lessons must be an array");
   const lessons:TrainingLesson[]=raw.map((value,index)=>{
