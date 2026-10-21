@@ -31,4 +31,11 @@ test('actual SQLite rejects owned and checked out variants',()=>{
  db.exec("UPDATE student_visits SET checked_out_at='now'");
  assert.throws(()=>insert(db,'purchase2','v2','o2'),/PINORIA_SHOP_OWNERSHIP_OR_VISIT_INVALID/);
  db.close();
+});test('retired offers and stale price never debit balance',()=>{
+ const db=fixture();
+ db.exec("UPDATE pinoria_shop_offers SET status='RETIRED' WHERE id='o1'");
+ assert.throws(()=>insert(db,'retired1','v1','o1'),/PINORIA_SHOP_INVALID_OFFER/);
+ assert.throws(()=>insert(db,'stale2','v2','o2',79),/PINORIA_SHOP_INVALID_OFFER/);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
+ db.close();
 });
