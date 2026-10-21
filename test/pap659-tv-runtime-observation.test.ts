@@ -29,7 +29,8 @@ describe("PAP-659 runtime observation intake contract (not persistence or ACK)",
   });  it("fails closed on missing scope identity, unknown version, forged fields and uncertain asset facts", () => {
     for (const altered of [
       {...valid, sessionId: ""}, {...valid, deviceId: ""}, {...valid, version: 2},
-      {...valid, buildDigest: "unknown"}, {...valid, appliedConfigRevision: 0},
+      {...valid, buildDigest: "unknown"}, {...valid, buildDigest: "A".repeat(64)},
+      {...valid, appliedConfigRevision: 0},
       {...valid, assetStatus: "OK"}, {...valid, rendererAcknowledged: true},
     ]) expect(parseTvRuntimeObservation(altered)).toBeNull();
     expect(parseTvRuntimeObservation(null)).toBeNull();
