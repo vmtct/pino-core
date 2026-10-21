@@ -73,7 +73,7 @@ export class WorkforceTimekeepingService {
     private readonly presence?: TimekeepingPresenceBridge,
   ) {}
 
-  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId: ShiftAssignmentId, replay?: TimekeepingReplayEvidence, legacyTransportRetry = false): Promise<TimekeepingSession> {
+  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId: ShiftAssignmentId, replay?: TimekeepingReplayEvidence, legacyTransportRetry = false, photoId: CanonicalId<"workforce_checkin_photo_evidence"> | null = null, photoRequired = false, verifyPhoto?: () => Promise<void>): Promise<TimekeepingSession> {
     const staffId = requireStaff(principal);
     if (replay) {
       validateReplay(replay);
@@ -92,6 +92,8 @@ export class WorkforceTimekeepingService {
       }
     }
     await this.requireSelf(principal, staffId, centerId, "staff.timekeeping.record_self");
+    if(photoRequired && !photoId) invalid("A fresh camera proof is required for Check-in");
+    if(photoId && verifyPhoto) await verifyPhoto();
     const instant = this.clock();
     const now = instant.toISOString();
     const workDate = await this.resolveWorkDate(centerId, instant);
@@ -106,13 +108,15 @@ export class WorkforceTimekeepingService {
     const presence = await this.presence?.planCheckIn(context, { sessionId: id, staffMemberId: staffId, centerId, occurredAt: now, committedAt: now }) ?? [];
     const receipt = replay ? [timekeepingReceipt(this.db, "workforce.timekeeping.check-in", replay, id, now)] : [];
     try {
-      const results = await new D1AtomicWriter(this.db).commit([
-        prepareCheckInInsert(this.db, { id, staffId, centerId, assignmentId: assignment.id, workDate, now, timeBasis: assignment.timeBasis }),
+      await new D1AtomicWriter(this.db).commit([
+        prepareCheckInInsert(this.db, { id, staffId, centerId, assignmentId: assignment.id, workDate, now, timeBasis: assignment.timeBasis, photoId }),
         new AuditRepository(this.db).prepareAppend(event),
         ...presence,
         ...receipt,
       ]);
-      if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Shift has no active teaching window; Manager reconciliation is required");
+      // AFTER INSERT photo binding may count as an additional D1 change.
+      // Read back the session rather than equating trigger-augmented changes to one.
+      if (!(await this.findSession(id))) conflict("TimekeepingSession was not committed");
     } catch (cause) {
       if (replay) { const raced = await this.replaySession("workforce.timekeeping.check-in", replay, staffId); if (raced) return raced; }
       mapWriteError(cause);
@@ -250,13 +254,13 @@ export class WorkforceTimekeepingService {
 
 function mapSession(row: SessionRow): TimekeepingSession { return { id: parseCanonicalId<"timekeeping_session">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), assignmentId: row.assignment_id ? parseCanonicalId<"shift_assignment">(row.assignment_id) : null, workDate: row.work_date, status: row.status, checkInAt: row.check_in_at, checkOutAt: row.check_out_at, createdAt: row.created_at, updatedAt: row.updated_at }; }
 function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), timeBasis: row.time_basis ?? "SHIFT_TEMPLATE", coverageMode: row.coverage_mode ?? (row.time_basis === "TEACHING_SESSIONS" ? "CLASSROOM_TIME" : "FULL_SHIFT"), effectiveStartLocal: row.effective_start_local ?? null, effectiveEndLocal: row.effective_end_local ?? null, coverageSource: parseShiftCoverageSource(row.coverage_source_json), coverageDecidedByUserId: row.coverage_decided_by_user_id ? parseCanonicalId<"access_user">(row.coverage_decided_by_user_id) : null, coverageDecidedAt: row.coverage_decided_at ?? null, termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
-function prepareCheckInInsert(db: D1Database, input: { id: TimekeepingSessionId; staffId: CanonicalId<"staff_member">; centerId: CenterId; assignmentId: ShiftAssignmentId; workDate: string; now: string; timeBasis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS" }): D1PreparedStatement {
-  return db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)`).bind(input.id,input.staffId,input.centerId,input.assignmentId,input.workDate,input.now,input.now,input.now);
+function prepareCheckInInsert(db: D1Database, input: { id: TimekeepingSessionId; staffId: CanonicalId<"staff_member">; centerId: CenterId; assignmentId: ShiftAssignmentId; workDate: string; now: string; timeBasis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS"; photoId: CanonicalId<"workforce_checkin_photo_evidence"> | null }): D1PreparedStatement {
+  return db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at,checkin_photo_id) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?,?)`).bind(input.id,input.staffId,input.centerId,input.assignmentId,input.workDate,input.now,input.now,input.now,input.photoId);
 }
 
 function prepareConditionalAudit(db: D1Database, event: ReturnType<typeof createAuditEvent>, predicate: string, args: unknown[]): D1PreparedStatement { return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args); }
 function requireStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) forbidden("An active linked StaffMember is required"); return principal.staffMemberId; }
-function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("idx_workforce_timekeeping_one_open") || message.includes("UNIQUE constraint failed: workforce_timekeeping_sessions.staff_member_id")) conflict("StaffMember already has an open TimekeepingSession"); if (message.includes("WORKFORCE_TEACHING_TIMEKEEPING_RECONCILIATION_REQUIRED")) conflict("Shift has unresolved teaching Session changes; Manager reconciliation is required"); if (message.includes("WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID")) assignmentInvalid(); throw cause; }
+function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("idx_workforce_timekeeping_one_open") || message.includes("UNIQUE constraint failed: workforce_timekeeping_sessions.staff_member_id")) conflict("StaffMember already has an open TimekeepingSession"); if (message.includes("WORKFORCE_TEACHING_TIMEKEEPING_RECONCILIATION_REQUIRED")) conflict("Shift has unresolved teaching Session changes; Manager reconciliation is required"); if (message.includes("WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID")) assignmentInvalid(); if(message.includes("WORKFORCE_CHECKIN_PHOTO_INVALID")) conflict("Invalid or already used photo receipt"); throw cause; }
 function invalid(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingInvalidInput, message, category: "validation", httpStatus: 400 }); }
 function conflict(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingConflict, message, category: "conflict", httpStatus: 409 }); }
 function assignmentInvalid(): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingAssignmentInvalid, message: "Assignment must be active and match StaffMember, Center, and work date", category: "conflict", httpStatus: 409 }); }

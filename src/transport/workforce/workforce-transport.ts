@@ -19,6 +19,7 @@ import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/app
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
+import { WorkforceTimekeepingPhotoEvidenceService } from "../../modules/workforce/application/timekeeping-photo-evidence-service";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
@@ -89,6 +90,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeSelfProfileMutation: access.authorizeSelfProfileMutation.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
+  const photos = new WorkforceTimekeepingPhotoEvidenceService(env.DB, env.STAFF_DOCUMENTS, access);
   const training = new WorkforceInternalTrainingService(env.DB, access);
   const duty = staffDutyService(env, access);
   const checkInExceptions = unscheduledCheckInService(env, access);
@@ -148,9 +150,26 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "check-in-exceptions" && method === "POST") return { data: await checkInExceptions.requestSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), reason: stringField(input.reason), replay: await trainingReplay(request, input) }) };
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal, input.centerId === undefined ? undefined : parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
+  if(path==="timekeeping/photo/upload" && method==="POST") {
+    const mime=stringField(input.mimeType);
+    if(mime!=="image/jpeg"&&mime!=="image/webp") invalid("Unsupported photo MIME");
+    const bytes=input.bytes;
+    if(!(bytes instanceof ArrayBuffer)) invalid("Camera image bytes are required");
+    return {data:await photos.uploadSelf(context,principal,{
+      centerId:parseCanonicalId<"center">(stringField(input.centerId)),
+      assignmentId:parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)),
+      mimeType:mime,bytes,clientUploadKey:stringField(input.clientUploadKey),
+    })};
+  }
   if (path === "timekeeping/check-in" && method === "POST") {
     if (!request.idempotencyKey?.trim()) invalid("Idempotency-Key is required for timekeeping check-in");
-    return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)), await optionalTimekeepingReplay(request,input)) };
+    const centerId=parseCanonicalId<"center">(stringField(input.centerId));
+    const assignmentId=parseCanonicalId<"shift_assignment">(stringField(input.assignmentId));
+    const photoId=input.photoId==null?null:parseCanonicalId<"workforce_checkin_photo_evidence">(stringField(input.photoId));
+
+    const required=(env as Env & {CHECKIN_PHOTO_MODE?:string}).CHECKIN_PHOTO_MODE==="REQUIRED";
+    return {data:await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) },principal,centerId,assignmentId,await optionalTimekeepingReplay(request,input),false,photoId,required,
+      photoId?()=>photos.verifyForCheckIn(principal,{centerId,assignmentId,photoId}):undefined)};
   }
   if (path === "timekeeping/check-out" && method === "POST") {
     if (!request.idempotencyKey?.trim()) invalid("Idempotency-Key is required for timekeeping checkout");

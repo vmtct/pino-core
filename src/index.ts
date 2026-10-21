@@ -1,4 +1,5 @@
 import { handleRequest } from "./app/create-app";
+import { WorkforceTimekeepingPhotoEvidenceService } from "./modules/workforce/application/timekeeping-photo-evidence-service";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
@@ -44,6 +45,12 @@ import { bindTvRuntimeObservation } from "./modules/display/domain/tv-runtime-ob
 export default {
   async fetch(request, env): Promise<Response> {
     return handleRequest(request, env);
+  },
+  async scheduled(_controller,env):Promise<void>{
+    // Fail closed until a separately authorized release enables the retention cron.
+    if((env as Env & {CHECKIN_PHOTO_CLEANUP_MODE?:string}).CHECKIN_PHOTO_CLEANUP_MODE!=="ENABLED")return;
+    const service=new WorkforceTimekeepingPhotoEvidenceService(env.DB,env.STAFF_DOCUMENTS,new AccessService(env.DB));
+    await service.purgeDue(createRequestContext(env.APP_ENV),50);
   },
 } satisfies ExportedHandler<Env>;
 

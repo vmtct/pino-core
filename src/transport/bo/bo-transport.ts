@@ -29,6 +29,7 @@ import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 import { dispatchWebCmsTransport } from "./web-cms-transport";
 import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exception-transport";
 import { dispatchWorkforceTimekeepingTransport } from "./workforce-timekeeping-transport";
+import { dispatchWorkforceTimekeepingPhotoTransport } from "./workforce-timekeeping-photo-transport";
 import { dispatchPayrollPeriodTransport } from "./payroll-period-transport";
 import { dispatchPayrollSettlementTransport } from "./payroll-settlement-transport";
 import { dispatchPayrollPeriodRollupTransport } from "./payroll-period-rollup-transport";
@@ -180,6 +181,8 @@ async function executeBoWithPrincipal(
     if(payrollSettlement)return{status:payrollSettlement.status,body:payrollSettlement.body,requestId:context.requestId};
     const payrollPeriod=await dispatchPayrollPeriodTransport(env,actorContext,access,principal,request);
     if(payrollPeriod)return{status:payrollPeriod.status,body:payrollPeriod.body,requestId:context.requestId};
+    const photoEvidence=await dispatchWorkforceTimekeepingPhotoTransport(env,access,principal,request);
+    if(photoEvidence)return{status:photoEvidence.status,body:photoEvidence.body,requestId:context.requestId};
     const workforceTimekeeping=await dispatchWorkforceTimekeepingTransport(env,actorContext,access,principal,request);
     if(workforceTimekeeping)return{status:workforceTimekeeping.status,body:workforceTimekeeping.body,requestId:context.requestId};
     const pap21LegacyImport=await dispatchPap21LegacyImportTransport(env,actorContext,access,principal,request);

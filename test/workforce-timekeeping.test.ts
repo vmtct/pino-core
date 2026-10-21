@@ -307,11 +307,33 @@ describe("Workforce timekeeping", () => {
     await closeCurrent();
   });
 
+  it("binds one private photo to Timekeeping atomically and rejects reused receipts", async () => {
+    const assignmentId=await activeAssignment();
+    const photoId=createCanonicalId<"workforce_checkin_photo_evidence">();
+    await db.prepare("INSERT INTO workforce_checkin_photo_evidence "+
+      "(id,staff_member_id,center_id,assignment_id,client_upload_key,object_key,mime_type,byte_size,sha256,captured_at,expires_at,status) "+
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?,\u0027STAGED\u0027)")
+      .bind(photoId,staffId,centerId,assignmentId,"test-client-upload-001", "test/"+photoId+".jpg",
+        "image/jpeg",320,"a".repeat(64),"2026-08-21T18:29:00.000Z","2026-08-22T18:29:00.000Z").run();
+    const session=await service.checkInSelf(context(),principal,centerId,assignmentId,undefined,false,photoId,true);
+    const bound=await db.prepare("SELECT timekeeping_session_id,status FROM workforce_checkin_photo_evidence WHERE id=?")
+      .bind(photoId).first<{timekeeping_session_id:string;status:string}>();
+    expect(bound).toMatchObject({timekeeping_session_id:session.id,status:"BOUND"});
+    await closeCurrent();
+    await expect(service.checkInSelf(context(),principal,centerId,assignmentId,undefined,false,photoId,true))
+      .rejects.toMatchObject({httpStatus:409});
+  });
+  it("rejects missing photo when camera policy is enforced", async () => {
+    const assignmentId=await activeAssignment();
+    await expect(service.checkInSelf(context(),principal,centerId,assignmentId,undefined,false,null,true))
+      .rejects.toMatchObject({httpStatus:400});
+  });
+
   it("does not persist policy/network evidence or derived payroll semantics", async () => {
     const richContext = { ...context(), policyEvidence: { ip: "203.0.113.1", latitude: 10.7, longitude: 106.6 } };
     const session = await service.checkInSelf(richContext, principal, centerId, await activeAssignment());
     const columns = await db.prepare(`PRAGMA table_info(workforce_timekeeping_sessions)`).all<{ name: string }>();
-    expect(columns.results.map((row) => row.name)).toEqual(["id", "staff_member_id", "center_id", "assignment_id", "work_date", "status", "check_in_at", "check_out_at", "close_mutation_id", "created_at", "updated_at"]);
+    expect(columns.results.map((row) => row.name)).toEqual(["id", "staff_member_id", "center_id", "assignment_id", "work_date", "status", "check_in_at", "check_out_at", "close_mutation_id", "created_at", "updated_at", "checkin_photo_id"]);
     const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE subject_id=? AND action='WORKFORCE_TIMEKEEPING_CHECKED_IN'`).bind(session.id).first<{ payload_json: string }>();
     expect(audit?.payload_json).not.toContain("203.0.113.1");
     expect(policyCalls[0]?.evidence).toEqual(richContext.policyEvidence);
