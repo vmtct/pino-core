@@ -26,6 +26,7 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const health=await executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:center}},viewer.principal);
     expect(health.status).toBe(200);
     expect((health.body as {data:unknown}).data).toMatchObject({centerId:center,runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,rendererAcknowledged:false});
+    expect(Array.isArray((health.body as {data:{deviceSessions:unknown[]}}).data.deviceSessions)).toBe(true);
     const queueState=await new PinoriaTvPresentationService(db).inspect(center);
     expect((health.body as {data:{queueRevision:number;queuedCount:number;hasMore:boolean}}).data).toMatchObject({queueRevision:queueState.revision,queuedCount:queueState.queued.length,hasMore:queueState.hasMore});
     const queueAfterHealth=await new PinoriaTvPresentationService(db).inspect(center);

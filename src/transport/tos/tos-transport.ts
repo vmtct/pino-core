@@ -161,6 +161,24 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       await access.authorize(principal,"pinoria.presentation.view",{centerId});
       const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
+      const now=new Date();
+      const liveSince=new Date(now.getTime()-30_000).toISOString();
+      const sessions=await env.DB.prepare(`
+        SELECT s.id sessionId,s.device_id deviceId,s.display_id displayId,
+          s.last_seen_at lastSeenAt,s.expires_at expiresAt,
+          d.definition_version definitionVersion,d.runtime_type runtimeType
+        FROM display_runtime_sessions s
+        JOIN display_definitions d ON d.id=s.display_id
+        JOIN display_devices dv ON dv.id=s.device_id
+        WHERE s.effective_scope_type='CENTER' AND s.effective_scope_id=?
+          AND d.scope_type='CENTER' AND d.scope_id=? AND d.runtime_type='PINORIA_HOUSE'
+          AND s.status='ACTIVE' AND s.expires_at>? AND dv.status='ACTIVE' AND dv.center_id=?
+        ORDER BY s.last_seen_at DESC,s.id DESC LIMIT 20
+      `).bind(centerId,centerId,now.toISOString(),centerId).all<{
+        sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;expiresAt:string;
+        definitionVersion:number;runtimeType:string;
+      }>();
+      const deviceSessions=sessions.results.map(session=>({...session,heartbeatFresh:session.lastSeenAt>=liveSince}));
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED","center",centerId,
         {active:queue.current!==null,queuedCount:queue.queued.length},
@@ -169,6 +187,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       return{status:200,body:{data:{centerId,queueRevision:queue.revision,
         activePresentation:queue.current?{id:queue.current.id,kind:queue.current.kind,claimedAt:queue.current.claimedAt}:null,
         queuedCount:queue.queued.length,hasMore:queue.hasMore,
+        deviceSessions,
         runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,
         rendererAcknowledged:false}},requestId:context.requestId};
     }
