@@ -82,7 +82,7 @@ export class WorkforceTimekeepingPhotoEvidenceService {
           .bind(id,staffId,centerId,assignmentId,clientUploadKey,objectKey,mimeType,bytes.byteLength,sha256,capturedAt,expiresAt),
         new AuditRepository(this.db).prepareAppend(event),
       ]);
-    }catch(cause){
+    }catch{
       await this.bucket.delete(objectKey).catch(()=>{});
       const raced=await this.db.prepare("SELECT * FROM workforce_checkin_photo_evidence "+
         "WHERE staff_member_id=? AND client_upload_key=?")
