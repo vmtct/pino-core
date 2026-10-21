@@ -1,0 +1,48 @@
+-- PAP-666: canonical versioned shop offers and immutable PLS purchase receipts.
+-- The application must atomically insert the debit and canonical Ward ownership/loadout mutation.
+CREATE TABLE pinoria_shop_offers (
+  id TEXT PRIMARY KEY,
+  variant_id TEXT NOT NULL REFERENCES pinoria_wearable_variants(id) ON DELETE RESTRICT,
+  price_pls INTEGER NOT NULL CHECK(price_pls > 0 AND price_pls <= 1000000),
+  version INTEGER NOT NULL CHECK(version >= 1),
+  status TEXT NOT NULL CHECK(status IN ('ACTIVE','RETIRED')),
+  created_at TEXT NOT NULL,
+  created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+  UNIQUE(variant_id,version)
+);
+CREATE UNIQUE INDEX idx_pinoria_shop_one_active_variant ON pinoria_shop_offers(variant_id) WHERE status='ACTIVE';
+
+CREATE TABLE pinoria_shop_purchases (
+  id TEXT PRIMARY KEY,
+  student_profile_id TEXT NOT NULL REFERENCES student_profiles(id) ON DELETE RESTRICT,
+  offer_id TEXT NOT NULL REFERENCES pinoria_shop_offers(id) ON DELETE RESTRICT,
+  variant_id TEXT NOT NULL REFERENCES pinoria_wearable_variants(id) ON DELETE RESTRICT,
+  price_pls INTEGER NOT NULL CHECK(price_pls > 0),
+  request_key_hash TEXT NOT NULL UNIQUE CHECK(length(request_key_hash)=64),
+  request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
+  purchased_at TEXT NOT NULL,
+  actor_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+  UNIQUE(student_profile_id,variant_id)
+);
+CREATE INDEX idx_pinoria_shop_purchases_student ON pinoria_shop_purchases(student_profile_id,purchased_at);
+
+CREATE TRIGGER pinoria_shop_purchase_validity BEFORE INSERT ON pinoria_shop_purchases
+WHEN NOT EXISTS (
+  SELECT 1 FROM pinoria_shop_offers o
+  WHERE o.id=NEW.offer_id AND o.variant_id=NEW.variant_id
+    AND o.price_pls=NEW.price_pls AND o.status='ACTIVE'
+) OR NOT EXISTS (
+  SELECT 1 FROM student_profiles s WHERE s.id=NEW.student_profile_id AND s.status='ACTIVE'
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_INVALID_OFFER'); END;
+
+-- SQLite serializes writes; the guard is checked inside the same transaction as each debit.
+CREATE TRIGGER pinoria_shop_purchase_balance BEFORE INSERT ON pinoria_shop_purchases
+WHEN NEW.price_pls > (
+  COALESCE((SELECT SUM(CAST(json_extract(result_json,'$.amount') AS INTEGER))
+    FROM command_receipts WHERE command_scope='pinoria.pls.toppi_practice.v1'
+      AND subject_id=NEW.student_profile_id),0)
+  - COALESCE((SELECT SUM(price_pls) FROM pinoria_shop_purchases
+      WHERE student_profile_id=NEW.student_profile_id),0)
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_INSUFFICIENT_PLS'); END;

@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+const sql = readFileSync(new URL('../migrations/0138_pinoria_quick_choice_shop.sql', import.meta.url), 'utf8');
+test('explicit versioned offer price and lifecycle', () => {
+ assert.match(sql,/price_pls INTEGER NOT NULL CHECK\(price_pls > 0/);
+ assert.match(sql,/UNIQUE\(variant_id,version\)/);
+ assert.match(sql,/WHERE status='ACTIVE'/);
+});
+test('immutable debit receipt identity and race-safe balance guard', () => {
+ assert.match(sql,/request_key_hash TEXT NOT NULL UNIQUE/);
+ assert.match(sql,/UNIQUE\(student_profile_id,variant_id\)/);
+ assert.match(sql,/CREATE TRIGGER pinoria_shop_purchase_balance BEFORE INSERT/);
+ assert.match(sql,/PINORIA_SHOP_INSUFFICIENT_PLS/);
+ assert.match(sql,/command_scope='pinoria\.pls\.toppi_practice\.v1'/);
+});
