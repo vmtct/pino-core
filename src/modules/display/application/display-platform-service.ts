@@ -203,9 +203,9 @@ export class DisplayPlatformService {
         AND d.runtime_type='PINORIA_HOUSE' AND d.status='ACTIVE'
         AND s.effective_scope_type='CENTER' AND s.effective_scope_id=?
         AND s.status='ACTIVE' AND s.expires_at>? AND s.last_seen_at>=?
-        AND (s.device_id IS NULL OR dv.status='ACTIVE')
+        AND (s.device_id IS NULL OR (dv.status='ACTIVE' AND dv.center_id=?))
       ORDER BY s.started_at DESC,s.id DESC LIMIT 2
-    `).bind(displayId,centerId,centerId,now,freshSince).all<{session_id:string;device_id:string|null}>();
+    `).bind(displayId,centerId,centerId,now,freshSince,centerId).all<{session_id:string;device_id:string|null}>();
     if(result.results.length!==1) return null;
     return {sessionId:result.results[0]!.session_id,deviceId:result.results[0]!.device_id};
   }

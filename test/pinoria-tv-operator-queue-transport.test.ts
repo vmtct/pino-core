@@ -7,6 +7,7 @@ import {ensurePermissionRegistry} from "../src/modules/access-control/applicatio
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {PinoriaTvPresentationService} from "../src/modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaTvReplayOutbox} from "../src/modules/pinoria/application/pinoria-tv-replay-outbox";
 import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,at="2026-10-19T05:00:00.000Z";
@@ -21,6 +22,25 @@ beforeAll(async()=>{
 });
 
 describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=>{
+  it("PAP-659 health enforces center ACL and omits unverified device facts",async()=>{
+    const viewer=await staff("health-viewer",["pinoria.presentation.view"],center);
+    const health=await executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:center}},viewer.principal);
+    expect(health.status).toBe(200);
+    expect((health.body as {data:unknown}).data).toMatchObject({centerId:center,runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,rendererAcknowledged:false});
+    expect(Array.isArray((health.body as {data:{deviceSessions:unknown[]}}).data.deviceSessions)).toBe(true);
+    const queueState=await new PinoriaTvPresentationService(db).inspect(center);
+    expect((health.body as {data:{queueRevision:number;queuedCount:number;hasMore:boolean}}).data).toMatchObject({queueRevision:queueState.revision,queuedCount:queueState.queued.length,hasMore:queueState.hasMore});
+    const queueAfterHealth=await new PinoriaTvPresentationService(db).inspect(center);
+    expect(queueAfterHealth).toEqual(queueState);
+    const outsider=await staff("health-outsider",["pinoria.presentation.view"],other);
+    const denied=await executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:center}},outsider.principal);
+    expect(denied.status).toBe(403);
+    const noView=await staff("health-no-view",["tv.launch"],center);
+    const forbidden=await executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:center}},noView.principal);
+    expect(forbidden.status).toBe(403);
+    const audit=await db.prepare("SELECT action,actor_id,subject_id FROM audit_events WHERE action=? AND subject_id=? ORDER BY occurred_at DESC LIMIT 1").bind("PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED",center).first<{action:string;actor_id:string;subject_id:string}>();
+    expect(audit).toMatchObject({action:"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED",actor_id:viewer.userId,subject_id:center});
+  });
   it("reads empty queue for authorized Center-scoped operator without claiming",async()=>{
     const operator=await staff("queue-inspector",["pinoria.presentation.view"],center);
     const response=await call(operator,center);
@@ -418,16 +438,59 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     await db.prepare("INSERT INTO display_runtime_sessions(id,display_id,device_id,launched_by_user_id,token_hash,effective_scope_type,effective_scope_id,status,started_at,expires_at,last_seen_at,created_at) VALUES(?,?,?,?,?,'CENTER',?,'ACTIVE',?,?,?,?)")
       .bind(physicalSession,definition,device,controller.userId,"e".repeat(64),target,now,expiresAt,now,now).run();
     const physicalRead=await executeTosLearningAsPrincipal(env,query,controller.principal);
-    expect((physicalRead.body as {data:unknown}).data).toEqual({available:true,target:{displayId:definition,deviceId:device}});
-    const dispatchRequest={method:"POST",path:"pinoria/presentations/replay-dispatch",idempotencyKey:`replay-${presentation}`,body:{centerId:target,displayId:definition,presentationId:presentation}};
+    expect((physicalRead.body as {data:unknown}).data).toEqual({available:true,target:{displayId:definition,deviceId:device,sessionId:physicalSession}});
+    const dispatchRequest={method:"POST",path:"pinoria/presentations/replay-dispatch",idempotencyKey:`replay-${presentation}`,body:{
+      centerId:target,displayId:definition,presentationId:presentation,expectedDeviceId:device,expectedSessionId:physicalSession,
+    }};
+    const missingDevice={...dispatchRequest,idempotencyKey:"replay-missing-device",body:{...dispatchRequest.body,expectedDeviceId:undefined}};
+    const missingSession={...dispatchRequest,idempotencyKey:"replay-missing-session",body:{...dispatchRequest.body,expectedSessionId:undefined}};
+    expect((await executeTosLearningAsPrincipal(env,missingDevice,controller.principal)).status).toBe(400);
+    expect((await executeTosLearningAsPrincipal(env,missingSession,controller.principal)).status).toBe(400);
+    const wrongDevice={...dispatchRequest,idempotencyKey:"replay-wrong-device",body:{...dispatchRequest.body,expectedDeviceId:createCanonicalId<"display_device">()}};
+    const wrongSession={...dispatchRequest,idempotencyKey:"replay-wrong-session",body:{...dispatchRequest.body,expectedSessionId:createCanonicalId<"display_runtime_session">()}};
+    expect((await executeTosLearningAsPrincipal(env,wrongDevice,controller.principal)).status).toBe(409);
+    expect((await executeTosLearningAsPrincipal(env,wrongSession,controller.principal)).status).toBe(409);
     const dispatched=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
     expect(dispatched.status).toBe(201);
     const repeated=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
     expect(repeated.status).toBe(200);
     expect(repeated.body).toEqual(dispatched.body);
+    // Server-authorized ACK receipt is visible without pretending the TV rendered a frame.
+    const commandId=(dispatched.body as {data:{commandId:string}}).data.commandId;
+    const healthRequest={method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:target}};
+    const beforeAck=await executeTosLearningAsPrincipal(env,healthRequest,reader.principal);
+    expect(beforeAck.status).toBe(200);
+    const pendingSession=(beforeAck.body as {data:{deviceSessions:Array<{
+      sessionId:string;latestReplayCommandId:string|null;latestReplayResolution:string|null;
+    }>;rendererAcknowledged:boolean}}).data;
+    expect(pendingSession.deviceSessions.find(s=>s.sessionId===physicalSession)).toMatchObject({
+      latestReplayCommandId:commandId,latestReplayResolution:"PENDING",
+    });
+    expect(pendingSession.rendererAcknowledged).toBe(false);
+    const revision=await db.prepare("SELECT command_revision revision FROM pinoria_tv_replay_commands WHERE id=?")
+      .bind(commandId).first<{revision:number}>();
+    expect(await new PinoriaTvReplayOutbox(db).acknowledgeForRuntime(target,definition,physicalSession,commandId,revision!.revision)).toBe(true);
+    const afterAck=await executeTosLearningAsPrincipal(env,healthRequest,reader.principal);
+    const ackSession=(afterAck.body as {data:{deviceSessions:Array<{
+      sessionId:string;latestReplayCommandId:string|null;latestReplayResolution:string|null;latestReplayResolvedAt:string|null;
+    }>;rendererAcknowledged:boolean}}).data;
+    const confirmedReceipt=ackSession.deviceSessions.find(s=>s.sessionId===physicalSession);
+    expect(confirmedReceipt).toMatchObject({
+      latestReplayCommandId:commandId,latestReplayResolution:"ACKED",
+    });
+    expect(typeof confirmedReceipt?.latestReplayResolvedAt).toBe("string");
+    expect(ackSession.rendererAcknowledged).toBe(false);
+    // A device reassigned to another Center cannot be reused as this Center's physical replay target.
+    await db.prepare("UPDATE display_devices SET center_id=? WHERE id=?").bind(other,device).run();
+    expect((await executeTosLearningAsPrincipal(env,query,controller.principal)).body).toEqual({
+      data:{available:false,target:null},
+    });
+    expect((await executeTosLearningAsPrincipal(env,{
+      ...dispatchRequest,idempotencyKey:"replay-foreign-device",
+    },controller.principal)).status).toBe(409);
+    await db.prepare("UPDATE display_devices SET center_id=? WHERE id=?").bind(target,device).run();
     const deniedDispatch=await executeTosLearningAsPrincipal(env,{...dispatchRequest,idempotencyKey:`replay-denied-${presentation}`},reader.principal);
     expect(deniedDispatch.status).toBe(403);
-    expect(JSON.stringify(physicalRead.body)).not.toContain(physicalSession);
     expect(JSON.stringify(physicalRead.body)).not.toMatch(/token|projection|queued/i);
     const wrongPresentation={...query,body:{...query.body,presentationId:createCanonicalId<"pinoria_tv_presentation_event">()}};
     expect((await executeTosLearningAsPrincipal(env,wrongPresentation,controller.principal)).status).toBe(409);

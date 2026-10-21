@@ -105,6 +105,10 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const displayId=parseCanonicalId<"display_definition">(requiredString(body.displayId));
       const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
       await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      // A replay MUST be bound to the TV session explicitly inspected by the operator.
+      // Never silently use whichever physical device happens to be active at dispatch time.
+      const expectedDeviceId=parseCanonicalId<"display_device">(requiredString(body.expectedDeviceId));
+      const expectedSessionId=parseCanonicalId<"display_runtime_session">(requiredString(body.expectedSessionId));
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
       const outbox=new PinoriaTvReplayOutbox(env.DB);
       const prior=await outbox.readDispatchReceipt(evidence.idempotencyKeyHash,evidence.requestFingerprint,centerId,displayId,presentationId);
@@ -112,6 +116,10 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
       const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
       if(!target?.deviceId)throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV is not uniquely active",category:"conflict",httpStatus:409});
+      if(expectedDeviceId!==target.deviceId)
+        throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV changed",category:"conflict",httpStatus:409});
+      if(expectedSessionId!==target.sessionId)
+        throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV session changed",category:"conflict",httpStatus:409});
       const saved=await outbox.dispatchWithReceipt(operatorContext,centerId,displayId,target.sessionId,presentationId,
         evidence.idempotencyKeyHash,evidence.requestFingerprint);
       return{status:201,body:{data:saved},requestId:context.requestId};
@@ -127,7 +135,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
       // An anonymous display session is not an addressable physical TV.
       // Keep session IDs and opaque tokens server-side; readiness is not a renderer ACK.
-      const deviceTarget=target?.deviceId?{displayId,deviceId:target.deviceId}:null;
+      const deviceTarget=target?.deviceId?{displayId,deviceId:target.deviceId,sessionId:target.sessionId}:null;
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED","center",centerId,
         {displayId,presentationId,targetAvailable:deviceTarget!==null},
@@ -156,6 +164,61 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
         {presentationId:snapshot.id,kind:snapshot.kind},
       )).run();
       return{status:200,body:{data:snapshot},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/presentations/operator-health"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.presentation.view",{centerId});
+      const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
+      const now=new Date();
+      const liveSince=new Date(now.getTime()-30_000).toISOString();
+      const sessions=await env.DB.prepare(`
+        SELECT s.id sessionId,s.device_id deviceId,s.display_id displayId,
+          s.last_seen_at lastSeenAt,s.expires_at expiresAt,
+          d.definition_version definitionVersion,d.runtime_type runtimeType,
+          replay.id latestReplayCommandId,replay.resolution latestReplayResolution,
+          replay.created_at latestReplayDispatchedAt,replay.resolved_at latestReplayResolvedAt,
+          observation.build_digest buildDigest,observation.applied_config_revision appliedConfigRevision,
+          observation.asset_status assetStatus,observation.received_at observationReceivedAt
+        FROM display_runtime_sessions s
+        JOIN display_definitions d ON d.id=s.display_id
+        JOIN display_devices dv ON dv.id=s.device_id
+        LEFT JOIN pinoria_tv_runtime_observations observation ON observation.session_id=s.id
+          AND observation.center_id=? AND observation.display_id=s.display_id AND observation.device_id=s.device_id
+        LEFT JOIN pinoria_tv_replay_commands replay ON replay.id=(
+          SELECT r.id FROM pinoria_tv_replay_commands r
+          WHERE r.center_id=? AND r.session_id=s.id
+          ORDER BY r.created_at DESC,r.command_revision DESC LIMIT 1
+        )
+        WHERE s.effective_scope_type='CENTER' AND s.effective_scope_id=?
+          AND d.scope_type='CENTER' AND d.scope_id=? AND d.runtime_type='PINORIA_HOUSE'
+          AND s.status='ACTIVE' AND s.expires_at>? AND dv.status='ACTIVE' AND dv.center_id=?
+        ORDER BY s.last_seen_at DESC,s.id DESC LIMIT 20
+      `).bind(centerId,centerId,centerId,centerId,now.toISOString(),centerId).all<{
+        sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;expiresAt:string;
+        definitionVersion:number;runtimeType:string;latestReplayCommandId:string|null;latestReplayResolution:"PENDING"|"ACKED"|"CANCELED"|null;latestReplayDispatchedAt:string|null;latestReplayResolvedAt:string|null;buildDigest:string|null;appliedConfigRevision:number|null;assetStatus:"READY"|"DEGRADED"|"UNKNOWN"|null;observationReceivedAt:string|null;
+      }>();
+      const deviceSessions=sessions.results.map(session=>{
+        const heartbeatFresh=session.lastSeenAt>=liveSince&&session.lastSeenAt<=now.toISOString();
+        const observationFresh=!!session.observationReceivedAt&&session.observationReceivedAt>=liveSince&&session.observationReceivedAt<=now.toISOString()&&session.observationReceivedAt<session.expiresAt;
+        const {buildDigest,appliedConfigRevision,assetStatus,observationReceivedAt,...identity}=session;
+        return {...identity,heartbeatFresh,runtimeConnectivity:heartbeatFresh?"ONLINE":"STALE",
+          buildIdentity:observationFresh?buildDigest:null,
+          appliedConfigVersion:observationFresh?appliedConfigRevision:null,
+          assetHealth:observationFresh?assetStatus:null,
+          observationReceivedAt:observationFresh?observationReceivedAt:null,
+          rendererAcknowledged:false};
+      });
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED","center",centerId,
+        {active:queue.current!==null,queuedCount:queue.queued.length},
+      )).run();
+      // Replay receipt is a server-side command observation, NOT physical renderer proof.
+      return{status:200,body:{data:{centerId,queueRevision:queue.revision,
+        activePresentation:queue.current?{id:queue.current.id,kind:queue.current.kind,claimedAt:queue.current.claimedAt}:null,
+        queuedCount:queue.queued.length,hasMore:queue.hasMore,
+        deviceSessions,
+        runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,
+        rendererAcknowledged:false}},requestId:context.requestId};
     }
     if(method==="GET"&&path==="pinoria/presentations/queue"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
