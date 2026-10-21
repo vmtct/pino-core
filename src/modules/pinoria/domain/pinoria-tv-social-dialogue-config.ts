@@ -25,6 +25,6 @@ export function validateSocialDialogueConfig(value: unknown):
   return { valid: true, value: {
     revision: Number(revision), durationMs: Number(durationMs), proximityPx: Number(proximityPx),
     maxTvBubbles: 3, maxZoneBubbles: 1,
-    pool: (pool as string[][]).map(p => [p[0], p[1]] as const),
+    pool: (pool as string[][]).map(p => [p[0]!, p[1]!] as const),
   } };
 }
