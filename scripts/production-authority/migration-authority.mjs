@@ -16,6 +16,48 @@ function blob(repoRoot,sha,path){
   const out=git(repoRoot,['rev-parse',sha+':'+path],{allowFailure:true});
   return out&&/^[0-9a-f]{40,64}$/.test(out)?out:null;
 }
+
+// PAP-830: allow only three demonstrably migration-inert package script changes that
+// occurred after the 2026-10-16 effective 0104-0113 D1 receipts. The complete
+// dependency tree, every other npm script, and all SQL/workflow/helper blobs remain
+// identity-checked. Any further package drift fails closed.
+const HISTORICAL_PACKAGE_WORKFLOWS=new Set([
+  'core-production-migration-0104.yml',
+  'core-production-migration-0105.yml',
+  'core-production-migrations-0106-0113.yml'
+]);
+const METADATA_TEST_OLD='verify-pr-feature-metadata.node-test.mjs';
+const METADATA_TEST_NEW='verify-pr-jira-key.node-test.mjs';
+const PORTABILITY_APPEND=' && node --test ops/pap665-replay-command-migration.node-test.mjs && node --import tsx --test ops/pap665-replay-sqlite-integration.node-test.ts';
+export function verifyHistoricalMigrationPackageEquivalence(before,after){
+  if(!before||!after||typeof before!=='object'||typeof after!=='object'
+    ||Array.isArray(before)||Array.isArray(after)
+    ||!before.scripts||!after.scripts
+    ||typeof before.scripts!=='object'||typeof after.scripts!=='object')return false;
+  const a=JSON.parse(JSON.stringify(before)),b=JSON.parse(JSON.stringify(after));
+  const metadata=['verify:feature-contracts','test:delivery-governance'];
+  for(const key of metadata){
+    if(typeof a.scripts[key]!=='string'||typeof b.scripts[key]!=='string')return false;
+    if(a.scripts[key]!==b.scripts[key] &&
+      b.scripts[key]!==a.scripts[key].replace(METADATA_TEST_OLD,METADATA_TEST_NEW))return false;
+    delete a.scripts[key];delete b.scripts[key];
+  }
+  const key='verify:migrations:portable';
+  if(typeof a.scripts[key]!=='string'||typeof b.scripts[key]!=='string')return false;
+  if(a.scripts[key]!==b.scripts[key] &&
+    !(a.scripts[key]==='node scripts/verify-migration-portability.mjs'
+      && b.scripts[key]===a.scripts[key]+PORTABILITY_APPEND))return false;
+  delete a.scripts[key];delete b.scripts[key];
+  return JSON.stringify(a)===JSON.stringify(b);
+}
+function proveHistoricPackageSemanticMatch({repoRoot,proofSha,candidate,workflow}){
+  if(!HISTORICAL_PACKAGE_WORKFLOWS.has(workflow))return false;
+  const oldSource=git(repoRoot,['show',proofSha+':package.json'],{allowFailure:true});
+  const newSource=git(repoRoot,['show',candidate+':package.json'],{allowFailure:true});
+  if(!oldSource||!newSource)return false;
+  try{return verifyHistoricalMigrationPackageEquivalence(JSON.parse(oldSource),JSON.parse(newSource));}
+  catch{return false;}
+}
 const MIGRATION_CLOSURES={
   'core-production-migrations-0081-0085.yml':['.github/workflows/core-production-migrations-0081-0085.yml','wrangler.jsonc','scripts/prod-migration-wave-0081-0085.mjs','migrations/0081_delivery_house_shared_syllabus_binding.sql','migrations/0082_workforce_unscheduled_checkin_exception.sql','migrations/0083_workforce_timekeeping_corrections.sql','migrations/0084_pinoria_ward_learner_f2.sql','migrations/0085_pinoria_ward_session_f3.sql'],
   'core-production-migrations-0086-0087.yml':['.github/workflows/core-production-migrations-0086-0087.yml','wrangler.jsonc','scripts/prod-migration-wave-0086-0087.mjs','migrations/0086_pinoria_self_identity.sql','migrations/0087_pinoria_unified_presence.sql'],
@@ -50,13 +92,19 @@ export function proveLineageCompatibility({repoRoot,proofSha,candidate,workflow}
   if(ancestor.status===1)return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
   if(ancestor.status!==0)fail('Cannot establish migration authority ancestry: '+String(ancestor.stderr||ancestor.stdout||'git merge-base failed').trim());
   const closurePaths=deriveMigrationClosurePaths({repoRoot,candidate,workflow});
-  const changedPaths=[];
+  const changedPaths=[],semanticallyEquivalentPaths=[];
   for(const path of closurePaths){
     const proofBlob=blob(repoRoot,proofSha,path);
     const candidateBlob=blob(repoRoot,candidate,path);
-    if(!proofBlob||!candidateBlob||proofBlob!==candidateBlob)changedPaths.push(path);
+    if(proofBlob&&candidateBlob&&proofBlob===candidateBlob)continue;
+    if(proofBlob&&candidateBlob&&path==='package.json'
+      &&proveHistoricPackageSemanticMatch({repoRoot,proofSha,candidate,workflow})){
+      semanticallyEquivalentPaths.push(path);
+      continue;
+    }
+    changedPaths.push(path);
   }
-  return{isAncestor:true,closureUnchanged:changedPaths.length===0,closurePaths,changedPaths};
+  return{isAncestor:true,closureUnchanged:changedPaths.length===0,closurePaths,changedPaths,semanticallyEquivalentPaths};
 }
 export function buildLineageMap({repoRoot,candidate,workflow,runs,effectiveRunIds=[]}){
   const effective=new Set((effectiveRunIds??[]).map(Number));
