@@ -224,13 +224,24 @@ export async function readTvRuntimePresentationStatus(db:D1Database,token:string
 }
 export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
-  /** PAP-659 non-persistent authenticated validation only; never claim ingestion or playback ACK. */
+  /** PAP-659 authenticated session-bound diagnostic intake; never claim playback ACK. */
   async validateRuntimeObservation(token:string,displayId:string,report:unknown){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
-    this.pinoriaCenter(ctx);
     const valid=bindTvRuntimeObservation(report,{sessionId:ctx.sessionId,displayId,deviceId:ctx.deviceId});
     if(!valid) throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid TV runtime observation",category:"validation",httpStatus:400});
-    return {data:{valid:true,persisted:false,rendererAcknowledged:false}};
+    const centerId=this.pinoriaCenter(ctx);
+    const receivedAt=new Date().toISOString();
+    await this.env.DB.prepare(`
+      INSERT INTO pinoria_tv_runtime_observations
+        (session_id,center_id,display_id,device_id,build_digest,applied_config_revision,asset_status,received_at)
+      VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        build_digest=excluded.build_digest,
+        applied_config_revision=excluded.applied_config_revision,
+        asset_status=excluded.asset_status,
+        received_at=excluded.received_at
+    `).bind(ctx.sessionId,centerId,displayId,ctx.deviceId,valid.buildDigest,valid.appliedConfigRevision,valid.assetStatus,receivedAt).run();
+    return {data:{valid:true,persisted:true,receivedAt,rendererAcknowledged:false}};
   });}  async projectionPolicy(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return {data:await new PinoriaTvProjectionPolicyService(this.env.DB).active(this.pinoriaCenter(ctx))};
