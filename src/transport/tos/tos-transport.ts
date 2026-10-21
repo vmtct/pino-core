@@ -176,10 +176,14 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
           s.last_seen_at lastSeenAt,s.expires_at expiresAt,
           d.definition_version definitionVersion,d.runtime_type runtimeType,
           replay.id latestReplayCommandId,replay.resolution latestReplayResolution,
-          replay.created_at latestReplayDispatchedAt,replay.resolved_at latestReplayResolvedAt
+          replay.created_at latestReplayDispatchedAt,replay.resolved_at latestReplayResolvedAt,
+          observation.build_digest buildDigest,observation.applied_config_revision appliedConfigRevision,
+          observation.asset_status assetStatus,observation.received_at observationReceivedAt
         FROM display_runtime_sessions s
         JOIN display_definitions d ON d.id=s.display_id
         JOIN display_devices dv ON dv.id=s.device_id
+        LEFT JOIN pinoria_tv_runtime_observations observation ON observation.session_id=s.id
+          AND observation.center_id=? AND observation.display_id=s.display_id AND observation.device_id=s.device_id
         LEFT JOIN pinoria_tv_replay_commands replay ON replay.id=(
           SELECT r.id FROM pinoria_tv_replay_commands r
           WHERE r.center_id=? AND r.session_id=s.id
@@ -189,11 +193,21 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
           AND d.scope_type='CENTER' AND d.scope_id=? AND d.runtime_type='PINORIA_HOUSE'
           AND s.status='ACTIVE' AND s.expires_at>? AND dv.status='ACTIVE' AND dv.center_id=?
         ORDER BY s.last_seen_at DESC,s.id DESC LIMIT 20
-      `).bind(centerId,centerId,centerId,now.toISOString(),centerId).all<{
+      `).bind(centerId,centerId,centerId,centerId,now.toISOString(),centerId).all<{
         sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;expiresAt:string;
-        definitionVersion:number;runtimeType:string;latestReplayCommandId:string|null;latestReplayResolution:"PENDING"|"ACKED"|"CANCELED"|null;latestReplayDispatchedAt:string|null;latestReplayResolvedAt:string|null;
+        definitionVersion:number;runtimeType:string;latestReplayCommandId:string|null;latestReplayResolution:"PENDING"|"ACKED"|"CANCELED"|null;latestReplayDispatchedAt:string|null;latestReplayResolvedAt:string|null;buildDigest:string|null;appliedConfigRevision:number|null;assetStatus:"READY"|"DEGRADED"|"UNKNOWN"|null;observationReceivedAt:string|null;
       }>();
-      const deviceSessions=sessions.results.map(session=>({...session,heartbeatFresh:session.lastSeenAt>=liveSince&&session.lastSeenAt<=now.toISOString()}));
+      const deviceSessions=sessions.results.map(session=>{
+        const heartbeatFresh=session.lastSeenAt>=liveSince&&session.lastSeenAt<=now.toISOString();
+        const observationFresh=!!session.observationReceivedAt&&session.observationReceivedAt>=liveSince&&session.observationReceivedAt<=now.toISOString()&&session.observationReceivedAt<session.expiresAt;
+        const {buildDigest,appliedConfigRevision,assetStatus,observationReceivedAt,...identity}=session;
+        return {...identity,heartbeatFresh,runtimeConnectivity:heartbeatFresh?"ONLINE":"STALE",
+          buildIdentity:observationFresh?buildDigest:null,
+          appliedConfigVersion:observationFresh?appliedConfigRevision:null,
+          assetHealth:observationFresh?assetStatus:null,
+          observationReceivedAt:observationFresh?observationReceivedAt:null,
+          rendererAcknowledged:false};
+      });
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED","center",centerId,
         {active:queue.current!==null,queuedCount:queue.queued.length},
