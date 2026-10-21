@@ -1,0 +1,28 @@
+/** PAP-659 contract only: not a persisted observation or renderer acknowledgement. */
+export type TvRuntimeObservation = Readonly<{
+  version: 1;
+  sessionId: string;
+  displayId: string;
+  deviceId: string;
+  buildDigest: string;
+  appliedConfigRevision: number;
+  assetStatus: "READY" | "DEGRADED" | "UNKNOWN";
+}>;
+
+const canonical = /^[a-z][a-z0-9_]*_[0-9a-f-]{8,}$/i;
+const digest = /^[a-f0-9]{64}$/i;
+
+/** Fails closed on partial/untrusted runtime reports. Caller must authorize session token separately. */
+export function parseTvRuntimeObservation(value: unknown): TvRuntimeObservation | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).sort().join(",") !== "appliedConfigRevision,assetStatus,buildDigest,deviceId,displayId,sessionId,version") return null;
+  if (record.version !== 1) return null;
+  for (const key of ["sessionId", "displayId", "deviceId"]) {
+    if (typeof record[key] !== "string" || !canonical.test(record[key])) return null;
+  }
+  if (typeof record.buildDigest !== "string" || !digest.test(record.buildDigest)) return null;
+  if (typeof record.appliedConfigRevision !== "number" || !Number.isSafeInteger(record.appliedConfigRevision) || record.appliedConfigRevision < 1) return null;
+  if (!["READY", "DEGRADED", "UNKNOWN"].includes(String(record.assetStatus))) return null;
+  return record as TvRuntimeObservation;
+}
