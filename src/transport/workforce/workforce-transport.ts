@@ -22,6 +22,7 @@ import { WorkforceTimekeepingService } from "../../modules/workforce/application
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
+import { TrainingRegisterV5Service } from "../../modules/workforce/application/training-register-v5-service";
 import { CenterNetworkCenterAdapter } from "../../modules/workforce/application/center-network-center-adapter";
 import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
 import { D1CenterNetworkAnchorRepository } from "../../modules/workforce/infrastructure/d1/center-network-anchor-repository";
@@ -90,9 +91,31 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
   const training = new WorkforceInternalTrainingService(env.DB, access);
+  const registerV5 = new TrainingRegisterV5Service(env.DB, access);
   const duty = staffDutyService(env, access);
   const checkInExceptions = unscheduledCheckInService(env, access);
 
+
+  if(path==="training/v5/catalog"&&method==="GET")return{data:await registerV5.listCatalogSelf(principal,{
+    ...(input.query===undefined?{}:{query:optionalStringField(input.query)}),
+    ...(input.path===undefined?{}:{path:optionalStringField(input.path)}),
+    popularOnly:input.popularOnly===true||input.popularOnly==="true",
+    limit:input.limit===undefined?10:boundedIntegerField(Number(input.limit),1,100),
+    offset:input.offset===undefined?0:boundedIntegerField(Number(input.offset),0,1_000_000),
+  })};
+  if(path==="training/v5/registrations"&&method==="GET")return{data:await registerV5.listSelf(principal)};
+  if(path==="training/v5/eligibility"&&method==="GET")return{data:await registerV5.eligibility(principal,
+    parseCanonicalId<"workforce_training_module">(stringField(input.moduleId)))};
+  if(path==="training/v5/registrations"&&method==="POST")return{data:await registerV5.register(context,principal,{
+    moduleId:parseCanonicalId<"workforce_training_module">(stringField(input.moduleId)),
+    replay:await trainingReplay(request,input),
+  })};
+  const v5Cancel=path.match(/^training\/v5\/registrations\/([0-9a-f-]{36})\/cancel$/);
+  if(v5Cancel&&method==="POST")return{data:await registerV5.cancel(context,principal,
+    parseCanonicalId<"workforce_training_v5_registration">(v5Cancel[1]!),{
+      expectedRevision:boundedIntegerField(input.expectedRevision,1,Number.MAX_SAFE_INTEGER),
+      replay:await trainingReplay(request,input),
+    })};
   if (path === "training/self" && method === "GET") return { data: await training.listSelf(principal) };
   const trainingLesson = path.match(/^training\/assignments\/([0-9a-f-]{36})\/lessons\/complete$/);
   if (trainingLesson && method === "POST") return { data: await training.completeLesson(context, principal, parseCanonicalId<"workforce_training_assignment">(trainingLesson[1]!), { lessonKey: stringField(input.lessonKey), replay: await trainingReplay(request, input) }) };

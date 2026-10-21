@@ -5,6 +5,7 @@ import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/acce
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { WorkforceInternalTrainingService, type TrainingDraftInput } from "../../modules/workforce/application/internal-training-service";
 import { TrainingCatalogV5Service } from "../../modules/workforce/application/training-catalog-v5-service";
+import { TrainingRegisterV5Service } from "../../modules/workforce/application/training-register-v5-service";
 import type { TrainingCatalogV5Input } from "../../modules/workforce/domain/training-catalog-v5";
 import type { TrainingLesson } from "../../modules/workforce/domain/internal-training";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -31,6 +32,7 @@ async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTr
     const service=new WorkforceInternalTrainingService(env.DB,access);
     const method=request.method.toUpperCase(); const path=request.path.replace(/^\/+|\/+$/g,""); const body=objectBody(request.body);
     const v5=new TrainingCatalogV5Service(env.DB,access);
+    if(path==="registrations-v5"&&method==="GET")return ok({data:await new TrainingRegisterV5Service(env.DB,access).listForBo(principal,queryInt(body.limit,50,1,100,"limit"),queryInt(body.offset,0,0,1_000_000,"offset"))},context.requestId);
     if(path==="catalog-v5"&&method==="GET")return ok({data:await v5.list(principal,{
       query:optionalString(body.query),path:optionalString(body.path),
       popularOnly:body.popularOnly===true||body.popularOnly==="true",
