@@ -29,6 +29,8 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const outsider=await staff("health-outsider",["pinoria.presentation.view"],other);
     const denied=await executeTosLearningAsPrincipal(env,{method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:center}},outsider.principal);
     expect(denied.status).toBe(403);
+    const audit=await db.prepare("SELECT action,actor_id,subject_id FROM audit_events WHERE action=? AND subject_id=? ORDER BY occurred_at DESC LIMIT 1").bind("PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED",center).first<{action:string;actor_id:string;subject_id:string}>();
+    expect(audit).toMatchObject({action:"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED",actor_id:viewer.userId,subject_id:center});
   });
   it("reads empty queue for authorized Center-scoped operator without claiming",async()=>{
     const operator=await staff("queue-inspector",["pinoria.presentation.view"],center);
