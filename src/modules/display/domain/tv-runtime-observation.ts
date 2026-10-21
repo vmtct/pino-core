@@ -52,7 +52,7 @@ export function isFreshTvRuntimeObservation(
   const received = Date.parse(receivedAt);
   const expiry = Date.parse(sessionExpiresAt);
   return Number.isFinite(nowEpochMs) && Number.isFinite(received) && Number.isFinite(expiry) &&
-    Number.isFinite(maxAgeMs) && maxAgeMs > 0 &&
+    Number.isSafeInteger(maxAgeMs) && maxAgeMs > 0 && maxAgeMs <= 30_000 &&
     received <= nowEpochMs && nowEpochMs < expiry &&
     nowEpochMs - received <= maxAgeMs;
 }

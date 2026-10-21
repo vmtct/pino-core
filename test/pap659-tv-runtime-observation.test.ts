@@ -23,6 +23,8 @@ describe("PAP-659 runtime observation intake contract (not persistence or ACK)",
     expect(isFreshTvRuntimeObservation("2026-10-21T11:59:29.000Z", expiry, now)).toBe(false);
     expect(isFreshTvRuntimeObservation("2026-10-21T12:00:01.000Z", expiry, now)).toBe(false);
     expect(isFreshTvRuntimeObservation("invalid", expiry, now)).toBe(false);
+    expect(isFreshTvRuntimeObservation("2026-10-21T11:59:29.000Z", expiry, now, 60_000)).toBe(false);
+    expect(isFreshTvRuntimeObservation("2026-10-21T11:59:59.000Z", expiry, now, Number.POSITIVE_INFINITY)).toBe(false);
     expect(isFreshTvRuntimeObservation("2026-10-21T11:59:45.000Z", expiry, Date.parse(expiry))).toBe(false);
   });  it("fails closed on missing scope identity, unknown version, forged fields and uncertain asset facts", () => {
     for (const altered of [
