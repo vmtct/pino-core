@@ -1,0 +1,68 @@
+name: Core Production D1 0101 Read-Only Receipt
+run-name: "Core Production D1 0101 readback @ ${{ inputs.expected_main_sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      expected_main_sha:
+        description: Exact Core main SHA for audited read-only evidence
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    if: github.actor == 'vmtct'
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB: pino-core-prod
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact-main and static-query authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ '${{ inputs.expected_main_sha }}' =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$(git rev-parse HEAD)" = '${{ inputs.expected_main_sha }}'
+          test -z "$(git status --porcelain)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+      - name: Locked read-only tooling
+        run: npm ci --ignore-scripts
+      - name: Read exact D1 ledger and 0101 object definitions (NO MUTATION)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "Production D1 read credential unavailable" >&2; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/prod-ledger.json"
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('pinoria_characters','pinoria_house_events','pinoria_house_projection_stream','pinoria_character_loadouts','pinoria_character_loadout_slots','pinoria_presence_legacy_house_event_bridge','pinoria_house_event_immutable','pinoria_house_projection_stream_update_guard','idx_pinoria_characters_self') ORDER BY type,name" --json > "$RUNNER_TEMP/prod-schema.json"
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/prod-fk.json"
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import crypto from 'node:crypto';
+          const read=p=>JSON.parse(fs.readFileSync(p,'utf8'));
+          const rows=x=>(Array.isArray(x)?x:[x]).flatMap(v=>v?.results??v?.result?.[0]?.results??[]);
+          const ledger=rows(read(process.env.RUNNER_TEMP+'/prod-ledger.json'));
+          const schema=rows(read(process.env.RUNNER_TEMP+'/prod-schema.json'));
+          const fk=rows(read(process.env.RUNNER_TEMP+'/prod-fk.json'));
+          if(!ledger.length||!schema.length)throw Error('Missing Production readback; fail closed');
+          const sha=s=>crypto.createHash('sha256').update(String(s??'')).digest('hex');
+          console.log('CORE_PRODUCTION_D1_0101_READ_ONLY_RECEIPT');
+          console.log('ledgerRows='+ledger.length+' ledgerHead='+JSON.stringify(ledger.at(-1)));
+          console.log('ledgerTail='+JSON.stringify(ledger.slice(-8).map(x=>({id:x.id,name:x.name}))));
+          for(const o of schema)console.log('schema='+JSON.stringify({name:o.name,type:o.type,ddlSha256:sha(o.sql),ddl:String(o.sql??'').slice(0,18000)}));
+          console.log('foreignKeyViolations='+fk.length);
+          if(fk.length)throw Error('Production foreign_key_check returned violations');
+          NODE

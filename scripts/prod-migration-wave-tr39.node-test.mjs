@@ -96,3 +96,14 @@ test('each production migration receipt names its own ledger head, not inherited
    assert.ok(!source.includes('exact 0105 baseline nor exact 0113 wave completion'));
  }
 });
+
+test('PAP-835 Production D1 schema receipt stays read-only and serial with D1 mutation',()=>{
+ const source=fs.readFileSync(new URL('../.github/workflows/core-production-d1-0101-readonly.yml',import.meta.url),'utf8');
+ assert.match(source,/workflow_dispatch:/);
+ assert.match(source,/github.actor == 'vmtct'/);
+ assert.match(source,/group: pino-core-production/);
+ assert.match(source,/SELECT id,name,applied_at FROM d1_migrations/);
+ assert.match(source,/sqlite_master/);
+ assert.match(source,/PRAGMA foreign_key_check/);
+ assert.doesNotMatch(source,/d1 migrations apply|d1 execute.*--file|wrangler deploy|versions deploy|UPDATE\s+[a-z]|DELETE\s+FROM|INSERT\s+INTO/);
+});
