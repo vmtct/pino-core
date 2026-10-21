@@ -26,3 +26,18 @@ export function parseTvRuntimeObservation(value: unknown): TvRuntimeObservation 
   if (!["READY", "DEGRADED", "UNKNOWN"].includes(String(record.assetStatus))) return null;
   return record as TvRuntimeObservation;
 }
+
+/** Match a report to the authenticated runtime session before it can be considered for ingestion.
+ * This does not authenticate the caller or prove renderer delivery.
+ */
+export function bindTvRuntimeObservation(
+  report: unknown,
+  authenticated: Readonly<{sessionId:string;displayId:string;deviceId:string|null}>,
+): TvRuntimeObservation | null {
+  const parsed = parseTvRuntimeObservation(report);
+  if (!parsed || !authenticated.deviceId) return null;
+  if (parsed.sessionId !== authenticated.sessionId ||
+      parsed.displayId !== authenticated.displayId ||
+      parsed.deviceId !== authenticated.deviceId) return null;
+  return parsed;
+}
