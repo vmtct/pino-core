@@ -474,9 +474,11 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const ackSession=(afterAck.body as {data:{deviceSessions:Array<{
       sessionId:string;latestReplayCommandId:string|null;latestReplayResolution:string|null;latestReplayResolvedAt:string|null;
     }>;rendererAcknowledged:boolean}}).data;
-    expect(ackSession.deviceSessions.find(s=>s.sessionId===physicalSession)).toMatchObject({
-      latestReplayCommandId:commandId,latestReplayResolution:"ACKED",latestReplayResolvedAt:expect.any(String),
+    const confirmedReceipt=ackSession.deviceSessions.find(s=>s.sessionId===physicalSession);
+    expect(confirmedReceipt).toMatchObject({
+      latestReplayCommandId:commandId,latestReplayResolution:"ACKED",
     });
+    expect(typeof confirmedReceipt?.latestReplayResolvedAt).toBe("string");
     expect(ackSession.rendererAcknowledged).toBe(false);
     // A device reassigned to another Center cannot be reused as this Center's physical replay target.
     await db.prepare("UPDATE display_devices SET center_id=? WHERE id=?").bind(other,device).run();
