@@ -10,7 +10,7 @@ export type TvRuntimeObservation = Readonly<{
 }>;
 
 const canonical = /^[a-z][a-z0-9_]*_[0-9a-f-]{8,}$/i;
-const digest = /^[a-f0-9]{64}$/i;
+const digest = /^[a-f0-9]{64}$/;
 
 /** Fails closed on partial/untrusted runtime reports. Caller must authorize session token separately. */
 export function parseTvRuntimeObservation(value: unknown): TvRuntimeObservation | null {
