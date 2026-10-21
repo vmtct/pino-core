@@ -56,3 +56,17 @@ export function isFreshTvRuntimeObservation(
     received <= nowEpochMs && nowEpochMs < expiry &&
     nowEpochMs - received <= maxAgeMs;
 }
+
+/** A trusted read projection; never infer a renderer acknowledgement from telemetry. */
+export function projectFreshTvRuntimeObservation(
+  report: unknown,
+  authenticated: Readonly<{sessionId:string;displayId:string;deviceId:string|null}>,
+  receivedAt: string,
+  sessionExpiresAt: string,
+  nowEpochMs: number,
+): Readonly<{buildDigest:string;appliedConfigRevision:number;assetStatus:TvRuntimeObservation["assetStatus"]}> | null {
+  if (!isFreshTvRuntimeObservation(receivedAt,sessionExpiresAt,nowEpochMs)) return null;
+  const bound = bindTvRuntimeObservation(report,authenticated);
+  if (!bound) return null;
+  return {buildDigest:bound.buildDigest,appliedConfigRevision:bound.appliedConfigRevision,assetStatus:bound.assetStatus};
+}
