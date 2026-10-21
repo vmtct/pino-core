@@ -21,4 +21,10 @@ test('immutable debit receipt identity and race-safe balance guard', () => {
 });test('trigger definitions are separated from schema comments',()=>{
  assert.doesNotMatch(sql,/END;--/);
  assert.match(sql,/PINORIA_SHOP_INSUFFICIENT_PLS'\); END;\s+-- Offers and receipts/);
+});test('purchase rejects checked-out and existing or revoked ownership',()=>{
+ assert.match(sql,/CREATE TRIGGER pinoria_shop_purchase_ownership_guard BEFORE INSERT/);
+ assert.match(sql,/v\.checked_out_at IS NULL/);
+ assert.match(sql,/pinoria_student_wearable_variants o/);
+ assert.match(sql,/pinoria_manual_wearable_variant_grants g/);
+ assert.match(sql,/pinoria_wearable_variant_revocations r/);
 });
