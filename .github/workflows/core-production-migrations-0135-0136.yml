@@ -76,7 +76,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test -z "$(git status --porcelain)"
           npm ci
-          npm run verify:prod-migration-wave-tr39-0135-0136
+          node scripts/prod-migration-wave-tr39.mjs 0135-0136 verify-files
+          node --test scripts/prod-migration-wave-tr39.node-test.mjs
           npm run migrate:local
           npm run verify:migrations:portable
 
