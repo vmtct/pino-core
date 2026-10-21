@@ -178,7 +178,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
         sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;expiresAt:string;
         definitionVersion:number;runtimeType:string;
       }>();
-      const deviceSessions=sessions.results.map(session=>({...session,heartbeatFresh:session.lastSeenAt>=liveSince}));
+      const deviceSessions=sessions.results.map(session=>({...session,heartbeatFresh:session.lastSeenAt>=liveSince&&session.lastSeenAt<=now.toISOString()}));
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED","center",centerId,
         {active:queue.current!==null,queuedCount:queue.queued.length},
