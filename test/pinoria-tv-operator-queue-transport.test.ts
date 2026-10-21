@@ -438,12 +438,31 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
       .bind(physicalSession,definition,device,controller.userId,"e".repeat(64),target,now,expiresAt,now,now).run();
     const physicalRead=await executeTosLearningAsPrincipal(env,query,controller.principal);
     expect((physicalRead.body as {data:unknown}).data).toEqual({available:true,target:{displayId:definition,deviceId:device,sessionId:physicalSession}});
-    const dispatchRequest={method:"POST",path:"pinoria/presentations/replay-dispatch",idempotencyKey:`replay-${presentation}`,body:{centerId:target,displayId:definition,presentationId:presentation}};
+    const dispatchRequest={method:"POST",path:"pinoria/presentations/replay-dispatch",idempotencyKey:`replay-${presentation}`,body:{
+      centerId:target,displayId:definition,presentationId:presentation,expectedDeviceId:device,expectedSessionId:physicalSession,
+    }};
+    const missingDevice={...dispatchRequest,idempotencyKey:"replay-missing-device",body:{...dispatchRequest.body,expectedDeviceId:undefined}};
+    const missingSession={...dispatchRequest,idempotencyKey:"replay-missing-session",body:{...dispatchRequest.body,expectedSessionId:undefined}};
+    expect((await executeTosLearningAsPrincipal(env,missingDevice,controller.principal)).status).toBe(400);
+    expect((await executeTosLearningAsPrincipal(env,missingSession,controller.principal)).status).toBe(400);
+    const wrongDevice={...dispatchRequest,idempotencyKey:"replay-wrong-device",body:{...dispatchRequest.body,expectedDeviceId:createCanonicalId<"display_device">()}};
+    const wrongSession={...dispatchRequest,idempotencyKey:"replay-wrong-session",body:{...dispatchRequest.body,expectedSessionId:createCanonicalId<"display_runtime_session">()}};
+    expect((await executeTosLearningAsPrincipal(env,wrongDevice,controller.principal)).status).toBe(409);
+    expect((await executeTosLearningAsPrincipal(env,wrongSession,controller.principal)).status).toBe(409);
     const dispatched=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
     expect(dispatched.status).toBe(201);
     const repeated=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
     expect(repeated.status).toBe(200);
     expect(repeated.body).toEqual(dispatched.body);
+    // A device reassigned to another Center cannot be reused as this Center's physical replay target.
+    await db.prepare("UPDATE display_devices SET center_id=? WHERE id=?").bind(other,device).run();
+    expect((await executeTosLearningAsPrincipal(env,query,controller.principal)).body).toEqual({
+      data:{available:false,target:null},
+    });
+    expect((await executeTosLearningAsPrincipal(env,{
+      ...dispatchRequest,idempotencyKey:"replay-foreign-device",
+    },controller.principal)).status).toBe(409);
+    await db.prepare("UPDATE display_devices SET center_id=? WHERE id=?").bind(target,device).run();
     const deniedDispatch=await executeTosLearningAsPrincipal(env,{...dispatchRequest,idempotencyKey:`replay-denied-${presentation}`},reader.principal);
     expect(deniedDispatch.status).toBe(403);
     expect(JSON.stringify(physicalRead.body)).not.toMatch(/token|projection|queued/i);

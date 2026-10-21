@@ -105,6 +105,10 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const displayId=parseCanonicalId<"display_definition">(requiredString(body.displayId));
       const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
       await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      // A replay MUST be bound to the TV session explicitly inspected by the operator.
+      // Never silently use whichever physical device happens to be active at dispatch time.
+      const expectedDeviceId=parseCanonicalId<"display_device">(requiredString(body.expectedDeviceId));
+      const expectedSessionId=parseCanonicalId<"display_runtime_session">(requiredString(body.expectedSessionId));
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
       const outbox=new PinoriaTvReplayOutbox(env.DB);
       const prior=await outbox.readDispatchReceipt(evidence.idempotencyKeyHash,evidence.requestFingerprint,centerId,displayId,presentationId);
@@ -112,9 +116,9 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
       const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
       if(!target?.deviceId)throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV is not uniquely active",category:"conflict",httpStatus:409});
-      if(body.expectedDeviceId!==undefined && parseCanonicalId<"display_device">(requiredString(body.expectedDeviceId))!==target.deviceId)
+      if(expectedDeviceId!==target.deviceId)
         throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV changed",category:"conflict",httpStatus:409});
-      if(body.expectedSessionId!==undefined && requiredString(body.expectedSessionId)!==target.sessionId)
+      if(expectedSessionId!==target.sessionId)
         throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV session changed",category:"conflict",httpStatus:409});
       const saved=await outbox.dispatchWithReceipt(operatorContext,centerId,displayId,target.sessionId,presentationId,
         evidence.idempotencyKeyHash,evidence.requestFingerprint);
