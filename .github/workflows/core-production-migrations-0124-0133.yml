@@ -92,10 +92,10 @@ jobs:
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0124_0133: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
-          verdict="$(node scripts/prod-migration-wave-tr39.mjs 0124-0133 preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0105 baseline nor exact 0113 wave completion."
+          verdict="$(node scripts/prod-migration-wave-tr39.mjs 0124-0133 preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0123 baseline nor exact 0133 wave completion."
           echo "state=$(jq -r '.state' <<<"$verdict")" >> "$GITHUB_OUTPUT"
 
-      - name: Verify already-complete 0113 wave state
+      - name: Verify already-complete 0133 wave state
         if: steps.preflight.outputs.state == 'ALREADY_COMPLETE'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
@@ -112,7 +112,7 @@ jobs:
           node scripts/prod-migration-wave-tr39.mjs 0124-0133 postflight-schema "$RUNNER_TEMP/wave-schema.json" >/dev/null || fail "Required 0124-0133 terminal schema is missing or drifted."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0124-0133" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted."
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0124_0133: **PASS**\n\nProduction ledger was already exact 0113 wave completion. No migration mutation was required. FK and bounded reviewed schema verification passed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0124_0133: **PASS**\n\nProduction ledger was already exact 0133 wave completion. No migration mutation was required. FK and bounded reviewed schema verification passed."
 
       - name: Apply reviewed exact 0124-0133 wave only
         if: steps.preflight.outputs.state == 'READY'
@@ -137,7 +137,7 @@ jobs:
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during final ledger recheck."
           npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote
 
-      - name: Postflight exact 0113 wave invariants
+      - name: Postflight exact 0133 wave invariants
         if: steps.preflight.outputs.state == 'READY'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
@@ -148,7 +148,7 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0124_0133: **FAIL_SAFE**\n\n$1\n\nOne or more reviewed 0124-0133 migrations may have completed transactionally; reconcile before further production mutation."; exit 1; }
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/postflight-ledger.json" || fail "Cannot read postflight ledger."
-          node scripts/prod-migration-wave-tr39.mjs 0124-0133 postflight-ledger "$RUNNER_TEMP/postflight-ledger.json" >/dev/null || fail "Postflight ledger is not exact 0113 wave completion."
+          node scripts/prod-migration-wave-tr39.mjs 0124-0133 postflight-ledger "$RUNNER_TEMP/postflight-ledger.json" >/dev/null || fail "Postflight ledger is not exact 0133 wave completion."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/fk.json" || fail "Foreign-key check could not run."
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail "Foreign-key violations exist."
           schema_sql="$(node scripts/prod-migration-wave-tr39.mjs 0124-0133 schema-query)" || fail "Cannot construct 0124-0133 terminal schema query."
@@ -156,4 +156,4 @@ jobs:
           node scripts/prod-migration-wave-tr39.mjs 0124-0133 postflight-schema "$RUNNER_TEMP/wave-schema.json" >/dev/null || fail "Required 0124-0133 terminal schema is missing or drifted."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main changed during migration execution."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0124-0133" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted after migration."
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0124_0133: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact 0123\n- Applied reviewed wave: exact 8-file 0124-0133 set only\n- Final ledger head: exact 0113 wave completion\n- Foreign-key check: PASS\n- WFM responsibility/coverage/duty/legacy-bridge schema footprint: PASS\n- Runtime/routes/domains/secrets mutation: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0124_0133: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact 0123\n- Applied reviewed wave: exact 8-file 0124-0133 set only\n- Final ledger head: exact 0133 wave completion\n- Foreign-key check: PASS\n- Scoped 0124-0133 schema footprint: PASS\n- Runtime/routes/domains/secrets mutation: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."

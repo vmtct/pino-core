@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {availableWaves,validateFiles,canonicalLedger,classifyLedger,verifyPostflight} from './prod-migration-wave-tr39.mjs';
+import {availableWaves,waveSpec,validateFiles,canonicalLedger,classifyLedger,verifyPostflight} from './prod-migration-wave-tr39.mjs';
 const names=fs.readdirSync(new URL('../migrations/',import.meta.url));
 test('all waves have bounded target sets and two exact ledger states',()=>{
  for(const wave of availableWaves){
@@ -84,5 +84,15 @@ test('release contract checks each wave at gate and immediate predeploy',async()
   assert.ok(CORE_PRODUCTION_MIGRATION_WORKFLOWS.includes(name));
   assert.equal(source.split(name).length,4);
   assert.ok(migrate.includes("'"+name+"'"));
+ }
+});
+
+test('each production migration receipt names its own ledger head, not inherited 0113',()=>{
+ for(const wave of availableWaves){
+   const after=String(waveSpec(wave).after).padStart(4,'0');
+   const source=fs.readFileSync(new URL('../.github/workflows/core-production-migrations-'+wave+'.yml',import.meta.url),'utf8');
+   assert.ok(source.includes('Final ledger head: exact '+after+' wave completion'));
+   assert.ok(source.includes('Postflight exact '+after+' wave invariants'));
+   assert.ok(!source.includes('exact 0105 baseline nor exact 0113 wave completion'));
  }
 });

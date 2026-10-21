@@ -72,8 +72,8 @@ function normalizedLedger(payload){return normalizeRows(payload).map(r=>({id:Num
 function same(a,b){return a.length===b.length && a.every((r,i)=>r.id===b[i].id&&r.name===b[i].name);}
 export function classifyLedger(wave,payload,names){
   const got=normalizedLedger(payload),before=canonicalLedger(wave,names),after=canonicalLedger(wave,names,{complete:true});
-  if(same(got,after))return {state:'ALREADY_COMPLETE',head:String(waveSpec(wave).after)};
-  if(same(got,before))return {state:'READY',head:String(waveSpec(wave).before)};
+  if(same(got,after))return {state:'ALREADY_COMPLETE',head:String(waveSpec(wave).after).padStart(4,'0')};
+  if(same(got,before))return {state:'READY',head:String(waveSpec(wave).before).padStart(4,'0')};
   fail('Ledger neither exact baseline nor exact completion for '+wave+' (observed '+got.length+' rows)');
 }
 export function verifyPostflight(wave,payload,names){
