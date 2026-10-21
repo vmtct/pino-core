@@ -39,6 +39,7 @@ import { prepareActiveStaffMemberCommitGuard, requireActiveStaffMember } from ".
 import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
 import { AiDataSnapshotService, type AiDataSnapshotRequest } from "./modules/ai-data/application/ai-data-snapshot-service";
 import { DisplayPlatformService } from "./modules/display/application/display-platform-service";
+import { bindTvRuntimeObservation } from "./modules/display/domain/tv-runtime-observation";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -223,7 +224,14 @@ export async function readTvRuntimePresentationStatus(db:D1Database,token:string
 }
 export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
-  async projectionPolicy(token:string,displayId:string){return this.guard(async()=>{
+  /** PAP-659 non-persistent authenticated validation only; never claim ingestion or playback ACK. */
+  async validateRuntimeObservation(token:string,displayId:string,report:unknown){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    this.pinoriaCenter(ctx);
+    const valid=bindTvRuntimeObservation(report,{sessionId:ctx.sessionId,displayId,deviceId:ctx.deviceId});
+    if(!valid) throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid TV runtime observation",category:"validation",httpStatus:400});
+    return {data:{valid:true,persisted:false,rendererAcknowledged:false}};
+  });}  async projectionPolicy(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return {data:await new PinoriaTvProjectionPolicyService(this.env.DB).active(this.pinoriaCenter(ctx))};
   });}
