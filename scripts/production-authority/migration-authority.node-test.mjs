@@ -179,3 +179,30 @@ test('receipt freshness fails closed when observation window exceeds 100 runs',(
   const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501,runCreatedAt:'2026-09-19T01:00:00Z',freshnessObservedAt:'2026-09-19T04:00:00Z'};
   assert.throws(()=>verifyMigrationAuthorityFreshness({repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,recentRuns:{total_count:101,workflow_runs:[]},jobsByRun:{}}),/window exceeded/i);
 });
+
+test('PAP-830 package compatibility is exactly scoped to three post-2026-10-16 nonmigration script deltas',async()=>{
+  const {verifyHistoricalMigrationPackageEquivalence}=await import('./migration-authority.mjs');
+  const original={name:'pino-core',version:'1.0.0',dependencies:{sql:'fixed'},scripts:{
+    'verify:feature-contracts':'node --test scripts/verify-pr-feature-metadata.node-test.mjs',
+    'test:delivery-governance':'node --test scripts/verify-pr-feature-metadata.node-test.mjs',
+    'verify:migrations:portable':'node scripts/verify-migration-portability.mjs',
+    'verify:prod-migration-wave-0106-0113':'node scripts/prod-migration-wave-0106-0113.mjs verify-files migrations'
+  }};
+  const candidate=structuredClone(original);
+  candidate.scripts['verify:feature-contracts']=candidate.scripts['verify:feature-contracts'].replace('verify-pr-feature-metadata.node-test.mjs','verify-pr-jira-key.node-test.mjs');
+  candidate.scripts['test:delivery-governance']=candidate.scripts['test:delivery-governance'].replace('verify-pr-feature-metadata.node-test.mjs','verify-pr-jira-key.node-test.mjs');
+  candidate.scripts['verify:migrations:portable']+=' && node --test ops/pap665-replay-command-migration.node-test.mjs && node --import tsx --test ops/pap665-replay-sqlite-integration.node-test.ts';
+  assert.equal(verifyHistoricalMigrationPackageEquivalence(original,candidate),true);
+  for(const tamper of [
+    x=>{x.dependencies.sql='changed';},
+    x=>{x.scripts['verify:prod-migration-wave-0106-0113']='true';},
+    x=>{x.scripts['verify:migrations:portable']='true';},
+    x=>{x.scripts['verify:feature-contracts']='true';},
+    x=>{x.scripts['migrate:remote']='wrangler d1 migrations apply --remote';},
+    x=>{x.version='2.0.0';}
+  ]){
+    const changed=structuredClone(candidate);
+    tamper(changed);
+    assert.equal(verifyHistoricalMigrationPackageEquivalence(original,changed),false);
+  }
+});
