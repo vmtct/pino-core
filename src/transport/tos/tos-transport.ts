@@ -131,7 +131,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
       // An anonymous display session is not an addressable physical TV.
       // Keep session IDs and opaque tokens server-side; readiness is not a renderer ACK.
-      const deviceTarget=target?.deviceId?{displayId,deviceId:target.deviceId}:null;
+      const deviceTarget=target?.deviceId?{displayId,deviceId:target.deviceId,sessionId:target.sessionId}:null;
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED","center",centerId,
         {displayId,presentationId,targetAvailable:deviceTarget!==null},
