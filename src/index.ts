@@ -13,6 +13,7 @@ import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wis
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
 import {PinoriaTvReplayOutbox} from "./modules/pinoria/application/pinoria-tv-replay-outbox";
 import {PinoriaTvSpatialConfigService} from "./modules/pinoria/application/pinoria-tv-spatial-config-service";
+import {PinoriaTvSocialDialogueConfigService} from "./modules/pinoria/application/pinoria-tv-social-dialogue-config-service";
 import {PinoriaTvProjectionPolicyService} from "./modules/pinoria/application/pinoria-tv-projection-policy-service";
 import {PinoriaOnboardingService} from "./modules/pinoria/application/pinoria-onboarding-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
@@ -249,6 +250,10 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async spatialConfig(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return {data:await new PinoriaTvSpatialConfigService(this.env.DB).active(this.pinoriaCenter(ctx))};
+  });}
+  async socialDialogueConfig(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return {data:await new PinoriaTvSocialDialogueConfigService(this.env.DB).active(this.pinoriaCenter(ctx))};
   });}
   async snapshot(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
