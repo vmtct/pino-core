@@ -45,7 +45,9 @@ WHEN NEW.price_pls > (
   - COALESCE((SELECT SUM(price_pls) FROM pinoria_shop_purchases
       WHERE student_profile_id=NEW.student_profile_id),0)
 )
-BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_INSUFFICIENT_PLS'); END;-- Offers and receipts are append-only audit facts. Retirement is the sole offer mutation.
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_INSUFFICIENT_PLS'); END;
+
+-- Offers and receipts are append-only audit facts. Retirement is the sole offer mutation.
 CREATE TRIGGER pinoria_shop_offer_no_delete BEFORE DELETE ON pinoria_shop_offers
 BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_OFFER_IMMUTABLE'); END;
 CREATE TRIGGER pinoria_shop_offer_no_reprice BEFORE UPDATE ON pinoria_shop_offers

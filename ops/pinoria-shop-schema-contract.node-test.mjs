@@ -18,4 +18,7 @@ test('immutable debit receipt identity and race-safe balance guard', () => {
  assert.match(sql,/NEW\.price_pls<>OLD\.price_pls/);
  assert.match(sql,/CREATE TRIGGER pinoria_shop_purchase_no_update BEFORE UPDATE/);
  assert.match(sql,/CREATE TRIGGER pinoria_shop_purchase_no_delete BEFORE DELETE/);
+});test('trigger definitions are separated from schema comments',()=>{
+ assert.doesNotMatch(sql,/END;--/);
+ assert.match(sql,/PINORIA_SHOP_INSUFFICIENT_PLS'\); END;\s+-- Offers and receipts/);
 });
