@@ -7,6 +7,7 @@ import {ensurePermissionRegistry} from "../src/modules/access-control/applicatio
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {PinoriaTvPresentationService} from "../src/modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaTvReplayOutbox} from "../src/modules/pinoria/application/pinoria-tv-replay-outbox";
 import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,at="2026-10-19T05:00:00.000Z";
@@ -454,6 +455,29 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     const repeated=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
     expect(repeated.status).toBe(200);
     expect(repeated.body).toEqual(dispatched.body);
+    // Server-authorized ACK receipt is visible without pretending the TV rendered a frame.
+    const commandId=(dispatched.body as {data:{commandId:string}}).data.commandId;
+    const healthRequest={method:"GET",path:"pinoria/presentations/operator-health",body:{centerId:target}};
+    const beforeAck=await executeTosLearningAsPrincipal(env,healthRequest,reader.principal);
+    expect(beforeAck.status).toBe(200);
+    const pendingSession=(beforeAck.body as {data:{deviceSessions:Array<{
+      sessionId:string;latestReplayCommandId:string|null;latestReplayResolution:string|null;
+    }>;rendererAcknowledged:boolean}}).data;
+    expect(pendingSession.deviceSessions.find(s=>s.sessionId===physicalSession)).toMatchObject({
+      latestReplayCommandId:commandId,latestReplayResolution:"PENDING",
+    });
+    expect(pendingSession.rendererAcknowledged).toBe(false);
+    const revision=await db.prepare("SELECT command_revision revision FROM pinoria_tv_replay_commands WHERE id=?")
+      .bind(commandId).first<{revision:number}>();
+    expect(await new PinoriaTvReplayOutbox(db).acknowledgeForRuntime(target,definition,physicalSession,commandId,revision!.revision)).toBe(true);
+    const afterAck=await executeTosLearningAsPrincipal(env,healthRequest,reader.principal);
+    const ackSession=(afterAck.body as {data:{deviceSessions:Array<{
+      sessionId:string;latestReplayCommandId:string|null;latestReplayResolution:string|null;latestReplayResolvedAt:string|null;
+    }>;rendererAcknowledged:boolean}}).data;
+    expect(ackSession.deviceSessions.find(s=>s.sessionId===physicalSession)).toMatchObject({
+      latestReplayCommandId:commandId,latestReplayResolution:"ACKED",latestReplayResolvedAt:expect.any(String),
+    });
+    expect(ackSession.rendererAcknowledged).toBe(false);
     // A device reassigned to another Center cannot be reused as this Center's physical replay target.
     await db.prepare("UPDATE display_devices SET center_id=? WHERE id=?").bind(other,device).run();
     expect((await executeTosLearningAsPrincipal(env,query,controller.principal)).body).toEqual({

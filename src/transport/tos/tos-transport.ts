@@ -174,24 +174,31 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const sessions=await env.DB.prepare(`
         SELECT s.id sessionId,s.device_id deviceId,s.display_id displayId,
           s.last_seen_at lastSeenAt,s.expires_at expiresAt,
-          d.definition_version definitionVersion,d.runtime_type runtimeType
+          d.definition_version definitionVersion,d.runtime_type runtimeType,
+          replay.id latestReplayCommandId,replay.resolution latestReplayResolution,
+          replay.created_at latestReplayDispatchedAt,replay.resolved_at latestReplayResolvedAt
         FROM display_runtime_sessions s
         JOIN display_definitions d ON d.id=s.display_id
         JOIN display_devices dv ON dv.id=s.device_id
+        LEFT JOIN pinoria_tv_replay_commands replay ON replay.id=(
+          SELECT r.id FROM pinoria_tv_replay_commands r
+          WHERE r.center_id=? AND r.session_id=s.id
+          ORDER BY r.created_at DESC,r.command_revision DESC LIMIT 1
+        )
         WHERE s.effective_scope_type='CENTER' AND s.effective_scope_id=?
           AND d.scope_type='CENTER' AND d.scope_id=? AND d.runtime_type='PINORIA_HOUSE'
           AND s.status='ACTIVE' AND s.expires_at>? AND dv.status='ACTIVE' AND dv.center_id=?
         ORDER BY s.last_seen_at DESC,s.id DESC LIMIT 20
-      `).bind(centerId,centerId,now.toISOString(),centerId).all<{
+      `).bind(centerId,centerId,centerId,now.toISOString(),centerId).all<{
         sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;expiresAt:string;
-        definitionVersion:number;runtimeType:string;
+        definitionVersion:number;runtimeType:string;latestReplayCommandId:string|null;latestReplayResolution:"PENDING"|"ACKED"|"CANCELED"|null;latestReplayDispatchedAt:string|null;latestReplayResolvedAt:string|null;
       }>();
       const deviceSessions=sessions.results.map(session=>({...session,heartbeatFresh:session.lastSeenAt>=liveSince&&session.lastSeenAt<=now.toISOString()}));
       await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
         operatorContext,"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED","center",centerId,
         {active:queue.current!==null,queuedCount:queue.queued.length},
       )).run();
-      // Explicitly unavailable rather than counterfeit device health or renderer ACK.
+      // Replay receipt is a server-side command observation, NOT physical renderer proof.
       return{status:200,body:{data:{centerId,queueRevision:queue.revision,
         activePresentation:queue.current?{id:queue.current.id,kind:queue.current.kind,claimedAt:queue.current.claimedAt}:null,
         queuedCount:queue.queued.length,hasMore:queue.hasMore,
