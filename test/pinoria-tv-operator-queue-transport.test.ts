@@ -437,7 +437,7 @@ describe("PAP-665 Center-scoped authenticated presentation queue inspection",()=
     await db.prepare("INSERT INTO display_runtime_sessions(id,display_id,device_id,launched_by_user_id,token_hash,effective_scope_type,effective_scope_id,status,started_at,expires_at,last_seen_at,created_at) VALUES(?,?,?,?,?,'CENTER',?,'ACTIVE',?,?,?,?)")
       .bind(physicalSession,definition,device,controller.userId,"e".repeat(64),target,now,expiresAt,now,now).run();
     const physicalRead=await executeTosLearningAsPrincipal(env,query,controller.principal);
-    expect((physicalRead.body as {data:unknown}).data).toEqual({available:true,target:{displayId:definition,deviceId:device}});
+    expect((physicalRead.body as {data:unknown}).data).toEqual({available:true,target:{displayId:definition,deviceId:device,sessionId:physicalSession}});
     const dispatchRequest={method:"POST",path:"pinoria/presentations/replay-dispatch",idempotencyKey:`replay-${presentation}`,body:{centerId:target,displayId:definition,presentationId:presentation}};
     const dispatched=await executeTosLearningAsPrincipal(env,dispatchRequest,controller.principal);
     expect(dispatched.status).toBe(201);
