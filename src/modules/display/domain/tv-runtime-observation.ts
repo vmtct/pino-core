@@ -41,3 +41,18 @@ export function bindTvRuntimeObservation(
       parsed.deviceId !== authenticated.deviceId) return null;
   return parsed;
 }
+
+/** Read eligibility only; server receive-time and session expiry must come from trusted storage. */
+export function isFreshTvRuntimeObservation(
+  receivedAt: string,
+  sessionExpiresAt: string,
+  nowEpochMs: number,
+  maxAgeMs = 30_000,
+): boolean {
+  const received = Date.parse(receivedAt);
+  const expiry = Date.parse(sessionExpiresAt);
+  return Number.isFinite(nowEpochMs) && Number.isFinite(received) && Number.isFinite(expiry) &&
+    Number.isFinite(maxAgeMs) && maxAgeMs > 0 &&
+    received <= nowEpochMs && nowEpochMs < expiry &&
+    nowEpochMs - received <= maxAgeMs;
+}

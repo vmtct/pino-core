@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {bindTvRuntimeObservation, parseTvRuntimeObservation} from "../src/modules/display/domain/tv-runtime-observation";
+import {bindTvRuntimeObservation, isFreshTvRuntimeObservation, parseTvRuntimeObservation} from "../src/modules/display/domain/tv-runtime-observation";
 const valid = {
   version: 1, sessionId: "display_runtime_session_12345678",
   displayId: "display_definition_12345678", deviceId: "display_device_12345678",
@@ -16,7 +16,15 @@ describe("PAP-659 runtime observation intake contract (not persistence or ACK)",
     expect(bindTvRuntimeObservation(valid,{...auth,displayId:"display_definition_87654321"})).toBeNull();
     expect(bindTvRuntimeObservation(valid,{...auth,deviceId:null})).toBeNull();
   });
-  it("fails closed on missing scope identity, unknown version, forged fields and uncertain asset facts", () => {
+  it("does not treat stale, future-dated or expired telemetry as live", () => {
+    const expiry = "2026-10-21T12:01:00.000Z";
+    const now = Date.parse("2026-10-21T12:00:00.000Z");
+    expect(isFreshTvRuntimeObservation("2026-10-21T11:59:45.000Z", expiry, now)).toBe(true);
+    expect(isFreshTvRuntimeObservation("2026-10-21T11:59:29.000Z", expiry, now)).toBe(false);
+    expect(isFreshTvRuntimeObservation("2026-10-21T12:00:01.000Z", expiry, now)).toBe(false);
+    expect(isFreshTvRuntimeObservation("invalid", expiry, now)).toBe(false);
+    expect(isFreshTvRuntimeObservation("2026-10-21T11:59:45.000Z", expiry, Date.parse(expiry))).toBe(false);
+  });  it("fails closed on missing scope identity, unknown version, forged fields and uncertain asset facts", () => {
     for (const altered of [
       {...valid, sessionId: ""}, {...valid, deviceId: ""}, {...valid, version: 2},
       {...valid, buildDigest: "unknown"}, {...valid, appliedConfigRevision: 0},
