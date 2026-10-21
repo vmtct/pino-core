@@ -112,6 +112,10 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
       const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
       if(!target?.deviceId)throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV is not uniquely active",category:"conflict",httpStatus:409});
+      if(body.expectedDeviceId!==undefined && parseCanonicalId<"display_device">(requiredString(body.expectedDeviceId))!==target.deviceId)
+        throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV changed",category:"conflict",httpStatus:409});
+      if(body.expectedSessionId!==undefined && requiredString(body.expectedSessionId)!==target.sessionId)
+        throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV session changed",category:"conflict",httpStatus:409});
       const saved=await outbox.dispatchWithReceipt(operatorContext,centerId,displayId,target.sessionId,presentationId,
         evidence.idempotencyKeyHash,evidence.requestFingerprint);
       return{status:201,body:{data:saved},requestId:context.requestId};
