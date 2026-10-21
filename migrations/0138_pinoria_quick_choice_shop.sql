@@ -58,7 +58,8 @@ BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_OFFER_IMMUTABLE'); END;
 CREATE TRIGGER pinoria_shop_purchase_no_update BEFORE UPDATE ON pinoria_shop_purchases
 BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_RECEIPT_IMMUTABLE'); END;
 CREATE TRIGGER pinoria_shop_purchase_no_delete BEFORE DELETE ON pinoria_shop_purchases
-BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_RECEIPT_IMMUTABLE'); END;`n-- Reject payment unless the learner is present and the target is not already owned or revoked.
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_RECEIPT_IMMUTABLE'); END;
+-- Reject payment unless the learner is present and the target is not already owned or revoked.
 CREATE TRIGGER pinoria_shop_purchase_ownership_guard BEFORE INSERT ON pinoria_shop_purchases
 WHEN NOT EXISTS (
   SELECT 1 FROM student_visits v WHERE v.student_profile_id=NEW.student_profile_id
