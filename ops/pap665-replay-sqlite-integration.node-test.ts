@@ -10,7 +10,7 @@ function fixture(){
   sql.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE centers(id TEXT PRIMARY KEY);
     CREATE TABLE display_definitions(id TEXT PRIMARY KEY, status TEXT, runtime_type TEXT,scope_type TEXT,scope_id TEXT);
-    CREATE TABLE display_devices(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE display_devices(id TEXT PRIMARY KEY,status TEXT,center_id TEXT);
     CREATE TABLE display_runtime_sessions(id TEXT PRIMARY KEY,display_id TEXT,device_id TEXT,status TEXT,expires_at TEXT,last_seen_at TEXT,effective_scope_type TEXT,effective_scope_id TEXT);
     CREATE TABLE pinoria_tv_presentation_events(id TEXT PRIMARY KEY,center_id TEXT,claimed_at TEXT,completed_at TEXT);
     CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT CHECK(json_valid(result_json)),completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));
@@ -19,7 +19,7 @@ function fixture(){
   const now=new Date().toISOString();
   sql.prepare("INSERT INTO centers VALUES (?)").run("center");
   sql.prepare("INSERT INTO display_definitions VALUES (?,?,?,?,?)").run("display","ACTIVE","PINORIA_HOUSE","CENTER","center");
-  sql.prepare("INSERT INTO display_devices VALUES (?,?)").run("device","ACTIVE");
+  sql.prepare("INSERT INTO display_devices VALUES (?,?,?)").run("device","ACTIVE","center");
   sql.prepare("INSERT INTO display_runtime_sessions VALUES (?,?,?,?,?,?,?,?)").run("session","display","device","ACTIVE",new Date(Date.now()+180000).toISOString(),now,"CENTER","center");
   sql.prepare("INSERT INTO pinoria_tv_presentation_events VALUES (?,?,?,?)").run("presentation","center",now,null);
   const d1={prepare:(statement:string)=>({bind:(...values:unknown[])=>({
@@ -97,6 +97,21 @@ void describe("PAP-665 actual SQLite replay command runtime SQL",()=>{
       assert.equal(await outbox.acknowledgeForRuntime("center","display","session",first.commandId,1),true);
       sql.prepare("UPDATE display_devices SET status='REVOKED' WHERE id='device'").run();
       assert.equal(await outbox.acknowledgeForRuntime("center","display","session",first.commandId,1),false);
+    }finally{sql.close();}
+  });
+  void it("reassignment to another Center fences dispatch, runtime read and ACK",async()=>{
+    const {sql,outbox}=fixture();
+    try{
+      const command=outbox.prepareDispatch("center","display","session","presentation","a".repeat(64),"b".repeat(64),new Date().toISOString());
+      sql.prepare("UPDATE display_devices SET center_id='foreign-center' WHERE id='device'").run();
+      assert.equal((await command.statement.run()).meta.changes,0);
+      sql.prepare("UPDATE display_devices SET center_id='center' WHERE id='device'").run();
+      assert.equal((await command.statement.run()).meta.changes,1);
+      assert.ok(await outbox.pendingForRuntime("center","display","session"));
+      sql.prepare("UPDATE display_devices SET center_id='foreign-center' WHERE id='device'").run();
+      assert.equal(await outbox.pendingForRuntime("center","display","session"),null);
+      assert.equal(await outbox.acknowledgeForRuntime("center","display","session",command.commandId,1),false);
+      assert.equal(sql.prepare("SELECT resolution FROM pinoria_tv_replay_commands WHERE id=?").get(command.commandId)?.resolution,"PENDING");
     }finally{sql.close();}
   });
   void it("does not admit dispatch when device is revoked",async()=>{
