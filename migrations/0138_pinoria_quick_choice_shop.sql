@@ -17,7 +17,7 @@ CREATE TABLE pinoria_shop_purchases (
   student_profile_id TEXT NOT NULL REFERENCES student_profiles(id) ON DELETE RESTRICT,
   offer_id TEXT NOT NULL REFERENCES pinoria_shop_offers(id) ON DELETE RESTRICT,
   variant_id TEXT NOT NULL REFERENCES pinoria_wearable_variants(id) ON DELETE RESTRICT,
-  price_pls INTEGER NOT NULL CHECK(price_pls > 0),
+  price_pls INTEGER NOT NULL CHECK(price_pls > 0 AND price_pls <= 1000000),
   request_key_hash TEXT NOT NULL UNIQUE CHECK(length(request_key_hash)=64),
   request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64),
   purchased_at TEXT NOT NULL,
@@ -45,4 +45,15 @@ WHEN NEW.price_pls > (
   - COALESCE((SELECT SUM(price_pls) FROM pinoria_shop_purchases
       WHERE student_profile_id=NEW.student_profile_id),0)
 )
-BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_INSUFFICIENT_PLS'); END;
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_INSUFFICIENT_PLS'); END;-- Offers and receipts are append-only audit facts. Retirement is the sole offer mutation.
+CREATE TRIGGER pinoria_shop_offer_no_delete BEFORE DELETE ON pinoria_shop_offers
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_OFFER_IMMUTABLE'); END;
+CREATE TRIGGER pinoria_shop_offer_no_reprice BEFORE UPDATE ON pinoria_shop_offers
+WHEN NEW.id<>OLD.id OR NEW.variant_id<>OLD.variant_id OR NEW.price_pls<>OLD.price_pls
+ OR NEW.version<>OLD.version OR NEW.created_at<>OLD.created_at
+ OR NEW.created_by_user_id<>OLD.created_by_user_id OR NEW.status<>'RETIRED' OR OLD.status<>'ACTIVE'
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_OFFER_IMMUTABLE'); END;
+CREATE TRIGGER pinoria_shop_purchase_no_update BEFORE UPDATE ON pinoria_shop_purchases
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_RECEIPT_IMMUTABLE'); END;
+CREATE TRIGGER pinoria_shop_purchase_no_delete BEFORE DELETE ON pinoria_shop_purchases
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_RECEIPT_IMMUTABLE'); END;

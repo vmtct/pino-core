@@ -13,4 +13,9 @@ test('immutable debit receipt identity and race-safe balance guard', () => {
  assert.match(sql,/CREATE TRIGGER pinoria_shop_purchase_balance BEFORE INSERT/);
  assert.match(sql,/PINORIA_SHOP_INSUFFICIENT_PLS/);
  assert.match(sql,/command_scope='pinoria\.pls\.toppi_practice\.v1'/);
+});test('offers cannot be repriced or deleted, receipts cannot be mutated',()=>{
+ assert.match(sql,/CREATE TRIGGER pinoria_shop_offer_no_reprice BEFORE UPDATE/);
+ assert.match(sql,/NEW\.price_pls<>OLD\.price_pls/);
+ assert.match(sql,/CREATE TRIGGER pinoria_shop_purchase_no_update BEFORE UPDATE/);
+ assert.match(sql,/CREATE TRIGGER pinoria_shop_purchase_no_delete BEFORE DELETE/);
 });
