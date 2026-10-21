@@ -28,6 +28,7 @@ describe("PAP-664 durable TV config service", () => {
     expect(published).toMatchObject({ appliedVersion: saved.id, revision: 2 });
     const active = await service.active(center);
     expect(active?.scope).toBe(`CENTER:${center}`);
+    expect(active?.appliedRevision).toBe(saved.revision);
     expect(active?.configuration.areas[0]?.id).toBe("art");
   });
   it("rejects a stale editor draft CAS without leaving any orphan version", async () => {
