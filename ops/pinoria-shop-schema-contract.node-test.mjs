@@ -51,4 +51,11 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
 });test('onboarding does not duplicate already purchased ownership', () => {
  const source=readFileSync(new URL('../src/modules/pinoria/application/pinoria-onboarding-service.ts',import.meta.url),'utf8');
  assert.match(source,/NOT EXISTS\(SELECT 1 FROM pinoria_shop_purchases p WHERE p.student_profile_id=\? AND p.variant_id=\?\)/);
+});test('shop read projection excludes unavailable and owned variants without exposing payment mutation', () => {
+ const source = readFileSync(new URL('../src/modules/pinoria/application/pinoria-shop-service.ts',import.meta.url),'utf8');
+ assert.match(source,/async activeOffers\(/);
+ assert.match(source,/pinoria_shop_offers o/);
+ assert.match(source,/pinoria_shop_purchases x/);
+ assert.match(source,/pinoria_wearable_variant_revocations x/);
+ assert.doesNotMatch(source,/async purchase\(/);
 });
