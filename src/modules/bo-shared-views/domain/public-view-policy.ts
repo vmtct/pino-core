@@ -42,7 +42,7 @@ function invalid(message: string): never {
   throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 });
 }
 export function validViewName(input: unknown): string {
-  if (typeof input !== "string" || !input.trim() || input.trim().length > 80) invalid("Invalid public view name");
+  if (typeof input !== "string" || !input.trim() || input.trim().length > 80 || [...input].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) invalid("Invalid public view name");
   return input.trim();
 }
 export function validViewId(input: unknown): string {

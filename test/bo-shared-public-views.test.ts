@@ -72,6 +72,9 @@ describe("PAP-886 shared public view persistence",()=>{
     expect(publicViewModulePolicy("staff").readPermission).toBe("staff.record.view");
     expect(()=>publicViewModulePolicy("bad-module")).toThrow();
     expect(()=>validViewName(" ")).toThrow();
+    expect(()=>validViewName("Unsafe\nHeader")).toThrow();
+    expect(()=>validViewName("Unsafe\u0000Value")).toThrow();
+    expect(validViewName("  Lớp Piano  ")).toBe("Lớp Piano");
     expect(()=>validViewConfig({...basic,columns:{order:["id"],visible:["unknown"]}},"staff")).toThrow();
   });
 });
