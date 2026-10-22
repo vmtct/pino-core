@@ -82,3 +82,14 @@ WHEN NOT EXISTS (
     WHERE r.student_profile_id=NEW.student_profile_id AND r.variant_id=NEW.variant_id
 )
 BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_OWNERSHIP_OR_VISIT_INVALID'); END;
+-- Shop equip CAS is mandatory: a zero-row Ward update must ABORT the entire D1 batch.
+CREATE TABLE pinoria_shop_equip_guards (
+  purchase_id TEXT PRIMARY KEY REFERENCES pinoria_shop_purchases(id) ON DELETE RESTRICT,
+  character_id TEXT NOT NULL REFERENCES pinoria_characters(id) ON DELETE RESTRICT,
+  expected_loadout_version INTEGER NOT NULL CHECK(expected_loadout_version > 0),
+  command_key_hash TEXT NOT NULL
+);
+CREATE TRIGGER pinoria_shop_equip_cas_guard BEFORE INSERT ON pinoria_shop_equip_guards
+WHEN NOT EXISTS (SELECT 1 FROM pinoria_character_loadouts l WHERE l.character_id=NEW.character_id
+  AND l.version=NEW.expected_loadout_version AND l.last_command_key_hash=NEW.command_key_hash)
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_EQUIP_STALE'); END;

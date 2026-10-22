@@ -61,10 +61,10 @@ export class PinoriaShopService {
     try {
       const results = await new D1AtomicWriter(this.db).commit([
         this.db.prepare(`INSERT INTO pinoria_shop_purchases(id,student_profile_id,offer_id,variant_id,price_pls,request_key_hash,request_fingerprint,purchased_at,actor_user_id) VALUES(?,?,?,?,?,?,?,?,?)`).bind(purchaseId,input.studentProfileId,input.offerId,offer.variant_id,offer.price_pls,input.idempotencyKeyHash,input.requestFingerprint,at,context.actor.actorId),
-        ...(preparedEquip?.statements ?? []),
+        ...(preparedEquip ? [preparedEquip.statements[0]!, this.db.prepare(`INSERT INTO pinoria_shop_equip_guards(purchase_id,character_id,expected_loadout_version,command_key_hash) VALUES(?,?,?,?)`).bind(purchaseId,preparedEquip.result.characterId,preparedEquip.result.version,input.idempotencyKeyHash),...preparedEquip.statements.slice(1)] : []),
         new AuditRepository(this.db).prepareAppend(audit),
       ]);
-      if (results.length !== 2 + (preparedEquip?.statements.length ?? 0) || results.some(result => !result.success)) throw new Error("PINORIA_SHOP_BATCH_UNCONFIRMED");
+      if (results.length !== 2 + (preparedEquip ? preparedEquip.statements.length + 1 : 0) || results.some(result => !result.success)) throw new Error("PINORIA_SHOP_BATCH_UNCONFIRMED");
     } catch(error) {
       const raced = await this.db.prepare(`SELECT p.student_profile_id,p.offer_id,p.variant_id,p.price_pls,p.request_fingerprint,p.actor_user_id,p.id,p.purchased_at,o.version offer_version FROM pinoria_shop_purchases p JOIN pinoria_shop_offers o ON o.id=p.offer_id WHERE p.request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;offer_version:number;request_fingerprint:string;actor_user_id:string;id:string;purchased_at:string}>();
       if (raced) {
