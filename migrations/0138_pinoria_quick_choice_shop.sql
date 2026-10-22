@@ -36,6 +36,13 @@ WHEN NOT EXISTS (
 )
 BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_INVALID_OFFER'); END;
 
+-- Fail closed if a previously offered variant or its wearable is no longer active.
+CREATE TRIGGER pinoria_shop_purchase_catalog_guard BEFORE INSERT ON pinoria_shop_purchases
+WHEN NOT EXISTS (
+  SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id
+  WHERE v.id=NEW.variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_SHOP_CATALOG_UNAVAILABLE'); END;
 -- SQLite serializes writes; the guard is checked inside the same transaction as each debit.
 CREATE TRIGGER pinoria_shop_purchase_balance BEFORE INSERT ON pinoria_shop_purchases
 WHEN NEW.price_pls > (

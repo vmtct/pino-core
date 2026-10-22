@@ -5,7 +5,8 @@ import test from 'node:test';
 const migration = readFileSync(new URL('../migrations/0138_pinoria_quick_choice_shop.sql',import.meta.url),'utf8');
 function fixture(){
  const db=new DatabaseSync(':memory:');
- db.exec(`CREATE TABLE pinoria_wearable_variants(id TEXT PRIMARY KEY);
+ db.exec(`CREATE TABLE pinoria_wearable_items(id TEXT PRIMARY KEY,status TEXT);
+ CREATE TABLE pinoria_wearable_variants(id TEXT PRIMARY KEY,wearable_id TEXT,status TEXT);
  CREATE TABLE access_users(id TEXT PRIMARY KEY);
  CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT,checked_out_at TEXT);
@@ -14,7 +15,7 @@ function fixture(){
  CREATE TABLE pinoria_manual_wearable_variant_grants(student_profile_id TEXT,variant_id TEXT);
  CREATE TABLE pinoria_wearable_variant_revocations(student_profile_id TEXT,variant_id TEXT);`);
  db.exec(migration);
- db.exec(`INSERT INTO pinoria_wearable_variants VALUES('v1'),('v2'); INSERT INTO access_users VALUES('staff'); INSERT INTO student_profiles VALUES('learner','ACTIVE'); INSERT INTO student_visits VALUES('visit','learner',NULL); INSERT INTO command_receipts VALUES('pinoria.pls.toppi_practice.v1','learner','{"amount":100}'); INSERT INTO pinoria_shop_offers VALUES('o1','v1',80,1,'ACTIVE','now','staff'),('o2','v2',80,1,'ACTIVE','now','staff');`);
+ db.exec(`INSERT INTO pinoria_wearable_items VALUES('w1','ACTIVE'); INSERT INTO pinoria_wearable_variants VALUES('v1','w1','ACTIVE'),('v2','w1','ACTIVE'); INSERT INTO access_users VALUES('staff'); INSERT INTO student_profiles VALUES('learner','ACTIVE'); INSERT INTO student_visits VALUES('visit','learner',NULL); INSERT INTO command_receipts VALUES('pinoria.pls.toppi_practice.v1','learner','{"amount":100}'); INSERT INTO pinoria_shop_offers VALUES('o1','v1',80,1,'ACTIVE','now','staff'),('o2','v2',80,1,'ACTIVE','now','staff');`);
  return db;
 }
 const insert=(db,id,variant,offer,price=80)=>db.prepare('INSERT INTO pinoria_shop_purchases VALUES(?,?,?,?,?,?,?, ?,?)').run(id,'learner',offer,variant,price,id.padEnd(64,'a'),id.padEnd(64,'b'),'now','staff');
@@ -55,5 +56,13 @@ test('failed ownership grant rolls back PLS debit in one transaction',()=>{
  }
  assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
  assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_manual_wearable_variant_grants').get().count,0);
+ db.close();
+});test('retired variant or wearable cannot be charged',()=>{
+ const db=fixture();
+ db.exec("UPDATE pinoria_wearable_variants SET status='RETIRED' WHERE id='v1'");
+ assert.throws(()=>insert(db,'inactive1','v1','o1'),/PINORIA_SHOP_CATALOG_UNAVAILABLE/);
+ db.exec("UPDATE pinoria_wearable_items SET status='RETIRED' WHERE id='w1'");
+ assert.throws(()=>insert(db,'inactive2','v2','o2'),/PINORIA_SHOP_CATALOG_UNAVAILABLE/);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
  db.close();
 });
