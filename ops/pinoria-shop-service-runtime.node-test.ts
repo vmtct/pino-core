@@ -208,3 +208,20 @@ test('shop equip rejects catalog slot mismatch before any purchase batch',async(
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase({...actor,actor:{...actor.actor,actorId:user as never}},{...input,equip:{expectedVersion:0,slots}}));
  assert.equal(writes,0);
 });
+test('failed equip atomic D1 batch cannot report a settled shop purchase',async()=>{
+ const variant='019a0000-0000-7000-8000-000000000001';
+ const user='019a0000-0000-7000-8000-000000000003';
+ const character='019a0000-0000-7000-8000-000000000002';
+ let batches=0;
+ const db={prepare(sql:string){return {bind(){return {first:async()=>{
+  if(sql.includes('FROM pinoria_shop_offers'))return {variant_id:variant,price_pls:80,version:1};
+  if(sql.includes('FROM student_profiles'))return {id:'learner'};
+  if(sql.includes('FROM pinoria_characters'))return {id:character,pinoria_self_id:null};
+  if(sql.includes('FROM pinoria_character_loadouts'))return null;
+  if(sql.includes('FROM pinoria_wearable_variants'))return {id:variant,slot:'FACE',rarity:'COMMON',variant_status:'ACTIVE',wearable_status:'ACTIVE',variant_metadata_json:'{}'};
+  return null;
+ }};}};},batch(){batches++;return Promise.reject(new Error('PINORIA_SHOP_EQUIP_STALE'));}} as unknown as D1Database;
+ const slots=Object.fromEntries(['HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK','AURA_BACK','AURA_GROUND','PATH_MARK'].map(slot=>[slot,slot==='FACE'?variant:null])) as never;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase({...actor,actor:{...actor.actor,actorId:user as never}},{...input,equip:{expectedVersion:0,slots}}),/PINORIA_SHOP_EQUIP_STALE/);
+ assert.equal(batches,1);
+});
