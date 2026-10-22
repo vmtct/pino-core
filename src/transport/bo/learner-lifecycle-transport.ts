@@ -187,4 +187,4 @@ function required<T>(value:T|null,subject:string):Promise<T>{if(value===null)not
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function notFound(subject:string):never{throw new DomainError({code:ErrorCode.NotFound,message:`${subject} was not found`,category:"not_found",httpStatus:404});}
 
-function studentStatus(value:unknown):"ACTIVE"|"INACTIVE"|"ARCHIVED"{if(value!=="ACTIVE"&&value!=="INACTIVE"&&value!=="ARCHIVED")invalid("Invalid student status");return value as "ACTIVE"|"INACTIVE"|"ARCHIVED";}
+function studentStatus(value:unknown):"ACTIVE"|"INACTIVE"|"ARCHIVED"{if(value!=="ACTIVE"&&value!=="INACTIVE"&&value!=="ARCHIVED")invalid("Invalid student status");return value;}
