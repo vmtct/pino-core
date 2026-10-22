@@ -157,3 +157,18 @@ test('missing Ward loadout CAS target rolls back the debit and ownership',()=>{
  assert.equal(db.prepare('SELECT COUNT(*) n FROM pinoria_shop_equip_guards').get().n,0);
  db.close();
 });
+test('matching Ward version but wrong command hash aborts the entire shop debit',()=>{
+ const db=fixture();
+ db.exec(`CREATE TABLE pinoria_characters(id TEXT PRIMARY KEY);
+ CREATE TABLE pinoria_character_loadouts(character_id TEXT PRIMARY KEY,version INTEGER,last_command_key_hash TEXT);
+ INSERT INTO pinoria_characters VALUES('char1'); INSERT INTO pinoria_character_loadouts VALUES('char1',3,'otherkey');`);
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  insert(db,'hash-race','v1','o1');
+  assert.throws(()=>db.prepare('INSERT INTO pinoria_shop_equip_guards VALUES(?,?,?,?)').run('hash-race','char1',3,'shopkey'),/PINORIA_SHOP_EQUIP_STALE/);
+  db.exec('ROLLBACK');
+ }catch(error){if(db.isTransaction)db.exec('ROLLBACK');throw error;}
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM pinoria_shop_purchases').get().n,0);
+ assert.equal(db.prepare('SELECT version FROM pinoria_character_loadouts').get().version,3);
+ db.close();
+});
