@@ -15,6 +15,8 @@ import {PinoriaCompanionRitualService} from "../../modules/pinoria/application/p
 import {PinoriaCompanionReadinessService} from "../../modules/pinoria/application/pinoria-companion-readiness-service";
 import {PinoriaLearningEvidenceProvider} from "../../modules/participation/application/pinoria-learning-evidence-provider";
 import {PINORIA_WARDROBE_SLOTS,PinoriaWardrobeService,type PinoriaWardrobeSlot} from "../../modules/pinoria/application/pinoria-wardrobe-service";
+import {PinoriaShopService} from "../../modules/pinoria/application/pinoria-shop-service";
+import {PinoriaPlsLedgerService} from "../../modules/pinoria/application/pinoria-pls-ledger-service";
 import {PinoriaWardSessionService} from "../../modules/pinoria/application/pinoria-ward-session-service";
 import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
 import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
@@ -303,6 +305,25 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await access.authorize(principal,"pinoria.companion.feed",{centerId});
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
       return{status:201,body:{data:await readiness.feedCompanion(operatorContext,{...evidence,studentProfileId,centerId,companionId})},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/shop/offers"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.shop.view",{centerId});
+      await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      return{status:200,body:{data:{offers:await new PinoriaShopService(env.DB).activeOffers(studentProfileId),plsBalance:await new PinoriaPlsLedgerService(env.DB).balance(studentProfileId)}},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/shop/purchases"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.shop.purchase",{centerId});
+      await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const shop=new PinoriaShopService(env.DB,async(_ctx,learnerId)=>{
+        if(learnerId!==studentProfileId)return false;
+        await access.authorize(principal,"pinoria.shop.purchase",{centerId});
+        await requirePinoriaLearnerCenterContext(env.DB,learnerId,centerId,true);
+        return true;
+      });
+      return{status:201,body:{data:await shop.purchase(operatorContext,{...evidence,studentProfileId,offerId:requiredString(body.offerId),expectedOfferVersion:requiredInteger(body.expectedOfferVersion),expectedPricePls:requiredInteger(body.expectedPricePls),...(body.equip===undefined?{}:{equip:{expectedVersion:requiredNonNegativeInteger(objectBody(body.equip).expectedVersion),slots:wardrobeLoadoutSlots(objectBody(body.equip).slots)}})})},requestId:context.requestId};
     }
     if(method==="GET"&&path==="pinoria/wardrobe"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));

@@ -98,6 +98,8 @@ export const PERMISSION_REGISTRY = [
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.wish.draw", "pinoria", "Draw Pinoria Wish", "Commit an earned-currency Pinoria Wish draw for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
+  permission("pinoria.shop.view", "pinoria", "View Pinoria Shop offers", "View active earned-PLS shop offers for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),
+  permission("pinoria.shop.purchase", "pinoria", "Purchase Pinoria Shop item", "Spend earned PLS on an active shop offer for an authorized learner during an active Center Visit; this is separate from wardrobe management.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.view", "pinoria", "View Pinoria Wardrobe", "View learner-owned wearable variants and the current eight-slot Pinoria loadout within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.manage", "pinoria", "Manage Pinoria Wardrobe", "Apply an owned and slot-compatible Pinoria loadout for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.grant", "pinoria", "Grant Pinoria Wardrobe item", "Grant one bounded MVP wearable variant with explicit provenance for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
