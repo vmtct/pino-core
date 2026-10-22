@@ -156,7 +156,8 @@ export class PinoriaOnboardingService{
       for(const member of set.members)statements.push(this.db.prepare(`INSERT OR IGNORE INTO pinoria_manual_wearable_variant_grants(student_profile_id,variant_id,acquisition_provenance,source_reference,granted_by_user_id,granted_at,wardrobe_version_before,grant_policy)
         SELECT ?,?,'STAFF_GRANT',?,?,?,?, 'CATALOG_ACTIVE'
         WHERE NOT EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=? AND o.variant_id=?)
-          AND NOT EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND g.variant_id=?)`).bind(studentProfileId,member.variantId,`onboarding:${input.sessionId}`,input.committedByUserId,at,wardrobeVersion,studentProfileId,member.variantId,studentProfileId,member.variantId));
+          AND NOT EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND g.variant_id=?)
+          AND NOT EXISTS(SELECT 1 FROM pinoria_shop_purchases p WHERE p.student_profile_id=? AND p.variant_id=?)`).bind(studentProfileId,member.variantId,`onboarding:${input.sessionId}`,input.committedByUserId,at,wardrobeVersion,studentProfileId,member.variantId,studentProfileId,member.variantId,studentProfileId,member.variantId));
       statements.push(state
         ?this.db.prepare(`UPDATE pinoria_wardrobe_state SET version=version+1,updated_at=? WHERE student_profile_id=? AND version=?`).bind(at,studentProfileId,wardrobeVersion)
         :this.db.prepare(`INSERT INTO pinoria_wardrobe_state(student_profile_id,version,created_at,updated_at) VALUES(?,1,?,?)`).bind(studentProfileId,at,at));
