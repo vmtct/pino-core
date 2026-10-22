@@ -121,4 +121,19 @@ test('racing replay cannot transfer another buyer receipt after batch collision'
 test('short successful D1 batch response is unconfirmed, not a completed purchase',async()=>{
  const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null};}};},batch(){return Promise.resolve([{success:true}]);}} as unknown as D1Database;
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_BATCH_UNCONFIRMED/);
+});test('successful purchase batch binds the same canonical receipt to audit payload',async()=>{
+ const submitted:{sql:string;args:unknown[]}[][]=[];
+ const db={prepare(sql:string){return {bind(...args:unknown[]){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null,sql,args};}};},batch(statements:{sql:string;args:unknown[]}[]){submitted.push(statements);return Promise.resolve([{success:true},{success:true}]);}} as unknown as D1Database;
+ const result=await new PinoriaShopService(db,async()=>true).purchase(actor,input);
+ const [receipt,audit]=submitted[0]!;
+ assert.equal(receipt!.args[0],result.purchaseId);
+ assert.equal(receipt!.args[1],input.studentProfileId);
+ assert.equal(receipt!.args[2],input.offerId);
+ assert.equal(receipt!.args[8],actor.actor.actorId);
+ assert.equal(audit!.args[6],'student_profile');
+ assert.equal(audit!.args[7],input.studentProfileId);
+ const payload=JSON.parse(audit!.args[10] as string);
+ assert.equal(payload.purchaseId,result.purchaseId);
+ assert.equal(payload.offerId,input.offerId);
+ assert.equal(payload.pricePls,input.expectedPricePls);
 });
