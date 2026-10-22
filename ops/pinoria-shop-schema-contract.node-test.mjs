@@ -72,4 +72,8 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
  assert.match(source,/expectedPricePls: number/);
  assert.match(source,/offer.version !== input.expectedOfferVersion \|\| offer.price_pls !== input.expectedPricePls/);
  assert.match(source,/PINORIA_SHOP_STALE_OFFER/);
+});test('purchase replay validates settled offer price and version',()=>{
+ const source=readFileSync(new URL('../src/modules/pinoria/application/pinoria-shop-service.ts',import.meta.url),'utf8');
+ assert.equal(source.split('offer_version !== input.expectedOfferVersion || ').length-1,2);
+ assert.equal(source.split('price_pls !== input.expectedPricePls)').length-1,3);
 });

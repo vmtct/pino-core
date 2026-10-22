@@ -44,9 +44,9 @@ export class PinoriaShopService {
     if (!this.authorizePurchase || !(await this.authorizePurchase(context, input.studentProfileId))) throw new Error("PINORIA_SHOP_PERMISSION_DENIED");
     if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) throw new Error("PINORIA_SHOP_INVALID_REPLAY_EVIDENCE");
     if (!Number.isSafeInteger(input.expectedOfferVersion) || input.expectedOfferVersion < 1 || !Number.isSafeInteger(input.expectedPricePls) || input.expectedPricePls <= 0) throw new Error("PINORIA_SHOP_INVALID_EXPECTATION");
-    const existing = await this.db.prepare(`SELECT student_profile_id,offer_id,variant_id,price_pls,request_fingerprint,id,purchased_at FROM pinoria_shop_purchases WHERE request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;request_fingerprint:string;id:string;purchased_at:string}>();
+    const existing = await this.db.prepare(`SELECT p.student_profile_id,p.offer_id,p.variant_id,p.price_pls,p.request_fingerprint,p.id,p.purchased_at,o.version offer_version FROM pinoria_shop_purchases p JOIN pinoria_shop_offers o ON o.id=p.offer_id WHERE p.request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;offer_version:number;request_fingerprint:string;id:string;purchased_at:string}>();
     if (existing) {
-      if (existing.request_fingerprint !== input.requestFingerprint || existing.student_profile_id !== input.studentProfileId || existing.offer_id !== input.offerId) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT");
+      if (existing.request_fingerprint !== input.requestFingerprint || existing.student_profile_id !== input.studentProfileId || existing.offer_id !== input.offerId || existing.offer_version !== input.expectedOfferVersion || existing.price_pls !== input.expectedPricePls) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT");
       return { purchaseId: existing.id, studentProfileId: existing.student_profile_id, variantId: existing.variant_id, pricePls: existing.price_pls, purchasedAt: existing.purchased_at, replayed: true };
     }
     const offer = await this.db.prepare(`SELECT variant_id,price_pls,version FROM pinoria_shop_offers WHERE id=? AND status='ACTIVE'`).bind(input.offerId).first<{variant_id:string;price_pls:number;version:number}>();
@@ -61,9 +61,9 @@ export class PinoriaShopService {
         new AuditRepository(this.db).prepareAppend(audit),
       ]);
     } catch(error) {
-      const raced = await this.db.prepare(`SELECT student_profile_id,offer_id,variant_id,price_pls,request_fingerprint,id,purchased_at FROM pinoria_shop_purchases WHERE request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;request_fingerprint:string;id:string;purchased_at:string}>();
+      const raced = await this.db.prepare(`SELECT p.student_profile_id,p.offer_id,p.variant_id,p.price_pls,p.request_fingerprint,p.id,p.purchased_at,o.version offer_version FROM pinoria_shop_purchases p JOIN pinoria_shop_offers o ON o.id=p.offer_id WHERE p.request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;offer_version:number;request_fingerprint:string;id:string;purchased_at:string}>();
       if (raced) {
-        if (raced.request_fingerprint !== input.requestFingerprint || raced.student_profile_id !== input.studentProfileId || raced.offer_id !== input.offerId) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT", { cause: error });
+        if (raced.request_fingerprint !== input.requestFingerprint || raced.student_profile_id !== input.studentProfileId || raced.offer_id !== input.offerId || raced.offer_version !== input.expectedOfferVersion || raced.price_pls !== input.expectedPricePls) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT", { cause: error });
         return {purchaseId:raced.id,studentProfileId:raced.student_profile_id,variantId:raced.variant_id,pricePls:raced.price_pls,purchasedAt:raced.purchased_at,replayed:true};
       }
       throw error;
