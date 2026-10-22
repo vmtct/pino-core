@@ -20,7 +20,7 @@ test('shop rejects unauthorized student before attempting database access',async
 });
 test('purchase replays matching receipt without charging again',async () => {
  let writes=0;
- const receipt={id:'purchase1',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const receipt={id:'purchase1',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'user',request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
  const db={prepare(sql:string){if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');},batch(){writes++;return Promise.resolve([]);}} as unknown as D1Database;
  const service=new PinoriaShopService(db,async()=>true);
  const result=await service.purchase(actor,input);
@@ -29,7 +29,7 @@ test('purchase replays matching receipt without charging again',async () => {
  assert.equal(writes,0);
 });
 test('purchase fails conflicting replay without writing',async () => {
- const receipt={id:'purchase1',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,request_fingerprint:'c'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const receipt={id:'purchase1',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'user',request_fingerprint:'c'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
  const db={prepare(sql:string){if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');}} as unknown as D1Database;
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_REPLAY_CONFLICT/);
 });
@@ -57,7 +57,7 @@ test('failed atomic batch propagates failure when no receipt settled',async () =
 });
 test('concurrent same-key collision replays settled receipt after atomic batch rejection',async () => {
  let reads=0, batches=0;
- const settled={id:'purchase-race',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const settled={id:'purchase-race',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'user',request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
  const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:sql.includes('FROM pinoria_shop_purchases p JOIN')?(++reads===1?null:settled):null};}};},batch(){batches++;return Promise.reject(new Error('UNIQUE request_key_hash'));}} as unknown as D1Database;
  const result=await new PinoriaShopService(db,async()=>true).purchase(actor,input);
  assert.equal(result.replayed,true);
@@ -67,14 +67,14 @@ test('concurrent same-key collision replays settled receipt after atomic batch r
 });
 test('concurrent key collision with different fingerprint fails closed with original cause',async () => {
  let reads=0;
- const settled={id:'purchase-other',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,request_fingerprint:'c'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const settled={id:'purchase-other',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'user',request_fingerprint:'c'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
  const failure=new Error('UNIQUE request_key_hash');
  const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:sql.includes('FROM pinoria_shop_purchases p JOIN')?(++reads===1?null:settled):null};}};},batch(){return Promise.reject(failure);}} as unknown as D1Database;
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),(error:unknown)=>error instanceof Error && error.message==='PINORIA_SHOP_REPLAY_CONFLICT' && error.cause===failure);
  assert.equal(reads,2);
 });
 test('matching fingerprint cannot replay with altered confirmed price or version',async () => {
- const receipt={id:'original',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const receipt={id:'original',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'user',request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
  const db={prepare(sql:string){if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');}} as unknown as D1Database;
  const service=new PinoriaShopService(db,async()=>true);
  await assert.rejects(service.purchase(actor,{...input,expectedPricePls:81}),/PINORIA_SHOP_REPLAY_CONFLICT/);
@@ -87,4 +87,9 @@ test('fresh purchase rejects stale offer version and price without submitting D1
  await assert.rejects(service.purchase(actor,{...input,expectedPricePls:81}),/PINORIA_SHOP_STALE_OFFER/);
  await assert.rejects(service.purchase(actor,{...input,expectedOfferVersion:2}),/PINORIA_SHOP_STALE_OFFER/);
  assert.equal(batches,0);
+});
+test('replay is not transferable to a different actor even with same key and fingerprint',async () => {
+ const receipt={id:'original',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'another-user',request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const db={prepare(sql:string){if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');}} as unknown as D1Database;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_REPLAY_CONFLICT/);
 });
