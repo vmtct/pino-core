@@ -16,6 +16,7 @@ import {PinoriaCompanionReadinessService} from "../../modules/pinoria/applicatio
 import {PinoriaLearningEvidenceProvider} from "../../modules/participation/application/pinoria-learning-evidence-provider";
 import {PINORIA_WARDROBE_SLOTS,PinoriaWardrobeService,type PinoriaWardrobeSlot} from "../../modules/pinoria/application/pinoria-wardrobe-service";
 import {PinoriaShopService} from "../../modules/pinoria/application/pinoria-shop-service";
+import {PinoriaPlsLedgerService} from "../../modules/pinoria/application/pinoria-pls-ledger-service";
 import {PinoriaWardSessionService} from "../../modules/pinoria/application/pinoria-ward-session-service";
 import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
 import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
@@ -309,7 +310,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
       await access.authorize(principal,"pinoria.shop.view",{centerId});
       await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
-      return{status:200,body:{data:await new PinoriaShopService(env.DB).activeOffers(studentProfileId)},requestId:context.requestId};
+      return{status:200,body:{data:{offers:await new PinoriaShopService(env.DB).activeOffers(studentProfileId),plsBalance:await new PinoriaPlsLedgerService(env.DB).balance(studentProfileId)}},requestId:context.requestId};
     }
     if(method==="POST"&&path==="pinoria/shop/purchases"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
