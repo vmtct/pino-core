@@ -37,7 +37,7 @@ test('successful purchase submits debit and audit together in one D1 batch',asyn
  const submitted:{sql:string;args:unknown[]}[][]=[];
  const db={
    prepare(sql:string){return {bind(...args:unknown[]){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null,sql,args};}};},
-   batch(statements:{sql:string;args:unknown[]}[]){submitted.push(statements);return Promise.resolve([]);},
+   batch(statements:{sql:string;args:unknown[]}[]){submitted.push(statements);return Promise.resolve([{success:true},{success:true}]);},
  } as unknown as D1Database;
  const result=await new PinoriaShopService(db,async()=>true).purchase(actor,input);
  assert.equal(result.replayed,false);
@@ -114,4 +114,7 @@ test('racing replay cannot transfer another buyer receipt after batch collision'
 });test('support EDIT impersonation cannot spend learner PLS',async()=>{
  const service=new PinoriaShopService(forbiddenDb(),async()=>true);
  await assert.rejects(service.purchase({...actor,actor:{...actor.actor,support:{sessionId:'support' as never,mode:'EDIT',subjectUserId:'user' as never,subjectStaffMemberId:null}}},input),/PINORIA_SHOP_AUTH_REQUIRED/);
+});test('unconfirmed D1 batch result never reports purchase success',async()=>{
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null};}};},batch(){return Promise.resolve([{success:true},{success:false}]);}} as unknown as D1Database;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_BATCH_UNCONFIRMED/);
 });
