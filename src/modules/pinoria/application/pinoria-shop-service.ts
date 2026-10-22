@@ -59,7 +59,7 @@ export class PinoriaShopService {
     } catch(error) {
       const raced = await this.db.prepare(`SELECT student_profile_id,offer_id,variant_id,price_pls,request_fingerprint,id,purchased_at FROM pinoria_shop_purchases WHERE request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;request_fingerprint:string;id:string;purchased_at:string}>();
       if (raced) {
-        if (raced.request_fingerprint !== input.requestFingerprint || raced.student_profile_id !== input.studentProfileId || raced.offer_id !== input.offerId) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT");
+        if (raced.request_fingerprint !== input.requestFingerprint || raced.student_profile_id !== input.studentProfileId || raced.offer_id !== input.offerId) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT", { cause: error });
         return {purchaseId:raced.id,studentProfileId:raced.student_profile_id,variantId:raced.variant_id,pricePls:raced.price_pls,purchasedAt:raced.purchased_at,replayed:true};
       }
       throw error;
