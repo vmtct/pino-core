@@ -1,4 +1,6 @@
 import { createRequestContext } from "../../app/request-context";
+import { PublicBoViewsService } from "../../modules/bo-shared-views/application/public-view-service";
+import { publicViewModulePolicy } from "../../modules/bo-shared-views/domain/public-view-policy";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
@@ -126,6 +128,19 @@ async function executeBoWithPrincipal(
         actor:{userId:support.actor.userId,email:support.actor.email},
         subject:{userId:support.subject.userId,staffMemberId:support.subject.staffMemberId,email:support.subject.email},
       }},requestId:context.requestId};
+    }
+    // PAP-924: allow only authenticated, module-authorized shared-view reads over BO service binding.
+    // Mutations remain closed until parity-tested write dispatcher and global manage grant land.
+    if (path.startsWith("views/")) {
+      const pieces=path.split("/");
+      if (pieces.length!==2 || request.method.toUpperCase()!=="GET") {
+        throw new DomainError({code:ErrorCode.NotFound,message:"BO shared view operation not found",category:"not_found",httpStatus:404});
+      }
+      const policy=publicViewModulePolicy(pieces[1]!);
+      await access.authorizeSurfaceEntry(principal,"BO");
+      await access.authorize(principal,policy.readPermission,{});
+      const result=await new PublicBoViewsService(env.DB).list(pieces[1]!);
+      return {status:200,body:{data:result},requestId:context.requestId};
     }
     const bootstrap=await dispatchDeliveryBootstrapRead(env,access,principal,request);
     if(bootstrap)return{status:bootstrap.status,body:bootstrap.body,requestId:context.requestId};
