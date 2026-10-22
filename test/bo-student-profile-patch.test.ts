@@ -5,7 +5,7 @@ import {AccessService} from "../src/modules/access-control/application/access-se
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
-import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {executeBoAccessAsPrincipal} from "../src/transport/bo/bo-transport";
 
 const db=env.DB, at="2026-10-23T00:00:00.000Z";
