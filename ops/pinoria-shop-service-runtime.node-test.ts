@@ -48,3 +48,10 @@ test('successful purchase submits debit and audit together in one D1 batch',asyn
  assert.match(submitted[0]![1]!.sql,/INSERT INTO audit_events/);
  assert.equal(submitted[0]![0]!.args[4],80);
 });
+test('failed atomic batch propagates failure when no receipt settled',async () => {
+ let batches=0;
+ const failure=new Error('DB_BATCH_ABORTED');
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null};}};},batch(){batches++;return Promise.reject(failure);}} as unknown as D1Database;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),(error:unknown)=>error===failure);
+ assert.equal(batches,1);
+});
