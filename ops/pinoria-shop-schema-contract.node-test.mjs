@@ -45,4 +45,7 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
 });test('Ward session validates purchased item ownership', () => {
  const source = readFileSync(new URL('../src/modules/pinoria/application/pinoria-ward-session-service.ts',import.meta.url),'utf8');
  assert.match(source,/EXISTS\(SELECT 1 FROM pinoria_shop_purchases p WHERE p.student_profile_id=\? AND p.variant_id=v.id\)/);
+});test('Founder catalog owner counts include purchased variants', () => {
+ const source=readFileSync(new URL('../src/modules/pinoria/application/founder-pinoria-ward-catalog-service.ts',import.meta.url),'utf8');
+ assert.equal(source.split('UNION ALL SELECT student_profile_id,variant_id FROM pinoria_shop_purchases').length-1,2);
 });
