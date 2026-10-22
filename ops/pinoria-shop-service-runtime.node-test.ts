@@ -182,3 +182,12 @@ test('shop service composes purchase and canonical Ward equip in one ordered D1 
  assert.equal(calls[0]![2]!.args[0],result.purchaseId);
  assert.equal(calls[0]![2]!.args[3],input.idempotencyKeyHash);
 });
+test('shop equip rejects loadout missing purchased variant before any settlement batch',async()=>{
+ let writes=0;
+ const variant='019a0000-0000-7000-8000-000000000001';
+ const user='019a0000-0000-7000-8000-000000000003';
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:variant,price_pls:80,version:1}:null};}};},batch(){writes++;return Promise.resolve([]);}} as unknown as D1Database;
+ const slots=Object.fromEntries(['HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK','AURA_BACK','AURA_GROUND','PATH_MARK'].map(slot=>[slot,null])) as never;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase({...actor,actor:{...actor.actor,actorId:user as never}},{...input,equip:{expectedVersion:0,slots}}));
+ assert.equal(writes,0);
+});
