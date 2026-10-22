@@ -33,3 +33,8 @@ test('PLS balance projection subtracts settled purchases', () => {
  assert.match(source,/SELECT SUM\(price_pls\) FROM pinoria_shop_purchases WHERE student_profile_id=\?/);
  assert.match(source,/\.bind\(studentProfileId, PLS_SCOPE, studentProfileId\)/);
 });
+test('canonical grant provenance requires dedicated shop ownership path', () => {
+ const legacy = readFileSync(new URL('../migrations/0062_pinoria_wardrobe_loadout.sql',import.meta.url),'utf8');
+ assert.match(legacy,/acquisition_provenance TEXT NOT NULL CHECK\(acquisition_provenance IN \('MVP_SEED','STAFF_GRANT'\)\)/);
+ assert.doesNotMatch(legacy,/acquisition_provenance IN \([^)]*SHOP_PURCHASE/);
+});
