@@ -1,9 +1,12 @@
-import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
+import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 
-/** Read-only shop projection. Payment writes are intentionally NOT exposed until
- * authorization, atomic purchase, replay and audit are implemented together. */
+/** Shop offer reads and ACL-fenced provisional purchase command. */
 export class PinoriaShopService {
-  constructor(private readonly db: D1Database) {}
+  constructor(private readonly db: D1Database, private readonly authorizePurchase?: (context: RequestContext, studentProfileId: CanonicalId<"student_profile">) => Promise<boolean>) {}
 
   async activeOffers(studentProfileId: CanonicalId<"student_profile">) {
     const rows = await this.db.prepare(`
@@ -27,4 +30,39 @@ export class PinoriaShopService {
       variantKey: row.variant_key, displayName: row.display_name, slot: row.slot,
     }));
   }
-}
+
+  async purchase(context: RequestContext, input: {
+    studentProfileId: CanonicalId<"student_profile">;
+    offerId: string;
+    idempotencyKeyHash: string;
+    requestFingerprint: string;
+  }) {
+    if (context.actor?.actorType !== "user") throw new Error("PINORIA_SHOP_AUTH_REQUIRED");
+    // Fail closed until a trusted caller supplies and executes student-scoped ACL.
+    if (!this.authorizePurchase || !(await this.authorizePurchase(context, input.studentProfileId))) throw new Error("PINORIA_SHOP_PERMISSION_DENIED");
+    if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) throw new Error("PINORIA_SHOP_INVALID_REPLAY_EVIDENCE");
+    const existing = await this.db.prepare(`SELECT student_profile_id,offer_id,variant_id,price_pls,request_fingerprint,id,purchased_at FROM pinoria_shop_purchases WHERE request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;request_fingerprint:string;id:string;purchased_at:string}>();
+    if (existing) {
+      if (existing.request_fingerprint !== input.requestFingerprint || existing.student_profile_id !== input.studentProfileId || existing.offer_id !== input.offerId) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT");
+      return { purchaseId: existing.id, studentProfileId: existing.student_profile_id, variantId: existing.variant_id, pricePls: existing.price_pls, purchasedAt: existing.purchased_at, replayed: true };
+    }
+    const offer = await this.db.prepare(`SELECT variant_id,price_pls,version FROM pinoria_shop_offers WHERE id=? AND status='ACTIVE'`).bind(input.offerId).first<{variant_id:string;price_pls:number;version:number}>();
+    if (!offer) throw new Error("PINORIA_SHOP_OFFER_UNAVAILABLE");
+    const purchaseId = createCanonicalId<"pinoria_shop_purchase">();
+    const at = new Date().toISOString();
+    const audit = createAuditEvent(context,"PINORIA_SHOP_PURCHASED","student_profile",input.studentProfileId,{purchaseId,offerId:input.offerId,variantId:offer.variant_id,pricePls:offer.price_pls,offerVersion:offer.version},undefined,at);
+    try {
+      await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`INSERT INTO pinoria_shop_purchases(id,student_profile_id,offer_id,variant_id,price_pls,request_key_hash,request_fingerprint,purchased_at,actor_user_id) VALUES(?,?,?,?,?,?,?,?,?)`).bind(purchaseId,input.studentProfileId,input.offerId,offer.variant_id,offer.price_pls,input.idempotencyKeyHash,input.requestFingerprint,at,context.actor.actorId),
+        new AuditRepository(this.db).prepareAppend(audit),
+      ]);
+    } catch(error) {
+      const raced = await this.db.prepare(`SELECT student_profile_id,offer_id,variant_id,price_pls,request_fingerprint,id,purchased_at FROM pinoria_shop_purchases WHERE request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;request_fingerprint:string;id:string;purchased_at:string}>();
+      if (raced) {
+        if (raced.request_fingerprint !== input.requestFingerprint || raced.student_profile_id !== input.studentProfileId || raced.offer_id !== input.offerId) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT");
+        return {purchaseId:raced.id,studentProfileId:raced.student_profile_id,variantId:raced.variant_id,pricePls:raced.price_pls,purchasedAt:raced.purchased_at,replayed:true};
+      }
+      throw error;
+    }
+    return {purchaseId,studentProfileId:input.studentProfileId,variantId:offer.variant_id,pricePls:offer.price_pls,purchasedAt:at,replayed:false};
+  }}

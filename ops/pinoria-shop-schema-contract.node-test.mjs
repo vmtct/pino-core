@@ -57,5 +57,10 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
  assert.match(source,/pinoria_shop_offers o/);
  assert.match(source,/pinoria_shop_purchases x/);
  assert.match(source,/pinoria_wearable_variant_revocations x/);
- assert.doesNotMatch(source,/async purchase\(/);
+ assert.match(source,/async purchase\(/);
+});test('purchase command fails closed without trusted student-scoped ACL', () => {
+ const source = readFileSync(new URL('../src/modules/pinoria/application/pinoria-shop-service.ts',import.meta.url),'utf8');
+ assert.match(source,/if \(!this.authorizePurchase \|\| !\(await this.authorizePurchase\(context, input.studentProfileId\)\)\)/);
+ assert.match(source,/new D1AtomicWriter\(this.db\).commit/);
+ assert.match(source,/new AuditRepository\(this.db\).prepareAppend\(audit\)/);
 });
