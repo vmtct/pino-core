@@ -73,3 +73,10 @@ test('concurrent key collision with different fingerprint fails closed with orig
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),(error:unknown)=>error instanceof Error && error.message==='PINORIA_SHOP_REPLAY_CONFLICT' && error.cause===failure);
  assert.equal(reads,2);
 });
+test('matching fingerprint cannot replay with altered confirmed price or version',async () => {
+ const receipt={id:'original',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const db={prepare(sql:string){if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');}} as unknown as D1Database;
+ const service=new PinoriaShopService(db,async()=>true);
+ await assert.rejects(service.purchase(actor,{...input,expectedPricePls:81}),/PINORIA_SHOP_REPLAY_CONFLICT/);
+ await assert.rejects(service.purchase(actor,{...input,expectedOfferVersion:2}),/PINORIA_SHOP_REPLAY_CONFLICT/);
+});
