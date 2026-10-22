@@ -31,6 +31,11 @@ test('PinoriaShopService commits real SQLite purchase and canonical audit atomic
  const ctx={requestId:'request' as never,environment:'development' as const,actor:{actorType:'user' as const,actorId:'user' as never,subject:'test'}};
  const input={studentProfileId:'learner' as never,offerId:'offer',expectedOfferVersion:1,expectedPricePls:80,idempotencyKeyHash:'a'.repeat(64),requestFingerprint:'b'.repeat(64)};
  try {
+  sql.exec("CREATE TRIGGER fail_shop_audit BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'AUDIT_REJECTED'); END;");
+  await assert.rejects(svc.purchase(ctx,input),/AUDIT_REJECTED/);
+  assert.equal(sql.prepare('SELECT count(*) n FROM pinoria_shop_purchases').get()!.n,0);
+  assert.equal(sql.prepare('SELECT count(*) n FROM audit_events').get()!.n,0);
+  sql.exec('DROP TRIGGER fail_shop_audit');
   const purchased=await svc.purchase(ctx,input);
   assert.equal(purchased.replayed,false);
   assert.equal(sql.prepare('SELECT id FROM pinoria_shop_purchases').get()!.id,purchased.purchaseId);
