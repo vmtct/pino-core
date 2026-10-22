@@ -75,3 +75,18 @@ test('idempotency key collision cannot record a second debit',()=>{
  assert.equal(db.prepare('SELECT SUM(price_pls) spent FROM pinoria_shop_purchases').get().spent,80);
  db.close();
 });
+
+test('actual SQLite rolls back purchase debit if same transaction audit insert fails',()=>{
+ const db=fixture();
+ db.exec(`CREATE TABLE audit_probe(id TEXT PRIMARY KEY CHECK(id <> 'bad'))`);
+ assert.throws(()=>{
+   db.exec('BEGIN IMMEDIATE');
+   try {
+     insert(db,'rollback-purchase','v1','o1');
+     db.exec("INSERT INTO audit_probe(id) VALUES('bad')");
+     db.exec('COMMIT');
+   } catch(error) {db.exec('ROLLBACK');throw error;}
+ },/CHECK constraint failed/);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
+ db.close();
+});
