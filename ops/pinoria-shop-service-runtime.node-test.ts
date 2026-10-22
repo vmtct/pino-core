@@ -145,3 +145,13 @@ test('shop with equip refuses to charge when wardrobe preparation rejects before
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,{...input,equip:{expectedVersion:0,slots}}));
  assert.equal(batchCount,0);
 });
+test('matching equip purchase replay does not execute Ward preparation or a second debit',async()=>{
+ let writes=0;
+ const receipt={id:'purchase1',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'user',request_fingerprint:input.requestFingerprint,purchased_at:'2026-10-22T00:00:00.000Z'};
+ const db={prepare(sql:string){if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_WARD_QUERY');},batch(){writes++;return Promise.resolve([]);}} as unknown as D1Database;
+ const slots=Object.fromEntries(['HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK','AURA_BACK','AURA_GROUND','PATH_MARK'].map(slot=>[slot,slot==='FACE'?'variant1':null])) as never;
+ const result=await new PinoriaShopService(db,async()=>true).purchase(actor,{...input,equip:{expectedVersion:1,slots}});
+ assert.equal(result.replayed,true);
+ assert.equal(result.purchaseId,'purchase1');
+ assert.equal(writes,0);
+});
