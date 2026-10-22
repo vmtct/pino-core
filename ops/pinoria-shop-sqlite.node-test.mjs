@@ -89,4 +89,17 @@ test('actual SQLite rolls back purchase debit if same transaction audit insert f
  },/CHECK constraint failed/);
  assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
  db.close();
+});test('SQLite transaction commits shop receipt and audit record together',()=>{
+ const db=fixture();
+ db.exec('CREATE TABLE audit_probe(id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL)');
+ db.exec('BEGIN IMMEDIATE');
+ try {
+   insert(db,'successful-purchase','v1','o1');
+   db.prepare('INSERT INTO audit_probe VALUES(?,?)').run('audit-purchase','successful-purchase');
+   db.exec('COMMIT');
+ } catch(error){db.exec('ROLLBACK');throw error;}
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,1);
+ assert.equal(db.prepare('SELECT purchase_id FROM audit_probe').get().purchase_id,'successful-purchase');
+ assert.throws(()=>insert(db,'second-purchase','v2','o2'),/PINORIA_SHOP_INSUFFICIENT_PLS/);
+ db.close();
 });
