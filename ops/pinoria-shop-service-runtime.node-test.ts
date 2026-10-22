@@ -80,3 +80,11 @@ test('matching fingerprint cannot replay with altered confirmed price or version
  await assert.rejects(service.purchase(actor,{...input,expectedPricePls:81}),/PINORIA_SHOP_REPLAY_CONFLICT/);
  await assert.rejects(service.purchase(actor,{...input,expectedOfferVersion:2}),/PINORIA_SHOP_REPLAY_CONFLICT/);
 });
+test('fresh purchase rejects stale offer version and price without submitting D1 writes',async () => {
+ let batches=0;
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null};}};},batch(){batches++;return Promise.resolve([]);}} as unknown as D1Database;
+ const service=new PinoriaShopService(db,async()=>true);
+ await assert.rejects(service.purchase(actor,{...input,expectedPricePls:81}),/PINORIA_SHOP_STALE_OFFER/);
+ await assert.rejects(service.purchase(actor,{...input,expectedOfferVersion:2}),/PINORIA_SHOP_STALE_OFFER/);
+ assert.equal(batches,0);
+});
