@@ -65,3 +65,11 @@ test('concurrent same-key collision replays settled receipt after atomic batch r
  assert.equal(batches,1);
  assert.equal(reads,2);
 });
+test('concurrent key collision with different fingerprint fails closed with original cause',async () => {
+ let reads=0;
+ const settled={id:'purchase-other',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,request_fingerprint:'c'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const failure=new Error('UNIQUE request_key_hash');
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:sql.includes('SELECT student_profile_id,offer_id,variant_id')?(++reads===1?null:settled):null};}};},batch(){return Promise.reject(failure);}} as unknown as D1Database;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),(error:unknown)=>error instanceof Error && error.message==='PINORIA_SHOP_REPLAY_CONFLICT' && error.cause===failure);
+ assert.equal(reads,2);
+});
