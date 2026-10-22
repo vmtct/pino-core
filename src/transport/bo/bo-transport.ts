@@ -1,4 +1,6 @@
 import { createRequestContext } from "../../app/request-context";
+import { PublicBoViewsService } from "../../modules/bo-shared-views/application/public-view-service";
+import { publicViewModulePolicy } from "../../modules/bo-shared-views/domain/public-view-policy";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
@@ -126,6 +128,37 @@ async function executeBoWithPrincipal(
         actor:{userId:support.actor.userId,email:support.actor.email},
         subject:{userId:support.subject.userId,staffMemberId:support.subject.staffMemberId,email:support.subject.email},
       }},requestId:context.requestId};
+    }
+    // PAP-924: BO service binding enforces the same module and global manage ACLs as HTTP.
+    if (path.startsWith("views/")) {
+      const pieces=path.split("/");
+      const moduleKey=pieces[1];
+      if(!moduleKey || pieces.length>4)throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
+      const policy=publicViewModulePolicy(moduleKey);
+      await access.authorizeSurfaceEntry(principal,"BO");
+      await access.authorize(principal,policy.readPermission,{});
+      const views=new PublicBoViewsService(env.DB);
+      const method=request.method.toUpperCase();
+      if(pieces.length===2&&method==="GET")return {status:200,body:{data:await views.list(moduleKey)},requestId:context.requestId};
+      await access.authorize(principal,"bo.shared_view.manage",{});
+      const actorId=principal.userId;
+      const input=request.body;
+      if(!input||typeof input!=="object"||Array.isArray(input)||JSON.stringify(input).length>35000)
+        throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid shared view body",category:"validation",httpStatus:400});
+      const body=input as Record<string,unknown>;
+      const exact=(keys:string[])=>{
+        if(Object.keys(body).some(k=>!keys.includes(k))||keys.some(k=>!(k in body)))
+          throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid shared view fields",category:"validation",httpStatus:400});
+      };
+      let data:unknown;
+      let status=200;
+      if(pieces.length===2&&method==="POST") {exact(["name","config"]);data=await views.create(moduleKey,actorId,{name:body.name,config:body.config});status=201;}
+      else if(pieces.length===3&&pieces[2]==="reorder"&&method==="PUT") {exact(["positions"]);data=await views.reorder(moduleKey,actorId,body.positions);}
+      else if(pieces.length===3&&method==="PATCH") {exact(["config","expectedVersion"]);data=await views.update(moduleKey,pieces[2]!,actorId,{config:body.config,expectedVersion:body.expectedVersion});}
+      else if(pieces.length===3&&method==="DELETE") {exact(["expectedVersion"]);await views.remove(moduleKey,pieces[2]!,actorId,body.expectedVersion);data={id:pieces[2],deleted:true};}
+      else if(pieces.length===4&&pieces[3]==="rename"&&method==="PATCH") {exact(["name","expectedVersion"]);data=await views.rename(moduleKey,pieces[2]!,actorId,{name:body.name,expectedVersion:body.expectedVersion});}
+      else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
+      return {status,body:{data},requestId:context.requestId};
     }
     const bootstrap=await dispatchDeliveryBootstrapRead(env,access,principal,request);
     if(bootstrap)return{status:bootstrap.status,body:bootstrap.body,requestId:context.requestId};
