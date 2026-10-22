@@ -42,6 +42,11 @@ test('PinoriaShopService commits real SQLite purchase and canonical audit atomic
   const audit=sql.prepare('SELECT subject_id,payload_json FROM audit_events').get()!;
   assert.equal(audit.subject_id,'learner');
   assert.equal(JSON.parse(audit.payload_json as string).purchaseId,purchased.purchaseId);
+  const [racedA,racedB]=await Promise.all([svc.purchase(ctx,input),svc.purchase(ctx,input)]);
+  assert.equal(racedA.replayed,true);
+  assert.equal(racedB.replayed,true);
+  assert.equal(racedA.purchaseId,purchased.purchaseId);
+  assert.equal(racedB.purchaseId,purchased.purchaseId);
   const replay=await svc.purchase(ctx,input);
   assert.equal(replay.replayed,true);
   assert.equal(sql.prepare('SELECT count(*) n FROM pinoria_shop_purchases').get()!.n,1);
