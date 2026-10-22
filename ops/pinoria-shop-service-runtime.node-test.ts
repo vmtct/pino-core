@@ -155,3 +155,30 @@ test('matching equip purchase replay does not execute Ward preparation or a seco
  assert.equal(result.purchaseId,'purchase1');
  assert.equal(writes,0);
 });
+test('shop service composes purchase and canonical Ward equip in one ordered D1 batch',async()=>{
+ const variant='019a0000-0000-7000-8000-000000000001'; const character='019a0000-0000-7000-8000-000000000002'; const user='019a0000-0000-7000-8000-000000000003';
+ const equipActor={...actor,actor:{...actor.actor,actorId:user as never}};
+ const calls:{sql:string;args:unknown[]}[][]=[];
+ const db={prepare(sql:string){return {bind(...args:unknown[]){return {sql,args,first:async()=>{
+  if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return null;
+  if(sql.includes('FROM pinoria_shop_offers'))return {variant_id:variant,price_pls:80,version:1};
+  if(sql.includes('FROM student_profiles'))return {id:'learner'};
+  if(sql.includes('FROM pinoria_characters'))return {id:character,pinoria_self_id:null};
+  if(sql.includes('FROM pinoria_character_loadouts'))return null;
+  if(sql.includes('FROM pinoria_wearable_variants'))return {id:variant,slot:'FACE',rarity:'COMMON',variant_status:'ACTIVE',wearable_status:'ACTIVE',variant_metadata_json:'{}'};
+  throw new Error('UNEXPECTED_PREPARE_READ '+sql);
+ }};}};},batch(stmts:{sql:string;args:unknown[]}[]){calls.push(stmts);return Promise.resolve(stmts.map(()=>({success:true})));}} as unknown as D1Database;
+ const slots=Object.fromEntries(['HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK','AURA_BACK','AURA_GROUND','PATH_MARK'].map(slot=>[slot,slot==='FACE'?variant:null])) as never;
+ const result=await new PinoriaShopService(db,async()=>true).purchase(equipActor,{...input,equip:{expectedVersion:0,slots}});
+ assert.equal(result.replayed,false);
+ assert.equal(calls.length,1);
+ const commands=calls[0]!.map(stmt=>stmt.sql);
+ assert.match(commands[0]!,/INSERT INTO pinoria_shop_purchases/);
+ assert.match(commands[1]!,/INSERT INTO pinoria_character_loadouts/);
+ assert.match(commands[2]!,/INSERT INTO pinoria_shop_equip_guards/);
+ assert.ok(commands.some(sql=>sql.includes('pinoria_character_loadout_slots')));
+ assert.ok(commands.some(sql=>sql.includes('pinoria_house_projection_stream')));
+ assert.ok(commands.filter(sql=>sql.includes('INSERT INTO audit_events')).length>=1);
+ assert.equal(calls[0]![2]!.args[0],result.purchaseId);
+ assert.equal(calls[0]![2]!.args[3],input.idempotencyKeyHash);
+});
