@@ -36,7 +36,13 @@ test('PinoriaShopService commits real SQLite purchase and canonical audit atomic
   assert.equal(sql.prepare('SELECT count(*) n FROM pinoria_shop_purchases').get()!.n,0);
   assert.equal(sql.prepare('SELECT count(*) n FROM audit_events').get()!.n,0);
   sql.exec('DROP TRIGGER fail_shop_audit');
-  const purchased=await svc.purchase(ctx,input);
+  const contenders=await Promise.allSettled([svc.purchase(ctx,input),svc.purchase(ctx,input)]);
+  assert.equal(contenders.filter(result=>result.status==='fulfilled').length,2);
+  const purchases=contenders.map(result=>result.status==='fulfilled'?result.value:null).filter(result=>result!==null);
+  assert.equal(purchases.filter(result=>!result.replayed).length,1);
+  assert.equal(purchases.filter(result=>result.replayed).length,1);
+  assert.equal(purchases[0]!.purchaseId,purchases[1]!.purchaseId);
+  const purchased=purchases.find(result=>!result.replayed)!;
   assert.equal(purchased.replayed,false);
   assert.equal(sql.prepare('SELECT id FROM pinoria_shop_purchases').get()!.id,purchased.purchaseId);
   const audit=sql.prepare('SELECT subject_id,payload_json FROM audit_events').get()!;
