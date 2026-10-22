@@ -25,8 +25,8 @@ describe("PAP-923 public saved view server permission gates", () => {
 
   it("rejects Staff mutation after module read when global manage grant is denied", async () => {
     vi.spyOn(StaffPasswordService.prototype, "resolve").mockResolvedValue(principal as never);
-    const entry = vi.spyOn(AccessService.prototype, "authorizeSurfaceEntry").mockResolvedValue(undefined as never);
-    const authorize = vi.spyOn(AccessService.prototype, "authorize").mockImplementation(async (_user, permission) => {
+    const entry = vi.spyOn(AccessService.prototype, "authorizeSurfaceEntry").mockResolvedValue(undefined);
+    const authorize = vi.spyOn(AccessService.prototype, "authorize").mockImplementation((_user, permission) => {
       if (permission === "bo.shared_view.manage") throw Object.assign(new Error("Forbidden"), { httpStatus: 403 });
     });
     const create = vi.spyOn(PublicBoViewsService.prototype, "create");
@@ -38,7 +38,7 @@ describe("PAP-923 public saved view server permission gates", () => {
 
   it("rejects module-read-denied GET without querying view records", async () => {
     vi.spyOn(StaffPasswordService.prototype, "resolve").mockResolvedValue(principal as never);
-    vi.spyOn(AccessService.prototype, "authorizeSurfaceEntry").mockResolvedValue(undefined as never);
+    vi.spyOn(AccessService.prototype, "authorizeSurfaceEntry").mockResolvedValue(undefined);
     const authorize = vi.spyOn(AccessService.prototype, "authorize").mockRejectedValue(Object.assign(new Error("Forbidden"), { httpStatus: 403 }));
     const list = vi.spyOn(PublicBoViewsService.prototype, "list");
     await expect(teamBoSharedViews(req("staff"), env, context)).rejects.toMatchObject({ httpStatus: 403 });
