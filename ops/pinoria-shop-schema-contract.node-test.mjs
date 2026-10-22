@@ -28,3 +28,8 @@ test('immutable debit receipt identity and race-safe balance guard', () => {
  assert.match(sql,/pinoria_manual_wearable_variant_grants g/);
  assert.match(sql,/pinoria_wearable_variant_revocations r/);
 });
+test('PLS balance projection subtracts settled purchases', () => {
+ const source = readFileSync(new URL('../src/modules/pinoria/application/pinoria-pls-ledger-service.ts', import.meta.url), 'utf8');
+ assert.match(source,/SELECT SUM\(price_pls\) FROM pinoria_shop_purchases WHERE student_profile_id=\?/);
+ assert.match(source,/\.bind\(studentProfileId, PLS_SCOPE, studentProfileId\)/);
+});
