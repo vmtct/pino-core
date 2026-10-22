@@ -66,3 +66,12 @@ test('failed ownership grant rolls back PLS debit in one transaction',()=>{
  assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
  db.close();
 });
+test('idempotency key collision cannot record a second debit',()=>{
+ const db=fixture();
+ db.prepare('INSERT INTO command_receipts VALUES(?,?,?)').run('pinoria.pls.toppi_practice.v1','learner',JSON.stringify({amount:100}));
+ insert(db,'samekey','v1','o1');
+ assert.throws(()=>insert(db,'samekey','v2','o2'),/UNIQUE constraint failed/);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,1);
+ assert.equal(db.prepare('SELECT SUM(price_pls) spent FROM pinoria_shop_purchases').get().spent,80);
+ db.close();
+});
