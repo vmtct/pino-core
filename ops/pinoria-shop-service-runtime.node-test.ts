@@ -118,3 +118,7 @@ test('racing replay cannot transfer another buyer receipt after batch collision'
  const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null};}};},batch(){return Promise.resolve([{success:true},{success:false}]);}} as unknown as D1Database;
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_BATCH_UNCONFIRMED/);
 });
+test('short successful D1 batch response is unconfirmed, not a completed purchase',async()=>{
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null};}};},batch(){return Promise.resolve([{success:true}]);}} as unknown as D1Database;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_BATCH_UNCONFIRMED/);
+});
