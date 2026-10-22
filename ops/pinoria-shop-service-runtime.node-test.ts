@@ -111,4 +111,7 @@ test('racing replay cannot transfer another buyer receipt after batch collision'
  const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:sql.includes('FROM pinoria_shop_purchases p JOIN')?(++reads===1?null:settled):null};}};},batch(){return Promise.reject(failure);}} as unknown as D1Database;
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),(error:unknown)=>error instanceof Error && error.message==='PINORIA_SHOP_REPLAY_CONFLICT' && error.cause===failure);
  assert.equal(reads,2);
+});test('support EDIT impersonation cannot spend learner PLS',async()=>{
+ const service=new PinoriaShopService(forbiddenDb(),async()=>true);
+ await assert.rejects(service.purchase({...actor,actor:{...actor.actor,support:{sessionId:'support' as never,mode:'EDIT',subjectUserId:'user' as never,subjectStaffMemberId:null}}},input),/PINORIA_SHOP_AUTH_REQUIRED/);
 });

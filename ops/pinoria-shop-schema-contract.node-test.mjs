@@ -65,7 +65,7 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
  assert.match(source,/new AuditRepository\(this.db\).prepareAppend\(audit\)/);
 });test('support VIEW mode is never permitted to purchase PLS', () => {
  const source=readFileSync(new URL('../src/modules/pinoria/application/pinoria-shop-service.ts',import.meta.url),'utf8');
- assert.match(source,/context.actor.support\?\.mode === "VIEW"/);
+ assert.match(source,/context.actor.support !== undefined/);
 });test('purchase checks client-confirmed version and price before charging', () => {
  const source=readFileSync(new URL('../src/modules/pinoria/application/pinoria-shop-service.ts',import.meta.url),'utf8');
  assert.match(source,/expectedOfferVersion: number/);
