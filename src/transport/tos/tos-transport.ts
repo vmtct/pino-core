@@ -323,7 +323,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
         return true;
       });
       return{status:201,body:{data:await shop.purchase(operatorContext,{...evidence,studentProfileId,offerId:requiredString(body.offerId),expectedOfferVersion:requiredInteger(body.expectedOfferVersion),expectedPricePls:requiredInteger(body.expectedPricePls)})},requestId:context.requestId};
-    }    if(method==="GET"&&path==="pinoria/wardrobe"){
+    }
+    if(method==="GET"&&path==="pinoria/wardrobe"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
       await access.authorize(principal,"pinoria.wardrobe.view",{centerId});
       await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,false);
