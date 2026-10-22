@@ -34,6 +34,8 @@ export class PinoriaShopService {
   async purchase(context: RequestContext, input: {
     studentProfileId: CanonicalId<"student_profile">;
     offerId: string;
+    expectedOfferVersion: number;
+    expectedPricePls: number;
     idempotencyKeyHash: string;
     requestFingerprint: string;
   }) {
@@ -41,6 +43,7 @@ export class PinoriaShopService {
     // Fail closed until a trusted caller supplies and executes student-scoped ACL.
     if (!this.authorizePurchase || !(await this.authorizePurchase(context, input.studentProfileId))) throw new Error("PINORIA_SHOP_PERMISSION_DENIED");
     if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) throw new Error("PINORIA_SHOP_INVALID_REPLAY_EVIDENCE");
+    if (!Number.isSafeInteger(input.expectedOfferVersion) || input.expectedOfferVersion < 1 || !Number.isSafeInteger(input.expectedPricePls) || input.expectedPricePls <= 0) throw new Error("PINORIA_SHOP_INVALID_EXPECTATION");
     const existing = await this.db.prepare(`SELECT student_profile_id,offer_id,variant_id,price_pls,request_fingerprint,id,purchased_at FROM pinoria_shop_purchases WHERE request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;request_fingerprint:string;id:string;purchased_at:string}>();
     if (existing) {
       if (existing.request_fingerprint !== input.requestFingerprint || existing.student_profile_id !== input.studentProfileId || existing.offer_id !== input.offerId) throw new Error("PINORIA_SHOP_REPLAY_CONFLICT");
@@ -48,6 +51,7 @@ export class PinoriaShopService {
     }
     const offer = await this.db.prepare(`SELECT variant_id,price_pls,version FROM pinoria_shop_offers WHERE id=? AND status='ACTIVE'`).bind(input.offerId).first<{variant_id:string;price_pls:number;version:number}>();
     if (!offer) throw new Error("PINORIA_SHOP_OFFER_UNAVAILABLE");
+    if (offer.version !== input.expectedOfferVersion || offer.price_pls !== input.expectedPricePls) throw new Error("PINORIA_SHOP_STALE_OFFER");
     const purchaseId = createCanonicalId<"pinoria_shop_purchase">();
     const at = new Date().toISOString();
     const audit = createAuditEvent(context,"PINORIA_SHOP_PURCHASED","student_profile",input.studentProfileId,{purchaseId,offerId:input.offerId,variantId:offer.variant_id,pricePls:offer.price_pls,offerVersion:offer.version},undefined,at);
