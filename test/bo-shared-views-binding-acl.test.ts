@@ -7,7 +7,7 @@ import { ErrorCode } from "../src/platform/errors/error-codes";
 import { PublicBoViewsService } from "../src/modules/bo-shared-views/application/public-view-service";
 
 const principal = {userId:"test-staff"};
-const env = { APP_ENV:"test",DB:{},STAFF_PASSWORD_PEPPER:"test" } as unknown as Env;
+const env = { APP_ENV:"development",DB:{},STAFF_PASSWORD_PEPPER:"test" } as unknown as Env;
 afterEach(()=>vi.restoreAllMocks());
 function setup(denyManage=false) {
   vi.spyOn(StaffPasswordService.prototype,"resolve").mockResolvedValue(principal as never);
