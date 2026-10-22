@@ -5,7 +5,7 @@
 - This scope is **schema/API implementation only**, no live D1 apply, staging or production deployment.
 
 ## Implemented
-- Migration `0077_bo_shared_public_views.sql`: shared definitions organized by a single PINO organization key and module; JSON config (no sensitive entity payload), version, stable order, actor/timestamps, standalone audit ledger. **No per-user/personal views**.
+- Migration `0138_bo_shared_public_views.sql`: shared definitions organized by a single PINO organization key and module; JSON config (no sensitive entity payload), version, stable order, actor/timestamps, standalone audit ledger. **No per-user/personal views**.
 - `public-view-policy.ts`: registered module→allowedFields→domain read permission mapping, schema validation, filters/search limits, field allowlist; **fails closed on unregistered modules**. The current MVP registry covers `staff, training-library, training-register, audit, world, effects, web-cms`. Other 28 BO modules require explicit module mapping and real domain read permissions before becoming available. This is an intentional conservative admission limitation, not a completed 35/35 rollout.
 - `public-view-service.ts`: D1-backed list/create/update/rename/delete/reorder. Each write uses Core version checks and audit; reorder is one conditional atomic UPDATE with shared version-set guard and audit.
 - `team-bo-shared-views.ts` + router registration: `/v1/team/bo/views/:module` collection GET/POST, item PATCH/DELETE, `/:id/rename` PATCH, `/:module/reorder` PUT. Explicit local-password bearer authentication, BO surface, BO entry, domain read permission even on write and **separate** globally-scoped `bo.shared_view.manage` permission for mutations. Never use `team.bo.access` alone to authorize writes.
