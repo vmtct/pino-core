@@ -37,7 +37,7 @@ export class PinoriaShopService {
     idempotencyKeyHash: string;
     requestFingerprint: string;
   }) {
-    if (context.actor?.actorType !== "user") throw new Error("PINORIA_SHOP_AUTH_REQUIRED");
+    if (context.actor?.actorType !== "user" || context.actor.support?.mode === "VIEW") throw new Error("PINORIA_SHOP_AUTH_REQUIRED");
     // Fail closed until a trusted caller supplies and executes student-scoped ACL.
     if (!this.authorizePurchase || !(await this.authorizePurchase(context, input.studentProfileId))) throw new Error("PINORIA_SHOP_PERMISSION_DENIED");
     if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) throw new Error("PINORIA_SHOP_INVALID_REPLAY_EVIDENCE");
