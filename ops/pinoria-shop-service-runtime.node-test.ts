@@ -104,3 +104,11 @@ test('invalid replay evidence and purchase expectations fail before DB access',a
   await assert.rejects(service.purchase(actor,{...input,expectedOfferVersion}),/PINORIA_SHOP_INVALID_EXPECTATION/);
  }
 });
+test('racing replay cannot transfer another buyer receipt after batch collision',async () => {
+ let reads=0;
+ const settled={id:'other-purchase',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,offer_version:1,actor_user_id:'different-user',request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const failure=new Error('UNIQUE request_key_hash');
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:sql.includes('FROM pinoria_shop_purchases p JOIN')?(++reads===1?null:settled):null};}};},batch(){return Promise.reject(failure);}} as unknown as D1Database;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),(error:unknown)=>error instanceof Error && error.message==='PINORIA_SHOP_REPLAY_CONFLICT' && error.cause===failure);
+ assert.equal(reads,2);
+});
