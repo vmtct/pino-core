@@ -39,3 +39,21 @@ test('actual SQLite rejects owned and checked out variants',()=>{
  assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
  db.close();
 });
+test('failed ownership grant rolls back PLS debit in one transaction',()=>{
+ const db=fixture();
+ db.exec("CREATE UNIQUE INDEX uq_grant ON pinoria_manual_wearable_variant_grants(student_profile_id,variant_id)");
+ db.exec('BEGIN IMMEDIATE');
+ try {
+   insert(db,'atomic1','v1','o1');
+   // Simulates an unexpected failure after the debit, before ownership is committed.
+   db.exec("INSERT INTO pinoria_manual_wearable_variant_grants VALUES('learner','v1')");
+   db.exec("INSERT INTO pinoria_manual_wearable_variant_grants VALUES('learner','v1')");
+   db.exec('COMMIT');
+ } catch (error) {
+   db.exec('ROLLBACK');
+   assert.match(String(error),/UNIQUE constraint failed/);
+ }
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_shop_purchases').get().count,0);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM pinoria_manual_wearable_variant_grants').get().count,0);
+ db.close();
+});
