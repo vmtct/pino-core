@@ -85,4 +85,12 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
  assert.match(source,/if\(learnerId!==studentProfileId\)return false/);
  assert.match(source,/requirePinoriaLearnerCenterContext\(env\.DB,learnerId,centerId,true\)/);
  assert.match(source,/const evidence=await commandReplayEvidence\(\{method,path,idempotencyKey:request\.idempotencyKey,body\}\)/);
+});test('shop permissions are scoped and never implicitly granted to staff roles',()=>{
+ const registry=readFileSync(new URL('../src/modules/access-control/domain/permission-registry.ts',import.meta.url),'utf8');
+ assert.match(registry,/permission\("pinoria.shop.view"[^\n]*"read", "TOS", CENTER_SCOPES\)/);
+ assert.match(registry,/permission\("pinoria.shop.purchase"[^\n]*"mutation", "TOS", CENTER_SCOPES\)/);
+ const sync=readFileSync(new URL('../src/modules/access-control/application/permission-registry-sync.ts',import.meta.url),'utf8');
+ assert.match(sync,/Runtime request paths must not call this function/);
+ assert.match(sync,/INSERT INTO access_permissions/);
+ assert.doesNotMatch(sync,/INSERT INTO access_role_permissions/);
 });
