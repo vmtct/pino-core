@@ -21,10 +21,6 @@ function parseRow(row:Row):PublicViewRecord {
   return {id:row.id,moduleKey:row.module_key,name:row.name,position:row.ordinal,
     isDefault:row.is_default===1,version:row.version,config,updatedAt:row.updated_at};
 }
-function str(input:unknown,field:string):string {
-  if(typeof input!=="string" || input.length>100 || !input.trim()) problem("Invalid "+field);
-  return input.trim();
-}
 function now():string {return new Date().toISOString()}
 function viewAudit(db:D1Database, input:{viewId:string;moduleKey:string;operation:string;actorId:string;
   beforeVersion:number|null;afterVersion:number|null;details:unknown;at:string;
@@ -57,7 +53,7 @@ export class PublicBoViewsService {
   async create(moduleKey:string,actorId:string,input:{name:unknown;config:unknown}):Promise<PublicViewRecord> {
     publicViewModulePolicy(moduleKey);
     const name=validViewName(input.name),config=validViewConfig(input.config,moduleKey);
-    const id=crypto.randomUUID(),at=now(),version=1;
+    const id=crypto.randomUUID(),at=now();
     const statements=[
       this.db.prepare(`INSERT INTO bo_shared_public_views
        (id,organization_key,module_key,name,ordinal,is_default,config_json,version,created_by_user_id,

@@ -88,7 +88,7 @@ export function validViewConfig(input: unknown, moduleKey: string): PublicViewCo
       columns.visible.some(k=>typeof k !== "string" || !VALID_KEY.test(k) || !allowed.has(k)) ||
       new Set(columns.order).size !== columns.order.length ||
       new Set(columns.visible).size !== columns.visible.length ||
-      columns.visible.some(k=>!(columns.order as string[]).includes(k))) invalid("Invalid visible columns");
+      (columns.visible as string[]).some(k=>!(columns.order as string[]).includes(k))) invalid("Invalid visible columns");
   const config:PublicViewConfig={ search:v.search, sort:sort ? {field:sort.field as string,direction:sort.direction as "asc"|"desc"}:null,
     filters, logic:v.logic, groupBy:v.groupBy, hideEmptyGroups:v.hideEmptyGroups,
     columns:{order:[...(columns.order as string[])],visible:[...(columns.visible as string[])]} };

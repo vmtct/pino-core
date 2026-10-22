@@ -31,6 +31,7 @@ function modulePath(url:URL) {
   return pieces;
 }
 export async function teamBoSharedViews(request:Request, env:Env, context:RequestContext):Promise<Response|null> {
+  void context; // Keep request context part of the common route contract.
   const url=new URL(request.url);
   if(!url.pathname.startsWith("/v1/team/bo/views/") &&
      url.pathname!=="/v1/team/bo/views") return null;
