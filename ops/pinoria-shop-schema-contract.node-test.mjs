@@ -42,4 +42,7 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
  assert.match(wardrobe,/SHOP_PURCHASE' acquisition_provenance,id source_reference,purchased_at acquired_at FROM pinoria_shop_purchases/);
  assert.match(wardrobe,/UNION SELECT p.variant_id FROM pinoria_shop_purchases p/);
  assert.match(wardrobe,/EXISTS\(SELECT 1 FROM pinoria_shop_purchases p WHERE p.student_profile_id=\? AND p.variant_id=v.id\)/);
+});test('Ward session validates purchased item ownership', () => {
+ const source = readFileSync(new URL('../src/modules/pinoria/application/pinoria-ward-session-service.ts',import.meta.url),'utf8');
+ assert.match(source,/EXISTS\(SELECT 1 FROM pinoria_shop_purchases p WHERE p.student_profile_id=\? AND p.variant_id=v.id\)/);
 });
