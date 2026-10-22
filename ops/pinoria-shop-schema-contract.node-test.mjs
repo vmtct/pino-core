@@ -76,4 +76,13 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
  const source=readFileSync(new URL('../src/modules/pinoria/application/pinoria-shop-service.ts',import.meta.url),'utf8');
  assert.equal(source.split('offer_version !== input.expectedOfferVersion || ').length-1,2);
  assert.equal(source.split('price_pls !== input.expectedPricePls)').length-1,3);
+});test('TOS Shop routes use independent permission and learner-scoped purchase ACL',()=>{
+ const source=readFileSync(new URL('../src/transport/tos/tos-transport.ts',import.meta.url),'utf8');
+ assert.match(source,/method==="GET"&&path==="pinoria\/shop\/offers"/);
+ assert.match(source,/access\.authorize\(principal,"pinoria\.shop\.view",\{centerId\}\)/);
+ assert.match(source,/method==="POST"&&path==="pinoria\/shop\/purchases"/);
+ assert.equal(source.split('access.authorize(principal,"pinoria.shop.purchase",{centerId})').length-1,2);
+ assert.match(source,/if\(learnerId!==studentProfileId\)return false/);
+ assert.match(source,/requirePinoriaLearnerCenterContext\(env\.DB,learnerId,centerId,true\)/);
+ assert.match(source,/const evidence=await commandReplayEvidence\(\{method,path,idempotencyKey:request\.idempotencyKey,body\}\)/);
 });
