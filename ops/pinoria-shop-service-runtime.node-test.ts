@@ -138,3 +138,10 @@ test('short successful D1 batch response is unconfirmed, not a completed purchas
  assert.equal(payload.offerId,input.offerId);
  assert.equal(payload.pricePls,input.expectedPricePls);
 });
+test('shop with equip refuses to charge when wardrobe preparation rejects before batch',async()=>{
+ let batchCount=0;
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'v1',price_pls:80,version:1}:null};}};},batch(){batchCount++;return Promise.resolve([]);}} as unknown as D1Database;
+ const slots=Object.fromEntries(['HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK','AURA_BACK','AURA_GROUND','PATH_MARK'].map(slot=>[slot,null])) as never;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,{...input,equip:{expectedVersion:0,slots}}));
+ assert.equal(batchCount,0);
+});
