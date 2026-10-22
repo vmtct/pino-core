@@ -37,4 +37,9 @@ test('canonical grant provenance requires dedicated shop ownership path', () => 
  const legacy = readFileSync(new URL('../migrations/0062_pinoria_wardrobe_loadout.sql',import.meta.url),'utf8');
  assert.match(legacy,/acquisition_provenance TEXT NOT NULL CHECK\(acquisition_provenance IN \('MVP_SEED','STAFF_GRANT'\)\)/);
  assert.doesNotMatch(legacy,/acquisition_provenance IN \([^)]*SHOP_PURCHASE/);
+});test('shop purchase is a canonical ownership source in Ward reads', () => {
+ const wardrobe = readFileSync(new URL('../src/modules/pinoria/application/pinoria-wardrobe-service.ts',import.meta.url),'utf8');
+ assert.match(wardrobe,/SHOP_PURCHASE' acquisition_provenance,id source_reference,purchased_at acquired_at FROM pinoria_shop_purchases/);
+ assert.match(wardrobe,/UNION SELECT p.variant_id FROM pinoria_shop_purchases p/);
+ assert.match(wardrobe,/EXISTS\(SELECT 1 FROM pinoria_shop_purchases p WHERE p.student_profile_id=\? AND p.variant_id=v.id\)/);
 });
