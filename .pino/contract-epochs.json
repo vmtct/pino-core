@@ -162,7 +162,8 @@
       ]
     },
     {
-      $151,
+      "id": "auth",
+      "epoch": 51,
       "domains": [
         "PLATFORM",
         "TOPPI",
