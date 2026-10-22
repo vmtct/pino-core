@@ -55,3 +55,13 @@ test('failed atomic batch propagates failure when no receipt settled',async () =
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),(error:unknown)=>error===failure);
  assert.equal(batches,1);
 });
+test('concurrent same-key collision replays settled receipt after atomic batch rejection',async () => {
+ let reads=0, batches=0;
+ const settled={id:'purchase-race',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const db={prepare(sql:string){return {bind(){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:sql.includes('SELECT student_profile_id,offer_id,variant_id')?(++reads===1?null:settled):null};}};},batch(){batches++;return Promise.reject(new Error('UNIQUE request_key_hash'));}} as unknown as D1Database;
+ const result=await new PinoriaShopService(db,async()=>true).purchase(actor,input);
+ assert.equal(result.replayed,true);
+ assert.equal(result.purchaseId,'purchase-race');
+ assert.equal(batches,1);
+ assert.equal(reads,2);
+});
