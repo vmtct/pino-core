@@ -18,3 +18,18 @@ test('shop rejects unauthorized student before attempting database access',async
  const service=new PinoriaShopService(forbiddenDb(),async()=>false);
  await assert.rejects(service.purchase(actor,input),/PINORIA_SHOP_PERMISSION_DENIED/);
 });
+test('purchase replays matching receipt without charging again',async () => {
+ let writes=0;
+ const receipt={id:'purchase1',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,request_fingerprint:'b'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const db={prepare(sql:string){if(sql.includes('SELECT student_profile_id,offer_id,variant_id'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');},batch(){writes++;return Promise.resolve([]);}} as unknown as D1Database;
+ const service=new PinoriaShopService(db,async()=>true);
+ const result=await service.purchase(actor,input);
+ assert.equal(result.replayed,true);
+ assert.equal(result.purchaseId,'purchase1');
+ assert.equal(writes,0);
+});
+test('purchase fails conflicting replay without writing',async () => {
+ const receipt={id:'purchase1',student_profile_id:'learner',offer_id:'offer',variant_id:'variant1',price_pls:80,request_fingerprint:'c'.repeat(64),purchased_at:'2026-10-22T00:00:00.000Z'};
+ const db={prepare(sql:string){if(sql.includes('SELECT student_profile_id,offer_id,variant_id'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');}} as unknown as D1Database;
+ await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_REPLAY_CONFLICT/);
+});
