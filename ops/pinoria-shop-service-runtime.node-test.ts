@@ -93,3 +93,14 @@ test('replay is not transferable to a different actor even with same key and fin
  const db={prepare(sql:string){if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');}} as unknown as D1Database;
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_REPLAY_CONFLICT/);
 });
+test('invalid replay evidence and purchase expectations fail before DB access',async () => {
+ const service=new PinoriaShopService(forbiddenDb(),async()=>true);
+ await assert.rejects(service.purchase(actor,{...input,idempotencyKeyHash:'not-a-sha256'}),/PINORIA_SHOP_INVALID_REPLAY_EVIDENCE/);
+ await assert.rejects(service.purchase(actor,{...input,requestFingerprint:'ABC'}),/PINORIA_SHOP_INVALID_REPLAY_EVIDENCE/);
+ for (const expectedPricePls of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1]) {
+  await assert.rejects(service.purchase(actor,{...input,expectedPricePls}),/PINORIA_SHOP_INVALID_EXPECTATION/);
+ }
+ for (const expectedOfferVersion of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1]) {
+  await assert.rejects(service.purchase(actor,{...input,expectedOfferVersion}),/PINORIA_SHOP_INVALID_EXPECTATION/);
+ }
+});
