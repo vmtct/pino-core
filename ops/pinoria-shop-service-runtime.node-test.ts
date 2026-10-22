@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/require-await, @typescript-eslint/no-unnecessary-type-assertion, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- local SQLite/D1 adapter and Node test harness */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PinoriaShopService } from '../src/modules/pinoria/application/pinoria-shop-service';
