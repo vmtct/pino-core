@@ -130,10 +130,25 @@ export class PinoriaWardrobeService{
     const committed=await this.replay<LoadoutProjection>(APPLY_SCOPE,input);if(!committed)stale();return committed;
   }
   async prepareApply(context:RequestContext,input:ApplyWardrobeLoadoutInput):Promise<PreparedWardrobeLoadoutApply>{
+    return this.prepareApplyValidated(context,input,null);
+  }
+  /** Shop-only preparation: purchase INSERT must precede these statements in the SAME atomic batch. */
+  async prepareApplyForShopPurchase(context:RequestContext,input:ApplyWardrobeLoadoutInput,purchasedVariantId:VariantId):Promise<PreparedWardrobeLoadoutApply>{
+    if(!Object.values(input.slots).includes(purchasedVariantId))invalid("Purchased variant must be selected in the loadout");
+    return this.prepareApplyValidated(context,input,purchasedVariantId);
+  }
+  private async prepareApplyValidated(context:RequestContext,input:ApplyWardrobeLoadoutInput,purchasedVariantId:VariantId|null):Promise<PreparedWardrobeLoadoutApply>{
     validateReplay(input);validateSlots(input.slots);if(!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<0)invalid("expectedVersion must be a non-negative integer");
     await this.requireLearner(input.studentProfileId);const character=await this.character(input.studentProfileId);if(!character)characterRequired();
     const characterId=parseCanonicalId<"pinoria_character">(character.id),current=await this.loadoutRow(characterId),currentVersion=current?.version??0;if(currentVersion!==input.expectedVersion)stale();
-    for(const slot of PINORIA_WARDROBE_SLOTS)await this.validateSelection(input.studentProfileId,input.slots[slot],slot);
+    for(const slot of PINORIA_WARDROBE_SLOTS){
+      const variantId=input.slots[slot];
+      if(variantId&&variantId===purchasedVariantId){
+        const candidate=await this.activeVariant(variantId);
+        if(!candidate)catalogUnavailable();
+        if(canonicalWardrobeSlot(candidate.slot)!==slot)slotMismatch();
+      }else await this.validateSelection(input.studentProfileId,variantId,slot);
+    }
     const at=this.clock().toISOString(),nextVersion=currentVersion+1,result:LoadoutProjection={characterId,studentProfileId:input.studentProfileId,version:nextVersion,slots:copySlots(input.slots)};
     const before=current?(await this.loadout(characterId,input.studentProfileId)).slots:emptySlots();
     const event=createAuditEvent(context,"PINORIA_WARDROBE_LOADOUT_CHANGED","pinoria_character",characterId,{studentProfileId:input.studentProfileId,before,after:result.slots,beforeVersion:currentVersion,afterVersion:nextVersion,idempotencyKeyHash:input.idempotencyKeyHash},undefined,at);
