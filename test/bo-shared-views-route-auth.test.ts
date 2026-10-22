@@ -27,7 +27,8 @@ describe("PAP-923 public saved view server permission gates", () => {
     vi.spyOn(StaffPasswordService.prototype, "resolve").mockResolvedValue(principal as never);
     const entry = vi.spyOn(AccessService.prototype, "authorizeSurfaceEntry").mockResolvedValue(undefined);
     const authorize = vi.spyOn(AccessService.prototype, "authorize").mockImplementation((_user, permission) => {
-      if (permission === "bo.shared_view.manage") throw Object.assign(new Error("Forbidden"), { httpStatus: 403 });
+      if (permission === "bo.shared_view.manage") return Promise.reject(Object.assign(new Error("Forbidden"), { httpStatus: 403 }));
+      return Promise.resolve();
     });
     const create = vi.spyOn(PublicBoViewsService.prototype, "create");
     await expect(teamBoSharedViews(req("staff", "POST"), env, context)).rejects.toMatchObject({ httpStatus: 403 });
