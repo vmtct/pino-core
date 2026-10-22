@@ -33,3 +33,18 @@ test('purchase fails conflicting replay without writing',async () => {
  const db={prepare(sql:string){if(sql.includes('SELECT student_profile_id,offer_id,variant_id'))return {bind(){return {first:async()=>receipt};}};throw new Error('UNEXPECTED_DB_QUERY');}} as unknown as D1Database;
  await assert.rejects(new PinoriaShopService(db,async()=>true).purchase(actor,input),/PINORIA_SHOP_REPLAY_CONFLICT/);
 });
+test('successful purchase submits debit and audit together in one D1 batch',async () => {
+ const submitted:{sql:string;args:unknown[]}[][]=[];
+ const db={
+   prepare(sql:string){return {bind(...args:unknown[]){return {first:async()=>sql.includes('FROM pinoria_shop_offers')?{variant_id:'variant1',price_pls:80,version:1}:null,sql,args};}};},
+   batch(statements:{sql:string;args:unknown[]}[]){submitted.push(statements);return Promise.resolve([]);},
+ } as unknown as D1Database;
+ const result=await new PinoriaShopService(db,async()=>true).purchase(actor,input);
+ assert.equal(result.replayed,false);
+ assert.equal(result.pricePls,80);
+ assert.equal(submitted.length,1);
+ assert.equal(submitted[0]?.length,2);
+ assert.match(submitted[0]![0]!.sql,/INSERT INTO pinoria_shop_purchases/);
+ assert.match(submitted[0]![1]!.sql,/INSERT INTO audit_events/);
+ assert.equal(submitted[0]![0]!.args[4],80);
+});
