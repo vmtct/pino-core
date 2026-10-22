@@ -1,8 +1,9 @@
-import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import {PinoriaWardrobeService, type PinoriaWardrobeSlotSelection} from "./pinoria-wardrobe-service";
 
 /** Shop offer reads and ACL-fenced provisional purchase command. */
 export class PinoriaShopService {
@@ -38,6 +39,7 @@ export class PinoriaShopService {
     expectedPricePls: number;
     idempotencyKeyHash: string;
     requestFingerprint: string;
+    equip?: { expectedVersion: number; slots: PinoriaWardrobeSlotSelection };
   }) {
     if (context.actor?.actorType !== "user" || context.actor.support !== undefined) throw new Error("PINORIA_SHOP_AUTH_REQUIRED");
     // Fail closed until a trusted caller supplies and executes student-scoped ACL.
@@ -52,15 +54,17 @@ export class PinoriaShopService {
     const offer = await this.db.prepare(`SELECT variant_id,price_pls,version FROM pinoria_shop_offers WHERE id=? AND status='ACTIVE'`).bind(input.offerId).first<{variant_id:string;price_pls:number;version:number}>();
     if (!offer) throw new Error("PINORIA_SHOP_OFFER_UNAVAILABLE");
     if (offer.version !== input.expectedOfferVersion || offer.price_pls !== input.expectedPricePls) throw new Error("PINORIA_SHOP_STALE_OFFER");
+    const preparedEquip = input.equip ? await new PinoriaWardrobeService(this.db).prepareApplyForShopPurchase(context,{...input.equip,studentProfileId:input.studentProfileId,appliedByUserId:parseCanonicalId<"access_user">(context.actor.actorId),idempotencyKeyHash:input.idempotencyKeyHash,requestFingerprint:input.requestFingerprint},parseCanonicalId<"pinoria_wearable_variant">(offer.variant_id)) : null;
     const purchaseId = createCanonicalId<"pinoria_shop_purchase">();
     const at = new Date().toISOString();
     const audit = createAuditEvent(context,"PINORIA_SHOP_PURCHASED","student_profile",input.studentProfileId,{purchaseId,offerId:input.offerId,variantId:offer.variant_id,pricePls:offer.price_pls,offerVersion:offer.version},undefined,at);
     try {
       const results = await new D1AtomicWriter(this.db).commit([
         this.db.prepare(`INSERT INTO pinoria_shop_purchases(id,student_profile_id,offer_id,variant_id,price_pls,request_key_hash,request_fingerprint,purchased_at,actor_user_id) VALUES(?,?,?,?,?,?,?,?,?)`).bind(purchaseId,input.studentProfileId,input.offerId,offer.variant_id,offer.price_pls,input.idempotencyKeyHash,input.requestFingerprint,at,context.actor.actorId),
+        ...(preparedEquip?.statements ?? []),
         new AuditRepository(this.db).prepareAppend(audit),
       ]);
-      if (results.length !== 2 || results.some(result => !result.success)) throw new Error("PINORIA_SHOP_BATCH_UNCONFIRMED");
+      if (results.length !== 2 + (preparedEquip?.statements.length ?? 0) || results.some(result => !result.success)) throw new Error("PINORIA_SHOP_BATCH_UNCONFIRMED");
     } catch(error) {
       const raced = await this.db.prepare(`SELECT p.student_profile_id,p.offer_id,p.variant_id,p.price_pls,p.request_fingerprint,p.actor_user_id,p.id,p.purchased_at,o.version offer_version FROM pinoria_shop_purchases p JOIN pinoria_shop_offers o ON o.id=p.offer_id WHERE p.request_key_hash=?`).bind(input.idempotencyKeyHash).first<{student_profile_id:string;offer_id:string;variant_id:string;price_pls:number;offer_version:number;request_fingerprint:string;actor_user_id:string;id:string;purchased_at:string}>();
       if (raced) {
