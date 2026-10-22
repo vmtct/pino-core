@@ -141,3 +141,19 @@ test('successful Ward CAS and guard commit shop debit exactly once',()=>{
  assert.throws(()=>insert(db,'equipped-again','v1','o1'),/PINORIA_SHOP_OWNERSHIP_OR_VISIT_INVALID|PINORIA_SHOP_INSUFFICIENT_PLS|UNIQUE constraint failed/);
  db.close();
 });
+test('missing Ward loadout CAS target rolls back the debit and ownership',()=>{
+ const db=fixture();
+ db.exec(`CREATE TABLE pinoria_characters(id TEXT PRIMARY KEY);
+ CREATE TABLE pinoria_character_loadouts(character_id TEXT PRIMARY KEY,version INTEGER,last_command_key_hash TEXT);
+ INSERT INTO pinoria_characters VALUES('char1');`);
+ db.exec('BEGIN IMMEDIATE');
+ try {
+  insert(db,'no-loadout','v1','o1');
+  db.prepare('UPDATE pinoria_character_loadouts SET version=version+1,last_command_key_hash=? WHERE character_id=? AND version=?').run('shopkey','char1',0);
+  assert.throws(()=>db.prepare('INSERT INTO pinoria_shop_equip_guards VALUES(?,?,?,?)').run('no-loadout','char1',1,'shopkey'),/PINORIA_SHOP_EQUIP_STALE/);
+  db.exec('ROLLBACK');
+ }catch(error){if(db.isTransaction)db.exec('ROLLBACK');throw error;}
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM pinoria_shop_purchases').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM pinoria_shop_equip_guards').get().n,0);
+ db.close();
+});
