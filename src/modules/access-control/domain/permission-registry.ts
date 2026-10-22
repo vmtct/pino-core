@@ -132,6 +132,7 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.competency.award", "pinoria", "Award Pinoria competency", "Award an evidence-backed Pinoria competency credential for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.companion.feed", "pinoria", "Feed Pinoria Companion", "Consume learner-owned Fruit to feed one selected Companion within Center scope.", "mutation", "BOTH", CENTER_SCOPES),
   permission("student.profile.view", "student", "View student profile", "View the permitted student learning profile context.", "read", "BOTH", ALL_SCOPES),
+  permission("student.profile.manage", "student", "Manage student profile", "Edit canonical student display name and status with optimistic concurrency.", "mutation", "BO", ALL_SCOPES),
   permission("student.visit.view", "student", "View student visits", "Read physical Visit intervals and bounded provenance within the selected Center.", "read", "BO", CENTER_SCOPES),
   permission("student.visit.manage", "student", "Manage student visits", "Check out or correct the same canonical Visit with reason, version and audit within the selected Center.", "mutation", "BO", CENTER_SCOPES),
   permission("student.profile.manage", "student", "Manage student intake identity", "Create a canonical BO Student Intake and neutralize that exact intake lifecycle by archiving its Student, ending its intake Guardian, and conditionally retiring only the exact intake-created Parent contact when dependency guards prove it safe.", "mutation", "BO", GLOBAL_ONLY),
