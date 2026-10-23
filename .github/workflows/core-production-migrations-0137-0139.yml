@@ -138,6 +138,16 @@ jobs:
           digest="$(sha256sum "$dump" | cut -d' ' -f1)"
           echo "RECOVERY_EXPORT_SHA256=$digest" >> "$GITHUB_ENV"
           rm -f "$dump"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "CORE_PRODUCTION_MIGRATIONS_0137_0139: RECOVERY_PREFLIGHT_PASS
+
+- Core source: ${CORE_SHA}
+- Production D1: pino-core-prod
+- Time Travel recovery bookmark (pre-mutation): ${RECOVERY_BOOKMARK}
+- SQL export SHA256: ${RECOVERY_EXPORT_SHA256}
+- Temporary SQLite restore integrity and exact 0136 ledger: PASS
+- No application data or exported SQL is attached to this issue.
+
+Production migration is not yet certified completed. Any rollback requires separate explicit authorization and current-state safety assessment."
       - name: Apply reviewed exact 0137-0139 wave only
         if: steps.preflight.outputs.state == 'READY'
         env:
