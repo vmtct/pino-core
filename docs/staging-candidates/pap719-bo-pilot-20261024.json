@@ -1,0 +1,11 @@
+{
+  "candidateId": "pap719-bo-pilot-20261024",
+  "coreSha": "0d69b215a91c13080902a1ec2303a8c4f67a2f2a",
+  "migrationSetDigest": "ae8866a92127743446892e5742d4b6ce2c5b9d23b5a85feed2febe77734683f6",
+  "target": "pino-core-staging",
+  "environment": "staging",
+  "productionMutation": false,
+  "authorized": false,
+  "approvalIssue": "PAP-719",
+  "note": "DRAFT: requires independent Jira approval and GitHub variable hash before staging D1 mutation"
+}
