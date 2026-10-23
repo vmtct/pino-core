@@ -7,5 +7,5 @@
   "productionMutation": false,
   "authorized": false,
   "approvalIssue": "PAP-719",
-  "note": "DRAFT: requires independent Jira approval and GitHub variable hash before staging D1 mutation"
+  "status": "PENDING_INDEPENDENT_APPROVAL"
 }
