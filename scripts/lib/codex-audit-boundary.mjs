@@ -23,6 +23,7 @@ export const PROCESS_LAUNCH_POLICY = Object.freeze({
   "scripts/production-authority/migration-authority.node-test.mjs": { apis: ["execFileSync"], executables: ["git"] },
   "scripts/production-authority/pre-production-release-simulation.mjs": { apis: ["spawnSync"], executables: ["npx", "bash"] },
   "scripts/production-authority/release-request.node-test.mjs": { apis: ["spawnSync"], executables: ["$NODE"] },
+  "scripts/tr41-verify-sql-backup.node-test.mjs": { apis: ["spawnSync"], executables: ["python3"] },
   "scripts/production-authority/release-candidate-authority.mjs": { apis: ["spawnSync"], executables: ["git"] },
   "scripts/production-authority/release-candidate-authority.node-test.mjs": { apis: ["execFileSync"], executables: ["git"] },
   "scripts/slice-care-lib.mjs": { apis: ["execFileSync"], executables: ["gh"] },
