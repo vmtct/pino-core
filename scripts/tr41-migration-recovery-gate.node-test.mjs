@@ -33,3 +33,10 @@ test('sensitive SQL export is deleted when recovery step succeeds or fails',()=>
  assert.ok(recovery.includes(' EXIT'));
  assert.ok(recovery.indexOf('trap ') < recovery.indexOf('wrangler d1 export'));
 });
+test('recovery receipt uses values bound in the current shell step',()=>{
+ const recovery=yaml.slice(yaml.indexOf('Verify pre-migration D1 Time Travel recovery bookmark'),yaml.indexOf('Apply reviewed exact 0137-0139 wave only'));
+ assert.match(recovery,/RECOVERY_BOOKMARK="\$bookmark"/);
+ assert.match(recovery,/RECOVERY_EXPORT_SHA256="\$digest"/);
+ assert.ok(recovery.indexOf('RECOVERY_BOOKMARK="$bookmark"') < recovery.indexOf('RECOVERY_PREFLIGHT_PASS'));
+ assert.ok(recovery.indexOf('RECOVERY_EXPORT_SHA256="$digest"') < recovery.indexOf('RECOVERY_PREFLIGHT_PASS'));
+});
