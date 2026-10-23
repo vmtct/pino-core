@@ -11,6 +11,7 @@ const CENTER_ONLY = ["CENTER"] as const;
 export const PERMISSION_REGISTRY = [
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
   permission("bo.operations.view", "bo", "View BO operations", "View the Founder operational read plane across canonical Catalog and Delivery data.", "read", "BO", GLOBAL_ONLY),
+  permission("bo.shared_view.manage", "bo", "Manage shared BO table views", "Create, rename, reorder, update and delete module-wide shared Table view definitions. Requires domain read permission too.", "mutation", "BO", GLOBAL_ONLY),
   permission("content.web.view", "content", "View public web content", "View registered public-web editorial slots, drafts, and publication history.", "read", "BO", GLOBAL_ONLY),
   permission("content.web.edit", "content", "Edit public web content", "Save private drafts for source-registered public-web editorial slots.", "mutation", "BO", GLOBAL_ONLY),
   permission("content.web.publish", "content", "Publish public web content", "Publish a registered public-web editorial slot.", "mutation", "BO", GLOBAL_ONLY),
@@ -98,6 +99,8 @@ export const PERMISSION_REGISTRY = [
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.wish.draw", "pinoria", "Draw Pinoria Wish", "Commit an earned-currency Pinoria Wish draw for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
+  permission("pinoria.shop.view", "pinoria", "View Pinoria Shop offers", "View active earned-PLS shop offers for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),
+  permission("pinoria.shop.purchase", "pinoria", "Purchase Pinoria Shop item", "Spend earned PLS on an active shop offer for an authorized learner during an active Center Visit; this is separate from wardrobe management.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.view", "pinoria", "View Pinoria Wardrobe", "View learner-owned wearable variants and the current eight-slot Pinoria loadout within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.manage", "pinoria", "Manage Pinoria Wardrobe", "Apply an owned and slot-compatible Pinoria loadout for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.grant", "pinoria", "Grant Pinoria Wardrobe item", "Grant one bounded MVP wearable variant with explicit provenance for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),

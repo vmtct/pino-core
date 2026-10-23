@@ -102,10 +102,10 @@ export class PinoriaTvSpatialConfigService {
     return {id:row.id,revision:row.revision,applied:row.active_version_id===row.id,configuration:JSON.parse(row.payload_json) as unknown};
   }
   /** Read-only TV resolution. Caller owns a last-known-good cache for service outages. */
-  async active(centerId: CanonicalId<"center">): Promise<{ configuration: HouseSpatialConfiguration; appliedVersion: string; scope: string } | null> {
+  async active(centerId: CanonicalId<"center">): Promise<{ configuration: HouseSpatialConfiguration; appliedVersion: string; appliedRevision: number; scope: string } | null> {
     const read = async (scopeKey: string) => this.db.prepare(
-      "SELECT v.id,v.payload_json FROM pinoria_tv_config_heads h JOIN pinoria_tv_config_versions v ON v.id=h.active_version_id WHERE h.scope_key=? AND h.config_kind='SPATIAL'"
-    ).bind(scopeKey).first<{ id: string; payload_json: string }>();
+      "SELECT v.id,v.revision,v.payload_json FROM pinoria_tv_config_heads h JOIN pinoria_tv_config_versions v ON v.id=h.active_version_id WHERE h.scope_key=? AND h.config_kind='SPATIAL'"
+    ).bind(scopeKey).first<{ id: string; revision: number; payload_json: string }>();
     const centerKey = `CENTER:${centerId}`;
     // A corrupt/stale center override must not mask a valid published default.
     // The consumer still owns last-known-good for a transport/D1 outage.
@@ -116,7 +116,8 @@ export class PinoriaTvSpatialConfigService {
       try { payload = JSON.parse(selected.payload_json); } catch { continue; }
       const validated = validateHouseSpatialConfig(payload);
       if (!validated.valid) continue;
-      return { configuration: validated.value, appliedVersion: selected.id, scope: scopeKey };
+      if (!Number.isSafeInteger(selected.revision) || selected.revision < 1) continue;
+      return { configuration: validated.value, appliedVersion: selected.id, appliedRevision: selected.revision, scope: scopeKey };
     }
     return null;
   }

@@ -38,7 +38,7 @@ export class PinoriaTvReplayOutbox {
         AND s.status='ACTIVE' AND s.expires_at>? AND s.last_seen_at>=?
         AND s.effective_scope_type='CENTER' AND s.effective_scope_id=?
         AND d.scope_type='CENTER' AND d.runtime_type='PINORIA_HOUSE' AND d.status='ACTIVE'
-        AND device.status='ACTIVE' AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
+        AND device.status='ACTIVE' AND device.center_id=p.center_id AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
         AND NOT EXISTS(SELECT 1 FROM pinoria_tv_replay_commands pending
           WHERE pending.display_id=s.display_id AND pending.resolution='PENDING')
     `).bind(commandId,idempotencyKeyHash,requestFingerprint,now,presentationId,
@@ -124,7 +124,7 @@ export class PinoriaTvReplayOutbox {
             AND s.expires_at>? AND s.display_id=pinoria_tv_replay_commands.display_id
             AND s.device_id=pinoria_tv_replay_commands.device_id
             AND s.effective_scope_type='CENTER' AND s.effective_scope_id=pinoria_tv_replay_commands.center_id
-            AND device.status='ACTIVE'
+            AND device.status='ACTIVE' AND device.center_id=pinoria_tv_replay_commands.center_id
         AND d.status='ACTIVE' AND d.runtime_type='PINORIA_HOUSE'
             AND d.scope_type='CENTER' AND d.scope_id=pinoria_tv_replay_commands.center_id
             AND p.center_id=pinoria_tv_replay_commands.center_id
@@ -141,7 +141,7 @@ export class PinoriaTvReplayOutbox {
       WHERE r.id=? AND r.center_id=? AND r.display_id=? AND r.session_id=?
         AND r.command_revision=? AND r.resolution='ACKED'
         AND s.status='ACTIVE' AND s.expires_at>? AND s.display_id=r.display_id
-        AND s.device_id=r.device_id AND device.status='ACTIVE'
+        AND s.device_id=r.device_id AND device.status='ACTIVE' AND device.center_id=r.center_id
         AND s.effective_scope_type='CENTER'
         AND s.effective_scope_id=r.center_id
       LIMIT 1
@@ -162,7 +162,7 @@ export class PinoriaTvReplayOutbox {
         AND s.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
         AND s.display_id=r.display_id AND s.device_id=r.device_id
         AND s.effective_scope_type='CENTER' AND s.effective_scope_id=r.center_id
-        AND device.status='ACTIVE'
+        AND device.status='ACTIVE' AND device.center_id=r.center_id
         AND d.status='ACTIVE' AND d.runtime_type='PINORIA_HOUSE'
         AND d.scope_type='CENTER' AND d.scope_id=r.center_id
         AND p.center_id=r.center_id AND p.claimed_at IS NOT NULL AND p.completed_at IS NULL
