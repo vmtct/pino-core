@@ -40,3 +40,13 @@ test('recovery receipt uses values bound in the current shell step',()=>{
  assert.ok(recovery.indexOf('RECOVERY_BOOKMARK="$bookmark"') < recovery.indexOf('RECOVERY_PREFLIGHT_PASS'));
  assert.ok(recovery.indexOf('RECOVERY_EXPORT_SHA256="$digest"') < recovery.indexOf('RECOVERY_PREFLIGHT_PASS'));
 });
+test('production migration must fail closed until independently retained backup is verified',()=>{
+ const gate=yaml.indexOf('name: Require durable recovery backup before production mutation');
+ const apply=yaml.indexOf('name: Apply reviewed exact 0137-0139 wave only');
+ assert.ok(gate>0 && apply>gate,'durable backup gate must precede production mutation');
+ const step=yaml.slice(gate,apply);
+ assert.match(step,/if: steps\.preflight\.outputs\.state == 'READY'/);
+ assert.match(step,/FAIL_CLOSED/);
+ assert.match(step,/exit 1/);
+ assert.doesNotMatch(step,/continue-on-error:\s*true/);
+});
