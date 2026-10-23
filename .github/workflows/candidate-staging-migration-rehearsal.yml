@@ -61,6 +61,13 @@ jobs:
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > before.json
           starting="$(sha256sum before.json | cut -d' ' -f1)"
           start="$(jq -r '.[0].results[-1].name // "EMPTY"' before.json)"
+          # Fail closed if the isolated staging DB has no recoverable Time Travel point.
+          bookmark_response="$(curl --fail --silent --show-error --retry 2 \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/a1eb92f1-66b8-4f03-a01b-73dfec1480f4/time_travel/bookmark")"
+          printf '%s' "$bookmark_response" | jq -e '.success == true and (.result.bookmark | type == "string" and length > 0)' >/dev/null
+          bookmark_hash="$(printf '%s' "$bookmark_response" | jq -r '.result.bookmark' | sha256sum | cut -d' ' -f1)"
+          echo "Pre-mutation staging D1 Time Travel bookmark captured (SHA256: ${bookmark_hash}); token not logged"
           npx wrangler d1 migrations apply pino-core-staging --env staging --remote
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
           terminal="$(jq -r '.[0].results[-1].name // "EMPTY"' after.json)"
