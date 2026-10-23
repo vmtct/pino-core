@@ -83,7 +83,8 @@
     "verify:prod-migration-0103": "node scripts/prod-migration-0103.mjs verify-files migrations && node --test scripts/prod-migration-0103.node-test.mjs scripts/production-authority/migration-authority.node-test.mjs",
     "verify:prod-migration-0104": "node scripts/prod-migration-0104.mjs verify-files migrations && node --test scripts/prod-migration-0104.node-test.mjs scripts/production-authority/migration-authority.node-test.mjs",
     "verify:prod-migration-0105": "node scripts/prod-migration-0105.mjs verify-files migrations && node --test scripts/prod-migration-0105.node-test.mjs scripts/production-authority/migration-authority.node-test.mjs",
-    "verify:prod-migration-wave-0106-0113": "node scripts/prod-migration-wave-0106-0113.mjs verify-files migrations && node --test scripts/prod-migration-wave-0106-0113.node-test.mjs scripts/production-authority/migration-authority.node-test.mjs"
+    "verify:prod-migration-wave-0106-0113": "node scripts/prod-migration-wave-0106-0113.mjs verify-files migrations && node --test scripts/prod-migration-wave-0106-0113.node-test.mjs scripts/production-authority/migration-authority.node-test.mjs",
+    "preflight:local": "node --test scripts/local-preflight.node-test.mjs && node scripts/local-preflight.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
