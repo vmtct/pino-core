@@ -152,6 +152,14 @@ jobs:
           - No application data or exported SQL is attached to this issue.
 
           Production migration is not yet certified completed. Any rollback requires separate explicit authorization and current-state safety assessment."
+      - name: Require durable recovery backup before production mutation
+        if: steps.preflight.outputs.state == 'READY'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'FAIL_CLOSED: independently retained encrypted D1 backup and restore receipt not configured. Refusing production migration.' >&2
+          exit 1
+
       - name: Apply reviewed exact 0137-0139 wave only
         if: steps.preflight.outputs.state == 'READY'
         env:
