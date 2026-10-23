@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {canonicalLedger} from './prod-migration-wave-tr39.mjs';
 import {assessMigrationWave,TR41_FILES} from './tr41-migration-0137-0139-readiness.mjs';
-const names=fs.readdirSync(new URL('../migrations/',import.meta.url));
+const names=fs.readdirSync('migrations');
 const before=canonicalLedger('0135-0136',names,{complete:true});
 const after=before.concat(TR41_FILES.map((name,i)=>({id:before.length+i+1,name})));
 test('0136 serving baseline is held until durable backup proven',()=>{
