@@ -7,5 +7,6 @@
   "productionMutation": false,
   "authorized": false,
   "approvalIssue": "PAP-719",
-  "status": "PENDING_INDEPENDENT_APPROVAL"
+  "status": "FOUNDER_CONDITIONAL_APPROVAL_GATES_PENDING",
+  "approvalEvidence": "PAP-719#comment-15814"
 }
