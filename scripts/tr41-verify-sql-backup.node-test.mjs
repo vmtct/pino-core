@@ -4,7 +4,8 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-const verifier=new URL('./tr41-verify-sql-backup.py', import.meta.url).pathname;
+import {fileURLToPath} from 'node:url';
+const verifier=fileURLToPath(new URL('./tr41-verify-sql-backup.py', import.meta.url));
 const fixture=(head='0136_pinoria_tv_replay_commands.sql',extra='')=>`
 CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
 INSERT INTO d1_migrations (id,name) VALUES (134,'${head}');
