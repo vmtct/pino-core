@@ -133,6 +133,7 @@ jobs:
           echo "RECOVERY_BOOKMARK=$bookmark" >> "$GITHUB_ENV"
           echo 'D1 point-in-time recovery bookmark captured before any schema mutation.'
           dump="$RUNNER_TEMP/tr41-prewave.sql"
+          trap 'rm -f -- "$dump"' EXIT
           npx wrangler d1 export "$PROD_DB" --env production --remote --output "$dump"
           test -s "$dump"
           python3 scripts/tr41-verify-sql-backup.py "$dump"

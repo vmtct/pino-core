@@ -25,3 +25,11 @@ test('migration apply remains a top-level workflow step',()=>{
  assert.match(yaml,/^      - name: Apply reviewed exact 0137-0139 wave only$/m);
  assert.doesNotMatch(yaml,/^ {8,}- name: Apply reviewed exact 0137-0139 wave only$/m);
 });
+
+test('sensitive SQL export is deleted when recovery step succeeds or fails',()=>{
+ const recovery=yaml.slice(yaml.indexOf('Verify pre-migration D1 Time Travel recovery bookmark'),yaml.indexOf('Apply reviewed exact 0137-0139 wave only'));
+ assert.ok(recovery.includes('trap '));
+ assert.ok(recovery.includes('rm -f --'));
+ assert.ok(recovery.includes(' EXIT'));
+ assert.ok(recovery.indexOf('trap ') < recovery.indexOf('wrangler d1 export'));
+});
