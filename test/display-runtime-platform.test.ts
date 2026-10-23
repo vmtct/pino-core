@@ -68,6 +68,74 @@ describe("TV Platform foundation",()=>{
     expect(persisted?.token_hash).not.toBe(launched.runtimeToken);
   });
 
+  it("reads minimal active presentation status through a valid runtime session only",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id));
+    const {readTvRuntimePresentationStatus}=await import("../src/index");
+    const empty=await readTvRuntimePresentationStatus(db,launched.runtimeToken,display!.id);
+    expect(empty).toEqual({data:{activePresentationId:null}});
+    await expect(readTvRuntimePresentationStatus(db,"invalid-token",display!.id)).rejects.toMatchObject({httpStatus:403});
+    expect(JSON.stringify(empty)).not.toContain("projection");
+  });
+  it("reflects active-to-closed presentation through authorized runtime status without a new claim",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id));
+    const {readTvRuntimePresentationStatus}=await import("../src/index");
+    const {PinoriaTvPresentationService}=await import("../src/modules/pinoria/application/pinoria-tv-presentation-service");
+    const student=createCanonicalId<"student_profile">();
+    const visit=createCanonicalId<"student_visit">();
+    const presentation=createCanonicalId<"pinoria_tv_presentation_event">();
+    const at=new Date().toISOString();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'TV Status Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(student,at,at),
+      db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").bind(visit,student,canThoId,at,at,at),
+      db.prepare("INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at,claimed_at) VALUES(?,?,?,?,'EGG_HATCH',?,?,?)")
+        .bind(presentation,canThoId,student,visit,JSON.stringify({kind:"EGG_HATCH",projection:{private:"do-not-emit"}}),at,at),
+    ]);
+    expect(await readTvRuntimePresentationStatus(db,launched.runtimeToken,display!.id))
+      .toEqual({data:{activePresentationId:presentation}});
+    const projector=new PinoriaTvPresentationService(db);
+    const key="d".repeat(64),fingerprint="e".repeat(64);
+    const closed=await projector.closeWithReceipt(context(),canThoId,presentation,at,key,fingerprint);
+    expect(closed.presentationId).toBe(presentation);
+    expect(await readTvRuntimePresentationStatus(db,launched.runtimeToken,display!.id))
+      .toEqual({data:{activePresentationId:null}});
+    const receipt=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?")
+      .bind(presentation).first<{total:number}>();
+    expect(receipt?.total).toBe(1);
+  });
+  it("resolves only one authorized active TV session for replay target, never exposes token",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const row=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'")
+      .first<{id:string}>();
+    const display=parseCanonicalId<"display_definition">(row!.id);
+    // Isolate this local D1 test from prior launched display sessions.
+    await db.prepare("UPDATE display_runtime_sessions SET status='ENDED' WHERE display_id=? AND status='ACTIVE'")
+      .bind(display).run();
+    const first=await service.launch(access,founder,display);
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display))
+      .toEqual({sessionId:first.session.id,deviceId:null});
+    expect(await service.resolveUniqueActiveRuntimeTarget(otherCenterId,display)).toBeNull();
+    const second=await service.launch(access,founder,display);
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display)).toBeNull();
+    await db.prepare("UPDATE display_runtime_sessions SET status='ENDED' WHERE id=?")
+      .bind(first.session.id).run();
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display))
+      .toEqual({sessionId:second.session.id,deviceId:null});
+    // A nonexpired ACTIVE session with an old heartbeat is not a live TV target.
+    await db.prepare("UPDATE display_runtime_sessions SET last_seen_at=? WHERE id=?")
+      .bind(new Date(Date.now()-90_000).toISOString(),second.session.id).run();
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display)).toBeNull();
+    await service.runtimeContext(second.runtimeToken,display);
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display))
+      .toEqual({sessionId:second.session.id,deviceId:null});
+    await db.prepare("UPDATE display_runtime_sessions SET started_at='1999-01-01T00:00:00Z',expires_at='2000-01-01T00:00:00Z' WHERE id=?")
+      .bind(second.session.id).run();
+    expect(await service.resolveUniqueActiveRuntimeTarget(canThoId,display)).toBeNull();
+  });
+
   it("fails closed for foreign scope and expired runtime sessions",async()=>{
     const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
     const staff=await staffPrincipal("tv-foreign@pino.invalid");

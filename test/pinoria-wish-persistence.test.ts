@@ -1,9 +1,10 @@
-﻿import { env } from "cloudflare:test";
+import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
 import { FounderWishBannerService } from "../src/modules/wish/application/founder-wish-banner-service";
 import { PinoriaWishService } from "../src/modules/wish/application/pinoria-wish-service";
+import { PinoriaTvPresentationService } from "../src/modules/pinoria/application/pinoria-tv-presentation-service";
 import type { WishEntropy } from "../src/modules/wish/domain/wish-types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -266,6 +267,35 @@ describe("Pinoria Wish persistence",()=>{
     expect(outbox?.payload_json).not.toMatch(/pity|audit|balance|echo/i);
   });
 
+  it("operator WISH close atomically completes the mirrored outbox, receipt, and audit",async()=>{
+    const learner=await student("Wish Operator Close Learner");
+    await grant(learner,1,"operator-close-seed");
+    const drawn=await wish([0.99,0.99,0]).draw(context,{...input(learner,"e","f"),idempotencyKeyHash:crypto.randomUUID().replaceAll("-","").repeat(2)});
+    const outbox=await db.prepare("SELECT id,published_at,completed_at FROM pinoria_wish_outbox_events WHERE draw_id=?")
+      .bind(drawn.drawId).first<{id:string;published_at:string|null;completed_at:string|null}>();
+    expect(outbox?.published_at).toBeNull();
+    const operator=new PinoriaTvPresentationService(db,()=>new Date("2026-08-30T02:00:00.000Z"));
+    let active=await operator.claim(centerId);
+    for(let step=0;step<60&&active&&active.id!==outbox?.id;step++){
+      await operator.complete(centerId,active.id);
+      active=await operator.claim(centerId);
+    }
+    expect(active?.id).toBe(outbox?.id);
+    const closed=await operator.closeWithReceipt(context,centerId,active!.id,active!.claimedAt,"1".repeat(64),"2".repeat(64));
+    expect(closed.presentationId).toBe(active!.id);
+    expect(await operator.closeWithReceipt(context,centerId,active!.id,active!.claimedAt,"1".repeat(64),"2".repeat(64))).toEqual(closed);
+    const [tv,mirror]=await db.batch([
+      db.prepare("SELECT completed_at FROM pinoria_tv_presentation_events WHERE id=?").bind(active!.id),
+      db.prepare("SELECT completed_at,published_at FROM pinoria_wish_outbox_events WHERE id=?").bind(active!.id),
+    ]);
+    expect((tv!.results[0] as {completed_at:string}).completed_at).toBe(closed.completedAt);
+    expect((mirror!.results[0] as {completed_at:string}).completed_at).toBe(closed.completedAt);
+    expect((mirror!.results[0] as {published_at:string}).published_at).toBe(active!.claimedAt);
+    const receipts=await db.prepare("SELECT COUNT(*) AS total FROM command_receipts WHERE command_scope='pinoria.presentation.close' AND subject_id=?").bind(active!.id).first<{total:number}>();
+    expect(receipts?.total).toBe(1);
+    const audits=await db.prepare("SELECT COUNT(*) AS total FROM audit_events WHERE action='PINORIA_PRESENTATION_OPERATOR_CLOSED' AND subject_id=?").bind(centerId).first<{total:number}>();
+    expect(audits?.total).toBeGreaterThan(0);
+  });
   it("serializes concurrent draws against one Energy Seed",async()=>{
     const learner=await student("Wish Race Learner");
     await grant(learner,1,"race-seeds");

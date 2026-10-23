@@ -1,4 +1,6 @@
 import { createRequestContext } from "../../app/request-context";
+import { PublicBoViewsService } from "../../modules/bo-shared-views/application/public-view-service";
+import { publicViewModulePolicy } from "../../modules/bo-shared-views/domain/public-view-policy";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
@@ -19,6 +21,9 @@ import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchStaffCompensationTransport } from "./staff-compensation-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchPinoriaEffectCatalogTransport } from "./pinoria-effect-catalog-transport";
+import { dispatchPinoriaTvConfigTransport } from "./pinoria-tv-config-transport";
+import { dispatchPinoriaTvDialogueTransport } from "./pinoria-tv-dialogue-transport";
+import { dispatchPinoriaTvPolicyTransport } from "./pinoria-tv-policy-transport";
 import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
 import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchPinoriaOnboardingTransport } from "./pinoria-onboarding-transport";
@@ -30,7 +35,10 @@ import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exce
 import { dispatchWorkforceTimekeepingTransport } from "./workforce-timekeeping-transport";
 import { dispatchPayrollPeriodTransport } from "./payroll-period-transport";
 import { dispatchPayrollSettlementTransport } from "./payroll-settlement-transport";
+import { dispatchPayrollPeriodRollupTransport } from "./payroll-period-rollup-transport";
+import { dispatchPayrollAdjustmentTransport } from "./payroll-adjustment-transport";
 import { dispatchDailyPayrollTransport } from "./daily-payroll-transport";
+import { dispatchBoExtraTimeReview } from "./payroll-extra-time-review-transport";
 import { dispatchBoStudentVisitTransport } from "./student-visit-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
 import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transport";
@@ -122,6 +130,37 @@ async function executeBoWithPrincipal(
         subject:{userId:support.subject.userId,staffMemberId:support.subject.staffMemberId,email:support.subject.email},
       }},requestId:context.requestId};
     }
+    // PAP-924: BO service binding enforces the same module and global manage ACLs as HTTP.
+    if (path.startsWith("views/")) {
+      const pieces=path.split("/");
+      const moduleKey=pieces[1];
+      if(!moduleKey || pieces.length>4)throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
+      const policy=publicViewModulePolicy(moduleKey);
+      await access.authorizeSurfaceEntry(principal,"BO");
+      await access.authorize(principal,policy.readPermission,{});
+      const views=new PublicBoViewsService(env.DB);
+      const method=request.method.toUpperCase();
+      if(pieces.length===2&&method==="GET")return {status:200,body:{data:await views.list(moduleKey)},requestId:context.requestId};
+      await access.authorize(principal,"bo.shared_view.manage",{});
+      const actorId=principal.userId;
+      const input=request.body;
+      if(!input||typeof input!=="object"||Array.isArray(input)||JSON.stringify(input).length>35000)
+        throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid shared view body",category:"validation",httpStatus:400});
+      const body=input as Record<string,unknown>;
+      const exact=(keys:string[])=>{
+        if(Object.keys(body).some(k=>!keys.includes(k))||keys.some(k=>!(k in body)))
+          throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid shared view fields",category:"validation",httpStatus:400});
+      };
+      let data:unknown;
+      let status=200;
+      if(pieces.length===2&&method==="POST") {exact(["name","config"]);data=await views.create(moduleKey,actorId,{name:body.name,config:body.config});status=201;}
+      else if(pieces.length===3&&pieces[2]==="reorder"&&method==="PUT") {exact(["positions"]);data=await views.reorder(moduleKey,actorId,body.positions);}
+      else if(pieces.length===3&&method==="PATCH") {exact(["config","expectedVersion"]);data=await views.update(moduleKey,pieces[2]!,actorId,{config:body.config,expectedVersion:body.expectedVersion});}
+      else if(pieces.length===3&&method==="DELETE") {exact(["expectedVersion"]);await views.remove(moduleKey,pieces[2]!,actorId,body.expectedVersion);data={id:pieces[2],deleted:true};}
+      else if(pieces.length===4&&pieces[3]==="rename"&&method==="PATCH") {exact(["name","expectedVersion"]);data=await views.rename(moduleKey,pieces[2]!,actorId,{name:body.name,expectedVersion:body.expectedVersion});}
+      else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
+      return {status,body:{data},requestId:context.requestId};
+    }
     const bootstrap=await dispatchDeliveryBootstrapRead(env,access,principal,request);
     if(bootstrap)return{status:bootstrap.status,body:bootstrap.body,requestId:context.requestId};
     const compensation=await dispatchStaffCompensationTransport(env,actorContext,access,principal,request);
@@ -142,6 +181,12 @@ async function executeBoWithPrincipal(
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
     if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
+    const tvConfig=await dispatchPinoriaTvConfigTransport(env,actorContext,access,principal,request);
+    if(tvConfig)return{status:tvConfig.status,body:tvConfig.body,requestId:context.requestId};
+    const tvDialogue=await dispatchPinoriaTvDialogueTransport(env,actorContext,access,principal,request);
+    if(tvDialogue)return{status:tvDialogue.status,body:tvDialogue.body,requestId:context.requestId};
+    const tvPolicy=await dispatchPinoriaTvPolicyTransport(env,actorContext,access,principal,request);
+    if(tvPolicy)return{status:tvPolicy.status,body:tvPolicy.body,requestId:context.requestId};
     const effectCatalog=await dispatchPinoriaEffectCatalogTransport(access,principal,request);
     if(effectCatalog)return{status:effectCatalog.status,body:effectCatalog.body,requestId:context.requestId};
     const wardCatalog=await dispatchPinoriaWardCatalogTransport(env,actorContext,access,principal,request);
@@ -162,8 +207,14 @@ async function executeBoWithPrincipal(
     if(studentVisits)return{status:studentVisits.status,body:studentVisits.body,requestId:context.requestId};
     const dutyException=await dispatchBoWorkforceDutyExceptionTransport(env,actorContext,access,principal,request);
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
+    const extraTimeReview=await dispatchBoExtraTimeReview(env,actorContext,access,principal,request);
+    if(extraTimeReview)return{status:extraTimeReview.status,body:extraTimeReview.body,requestId:context.requestId};
     const dailyPayroll=await dispatchDailyPayrollTransport(env,actorContext,access,principal,request);
     if(dailyPayroll)return{status:dailyPayroll.status,body:dailyPayroll.body,requestId:context.requestId};
+    const payrollAdjustment=await dispatchPayrollAdjustmentTransport(env,actorContext,access,principal,request);
+    if(payrollAdjustment)return{status:payrollAdjustment.status,body:payrollAdjustment.body,requestId:context.requestId};
+    const payrollRollup=await dispatchPayrollPeriodRollupTransport(env,actorContext,access,principal,request);
+    if(payrollRollup)return{status:payrollRollup.status,body:payrollRollup.body,requestId:context.requestId};
     const payrollSettlement=await dispatchPayrollSettlementTransport(env,actorContext,access,principal,request);
     if(payrollSettlement)return{status:payrollSettlement.status,body:payrollSettlement.body,requestId:context.requestId};
     const payrollPeriod=await dispatchPayrollPeriodTransport(env,actorContext,access,principal,request);

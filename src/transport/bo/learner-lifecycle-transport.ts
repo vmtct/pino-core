@@ -68,6 +68,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const companionFeedMatch=/^students\/([0-9a-f-]{36})\/pinoria\/companions\/([0-9a-f-]{36})\/feed$/.exec(path);
   if(method==="POST"&&companionFeedMatch){const studentId=id<"student_profile">(companionFeedMatch[1]!),companionId=id<"pinoria_companion">(companionFeedMatch[2]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const actions=new StudentPinoriaActionService(db),feedContext=await actions.feedContext(studentId);await authorize(access,principal,"pinoria.companion.feed",{centerId:feedContext.centerId});const replay=await replayEvidence(request,body);return created(await actions.feed(context,{...replay,studentProfileId:studentId,companionId,centerId:feedContext.centerId}));}
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="PATCH"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!);await authorize(access,principal,"student.profile.manage",{});return ok(await students.update(context,studentId,{displayName:string(body.displayName),status:studentStatus(body.status),expectedVersion:integer(body.expectedVersion,1)}));}
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
   if(method==="GET"&&path==="subscriptions"){
@@ -185,3 +186,5 @@ async function sha256(value:string){const digest=await crypto.subtle.digest("SHA
 function required<T>(value:T|null,subject:string):Promise<T>{if(value===null)notFound(subject);return Promise.resolve(value);}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function notFound(subject:string):never{throw new DomainError({code:ErrorCode.NotFound,message:`${subject} was not found`,category:"not_found",httpStatus:404});}
+
+function studentStatus(value:unknown):"ACTIVE"|"INACTIVE"|"ARCHIVED"{if(value!=="ACTIVE"&&value!=="INACTIVE"&&value!=="ARCHIVED")invalid("Invalid student status");return value;}

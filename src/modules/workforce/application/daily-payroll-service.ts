@@ -88,6 +88,19 @@ export class DailyPayrollService {
     return row;
   }
 
+  /** PAP-809: narrow canonical daily projection for the linked StaffMember only. */
+  async getForOwnIncome(principal:AccessPrincipal,centerId:CenterId,
+    workDate:string):Promise<DailyPayrollRow>{
+    const staffId=principal.staffMemberId;
+    if(!staffId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+      message:"Linked StaffMember required",category:"forbidden",httpStatus:403});
+    await this.access.authorize(principal,"payroll.income.view_own",
+      {centerId,targetStaffMemberId:staffId});
+    if(!isDate(workDate))invalid();
+    await this.requireSource(centerId,staffId,workDate);
+    return this.project(centerId,staffId,workDate);
+  }
+
   async override(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
     staffId:StaffId,workDate:string,raw:DailyOverrideInput,idempotencyKey:string):Promise<DailyPayrollRow>{
     await this.authorize(principal,centerId,true);

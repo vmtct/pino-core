@@ -11,6 +11,10 @@ import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-s
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaTvReplayOutbox} from "./modules/pinoria/application/pinoria-tv-replay-outbox";
+import {PinoriaTvSpatialConfigService} from "./modules/pinoria/application/pinoria-tv-spatial-config-service";
+import {PinoriaTvSocialDialogueConfigService} from "./modules/pinoria/application/pinoria-tv-social-dialogue-config-service";
+import {PinoriaTvProjectionPolicyService} from "./modules/pinoria/application/pinoria-tv-projection-policy-service";
 import {PinoriaOnboardingService} from "./modules/pinoria/application/pinoria-onboarding-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { DomainError } from "./platform/errors/domain-error";
@@ -36,6 +40,7 @@ import { prepareActiveStaffMemberCommitGuard, requireActiveStaffMember } from ".
 import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
 import { AiDataSnapshotService, type AiDataSnapshotRequest } from "./modules/ai-data/application/ai-data-snapshot-service";
 import { DisplayPlatformService } from "./modules/display/application/display-platform-service";
+import { bindTvRuntimeObservation } from "./modules/display/domain/tv-runtime-observation";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -208,8 +213,48 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   async logout(token:string){await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(token);return {revoked:true};}
 }
 
+/** A scoped TV status read. Reuses the session/device authorization of every runtime action. */
+export async function readTvRuntimePresentationStatus(db:D1Database,token:string,displayId:string){
+  const ctx=await new DisplayPlatformService(db).runtimeContext(token,displayId);
+  if(ctx.display.runtimeType!=="PINORIA_HOUSE"||ctx.display.scopeType!=="CENTER"||!ctx.display.scopeId){
+    throw new DomainError({code:ErrorCode.InvalidInput,message:"TV runtime is not a Center Pinoria House",category:"validation",httpStatus:400});
+  }
+  const centerId=parseCanonicalId<"center">(ctx.display.scopeId);
+  const activePresentationId=await new PinoriaTvPresentationService(db).activePresentationId(centerId);
+  return{data:{activePresentationId}};
+}
 export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
+  /** PAP-659 authenticated session-bound diagnostic intake; never claim playback ACK. */
+  async validateRuntimeObservation(token:string,displayId:string,report:unknown){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    const valid=bindTvRuntimeObservation(report,{sessionId:ctx.sessionId,displayId,deviceId:ctx.deviceId});
+    if(!valid) throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid TV runtime observation",category:"validation",httpStatus:400});
+    const centerId=this.pinoriaCenter(ctx);
+    const receivedAt=new Date().toISOString();
+    await this.env.DB.prepare(`
+      INSERT INTO pinoria_tv_runtime_observations
+        (session_id,center_id,display_id,device_id,build_digest,applied_config_revision,asset_status,received_at)
+      VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(session_id) DO UPDATE SET
+        build_digest=excluded.build_digest,
+        applied_config_revision=excluded.applied_config_revision,
+        asset_status=excluded.asset_status,
+        received_at=excluded.received_at
+    `).bind(ctx.sessionId,centerId,displayId,ctx.deviceId,valid.buildDigest,valid.appliedConfigRevision,valid.assetStatus,receivedAt).run();
+    return {data:{valid:true,persisted:true,receivedAt,rendererAcknowledged:false}};
+  });}  async projectionPolicy(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return {data:await new PinoriaTvProjectionPolicyService(this.env.DB).active(this.pinoriaCenter(ctx))};
+  });}
+  async spatialConfig(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return {data:await new PinoriaTvSpatialConfigService(this.env.DB).active(this.pinoriaCenter(ctx))};
+  });}
+  async socialDialogueConfig(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return {data:await new PinoriaTvSocialDialogueConfigService(this.env.DB).active(this.pinoriaCenter(ctx))};
+  });}
   async snapshot(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     const centerId=this.pinoriaCenter(ctx);
@@ -230,6 +275,42 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async claimPresentation(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return{data:await new PinoriaTvPresentationService(this.env.DB).claim(this.pinoriaCenter(ctx))};
+  });}
+  /** Session-scoped read: never claims, completes or exposes projections/queue. */
+  async presentationStatus(token:string,displayId:string){return this.guard(
+    ()=>readTvRuntimePresentationStatus(this.env.DB,token,displayId),
+  );}
+  /** Session-authenticated replay command read: metadata only, never mutates the queue. */
+  async pendingReplay(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    const centerId=this.pinoriaCenter(ctx);
+    const pending=await new PinoriaTvReplayOutbox(this.env.DB).pendingForRuntime(centerId,displayId,ctx.sessionId);
+    return{data:{pending}};
+  });}
+  /** Replay projection read for the exact authenticated TV session and pending command.
+   * Never claims, republishes, completes or mutates the domain event.
+   */
+  async replayProjection(token:string,displayId:string,commandId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    const centerId=this.pinoriaCenter(ctx);
+    const command=await new PinoriaTvReplayOutbox(this.env.DB).pendingForRuntime(centerId,displayId,ctx.sessionId);
+    if(!command||command.id!==commandId){
+      throw new DomainError({code:ErrorCode.Conflict,message:"No replay instruction for this runtime session",category:"conflict",httpStatus:409});
+    }
+    const projection=await new PinoriaTvPresentationService(this.env.DB).snapshotForReplay(centerId,command.presentationId);
+    return{data:{commandId:command.id,revision:command.revision,presentation:projection}};
+  });}
+  /** Authenticated TV replay ACK. Only the matching active runtime may resolve its pending command. */
+  async acknowledgeReplay(token:string,displayId:string,commandId:string,revision:number){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    const centerId=this.pinoriaCenter(ctx);
+    const acknowledged=await new PinoriaTvReplayOutbox(this.env.DB).acknowledgeForRuntime(
+      centerId,displayId,ctx.sessionId,commandId,revision,
+    );
+    if(!acknowledged){
+      throw new DomainError({code:ErrorCode.Conflict,message:"Replay command was not pending for this runtime session",category:"conflict",httpStatus:409});
+    }
+    return{data:{acknowledged:true,commandId,revision}};
   });}
   async completePresentation(token:string,displayId:string,presentationId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
@@ -256,6 +337,8 @@ export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
   async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async presenceEvents(centerId:string,after:number,limit?:number){return new PinoriaPresenceService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
+  /** Internal RPC only; callers must independently enforce operator ACL/audit before exposing inspection. */
+  async inspectPresentation(centerId:string){return new PinoriaTvPresentationService(this.env.DB).inspect(parseCanonicalId<"center">(centerId));}
   async claimPresentation(centerId:string){return new PinoriaTvPresentationService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}
   async completePresentation(centerId:string,presentationId:string){return new PinoriaTvPresentationService(this.env.DB).complete(parseCanonicalId<"center">(centerId),presentationId);}
   async claimWishReveal(centerId:string){return new PinoriaWishTvRevealService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}

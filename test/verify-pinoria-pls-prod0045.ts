@@ -19,6 +19,8 @@ assert.equal(migrationNames.at(-1), "0045_syllabus_delivery_window_authority.sql
 const sqlite = new DatabaseSync(":memory:");
 sqlite.exec("PRAGMA foreign_keys = ON");
 for (const name of migrationNames) sqlite.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+// Historic migration-0045 fixture predates Shop; emulate its empty purchase projection.
+sqlite.exec("CREATE TABLE pinoria_shop_purchases(student_profile_id TEXT NOT NULL, price_pls INTEGER NOT NULL)");
 
 for (const absent of ["pinoria_resource_wallets", "pinoria_pls_wallets", "pinoria_pls_ledger"]) {
   assert.equal(Number((sqlite.prepare("SELECT count(*) total FROM sqlite_master WHERE type='table' AND name=?").get(absent) as {total:number}).total), 0);

@@ -10,6 +10,7 @@ import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canon
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { DailyPayrollService, type DailyPayrollRow } from "./daily-payroll-service";
 import { PayrollPeriodService } from "./payroll-period-service";
+import { PayrollAdjustmentService, type PayrollAdjustment } from "./payroll-adjustment-service";
 import { isCalendarDate } from "../domain/payroll-period";
 
 type StaffId = CanonicalId<"staff_member">;
@@ -36,10 +37,18 @@ export interface SettlementDay {
   // never copied into generic Staff listings or public audit payloads.
   source:DailyPayrollRow["source"];base:DailyPayrollRow["base"];override:DailyPayrollRow["override"];
 }
+export interface ApprovedExtraTimeSnapshot {
+  id:string;requestId:string;workDate:string;decision:"APPROVED"|"REJECTED";
+  approvedStartAt:string|null;approvedEndAt:string|null;approvedMinutes:number|null;
+  hourlyRateMinor:number|null;rateEntryId:string|null;rateVersion:number|null;
+  amountMinor:number|null;sourceFingerprint:string|null;reviewedAt:string;
+}
 export interface SettlementPreview {
   centerId:CenterId;periodId:PeriodId;periodVersion:number;
   periodStartDate:string;periodEndDate:string;staffMemberId:StaffId;
-  days:SettlementDay[];amountMinor:number;warnings:string[];sourceFingerprint:string;
+  days:SettlementDay[];adjustments:PayrollAdjustment[];adjustmentsMinor:number;
+  extraTimeDecisions:ApprovedExtraTimeSnapshot[];extraTimeMinor:number;
+  amountMinor:number;warnings:string[];sourceFingerprint:string;
 }
 export interface Settlement {
   id:SettlementId;periodId:PeriodId;centerId:CenterId;staffMemberId:StaffId;
@@ -82,7 +91,39 @@ export class PayrollSettlementService {
     ).bind(centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate).all<{work_date:string}>();
-    if(!sources.results.length)conflict("PAYROLL_SETTLEMENT_NO_SOURCE");
+    const adjustmentLedger=await new PayrollAdjustmentService(this.db,this.access,this.clock)
+      .list(principal,centerId,periodId,staffId);
+    // PAP-803 decisions are immutable and distinct from base daily payroll.
+    // Include rejected decisions in the fingerprint, but not payable totals.
+    const decisions=await this.db.prepare(
+      "SELECT id,request_id,work_date,decision,approved_start_at,approved_end_at,"+
+      "approved_minutes,hourly_rate_minor,rate_entry_id,rate_version,amount_minor,"+
+      "source_fingerprint,reviewed_at FROM payroll_extra_time_decisions"+
+      " WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
+      " ORDER BY work_date,id"
+    ).bind(centerId,staffId,period.startDate,period.endDate).all<{
+      id:string;request_id:string;work_date:string;decision:"APPROVED"|"REJECTED";
+      approved_start_at:string|null;approved_end_at:string|null;approved_minutes:number|null;
+      hourly_rate_minor:number|null;rate_entry_id:string|null;rate_version:number|null;
+      amount_minor:number|null;source_fingerprint:string|null;reviewed_at:string;
+    }>();
+    const extraTimeDecisions:ApprovedExtraTimeSnapshot[]=decisions.results.map(d=>({
+      id:d.id,requestId:d.request_id,workDate:d.work_date,decision:d.decision,
+      approvedStartAt:d.approved_start_at,approvedEndAt:d.approved_end_at,
+      approvedMinutes:d.approved_minutes,hourlyRateMinor:d.hourly_rate_minor,
+      rateEntryId:d.rate_entry_id,rateVersion:d.rate_version,amountMinor:d.amount_minor,
+      sourceFingerprint:d.source_fingerprint,reviewedAt:d.reviewed_at,
+    }));
+    let extraTimeMinor=0;
+    for(const decision of extraTimeDecisions) if(decision.decision==="APPROVED"){
+      if(decision.amountMinor===null||!Number.isSafeInteger(decision.amountMinor)||
+        decision.amountMinor<0)conflict("PAYROLL_EXTRA_DECISION_INVALID_AMOUNT");
+      extraTimeMinor+=decision.amountMinor;
+      if(!Number.isSafeInteger(extraTimeMinor)||extraTimeMinor>MAX_AMOUNT)
+        conflict("PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW");
+    }
+    if(!sources.results.length&&!adjustmentLedger.adjustments.length&&!extraTimeDecisions.length)
+      conflict("PAYROLL_SETTLEMENT_NO_SOURCE");
     const daily=new DailyPayrollService(this.db,this.access,this.clock);
     const days:SettlementDay[]=[],warnings:string[]=[];
     let total=0;
@@ -101,19 +142,26 @@ export class PayrollSettlementService {
         sourceFingerprint:entry.sourceFingerprint,overrideVersion:entry.overrideVersion,
         overrideStale:entry.overrideStale,source:entry.source,base:entry.base,override:entry.override});
     }
-    // PAP-802 requests are only PENDING/WITHDRAWN until PAP-803 decision ledger ships.
-    // Never silently finalize a Staff with outstanding requested intervals: include each
-    // pending day/count in the fingerprint and require exact explicit acknowledgement.
+    // Only undecided PAP-802 requests remain pending after PAP-803 approval/rejection.
+    // Fingerprint unresolved requests and require explicit acknowledgement; decided
+    // intervals are already captured in the immutable decision ledger above.
     const pending=await this.db.prepare(
       "SELECT work_date,count(*) pending_count FROM payroll_extra_time_requests"+
       " WHERE center_id=? AND staff_member_id=? AND status='PENDING'"+
-      " AND work_date BETWEEN ? AND ? GROUP BY work_date ORDER BY work_date"
+      " AND work_date BETWEEN ? AND ? AND NOT EXISTS ("+
+      " SELECT 1 FROM payroll_extra_time_decisions d WHERE d.request_id=payroll_extra_time_requests.id)"+
+      " GROUP BY work_date ORDER BY work_date"
     ).bind(centerId,staffId,period.startDate,period.endDate)
       .all<{work_date:string;pending_count:number}>();
     for(const request of pending.results)
       warnings.push("EXTRA_TIME_PENDING:"+request.work_date+":"+request.pending_count);
+    const amountMinor=total+adjustmentLedger.totalMinor+extraTimeMinor;
+    if(!Number.isSafeInteger(amountMinor)||amountMinor<0||amountMinor>MAX_AMOUNT)
+      conflict("PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW");
     const core={centerId,periodId,periodVersion:period.version,periodStartDate:period.startDate,
-      periodEndDate:period.endDate,staffMemberId:staffId,days,amountMinor:total,
+      periodEndDate:period.endDate,staffMemberId:staffId,days,
+      adjustments:adjustmentLedger.adjustments,adjustmentsMinor:adjustmentLedger.totalMinor,
+      extraTimeDecisions,extraTimeMinor,amountMinor,
       warnings:[...new Set(warnings)].sort()};
     const sourceFingerprint=await sha256(JSON.stringify(core));
     return {...core,sourceFingerprint};
@@ -236,8 +284,10 @@ export class PayrollSettlementService {
       "SELECT staff_member_id FROM workforce_shift_assignments WHERE center_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT staff_member_id FROM workforce_timekeeping_sessions WHERE center_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT staff_member_id FROM payroll_daily_override_events WHERE center_id=? AND work_date BETWEEN ? AND ?"+
+      " UNION SELECT staff_member_id FROM payroll_period_staff_adjustments WHERE center_id=? AND period_id=?"+
       ")").bind(centerId,period.startDate,period.endDate,
-        centerId,period.startDate,period.endDate,centerId,period.startDate,period.endDate)
+        centerId,period.startDate,period.endDate,centerId,period.startDate,period.endDate,
+        centerId,periodId)
       .first<{n:number}>();
     const settlements=rows.results.map(project);
     const count=settlements.length,paid=settlements.filter(x=>x.status==="PAID").length,eligibleCount=eligible?.n??0;

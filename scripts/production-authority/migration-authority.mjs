@@ -16,6 +16,48 @@ function blob(repoRoot,sha,path){
   const out=git(repoRoot,['rev-parse',sha+':'+path],{allowFailure:true});
   return out&&/^[0-9a-f]{40,64}$/.test(out)?out:null;
 }
+
+// PAP-830: allow only three demonstrably migration-inert package script changes that
+// occurred after the 2026-10-16 effective 0104-0113 D1 receipts. The complete
+// dependency tree, every other npm script, and all SQL/workflow/helper blobs remain
+// identity-checked. Any further package drift fails closed.
+const HISTORICAL_PACKAGE_WORKFLOWS=new Set([
+  'core-production-migration-0104.yml',
+  'core-production-migration-0105.yml',
+  'core-production-migrations-0106-0113.yml'
+]);
+const METADATA_TEST_OLD='verify-pr-feature-metadata.node-test.mjs';
+const METADATA_TEST_NEW='verify-pr-jira-key.node-test.mjs';
+const PORTABILITY_APPEND=' && node --test ops/pap665-replay-command-migration.node-test.mjs && node --import tsx --test ops/pap665-replay-sqlite-integration.node-test.ts';
+export function verifyHistoricalMigrationPackageEquivalence(before,after){
+  if(!before||!after||typeof before!=='object'||typeof after!=='object'
+    ||Array.isArray(before)||Array.isArray(after)
+    ||!before.scripts||!after.scripts
+    ||typeof before.scripts!=='object'||typeof after.scripts!=='object')return false;
+  const a=JSON.parse(JSON.stringify(before)),b=JSON.parse(JSON.stringify(after));
+  const metadata=['verify:feature-contracts','test:delivery-governance'];
+  for(const key of metadata){
+    if(typeof a.scripts[key]!=='string'||typeof b.scripts[key]!=='string')return false;
+    if(a.scripts[key]!==b.scripts[key] &&
+      b.scripts[key]!==a.scripts[key].replace(METADATA_TEST_OLD,METADATA_TEST_NEW))return false;
+    delete a.scripts[key];delete b.scripts[key];
+  }
+  const key='verify:migrations:portable';
+  if(typeof a.scripts[key]!=='string'||typeof b.scripts[key]!=='string')return false;
+  if(a.scripts[key]!==b.scripts[key] &&
+    !(a.scripts[key]==='node scripts/verify-migration-portability.mjs'
+      && b.scripts[key]===a.scripts[key]+PORTABILITY_APPEND))return false;
+  delete a.scripts[key];delete b.scripts[key];
+  return JSON.stringify(a)===JSON.stringify(b);
+}
+function proveHistoricPackageSemanticMatch({repoRoot,proofSha,candidate,workflow}){
+  if(!HISTORICAL_PACKAGE_WORKFLOWS.has(workflow))return false;
+  const oldSource=git(repoRoot,['show',proofSha+':package.json'],{allowFailure:true});
+  const newSource=git(repoRoot,['show',candidate+':package.json'],{allowFailure:true});
+  if(!oldSource||!newSource)return false;
+  try{return verifyHistoricalMigrationPackageEquivalence(JSON.parse(oldSource),JSON.parse(newSource));}
+  catch{return false;}
+}
 const MIGRATION_CLOSURES={
   'core-production-migrations-0081-0085.yml':['.github/workflows/core-production-migrations-0081-0085.yml','wrangler.jsonc','scripts/prod-migration-wave-0081-0085.mjs','migrations/0081_delivery_house_shared_syllabus_binding.sql','migrations/0082_workforce_unscheduled_checkin_exception.sql','migrations/0083_workforce_timekeeping_corrections.sql','migrations/0084_pinoria_ward_learner_f2.sql','migrations/0085_pinoria_ward_session_f3.sql'],
   'core-production-migrations-0086-0087.yml':['.github/workflows/core-production-migrations-0086-0087.yml','wrangler.jsonc','scripts/prod-migration-wave-0086-0087.mjs','migrations/0086_pinoria_self_identity.sql','migrations/0087_pinoria_unified_presence.sql'],
@@ -34,6 +76,9 @@ const MIGRATION_CLOSURES={
   'core-production-migration-0104.yml':['.github/workflows/core-production-migration-0104.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0104.mjs','scripts/prod-migration-0094.mjs','scripts/prod-migration-0093.mjs','migrations/0104_pancake_conversation_deep_link.sql','migrations/0094_pancake_external_identity_foundation.sql','migrations/0093_term_week_workforce_containment_guard.sql'],
   'core-production-migration-0105.yml':['.github/workflows/core-production-migration-0105.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0105.mjs','migrations/0105_specialty_path_archive_fence.sql'],
   'core-production-migrations-0106-0113.yml':['.github/workflows/core-production-migrations-0106-0113.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0105.mjs','scripts/prod-migration-wave-0106-0113.mjs','migrations/0106_workforce_running_class_operational_responsibility.sql','migrations/0107_workforce_shift_assignment_coverage.sql','migrations/0108_workforce_staff_duty_space_instances.sql','migrations/0109_workforce_legacy_teacher_responsibility_bridge.sql','migrations/0110_pinoria_world_definition_permissiveness.sql','migrations/0111_pancake_operator_config_permissiveness.sql','migrations/0112_specialty_effect_path_archive_decoupling.sql','migrations/0113_specialty_definition_path_archive_decoupling.sql'],
+  'core-production-migrations-0114-0123.yml':[".github/workflows/core-production-migrations-0114-0123.yml","wrangler.jsonc","package.json","scripts/assert-live-issue-authority.sh","scripts/prod-migration-wave-tr39.mjs","migrations/0114_ai_data_apply_attempt_provenance.sql","migrations/0115_pinoria_accessory_loadout_f1.sql","migrations/0116_workforce_shift_leader.sql","migrations/0117_learning_mission_catalog_greenfield.sql","migrations/0118_workforce_timekeeping_presence_truth.sql","migrations/0119_subscription_deferred_activation_contract_end.sql","migrations/0120_workforce_staff_compensation_history.sql","migrations/0121_workforce_duty_definition_registry.sql","migrations/0122_workforce_duty_target_identity.sql","migrations/0123_classroom_roster_inclusions.sql"],
+  'core-production-migrations-0124-0133.yml':[".github/workflows/core-production-migrations-0124-0133.yml","wrangler.jsonc","package.json","scripts/assert-live-issue-authority.sh","scripts/prod-migration-wave-tr39.mjs","migrations/0124_payroll_manual_periods.sql","migrations/0125_sessionfree_classroom_booking_requests.sql","migrations/0126_payroll_daily_override_events.sql","migrations/0127_payroll_staff_settlements.sql","migrations/0128_payroll_extra_time_requests.sql","migrations/0129_payroll_extra_time_decisions.sql","migrations/0132_payroll_staff_adjustments.sql","migrations/0133_payroll_extra_decision_settlement_guard.sql"],
+  'core-production-migrations-0135-0136.yml':[".github/workflows/core-production-migrations-0135-0136.yml","wrangler.jsonc","package.json","scripts/assert-live-issue-authority.sh","scripts/prod-migration-wave-tr39.mjs","migrations/0135_pinoria_tv_config_authority.sql","migrations/0136_pinoria_tv_replay_commands.sql"],
 };
 export function deriveMigrationClosurePaths({workflow}){
   const paths=MIGRATION_CLOSURES[workflow];
@@ -47,13 +92,19 @@ export function proveLineageCompatibility({repoRoot,proofSha,candidate,workflow}
   if(ancestor.status===1)return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
   if(ancestor.status!==0)fail('Cannot establish migration authority ancestry: '+String(ancestor.stderr||ancestor.stdout||'git merge-base failed').trim());
   const closurePaths=deriveMigrationClosurePaths({repoRoot,candidate,workflow});
-  const changedPaths=[];
+  const changedPaths=[],semanticallyEquivalentPaths=[];
   for(const path of closurePaths){
     const proofBlob=blob(repoRoot,proofSha,path);
     const candidateBlob=blob(repoRoot,candidate,path);
-    if(!proofBlob||!candidateBlob||proofBlob!==candidateBlob)changedPaths.push(path);
+    if(proofBlob&&candidateBlob&&proofBlob===candidateBlob)continue;
+    if(proofBlob&&candidateBlob&&path==='package.json'
+      &&proveHistoricPackageSemanticMatch({repoRoot,proofSha,candidate,workflow})){
+      semanticallyEquivalentPaths.push(path);
+      continue;
+    }
+    changedPaths.push(path);
   }
-  return{isAncestor:true,closureUnchanged:changedPaths.length===0,closurePaths,changedPaths};
+  return{isAncestor:true,closureUnchanged:changedPaths.length===0,closurePaths,changedPaths,semanticallyEquivalentPaths};
 }
 export function buildLineageMap({repoRoot,candidate,workflow,runs,effectiveRunIds=[]}){
   const effective=new Set((effectiveRunIds??[]).map(Number));

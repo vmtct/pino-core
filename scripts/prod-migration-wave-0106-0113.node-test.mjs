@@ -76,3 +76,6 @@ test('schema verifier accepts expected terminal shape and fails closed on drift'
   assert.throws(()=>verifySchema([{results:[...rows,{name:REMOVED_TRIGGER_NAMES[0],type:'trigger',sql:'CREATE TRIGGER stale'}]}]),/still present/);
   assert.throws(()=>verifySchema([{results:rows.filter(r=>r.name!==PRESERVED_TRIGGER_NAMES[0])}]),/safety trigger missing/);
 });
+
+// TR-39 new production waves stay under existing locked migration verification without modifying package.json (legacy authority closure).
+import './prod-migration-wave-tr39.node-test.mjs';

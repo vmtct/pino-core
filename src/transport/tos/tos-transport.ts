@@ -4,6 +4,10 @@ import {preflightAccessRuntime} from "../../modules/access-control/application/a
 
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
+import {PinoriaTvPresentationService} from "../../modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaTvReplayOutbox} from "../../modules/pinoria/application/pinoria-tv-replay-outbox";
+import {createAuditEvent} from "../../platform/audit/audit-factory";
+import {AuditRepository} from "../../platform/audit/audit-repository";
 import {PinoriaOnboardingService} from "../../modules/pinoria/application/pinoria-onboarding-service";
 import {PinoriaActivityRuntimeService} from "../../modules/pinoria/application/pinoria-activity-runtime-service";
 import {PinoriaCompanionHatchService} from "../../modules/pinoria/application/pinoria-companion-hatch-service";
@@ -11,6 +15,8 @@ import {PinoriaCompanionRitualService} from "../../modules/pinoria/application/p
 import {PinoriaCompanionReadinessService} from "../../modules/pinoria/application/pinoria-companion-readiness-service";
 import {PinoriaLearningEvidenceProvider} from "../../modules/participation/application/pinoria-learning-evidence-provider";
 import {PINORIA_WARDROBE_SLOTS,PinoriaWardrobeService,type PinoriaWardrobeSlot} from "../../modules/pinoria/application/pinoria-wardrobe-service";
+import {PinoriaShopService} from "../../modules/pinoria/application/pinoria-shop-service";
+import {PinoriaPlsLedgerService} from "../../modules/pinoria/application/pinoria-pls-ledger-service";
 import {PinoriaWardSessionService} from "../../modules/pinoria/application/pinoria-ward-session-service";
 import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
 import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
@@ -22,6 +28,7 @@ import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of
 import {dispatchTosMissionRead} from "./learning-mission-transport";
 import {dispatchTosPathDiaryTransport} from "./path-diary-transport";
 import {dispatchTosExtraTimeRequest} from "./payroll-extra-time-transport";
+import {dispatchTosIncomeRequest} from "./payroll-income-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
@@ -65,6 +72,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
     const pathDiary=await dispatchTosPathDiaryTransport(env,operatorContext,access,principal,request);
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
+    const ownIncome=await dispatchTosIncomeRequest(env,access,principal,request);
+    if(ownIncome)return{status:ownIncome.status,body:ownIncome.body,requestId:context.requestId};
     const extraTime=await dispatchTosExtraTimeRequest(env,operatorContext,access,principal,request);
     if(extraTime)return{status:extraTime.status,body:extraTime.body,requestId:context.requestId};
     const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request);
@@ -84,6 +93,147 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="POST"&&tvLaunch){
       const deviceId=body.deviceId===undefined||body.deviceId===null?null:parseCanonicalId<"display_device">(requiredString(body.deviceId));
       return{status:201,body:{data:await displays.launch(access,principal,parseCanonicalId<"display_definition">(tvLaunch[1]!),deviceId,operatorContext)},requestId:context.requestId};
+    }
+    if(method==="POST"&&(path==="pinoria/presentations/close"||path==="pinoria/presentations/return-to-ambient")){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const closed=await new PinoriaTvPresentationService(env.DB).closeWithReceipt(
+        operatorContext,centerId,presentationId,requiredString(body.expectedClaimedAt),
+        evidence.idempotencyKeyHash,evidence.requestFingerprint,
+      );
+      return{status:200,body:{data:closed},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/presentations/replay-dispatch"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const displayId=parseCanonicalId<"display_definition">(requiredString(body.displayId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      // A replay MUST be bound to the TV session explicitly inspected by the operator.
+      // Never silently use whichever physical device happens to be active at dispatch time.
+      const expectedDeviceId=parseCanonicalId<"display_device">(requiredString(body.expectedDeviceId));
+      const expectedSessionId=parseCanonicalId<"display_runtime_session">(requiredString(body.expectedSessionId));
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const outbox=new PinoriaTvReplayOutbox(env.DB);
+      const prior=await outbox.readDispatchReceipt(evidence.idempotencyKeyHash,evidence.requestFingerprint,centerId,displayId,presentationId);
+      if(prior)return{status:200,body:{data:prior},requestId:context.requestId};
+      await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
+      const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
+      if(!target?.deviceId)throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV is not uniquely active",category:"conflict",httpStatus:409});
+      if(expectedDeviceId!==target.deviceId)
+        throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV changed",category:"conflict",httpStatus:409});
+      if(expectedSessionId!==target.sessionId)
+        throw new DomainError({code:ErrorCode.Conflict,message:"Replay target TV session changed",category:"conflict",httpStatus:409});
+      const saved=await outbox.dispatchWithReceipt(operatorContext,centerId,displayId,target.sessionId,presentationId,
+        evidence.idempotencyKeyHash,evidence.requestFingerprint);
+      return{status:201,body:{data:saved},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/presentations/replay-target"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const displayId=parseCanonicalId<"display_definition">(requiredString(body.displayId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      // The target is only meaningful for this Center's *currently active* immutable
+      // presentation. A closed or queued event must never be advertised as replayable.
+      await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
+      const target=await displays.resolveUniqueActiveRuntimeTarget(centerId,displayId);
+      // An anonymous display session is not an addressable physical TV.
+      // Keep session IDs and opaque tokens server-side; readiness is not a renderer ACK.
+      const deviceTarget=target?.deviceId?{displayId,deviceId:target.deviceId,sessionId:target.sessionId}:null;
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_REPLAY_TARGET_INSPECTED","center",centerId,
+        {displayId,presentationId,targetAvailable:deviceTarget!==null},
+      )).run();
+      return{status:200,body:{data:{available:deviceTarget!==null,target:deviceTarget}},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/presentations/replay-snapshot"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const presentationId=parseCanonicalId<"pinoria_tv_presentation_event">(requiredString(body.presentationId));
+      await access.authorize(principal,"pinoria.presentation.control",{centerId});
+      const snapshot=await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_OPERATOR_REPLAY_SNAPSHOT_INSPECTED","center",centerId,
+        {presentationId:snapshot.id,kind:snapshot.kind},
+      )).run();
+      // Pure immutable projection. No TV/device dispatch or domain replay occurs.
+      return{status:200,body:{data:snapshot},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/presentations/snapshot"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      const presentationId=requiredString(body.presentationId);
+      await access.authorize(principal,"pinoria.presentation.view",{centerId});
+      const snapshot=await new PinoriaTvPresentationService(env.DB).snapshotForReplay(centerId,presentationId);
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_SNAPSHOT_INSPECTED","center",centerId,
+        {presentationId:snapshot.id,kind:snapshot.kind},
+      )).run();
+      return{status:200,body:{data:snapshot},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/presentations/operator-health"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.presentation.view",{centerId});
+      const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
+      const now=new Date();
+      const liveSince=new Date(now.getTime()-30_000).toISOString();
+      const sessions=await env.DB.prepare(`
+        SELECT s.id sessionId,s.device_id deviceId,s.display_id displayId,
+          s.last_seen_at lastSeenAt,s.expires_at expiresAt,
+          d.definition_version definitionVersion,d.runtime_type runtimeType,
+          replay.id latestReplayCommandId,replay.resolution latestReplayResolution,
+          replay.created_at latestReplayDispatchedAt,replay.resolved_at latestReplayResolvedAt,
+          observation.build_digest buildDigest,observation.applied_config_revision appliedConfigRevision,
+          observation.asset_status assetStatus,observation.received_at observationReceivedAt
+        FROM display_runtime_sessions s
+        JOIN display_definitions d ON d.id=s.display_id
+        JOIN display_devices dv ON dv.id=s.device_id
+        LEFT JOIN pinoria_tv_runtime_observations observation ON observation.session_id=s.id
+          AND observation.center_id=? AND observation.display_id=s.display_id AND observation.device_id=s.device_id
+        LEFT JOIN pinoria_tv_replay_commands replay ON replay.id=(
+          SELECT r.id FROM pinoria_tv_replay_commands r
+          WHERE r.center_id=? AND r.session_id=s.id
+          ORDER BY r.created_at DESC,r.command_revision DESC LIMIT 1
+        )
+        WHERE s.effective_scope_type='CENTER' AND s.effective_scope_id=?
+          AND d.scope_type='CENTER' AND d.scope_id=? AND d.runtime_type='PINORIA_HOUSE'
+          AND s.status='ACTIVE' AND s.expires_at>? AND dv.status='ACTIVE' AND dv.center_id=?
+        ORDER BY s.last_seen_at DESC,s.id DESC LIMIT 20
+      `).bind(centerId,centerId,centerId,centerId,now.toISOString(),centerId).all<{
+        sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;expiresAt:string;
+        definitionVersion:number;runtimeType:string;latestReplayCommandId:string|null;latestReplayResolution:"PENDING"|"ACKED"|"CANCELED"|null;latestReplayDispatchedAt:string|null;latestReplayResolvedAt:string|null;buildDigest:string|null;appliedConfigRevision:number|null;assetStatus:"READY"|"DEGRADED"|"UNKNOWN"|null;observationReceivedAt:string|null;
+      }>();
+      const deviceSessions=sessions.results.map(session=>{
+        const heartbeatFresh=session.lastSeenAt>=liveSince&&session.lastSeenAt<=now.toISOString();
+        const observationFresh=!!session.observationReceivedAt&&session.observationReceivedAt>=liveSince&&session.observationReceivedAt<=now.toISOString()&&session.observationReceivedAt<session.expiresAt;
+        const {buildDigest,appliedConfigRevision,assetStatus,observationReceivedAt,...identity}=session;
+        return {...identity,heartbeatFresh,runtimeConnectivity:heartbeatFresh?"ONLINE":"STALE",
+          buildIdentity:observationFresh?buildDigest:null,
+          appliedConfigVersion:observationFresh?appliedConfigRevision:null,
+          assetHealth:observationFresh?assetStatus:null,
+          observationReceivedAt:observationFresh?observationReceivedAt:null,
+          rendererAcknowledged:false};
+      });
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_OPERATOR_HEALTH_INSPECTED","center",centerId,
+        {active:queue.current!==null,queuedCount:queue.queued.length},
+      )).run();
+      // Replay receipt is a server-side command observation, NOT physical renderer proof.
+      return{status:200,body:{data:{centerId,queueRevision:queue.revision,
+        activePresentation:queue.current?{id:queue.current.id,kind:queue.current.kind,claimedAt:queue.current.claimedAt}:null,
+        queuedCount:queue.queued.length,hasMore:queue.hasMore,
+        deviceSessions,
+        runtimeConnectivity:null,buildIdentity:null,appliedConfigVersion:null,assetHealth:null,
+        rendererAcknowledged:false}},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/presentations/queue"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.presentation.view",{centerId});
+      const queue=await new PinoriaTvPresentationService(env.DB).inspect(centerId);
+      await new AuditRepository(env.DB).prepareAppend(createAuditEvent(
+        operatorContext,"PINORIA_PRESENTATION_QUEUE_INSPECTED","center",centerId,
+        {queuedCount:queue.queued.length,hasMore:queue.hasMore,currentPresentationPresent:queue.current!==null},
+      )).run();
+      return{status:200,body:{data:queue},requestId:context.requestId};
     }
     const pinoria=new PinoriaHouseService(env.DB);
     const wishQuery=new PinoriaWishQueryService(env.DB);
@@ -158,6 +308,25 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await access.authorize(principal,"pinoria.companion.feed",{centerId});
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
       return{status:201,body:{data:await readiness.feedCompanion(operatorContext,{...evidence,studentProfileId,centerId,companionId})},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/shop/offers"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.shop.view",{centerId});
+      await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      return{status:200,body:{data:{offers:await new PinoriaShopService(env.DB).activeOffers(studentProfileId),plsBalance:await new PinoriaPlsLedgerService(env.DB).balance(studentProfileId)}},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/shop/purchases"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.shop.purchase",{centerId});
+      await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const shop=new PinoriaShopService(env.DB,async(_ctx,learnerId)=>{
+        if(learnerId!==studentProfileId)return false;
+        await access.authorize(principal,"pinoria.shop.purchase",{centerId});
+        await requirePinoriaLearnerCenterContext(env.DB,learnerId,centerId,true);
+        return true;
+      });
+      return{status:201,body:{data:await shop.purchase(operatorContext,{...evidence,studentProfileId,offerId:requiredString(body.offerId),expectedOfferVersion:requiredInteger(body.expectedOfferVersion),expectedPricePls:requiredInteger(body.expectedPricePls),...(body.equip===undefined?{}:{equip:{expectedVersion:requiredNonNegativeInteger(objectBody(body.equip).expectedVersion),slots:wardrobeLoadoutSlots(objectBody(body.equip).slots)}})})},requestId:context.requestId};
     }
     if(method==="GET"&&path==="pinoria/wardrobe"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));

@@ -206,7 +206,8 @@ describe("PAP-801 private BO Daily Payroll D1 ledger",()=>{
     "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
     "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
     "finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-    .bind(settlementId,periodId,centerId,staffId,1,day,day,"{}",75000,"a".repeat(64),"[]",
+    .bind(settlementId,periodId,centerId,staffId,1,day,day,JSON.stringify({days:[{workDate:day,status:"READY",amountMinor:75000}],
+      adjustments:[],adjustmentsMinor:0,amountMinor:75000}),75000,"a".repeat(64),"[]",
       "pap801-fixture-finalize",founder.userId,now).run();
   await db.prepare("INSERT INTO payroll_daily_edit_locks(center_id,staff_member_id,work_date,settlement_id,locked_at)"+
     " VALUES(?,?,?,?,?)").bind(centerId,staffId,day,settlementId,now).run();
