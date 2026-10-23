@@ -37,8 +37,11 @@ jobs:
           MANIFEST_HASH: "${{ inputs.manifest_hash }}"
           CORE_SHA: "${{ inputs.core_sha }}"
           EXPECTED_DIGEST: "${{ inputs.migration_set_digest }}"
+          APPROVED_MANIFEST_HASH: "${{ vars.STAGING_D1_APPROVED_MANIFEST_SHA256 }}"
         run: |
           set -euo pipefail
+          [[ "$APPROVED_MANIFEST_HASH" =~ ^[a-f0-9]{64}$ ]]
+          test "$MANIFEST_HASH" = "$APPROVED_MANIFEST_HASH"
           [[ "$CANDIDATE_ID" =~ ^[a-z0-9][a-z0-9-]{5,79}$ ]]
           [[ "$MANIFEST_HASH" =~ ^[a-f0-9]{64}$ ]]
           manifest="docs/staging-candidates/${CANDIDATE_ID}.json"
