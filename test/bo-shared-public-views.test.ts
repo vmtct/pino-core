@@ -21,6 +21,14 @@ beforeEach(async()=>{
   await database.prepare("INSERT OR IGNORE INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)")
     .bind(actor,date,date).run();
 });
+describe("PAP-879 Students public Saved Views admission",()=>{
+  it("registers only canonical Students pilot fields with student profile read gate",()=>{
+    const policy=publicViewModulePolicy("students");
+    expect(policy.readPermission).toBe("student.profile.view");
+    expect(policy.allowedColumns).toEqual(["id","name","birth","paths","learning","member","attention"]);
+    expect(()=>publicViewModulePolicy("classes")).toThrow();
+  });
+});
 describe("PAP-886 shared public view persistence",()=>{
   it("creates, lists and updates with actual D1 and immutable version",async()=>{
     const created=await service.create("staff",actor,{name:"Staff Current",config:config("first")});
