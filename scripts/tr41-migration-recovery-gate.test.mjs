@@ -21,3 +21,7 @@ test('unverified production backup cannot be treated as non-mutating no-op',()=>
  assert.match(yaml,/Time Travel recovery bookmark \(pre-mutation\)/);
  assert.ok(yaml.indexOf('RECOVERY_PREFLIGHT_PASS') < yaml.indexOf('wrangler d1 migrations apply'));
 });
+test('migration apply remains a top-level workflow step',()=>{
+ assert.match(yaml,/^      - name: Apply reviewed exact 0137-0139 wave only$/m);
+ assert.doesNotMatch(yaml,/^ {8,}- name: Apply reviewed exact 0137-0139 wave only$/m);
+});

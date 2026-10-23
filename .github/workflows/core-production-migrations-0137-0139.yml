@@ -149,7 +149,7 @@ jobs:
           - No application data or exported SQL is attached to this issue.
 
           Production migration is not yet certified completed. Any rollback requires separate explicit authorization and current-state safety assessment."
-                - name: Apply reviewed exact 0137-0139 wave only
+      - name: Apply reviewed exact 0137-0139 wave only
         if: steps.preflight.outputs.state == 'READY'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
