@@ -45,15 +45,17 @@ jobs:
           [[ "$CANDIDATE_ID" =~ ^[a-z0-9][a-z0-9-]{5,79}$ ]]
           [[ "$MANIFEST_HASH" =~ ^[a-f0-9]{64}$ ]]
           manifest="docs/staging-candidates/${CANDIDATE_ID}.json"
-          git ls-files --error-unmatch -- "$manifest" >/dev/null
-          test "$(sha256sum "$manifest" | cut -d' ' -f1)" = "$MANIFEST_HASH"
+          git fetch --no-tags origin main
+          git show "origin/main:${manifest}" > candidate-manifest.json
+          test -s candidate-manifest.json
+          test "$(sha256sum candidate-manifest.json | cut -d' ' -f1)" = "$MANIFEST_HASH"
           jq -e --arg id "$CANDIDATE_ID" --arg sha "$CORE_SHA" --arg digest "$EXPECTED_DIGEST" '
             .candidateId == $id and .coreSha == $sha and
             .migrationSetDigest == $digest and .target == "pino-core-staging" and
             .environment == "staging" and .productionMutation == false and
             .authorized == true and (.approvalIssue | type == "string") and
             (.approvalIssue | test("^PAP-[0-9]+$"))
-          ' "$manifest" >/dev/null
+          ' candidate-manifest.json >/dev/null
           echo "Verified tracked staging candidate and content hash before D1 mutation"
       - name: Rehearse on staging D1 only
         env:
