@@ -115,6 +115,27 @@ jobs:
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0137-0139" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted."
           gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0137_0139: **PASS**\n\nProduction ledger was already exact 0139 wave completion. No migration mutation was required. FK and bounded reviewed schema verification passed."
 
+      - name: Verify pre-migration D1 Time Travel recovery bookmark
+        if: steps.preflight.outputs.state == 'READY'
+        id: recovery
+        env:
+          D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${D1_TOKEN:-}" ] || { echo 'D1 recovery credential unavailable' >&2; exit 1; }
+          response="$(curl -fsS -H "Authorization: Bearer ${D1_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/2f26900d-ffa0-40aa-9d4e-01b72eb4bd71/time_travel/bookmark")"
+          bookmark="$(jq -er 'select(.success==true) | .result.bookmark | select(type=="string" and length>24)' <<<"$response")"
+          [ -n "$bookmark" ] || { echo 'D1 recovery bookmark unavailable' >&2; exit 1; }
+          echo "RECOVERY_BOOKMARK=$bookmark" >> "$GITHUB_ENV"
+          echo 'D1 point-in-time recovery bookmark captured before any schema mutation.'
+          dump="$RUNNER_TEMP/tr41-prewave.sql"
+          npx wrangler d1 export "$PROD_DB" --env production --remote --output "$dump"
+          test -s "$dump"
+          python3 scripts/tr41-verify-sql-backup.py "$dump"
+          digest="$(sha256sum "$dump" | cut -d' ' -f1)"
+          echo "RECOVERY_EXPORT_SHA256=$digest" >> "$GITHUB_ENV"
+          rm -f "$dump"
       - name: Apply reviewed exact 0137-0139 wave only
         if: steps.preflight.outputs.state == 'READY'
         env:

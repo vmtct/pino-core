@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const yaml=fs.readFileSync(new URL('../.github/workflows/core-production-migrations-0137-0139.yml',import.meta.url),'utf8');
+test('recovery evidence must run before first production D1 migration',()=>{
+ const recovery=yaml.indexOf('Verify pre-migration D1 Time Travel recovery bookmark');
+ const exportStep=yaml.indexOf('wrangler d1 export');
+ const restoreStep=yaml.indexOf('tr41-verify-sql-backup.py');
+ const apply=yaml.indexOf('wrangler d1 migrations apply');
+ assert.ok(recovery>0 && exportStep>recovery && restoreStep>exportStep && apply>restoreStep);
+ assert.match(yaml,/id: recovery/);
+ assert.match(yaml,/if: steps.preflight.outputs.state == 'READY'/);
+});
+test('unverified production backup cannot be treated as non-mutating no-op',()=>{
+ assert.match(yaml,/RECOVERY_BOOKMARK/);
+ assert.match(yaml,/RECOVERY_EXPORT_SHA256/);
+ assert.doesNotMatch(yaml,/continue-on-error: true/);
+});
