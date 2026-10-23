@@ -78,7 +78,7 @@ jobs:
           npm ci
           node scripts/prod-migration-wave-tr39.mjs 0137-0139 verify-files
           node --test scripts/prod-migration-wave-tr39.node-test.mjs
-          node --test scripts/tr41-migration-0137-0139-readiness.node-test.mjs scripts/tr41-migration-recovery-gate.test.mjs
+          node --test scripts/tr41-migration-0137-0139-readiness.node-test.mjs scripts/tr41-migration-recovery-gate.node-test.mjs
           node --test scripts/tr41-verify-sql-backup.node-test.mjs
           npm run migrate:local
           npm run verify:migrations:portable
