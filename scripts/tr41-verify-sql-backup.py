@@ -18,6 +18,13 @@ with tempfile.TemporaryDirectory(prefix='tr41-backup-rehearsal-') as folder:
         count = db.execute("SELECT count(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
         if count < 1:
             raise SystemExit('backup restore missing tables')
+        ledger = db.execute('SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1').fetchone()
+        if ledger != ('0136_pinoria_tv_replay_commands.sql',):
+            raise SystemExit('backup restore not at expected migration 0136')
+        forbidden = ('pinoria_tv_runtime_observations', 'pinoria_shop_offers', 'bo_shared_public_views')
+        for table in forbidden:
+            if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()[0] != 0:
+                raise SystemExit('backup restore includes unadmitted 0137-0139 objects')
     finally:
         db.close()
 print('TR41_BACKUP_RESTORE_REHEARSAL_PASS')
