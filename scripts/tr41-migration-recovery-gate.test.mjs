@@ -16,6 +16,8 @@ test('unverified production backup cannot be treated as non-mutating no-op',()=>
  assert.match(yaml,/RECOVERY_EXPORT_SHA256/);
  assert.doesNotMatch(yaml,/continue-on-error: true/);
  assert.match(yaml,/RECOVERY_PREFLIGHT_PASS/);
+ assert.match(yaml,/id: recovery\s+env:\s+CLOUDFLARE_API_TOKEN:.*CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN/);
+ assert.match(yaml,/CLOUDFLARE_ACCOUNT_ID:.*CF_ACCOUNT_ID/);
  assert.match(yaml,/Time Travel recovery bookmark \(pre-mutation\)/);
  assert.ok(yaml.indexOf('RECOVERY_PREFLIGHT_PASS') < yaml.indexOf('wrangler d1 migrations apply'));
 });

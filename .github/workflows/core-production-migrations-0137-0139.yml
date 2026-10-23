@@ -121,12 +121,13 @@ jobs:
         if: steps.preflight.outputs.state == 'READY'
         id: recovery
         env:
-          D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
         shell: bash
         run: |
           set -euo pipefail
-          [ -n "${D1_TOKEN:-}" ] || { echo 'D1 recovery credential unavailable' >&2; exit 1; }
-          response="$(curl -fsS -H "Authorization: Bearer ${D1_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/2f26900d-ffa0-40aa-9d4e-01b72eb4bd71/time_travel/bookmark")"
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo 'D1 recovery credential unavailable' >&2; exit 1; }
+          response="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/2f26900d-ffa0-40aa-9d4e-01b72eb4bd71/time_travel/bookmark")"
           bookmark="$(jq -er 'select(.success==true) | .result.bookmark | select(type=="string" and length>24)' <<<"$response")"
           [ -n "$bookmark" ] || { echo 'D1 recovery bookmark unavailable' >&2; exit 1; }
           echo "RECOVERY_BOOKMARK=$bookmark" >> "$GITHUB_ENV"
