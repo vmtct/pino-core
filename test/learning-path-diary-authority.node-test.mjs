@@ -9,7 +9,7 @@ const id='018dfafb-8840-7a22-a95f-785cc68d4f01',center='018dfafb-8840-7a22-a95f-
  mission='018dfafb-8840-7a22-a95f-785cc68d4f07',prior='018dfafb-8840-7a22-a95f-785cc68d4f08';
 function setup(){
  const sqlite=new DatabaseSync(':memory:');
- sqlite.exec(readFileSync(new URL('../migrations/0130_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0142_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
  sqlite.exec('CREATE TABLE running_classes(id TEXT,center_id TEXT,path_program_id TEXT,status TEXT);CREATE TABLE learning_missions(id TEXT,code TEXT,name TEXT,status TEXT,path_program_id TEXT,path_key_snapshot TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT);');
  sqlite.prepare('INSERT INTO running_classes VALUES(?,?,?,?)').run(id,center,path,'ACTIVE');
  sqlite.prepare('INSERT INTO learning_missions VALUES(?,?,?,?,?,?,?,?)').run(mission,'ART-01','Drawing','ACTIVE',path,null,null,null);
