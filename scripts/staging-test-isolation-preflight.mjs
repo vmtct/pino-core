@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 const CORE = "pino-core-staging";
 const TEAM = "pino-team-os-staging";
 const WEB = "pino-web-staging";
+// Pin audited resource identity outside the untrusted snapshot itself.
+const PINNED_STAGE_D1_ID = "a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 const EXPECTED = [CORE, TEAM, WEB];
 const BAD_NAME = /(?:SPEEDSMS|ZALO|TWILIO|SENDGRID|MAILGUN|SMTP|PAYMENT|STRIPE|WEBHOOK|NOTIFY|NOTIFICATION|SMS_|EMAIL_SENDER)/i;
 
@@ -28,8 +30,8 @@ export function assessStagingTestAdmission(snapshot, { mode = "read" } = {}) {
     throw new Error("snapshot workers and observedAt provenance required");
   }
   const expectedDbId = snapshot.expectedStagingD1Id;
-  if (typeof expectedDbId !== "string" || !/^[a-f0-9-]{36}$/i.test(expectedDbId)) {
-    throw new Error("expectedStagingD1Id must be verified D1 UUID");
+  if (typeof expectedDbId !== "string" || expectedDbId !== PINNED_STAGE_D1_ID) {
+    throw new Error("expectedStagingD1Id must match pinned audited staging D1 identity");
   }
   const errors = [], outboundRisks = [], details = [];
   const workers = new Map();
