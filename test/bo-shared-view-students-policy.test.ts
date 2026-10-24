@@ -17,7 +17,7 @@ describe("PAP-886 Students shared views fail-closed policy", () => {
     expect(validViewConfig(config(studentColumns), "students").columns.visible).toEqual(studentColumns);
     expect(() => validViewConfig(config([...studentColumns, "guardianEmail"]), "students")).toThrow();
   });
-  it("does not admit Classes without a governed read permission", () => {
-    expect(() => publicViewModulePolicy("classes")).toThrow();
+  it("keeps Classes under its separate governed read permission", () => {
+    expect(publicViewModulePolicy("classes").readPermission).toBe("delivery.schedule.view");
   });
 });
