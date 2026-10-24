@@ -45,7 +45,15 @@ jobs:
         run: |
           set -euo pipefail
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > before.json
-          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+          # SOP Lane A/compatible staging: never mutate D1 simply because main CI passed.
+          # Fail closed if any migration file is not already present in staging ledger.
+          for file in migrations/*.sql; do
+            name="${file##*/}"
+            jq -e --arg name "$name" '.[0].results | any(.name == $name)' before.json >/dev/null || {
+              echo "HOLD: unapplied staging migration $name; use separately admitted staging migration workflow" >&2
+              exit 1
+            }
+          done
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "PRAGMA foreign_key_check" --json > fk.json
           jq -e 'all(.[]; ((.results // .result[0].results // [])|length)==0)' fk.json
