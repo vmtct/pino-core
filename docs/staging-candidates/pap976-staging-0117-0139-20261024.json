@@ -6,9 +6,9 @@
   "targetDatabaseId": "a1eb92f1-66b8-4f03-a01b-73dfec1480f4",
   "environment": "staging",
   "productionMutation": false,
-  "authorized": false,
+  "authorized": true,
   "approvalIssue": "PAP-976",
-  "status": "HOLD_EXPLICIT_FOUNDER_D1_APPROVAL",
+  "status": "FOUNDER_CONDITIONAL_APPROVAL_GATES_PENDING",
   "startingLedger": "0116_workforce_shift_leader.sql",
   "expectedTerminalLedger": "0139_bo_shared_public_views.sql",
   "pendingMigrationFiles": [
@@ -38,6 +38,8 @@
     "Do not call migration workflow until authorized is true AND matching STAGING_D1_APPROVED_MANIFEST_SHA256 is separately admitted",
     "Never run only 0139 or bypass intermediate ledger",
     "Exclusive shared-staging D1 writer lease, fresh FK and Time Travel bookmark before execution",
-    "No production writes, no blind retry, no notification/OTP/email/payment tests until live runtime is proven guarded"
-  ]
+    "No production writes, no blind retry, no notification/OTP/email/payment tests until live runtime is proven guarded",
+    "Founder approval is CONDITIONAL; no D1 write until writer lease, fresh bookmark, invariant checks, exact HEAD CI and canonical workflow admission are verified"
+  ],
+  "approvalEvidence": "PAP-976#comment-16040"
 }
