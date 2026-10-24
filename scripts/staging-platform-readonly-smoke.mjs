@@ -122,13 +122,14 @@ export function assessReadOnlyStagingReceipt(input) {
   };
 }
 
-export async function collectReadOnlyStagingReceipt({ token, fetchImpl = fetch, observedAt = new Date().toISOString(), sourceMigrations }) {
+export async function collectReadOnlyStagingReceipt({ token, d1Token, fetchImpl = fetch, observedAt = new Date().toISOString(), sourceMigrations }) {
   if (!token || typeof token !== "string") throw Error("CLOUDFLARE_API_TOKEN_MISSING");
+  if (!d1Token || typeof d1Token !== "string") throw Error("D1_STAGING_READ_TOKEN_MISSING");
   async function api(path, sql) {
     const response = await fetchImpl(PREFIX + path, {
       method: sql ? "POST" : "GET",
       headers: {
-        Authorization: "Bearer " + token,
+        Authorization: "Bearer " + (sql ? d1Token : token),
         "Content-Type": "application/json"
       },
       ...(sql ? { body: JSON.stringify({ sql }) } : {})
@@ -176,7 +177,9 @@ async function main() {
   let report;
   try {
     report = await collectReadOnlyStagingReceipt({
-      token: process.env.CLOUDFLARE_API_TOKEN, sourceMigrations
+      token: process.env.CLOUDFLARE_API_TOKEN,
+      d1Token: process.env.CLOUDFLARE_D1_STAGING_READ_TOKEN,
+      sourceMigrations
     });
   } catch (e) {
     // Fail closed and include no API response bodies or token in logs.
