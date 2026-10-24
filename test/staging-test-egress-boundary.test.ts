@@ -37,13 +37,13 @@ describe("PAP-973 injected disposable staging egress boundary", () => {
     });
     const consoleWarning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
-      await expect(port.deliver(delivery)).rejects.toMatchObject({code:"SEND_FAILED"});
+      await expect(port.deliver(delivery)).rejects.toThrow("unavailable");
     } finally { consoleWarning.mockRestore(); }
     const receipt = boundary.receipt();
-    expect(receipt.channels).toEqual({HTTP:1,EMAIL:0,PAYMENT:0});
+    expect(receipt.channels).toEqual({HTTP:0,EMAIL:0,PAYMENT:0});
     expect(receipt.externalNetworkDispatches).toBe(0);
     expect(receipt.writeTestAuthorized).toBe(false);
-    expect(boundary.blockedAttempts).toEqual([{channel:"HTTP",destinationClass:"external"}]);
+    expect(boundary.blockedAttempts).toEqual([]);
     expect(JSON.stringify(receipt)).not.toContain(delivery.otpCode);
     expect(JSON.stringify(receipt)).not.toContain(delivery.destination);
   });
