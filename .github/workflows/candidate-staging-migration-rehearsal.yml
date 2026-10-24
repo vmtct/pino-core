@@ -31,6 +31,32 @@ jobs:
           actual="$(git ls-tree -r "$CORE_SHA" -- migrations | awk '{print $4 " " $3}' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
           [ "$actual" = "$EXPECTED_DIGEST"
           ]
+      - name: Validate tracked staging candidate authorization
+        env:
+          CANDIDATE_ID: "${{ inputs.candidate_id }}"
+          MANIFEST_HASH: "${{ inputs.manifest_hash }}"
+          CORE_SHA: "${{ inputs.core_sha }}"
+          EXPECTED_DIGEST: "${{ inputs.migration_set_digest }}"
+          APPROVED_MANIFEST_HASH: "${{ vars.STAGING_D1_APPROVED_MANIFEST_SHA256 }}"
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_MANIFEST_HASH" =~ ^[a-f0-9]{64}$ ]]
+          test "$MANIFEST_HASH" = "$APPROVED_MANIFEST_HASH"
+          [[ "$CANDIDATE_ID" =~ ^[a-z0-9][a-z0-9-]{5,79}$ ]]
+          [[ "$MANIFEST_HASH" =~ ^[a-f0-9]{64}$ ]]
+          manifest="docs/staging-candidates/${CANDIDATE_ID}.json"
+          git fetch --no-tags origin main
+          git show "origin/main:${manifest}" > candidate-manifest.json
+          test -s candidate-manifest.json
+          test "$(sha256sum candidate-manifest.json | cut -d' ' -f1)" = "$MANIFEST_HASH"
+          jq -e --arg id "$CANDIDATE_ID" --arg sha "$CORE_SHA" --arg digest "$EXPECTED_DIGEST" '
+            .candidateId == $id and .coreSha == $sha and
+            .migrationSetDigest == $digest and .target == "pino-core-staging" and
+            .environment == "staging" and .productionMutation == false and
+            .authorized == true and (.approvalIssue | type == "string") and
+            (.approvalIssue | test("^PAP-[0-9]+$"))
+          ' candidate-manifest.json >/dev/null
+          echo "Verified tracked staging candidate and content hash before D1 mutation"
       - name: Rehearse on staging D1 only
         env:
           CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}"
@@ -40,6 +66,13 @@ jobs:
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > before.json
           starting="$(sha256sum before.json | cut -d' ' -f1)"
           start="$(jq -r '.[0].results[-1].name // "EMPTY"' before.json)"
+          # Fail closed if the isolated staging DB has no recoverable Time Travel point.
+          bookmark_response="$(curl --fail --silent --show-error --retry 2 \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/a1eb92f1-66b8-4f03-a01b-73dfec1480f4/time_travel/bookmark")"
+          printf '%s' "$bookmark_response" | jq -e '.success == true and (.result.bookmark | type == "string" and length > 0)' >/dev/null
+          bookmark_hash="$(printf '%s' "$bookmark_response" | jq -r '.result.bookmark' | sha256sum | cut -d' ' -f1)"
+          echo "Pre-mutation staging D1 Time Travel bookmark captured (SHA256: ${bookmark_hash}); token not logged"
           npx wrangler d1 migrations apply pino-core-staging --env staging --remote
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
           terminal="$(jq -r '.[0].results[-1].name // "EMPTY"' after.json)"

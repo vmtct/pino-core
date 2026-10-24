@@ -8,6 +8,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 
 const MODULE_FIELDS = {
   "students": { readPermission: "student.profile.view", columns: ["id", "name", "birth", "paths", "learning", "member", "attention"] },
+  "classes": { readPermission: "delivery.schedule.view", columns: ["id", "class", "program", "pattern", "capacity", "status"] },
   "staff": { readPermission: "staff.record.view", columns: ["id", "name", "status", "center", "role", "email", "start", "tags"] },
   "training-library": { readPermission: "workforce.training.view", columns: ["id", "name", "code", "role", "status", "level", "tags", "updatedAt"] },
   "training-register": { readPermission: "workforce.training.view", columns: ["id", "staff", "training", "status", "completedAt", "registeredAt"] },
