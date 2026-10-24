@@ -1,0 +1,43 @@
+name: "[PAP-972] Staging read-only observation"
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 04:19 Asia/Ho_Chi_Minh; observational only, not a release gate.
+    - cron: "19 21 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pap972-staging-readonly-observation
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Checkout exact workflow source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate read-only source contract
+        run: node --test scripts/staging-platform-readonly-smoke.node-test.mjs
+      - name: Observe staging Core/Team/Web plus D1 ledger and FK
+        run: node scripts/staging-platform-readonly-smoke.mjs --output "$RUNNER_TEMP/staging-readonly-receipt.json"
+      - name: Upload read-only observation receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pap972-staging-readonly-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/staging-readonly-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
