@@ -5,9 +5,10 @@ import { AccessService } from "../src/modules/access-control/application/access-
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import type { AccessPrincipal, AccessScopeType } from "../src/modules/access-control/domain/types";
+import { RunningClassService } from "../src/modules/delivery/application/running-class-service";
 import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
 import { auditInput, SubjectAuditReader } from "../src/platform/audit/subject-audit-reader";
-import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { executeBoAccessAsPrincipal, executeBoAccessPasswordSession } from "../src/transport/bo/bo-transport";
 
 const db = env.DB, at = "2026-10-24T10:00:00.000Z";
@@ -72,6 +73,34 @@ describe("PAP-979 private subject audit contract (LOCAL D1)", () => {
       await event("running_class", malformed, { centerId: centerA, beforeCenterId });
       expect((await call(staff, "running_class", malformed, { query: "no-match", limit: 1 })).status).toBe(409);
     }
+  });
+  it("does not let PATH/Class-only or mixed grants bypass the historical Center intersection", async () => {
+    const current = (await new RunningClassService(db).get(parseCanonicalId<"running_class">(classB)))!;
+    await event("running_class", classB, { centerId: centerB });
+    const permissions = ["team.bo.access", "delivery.schedule.view"];
+    for (const actor of [await user(permissions, "PATH", current.pathProgramId), await user(permissions, "RUNNING_CLASS", current.id)]) {
+      expect((await call(actor, "running_class", classB)).status).toBe(403);
+    }
+    const mixed = await user(permissions, "CENTER", centerA);
+    const roleId = await access.createRole(createRequestContext("development"), founder, { roleKey: "audit-mixed-" + createCanonicalId().slice(-12), displayName: "Mixed scope", permissionKeys: permissions });
+    await access.assignRole(createRequestContext("development"), founder, { userId: mixed.userId, roleId, scopeType: "PATH", scopeId: current.pathProgramId });
+    expect((await call(mixed, "running_class", classB)).status).toBe(403);
+    expect((await call(mixed, "running_class", classA)).status).toBe(200);
+  });
+  it("rechecks the supported Center intersection after query, even when PATH grants still authorize current resource", async () => {
+    const current = (await new RunningClassService(db).get(parseCanonicalId<"running_class">(classA)))!;
+    const permissions = ["team.bo.access", "delivery.schedule.view"];
+    const actor = await user(permissions, "CENTER", centerA);
+    const roleId = await access.createRole(createRequestContext("development"), founder, { roleKey: "audit-revoke-" + createCanonicalId().slice(-12), displayName: "Path after revoke", permissionKeys: permissions });
+    await access.assignRole(createRequestContext("development"), founder, { userId: actor.userId, roleId, scopeType: "PATH", scopeId: current.pathProgramId });
+    const assignment = await db.prepare("SELECT id FROM access_role_assignments WHERE user_id=? AND scope_type='CENTER'").bind(actor.userId).first<{ id: string }>();
+    const reader = new SubjectAuditReader(db, testEnv.STAFF_PASSWORD_PEPPER, env.APP_ENV), original = reader.page.bind(reader);
+    const spy = vi.spyOn(SubjectAuditReader.prototype, "page").mockImplementationOnce(async (...args) => {
+      const page = await original(...args);
+      await access.removeRoleAssignment(createRequestContext("development"), founder, parseCanonicalId<"access_role_assignment">(assignment!.id));
+      return page;
+    });
+    try { expect((await call(actor, "running_class", classA)).status).toBe(403); } finally { spy.mockRestore(); }
   });
   it("filters exact type AND ID AND environment, with no related-entity expansion", async () => {
     const target = await runningClass(centerA), other = await runningClass(centerA);

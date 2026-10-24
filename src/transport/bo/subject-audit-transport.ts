@@ -17,16 +17,15 @@ export async function dispatchSubjectAudit(env: Env, access: AccessService, prin
   if (request.resource) invalidResource();
   const subjectId = parseCanonicalId(input.subject_id);
   const permission = input.subject_type === "student_profile" ? "student.profile.view" : "delivery.schedule.view";
-  const globalScope = await access.getAuthorizedBoFeatureCenterScope(principal, permission).catch(error => {
-    // PATH / RUNNING_CLASS grants are still evaluated against actual Class below.
-    if (input.subject_type === "running_class" && error instanceof DomainError && error.httpStatus === 403) return { global: false, centerIds: [] };
-    throw error;
-  });
+  // Only canonical GLOBAL/CENTER intersections have proved historical scope.
+  // A separate PATH/Class grant must not bypass this Center read boundary.
+  const globalScope = await access.getAuthorizedBoFeatureCenterScope(principal, permission);
   let resource: AccessResourceContext = {}, version: number, scopeCenter: string | null = null;
   const classes = new RunningClassService(env.DB), students = new StudentProfileService(env.DB);
   if (input.subject_type === "running_class") {
     const current = await classes.get(parseCanonicalId<"running_class">(subjectId));
     if (!current) denied();
+    if (!globalScope.global && !globalScope.centerIds.includes(current.centerId)) denied();
     resource = { centerId: current.centerId, pathId: current.pathProgramId, runningClassId: current.id };
     version = current.version;
     if (!globalScope.global) scopeCenter = current.centerId;
@@ -47,10 +46,9 @@ export async function dispatchSubjectAudit(env: Env, access: AccessService, prin
   await access.validatePrincipal(principal);
   await access.authorizeSurface(principal, "BO", resource);
   await access.authorize(principal, permission, resource);
-  if (globalScope.global) {
-    const latestScope = await access.getAuthorizedBoFeatureCenterScope(principal, permission);
-    if (!latestScope.global) denied();
-  }
+  const latestScope = await access.getAuthorizedBoFeatureCenterScope(principal, permission);
+  if (globalScope.global && !latestScope.global) denied();
+  if (!latestScope.global && (!resource.centerId || !latestScope.centerIds.includes(resource.centerId))) denied();
   const latest = input.subject_type === "running_class"
     ? await classes.get(parseCanonicalId<"running_class">(subjectId)) : await students.get(parseCanonicalId<"student_profile">(subjectId));
   if (!latest || latest.version !== version) scopeUnresolved();

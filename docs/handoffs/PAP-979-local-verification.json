@@ -2,7 +2,7 @@
   "issue": "PAP-979",
   "mode": "LOCAL_ONLY",
   "coreBase": "2c782c20f2d30bc737dbbe886946b46a2020969d",
-  "auditDomainAclTests": {"command": "npx vitest run test/bo-subject-audit.test.ts test/bo-learner-delivery-control-plane.test.ts test/access-control-security.test.ts", "result": "PASS", "tests": 52},
+  "auditDomainAclTests": {"command": "npx vitest run test/bo-subject-audit.test.ts test/bo-learner-delivery-control-plane.test.ts test/access-control-security.test.ts", "result": "PASS", "tests": 54},
   "typescript": "PASS",
   "changedSourceLint": "PASS",
   "featureRegistryFoundationLocalGovernance": "PASS",
