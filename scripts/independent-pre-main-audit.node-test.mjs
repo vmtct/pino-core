@@ -420,7 +420,8 @@ test("custom Codex review runs through one schema-enforced canonical launcher", 
   assert.match(source, /runCanonicalCodexReview/);
   assert.doesNotMatch(source, /@openai\/codex/);
   assert.match(launcher, /const codexEntrypoint = join\(packageRoot, "bin", "codex\.js"\)/);
-  assert.match(launcher, /installedVersion !== codexVersion/);
+  assert.doesNotMatch(launcher, /installedVersion !== codexVersion/);
+  assert.match(launcher, /installedVersion = JSON\.parse\(readFileSync\(packageJsonPath, "utf8"\)\)\.version/);
   assert.match(launcher, /env: buildReviewerEnv\(process\.env\)/);
   assert.doesNotMatch(launcher, /NPM_CONFIG_|NODE_OPTIONS/);
   assert.match(launcher, /"--ephemeral"[\s\S]*"-s", "read-only"/);
@@ -433,11 +434,10 @@ test("custom Codex review runs through one schema-enforced canonical launcher", 
   assert.doesNotMatch(launcher, /"review",\s*"--uncommitted"/);
 });
 
-test("authoritative automated reviewer identity is pinned and caller overrides fail closed", () => {
+test("authoritative automated reviewer keeps the model pin but accepts the trusted installed Codex CLI version", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
-  assert.match(source, /CANONICAL_CODEX_VERSION = "0\.152\.1"/);
+  assert.doesNotMatch(source, /CANONICAL_CODEX_VERSION|--codex-version|args\.codexVersion/);
   assert.match(source, /CANONICAL_CODEX_MODEL = "gpt-5\.6-sol"/);
-  assert.match(source, /authoritativeRun && args\.codexVersion/);
   assert.match(source, /authoritativeRun && args\.model/);
 });
 
