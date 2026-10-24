@@ -23,7 +23,8 @@
         "docs/features/approved/bo-operational-read-plane-student-intake-neutralization-jcs01.md",
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v7.md",
         "docs/features/approved/bo-operational-read-plane-data-surface-foundation-f6.md",
-        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v8.md"
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v8.md",
+        "docs/features/approved/bo-operational-read-plane-subject-audit-pap979.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",

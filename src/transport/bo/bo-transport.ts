@@ -41,6 +41,7 @@ import { dispatchBoExtraTimeReview } from "./payroll-extra-time-review-transport
 import { dispatchBoStudentVisitTransport } from "./student-visit-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
 import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transport";
+import { dispatchSubjectAudit } from "./subject-audit-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -160,6 +161,8 @@ async function executeBoWithPrincipal(
       else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
       return {status,body:{data},requestId:context.requestId};
     }
+    const subjectAudit=await dispatchSubjectAudit(env,access,principal,request);
+    if(subjectAudit)return{status:subjectAudit.status,body:subjectAudit.body,requestId:context.requestId};
     const bootstrap=await dispatchDeliveryBootstrapRead(env,access,principal,request);
     if(bootstrap)return{status:bootstrap.status,body:bootstrap.body,requestId:context.requestId};
     const compensation=await dispatchStaffCompensationTransport(env,actorContext,access,principal,request);
