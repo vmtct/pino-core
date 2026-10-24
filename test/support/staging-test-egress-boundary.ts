@@ -41,14 +41,15 @@ const UNSAFE_BINDING = /(?:SPEEDSMS|ZALO|SEND_EMAIL|SMTP|MAILGUN|SENDGRID|TWILIO
 export function createIsolatedStagingTestBoundary(
   input: IsolatedStagingTestAdmission,
 ): IsolatedStagingTestBoundary {
+  const bindingInventory: unknown = input?.bindings;
   if (!input ||
       input.environment !== "staging" ||
       input.target !== "disposable-test" ||
       input.worker !== "local-vitest" ||
       input.database !== "memory-only" ||
       !/^[0-9a-f]{40}$/i.test(input.sourceSha) ||
-      !Array.isArray(input.bindings) ||
-      input.bindings.some((binding) =>
+      !Array.isArray(bindingInventory) ||
+      input.bindings.some((binding: { name: string; type: string }) =>
         !binding || typeof binding.name !== "string" ||
         typeof binding.type !== "string" ||
         UNSAFE_BINDING.test(binding.name) ||
@@ -78,8 +79,8 @@ export function createIsolatedStagingTestBoundary(
       } catch { /* malformed destination still denied */ }
       return block("HTTP", destinationClass);
     },
-    emailSender: { send: (_message) => block("EMAIL", "external") },
-    paymentSender: { charge: (_payment) => block("PAYMENT", "external") },
+    emailSender: { send: () => block("EMAIL", "external") },
+    paymentSender: { charge: () => block("PAYMENT", "external") },
     get blockedAttempts() { return [...attempts]; },
     receipt: () => ({
       contract: "PAP973_ISOLATED_TEST_EGRESS_V1" as const,
