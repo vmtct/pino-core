@@ -34,6 +34,13 @@ const WAVES = {
       '0135_pinoria_tv_config_authority.sql',
       '0136_pinoria_tv_replay_commands.sql'
     ]
+  },
+  '0137-0139': {
+    before: 136, after: 139, files: [
+      '0137_pinoria_tv_runtime_observations.sql',
+      '0138_pinoria_quick_choice_shop.sql',
+      '0139_bo_shared_public_views.sql'
+    ]
   }
 };
 

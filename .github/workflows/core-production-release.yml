@@ -118,7 +118,7 @@ jobs:
           printf '%s' "$migration_bundle_b64" | base64 --decode > "$migration_bundle_file" \
             || fail_request "Migration authority receipt bundle is not valid base64."
 
-          expected_workflows='["core-production-migrations-0081-0085.yml","core-production-migrations-0086-0087.yml","core-production-migration-0088.yml","core-production-migration-0089.yml","core-production-migration-0090.yml","core-production-migration-0091.yml","core-production-migration-0092.yml","core-production-migration-0094.yml","core-production-migrations-0095-0098.yml","core-production-migration-0099.yml","core-production-migration-0100.yml","core-production-migration-0101.yml","core-production-migration-0102.yml","core-production-migration-0103.yml","core-production-migration-0104.yml","core-production-migration-0105.yml","core-production-migrations-0106-0113.yml","core-production-migrations-0114-0123.yml","core-production-migrations-0124-0133.yml","core-production-migrations-0135-0136.yml"]'
+          expected_workflows='["core-production-migrations-0081-0085.yml","core-production-migrations-0086-0087.yml","core-production-migration-0088.yml","core-production-migration-0089.yml","core-production-migration-0090.yml","core-production-migration-0091.yml","core-production-migration-0092.yml","core-production-migration-0094.yml","core-production-migrations-0095-0098.yml","core-production-migration-0099.yml","core-production-migration-0100.yml","core-production-migration-0101.yml","core-production-migration-0102.yml","core-production-migration-0103.yml","core-production-migration-0104.yml","core-production-migration-0105.yml","core-production-migrations-0106-0113.yml","core-production-migrations-0114-0123.yml","core-production-migrations-0124-0133.yml","core-production-migrations-0135-0136.yml","core-production-migrations-0137-0139.yml"]'
           jq -e --arg sha "$core_sha" --arg evidence "$readiness_evidence_hash" --argjson expected "$expected_workflows" '
             .schemaVersion == 1 and
             .candidateSha == $sha and
@@ -154,6 +154,7 @@ jobs:
             "core-production-migrations-0114-0123.yml|Core production migrations 0114-0123 #|PRODUCTION_MIGRATIONS_0114_0123"
             "core-production-migrations-0124-0133.yml|Core production migrations 0124-0133 #|PRODUCTION_MIGRATIONS_0124_0133"
             "core-production-migrations-0135-0136.yml|Core production migrations 0135-0136 #|PRODUCTION_MIGRATIONS_0135_0136"
+            "core-production-migrations-0137-0139.yml|Core production migrations 0137-0139 #|PRODUCTION_MIGRATIONS_0137_0139"
           )
 
           verify_migration_receipt() {
@@ -844,6 +845,7 @@ jobs:
             "core-production-migrations-0114-0123.yml|Core production migrations 0114-0123 #"
             "core-production-migrations-0124-0133.yml|Core production migrations 0124-0133 #"
             "core-production-migrations-0135-0136.yml|Core production migrations 0135-0136 #"
+            "core-production-migrations-0137-0139.yml|Core production migrations 0137-0139 #"
           )
           reverify_migration_freshness_delta() {
             local workflow="$1" display_prefix="$2"
