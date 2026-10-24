@@ -38,3 +38,7 @@ If a step fails: stop, preserve evidence, no automatic retry or force-migration 
 ## Takeover status
 
 PIC may own this **admission package and preflight** independently; **shared staging D1 migration execution** requires the explicit founder approval, domain sign-offs and writer authorization above. Record receipts in PAP-976. Platform Core PR #1829 has already merged as a source guard, but must still be promoted to staging through the governed serving chain before treating it as runtime proof.
+
+## Independent pinned-source SQLite rehearsal — PASS (PIC 2026-10-24)
+
+Executed on i5 using a **clean isolated checkout** `D:\\pino-audit\\pap976\\source`, with `git rev-parse HEAD = 2b198feec6c4f8f962eb8ae911f6da3ebdf02a43`; command `node scripts/staging-migration-synthetic-rehearsal.mjs --root D:\\pino-audit\\pap976\\source` returned exit 0 and `PASS_DISPOSABLE_SQLITE_ONLY`. It applied **137/137** ordered SQL migrations on in-memory SQLite, inserted only predeclared synthetic cross-app fixtures after migration 0116, checked foreign keys after 0116/0119/0129/0136/0139 (each **0 violations**), and confirmed synthetic parent/student/guardian/ACTIVE subscription each survived with count 1. No DB/Worker Cloudflare call or live data access in rehearsal. **Limitations persist:** not Cloudflare D1, not representative real staging data, not tested live backup/restore, not evidence that the trigger semantics have business approval, and does not authorize remote migrations.
