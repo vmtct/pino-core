@@ -28,6 +28,8 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
           [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           npm run verify:migrations:portable
+          node scripts/verify-runtime-environment-config.mjs --require-staging-materialized
+          node -e 'const c=JSON.parse(require("fs").readFileSync("wrangler.jsonc","utf8")); const db=c.env.staging.d1_databases.find(b=>b.binding==="DB"); if(c.env.staging.name!=="pino-core-staging" || db?.database_id!=="a1eb92f1-66b8-4f03-a01b-73dfec1480f4" || c.env.production.d1_databases.some(b=>b.database_id===db.database_id)) { throw Error("STAGING_D1_IDENTITY_NOT_ISOLATED"); }'
           actual="$(git ls-tree -r "$CORE_SHA" -- migrations | awk '{print $4 " " $3}' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
           [ "$actual" = "$EXPECTED_DIGEST"
           ]
@@ -66,6 +68,11 @@ jobs:
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > before.json
           starting="$(sha256sum before.json | cut -d' ' -f1)"
           start="$(jq -r '.[0].results[-1].name // "EMPTY"' before.json)"
+          # Fail closed if another migration source has advanced this one-time ledger.
+          [ "$start" = "0116_workforce_shift_leader.sql" ]
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command "PRAGMA foreign_key_check" --json > before-fk.json
+          jq -e 'all(.[]; ((.results // .result[0].results // [])|length)==0)' before-fk.json
+          recovery_timestamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
           # Fail closed if the isolated staging DB has no recoverable Time Travel point.
           bookmark_response="$(curl --fail --silent --show-error --retry 2 \
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
@@ -73,12 +80,19 @@ jobs:
           printf '%s' "$bookmark_response" | jq -e '.success == true and (.result.bookmark | type == "string" and length > 0)' >/dev/null
           bookmark_hash="$(printf '%s' "$bookmark_response" | jq -r '.result.bookmark' | sha256sum | cut -d' ' -f1)"
           echo "Pre-mutation staging D1 Time Travel bookmark captured (SHA256: ${bookmark_hash}); token not logged"
+          jq -n --arg db "a1eb92f1-66b8-4f03-a01b-73dfec1480f4" --arg t "$recovery_timestamp" --arg head "$start" --arg bookmarkSha256 "$bookmark_hash" --arg candidate "pap719-bo-pilot-20261024" '{kind:"STAGING_D1_RECOVERY_POINT",candidateId:$candidate,databaseId:$db,preMutationTimestamp:$t,startingHead:$head,bookmarkSha256:$bookmarkSha256,productionMutation:false}' > staging-migration-recovery.json
+          echo "Recovery timestamp persisted before staging mutation: $recovery_timestamp"
           npx wrangler d1 migrations apply pino-core-staging --env staging --remote
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
           terminal="$(jq -r '.[0].results[-1].name // "EMPTY"' after.json)"
+          [ "$terminal" = "0139_bo_shared_public_views.sql" ]
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "PRAGMA foreign_key_check" --json > fk.json
           jq -e 'all(.[]; ((.results // .result[0].results // [])|length)==0)' fk.json
           ledger="$(sha256sum after.json | cut -d' ' -f1)"
           jq -n --arg c "${{ inputs.candidate_id }}" --arg m "${{ inputs.manifest_hash }}" --arg s "${{ inputs.core_sha }}" --arg d "${{ inputs.migration_set_digest }}" --arg start "$start" --arg terminal "$terminal" --arg starting "$starting" --arg l "$ledger" --arg r "$GITHUB_RUN_ID" '{kind:"PINO_STAGING_MIGRATION_RECEIPT",candidateId:$c,manifestHash:$m,coreSha:$s,migrationSetDigest:$d,startingHead:$start,terminalHead:$terminal,startingLedgerDigest:$starting,ledgerDigest:$l,runId:$r,result:"PASS",productionMutation:false}' | tee candidate-staging-migration-receipt.json
+      - name: Preserve pre-mutation restore point even if migration fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: candidate-staging-recovery-point, path: staging-migration-recovery.json, if-no-files-found: ignore}
       - uses: actions/upload-artifact@v4
         with: {name: candidate-staging-migration-receipt, path: candidate-staging-migration-receipt.json}
