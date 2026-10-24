@@ -31,8 +31,7 @@ jobs:
           node scripts/verify-runtime-environment-config.mjs --require-staging-materialized
           node -e 'const c=JSON.parse(require("fs").readFileSync("wrangler.jsonc","utf8")); const db=c.env.staging.d1_databases.find(b=>b.binding==="DB"); if(c.env.staging.name!=="pino-core-staging" || db?.database_id!=="a1eb92f1-66b8-4f03-a01b-73dfec1480f4" || c.env.production.d1_databases.some(b=>b.database_id===db.database_id)) { throw Error("STAGING_D1_IDENTITY_NOT_ISOLATED"); }'
           actual="$(git ls-tree -r "$CORE_SHA" -- migrations | awk '{print $4 " " $3}' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
-          [ "$actual" = "$EXPECTED_DIGEST"
-          ]
+          [ "$actual" = "$EXPECTED_DIGEST" ]
       - name: Validate tracked staging candidate authorization
         env:
           CANDIDATE_ID: "${{ inputs.candidate_id }}"
@@ -80,7 +79,7 @@ jobs:
           printf '%s' "$bookmark_response" | jq -e '.success == true and (.result.bookmark | type == "string" and length > 0)' >/dev/null
           bookmark_hash="$(printf '%s' "$bookmark_response" | jq -r '.result.bookmark' | sha256sum | cut -d' ' -f1)"
           echo "Pre-mutation staging D1 Time Travel bookmark captured (SHA256: ${bookmark_hash}); token not logged"
-          jq -n --arg db "a1eb92f1-66b8-4f03-a01b-73dfec1480f4" --arg t "$recovery_timestamp" --arg head "$start" --arg bookmarkSha256 "$bookmark_hash" --arg candidate "pap719-bo-pilot-20261024" '{kind:"STAGING_D1_RECOVERY_POINT",candidateId:$candidate,databaseId:$db,preMutationTimestamp:$t,startingHead:$head,bookmarkSha256:$bookmarkSha256,productionMutation:false}' > staging-migration-recovery.json
+          jq -n --arg db "a1eb92f1-66b8-4f03-a01b-73dfec1480f4" --arg t "$recovery_timestamp" --arg head "$start" --arg bookmarkSha256 "$bookmark_hash" --arg candidate "${{ inputs.candidate_id }}" '{kind:"STAGING_D1_RECOVERY_POINT",candidateId:$candidate,databaseId:$db,preMutationTimestamp:$t,startingHead:$head,bookmarkSha256:$bookmarkSha256,productionMutation:false}' > staging-migration-recovery.json
           echo "Recovery timestamp persisted before staging mutation: $recovery_timestamp"
           npx wrangler d1 migrations apply pino-core-staging --env staging --remote
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
