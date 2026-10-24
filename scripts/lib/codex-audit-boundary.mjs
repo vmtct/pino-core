@@ -17,6 +17,7 @@ export const PROCESS_LAUNCH_POLICY = Object.freeze({
   "scripts/feature-monitor.mjs": { apis: ["execFile"], executables: ["gh"] },
   "scripts/independent-pre-main-audit.mjs": { apis: ["execFileSync", "spawnSync"], executables: ["$NODE", "git", "gh"] },
   "scripts/lib/codex-reviewer-launcher.mjs": { apis: ["spawnSync"], executables: ["$NODE"], reviewer: true },
+  "scripts/local-preflight.mjs": { apis: ["execFileSync"], executables: ["git", "$NODE", "actionlint"] },
   "scripts/latest-pre-ga-production-reset-authority.mjs": { apis: ["spawnSync"], executables: ["gh"] },
   "scripts/pre-ga-production-local-auth-verification.node-test.mjs": { apis: ["spawnSync"], executables: ["bash"] },
   "scripts/production-authority/migration-authority.mjs": { apis: ["spawnSync"], executables: ["git"] },
