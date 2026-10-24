@@ -56,12 +56,12 @@ test("misrouted production Core, D1 or R2 and broken FK blocks read-only smoke",
 });
 
 test("read-only collector calls only allowed GETs and fixed D1 SELECT queries", async () => {
-  const stage=fixture();const visited=[];const token="REDACTED_TOKEN";
+  const stage=fixture();const visited=[];const token="REDACTED_WORKER_TOKEN"; const d1Token="REDACTED_D1_TOKEN";
   const fetchImpl=async (url,init)=>{
     const method=init.method;
     visited.push({url,method,body:init.body});
     assert.ok(url.startsWith("https://api.cloudflare.com/client/v4/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/"));
-    assert.equal(init.headers.Authorization,"Bearer "+token);
+    assert.equal(init.headers.Authorization,"Bearer "+(method==="POST"?d1Token:token));
     const path=url.split("/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/")[1];
     let result;
     if (path.endsWith("/settings")) {
@@ -86,7 +86,7 @@ test("read-only collector calls only allowed GETs and fixed D1 SELECT queries", 
     return {ok:true,status:200,async json(){return {success:true,result}}};
   };
   const r=await collectReadOnlyStagingReceipt({
-    token,fetchImpl,observedAt:stage.observedAt,sourceMigrations:SRC
+    token,d1Token,fetchImpl,observedAt:stage.observedAt,sourceMigrations:SRC
   });
   assert.equal(r.status,"OBSERVED_WITHOUT_RUNTIME_ACCEPTANCE");
   assert.equal(visited.length,8);
@@ -94,14 +94,15 @@ test("read-only collector calls only allowed GETs and fixed D1 SELECT queries", 
   assert.equal(visited.filter(x=>x.method==="POST").length,2);
   assert.equal(JSON.stringify(r).includes("do-not-emit-secret"),false);
   assert.equal(JSON.stringify(r).includes(token),false);
+  assert.equal(JSON.stringify(r).includes(d1Token),false);
 });
 
 test("collector fails closed on missing Cloudflare token or API auth", async () => {
   await assert.rejects(() => collectReadOnlyStagingReceipt({
-    token:undefined,fetchImpl:async()=>{throw Error("MUST_NOT_CALL")},sourceMigrations:SRC
+    token:undefined,d1Token:"separate",fetchImpl:async()=>{throw Error("MUST_NOT_CALL")},sourceMigrations:SRC
   }),/TOKEN_MISSING/);
   await assert.rejects(() => collectReadOnlyStagingReceipt({
-    token:"x",fetchImpl:async()=>({ok:false,status:403}),sourceMigrations:SRC
+    token:"x",d1Token:"separate",fetchImpl:async()=>({ok:false,status:403}),sourceMigrations:SRC
   }),/CLOUDFLARE_READONLY_HTTP_403/);
 });
 
@@ -110,4 +111,12 @@ test("unknown migration and duplicate ledger fail",()=>{
   assert.equal(assessReadOnlyStagingReceipt(x).status,"HOLD");
   x.ledgerNames=["0116_a.sql","0999_unexpected.sql"];
   assert.equal(assessReadOnlyStagingReceipt(x).status,"HOLD");
+});
+
+
+test("collector refuses D1 requests when dedicated staging read token is missing", async () => {
+  await assert.rejects(() => collectReadOnlyStagingReceipt({
+    token:"worker-metadata-only", d1Token:undefined,
+    fetchImpl: async()=>{throw Error("MUST_NOT_CALL")},sourceMigrations:SRC
+  }),/D1_STAGING_READ_TOKEN_MISSING/);
 });
