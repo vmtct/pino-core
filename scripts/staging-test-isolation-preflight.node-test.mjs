@@ -69,3 +69,11 @@ test("unexpected production targeting cannot be excused by a read-only mode", ()
   const r = assessStagingTestAdmission(s, { mode: "read" });
   assert.equal(r.status, "HOLD_ENVIRONMENT");
 });
+
+
+test("snapshot cannot self-certify a production D1 UUID as the expected staging database", () => {
+  const s = make();
+  s.expectedStagingD1Id = "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71";
+  s.workers[0].bindings[1].id = s.expectedStagingD1Id;
+  assert.throws(() => assessStagingTestAdmission(s), /pinned audited staging D1 identity/);
+});
