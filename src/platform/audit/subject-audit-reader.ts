@@ -47,7 +47,8 @@ export class SubjectAuditReader {
       const unproved = await this.db.prepare(`SELECT 1 FROM audit_events
         WHERE subject_type=? AND subject_id=? AND environment=?
           AND (json_type(payload_json,'$.centerId') IS NOT 'text' OR json_extract(payload_json,'$.centerId')<>?
-            OR (json_type(payload_json,'$.beforeCenterId') IS NOT NULL AND json_extract(payload_json,'$.beforeCenterId')<>?)) LIMIT 1`)
+            OR (json_type(payload_json,'$.beforeCenterId') IS NOT NULL
+              AND (json_type(payload_json,'$.beforeCenterId') IS NOT 'text' OR json_extract(payload_json,'$.beforeCenterId')<>?))) LIMIT 1`)
         .bind(input.subject_type, input.subject_id, this.environment, centerId, centerId).first();
       if (unproved) scopeUnresolved();
     }

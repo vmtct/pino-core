@@ -67,6 +67,11 @@ describe("PAP-979 private subject audit contract (LOCAL D1)", () => {
     const missing = await runningClass(centerA); await event("running_class", missing, {});
     expect((await call(staff, "running_class", missing)).status).toBe(409);
     expect((await call(founder, "running_class", missing)).status).toBe(200);
+    for (const beforeCenterId of [null, 4, [], {}]) {
+      const malformed = await runningClass(centerA);
+      await event("running_class", malformed, { centerId: centerA, beforeCenterId });
+      expect((await call(staff, "running_class", malformed, { query: "no-match", limit: 1 })).status).toBe(409);
+    }
   });
   it("filters exact type AND ID AND environment, with no related-entity expansion", async () => {
     const target = await runningClass(centerA), other = await runningClass(centerA);
