@@ -217,7 +217,7 @@ describe("Parent OTP provider composition", () => {
     const fetcher = vi.fn(() => Promise.resolve(success()));
     const deliveryPort = createParentOtpDeliveryAdapter({
       db: {} as D1Database,
-      context: createRequestContext("staging"),
+      context: createRequestContext("production"),
       config: { provider: "speedsms", speedSmsAccessToken: ACCESS_TOKEN },
       fetcher,
     });
@@ -226,33 +226,14 @@ describe("Parent OTP provider composition", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  it("logs only bounded safe telemetry for staging provider rejection", async () => {
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("staging rejects before provider dispatch and emits no sensitive diagnostic", async () => {
+    const warning=vi.spyOn(console,"warn").mockImplementation(()=>undefined);
+    const fetcher=vi.fn(()=>Promise.resolve(success()));
     try {
-      const deliveryPort = createParentOtpDeliveryAdapter({
-        db: {} as D1Database,
-        context: createRequestContext("staging"),
-        config: { provider: "speedsms", speedSmsAccessToken: ACCESS_TOKEN },
-        fetcher: () => Promise.resolve(response({
-          status: "error",
-          code: "105",
-          message: `${ACCESS_TOKEN}:${OTP}:${LOCAL_PHONE}`,
-        }, 400)),
-      });
-      await expect(deliveryPort.deliver(delivery())).rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
-      expect(warning).toHaveBeenCalledWith("speedsms_parent_otp_delivery_rejected", {
-        stage: "RESPONSE_RECEIVED",
-        httpStatus: 400,
-        providerStatus: "error",
-        providerCode: "105",
-        transactionPresent: false,
-        invalidPhoneContainsTarget: false,
-      });
-      const logged = JSON.stringify(warning.mock.calls);
-      expect(logged).not.toContain(ACCESS_TOKEN);
-      expect(logged).not.toContain(OTP);
-      expect(logged).not.toContain(LOCAL_PHONE);
-    } finally { warning.mockRestore(); }
+      const port=createParentOtpDeliveryAdapter({db:{} as D1Database,context:createRequestContext("staging"),config:{provider:"speedsms",speedSmsAccessToken:ACCESS_TOKEN},fetcher});
+      await expect(port.deliver(delivery())).rejects.toThrow("unavailable");
+      expect(fetcher).not.toHaveBeenCalled();expect(warning).not.toHaveBeenCalled();
+    } finally {warning.mockRestore();}
   });
 
   it("retains Zalo as a supported provider", () => {
