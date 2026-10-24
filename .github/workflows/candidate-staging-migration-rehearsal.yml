@@ -39,6 +39,7 @@ jobs:
           CORE_SHA: "${{ inputs.core_sha }}"
           EXPECTED_DIGEST: "${{ inputs.migration_set_digest }}"
           APPROVED_MANIFEST_HASH: "${{ vars.STAGING_D1_APPROVED_MANIFEST_SHA256 }}"
+          GH_TOKEN: "${{ github.token }}"
         run: |
           set -euo pipefail
           [[ "$APPROVED_MANIFEST_HASH" =~ ^[a-f0-9]{64}$ ]]
@@ -46,8 +47,9 @@ jobs:
           [[ "$CANDIDATE_ID" =~ ^[a-z0-9][a-z0-9-]{5,79}$ ]]
           [[ "$MANIFEST_HASH" =~ ^[a-f0-9]{64}$ ]]
           manifest="docs/staging-candidates/${CANDIDATE_ID}.json"
-          git fetch --no-tags origin main
-          git show "origin/main:${manifest}" > candidate-manifest.json
+          # Checkout disables credential persistence; private-repo manifest requires a read-scoped token.
+          [ "${GITHUB_REPOSITORY}" = "vmtct/pino-core" ]
+          gh api "repos/${GITHUB_REPOSITORY}/contents/${manifest}?ref=main" --jq '.content' | tr -d '\n' | base64 -d > candidate-manifest.json
           test -s candidate-manifest.json
           test "$(sha256sum candidate-manifest.json | cut -d' ' -f1)" = "$MANIFEST_HASH"
           jq -e --arg id "$CANDIDATE_ID" --arg sha "$CORE_SHA" --arg digest "$EXPECTED_DIGEST" '
