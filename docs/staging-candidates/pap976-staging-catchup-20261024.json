@@ -1,0 +1,48 @@
+{
+  "candidateId": "pap976-staging-catchup-20261024",
+  "coreSha": "2b198feec6c4f8f962eb8ae911f6da3ebdf02a43",
+  "migrationSetDigest": "ae8866a92127743446892e5742d4b6ce2c5b9d23b5a85feed2febe77734683f6",
+  "target": "pino-core-staging",
+  "targetD1Uuid": "a1eb92f1-66b8-4f03-a01b-73dfec1480f4",
+  "environment": "staging",
+  "productionMutation": false,
+  "authorized": false,
+  "approvalIssue": "PAP-976",
+  "status": "HOLD_FOUNDER_APPROVAL_AND_SCHEMA_RISK",
+  "startingMigration": "0116_workforce_shift_leader.sql",
+  "terminalMigration": "0139_bo_shared_public_views.sql",
+  "pendingCount": 20,
+  "pendingMigrations": [
+    "0117_learning_mission_catalog_greenfield.sql",
+    "0118_workforce_timekeeping_presence_truth.sql",
+    "0119_subscription_deferred_activation_contract_end.sql",
+    "0120_workforce_staff_compensation_history.sql",
+    "0121_workforce_duty_definition_registry.sql",
+    "0122_workforce_duty_target_identity.sql",
+    "0123_classroom_roster_inclusions.sql",
+    "0124_payroll_manual_periods.sql",
+    "0125_sessionfree_classroom_booking_requests.sql",
+    "0126_payroll_daily_override_events.sql",
+    "0127_payroll_staff_settlements.sql",
+    "0128_payroll_extra_time_requests.sql",
+    "0129_payroll_extra_time_decisions.sql",
+    "0132_payroll_staff_adjustments.sql",
+    "0133_payroll_extra_decision_settlement_guard.sql",
+    "0135_pinoria_tv_config_authority.sql",
+    "0136_pinoria_tv_replay_commands.sql",
+    "0137_pinoria_tv_runtime_observations.sql",
+    "0138_pinoria_quick_choice_shop.sql",
+    "0139_bo_shared_public_views.sql"
+  ],
+  "riskAcknowledgementsRequired": [
+    "PAP-752/PAP-742 Timekeeping trigger removal 0118",
+    "PAP-624 Subscription plan/activation guard replacement 0119",
+    "PAP-876/payroll owner review 0124/0126-0129/0132-0133",
+    "Pinoria TV/shop structural additions 0135-0138"
+  ],
+  "safetyNotes": [
+    "This is a non-executable planning manifest while authorized=false.",
+    "Does not authorize live migrations, releases, Worker deploys, secrets changes or fixtures.",
+    "Restore bookmark and exclusive writer lease must be renewed immediately before any admitted execution."
+  ]
+}
