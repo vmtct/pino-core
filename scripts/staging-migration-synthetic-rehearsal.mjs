@@ -4,7 +4,7 @@
  * on an isolated in-memory SQLite database. NO Cloudflare credentials or writes.
  */
 import { DatabaseSync } from "node:sqlite";
-import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -68,30 +68,25 @@ export function runSyntheticMigrationRehearsal({ migrations, fixtureSql, fixture
   } finally { db.close() }
 }
 
-function git(repo, ...args) {
-  return execFileSync("git",["-C",repo,...args],{
-    encoding:"utf8",maxBuffer:64*1024*1024,timeout:45000
-  });
-}
-
 function cli() {
-  const args=process.argv.slice(2);
-  const repoIndex=args.indexOf("--repo");
-  const shaIndex=args.indexOf("--sha");
-  if (repoIndex<0 || shaIndex<0 || !args[repoIndex+1] ||
-      !/^[a-f0-9]{40}$/i.test(args[shaIndex+1] || "")) {
-    throw Error("USAGE: --repo <local git source> --sha <40-hex pinned source SHA>");
+  const args = process.argv.slice(2);
+  if (args.length !== 2 || args[0] !== "--root" || !args[1]) {
+    throw Error("USAGE: --root <already-checked-out immutable source tree>");
   }
-  const repo=resolve(args[repoIndex+1]), sha=args[shaIndex+1].toLowerCase();
-  if (git(repo,"rev-parse",sha).trim()!==sha) throw Error("SOURCE_SHA_UNVERIFIABLE");
-  const names=git(repo,"ls-tree","-r","--name-only",sha,"migrations")
-    .trim().split(/\r?\n/).filter(s=>/^migrations\/\d{4}_.+\.sql$/.test(s));
-  const migrations=names.map(path=>({
-    name:path.split("/").at(-1),sql:git(repo,"show",sha+":"+path)
+  const root = resolve(args[1]);
+  const paths = readdirSync(resolve(root,"migrations"))
+    .filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
+  if (paths.length === 0) throw Error("MIGRATIONS_DIRECTORY_EMPTY");
+  const migrations = paths.map(name => ({
+    name,
+    sql: readFileSync(resolve(root,"migrations",name),"utf8")
   }));
-  const fixture=git(repo,"show",sha+":ops/fixtures/cross-app-staging.sql");
-  const result=runSyntheticMigrationRehearsal({migrations,fixtureSql:fixture});
-  process.stdout.write(JSON.stringify({sourceSha:sha,...result},null,2)+"\n");
+  const fixture = readFileSync(resolve(root,"ops","fixtures","cross-app-staging.sql"),"utf8");
+  const result = runSyntheticMigrationRehearsal({migrations,fixtureSql:fixture});
+  process.stdout.write(JSON.stringify({
+    sourceSha:"UNVERIFIED_BY_THIS_TOOL_REQUIRES_EXTERNAL_EXACT_SHA_CHECKOUT",
+    ...result
+  },null,2)+"\n");
   if(result.status!=="PASS_DISPOSABLE_SQLITE_ONLY")process.exitCode=2;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
