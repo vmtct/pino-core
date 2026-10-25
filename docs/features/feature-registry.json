@@ -1696,7 +1696,7 @@
       "featureId": "pinoria-wardrobe-loadout",
       "title": "Pinoria Wardrobe & Loadout",
       "specPath": "docs/features/approved/pinoria-wardrobe-loadout.md",
-      "supplementalPaths": [],
+      "supplementalPaths": ["docs/features/approved/pinoria-avatar-directory-pap984.md"],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
