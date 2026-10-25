@@ -2661,6 +2661,44 @@
       ],
       "featureKind": "LEGACY_SNAPSHOT",
       "scopeNote": "Historical facts-only coordination identity. Care records do not grant/block migrated source authority; Jira Job + Directives and live ownership facts govern execution."
+    },
+    {
+      "featureId": "ho-center-administration",
+      "title": "HO and Center Administration Contract",
+      "specPath": "docs/features/proposals/ho-center-administration.md",
+      "supplementalPaths": [
+        "docs/features/proposals/ho-center-administration-evidence.md",
+        "docs/features/proposals/ho-center-administration-handoff-m02.md",
+        "docs/adr/0042-ho-surface-and-center-operations.md"
+      ],
+      "specStatus": "PROPOSED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1_IN_PROGRESS",
+      "foundationReviewStatus": "IN_PROGRESS",
+      "foundationReviewEvidence": [
+        "docs/features/proposals/ho-center-administration.md"
+      ],
+      "readinessStatus": "PROPOSAL_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-HO-CENTER",
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION",
+      "scopeNote": "PAP-1000 M02A contract proposal only. Reuses Center identity and Access owners; separate HO entitlement and server-verified BO Center context require approval and M02B/C admission. No runtime authority or widening of legacy BO/BOTH grants."
     }
   ]
 }
