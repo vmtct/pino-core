@@ -27,6 +27,10 @@ ADR 0018 already establishes canonical Center identity and local time. CenterSer
 7. Follow ADR 0040 authentication authority: canonical User from a verified session, fresh Core authorization, separately admitted HO credential assurance and cookie/audience separation. No PIN/support or forged BO surface upgrade; no public private-contract exposure. No ingress change is authorized here.
 8. Reuse existing enrollment/Open Studio/Workforce relationships only for their actual domain meaning. New multi-site affiliation semantics require owner approval, dated history, transactional audit and migration admission. Membership is not a permission grant.
 
+## Environment hostname decision (Founder 2026-10-25)
+
+The planned production HO origin is `https://ho.pinohouse.art`; staging is `https://ho.staging.pinohouse.art`. These are canonical **distinct** origins, not a BO subpath, and must be wired with separate trusted callback/origin and session-cookie boundaries. Host casing is normalized lower-case. The approved names do not themselves authorize DNS, Access, Workers or Production changes.
+
 ## Alternatives and consequences
 
 BO with GLOBAL show-all was rejected by the Founder product direction: it conflates site operations and network control. Expanding BOTH to all apps would widen existing permissions. Duplicating Centers or identities would fork authority; universal Center foreign keys would misclassify global data. An explicit set preserves exact legacy semantics and makes each new surface reviewable, at the cost of versioned adapters and per-key migration evidence.

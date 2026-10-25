@@ -71,6 +71,13 @@ Requires HO entry, proposed `ho.policy.manage @ GLOBAL`, and the explicitly amen
 
 Required M02B tests: every row in the matrix below, version 1 round-trip equivalence for every existing permission, malformed/unknown applicability rejection, public/private boundary, supported authentication providers versus HO assurance, fresh grant revocation, cache/cursor invalidation and last-Founder recovery under concurrent changes. Do not run browser/integrated E2E before Production ship; use targeted unit/private-contract/security tests.
 
+### M02B host and environment acceptance
+
+- Production HO canonical origin: `https://ho.pinohouse.art`.
+- Staging HO canonical origin: `https://ho.staging.pinohouse.art`.
+- Configure exact-host auth callback/redirect allowlists, CSRF/CORS checks, separate session cookies and environment-specific secrets; forbid cookie/callback crossover. Never infer BO rights from a HO host or vice versa.
+- Verify negative cases: staging cookie rejected on Production; Production credential rejected on staging; wrong host and unregistered callback denied; no cross-environment shared cache. DNS/Worker routing and actual hostname activation require a separate authorized deployment, not M02A/M02B docs approval.
+
 ## M02C — PAP-1002, domain owners with Access integration
 
 First publish the M01 owner matrix and exact resource inventory: owning module, global/Center/shared/edge classification, effective lifecycle, permitted reads/writes/field projection and canonical context resolver. Include Student→Subscription→Enrollment→RunningClass→Center, existing Open Studio member/Path Center assignments, StaffShiftAssignment/shift role and Person links. Consume owners through application contracts, no foreign persistence coupling.

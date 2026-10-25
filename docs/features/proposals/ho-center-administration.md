@@ -36,6 +36,17 @@ code_modules: []
 
 `Center` remains the canonical operational location ID. Whether a location is a House or Station is a proposed site classification/business profile, not a replacement identity or authorization scope. A generic Center CRUD, hierarchy or Room/Facility model is OUT OF SCOPE for M02A; require a separate approved lifecycle and schema before implementing such attributes.
 
+## Canonical HO hostnames by environment — Founder directive 2026-10-25
+
+| Environment | Canonical HO origin | State |
+| --- | --- | --- |
+| Production | `https://ho.pinohouse.art` | Approved target hostname; not a deployment/activation approval |
+| Staging | `https://ho.staging.pinohouse.art` | Approved target hostname; not evidence that DNS, worker route or auth exists |
+
+DNS names are case-insensitive; always use lower-case canonical hostname in configuration and logs. These are two **separate environment origins**, not aliases to BO, and should be configured through environment-specific routing and origin checks. Do not share production and staging session cookies, keys, callback allowlists or authorization state. Each environment's auth callback, cookie scope, CORS/CSRF origin checks and Cloudflare routing must admit only its intended canonical HO origin. Treat any other `ho.*` hostname as **not approved** until explicitly added to the contract.
+
+No DNS record, Worker route, authentication ingress, Cloudflare zone or production/staging deployment is changed by M02A. PAP-993 implements UI routing only after M02B access admission and the relevant environment gates.
+
 ## Proposed permission surface migration
 
 1. Introduce surface `HO` alongside `TOS` and `BO` at the **Core** authorization boundary. Model applicability as a canonical set of surfaces, or lossless extensible encoding, with **backward-compatible mapping**: old `TOS -> {TOS}`, `BO -> {BO}`, `BOTH -> {TOS,BO}`. In particular, `BOTH` must **never** include HO. Preserve existing serialized values/digests until a reviewed additive compatibility migration is admitted.
