@@ -98,6 +98,7 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     ["staging-staff-pin-secret-bootstrap.yml", "[GPT] Staging staff PIN secret bootstrap"],
     ["workforce-onboarding-staging-verify.yml", "[GPT] Workforce onboarding staging verify"],
     ["candidate-staging-deploy.yml", null],
+    ["pap719-core-staging-one-shot.yml", null],
   ]);
   const mutators = [];
   for (const name of names) {
@@ -119,6 +120,19 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     if (name === "candidate-staging-migration-rehearsal.yml") {
       assert.match(text, /workflow_dispatch:/);
       assert.match(text, /cancel-in-progress: false/);
+      continue;
+    }
+    if (name === "pap719-core-staging-one-shot.yml") {
+      assert.match(text, /workflow_dispatch:/);
+      assert.match(text, /approved_sha:/);
+      assert.match(text, /expected_previous_version:/);
+      assert.match(text, /group: pino-core-staging-worker-mutation/);
+      assert.match(text, /cancel-in-progress: false/);
+      assert.match(text, /530bb95a68897fcf0098faa3bb9d710fe8dc44f2/);
+      assert.match(text, /40142905983/);
+      assert.match(text, /CAS mismatch/);
+      assert.match(text, /wrangler rollback/);
+      assert.match(text, /PRAGMA foreign_key_check/);
       continue;
     }
     assert.ok(title, `${name} must have a declared issue request title`);
