@@ -126,8 +126,12 @@ describe("PAP-979 private subject audit contract (LOCAL D1)", () => {
     await event("running_class", target, {}); await event("running_class", target, {});
     const page = data(await call(founder, "running_class", target, { limit: 1 })), cursor = page.nextCursor!;
     const actor = await user(["team.bo.access", "delivery.schedule.view"]);
+    // AES-GCM uses a random IV: the first Base64URL character can already be "x".
+    // Mutate deterministically so this negative case never accidentally replays the valid cursor.
+    const tampered = (cursor[0] === "x" ? "y" : "x") + cursor.slice(1);
+    expect(tampered).not.toBe(cursor);
     for (const result of [
-      await call(founder, "running_class", target, { cursor: "x" + cursor.slice(1) }),
+      await call(founder, "running_class", target, { cursor: tampered }),
       await call(founder, "running_class", other, { cursor }),
       await call(founder, "student_profile", student, { cursor }),
       await call(founder, "running_class", target, { cursor, query: "Tạo" }),
