@@ -90,7 +90,8 @@ to this object and must preserve server authentication. It is outside this ticke
 Query: `{limit?: number, cursor?: string|null, q?: string, subjectType?: ALL|STAFF|LEARNER,
 avatarStatus?: ALL|IDENTITY_UNLINKED|SELF_MISSING|SELF_ARCHIVED|CHARACTER_MISSING|READY,
 subjectStatus?: ALL|ACTIVE|INACTIVE|ARCHIVED|MIXED}`. Unknown keys rejected. q <=120 chars,
-trimmed/case-normalized literal substring of the disclosed displayName (SQL lowercase semantics).
+trimmed literal substring of the disclosed displayName, with SQLite-compatible ASCII case folding.
+Non-ASCII case is preserved: exact Unicode names work; full Unicode-insensitive search is not claimed.
 Staff label wins for dual roles. Subject filters are applied after dedup so both badges remain.
 Cursors are opaque AES-GCM tokens, expire in 15 minutes and cannot be moved between actors,
 environments or filters. Page size may change. Malformed/tampered/expired cursor returns 400.

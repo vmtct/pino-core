@@ -150,6 +150,12 @@ describe("PAP-984 canonical directory on real LOCAL D1 schema", () => {
     expect(Object.keys(page.items[0]!).sort()).toEqual(["rowKey", "personId", "pinoriaSelfId", "selfStatus", "characterId", "displayName", "subjectTypes", "staffMemberId", "studentProfileId", "subjectStatus", "subjectStatuses", "avatarStatus", "loadoutVersion", "equippedCount"].sort());
     expect(data(await call(founder, { q: "%_' OR 1=1 --" })).items).toEqual([]);
   });
+  it("preserves exact Unicode name search while folding ASCII consistently with SQLite", async () => {
+    const name = "Đặng Ánh " + createCanonicalId(), id = await staff(name);
+    const page = data(await call(founder, { q: "  " + name.replace("nh", "NH") + "  " }));
+    expect(page.items).toHaveLength(1); expect(page.items[0]!.staffMemberId).toBe(id);
+    expect(avatarDirectoryInput({ q: "  Đặng ÁNH  " }).q).toBe("Đặng Ánh");
+  });
 });
 
 describe("PAP-984 BO authorization, scope and opaque cursors", () => {

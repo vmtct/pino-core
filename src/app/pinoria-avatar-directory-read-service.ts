@@ -41,7 +41,10 @@ export function avatarDirectoryInput(value: unknown): AvatarDirectoryQuery {
   if (subjectType !== "ALL" && subjectType !== "STAFF" && subjectType !== "LEARNER") invalid();
   if (typeof avatarStatus !== "string" || !["ALL", ...AVATAR_STATUSES].includes(avatarStatus)) invalid();
   if (typeof subjectStatus !== "string" || !["ALL", "ACTIVE", "INACTIVE", "ARCHIVED", "MIXED"].includes(subjectStatus)) invalid();
-  return { limit, cursor, q: q.trim().toLowerCase(), subjectType, avatarStatus: avatarStatus as AvatarDirectoryQuery["avatarStatus"], subjectStatus: subjectStatus as AvatarDirectoryQuery["subjectStatus"] };
+  // Match SQLite lower(): ASCII folds, other Unicode code points are preserved.
+  // Full JavaScript case-folding would make exact names such as “Đặng Ánh” miss.
+  const normalizedQuery = q.trim().replace(/[A-Z]/g, char => char.toLowerCase());
+  return { limit, cursor, q: normalizedQuery, subjectType, avatarStatus: avatarStatus as AvatarDirectoryQuery["avatarStatus"], subjectStatus: subjectStatus as AvatarDirectoryQuery["subjectStatus"] };
 }
 
 /** Cross-domain, private BO read composition. No provisioning, registry sync or domain writes. */
