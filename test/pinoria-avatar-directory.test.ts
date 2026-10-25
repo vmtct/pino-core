@@ -180,7 +180,8 @@ describe("PAP-984 BO authorization, scope and opaque cursors", () => {
     const name = "Cursor " + createCanonicalId(); await staff(name); await staff(name);
     const actor = await user(), cursor = data(await call(actor, { q: name, limit: 1 })).nextCursor!;
     expect(cursor).toMatch(/^[A-Za-z0-9_-]+$/); expect(cursor).not.toContain("STAFF");
-    for (const patch of [{ q: name + " changed" }, { subjectType: "STAFF" }, { avatarStatus: "READY" }, { subjectStatus: "INACTIVE" }, { cursor: "bad" }, { cursor: "x" + cursor.slice(1) }]) {
+    const tampered = (cursor[0] === "x" ? "y" : "x") + cursor.slice(1);
+    for (const patch of [{ q: name + " changed" }, { subjectType: "STAFF" }, { avatarStatus: "READY" }, { subjectStatus: "INACTIVE" }, { cursor: "bad" }, { cursor: tampered }]) {
       expect((await call(actor, { q: name, cursor, ...patch })).status).toBe(400);
     }
     expect((await call(await user(), { q: name, cursor })).status).toBe(400);
