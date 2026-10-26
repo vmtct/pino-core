@@ -24,6 +24,7 @@ export interface ActiveCenterProvider {
 }
 
 export interface CreateTermInput {
+  scopeType?: "CENTER" | "GLOBAL";
   centerId: CenterId;
   code: string;
   displayName: string;
@@ -67,6 +68,7 @@ export class OperatingCycleService {
     if (replay) return replay;
     const term = await this.prepareTerm(input);
     const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_CREATED", "term", term.id, {
+      scopeType: term.scopeType ?? "CENTER",
       centerId: term.centerId,
       code: term.code,
       displayName: term.displayName,
@@ -79,7 +81,7 @@ export class OperatingCycleService {
 
   async getTerm(termId: TermId, centerId: CenterId): Promise<Term | null> {
     const term = await this.cycles.findTermById(termId);
-    return term?.centerId === centerId ? term : null;
+    return term?.scopeType !== "GLOBAL" && term?.centerId === centerId ? term : null;
   }
 
   async neutralizeTermWithAudit(context: RequestContext, termId: TermId, input: { centerId: CenterId; expectedUpdatedAt: string } & OperatingCycleReplayEvidence): Promise<{ termId: TermId; centerId: CenterId; deleted: true }> {
@@ -96,6 +98,8 @@ export class OperatingCycleService {
     await this.cycles.deleteTermWithAuditAndReceipt(current.id, input.centerId, input.expectedUpdatedAt, event, input);
     return (await this.cycles.replayDeletedTerm("operating_cycle.term.neutralize", input)) ?? { termId, centerId: input.centerId, deleted: true };
   }
+
+  listGlobalTerms(): Promise<Term[]> { return this.cycles.listGlobalTerms(); }
 
   async listTermsForCenter(centerId: CenterId): Promise<Term[]> {
     const center = await this.centers.getCenter(centerId);
@@ -136,7 +140,7 @@ export class OperatingCycleService {
     const replay = await this.cycles.replayUpdatedTermWeek("operating_cycle.term_week.update", input);
     if (replay) {
       const term = await this.requireTerm(replay.termId);
-      if (term.centerId !== centerId) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found in this Center");
+      if (term.scopeType === "GLOBAL" || term.centerId !== centerId) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found in this Center");
       return replay;
     }
     const current = await this.requireTermWeekInCenter(termWeekId, centerId);
@@ -179,7 +183,7 @@ export class OperatingCycleService {
   async resolveTermWeekForDate(termId: TermId, centerId: CenterId, date: string): Promise<TermWeek> {
     validateIsoDate(date);
     const term = await this.requireTerm(termId);
-    if (term.centerId !== centerId) notFound(ErrorCode.TermNotFound, "Term was not found in this Center");
+    if (term.scopeType === "GLOBAL" || term.centerId !== centerId) notFound(ErrorCode.TermNotFound, "Term was not found in this Center");
     const matches = await this.cycles.findTermWeeksForDate(termId, centerId, date);
     if (matches.length === 0) notFound(ErrorCode.TermWeekNotFound, "No TermWeek contains this date");
     if (matches.length !== 1) {
@@ -203,6 +207,7 @@ export class OperatingCycleService {
     const at = this.clock().toISOString();
     return {
       id: createCanonicalId<"term">(this.clock().valueOf()),
+      scopeType: input.scopeType ?? "CENTER",
       centerId: input.centerId,
       code: validateText(input.code, "code", 96),
       displayName: validateText(input.displayName, "displayName", 160),
@@ -271,7 +276,7 @@ export class OperatingCycleService {
   private async requireTermWeekInCenter(termWeekId: TermWeekId, centerId: CenterId): Promise<TermWeek> {
     const week = await this.requireTermWeek(termWeekId);
     const term = await this.requireTerm(week.termId);
-    if (term.centerId !== centerId) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found in this Center");
+    if (term.scopeType === "GLOBAL" || term.centerId !== centerId) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found in this Center");
     return week;
   }
 

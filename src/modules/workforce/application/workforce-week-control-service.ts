@@ -28,6 +28,7 @@ export interface WorkforceWindowDecision {
   policyVersionId: CanonicalId<"policy_version"> | null;
   controlVersion: number;
   availabilityRegistrationOpen: boolean;
+  shiftPlanExists?: boolean;
 }
 
 export interface WorkforceWeekControlAuthorizer {
@@ -41,6 +42,7 @@ interface ControlRow {
   availability_override: "FORCE_OPEN" | "FORCE_LOCKED" | null; availability_override_until: string | null;
   planning_override: "FORCE_OPEN" | "FORCE_LOCKED" | null; planning_override_until: string | null;
   availability_registration_open: number;
+  plan_created_at: string | null;
   version: number; updated_at: string; updated_by_user_id: string; last_mutation_id: string;
 }
 
@@ -65,19 +67,19 @@ export class WorkforceWeekControlService {
     const control = await this.control(centerId, termWeekId);
     const override = kind === "AVAILABILITY" ? control?.availability_override ?? null : control?.planning_override ?? null;
     const overrideUntil = kind === "AVAILABILITY" ? control?.availability_override_until ?? null : control?.planning_override_until ?? null;
-    const availabilityRegistrationOpen = control?.availability_registration_open === 1;
+    const availabilityRegistrationOpen = control?.plan_created_at != null && control?.availability_registration_open === 1;
 
     if (kind === "AVAILABILITY" && !availabilityRegistrationOpen) return {
       kind, state: "LOCKED", reason: "REGISTRATION_CLOSED", cutoffAt: null, overrideUntil: null,
-      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
+      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
     };
     if (override === "FORCE_LOCKED") return {
       kind, state: "LOCKED", reason: "MANUAL_LOCK", cutoffAt: null, overrideUntil: null,
-      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
+      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
     };
     if (override === "FORCE_OPEN" && overrideUntil && overrideUntil > now) return {
       kind, state: "OPEN", reason: "MANUAL_REOPEN", cutoffAt: null, overrideUntil,
-      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
+      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
     };
 
     const definition = kind === "AVAILABILITY" ? WORKFORCE_AVAILABILITY_WINDOW_POLICY : WORKFORCE_PLANNING_WINDOW_POLICY;
@@ -87,7 +89,7 @@ export class WorkforceWeekControlService {
     } catch (cause) {
       if (cause instanceof DomainError && cause.code === ErrorCode.PolicyResolutionUnavailable) return {
         kind, state: "LOCKED", reason: "CONFIGURATION_UNAVAILABLE", cutoffAt: null, overrideUntil: null,
-        policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
+        policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
       };
       throw cause;
     }
@@ -95,7 +97,7 @@ export class WorkforceWeekControlService {
     const state: WorkforceWindowState = resolved.value.autoLock.enabled && now >= cutoffAt ? "LOCKED" : "OPEN";
     return {
       kind, state, reason: "POLICY", cutoffAt: resolved.value.autoLock.enabled ? cutoffAt : null,
-      overrideUntil: null, policyVersionId: resolved.versionId, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
+      overrideUntil: null, policyVersionId: resolved.versionId, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
     };
   }
 
@@ -105,25 +107,34 @@ export class WorkforceWeekControlService {
   reopenAvailability(context: RequestContext, principal: AccessPrincipal, input: ReopenCommand) {
     return this.mutate(context, principal, "AVAILABILITY", "FORCE_OPEN", "workforce.availability.reopen", input);
   }
-  async setAvailabilityRegistration(context: RequestContext, principal: AccessPrincipal, input: AvailabilityRegistrationCommand): Promise<WorkforceWindowDecision> {
+  createShiftPlan(context: RequestContext, principal: AccessPrincipal, input: AvailabilityRegistrationCommand) {
+    return this.mutateRegistration(context, principal, input, true);
+  }
+  setAvailabilityRegistration(context: RequestContext, principal: AccessPrincipal, input: AvailabilityRegistrationCommand) {
+    return this.mutateRegistration(context, principal, input, false);
+  }
+  private async mutateRegistration(context: RequestContext, principal: AccessPrincipal, input: AvailabilityRegistrationCommand, createPlan: boolean): Promise<WorkforceWindowDecision> {
     validateReplay(input);
     const resource = { centerId: input.centerId };
     const permission = input.open ? "workforce.availability.reopen" : "workforce.availability.lock";
     await this.authorizer.authorizeSurface(principal, "BO", resource);
     await this.authorizer.authorize(principal, permission, resource);
+    if(createPlan) await this.authorizer.authorize(principal,"workforce.plan.edit",resource);
     await this.requireWeek(input.centerId, input.termWeekId);
     const reason = requiredText(input.reason, "reason", 500);
     const now = this.clock().toISOString();
-    const scope = input.open ? "workforce.availability.registration.open" : "workforce.availability.registration.close";
+    const scope = createPlan ? "workforce.shift_plan.create" : input.open ? "workforce.availability.registration.open" : "workforce.availability.registration.close";
     if (await this.replay(scope, input)) return this.availability(input.centerId, input.termWeekId, now);
     const current = await this.control(input.centerId, input.termWeekId);
+    if(!createPlan && current?.plan_created_at == null) conflict("Create the Center Shift Plan before toggling registration");
+    if(createPlan && current?.plan_created_at != null) conflict("Shift Plan already exists for this Center and TermWeek");
     const expected = input.expectedVersion;
     if ((current?.version ?? 0) !== expected) stale();
     const nextVersion = expected + 1;
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(
       context,
-      input.open ? "WORKFORCE_AVAILABILITY_REGISTRATION_OPENED" : "WORKFORCE_AVAILABILITY_REGISTRATION_CLOSED",
+      createPlan ? "WORKFORCE_SHIFT_PLAN_CREATED" : input.open ? "WORKFORCE_AVAILABILITY_REGISTRATION_OPENED" : "WORKFORCE_AVAILABILITY_REGISTRATION_CLOSED",
       "term_week",
       input.termWeekId,
       { centerId: input.centerId, termWeekId: input.termWeekId, open: input.open, reason, expectedVersion: expected, nextVersion },
@@ -133,17 +144,22 @@ export class WorkforceWeekControlService {
     const upsert = this.db.prepare(`
       INSERT INTO workforce_week_controls(
         center_id,term_week_id,availability_override,availability_override_until,planning_override,planning_override_until,
-        availability_registration_open,version,updated_at,updated_by_user_id,last_mutation_id
-      ) VALUES(?,?,?,?,?,?,?,1,?,?,?)
+        availability_registration_open,version,updated_at,updated_by_user_id,last_mutation_id,plan_created_at,plan_created_by_user_id
+      ) SELECT ?,?,?,?,?,?,?,1,?,?,?,?,?
+      WHERE (?=0 AND ?=1 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?))
+        OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=? AND (?=1 OR plan_created_at IS NOT NULL))
       ON CONFLICT(center_id,term_week_id) DO UPDATE SET
         availability_registration_open=excluded.availability_registration_open,
+        plan_created_at=COALESCE(workforce_week_controls.plan_created_at,excluded.plan_created_at),
+        plan_created_by_user_id=COALESCE(workforce_week_controls.plan_created_by_user_id,excluded.plan_created_by_user_id),
         version=workforce_week_controls.version+1,updated_at=excluded.updated_at,updated_by_user_id=excluded.updated_by_user_id,last_mutation_id=excluded.last_mutation_id
       WHERE workforce_week_controls.version=?
     `).bind(
       input.centerId,input.termWeekId,
       current?.availability_override ?? null,current?.availability_override_until ?? null,
       current?.planning_override ?? null,current?.planning_override_until ?? null,
-      input.open ? 1 : 0,now,principal.userId,mutationId,expected,
+      input.open ? 1 : 0,now,principal.userId,mutationId,now,principal.userId,
+      expected,createPlan ? 1 : 0,input.centerId,input.termWeekId,input.centerId,input.termWeekId,expected,createPlan ? 1 : 0,expected,
     );
     const audit = this.db.prepare(`
       INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
@@ -168,7 +184,7 @@ export class WorkforceWeekControlService {
   async openAvailabilityTermWeekIds(centerId: CenterId): Promise<TermWeekId[]> {
     const rows = await this.db.prepare(`
       SELECT term_week_id FROM workforce_week_controls
-      WHERE center_id=? AND availability_registration_open=1
+      WHERE center_id=? AND plan_created_at IS NOT NULL AND availability_registration_open=1
       ORDER BY term_week_id
     `).bind(centerId).all<{term_week_id:string}>();
     return rows.results.map((row) => row.term_week_id as TermWeekId);
@@ -223,7 +239,8 @@ export class WorkforceWeekControlService {
       INSERT INTO workforce_week_controls(
         center_id,term_week_id,availability_override,availability_override_until,planning_override,planning_override_until,
         version,updated_at,updated_by_user_id,last_mutation_id
-      ) VALUES(?,?,?,?,?,?,1,?,?,?)
+      ) SELECT ?,?,?,?,?,?,1,?,?,?
+      WHERE ?=0 OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?)
       ON CONFLICT(center_id,term_week_id) DO UPDATE SET
         availability_override=excluded.availability_override,
         availability_override_until=excluded.availability_override_until,
@@ -231,7 +248,7 @@ export class WorkforceWeekControlService {
         planning_override_until=excluded.planning_override_until,
         version=workforce_week_controls.version+1,updated_at=excluded.updated_at,updated_by_user_id=excluded.updated_by_user_id,last_mutation_id=excluded.last_mutation_id
       WHERE workforce_week_controls.version=?
-    `).bind(input.centerId,input.termWeekId,availabilityOverride,availabilityUntil,planningOverride,planningUntil,now,principal.userId,mutationId,expected);
+    `).bind(input.centerId,input.termWeekId,availabilityOverride,availabilityUntil,planningOverride,planningUntil,now,principal.userId,mutationId,expected,input.centerId,input.termWeekId,expected,expected);
     const audit = this.db.prepare(`
       INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
@@ -264,10 +281,10 @@ export class WorkforceWeekControlService {
   }
   private async requireWeek(centerId: CenterId, termWeekId: TermWeekId): Promise<WeekRow> {
     const row = await this.db.prepare(`
-      SELECT t.center_id,w.start_date,w.end_date,c.time_zone
-      FROM term_weeks w JOIN terms t ON t.id=w.term_id JOIN centers c ON c.id=t.center_id
-      WHERE w.id=? AND t.center_id=? AND c.status='active'
-    `).bind(termWeekId,centerId).first<WeekRow>();
+      SELECT c.id center_id,w.start_date,w.end_date,c.time_zone
+      FROM term_weeks w JOIN terms t ON t.id=w.term_id JOIN centers c ON c.id=?
+      WHERE w.id=? AND (t.scope_type='GLOBAL' OR t.center_id=c.id) AND c.status='active'
+    `).bind(centerId,termWeekId).first<WeekRow>();
     if (!row) throw new DomainError({code:ErrorCode.NotFound,message:"TermWeek was not found in this Center",category:"not_found",httpStatus:404});
     return row;
   }

@@ -12,7 +12,7 @@ import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infra
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { executeWorkforceAsPrincipal } from "../src/transport/workforce/workforce-transport";
 
-it("keeps closed-window Staff availability draft transport successful and idempotent", async () => {
+it("denies closed-window Staff availability draft transport without persisting a draft", async () => {
   const db = env.DB;
   const context = createRequestContext("development");
   const bootstrap = await ensureFounderBootstrap(db, context, "availability-draft-transport-founder@pino.invalid");
@@ -72,7 +72,7 @@ it("keeps closed-window Staff availability draft transport successful and idempo
     displayName: "Availability draft self service",
     permissionKeys: ["workforce.availability.submit"],
   });
-  await access.assignRole(context, founder, { userId, roleId, scopeType: "GLOBAL", scopeId: null });
+  await access.assignRole(context, founder, { userId, roleId, scopeType: "CENTER", scopeId: centerId });
   const principal: AccessPrincipal = {
     userId,
     staffMemberId,
@@ -81,29 +81,10 @@ it("keeps closed-window Staff availability draft transport successful and idempo
     email: `availability-draft-${suffix}@pino.invalid`,
   };
 
-  const request = { method: "POST", path: "availability/draft", body: { termWeekId } };
+  const request = { method: "POST", path: "availability/draft", body: { centerId, termWeekId } };
   const first = await executeWorkforceAsPrincipal(env, request, principal);
-  expect(first.status).toBe(201);
-  expect(first.body).toMatchObject({
-    data: {
-      submission: { staffMemberId, termWeekId, status: "DRAFT" },
-      templates: [{ id: activeTemplateId, centerId, status: "ACTIVE" }],
-      window: { state: "LOCKED", reason: "REGISTRATION_CLOSED", availabilityRegistrationOpen: false },
-    },
-  });
-  const firstSubmissionId = (first.body as { data: { submission: { id: string } } }).data.submission.id;
-
-  const retry = await executeWorkforceAsPrincipal(env, request, principal);
-  expect(retry.status).toBe(201);
-  expect(retry.body).toMatchObject({
-    data: {
-      submission: { id: firstSubmissionId, staffMemberId, termWeekId, status: "DRAFT" },
-      templates: [{ id: activeTemplateId, centerId, status: "ACTIVE" }],
-      window: { state: "LOCKED", reason: "REGISTRATION_CLOSED", availabilityRegistrationOpen: false },
-    },
-  });
-
-  const count = await db.prepare(`SELECT count(*) count FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?`)
-    .bind(staffMemberId, termWeekId).first<{ count: number }>();
-  expect(count?.count).toBe(1);
+  expect(first.status).toBe(403);
+  expect(first.body).toMatchObject({error:{code:"WORKFORCE_AVAILABILITY_POLICY_DENIED"}});
+  const count=await db.prepare("SELECT count(*) count FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?").bind(staffMemberId,termWeekId).first<{count:number}>();
+  expect(count?.count).toBe(0);
 });

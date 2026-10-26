@@ -16,6 +16,7 @@ export default defineConfig(async () => {
             STAFF_REGISTRATION_PII_KEY: "test-registration-pii-key-that-is-at-least-thirty-two-characters",
           },
           r2Buckets: ["MEMBER_MEDIA"],
+          d1Databases: ["MIGRATION_REHEARSAL_DB"],
         },
       }),
     ],

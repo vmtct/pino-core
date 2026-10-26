@@ -1,3 +1,4 @@
+import { assignStaffCenter, openShiftPlan } from "./helpers/workforce-center-fixture";
 import { env, SELF } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPolicyDefinitionRegistry } from "../src/app/policy-definition-registry";
@@ -110,6 +111,7 @@ describe("private Workforce weekly planning transport", () => {
       ) VALUES(?,?,?,'Evening','17:30','21:00','ACTIVE',?,?)
     `).bind(templateId, centerId, `ev-${templateId.slice(-8)}`, at, at).run();
 
+    await openShiftPlan(db,centerId,termWeekId,principal.userId);
     availableSubmissionId = await insertAvailability(availableStaffId, "SUBMITTED", "2026-10-06");
     await insertAvailability(draftStaffId, "DRAFT", "2026-10-07");
 
@@ -183,21 +185,21 @@ describe("private Workforce weekly planning transport", () => {
   it("exposes explicit TermWeek availability-registration control through BO transport", async () => {
     const initial = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "week-control", body: { centerId, termWeekId } }, principal);
     expect(initial.status).toBe(200);
-    expect(initial.body).toMatchObject({ data: { availabilityRegistrationOpen: false, availability: { reason: "REGISTRATION_CLOSED", controlVersion: 0 } } });
+    expect(initial.body).toMatchObject({ data: { availabilityRegistrationOpen: true, availability: { reason: "POLICY", controlVersion: 1 } } });
 
     const opened = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "availability/registration", idempotencyKey: "registration-open-" + termWeekId,
-      body: { centerId, termWeekId, expectedVersion: 0, reason: "Open staff registration", open: true },
+      body: { centerId, termWeekId, expectedVersion: 1, reason: "Open staff registration", open: true },
     }, principal);
     expect(opened.status).toBe(200);
-    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "LOCKED", reason: "POLICY", controlVersion: 1 } });
+    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "LOCKED", reason: "POLICY", controlVersion: 2 } });
 
     const closed = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "availability/registration", idempotencyKey: "registration-close-" + termWeekId,
-      body: { centerId, termWeekId, expectedVersion: 1, reason: "Close staff registration", open: false },
+      body: { centerId, termWeekId, expectedVersion: 2, reason: "Close staff registration", open: false },
     }, principal);
     expect(closed.status).toBe(200);
-    expect(closed.body).toMatchObject({ data: { availabilityRegistrationOpen: false, state: "LOCKED", reason: "REGISTRATION_CLOSED", controlVersion: 2 } });
+    expect(closed.body).toMatchObject({ data: { availabilityRegistrationOpen: false, state: "LOCKED", reason: "REGISTRATION_CLOSED", controlVersion: 3 } });
   });
 
   it("resolves Learning Owner permission from canonical PATH and RUNNING_CLASS Session context", async () => {
@@ -1181,6 +1183,7 @@ async function insertStaff(label: string, status: "active" | "inactive"): Promis
     INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)
     VALUES(?,?,?,?,?)
   `).bind(id, label, status, at, at).run();
+  await assignStaffCenter(db,id,centerId);
   return id;
 }
 
@@ -1189,6 +1192,9 @@ async function insertAvailability(
   status: "DRAFT" | "SUBMITTED",
   workDate: string,
 ): Promise<CanonicalId<"availability_submission">> {
+  const control=new WorkforceWeekControlService(db,new AccessService(db),new PolicyResolver(db));
+  const decision=await control.availability(centerId,termWeekId);
+  if(!decision.availabilityRegistrationOpen)await control.setAvailabilityRegistration(createRequestContext("development"),principal,{...policyReplay(),centerId,termWeekId,expectedVersion:decision.controlVersion,reason:"Open explicit fixture plan for availability",open:true});
   const id = createCanonicalId<"availability_submission">();
   const at = "2026-08-30T00:00:00.000Z";
   await db.prepare(`

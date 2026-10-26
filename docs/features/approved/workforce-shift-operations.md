@@ -143,3 +143,7 @@ This amendment supersedes the earlier statements that make Availability Window s
 Availability Window and **Mở đăng ký ca** remain valid surface/operator controls for discovery, prompts, and normal interaction sequencing. They do not create a second canonical lifecycle and do not fence persistence. Core continues to enforce the physics that remain necessary without the UI: canonical Staff/Center/TermWeek ownership, active Staff authorization, one StaffMember+TermWeek aggregate, optimistic versioning, date containment, same-Center active ShiftTemplate references, and terminal VOID history.
 
 `SUBMITTED` remains a meaningful projection marker for Manager planning visibility and submit audit, but it is not a Staff edit lock. VOID remains terminal. Final `StaffShiftAssignment`, Manager-finalized coverage, RunningClass responsibility, and Timekeeping/effect history remain strict FACT boundaries and are not relaxed by this amendment.
+
+## Founder amendment ? 2026-10-26
+
+The approved [PAP-901 global week and Center Shift Plan amendment](../../handoffs/PAP-901-global-weeks-local.md) supersedes conflicting Center-only time and progressive availability mutation assumptions for this bounded backend slice. Existing CENTER Delivery semantics remain unchanged.

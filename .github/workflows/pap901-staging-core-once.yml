@@ -1,0 +1,146 @@
+name: PAP-901 Global Shift Core Staging One-Shot
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact merged main SHA approved for Core staging
+        required: true
+        type: string
+      expected_previous_version:
+        description: Exact current pino-core-staging active Cloudflare version ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  admission:
+    if: github.ref == 'refs/heads/main' && github.actor == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.sha.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.approved_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+          cache: npm
+      - name: Verify founder SHA, current main, safe config and main CI
+        id: sha
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$APPROVED_SHA"
+          test "$(jq -r '.env.staging.name' wrangler.jsonc)" = "pino-core-staging"
+          test "$(jq -r '.env.staging.d1_databases[]|select(.binding=="DB")|.database_id' wrangler.jsonc)" = 'a1eb92f1-66b8-4f03-a01b-73dfec1480f4'
+          test "$(jq -r '.env.production.d1_databases[]|select(.binding=="DB")|.database_id' wrangler.jsonc)" != 'a1eb92f1-66b8-4f03-a01b-73dfec1480f4'
+          test -f migrations/0140_global_terms_center_shift_plans.sql
+          run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$APPROVED_SHA&branch=main&per_page=15")"
+          jq -e --arg sha "$APPROVED_SHA" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.created_at)|last|.conclusion=="success"' <<<"$run_json" > /dev/null
+          echo "value=$APPROVED_SHA" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm run verify:migrations:portable
+  migrate:
+    needs: admission
+    concurrency:
+      group: pino-core-staging-d1-mutation
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.approved_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+          cache: npm
+      - run: npm ci
+      - name: Apply only PAP-901 migration with D1 staging admission and preservation checks
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: '952c3c8a236f8e4cbcf6ee10b86ad70c'
+        run: |
+          set -euo pipefail
+          w() { npx wrangler d1 execute pino-core-staging --env staging --remote --command "$1" --json; }
+          w 'SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1' > ledger-before.json
+          test "$(jq -r '.[0].results[0].name' ledger-before.json)" = '0139_bo_shared_public_views.sql'
+          w 'PRAGMA foreign_key_check' > fk-before.json
+          jq -e 'all(.[]; ((.results // [])|length)==0)' fk-before.json > /dev/null
+          w 'SELECT count(*) n FROM workforce_shift_assignments' > assignments-before.json
+          w 'SELECT count(*) n FROM terms' > terms-before.json
+          w 'SELECT count(*) n FROM term_weeks' > weeks-before.json
+          w 'SELECT count(*) n FROM workforce_availability_submissions' > availability-before.json
+          w 'SELECT count(*) n FROM workforce_availability_items' > items-before.json
+          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+          w 'SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1' > ledger-after.json
+          test "$(jq -r '.[0].results[0].name' ledger-after.json)" = '0140_global_terms_center_shift_plans.sql'
+          w 'PRAGMA foreign_key_check' > fk-after.json
+          jq -e 'all(.[]; ((.results // [])|length)==0)' fk-after.json > /dev/null
+          for item in assignments terms weeks availability items; do
+            w "SELECT count(*) n FROM $(case "$item" in assignments) echo workforce_shift_assignments;; terms) echo terms;; weeks) echo term_weeks;; availability) echo workforce_availability_submissions;; items) echo workforce_availability_items;; esac)" > "$item-after.json"
+            diff <(jq -r '.[0].results[0].n' "$item-before.json") <(jq -r '.[0].results[0].n' "$item-after.json")
+          done
+          w "SELECT count(*) n FROM pragma_table_info('terms') WHERE name='scope_type'" > schema.json
+          test "$(jq -r '.[0].results[0].n' schema.json)" = 1
+          echo 'PAP901_STAGING_D1_PASS; production untouched'
+  deploy:
+    needs: [admission, migrate]
+    concurrency:
+      group: pino-core-staging-worker-mutation
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.approved_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+          cache: npm
+      - run: npm ci
+      - name: Version-guarded Core staging deploy with rollback-safe smoke
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: '952c3c8a236f8e4cbcf6ee10b86ad70c'
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          PREVIOUS_VERSION: ${{ inputs.expected_previous_version }}
+        run: |
+          set -euo pipefail
+          active() {
+            curl --fail --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/pino-core-staging/deployments?per_page=5" |
+              jq -er '.result.deployments[0].versions|[.[]|select(.percentage==100)|.version_id]|if length==1 then .[0] else error("ambiguous active") end'
+          }
+          test "$(active)" = "$PREVIOUS_VERSION"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          test "$(jq -r '.env.staging.name' wrangler.jsonc)" = 'pino-core-staging'
+          test "$(jq -r '.env.staging.d1_databases[]|select(.binding=="DB")|.database_id' wrangler.jsonc)" = 'a1eb92f1-66b8-4f03-a01b-73dfec1480f4'
+          npx wrangler deploy --env staging --tag "pap901-${APPROVED_SHA:0:12}" --message "PAP901 staging ${APPROVED_SHA} ${GITHUB_RUN_ID}"
+          DEPLOYED_VERSION="$(active)"
+          test "$DEPLOYED_VERSION" != "$PREVIOUS_VERSION"
+          smoke=1
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command 'SELECT 1 AS ok' --json > smoke.json || smoke=0
+          jq -e '.[0].success==true and .[0].results[0].ok==1' smoke.json > /dev/null || smoke=0
+          if [ "$smoke" -ne 1 ]; then
+            if [ "$(active)" = "$DEPLOYED_VERSION" ]; then
+              npx wrangler rollback "$PREVIOUS_VERSION" --env staging --message "PAP901 rollback ${GITHUB_RUN_ID}"
+              test "$(active)" = "$PREVIOUS_VERSION"
+            fi
+            exit 1
+          fi
+          echo "PAP901_CORE_STAGING_PASS source=$APPROVED_SHA active=$DEPLOYED_VERSION previous=$PREVIOUS_VERSION productionMutation=false"
