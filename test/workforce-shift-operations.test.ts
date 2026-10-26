@@ -1,3 +1,4 @@
+import { assignStaffCenter, openShiftPlan } from "./helpers/workforce-center-fixture";
 import { env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
@@ -51,11 +52,14 @@ describe("Workforce shift operations", () => {
     otherStaffId = await insertStaff("Other Staff", "active");
     userId = createCanonicalId<"access_user">();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffId, at, at).run();
+    await assignStaffCenter(db,staffId,centerId);
+    await assignStaffCenter(db,otherStaffId,centerId);
     principal = { userId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: "shift-user", email: "shift@example.com" };
     const term = await cycles.createTerm({ centerId, code: "SHIFT-TERM", displayName: "Shift Term", startDate: "2026-09-01", endDate: "2026-09-30" });
     weekId = (await cycles.createTermWeek({ termId: term.id, code: "W01", ordinal: 1, startDate: "2026-09-01", endDate: "2026-09-07", rhythmKey: "BUILD" })).id;
     raceWeekId = (await cycles.createTermWeek({ termId: term.id, code: "W02", ordinal: 2, startDate: "2026-09-08", endDate: "2026-09-14", rhythmKey: "BUILD" })).id;
     planningWeekId = (await cycles.createTermWeek({ termId: term.id, code: "W03", ordinal: 3, startDate: "2026-09-15", endDate: "2026-09-21", rhythmKey: "BUILD" })).id;
+    for(const week of [weekId,raceWeekId,planningWeekId])await openShiftPlan(db,centerId,week,userId);
   });
 
   beforeEach(async () => {
@@ -95,12 +99,12 @@ describe("Workforce shift operations", () => {
     await expect(db.prepare(`DELETE FROM workforce_shift_templates WHERE id=?`).bind(templateId).run()).rejects.toThrow(/WORKFORCE_SHIFT_TEMPLATE_DELETE_FORBIDDEN/);
   });
 
-  it("keeps one own draft per StaffMember+TermWeek without using UI window policy as write admission", async () => {
+  it("keeps one own draft per StaffMember+TermWeek inside explicit open Center plan", async () => {
     const first = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const second = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     expect(first.id).toBe(second.id);
     expect(first.staffMemberId).toBe(staffId);
-    expect(policyCalls).toEqual([]);
+    expect(policyCalls.length).toBeGreaterThan(0);
     const count = await db.prepare(`SELECT count(*) count FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?`).bind(staffId, weekId).first<{ count: number }>();
     expect(count?.count).toBe(1);
   });
@@ -131,7 +135,7 @@ describe("Workforce shift operations", () => {
     expect(["2026-09-02", "2026-09-03"]).toContain(current?.items[0]?.workDate);
   });
 
-  it("keeps planning writes independent from UI window policy while preserving auth, versioning, submit audit and void physics", async () => {
+  it("checks availability policy while preserving auth, versioning, submit audit and void physics", async () => {
     const draft = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const updated = await service.replaceOwnAvailabilityItems(principal, draft.id, draft.version, []);
     expect(updated.version).toBe(draft.version + 1);
@@ -141,7 +145,7 @@ describe("Workforce shift operations", () => {
     expect(amended).toMatchObject({ status: "SUBMITTED", version: submitted.version + 1, items: [] });
     const audit = await db.prepare(`SELECT actor_id FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_SUBMITTED' AND subject_id=?`).bind(draft.id).first<{ actor_id: string }>();
     expect(audit?.actor_id).toBe(userId);
-    expect(policyCalls).toEqual([]);
+    expect(policyCalls.length).toBeGreaterThan(0);
     await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
     await expect(service.getOwnAvailability(principal, weekId)).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
     await db.prepare(`UPDATE workforce_staff_members SET status='active' WHERE id=?`).bind(staffId).run();
@@ -177,9 +181,7 @@ describe("Workforce shift operations", () => {
   });
 
   it("derives self target from principal and prevents another staff submission read", async () => {
-    const otherUserId = createCanonicalId<"access_user">();
-    const at = "2026-08-21T00:00:00.000Z";
-    await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(otherUserId, otherStaffId, at, at).run();
+    const otherUserId = (await db.prepare("SELECT id FROM access_users WHERE staff_member_id=?").bind(otherStaffId).first<{id:CanonicalId<"access_user">}>())!.id;
     const otherPrincipal: AccessPrincipal = { userId: otherUserId, staffMemberId: otherStaffId, externalProvider: "local_password", externalSubject: "other", email: "other@example.com" };
     const own = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const other = await service.getOrCreateOwnAvailabilityDraft(otherPrincipal, weekId);
@@ -453,7 +455,7 @@ describe("Workforce shift operations", () => {
   });
 });
 
-async function insertStaff(label: string, status: "active" | "inactive"): Promise<CanonicalId<"staff_member">> { const id = createCanonicalId<"staff_member">(); const at = "2026-08-21T00:00:00.000Z"; await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,?,?,?)`).bind(id,label,status,at,at).run(); return id; }
+async function insertStaff(label: string, status: "active" | "inactive"): Promise<CanonicalId<"staff_member">> { const id = createCanonicalId<"staff_member">(); const at = "2026-08-21T00:00:00.000Z"; await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,?,?,?)`).bind(id,label,status,at,at).run(); if(userId)await assignStaffCenter(db,id,centerId); return id; }
 let replaySequence = 0;
 function assignmentReplay() { const value = (++replaySequence).toString(16).padStart(64, "0"); return { idempotencyKeyHash: value, requestFingerprint: value }; }
 function forbidden(code = "ACCESS_PERMISSION_DENIED") { return Object.assign(new Error("denied"), { code }); }

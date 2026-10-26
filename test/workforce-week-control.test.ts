@@ -1,3 +1,4 @@
+import { assignStaffCenter } from "./helpers/workforce-center-fixture";
 import { env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPolicyDefinitionRegistry } from "../src/app/policy-definition-registry";
@@ -46,14 +47,15 @@ describe("Workforce Week Control",()=>{
     await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffId,"Week Staff",at,at).run();
     userId=createCanonicalId<"access_user">();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId,staffId,at,at).run();
+    await assignStaffCenter(db,staffId,centerId);
     principal={userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:"wwc",email:"wwc@example.com"};
     const term=await cycles.createTerm({centerId,code:`WWC-${centerId.slice(-6)}`,displayName:"WWC Term",startDate:"2026-10-01",endDate:"2026-10-31"});
     weekId=(await cycles.createTermWeek({termId:term.id,code:"WWC-W01",ordinal:1,startDate:"2026-10-05",endDate:"2026-10-11",rhythmKey:"BUILD"})).id;
     registrationWeekId=(await cycles.createTermWeek({termId:term.id,code:"WWC-W02",ordinal:2,startDate:"2026-10-12",endDate:"2026-10-18",rhythmKey:"BUILD"})).id;
-    granted=new Set(["workforce.policy.manage","workforce.availability.reopen"]);
+    granted=new Set(["workforce.policy.manage","workforce.availability.reopen","workforce.plan.edit"]);
     await publishGlobal(WORKFORCE_AVAILABILITY_WINDOW_POLICY,{autoLock:{enabled:true,timeLocal:"20:00",daysBeforeWeekStart:2}});
     await publishGlobal(WORKFORCE_PLANNING_WINDOW_POLICY,{autoLock:{enabled:true,timeLocal:"20:00",daysBeforeWeekStart:1}});
-    await weekControl("2026-09-20T01:00:00.000Z").setAvailabilityRegistration(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:0,reason:"Open canonical test week",open:true});
+    await weekControl("2026-09-20T01:00:00.000Z").createShiftPlan(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:0,reason:"Open canonical test week",open:true});
   });
 
   beforeEach(()=>{granted=new Set(["workforce.plan.view","workforce.plan.edit","workforce.plan.publish","workforce.plan.reopen","workforce.assignment.assign","workforce.shift_template.manage","workforce.availability.submit","workforce.availability.lock","workforce.availability.reopen","workforce.policy.manage","workforce.policy.manage_center","staff.schedule.view_self"]);});
@@ -100,10 +102,10 @@ describe("Workforce Week Control",()=>{
     expect(await control.openAvailabilityTermWeekIds(centerId)).not.toContain(registrationWeekId);
 
     const openReplay=replay();
-    const opened=await control.setAvailabilityRegistration(context(),principal,{...openReplay,centerId,termWeekId:registrationWeekId,expectedVersion:0,reason:"Open W2 registration",open:true});
+    const opened=await control.createShiftPlan(context(),principal,{...openReplay,centerId,termWeekId:registrationWeekId,expectedVersion:0,reason:"Open W2 registration",open:true});
     expect(opened).toMatchObject({state:"OPEN",availabilityRegistrationOpen:true,controlVersion:1});
     expect(await control.openAvailabilityTermWeekIds(centerId)).toContain(registrationWeekId);
-    expect(await control.setAvailabilityRegistration(context(),principal,{...openReplay,centerId,termWeekId:registrationWeekId,expectedVersion:0,reason:"Open W2 registration",open:true})).toMatchObject({controlVersion:1,availabilityRegistrationOpen:true});
+    expect(await control.createShiftPlan(context(),principal,{...openReplay,centerId,termWeekId:registrationWeekId,expectedVersion:0,reason:"Open W2 registration",open:true})).toMatchObject({controlVersion:1,availabilityRegistrationOpen:true});
 
     const staleDecision=opened;
     const closed=await control.setAvailabilityRegistration(context(),principal,{...replay(),centerId,termWeekId:registrationWeekId,expectedVersion:1,reason:"Close W2 registration",open:false});
@@ -112,12 +114,13 @@ describe("Workforce Week Control",()=>{
 
     const raceStaff=await makeStaff("Race Staff");
     const racePrincipal={...principal,userId:await makeUser(raceStaff),staffMemberId:raceStaff};
+    await assignStaffCenter(db,raceStaff,centerId);
     const staleWeekControl={
       availability:()=>Promise.resolve(staleDecision),
       openAvailabilityTermWeekIds:()=>Promise.resolve([registrationWeekId]),
     } as unknown as WorkforceWeekControlService;
     const shifts=new WorkforceShiftOperationsService(db,authorizer,cycles,legacyPolicy,new StaffMemberService(db),()=>new Date("2026-10-01T03:00:00.000Z"),staleWeekControl);
-    await expect(shifts.getOrCreateOwnAvailabilityDraft(racePrincipal,registrationWeekId)).resolves.toMatchObject({status:"DRAFT",termWeekId:registrationWeekId});
+    await expect(shifts.getOrCreateOwnAvailabilityDraft(racePrincipal,registrationWeekId)).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_POLICY_DENIED"});
   });
 
   it("WWC-019..020 reauthorizes policy publish against the exact current target scope",async()=>{
@@ -128,7 +131,7 @@ describe("Workforce Week Control",()=>{
     await expect(service.publish(context(),principal,WORKFORCE_PLANNING_WINDOW_POLICY,draft.versionId,{...replay(),effectiveFrom:"2026-09-22T00:00:00.000Z",expectedRevision:draft.revision})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
   });
 
-  it("WWC-011..016 keeps availability writes progressive across UI window state while VOID remains terminal",async()=>{
+  it("WWC-011..016 gates availability writes on the window while VOID remains terminal",async()=>{
     const clock=()=>new Date("2026-10-01T03:00:00.000Z");
     const control=new WorkforceWeekControlService(db,authorizer,resolver,clock);
     const shifts=new WorkforceShiftOperationsService(db,authorizer,cycles,legacyPolicy,new StaffMemberService(db),clock,control);
@@ -148,7 +151,8 @@ describe("Workforce Week Control",()=>{
     const late=new WorkforceShiftOperationsService(db,authorizer,cycles,legacyPolicy,new StaffMemberService(db),lateClock,new WorkforceWeekControlService(db,authorizer,resolver,lateClock));
     const otherStaff=await makeStaff("Locked Staff");
     const otherPrincipal={...principal,userId:await makeUser(otherStaff),staffMemberId:otherStaff};
-    await expect(late.getOrCreateOwnAvailabilityDraft(otherPrincipal,weekId)).resolves.toMatchObject({status:"DRAFT",termWeekId:weekId});
+    await assignStaffCenter(db,otherStaff,centerId);
+    await expect(late.getOrCreateOwnAvailabilityDraft(otherPrincipal,weekId)).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_POLICY_DENIED"});
   });
   it("WWC-014..021 gates weekly planning and preserves distinct publish/reopen authorities",async()=>{
     const clock=()=>new Date("2026-10-01T03:00:00.000Z");

@@ -1,3 +1,4 @@
+import { StaffCenterAssignmentReader } from "../../access-control/application/staff-center-assignment";
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
@@ -234,6 +235,7 @@ export class WorkforceOperationalShiftPlanningService {
     validateReplay(input);
     validateIsoDate(input.workDate, "workDate");
     await this.requireBo(principal,"workforce.assignment.assign",input.centerId);
+    await new StaffCenterAssignmentReader(this.db).require(input.staffMemberId,input.centerId,this.clock().toISOString());
     const staffProof=await this.staff.getAccessProof(input.staffMemberId);
     if(!staffProof.active) forbidden("StaffMember is inactive");
 
@@ -437,10 +439,10 @@ export class WorkforceOperationalShiftPlanningService {
     if(explicit){
       const week=await this.termWeeks.getTermWeekContext(explicit);
       if(!week) notFound("TermWeek was not found");
-      if(week.centerId!==centerId||workDate<week.startDate||workDate>week.endDate) conflict("TermWeek must contain the selected work date");
+      if((week.scopeType!=="GLOBAL"&&week.centerId!==centerId)||workDate<week.startDate||workDate>week.endDate) conflict("TermWeek must contain the selected work date");
       return explicit;
     }
-    const rows=await this.db.prepare(`SELECT w.id FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE t.center_id=? AND ? BETWEEN w.start_date AND w.end_date ORDER BY w.start_date,w.id LIMIT 2`).bind(centerId,workDate).all<{id:string}>();
+    const rows=await this.db.prepare(`SELECT w.id FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE (t.scope_type='GLOBAL' OR t.center_id=?) AND ? BETWEEN w.start_date AND w.end_date ORDER BY w.start_date,w.id LIMIT 2`).bind(centerId,workDate).all<{id:string}>();
     if(rows.results.length>1) conflict("Work date resolves to more than one TermWeek");
     return rows.results[0]?parseCanonicalId<"term-week">(rows.results[0].id):null;
   }

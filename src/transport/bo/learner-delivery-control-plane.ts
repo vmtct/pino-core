@@ -79,6 +79,23 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   if(method==="POST"&&path==="catalog/piano/milestone-specs"){const itemId=id<"piano_repertoire_item">(body.pianoRepertoireItemId),item=await required(await piano.getItem(itemId),"Piano Repertoire Item");await authorize(access,principal,"catalog.learning.manage",{pathId:item.pathProgramId});return created(await piano.upsertMilestoneSpec(context,{pianoRepertoireItemId:itemId,progressionMilestoneId:id<"piano_progression_milestone">(body.progressionMilestoneId),specificationText:string(body.specificationText)}));}
   if(method==="POST"&&path==="catalog/piano/practice-pages")throw new DomainError({code:ErrorCode.NotFound,message:"Legacy Piano Practice authoring is retired; use canonical Practice resources",category:"not_found",httpStatus:404});
 
+  if(path==="operating-cycle/global/terms") {
+    await authorize(access,principal,"operating_cycle.manage",{});
+    if(method==="GET")return ok(await cycles.listGlobalTerms());
+    if(method==="POST"){
+      const anchor=(await centers.listActiveCenters())[0];
+      if(!anchor)notFound("Active compatibility Center");
+      return created(await cycles.createTermWithAudit(context,{...(await replayEvidence(request,body)),scopeType:"GLOBAL",centerId:anchor.id,code:string(body.code),displayName:string(body.displayName),startDate:string(body.startDate),endDate:string(body.endDate)}));
+    }
+  }
+  const globalWeeks=/^operating-cycle\/global\/terms\/([0-9a-f-]{36})\/weeks$/.exec(path);
+  if(globalWeeks){
+    await authorize(access,principal,"operating_cycle.manage",{});
+    const termId=id<"term">(globalWeeks[1]!);
+    if(!(await cycles.listGlobalTerms()).some(term=>term.id===termId))notFound("Global Term");
+    if(method==="GET")return ok(await cycles.listTermWeeks(termId));
+    if(method==="POST")return created(await cycles.createTermWeekWithAudit(context,{...(await replayEvidence(request,body)),termId,code:string(body.code),ordinal:integer(body.ordinal,1),startDate:string(body.startDate),endDate:string(body.endDate),rhythmKey:string(body.rhythmKey)}));
+  }
   if(method==="POST"&&path==="delivery/terms"){const centerId=id<"center">(body.centerId);await authorize(access,principal,"operating_cycle.manage",{centerId});const replay=await replayEvidence(request,body);return created(await cycles.createTermWithAudit(context,{...replay,centerId,code:string(body.code),displayName:string(body.displayName),startDate:string(body.startDate),endDate:string(body.endDate)}));}
   const termNeutralize=/^delivery\/terms\/([0-9a-f-]{36})\/neutralize$/.exec(path);
   if(method==="POST"&&termNeutralize){const centerId=id<"center">(body.centerId),termId=id<"term">(termNeutralize[1]!);await authorize(access,principal,"operating_cycle.manage",{centerId});const replay=await replayEvidence(request,body);return ok(await cycles.neutralizeTermWithAudit(context,termId,{...replay,centerId,expectedUpdatedAt:string(body.expectedUpdatedAt)}));}

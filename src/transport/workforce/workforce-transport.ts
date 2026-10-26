@@ -1,7 +1,7 @@
+import { StaffCenterAssignmentReader } from "../../modules/access-control/application/staff-center-assignment";
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import { AccessRepository } from "../../modules/access-control/infrastructure/d1/access-repository";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { assertSupportRequestAllowed, SupportSessionService, supportRequestContext } from "../../modules/access-control/application/support-session-service";
@@ -122,22 +122,28 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
     });
     return { data: await assignmentProjection(env.DB, assignments) };
   }
-  if (path === "availability" && method === "GET") return { data: await shifts.getOwnAvailability(principal, parseCanonicalId<"term-week">(stringField(input.termWeekId))) };
+  if (path === "availability" && method === "GET") {
+    return {data: await shifts.getOwnAvailability(principal,parseCanonicalId<"term-week">(stringField(input.termWeekId)),parseCanonicalId<"center">(stringField(input.centerId)))};
+  }
   if (path === "availability/draft" && method === "POST") {
     const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
-    const submission = await shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId);
+    const submission = await shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId, parseCanonicalId<"center">(stringField(input.centerId)));
     const [templates, window] = await Promise.all([
-      shifts.listOwnAvailableShiftTemplates(principal, termWeekId),
+      shifts.listOwnAvailableShiftTemplates(principal, termWeekId, parseCanonicalId<"center">(stringField(input.centerId))),
       new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(submission.centerId, termWeekId),
     ]);
     return { data: { submission, templates, window } };
   }
   if (path === "availability/window" && method === "GET") {
     const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
-    await shifts.getOwnAvailability(principal, termWeekId);
+    await shifts.getOwnAvailability(principal, termWeekId, parseCanonicalId<"center">(stringField(input.centerId)));
     const week = await cyclesFor(env).getTermWeekContext(termWeekId);
     if (!week) throw new DomainError({ code: ErrorCode.NotFound, message: "TermWeek was not found", category: "not_found", httpStatus: 404 });
-    return { data: await new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(week.centerId, termWeekId) };
+    return { data: await new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(parseCanonicalId<"center">(stringField(input.centerId)), termWeekId) };
+  }
+  if((path==="availability/items"&&method==="PUT")||(path==="availability/submit"&&method==="POST")) {
+    const current=await shifts.getOwnAvailability(principal,parseCanonicalId<"term-week">(stringField(input.termWeekId)),parseCanonicalId<"center">(stringField(input.centerId)));
+    if(!current||current.id!==stringField(input.submissionId))throw new DomainError({code:ErrorCode.NotFound,message:"Availability submission was not found in this Center and TermWeek",category:"not_found",httpStatus:404});
   }
   if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
@@ -213,19 +219,23 @@ function activeStaff(db: D1Database) {
 
 async function contextProjection(db: D1Database, principal: AccessPrincipal) {
   const at = new Date().toISOString();
-  const grants = await new AccessRepository(db).listEffectiveGrants(principal.userId, at);
-  const tosGrants = grants.filter((grant) => grant.surfaceApplicability === "TOS" || grant.surfaceApplicability === "BOTH");
-  const global = tosGrants.some((grant) => grant.scopeType === "GLOBAL" && grant.scopeId === null);
-  const centerIds = [...new Set(tosGrants
-    .filter((grant) => grant.scopeType === "CENTER" && grant.scopeId !== null)
-    .map((grant) => String(grant.scopeId)))];
-
-  if (!global && centerIds.length === 0) {
-    return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: [], termWeeks: [] } };
-  }
-
-  const centerFilter = global ? "" : ` AND c.id IN (${centerIds.map(() => "?").join(",")})`;
-  const centerArgs = global ? [] : centerIds;
+  const centerIds=principal.staffMemberId ? await new StaffCenterAssignmentReader(db).listCenterIds(principal.staffMemberId,at) : [];
+  // A GLOBAL TOS grant keeps legacy context discovery across Centers; it does not
+  // confer operational Staff-Center eligibility for submissions or assignments.
+  const globalContextGrant=await db.prepare(`SELECT 1 FROM access_users u
+    JOIN access_role_assignments a ON a.user_id=u.id
+    JOIN access_roles r ON r.id=a.role_id
+    JOIN access_role_permissions rp ON rp.role_id=r.id
+    JOIN access_permissions p ON p.id=rp.permission_id
+    WHERE u.id=? AND u.status='active' AND a.scope_type='GLOBAL'
+      AND a.status='active' AND r.status='active'
+      AND p.permission_key='workforce.availability.submit'
+      AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+    LIMIT 1`).bind(principal.userId,at,at).first();
+  const globalContextVisible=globalContextGrant!==null;
+  if (!globalContextVisible && !centerIds.length) return {data:{userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email,centers:[],termWeeks:[]}};
+  const centerFilter=globalContextVisible ? "" : ` AND c.id IN (${centerIds.map(()=>"?").join(",")})`;
+  const centerArgs=globalContextVisible ? [] : centerIds;
   const centers = await db.prepare(`
     SELECT c.id,c.center_key key,c.display_name displayName,c.time_zone timeZone
     FROM centers c
@@ -233,10 +243,10 @@ async function contextProjection(db: D1Database, principal: AccessPrincipal) {
     ORDER BY c.display_name,c.id
   `).bind(...centerArgs).all();
   const weeks = await db.prepare(`
-    SELECT tw.id,tw.term_id termId,t.center_id centerId,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate
+    SELECT tw.id,tw.term_id termId,c.id centerId,t.scope_type scopeType,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate
     FROM term_weeks tw
     JOIN terms t ON t.id=tw.term_id
-    JOIN centers c ON c.id=t.center_id AND c.status='active'
+    JOIN centers c ON (t.scope_type='GLOBAL' OR c.id=t.center_id) AND c.status='active'
     WHERE 1=1${centerFilter}
     ORDER BY tw.start_date DESC,tw.ordinal DESC,tw.id
   `).bind(...centerArgs).all();

@@ -97,6 +97,7 @@ describe("Operating Cycle foundation", () => {
       insertTermWithAuditAndReceipt: () => Promise.resolve(),
       findTermById: () => Promise.resolve(term),
       listTermsForCenter: () => Promise.resolve([term]),
+      listGlobalTerms: () => Promise.resolve([]),
       deleteTermWithAuditAndReceipt: () => Promise.resolve(),
       insertTermWeek: () => Promise.resolve(),
       insertTermWeekWithAudit: () => Promise.resolve(),

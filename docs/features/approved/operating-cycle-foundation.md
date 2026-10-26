@@ -108,3 +108,7 @@ Center Identity is locally integrated and supplies canonical Center validation. 
 - `docs/feature-governance.md`
 - `docs/features/approved/operating-cycle-foundation-runtime-handoff-v3.md`
 - `docs/adr/0026-operating-cycle-term-week-foundation.md`
+
+## Founder amendment ? 2026-10-26
+
+The approved [PAP-901 global week and Center Shift Plan amendment](../../handoffs/PAP-901-global-weeks-local.md) supersedes conflicting Center-only time and progressive availability mutation assumptions for this bounded backend slice. Existing CENTER Delivery semantics remain unchanged.

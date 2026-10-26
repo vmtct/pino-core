@@ -235,7 +235,8 @@
       "supplementalPaths": [
         "docs/adr/0026-operating-cycle-term-week-foundation.md",
         "docs/features/approved/operating-cycle-foundation-runtime-handoff-v1.md",
-        "docs/features/approved/operating-cycle-foundation-runtime-handoff-v2.md"
+        "docs/features/approved/operating-cycle-foundation-runtime-handoff-v2.md",
+        "docs/handoffs/PAP-901-global-weeks-local.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
@@ -564,7 +565,8 @@
       "specPath": "docs/features/approved/workforce-weekly-shift-planning.md",
       "supplementalPaths": [
         "docs/features/proposals/workforce-scheduling.md",
-        "docs/features/proposals/workforce-foundations-review.md"
+        "docs/features/proposals/workforce-foundations-review.md",
+        "docs/handoffs/PAP-901-global-weeks-local.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
@@ -612,7 +614,8 @@
       "specPath": "docs/features/approved/workforce-shift-operations.md",
       "supplementalPaths": [
         "docs/adr/0027-workforce-shift-operations.md",
-        "docs/adr/0041-workforce-manager-finalized-shift-coverage.md"
+        "docs/adr/0041-workforce-manager-finalized-shift-coverage.md",
+        "docs/handoffs/PAP-901-global-weeks-local.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",

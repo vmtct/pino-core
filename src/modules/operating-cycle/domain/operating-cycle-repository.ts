@@ -11,6 +11,7 @@ export interface OperatingCycleRepository {
   insertTerm(term: Term): Promise<void>;
   insertTermWithAuditAndReceipt(term: Term, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   findTermById(termId: TermId): Promise<Term | null>;
+  listGlobalTerms(): Promise<Term[]>;
   listTermsForCenter(centerId: CenterId): Promise<Term[]>;
   deleteTermWithAuditAndReceipt(termId: TermId, centerId: CenterId, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   insertTermWeek(termWeek: TermWeek): Promise<void>;

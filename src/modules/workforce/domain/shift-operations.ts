@@ -83,6 +83,7 @@ export interface StaffShiftAssignment {
 }
 
 export interface TermWeekContext {
+  scopeType?: "CENTER" | "GLOBAL";
   id: TermWeekId;
   centerId: CenterId;
   startDate: string;
