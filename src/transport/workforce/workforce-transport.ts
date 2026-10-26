@@ -220,9 +220,22 @@ function activeStaff(db: D1Database) {
 async function contextProjection(db: D1Database, principal: AccessPrincipal) {
   const at = new Date().toISOString();
   const centerIds=principal.staffMemberId ? await new StaffCenterAssignmentReader(db).listCenterIds(principal.staffMemberId,at) : [];
-  if (!centerIds.length) return {data:{userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email,centers:[],termWeeks:[]}};
-  const centerFilter=` AND c.id IN (${centerIds.map(()=>"?").join(",")})`;
-  const centerArgs=centerIds;
+  // A GLOBAL TOS grant keeps legacy context discovery across Centers; it does not
+  // confer operational Staff-Center eligibility for submissions or assignments.
+  const globalContextGrant=await db.prepare(`SELECT 1 FROM access_users u
+    JOIN access_role_assignments a ON a.user_id=u.id
+    JOIN access_roles r ON r.id=a.role_id
+    JOIN access_role_permissions rp ON rp.role_id=r.id
+    JOIN access_permissions p ON p.id=rp.permission_id
+    WHERE u.id=? AND u.status='active' AND a.scope_type='GLOBAL'
+      AND a.status='active' AND r.status='active'
+      AND p.permission_key='workforce.availability.submit'
+      AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+    LIMIT 1`).bind(principal.userId,at,at).first();
+  const globalContextVisible=globalContextGrant!==null;
+  if (!globalContextVisible && !centerIds.length) return {data:{userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email,centers:[],termWeeks:[]}};
+  const centerFilter=globalContextVisible ? "" : ` AND c.id IN (${centerIds.map(()=>"?").join(",")})`;
+  const centerArgs=globalContextVisible ? [] : centerIds;
   const centers = await db.prepare(`
     SELECT c.id,c.center_key key,c.display_name displayName,c.time_zone timeZone
     FROM centers c

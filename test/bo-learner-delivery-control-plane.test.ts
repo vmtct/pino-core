@@ -8,6 +8,7 @@ import type {AccessPrincipal,AccessScopeType} from "../src/modules/access-contro
 import {GuardianRelationshipService} from "../src/modules/identity/application/guardian-relationship-service";
 import {ParentUserService} from "../src/modules/identity/application/parent-user-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {openShiftPlan} from "./helpers/workforce-center-fixture";
 import {executeBoAccessAsPrincipal,type BoAccessRequest} from "../src/transport/bo/bo-transport";
 
 const db=env.DB,at="2026-08-23T00:00:00.000Z";
@@ -79,6 +80,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const referencedWeek=data<{id:string;updatedAt:string}>(referenced);
     const staffId=createCanonicalId<"staff_member">(),submissionId=createCanonicalId<"availability_submission">(),mutationId=createCanonicalId<"mutation">();
     await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffId,"Referenced Week Staff",at,at).run();
+    await openShiftPlan(db,centerA,referencedWeek.id,operator.userId);
     await db.prepare(`INSERT INTO workforce_availability_submissions(id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at) VALUES(?,?,?,?,'DRAFT',1,?,NULL,?,?)`).bind(submissionId,staffId,centerA,referencedWeek.id,mutationId,at,at).run();
     const referencedDelete=await call(operator,{method:"POST",path:`delivery/term-weeks/${referencedWeek.id}/delete`,idempotencyKey:"term-week-delete-referenced",body:{centerId:centerA,expectedUpdatedAt:referencedWeek.updatedAt}});
     expect(referencedDelete.status).toBe(409);
