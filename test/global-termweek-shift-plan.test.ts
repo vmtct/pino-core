@@ -139,7 +139,7 @@ describe("global TermWeek and Center Shift Plan",()=>{
 
 });
 
-it("rehearses 0140 on nonempty local D1: availability children, 63 assignments, old triggers and FK survive",async()=>{
+it("rehearses 0140–0141 on nonempty local D1: workforce data, non-retired triggers and FK survive",async()=>{
  const e=env as typeof env & {TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
  const rehearsal=e.MIGRATION_REHEARSAL_DB;
  const previous=e.TEST_MIGRATIONS.filter(m=>m.name<"0140");
@@ -167,7 +167,11 @@ it("rehearses 0140 on nonempty local D1: availability children, 63 assignments, 
  for(let i=0;i<tables.length;i++)expect((await rehearsal.prepare(`SELECT * FROM ${tables[i]} ORDER BY 1`).all()).results).toEqual(before[i]!.results);
  expect((await rehearsal.prepare("SELECT count(*) n FROM workforce_shift_assignments").first<{n:number}>())?.n).toBe(63);
  const afterTriggers=(await rehearsal.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all<{name:string}>()).results.map(r=>r.name);
- expect(afterTriggers).toEqual(expect.arrayContaining(oldTriggers));
+ const retiredBy0141=new Set(["pinoria_character_loadout_update_learner_guard"]);
+ expect(oldTriggers).toContain("pinoria_character_loadout_update_learner_guard");
+ expect(afterTriggers).not.toContain("pinoria_character_loadout_update_learner_guard");
+ expect(afterTriggers).toContain("pinoria_character_loadout_update_subject_guard");
+ expect(afterTriggers).toEqual(expect.arrayContaining(oldTriggers.filter(name=>!retiredBy0141.has(name))));
  expect((await rehearsal.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
  expect(await rehearsal.prepare("SELECT scope_type FROM terms WHERE id=?").bind(tid).first()).toEqual({scope_type:"CENTER"});
 },60_000);
