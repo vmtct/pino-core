@@ -36,6 +36,34 @@ test("fails closed on an unknown feature", () => {
   assert.match(result.stderr, /Unknown feature/);
 });
 
+test("PAP-1090 routes PAP-1069 to Jira without legacy Entry/Care admission", () => {
+  const report = run("--feature", "PAP-1069");
+  assert.equal(report.intent, "JIRA_JOB_HANDOFF");
+  assert.equal(report.jiraIssueKey, "PAP-1069");
+  assert.equal(report.semanticAuthority, "JIRA_JOB_DIRECTIVES");
+  assert.equal(report.advisoryOnly, true);
+  assert.equal(report.admission, "NOT_EVALUATED");
+  assert.equal(report.jiraVerification, "NOT_PERFORMED");
+  assert.equal(report.legacyFeatureRegistry, "NOT_APPLICABLE");
+  assert.equal(report.legacyCare, "NOT_EVALUATED");
+  assert.ok(report.repository.headSha);
+  assert.equal(Object.hasOwn(report, "featureCode"), false);
+  assert.equal(Object.hasOwn(report, "allowedMode"), false);
+  assert.equal(Object.hasOwn(report, "implementationAuthority"), false);
+});
+
+test("PAP-1090 Jira handoff cannot initialize a legacy Core checkpoint", () => {
+  const result = spawnSync(process.execPath, [script, "--feature", "PAP-1069", "--offline", "--init-checkpoint"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Cannot initialize a legacy Core feature checkpoint/);
+});
+
+test("PAP-1090 does not treat malformed Jira issue keys as verified Jobs", () => {
+  const result = spawnSync(process.execPath, [script, "--feature", "PAP-0", "--offline"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /Unknown feature/);
+});
+
 test("legacy delivery entry exposes facts without semantic execution authority", () => {
   const report = run("--feature", "PLT-ACCESS");
   assert.equal(report.intent, "LEGACY_FACT_INSPECTION");

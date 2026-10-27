@@ -70,6 +70,51 @@ if (remoteMainSha && git(["cat-file", "-e", `${remoteMainSha}^{commit}`], { opti
 }
 
 const checkpoints = loadCheckpoints();
+
+// PAP Jira Jobs are not Core featureCode/featureId values. This legacy inspector
+// must never turn a Jira-authorized job into a PLT-ENTRY or PLT-CARE admission gate.
+// Jira existence, Directives and all actual Git/CI/review safety checks are external
+// to this facts-only compatibility command (PAP-596, PAP-1090).
+const jiraIssueKey = typeof args.feature === "string" && /^PAP-[1-9][0-9]*$/i.test(args.feature)
+  ? args.feature.toUpperCase()
+  : null;
+if (jiraIssueKey) {
+  if (args.initCheckpoint) fail(`Cannot initialize a legacy Core feature checkpoint for Jira Job ${jiraIssueKey}`);
+  const report = {
+    intent: "JIRA_JOB_HANDOFF",
+    advisoryOnly: true,
+    admission: "NOT_EVALUATED",
+    semanticAuthority: "JIRA_JOB_DIRECTIVES",
+    jiraIssueKey,
+    jiraVerification: "NOT_PERFORMED",
+    legacyFeatureRegistry: "NOT_APPLICABLE",
+    legacyCare: "NOT_EVALUATED",
+    repository: {
+      name: repoName,
+      worktree,
+      branch,
+      headSha,
+      remoteMainSha,
+      fetchState,
+      behindMain,
+      aheadMain,
+      dirty: dirtyEntries.length > 0,
+      dirtyEntryCount: dirtyEntries.length,
+    },
+  };
+  if (args.json) console.log(JSON.stringify(report, null, 2));
+  else {
+    console.log("PINO DELIVERY FACT INSPECTOR — JIRA JOB HANDOFF");
+    console.log(`Jira Job: ${jiraIssueKey} (NOT VERIFIED; check Jira)`);
+    console.log("Authority: Jira Job + applicable Directives");
+    console.log("Legacy Feature Registry: NOT APPLICABLE; PLT-CARE: NOT EVALUATED");
+    console.log("Admission: NOT EVALUATED; this is not implementation, merge, staging, or release approval.");
+    console.log(`Repository: ${repoName} / ${branch} / ${headSha}`);
+    console.log(`Remote main: ${remoteMainSha ?? "UNKNOWN"}; fetch: ${fetchState}; dirty: ${dirtyEntries.length > 0 ? "YES" : "NO"}`);
+  }
+  process.exit(0);
+}
+
 const feature = resolveFeature({ explicit: args.feature, domain: args.domain, branch, repoName, checkpoints });
 if (!feature) {
   const candidates = candidateFeatures(args.domain, checkpoints);
