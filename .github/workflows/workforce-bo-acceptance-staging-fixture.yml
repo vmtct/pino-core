@@ -68,5 +68,5 @@ jobs:
         if: success()
         shell: bash
         run: |
-          jq -c '{kind,runId,centerId,termId,caseCounts:(.snapshots|map({plan,availability,assignments,state})),negative,coreTarget,realStaffMutated,outbound}' \
+          jq -c '{kind,runId,centerId,secondCenterId,termId,caseCounts:(.snapshots|map({plan,availability,assignments,state})),negative,coreTarget,realStaffMutated,outbound}' \
             "$RUNNER_TEMP/pap901-workforce-fixture-receipt.json" >> "$GITHUB_STEP_SUMMARY"

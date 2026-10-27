@@ -22,6 +22,8 @@ import { WorkforceWeekControlService } from "../src/modules/workforce/applicatio
 import { PolicyResolver } from "../src/modules/policy-center/application/policy-resolver";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { D1AtomicWriter } from "../src/platform/persistence/atomic-writer";
+import { StaffCenterAssignmentReader } from "../src/modules/access-control/application/staff-center-assignment";
+import { DomainError } from "../src/platform/errors/domain-error";
 import type { WorkforcePlanningRequest, WorkforcePlanningResponse } from "../src/transport/workforce/workforce-planning-transport";
 
 interface Env {
@@ -31,6 +33,7 @@ interface Env {
 }
 const PREFIX="pap901-bo-workforce-20261027";
 const CENTER_KEY="staging-workforce-planning-probe";
+const SECONDARY_CENTER_KEY=PREFIX+"-secondary-center";
 const TERM_CODE=PREFIX+"-global";
 const STARTS=["2026-11-16","2026-11-23","2026-11-30","2026-12-07"];
 const ENDS=["2026-11-22","2026-11-29","2026-12-06","2026-12-13"];
@@ -60,6 +63,17 @@ try {
  await access.validatePrincipal(founder);
  const centers=new CenterService(new D1CenterRepository(db));
  const cycles=new OperatingCycleService(new D1OperatingCycleRepository(db),centers);
+ // Owned staging-only secondary Center: same GLOBAL week, independent Center Shift Plan.
+ const centerRepo=new D1CenterRepository(db);
+ const secondaryExisting=await centerRepo.findByKey(SECONDARY_CENTER_KEY);
+ assert(!secondaryExisting||secondaryExisting.status==="active","SECONDARY_CENTER_INACTIVE");
+ const secondCenterId=secondaryExisting?.id??createCanonicalId<"center">();
+ if(!secondaryExisting){
+  const at=new Date().toISOString();
+  await centerRepo.insertIfMissing({id:secondCenterId,key:SECONDARY_CENTER_KEY,displayName:"[FIXTURE PAP901] Secondary Center",timeZone:"Asia/Ho_Chi_Minh",status:"active",createdAt:at,updatedAt:at});
+ }
+ const secondCenter=await centerRepo.findByKey(SECONDARY_CENTER_KEY);
+ assert(secondCenter?.id===secondCenterId&&secondCenter.status==="active","SECONDARY_CENTER_PROVENANCE_MISMATCH");
  const termRow=await db.prepare("SELECT id,scope_type,start_date,end_date FROM terms WHERE center_id=? AND code=?").bind(centerId,TERM_CODE).first<{id:string;scope_type:string;start_date:string;end_date:string}>();
  if(termRow)assert(termRow.scope_type==="GLOBAL"&&termRow.start_date===STARTS[0]&&termRow.end_date===ENDS[3],"GLOBAL_TERM_DRIFT");
  const termId=termRow?parseCanonicalId<"term">(termRow.id):(await cycles.createTerm({scopeType:"GLOBAL",centerId,code:TERM_CODE,displayName:"[FIXTURE PAP901] Workforce BO acceptance",startDate:STARTS[0]!,endDate:ENDS[3]!})).id;
@@ -131,6 +145,24 @@ try {
    else await control.reopenPlanning(ctx,founder,{centerId,termWeekId:week,expectedVersion:now.controlVersion,reason:PREFIX+" test window",until,...evidence("reopen-plan-"+index,{week,until})});
  };
  for(const i of [0,1,2])await ensurePlan(i,true);
+ const globalWeek=weeks[0]!;
+ let secondWindow=await control.availability(secondCenterId,globalWeek);
+ if(!secondWindow.shiftPlanExists){
+  secondWindow=await control.createShiftPlan(ctx,founder,{
+   centerId:secondCenterId,termWeekId:globalWeek,open:false,expectedVersion:secondWindow.controlVersion,
+   reason:PREFIX+" independent GLOBAL TermWeek Center Shift Plan",
+   ...evidence("second-center-plan",{centerId:secondCenterId,globalWeek,open:false})
+  });
+ }
+ const primaryWindow=await control.availability(centerId,globalWeek);
+ secondWindow=await control.availability(secondCenterId,globalWeek);
+ assert(primaryWindow.shiftPlanExists&&primaryWindow.availabilityRegistrationOpen,"PRIMARY_PLAN_OPEN_INVARIANT");
+ assert(secondWindow.shiftPlanExists&&!secondWindow.availabilityRegistrationOpen,"SECONDARY_PLAN_CLOSED_INVARIANT");
+ // A Staff member scoped to the primary Center cannot enter the secondary Center.
+ let crossCenterStaffDenied=false;
+ try{await new StaffCenterAssignmentReader(db).require(synthetic[0]!.staffId,secondCenterId,new Date().toISOString());}
+ catch(error){crossCenterStaffDenied=error instanceof DomainError&&error.httpStatus===403;}
+ assert(crossCenterStaffDenied,"STAFF_SECONDARY_CENTER_ACCESS_WIDENED");
  for(const i of [0,1]){await openWindow("AVAILABILITY",i);await openWindow("PLANNING",i);}
  const availability:Array<{id:string;status:string;week:string;staff:string}>=[];
  async function submit(index:number,staffIndex:number,items:Array<{workDate:string;shiftTemplateId:CanonicalId<"shift_template">}>,submit=true){
@@ -193,7 +225,13 @@ try {
  assert(snapshots[1]?.plan&&snapshots[1].availability>=1&&snapshots[1].assignments>=1,"W2_CASE_INCOMPLETE");
  assert(snapshots[2]?.plan&&snapshots[2].availability===0,"W3_CASE_INCOMPLETE");
  assert(!snapshots[3]?.plan&&snapshots[3]?.availability===0,"W4_EMPTY_CASE_INCOMPLETE");
- const result={kind:"PAP901_WORKFORCE_STAGING_FIXTURE",runId:PREFIX,coreTarget:"pino-core-staging",database:"pino-core-staging",persistentFounderAcceptance:true,cleanBy:"cancel-assignment/void-availability/retire-synthetic-role-per-domain-workflow",realStaffMutated:false,outbound:false,termId,centerId,weeks,staff:synthetic.map(x=>({userId:x.userId,staffId:x.staffId})),templates,availability,assignments,snapshots,negative:{duplicateRejected,overlapRejected,inactiveRejected}};
+ const secondaryResponse=await p.env.PLANNING.executePlanningWithStaffPassword({method:"GET",path:"weekly",body:{centerId:secondCenterId,termWeekId:globalWeek}},login.token);
+ assert(secondaryResponse.status===200,"SECONDARY_WEEK_API_"+secondaryResponse.status);
+ const secondaryData=(secondaryResponse.body as {data?:{centerId?:string;termWeekId?:string;availability?:unknown[];assignments?:unknown[];windows?:{availability?:{shiftPlanExists?:boolean;availabilityRegistrationOpen?:boolean}}}}).data;
+ assert(secondaryData?.centerId===secondCenterId&&secondaryData.termWeekId===globalWeek,"SECONDARY_WEEK_SCOPE");
+ assert(secondaryData.windows?.availability?.shiftPlanExists&&!secondaryData.windows.availability.availabilityRegistrationOpen,"SECONDARY_WEEK_WINDOW_STATE");
+ assert(secondaryData.availability?.length===0&&secondaryData.assignments?.length===0,"SECONDARY_WEEK_UNEXPECTED_WORKFORCE");
+ const result={kind:"PAP901_WORKFORCE_STAGING_FIXTURE",runId:PREFIX,coreTarget:"pino-core-staging",database:"pino-core-staging",persistentFounderAcceptance:true,cleanBy:"cancel-assignment/void-availability/retire-synthetic-role-per-domain-workflow",realStaffMutated:false,outbound:false,termId,centerId,secondCenterId,secondCenterPlanWeek:globalWeek,weeks,staff:synthetic.map(x=>({userId:x.userId,staffId:x.staffId})),templates,availability,assignments,snapshots,negative:{duplicateRejected,overlapRejected,inactiveRejected,crossCenterStaffDenied}};
  writeFileSync(process.env.RUNNER_TEMP ? process.env.RUNNER_TEMP+"/pap901-workforce-fixture-receipt.json" : "pap901-workforce-fixture-receipt.json",JSON.stringify(result,null,2));
  console.log(JSON.stringify({status:"PASS",runId:PREFIX,centerId,termId,cases:snapshots,negative:result.negative,staffCount:synthetic.length}));
 } finally {await p.dispose();}
