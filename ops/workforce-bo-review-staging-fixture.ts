@@ -100,7 +100,7 @@ try {
  if(inactiveRow?.status==="active")await records.setStatus(ctx,founder,inactive,"inactive");
  const policy=new PolicyResolver(db);
  const control=new WorkforceWeekControlService(db,access,policy);
- const shifts=new WorkforceShiftOperationsService(db,access,cycles,{decide:async()=>({allowed:true})},{
+ const shifts=new WorkforceShiftOperationsService(db,access,cycles,{decide:()=>Promise.resolve({allowed:true})},{
   getAccessProof:async(staffId)=>{
    const row=await db.prepare("SELECT status FROM workforce_staff_members WHERE id=?").bind(staffId).first<{status:string}>();
    return {staffMemberId:staffId,active:row?.status==="active"};
