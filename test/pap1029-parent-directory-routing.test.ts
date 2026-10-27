@@ -59,6 +59,26 @@ describe("PAP-1029 Parent Directory actual BO transport path", () => {
       "student.profile.view", "membership.subscription.view", "identity.parent_directory.view",
     ]);
   });
+  it("accepts the actual BO facade body-only pagination without dropping the page", async () => {
+    const s = stub();
+    const response = await execute(s, {
+      method: "GET", path: "identity/parents/directory", body: { limit: 25, offset: 2 },
+    });
+    expect(response?.status).toBe(200);
+    expect(response?.body).toMatchObject({ data: { limit: 25, offset: 2, items: [{ id: s.id }] } });
+    expect(s.calls[1]?.params.slice(-2)).toEqual([25, 2]);
+    expect(JSON.stringify(response)).not.toContain("+84901234567");
+  });
+  it("rejects unexpected request-body fields before any D1 access", async () => {
+    for (const body of [
+      { unmasked: true }, { centerIds: [] }, { limit: 20, userId: "spoofed" },
+    ]) {
+      const s = stub();
+      await expect(execute(s, { method: "GET", path: "identity/parents/directory", body }))
+        .rejects.toThrow(/Unexpected Parent Directory body field/);
+      expect(s.calls).toHaveLength(0);
+    }
+  });
   it("fails closed before reading D1 on ambiguous, malformed, or unrecognized query inputs", async () => {
     for (const path of [
       "identity/parents/directory?limit=25&limit=30",

@@ -51,6 +51,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // A full-path string comparison silently falls through for every paginated GET.
     const query=new URLSearchParams(path.includes("?")?path.slice(path.indexOf("?")+1):"");
     if([...query.keys()].some(key=>key!=="limit"&&key!=="offset"))invalid("Unexpected Parent Directory query field");
+    if(Object.keys(body).some(key=>key!=="limit"&&key!=="offset"))invalid("Unexpected Parent Directory body field");
     const pageValue=(key:"limit"|"offset",fallback:number,min:number,max:number):number=>{
       const entries=query.getAll(key);
       if(entries.length>1||(entries.length>0&&body[key]!==undefined))invalid("Ambiguous Parent Directory pagination");
