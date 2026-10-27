@@ -189,7 +189,7 @@ try {
  assert(snapshots[0]?.plan&&snapshots[0].availability>=2&&snapshots[0].assignments>=4,"W1_CASE_INCOMPLETE");
  assert(snapshots[1]?.plan&&snapshots[1].availability>=1&&snapshots[1].assignments>=1,"W2_CASE_INCOMPLETE");
  assert(snapshots[2]?.plan&&snapshots[2].availability===0,"W3_CASE_INCOMPLETE");
- assert(!snapshots[3]?.plan&&snapshots[3].availability===0,"W4_EMPTY_CASE_INCOMPLETE");
+ assert(!snapshots[3]?.plan&&snapshots[3]?.availability===0,"W4_EMPTY_CASE_INCOMPLETE");
  const result={kind:"PAP901_WORKFORCE_STAGING_FIXTURE",runId:PREFIX,coreTarget:"pino-core-staging",database:"pino-core-staging",persistentFounderAcceptance:true,cleanBy:"cancel-assignment/void-availability/retire-synthetic-role-per-domain-workflow",realStaffMutated:false,outbound:false,termId,centerId,weeks,staff:synthetic.map(x=>({userId:x.userId,staffId:x.staffId})),templates,availability,assignments,snapshots,negative:{duplicateRejected,overlapRejected,inactiveRejected}};
  writeFileSync(process.env.RUNNER_TEMP ? process.env.RUNNER_TEMP+"/pap901-workforce-fixture-receipt.json" : "pap901-workforce-fixture-receipt.json",JSON.stringify(result,null,2));
  console.log(JSON.stringify({status:"PASS",runId:PREFIX,centerId,termId,cases:snapshots,negative:result.negative,staffCount:synthetic.length}));
