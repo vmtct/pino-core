@@ -63,6 +63,25 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(lifecycleMatch[1]){if(explicitCenterId)await authorize(access,principal,"open_studio.manage",{centerId:explicitCenterId});else await requireScopedFeatureCenters(access,principal,"open_studio.manage",centerIds);}
     return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerIds));
   }
+  // PAP-1039: a paginated class-scoped learner read; never enumerate all students.
+  const classEnrollmentMatch=/^delivery\/running-classes\/([0-9a-f-]{36})\/enrollments$/.exec(path);
+  if(method==="GET"&&classEnrollmentMatch){
+    const runningClassId=id<"running_class">(classEnrollmentMatch[1]!);
+    const runningClass=await required(await classes.get(runningClassId),"Running Class");
+    const scope={centerId:runningClass.centerId,pathId:runningClass.pathProgramId,runningClassId};
+    await authorize(access,principal,"delivery.schedule.manage",scope);
+    await authorize(access,principal,"membership.subscription.view",{pathId:runningClass.pathProgramId});
+    await authorize(access,principal,"student.profile.view",{});
+    const beforeFrom=body.beforeFrom===undefined?undefined:string(body.beforeFrom);
+    const beforeId=body.beforeId===undefined?undefined:id<"enrollment">(body.beforeId);
+    return ok(await lifecycleReads.runningClassEnrollments({
+      runningClassId,pathProgramId:runningClass.pathProgramId,
+      ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
+      ...(beforeFrom===undefined?{}:{beforeFrom}),
+      ...(beforeId===undefined?{}:{beforeId}),
+    }));
+  }
+
   const pinoriaMatch=/^students\/([0-9a-f-]{36})\/pinoria$/.exec(path);
   if(method==="GET"&&pinoriaMatch){const studentId=id<"student_profile">(pinoriaMatch[1]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const summary=await new StudentPinoriaReadService(db).summary(studentId),feedCenter=summary.operationContext.openVisit?.centerId,feedAuthorized=feedCenter?await canAuthorize(access,principal,"pinoria.companion.feed",{centerId:feedCenter}):false;return ok({...summary,operationContext:{...summary.operationContext,feedAuthorized},companions:summary.companions.map(companion=>({...companion,actions:{feed:companion.actions.feed.available&&!feedAuthorized?{available:false as const,reason:"NOT_AUTHORIZED" as const}:companion.actions.feed}}))});}
   const companionFeedMatch=/^students\/([0-9a-f-]{36})\/pinoria\/companions\/([0-9a-f-]{36})\/feed$/.exec(path);

@@ -61,8 +61,60 @@ export interface LearnerLifecycleProjection {
   guardians: Array<{ relationshipId: CanonicalId<"guardian_relationship">; relationshipType: string; parent: { id: CanonicalId<"parent_user">; displayName: string | null; status: string; contacts: Array<{ id: CanonicalId<"parent_contact_identifier">; type: string; value: string; primary: boolean; verifiedAt: string | null }> } }>;
   subscriptions: Array<{ subscription: ReturnType<typeof mapSubscription>; enrollments: ReturnType<typeof mapEnrollment>[] }>;
 }
+export interface RunningClassEnrollmentDirectoryItem {
+  id: CanonicalId<"enrollment">;
+  runningClassId: CanonicalId<"running_class">;
+  subscriptionId: CanonicalId<"subscription">;
+  studentProfileId: CanonicalId<"student_profile">;
+  studentDisplayName: string;
+  effectiveFromLocalDate: string;
+  effectiveUntilExclusiveLocalDate: string | null;
+}
+export interface RunningClassEnrollmentDirectoryPage {
+  items: RunningClassEnrollmentDirectoryItem[];
+  limit: number;
+  nextCursor: { effectiveFromLocalDate: string; id: CanonicalId<"enrollment"> } | null;
+}
+interface RunningClassEnrollmentDirectoryRow {
+  id:string;running_class_id:string;subscription_id:string;student_profile_id:string;
+  student_display_name:string;effective_from_local_date:string;effective_until_exclusive_local_date:string|null;
+}
+
 export class LearnerLifecycleReadService {
   constructor(private readonly db: D1Database) {}
+
+  /** PAP-1039: one bounded query; caller must authorize the exact running-class scope. */
+  async runningClassEnrollments(input: {
+    runningClassId:CanonicalId<"running_class">; pathProgramId:CanonicalId<"path_program">;
+    limit?:number; beforeFrom?:string; beforeId?:CanonicalId<"enrollment">;
+  }):Promise<RunningClassEnrollmentDirectoryPage>{
+    const limit=input.limit??50;
+    if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new DomainError({code:ErrorCode.InvalidInput,message:"Enrollment page limit must be 1–100",category:"validation",httpStatus:400});
+    const beforeFrom=input.beforeFrom??null,beforeId=input.beforeId??null;
+    if((beforeFrom===null)!==(beforeId===null)||beforeFrom!==null&&!/^\d{4}-\d{2}-\d{2}$/.test(beforeFrom))throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Enrollment cursor",category:"validation",httpStatus:400});
+    const rows=(await this.db.prepare(`SELECT e.id,e.running_class_id,e.subscription_id,s.student_profile_id,sp.display_name student_display_name,
+        e.effective_from_local_date,e.effective_until_exclusive_local_date
+      FROM enrollments e
+      JOIN subscriptions s ON s.id=e.subscription_id
+      JOIN student_profiles sp ON sp.id=s.student_profile_id
+      WHERE e.running_class_id=? AND s.path_program_id=?
+        AND (? IS NULL OR e.effective_from_local_date<? OR (e.effective_from_local_date=? AND e.id<?))
+      ORDER BY e.effective_from_local_date DESC,e.id DESC LIMIT ?`)
+      .bind(input.runningClassId,input.pathProgramId,beforeFrom,beforeFrom,beforeFrom,beforeId,limit+1)
+      .all<RunningClassEnrollmentDirectoryRow>()).results;
+    const hasNext=rows.length>limit,selected=rows.slice(0,limit);
+    const items=selected.map(row=>({
+      id:parseCanonicalId<"enrollment">(row.id),
+      runningClassId:parseCanonicalId<"running_class">(row.running_class_id),
+      subscriptionId:parseCanonicalId<"subscription">(row.subscription_id),
+      studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),
+      studentDisplayName:row.student_display_name,
+      effectiveFromLocalDate:row.effective_from_local_date,
+      effectiveUntilExclusiveLocalDate:row.effective_until_exclusive_local_date,
+    }));
+    const last=hasNext?selected.at(-1):null;
+    return {items,limit,nextCursor:last?{effectiveFromLocalDate:last.effective_from_local_date,id:parseCanonicalId<"enrollment">(last.id)}:null};
+  }
 
   async directory(input: { query?: string; limit?: number; beforeStudentId?: CanonicalId<"student_profile">; centerId?: CanonicalId<"center">; centerIds?: readonly CanonicalId<"center">[] } = {}): Promise<LearnerDirectoryItem[]> {
     const query = (input.query ?? "").trim().toLowerCase();
