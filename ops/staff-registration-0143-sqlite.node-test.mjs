@@ -36,7 +36,7 @@ function seededLegacyRegistration(){
      id(900),id(901),id(900),"A".repeat(43),"B".repeat(22),"PBKDF2_SHA256",120000);
    doc.run(id(100+i),rid,"front","front-"+i,"a".repeat(64));
    doc.run(id(200+i),rid,"back","back-"+i,"b".repeat(64));
-   review.run(id(300+i),rid,"a".repeat(64),String(i).padStart(64,"b"),
+   review.run(id(300+i),rid,i.toString(16).padStart(64,"a"),String(i).padStart(64,"b"),
      '{"status":"APPROVED"}',id(900));
    reservation.run(rid,"front-"+i,"back-"+i);
  }
