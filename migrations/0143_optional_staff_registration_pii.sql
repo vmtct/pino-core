@@ -40,7 +40,46 @@ CREATE TABLE workforce_staff_registration_requests_pii_optional (
 INSERT INTO workforce_staff_registration_requests_pii_optional(id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version,password_hash,password_salt,password_kdf,password_iterations,password_pepper_version)
 SELECT id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version,password_hash,password_salt,password_kdf,password_iterations,password_pepper_version FROM workforce_staff_registration_requests;
 
+-- Rehome the two child tables first. Their ON DELETE RESTRICT constraints
+-- cannot be relaxed by defer_foreign_keys alone during DROP of the old parent.
+CREATE TABLE workforce_staff_registration_documents_pii_optional (
+  id TEXT PRIMARY KEY NOT NULL CHECK (length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
+  registration_request_id TEXT NOT NULL REFERENCES workforce_staff_registration_requests_pii_optional(id) ON DELETE RESTRICT,
+  document_kind TEXT NOT NULL CHECK (document_kind='government_id'),
+  side TEXT NOT NULL CHECK (side IN ('front','back')),
+  object_key TEXT NOT NULL UNIQUE,
+  mime_type TEXT NOT NULL CHECK (mime_type IN ('image/jpeg','image/png','image/webp')),
+  byte_size INTEGER NOT NULL CHECK (byte_size BETWEEN 1 AND 5242880),
+  sha256 TEXT NOT NULL CHECK (length(sha256)=64 AND lower(sha256)=sha256),
+  etag TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(registration_request_id, side)
+);
+INSERT INTO workforce_staff_registration_documents_pii_optional
+ SELECT * FROM workforce_staff_registration_documents;
+
+CREATE TABLE workforce_staff_registration_review_commands_pii_optional (
+  id TEXT PRIMARY KEY NOT NULL CHECK (length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
+  registration_request_id TEXT NOT NULL UNIQUE REFERENCES workforce_staff_registration_requests_pii_optional(id) ON DELETE RESTRICT,
+  command_type TEXT NOT NULL CHECK (command_type IN ('APPROVE','REJECT')),
+  idempotency_key_hash TEXT NOT NULL UNIQUE CHECK (length(idempotency_key_hash)=64 AND lower(idempotency_key_hash)=idempotency_key_hash),
+  request_fingerprint TEXT NOT NULL CHECK (length(request_fingerprint)=64 AND lower(request_fingerprint)=request_fingerprint),
+  result_json TEXT NOT NULL CHECK (json_valid(result_json)),
+  created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+  request_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+INSERT INTO workforce_staff_registration_review_commands_pii_optional
+ SELECT * FROM workforce_staff_registration_review_commands;
+
+-- No inbound foreign keys target the two child tables.
+DROP TABLE workforce_staff_registration_documents;
+DROP TABLE workforce_staff_registration_review_commands;
 DROP TABLE workforce_staff_registration_requests;
 ALTER TABLE workforce_staff_registration_requests_pii_optional RENAME TO workforce_staff_registration_requests;
+ALTER TABLE workforce_staff_registration_documents_pii_optional RENAME TO workforce_staff_registration_documents;
+ALTER TABLE workforce_staff_registration_review_commands_pii_optional RENAME TO workforce_staff_registration_review_commands;
+
 CREATE INDEX idx_workforce_staff_registration_pending ON workforce_staff_registration_requests(status,submitted_at,id);
+CREATE INDEX idx_workforce_staff_registration_review_actor ON workforce_staff_registration_review_commands(created_by_user_id,created_at);
 PRAGMA foreign_key_check;
