@@ -50,12 +50,13 @@ describe("TOS Access Control runtime", () => {
     expect(counts?.bootstrap_rows).toBe(1);
   });
 
-  it("gives Founder BO access dynamically but not TOS without StaffMember proof", async () => {
+  it("gives protected GLOBAL Founder BO and TOS surface entry without a synthetic StaffMember", async () => {
     await expect(service.authorizeSurface(founder, "BO", {})).resolves.toBeUndefined();
     await expect(service.authorize(founder, "access.role.create", {})).resolves.toBeUndefined();
-    await expect(service.authorizeSurface(founder, "TOS", {})).rejects.toMatchObject({
-      code: "ACCESS_SURFACE_DENIED",
-      details: { reason: "TOS_STAFF_REQUIRED" },
+    expect(founder.staffMemberId).toBeNull();
+    await expect(service.authorizeSurface(founder, "TOS", {})).resolves.toBeUndefined();
+    await expect(service.authorize(founder, "staff.profile.view_self", {})).rejects.toMatchObject({
+      code: "ACCESS_PERMISSION_DENIED",
     });
   });
 
