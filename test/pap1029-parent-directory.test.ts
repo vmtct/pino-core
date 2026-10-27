@@ -56,7 +56,8 @@ describe("PAP-1029 Parent Directory read security", () => {
     expect(JSON.stringify(page)).not.toContain("+84901234567");
     expect(trace).toHaveLength(3);
     for (const item of trace) {
-      expect(item.sql).toContain("rc.center_id IN (?)");
+      expect(item.sql).toContain("student_center_affiliations");
+      expect(item.sql).toContain("rc.center_id");
       expect(item.params).toContain(center);
       expect(item.params).toContain("2026-10-27");
       expect(item.params).toContain(NOW);

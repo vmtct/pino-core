@@ -48,13 +48,18 @@ export class ParentDirectoryReadService {
     const centerIds = input.centerIds ?? null;
     const now = input.now ?? new Date().toISOString();
     const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
+    // Mirror the canonical Learner visibility rule: administrative Center affiliation
+    // OR an eligible active placement. An unplaced student with a real Center must
+    // not make their Parent disappear from center-scoped BO.
     const centerJoin = centerIds === null ? "" :
       centerIds.length === 0 ? " AND 1=0" :
-      " AND EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id IN (" + centerIds.map(() => "?").join(",") + "))";
+      " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id IN (" + centerIds.map(() => "?").join(",") + "))" +
+      " OR EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
     const currentRelationship = "gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR ?<gr.effective_until_exclusive)";
     const parentScope = centerIds === null ? "" :
       " AND EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")";
-    const scopeBindings = centerIds === null ? [] : [now, now, ...(centerIds.length===0?[]:[localDate,localDate,...centerIds])];
+    const centerBindings = centerIds === null || centerIds.length === 0 ? [] : [...centerIds, localDate, localDate, ...centerIds];
+    const scopeBindings = centerIds === null ? [] : [now, now, ...centerBindings];
     const totalRow = await this.db.prepare(
       "SELECT COUNT(*) total FROM parent_users p WHERE p.status='ACTIVE'" + parentScope
     ).bind(...scopeBindings).first<{ total: number }>();
@@ -65,21 +70,23 @@ export class ParentDirectoryReadService {
       "SELECT p.id,p.display_name,p.updated_at," + currentCount + " linked_student_count," +
       contact + " primary_contact," + contactType + " contact_type FROM parent_users p " +
       "WHERE p.status='ACTIVE'" + parentScope + " ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ? OFFSET ?"
-    ).bind(now, now, ...(centerIds===null||centerIds.length===0?[]:[localDate,localDate,...centerIds]), ...scopeBindings, limit, offset).all<ParentListRow>()).results;
+    ).bind(now, now, ...centerBindings, ...scopeBindings, limit, offset).all<ParentListRow>()).results;
     const ids = pageRows.map(row => row.id);
     const centers = new Map<string, string[]>();
     if (ids.length) {
       const allowed = centerIds === null ? "" : centerIds.length === 0 ? " AND 1=0" :
-        " AND rc.center_id IN (" + centerIds.map(() => "?").join(",") + ")";
+        " AND c.id IN (" + centerIds.map(() => "?").join(",") + ")";
       const rows = (await this.db.prepare(
         "SELECT DISTINCT gr.parent_user_id,c.display_name center_name FROM guardian_relationships gr " +
         "JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' " +
-        "JOIN subscriptions s ON s.student_profile_id=gr.student_id AND s.lifecycle='ACTIVE' " +
-        "JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id " +
-        "JOIN centers c ON c.id=rc.center_id " +
-        "WHERE gr.parent_user_id IN (" + ids.map(() => "?").join(",") + ") AND e.effective_from_local_date<=? AND (e.effective_until_exclusive_local_date IS NULL OR e.effective_until_exclusive_local_date>?) AND " + currentRelationship +
+        "JOIN centers c ON c.status='active' " +
+        "WHERE gr.parent_user_id IN (" + ids.map(() => "?").join(",") + ") AND " + currentRelationship +
+        " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id=c.id)" +
+        " OR EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id " +
+        "WHERE s.student_profile_id=gr.student_id AND s.lifecycle='ACTIVE' AND e.effective_from_local_date<=? " +
+        "AND (e.effective_until_exclusive_local_date IS NULL OR e.effective_until_exclusive_local_date>?) AND rc.center_id=c.id))" +
         allowed + " ORDER BY gr.parent_user_id,c.display_name"
-      ).bind(...ids, localDate, localDate, now, now, ...(centerIds ?? [])).all<CenterRow>()).results;
+      ).bind(...ids, now, now, localDate, localDate, ...(centerIds ?? [])).all<CenterRow>()).results;
       for (const row of rows) centers.set(row.parent_user_id, [...(centers.get(row.parent_user_id) ?? []), row.center_name]);
     }
     return {

@@ -40,5 +40,20 @@ describe("PAP-1029 real D1 Parent Directory read isolation", () => {
     const noScope = await reader.directory({ limit: 100, offset: 0, now: at, centerIds: [] });
     expect(noScope.total).toBe(0);
     expect(noScope.items).toHaveLength(0);
+    // PAP-1020: an unplaced learner can belong to a Center independently
+    // of subscription/enrollment. This must make the Parent visible only there.
+    const affiliatedCenter = createCanonicalId<"center">();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(affiliatedCenter, "pap1029-home-" + affiliatedCenter.slice(-6), "PAP1029 Home Center", at, at).run();
+    await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'FOUNDER_LEGACY',?,?)")
+      .bind(student.id, affiliatedCenter, "PAP-1029-D1-fixture", at).run();
+    const allowed = await reader.directory({ limit: 100, offset: 0, now: at, centerIds: [affiliatedCenter] });
+    const allowedParent = allowed.items.find(item => item.id === parent.id);
+    expect(allowedParent?.linkedStudentCount).toBe(1);
+    expect(allowedParent?.centers).toContain("PAP1029 Home Center");
+    expect(allowedParent?.maskedContact).toContain("••••");
+    expect(JSON.stringify(allowed)).not.toContain("+84901234567");
+    const deniedAgain = await reader.directory({ limit: 100, offset: 0, now: at, centerIds: [unrelatedCenter] });
+    expect(deniedAgain.items.find(item => item.id === parent.id)).toBeUndefined();
   });
 });
