@@ -578,7 +578,8 @@ function optionalText(value: unknown, max: number): string | null {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string") invalid("Optional field is invalid");
   const result = value.trim();
-  if (!result || result.length > max) invalid("Optional field is invalid");
+  if (!result) return null;
+  if (result.length > max) invalid("Optional field is invalid");
   return result;
 }
 
