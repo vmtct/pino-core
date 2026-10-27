@@ -1,4 +1,5 @@
 import type { RequestContext } from "../../app/request-context";
+import { provisionPap1020StagingFixtures } from "../../app/pap1020-staging-fixture-provisioning";
 import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/staff-onboarding-service";
 import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
 import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-identity-command-service";
@@ -137,6 +138,11 @@ export async function dispatchStaffOnboardingTransport(
   const commandType = string(body.commandType);
   const idempotencyKey = request.idempotencyKey?.trim();
   if (!idempotencyKey) invalid("Idempotency-Key is required");
+  if (commandType === "PROVISION_PAP1020_STAGING_FIXTURES") {
+    if (Object.keys(body).sort().join(",") !== "commandType,password") invalid("Only fixture command and password are accepted");
+    const result = await provisionPap1020StagingFixtures(env, context, principal, body.password);
+    return { status: 201, body: { data: result } };
+  }
   if (commandType === "ONBOARD_STAFF_WITH_ACCESS" || commandType === "PROVISION_ACCESS_FOR_STAFF") throw new DomainError({ code: ErrorCode.WorkforceStaffOnboardingConflict, message: "Direct Access provisioning is retired; use Staff registration and password approval", category: "conflict", httpStatus: 409 });
   if (commandType === "RESOLVE_PINORIA_IDENTITY") {
     await access.authorizeSurface(principal, "BO", {});
