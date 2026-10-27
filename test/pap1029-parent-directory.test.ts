@@ -14,15 +14,15 @@ function database() {
         bind(...params: unknown[]) {
           trace.push({ sql, params });
           return {
-            async first() { return { total: 1 }; },
-            async all() {
+            first() { return Promise.resolve({ total: 1 }); },
+            all() {
               if (sql.includes("SELECT DISTINCT gr.parent_user_id,c.display_name")) {
-                return { results: [{ parent_user_id: parent, center_name: "Center 1" }] };
+                return Promise.resolve({ results: [{ parent_user_id: parent, center_name: "Center 1" }] });
               }
-              return { results: [{
+              return Promise.resolve({ results: [{
                 id: parent, display_name: "Parent A", updated_at: NOW,
                 linked_student_count: 1, primary_contact: "+84901234567", contact_type: "PHONE"
-              }] };
+              }] });
             },
           };
         },
