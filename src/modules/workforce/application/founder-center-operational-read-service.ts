@@ -1,5 +1,6 @@
 import type { AccessService } from "../../access-control/application/access-service";
 import { StaffCenterAssignmentReader } from "../../access-control/application/staff-center-assignment";
+import { PinoriaTvPresentationService } from "../../pinoria/application/pinoria-tv-presentation-service";
 import type { AccessPrincipal } from "../../access-control/domain/types";
 import type { CenterId } from "../../center/domain/center";
 import { WorkforceTimekeepingManagerReadService } from "./timekeeping-manager-read-service";
@@ -90,8 +91,16 @@ export class FounderCenterOperationalReadService {
        FROM display_devices d WHERE d.center_id=?
        ORDER BY d.display_name,d.id LIMIT 51`)
       .bind(centerId).all<{ id: string; display_name: string; status: string; last_seen_at: string | null }>();
+    // Never expose TV event payloads, command tokens or any queue mutation surface.
+    const tv = await new PinoriaTvPresentationService(this.db).inspect(centerId);
     return {
-      centerId, devices: result.results.slice(0, PAGE_SIZE).map(d => ({
+      centerId,
+      tv: {
+        active: tv.current ? { id: tv.current.id, kind: tv.current.kind, claimedAt: tv.current.claimedAt } : null,
+        queued: tv.queued.map(item => ({kind: item.kind})),
+        hasMore: tv.hasMore, revision: tv.revision,
+      },
+      devices: result.results.slice(0, PAGE_SIZE).map(d => ({
         id: d.id, displayName: d.display_name, status: d.status, lastSeenAt: d.last_seen_at,
       })),
       truncated: result.results.length > PAGE_SIZE,
