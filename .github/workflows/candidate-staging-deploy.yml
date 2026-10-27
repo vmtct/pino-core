@@ -1,80 +1,39 @@
 name: Staging CD
 
+# PAP-1026: exactly one automatic Core staging release lane. Production remains manual.
 on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
+
+# Serialized with any existing D1 staging migration admission jobs.
+concurrency:
+  group: pino-core-staging-d1-mutation
+  cancel-in-progress: false
 
 env:
   CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
   CORE_STAGING_WORKER: pino-core-staging
-  CORE_SHA: ${{ github.event.workflow_run.head_sha }}
+  CORE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
-  migrate:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    concurrency:
-      group: pino-core-staging-d1-mutation
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.CORE_SHA }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.19.0
-          cache: npm
-      - run: npm ci
-      - name: Validate exact staging target
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CORE_SHA"
-          grep -q '"name": "pino-core-staging"' wrangler.jsonc
-          grep -q '"database_name": "pino-core-staging"' wrangler.jsonc
-      - name: Apply staging D1 migrations and read back
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > before.json
-          # SOP Lane A/compatible staging: never mutate D1 simply because main CI passed.
-          # Fail closed if any migration file is not already present in staging ledger.
-          for file in migrations/*.sql; do
-            name="${file##*/}"
-            jq -e --arg name "$name" '.[0].results | any(.name == $name)' before.json >/dev/null || {
-              echo "HOLD: unapplied staging migration $name; use separately admitted staging migration workflow" >&2
-              exit 1
-            }
-          done
-          npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
-          npx wrangler d1 execute pino-core-staging --env staging --remote --command "PRAGMA foreign_key_check" --json > fk.json
-          jq -e 'all(.[]; ((.results // .result[0].results // [])|length)==0)' fk.json
-          jq -n \
-            --arg runtime core \
-            --arg sourceSha "$CORE_SHA" \
-            --arg runId "$GITHUB_RUN_ID" \
-            --arg before "$(sha256sum before.json | cut -d' ' -f1)" \
-            --arg after "$(sha256sum after.json | cut -d' ' -f1)" \
-            '{kind:"PINO_STAGING_MIGRATION_RECEIPT",runtime:$runtime,sourceSha:$sourceSha,runId:$runId,startingLedgerDigest:$before,ledgerDigest:$after,result:"PASS",productionMutation:false}' \
-            | tee staging-migration-receipt.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: staging-core-migration-receipt
-          path: staging-migration-receipt.json
-
-  deploy:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
-    needs: migrate
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    # This one serialized release holds the D1 writer lock at workflow level
+    # AND the Worker deploy lock at job level. No other writer or Worker
+    # mutation lane can race the schema/runtime transition.
     concurrency:
       group: pino-core-staging-worker-mutation
       cancel-in-progress: false
@@ -83,89 +42,152 @@ jobs:
         with:
           ref: ${{ env.CORE_SHA }}
           persist-credentials: false
+          fetch-depth: 1
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
           cache: npm
       - run: npm ci
-      - name: Validate exact staging target
+      - name: Verify immutable main, exact CI and staging-only bindings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          TRIGGER_CI_RUN: ${{ github.event.workflow_run.id }}
+        shell: bash
         run: |
           set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "vmtct/pino-core"
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
-          grep -q '"name": "pino-core-staging"' wrangler.jsonc
-          grep -q '"database_name": "pino-core-staging"' wrangler.jsonc
-      - name: Deploy, read back, smoke, and rollback safely on failure
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          if [ "$EVENT" = workflow_dispatch ]; then
+            test "$ACTOR" = vmtct || { echo "HOLD: manual catch-up requires Founder"; exit 1; }
+          fi
+          ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          latest="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .event == "push")] | sort_by(.id) | last // empty' <<<"$ci")"
+          jq -e '.status == "completed" and .conclusion == "success" and .run_attempt >= 1' <<<"$latest" >/dev/null
+          if [ "$EVENT" = workflow_run ]; then
+            test "$(jq -r '.id' <<<"$latest")" = "$TRIGGER_CI_RUN"
+          fi
+          node -e '
+            const c = JSON.parse(require("node:fs").readFileSync("./wrangler.jsonc","utf8"));
+            const s = c.env.staging, p = c.env.production;
+            const db = s.d1_databases.find(x => x.binding === "DB");
+            if (s.name !== "pino-core-staging" || db?.database_name !== "pino-core-staging" ||
+                db?.database_id !== "a1eb92f1-66b8-4f03-a01b-73dfec1480f4" ||
+                p.d1_databases.some(x => x.database_id === db.database_id) ||
+                p.name === s.name) throw new Error("STAGING_BINDING_FENCE_FAILED");
+          '
+          npm run verify:migrations:portable
+          node --test scripts/staging-cd-guard.node-test.mjs
+      - name: Snapshot current active staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          deployments="$(curl --fail --silent --show-error --retry 3 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/$CORE_STAGING_WORKER/deployments?per_page=5")"
+          previous="$(jq -er 'if .success != true then error("Cloudflare returned failure") else
+            [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id]
+            | if length == 1 then .[0] else error("No single 100-percent version") end end' <<<"$deployments")"
+          echo "PREVIOUS_VERSION=$previous" >> "$GITHUB_ENV"
+      - name: Prepare D1 Time Travel recovery and apply safe Staging migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          db() { npx wrangler d1 execute pino-core-staging --env staging --remote --command "$1" --json; }
+          db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > ledger-before.json
+          node scripts/staging-cd-guard.mjs before ledger-before.json migrations migration-before.json
+          db "PRAGMA foreign_key_check" > fk-before.json
+          jq -e 'all(.[]; ((.results // []) | length) == 0)' fk-before.json >/dev/null
+          db "SELECT (SELECT count(*) FROM access_users) AS users,(SELECT count(*) FROM access_role_assignments) AS grants,(SELECT count(*) FROM parent_users) AS parents,(SELECT count(*) FROM student_profiles) AS learners,(SELECT count(*) FROM subscriptions) AS subs,(SELECT coalesce(sum(quantity_delta),0) FROM service_unit_movements) AS units,(SELECT count(*) FROM enrollments) AS enrollments" > protected-before.json
+          jq -e '.[0].success == true and (.[0].results|length) == 1' protected-before.json >/dev/null
+
+          bookmark="$(curl --fail --silent --show-error --retry 3 \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/a1eb92f1-66b8-4f03-a01b-73dfec1480f4/time_travel/bookmark")"
+          bookmark_hash="$(jq -er '.result.bookmark | select(type == "string" and length > 0)' <<<"$bookmark" | tr -d '\n' | sha256sum | cut -d' ' -f1)"
+          recovery_time="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          jq -n --arg sha "$CORE_SHA" --arg run "$GITHUB_RUN_ID" --arg prev "$PREVIOUS_VERSION" \
+            --arg point "$recovery_time" --arg bookmarkHash "$bookmark_hash" \
+            '{kind:"CORE_STAGING_RECOVERY",sourceSha:$sha,runId:$run,previousVersionId:$prev,
+              preMutationTimestamp:$point,bookmarkSha256:$bookmarkHash,productionMutation:false}' > staging-recovery.json
+
+          pending="$(jq -r '.pending | length' migration-before.json)"
+          if [ "$pending" -gt 0 ]; then
+            npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+          fi
+          db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > ledger-after.json
+          node scripts/staging-cd-guard.mjs after ledger-after.json migrations migration-after.json
+          db "PRAGMA foreign_key_check" > fk-after.json
+          jq -e 'all(.[]; ((.results // []) | length) == 0)' fk-after.json >/dev/null
+          db "SELECT (SELECT count(*) FROM access_users) AS users,(SELECT count(*) FROM access_role_assignments) AS grants,(SELECT count(*) FROM parent_users) AS parents,(SELECT count(*) FROM student_profiles) AS learners,(SELECT count(*) FROM subscriptions) AS subs,(SELECT coalesce(sum(quantity_delta),0) FROM service_unit_movements) AS units,(SELECT count(*) FROM enrollments) AS enrollments" > protected-after.json
+          diff <(jq -c '.[0].results[0]' protected-before.json) <(jq -c '.[0].results[0]' protected-after.json)
+          jq -n --arg sha "$CORE_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg before "$(jq -r '.ledgerHead' migration-before.json)" \
+            --arg after "$(jq -r '.ledgerHead' migration-after.json)" \
+            '{kind:"CORE_STAGING_MIGRATION_PASS",sourceSha:$sha,runId:$run,startingHead:$before,terminalHead:$after,productionMutation:false}' > staging-migration-receipt.json
+      - name: Deploy Core Staging and verify exact version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
-
-          # Wrangler's deployments JSON presentation is not the Cloudflare API payload.
-          # Use the API response shape directly for canonical deployment readback.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
           fetch_deployments() {
-            curl --fail --silent --show-error --retry 3 --retry-delay 2 \
-              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-              "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments?per_page=10"
+            curl --fail --silent --show-error --retry 3 \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/$CORE_STAGING_WORKER/deployments?per_page=5"
           }
-
           active_version() {
-            fetch_deployments | jq -er '
-              if .success != true then error("Cloudflare deployments API failed") else
-                [.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id]
-                | if length == 1 then .[0] else error("Expected exactly one 100-percent active version") end
-              end'
+            fetch_deployments | jq -er 'if .success != true then error("CF failure") else
+              [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id]
+              | if length == 1 then .[0] else error("Ambiguous active") end end'
           }
-
-          previous_version="$(active_version)"
-          test -n "$previous_version"
-
+          test "$(active_version)" = "$PREVIOUS_VERSION"
+          message="staging sha=$CORE_SHA run=$GITHUB_RUN_ID"
           short_sha="${CORE_SHA:0:12}"
-          message="staging sha=${CORE_SHA} run=${GITHUB_RUN_ID}"
           npx wrangler deploy --env staging --tag "staging-${short_sha}" --message "$message"
-
-          fetch_deployments > deployment.json
-          deployed_version="$(jq -er --arg m "$message" '
-            if .success != true then error("Cloudflare deployments API failed") else
-              .result.deployments[0] as $d
-              | if $d.annotations["workers/message"] != $m then
-                  error("Latest deployment does not match this run and SHA")
-                else
-                  [$d.versions[]? | select(.percentage == 100) | .version_id]
-                  | if length == 1 then .[0] else error("Expected exactly one 100-percent deployed version") end
-                end
-            end' deployment.json)"
-          test -n "$deployed_version"
-          test "$(active_version)" = "$deployed_version"
-
+          deployed="$(fetch_deployments | jq -er --arg msg "$message" '
+            if .success != true or .result.deployments[0].annotations["workers/message"] != $msg
+              then error("Exact-SHA deployment attestation missing") else
+              [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id]
+              | if length == 1 then .[0] else error("Ambiguous traffic") end end')"
           smoke_ok=true
           if ! npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT 1 AS ok" --json > smoke.json; then
             smoke_ok=false
           elif ! jq -e '.[0].success == true and .[0].results[0].ok == 1' smoke.json >/dev/null; then
             smoke_ok=false
           fi
-
-          if [ "$smoke_ok" != true ]; then
-            current_version="$(active_version)"
-            if [ "$current_version" = "$deployed_version" ]; then
-              npx wrangler rollback "$previous_version" --env staging --message "staging rollback failed-sha=${CORE_SHA} run=${GITHUB_RUN_ID}"
-              test "$(active_version)" = "$previous_version"
-            else
-              echo "Staging changed after this deployment; refusing rollback" >&2
+          if [ "$smoke_ok" != true ] || [ "$(active_version)" != "$deployed" ]; then
+            if [ "$(active_version)" = "$deployed" ]; then
+              npx wrangler rollback "$PREVIOUS_VERSION" --env staging --message "CD rollback failed sha=$CORE_SHA run=$GITHUB_RUN_ID"
+              test "$(active_version)" = "$PREVIOUS_VERSION"
             fi
+            echo "STAGING_CD_HOLD: deployment smoke failed; staged D1 recovery receipt retained" >&2
             exit 1
           fi
-
-          jq -n \
-            --arg runtime core \
-            --arg sourceSha "$CORE_SHA" \
-            --arg worker "$CORE_STAGING_WORKER" \
-            --arg previousVersionId "$previous_version" \
-            --arg activeVersionId "$deployed_version" \
-            --arg runId "$GITHUB_RUN_ID" \
-            '{kind:"PINO_STAGING_RUNTIME_RECEIPT",runtime:$runtime,sourceSha:$sourceSha,worker:$worker,previousVersionId:$previousVersionId,activeVersionId:$activeVersionId,runId:$runId,result:"PASS",productionMutation:false}' \
-            | tee staging-receipt.json
+          jq -n --arg sha "$CORE_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg prev "$PREVIOUS_VERSION" --arg version "$deployed" \
+            '{kind:"CORE_STAGING_CD_PASS",sourceSha:$sha,runId:$run,previousVersionId:$prev,
+              activeVersionId:$version,trafficPercent:100,productionMutation:false}' > staging-release-receipt.json
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: staging-core-receipt
-          path: staging-receipt.json
+          name: core-staging-cd-receipts
+          path: |
+            staging-recovery.json
+            staging-migration-receipt.json
+            staging-release-receipt.json
+            migration-before.json
+            migration-after.json
+          if-no-files-found: ignore
