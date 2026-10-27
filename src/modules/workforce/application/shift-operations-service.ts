@@ -507,6 +507,15 @@ export class WorkforceShiftOperationsService {
     return rows.results.map(mapAssignment);
   }
 
+  // Founder operational preview intentionally bounds D1 reads before transport projection.
+  // The 101st row is used only to report that additional assignments exist.
+  async listAssignmentsForCenterPreview(principal: AccessPrincipal, input: { centerId: CenterId; startDate: string; endDate: string }): Promise<StaffShiftAssignment[]> {
+    await this.requireBo(principal, "workforce.assignment.assign", input.centerId);
+    validateRange(input.startDate, input.endDate);
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE center_id=? AND work_date BETWEEN ? AND ? ORDER BY work_date,id LIMIT 101`)
+      .bind(input.centerId, input.startDate, input.endDate).all<AssignmentRow>();
+    return rows.results.map(mapAssignment);
+  }
   private async requireBo(principal: AccessPrincipal, permission: string, centerId: CenterId): Promise<void> { const resource = { centerId }; await this.authorizer.authorizeSurface(principal, "BO", resource); await this.authorizer.authorize(principal, permission, resource); }
   private async requireSelf(principal: AccessPrincipal, staffId: CanonicalId<"staff_member">, centerId: CenterId, permission: string): Promise<void> { const proof = await this.staff.getAccessProof(staffId); await new StaffCenterAssignmentReader(this.db).require(staffId,centerId,this.now()); const resource = { centerId, targetStaffMemberId: staffId }; await this.authorizer.authorizeSurface(principal, "TOS", resource, proof); await this.authorizer.authorize(principal, permission, resource); }
   private async requirePolicy(action: "EDIT" | "SUBMIT", centerId: CenterId, staffMemberId: CanonicalId<"staff_member">, termWeekId: TermWeekId): Promise<WorkforceWindowDecision> {
