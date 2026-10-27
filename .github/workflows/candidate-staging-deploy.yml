@@ -98,6 +98,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          PAP1061_STAGING_0143_APPROVED_SHA256: ${{ vars.PAP1061_STAGING_0143_APPROVED_SHA256 }}
         shell: bash
         run: |
           set -euo pipefail

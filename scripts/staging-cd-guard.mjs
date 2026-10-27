@@ -8,7 +8,13 @@ import { createHash } from "node:crypto";
 
 function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 
-export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSources }) {
+// PAP-1061: approval for a single, immutable, rehearsed three-table rebuild.
+// Never add PRAGMA/INSERT/DROP TABLE/ALTER RENAME to the general additive allowlist.
+export const PAP1061_0143_SHA256 = "f147d7a8aeb68cf9a601ccfd2fd0cfc290853e987988a218b906e3e7d8fcb11e";
+const PAP1061_0143_FILE = "0143_optional_staff_registration_pii.sql";
+const PAP1061_0142_LEDGER_HEAD = "0142_student_center_affiliations.sql";
+
+export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSources, approvedPAP1061Sha256 = null }) {
   if (!["before", "after"].includes(mode)) fail("invalid migration mode");
   if (!Array.isArray(appliedNames) || !migrationSources || typeof migrationSources !== "object") fail("invalid ledger/manifest");
   const files=Object.keys(migrationSources).sort();
@@ -28,6 +34,15 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
   ];
   for (const file of pending) {
     const contents=String(migrationSources[file]);
+    if (file === PAP1061_0143_FILE) {
+      const actualSha256=createHash("sha256").update(contents).digest("hex");
+      if (pending.length !== 1 || appliedNames.at(-1) !== PAP1061_0142_LEDGER_HEAD ||
+          actualSha256 !== PAP1061_0143_SHA256 ||
+          approvedPAP1061Sha256 !== PAP1061_0143_SHA256) {
+        fail("requires exact-hash PAP-1061 rehearsal admission: " + file);
+      }
+      continue;
+    }
     const withoutComments=contents.replace(/\/\*[\s\S]*?\*\//g,"").replace(/^\s*--[^\n]*$/gm,"").trim();
     const statements=withoutComments.split(";").map(s=>s.trim()).filter(Boolean);
     if (!statements.length) fail("empty migration " + file);
@@ -52,7 +67,8 @@ function main() {
   const receipt=JSON.parse(readFileSync(receiptPath,"utf8"));
   if (!Array.isArray(receipt)||!receipt[0]?.success||!Array.isArray(receipt[0].results)) fail("untrusted D1 ledger response");
   const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")).map(n=>[n,readFileSync(join(dir,n),"utf8")]));
-  const result=verifyStagingMigrationLedger({mode,appliedNames:receipt[0].results.map(r=>r.name),migrationSources:sources});
+  const result=verifyStagingMigrationLedger({mode,appliedNames:receipt[0].results.map(r=>r.name),migrationSources:sources,
+    approvedPAP1061Sha256:process.env.PAP1061_STAGING_0143_APPROVED_SHA256 || null});
   if (outputPath)writeFileSync(outputPath,JSON.stringify(result,null,2)+"\n");
   console.log(JSON.stringify(result));
 }
