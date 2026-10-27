@@ -24,7 +24,7 @@ test("issue workflow requires owned authorization, main SHA, CI and secret", () 
 test("issue admission jq gate accepts only latest green CI at the exact main SHA", (t) => {
   const line = workflow.split("\n").find(row => row.includes('jq -e --arg sha "$sha"') && row.includes("Latest exact-main CI not green"));
   assert.ok(line, "CI jq guard line must exist");
-  const expression = line.match(/jq -e --arg sha "\\$sha" '([^']+)' <<<"\\$ci"/)?.[1];
+  const expression = line.match(/jq -e --arg sha "\$sha" '([^']+)' <<<"\$ci"/)?.[1];
   assert.ok(expression, "extract the actual jq workflow predicate");
   const sha = "a".repeat(40);
   const run = (runs) => spawnSync("jq", ["-e", "--arg", "sha", sha, expression], {
