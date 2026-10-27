@@ -74,7 +74,9 @@ export async function provisionPap1020StagingFixtures(
   for (const key of ROLE_PERMISSIONS) {
     const p = await db.prepare("SELECT id,access_kind,allowed_scopes_json FROM access_permissions WHERE permission_key=?")
       .bind(key).first<{ id: string; access_kind: string; allowed_scopes_json: string }>();
-    if (!p || p.access_kind !== "read" || !JSON.parse(p.allowed_scopes_json).includes("CENTER"))
+    const allowedScopes: unknown = p ? JSON.parse(p.allowed_scopes_json) as unknown : null;
+    const centerAllowed = Array.isArray(allowedScopes) && allowedScopes.some((value: unknown) => value === "CENTER");
+    if (!p || p.access_kind !== "read" || !centerAllowed)
       deny("PAP1020 read-only Center permission not available");
     permissions.push(p.id);
   }
