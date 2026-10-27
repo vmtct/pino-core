@@ -219,6 +219,16 @@ function activeStaff(db: D1Database) {
 
 async function contextProjection(db: D1Database, principal: AccessPrincipal) {
   const at = new Date().toISOString();
+  // Founder authority is derived from the canonical, current protected role,
+  // not from a cookie, email, client parameter or synthetic StaffMember link.
+  const founderAssignment=await db.prepare(`SELECT 1 present
+    FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id
+    WHERE a.user_id=? AND a.status='active' AND r.status='active'
+      AND r.role_key='founder' AND r.role_type='system'
+      AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
+      AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+    LIMIT 1`).bind(principal.userId,at,at).first();
+  const founderMode=founderAssignment!==null;
   const centerIds=principal.staffMemberId ? await new StaffCenterAssignmentReader(db).listCenterIds(principal.staffMemberId,at) : [];
   // A GLOBAL TOS grant keeps legacy context discovery across Centers; it does not
   // confer operational Staff-Center eligibility for submissions or assignments.
@@ -232,8 +242,8 @@ async function contextProjection(db: D1Database, principal: AccessPrincipal) {
       AND p.permission_key='workforce.availability.submit'
       AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
     LIMIT 1`).bind(principal.userId,at,at).first();
-  const globalContextVisible=globalContextGrant!==null;
-  if (!globalContextVisible && !centerIds.length) return {data:{userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email,centers:[],termWeeks:[]}};
+  const globalContextVisible=founderMode||globalContextGrant!==null;
+  if (!globalContextVisible && !centerIds.length) return {data:{userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email,founderMode,centers:[],termWeeks:[]}};
   const centerFilter=globalContextVisible ? "" : ` AND c.id IN (${centerIds.map(()=>"?").join(",")})`;
   const centerArgs=globalContextVisible ? [] : centerIds;
   const centers = await db.prepare(`
@@ -250,7 +260,7 @@ async function contextProjection(db: D1Database, principal: AccessPrincipal) {
     WHERE 1=1${centerFilter}
     ORDER BY tw.start_date DESC,tw.ordinal DESC,tw.id
   `).bind(...centerArgs).all();
-  return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: centers.results, termWeeks: weeks.results } };
+  return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, founderMode, centers: centers.results, termWeeks: weeks.results } };
 }
 
 async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnType<WorkforceShiftOperationsService["listOwnAssignments"]>>) {

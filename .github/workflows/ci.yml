@@ -32,4 +32,5 @@ jobs:
       - run: npm ci
       - run: npm run types
       - run: npm run migrate:local
+      - run: node --test scripts/staging-cd-guard.node-test.mjs scripts/verify-staging-term-week-rhythms.node-test.mjs
       - run: npm run verify

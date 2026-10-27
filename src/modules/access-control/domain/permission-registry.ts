@@ -33,6 +33,7 @@ export const PERMISSION_REGISTRY = [
   permission("access.audit.view", "access", "View access audit", "View privileged access administration history.", "read", "BO", ALL_SCOPES),
   permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
+  permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
@@ -68,6 +69,7 @@ export const PERMISSION_REGISTRY = [
   permission("staff.record.private.view", "staff", "View private staff data", "View authorized Staff CCCD, Bank information, and protected CCCD documents.", "read", "BO", CENTER_SCOPES),
   permission("staff.record.create", "staff", "Create staff records", "Create a native canonical StaffMember record.", "mutation", "BO", ALL_SCOPES),
   permission("staff.record.update", "staff", "Update staff records", "Update authorized staff operational and profile fields.", "mutation", "BO", ALL_SCOPES),
+  permission("staff.compensation.manage", "staff", "Manage Staff compensation", "Manage HO-owned effective-dated private Staff wage rates; distinct from generic Staff record mutation or BO payroll settlement.", "mutation", "BO", CENTER_SCOPES),
   permission("staff.record.status.manage", "staff", "Manage staff status", "Activate or deactivate a canonical StaffMember.", "mutation", "BO", ALL_SCOPES),
 
   permission("workforce.availability.submit", "workforce", "Submit availability", "Submit own workforce availability.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),

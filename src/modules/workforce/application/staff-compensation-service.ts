@@ -94,6 +94,10 @@ export class StaffCompensationService {
 
   private async authorizeWrite(principal: AccessPrincipal, staffId: StaffId, centerId?: CenterId) {
     await this.privateData.authorize(principal,staffId,centerId);
+    // HO-owned salary rates require explicit compensation-specific authorization.
+    // General BO Staff update rights must not imply financial policy authority.
+    await this.access.authorize(principal,"staff.compensation.manage",
+      {targetStaffMemberId:staffId,...(centerId?{centerId}:{})});
     await this.access.authorize(principal,"staff.record.update",
       {targetStaffMemberId:staffId,...(centerId?{centerId}:{})});
   }
