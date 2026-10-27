@@ -81,7 +81,7 @@ try {
    const label=STAFF_LABELS[i]!;
    const row=await db.prepare("SELECT id,status FROM workforce_staff_members WHERE display_label=?").bind(label).first<{id:string;status:string}>();
    const staffId=row?parseCanonicalId<"staff_member">(row.id):await records.create(ctx,founder,{displayLabel:label,department:"Fixture",roleLabel:"Workforce UI test"});
-   if(row)assert(row.status===(i===2?"inactive":"active"),"STAFF_STATUS_DRIFT_"+i);
+   if(row&&i!==2)assert(row.status==="active","STAFF_STATUS_DRIFT_"+i);
    const u=await db.prepare("SELECT id FROM access_users WHERE staff_member_id=?").bind(staffId).first<{id:string}>();
    let userId:CanonicalId<"access_user">;
    if(u)userId=parseCanonicalId<"access_user">(u.id);
@@ -95,6 +95,9 @@ try {
    assert(activeRole,"SYNTHETIC_STAFF_ROLE_MISSING_"+i);
    synthetic.push({staffId,userId,principal:{userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:PREFIX+"-"+i,email:"pap901-fixture-"+i+"@example.invalid"}});
  }
+ const inactive=synthetic[2]!.staffId;
+ const inactiveRow=await db.prepare("SELECT status FROM workforce_staff_members WHERE id=?").bind(inactive).first<{status:string}>();
+ if(inactiveRow?.status==="active")await records.setStatus(ctx,founder,inactive,"inactive");
  const policy=new PolicyResolver(db);
  const control=new WorkforceWeekControlService(db,access,policy);
  const shifts=new WorkforceShiftOperationsService(db,access,cycles,{decide:async()=>({allowed:true})},{
