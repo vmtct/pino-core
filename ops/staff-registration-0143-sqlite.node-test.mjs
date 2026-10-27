@@ -18,7 +18,7 @@ function seededLegacyRegistration(){
   government_id_last4,bank_account_last4,pending_email_key,submitted_at,reviewed_at,
   reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version,
   password_hash,password_salt,password_kdf,password_iterations,password_pepper_version)
-  VALUES(?,'APPROVED',? ,? ,? ,?,1,'6789','1234',NULL,'2026-01-01','2026-01-02',?,?,NULL,NULL,2,?,?,?,?,1)`);
+  VALUES(?,'APPROVED',? ,? ,? ,?,1,'6789','1234',NULL,'2026-01-01','2026-01-02',?,?,?,NULL,2,?,?,?,?,1)`);
  const doc=db.prepare(`INSERT INTO workforce_staff_registration_documents(
   id,registration_request_id,document_kind,side,object_key,mime_type,byte_size,
   sha256,etag,created_at) VALUES(?,?,'government_id',?,?,'image/jpeg',128,?,'etag','2026-01-01')`);
@@ -33,7 +33,7 @@ function seededLegacyRegistration(){
  for(let i=1;i<=37;i++){
    const rid=id(i),email="synthetic-"+i+"@pino.invalid";
    staff.run(rid,"Synthetic "+i,email,"0900000000","v1."+("a".repeat(90)),
-     id(900),id(900),"A".repeat(43),"B".repeat(22),"PBKDF2_SHA256",120000);
+     id(900),id(901),id(900),"A".repeat(43),"B".repeat(22),"PBKDF2_SHA256",120000);
    doc.run(id(100+i),rid,"front","front-"+i,"a".repeat(64));
    doc.run(id(200+i),rid,"back","back-"+i,"b".repeat(64));
    review.run(id(300+i),rid,"a".repeat(64),String(i).padStart(64,"b"),
