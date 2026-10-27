@@ -42,7 +42,7 @@ const TEMPLATES=[
 ];
 const hash=(v:string)=>createHash("sha256").update(v).digest("hex");
 const evidence=(id:string,payload:unknown)=>({idempotencyKeyHash:hash(PREFIX+":"+id),requestFingerprint:hash(JSON.stringify({id,payload}))});
-const assert=(ok:unknown,message:string):asserts ok=>{if(!ok)throw new Error("PAP901_FIXTURE_"+message)};
+function assert(ok:unknown,message:string):asserts ok {if(!ok)throw new Error("PAP901_FIXTURE_"+message);}
 const ctx=createRequestContext("staging");
 if(process.env.PINO_FIXTURE_CONFIRM!=="PAP901_STAGING_ONLY")throw new Error("STAGING_ONLY_ADMISSION_REQUIRED");
 const p=await getPlatformProxy<Env>({configPath:"ops/wrangler.workforce-planning-staging.jsonc",remoteBindings:true,persist:false,envFiles:[]});
@@ -93,7 +93,7 @@ try {
    }
    const activeRole=await db.prepare("SELECT 1 ok FROM access_role_assignments WHERE user_id=? AND role_id=? AND scope_type='CENTER' AND scope_id=? AND status='active' LIMIT 1").bind(userId,roleId,centerId).first<{ok:number}>();
    assert(activeRole,"SYNTHETIC_STAFF_ROLE_MISSING_"+i);
-   synthetic.push({staffId,userId,principal:{userId,staffMemberId:staffId,externalProvider:"fixture",externalSubject:PREFIX+"-"+i,email:"pap901-fixture-"+i+"@example.invalid"}});
+   synthetic.push({staffId,userId,principal:{userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:PREFIX+"-"+i,email:"pap901-fixture-"+i+"@example.invalid"}});
  }
  const policy=new PolicyResolver(db);
  const control=new WorkforceWeekControlService(db,access,policy);
