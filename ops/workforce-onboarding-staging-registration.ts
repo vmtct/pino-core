@@ -49,21 +49,21 @@ function registrationForm(input: StaffRegistrationSubmissionInput): FormData {
   form.set("email", input.email);
   form.set("password", input.password);
   form.set("confirmPassword", input.password);
-  form.set("mobile", input.mobile);
-  form.set("dateOfBirth", input.dateOfBirth);
-  form.set("currentAddress", input.currentAddress);
-  form.set("governmentIdNumber", input.governmentIdNumber);
-  form.set("bankName", input.bankName);
-  form.set("bankAccountNumber", input.bankAccountNumber);
-  form.set("bankAccountHolder", input.bankAccountHolder);
+  if (input.mobile) form.set("mobile", input.mobile);
+  if (input.dateOfBirth) form.set("dateOfBirth", input.dateOfBirth);
+  if (input.currentAddress) form.set("currentAddress", input.currentAddress);
+  if (input.governmentIdNumber) form.set("governmentIdNumber", input.governmentIdNumber);
+  if (input.bankName) form.set("bankName", input.bankName);
+  if (input.bankAccountNumber) form.set("bankAccountNumber", input.bankAccountNumber);
+  if (input.bankAccountHolder) form.set("bankAccountHolder", input.bankAccountHolder);
   if (input.bankBranch) form.set("bankBranch", input.bankBranch);
   form.set("confirmAccuracy", "yes");
-  form.set(
+  if (input.governmentIdFront) form.set(
     "governmentIdFront",
     new Blob([new Uint8Array(input.governmentIdFront.body)], { type: input.governmentIdFront.mimeType }),
     input.governmentIdFront.fileName,
   );
-  form.set(
+  if (input.governmentIdBack) form.set(
     "governmentIdBack",
     new Blob([new Uint8Array(input.governmentIdBack.body)], { type: input.governmentIdBack.mimeType }),
     input.governmentIdBack.fileName,
