@@ -2,12 +2,12 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export interface StaffRegistrationSensitiveProfile {
-  dateOfBirth: string;
-  currentAddress: string;
-  governmentIdNumber: string;
-  bankName: string;
-  bankAccountNumber: string;
-  bankAccountHolder: string;
+  dateOfBirth: string | null;
+  currentAddress: string | null;
+  governmentIdNumber: string | null;
+  bankName: string | null;
+  bankAccountNumber: string | null;
+  bankAccountHolder: string | null;
   bankBranch: string | null;
 }
 

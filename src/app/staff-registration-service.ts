@@ -32,16 +32,16 @@ export interface StaffRegistrationSubmissionInput {
   displayLabel: string;
   email: string;
   password: string;
-  mobile: string;
-  dateOfBirth: string;
-  currentAddress: string;
-  governmentIdNumber: string;
-  bankName: string;
-  bankAccountNumber: string;
-  bankAccountHolder: string;
+  mobile: string | null;
+  dateOfBirth: string | null;
+  currentAddress: string | null;
+  governmentIdNumber: string | null;
+  bankName: string | null;
+  bankAccountNumber: string | null;
+  bankAccountHolder: string | null;
   bankBranch: string | null;
-  governmentIdFront: StaffRegistrationDocumentInput;
-  governmentIdBack: StaffRegistrationDocumentInput;
+  governmentIdFront: StaffRegistrationDocumentInput | null;
+  governmentIdBack: StaffRegistrationDocumentInput | null;
 }
 
 export interface StaffRegistrationPublicIntakeState { enabled: boolean; }
@@ -59,8 +59,8 @@ export interface StaffRegistrationRequest {
   displayLabel: string;
   email: string;
   mobile: string | null;
-  governmentIdLast4: string;
-  bankAccountLast4: string;
+  governmentIdLast4: string | null;
+  bankAccountLast4: string | null;
   documents: { front: boolean; back: boolean };
   submittedAt: string;
   version: number;
@@ -87,8 +87,8 @@ interface RegistrationRow {
   display_label: string;
   email_normalized: string;
   mobile: string | null;
-  government_id_last4: string;
-  bank_account_last4: string;
+  government_id_last4: string | null;
+  bank_account_last4: string | null;
   government_id_front_ready: number;
   government_id_back_ready: number;
   submitted_at: string;
@@ -157,18 +157,29 @@ export class StaffRegistrationService {
     const email = normalizeStaffAccessEmail(input.email);
     if (!this.staffPasswordPepper) fail(ErrorCode.AccessStaffPasswordConfigurationUnavailable, "Staff password authentication is unavailable", 503, "infrastructure");
     const passwordMaterial = await prepareStaffPasswordMaterial(email, input.password, this.staffPasswordPepper);
-    const mobile = requiredText(input.mobile, "mobile", 64);
-    const dateOfBirth = dateText(input.dateOfBirth);
-    const currentAddress = requiredText(input.currentAddress, "currentAddress", 500);
-    const governmentIdNumber = digits(input.governmentIdNumber, "governmentIdNumber", 9, 12);
-    const bankName = requiredText(input.bankName, "bankName", 120);
-    const bankAccountNumber = accountText(input.bankAccountNumber);
-    const bankAccountHolder = requiredText(input.bankAccountHolder, "bankAccountHolder", 160);
+    // FE controls required completion. Core accepts partial PII while validating provided values.
+    const mobile = optionalText(input.mobile, 64);
+    const dateOfBirth = input.dateOfBirth == null || input.dateOfBirth === "" ? null : dateText(input.dateOfBirth);
+    const currentAddress = optionalText(input.currentAddress, 500);
+    const governmentIdNumber = input.governmentIdNumber == null || input.governmentIdNumber === ""
+      ? null : digits(input.governmentIdNumber, "governmentIdNumber", 9, 12);
+    const bankName = optionalText(input.bankName, 120);
+    const bankAccountNumber = input.bankAccountNumber == null || input.bankAccountNumber === ""
+      ? null : accountText(input.bankAccountNumber);
+    const bankAccountHolder = optionalText(input.bankAccountHolder, 160);
     const bankBranch = optionalText(input.bankBranch, 160);
-    validateRegistrationDocument(input.governmentIdFront);
-    validateRegistrationDocument(input.governmentIdBack);
-    if (!this.registrationPiiKey || !this.documentBucket) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure");
-    await assertRegistrationSecureStorageReady(this.documentBucket, this.registrationPiiKey);
+    if (input.governmentIdFront) validateRegistrationDocument(input.governmentIdFront);
+    if (input.governmentIdBack) validateRegistrationDocument(input.governmentIdBack);
+    if (Boolean(input.governmentIdFront) !== Boolean(input.governmentIdBack))
+      invalid("If government ID documents are supplied, both sides must be provided");
+    const documentsProvided = Boolean(input.governmentIdFront && input.governmentIdBack);
+    const hasSensitiveProfile = Boolean(dateOfBirth || currentAddress || governmentIdNumber || bankName || bankAccountNumber || bankAccountHolder || bankBranch);
+    if (hasSensitiveProfile && !this.registrationPiiKey)
+      fail(ErrorCode.DatabaseUnavailable, "Staff registration secure encryption is unavailable", 503, "infrastructure");
+    if (documentsProvided) {
+      if (!this.documentBucket) fail(ErrorCode.DatabaseUnavailable, "Staff registration document storage is unavailable", 503, "infrastructure");
+      await assertRegistrationDocumentStorageReady(this.documentBucket);
+    }
     const existing = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`)
       .bind(email).first<{ id: string }>();
     if (existing) {
@@ -182,11 +193,23 @@ export class StaffRegistrationService {
       return { status: "PENDING" };
     }
     const id = createCanonicalId<"workforce_staff_registration_request">();
+    const piiCiphertext = hasSensitiveProfile && this.registrationPiiKey
+      ? await encryptStaffRegistrationPii({ dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id)
+      : null;
+    if (!documentsProvided) {
+      await submitRegistrationWithoutDocuments(this.db, context, id, intake.version, displayLabel, email,
+        mobile, passwordMaterial, piiCiphertext, governmentIdNumber?.slice(-4) ?? null,
+        bankAccountNumber?.slice(-4) ?? null, new Date().toISOString());
+      return { status: "PENDING" };
+    }
+    const governmentIdFront = input.governmentIdFront!;
+    const governmentIdBack = input.governmentIdBack!;
+    const bucket = this.documentBucket!;
     const frontDocumentId = createCanonicalId<"workforce_staff_registration_document">();
     const backDocumentId = createCanonicalId<"workforce_staff_registration_document">();
     const at = new Date().toISOString();
-    const frontObjectKey = registrationDocumentObjectKey(id, frontDocumentId, "front", input.governmentIdFront.mimeType);
-    const backObjectKey = registrationDocumentObjectKey(id, backDocumentId, "back", input.governmentIdBack.mimeType);
+    const frontObjectKey = registrationDocumentObjectKey(id, frontDocumentId, "front", governmentIdFront.mimeType);
+    const backObjectKey = registrationDocumentObjectKey(id, backDocumentId, "back", governmentIdBack.mimeType);
     try {
       await reserveRegistrationUpload(this.db, id, intake.version, frontObjectKey, backObjectKey, at);
     } catch (cause) {
@@ -195,16 +218,15 @@ export class StaffRegistrationService {
       fail(ErrorCode.DatabaseUnavailable, "Staff registration intake is unavailable", 503, "infrastructure", cause);
     }
     try {
-      const piiCiphertext = await encryptStaffRegistrationPii({ dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id);
-      const front = await prepareRegistrationDocument(this.documentBucket, frontObjectKey, input.governmentIdFront);
-      const back = await prepareRegistrationDocument(this.documentBucket, backObjectKey, input.governmentIdBack);
-      await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, passwordMaterial, piiCiphertext, governmentIdNumber.slice(-4), bankAccountNumber.slice(-4), frontDocumentId, backDocumentId, input, front, back, at);
+      const front = await prepareRegistrationDocument(bucket, frontObjectKey, governmentIdFront);
+      const back = await prepareRegistrationDocument(bucket, backObjectKey, governmentIdBack);
+      await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, passwordMaterial, piiCiphertext, governmentIdNumber?.slice(-4) ?? null, bankAccountNumber?.slice(-4) ?? null, frontDocumentId, backDocumentId, {governmentIdFront,governmentIdBack}, front, back, at);
       return { status: "PENDING" };
     } catch (cause) {
       const durable = await registrationUploadState(this.db, id);
       if (durable.requestExists) return { status: "PENDING" };
       if (durable.status === "FINALIZED") fail(ErrorCode.DatabaseUnavailable, "Staff registration finalization state is inconsistent", 503, "infrastructure", cause);
-      await cleanupRegistrationReservation(this.db, this.documentBucket, id);
+      await cleanupRegistrationReservation(this.db, bucket, id);
       const currentIntake = await this.intakeState();
       if (!currentIntake.enabled || currentIntake.version !== intake.version) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration changed while this submission was in progress", 403, "forbidden", cause);
       const raced = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`).bind(email).first<{ id: string }>();
@@ -554,9 +576,10 @@ function requiredText(value: unknown, field: string, max: number): string {
 
 function optionalText(value: unknown, max: number): string | null {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string") invalid("mobile is invalid");
+  if (typeof value !== "string") invalid("Optional field is invalid");
   const result = value.trim();
-  if (!result || result.length > max) invalid("mobile is invalid");
+  if (!result) return null;
+  if (result.length > max) invalid("Optional field is invalid");
   return result;
 }
 
@@ -585,8 +608,7 @@ function validateRegistrationDocument(input: StaffRegistrationDocumentInput): vo
   if (!input.fileName?.trim() || input.fileName.trim().length > 180) invalid("government ID document name is invalid");
 }
 
-async function assertRegistrationSecureStorageReady(bucket: R2Bucket, secret: string): Promise<void> {
-  if (new TextEncoder().encode(secret).byteLength < 32) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure");
+async function assertRegistrationDocumentStorageReady(bucket: R2Bucket): Promise<void> {
   try {
     await bucket.head("staff-registration/.healthcheck");
   } catch (cause) {
@@ -625,9 +647,9 @@ function registrationReservationStateGuard(db: D1Database, requestId: string, st
 
 async function finalizeRegistrationUpload(
   db: D1Database, context: RequestContext, requestId: CanonicalId<"workforce_staff_registration_request">, intakeVersion: number,
-  displayLabel: string, email: string, mobile: string, passwordMaterial: PreparedStaffPasswordMaterial, piiCiphertext: string, governmentIdLast4: string, bankAccountLast4: string,
+  displayLabel: string, email: string, mobile: string | null, passwordMaterial: PreparedStaffPasswordMaterial, piiCiphertext: string | null, governmentIdLast4: string | null, bankAccountLast4: string | null,
   frontDocumentId: CanonicalId<"workforce_staff_registration_document">, backDocumentId: CanonicalId<"workforce_staff_registration_document">,
-  input: StaffRegistrationSubmissionInput,
+  input: {governmentIdFront:StaffRegistrationDocumentInput;governmentIdBack:StaffRegistrationDocumentInput},
   front: { objectKey: string; sha256: string; byteSize: number; etag: string }, back: { objectKey: string; sha256: string; byteSize: number; etag: string }, at: string,
 ): Promise<void> {
   await new D1AtomicWriter(db).commit([
@@ -641,7 +663,35 @@ async function finalizeRegistrationUpload(
     ) VALUES(?,'PENDING',?,?,?,?,?,?,?,?,?,1,?,?,?,?,1)`).bind(requestId, displayLabel, email, mobile, passwordMaterial.passwordHash, passwordMaterial.passwordSalt, passwordMaterial.kdf, passwordMaterial.iterations, passwordMaterial.pepperVersion, piiCiphertext, governmentIdLast4, bankAccountLast4, email, at),
     registrationDocumentInsert(db, requestId, frontDocumentId, "front", input.governmentIdFront, front, at),
     registrationDocumentInsert(db, requestId, backDocumentId, "back", input.governmentIdBack, back, at),
-    new AuditRepository(db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", requestId, { status: "PENDING", governmentIdStored: true, bankingStored: true }, undefined, at)),
+    new AuditRepository(db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", requestId, { status: "PENDING", governmentIdStored: true, bankingStored: bankAccountLast4 !== null }, undefined, at)),
+  ]);
+}
+
+async function submitRegistrationWithoutDocuments(
+  db:D1Database,context:RequestContext,requestId:CanonicalId<"workforce_staff_registration_request">,
+  intakeVersion:number,displayLabel:string,email:string,mobile:string|null,
+  passwordMaterial:PreparedStaffPasswordMaterial,piiCiphertext:string|null,
+  governmentIdLast4:string|null,bankAccountLast4:string|null,at:string,
+):Promise<void>{
+  await new D1AtomicWriter(db).commit([
+    db.prepare(`INSERT INTO workforce_staff_registration_requests(
+      id,status,display_label,email_normalized,mobile,password_hash,password_salt,password_kdf,
+      password_iterations,password_pepper_version,pii_ciphertext,pii_key_version,
+      government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
+    ) SELECT ?,'PENDING',?,?,?,?,?,?,?,?,?,1,?,?,?,?,1
+      FROM workforce_staff_registration_intake_settings
+      WHERE singleton_key='staff_registration_intake' AND enabled=1 AND version=?`).bind(
+      requestId,displayLabel,email,mobile,passwordMaterial.passwordHash,passwordMaterial.passwordSalt,
+      passwordMaterial.kdf,passwordMaterial.iterations,passwordMaterial.pepperVersion,piiCiphertext,
+      governmentIdLast4,bankAccountLast4,email,at,intakeVersion),
+    db.prepare(`INSERT INTO workforce_staff_registration_intake_settings(singleton_key,enabled,updated_at,version)
+      SELECT 'staff_registration_intake',2,'',1 WHERE NOT EXISTS (
+        SELECT 1 FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING'
+      )`).bind(requestId),
+    new AuditRepository(db).prepareAppend(createAuditEvent(context,
+      "WORKFORCE_STAFF_REGISTRATION_SUBMITTED","workforce_staff_registration_request",requestId,
+      {status:"PENDING",governmentIdStored:false,bankingStored:bankAccountLast4!==null},
+      undefined,at)),
   ]);
 }
 

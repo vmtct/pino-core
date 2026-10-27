@@ -105,6 +105,8 @@ jobs:
           db() { npx wrangler d1 execute pino-core-staging --env staging --remote --command "$1" --json; }
           db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > ledger-before.json
           node scripts/staging-cd-guard.mjs before ledger-before.json migrations migration-before.json
+          db "SELECT id,rhythm_key FROM term_weeks ORDER BY id" > rhythm-before.json
+          node scripts/verify-staging-term-week-rhythms.mjs rhythm-before.json
           db "PRAGMA foreign_key_check" > fk-before.json
           jq -e 'all(.[]; ((.results // []) | length) == 0)' fk-before.json >/dev/null
           db "SELECT (SELECT count(*) FROM access_users) AS users,(SELECT count(*) FROM access_role_assignments) AS grants,(SELECT count(*) FROM parent_users) AS parents,(SELECT count(*) FROM student_profiles) AS learners,(SELECT count(*) FROM subscriptions) AS subs,(SELECT coalesce(sum(quantity_delta),0) FROM service_unit_movements) AS units,(SELECT count(*) FROM enrollments) AS enrollments" > protected-before.json
@@ -126,6 +128,8 @@ jobs:
           fi
           db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > ledger-after.json
           node scripts/staging-cd-guard.mjs after ledger-after.json migrations migration-after.json
+          db "SELECT id,rhythm_key FROM term_weeks ORDER BY id" > rhythm-after.json
+          node scripts/verify-staging-term-week-rhythms.mjs rhythm-after.json
           db "PRAGMA foreign_key_check" > fk-after.json
           jq -e 'all(.[]; ((.results // []) | length) == 0)' fk-after.json >/dev/null
           db "SELECT (SELECT count(*) FROM access_users) AS users,(SELECT count(*) FROM access_role_assignments) AS grants,(SELECT count(*) FROM parent_users) AS parents,(SELECT count(*) FROM student_profiles) AS learners,(SELECT count(*) FROM subscriptions) AS subs,(SELECT coalesce(sum(quantity_delta),0) FROM service_unit_movements) AS units,(SELECT count(*) FROM enrollments) AS enrollments" > protected-after.json

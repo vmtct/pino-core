@@ -44,6 +44,32 @@ describe("WFM-ONB staff self-registration", () => {
     }
     await expect(service.intakeState()).resolves.toMatchObject({ enabled: true });
   });
+  it("accepts a minimal Staff registration without PII, payroll data, documents, or R2 and preserves approval gate", async () => {
+    const service = new StaffRegistrationService(db, TEST_STAFF_PASSWORD_PEPPER);
+    const email = uniqueEmail("minimal");
+    await expect(service.submitPublic(publicContext(), {
+      displayLabel: "Minimal Staff", email, password: "Pino-Staff-2026!",
+      mobile: null, dateOfBirth: null, currentAddress: null,
+      governmentIdNumber: null, bankName: null, bankAccountNumber: null,
+      bankAccountHolder: null, bankBranch: null,
+      governmentIdFront: null, governmentIdBack: null,
+    })).resolves.toEqual({ status: "PENDING" });
+    const pending = (await service.listPending(founder)).find(row => row.email === email);
+    expect(pending).toMatchObject({ mobile: null, governmentIdLast4: null, bankAccountLast4: null, documents: { front: false, back: false } });
+    const row = await db.prepare(`SELECT pii_ciphertext,government_id_last4,bank_account_last4 FROM workforce_staff_registration_requests WHERE id=?`)
+      .bind(pending!.id).first<{pii_ciphertext:string|null;government_id_last4:string|null;bank_account_last4:string|null}>();
+    expect(row).toEqual({pii_ciphertext:null,government_id_last4:null,bank_account_last4:null});
+    const approved = await service.approve(actorContext(), founder, pending!.id, {
+      idempotencyKey:key(),assignments:[{roleId,scopeType:"GLOBAL",scopeId:null}],pinoriaIdentity:staffOnlyIdentity(),
+    });
+    expect(approved).toMatchObject({status:"APPROVED",authenticationMethod:"LOCAL_PASSWORD"});
+  });
+  it("rejects incomplete document pairs without requiring either image for minimal registration", async () => {
+    const input=submission("One Document",uniqueEmail("one-doc"));
+    await expect(registration().submitPublic(publicContext(),{...input,governmentIdBack:null}))
+      .rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+  });
+
   it("stores only a PENDING intake and dedupes a repeated public email without identity disclosure", async () => {
     const service = registration();
     const email = uniqueEmail("public");
