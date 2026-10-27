@@ -39,6 +39,7 @@ import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
 import type {BoAccessRequest} from "./bo-transport";
 import type {BoDispatchResult} from "./learner-delivery-control-plane";
+import {authorizeRunningClassEnrollmentRead,runningClassEnrollmentReadScope} from "./running-class-enrollment-auth";
 
 export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<BoDispatchResult|null>{
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
@@ -69,9 +70,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const runningClassId=id<"running_class">(classEnrollmentMatch[1]!);
     const runningClass=await required(await classes.get(runningClassId),"Running Class");
     const scope=runningClassEnrollmentReadScope({id:runningClassId,centerId:runningClass.centerId,pathProgramId:runningClass.pathProgramId});
-    await authorize(access,principal,"delivery.schedule.manage",scope);
-    await authorize(access,principal,"membership.subscription.view",scope);
-    await authorize(access,principal,"student.profile.view",scope);
+    await authorizeRunningClassEnrollmentRead(access,principal,scope);
     const centerTimeZone=(await required(
       await db.prepare("SELECT time_zone FROM centers WHERE id=?").bind(runningClass.centerId).first<{time_zone:string}>(),
       "Center"
@@ -167,10 +166,6 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   return null;
 }
 
-/** PAP-1039 R1/P1: all three BO grants share the resolved Class scope. */
-export function runningClassEnrollmentReadScope(current:{id:CanonicalId<"running_class">;centerId:CanonicalId<"center">;pathProgramId:CanonicalId<"path_program">}):AccessResourceContext{
-  return {centerId:current.centerId,pathId:current.pathProgramId,runningClassId:current.id};
-}
 async function learnerReadCenterIds(access:AccessService,principal:AccessPrincipal,explicitCenterId?:CanonicalId<"center">):Promise<CanonicalId<"center">[]|null>{
   if(explicitCenterId){await authorize(access,principal,"student.profile.view",{centerId:explicitCenterId});await authorize(access,principal,"membership.subscription.view",{centerId:explicitCenterId});return[explicitCenterId];}
   const [studentScope,subscriptionScope]=await Promise.all([access.getAuthorizedBoFeatureCenterScope(principal,"student.profile.view"),access.getAuthorizedBoFeatureCenterScope(principal,"membership.subscription.view")]);

@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {LearnerLifecycleReadService} from "../src/modules/membership/application/learner-lifecycle-read-service";
-import {runningClassEnrollmentReadScope} from "../src/transport/bo/learner-lifecycle-transport";
+import {runningClassEnrollmentReadScope,authorizeRunningClassEnrollmentRead} from "../src/transport/bo/running-class-enrollment-auth";
 import {evaluateFeatureAuthorization,evaluateSurfaceEntitlement} from "../src/modules/access-control/domain/authorization";
 import type {AccessPrincipal,AccessScopeType,EffectiveGrant} from "../src/modules/access-control/domain/types";
 
@@ -97,5 +97,21 @@ describe("PAP-1039 R1 remediation — class-context ACL",()=>{
     const foreign=runningClassEnrollmentReadScope({id:foreignClass,centerId:centerA,pathProgramId:pathA});
     expect(evaluateSurfaceEntitlement(principal,"BO",foreign,byClass).allowed).toBe(false);
     expect(evaluateFeatureAuthorization(principal,"student.profile.view",foreign,byClass).allowed).toBe(false);
+  });
+});
+
+describe("PAP-1039 R1 exact class-bound authorize helper",()=>{
+  it("invokes BO surface and all feature permissions with the exact same resolved class scope",async()=>{
+    const centerId=createCanonicalId<"center">(),pathProgramId=createCanonicalId<"path_program">(),classId=createCanonicalId<"running_class">();
+    const target=runningClassEnrollmentReadScope({id:classId,centerId,pathProgramId});
+    const authorizeSurface=vi.fn(()=>Promise.resolve(undefined)),authorize=vi.fn(()=>Promise.resolve(undefined));
+    await authorizeRunningClassEnrollmentRead({authorizeSurface,authorize} as unknown as import("../src/modules/access-control/application/access-service").AccessService,{
+      userId:createCanonicalId<"access_user">(),staffMemberId:null,externalProvider:"local_password",externalSubject:"test",email:"manager@pino.invalid"
+    },target);
+    expect(authorizeSurface).toHaveBeenCalledTimes(1);
+    expect(authorizeSurface).toHaveBeenCalledWith(expect.objectContaining({email:"manager@pino.invalid"}),"BO",target);
+    for(const permission of ["delivery.schedule.manage","membership.subscription.view","student.profile.view"])
+      expect(authorize).toHaveBeenCalledWith(expect.objectContaining({email:"manager@pino.invalid"}),permission,target);
+    expect(authorize).toHaveBeenCalledTimes(3);
   });
 });
