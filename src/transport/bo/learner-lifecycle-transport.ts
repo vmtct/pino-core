@@ -46,7 +46,19 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
-  if(method==="GET"&&path==="identity/parents/directory"){
+  if(method==="GET"&&path.split("?")[0]==="identity/parents/directory"){
+    // Core BO requests carry the URL query string in request.path, not request.body.
+    // A full-path string comparison silently falls through for every paginated GET.
+    const query=new URLSearchParams(path.includes("?")?path.slice(path.indexOf("?")+1):"");
+    if([...query.keys()].some(key=>key!=="limit"&&key!=="offset"))invalid("Unexpected Parent Directory query field");
+    const pageValue=(key:"limit"|"offset",fallback:number,min:number,max:number):number=>{
+      const entries=query.getAll(key);
+      if(entries.length>1||(entries.length>0&&body[key]!==undefined))invalid("Ambiguous Parent Directory pagination");
+      const raw=entries.length?entries[0]:body[key];
+      if(raw===undefined)return fallback;
+      const parsed=typeof raw==="string"&&/^\d+$/.test(raw)?Number(raw):raw;
+      return integerRange(parsed,min,max);
+    };
     // Separate read-only grant. Student + subscription scopes additionally bound which centers
     // a Parent link is allowed to reveal. Never dispatch to unmasked intake search.
     const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
@@ -56,8 +68,8 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(centerIds!==null&&centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent Directory Center scope is not authorized",category:"forbidden",httpStatus:403});
     await requireScopedFeatureCenters(access,principal,"identity.parent_directory.view",centerIds);
     return ok(await new ParentDirectoryReadService(db).directory({
-      limit:body.limit===undefined?100:integerRange(body.limit,1,100),
-      offset:body.offset===undefined?0:integerRange(body.offset,0,10000),
+      limit:pageValue("limit",100,1,100),
+      offset:pageValue("offset",0,0,10000),
       centerIds
     }));
   }
