@@ -68,15 +68,24 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   if(method==="GET"&&classEnrollmentMatch){
     const runningClassId=id<"running_class">(classEnrollmentMatch[1]!);
     const runningClass=await required(await classes.get(runningClassId),"Running Class");
-    const scope={centerId:runningClass.centerId,pathId:runningClass.pathProgramId,runningClassId};
+    const scope=runningClassEnrollmentReadScope({id:runningClassId,centerId:runningClass.centerId,pathProgramId:runningClass.pathProgramId});
     await authorize(access,principal,"delivery.schedule.manage",scope);
-    await authorize(access,principal,"membership.subscription.view",{pathId:runningClass.pathProgramId});
-    await authorize(access,principal,"student.profile.view",{});
+    await authorize(access,principal,"membership.subscription.view",scope);
+    await authorize(access,principal,"student.profile.view",scope);
+    const centerTimeZone=(await required(
+      await db.prepare("SELECT time_zone FROM centers WHERE id=?").bind(runningClass.centerId).first<{time_zone:string}>(),
+      "Center"
+    )).time_zone;
+    const parts=new Intl.DateTimeFormat("en-US",{timeZone:centerTimeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+    const part=(type:string)=>parts.find(p=>p.type===type)?.value??"";
+    const today=[part("year"),part("month"),part("day")].join("-");
     const beforeFrom=body.beforeFrom===undefined?undefined:string(body.beforeFrom);
     const beforeId=body.beforeId===undefined?undefined:id<"enrollment">(body.beforeId);
     return ok(await lifecycleReads.runningClassEnrollments({
       runningClassId,pathProgramId:runningClass.pathProgramId,
+      asOfLocalDate:body.asOfLocalDate===undefined?today:string(body.asOfLocalDate),
       ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
+      ...(body.beforeRank===undefined?{}:{beforeRank:integerRange(body.beforeRank,0,2)}),
       ...(beforeFrom===undefined?{}:{beforeFrom}),
       ...(beforeId===undefined?{}:{beforeId}),
     }));
@@ -158,6 +167,10 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   return null;
 }
 
+/** PAP-1039 R1/P1: all three BO grants share the resolved Class scope. */
+export function runningClassEnrollmentReadScope(current:{id:CanonicalId<"running_class">;centerId:CanonicalId<"center">;pathProgramId:CanonicalId<"path_program">}):AccessResourceContext{
+  return {centerId:current.centerId,pathId:current.pathProgramId,runningClassId:current.id};
+}
 async function learnerReadCenterIds(access:AccessService,principal:AccessPrincipal,explicitCenterId?:CanonicalId<"center">):Promise<CanonicalId<"center">[]|null>{
   if(explicitCenterId){await authorize(access,principal,"student.profile.view",{centerId:explicitCenterId});await authorize(access,principal,"membership.subscription.view",{centerId:explicitCenterId});return[explicitCenterId];}
   const [studentScope,subscriptionScope]=await Promise.all([access.getAuthorizedBoFeatureCenterScope(principal,"student.profile.view"),access.getAuthorizedBoFeatureCenterScope(principal,"membership.subscription.view")]);

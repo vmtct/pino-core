@@ -73,34 +73,45 @@ export interface RunningClassEnrollmentDirectoryItem {
 export interface RunningClassEnrollmentDirectoryPage {
   items: RunningClassEnrollmentDirectoryItem[];
   limit: number;
-  nextCursor: { effectiveFromLocalDate: string; id: CanonicalId<"enrollment"> } | null;
+  asOfLocalDate: string;
+  nextCursor: { statusRank:number; effectiveFromLocalDate: string; id: CanonicalId<"enrollment">; asOfLocalDate:string } | null;
 }
 interface RunningClassEnrollmentDirectoryRow {
   id:string;running_class_id:string;subscription_id:string;student_profile_id:string;
-  student_display_name:string;effective_from_local_date:string;effective_until_exclusive_local_date:string|null;
+  student_display_name:string;effective_from_local_date:string;effective_until_exclusive_local_date:string|null;status_rank:number;
 }
 
 export class LearnerLifecycleReadService {
   constructor(private readonly db: D1Database) {}
 
-  /** PAP-1039: one bounded query; caller must authorize the exact running-class scope. */
+  /** PAP-1039: bounded Class directory ordered by stable Center-local membership state. */
   async runningClassEnrollments(input: {
     runningClassId:CanonicalId<"running_class">; pathProgramId:CanonicalId<"path_program">;
-    limit?:number; beforeFrom?:string; beforeId?:CanonicalId<"enrollment">;
+    asOfLocalDate:string; limit?:number; beforeRank?:number; beforeFrom?:string; beforeId?:CanonicalId<"enrollment">;
   }):Promise<RunningClassEnrollmentDirectoryPage>{
-    const limit=input.limit??50;
-    if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new DomainError({code:ErrorCode.InvalidInput,message:"Enrollment page limit must be 1–100",category:"validation",httpStatus:400});
-    const beforeFrom=input.beforeFrom??null,beforeId=input.beforeId??null;
-    if((beforeFrom===null)!==(beforeId===null)||beforeFrom!==null&&!/^\d{4}-\d{2}-\d{2}$/.test(beforeFrom))throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Enrollment cursor",category:"validation",httpStatus:400});
-    const rows=(await this.db.prepare(`SELECT e.id,e.running_class_id,e.subscription_id,s.student_profile_id,sp.display_name student_display_name,
-        e.effective_from_local_date,e.effective_until_exclusive_local_date
-      FROM enrollments e
-      JOIN subscriptions s ON s.id=e.subscription_id
-      JOIN student_profiles sp ON sp.id=s.student_profile_id
-      WHERE e.running_class_id=? AND s.path_program_id=?
-        AND (? IS NULL OR e.effective_from_local_date<? OR (e.effective_from_local_date=? AND e.id<?))
-      ORDER BY e.effective_from_local_date DESC,e.id DESC LIMIT ?`)
-      .bind(input.runningClassId,input.pathProgramId,beforeFrom,beforeFrom,beforeFrom,beforeId,limit+1)
+    const limit=input.limit??50,rank=input.beforeRank??null,from=input.beforeFrom??null,enrollmentId=input.beforeId??null;
+    const validDate=(v:string)=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const day=new Date(v+"T12:00:00.000Z");return Number.isFinite(day.getTime())&&day.toISOString().slice(0,10)===v;};
+    if(!Number.isSafeInteger(limit)||limit<1||limit>100)
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"Enrollment page limit must be 1–100",category:"validation",httpStatus:400});
+    if(!validDate(input.asOfLocalDate)||((rank===null)!==(from===null))||((rank===null)!==(enrollmentId===null))||
+        (rank!==null&&(!Number.isSafeInteger(rank)||rank<0||rank>2))||(from!==null&&!validDate(from)))
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Enrollment status cursor",category:"validation",httpStatus:400});
+    const rows=(await this.db.prepare(`WITH ranked AS (
+        SELECT e.id,e.running_class_id,e.subscription_id,s.student_profile_id,sp.display_name student_display_name,
+          e.effective_from_local_date,e.effective_until_exclusive_local_date,
+          CASE WHEN e.effective_from_local_date>? THEN 1
+               WHEN e.effective_until_exclusive_local_date IS NOT NULL AND e.effective_until_exclusive_local_date<=? THEN 2
+               ELSE 0 END status_rank
+        FROM enrollments e JOIN subscriptions s ON s.id=e.subscription_id
+          JOIN student_profiles sp ON sp.id=s.student_profile_id
+        WHERE e.running_class_id=? AND s.path_program_id=?
+      )
+      SELECT * FROM ranked
+      WHERE (? IS NULL OR status_rank>? OR (status_rank=? AND
+        (effective_from_local_date<? OR (effective_from_local_date=? AND id<?))))
+      ORDER BY status_rank ASC,effective_from_local_date DESC,id DESC LIMIT ?`)
+      .bind(input.asOfLocalDate,input.asOfLocalDate,input.runningClassId,input.pathProgramId,
+        rank,rank,rank,from,from,enrollmentId,limit+1)
       .all<RunningClassEnrollmentDirectoryRow>()).results;
     const hasNext=rows.length>limit,selected=rows.slice(0,limit);
     const items=selected.map(row=>({
@@ -113,7 +124,10 @@ export class LearnerLifecycleReadService {
       effectiveUntilExclusiveLocalDate:row.effective_until_exclusive_local_date,
     }));
     const last=hasNext?selected.at(-1):null;
-    return {items,limit,nextCursor:last?{effectiveFromLocalDate:last.effective_from_local_date,id:parseCanonicalId<"enrollment">(last.id)}:null};
+    return {items,limit,asOfLocalDate:input.asOfLocalDate,nextCursor:last?{
+      statusRank:last.status_rank,effectiveFromLocalDate:last.effective_from_local_date,
+      id:parseCanonicalId<"enrollment">(last.id),asOfLocalDate:input.asOfLocalDate
+    }:null};
   }
 
   async directory(input: { query?: string; limit?: number; beforeStudentId?: CanonicalId<"student_profile">; centerId?: CanonicalId<"center">; centerIds?: readonly CanonicalId<"center">[] } = {}): Promise<LearnerDirectoryItem[]> {
