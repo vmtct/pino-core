@@ -1,0 +1,72 @@
+name: Workforce BO Acceptance Staging Fixture (PAP-901)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type PAP901_STAGING_ONLY to admit synthetic staging fixture mutations'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: workforce-planning-staging-fixture
+  cancel-in-progress: false
+
+jobs:
+  fixture:
+    if: github.actor == 'vmtct' && github.ref == 'refs/heads/main' && inputs.confirmation == 'PAP901_STAGING_ONLY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
+      PINO_FIXTURE_CONFIRM: PAP901_STAGING_ONLY
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact-main CI and staging-only authorization gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$PINO_STAGING_STAFF_EMAIL"
+          test -n "$PINO_STAGING_STAFF_PASSWORD"
+          SHA="$(git rev-parse HEAD)"
+          test "$SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&branch=main&status=completed&per_page=20" |
+            jq -e --arg sha "$SHA" '[.workflow_runs[]|select(.head_sha==$sha and .conclusion=="success")]|length>=1'
+          echo "CORE_SHA=$SHA" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Validate Core source + focused fixture contracts
+        run: |
+          npm ci
+          npm run types
+      - name: Apply idempotent synthetic fixture to Core staging only
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx tsx ops/workforce-bo-review-staging-fixture.ts
+      - name: Upload exact owned fixture receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pap901-workforce-staging-fixture-receipt
+          path: ${{ runner.temp }}/pap901-workforce-fixture-receipt.json
+          if-no-files-found: warn
+      - name: Post release summary
+        if: success()
+        shell: bash
+        run: |
+          jq -c '{kind,runId,centerId,termId,caseCounts:(.snapshots|map({plan,availability,assignments,state})),negative,coreTarget,realStaffMutated,outbound}' \
+            "$RUNNER_TEMP/pap901-workforce-fixture-receipt.json" >> "$GITHUB_STEP_SUMMARY"
