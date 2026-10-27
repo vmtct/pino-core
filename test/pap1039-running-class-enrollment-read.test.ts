@@ -2,6 +2,7 @@ import {describe, expect, it, vi} from "vitest";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {LearnerLifecycleReadService} from "../src/modules/membership/application/learner-lifecycle-read-service";
 import {runningClassEnrollmentReadScope,authorizeRunningClassEnrollmentRead} from "../src/transport/bo/running-class-enrollment-auth";
+import type {AccessService} from "../src/modules/access-control/application/access-service";
 import {evaluateFeatureAuthorization,evaluateSurfaceEntitlement} from "../src/modules/access-control/domain/authorization";
 import type {AccessPrincipal,AccessScopeType,EffectiveGrant} from "../src/modules/access-control/domain/types";
 
@@ -105,7 +106,7 @@ describe("PAP-1039 R1 exact class-bound authorize helper",()=>{
     const centerId=createCanonicalId<"center">(),pathProgramId=createCanonicalId<"path_program">(),classId=createCanonicalId<"running_class">();
     const target=runningClassEnrollmentReadScope({id:classId,centerId,pathProgramId});
     const authorizeSurface=vi.fn(()=>Promise.resolve(undefined)),authorize=vi.fn(()=>Promise.resolve(undefined));
-    await authorizeRunningClassEnrollmentRead({authorizeSurface,authorize} as unknown as import("../src/modules/access-control/application/access-service").AccessService,{
+    await authorizeRunningClassEnrollmentRead({authorizeSurface,authorize} as unknown as AccessService,{
       userId:createCanonicalId<"access_user">(),staffMemberId:null,externalProvider:"local_password",externalSubject:"test",email:"manager@pino.invalid"
     },target);
     expect(authorizeSurface).toHaveBeenCalledTimes(1);
