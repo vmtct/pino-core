@@ -11,7 +11,7 @@ import { parseCanonicalId, type CanonicalId } from "../platform/ids/canonical-id
 export interface StaffPrivateDataProjection {
   staffMemberId: CanonicalId<"staff_member">;
   governmentId: { number: string | null; issueDate: string | null; issuePlace: string | null } | null;
-  bank: { name: string; accountNumber: string; accountHolder: string; branch: string | null } | null;
+  bank: { name: string | null; accountNumber: string | null; accountHolder: string | null; branch: string | null } | null;
   documents: StaffPrivateDocumentMetadata[];
   source: "APPROVED_REGISTRATION" | "STAFF_RECORD";
 }
@@ -25,7 +25,7 @@ export interface StaffPrivateDocumentMetadata {
 }
 
 type StaffRow = { government_id: string | null; government_id_issue_date: string | null; government_id_issue_place: string | null };
-type RegistrationRow = { id: string; pii_ciphertext: string };
+type RegistrationRow = { id: string; pii_ciphertext: string | null };
 type DocumentRow = { id: string; side: "front" | "back" | "unspecified"; mime_type: string; byte_size: number; created_at: string; object_key: string; sha256: string };
 
 export class StaffPrivateDataService {
@@ -45,10 +45,14 @@ export class StaffPrivateDataService {
       ? { number: staff.government_id, issueDate: staff.government_id_issue_date, issuePlace: staff.government_id_issue_place }
       : null;
     let bank: StaffPrivateDataProjection["bank"] = null;
-    if (registration) {
+    if (registration?.pii_ciphertext) {
       const privateData = await this.registrationPii(registration);
-      governmentId = { number: privateData.governmentIdNumber, issueDate: staff.government_id_issue_date, issuePlace: staff.government_id_issue_place };
-      bank = { name: privateData.bankName, accountNumber: privateData.bankAccountNumber, accountHolder: privateData.bankAccountHolder, branch: privateData.bankBranch };
+      if (privateData.governmentIdNumber) {
+        governmentId = { number: privateData.governmentIdNumber, issueDate: staff.government_id_issue_date, issuePlace: staff.government_id_issue_place };
+      }
+      if (privateData.bankName || privateData.bankAccountNumber || privateData.bankAccountHolder || privateData.bankBranch) {
+        bank = { name: privateData.bankName, accountNumber: privateData.bankAccountNumber, accountHolder: privateData.bankAccountHolder, branch: privateData.bankBranch };
+      }
     }
     const documents = (await this.documentRows(staffMemberId)).map(publicDocument);
     await this.audit(context, principal, "WORKFORCE_STAFF_PRIVATE_DATA_VIEWED", staffMemberId, centerId, {
@@ -109,7 +113,7 @@ export class StaffPrivateDataService {
 
   private async registrationPii(row: RegistrationRow) {
     const key = this.piiKey?.trim();
-    if (!key) storageUnavailable();
+    if (!key || !row.pii_ciphertext) storageUnavailable();
     try { return await decryptStaffRegistrationPii(row.pii_ciphertext, key, row.id); }
     catch (cause) { storageUnavailable(cause); }
   }
