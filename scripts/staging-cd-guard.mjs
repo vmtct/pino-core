@@ -8,6 +8,23 @@ import { createHash } from "node:crypto";
 
 function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 
+// PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
+// Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
+const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  "0143_optional_staff_registration_pii.sql": Object.freeze({
+    sha256: "f147d7a8aeb68cf9a601ccfd2fd0cfc290853e987988a218b906e3e7d8fcb11e",
+    previousHead: "0142_student_center_affiliations.sql",
+  }),
+});
+
+function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
+  const admission = STRUCTURAL_MIGRATION_ADMISSIONS[file];
+  return Boolean(admission &&
+    pending[0] === file &&
+    appliedNames.at(-1) === admission.previousHead &&
+    createHash("sha256").update(contents).digest("hex") === admission.sha256);
+}
+
 export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSources }) {
   if (!["before", "after"].includes(mode)) fail("invalid migration mode");
   if (!Array.isArray(appliedNames) || !migrationSources || typeof migrationSources !== "object") fail("invalid ledger/manifest");
@@ -31,6 +48,7 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     const withoutComments=contents.replace(/\/\*[\s\S]*?\*\//g,"").replace(/^\s*--[^\n]*$/gm,"").trim();
     const statements=withoutComments.split(";").map(s=>s.trim()).filter(Boolean);
     if (!statements.length) fail("empty migration " + file);
+    if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
       if (!allowed.some(regex=>regex.test(statement))) fail("requires explicit migration admission: " + file + ": " + statement.slice(0,90));
     }
