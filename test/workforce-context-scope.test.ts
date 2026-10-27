@@ -115,6 +115,14 @@ describe("TOS protected Founder read entry", () => {
     const at=new Date().toISOString();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)
       VALUES(?,NULL,'active',?,?)`).bind(principal.userId,at,at).run();
+    // Even a custom GLOBAL TOS grant cannot impersonate the protected Founder.
+    const roleId=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`nonfounder-tos-${principal.userId.slice(-8)}`,
+      displayName:"Non-Founder TOS role",permissionKeys:["workforce.availability.submit"],
+    });
+    await access.assignRole(createRequestContext("development"),founder,{
+      userId:principal.userId,roleId,scopeType:"GLOBAL",scopeId:null,
+    });
     const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"context"},principal);
     expect(response.status).toBe(403);
     expect((response.body as {error:{details?:{reason:string}}}).error.details?.reason).toBe("TOS_STAFF_REQUIRED");
