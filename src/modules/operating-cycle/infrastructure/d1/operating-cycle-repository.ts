@@ -401,6 +401,10 @@ function conflict(code: typeof ErrorCode.TermConflict | typeof ErrorCode.TermWee
 }
 
 function persistenceUnavailable(cause: unknown): never {
+  if (cause instanceof DomainError && cause.code === ErrorCode.OperatingCycleInvalidInput) {
+    // Persisted domain-invalid rows are a non-retryable data-integrity failure, not D1 downtime.
+    throw new DomainError({ code: ErrorCode.Internal, message: "Operating Cycle stored data violates its contract", category: "internal", httpStatus: 500, cause });
+  }
   throw new DomainError({
     code: ErrorCode.DatabaseUnavailable,
     message: "Operating Cycle persistence is unavailable",

@@ -77,6 +77,18 @@ describe("Operating Cycle foundation", () => {
     expect(() => parseRhythmKey("staffing+1")).toThrowError(expect.objectContaining({ code: "OPERATING_CYCLE_INVALID_INPUT" }));
   });
 
+  it("reports malformed persisted rhythm as a non-retryable internal invariant, not database unavailability", async () => {
+    const term = await createTerm("PAP1052-INVALID-PERSISTED", "2027-07-01", "2027-07-31");
+    const week = await service.createTermWeek({ termId: term.id, code: "W01", ordinal: 1, startDate: "2027-07-01", endDate: "2027-07-07", rhythmKey: "BUILD" });
+    await db.prepare("UPDATE term_weeks SET rhythm_key = 'staging-invalid-week' WHERE id = ?").bind(week.id).run();
+    await expect(service.listTermWeeks(term.id)).rejects.toMatchObject({
+      code: "PLATFORM_INTERNAL_ERROR", httpStatus: 500, retryable: false,
+      message: "Operating Cycle stored data violates its contract",
+    });
+    await db.prepare("UPDATE term_weeks SET rhythm_key = 'BUILD' WHERE id = ?").bind(week.id).run();
+    await expect(service.listTermWeeks(term.id)).resolves.toHaveLength(1);
+  });
+
   it("resolves dates deterministically and fails closed for none and wrong-Center context", async () => {
     const term = await createTerm("RESOLUTION", "2027-04-01", "2027-04-30");
     const week = await service.createTermWeek({ termId: term.id, code: "W01", ordinal: 1, startDate: "2027-04-01", endDate: "2027-04-07", rhythmKey: "OPENING" });
