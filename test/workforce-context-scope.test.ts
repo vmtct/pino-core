@@ -98,3 +98,30 @@ describe("Workforce context scope projection", () => {
     expect(data.termWeeks.map((item) => item.id)).toEqual(expect.arrayContaining([weekA, weekB]));
   });
 });
+
+describe("TOS protected Founder read entry", () => {
+  it("admits a canonical GLOBAL Founder without a StaffMember and projects all active Centers", async () => {
+    expect(founder.staffMemberId).toBeNull();
+    const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"context"},founder);
+    expect(response.status).toBe(200);
+    const data=(response.body as {data:{founderMode:boolean;staffMemberId:string|null;centers:Array<{id:string}>}}).data;
+    expect(data.founderMode).toBe(true);
+    expect(data.staffMemberId).toBeNull();
+    expect(data.centers.map(center=>center.id)).toEqual(expect.arrayContaining([centerA,centerB]));
+  });
+
+  it("does not grant non-Founder without a StaffMember the TOS surface", async () => {
+    const principal={...founder,userId:createCanonicalId<"access_user">(),email:"non-founder@pino.invalid"};
+    const at=new Date().toISOString();
+    await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)
+      VALUES(?,NULL,'active',?,?)`).bind(principal.userId,at,at).run();
+    const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"context"},principal);
+    expect(response.status).toBe(403);
+    expect((response.body as {error:{details?:{reason:string}}}).error.details?.reason).toBe("TOS_STAFF_REQUIRED");
+  });
+
+  it("does not turn Founder into a Staff self-service actor", async () => {
+    const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"profile"},founder);
+    expect(response.status).toBe(403);
+  });
+});
