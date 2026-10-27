@@ -10,8 +10,8 @@ const staffId="00000000-0000-4000-8000-000000000001";
 const compensationId="00000000-0000-4000-8000-000000000002";
 const path="workforce/staff-records/"+staffId+"/private/compensation";
 function denyProbe(path:string,body:Record<string,unknown>) {
-  const authorizeSurface=vi.fn(async()=>undefined);
-  const authorize=vi.fn(async()=>undefined);
+  const authorizeSurface=vi.fn(()=>Promise.resolve(undefined));
+  const authorize=vi.fn(()=>Promise.resolve(undefined));
   // An intentionally unusable DB catches any regression that reaches storage.
   const env={get DB(){throw Error("BO transport MUST NOT access D1 on salary-rate write");}} as unknown as Env;
   const access={authorizeSurface,authorize} as unknown as AccessService;
