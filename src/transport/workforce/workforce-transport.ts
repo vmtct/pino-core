@@ -99,6 +99,24 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const trainingAssessment = path.match(/^training\/assignments\/([0-9a-f-]{36})\/assessment$/);
   if (trainingAssessment && method === "POST") return { data: await training.submitAssessment(context, principal, parseCanonicalId<"workforce_training_assignment">(trainingAssessment[1]!), { score: boundedIntegerField(input.score, 0, 100), replay: await trainingReplay(request, input) }) };
   if (path === "context" && method === "GET") return contextProjection(env.DB, principal);
+  // PAP-1059: Center-wide Founder reads are separate from Staff self APIs.
+  if (path === "founder/center-schedule" && method === "GET") {
+    const founder = (await contextProjection(env.DB, principal)).data;
+    const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+    if (!founder.founderMode || !founder.centers.some(center => center.id === centerId))
+      throw new DomainError({code: ErrorCode.AccessPermissionDenied, message: "Founder Center read is not permitted", category: "forbidden", httpStatus: 403});
+    const all = await shifts.listAssignmentsForCenter(principal, {
+      centerId, startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+    });
+    const page = all.slice(0, 100);
+    const projected = await assignmentProjection(env.DB, page);
+    const ids = [...new Set(page.map(item => item.staffMemberId))];
+    const labels = ids.length
+      ? (await env.DB.prepare(`SELECT id,display_label FROM workforce_staff_members WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<{id:string;display_label:string}>()).results
+      : [];
+    const byId = new Map(labels.map(item => [item.id, item.display_label]));
+    return {data: {centerId, assignments: projected.map(item => ({...item,staffLabel:byId.get(item.staffMemberId) ?? "Nhân sự không còn hoạt động"})), truncated: all.length > page.length}};
+  }
   if (path === "profile" && method === "GET") return { data: selfProfileProjection(await staff.getSelfProfile(principal)) };
   if (path === "profile" && method === "PATCH") {
     await staff.updateSelfProfile(context, principal, pickProfile(input));

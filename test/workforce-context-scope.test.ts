@@ -132,4 +132,18 @@ describe("TOS protected Founder read entry", () => {
     const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"profile"},founder);
     expect(response.status).toBe(403);
   });
+
+  it("PAP-1059 admits only protected Founder for active Center-wide schedule read", async () => {
+    const request={method:"GET",path:"founder/center-schedule",body:{centerId:centerA,startDate:"2026-09-01",endDate:"2026-09-07"}};
+    const response=await executeWorkforceAsPrincipal(env,request,founder);
+    expect(response.status).toBe(200);
+    const data=(response.body as {data:{centerId:string;assignments:unknown[];truncated:boolean}}).data;
+    expect(data.centerId).toBe(centerA);
+    expect(data.assignments).toEqual([]);
+    expect(data.truncated).toBe(false);
+    const other=await staffPrincipal("GLOBAL",null);
+    expect((await executeWorkforceAsPrincipal(env,request,other)).status).toBe(403);
+    const wrongCenter=await executeWorkforceAsPrincipal(env,{...request,body:{...request.body,centerId:createCanonicalId<"center">()}},founder);
+    expect(wrongCenter.status).toBe(403);
+  });
 });
