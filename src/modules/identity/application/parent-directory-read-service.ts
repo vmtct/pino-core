@@ -47,7 +47,7 @@ export class ParentDirectoryReadService {
     }
     const centerIds = input.centerIds ?? null;
     const now = input.now ?? new Date().toISOString();
-    const localDate = now.slice(0, 10);
+    const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
     const centerJoin = centerIds === null ? "" :
       centerIds.length === 0 ? " AND 1=0" :
       " AND EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id IN (" + centerIds.map(() => "?").join(",") + "))";

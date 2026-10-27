@@ -33,6 +33,12 @@ function database() {
 }
 
 describe("PAP-1029 Parent Directory read security", () => {
+  it("uses Can Tho local enrollment date near midnight rather than UTC calendar day", async () => {
+    const { db, trace } = database();
+    await new ParentDirectoryReadService(db).directory({ centerIds: [parseCanonicalId<"center">(center)], now: "2026-10-27T18:30:00.000Z" });
+    for (const command of trace) expect(command.params).toContain("2026-10-28");
+  });
+
   it("redacts PHONE and EMAIL in Core, not in BO", () => {
     expect(maskParentContact("+84901234567", "PHONE")).toBe("+8••••67");
     expect(maskParentContact("guardian@example.com", "EMAIL")).toBe("g•••@example.com");
