@@ -75,6 +75,46 @@ describe("PAP-1029 Parent Directory actual BO transport path", () => {
       expect(s.calls).toHaveLength(0);
     }
   });
+  it("denies Parent Directory without an explicit feature grant before any D1 read", async () => {
+    const s = stub();
+    s.access.getAuthorizedBoFeatureCenterScope = (_principal, key) => {
+      if (key === "identity.parent_directory.view") throw new Error("403 missing grant");
+      return Promise.resolve({ global: true, centerIds: [] });
+    };
+    await expect(execute(s, { method: "GET", path: "identity/parents/directory?limit=100&offset=0" })).rejects.toThrow(/missing grant/);
+    expect(s.calls).toHaveLength(0);
+  });
+  it("denies a disjoint Student/Subscription/Parent Center intersection before any D1 read", async () => {
+    const s = stub();
+    const studentCenter = createCanonicalId<"center">();
+    const otherCenter = createCanonicalId<"center">();
+    s.access.getAuthorizedBoFeatureCenterScope = (_principal, key) => {
+      if (key === "student.profile.view") return Promise.resolve({ global: false, centerIds: [studentCenter] });
+      if (key === "membership.subscription.view") return Promise.resolve({ global: false, centerIds: [studentCenter] });
+      if (key === "identity.parent_directory.view") return Promise.resolve({ global: false, centerIds: [otherCenter] });
+      throw new Error("Unexpected permission " + key);
+    };
+    await expect(execute(s, { method: "GET", path: "identity/parents/directory?limit=100&offset=0" })).rejects.toThrow();
+    expect(s.calls).toHaveLength(0);
+  });
+  it("applies the triple authorization intersection to Center predicates", async () => {
+    const s = stub();
+    const center = createCanonicalId<"center">();
+    const irrelevant = createCanonicalId<"center">();
+    s.access.getAuthorizedBoFeatureCenterScope = (_principal, key) => {
+      if (key === "student.profile.view") return Promise.resolve({ global: false, centerIds: [center] });
+      if (key === "membership.subscription.view") return Promise.resolve({ global: true, centerIds: [] });
+      if (key === "identity.parent_directory.view") return Promise.resolve({ global: false, centerIds: [center, irrelevant] });
+      throw new Error("Unexpected permission " + key);
+    };
+    const response = await execute(s, { method: "GET", path: "identity/parents/directory?limit=5&offset=0" });
+    expect(response?.status).toBe(200);
+    expect(s.calls.length).toBeGreaterThan(0);
+    for (const call of s.calls) {
+      expect(call.params).toContain(center);
+      expect(call.params).not.toContain(irrelevant);
+    }
+  });
   it("rejects conflicting pagination supplied in body and URL", async () => {
     const s = stub();
     await expect(execute(s, {
