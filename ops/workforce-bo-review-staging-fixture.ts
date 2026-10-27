@@ -32,8 +32,8 @@ interface Env {
 const PREFIX="pap901-bo-workforce-20261027";
 const CENTER_KEY="staging-workforce-planning-probe";
 const TERM_CODE=PREFIX+"-global";
-const STARTS=["2026-11-02","2026-11-09","2026-11-16","2026-11-23"];
-const ENDS=["2026-11-08","2026-11-15","2026-11-22","2026-11-29"];
+const STARTS=["2026-11-16","2026-11-23","2026-11-30","2026-12-07"];
+const ENDS=["2026-11-22","2026-11-29","2026-12-06","2026-12-13"];
 const STAFF_LABELS=["[FIXTURE PAP901] An - Reception","[FIXTURE PAP901] Binh - Teaching Assistant","[FIXTURE PAP901] Chi - Inactive"];
 const TEMPLATES=[
   {code:PREFIX+"-morning",displayLabel:"[FIXTURE] Morning 09:00–12:00",startLocalTime:"09:00",endLocalTime:"12:00"},
@@ -141,10 +141,10 @@ try {
   availability.push({id:d.id,status:d.status,week:weeks[index]!,staff:staff.staffId});
   return d;
  }
- await submit(0,0,[{workDate:"2026-11-03",shiftTemplateId:templates[0]!},{workDate:"2026-11-04",shiftTemplateId:templates[1]!}]);
- await submit(0,1,[{workDate:"2026-11-03",shiftTemplateId:templates[1]!}]);
- await submit(1,0,[{workDate:"2026-11-10",shiftTemplateId:templates[0]!}]);
- await submit(1,1,[{workDate:"2026-11-11",shiftTemplateId:templates[1]!}],false);
+ await submit(0,0,[{workDate:"2026-11-17",shiftTemplateId:templates[0]!},{workDate:"2026-11-18",shiftTemplateId:templates[1]!}]);
+ await submit(0,1,[{workDate:"2026-11-17",shiftTemplateId:templates[1]!}]);
+ await submit(1,0,[{workDate:"2026-11-24",shiftTemplateId:templates[0]!}]);
+ await submit(1,1,[{workDate:"2026-11-25",shiftTemplateId:templates[1]!}],false);
  const assignments:Array<{id:string;status:string;date:string;staff:string;replaces:string|null}>=[];
  async function assigned(label:string,staffIndex:number,date:string,templateIndex:number,weekIndex:number,replacesAssignmentId?:CanonicalId<"shift_assignment">){
   const row=await db.prepare("SELECT id,status,replaces_assignment_id FROM workforce_shift_assignments WHERE center_id=? AND staff_member_id=? AND work_date=? AND shift_template_id=? ORDER BY created_at,id LIMIT 1").bind(centerId,synthetic[staffIndex]!.staffId,date,templates[templateIndex]!).first<{id:string;status:string;replaces_assignment_id:string|null}>();
@@ -153,23 +153,23 @@ try {
   assignments.push({id:created.id,status:created.status,date,staff:p.staffMemberId,replaces:replacesAssignmentId??null});
   return created;
  }
- await assigned("A1",0,"2026-11-03",0,0);
- await assigned("A2",1,"2026-11-03",1,0);
- const obsolete=await assigned("A3-old",0,"2026-11-04",0,0);
+ await assigned("A1",0,"2026-11-17",0,0);
+ await assigned("A2",1,"2026-11-17",1,0);
+ const obsolete=await assigned("A3-old",0,"2026-11-18",0,0);
  if(obsolete.status==="ACTIVE"){
    const cancelled=await shifts.cancelAssignment(ctx,founder,obsolete.id,"[FIXTURE] Cancelled for correction",evidence("A3-cancel",{assignmentId:obsolete.id}));
    assignments[assignments.length-1]!.status=cancelled.status;
  }
- await assigned("A3-replacement",0,"2026-11-04",1,0,obsolete.id);
- await assigned("B1",0,"2026-11-10",0,1);
+ await assigned("A3-replacement",0,"2026-11-18",1,0,obsolete.id);
+ await assigned("B1",0,"2026-11-24",0,1);
  let duplicateRejected=false;
- try{await shifts.createAssignment(ctx,founder,{staffMemberId:synthetic[0]!.staffId,centerId,workDate:"2026-11-03",shiftTemplateId:templates[0]!,termWeekId:weeks[0]!,...evidence("duplicate-negative",{})});}catch{duplicateRejected=true;}
+ try{await shifts.createAssignment(ctx,founder,{staffMemberId:synthetic[0]!.staffId,centerId,workDate:"2026-11-17",shiftTemplateId:templates[0]!,termWeekId:weeks[0]!,...evidence("duplicate-negative",{})});}catch{duplicateRejected=true;}
  assert(duplicateRejected,"DUPLICATE_ASSIGNMENT_NOT_REJECTED");
  let overlapRejected=false;
- try{await shifts.createAssignment(ctx,founder,{staffMemberId:synthetic[0]!.staffId,centerId,workDate:"2026-11-03",shiftTemplateId:templates[2]!,termWeekId:weeks[0]!,...evidence("overlap-negative",{})});}catch{overlapRejected=true;}
+ try{await shifts.createAssignment(ctx,founder,{staffMemberId:synthetic[0]!.staffId,centerId,workDate:"2026-11-17",shiftTemplateId:templates[2]!,termWeekId:weeks[0]!,...evidence("overlap-negative",{})});}catch{overlapRejected=true;}
  assert(overlapRejected,"OVERLAP_ASSIGNMENT_NOT_REJECTED");
  let inactiveRejected=false;
- try{await shifts.createAssignment(ctx,founder,{staffMemberId:synthetic[2]!.staffId,centerId,workDate:"2026-11-05",shiftTemplateId:templates[0]!,termWeekId:weeks[0]!,...evidence("inactive-negative",{})});}catch{inactiveRejected=true;}
+ try{await shifts.createAssignment(ctx,founder,{staffMemberId:synthetic[2]!.staffId,centerId,workDate:"2026-11-19",shiftTemplateId:templates[0]!,termWeekId:weeks[0]!,...evidence("inactive-negative",{})});}catch{inactiveRejected=true;}
  assert(inactiveRejected,"INACTIVE_ASSIGNMENT_NOT_REJECTED");
  // A locked published plan/closed registration is a persisted L1 status state, not a fake UI label.
  {
