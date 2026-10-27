@@ -160,4 +160,18 @@ describe("TOS protected Founder read entry", () => {
     expect((await executeWorkforceAsPrincipal(env,{...query,body:{...query.body,centerId:createCanonicalId<"center">()}},founder)).status).toBe(403);
     expect((await executeWorkforceAsPrincipal(env,{...query,body:{...query.body,status:"BAD"}},founder)).status).toBe(400);
   });
+
+  it("PAP-1059 S3 exposes only bounded Founder read models for authorized Centers", async () => {
+    const paths = ["founder/center-timekeeping", "founder/center-duty", "founder/center-training", "founder/center-station"];
+    for (const path of paths) {
+      const body = {centerId:centerA,workDate:"2026-09-01"};
+      const query = {method:"GET",path,body};
+      const response = await executeWorkforceAsPrincipal(env,query,founder);
+      expect(response.status, path).toBe(200);
+      expect((response.body as {data:{centerId:string}}).data.centerId).toBe(centerA);
+      const staff = await staffPrincipal("CENTER",centerA);
+      expect((await executeWorkforceAsPrincipal(env,query,staff)).status, path).toBe(403);
+      expect((await executeWorkforceAsPrincipal(env,{...query,body:{...body,centerId:createCanonicalId<"center">()}},founder)).status,path).toBe(403);
+    }
+  });
 });
