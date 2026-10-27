@@ -105,7 +105,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
     const centerId = parseCanonicalId<"center">(stringField(input.centerId));
     if (!founder.founderMode || !founder.centers.some(center => center.id === centerId))
       throw new DomainError({code: ErrorCode.AccessPermissionDenied, message: "Founder Center read is not permitted", category: "forbidden", httpStatus: 403});
-    const all = await shifts.listAssignmentsForCenter(principal, {
+    const all = await shifts.listAssignmentsForCenterPreview(principal, {
       centerId, startDate: stringField(input.startDate), endDate: stringField(input.endDate),
     });
     const page = all.slice(0, 100);
