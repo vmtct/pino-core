@@ -1,4 +1,5 @@
 import { StaffCenterAssignmentReader } from "../../modules/access-control/application/staff-center-assignment";
+import { BoStudentVisitReadService } from "../../modules/participation/application/bo-student-visit-read-service";
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
@@ -100,6 +101,24 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (trainingAssessment && method === "POST") return { data: await training.submitAssessment(context, principal, parseCanonicalId<"workforce_training_assignment">(trainingAssessment[1]!), { score: boundedIntegerField(input.score, 0, 100), replay: await trainingReplay(request, input) }) };
   if (path === "context" && method === "GET") return contextProjection(env.DB, principal);
   // PAP-1059: Center-wide Founder reads are separate from Staff self APIs.
+  // PAP-1059 S2: reuse the vetted BO read projection, but require a protected
+  // Founder and an active Center for every invocation. No TOS Staff-self reads.
+  if (path === "founder/center-visits" && method === "GET") {
+    const founder = (await contextProjection(env.DB, principal)).data;
+    const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+    if (!founder.founderMode || !founder.centers.some(center => center.id === centerId))
+      throw new DomainError({code: ErrorCode.AccessPermissionDenied, message: "Founder Center read is not permitted", category: "forbidden", httpStatus: 403});
+    await access.authorize(principal, "student.arrival.manage", {centerId});
+    const status = input.status === undefined ? "OPEN" : stringField(input.status);
+    if (status !== "OPEN" && status !== "CLOSED" && status !== "ALL") invalid("Invalid Center visit status");
+    const offsetText = input.offset === undefined ? "0" : stringField(input.offset);
+    if (!/^(0|[1-9][0-9]{0,5})$/.test(offsetText) || Number(offsetText) > 100000) invalid("Invalid Center visit offset");
+    const offset = Number(offsetText);
+    const visits = await new BoStudentVisitReadService(env.DB).list({
+      centerId, ...(status === "ALL" ? {} : {status}), offset, limit: 50,
+    });
+    return {data: {centerId, ...visits}};
+  }
   if (path === "founder/center-schedule" && method === "GET") {
     const founder = (await contextProjection(env.DB, principal)).data;
     const centerId = parseCanonicalId<"center">(stringField(input.centerId));

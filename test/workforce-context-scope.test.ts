@@ -146,4 +146,18 @@ describe("TOS protected Founder read entry", () => {
     const wrongCenter=await executeWorkforceAsPrincipal(env,{...request,body:{...request.body,centerId:createCanonicalId<"center">()}},founder);
     expect(wrongCenter.status).toBe(403);
   });
+
+  it("PAP-1059 S2 reads Center visits without Staff impersonation and rejects out-of-scope reads", async () => {
+    const query={method:"GET",path:"founder/center-visits",body:{centerId:centerA,status:"ALL",offset:"0"}};
+    const response=await executeWorkforceAsPrincipal(env,query,founder);
+    expect(response.status).toBe(200);
+    const result=(response.body as {data:{centerId:string;data:unknown[];total:number;summary:{totalVisits:number}}}).data;
+    expect(result.centerId).toBe(centerA);
+    expect(result.data).toEqual([]);
+    expect(result.total).toBe(0);
+    const other=await staffPrincipal("CENTER",centerA);
+    expect((await executeWorkforceAsPrincipal(env,query,other)).status).toBe(403);
+    expect((await executeWorkforceAsPrincipal(env,{...query,body:{...query.body,centerId:createCanonicalId<"center">()}},founder)).status).toBe(403);
+    expect((await executeWorkforceAsPrincipal(env,{...query,body:{...query.body,status:"BAD"}},founder)).status).toBe(400);
+  });
 });
