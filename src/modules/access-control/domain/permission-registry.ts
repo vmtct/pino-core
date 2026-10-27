@@ -69,6 +69,7 @@ export const PERMISSION_REGISTRY = [
   permission("staff.record.private.view", "staff", "View private staff data", "View authorized Staff CCCD, Bank information, and protected CCCD documents.", "read", "BO", CENTER_SCOPES),
   permission("staff.record.create", "staff", "Create staff records", "Create a native canonical StaffMember record.", "mutation", "BO", ALL_SCOPES),
   permission("staff.record.update", "staff", "Update staff records", "Update authorized staff operational and profile fields.", "mutation", "BO", ALL_SCOPES),
+  permission("staff.compensation.manage", "staff", "Manage Staff compensation", "Manage HO-owned effective-dated private Staff wage rates; distinct from generic Staff record mutation or BO payroll settlement.", "mutation", "BO", CENTER_SCOPES),
   permission("staff.record.status.manage", "staff", "Manage staff status", "Activate or deactivate a canonical StaffMember.", "mutation", "BO", ALL_SCOPES),
 
   permission("workforce.availability.submit", "workforce", "Submit availability", "Submit own workforce availability.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),

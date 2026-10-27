@@ -15,6 +15,7 @@ let userId:CanonicalId<"access_user">;
 let principal:AccessPrincipal;
 let allowPrivate=true;
 let allowWrite=true;
+let allowCompensationWrite=true;
 let requestedPermissions:string[]=[];
 const privateData={
   authorize:()=>Promise.resolve().then(()=>{
@@ -25,7 +26,7 @@ const privateData={
 const access={
   authorize:(_principal:AccessPrincipal,permission:string)=>Promise.resolve().then(()=>{
     requestedPermissions.push(permission);
-    if(!allowWrite) throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+    if(!allowWrite || (permission==="staff.compensation.manage"&&!allowCompensationWrite)) throw new DomainError({code:ErrorCode.AccessPermissionDenied,
       message:"Staff mutation denied",category:"forbidden",httpStatus:403});
   }),
 } as unknown as Pick<AccessService,"authorize">;
@@ -46,7 +47,7 @@ describe("PAP-730 private Staff compensation",()=>{
   });
   beforeEach(async()=>{
     await db.prepare("DELETE FROM workforce_staff_compensation_history WHERE staff_member_id=?").bind(staffId).run();
-    allowPrivate=true;allowWrite=true;requestedPermissions=[];
+    allowPrivate=true;allowWrite=true;allowCompensationWrite=true;requestedPermissions=[];
   });
   it("keeps missing history valid and audits private reveal without amounts",async()=>{
     expect(await service.list(context(),principal,staffId)).toEqual([]);
@@ -66,6 +67,7 @@ describe("PAP-730 private Staff compensation",()=>{
     ]);
     expect(rows[2]?.id).toBe(a.id);
     expect(rows[2]?.amountMinor).toBe(12_000_000);
+    expect(requestedPermissions).toContain("staff.compensation.manage");
     expect(requestedPermissions).toContain("staff.record.update");
     const audit=(await db.prepare("SELECT payload_json FROM audit_events WHERE subject_type='staff_compensation' AND subject_id=?")
       .bind(a.id).all<{payload_json:string}>()).results;
@@ -85,6 +87,24 @@ describe("PAP-730 private Staff compensation",()=>{
       .bind(entry.id).all<{action:string;payload_json:string}>()).results;
     expect(audit.map(row=>row.action).sort()).toEqual(["WORKFORCE_STAFF_COMPENSATION_CORRECTED","WORKFORCE_STAFF_COMPENSATION_CREATED"]);
     expect(JSON.stringify(audit)).not.toContain("10000000");
+  });
+  it("denies BO generic Staff update permissions without compensation-specific entitlement",async()=>{
+    allowPrivate=true;allowWrite=true;allowCompensationWrite=false;
+    await expect(service.create(context(),principal,staffId,{effectiveFrom:"2026-05-01",amountMinor:22_000_000}))
+      .rejects.toMatchObject({httpStatus:403});
+    expect(requestedPermissions).toContain("staff.compensation.manage");
+    expect(requestedPermissions).not.toContain("staff.record.update");
+    const count=await db.prepare("SELECT COUNT(*) AS n FROM workforce_staff_compensation_history WHERE staff_member_id=?")
+      .bind(staffId).first<{n:number}>();
+    expect(count?.n).toBe(0);
+    allowCompensationWrite=true;
+    const created=await service.create(context(),principal,staffId,{effectiveFrom:"2026-05-01",amountMinor:22_000_000});
+    allowCompensationWrite=false;
+    await expect(service.correct(context(),principal,staffId,created.id,{amountMinor:33_000_000,expectedVersion:1}))
+      .rejects.toMatchObject({httpStatus:403});
+    const saved=await db.prepare("SELECT amount_minor AS amountMinor,version FROM workforce_staff_compensation_history WHERE id=?")
+      .bind(created.id).first<{amountMinor:number;version:number}>();
+    expect(saved).toEqual({amountMinor:22_000_000,version:1});
   });
   it("denies sensitive read and write before salary lookup",async()=>{
     await service.create(context(),principal,staffId,{effectiveFrom:"2026-04-01",amountMinor:21_000_000});

@@ -10,6 +10,7 @@ import {SessionService} from "../../modules/delivery/application/session-service
 import {GuardianRelationshipService} from "../../modules/identity/application/guardian-relationship-service";
 import {ParentUserService} from "../../modules/identity/application/parent-user-service";
 import {ParentDirectoryReadService} from "../../modules/identity/application/parent-directory-read-service";
+import {ParentDetailReadService} from "../../modules/identity/application/parent-detail-read-service";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
@@ -47,6 +48,20 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  const parentDetail=/^identity\/parents\/([0-9a-f-]{36})\/detail$/.exec(path);
+  if(method==="GET"&&parentDetail){
+    const parentId=id<"parent_user">(parentDetail[1]!);
+    const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
+    const studentCenters=await learnerReadCenterIds(access,principal,explicitCenterId);
+    const granted=await access.getAuthorizedBoFeatureCenterScope(principal,"identity.parent_directory.view");
+    const centerIds=granted.global?studentCenters:studentCenters===null?granted.centerIds:studentCenters.filter(centerId=>granted.centerIds.includes(centerId));
+    if(centerIds!==null&&centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent detail Center scope is not authorized",category:"forbidden",httpStatus:403});
+    await requireScopedFeatureCenters(access,principal,"identity.parent_directory.view",centerIds);
+    const auditAuthorized=await canAuthorize(access,principal,"access.audit.view",{});
+    const detail=await new ParentDetailReadService(db).detail({parentId,centerIds,auditAuthorized});
+    if(!detail)throw new DomainError({code:ErrorCode.NotFound,message:"Parent detail was not found in authorized scope",category:"not_found",httpStatus:404});
+    return ok(detail);
+  }
   if(method==="GET"&&path.split("?")[0]==="identity/parents/directory"){
     // Core BO requests carry the URL query string in request.path, not request.body.
     // A full-path string comparison silently falls through for every paginated GET.
