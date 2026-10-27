@@ -6,6 +6,7 @@ import type { AccessPrincipal } from "../src/modules/access-control/domain/types
 import { StaffRecordsService } from "../src/modules/workforce/application/staff-records-service";
 import { WorkforceShiftOperationsService } from "../src/modules/workforce/application/shift-operations-service";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { parseRhythmKey } from "../src/modules/operating-cycle/domain/operating-cycle";
 import type { WorkforcePlanningRequest, WorkforcePlanningResponse } from "../src/transport/workforce/workforce-planning-transport";
 
 interface ProbeEnv {
@@ -16,7 +17,7 @@ interface ProbeEnv {
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface RoleRow { id: string; updated_at: string }
 interface UserRow { user_id: string; staff_member_id: string | null; status: string; staff_status: string | null }
-interface WeekRow { id: string; center_id: string; start_date: string; end_date: string }
+interface WeekRow { id: string; center_id: string; start_date: string; end_date: string; rhythm_key: string }
 interface CenterRow { id: string; status: "active" | "inactive" }
 interface TermRow { id: string; start_date: string; end_date: string }
 interface StaffRow { id: string; status: "active" | "inactive" }
@@ -30,6 +31,7 @@ const TEMPLATE_CODE = "staging-workforce-planner";
 const CENTER_KEY = "staging-workforce-planning-probe";
 const TERM_CODE = "staging-workforce-planning-probe";
 const WEEK_CODE = "staging-workforce-planning-probe-week";
+const RHYTHM_KEY = parseRhythmKey("STAGING_WORKFORCE_PLANNING_PROBE_WEEK");
 const WEEK_START = "2026-08-24";
 const WEEK_END = "2026-08-30";
 const PERMISSIONS = [
@@ -58,6 +60,7 @@ try {
   const passwords = platform.env.STAFF_PASSWORD;
   assert(db && planning && passwords && typeof planning.executePlanningWithStaffPassword === "function" && typeof passwords.login === "function", "STAGING_BINDING_UNAVAILABLE");
   assert(PLANNER_PROBE_EMAIL && PLANNER_PROBE_PASSWORD, "STAGING_STAFF_PASSWORD_REQUIRED");
+  await assertStagingRhythmKeys(db);
   await ensurePermissionRegistry(db, context);
   const access = new AccessService(db);
 
@@ -118,6 +121,15 @@ async function ensurePlannerUser(db: D1Database, access: AccessService, founder:
   if(!assigned) await access.assignRole(context,founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
   return {userId,staffMemberId};
 }
+async function assertStagingRhythmKeys(db: D1Database): Promise<void> {
+  // Read-only and pre-mutation: a malformed fixture must never poison the shared bootstrap.
+  const rows = await db.prepare("SELECT id,rhythm_key FROM term_weeks ORDER BY id").all<{ id: string; rhythm_key: string }>();
+  for (const row of rows.results) {
+    try { parseRhythmKey(row.rhythm_key); }
+    catch { throw new Error("STAGING_TERM_WEEK_RHYTHM_INVALID:" + row.id); }
+  }
+}
+
 async function ensureSyntheticWeek(db: D1Database): Promise<WeekRow> {
   const at = new Date().toISOString();
   let center = await db.prepare(`SELECT id,status FROM centers WHERE center_key=?`).bind(CENTER_KEY).first<CenterRow>();
@@ -140,15 +152,15 @@ async function ensureSyntheticWeek(db: D1Database): Promise<WeekRow> {
   }
   assert(term.start_date === WEEK_START && term.end_date === WEEK_END, "STAGING_SYNTHETIC_TERM_DRIFT");
 
-  let week = await db.prepare(`SELECT tw.id,t.center_id,tw.start_date,tw.end_date FROM term_weeks tw JOIN terms t ON t.id=tw.term_id WHERE tw.term_id=? AND tw.code=?`)
+  let week = await db.prepare(`SELECT tw.id,t.center_id,tw.start_date,tw.end_date,tw.rhythm_key FROM term_weeks tw JOIN terms t ON t.id=tw.term_id WHERE tw.term_id=? AND tw.code=?`)
     .bind(term.id, WEEK_CODE).first<WeekRow>();
   if (!week) {
     const id = createCanonicalId<"term-week">();
     await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at) VALUES(?,?,?,1,?,?,?,?,?)`)
-      .bind(id, term.id, WEEK_CODE, WEEK_START, WEEK_END, WEEK_CODE, at, at).run();
-    week = { id, center_id: center.id, start_date: WEEK_START, end_date: WEEK_END };
+      .bind(id, term.id, WEEK_CODE, WEEK_START, WEEK_END, RHYTHM_KEY, at, at).run();
+    week = { id, center_id: center.id, start_date: WEEK_START, end_date: WEEK_END, rhythm_key: RHYTHM_KEY };
   }
-  assert(week.center_id === center.id && week.start_date === WEEK_START && week.end_date === WEEK_END, "STAGING_SYNTHETIC_WEEK_DRIFT");
+  assert(week.center_id === center.id && week.start_date === WEEK_START && week.end_date === WEEK_END && week.rhythm_key === RHYTHM_KEY, "STAGING_SYNTHETIC_WEEK_DRIFT");
   return week;
 }
 
