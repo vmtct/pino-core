@@ -16,9 +16,9 @@ const row=(id:string,from:string,until:string|null)=>({
 });
 
 function fixture(results: ReturnType<typeof row>[]) {
-  const all=vi.fn(async()=>({results}));
-  const bind=vi.fn((..._args:unknown[])=>({all}));
-  const prepare=vi.fn((_sql:string)=>({bind}));
+  const all=vi.fn(()=>Promise.resolve({results}));
+  const bind=vi.fn((...args:unknown[])=>{expect(args.length).toBeGreaterThan(0);return {all};});
+  const prepare=vi.fn((sql:string)=>{expect(sql).toContain("enrollments");return {bind};});
   const service=new LearnerLifecycleReadService({prepare} as unknown as D1Database);
   return {service,prepare,bind};
 }
