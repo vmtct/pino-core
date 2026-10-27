@@ -38,7 +38,7 @@ jobs:
           main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot inspect main"
           [ "$sha" = "$main" ] || reject "Requested SHA is not current main"
           ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&per_page=20")" || reject "Cannot inspect CI"
-          jq -e --arg sha "$sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at//.run_started_at//.created_at//"")|last|(.head_sha==$sha and .status=="completed" and .conclusion=="success")] | .[0]' <<<"$ci" >/dev/null || reject "Latest exact-main CI not green"
+          jq -e --arg sha "$sha" '[.workflow_runs[]|select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null || reject "Latest exact-main CI not green"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "CORE_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
