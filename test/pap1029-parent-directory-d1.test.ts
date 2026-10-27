@@ -5,6 +5,7 @@ import { StudentProfileService } from "../src/modules/identity/application/stude
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
 import { GuardianRelationshipService } from "../src/modules/identity/application/guardian-relationship-service";
 import { ParentDirectoryReadService } from "../src/modules/identity/application/parent-directory-read-service";
+import { ParentDetailReadService } from "../src/modules/identity/application/parent-detail-read-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 
 describe("PAP-1029 real D1 Parent Directory read isolation", () => {
@@ -55,5 +56,22 @@ describe("PAP-1029 real D1 Parent Directory read isolation", () => {
     expect(JSON.stringify(allowed)).not.toContain("+84901234567");
     const deniedAgain = await reader.directory({ limit: 100, offset: 0, now: at, centerIds: [unrelatedCenter] });
     expect(deniedAgain.items.find(item => item.id === parent.id)).toBeUndefined();
+    const detailReader = new ParentDetailReadService(db);
+    const scopedDetail = await detailReader.detail({ parentId: parent.id, centerIds: [affiliatedCenter], now: at, auditAuthorized: false });
+    expect(scopedDetail?.students).toHaveLength(1);
+    expect(scopedDetail?.students[0]?.id).toBe(student.id);
+    expect(scopedDetail?.contacts).toHaveLength(1);
+    expect(scopedDetail?.contacts[0]?.maskedValue).toContain("••••");
+    expect(scopedDetail?.auditAuthorized).toBe(false);
+    expect(scopedDetail?.audit).toEqual([]);
+    expect(JSON.stringify(scopedDetail)).not.toContain("+84901234567");
+    expect(await detailReader.detail({ parentId: parent.id, centerIds: [unrelatedCenter], now: at, auditAuthorized: true })).toBeNull();
+    expect(await detailReader.detail({ parentId: parent.id, centerIds: [], now: at, auditAuthorized: true })).toBeNull();
+    // Audit payload must never escape into the BO detail contract, even for a privileged reader.
+    await db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,?,?,?,?,?,?,'development',?,1)")
+      .bind(createCanonicalId(), at, createCanonicalId(), "FOUNDER", null, "GUARDIAN_LINKED", "parent_user", parent.id, "succeeded", JSON.stringify({rawContact:"HIGHLY_SENSITIVE_SENTINEL"})).run();
+    const privileged = await detailReader.detail({ parentId: parent.id, centerIds: [affiliatedCenter], now: at, auditAuthorized: true });
+    expect(privileged?.audit.some(x=>x.action==="GUARDIAN_LINKED")).toBe(true);
+    expect(JSON.stringify(privileged)).not.toContain("HIGHLY_SENSITIVE_SENTINEL");
   });
 });
