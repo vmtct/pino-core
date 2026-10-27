@@ -9,6 +9,7 @@ import {RunningClassService} from "../../modules/delivery/application/running-cl
 import {SessionService} from "../../modules/delivery/application/session-service";
 import {GuardianRelationshipService} from "../../modules/identity/application/guardian-relationship-service";
 import {ParentUserService} from "../../modules/identity/application/parent-user-service";
+import {ParentDirectoryReadService} from "../../modules/identity/application/parent-directory-read-service";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
@@ -45,6 +46,34 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  if(method==="GET"&&path.split("?")[0]==="identity/parents/directory"){
+    // Core BO requests carry the URL query string in request.path, not request.body.
+    // A full-path string comparison silently falls through for every paginated GET.
+    const query=new URLSearchParams(path.includes("?")?path.slice(path.indexOf("?")+1):"");
+    if([...query.keys()].some(key=>key!=="limit"&&key!=="offset"))invalid("Unexpected Parent Directory query field");
+    if(Object.keys(body).some(key=>key!=="limit"&&key!=="offset"))invalid("Unexpected Parent Directory body field");
+    const pageValue=(key:"limit"|"offset",fallback:number,min:number,max:number):number=>{
+      const entries=query.getAll(key);
+      if(entries.length>1||(entries.length>0&&body[key]!==undefined))invalid("Ambiguous Parent Directory pagination");
+      const raw=entries.length?entries[0]:body[key];
+      if(raw===undefined)return fallback;
+      const parsed=typeof raw==="string"&&/^\d+$/.test(raw)?Number(raw):raw;
+      return integerRange(parsed,min,max);
+    };
+    // Separate read-only grant. Student + subscription scopes additionally bound which centers
+    // a Parent link is allowed to reveal. Never dispatch to unmasked intake search.
+    const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
+    const studentCenters=await learnerReadCenterIds(access,principal,explicitCenterId);
+    const granted=await access.getAuthorizedBoFeatureCenterScope(principal,"identity.parent_directory.view");
+    const centerIds=granted.global?studentCenters:studentCenters===null?granted.centerIds:studentCenters.filter(centerId=>granted.centerIds.includes(centerId));
+    if(centerIds!==null&&centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent Directory Center scope is not authorized",category:"forbidden",httpStatus:403});
+    await requireScopedFeatureCenters(access,principal,"identity.parent_directory.view",centerIds);
+    return ok(await new ParentDirectoryReadService(db).directory({
+      limit:pageValue("limit",100,1,100),
+      offset:pageValue("offset",0,0,10000),
+      centerIds
+    }));
+  }
   if(method==="GET"&&path==="identity/parents"){await authorize(access,principal,"student.profile.manage",{});return ok(await parents.searchActive(typeof body.query==="string"?body.query:"",body.limit===undefined?20:integerRange(body.limit,1,25)));}
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
