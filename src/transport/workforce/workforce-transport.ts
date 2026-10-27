@@ -23,6 +23,7 @@ import { WorkforceTimekeepingService } from "../../modules/workforce/application
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
+import { FounderCenterOperationalReadService } from "../../modules/workforce/application/founder-center-operational-read-service";
 import { CenterNetworkCenterAdapter } from "../../modules/workforce/application/center-network-center-adapter";
 import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
 import { D1CenterNetworkAnchorRepository } from "../../modules/workforce/infrastructure/d1/center-network-anchor-repository";
@@ -118,6 +119,21 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
       centerId, ...(status === "ALL" ? {} : {status}), offset, limit: 50,
     });
     return {data: {centerId, ...visits}};
+  }
+  if (method === "GET" && (
+    path === "founder/center-timekeeping" || path === "founder/center-duty" ||
+    path === "founder/center-training" || path === "founder/center-station"
+  )) {
+    const founder = (await contextProjection(env.DB, principal)).data;
+    const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+    if (!founder.founderMode || !founder.centers.some(center => center.id === centerId))
+      throw new DomainError({code: ErrorCode.AccessPermissionDenied, message: "Founder Center read is not permitted", category: "forbidden", httpStatus: 403});
+    const ops = new FounderCenterOperationalReadService(env.DB, access);
+    if (path === "founder/center-training") return {data: await ops.training(principal, centerId)};
+    if (path === "founder/center-station") return {data: await ops.station(principal, centerId)};
+    const workDate = stringField(input.workDate);
+    if (path === "founder/center-timekeeping") return {data: await ops.timekeeping(principal, centerId, workDate)};
+    return {data: await ops.duty(principal, centerId, workDate)};
   }
   if (path === "founder/center-schedule" && method === "GET") {
     const founder = (await contextProjection(env.DB, principal)).data;
