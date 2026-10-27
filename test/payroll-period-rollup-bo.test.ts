@@ -90,7 +90,7 @@ describe("PAP-805 BO period staff rollup page",()=>{
  });
  const url=(suffix="")=>base()+"/staff-rollup?centerId="+centerId+suffix;
  type Page={rows:Array<{staffMemberId:string;status:string;amountMinor:number|null;
-  provisionalAmountMinor:number|null;preview:SettlementPreview|null;settlementId:string|null}>;
+  provisionalAmountMinor:number|null;preview:SettlementPreview|null;settlementId:string|null;hasTimekeepingEvidence:boolean}>;
   totalStaffCount:number;nextOffset:number|null;totalsScope:string;
   pageTotals:{draftMinor:number;pendingCount:number;finalizedMinor:number;paidMinor:number};
   periodTotals:{draftMinor:number;pendingCount:number;paidMinor:number;finalizedMinor:number;knownMinor:number;hasPending:boolean}};
@@ -128,6 +128,9 @@ describe("PAP-805 BO period staff rollup page",()=>{
   expect(byStaff.get(staffA)).toMatchObject({status:"DRAFT",amountMinor:75000});
   expect(byStaff.get(staffB)).toMatchObject({status:"PENDING",amountMinor:null});
   expect(byStaff.get(staffC)).toMatchObject({status:"DRAFT",amountMinor:2000});
+  expect(byStaff.get(staffA)?.hasTimekeepingEvidence).toBe(true);
+  expect(byStaff.get(staffB)?.hasTimekeepingEvidence).toBe(true); // OPEN session, missing checkout
+  expect(byStaff.get(staffC)?.hasTimekeepingEvidence).toBe(false); // adjustment-only
   expect(all.pageTotals).toMatchObject({draftMinor:77000,pendingCount:1});
   expect(all.rows.map(x=>x.staffMemberId)).toEqual(all.rows.map(x=>x.staffMemberId).sort());
  });
@@ -209,5 +212,30 @@ describe("PAP-805 period boundary and archived financial truth", () => {
   expect(result.rows.find(x=>x.staffMemberId===staffA)).toMatchObject({status:"PAID",amountMinor:75000});
   expect(result.rows.find(x=>x.staffMemberId===staffC)).toMatchObject({status:"ARCHIVED_UNAVAILABLE",amountMinor:null});
   expect(result.periodTotals).toMatchObject({paidMinor:75000,draftMinor:0,hasUnavailable:true});
+ });
+
+ it("distinguishes assigned-only PTE from genuine unassigned OPEN Timekeeping",async()=>{
+  const assigned=await createStaff("PAP1032 shift only no checkin");
+  const template=await db.prepare("SELECT id FROM workforce_shift_templates WHERE center_id=? LIMIT 1")
+   .bind(centerId).first<{id:string}>();
+  expect(template?.id).toBeTruthy();
+  await db.prepare("INSERT INTO workforce_shift_assignments("+
+   "id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,"+
+   "effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,"+
+   "coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,"+
+   "cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at)"+
+   " VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)")
+   .bind(createCanonicalId<"shift_assignment">(),assigned,centerId,day,template!.id,
+    day+"T18:00",day+"T21:00",JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:template!.id}),
+    founder.userId,now,founder.userId,now,now,now).run();
+  const direct=await createStaff("PAP1032 unassigned real clock");
+  await db.prepare("INSERT INTO workforce_timekeeping_sessions("+
+   "id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,"+
+   "created_at,updated_at) VALUES(?,?,?,NULL,?,'OPEN',?,NULL,NULL,?,?)")
+   .bind(createCanonicalId<"timekeeping_session">(),direct,centerId,day,day+"T18:10:00+07:00",now,now).run();
+  const page=data<{rows:Array<{staffMemberId:string;hasTimekeepingEvidence:boolean}>}>(
+   await call(reader,"GET",base()+"/staff-rollup?centerId="+centerId+"&limit=20"));
+  expect(page.rows.find(x=>x.staffMemberId===assigned)).toMatchObject({hasTimekeepingEvidence:false});
+  expect(page.rows.find(x=>x.staffMemberId===direct)).toMatchObject({hasTimekeepingEvidence:true});
  });
 });
