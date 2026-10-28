@@ -169,6 +169,12 @@ describe("TOS protected Founder read entry", () => {
       const response = await executeWorkforceAsPrincipal(env,query,founder);
       expect(response.status, path).toBe(200);
       expect((response.body as {data:{centerId:string}}).data.centerId).toBe(centerA);
+      if(path === "founder/center-station") {
+        const station=(response.body as {data:{tv:{active:unknown;queued:unknown[];hasMore:boolean;revision:number}}}).data;
+        expect(station.tv).toEqual({active:null,queued:[],hasMore:false,revision:0});
+        expect(JSON.stringify(station)).not.toContain("projection");
+        expect(JSON.stringify(station)).not.toContain("payload_json");
+      }
       const staff = await staffPrincipal("CENTER",centerA);
       expect((await executeWorkforceAsPrincipal(env,query,staff)).status, path).toBe(403);
       expect((await executeWorkforceAsPrincipal(env,{...query,body:{...body,centerId:createCanonicalId<"center">()}},founder)).status,path).toBe(403);
