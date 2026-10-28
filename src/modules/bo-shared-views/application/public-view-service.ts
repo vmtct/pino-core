@@ -81,7 +81,7 @@ export class PublicBoViewsService {
     const preserveFreeze=incomingColumns && !Object.prototype.hasOwnProperty.call(incomingColumns,'frozenThrough') &&
       Object.prototype.hasOwnProperty.call(oldColumns,'frozenThrough');
     const proposed=preserveFreeze
-      ? {...candidate!,columns:{...incomingColumns!,frozenThrough:oldColumns.frozenThrough}}
+      ? {...candidate,columns:{...incomingColumns,frozenThrough:oldColumns.frozenThrough}}
       : incoming;
     // The existing validator rejects a retained boundary if a legacy client hides/reorders its field.
     const config=validViewConfig(proposed,moduleKey),at=now();

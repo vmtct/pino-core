@@ -104,7 +104,8 @@ describe("PAP-1107 Freeze persistence and HTTP contract", () => {
     expect(updated.config.columns.frozenThrough).toBe("status");
     const stored = await db.prepare("SELECT config_json FROM bo_shared_public_views WHERE id=?")
       .bind(created.id).first<{ config_json: string }>();
-    expect(JSON.parse(stored!.config_json).columns.frozenThrough).toBe("status");
+    const storedConfig: unknown = JSON.parse(stored!.config_json);
+    expect(storedConfig).toMatchObject({ columns: { frozenThrough: "status" } });
     const readAgain = await readData<PublicViewRecord[]>(await http("staff", "GET", undefined, "manager-a"));
     expect(readAgain[0]?.config.columns.frozenThrough).toBe("status");
 
