@@ -62,10 +62,16 @@ the typed configuration. Create returns 201; other successful operations return
 collection GET returns saved definitions. BO service-binding `views/:module`
 operations use the same service/validator.
 
-PATCH remains full configuration replacement. A legacy client that omits the
-field on a config update removes the optional boundary; it does not perform a
-partial patch. Rename and reorder do not rewrite `config_json`, and preserve it
-in responses. Delete removes the version-matched definition, retaining audit.
+PATCH replaces all ordinary view configuration fields. For mixed-version BO
+clients only, when an UPDATE omits `columns.frozenThrough` while the stored view
+already has that optional key, Core retains the stored boundary (or stored null)
+before validating the proposed full configuration. This is NOT a general partial
+PATCH: search, filters, sort, grouping and order/visibility still replace as sent.
+An explicit `frozenThrough: null` clears it; an explicit valid string changes it.
+If a legacy client changes column visibility/order so the retained boundary is
+invalid, validation rejects the update with HTTP 400 without altering the view.
+Original legacy rows without the property remain without it after omitted updates.
+Rename and reorder do not rewrite `config_json`, and preserve it in responses. Delete removes the version-matched definition, retaining audit.
 Clients must use the returned incremented version; stale update, rename, reorder
 or delete returns 409 without overwriting the current config. No auto-retry is
 added. Old Core binaries do not preserve this field on decode; admit and stage

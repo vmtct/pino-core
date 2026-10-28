@@ -91,6 +91,43 @@ describe("PAP-1107 Freeze persistence and HTTP contract", () => {
     expect(audits.results.map(row => row.operation)).toEqual(["create", "update", "rename", "reorder", "delete"]);
   });
 
+  it("preserves Freeze when an older BO client updates unrelated settings at current version", async () => {
+    const createdResponse = await http("staff", "POST", { name: "Mixed-version view", config: frozen("status") });
+    expect(createdResponse.status).toBe(201);
+    const created = await readData<PublicViewRecord>(createdResponse);
+    const oldClientConfig = { ...base, search: "revised by legacy manager" };
+    const updatedResponse = await http(`staff/${created.id}`, "PATCH",
+      { expectedVersion: 1, config: oldClientConfig }, "manager-b");
+    const updated = await readData<PublicViewRecord>(updatedResponse);
+    expect(updated.version).toBe(2);
+    expect(updated.config.search).toBe("revised by legacy manager");
+    expect(updated.config.columns.frozenThrough).toBe("status");
+    const stored = await db.prepare("SELECT config_json FROM bo_shared_public_views WHERE id=?")
+      .bind(created.id).first<{ config_json: string }>();
+    expect(JSON.parse(stored!.config_json).columns.frozenThrough).toBe("status");
+    const readAgain = await readData<PublicViewRecord[]>(await http("staff", "GET", undefined, "manager-a"));
+    expect(readAgain[0]?.config.columns.frozenThrough).toBe("status");
+
+    // A legacy edit may not hide/reorder the retained boundary: reject without mutation.
+    const hidden = { ...oldClientConfig, columns: { order: ["name", "center"], visible: ["name", "center"] } };
+    await expect(http(`staff/${created.id}`, "PATCH",
+      { expectedVersion: 2, config: hidden }, "manager-a")).rejects.toMatchObject({ httpStatus: 400 });
+    expect((await service.list("staff"))[0]?.version).toBe(2);
+    expect((await service.list("staff"))[0]?.config.columns.frozenThrough).toBe("status");
+
+    await expect(http(`staff/${created.id}`, "PATCH",
+      { expectedVersion: 1, config: frozen(null) }, "manager-a")).rejects.toMatchObject({ httpStatus: 409 });
+    const cleared = await readData<PublicViewRecord>(await http(`staff/${created.id}`, "PATCH",
+      { expectedVersion: 2, config: frozen(null) }, "manager-a"));
+    expect(cleared.version).toBe(3);
+    expect(cleared.config.columns.frozenThrough).toBeNull();
+
+    const legacy = await service.create("staff", actor, { name: "No legacy Freeze", config: base });
+    const legacyUpdated = await service.update("staff", legacy.id, secondActor,
+      { expectedVersion: 1, config: oldClientConfig });
+    expect(legacyUpdated.config.columns).not.toHaveProperty("frozenThrough");
+  });
+
   it("decodes old stored rows and persists explicit null or omission on replacement update", async () => {
     const old = await service.create("staff", actor, { name: "Legacy", config: base });
     expect((await service.list("staff"))[0]?.config.columns).not.toHaveProperty("frozenThrough");
@@ -98,7 +135,8 @@ describe("PAP-1107 Freeze persistence and HTTP contract", () => {
     await service.update("staff", old.id, actor, { expectedVersion: 2, config: frozen(null) });
     expect((await service.list("staff"))[0]?.config.columns.frozenThrough).toBeNull();
     await service.update("staff", old.id, actor, { expectedVersion: 3, config: base });
-    expect((await service.list("staff"))[0]?.config.columns).not.toHaveProperty("frozenThrough");
+    // Older BO clients must not accidentally remove a stored explicit null either.
+    expect((await service.list("staff"))[0]?.config.columns.frozenThrough).toBeNull();
     expect(await service.list("students")).toEqual([]);
     await expect(service.update("students", old.id, actor, { expectedVersion: 4, config: base })).rejects.toMatchObject({ httpStatus: 404 });
   });

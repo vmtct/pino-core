@@ -69,7 +69,22 @@ export class PublicBoViewsService {
   }
   async update(moduleKey:string,id:string,actorId:string,input:{expectedVersion:unknown;config:unknown}):Promise<PublicViewRecord> {
     const current=await this.read(moduleKey,id);
-    const expected=validVersion(input.expectedVersion),config=validViewConfig(input.config,moduleKey),at=now();
+    const expected=validVersion(input.expectedVersion);
+    // PAP-1107: older BO clients omit Freeze when editing unrelated view settings.
+    // Preserve only this optional key on UPDATE, never perform a general partial merge.
+    const incoming=input.config;
+    const candidate=incoming && typeof incoming==='object' && !Array.isArray(incoming)
+      ? incoming as Record<string,unknown> : null;
+    const incomingColumns=candidate?.columns && typeof candidate.columns==='object' && !Array.isArray(candidate.columns)
+      ? candidate.columns as Record<string,unknown> : null;
+    const oldColumns=current.config.columns;
+    const preserveFreeze=incomingColumns && !Object.prototype.hasOwnProperty.call(incomingColumns,'frozenThrough') &&
+      Object.prototype.hasOwnProperty.call(oldColumns,'frozenThrough');
+    const proposed=preserveFreeze
+      ? {...candidate!,columns:{...incomingColumns!,frozenThrough:oldColumns.frozenThrough}}
+      : incoming;
+    // The existing validator rejects a retained boundary if a legacy client hides/reorders its field.
+    const config=validViewConfig(proposed,moduleKey),at=now();
     if(expected!==current.version)problem("Shared view version conflict",409);
     const results=await this.db.batch([
       this.db.prepare(`UPDATE bo_shared_public_views SET config_json=?,updated_by_user_id=?,updated_at=?,version=version+1
