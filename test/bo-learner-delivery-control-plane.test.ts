@@ -195,6 +195,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const subscriptionDirectory=await call(manager,{method:"GET",path:"subscriptions",body:{query:"center scoped learner",limit:10}});
     expect(subscriptionDirectory.status).toBe(200);
     const permittedSubscriptions=data<{items:Array<{id:string}>}>(subscriptionDirectory).items.map(item=>item.id);
+    expect(permittedSubscriptions).toHaveLength(1);
     expect(permittedSubscriptions).toContain(subscriptionA);
     expect(permittedSubscriptions).not.toContain(subscriptionB);
     const deniedSubscriptionDirectory=await call(manager,{method:"GET",path:"subscriptions",body:{centerId:centerB,limit:10}});
