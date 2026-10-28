@@ -9,6 +9,7 @@ const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 const CENTER_ONLY = ["CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
+  permission("pinoria.avatar.directory.view", "pinoria", "View Pinoria Self Directory", "Read canonical Person/Self projection for Staff and Learner. Global only until source-backed Staff Center affiliation exists.", "read", "BO", GLOBAL_ONLY),
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
   permission("bo.operations.view", "bo", "View BO operations", "View the Founder operational read plane across canonical Catalog and Delivery data.", "read", "BO", GLOBAL_ONLY),
   permission("bo.shared_view.manage", "bo", "Manage shared BO table views", "Create, rename, reorder, update and delete module-wide shared Table view definitions. Requires domain read permission too.", "mutation", "BO", GLOBAL_ONLY),
