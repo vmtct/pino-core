@@ -192,6 +192,13 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     expect(directory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
     const inferredDirectory=await call(manager,{method:"GET",path:"learners",body:{query:"center scoped learner",limit:10}});
     expect(inferredDirectory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
+    const subscriptionDirectory=await call(manager,{method:"GET",path:"subscriptions",body:{query:"center scoped learner",limit:10}});
+    expect(subscriptionDirectory.status).toBe(200);
+    const permittedSubscriptions=data<{items:Array<{id:string}>}>(subscriptionDirectory).items.map(item=>item.id);
+    expect(permittedSubscriptions).toContain(subscriptionA);
+    expect(permittedSubscriptions).not.toContain(subscriptionB);
+    const deniedSubscriptionDirectory=await call(manager,{method:"GET",path:"subscriptions",body:{centerId:centerB,limit:10}});
+    expect(deniedSubscriptionDirectory.status).toBe(403);
     const openStudioDirectory=await call(openStudioManager,{method:"GET",path:"open-studio/learners",resource:{centerId:centerA},body:{query:"center scoped learner",limit:10}});
     expect(openStudioDirectory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
     expect((await call(openStudioManager,{method:"GET",path:"open-studio/learners",resource:{centerId:centerB},body:{query:"center scoped learner",limit:10}})).status).toBe(403);
