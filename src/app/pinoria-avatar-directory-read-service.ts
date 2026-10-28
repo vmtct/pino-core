@@ -51,15 +51,59 @@ export function avatarDirectoryInput(value: unknown): AvatarDirectoryQuery {
 export class PinoriaAvatarDirectoryReadService {
   constructor(private readonly db: D1Database, private readonly secret: string, private readonly environment: string) {}
 
-  async page(input: AvatarDirectoryQuery, actorUserId: string): Promise<AvatarDirectoryPage> {
+  async page(input: AvatarDirectoryQuery, actorUserId: string, centerId: string | null = null): Promise<AvatarDirectoryPage> {
     // Until the S4/S5 owned-item and slot writer exists, no legacy Character or
     // Variant loadout may establish Self READY. Keep counts nullable and state truthful.
-    // Staff lacks authoritative persistent Center affiliation: this read is GLOBAL-only.
-    const binding = JSON.stringify(["self-directory-v9-global", this.environment, actorUserId, input.q, input.subjectType, input.avatarStatus, input.subjectStatus]);
+    // CENTER uses only active Staff CENTER access-role binding / explicit Learner affiliation.
+    // Project each eligible role BEFORE Person deduplication to avoid cross-Center role leaks.
+    const binding = JSON.stringify(["self-directory-v9-scope", this.environment, actorUserId, centerId, input.q, input.subjectType, input.avatarStatus, input.subjectStatus]);
     const position = input.cursor ? await this.decode(input.cursor, binding) : null;
-    const sql = "WITH subjects AS (\n  SELECT CASE WHEN l.person_id IS NULL THEN 'STAFF:'||s.id ELSE 'PERSON:'||l.person_id END row_key,\n    l.person_id, s.id staff_id, NULL learner_id, s.display_label staff_name, NULL learner_name,\n    upper(s.status) staff_status, NULL learner_status\n  FROM workforce_staff_members s LEFT JOIN person_staff_member_links l ON l.staff_member_id=s.id\n  UNION ALL\n  SELECT CASE WHEN l.person_id IS NULL THEN 'LEARNER:'||s.id ELSE 'PERSON:'||l.person_id END,\n    l.person_id, NULL, s.id, NULL, s.display_name, NULL, s.status\n  FROM student_profiles s LEFT JOIN person_student_profile_links l ON l.student_profile_id=s.id\n), people AS (\n  SELECT row_key, max(person_id) person_id, max(staff_id) staff_id, max(learner_id) learner_id,\n    coalesce(max(staff_name),max(learner_name)) display_name,\n    max(staff_status) staff_status, max(learner_status) learner_status\n  FROM subjects GROUP BY row_key\n), projection AS (\n  SELECT p.*, ps.id self_id, ps.status self_status,\n    NULL loadout_version, NULL equipped_count,\n    CASE WHEN p.staff_status IS NOT NULL AND p.learner_status IS NOT NULL AND p.staff_status<>p.learner_status\n      THEN 'MIXED' ELSE coalesce(p.staff_status,p.learner_status) END subject_status,\n    CASE WHEN p.person_id IS NULL THEN 'IDENTITY_UNLINKED'\n      WHEN ps.id IS NULL THEN 'SELF_MISSING'\n      WHEN ps.status='ARCHIVED' THEN 'NEEDS_REPAIR'\n      ELSE 'NOT_STARTED' END avatar_status,\n    CASE WHEN p.person_id IS NOT NULL AND person.id IS NULL THEN 1 ELSE 0 END inconsistent\n  FROM people p LEFT JOIN persons person ON person.id=p.person_id\n  LEFT JOIN pinoria_selfs ps ON ps.person_id=person.id\n) SELECT * FROM projection WHERE (? IS NULL OR row_key>?)\n  AND (?='' OR instr(lower(display_name),?)>0)\n  AND (?='ALL' OR (?='STAFF' AND staff_id IS NOT NULL) OR (?='LEARNER' AND learner_id IS NOT NULL))\n  AND (?='ALL' OR avatar_status=? OR inconsistent=1)\n  AND (?='ALL' OR subject_status=?)\n  ORDER BY row_key COLLATE BINARY ASC LIMIT ?";
+    const sql = `WITH subjects AS (
+ SELECT CASE WHEN l.person_id IS NULL THEN 'STAFF:'||s.id ELSE 'PERSON:'||l.person_id END row_key,
+ l.person_id, s.id staff_id, NULL learner_id, s.display_label staff_name, NULL learner_name,
+ upper(s.status) staff_status, NULL learner_status
+ FROM workforce_staff_members s LEFT JOIN person_staff_member_links l ON l.staff_member_id=s.id
+ WHERE (? IS NULL OR EXISTS (
+ SELECT 1 FROM access_users u JOIN access_role_assignments a ON a.user_id=u.id
+ JOIN access_roles r ON r.id=a.role_id JOIN centers c ON c.id=a.scope_id
+ WHERE u.staff_member_id=s.id AND u.status='active' AND a.scope_type='CENTER' AND a.scope_id=?
+ AND a.status='active' AND r.status='active' AND c.status='active'
+ AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+ ))
+ UNION ALL
+ SELECT CASE WHEN l.person_id IS NULL THEN 'LEARNER:'||s.id ELSE 'PERSON:'||l.person_id END,
+ l.person_id, NULL, s.id, NULL, s.display_name, NULL, s.status
+ FROM student_profiles s LEFT JOIN person_student_profile_links l ON l.student_profile_id=s.id
+ WHERE (? IS NULL OR EXISTS (
+ SELECT 1 FROM student_center_affiliations a JOIN centers c ON c.id=a.center_id
+ WHERE a.student_profile_id=s.id AND a.center_id=? AND c.status='active'
+ ))
+), people AS (
+ SELECT row_key, max(person_id) person_id, max(staff_id) staff_id, max(learner_id) learner_id,
+ coalesce(max(staff_name),max(learner_name)) display_name,
+ max(staff_status) staff_status, max(learner_status) learner_status
+ FROM subjects GROUP BY row_key
+), projection AS (
+ SELECT p.*, ps.id self_id, ps.status self_status,
+ NULL loadout_version, NULL equipped_count,
+ CASE WHEN p.staff_status IS NOT NULL AND p.learner_status IS NOT NULL AND p.staff_status<>p.learner_status
+ THEN 'MIXED' ELSE coalesce(p.staff_status,p.learner_status) END subject_status,
+ CASE WHEN p.person_id IS NULL THEN 'IDENTITY_UNLINKED'
+ WHEN ps.id IS NULL THEN 'SELF_MISSING'
+ WHEN ps.status='ARCHIVED' THEN 'NEEDS_REPAIR'
+ ELSE 'NOT_STARTED' END avatar_status,
+ CASE WHEN p.person_id IS NOT NULL AND person.id IS NULL THEN 1 ELSE 0 END inconsistent
+ FROM people p LEFT JOIN persons person ON person.id=p.person_id
+ LEFT JOIN pinoria_selfs ps ON ps.person_id=person.id
+) SELECT * FROM projection WHERE (? IS NULL OR row_key>?)
+ AND (?='' OR instr(lower(display_name),?)>0)
+ AND (?='ALL' OR (?='STAFF' AND staff_id IS NOT NULL) OR (?='LEARNER' AND learner_id IS NOT NULL))
+ AND (?='ALL' OR avatar_status=? OR inconsistent=1)
+ AND (?='ALL' OR subject_status=?)
+ ORDER BY row_key COLLATE BINARY ASC LIMIT ?`;
+    const now = new Date().toISOString();
     const rows = (await this.db.prepare(sql)
-      .bind(position, position, input.q, input.q, input.subjectType, input.subjectType, input.subjectType,
+      .bind(centerId, centerId, now, now, centerId, centerId, position, position, input.q, input.q, input.subjectType, input.subjectType, input.subjectType,
         input.avatarStatus, input.avatarStatus, input.subjectStatus, input.subjectStatus, input.limit + 1).all<Row>()).results;
     if (rows.some(row => row.inconsistent)) conflict();
     const selected = rows.slice(0, input.limit);

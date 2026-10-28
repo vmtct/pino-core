@@ -153,7 +153,7 @@ describe("PAP-984 BO authorization, scope and opaque cursors", () => {
     expect((await executeBoAccessPasswordSession(testEnv, { method: "GET", path: "pinoria/avatars" }, "invalid-session")).status).toBe(401);
     await db.prepare("UPDATE access_users SET status='suspended' WHERE id=?").bind(actor.userId).run();
     expect((await call(actor)).status).toBe(403);
-    expect(PERMISSION_REGISTRY.find(p => p.key === permission)).toMatchObject({ surfaceApplicability: "BO", accessKind: "read", allowedScopes: ["GLOBAL"] });
+    expect(PERMISSION_REGISTRY.find(p => p.key === permission)).toMatchObject({ surfaceApplicability: "BO", accessKind: "read", allowedScopes: ["GLOBAL", "CENTER"] });
   });
   it("fails closed for Center/Path/Class grants and mixed surface scope, with no foreign Center disclosure", async () => {
     const scopeId = createCanonicalId();
@@ -165,8 +165,35 @@ describe("PAP-984 BO authorization, scope and opaque cursors", () => {
     const roleId = await access.createRole(context, founder, { roleKey: "avatar-mixed-" + createCanonicalId().slice(-12), displayName: "Global avatar scoped BO", permissionKeys: [permission] });
     await access.assignRole(context, founder, { userId: mixed.userId, roleId, scopeType: "GLOBAL", scopeId: null });
     expect((await call(mixed)).status).toBe(403);
-    expect((await executeBoAccessAsPrincipal(testEnv, { method: "GET", path: "pinoria/avatars", resource: { centerId: scopeId } }, founder)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(testEnv, { method: "GET", path: "pinoria/avatars", resource: { centerId: scopeId } }, founder)).status).toBe(200);
     expect((await call(founder, { tenantId: scopeId })).status).toBe(400);
+  });
+  it("uses existing CENTER evidence without widening ACL or leaking the other role of a dual Person", async () => {
+    const centerA = createCanonicalId<"center">(), centerB = createCanonicalId<"center">();
+    for (const c of [centerA, centerB]) await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(c,"avatar-" + c.slice(-12),"Avatar Center",at,at).run();
+    const name = "Center Scope " + createCanonicalId(), p = await person();
+    const staffId = await staff(name, p), learnerId = await learner(name, p);
+    const staffUser = await user(["team.bo.access"], "CENTER", centerA);
+    await db.prepare("UPDATE access_users SET staff_member_id=? WHERE id=?").bind(staffId, staffUser.userId).run();
+    await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
+      .bind(learnerId, centerB, "avatar-test", at).run();
+    const actorA = await user(["team.bo.access", permission],"CENTER",centerA);
+    const actorB = await user(["team.bo.access", permission],"CENTER",centerB);
+    const scoped = (actor: AccessPrincipal, centerId: string) => executeBoAccessAsPrincipal(testEnv, { method:"GET", path:"pinoria/avatars", resource:{ centerId }, body:{ q:name } }, actor);
+    expect((await call(actorA, { q:name })).status).toBe(403);
+    const a = data(await scoped(actorA,centerA)).items;
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ personId:p, staffMemberId:staffId, studentProfileId:null, subjectTypes:["STAFF"] });
+    const b = data(await scoped(actorB,centerB)).items;
+    expect(b).toHaveLength(1);
+    expect(b[0]).toMatchObject({ personId:p, staffMemberId:null, studentProfileId:learnerId, subjectTypes:["LEARNER"] });
+    expect((await scoped(actorA,centerB)).status).toBe(403);
+    expect((await scoped(actorB,centerA)).status).toBe(403);
+    expect((await scoped(founder,centerA)).status).toBe(200);
+    await db.prepare("UPDATE access_role_assignments SET status='removed' WHERE user_id=?").bind(staffUser.userId).run();
+    expect(data(await scoped(actorA,centerA)).items).toEqual([]);
+    expect(data(await scoped(actorB,centerB)).items).toHaveLength(1);
   });
   it("binds cursors to actor/environment/filters, rejects tampering and expires them", async () => {
     const name = "Cursor " + createCanonicalId(); await staff(name); await staff(name);
