@@ -55,6 +55,15 @@ describe("PAP-1108 founder HO Staff rate isolated Core transport",()=>{
   expect(audit.results.map(x=>x.action).sort()).toEqual(["WORKFORCE_STAFF_COMPENSATION_CORRECTED","WORKFORCE_STAFF_COMPENSATION_CREATED"]);
   expect(JSON.stringify(audit.results)).not.toContain("27500");
  });
+ it("rejects a non-Founder rate writer even when private Staff read is permitted",async()=>{
+  const staffPrincipal={userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:"fixture",email:"fixture@example.invalid"} as AccessPrincipal;
+  const readable={authorize:async()=>{}} as unknown as Pick<StaffPrivateDataService,"authorize">;
+  const noCompensationGrant={authorize:()=>Promise.reject(new Error("COMPENSATION_DENIED"))} as unknown as Pick<AccessService,"authorize">;
+  const service=new StaffCompensationService(env.DB,readable,noCompensationGrant);
+  await expect(service.create(createRequestContext("staging"),staffPrincipal,staffId,{effectiveFrom:"2026-12-05",amountMinor:32000,note:"Unauthorized"})).rejects.toThrow("COMPENSATION_DENIED");
+  const persisted=await env.DB.prepare("SELECT COUNT(*) AS count FROM workforce_staff_compensation_history WHERE staff_member_id=?").bind(staffId).first<{count:number}>();
+  expect(persisted?.count).toBe(0);
+ });
  it("does not interpret a mismatched Founder context as authorization",async()=>{
   const staffPrincipal={userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:"fixture",email:"fixture@example.invalid"} as AccessPrincipal;
   const forbidden={authorize:()=>Promise.reject(new Error("PRIVATE_DENIED"))} as unknown as Pick<StaffPrivateDataService,"authorize">;
