@@ -64,6 +64,24 @@ describe("PAP-1108 founder HO Staff rate isolated Core transport",()=>{
   const persisted=await env.DB.prepare("SELECT COUNT(*) AS count FROM workforce_staff_compensation_history WHERE staff_member_id=?").bind(staffId).first<{count:number}>();
   expect(persisted?.count).toBe(0);
  });
+ it("derives effective rate intervals from one truth, without overwriting earlier rates",async()=>{
+  const first=await executeFounderRequest(staging,request("POST",{effectiveFrom:"2026-06-01",amountMinor:26000,note:"Base"}),actor());
+  const second=await executeFounderRequest(staging,request("POST",{effectiveFrom:"2026-09-01",amountMinor:33000,note:"Increase"}),actor());
+  expect(first.status).toBe(201);
+  expect(second.status).toBe(201);
+  const response=await executeFounderRequest(staging,request("GET"),actor());
+  expect(response.status).toBe(200);
+  const records=(response.body as {data:Array<{effectiveFrom:string;periodUntilExclusive:string|null;amountMinor:number}>}).data;
+  expect(records.map(x=>({effectiveFrom:x.effectiveFrom,until:x.periodUntilExclusive,amount:x.amountMinor}))).toEqual([
+   {effectiveFrom:"2026-09-01",until:null,amount:33000},
+   {effectiveFrom:"2026-06-01",until:"2026-09-01",amount:26000}
+  ]);
+  const persisted=await env.DB.prepare("SELECT effective_from,amount_minor FROM workforce_staff_compensation_history WHERE staff_member_id=? ORDER BY effective_from DESC").bind(staffId).all<{effective_from:string;amount_minor:number}>();
+  expect(persisted.results).toEqual([
+   {effective_from:"2026-09-01",amount_minor:33000},
+   {effective_from:"2026-06-01",amount_minor:26000}
+  ]);
+ });
  it("does not interpret a mismatched Founder context as authorization",async()=>{
   const staffPrincipal={userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:"fixture",email:"fixture@example.invalid"} as AccessPrincipal;
   const forbidden={authorize:()=>Promise.reject(new Error("PRIVATE_DENIED"))} as unknown as Pick<StaffPrivateDataService,"authorize">;
