@@ -122,7 +122,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
 
   it("adapts Subscription acquisition with replay and authenticated actor provenance",async()=>{const operator=await user("subscription-manage",["team.bo.access","membership.subscription.manage"]),viewOnly=await user("subscription-view",["team.bo.access","membership.subscription.view"]),studentId=await seedStudent("subscription"),pathId=await seedPath("subscription"),request={method:"POST",path:"subscriptions",idempotencyKey:"subscription-acquisition",body:{studentProfileId:studentId,pathProgramId:pathId,serviceStartsOn:"2026-09-01",contractualEndsOn:"2026-12-31",weeklyCommitment:1,purchasedUnits:12,createdByUserId:createCanonicalId<"access_user">()}} satisfies BoAccessRequest,first=await call(operator,request),replayed=await call(operator,request);expect(first.status).toBe(201);expect(data<{id:string}>(replayed).id).toBe(data<{id:string}>(first).id);expect((await call(viewOnly,{...request,idempotencyKey:"view-cannot-write"})).status).toBe(403);expect((await call(operator,{method:"POST",path:"service-unit-movements",body:{quantity:1}})).status).toBe(404);const subscriptionId=data<{id:string}>(first).id,audit=await db.prepare(`SELECT actor_id FROM audit_events WHERE subject_id=? AND action='membership.subscription_created'`).bind(subscriptionId).first<{actor_id:string}>();expect(audit?.actor_id).toBe(operator.userId);});
 
-  it("bulk preflight fails closed on missing reservation policy before mutation, then passes with canonical policy",async()=>{
+  it("bulk preflight ignores legacy reservation policy without mutating and preserves ACL",async()=>{
     const manager=await user("bulk-preflight-manager",["team.bo.access","membership.subscription.manage"]);
     const reader=await user("bulk-preflight-reader",["team.bo.access","membership.subscription.view"]);
     const studentId=await seedStudent("bulk-preflight"),pathId=await seedPath("bulk-preflight"),spaceId=await seedSpace(centerA,"bulk-preflight"),runningClassId=await seedClass(centerA,pathId,spaceId,"Bulk preflight Wednesday");
@@ -130,12 +130,14 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const before=Number((await db.prepare(`SELECT count(*) count FROM enrollments WHERE subscription_id=?`).bind(subscriptionId).first<{count:number}>())?.count??0);
     const body={subscriptions:[{subscriptionId,expectedPathProgramId:pathId,expectedWeeklyCommitment:1,placements:[{runningClassId,effectiveFromLocalDate:"2026-09-01"}]}],pendingSubscriptions:[],commandEffectiveLocalDate:"2026-08-23",policyEffectiveAt:at};
     const missing=await call(reader,{method:"POST",path:"enrollments/bulk-preflight",body});
-    expect(missing).toMatchObject({status:503,body:{error:{message:"No effective policy version exists"}}});
+    expect(missing).toMatchObject({status:200,body:{data:{placedSubscriptions:1,pendingSubscriptions:0,enrollments:1,missing:1,reused:0}}});
+    const denied=await user("bulk-preflight-no-read",["team.bo.access"]);
+    expect((await call(denied,{method:"POST",path:"enrollments/bulk-preflight",body})).status).toBe(403);
     expect(Number((await db.prepare(`SELECT count(*) count FROM enrollments WHERE subscription_id=?`).bind(subscriptionId).first<{count:number}>())?.count??0)).toBe(before);
     const stream=createCanonicalId<"policy_stream">(),version=createCanonicalId<"policy_version">(),mutation=createCanonicalId();
     await db.batch([
       db.prepare(`INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'delivery','future_reservation.v1','CENTER',?,1,?,?)`).bind(stream,centerA,at,manager.userId),
-      db.prepare(`INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'bulk preflight test',?)`).bind(version,stream,at,JSON.stringify({maxDaysAhead:30}),manager.userId,at,mutation),
+      db.prepare(`INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'bulk preflight test',?)`).bind(version,stream,at,JSON.stringify({maxDaysAhead:0}),manager.userId,at,mutation),
     ]);
     const response=await call(reader,{method:"POST",path:"enrollments/bulk-preflight",body});
     expect(response).toMatchObject({status:200,body:{data:{placedSubscriptions:1,pendingSubscriptions:0,enrollments:1,missing:1,reused:0}}});

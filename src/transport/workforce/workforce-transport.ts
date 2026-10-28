@@ -327,13 +327,15 @@ async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnT
 }
 
 export async function loadOwnAssignmentRoleFacts(db: D1Database, assignmentIds: readonly string[]) {
-  const roleMap = new Map<string, Array<{ roleType: "FRONT_DESK" | "TEACHER" | "SHIFT_LEADER"; targetType: "CENTER" | "SESSION"; targetId: string }>>();
+  const roleMap = new Map<string, Array<{ roleType: "FRONT_DESK" | "TEACHER" | "TEACHING_ASSISTANT" | "SHIFT_LEADER"; targetType: "CENTER" | "SESSION" | "RUNNING_CLASS"; targetId: string }>>();
   if (assignmentIds.length) {
     const placeholders = assignmentIds.map(() => "?").join(",");
     const roles = await db.prepare(`SELECT shift_assignment_id assignmentId,role_type roleType,target_type targetType,target_id targetId FROM workforce_shift_role_assignments WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;roleType:"FRONT_DESK"|"TEACHER";targetType:"CENTER"|"SESSION";targetId:string}>();
     const leaders = await db.prepare(`SELECT shift_assignment_id assignmentId,center_id targetId FROM workforce_shift_leader_responsibilities WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;targetId:string}>();
+    const classResponsibilities = await db.prepare(`SELECT shift_assignment_id assignmentId,role_type roleType,running_class_id targetId FROM workforce_running_class_responsibilities WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;roleType:"TEACHER"|"TEACHING_ASSISTANT";targetId:string}>();
     for (const role of roles.results) roleMap.set(role.assignmentId,[...(roleMap.get(role.assignmentId) ?? []),{roleType:role.roleType,targetType:role.targetType,targetId:role.targetId}]);
     for (const leader of leaders.results) roleMap.set(leader.assignmentId,[...(roleMap.get(leader.assignmentId) ?? []),{roleType:"SHIFT_LEADER",targetType:"CENTER",targetId:leader.targetId}]);
+    for (const role of classResponsibilities.results) roleMap.set(role.assignmentId,[...(roleMap.get(role.assignmentId) ?? []),{roleType:role.roleType,targetType:"RUNNING_CLASS",targetId:role.targetId}]);
   }
   return roleMap;
 }

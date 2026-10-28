@@ -35,8 +35,14 @@ export type PublicViewConfig = {
   logic: "and" | "or";
   groupBy: string | null;
   hideEmptyGroups: boolean;
-  columns: { order: string[]; visible: string[] };
+  columns: { order: string[]; visible: string[]; frozenThrough?: string | null };
 };
+// PAP-1107: protected display Identity, independent of the legacy record-id key.
+// Keep this declaration with the module field allowlist; clients cannot supply it.
+const MODULE_IDENTITY = {
+  students: "name", classes: "class", staff: "name", "training-library": "name",
+  "training-register": "staff", audit: "actor", world: "name", effects: "name", "web-cms": "name",
+} as const satisfies { [K in PublicViewModuleKey]: (typeof MODULE_FIELDS)[K]["columns"][number] };
 const OPERATORS = new Set(["contains","not_contains","is","is_not","empty","not_empty",
   "equals","gt","gte","lt","lte","between","before","after","on"]);
 const VALID_KEY = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,95}$/;
@@ -91,9 +97,21 @@ export function validViewConfig(input: unknown, moduleKey: string): PublicViewCo
       new Set(columns.order).size !== columns.order.length ||
       new Set(columns.visible).size !== columns.visible.length ||
       (columns.visible as string[]).some(k=>!(columns.order as string[]).includes(k))) invalid("Invalid visible columns");
+  const hasFreeze = Object.prototype.hasOwnProperty.call(columns, "frozenThrough");
+  const frozenThrough = columns.frozenThrough;
+  if (hasFreeze && frozenThrough !== null) {
+    const identity = MODULE_IDENTITY[moduleKey as PublicViewModuleKey];
+    if (typeof frozenThrough !== "string" || !allowed.has(frozenThrough) ||
+        !(columns.visible as string[]).includes(frozenThrough) ||
+        frozenThrough === "id" || frozenThrough === identity ||
+        !(columns.visible as string[]).includes(identity) ||
+        (columns.order as string[]).filter(key => key !== "id")[0] !== identity)
+      invalid("Invalid freeze boundary or protected Identity");
+  }
   const config:PublicViewConfig={ search:v.search, sort:sort ? {field:sort.field as string,direction:sort.direction as "asc"|"desc"}:null,
     filters, logic:v.logic, groupBy:v.groupBy, hideEmptyGroups:v.hideEmptyGroups,
-    columns:{order:[...(columns.order as string[])],visible:[...(columns.visible as string[])]} };
+    columns:{order:[...(columns.order as string[])],visible:[...(columns.visible as string[])],
+      ...(hasFreeze ? {frozenThrough: frozenThrough as string | null} : {})} };
   if (JSON.stringify(config).length > 32768) invalid("View config is too large");
   return JSON.parse(JSON.stringify(config)) as PublicViewConfig;
 }
