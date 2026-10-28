@@ -250,16 +250,17 @@ describe("PAP-1139 Subscription subject audit (GLOBAL-only historical provenance
     const { id } = await auditedSubscription();
     const actor = await user(["team.bo.access", "membership.subscription.view"]);
     await event("subscription", id, {});
-    const original = SubjectAuditReader.prototype.page;
+    const auditReader = new SubjectAuditReader(db, testEnv.STAFF_PASSWORD_PEPPER, env.APP_ENV);
+    const original = auditReader.page.bind(auditReader);
     const versionSpy = vi.spyOn(SubjectAuditReader.prototype, "page").mockImplementationOnce(async function (this: SubjectAuditReader, ...args) {
-      const page = await original.apply(this, args);
+      const page = await original(...args);
       await db.prepare("UPDATE subscriptions SET version=version+1 WHERE id=?").bind(id).run();
       return page;
     });
     try { expect((await call(actor, "subscription", id)).status).toBe(409); } finally { versionSpy.mockRestore(); }
     const role = await db.prepare("SELECT id FROM access_role_assignments WHERE user_id=? AND scope_type='GLOBAL'").bind(actor.userId).first<{id: string}>();
     const revokeSpy = vi.spyOn(SubjectAuditReader.prototype, "page").mockImplementationOnce(async function (this: SubjectAuditReader, ...args) {
-      const page = await original.apply(this, args);
+      const page = await original(...args);
       await access.removeRoleAssignment(createRequestContext("development"), founder, parseCanonicalId<"access_role_assignment">(role!.id));
       return page;
     });
