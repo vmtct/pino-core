@@ -35,6 +35,24 @@ describe("B2 Enrollment shape, commitment, and placement",()=>{
 });
 
 describe("B2 bulk Enrollment activation",()=>{
+  it("permits commercial deferred-sale Drafts in atomic bulk placement without admitting ordinary or renewal Drafts",async()=>{
+    const f=await fixture("bulk-sale-draft","FIXED_COHORT"),sale=createCanonicalId<"subscription">(),at=clock().toISOString();
+    const draft=(id:SubscriptionId,flag:number,predecessor:SubscriptionId|null=null)=>db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_ends_on,weekly_session_commitment,predecessor_subscription_id,transition_kind,activation_requires_placement,created_at,updated_at,version)
+    VALUES(?,?,?,'DRAFT','2026-09-01','2026-12-01',1,?,?,?,?,?,1)`).bind(id,studentId,pathId,predecessor,predecessor?"RENEWAL":null,flag,at,at).run();
+    await draft(sale,1);
+    const input=(subscriptionId:SubscriptionId)=>({subscriptions:[{subscriptionId,expectedPathProgramId:pathId,expectedWeeklyCommitment:1,placements:[{runningClassId:f.classId,effectiveFromLocalDate:"2026-09-01"}]}],pendingSubscriptions:[],commandEffectiveLocalDate:"2026-08-23",policyEffectiveAt:clock().toISOString()});
+    await expect(enrollments.preflightBulk(input(sale))).resolves.toMatchObject({enrollments:1,missing:1});
+    const command={...input(sale),createdByUserId:userId,idempotencyKeyHash:hash("bulk-draft-sale-key"),requestFingerprint:hash("bulk-draft-sale-fp")};
+    await expect(enrollments.placeBulk(ctx(),command)).resolves.toMatchObject({created:1,reused:0});
+    expect(await enrollments.listForSubscription(sale)).toHaveLength(1);
+    const ordinary=createCanonicalId<"subscription">();
+    await draft(ordinary,0);
+    await expect(enrollments.preflightBulk(input(ordinary))).rejects.toThrow(/Bulk Enrollment activation conflicts/);
+    const predecessor=await subscription("bulk-renewal-predecessor",1),successor=createCanonicalId<"subscription">();
+    await draft(successor,1,predecessor);
+    await expect(enrollments.preflightBulk(input(successor))).rejects.toThrow(/Bulk Enrollment activation conflicts/);
+  });
+
   it("preflights the full set, reuses exact seats, keeps protected pending subscriptions empty, and replays",async()=>{const f=await fixture("bulk-reuse-a","FIXED_COHORT",{classOptimal:2,classHard:3,spaceOptimal:3,spaceHard:4}),second=await addClass(f,"bulk-reuse-b","FIXED_COHORT"),sub=await subscription("bulk-reuse",2),pending=await subscription("bulk-pending",2);await enrollments.place(ctx(),placeInput(sub,f.classId,"2026-09-01","bulk-existing"));const input={subscriptions:[{subscriptionId:sub,expectedPathProgramId:pathId,expectedWeeklyCommitment:2,placements:[{runningClassId:f.classId,effectiveFromLocalDate:"2026-09-01"},{runningClassId:second.classId,effectiveFromLocalDate:"2026-09-01"}]}],pendingSubscriptions:[{subscriptionId:pending,expectedPathProgramId:pathId,expectedWeeklyCommitment:2}],commandEffectiveLocalDate:"2026-08-23",policyEffectiveAt:clock().toISOString()},preflight=await enrollments.preflightBulk(input);expect(preflight).toEqual({placedSubscriptions:1,pendingSubscriptions:1,enrollments:2,missing:1,reused:1});const command={...input,policyEffectiveAt:clock().toISOString(),createdByUserId:userId,idempotencyKeyHash:hash("bulk-command-k"),requestFingerprint:hash("bulk-command-f")},first=await enrollments.placeBulk(ctx(),command),replay=await enrollments.placeBulk(ctx(),command);expect(first).toEqual({placedSubscriptions:1,pendingSubscriptions:1,enrollments:2,created:1,reused:1});expect(replay).toEqual(first);expect((await enrollments.listForSubscription(sub))).toHaveLength(2);expect((await enrollments.listForSubscription(pending))).toHaveLength(0);});
 
   it("rejects aggregate bulk hard-capacity before any Enrollment commit",async()=>{const f=await fixture("bulk-capacity","FIXED_COHORT",{classOptimal:1,classHard:1,spaceOptimal:2,spaceHard:2}),a=await subscription("bulk-cap-a",1),b=await subscription("bulk-cap-b",1),input={subscriptions:[a,b].map(subscriptionId=>({subscriptionId,expectedPathProgramId:pathId,expectedWeeklyCommitment:1,placements:[{runningClassId:f.classId,effectiveFromLocalDate:"2026-09-01"}]})),pendingSubscriptions:[],commandEffectiveLocalDate:"2026-08-23",policyEffectiveAt:clock().toISOString(),createdByUserId:userId,idempotencyKeyHash:hash("bulk-cap-k"),requestFingerprint:hash("bulk-cap-f")};await expect(enrollments.placeBulk(ctx(),input)).rejects.toMatchObject({code:"DELIVERY_HARD_CAPACITY_BLOCKED"});expect(await enrollments.listForSubscription(a)).toHaveLength(0);expect(await enrollments.listForSubscription(b)).toHaveLength(0);});
