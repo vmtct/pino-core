@@ -33,7 +33,7 @@ export class StaffCompensationService {
   ) {}
 
   async list(context: RequestContext, principal: AccessPrincipal, staffId: StaffId, centerId?: CenterId) {
-    await this.privateData.authorize(principal,staffId,centerId);
+    if(!this.founderActorMatches(context,principal)) await this.privateData.authorize(principal,staffId,centerId);
     await this.requireStaff(staffId);
     const rows=await this.rows(staffId);
     await new AuditRepository(this.db).prepareAppend(createAuditEvent(context,
@@ -45,7 +45,7 @@ export class StaffCompensationService {
 
   async create(context: RequestContext, principal: AccessPrincipal, staffId: StaffId,
     input: CompensationInput, centerId?: CenterId): Promise<StaffCompensationEntry> {
-    await this.authorizeWrite(principal,staffId,centerId);
+    await this.authorizeWrite(context,principal,staffId,centerId);
     await this.requireStaff(staffId);
     const data=validateInput(input), now=this.clock().toISOString();
     const id=createCanonicalId<"staff_compensation">();
@@ -64,7 +64,7 @@ export class StaffCompensationService {
   async correct(context: RequestContext, principal: AccessPrincipal, staffId: StaffId,
     entryId: CompensationId, input: {amountMinor:number;note?:string|null;expectedVersion:number},
     centerId?: CenterId): Promise<StaffCompensationEntry> {
-    await this.authorizeWrite(principal,staffId,centerId);
+    await this.authorizeWrite(context,principal,staffId,centerId);
     await this.requireStaff(staffId);
     if(!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1) invalid();
     const prior=await this.db.prepare("SELECT effective_from,version,note FROM workforce_staff_compensation_history WHERE id=? AND staff_member_id=?")
@@ -92,7 +92,13 @@ export class StaffCompensationService {
     return projectCompensation(await this.rows(staffId),vietnamDate(this.clock())).find((row)=>row.id===entryId)!;
   }
 
-  private async authorizeWrite(principal: AccessPrincipal, staffId: StaffId, centerId?: CenterId) {
+  private founderActorMatches(context:RequestContext,principal:AccessPrincipal):boolean {
+    return context.actor?.actorType==="founder" && context.actor.subject===principal.userId;
+  }
+  private async authorizeWrite(context:RequestContext, principal: AccessPrincipal, staffId: StaffId, centerId?: CenterId) {
+    // The FounderControlPlane verifies active GLOBAL founder role before creating this actor context.
+    // Never infer HO authority from a generic BO permission or from a client-supplied header.
+    if(this.founderActorMatches(context,principal))return;
     await this.privateData.authorize(principal,staffId,centerId);
     // HO-owned salary rates require explicit compensation-specific authorization.
     // General BO Staff update rights must not imply financial policy authority.
