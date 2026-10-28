@@ -48,6 +48,18 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  if(method==="GET"&&path==="school/enrollments"){
+    const centerIds=await learnerReadCenterIds(access,principal,request.resource?.centerId?id<"center">(request.resource.centerId):undefined);
+    await requireScopedFeatureCenters(access,principal,"membership.subscription.view",centerIds);
+    const cursorCreatedAt=body.beforeCreatedAt===undefined?undefined:string(body.beforeCreatedAt);
+    // The shared TDD cursor retains its historical field name, but refers to an Enrollment ID on this endpoint.
+    const cursorEnrollmentId=body.beforeSubscriptionId===undefined?undefined:id<"enrollment">(body.beforeSubscriptionId);
+    return ok(await lifecycleReads.schoolEnrollmentsDirectory({
+      centerIds,limit:body.limit===undefined?100:integerRange(body.limit,1,100),
+      ...(cursorCreatedAt===undefined?{}:{beforeCreatedAt:cursorCreatedAt}),
+      ...(cursorEnrollmentId===undefined?{}:{beforeEnrollmentId:cursorEnrollmentId})
+    }));
+  }
   const parentDetail=/^identity\/parents\/([0-9a-f-]{36})\/detail$/.exec(path);
   if(method==="GET"&&parentDetail){
     const parentId=id<"parent_user">(parentDetail[1]!);
