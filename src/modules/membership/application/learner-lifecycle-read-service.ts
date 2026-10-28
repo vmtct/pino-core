@@ -165,7 +165,7 @@ export class LearnerLifecycleReadService {
     const limit=input.limit??100,beforeCreatedAt=input.beforeCreatedAt??null,beforeEnrollmentId=input.beforeEnrollmentId??null;
     if(!Number.isSafeInteger(limit)||limit<1||limit>100||
       (beforeCreatedAt===null)!==(beforeEnrollmentId===null)||
-      (beforeCreatedAt!==null&&(!/^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z$/.test(beforeCreatedAt)||beforeCreatedAt.length>40)))
+      (beforeCreatedAt!==null&&(!/^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(beforeCreatedAt)||beforeCreatedAt.length>40)))
       throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid School Enrollment cursor",category:"validation",httpStatus:400});
     const centerIds=input.centerIds;
     const centerWhere=centerIds===null?"1=1":centerIds.length?
