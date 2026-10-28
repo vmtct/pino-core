@@ -1,6 +1,6 @@
 # PINO Core — AI Working Contract
 
-This file is the entry point for coding agents and architecture-aware automation.
+This file is the entry point for coding agents and architecture-aware automation. For agent roles and delivery, current canonical authority is [PAP-184](https://vmtct97.atlassian.net/browse/PAP-184), [PAP-1051](https://vmtct97.atlassian.net/browse/PAP-1051) and [PAP-980](https://vmtct97.atlassian.net/browse/PAP-980), not legacy reviewer-only or handoff prose.
 
 ## Read order
 
@@ -52,7 +52,7 @@ If a material requested feature is missing from the registry, stop at proposal/s
 
 Persistent new material prototypes should normally receive a Core `featureId` and `PROPOSAL_ONLY` registration before or alongside PINO Local registration. Governance exemptions are for legacy/pre-governance prototypes or genuinely non-material tooling, not the default path for new feature work.
 
-Run `npm run verify:feature-contracts` before handing implementation back for review. Do not weaken the verifier merely to make a feature PR green; reconcile missing governance evidence instead. For builder work, stop at `DEV_HANDOFF_READY`; after that point GPT/Merge Tower owns final current-main reconcile/restack, authoritative PRE-MAIN audit, freshness, `MERGE_READY`, and merge execution. Codex is reviewer-only and must not perform implementation, remediation, reconcile, conflict resolution, merge orchestration, or release preparation.
+Use the current repository-required validation commands and honor executable security, contract and protected-main CI checks; never weaken them just to get a green PR. **Codex and GPT are both authorized full-stack builders** for approved Jira scope and actual repository/tool access under PAP-980/PAP-184. Codex may implement, remediate, reconcile, resolve source conflicts, test and prepare PRs; any merge, Staging or Production action additionally requires its own current executable admission and authorization. Legacy `DEV_HANDOFF_READY`/`MERGE_READY` and obligatory independent PRE-MAIN audit are not universal gates.
 
 ## Feature-spec authority
 
@@ -173,12 +173,10 @@ For architecture-affecting or business-behavior work:
 11. update feature/architecture docs and registry state in the same change when system behavior/readiness changes;
 12. record a new ADR when decision rationale changes;
 13. run `npm run verify` including the feature-contract gate;
-14. resolve PRE-MAIN review disposition before merge: material implementation defaults to `INDIE_REQUIRED` and receives exactly one fresh independent INDIE audit; work validly classified `NON_MATERIAL_APP_LOCAL` may be `INDIE_WAIVED` only when its concrete `Exemption-Reason` is explicitly recorded; this includes genuinely presentation-only, developer-tooling, diagnostics, documentation, or implementation-correction work that does not change Core-owned business semantics, authority, trust, persistence, lifecycle, or policy. PRE-MAIN pass kinds and risk-tier multi-round review are retired;
-15. before release planning, use `npm run release:plan -- --feature <FEATURE_CODE>` only as a fail-closed safety-profile inspector; current Jira release Job + PAP-185/applicable Directives own release strategy and authority, and all applicable evidence floors still must be satisfied;
-16. perform a separate pre-production release audit against the exact release candidate before production promotion.
+14. verify the actual exact-head CI, protected-branch checks, security/ACL invariants and relevant tests. Independent INDIE/Codex/ChatGPT review is optional **only with a fresh explicit Founder instruction** for its named issue/PR/scope; PAP-507 and older mandatory-review policy are frozen, not automatic requirements;
+15. follow current PAP-1051/PAP-1053 guarded PR → current-main → Staging delivery. Unsafe or sensitive changes require the exact repository admission and authorized exception; green CI alone is not merge authorization;
+16. conduct a separate authorized manual Production preflight/release under PAP-1054 when Production is explicitly in scope.
 
-Green CI is necessary validation evidence but does not replace INDIE when `INDIE_REQUIRED`. An `INDIE_WAIVED` classification waives only the review round, not CI or any other merge/release/Production gate. Merge to `main` does not imply `PROD_READY`.
-
-PLT-MERGE / merge-governance owns the post-builder transition. Builders stop at `DEV_HANDOFF_READY`; only exact-head CI + satisfied review disposition (one INDIE PASS with P0=0/P1=0 when required, or durable `INDIE_WAIVED` evidence) + clean freshness + mergeable exact PR context may become `MERGE_READY`. Merge execution must bind the exact expected head SHA. Codex is reviewer-only when INDIE is required; Production authority comes only from the current Jira release Job + PAP-185/applicable Directives; no release tool or safety profile grants it.
+Use GitHub's actual protected-main admission and verified exact SHA for merge/ship actions; do not invent PLT-MERGE, FC/RC, INDIE, review-claim, `DEV_HANDOFF_READY` or `MERGE_READY` semantic gates from historical docs. Production remains manual only; a passing build, merged PR or successful Staging CD never grants Production permission. Codex and GPT must not bypass permissions, override another active writer, or mutate production data/secrets/destructive state without exact authority.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
