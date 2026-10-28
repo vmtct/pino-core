@@ -1,4 +1,5 @@
 import type { FounderActorContext } from "../../app/request-context";
+import {dispatchFounderStaffRate} from "./founder-staff-rate";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
 import { FounderWishReleasePhaseService, type WishReleaseRole } from "../../modules/wish/application/founder-wish-release-phase-service";
@@ -30,6 +31,8 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
+    const founderRate=await dispatchFounderStaffRate(env,request,actor,context);
+    if(founderRate)return founderRate;
     const aiData=new AiDataChangeSetService(env.DB),aiSnapshot=new AiDataSnapshotService(env.DB);
     if(method==="POST"&&path==="ai/read"){
       exactKeys(body,["operation","resource","id","fields","filters","sort","limit","cursor","include","centerId"]);
