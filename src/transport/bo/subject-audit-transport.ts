@@ -2,6 +2,7 @@ import type { AccessService } from "../../modules/access-control/application/acc
 import type { AccessPrincipal, AccessResourceContext } from "../../modules/access-control/domain/types";
 import { RunningClassService } from "../../modules/delivery/application/running-class-service";
 import { StudentProfileService } from "../../modules/identity/application/student-profile-service";
+import { SubscriptionService } from "../../modules/membership/application/subscription-service";
 import { auditInput, scopeUnresolved, SubjectAuditReader } from "../../platform/audit/subject-audit-reader";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -16,12 +17,12 @@ export async function dispatchSubjectAudit(env: Env, access: AccessService, prin
   // Caller-selected resource/Center cannot widen this resource-derived scope.
   if (request.resource) invalidResource();
   const subjectId = parseCanonicalId(input.subject_id);
-  const permission = input.subject_type === "student_profile" ? "student.profile.view" : "delivery.schedule.view";
+  const permission = input.subject_type === "student_profile" ? "student.profile.view" : input.subject_type === "subscription" ? "membership.subscription.view" : "delivery.schedule.view";
   // Only canonical GLOBAL/CENTER intersections have proved historical scope.
   // A separate PATH/Class grant must not bypass this Center read boundary.
   const globalScope = await access.getAuthorizedBoFeatureCenterScope(principal, permission);
   let resource: AccessResourceContext = {}, version: number, scopeCenter: string | null = null;
-  const classes = new RunningClassService(env.DB), students = new StudentProfileService(env.DB);
+  const classes = new RunningClassService(env.DB), students = new StudentProfileService(env.DB), subscriptions = new SubscriptionService(env.DB);
   if (input.subject_type === "running_class") {
     const current = await classes.get(parseCanonicalId<"running_class">(subjectId));
     if (!current) denied();
@@ -29,6 +30,15 @@ export async function dispatchSubjectAudit(env: Env, access: AccessService, prin
     resource = { centerId: current.centerId, pathId: current.pathProgramId, runningClassId: current.id };
     version = current.version;
     if (!globalScope.global) scopeCenter = current.centerId;
+  } else if (input.subject_type === "subscription") {
+    // Historical subscription audit events have no immutable Center provenance.
+    // Until Core owns such provenance, authorize GLOBAL BO and membership read only.
+    // PATH/CENTER/RunningClass grants cannot infer a historical Center via enrollment.
+    if (!globalScope.global) denied();
+    const current = await subscriptions.get(parseCanonicalId<"subscription">(subjectId));
+    if (!current) denied();
+    resource = { pathId: current.pathProgramId };
+    version = current.version;
   } else {
     // Student profile audit has no immutable Center provenance. Enrollment in a
     // Center is NOT authority to read a Student's global historical profile.
@@ -50,8 +60,12 @@ export async function dispatchSubjectAudit(env: Env, access: AccessService, prin
   if (globalScope.global && !latestScope.global) denied();
   if (!latestScope.global && (!resource.centerId || !latestScope.centerIds.includes(resource.centerId))) denied();
   const latest = input.subject_type === "running_class"
-    ? await classes.get(parseCanonicalId<"running_class">(subjectId)) : await students.get(parseCanonicalId<"student_profile">(subjectId));
+    ? await classes.get(parseCanonicalId<"running_class">(subjectId))
+    : input.subject_type === "subscription"
+      ? await subscriptions.get(parseCanonicalId<"subscription">(subjectId))
+      : await students.get(parseCanonicalId<"student_profile">(subjectId));
   if (!latest || latest.version !== version) scopeUnresolved();
+  if (input.subject_type === "subscription" && (!latestScope.global || !("pathProgramId" in latest) || latest.pathProgramId !== resource.pathId)) scopeUnresolved();
   return { status: 200, body: { data: page } };
 }
 function denied(): never { throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Audit history is not permitted", category: "forbidden", httpStatus: 403 }); }

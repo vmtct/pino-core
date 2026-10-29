@@ -2,7 +2,7 @@ import { DomainError } from "../errors/domain-error";
 import { ErrorCode } from "../errors/error-codes";
 import { isCanonicalId } from "../ids/canonical-id";
 
-export type AuditSubjectType = "student_profile" | "running_class";
+export type AuditSubjectType = "student_profile" | "running_class" | "subscription";
 export interface SubjectAuditQuery {
   subject_type: AuditSubjectType;
   subject_id: string;
@@ -20,12 +20,17 @@ const ACTIONS: Readonly<Record<string, string>> = {
   "identity.student_updated": "Cập nhật học viên",
   "delivery.running_class_created": "Tạo lớp học",
   "delivery.running_class_updated": "Cập nhật lớp học",
+  "membership.subscription_created": "Tạo Subscription",
+  "membership.subscription_activated": "Kích hoạt Subscription",
+  "membership.subscription_superseded": "Thay thế Subscription",
+  "membership.subscription_completed": "Hoàn tất Subscription",
+  "membership.subscription_cancelled": "Huỷ Subscription",
 };
 export function auditInput(value: unknown): SubjectAuditQuery {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   const body = value as Record<string, unknown>;
   if (Object.keys(body).some(key => !["subject_type", "subject_id", "query", "limit", "cursor"].includes(key))) invalid();
-  if (body.subject_type !== "student_profile" && body.subject_type !== "running_class") invalid();
+  if (body.subject_type !== "student_profile" && body.subject_type !== "running_class" && body.subject_type !== "subscription") invalid();
   if (typeof body.subject_id !== "string" || !isCanonicalId(body.subject_id)) invalid();
   const query = body.query ?? "", limit = body.limit ?? 50, cursor = body.cursor ?? null;
   if (typeof query !== "string" || query.length > 120 || [...query].some(c => c.charCodeAt(0) < 32)) invalid();

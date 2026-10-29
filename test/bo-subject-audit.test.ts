@@ -184,7 +184,7 @@ async function runningClass(centerId: CanonicalId<"center">) {
 async function event(type: string, id: string, payload: unknown, time = at, environment = "development") {
   const eventId = createCanonicalId();
   await db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,'user',?,?,?,?, 'succeeded',?,?,1)")
-    .bind(eventId, time, createCanonicalId(), founder.userId, type === "student_profile" ? "identity.student_updated" : "delivery.running_class_updated", type, id, environment, JSON.stringify(payload)).run();
+    .bind(eventId, time, createCanonicalId(), founder.userId, type === "student_profile" ? "identity.student_updated" : type === "subscription" ? "membership.subscription_created" : "delivery.running_class_updated", type, id, environment, JSON.stringify(payload)).run();
   return eventId;
 }
 async function user(permissionKeys: string[], scopeType: AccessScopeType = "GLOBAL", scopeId: CanonicalId | null = null): Promise<AccessPrincipal> {
@@ -193,6 +193,88 @@ async function user(permissionKeys: string[], scopeType: AccessScopeType = "GLOB
   const roleId = await access.createRole(createRequestContext("development"), founder, { roleKey: "audit-" + id.slice(-12), displayName: "Audit actor", permissionKeys });
   await access.assignRole(createRequestContext("development"), founder, { userId: id, roleId, scopeType, scopeId });
   return { userId: id, staffMemberId: null, externalProvider: "local_password", externalSubject: id, email: "actor@pino.invalid" };
+}
+
+describe("PAP-1139 Subscription subject audit (GLOBAL-only historical provenance v1)", () => {
+  it("requires both GLOBAL BO and membership read, denies Center/Path/class-only grants", async () => {
+    const { id, path } = await auditedSubscription();
+    await event("subscription", id, { email: "hidden@example.invalid", secret: "not-for-bo" });
+    const global = await user(["team.bo.access", "membership.subscription.view"]);
+    const centerOnly = await user(["team.bo.access", "membership.subscription.view"], "CENTER", centerA);
+    const pathOnly = await user(["team.bo.access", "membership.subscription.view"], "PATH", path);
+    const boOnly = await user(["team.bo.access"]);
+    const memberOnly = await user(["membership.subscription.view"]);
+    expect((await call(global, "subscription", id)).status).toBe(200);
+    for (const actor of [centerOnly, pathOnly, boOnly, memberOnly]) {
+      const denied = await call(actor, "subscription", id);
+      expect(denied.status).toBe(403);
+      expect(JSON.stringify(denied.body)).not.toContain("hidden@example.invalid");
+    }
+    const spoof = await executeBoAccessAsPrincipal(testEnv, {
+      method: "GET", path: "audit/subject",
+      resource: { centerId: centerA }, body: input("subscription", id),
+    }, global);
+    expect(spoof.status).toBe(400);
+  });
+  it("isolates the actual Subscription subject and provides only redacted action labels", async () => {
+    const { id } = await auditedSubscription(), { id: other } = await auditedSubscription();
+    const own = await event("subscription", id, { email: "hidden@example.invalid", actor: founder.userId, before: "sensitive-before" });
+    await event("subscription", other, { email: "different@example.invalid" });
+    await event("student_profile", id, { secret: "cross-type" });
+    await event("subscription", id, { secret: "production-event" }, at, "production");
+    const actor = await user(["team.bo.access", "membership.subscription.view"]);
+    const page = data(await call(actor, "subscription", id));
+    expect(page.events.map(e => e.id)).toEqual([own]);
+    const text = JSON.stringify(page);
+    expect(text).toContain("Tạo Subscription");
+    for (const privateValue of ["hidden@example.invalid", "sensitive-before", founder.userId, "different@example.invalid", "production-event"]) expect(text).not.toContain(privateValue);
+  });
+  it("rejects cross-subscription/actor cursor replay, tampering, and invalid subjects", async () => {
+    const { id } = await auditedSubscription(), { id: other } = await auditedSubscription();
+    const actor = await user(["team.bo.access", "membership.subscription.view"]);
+    const secondActor = await user(["team.bo.access", "membership.subscription.view"]);
+    await event("subscription", id, {}); await event("subscription", id, {});
+    const first = data(await call(actor, "subscription", id, { limit: 1 }));
+    expect(first.nextCursor).not.toBeNull();
+    const token = first.nextCursor!;
+    for (const result of [
+      await call(actor, "subscription", other, { cursor: token }),
+      await call(secondActor, "subscription", id, { cursor: token }),
+      await call(actor, "subscription", id, { cursor: token.slice(0, -1) + "!" }),
+      await call(actor, "subscription", id, { limit: 0 }),
+    ]) expect(result.status).toBe(400);
+    expect((await call(actor, "subscription", id, { cursor: token })).status).toBe(200);
+    expect((await call(actor, "subscription", createCanonicalId())).status).toBe(403);
+  });
+  it("blocks release on subscription version change or revoked grant during read", async () => {
+    const { id } = await auditedSubscription();
+    const actor = await user(["team.bo.access", "membership.subscription.view"]);
+    await event("subscription", id, {});
+    const auditReader = new SubjectAuditReader(db, testEnv.STAFF_PASSWORD_PEPPER, env.APP_ENV);
+    const original = auditReader.page.bind(auditReader);
+    const versionSpy = vi.spyOn(SubjectAuditReader.prototype, "page").mockImplementationOnce(async function (this: SubjectAuditReader, ...args) {
+      const page = await original(...args);
+      await db.prepare("UPDATE subscriptions SET version=version+1 WHERE id=?").bind(id).run();
+      return page;
+    });
+    try { expect((await call(actor, "subscription", id)).status).toBe(409); } finally { versionSpy.mockRestore(); }
+    const role = await db.prepare("SELECT id FROM access_role_assignments WHERE user_id=? AND scope_type='GLOBAL'").bind(actor.userId).first<{id: string}>();
+    const revokeSpy = vi.spyOn(SubjectAuditReader.prototype, "page").mockImplementationOnce(async function (this: SubjectAuditReader, ...args) {
+      const page = await original(...args);
+      await access.removeRoleAssignment(createRequestContext("development"), founder, parseCanonicalId<"access_role_assignment">(role!.id));
+      return page;
+    });
+    try { expect((await call(actor, "subscription", id)).status).toBe(403); } finally { revokeSpy.mockRestore(); }
+  });
+});
+
+async function auditedSubscription() {
+  const id = createCanonicalId<"subscription">(), path = createCanonicalId<"path_program">();
+  await db.batch([
+    db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)").bind(path, path, "Audit Subscription path", at, at),
+    db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_ends_on,weekly_session_commitment,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,1,?,?,1)").bind(id, student, path, "2026-10-28", "2027-01-20", at, at),
+  ]);
+  return {id, path};
 }
 
 describe("audit input boundary", () => {
