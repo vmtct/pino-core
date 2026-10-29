@@ -9,6 +9,9 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 const MODULE_FIELDS = {
   "students": { readPermission: "student.profile.view", columns: ["id", "name", "birth", "paths", "learning", "member", "attention"] },
   "classes": { readPermission: "delivery.schedule.view", columns: ["id", "class", "program", "pattern", "capacity", "status"] },
+  // PAP-1033: organization-wide Subscription View metadata; the route requires an explicit GLOBAL read grant.
+  // These are display/selection fields only, never entity values or a replacement for Core query authorization.
+  "subscriptions": { readPermission: "membership.subscription.view", columns: ["id", "pathDisplayName", "studentDisplayName", "lifecycle", "weeklyCommitment", "serviceStartsOn", "contractualEndsOn", "effectiveAvailableUnits", "finalAmountMinor"] },
   "staff": { readPermission: "staff.record.view", columns: ["id", "name", "status", "center", "role", "email", "start", "tags"] },
   "training-library": { readPermission: "workforce.training.view", columns: ["id", "name", "code", "role", "status", "level", "tags", "updatedAt"] },
   "training-register": { readPermission: "workforce.training.view", columns: ["id", "staff", "training", "status", "completedAt", "registeredAt"] },
@@ -40,7 +43,7 @@ export type PublicViewConfig = {
 // PAP-1107: protected display Identity, independent of the legacy record-id key.
 // Keep this declaration with the module field allowlist; clients cannot supply it.
 const MODULE_IDENTITY = {
-  students: "name", classes: "class", staff: "name", "training-library": "name",
+  students: "name", classes: "class", subscriptions: "pathDisplayName", staff: "name", "training-library": "name",
   "training-register": "staff", audit: "actor", world: "name", effects: "name", "web-cms": "name",
 } as const satisfies { [K in PublicViewModuleKey]: (typeof MODULE_FIELDS)[K]["columns"][number] };
 const OPERATORS = new Set(["contains","not_contains","is","is_not","empty","not_empty",
