@@ -12,7 +12,7 @@ import { DomainError } from "../src/platform/errors/domain-error";
 const db=env.DB,ctx=()=>createRequestContext("development");
 let founder:Awaited<ReturnType<typeof principal>>;
 const png=new Uint8Array([137,80,78,71,13,10,26,10]).buffer;
-beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,ctx(),"pap1119-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());founder=await principal(boot.founderUserId,"pap1119-founder@pino.invalid");});
+beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,ctx(),"pap1119-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());founder=principal(boot.founderUserId,"pap1119-founder@pino.invalid");});
 describe("PNR-ITEM/V1",()=>{
   it("replays migration 0147 into the D1 test database without legacy catalog coupling",async()=>{
     const tables=await db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('pinoria_items','pinoria_item_revisions','pinoria_item_command_receipts') ORDER BY name`).all<{name:string}>();
