@@ -33,6 +33,29 @@ describe("PNR-ITEM/V1",()=>{
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? ORDER BY occurred_at,id`).bind(item.id).all<{action:string}>();expect(audits.results.map(x=>x.action)).toEqual(expect.arrayContaining(["PINORIA_ITEM_CREATED","PINORIA_ITEM_PUBLISHED","PINORIA_ITEM_UNPUBLISHED"]));
     const columns=await db.prepare(`PRAGMA table_info(pinoria_items)`).all<{name:string}>();expect(columns.results.map(x=>x.name)).not.toContain("z_index");
   });
+  it("refuses publication when an uploaded R2 asset has disappeared",async()=>{
+    const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1119-upload-removed",body:{fileName:"removed.png",mimeType:"image/png",bytes:png}});
+    expect(upload.status).toBe(201);
+    const asset=(upload.body as {data:{key:string;mimeType:string;byteSize:number;sha256:string}}).data;
+    const draft=await call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap1119-create-removed",body:{key:"pap1119-item-removed",displayName:"Removed asset",type:"WEARABLE",slot:"HAIR",asset,positionX:0,positionY:0,scale:1,rotationDegrees:null}});
+    expect(draft.status).toBe(201);
+    const item=(draft.body as {data:{id:string}}).data;
+    await env.MEDIA.delete(asset.key);
+    const denied=await call(founder,{method:"POST",path:"pinoria/items/"+item.id+"/publish",idempotencyKey:"pap1119-publish-removed",body:{expectedRevision:1}});
+    expect(denied.status).toBe(400);
+    expect((await call(founder,{method:"GET",path:"pinoria/items/"+item.id})).body).toMatchObject({data:{status:"DRAFT",revision:1}});
+  });
+  it("namespaces upload idempotency by authenticated actor",async()=>{
+    const userId=createCanonicalId<"access_user">(),email="pap1119-actor-"+userId.slice(-8)+"@pino.invalid",at=new Date().toISOString();
+    await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+    const access=new AccessService(db);
+    const roleId=await access.createRole(ctx(),founder,{roleKey:"pap1119-item-"+userId.slice(-8),displayName:"Item test actor",permissionKeys:["pinoria.item.view","pinoria.item.manage"]});
+    await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
+    const request={method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1119-shared-upload-key",body:{fileName:"same.png",mimeType:"image/png",bytes:png}};
+    const first=await call(founder,request),second=await call(principal(userId,email),request);
+    expect(first.status).toBe(201);expect(second.status).toBe(201);
+    expect((first.body as {data:{key:string}}).data.key).not.toBe((second.body as {data:{key:string}}).data.key);
+  });
   it("denies BO entry-only users and rejects invalid asset provenance",async()=>{
     const userId=createCanonicalId<"access_user">(),email=`pap1119-denied-${userId.slice(-8)}@pino.invalid`,at=new Date().toISOString();
     await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId,at,at).run();
