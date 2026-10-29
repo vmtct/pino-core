@@ -18,6 +18,13 @@ let policyCommandSequence=0;
 beforeAll(async()=>{const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"f1b1-founder@pino.invalid");await ensurePermissionRegistry(db,createRequestContext("development"));access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"f1b1-founder",email:bootstrap.normalizedEmail};centerA=await seedCenter("f1b1-a");centerB=await seedCenter("f1b1-b");});
 
 describe("F1B1 private BO learner/delivery control plane",()=>{
+  it("PAP-1183 fails closed when Student and Subscription grants have disjoint Centers",async()=>{
+    const actor=await user("pap1183-disjoint",["team.bo.access","student.profile.view"],"CENTER",centerA);
+    const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`pap1183-sub-${actor.userId.slice(-8)}`,displayName:"PAP1183 other Center",permissionKeys:["membership.subscription.view"]});
+    await access.assignRole(createRequestContext("development"),founder,{userId:actor.userId,roleId,scopeType:"CENTER",scopeId:centerB});
+    expect((await call(actor,{method:"GET",path:"learners"})).status).toBe(403);
+    expect((await call(actor,{method:"GET",path:"subscriptions"})).status).toBe(403);
+  });
   it("keeps Center reference data read-only and permission bounded",async()=>{const reader=await user("center-reader",["team.bo.access","bo.operations.view"]),entryOnly=await user("center-entry",["team.bo.access"]),listed=await call(reader,{method:"GET",path:"centers"});expect(listed.status).toBe(200);expect(data<Array<{id:string}>>(listed).some(center=>center.id===centerA)).toBe(true);expect(await call(reader,{method:"GET",path:`centers/${centerA}`})).toMatchObject({status:200,body:{data:{id:centerA}}});expect((await call(entryOnly,{method:"GET",path:"centers"})).status).toBe(403);expect((await call(reader,{method:"POST",path:"centers",body:{centerKey:"forbidden"}})).status).toBe(404);});
 
   it("allows a CENTER-scoped BO Manager to list only assigned Centers without granting global BO operations",async()=>{
