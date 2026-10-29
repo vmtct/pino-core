@@ -11,7 +11,7 @@ const MODULE_FIELDS = {
   "classes": { readPermission: "delivery.schedule.view", columns: ["id", "class", "program", "pattern", "capacity", "status"] },
   // PAP-1033: organization-wide Subscription View metadata; the route requires an explicit GLOBAL read grant.
   // These are display/selection fields only, never entity values or a replacement for Core query authorization.
-  "subscriptions": { readPermission: "membership.subscription.view", columns: ["id", "pathDisplayName", "studentDisplayName", "lifecycle", "weeklyCommitment", "serviceStartsOn", "contractualEndsOn", "effectiveAvailableUnits", "finalAmountMinor"] },
+  "subscriptions": { readPermission: "membership.subscription.view", columns: ["id", "pathDisplayName", "pathProgramId", "studentDisplayName", "lifecycle", "weeklyCommitment", "serviceStartsOn", "contractualEndsOn", "effectiveAvailableUnits", "finalAmountMinor"] },
   "staff": { readPermission: "staff.record.view", columns: ["id", "name", "status", "center", "role", "email", "start", "tags"] },
   "training-library": { readPermission: "workforce.training.view", columns: ["id", "name", "code", "role", "status", "level", "tags", "updatedAt"] },
   "training-register": { readPermission: "workforce.training.view", columns: ["id", "staff", "training", "status", "completedAt", "registeredAt"] },
