@@ -15,6 +15,12 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "f147d7a8aeb68cf9a601ccfd2fd0cfc290853e987988a218b906e3e7d8fcb11e",
     previousHead: "0142_student_center_affiliations.sql",
   }),
+  // PAP-1111: explicit, exact-byte admission for a narrow ACTIVE note update.
+  // Keep DROP TRIGGER outside the general additive-only admission list.
+  "0146_workforce_shift_note_only_edit.sql": Object.freeze({
+    sha256: "addbbc5c1a12fe6ae36b4f5958254bee29677a5728c264faaac9a10a98ca4c99",
+    previousHead: "0145_optional_workforce_shift_assignment_note.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
