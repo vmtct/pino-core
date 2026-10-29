@@ -272,6 +272,17 @@ async function executePlanningWithPrincipal(
       return { status: 201, body: { data: assignment }, requestId: context.requestId };
     }
 
+    if (path === "assignment/note" && method === "POST") {
+      if (input.note !== null && typeof input.note !== "string") invalid("Note ca làm must be a string or null");
+      const assignment = await shifts.updateAssignmentNote(
+        context, principal,
+        parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)),
+        stringField(input.expectedUpdatedAt),
+        input.note, await replayEvidence(request, input),
+      );
+      return {status:200, body:{data:assignment}, requestId:context.requestId};
+    }
+
     if (path === "assignment/cancel" && method === "POST") {
       const replay = await replayEvidence(request, input);
       const assignment = await shifts.cancelAssignment(
