@@ -111,3 +111,34 @@ test("PAP-1162 never permits unrelated destructive migration after 0147",()=>{
   const sources={...walkinPrior,[walkinName]:walkinSql,"0148_unapproved.sql":"DROP TABLE parent_users;"};
   assert.throws(()=>run(sources,walkinLedger),/requires explicit migration admission/);
 });
+
+// PAP-1175: exact-byte Pinoria Item structural migration after D1 clone rehearsal.
+const itemMigrationName = "0148_pinoria_items_v1.sql";
+const itemMigrationSql = readFileSync(new URL("../migrations/" + itemMigrationName, import.meta.url), "utf8");
+const itemPrior = {...files, "0147_open_studio_walkin_passes.sql":"CREATE TABLE prior_walkin(id TEXT PRIMARY KEY);"};
+const itemLedger = Object.keys(itemPrior);
+
+test("PAP-1175 admits exact 0148 only when ledger ends at 0147",()=>{
+  const result=run({...itemPrior,[itemMigrationName]:itemMigrationSql},itemLedger);
+  assert.deepEqual(result.pending,[itemMigrationName]);
+  assert.equal(result.result,"PASS");
+});
+
+test("PAP-1175 denies byte drift in Item structural migration",()=>{
+  assert.throws(()=>run({...itemPrior,[itemMigrationName]:itemMigrationSql+"\n-- altered"},itemLedger),/requires explicit migration admission/);
+});
+
+test("PAP-1175 denies Item structural migration without 0147 prior head",()=>{
+  const wrong={...files,"0146_workforce_shift_note_only_edit.sql":"CREATE TABLE note(id TEXT);"};
+  assert.throws(()=>run({...wrong,[itemMigrationName]:itemMigrationSql},Object.keys(wrong)),/requires explicit migration admission/);
+});
+
+test("PAP-1175 admission never permits an unrelated destructive migration",()=>{
+  const sources={...itemPrior,[itemMigrationName]:itemMigrationSql,"0149_bad.sql":"DROP TABLE access_users;"};
+  assert.throws(()=>run(sources,itemLedger),/requires explicit migration admission/);
+});
+
+test("PAP-1175 rejects renamed copy of exact Item migration",()=>{
+  const sources={...itemPrior,"0148_different.sql":itemMigrationSql};
+  assert.throws(()=>run(sources,itemLedger),/requires explicit migration admission/);
+});
