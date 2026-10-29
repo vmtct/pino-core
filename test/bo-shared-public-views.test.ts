@@ -61,7 +61,7 @@ describe("PAP-886 shared public view persistence",()=>{
   });
 
   it("persists and versions Subscription view metadata in one GLOBAL module namespace", async () => {
-    const subscriptionColumns=["id","pathDisplayName","studentDisplayName","lifecycle","weeklyCommitment","serviceStartsOn","contractualEndsOn","effectiveAvailableUnits","finalAmountMinor"];
+    const subscriptionColumns=["id","pathDisplayName","pathProgramId","studentDisplayName","lifecycle","weeklyCommitment","serviceStartsOn","contractualEndsOn","effectiveAvailableUnits","finalAmountMinor"];
     const subscriptionConfig={...basic,columns:{
       order:subscriptionColumns,visible:subscriptionColumns,frozenThrough:"studentDisplayName",
     }};
