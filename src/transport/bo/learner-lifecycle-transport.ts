@@ -60,7 +60,9 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const auditAuthorized=await canAuthorize(access,principal,"access.audit.view",{});
     const detail=await new ParentDetailReadService(db).detail({parentId,centerIds,auditAuthorized});
     if(!detail)throw new DomainError({code:ErrorCode.NotFound,message:"Parent detail was not found in authorized scope",category:"not_found",httpStatus:404});
-    return ok(detail);
+    // Only Core, after all three Center permissions and the actual scoped D1 query,
+    // can attest the selected Center. No Team/BO client-generated scope receipt.
+    return ok({...detail,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
   }
   if(method==="GET"&&path.split("?")[0]==="identity/parents/directory"){
     // Core BO requests carry the URL query string in request.path, not request.body.
@@ -84,11 +86,14 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const centerIds=granted.global?studentCenters:studentCenters===null?granted.centerIds:studentCenters.filter(centerId=>granted.centerIds.includes(centerId));
     if(centerIds!==null&&centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent Directory Center scope is not authorized",category:"forbidden",httpStatus:403});
     await requireScopedFeatureCenters(access,principal,"identity.parent_directory.view",centerIds);
-    return ok(await new ParentDirectoryReadService(db).directory({
+    const page=await new ParentDirectoryReadService(db).directory({
       limit:pageValue("limit",100,1,100),
       offset:pageValue("offset",0,0,10000),
       centerIds
-    }));
+    });
+    // A Core-attested scope receipt is not a browser assertion: Core attaches this only
+    // after verifying the effective Center and applying it to the directory SQL.
+    return ok({...page,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
   }
   if(method==="GET"&&path==="identity/parents"){await authorize(access,principal,"student.profile.manage",{});return ok(await parents.searchActive(typeof body.query==="string"?body.query:"",body.limit===undefined?20:integerRange(body.limit,1,25)));}
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
