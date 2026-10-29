@@ -88,3 +88,26 @@ test("PAP-1111 admitted 0146 never admits unrelated structural changes",()=>{
   const sources={...noteBefore,[noteMigrationName]:noteMigrationSql,"0147_bad.sql":"DROP TRIGGER access_permissions_guard;"};
   assert.throws(()=>run(sources,noteLedger),/requires explicit migration admission/);
 });
+
+// PAP-1162: one-use walk-in Pass admission after actual staging D1 clone rehearsal.
+const walkinName = "0147_open_studio_walkin_passes.sql";
+const walkinSql = readFileSync(new URL("../migrations/" + walkinName, import.meta.url), "utf8");
+const walkinPrior = {...files, "0146_workforce_shift_note_only_edit.sql":"CREATE TABLE note_registry(id TEXT PRIMARY KEY);"};
+const walkinLedger = Object.keys(walkinPrior);
+
+test("PAP-1162 admits exact 0147 only after 0146 ledger head",()=>{
+  const result=run({...walkinPrior,[walkinName]:walkinSql},walkinLedger);
+  assert.deepEqual(result.pending,[walkinName]);
+  assert.equal(result.result,"PASS");
+});
+test("PAP-1162 fails closed on any 0147 SQL-byte drift",()=>{
+  assert.throws(()=>run({...walkinPrior,[walkinName]:walkinSql+"\n-- unauthorized drift"},walkinLedger),/requires explicit migration admission/);
+});
+test("PAP-1162 rejects 0147 when D1 ledger head is not 0146",()=>{
+  const wrong={...files,"0145_optional_workforce_shift_assignment_note.sql":"CREATE TABLE prior(id TEXT);"};
+  assert.throws(()=>run({...wrong,[walkinName]:walkinSql},Object.keys(wrong)),/requires explicit migration admission/);
+});
+test("PAP-1162 never permits unrelated destructive migration after 0147",()=>{
+  const sources={...walkinPrior,[walkinName]:walkinSql,"0148_unapproved.sql":"DROP TABLE parent_users;"};
+  assert.throws(()=>run(sources,walkinLedger),/requires explicit migration admission/);
+});

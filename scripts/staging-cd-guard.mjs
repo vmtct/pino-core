@@ -21,6 +21,13 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "addbbc5c1a12fe6ae36b4f5958254bee29677a5728c264faaac9a10a98ca4c99",
     previousHead: "0145_optional_workforce_shift_assignment_note.sql",
   }),
+  // PAP-1162: exact clone-rehearsed Open Studio one-use Pass migration.
+  // Staging clone from D1 bookmark 0000043a-00000000-00005113-4972cacfdb669006fc8936de58149648.
+  // Ledger head 0146; foreign keys clean and protected counts unchanged after rehearsal.
+  "0147_open_studio_walkin_passes.sql": Object.freeze({
+    sha256: "4d4149f1befc97addf208eb63458276d072fdc3f1925bde7d0a39d87c841302d",
+    previousHead: "0146_workforce_shift_note_only_edit.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
