@@ -60,6 +60,27 @@ describe("PAP-886 shared public view persistence",()=>{
     expect(audit.results.length).toBe(1);
   });
 
+  it("persists and versions Subscription view metadata in one GLOBAL module namespace", async () => {
+    const subscriptionColumns=["id","pathDisplayName","studentDisplayName","lifecycle","weeklyCommitment","serviceStartsOn","contractualEndsOn","effectiveAvailableUnits","finalAmountMinor"];
+    const subscriptionConfig={...basic,columns:{
+      order:subscriptionColumns,visible:subscriptionColumns,frozenThrough:"studentDisplayName",
+    }};
+    const created=await service.create("subscriptions",actor,{name:"PINO All Subscriptions",config:subscriptionConfig});
+    expect(created.moduleKey).toBe("subscriptions");
+    expect(created.version).toBe(1);
+    expect(created.config.columns.frozenThrough).toBe("studentDisplayName");
+    expect(await service.list("staff")).toEqual([]);
+    expect((await service.list("subscriptions"))[0]?.id).toBe(created.id);
+    const updated=await service.update("subscriptions",created.id,actor,{expectedVersion:1,
+      config:{...subscriptionConfig,search:"Piano"},
+    });
+    expect(updated.version).toBe(2);
+    await expect(service.update("subscriptions",created.id,actor,{expectedVersion:1,
+      config:{...subscriptionConfig,search:"stale"},
+    })).rejects.toMatchObject({httpStatus:409});
+    expect((await service.list("subscriptions"))[0]?.config.search).toBe("Piano");
+  });
+
   it("isolates module namespaces, rejects absent module and malformed field configs",async()=>{
     await service.create("staff",actor,{name:"Staff",config:basic});
     expect(await service.list("audit")).toEqual([]);
