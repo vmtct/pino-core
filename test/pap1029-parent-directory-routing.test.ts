@@ -45,6 +45,25 @@ const execute = (s: ReturnType<typeof stub>, request: BoAccessRequest) =>
   dispatchLearnerLifecycleTransport(s.env, s.context, s.access, s.principal, request);
 
 describe("PAP-1029 Parent Directory actual BO transport path", () => {
+  it("PAP-1177 emits a Core-attested Center receipt only after scoped read succeeds", async () => {
+    const center = createCanonicalId<"center">();
+    const s = stub();
+    const result = await execute(s, { method: "GET", path: "identity/parents/directory", resource: { centerId: center }, body: { limit: 25, offset: 0 } });
+    expect(result?.status).toBe(200);
+    expect(result?.body).toMatchObject({ data: { scopeCenterId: center, limit: 25, offset: 0 } });
+    expect(s.calls.every(call => call.params.includes(center))).toBe(true);
+    expect(JSON.stringify(result)).not.toContain("+84901234567");
+    const unscoped = await execute(stub(), { method: "GET", path: "identity/parents/directory" });
+    expect((unscoped?.body as {data: Record<string, unknown>}).data).not.toHaveProperty("scopeCenterId");
+
+    const denied = stub();
+    denied.access.authorize = (_principal, permission, resource) => {
+      if (permission === "identity.parent_directory.view" && resource.centerId === center) return Promise.reject(new Error("403 Parent Center denied"));
+      return Promise.resolve();
+    };
+    await expect(execute(denied, { method: "GET", path: "identity/parents/directory", resource: { centerId: center } })).rejects.toThrow(/Parent Center denied/);
+    expect(denied.calls).toHaveLength(0);
+  });
   it("dispatches URL query pagination and returns strictly masked data", async () => {
     const s = stub();
     const result = await execute(s, { method: "GET", path: "identity/parents/directory?limit=25&offset=2" });
