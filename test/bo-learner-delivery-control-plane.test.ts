@@ -20,6 +20,17 @@ beforeAll(async()=>{const bootstrap=await ensureFounderBootstrap(db,createReques
 describe("F1B1 private BO learner/delivery control plane",()=>{
   it("keeps Center reference data read-only and permission bounded",async()=>{const reader=await user("center-reader",["team.bo.access","bo.operations.view"]),entryOnly=await user("center-entry",["team.bo.access"]),listed=await call(reader,{method:"GET",path:"centers"});expect(listed.status).toBe(200);expect(data<Array<{id:string}>>(listed).some(center=>center.id===centerA)).toBe(true);expect(await call(reader,{method:"GET",path:`centers/${centerA}`})).toMatchObject({status:200,body:{data:{id:centerA}}});expect((await call(entryOnly,{method:"GET",path:"centers"})).status).toBe(403);expect((await call(reader,{method:"POST",path:"centers",body:{centerKey:"forbidden"}})).status).toBe(404);});
 
+  it("allows a CENTER-scoped BO Manager to list only assigned Centers without granting global BO operations",async()=>{
+    const reader=await user("pap1143-center-manager",["team.bo.access","payroll.period.view"],"CENTER",centerA);
+    const listed=await call(reader,{method:"GET",path:"centers"});
+    expect(listed.status).toBe(200);
+    expect(data<Array<{id:string}>>(listed).map(center=>center.id)).toEqual([centerA]);
+    expect(await call(reader,{method:"GET",path:"centers/"+centerA})).toMatchObject({status:200,body:{data:{id:centerA}}});
+    expect((await call(reader,{method:"GET",path:"centers/"+centerB})).status).toBe(403);
+    const globalWithoutDirectory=await user("pap1143-global-entry-only",["team.bo.access"]);
+    expect((await call(globalWithoutDirectory,{method:"GET",path:"centers"})).status).toBe(403);
+  });
+
   it("creates and publishes only registered typed Policy streams with protected idempotent commands",async()=>{
     const operator=await user("policy",["team.bo.access","learning.policy.manage"]),draftRequest=policyDraft("delivery","materialization.v1",{horizonDays:1}),delivery=await call(operator,draftRequest),replayedDraft=await call(operator,draftRequest);
     expect(delivery.status).toBe(201);expect(data<{versionId:string}>(replayedDraft).versionId).toBe(data<{versionId:string}>(delivery).versionId);
