@@ -61,3 +61,30 @@ test("PAP-1061 does not allow unrelated DROP TABLE with admitted 0143",()=>{
   const sources={...admittedPrefix,[structuralName]:structuralSql,"0144_bad.sql":"DROP TABLE access_users;"};
   assert.throws(()=>run(sources,admittedLedger),/requires explicit migration admission/);
 });
+
+// PAP-1111: 0146 is the only authorized structural operation following 0145.
+const noteMigrationName = "0146_workforce_shift_note_only_edit.sql";
+const noteMigrationSql = readFileSync(new URL("../migrations/" + noteMigrationName, import.meta.url), "utf8");
+const noteBefore = {...files, "0145_optional_workforce_shift_assignment_note.sql":"ALTER TABLE workforce_shift_assignments ADD COLUMN note TEXT;"};
+const noteLedger = Object.keys(noteBefore);
+
+test("PAP-1111 admits only the exact 0146 migration immediately after 0145",()=>{
+  const result = run({...noteBefore,[noteMigrationName]:noteMigrationSql},noteLedger);
+  assert.deepEqual(result.pending,[noteMigrationName]);
+  assert.equal(result.result,"PASS");
+});
+
+test("PAP-1111 fails closed on any change to admitted 0146 SQL",()=>{
+  const sources={...noteBefore,[noteMigrationName]:noteMigrationSql+"\n-- mutation"};
+  assert.throws(()=>run(sources,noteLedger),/requires explicit migration admission/);
+});
+
+test("PAP-1111 denies 0146 without immediately preceding 0145",()=>{
+  const sources={...files,"0144_prior.sql":"CREATE TABLE prior(id TEXT);",[noteMigrationName]:noteMigrationSql};
+  assert.throws(()=>run(sources,Object.keys(sources).filter(x=>x!==noteMigrationName)),/requires explicit migration admission/);
+});
+
+test("PAP-1111 admitted 0146 never admits unrelated structural changes",()=>{
+  const sources={...noteBefore,[noteMigrationName]:noteMigrationSql,"0147_bad.sql":"DROP TRIGGER access_permissions_guard;"};
+  assert.throws(()=>run(sources,noteLedger),/requires explicit migration admission/);
+});
