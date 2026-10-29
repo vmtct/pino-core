@@ -59,9 +59,26 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   const parentPinMatch=/^identity\/parents\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
   if(method==="POST"&&parentPinMatch){if(Object.keys(body).length!==0)invalid("Parent PIN command body must be empty");await authorize(access,principal,"identity.parent_pin.manage",{});const service=new ParentPinService(db,requiredSecret(env.PARENT_PIN_PEPPER,"PARENT_PIN_PEPPER"));const parentUserId=id<"parent_user">(parentPinMatch[1]!);const result=parentPinMatch[2]==="issue-initial"?await service.issueInitialParentPin(context,parentUserId):await service.resetParentPin(context,parentUserId);return created({command:parentPinMatch[2]==="issue-initial"?"ISSUE_INITIAL_PARENT_PIN":"RESET_PARENT_PIN",temporaryPin:result.temporaryPin,expiresAt:result.expiresAt,credentialVersion:result.credentialVersion});}
 
-  if(method==="GET"&&path==="centers"){await authorize(access,principal,"bo.operations.view",{});return ok(await centers.listActiveCenters());}
+  if(method==="GET"&&path==="centers"){
+    // Center-scoped BO operators may discover only Centers already admitted by their BO role.
+    // GLOBAL BO access still requires the separate global operational-directory permission.
+    await access.authorizeSurfaceEntry(principal,"BO");
+    const scope=await access.getAuthorizedCenterScope(principal,"team.bo.access");
+    if(scope.global){
+      await access.authorize(principal,"bo.operations.view",{});
+      return ok(await centers.listActiveCenters());
+    }
+    const allowed=new Set(scope.centerIds);
+    return ok((await centers.listActiveCenters()).filter(center=>allowed.has(center.id)));
+  }
   const centerMatch=/^centers\/([0-9a-f-]{36})$/.exec(path);
-  if(method==="GET"&&centerMatch){await authorize(access,principal,"bo.operations.view",{});return ok(await required(await centers.getCenter(id<"center">(centerMatch[1]!)),"Center"));}
+  if(method==="GET"&&centerMatch){
+    const centerId=id<"center">(centerMatch[1]!);
+    await access.authorizeSurface(principal,"BO",{centerId});
+    const scope=await access.getAuthorizedCenterScope(principal,"team.bo.access");
+    if(scope.global)await access.authorize(principal,"bo.operations.view",{});
+    return ok(await required(await centers.getCenter(centerId),"Center"));
+  }
 
   const policyMatch=/^policies\/([^/]+)\/([^/]+)(?:\/(.*))?$/.exec(path);
   if(policyMatch){const registration=policyRegistry.require(policyMatch[1]!,policyMatch[2]!),definition=registration.definition,tail=policyMatch[3]??"",target=policyTarget(body),resource=target.type==="CENTER"?{centerId:target.id}:{},permission=target.type==="CENTER"&&registration.centerManagementPermission?registration.centerManagementPermission:registration.managementPermission;await authorize(access,principal,permission,resource);if(method==="GET"&&tail==="effective")return ok(target.type==="CENTER"&&definition.domain==="workforce"&&(definition.key==="AVAILABILITY_WINDOW_V1"||definition.key==="PLANNING_WINDOW_V1")?await policies.resolveWithGlobalFallback(definition,target.id,string(body.effectiveAt)):await policyQueries.resolve(definition,target,string(body.effectiveAt)));if(method==="GET"&&tail==="stream")return ok(await policyQueries.inspect(definition,target));if(method==="POST"&&tail==="versions"){const replay=await replayEvidence(request,body),result=await policyService.createDraft(context,principal,definition,target,{...replay,value:body.value,changeReason:string(body.changeReason),...(body.expectedRevision===undefined?{}:{expectedRevision:integer(body.expectedRevision,0)})});return created(result);}const publish=/^versions\/([0-9a-f-]{36})\/publish$/.exec(tail);if(method==="POST"&&publish){const replay=await replayEvidence(request,body);await policyService.publish(context,principal,definition,id<"policy_version">(publish[1]!),{...replay,effectiveFrom:string(body.effectiveFrom),expectedRevision:integer(body.expectedRevision,1)});return ok({published:true});}}
