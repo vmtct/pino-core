@@ -59,7 +59,17 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   const parentPinMatch=/^identity\/parents\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
   if(method==="POST"&&parentPinMatch){if(Object.keys(body).length!==0)invalid("Parent PIN command body must be empty");await authorize(access,principal,"identity.parent_pin.manage",{});const service=new ParentPinService(db,requiredSecret(env.PARENT_PIN_PEPPER,"PARENT_PIN_PEPPER"));const parentUserId=id<"parent_user">(parentPinMatch[1]!);const result=parentPinMatch[2]==="issue-initial"?await service.issueInitialParentPin(context,parentUserId):await service.resetParentPin(context,parentUserId);return created({command:parentPinMatch[2]==="issue-initial"?"ISSUE_INITIAL_PARENT_PIN":"RESET_PARENT_PIN",temporaryPin:result.temporaryPin,expiresAt:result.expiresAt,credentialVersion:result.credentialVersion});}
 
-  if(method==="GET"&&path==="centers"){await authorize(access,principal,"bo.operations.view",{});return ok(await centers.listActiveCenters());}
+  if(method==="GET"&&path==="centers"){
+    // PAP-1145: CENTER-scoped BO operators only discover Centers within their
+    // effective BO entitlement; never require (or silently grant) GLOBAL access.
+    const scope=await access.getAuthorizedCenterScope(principal,"team.bo.access");
+    if(scope.global){
+      await authorize(access,principal,"bo.operations.view",{});
+      return ok(await centers.listActiveCenters());
+    }
+    const allowed=new Set(scope.centerIds);
+    return ok((await centers.listActiveCenters()).filter(center=>allowed.has(center.id)));
+  }
   const centerMatch=/^centers\/([0-9a-f-]{36})$/.exec(path);
   if(method==="GET"&&centerMatch){await authorize(access,principal,"bo.operations.view",{});return ok(await required(await centers.getCenter(id<"center">(centerMatch[1]!)),"Center"));}
 
