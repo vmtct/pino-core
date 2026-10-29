@@ -37,13 +37,13 @@ describe("PNR-ITEM/V1",()=>{
     const userId=createCanonicalId<"access_user">(),email=`pap1119-denied-${userId.slice(-8)}@pino.invalid`,at=new Date().toISOString();
     await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId,at,at).run();
     const access=new AccessService(db),roleId=await access.createRole(ctx(),founder,{roleKey:`pap1119-entry-${userId.slice(-8)}`,displayName:"PAP 1119 entry",permissionKeys:["team.bo.access"]});await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
-    expect((await call(await principal(userId,email),{method:"GET",path:"pinoria/items"})).status).toBe(403);
+    expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items"})).status).toBe(403);
     // Same Item routes MUST NOT be reachable through BO Core binding, even for Founder.
     expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/items"},founder)).status).toBe(404);
     expect((await call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap1119-bad-asset",body:{key:"bad-item",displayName:"Bad",type:"WEARABLE",slot:"HAIR",asset:{key:"pinoria/item/uploads/missing.png",mimeType:"image/png",byteSize:8,sha256:"0".repeat(64)},positionX:0,positionY:0,scale:1,rotationDegrees:null}})).status).toBe(400);
   });
 });
-async function principal(userId:string,email:string){return{userId:userId as never,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:`local-password:${userId}`,email};}
+function principal(userId:string,email:string){return{userId:userId as never,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:`local-password:${userId}`,email};}
 async function call(actor:Awaited<ReturnType<typeof principal>>,request:BoAccessRequest){
   const context={...ctx(),actor:{actorType:"user" as const,actorId:actor.userId,subject:actor.externalSubject,email:actor.email}};
   try {
