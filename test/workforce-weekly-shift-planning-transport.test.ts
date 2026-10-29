@@ -387,7 +387,8 @@ describe("private Workforce weekly planning transport", () => {
     expect(cancelled.status).toBe(200);
     const after = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
     expect(after.status).toBe(200);
-    const remaining = (after.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string }> } }).data.roleAssignments;
+    const remaining = (after.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string; status: string }> } }).data.roleAssignments;
+    expect(remaining.some(role => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === firstId && role.status === "ACTIVE")).toBe(false);
     const replacement = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "operational-assignment",
       idempotencyKey: `pap1112-leader-replacement-${createCanonicalId()}`,
