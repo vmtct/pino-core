@@ -15,7 +15,7 @@ const centerId=parseCanonicalId<"center">("0199dc10-0000-7000-8000-000000000003"
 const principal={userId,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:"pino-test",email:"subview@test.invalid"};
 const env={APP_ENV:"development",DB:{},STAFF_PASSWORD_PEPPER:"subscription-global-test-pepper-32characters"} as unknown as Env;
 const context=createRequestContext("development");
-const columns=["id","pathDisplayName","studentDisplayName","lifecycle","weeklyCommitment","serviceStartsOn","contractualEndsOn","effectiveAvailableUnits","finalAmountMinor"];
+const columns=["id","pathDisplayName","pathProgramId","studentDisplayName","lifecycle","weeklyCommitment","serviceStartsOn","contractualEndsOn","effectiveAvailableUnits","finalAmountMinor"];
 const config={search:"",sort:null,filters:[],logic:"and",groupBy:null,hideEmptyGroups:true,
   columns:{order:[...columns],visible:[...columns],frozenThrough:"studentDisplayName"}};
 const request=(method="GET",body?:unknown)=>new Request("https://core.dev.invalid/v1/team/bo/views/subscriptions",{
