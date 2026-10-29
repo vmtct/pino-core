@@ -6,6 +6,7 @@ import { StaffRegistrationService, type StaffRegistrationIntakeState, type Staff
 import {executeWorkforceRequest,executeWorkforcePasswordRequest,executeWorkforceSupportRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
 import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
+import {executeHoPinoriaItemPasswordSession} from "./transport/ho/ho-pinoria-item-control-plane";
 import {executeTosLearningRequest,executeTosLearningPasswordRequest,executeTosLearningSupportRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
@@ -162,6 +163,13 @@ export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
   }
   async executeWithStaffPassword(request: BoAccessRequest, token: string): Promise<BoAccessResponse> {
     return executeBoAccessPasswordSession(this.env, request, token);
+  }
+}
+
+/** Private HO Item service binding, inaccessible via Core HTTP or BO RPC. */
+export class HoPinoriaItemControlPlane extends WorkerEntrypoint<Env>{
+  async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
+    return executeHoPinoriaItemPasswordSession(this.env,request,token);
   }
 }
 
