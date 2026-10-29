@@ -51,6 +51,14 @@ export async function teamBoSharedViews(request:Request, env:Env, context:Reques
   const parts=modulePath(url),moduleKey=parts[0]!;
   const policy=publicViewModulePolicy(moduleKey);
   await access.authorize(principal,policy.readPermission,{});
+  // PAP-1033 Founder option A: these definitions are organization-wide, not Center/Path owned.
+  // Future additions to the module-read registry must not let a scoped permission
+  // open one global metadata namespace. Never infer a Center from an empty context.
+  if(moduleKey==="subscriptions"){
+    const scope=await access.getAuthorizedCenterScope(principal,policy.readPermission);
+    if(!scope.global)
+      reject(ErrorCode.AccessPermissionDenied,"Subscription Shared Views require GLOBAL read permission",403,"forbidden");
+  }
   const views=new PublicBoViewsService(env.DB);
   const isCollection=parts.length===1;
   if(request.method==="GET"&&isCollection) return json(await views.list(moduleKey));
