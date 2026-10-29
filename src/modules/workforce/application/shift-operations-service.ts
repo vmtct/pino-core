@@ -492,6 +492,54 @@ export class WorkforceShiftOperationsService {
     return (await this.findAssignment(assignmentId))!;
   }
 
+  // PAP-1111: narrow, audited note-only edit. Planning gates and assignment identity/roles remain immutable.
+  async updateAssignmentNote(
+    context: RequestContext, principal: AccessPrincipal, assignmentId: ShiftAssignmentId,
+    expectedUpdatedAt: string, noteInput: string | null, replay: WorkforceCommandReplay,
+  ): Promise<StaffShiftAssignment> {
+    validateReplay(replay);
+    const current = await this.findAssignment(assignmentId);
+    if (!current) notFound("Assignment was not found");
+    await this.requireBo(principal, "workforce.assignment.assign", current.centerId);
+    const scope = "workforce.assignment.note.update";
+    const prior = await this.replayAssignment(scope, replay);
+    if (prior) return prior;
+    const note = noteInput === null ? null : noteInput.trim();
+    if (note !== null && note.length > 500) invalid("Note ca làm must be at most 500 characters");
+    const normalizedNote = note || null;
+    if (current.status !== "ACTIVE") conflict("Only active assignments permit note edits");
+    if (current.updatedAt !== expectedUpdatedAt) conflict("Assignment has changed; reload before editing note");
+    if ((current.note ?? null) === normalizedNote) conflict("Note ca làm is unchanged");
+    const weekId = await this.resolvePlanningWeek(current.centerId, current.workDate, current.termWeekId);
+    let window: WorkforceWindowDecision | null = null;
+    if (this.weekControl && weekId) {
+      window = await this.weekControl.planning(current.centerId, weekId, this.now());
+      if (window.state !== "OPEN") planningLocked(window.reason);
+    }
+    const fence = window && weekId ? planningWeekControlGuard(current.centerId, weekId, window) : {sql:"1=1",args:[]};
+    const at = new Date(Math.max(this.clock().valueOf(), Date.parse(current.updatedAt) + 1)).toISOString();
+    const event = createAuditEvent(context, "WORKFORCE_SHIFT_ASSIGNMENT_NOTE_UPDATED", "shift_assignment", assignmentId, {
+      previousNote: current.note ?? null, note: normalizedNote,
+    }, {type:"user",id:principal.userId}, at);
+    const matches = "EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='ACTIVE' AND updated_at=? AND note IS ?)";
+    const results = await new D1AtomicWriter(this.db).commit([
+      this.db.prepare(`UPDATE workforce_shift_assignments SET note=?,updated_at=?
+        WHERE id=? AND center_id=? AND status='ACTIVE' AND updated_at=? AND note IS ? AND ${fence.sql}`)
+        .bind(normalizedNote, at, assignmentId, current.centerId, expectedUpdatedAt, current.note ?? null, ...fence.args),
+      prepareConditionalAudit(this.db, event, matches, [assignmentId, at, normalizedNote]),
+      this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
+        SELECT ?,?,?,?,?,?,? WHERE ${matches}`)
+        .bind(createCanonicalId<"command_receipt">(), scope, replay.idempotencyKeyHash, replay.requestFingerprint,
+          assignmentId, JSON.stringify({assignmentId}), at, assignmentId, at, normalizedNote),
+    ]);
+    if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+      const raced = await this.replayAssignment(scope, replay);
+      if (raced) return raced;
+      conflict("Assignment or planning state changed; reload and retry");
+    }
+    return (await this.findAssignment(assignmentId))!;
+  }
+
   async listOwnAssignments(principal: AccessPrincipal, input: { centerId: CenterId; startDate: string; endDate: string; termWeekId?: TermWeekId }): Promise<StaffShiftAssignment[]> {
     const staffId = requireStaff(principal);
     await this.requireSelf(principal, staffId, input.centerId, "staff.schedule.view_self");

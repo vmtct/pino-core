@@ -242,6 +242,28 @@ describe("Workforce shift operations", () => {
     expect(nonTerm.termWeekId).toBeNull();
   });
 
+  it("PAP-1111 edits note only with ACL, optimistic concurrency, replay and one audit receipt", async () => {
+    const assignment=await service.createAssignment(createRequestContext("development"),principal,{
+      ...assignmentReplay(),staffMemberId:otherStaffId,centerId,workDate:"2026-10-13",shiftTemplateId:templateId,
+    });
+    const replay=assignmentReplay();
+    const updated=await service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,assignment.updatedAt,"  QA ca tối  ",replay);
+    expect(updated).toMatchObject({id:assignment.id,note:"QA ca tối",status:"ACTIVE"});
+    expect(updated.updatedAt).not.toBe(assignment.updatedAt);
+    expect((await service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,assignment.updatedAt,"  QA ca tối  ",replay)).note).toBe("QA ca tối");
+    const audit=await db.prepare("SELECT count(*) AS count FROM audit_events WHERE subject_id=? AND action='WORKFORCE_SHIFT_ASSIGNMENT_NOTE_UPDATED'").bind(assignment.id).first<{count:number}>();
+    expect(audit?.count).toBe(1);
+    await expect(service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,assignment.updatedAt,"Stale",assignmentReplay())).rejects.toMatchObject({httpStatus:409});
+    await expect(service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,updated.updatedAt,"x".repeat(501),assignmentReplay())).rejects.toMatchObject({httpStatus:400});
+    granted.delete("workforce.assignment.assign");
+    await expect(service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,updated.updatedAt,"Denied",assignmentReplay())).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
+    granted.add("workforce.assignment.assign");
+    const cleared=await service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,updated.updatedAt,null,assignmentReplay());
+    expect(cleared.note).toBeNull();
+    const stored=await db.prepare("SELECT note FROM workforce_shift_assignments WHERE id=?").bind(assignment.id).first<{note:string|null}>();
+    expect(stored?.note).toBeNull();
+  });
+
   it("cancels rather than mutating history, then creates a linked correction with atomic audit", async () => {
     const old = await service.createAssignment(createRequestContext("development"), principal, { ...assignmentReplay(), staffMemberId: otherStaffId, centerId, workDate: "2026-09-04", shiftTemplateId: templateId, termWeekId: weekId });
     const cancelled = await service.cancelAssignment(createRequestContext("development"), principal, old.id, "Operational correction", assignmentReplay());
