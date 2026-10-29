@@ -29,6 +29,7 @@ import {dispatchTosMissionRead} from "./learning-mission-transport";
 import {dispatchTosExtraTimeRequest} from "./payroll-extra-time-transport";
 import {dispatchTosIncomeRequest} from "./payroll-income-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
+import {dispatchTosOpenStudioWalkin} from "./open-studio-walkin-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
@@ -69,6 +70,10 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    if(support && request.path.includes("open-studio/walkin/"))
+      throw new DomainError({code:ErrorCode.AccessSupportSessionActionNotAllowed,message:"Support sessions cannot consume walk-in Passes",category:"forbidden",httpStatus:403});
+    const walkin=await dispatchTosOpenStudioWalkin(env,access,principal,request);
+    if(walkin)return{status:walkin.status,body:walkin.body,requestId:context.requestId};
     const ownIncome=await dispatchTosIncomeRequest(env,access,principal,request);
     if(ownIncome)return{status:ownIncome.status,body:ownIncome.body,requestId:context.requestId};
     const extraTime=await dispatchTosExtraTimeRequest(env,operatorContext,access,principal,request);
