@@ -48,10 +48,11 @@ describe("PAP-1033 Founder A / organization GLOBAL Subscription Shared Views",()
       readPermission:"membership.subscription.view",allowedColumns:columns,
     });
     expect(validViewConfig(config,"subscriptions").columns.frozenThrough).toBe("studentDisplayName");
+    expect(validViewConfig({...config,filters:[{field:"pathProgramId",operator:"equals",value:"some-path"}]},"subscriptions").filters).toHaveLength(1);
     for(const bad of [
       {...config,columns:{...config.columns,frozenThrough:"id"}},
       {...config,columns:{...config.columns,frozenThrough:"pathDisplayName"}},
-      {...config,columns:{...config.columns,order:["studentDisplayName","pathDisplayName","id",...columns.slice(3)]}},
+      {...config,columns:{...config.columns,order:["studentDisplayName","pathDisplayName",...columns.filter(key=>key!=="studentDisplayName"&&key!=="pathDisplayName")]}},
       {...config,sort:{field:"privateBilling",direction:"asc"}},
     ]) expect(()=>validViewConfig(bad,"subscriptions")).toThrow();
   });
