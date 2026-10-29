@@ -28,6 +28,13 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "4d4149f1befc97addf208eb63458276d072fdc3f1925bde7d0a39d87c841302d",
     previousHead: "0146_workforce_shift_note_only_edit.sql",
   }),
+  // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
+  // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
+  // Verify trigger rejects stale revisions while retaining protected counts.
+  "0148_pinoria_items_v1.sql": Object.freeze({
+    sha256: "f3ea147b8948747d1ce59a9b61ac45c5ebbc5494920c265051a5966772d8d130",
+    previousHead: "0147_open_studio_walkin_passes.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
