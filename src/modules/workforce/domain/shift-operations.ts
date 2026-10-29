@@ -61,6 +61,7 @@ export interface StaffShiftAssignment {
   centerId: CenterId;
   workDate: string;
   shiftTemplateId: ShiftTemplateId;
+  note?: string | null;
   timeBasis: ShiftTimeBasis;
   coverageMode: ShiftCoverageMode;
   effectiveStartLocal: string | null;
