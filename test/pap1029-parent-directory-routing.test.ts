@@ -57,8 +57,9 @@ describe("PAP-1029 Parent Directory actual BO transport path", () => {
     expect((unscoped?.body as {data: Record<string, unknown>}).data).not.toHaveProperty("scopeCenterId");
 
     const denied = stub();
-    denied.access.authorize = async (_principal, permission, resource) => {
-      if (permission === "identity.parent_directory.view" && resource.centerId === center) throw Error("403 Parent Center denied");
+    denied.access.authorize = (_principal, permission, resource) => {
+      if (permission === "identity.parent_directory.view" && resource.centerId === center) return Promise.reject(new Error("403 Parent Center denied"));
+      return Promise.resolve();
     };
     await expect(execute(denied, { method: "GET", path: "identity/parents/directory", resource: { centerId: center } })).rejects.toThrow(/Parent Center denied/);
     expect(denied.calls).toHaveLength(0);
