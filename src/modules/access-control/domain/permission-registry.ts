@@ -155,6 +155,7 @@ export const PERMISSION_REGISTRY = [
   permission("operating_cycle.manage", "operating_cycle", "Manage operating cycle", "Create canonical Terms and TermWeeks for an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
   permission("acquisition.lead.manage", "acquisition", "Manage acquisition leads", "View and manage acquisition intents and manual contact follow-up within authorized Center scope; GLOBAL authority may operate unassigned/public intents.", "mutation", "BO", CENTER_SCOPES),
+  permission("open_studio.walkin_pass.manage", "open_studio", "Manage manually issued Open Studio Passes", "Create bounded batches and manage Center-scoped one-use walk-in Pass assignment and consumption; separate from Membership/Listing Passes.", "mutation", "BOTH", CENTER_SCOPES),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),
   permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
