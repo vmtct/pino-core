@@ -41,7 +41,7 @@ async function run(){
   const cookie=login.cookie;
   const ctx=requireSuccess(await api(STAGE.bo,"/api/bo/context",{cookie}),"FOUNDER_CONTEXT");
   ensure(ctx.userId===founder.userId && ctx.email==="minhtri.van42@gmail.com" && ctx.surface==="BO" && ctx.entitled===true,"FOUNDER_CONTEXT_MISMATCH");
-  for(const p of ["staff.record.create","access.user.manage","access.role.assign"])ensure(ctx.permissionKeys?.includes(p),"FOUNDER_PERMISSION_MISSING_"+p);
+  for(const p of ["staff.record.create","access.user.manage","access.role.assign","access.role.create"])ensure(ctx.permissionKeys?.includes(p),"FOUNDER_PERMISSION_MISSING_"+p);
   const centers=requireSuccess(await api(STAGE.bo,"/api/bo/centers",{cookie}),"CENTERS");
   const center=(Array.isArray(centers)?centers:centers.data??[]).find(x=>x.id===STAGE.centerId);
   ensure(center && (center.displayName===STAGE.centerName || center.name===STAGE.centerName),"ISOLATED_CENTER_MISMATCH");
@@ -56,7 +56,12 @@ async function run(){
   let role=existingRole[0];
   if(!role){
     const r=await api(STAGE.bo,"/api/bo/access/roles",{method:"POST",cookie,body:{roleKey:STAGE.roleKey,displayName:"[UI TEST] Salary E2E Self Attendance",description:"PAP-1173 isolated Staging Center, self timekeeping only",permissionKeys:PERMISSIONS},idempotencyKey:"pap1173-salary-actor-role-v1"});
-    role=requireSuccess(r,"CREATE_FIXTURE_ROLE",201);
+    const created=requireSuccess(r,"CREATE_FIXTURE_ROLE",201);
+    ensure(typeof created.id==="string","CREATED_ROLE_ID_MISSING");
+    const refreshed=requireSuccess(await api(STAGE.bo,"/api/bo/access/roles",{cookie}),"CREATED_ROLE_READBACK");
+    const matches=refreshed.filter(x=>x.roleKey===STAGE.roleKey);
+    ensure(matches.length===1 && matches[0].id===created.id,"CREATED_ROLE_READBACK_MISMATCH");
+    role=matches[0];
   }
   ensure(role.id && role.status==="active","FIXTURE_ROLE_NOT_ACTIVE");
   const currentUsers=requireSuccess(await api(STAGE.bo,"/api/bo/access/users",{cookie}),"ACCESS_USERS");
