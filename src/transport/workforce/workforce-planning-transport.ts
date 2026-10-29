@@ -238,6 +238,7 @@ async function executePlanningWithPrincipal(
         centerId: parseCanonicalId<"center">(stringField(input.centerId)),
         workDate: stringField(input.workDate),
         shiftTemplateId: parseCanonicalId<"shift_template">(stringField(input.shiftTemplateId)),
+        ...(input.note === undefined ? {} : { note: input.note === null ? null : (typeof input.note === "string" ? input.note : invalid("Note ca làm must be a string")) }),
         timeBasis: shiftTimeBasis(input.timeBasis),
         ...(input.coverageMode === undefined ? {} : { coverageMode: shiftCoverageMode(input.coverageMode) }),
         ...(input.customStartLocal === undefined ? {} : { customStartLocal: stringField(input.customStartLocal) }),

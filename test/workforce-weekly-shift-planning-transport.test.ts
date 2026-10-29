@@ -403,6 +403,53 @@ describe("private Workforce weekly planning transport", () => {
     expect(newest.filter(role => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === replacementId && role.status === "ACTIVE")).toHaveLength(1);
     expect(newest.filter(role => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === firstId && role.status === "ACTIVE")).toHaveLength(0);
   });
+  it("PAP1111 persists optional shift note, normalizes blank, replays and rejects >500", async () => {
+    const base = { staffMemberId: timeBasisStaffId, centerId, workDate: "2026-10-11", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "FRONT_DESK" }] };
+    const blankKey = "pap1111-note-blank-" + createCanonicalId();
+    const blank = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment", idempotencyKey: blankKey, body: { ...base, note: "   " },
+    }, principal);
+    expect(blank.status).toBe(201);
+    const blankAssignment = (blank.body as { data: { assignment: { id: string; note: string | null } } }).data.assignment;
+    expect(blankAssignment.note).toBeNull();
+    const voidBlank = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "assignment/cancel", idempotencyKey: "pap1111-blank-cancel-" + createCanonicalId(),
+      body: { assignmentId: blankAssignment.id, reason: "PAP1111 note fixture replacement" },
+    }, principal);
+    expect(voidBlank.status).toBe(200);
+
+    const content = "Chuẩn bị bảng màu cho lớp tối";
+    const key = "pap1111-note-content-" + createCanonicalId();
+    const command = { method: "POST", path: "operational-assignment", idempotencyKey: key, body: { ...base, note: content } };
+    const created = await executeWorkforcePlanningAsPrincipal(env, command, principal);
+    expect(created.status).toBe(201);
+    const current = (created.body as { data: { assignment: { id: string; note: string | null } } }).data.assignment;
+    expect(current.note).toBe(content);
+    const replay = await executeWorkforcePlanningAsPrincipal(env, command, principal);
+    expect(replay.status).toBe(201);
+    expect(replay.body).toMatchObject({ data: { assignment: { id: current.id, note: content } } });
+
+    const weekly = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(weekly.status).toBe(200);
+    const readback = (weekly.body as { data: { assignments: Array<{ id: string; note: string | null }> } }).data.assignments;
+    expect(readback.find(item => item.id === current.id)?.note).toBe(content);
+    const invalid = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment", idempotencyKey: "pap1111-note-too-long-" + createCanonicalId(),
+      body: { ...base, note: "x".repeat(501) },
+    }, principal);
+    expect(invalid.status).toBe(400);
+    const invalidType = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment", idempotencyKey: "pap1111-note-invalid-type-" + createCanonicalId(),
+      body: { ...base, note: 25 },
+    }, principal);
+    expect(invalidType.status).toBe(400);
+    const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "assignment/cancel", idempotencyKey: "pap1111-note-cancel-" + createCanonicalId(),
+      body: { assignmentId: current.id, reason: "PAP1111 note test complete" },
+    }, principal);
+    expect(cancelled.status).toBe(200);
+  });
+
   it("plans Teacher-only time from exact Session windows and reprojects reschedules", async () => {
     const planned = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",

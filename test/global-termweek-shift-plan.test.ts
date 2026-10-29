@@ -161,11 +161,13 @@ it("rehearses 0140–0141 on nonempty local D1: workforce data, non-retired trig
    VALUES(?,?,?,?,?,?,'ACTIVE',?,?,?,?,'FULL_SHIFT',?,?,?,?,?)`).bind(createCanonicalId(),sid,cid,date,template,wid,uid,at,at,at,`${date}T09:00`,`${date}T12:00`,JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:template}),uid,at).run();
  }
  const tables=["workforce_availability_submissions","workforce_availability_items","workforce_shift_assignments","term_weeks"];
- const before=await Promise.all(tables.map(t=>rehearsal.prepare(`SELECT * FROM ${t} ORDER BY 1`).all()));
+ const originalColumns=await Promise.all(tables.map(async t=>(await rehearsal.prepare(`PRAGMA table_info(${t})`).all<{name:string}>()).results.map(({name})=>`"${name.replaceAll('"','""')}"`).join(",")));
+ const before=await Promise.all(tables.map((t,i)=>rehearsal.prepare(`SELECT ${originalColumns[i]} FROM ${t} ORDER BY 1`).all()));
  const oldTriggers=(await rehearsal.prepare("SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name").all<{name:string}>()).results.map(r=>r.name);
  await applyD1Migrations(rehearsal,e.TEST_MIGRATIONS);
- for(let i=0;i<tables.length;i++)expect((await rehearsal.prepare(`SELECT * FROM ${tables[i]} ORDER BY 1`).all()).results).toEqual(before[i]!.results);
+ for(let i=0;i<tables.length;i++)expect((await rehearsal.prepare(`SELECT ${originalColumns[i]} FROM ${tables[i]} ORDER BY 1`).all()).results).toEqual(before[i]!.results);
  expect((await rehearsal.prepare("SELECT count(*) n FROM workforce_shift_assignments").first<{n:number}>())?.n).toBe(63);
+ expect((await rehearsal.prepare("SELECT count(*) n FROM workforce_shift_assignments WHERE note IS NOT NULL").first<{n:number}>())?.n).toBe(0);
  const afterTriggers=(await rehearsal.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all<{name:string}>()).results.map(r=>r.name);
  const retiredBy0141=new Set(["pinoria_character_loadout_update_learner_guard"]);
  expect(oldTriggers).toContain("pinoria_character_loadout_update_learner_guard");
