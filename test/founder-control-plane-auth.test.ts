@@ -25,6 +25,41 @@ describe("FounderControlPlane Cloudflare compatibility authorization", () => {
     const plane = new FounderControlPlane(createExecutionContext(), env);
     const response = await plane.execute({ method: "GET", path: "pinoria/companions/species" }, identity("cf-founder-bridge", founder.normalizedEmail));
     expect(response.status).toBe(200);
+
+    // PAP-1219: the real Founder service entrypoint (not just a mocked dispatcher)
+    // admits the same Diary IDs across Centers, with a server-side Center filter.
+    const firstDiaryId = createCanonicalId<"learning_path_diary">();
+    const secondDiaryId = createCanonicalId<"learning_path_diary">();
+    const firstCenterId = createCanonicalId<"center">();
+    const secondCenterId = createCanonicalId<"center">();
+    const insert = db.prepare(`
+      INSERT INTO learning_path_diaries(
+        id, center_id, student_id, teaching_context_key, path_key,
+        registered_at, registered_by_user_id, created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?)
+    `);
+    await insert.bind(firstDiaryId, firstCenterId, createCanonicalId<"student">(),
+      "class:2026-10-30", "ART", at, founder.founderUserId, at, at).run();
+    await insert.bind(secondDiaryId, secondCenterId, createCanonicalId<"student">(),
+      "class:2026-10-30", "ART", at, founder.founderUserId, at, at).run();
+    const all = await plane.execute({method: "GET", path: "learning/path-diaries", body: {limit: 100}},
+      identity("cf-founder-bridge", founder.normalizedEmail));
+    expect(all.status).toBe(200);
+    const global = all.body as {data:{diaries:Array<{id:string;centerId:string}>}};
+    expect(global.data.diaries.some((diary) => diary.id === firstDiaryId && diary.centerId === firstCenterId)).toBe(true);
+    expect(global.data.diaries.some((diary) => diary.id === secondDiaryId && diary.centerId === secondCenterId)).toBe(true);
+    const scoped = await plane.execute({method: "GET", path: "learning/path-diaries",
+      body: {centerId: secondCenterId, localDate:"2026-10-30"}},
+      identity("cf-founder-bridge", founder.normalizedEmail));
+    expect(scoped.status).toBe(200);
+    const filtered = scoped.body as {data:{diaries:Array<{id:string;centerId:string}>}};
+    expect(filtered.data.diaries.some((diary) => diary.id === secondDiaryId)).toBe(true);
+    expect(filtered.data.diaries.some((diary) => diary.id === firstDiaryId)).toBe(false);
+    const detail = await plane.execute({method:"GET",path:`learning/path-diaries/${firstDiaryId}`},
+      identity("cf-founder-bridge", founder.normalizedEmail));
+    expect((detail.body as {data:{id:string;centerId:string}}).data).toMatchObject({
+      id:firstDiaryId,centerId:firstCenterId,
+    });
   });
 
   it("denies a verified Cloudflare identity without canonical Founder authority", async () => {
@@ -34,6 +69,8 @@ describe("FounderControlPlane Cloudflare compatibility authorization", () => {
     await bindExternalIdentity(userId, "cf-non-founder-bridge", email);
     const plane = new FounderControlPlane(createExecutionContext(), env);
     await expect(plane.execute({ method: "GET", path: "pinoria/companions/species" }, identity("cf-non-founder-bridge", email)))
+      .rejects.toThrow("FOUNDER_AUTH_REQUIRED");
+    await expect(plane.execute({method: "GET", path: "learning/path-diaries", body: {}}, identity("cf-non-founder-bridge", email)))
       .rejects.toThrow("FOUNDER_AUTH_REQUIRED");
   });
 });
