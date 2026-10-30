@@ -23,7 +23,7 @@ export async function dispatchFounderStaffRate(
  if(!isCanonicalId(match[1])||(match[2]!==undefined&&!isCanonicalId(match[2])))throw invalid();
  const userId=parseCanonicalId<"access_user">(actor.subject);
  const principal:AccessPrincipal={userId,staffMemberId:null,externalProvider:"support",externalSubject:actor.subject,email:actor.email??""};
- const staffId=parseCanonicalId<"staff_member">(match[1]!);
+ const staffId=parseCanonicalId<"staff_member">(match[1]);
  const access=new AccessService(env.DB);
  const piiEnv=env as Env&{STAFF_REGISTRATION_PII_KEY?:string};
  const privateData=new StaffPrivateDataService(env.DB,access,piiEnv.STAFF_REGISTRATION_PII_KEY,env.STAFF_DOCUMENTS);
