@@ -14,10 +14,11 @@ import {
   type WorkforceWindowPolicy,
 } from "../domain/policy";
 import type { WorkforceCommandReplay } from "./shift-operations-service";
+import { GlobalTermWeekRegistrationLockService } from "./global-termweek-registration-lock-service";
 
 export type WorkforceWindowKind = "AVAILABILITY" | "PLANNING";
 export type WorkforceWindowState = "OPEN" | "LOCKED";
-export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE";
+export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE" | "GLOBAL_WEEK_LOCK";
 
 export interface WorkforceWindowDecision {
   kind: WorkforceWindowKind;
@@ -29,6 +30,7 @@ export interface WorkforceWindowDecision {
   controlVersion: number;
   availabilityRegistrationOpen: boolean;
   shiftPlanExists?: boolean;
+  globalWeekRegistrationLocked?: boolean;
 }
 
 export interface WorkforceWeekControlAuthorizer {
@@ -65,6 +67,13 @@ export class WorkforceWeekControlService {
     canonicalInstant(now);
     const week = await this.requireWeek(centerId, termWeekId);
     const control = await this.control(centerId, termWeekId);
+    const global = await new GlobalTermWeekRegistrationLockService(this.db, this.authorizer).readIfGlobal(termWeekId);
+    if (global?.locked) return {
+      kind, state: "LOCKED", reason: "GLOBAL_WEEK_LOCK", cutoffAt: null, overrideUntil: null,
+      policyVersionId: null, controlVersion: control?.version ?? 0,
+      availabilityRegistrationOpen: control?.plan_created_at != null && control?.availability_registration_open === 1,
+      shiftPlanExists: control?.plan_created_at != null, globalWeekRegistrationLocked: true,
+    };
     const override = kind === "AVAILABILITY" ? control?.availability_override ?? null : control?.planning_override ?? null;
     const overrideUntil = kind === "AVAILABILITY" ? control?.availability_override_until ?? null : control?.planning_override_until ?? null;
     const availabilityRegistrationOpen = control?.plan_created_at != null && control?.availability_registration_open === 1;

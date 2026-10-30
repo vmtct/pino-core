@@ -229,7 +229,7 @@ function mapAssignment(row:AssignmentRow):StaffShiftAssignment{
 
 function weekControlGuard(centerId:CenterId,termWeekId:TermWeekId,decision:WorkforceWindowDecision):{sql:string;args:unknown[]}{
   const version=decision.controlVersion;
-  return {sql:"((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",args:[version,centerId,termWeekId,centerId,termWeekId,version]};
+  return {sql:"NOT EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND registration_locked=1) AND ((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",args:[termWeekId,version,centerId,termWeekId,centerId,termWeekId,version]};
 }
 function planningLocked(reason?:string):never{
   throw new DomainError({code:ErrorCode.WorkforceShiftConflict,message:"Workforce planning is locked for this TermWeek",category:"conflict",httpStatus:409,...(reason?{details:{reason}}:{})});
