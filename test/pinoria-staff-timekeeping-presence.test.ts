@@ -14,7 +14,7 @@ import { PinoriaStaffTimekeepingPresenceBridge } from "../src/modules/pinoria/ap
 import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
 import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
-import { WorkforceTimekeepingService, type TimekeepingPolicyGate, type TimekeepingPresenceBridge } from "../src/modules/workforce/application/timekeeping-service";
+import { WorkforceTimekeepingService, type TimekeepingPresenceBridge } from "../src/modules/workforce/application/timekeeping-service";
 import type { ShiftAssignmentId } from "../src/modules/workforce/domain/shift-operations";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -34,7 +34,6 @@ const authorizer: WorkforceShiftAuthorizer = {
   authorizeSurface: () => Promise.resolve(),
   authorize: () => Promise.resolve(),
 };
-const policy: TimekeepingPolicyGate = { decide: () => Promise.resolve({ allowed: true }) };
 
 beforeAll(async () => {
   centerId = (await ensureInitialCenter(centerRepository)).id;
@@ -67,7 +66,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
       email: `${unlinkedUserId}@pino.invalid`,
     };
     const assignmentId = await activeAssignment(unlinkedStaffId, unlinkedUserId);
-    const service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, undefined, new PinoriaStaffTimekeepingPresenceBridge(db, () => now));
+    const service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => now, new PinoriaStaffTimekeepingPresenceBridge(db, () => now));
 
     await expect(service.checkInSelf(context(), unresolvedPrincipal, centerId, assignmentId)).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
     expect(await people.personForStaff(unlinkedStaffId)).toBeNull();
@@ -263,7 +262,7 @@ function replay(keyNibble: string, fingerprintNibble: string) {
   return { idempotencyKeyHash: keyNibble.repeat(64), requestFingerprint: fingerprintNibble.repeat(64) };
 }
 function timekeeping(bridge: TimekeepingPresenceBridge = new PinoriaStaffTimekeepingPresenceBridge(db, () => now)) {
-  return new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, undefined, bridge);
+  return new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => now, bridge);
 }
 async function insertStaff(label: string): Promise<CanonicalId<"staff_member">> {
   const id = createCanonicalId<"staff_member">();

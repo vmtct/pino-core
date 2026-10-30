@@ -459,20 +459,19 @@ describe("Workforce shift operations", () => {
     const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => now);
     const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Late cover", replay: assignmentReplay() });
     const approved = await exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() });
-    const policy = { decide: () => Promise.resolve({ allowed: true as const }) };
-    const timekeeping = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now);
+    const timekeeping = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => now);
     const session = await timekeeping.checkInSelf(createRequestContext("development"), principal, centerId, approved.generatedAssignmentId!);
     expect(session.assignmentId).toBe(approved.generatedAssignmentId);
     expect((await db.prepare(`SELECT assignment_id FROM workforce_timekeeping_sessions WHERE id=?`).bind(session.id).first<{ assignment_id:string }>())?.assignment_id).toBe(approved.generatedAssignmentId);
     await expect(timekeeping.checkInSelf(createRequestContext("development"), principal, centerId, approved.generatedAssignmentId!)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
-    const later = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => new Date(now.valueOf()+60_000));
+    const later = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date(now.valueOf()+60_000));
     await later.checkOutSelf(createRequestContext("development"), principal);
 
     const request2 = await new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z")).requestSelf(createRequestContext("development"), principal, { centerId, reason: "Second cover", replay: assignmentReplay() });
     const exceptions2 = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z"));
     const approved2 = await exceptions2.approve(createRequestContext("development"), principal, { requestId: request2.id, expectedVersion: 1, replay: assignmentReplay() });
     await service.cancelAssignment(createRequestContext("development"), principal, approved2.generatedAssignmentId!, "Cancelled before arrival", assignmentReplay());
-    const timekeeping2 = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => new Date("2026-10-05T11:00:00.000Z"));
+    const timekeeping2 = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z"));
     await expect(timekeeping2.checkInSelf(createRequestContext("development"), principal, centerId, approved2.generatedAssignmentId!)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID" });
   });
 });

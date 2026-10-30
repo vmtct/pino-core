@@ -27,7 +27,7 @@ A UUIDv7 session is `OPEN` after check-in and `CLOSED` after check-out. It store
 - Self commands derive StaffMember only from the canonical principal and require an active link.
 - Check-in resolves `work_date` from the canonical Center IANA timezone and fails closed when Center time is unavailable or invalid.
 - Check-in requires an ACTIVE assignment owned by the same StaffMember and matching the same Center and `work_date`. Missing, cancelled, cross-staff, cross-Center, or wrong-date assignment input fails closed. Later assignment cancellation never changes attendance history.
-- A mandatory narrow policy port decides CHECK_IN/CHECK_OUT using actor/staff, Center, instant, work date, current session where relevant, assignment context, and optional ephemeral request evidence. Missing/failed/denied decisions fail closed.
+- PAP-1186 (Founder approved 2026-10-30) retired the redundant Policy Center TIMEKEEPING_ELIGIBILITY decision from CHECK_IN/CHECK_OUT. A missing, disabled or stale legacy eligibility version cannot block otherwise-authorized attendance; no generic PolicyResolver default allow is introduced. CHECK_IN still requires active real Staff, scoped server ACL and an ACTIVE same-Staff/same-Center/same-work-date assignment. CHECK_OUT still requires own current OPEN session, active Staff, scoped ACL and strictly later instant.
 - Check-out closes the exact OPEN row and must be strictly later than check-in.
 - State and success audit commit atomically. Stable actions are `WORKFORCE_TIMEKEEPING_CHECKED_IN` and `WORKFORCE_TIMEKEEPING_CHECKED_OUT`.
 - Own current/history reads require the existing self-view permission. No anonymous HTTP, admin writes, or Team OS transport is introduced.
@@ -57,15 +57,15 @@ Check-in/out success audit includes actor, StaffMember, Center, session, assignm
 ### F6. Policy, Configuration, and Decision Ownership
 
 - `INVARIANT`: identity, self-targeting, active staff, lifecycle, actual timestamps, Center-local work date, one global OPEN, required assignment consistency for new check-in, no history rewrite.
-- `POLICY`: action eligibility, IP/location/window/grace rules; invoked through the narrow fail-closed port and later owned by Policy Center. Assignment presence and ownership/date/Center matching are product invariants, not optional policy.
+- `POLICY`: historical TIMEKEEPING_ELIGIBILITY versions remain accessible in Policy Center for audit but are NOT consulted by runtime attendance (PAP-1186). Future network/location/window/grace enforcement is deferred and requires a separately approved contract, not a hidden gate. Assignment presence and ownership/date/Center matching are invariants, not optional policy.
 - `OPERATIONAL_DECISION`: staff check-in/check-out and assignment cancellation.
 - `DEPLOYMENT_CONFIG`: D1/environment bindings only.
 
-No default allow, generic rules DSL, rounding, payroll, overtime, late/early, or grace semantics are implemented.
+No default-allow change to the generic Policy Center resolver, no generic rules DSL, rounding, payroll, overtime, late/early, or grace semantics are implemented. Network presence remains advisory and is not a blocking attendance eligibility condition.
 
 ### F7. Errors, Observability, and Operational Failure
 
-Stable errors distinguish invalid instant, open-session conflict/missing session, assignment mismatch, policy denial/unavailability, Center-time unavailability, and authorization denial. Audit payloads exclude sensitive decision evidence.
+Stable runtime errors distinguish invalid instant, open-session conflict/missing session, assignment mismatch, Center-time unavailability, and authorization denial. Historical policy denial/unavailability error codes are no longer produced by the CHECK_IN/CHECK_OUT path after PAP-1186. Audit payloads exclude sensitive decision evidence.
 
 ## Deferred decisions
 

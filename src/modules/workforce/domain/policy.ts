@@ -27,6 +27,7 @@ export const WORKFORCE_PLANNING_WINDOW_POLICY: PolicyDefinition<WorkforceWindowP
   validate: windowPolicy,
 };
 
+/** Historical Policy Center schema kept for reading immutable published versions; no Timekeeping runtime gate (PAP-1186). */
 export const WORKFORCE_TIMEKEEPING_POLICY: PolicyDefinition<WorkforceTimekeepingPolicy> = {
   domain: "workforce",
   key: "TIMEKEEPING_ELIGIBILITY",

@@ -10,25 +10,8 @@ import type { CenterId } from "../../center/domain/center";
 import { validateCenterTimeZone } from "../../center/domain/center";
 import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { ActiveStaffProvider, WorkforceShiftAuthorizer } from "./shift-operations-service";
-import { WorkforceEffectiveWorkWindowService, type EffectiveWorkProjection } from "./effective-work-window-service";
 import { parseShiftCoverageSource, type ShiftAssignmentId, type StaffShiftAssignment } from "../domain/shift-operations";
 import type { CenterTimeContextProvider, TimekeepingSession, TimekeepingSessionId } from "../domain/timekeeping";
-import { CenterNetworkPresenceError, type CenterNetworkPresenceService } from "./center-network-presence-service";
-
-export interface TimekeepingPolicyGate {
-  decide(input: {
-    action: "CHECK_IN" | "CHECK_OUT";
-    userId: CanonicalId<"access_user">;
-    staffMemberId: CanonicalId<"staff_member">;
-    centerId: CenterId;
-    now: string;
-    workDate: string;
-    currentSession: TimekeepingSession | null;
-    assignment: StaffShiftAssignment | null;
-    effectiveWork?: EffectiveWorkProjection | null;
-    evidence?: Readonly<Record<string, unknown>>;
-  }): Promise<{ allowed: boolean; reason?: string }>;
-}
 
 export interface TimekeepingRequestContext extends RequestContext {
   policyEvidence?: Readonly<Record<string, unknown>>;
@@ -67,9 +50,7 @@ export class WorkforceTimekeepingService {
     private readonly authorizer: WorkforceShiftAuthorizer,
     private readonly staff: ActiveStaffProvider,
     private readonly centerTime: CenterTimeContextProvider,
-    private readonly policy: TimekeepingPolicyGate,
     private readonly clock: () => Date = () => new Date(),
-    private readonly networkPresence?: CenterNetworkPresenceService,
     private readonly presence?: TimekeepingPresenceBridge,
   ) {}
 
@@ -96,11 +77,6 @@ export class WorkforceTimekeepingService {
     const now = instant.toISOString();
     const workDate = await this.resolveWorkDate(centerId, instant);
     const assignment = await this.requireEligibleAssignment(assignmentId, staffId, centerId, workDate);
-    // Teaching coverage is derived later. A cancelled/missing Session cannot erase
-    // the fact that an authorized StaffMember physically checked in.
-    const effectiveWork = await new WorkforceEffectiveWorkWindowService(this.db).resolve(assignment.id);
-    const evidence = await this.resolvePolicyEvidence(context, centerId, "CHECK_IN", now);
-    await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, effectiveWork, ...(evidence ? { evidence } : {}) });
     const id = createCanonicalId<"timekeeping_session">(instant.valueOf());
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment.id, workDate, checkInAt: now }, { type: "user", id: principal.userId }, now);
     const presence = await this.presence?.planCheckIn(context, { sessionId: id, staffMemberId: staffId, centerId, occurredAt: now, committedAt: now }) ?? [];
@@ -143,10 +119,6 @@ export class WorkforceTimekeepingService {
     if (expectedSessionId !== undefined && current.id !== expectedSessionId) conflict("Open TimekeepingSession does not match expected session");
     const now = this.clock().toISOString();
     if (now <= current.checkInAt) invalid("check-out instant must be strictly after check-in instant");
-    const assignment = current.assignmentId ? await this.findAssignment(current.assignmentId) : null;
-    const effectiveWork = assignment ? await new WorkforceEffectiveWorkWindowService(this.db).resolve(assignment.id) : null;
-    const evidence = await this.resolvePolicyEvidence(context, current.centerId, "CHECK_OUT", now);
-    await this.requirePolicy({ action: "CHECK_OUT", userId: principal.userId, staffMemberId: staffId, centerId: current.centerId, now, workDate: current.workDate, currentSession: current, assignment, effectiveWork, ...(evidence ? { evidence } : {}) });
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_OUT", "timekeeping_session", current.id, { staffMemberId: staffId, centerId: current.centerId, assignmentId: current.assignmentId, workDate: current.workDate, checkInAt: current.checkInAt, checkOutAt: now }, { type: "user", id: principal.userId }, now);
     const presence = await this.presence?.planCheckOut(context, { sessionId: current.id, staffMemberId: staffId, centerId: current.centerId, occurredAt: now, committedAt: now, closeMutationId: mutationId }) ?? [];
@@ -211,25 +183,6 @@ export class WorkforceTimekeepingService {
     return assignment;
   }
 
-  private async resolvePolicyEvidence(context: TimekeepingRequestContext, centerId: CenterId, action: "CHECK_IN" | "CHECK_OUT", now: string): Promise<Readonly<Record<string, unknown>> | undefined> {
-    const base = context.policyEvidence ? { ...context.policyEvidence } : {};
-    delete base.centerNetwork;
-    if (context.serverObservedIp && this.networkPresence) {
-      try {
-        base.centerNetwork = await this.networkPresence.verify({ centerId, action, serverObservedIp: context.serverObservedIp, now });
-      } catch (cause) {
-        if (!(cause instanceof CenterNetworkPresenceError)) throw cause;
-      }
-    }
-    return Object.keys(base).length ? base : undefined;
-  }
-
-  private async requirePolicy(input: Parameters<TimekeepingPolicyGate["decide"]>[0]): Promise<void> {
-    let decision: Awaited<ReturnType<TimekeepingPolicyGate["decide"]>>;
-    try { decision = await this.policy.decide(input); } catch (cause) { policyUnavailable(cause); }
-    if (!decision.allowed) policyDenied(decision.reason);
-  }
-
   private async replaySession(scope: string, replay: TimekeepingReplayEvidence, staffId: CanonicalId<"staff_member">): Promise<TimekeepingSession | null> {
     const row = await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope, replay.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
     if (!row) return null;
@@ -260,8 +213,6 @@ function mapWriteError(cause: unknown): never { const message = String(cause); i
 function invalid(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingInvalidInput, message, category: "validation", httpStatus: 400 }); }
 function conflict(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingConflict, message, category: "conflict", httpStatus: 409 }); }
 function assignmentInvalid(): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingAssignmentInvalid, message: "Assignment must be active and match StaffMember, Center, and work date", category: "conflict", httpStatus: 409 }); }
-function policyDenied(reason?: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingPolicyDenied, message: "Timekeeping action was denied by policy", category: "forbidden", httpStatus: 403, ...(reason ? { details: { reason } } : {}) }); }
-function policyUnavailable(cause: unknown): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingPolicyUnavailable, message: "Timekeeping policy decision is unavailable", category: "infrastructure", httpStatus: 503, retryable: true, cause }); }
 function timeUnavailable(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingCenterTimeUnavailable, message, category: "infrastructure", httpStatus: 503 }); }
 function forbidden(message: string): never { throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message, category: "forbidden", httpStatus: 403 }); }
 function notFound(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingOpenSessionNotFound, message, category: "not_found", httpStatus: 404 }); }
