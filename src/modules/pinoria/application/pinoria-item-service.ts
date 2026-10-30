@@ -4,11 +4,12 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { assertAcyclicVariantLink, ItemRelationError, type ItemRelation } from "../domain/pinoria-item-s2-relations";
 
 export type PinoriaItemStatus = "DRAFT" | "PUBLISHED" | "UNPUBLISHED";
-export interface PinoriaItemInput { key:string; displayName:string; type:"WEARABLE"|"ACCESSORY"; slot:"HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK"; asset:{key:string;mimeType:"image/png"|"image/webp";byteSize:number;sha256:string}; positionX:number;positionY:number;scale:number;rotationDegrees:number|null }
+export interface PinoriaItemInput { key:string; displayName:string; type:"WEARABLE"|"ACCESSORY"; slot:"HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK"; asset:{key:string;mimeType:"image/png"|"image/webp";byteSize:number;sha256:string}; positionX:number;positionY:number;scale:number;rotationDegrees:number|null; variantOfItemId?:string|null }
 export interface CommandEvidence { idempotencyKeyHash:string; requestFingerprint:string }
-type Row={id:string;item_key:string;display_name:string;item_type:"WEARABLE"|"ACCESSORY";slot:string;status:PinoriaItemStatus;asset_key:string;asset_mime_type:"image/png"|"image/webp";asset_byte_size:number;asset_sha256:string;position_x:number;position_y:number;scale:number;rotation_degrees:number|null;revision:number;created_at:string;updated_at:string;published_at:string|null;unpublished_at:string|null};
+type Row={id:string;item_key:string;display_name:string;item_type:"WEARABLE"|"ACCESSORY";slot:string;status:PinoriaItemStatus;asset_key:string;asset_mime_type:"image/png"|"image/webp";asset_byte_size:number;asset_sha256:string;position_x:number;position_y:number;scale:number;rotation_degrees:number|null;revision:number;created_at:string;updated_at:string;published_at:string|null;unpublished_at:string|null;variant_of_item_id:string|null};
 type Receipt={request_fingerprint:string;result_json:string};
 
 export class PinoriaItemService {
@@ -30,13 +31,16 @@ export class PinoriaItemService {
   async create(context:RequestContext,actor:CanonicalId<"access_user">,evidence:CommandEvidence,input:PinoriaItemInput){
     validate(input);const replay=await this.receipt("CREATE",evidence);if(replay)return this.get(replay.id);
     const id=createCanonicalId<"pinoria_item">(),at=this.clock().toISOString();
+    await this.checkVariantLink(id,input.variantOfItemId??null);
     const result={id,key:input.key,revision:1,status:"DRAFT" as const};
-    const write=this.db.prepare(`INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,rotation_degrees,revision,created_by_user_id,created_at,updated_at,published_at,unpublished_at) VALUES(?,?,?,?,?,'DRAFT',?,?,?,?,?,?,?,?,1,?,?,?,NULL,NULL)`).bind(id,input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,actor,at,at);
+    const write=this.db.prepare(`INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,rotation_degrees,variant_of_item_id,revision,created_by_user_id,created_at,updated_at,published_at,unpublished_at) VALUES(?,?,?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,1,?,?,?,NULL,NULL)`).bind(id,input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,input.variantOfItemId??null,actor,at,at);
     await this.commit(context,actor,"CREATED",id,1,"CREATE",evidence,result,write,{...input,status:"DRAFT"},at);return this.get(id);
   }
   async update(context:RequestContext,actor:CanonicalId<"access_user">,id:CanonicalId<"pinoria_item">,expectedRevision:number,evidence:CommandEvidence,input:PinoriaItemInput){
     validate(input);const replay=await this.receipt("UPDATE",evidence);if(replay)return this.get(replay.id);
     const current=await this.get(id);if(current.status==="UNPUBLISHED")conflict("Unpublished Item cannot be edited");
+    const effective:PinoriaItemInput={...input,variantOfItemId:input.variantOfItemId===undefined?(current.pendingDraft?.variantOfItemId!==undefined?current.pendingDraft.variantOfItemId:current.variantOfItemId):input.variantOfItemId};
+    await this.checkVariantLink(id,effective.variantOfItemId??null);
     const at=this.clock().toISOString(),next=expectedRevision+1;
     const published=current.status==="PUBLISHED";
     const result={id,revision:next,status:current.status};
@@ -44,8 +48,8 @@ export class PinoriaItemService {
     // Only the revision counter advances while the pending draft sits in the existing revision ledger.
     const write=published
       ? this.db.prepare(`UPDATE pinoria_items SET revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='PUBLISHED'`).bind(at,id,expectedRevision)
-      : this.db.prepare(`UPDATE pinoria_items SET item_key=?,display_name=?,item_type=?,slot=?,asset_key=?,asset_mime_type=?,asset_byte_size=?,asset_sha256=?,position_x=?,position_y=?,scale=?,rotation_degrees=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='DRAFT'`).bind(input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,at,id,expectedRevision);
-    await this.commit(context,actor,"UPDATED",id,next,"UPDATE",evidence,result,write,{...input,status:"DRAFT",...(published?{pending:true}:{})},at);
+      : this.db.prepare(`UPDATE pinoria_items SET item_key=?,display_name=?,item_type=?,slot=?,asset_key=?,asset_mime_type=?,asset_byte_size=?,asset_sha256=?,position_x=?,position_y=?,scale=?,rotation_degrees=?,variant_of_item_id=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='DRAFT'`).bind(input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,effective.variantOfItemId??null,at,id,expectedRevision);
+    await this.commit(context,actor,"UPDATED",id,next,"UPDATE",evidence,result,write,{...effective,status:"DRAFT",...(published?{pending:true}:{})},at);
     return this.get(id);
   }
   async transition(context:RequestContext,actor:CanonicalId<"access_user">,id:CanonicalId<"pinoria_item">,expectedRevision:number,evidence:CommandEvidence,action:"PUBLISH"|"UNPUBLISH"){
@@ -55,20 +59,29 @@ export class PinoriaItemService {
     if(action==="UNPUBLISH"&&(current.status!=="PUBLISHED"||current.pendingDraft))conflict("Published Item with pending draft must publish revision before unpublishing");
     const at=this.clock().toISOString(),next=expectedRevision+1,result={id,revision:next,status:target};
     const input=current.status==="PUBLISHED"&&current.pendingDraft?current.pendingDraft:null;
+    if(input)await this.checkVariantLink(id,input.variantOfItemId??null);
     const write=input
-      ? this.db.prepare(`UPDATE pinoria_items SET item_key=?,display_name=?,item_type=?,slot=?,asset_key=?,asset_mime_type=?,asset_byte_size=?,asset_sha256=?,position_x=?,position_y=?,scale=?,rotation_degrees=?,revision=revision+1,updated_at=?,published_at=?,unpublished_at=NULL WHERE id=? AND revision=? AND status='PUBLISHED'`).bind(input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,at,at,id,expectedRevision)
+      ? this.db.prepare(`UPDATE pinoria_items SET item_key=?,display_name=?,item_type=?,slot=?,asset_key=?,asset_mime_type=?,asset_byte_size=?,asset_sha256=?,position_x=?,position_y=?,scale=?,rotation_degrees=?,variant_of_item_id=?,revision=revision+1,updated_at=?,published_at=?,unpublished_at=NULL WHERE id=? AND revision=? AND status='PUBLISHED'`).bind(input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,input.variantOfItemId??null,at,at,id,expectedRevision)
       : this.db.prepare(`UPDATE pinoria_items SET status=?,revision=revision+1,updated_at=?,published_at=?,unpublished_at=? WHERE id=? AND revision=? AND status=?`).bind(target,at,target==="PUBLISHED"?at:null,target==="UNPUBLISHED"?at:null,id,expectedRevision,current.status);
     await this.commit(context,actor,target==="PUBLISHED"?"PUBLISHED":"UNPUBLISHED",id,next,action,evidence,result,write,{...(input??current),status:target},at);
     return this.get(id);
+  }
+  private async checkVariantLink(itemId:string,targetId:string|null){
+    try{
+      await assertAcyclicVariantLink(itemId,targetId,async(id):Promise<ItemRelation|null>=>{
+        const row=await this.db.prepare(`SELECT id,item_type,status,slot,asset_key,variant_of_item_id FROM pinoria_items WHERE id=?`).bind(id).first<Pick<Row,"id"|"item_type"|"status"|"slot"|"asset_key"|"variant_of_item_id">>();
+        return row?{id:row.id,type:row.item_type,status:row.status,slot:row.slot as ItemRelation["slot"],assetKey:row.asset_key,variantOfItemId:row.variant_of_item_id}:null;
+      });
+    }catch(error){if(error instanceof ItemRelationError){if(error.kind==="INVALID")invalid();conflict(error.message);}throw error;}
   }
   private async receipt(scope:string,evidence:CommandEvidence){const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM pinoria_item_command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,evidence.idempotencyKeyHash).first<Receipt>();if(!row)return null;if(row.request_fingerprint!==evidence.requestFingerprint)conflict("Idempotency key was reused with different input");return JSON.parse(row.result_json) as {id:CanonicalId<"pinoria_item">};}
   private async commit(context:RequestContext,actor:CanonicalId<"access_user">,action:"CREATED"|"UPDATED"|"PUBLISHED"|"UNPUBLISHED",id:CanonicalId<"pinoria_item">,revision:number,scope:string,evidence:CommandEvidence,result:unknown,write:D1PreparedStatement,snapshot:unknown,at:string){
     const revisionWrite=this.db.prepare(`INSERT INTO pinoria_item_revisions(id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(createCanonicalId<"pinoria_item_revision">(),id,revision,action,JSON.stringify(snapshot),actor,context.requestId,at);
     const receipt=this.db.prepare(`INSERT INTO pinoria_item_command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,result_json,actor_user_id,request_id,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(createCanonicalId<"pinoria_item_command_receipt">(),scope,evidence.idempotencyKeyHash,evidence.requestFingerprint,JSON.stringify(result),actor,context.requestId,at);
     const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,`PINORIA_ITEM_${action}`,"pinoria_item",id,{revision,commandScope:scope}, {type:"user",id:actor},at));
-    try { await this.db.batch([write,revisionWrite,receipt,audit]); } catch(error) { if(String(error).includes("PINORIA_ITEM_STALE_REVISION")) conflict("Item revision is stale"); if(String(error).includes("UNIQUE constraint failed")) conflict("Item key or command already exists"); throw error; }
+    try { await this.db.batch([write,revisionWrite,receipt,audit]); } catch(error) { if(String(error).includes("PINORIA_ITEM_STALE_REVISION")) conflict("Item revision is stale"); if(String(error).includes("PINORIA_ITEM_VARIANT_CYCLE"))conflict("Variant relations cannot contain cycles"); if(String(error).includes("PINORIA_ITEM_VARIANT_SELF"))invalid();if(String(error).includes("FOREIGN KEY constraint failed"))invalid(); if(String(error).includes("UNIQUE constraint failed")) conflict("Item key or command already exists"); throw error; }
   }
 }
-function project(row:Row){return{id:row.id,key:row.item_key,displayName:row.display_name,type:row.item_type,slot:row.slot,status:row.status,asset:{key:row.asset_key,mimeType:row.asset_mime_type,byteSize:row.asset_byte_size,sha256:row.asset_sha256},positionX:row.position_x,positionY:row.position_y,scale:row.scale,rotationDegrees:row.rotation_degrees,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at,publishedAt:row.published_at,unpublishedAt:row.unpublished_at};}
+function project(row:Row){return{id:row.id,key:row.item_key,displayName:row.display_name,type:row.item_type,slot:row.slot,status:row.status,asset:{key:row.asset_key,mimeType:row.asset_mime_type,byteSize:row.asset_byte_size,sha256:row.asset_sha256},positionX:row.position_x,positionY:row.position_y,scale:row.scale,rotationDegrees:row.rotation_degrees,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at,publishedAt:row.published_at,unpublishedAt:row.unpublished_at,variantOfItemId:row.variant_of_item_id};}
 function validate(i:PinoriaItemInput){if(!["WEARABLE","ACCESSORY"].includes(i.type)||!["HAIR","FACE","HEADWEAR","OUTFIT","BACK","AURA_BACK","AURA_GROUND","PATH_MARK"].includes(i.slot))invalid();if(!/^[a-z0-9][a-z0-9._-]{0,119}$/.test(i.key)||!i.displayName.trim()||i.displayName.length>160)invalid();if(!i.asset.key.startsWith("pinoria/item/uploads/")||!/^\w+\/.+/.test(i.asset.key)||!/[0-9a-f]{64}/.test(i.asset.sha256)||i.asset.byteSize<1||i.asset.byteSize>10485760)invalid();if(!Number.isFinite(i.positionX)||i.positionX<-1||i.positionX>1||!Number.isFinite(i.positionY)||i.positionY<-1||i.positionY>1||!Number.isFinite(i.scale)||i.scale<=0||i.scale>10||(i.rotationDegrees!==null&&(!Number.isFinite(i.rotationDegrees)||i.rotationDegrees<-360||i.rotationDegrees>360)))invalid();}
 function invalid():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Pinoria Item input",category:"validation",httpStatus:400});}function notFound():never{throw new DomainError({code:ErrorCode.NotFound,message:"Pinoria Item not found",category:"not_found",httpStatus:404});}function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}
