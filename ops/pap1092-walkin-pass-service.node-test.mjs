@@ -114,3 +114,21 @@ test("Center-only revocation denies unassigned stock, foreign Center and replay;
   assert.equal(db.prepare("SELECT count(*) AS total FROM open_studio_walkin_pass_events WHERE action='REVOKED'").get().total,2);
  }finally{db.close()}
 });
+
+test("Center-scoped immutable Pass history returns own events only in chronological order",async()=>{
+ const {db,service}=fixture();
+ try{
+  await service.createBatch({name:"Read-only history",quantity:2,actorId:ID.actor},now);
+  const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"PH",actorId:ID.actor},now);
+  await assert.rejects(service.history({passId:assigned.id,centerId:ID.other}),/unavailable in this Center/);
+  const before=await service.history({passId:assigned.id,centerId:ID.center});
+  assert.equal(before.length,1);
+  assert.equal(before[0].action,"ASSIGNED");
+  assert.equal(before[0].center_id,ID.center);
+  await service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.center},new Date(Date.parse(now)+1000).toISOString());
+  const events=await service.history({passId:assigned.id,centerId:ID.center});
+  assert.deepEqual(events.map(e=>e.action),["ASSIGNED","REVOKED"]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM open_studio_walkin_pass_events WHERE pass_id=?").get(assigned.id).n,2);
+  await assert.rejects(service.history({passId:ID.other,centerId:ID.center}),/unavailable in this Center/);
+ }finally{db.close()}
+});

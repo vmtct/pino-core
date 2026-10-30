@@ -98,6 +98,21 @@ export class OpenStudioWalkinPassService {
   return this.db.prepare("SELECT id,code,batch_id,status,path_code,parent_user_id,center_id,assigned_at,consumed_at,student_id,child_source,child_name,version FROM open_studio_walkin_passes WHERE id=?")
    .bind(id).first<WalkinPassRow>();
  }
+ async history(input:{passId:string;centerId:string}) {
+  // The pass itself is the Center ownership proof. Never expose another Center's
+  // events just because the caller obtained a Pass ID.
+  const pass=await this.db.prepare(
+   "SELECT id FROM open_studio_walkin_passes WHERE id=? AND center_id=?")
+   .bind(input.passId,input.centerId).first<{id:string}>();
+  if(!pass)return fail("Pass history unavailable in this Center",404);
+  return (await this.db.prepare(
+   "SELECT id,action,actor_user_id,center_id,path_code,at FROM open_studio_walkin_pass_events "+
+   "WHERE pass_id=? AND center_id=? ORDER BY at ASC,id ASC LIMIT 100")
+   .bind(input.passId,input.centerId).all<{
+    id:string;action:"ASSIGNED"|"CONSUMED"|"REVOKED";actor_user_id:string;
+    center_id:string;path_code:WalkinPath|null;at:string;
+   }>()).results;
+ }
  async lookup(input:{code:string;centerId:string},now=new Date().toISOString()) {
   const pass=await this.db.prepare("SELECT id,code,batch_id,status,path_code,parent_user_id,center_id,assigned_at,consumed_at,student_id,child_source,child_name,version FROM open_studio_walkin_passes WHERE code=? AND center_id=?")
     .bind(str(input.code,30).toUpperCase(),input.centerId).first<WalkinPassRow>();
