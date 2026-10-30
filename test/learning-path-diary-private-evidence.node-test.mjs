@@ -17,7 +17,7 @@ const encoded=btoa(String.fromCharCode(...img));
 function setup(){
  const sql=new DatabaseSync(':memory:');
  sql.exec('PRAGMA foreign_keys=ON');
- for(const n of ['0149_learning_path_diaries_v18b.sql','0150_learning_path_diary_private_evidence.sql']){
+ for(const n of ['0150_learning_path_diaries_v18b.sql','0151_learning_path_diary_private_evidence.sql']){
   sql.exec(readFileSync(new URL('../migrations/'+n,import.meta.url),'utf8'));
  }
  sql.exec("CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);");
