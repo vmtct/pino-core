@@ -17,6 +17,7 @@ import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
 import { dispatchLearningMissionTransport } from "./learning-mission-transport";
 import { dispatchBoPathDiaryRead } from "./path-diary-read-transport";
+import { dispatchStudentMissionAssignmentTransport } from "./student-mission-assignment-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchStaffCompensationTransport } from "./staff-compensation-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
@@ -186,6 +187,8 @@ async function executeBoWithPrincipal(
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
     const mission=await dispatchLearningMissionTransport(env,actorContext,access,principal,request);
     if(mission)return{status:mission.status,body:mission.body,requestId:context.requestId};
+    const missionAssignment=await dispatchStudentMissionAssignmentTransport(env,actorContext,access,principal,request);
+    if(missionAssignment)return{status:missionAssignment.status,body:missionAssignment.body,requestId:context.requestId};
     const syllabus=await dispatchLearningSyllabusTransport(env,actorContext,access,principal,request);
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
