@@ -1,0 +1,108 @@
+name: Open Studio Staging Center Role Grants
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] Open Studio staging Center role grants' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  grant:
+    if: github.event.issue.title == '[GPT] Open Studio staging Center role grants' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+    steps:
+      - name: Validate Founder approval and exact main CI
+        id: admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          reject() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_STAGING_CENTER_GRANTS: REJECTED — $1. No role write attempted." || true
+            exit 1
+          }
+          body_hash="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$body_hash" >> "$GITHUB_ENV"
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Exactly one CORE_SHA required"
+          sha="$(tr 'A-F' 'a-f' <<< "${sha_lines[0]}")"
+          grep -Eq '^CONFIRM:[[:space:]]*GRANT_OPEN_STUDIO_PASS_TO_MANAGER_AND_STAFF_STAGING_CENTER_ONLY[[:space:]]*$' <<< "$ISSUE_BODY" || reject "Explicit limited staging permission grant confirmation required"
+          grep -Fxq 'PERMISSION: open_studio.walkin_pass.manage' <<< "$ISSUE_BODY" || reject "Unexpected permission"
+          grep -Fxq 'CENTER_ID: 01a0b29a-3acd-7a18-a0f2-cf6016548ab5' <<< "$ISSUE_BODY" || reject "Unexpected Center"
+          grep -Fxq 'ROLES: pino-center-manager-staging,pino-center-staff-self-service-staging' <<< "$ISSUE_BODY" || reject "Unexpected role targets"
+          main_sha="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot inspect main SHA"
+          [ "$sha" = "$main_sha" ] || reject "Requested SHA is not current main"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&per_page=20")" || reject "Cannot inspect CI"
+          jq -e --arg sha "$sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<< "$ci" >/dev/null || reject "Exact current-main CI is not successful"
+          echo "core_sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.admission.outputs.core_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Source validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run types
+          npm run typecheck
+
+      - name: Recheck Founder issue and main SHA immediately before D1 write
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] Open Studio staging Center role grants" "$AUTH_BODY_HASH"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+
+      - name: Grant only approved Center roles via audited Core AccessService
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          PINO_OPEN_STUDIO_CENTER_ACL_ADMISSION: GRANT_OPEN_STUDIO_PASS_TO_MANAGER_AND_STAFF_STAGING_CENTER_ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          npx tsx ops/open-studio-staging-center-role-grant.ts | tee "$RUNNER_TEMP/os-center-grants-result.json"
+
+      - name: Publish readback receipt
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] Open Studio staging Center role grants" "$AUTH_BODY_HASH"
+          {
+            echo "OPEN_STUDIO_STAGING_CENTER_GRANTS: PASS"
+            echo
+            echo "Core exact main: $CORE_SHA"
+            echo
+            cat "$RUNNER_TEMP/os-center-grants-result.json"
+            echo
+            echo "Staging Center-only custom Manager/Staff roles. No Role assignment changes, no GLOBAL grants, no Production."
+          } > "$RUNNER_TEMP/os-center-grants-receipt.md"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/os-center-grants-receipt.md"
+
+      - name: Report failure without assuming rollback
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_STAGING_CENTER_GRANTS: FAIL_SAFE OR INCOMPLETE. Some Role updates MAY have committed if the failure occurred after the D1 write step. Inspect live roles, assignments and ACCESS_ROLE_UPDATED audits before any retry. Never widen scope." || true
