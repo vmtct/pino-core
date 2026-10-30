@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS student_mission_assignments (
  cancelled_reason TEXT,
  version INTEGER NOT NULL DEFAULT 1 CHECK(version>=1),
  CHECK((status='ASSIGNED' AND cancelled_at IS NULL AND cancelled_reason IS NULL) OR
-       (status='CANCELLED' AND cancelled_at IS NOT NULL AND length(trim(cancelled_reason)) BETWEEN 1 AND 500))
+       (status='CANCELLED' AND cancelled_at IS NOT NULL AND cancelled_reason IS NOT NULL AND length(trim(cancelled_reason)) BETWEEN 1 AND 500))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_student_mission_one_active
  ON student_mission_assignments(center_id,student_profile_id,mission_id,context_key)
