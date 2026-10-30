@@ -1,0 +1,127 @@
+import {describe,it} from 'node:test';
+import {strict as assert} from 'node:assert';
+function expect(actual:unknown){
+ return {
+  toMatchObject(expected:Record<string,unknown>){
+   const row=actual as Record<string,unknown>;
+   for(const [key,value] of Object.entries(expected))assert.deepStrictEqual(row[key],value);
+  },
+  toBe(expected:unknown){assert.strictEqual(actual,expected)},
+  not:{toBe(expected:unknown){assert.notStrictEqual(actual,expected)}},
+  toEqual(expected:unknown){assert.deepStrictEqual(actual,expected)},
+  toHaveLength(expected:number){assert.strictEqual((actual as {length:number}).length,expected)},
+  rejects:{async toThrow(message:string){
+   await assert.rejects(actual as Promise<unknown>,(error:unknown)=>String(error).includes(message));
+  }}
+ };
+}
+
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createCanonicalId} from '../src/platform/ids/canonical-id';
+import {StudentMissionAssignmentService} from '../src/modules/learning-mission/application/student-mission-assignment-service';
+import type {RequestContext} from '../src/app/request-context';
+
+function setup(){
+ const s=new DatabaseSync(':memory:');
+ s.exec('PRAGMA foreign_keys=ON');
+ s.exec(`CREATE TABLE centers(id TEXT PRIMARY KEY);
+  CREATE TABLE student_profiles(id TEXT PRIMARY KEY);
+  CREATE TABLE access_users(id TEXT PRIMARY KEY);
+  CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT UNIQUE,name TEXT,status TEXT);
+  CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);`);
+ s.exec(readFileSync(new URL('../migrations/0149_student_mission_assignments.sql',import.meta.url),'utf8'));
+ s.exec(`CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,
+  action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);
+  CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,
+  request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,
+  UNIQUE(command_scope,idempotency_key_hash));`);
+ class Stmt{
+  constructor(readonly sql:string,readonly args:unknown[]=[]){}
+  bind(...args:unknown[]){return new Stmt(this.sql,args);}
+  first<T>(){return Promise.resolve((s.prepare(this.sql).get(...this.args as [])??null) as T|null);}
+  all<T>(){return Promise.resolve({results:s.prepare(this.sql).all(...this.args as []) as T[]});}
+  run(){return Promise.resolve(s.prepare(this.sql).run(...this.args as []));}
+ }
+ let raced:(()=>void)|null=null;
+ const db={prepare:(sql:string)=>new Stmt(sql),batch:async(items:Stmt[])=>{
+  if(raced){const f=raced;raced=null;f();}
+  s.exec('BEGIN');try{for(const x of items)await x.run();s.exec('COMMIT');return [];}
+  catch(e){s.exec('ROLLBACK');throw e;}
+ }};
+ const center=createCanonicalId<'center'>(),otherCenter=createCanonicalId<'center'>(),
+  student=createCanonicalId<'student_profile'>(),mission=createCanonicalId<'learning_mission'>(),
+  actor=createCanonicalId<'access_user'>();
+ s.prepare('INSERT INTO centers VALUES(?)').run(center);
+ s.prepare('INSERT INTO centers VALUES(?)').run(otherCenter);
+ s.prepare('INSERT INTO student_profiles VALUES(?)').run(student);
+ s.prepare('INSERT INTO access_users VALUES(?)').run(actor);
+ s.prepare('INSERT INTO learning_missions VALUES(?,?,?,?)').run(mission,'ART-001','Line art','ACTIVE');
+ s.prepare('INSERT INTO student_center_affiliations VALUES(?,?)').run(student,center);
+ const ctx={requestId:createCanonicalId<'request'>(),environment:'development',
+  actor:{actorType:'user',actorId:actor,subject:'qa'}} as RequestContext;
+ let allowed=true;
+ const access={authorize:(_:string,who:string,which:string)=>{
+  if(!allowed||who!==actor||which!==center)return Promise.reject(new Error('DENIED_CENTER'));
+  return Promise.resolve();
+ }};
+ const svc=new StudentMissionAssignmentService(db as unknown as D1Database,access);
+ const cmd=(char:string)=>({idempotencyKeyHash:char.repeat(64),requestFingerprint:char.repeat(64)});
+ const seed={centerId:center,studentId:student,missionId:mission};
+ return {s,db,ctx,svc,center,otherCenter,student,mission,actor,cmd,seed,
+  deny:()=>{allowed=false},race:(fn:()=>void)=>{raced=fn;}};
+}
+void describe('PAP-1208 independent StudentMissionAssignment Core',()=>{
+ void it('persists one assignment with atomic audit, receipt and idempotent readback',async()=>{
+  const x=setup(),a=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  expect(a).toMatchObject({centerId:x.center,studentId:x.student,status:'ASSIGNED',version:1,missionCodeSnapshot:'ART-001'});
+  expect((await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')})).id).toBe(a.id);
+  expect(await x.svc.get(x.ctx,x.center,a.id)).toMatchObject({id:a.id});
+  expect((await x.svc.list(x.ctx,x.center)).map(y=>y.id)).toEqual([a.id]);
+  expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:1});
+  expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:1});
+ });
+ void it('refuses simultaneous duplicate but allows distinct context and after cancellation',async()=>{
+  const x=setup(),first=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  await expect(x.svc.create(x.ctx,{...x.seed,...x.cmd('b')})).rejects.toThrow('MISSION_ASSIGNMENT_DUPLICATE_ACTIVE');
+  const other=await x.svc.create(x.ctx,{...x.seed,contextKey:'class-2',...x.cmd('c')});
+  expect(other.id).not.toBe(first.id);
+  const cancelled=await x.svc.cancel(x.ctx,x.center,first.id,{expectedVersion:1,cancelReason:'Rescheduled',...x.cmd('d')});
+  expect(cancelled).toMatchObject({status:'CANCELLED',version:2,cancelledReason:'Rescheduled'});
+  const repeated=await x.svc.create(x.ctx,{...x.seed,...x.cmd('e')});
+  expect(repeated.id).not.toBe(first.id);
+  expect((await x.svc.list(x.ctx,x.center,{studentId:x.student}))).toHaveLength(3);
+  expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:4});
+ });
+ void it('rejects wrong Center, unauthorized actor and inactive Mission',async()=>{
+  const x=setup();
+  await expect(x.svc.create(x.ctx,{...x.seed,centerId:x.otherCenter,...x.cmd('a')})).rejects.toThrow('DENIED_CENTER');
+  x.deny();
+  await expect(x.svc.create(x.ctx,{...x.seed,...x.cmd('b')})).rejects.toThrow('DENIED_CENTER');
+  expect(x.s.prepare('SELECT count(*) n FROM student_mission_assignments').get()).toMatchObject({n:0});
+  const y=setup();y.s.prepare("UPDATE learning_missions SET status='INACTIVE'").run();
+  await expect(y.svc.create(y.ctx,{...y.seed,...y.cmd('a')})).rejects.toThrow('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
+ });
+ void it('guards stale version and refuses terminal writes, preserves audit',async()=>{
+  const x=setup(),r=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  const updated=await x.svc.update(x.ctx,x.center,r.id,{expectedVersion:1,contextLabel:'Art Wednesday',...x.cmd('b')});
+  expect(updated).toMatchObject({version:2,contextLabel:'Art Wednesday'});
+  await expect(x.svc.cancel(x.ctx,x.center,r.id,{expectedVersion:1,cancelReason:'Old',...x.cmd('c')}))
+   .rejects.toThrow('MISSION_ASSIGNMENT_VERSION_CONFLICT');
+  await x.svc.cancel(x.ctx,x.center,r.id,{expectedVersion:2,cancelReason:'Changed',...x.cmd('d')});
+  await expect(x.svc.update(x.ctx,x.center,r.id,{expectedVersion:3,contextLabel:'Illegal',...x.cmd('e')}))
+   .rejects.toThrow('MISSION_ASSIGNMENT_TERMINAL');
+  expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:3});
+ });
+ void it('rolls back audit/receipt if another writer races the CAS',async()=>{
+  const x=setup(),r=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  x.race(()=>{x.s.prepare('UPDATE student_mission_assignments SET version=2,updated_at=? WHERE id=?')
+   .run('2026-10-30T00:00:00.000Z',r.id);});
+  await expect(x.svc.update(x.ctx,x.center,r.id,{expectedVersion:1,contextLabel:'Should rollback',...x.cmd('b')}))
+   .rejects.toThrow('MISSION_ASSIGNMENT_VERSION_CONFLICT');
+  expect(x.s.prepare('SELECT context_label,version FROM student_mission_assignments WHERE id=?').get(r.id))
+   .toMatchObject({context_label:null,version:2});
+  expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:1});
+  expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:1});
+ });
+});
