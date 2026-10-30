@@ -39,11 +39,6 @@ function interest(value:unknown):number {
  if(typeof value!=='number'||!Number.isInteger(value)||value<1||value>4)return invalid('Interest must be 1 to 4');
  return value;
 }
-function mission(value:unknown) {
- const v=object(value);
- return {id:'new',missionId:parseCanonicalId<'learning_mission'>(required(v.missionId,'missionId')),
-  code:required(v.code,'mission.code'),name:required(v.name,'mission.name')};
-}
 function outcomes(value:unknown):Record<string,MissionCompletion>{
  const v=object(value),pairs=Object.entries(v);
  if(pairs.length>100)return invalid('Too many Mission outcomes');
@@ -52,6 +47,11 @@ function outcomes(value:unknown):Record<string,MissionCompletion>{
   if(complete!==null&&typeof complete!=='boolean')return invalid('Mission completion must be true, false or null');
  }
  return v as Record<string,MissionCompletion>;
+}
+function movedMissionWriter():never {
+ throw new DomainError({code:ErrorCode.Conflict,
+  message:'DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE',
+  category:'conflict',httpStatus:409});
 }
 function knownError(error:PathDiaryError):never {
  const code=error.code;
@@ -87,6 +87,7 @@ export async function dispatchTosPathDiaryTransport(
  const svc=testService??new PathDiaryService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal,undefined,undefined,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null));
  try {
   if(isIndex){
+   if(body.mission!==undefined)movedMissionWriter();
    const runningClassId=parseCanonicalId<'running_class'>(required(body.runningClassId,'runningClassId'));
    const studentId=parseCanonicalId<'student_profile'>(required(body.studentId,'studentId'));
    const pathKey=parseCanonicalId<'path_program'>(required(body.pathKey,'pathKey'));
@@ -94,7 +95,6 @@ export async function dispatchTosPathDiaryTransport(
     ...await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body}),
     centerId,runningClassId,studentId,pathKey,
     teachingContextKey:required(body.teachingContextKey,'teachingContextKey'),
-    ...(body.mission==null?{}:{mission:mission(body.mission)}),
    });
    return {status:201,body:{data}};
   }
@@ -122,18 +122,18 @@ export async function dispatchTosPathDiaryTransport(
   }
   const expectedVersion=version(body.expectedVersion);
   if(match![2]==='draft'){
+   const requestedOutcomes=outcomes(body.outcomes??{});
+   if(Object.keys(requestedOutcomes).length)movedMissionWriter();
    const data=await svc.saveDraft(ctx,diaryId,centerId,{...proof,expectedVersion,
-    outcomes:outcomes(body.outcomes),
+    outcomes:{},
     ...(Object.prototype.hasOwnProperty.call(body,'interest')?{interest:body.interest===null?null:interest(body.interest)}:{}),
     ...(Object.prototype.hasOwnProperty.call(body,'notes')?{notes:opt(body.notes,'notes')}:{}),
     ...(Object.prototype.hasOwnProperty.call(body,'difficulty')?{difficulty:opt(body.difficulty,'difficulty')}:{}),
    });
    return {status:200,body:{data}};
   }
-  if(match![2]==='missions'){
-   const data=await svc.append(ctx,diaryId,centerId,{...proof,expectedVersion,mission:mission(body.mission)});
-   return {status:201,body:{data}};
-  }
+  // Historical Diary-owned Mission outcome endpoint is fail-closed; result writer is PAP-1188.
+  if(match![2]==='missions')movedMissionWriter();
   const data=await svc.close(ctx,diaryId,centerId,{...proof,expectedVersion,
    interest:interest(body.interest),notes:required(body.notes,'notes'),
    ...(Object.prototype.hasOwnProperty.call(body,'difficulty')?{difficulty:opt(body.difficulty,'difficulty')}:{})});

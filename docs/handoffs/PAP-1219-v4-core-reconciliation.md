@@ -16,7 +16,7 @@ Canonical Epic: PAP-727 v4. Implementation Task: PAP-1219. Related original Core
 ## Tests and open gaps
 - Targeted TSX tests Core service, ACL, BO reader, TOS transport: 26/26 PASS.
 - SQLite migration schema tests: 3/3 PASS.
-- Current source still retains historical mission-child result endpoints; PAP-1189/PAP-1194 must safely audit and remove/bridge the old writer before this can be merged as v4 complete.
+- The public TOS Diary HTTP transport now fails closed with typed 409 DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE when asked to register Mission child data, save nonempty legacy outcome maps, or append Mission children. Notes-only registration/draft remains available. Historical Diary child rows and internal legacy service methods are preserved for lossless migration; PAP-1189/PAP-1194 still need to audit and remove/bridge those internal paths and update the actual TOS UI before this can merge as v4 complete. Never silently accept a Mission result in Diary.
 - The Core GLOBAL Diary list/get + authorization for HO is not yet implemented (PAP-1218/PAP-1221).
 - BO Center and HO Global typed TDD runtime UIs not implemented (PAP-1220/1221); current i5 approved design must be checked and Founder review collected for new screens.
 - Real authenticated TOS→BO→HO Staging E2E PAP-1222 not run.

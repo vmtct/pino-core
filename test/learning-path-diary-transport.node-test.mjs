@@ -27,10 +27,10 @@ function harness() {
 }
 const choice={missionId:mission,code:'ART-01',name:'Drawing'};
 test('POST creates REGISTERED Diary only via Core service, with hashed idempotency',async()=>{
- const x=harness(),res=await x.run('POST','learning/path-diaries',{centerId:center,studentId:student,runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20',mission:choice});
+ const x=harness(),res=await x.run('POST','learning/path-diaries',{centerId:center,studentId:student,runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20'});
  assert.equal(res.status,201);assert.equal(x.requests[0][0],'register');
  const input=x.requests[0][2];assert.equal(input.centerId,center);assert.equal(input.pathKey,path);
- assert.equal(input.mission.missionId,mission);assert.match(input.idempotencyKeyHash,/^[0-9a-f]{64}$/);
+ assert.equal(input.mission,undefined);assert.match(input.idempotencyKeyHash,/^[0-9a-f]{64}$/);
  assert.match(input.requestFingerprint,/^[0-9a-f]{64}$/);
 });
 test('PAP-1219 TOS can register observation-only Diary without selecting Mission',async()=>{
@@ -46,15 +46,25 @@ test('GET resolves Diary scoped to Center; unrelated paths pass through',async()
  assert.equal(x.requests[0][2],id);assert.equal(x.requests[0][3],center);
  assert.equal(await x.run('GET','learning/missions'),null);
 });
-test('Draft preserves explicit false; Append routes only validated Mission selection',async()=>{
- const x=harness();await x.run('POST','learning/path-diaries/'+id+'/draft',
-  {centerId:center,expectedVersion:1,outcomes:{[entry]:false},notes:'OK'});
- const draft=x.requests[0][4];
- assert.equal(draft.outcomes[entry],false);assert.equal(draft.expectedVersion,1);assert.equal(draft.notes,'OK');
- await x.run('POST','learning/path-diaries/'+id+'/missions',
-  {centerId:center,expectedVersion:2,mission:choice});
- assert.equal(x.requests[1][0],'append');
- assert.equal(x.requests[1][4].mission.missionId,mission);
+test('PAP-1219 notes-only Draft succeeds and rejects legacy child Mission writes',async()=>{
+ const x=harness();
+ const success=await x.run('POST','learning/path-diaries/'+id+'/draft',
+  {centerId:center,expectedVersion:1,notes:'Observed today'});
+ assert.equal(success.status,200);
+ assert.equal(x.requests[0][0],'draft');
+ assert.deepEqual(x.requests[0][4].outcomes,{});
+ assert.equal(x.requests[0][4].notes,'Observed today');
+ await assert.rejects(x.run('POST','learning/path-diaries',
+  {centerId:center,studentId:student,runningClassId:id,pathKey:path,
+   teachingContextKey:id+':2026-10-20',mission:choice}),
+  e=>e.httpStatus===409&&e.message==='DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE');
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/draft',
+  {centerId:center,expectedVersion:2,outcomes:{[entry]:true}}),
+  e=>e.httpStatus===409&&e.message==='DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE');
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/missions',
+  {centerId:center,expectedVersion:2,mission:choice}),
+  e=>e.httpStatus===409&&e.message==='DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE');
+ assert.equal(x.requests.length,1,'rejected commands must never reach Core child writer');
 });
 test('Close rejects unverified proof with HTTP 409; ignores caller photo count',async()=>{
  const x=harness();
