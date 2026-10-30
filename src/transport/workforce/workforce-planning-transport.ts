@@ -8,6 +8,7 @@ import { D1CenterRepository } from "../../modules/center/infrastructure/d1/cente
 import { DeliveryStaffDutyBoardContextProvider } from "../../modules/delivery/application/staff-duty-board-context-provider";
 import { DeliveryOperationalResponsibilitySessionProvider } from "../../modules/delivery/application/operational-session-context-provider";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
+import { assertGlobalTermForHo } from "../../modules/operating-cycle/application/global-term-week-guard";
 import type { Term, TermWeek } from "../../modules/operating-cycle/domain/operating-cycle";
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
@@ -174,6 +175,22 @@ async function executePlanningWithPrincipal(
       const terms = await cycles.listGlobalTerms();
       const termWeeks = (await Promise.all(terms.map(term => cycles.listTermWeeks(term.id)))).flat();
       return { status: 200, body: { data: { terms, termWeeks } }, requestId: context.requestId };
+    }
+    // HO-only global TermWeek creation via BFF; Core independently verifies GLOBAL ACL and parent ownership.
+    if (path === "global-weeks/ho" && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.manage", {});
+      const termId = parseCanonicalId<"term">(stringField(input.termId));
+      const centers = new CenterService(new D1CenterRepository(env.DB));
+      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      assertGlobalTermForHo(await cycles.listGlobalTerms(), termId);
+      const week = await cycles.createTermWeekWithAudit(context, {
+        ...(await replayEvidence(request,input)), termId,
+        code: stringField(input.code), ordinal: integerField(input.ordinal),
+        startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+        rhythmKey: stringField(input.rhythmKey),
+      });
+      return {status:201,body:{data:week},requestId:context.requestId};
     }
     if (path === "global-weeks" && method === "GET") {
       const centerId=parseCanonicalId<"center">(stringField(input.centerId));

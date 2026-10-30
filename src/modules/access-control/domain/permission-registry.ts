@@ -156,6 +156,7 @@ export const PERMISSION_REGISTRY = [
   permission("delivery.schedule.view", "delivery", "View delivery schedule", "Read authorized Running Classes and schedules without mutation authority.", "read", "BO", ALL_SCOPES),
   permission("delivery.schedule.manage", "delivery", "Manage delivery schedule", "Manage Learning Spaces, Running Classes, exclusions, materialization, and dated Session decisions.", "mutation", "BO", ALL_SCOPES),
   permission("operating_cycle.manage", "operating_cycle", "Manage operating cycle", "Create canonical Terms and TermWeeks for an authorized Center.", "mutation", "BO", CENTER_SCOPES),
+  permission("operating_cycle.global_week.manage", "operating_cycle", "Manage canonical Global TermWeeks", "HO Founder creates and updates canonical Global TermWeeks without Center authority.", "mutation", "BO", GLOBAL_ONLY),
   permission("operating_cycle.global_week.lock", "operating_cycle", "Lock Global TermWeek registration", "Head Office-controlled global week stop-switch across all Centers (HO host boundary enforced by Team facade).", "mutation", "BO", GLOBAL_ONLY),
   permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
   permission("acquisition.lead.manage", "acquisition", "Manage acquisition leads", "View and manage acquisition intents and manual contact follow-up within authorized Center scope; GLOBAL authority may operate unassigned/public intents.", "mutation", "BO", CENTER_SCOPES),
