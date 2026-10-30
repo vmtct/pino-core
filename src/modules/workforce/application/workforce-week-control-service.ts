@@ -17,7 +17,7 @@ import type { WorkforceCommandReplay } from "./shift-operations-service";
 
 export type WorkforceWindowKind = "AVAILABILITY" | "PLANNING";
 export type WorkforceWindowState = "OPEN" | "LOCKED";
-export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE";
+export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE" | "GLOBAL_WEEK_LOCKED";
 
 export interface WorkforceWindowDecision {
   kind: WorkforceWindowKind;
@@ -29,6 +29,8 @@ export interface WorkforceWindowDecision {
   controlVersion: number;
   availabilityRegistrationOpen: boolean;
   shiftPlanExists?: boolean;
+  /** HO global lock on this canonical TermWeek overrides local Center state. */
+  globalWeekLocked?: boolean;
 }
 
 export interface WorkforceWeekControlAuthorizer {
@@ -185,6 +187,8 @@ export class WorkforceWeekControlService {
     const rows = await this.db.prepare(`
       SELECT term_week_id FROM workforce_week_controls
       WHERE center_id=? AND plan_created_at IS NOT NULL AND availability_registration_open=1
+        AND NOT EXISTS(SELECT 1 FROM workforce_global_termweek_locks g
+          WHERE g.term_week_id=workforce_week_controls.term_week_id AND g.registration_locked=1)
       ORDER BY term_week_id
     `).bind(centerId).all<{term_week_id:string}>();
     return rows.results.map((row) => row.term_week_id as TermWeekId);
