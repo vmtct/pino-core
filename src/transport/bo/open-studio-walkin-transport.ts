@@ -26,6 +26,13 @@ export async function dispatchBoOpenStudioWalkin(env:Env,access:AccessService,pr
   const limit=query.has("limit")?Number(query.get("limit")):100;
   return{status:200,body:{data:await service.inventory({centerId,limit})}};
  }
+ if(op==="history"&&method==="GET"){
+  const query=new URLSearchParams(q??"");
+  if([...query.keys()].some(k=>!["passId","centerId"].includes(k)||query.getAll(k).length!==1))fail("Invalid Pass history query");
+  const passId=id(query.get("passId")),centerId=id(query.get("centerId"));
+  await access.authorize(principal,perm,{centerId:parseCanonicalId<"center">(centerId)});
+  return{status:200,body:{data:await service.history({passId,centerId})}};
+ }
  if(method!=="POST")return fail("Invalid walk-in method");
  const body=object(request.body);
  if(op==="batches"){
