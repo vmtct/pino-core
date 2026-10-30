@@ -11,7 +11,7 @@ import type { CenterId } from "../../center/domain/center";
 import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
-import type { WorkforceWeekControlService, WorkforceWindowDecision } from "./workforce-week-control-service";
+import { WorkforceWeekControlService, type WorkforceWindowDecision } from "./workforce-week-control-service";
 import {
   parseShiftCoverageSource,
   type AvailabilityItem, type AvailabilitySubmission, type AvailabilitySubmissionId, type ShiftAssignmentId,
@@ -65,7 +65,7 @@ export class WorkforceShiftOperationsService {
     private readonly db: D1Database,
     private readonly authorizer: WorkforceShiftAuthorizer,
     private readonly termWeeks: TermWeekContextProvider,
-    private readonly policy: AvailabilityPolicyGate,
+    _retiredAvailabilityPolicy: AvailabilityPolicyGate,
     private readonly staff: ActiveStaffProvider,
     private readonly clock: () => Date = () => new Date(),
     private readonly weekControl?: WorkforceWeekControlService,
@@ -569,14 +569,11 @@ export class WorkforceShiftOperationsService {
   private async requirePolicy(action: "EDIT" | "SUBMIT", centerId: CenterId, staffMemberId: CanonicalId<"staff_member">, termWeekId: TermWeekId): Promise<WorkforceWindowDecision> {
     const control=await this.db.prepare("SELECT version FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND plan_created_at IS NOT NULL AND availability_registration_open=1").bind(centerId,termWeekId).first<{version:number}>();
     if(!control) policyDenied("REGISTRATION_CLOSED");
-    if (this.weekControl) {
-      const decision = await this.weekControl.availability(centerId, termWeekId, this.now());
-      if (decision.state !== "OPEN") policyDenied(decision.reason);
-      return decision;
-    }
-    const decision = await this.policy.decide({ action, centerId, staffMemberId, termWeekId, now: this.now() });
-    if (!decision.allowed) policyDenied(decision.reason);
-    return {kind:"AVAILABILITY",state:"OPEN",reason:"POLICY",cutoffAt:null,overrideUntil:null,policyVersionId:null,controlVersion:control.version,availabilityRegistrationOpen:true,shiftPlanExists:true};
+    const weekControl = this.weekControl ?? new WorkforceWeekControlService(this.db, this.authorizer);
+    const decision = await weekControl.availability(centerId, termWeekId, this.now());
+    if (decision.state !== "OPEN") policyDenied(decision.reason);
+    return decision;
+
   }
   private async resolvePlanningWeek(centerId: CenterId, workDate: string, explicit: TermWeekId | null): Promise<TermWeekId | null> {
     if (explicit) {

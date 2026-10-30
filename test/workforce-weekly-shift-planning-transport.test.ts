@@ -185,14 +185,14 @@ describe("private Workforce weekly planning transport", () => {
   it("exposes explicit TermWeek availability-registration control through BO transport", async () => {
     const initial = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "week-control", body: { centerId, termWeekId } }, principal);
     expect(initial.status).toBe(200);
-    expect(initial.body).toMatchObject({ data: { availabilityRegistrationOpen: true, availability: { reason: "POLICY", controlVersion: 1 } } });
+    expect(initial.body).toMatchObject({ data: { availabilityRegistrationOpen: true, availability: { reason: "MANUAL_OPEN", controlVersion: 1 } } });
 
     const opened = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "availability/registration", idempotencyKey: "registration-open-" + termWeekId,
       body: { centerId, termWeekId, expectedVersion: 1, reason: "Open staff registration", open: true },
     }, principal);
     expect(opened.status).toBe(200);
-    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "LOCKED", reason: "POLICY", controlVersion: 2 } });
+    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "OPEN", reason: "MANUAL_OPEN", controlVersion: 2 } });
 
     const closed = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "availability/registration", idempotencyKey: "registration-close-" + termWeekId,
