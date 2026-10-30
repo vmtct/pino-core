@@ -35,6 +35,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "f3ea147b8948747d1ce59a9b61ac45c5ebbc5494920c265051a5966772d8d130",
     previousHead: "0147_open_studio_walkin_passes.sql",
   }),
+  // PAP-1227 / PAP-1208: 0149 admitted only after read-only real Staging D1
+  // clone rehearsal (ledger 0148, FK checks 0, protected rows unchanged,
+  // Center affiliation + duplicate/CAS/terminal/no-delete negative tests).
+  // Exact source bytes only; CREATE TRIGGER remains denied by default.
+  "0149_student_mission_assignments.sql": Object.freeze({
+    sha256: "c8d4e5257a72343d8e4d69c5f1b3fc2a86e9a0c63b9825d76ded87f49c39e1a0",
+    previousHead: "0148_pinoria_items_v1.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
