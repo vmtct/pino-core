@@ -2,14 +2,14 @@ import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal } from "../../access-control/domain/types";
 import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 
 export interface GlobalWeekLockAuthorizer {
-  authorizeSurface(principal: AccessPrincipal, surface: "BO", resource: {}): Promise<void>;
-  authorize(principal: AccessPrincipal, permissionKey: string, resource: {}): Promise<void>;
+  authorizeSurface(principal: AccessPrincipal, surface: "BO", resource: object): Promise<void>;
+  authorize(principal: AccessPrincipal, permissionKey: string, resource: object): Promise<void>;
 }
 export type GlobalWeekLockState = { termWeekId: TermWeekId; locked: boolean; version: number };
 export type GlobalWeekLockCommand = {

@@ -26,9 +26,10 @@ function replay() { return {
 };}
 const auth = {
   authorizeSurface: async () => {},
-  authorize: async (_:AccessPrincipal, key:string) => {
+  authorize: (_:AccessPrincipal, key:string): Promise<void> => {
     if (key === "operating_cycle.global_week.lock" && !canLock)
-      throw new Error("ACCESS_PERMISSION_DENIED");
+      return Promise.reject(new Error("ACCESS_PERMISSION_DENIED"));
+    return Promise.resolve();
   },
 };
 const controls = new GlobalTermWeekRegistrationLockService(db, auth);
