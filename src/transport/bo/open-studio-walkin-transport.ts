@@ -39,8 +39,13 @@ export async function dispatchBoOpenStudioWalkin(env:Env,access:AccessService,pr
   return{status:200,body:{data:await service.assign({parentId:id(body.parentId),centerId,path:pathCode(body.path),actorId:principal.userId})}};
  }
  if(op==="revoke"){
-  keys(body,["passId"]);await access.authorize(principal,perm,{});
-  return{status:200,body:{data:await service.revoke({passId:id(body.passId),actorId:principal.userId})}};
+  keys(body,["passId","centerId"]);
+  const passId=id(body.passId);
+  // Center-scoped corrections require explicit Center and cannot fall back to GLOBAL.
+  // The service additionally binds the same Center to the conditional D1 update.
+  const centerId=body.centerId===undefined?null:id(body.centerId);
+  await access.authorize(principal,perm,centerId?{centerId:parseCanonicalId<"center">(centerId)}:{});
+  return{status:200,body:{data:await service.revoke({passId,actorId:principal.userId,centerId})}};
  }
  return fail("Unknown walk-in command");
 }
