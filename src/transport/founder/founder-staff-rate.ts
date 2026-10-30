@@ -5,7 +5,7 @@ import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {StaffCompensationService} from "../../modules/workforce/application/staff-compensation-service";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
-import {parseCanonicalId} from "../../platform/ids/canonical-id";
+import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
 import type {FounderRequest,FounderResponse} from "./founder-transport";
 
 /** PAP-1108: FounderControlPlane already checked the active GLOBAL founder role.
@@ -19,6 +19,8 @@ export async function dispatchFounderStaffRate(
  const match=/^workforce\/staff\/([0-9a-f-]{36})\/compensation(?:\/([0-9a-f-]{36}))?$/.exec(path);
  if(!match)return null;
  if(env.APP_ENV!=="staging")return {status:404,body:{error:{code:"PLATFORM_NOT_FOUND"}},requestId:context.requestId};
+ // PAP-1142: reject noncanonical route IDs as a typed 400 before parseCanonicalId can throw a TypeError/500.
+ if(!isCanonicalId(match[1]!)||(match[2]!==undefined&&!isCanonicalId(match[2])))throw invalid();
  const userId=parseCanonicalId<"access_user">(actor.subject);
  const principal:AccessPrincipal={userId,staffMemberId:null,externalProvider:"support",externalSubject:actor.subject,email:actor.email??""};
  const staffId=parseCanonicalId<"staff_member">(match[1]!);
