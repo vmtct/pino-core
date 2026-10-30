@@ -8,7 +8,7 @@ const item = (id: string, slot: ItemSlot = "HAIR", extra: Partial<ItemRelation> 
 
 describe("PAP-1226 S2 Item variant graph", () => {
   const rows = [item("a", "HAIR", { variantOfItemId: "b" }), item("b", "FACE", { variantOfItemId: "c" }), item("c")];
-  const get = async (id: string) => rows.find(x => x.id === id) ?? null;
+  const get = (id: string) => Promise.resolve(rows.find(x => x.id === id) ?? null);
   it("allows an unlinked Item or a valid concrete chain", async () => {
     await expect(assertAcyclicVariantLink("d", null, get)).resolves.toBeUndefined();
     await expect(assertAcyclicVariantLink("d", "a", get)).resolves.toBeUndefined();
@@ -19,7 +19,7 @@ describe("PAP-1226 S2 Item variant graph", () => {
   });
   it("rejects both proposed cycles and already corrupted cycles", async () => {
     await expect(assertAcyclicVariantLink("c", "a", get)).rejects.toMatchObject({ kind: "CONFLICT" });
-    const corrupt = async (id: string) => item(id, "HAIR", { variantOfItemId: id === "x" ? "y" : "x" });
+    const corrupt = (id: string) => Promise.resolve(item(id, "HAIR", { variantOfItemId: id === "x" ? "y" : "x" }));
     await expect(assertAcyclicVariantLink("z", "x", corrupt)).rejects.toMatchObject({ kind: "CONFLICT" });
   });
 });
