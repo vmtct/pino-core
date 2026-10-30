@@ -137,10 +137,19 @@ export class OpenStudioWalkinPassService {
   if(result[0]?.meta.changes!==1)fail("Pass was already consumed by another receptionist",409);
   return this.getPassById(pass.id);
  }
- async revoke(input:{passId:string;actorId:string},now=new Date().toISOString()) {
+ async revoke(input:{passId:string;actorId:string;centerId?:string|null},now=new Date().toISOString()) {
+  // Center operators may revoke only their own ASSIGNED Pass. Unassigned/global stock
+  // remains a Founder-only correction; scope is enforced independently at the transport.
+  const scoped=Boolean(input.centerId);
+  if(scoped){
+   const pass=await this.getPassById(input.passId);
+   if(!pass||pass.status!=="ASSIGNED"||pass.center_id!==input.centerId)
+    return fail("Pass is unavailable for Center-scoped revoke",404);
+  }
   const statements=[
-   this.db.prepare("UPDATE open_studio_walkin_passes SET status='REVOKED',revoked_at=?,revoked_by_user_id=?,version=version+1 WHERE id=? AND status IN ('AVAILABLE','ASSIGNED')")
-    .bind(now,input.actorId,input.passId),
+   this.db.prepare("UPDATE open_studio_walkin_passes SET status='REVOKED',revoked_at=?,revoked_by_user_id=?,version=version+1 WHERE id=? AND status IN ('AVAILABLE','ASSIGNED')"+
+    (scoped?" AND status='ASSIGNED' AND center_id=?":""))
+    .bind(now,input.actorId,input.passId,...(scoped?[input.centerId]:[])),
    this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,pass_id,action,actor_user_id,center_id,parent_user_id,path_code,at) "+
     "SELECT ?,id,'REVOKED',?,center_id,parent_user_id,path_code,? FROM open_studio_walkin_passes WHERE id=? AND status='REVOKED' AND revoked_at=? AND revoked_by_user_id=?")
     .bind(createCanonicalId<"walkin_pass_event">(),input.actorId,now,input.passId,now,input.actorId)

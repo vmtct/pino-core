@@ -90,9 +90,14 @@ export async function teamOpenStudioWalkin(request:Request,env:Env,context:Reque
   return output(await service.assign({parentId:identifier(body.parentId),centerId,path:pathCode(body.path),actorId:principal.userId}));
  }
  if(suffix==="/revoke"&&method==="POST"){
-  await ensureBo();await access.authorize(principal,"open_studio.walkin_pass.manage",{}); // GLOBAL correction
-  const body=await boundedObjectBody(request,MAX_BODY);exactKeys(body,["passId"]);
-  return output(await service.revoke({passId:identifier(body.passId),actorId:principal.userId}));
+  await ensureBo();
+  const body=await boundedObjectBody(request,MAX_BODY);exactKeys(body,["passId","centerId"]);
+  const centerId=body.centerId===undefined?null:identifier(body.centerId);
+  // Passes in shared AVAILABLE stock have no Center, so remain GLOBAL-only.
+  // Center operators explicitly bind authorization and the conditional mutation to one Center.
+  await access.authorize(principal,"open_studio.walkin_pass.manage",
+    centerId?{centerId:parseCanonicalId<"center">(centerId)}:{});
+  return output(await service.revoke({passId:identifier(body.passId),actorId:principal.userId,centerId}));
  }
  if(suffix==="/lookup"&&method==="GET"){
   const centerId=identifier(url.searchParams.get("centerId"));

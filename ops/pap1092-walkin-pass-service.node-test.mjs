@@ -82,3 +82,35 @@ test("no Shift/Center spoof or unauthorized Student; manual fallback records pro
   await assert.rejects(service.revoke({passId:consumed.id,actorId:ID.actor},now),/Only unconsumed/);
  }finally{db.close()}
 });
+
+test("Center-only revocation denies unassigned stock, foreign Center and replay; Founder retains GLOBAL stock correction",async()=>{
+ const {db,service}=fixture();
+ try{
+  await service.createBatch({name:"Center ACL negative checks",quantity:3,actorId:ID.actor},now);
+  const firstAvailable=(await service.inventory()).find(p=>p.status==="AVAILABLE");
+  assert.ok(firstAvailable);
+  await assert.rejects(
+   service.revoke({passId:firstAvailable.id,actorId:ID.actor,centerId:ID.center},now),
+   /unavailable for Center-scoped revoke/
+  );
+  const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"LPA",actorId:ID.actor},now);
+  await assert.rejects(
+   service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.other},now),
+   /unavailable for Center-scoped revoke/
+  );
+  assert.equal((await service.getPassById(assigned.id)).status,"ASSIGNED");
+  assert.equal(db.prepare("SELECT count(*) AS total FROM open_studio_walkin_pass_events WHERE action='REVOKED'").get().total,0);
+  const revoked=await service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.center},now);
+  assert.equal(revoked.status,"REVOKED");
+  await assert.rejects(
+   service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.center},now),
+   /unavailable for Center-scoped revoke/
+  );
+  assert.equal(db.prepare("SELECT count(*) AS total FROM open_studio_walkin_pass_events WHERE action='REVOKED'").get().total,1);
+  const globalAvailable=(await service.inventory()).find(p=>p.status==="AVAILABLE");
+  assert.ok(globalAvailable);
+  const globalRevoked=await service.revoke({passId:globalAvailable.id,actorId:ID.actor},now);
+  assert.equal(globalRevoked.status,"REVOKED");
+  assert.equal(db.prepare("SELECT count(*) AS total FROM open_studio_walkin_pass_events WHERE action='REVOKED'").get().total,2);
+ }finally{db.close()}
+});
