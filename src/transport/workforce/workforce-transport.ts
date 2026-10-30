@@ -12,7 +12,7 @@ import { OperatingCycleService } from "../../modules/operating-cycle/application
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
 import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
-import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../../modules/workforce/application/policy-center-adapters";
+import { PolicyCenterAvailabilityGate } from "../../modules/workforce/application/policy-center-adapters";
 import { StaffRecordsService } from "../../modules/workforce/application/staff-records-service";
 import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastructure/r2/r2-private-staff-document-storage";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
@@ -24,9 +24,6 @@ import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workf
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
 import { FounderCenterOperationalReadService } from "../../modules/workforce/application/founder-center-operational-read-service";
-import { CenterNetworkCenterAdapter } from "../../modules/workforce/application/center-network-center-adapter";
-import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
-import { D1CenterNetworkAnchorRepository } from "../../modules/workforce/infrastructure/d1/center-network-anchor-repository";
 import { D1StaffDutyRepository } from "../../modules/workforce/infrastructure/d1/staff-duty-repository";
 import { WorkforceStaffDutyGateService } from "../../modules/workforce/application/staff-duty-gate-service";
 import { StaffDutyAcknowledgementObligationSource, LearningStaffDutyObligationSource, WorkforceShiftBriefingSource } from "../../modules/workforce/application/staff-duty-source-adapters";
@@ -245,9 +242,7 @@ function timekeepingService(env: Env, access: AccessService) {
     access,
     activeStaff(env.DB),
     new CenterTimeContextAdapter(centers),
-    new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)),
     () => new Date(),
-    new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(env.DB), new CenterNetworkCenterAdapter(centers)),
     new PinoriaStaffTimekeepingPresenceBridge(env.DB),
   );
 }

@@ -6,13 +6,10 @@ import { ensureInitialCenter } from "../src/modules/center/application/bootstrap
 import { CenterService } from "../src/modules/center/application/center-service";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
-import { CenterNetworkCenterAdapter } from "../src/modules/workforce/application/center-network-center-adapter";
 import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
-import { WorkforceTimekeepingService, type TimekeepingPolicyGate, type TimekeepingPresenceBridge } from "../src/modules/workforce/application/timekeeping-service";
-import { CenterNetworkPresenceService } from "../src/modules/workforce/application/center-network-presence-service";
+import { WorkforceTimekeepingService, type TimekeepingPresenceBridge } from "../src/modules/workforce/application/timekeeping-service";
 import { SessionService } from "../src/modules/delivery/application/session-service";
-import { D1CenterNetworkAnchorRepository } from "../src/modules/workforce/infrastructure/d1/center-network-anchor-repository";
 import type { ShiftAssignmentId } from "../src/modules/workforce/domain/shift-operations";
 import type { CenterTimeContextProvider } from "../src/modules/workforce/domain/timekeeping";
 import { createCanonicalId, isCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -21,7 +18,6 @@ const db = env.DB;
 const centerRepository = new D1CenterRepository(db);
 const centerService = new CenterService(centerRepository);
 const centerTime = new CenterTimeContextAdapter(centerService);
-const centerNetworkCenters = new CenterNetworkCenterAdapter(centerService);
 let centerId: CanonicalId<"center">;
 let otherCenterId: CanonicalId<"center">;
 let staffId: CanonicalId<"staff_member">;
@@ -30,16 +26,12 @@ let userId: CanonicalId<"access_user">;
 let principal: AccessPrincipal;
 let now: Date;
 let granted: Set<string>;
-let policyAllowed: boolean;
-let policyThrows: boolean;
-let policyCalls: Array<Parameters<TimekeepingPolicyGate["decide"]>[0]>;
 let service: WorkforceTimekeepingService;
 
 const authorizer: WorkforceShiftAuthorizer = {
   authorizeSurface: (_principal, surface, _resource, proof) => surface === "TOS" && !proof?.active ? Promise.reject(forbidden("ACCESS_SURFACE_DENIED")) : Promise.resolve(),
   authorize: (_principal, permission) => granted.has(permission) ? Promise.resolve() : Promise.reject(forbidden()),
 };
-const policy: TimekeepingPolicyGate = { decide: (input) => { policyCalls.push(input); if (policyThrows) return Promise.reject(new Error("unwired")); return Promise.resolve(policyAllowed ? { allowed: true } : { allowed: false, reason: "POLICY_DENIED" }); } };
 
 describe("Workforce timekeeping", () => {
   beforeAll(async () => {
@@ -57,10 +49,7 @@ describe("Workforce timekeeping", () => {
   beforeEach(() => {
     now = new Date("2026-08-21T18:30:00.000Z");
     granted = new Set(["staff.timekeeping.record_self", "staff.timekeeping.view_self"]);
-    policyAllowed = true;
-    policyThrows = false;
-    policyCalls = [];
-    service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters));
+    service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => now);
   });
 
   it("creates an assigned UUIDv7 OPEN session with UTC instant and Center-local work_date", async () => {
@@ -68,24 +57,12 @@ describe("Workforce timekeeping", () => {
     const session = await service.checkInSelf(context(), principal, centerId, assignmentId);
     expect(isCanonicalId(session.id)).toBe(true);
     expect(session).toMatchObject({ staffMemberId: staffId, centerId, assignmentId, status: "OPEN", checkInAt: "2026-08-21T18:30:00.000Z", workDate: "2026-08-22" });
-    expect(policyCalls[0]).toMatchObject({ action: "CHECK_IN", userId, staffMemberId: staffId, centerId, workDate: "2026-08-22", currentSession: null, assignment: { id: assignmentId } });
     await closeCurrent();
   });
 
   it("records physical check-in even when teaching Session windows require Manager reconciliation", async () => {
     const { assignmentId, sessionId } = await insertTeachingTimeAssignment();
     await service.checkInSelf(context(), principal, centerId, assignmentId);
-    expect(policyCalls[0]?.effectiveWork).toMatchObject({
-      assignmentId,
-      timeBasis: "TEACHING_SESSIONS",
-      reconciliationRequired: false,
-      windows: [{
-        startsLocal: "2026-08-22T18:00",
-        endsLocal: "2026-08-22T19:30",
-        sourceType: "SESSION",
-        sourceIds: [sessionId],
-      }],
-    });
     await closeCurrent();
     await new SessionService(db).cancel(context(), sessionId, {
       expectedVersion: 1,
@@ -94,35 +71,28 @@ describe("Workforce timekeeping", () => {
     });
     const physicalCheckIn = await service.checkInSelf(context(), principal, centerId, assignmentId);
     expect(physicalCheckIn).toMatchObject({ status: "OPEN", staffMemberId: staffId, assignmentId });
-    expect(policyCalls.at(-1)?.effectiveWork).toMatchObject({
-      timeBasis: "TEACHING_SESSIONS",
-      reconciliationRequired: true,
-      windows: [],
-    });
     await closeCurrent();
   });
 
-  it("commits physical presence, audit and replay even if Session coverage is cancelled during policy evaluation", async () => {
+  it("commits physical presence, audit and replay even if Session coverage is cancelled during presence-bridge evaluation", async () => {
     await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='test cleanup',cancellation_mutation_id=?,updated_at=? WHERE staff_member_id=? AND work_date='2026-08-22' AND status='ACTIVE'`).bind(userId,now.toISOString(),createCanonicalId<"workforce_mutation">(),now.toISOString(),staffId).run();
     const { assignmentId, sessionId } = await insertTeachingTimeAssignment();
     await db.prepare(`CREATE TABLE IF NOT EXISTS wftb_presence_probe(id TEXT PRIMARY KEY)`).run();
     await db.prepare(`DELETE FROM wftb_presence_probe`).run();
     const beforeAudit = await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CHECKED_IN'`).first<{count:number}>();
     const replay = { idempotencyKeyHash:"a".repeat(64), requestFingerprint:"b".repeat(64) };
+    let cancelled = false;
     const presence:TimekeepingPresenceBridge = {
-      planCheckIn: () => Promise.resolve([db.prepare(`INSERT INTO wftb_presence_probe(id) VALUES(?)`).bind(createCanonicalId())]),
+      planCheckIn: async () => {
+        if (!cancelled) {
+          cancelled = true;
+          await new SessionService(db).cancel(context(), sessionId, { expectedVersion: 1, cancelledByUserId: userId, reason: "Cancelled before attendance commit" });
+        }
+        return [db.prepare("INSERT INTO wftb_presence_probe(id) VALUES(?)").bind(createCanonicalId())];
+      },
       planCheckOut: () => Promise.resolve([]),
     };
-    let cancelled = false;
-    const racingPolicy: TimekeepingPolicyGate = { decide: async (input) => {
-      policyCalls.push(input);
-      if (!cancelled) {
-        cancelled = true;
-        await new SessionService(db).cancel(context(), sessionId, { expectedVersion: 1, cancelledByUserId: userId, reason: "Cancelled during check-in" });
-      }
-      return { allowed: true };
-    } };
-    const racing = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, racingPolicy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters), presence);
+    const racing = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => now, presence);
     const checkedIn = await racing.checkInSelf(context(), principal, centerId, assignmentId, replay);
     expect(checkedIn).toMatchObject({ assignmentId, staffMemberId: staffId, status: "OPEN" });
     const [persisted,afterAudit,receipt,probe] = await Promise.all([
@@ -152,15 +122,12 @@ describe("Workforce timekeeping", () => {
     expect(retryOut.status).toBe("CLOSED");
   });
 
-  it("fails closed when Center timezone or policy decision is unavailable", async () => {
+  it("fails closed when the canonical Center timezone is unavailable", async () => {
     const unavailable: CenterTimeContextProvider = { getCenterTimeContext: () => Promise.resolve(null) };
-    const noTime = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), unavailable, policy, () => now);
+    const noTime = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), unavailable, () => now);
     const assignmentId = await activeAssignment();
     await expect(noTime.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CENTER_TIME_UNAVAILABLE" });
-    policyThrows = true;
-    await expect(service.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_POLICY_UNAVAILABLE" });
   });
-
   it("denies inactive staff and never accepts a client-selected staff target", async () => {
     const assignmentId = await activeAssignment();
     await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
@@ -172,25 +139,33 @@ describe("Workforce timekeeping", () => {
     await closeCurrent();
   });
 
-  it("requires the record policy for CHECK_IN and CHECK_OUT and fails closed on denial", async () => {
+  it("ignores retired Center TIMEKEEPING_ELIGIBILITY v2 deny while preserving ACL on both commands", async () => {
+    const streamId = createCanonicalId<"policy_stream">();
+    const v1 = createCanonicalId<"policy_version">();
+    const v2 = createCanonicalId<"policy_version">();
+    const at = "2026-08-21T00:00:00.000Z";
+    await db.batch([
+      db.prepare("INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'workforce','TIMEKEEPING_ELIGIBILITY','CENTER',?,4,?,?)").bind(streamId, centerId, at, userId),
+      db.prepare("INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,supersedes_version_id,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,?,?, ?,?,'historical allow',NULL,?)").bind(v1,streamId,at,"2026-08-21T18:00:00.000Z",JSON.stringify({allowedActions:["CHECK_IN","CHECK_OUT"]}),userId,at,createCanonicalId<"policy_mutation">()),
+      db.prepare("INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,supersedes_version_id,publish_mutation_id) VALUES(?,?,2,'PUBLISHED',?,NULL,?, ?,?,'historical deny',?,?)").bind(v2,streamId,"2026-08-21T18:00:00.000Z",JSON.stringify({allowedActions:[]}),userId,at,v1,createCanonicalId<"policy_mutation">()),
+    ]);
+    expect((await db.prepare("SELECT payload_json FROM policy_versions WHERE id=?").bind(v2).first<{payload_json:string}>())?.payload_json).toBe(JSON.stringify({allowedActions:[]}));
     const assignmentId = await activeAssignment();
-    policyAllowed = false;
-    await expect(service.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_POLICY_DENIED" });
-    policyAllowed = true;
-    await service.checkInSelf(context(), principal, centerId, assignmentId);
+    granted.delete("staff.timekeeping.record_self");
+    await expect(service.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("staff.timekeeping.record_self");
+    const opened = await service.checkInSelf(context(), principal, centerId, assignmentId);
+    expect(opened.status).toBe("OPEN");
     now = new Date("2026-08-21T19:30:00.000Z");
-    policyAllowed = false;
-    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_POLICY_DENIED" });
-    policyAllowed = true;
-    await service.checkOutSelf(context(), principal);
-    expect(policyCalls.map((call) => call.action)).toEqual(["CHECK_IN", "CHECK_IN", "CHECK_OUT", "CHECK_OUT"]);
+    granted.delete("staff.timekeeping.record_self");
+    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("staff.timekeeping.record_self");
+    await expect(service.checkOutSelf(context(), principal, undefined, false, opened.id)).resolves.toMatchObject({ status: "CLOSED", id: opened.id });
   });
-
   it("requires an ACTIVE assignment matching StaffMember, Center, and work date", async () => {
     const assignmentId = await insertAssignment(staffId, centerId, "2026-08-22", "ACTIVE");
     const linked = await service.checkInSelf(context(), principal, centerId, assignmentId);
     expect(linked.assignmentId).toBe(assignmentId);
-    expect(policyCalls[0]?.assignment?.id).toBe(assignmentId);
     await closeCurrent();
     for (const invalidId of [
       await insertAssignment(otherStaffId, centerId, "2026-08-22", "ACTIVE"),
@@ -268,7 +243,7 @@ describe("Workforce timekeeping", () => {
       authorizeSurface: (_principal, surface, resource, proof) => surface === "TOS" && proof?.active && resource.centerId === centerId ? Promise.resolve() : Promise.reject(forbidden("ACCESS_SURFACE_DENIED")),
       authorize: (_principal, permission, resource) => permission === "staff.timekeeping.view_self" && resource.centerId === centerId ? Promise.resolve() : Promise.reject(forbidden()),
     };
-    const scoped = new WorkforceTimekeepingService(db, scopedAuthorizer, new StaffMemberService(db), centerTime, policy, () => now);
+    const scoped = new WorkforceTimekeepingService(db, scopedAuthorizer, new StaffMemberService(db), centerTime, () => now);
     await expect(scoped.getCurrentSelfSession(principal)).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
     await expect(scoped.getCurrentSelfSession(principal, centerId)).resolves.toBeNull();
   });
@@ -285,28 +260,13 @@ describe("Workforce timekeeping", () => {
     await closeCurrent();
   });
 
-  it("does not enforce network presence before policy enables it", async () => {
-    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters);
-    const preEnforcement = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, network);
-    const session = await preEnforcement.checkInSelf({ ...context(), serverObservedIp: "203.0.113.99" }, principal, centerId, await activeAssignment());
+  it("does not require a Center Network anchor for authorized attendance (network proof is advisory)", async () => {
+    const assignmentId = await activeAssignment();
+    const session = await service.checkInSelf({ ...context(), serverObservedIp: "203.0.113.99" }, principal, centerId, assignmentId);
     expect(session.status).toBe("OPEN");
     now = new Date(now.valueOf() + 60_000);
-    await expect(preEnforcement.checkOutSelf({ ...context(), serverObservedIp: "203.0.113.99" }, principal)).resolves.toMatchObject({ status: "CLOSED" });
+    await expect(service.checkOutSelf({ ...context(), serverObservedIp: "203.0.113.99" }, principal)).resolves.toMatchObject({ status: "CLOSED" });
   });
-
-  it("replaces forged client centerNetwork evidence with server-verified network proof", async () => {
-    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters);
-    await network.recordHeartbeat({ centerId, serverObservedIp: "203.0.113.44", now: now.toISOString() });
-    const requestContext = { ...context(), serverObservedIp: "203.0.113.44", policyEvidence: { centerNetwork: { forged: true }, device: "tos" } };
-    await service.checkInSelf(requestContext, principal, centerId, await activeAssignment());
-    expect(policyCalls[0]?.evidence).toMatchObject({
-      device: "tos",
-      centerNetwork: { kind: "CENTER_NETWORK", assurance: "NETWORK_MATCH", centerId, action: "CHECK_IN" },
-    });
-    expect(policyCalls[0]?.evidence?.centerNetwork).not.toEqual({ forged: true });
-    await closeCurrent();
-  });
-
   it("does not persist policy/network evidence or derived payroll semantics", async () => {
     const richContext = { ...context(), policyEvidence: { ip: "203.0.113.1", latitude: 10.7, longitude: 106.6 } };
     const session = await service.checkInSelf(richContext, principal, centerId, await activeAssignment());
@@ -314,7 +274,6 @@ describe("Workforce timekeeping", () => {
     expect(columns.results.map((row) => row.name)).toEqual(["id", "staff_member_id", "center_id", "assignment_id", "work_date", "status", "check_in_at", "check_out_at", "close_mutation_id", "created_at", "updated_at"]);
     const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE subject_id=? AND action='WORKFORCE_TIMEKEEPING_CHECKED_IN'`).bind(session.id).first<{ payload_json: string }>();
     expect(audit?.payload_json).not.toContain("203.0.113.1");
-    expect(policyCalls[0]?.evidence).toEqual(richContext.policyEvidence);
     await closeCurrent();
   });
 });

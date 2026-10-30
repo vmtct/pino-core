@@ -40,7 +40,6 @@ const authorizer: WorkforceShiftAuthorizer = {
 };
 const termWeeks: TermWeekContextProvider = { getTermWeekContext: () => Promise.resolve(null) };
 const availabilityPolicy = { decide: () => Promise.resolve({ allowed: true as const }) };
-const timekeepingPolicy = { decide: () => Promise.resolve({ allowed: true as const }) };
 
 function replay() {
   return {
@@ -111,7 +110,7 @@ async function fixture(seed: string, sessionCount: 1 | 2) {
   const gate = new WorkforceStaffDutyGateService([acknowledgements, learning], ["WORKFORCE", "LEARNING"]);
   const duty = new WorkforceStaffDutyService(db, authorizer, briefings, gate, { authorize: () => Promise.resolve() }, clock, undefined, new DeliveryStaffDutyBoardContextProvider(db));
   const centers = new CenterService(centerRepo);
-  const timekeeping = new WorkforceTimekeepingService(db, authorizer, staff, new CenterTimeContextAdapter(centers), timekeepingPolicy, clock);
+  const timekeeping = new WorkforceTimekeepingService(db, authorizer, staff, new CenterTimeContextAdapter(centers), clock);
 
   return {
     center, staffId, staffUserId, managerUserId, staffPrincipal, managerPrincipal,
