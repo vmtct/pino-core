@@ -1,0 +1,90 @@
+name: PAP-1173 Salary Staging Self Timekeeping
+run-name: "PAP-1173 self timekeeping fixture #${{ github.event.issue.number }} @ ${{ github.sha }}"
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+  issues: write
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] PAP-1173 salary staging timekeeping' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+jobs:
+  timekeeping:
+    if: github.event.issue.title == '[GPT] PAP-1173 salary staging timekeeping' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      STAGING_FOUNDER_RECOVERY_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
+      PINO_FIXTURE_APPROVED: PAP-1173-TIMEKEEPING
+    steps:
+      - name: Require exact main CI success and authorized immutable issue
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          reject() {
+            printf 'PAP1173 TIMEKEEPING: REJECTED\n\n%s\nNo Staging or Production mutation attempted.\n' "$1" > "$RUNNER_TEMP/pap1173-timekeeping-rejected.txt"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1173-timekeeping-rejected.txt"
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Expected exactly one CORE_SHA line."
+          sha="${sha_lines[0]}"
+          grep -qx 'CONFIRM: PAP1173_STAGING_ONLY_SELF_TIMEKEEPING' <<<"$(printf '%s\n' "$ISSUE_BODY" | grep '^CONFIRM:' | head -1)" || reject "Missing exact Staging self-timekeeping confirmation."
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot read Core main."
+          [ "$sha" = "$main" ] || reject "Requested exact-main SHA drifted."
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&per_page=20")" || reject "Cannot verify Core main CI."
+          jq -e --arg sha "$sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at//.created_at)|last|select(.status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null || reject "Latest Core exact-main CI must be SUCCESS."
+          [ -n "${STAGING_FOUNDER_RECOVERY_PASSWORD:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || reject "Managed Staging secret custody unavailable."
+          printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/pap1173-timekeeping-issue.sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "PINO_CORE_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Revalidate GitHub issue authority and exact main before TOS mutation
+        run: |
+          set -euo pipefail
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$main" = "$PINO_CORE_SHA"
+          issue="$(gh api "/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER")"
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="[GPT] PAP-1173 salary staging timekeeping"' <<<"$issue" >/dev/null
+          printf '%s' "$(jq -r '.body' <<<"$issue")" | sha256sum | cut -d' ' -f1 | diff - "$RUNNER_TEMP/pap1173-timekeeping-issue.sha"
+          test "$(git rev-parse HEAD)" = "$PINO_CORE_SHA"
+          test -z "$(git status --porcelain)"
+      - name: TOS Staging self checkin and checkout using synthetic actor sessions
+        run: |
+          set -euo pipefail
+          node scripts/pap1173-staging-timekeeping.mjs 2>&1 | tee "$RUNNER_TEMP/pap1173-timekeeping.log"
+      - name: Report authenticated timekeeping evidence
+        if: success()
+        run: |
+          {
+            printf 'PAP1173 TIMEKEEPING: PASS\n\n'
+            printf 'Core SHA: %s\n' "$PINO_CORE_SHA"
+            printf 'Center: Staging Delivery Syllabus\n'
+            printf 'Work date: 2026-10-30\n'
+            printf 'Staff A: self CHECK_IN then CHECK_OUT, session CLOSED\n'
+            printf 'Staff B: self CHECK_IN only, session OPEN for missing-checkout E2E\n'
+            printf 'Immutable 62,400 VND Finalized snapshot: unchanged\n'
+            printf 'No direct D1 financial mutations, actual Staff, Production, or Paid.\n'
+          } > "$RUNNER_TEMP/pap1173-timekeeping-success.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1173-timekeeping-success.txt"
+      - name: Report fail-safe error code
+        if: failure()
+        run: |
+          {
+            printf 'PAP1173 TIMEKEEPING: FAIL_SAFE\n\nCore SHA: %s\n' "${PINO_CORE_SHA:-unverified}"
+            grep -E 'PAP1173_|Error:|_HTTP_' "$RUNNER_TEMP/pap1173-timekeeping.log" 2>/dev/null | tail -n 14 || true
+          } > "$RUNNER_TEMP/pap1173-timekeeping-error.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1173-timekeeping-error.txt" || true
