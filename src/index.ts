@@ -1,6 +1,7 @@
 import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
+import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
 import {executeWorkforceRequest,executeWorkforcePasswordRequest,executeWorkforceSupportRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
@@ -69,6 +70,9 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
       AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
       .bind(principal.userId, now, now).first<{ present: number }>();
     if (!founder) throw new Error("FOUNDER_AUTH_REQUIRED");
+    // PAP-1219: HO global Diary reads enter only after this active GLOBAL Founder gate.
+    const diary = await dispatchFounderPathDiaryRead(this.env, request, principal, new AccessService(this.env.DB));
+    if (diary) return diary;
     return executeFounderRequest(this.env, request, { actorType: "founder", subject: principal.userId, email: principal.email });
   }
 }

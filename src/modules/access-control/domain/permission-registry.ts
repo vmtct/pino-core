@@ -90,6 +90,7 @@ export const PERMISSION_REGISTRY = [
   permission("session.attendance.submit", "session", "Submit attendance", "Submit attendance for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
   permission("session.evidence.submit", "session", "Submit evidence", "Submit learning evidence for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
   permission("session.learning_owner.manage", "session", "Manage session Learning Owner", "Assign or change the canonical Learning Owner for an authorized Session through Back Office.", "mutation", "BO", ALL_SCOPES),
+  permission("learning.diary.global.view", "learning", "View all Center Classroom Diaries", "Founder-only HO private control-plane GLOBAL read of canonical Classroom Diary notes and protected evidence; never a BO/TOS surface entitlement.", "read", "BO", GLOBAL_ONLY),
   permission("session.roster.view", "session", "View session roster", "View bounded expected and resolved rosters in an authorized operational or management context.", "read", "BOTH", ALL_SCOPES),
   permission("tv.view", "tv", "View TVs", "View code-provisioned TV definitions and registered display devices within authorized scope.", "read", "BOTH", CENTER_SCOPES),
   permission("tv.launch", "tv", "Launch TVs", "Launch a bounded TV runtime session for an authorized Global or Center TV definition.", "mutation", "TOS", CENTER_SCOPES),
