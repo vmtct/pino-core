@@ -33,6 +33,39 @@ describe("PNR-ITEM/V1",()=>{
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? ORDER BY occurred_at,id`).bind(item.id).all<{action:string}>();expect(audits.results.map(x=>x.action)).toEqual(expect.arrayContaining(["PINORIA_ITEM_CREATED","PINORIA_ITEM_PUBLISHED","PINORIA_ITEM_UNPUBLISHED"]));
     const columns=await db.prepare(`PRAGMA table_info(pinoria_items)`).all<{name:string}>();expect(columns.results.map(x=>x.name)).not.toContain("z_index");
   });
+  it("PAP-1196 preserves published snapshot while edits stage a CAS-protected draft revision",async()=>{
+    const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1196-upload",body:{fileName:"published.png",mimeType:"image/png",bytes:png}});
+    expect(upload.status).toBe(201);const asset=(upload.body as {data:unknown}).data;
+    const input={key:"pap1196-published",displayName:"Published",type:"WEARABLE",slot:"HAIR",asset,positionX:0,positionY:0,scale:1,rotationDegrees:null};
+    const created=await call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap1196-create",body:input});
+    expect(created.status).toBe(201);const id=(created.body as {data:{id:string}}).data.id;
+    const first=await call(founder,{method:"POST",path:`pinoria/items/${id}/publish`,idempotencyKey:"pap1196-initial-publish",body:{expectedRevision:1}});
+    expect(first.status).toBe(200);
+    const draftInput={...input,positionX:.36,positionY:-.24,scale:1.3};
+    const staged=await call(founder,{method:"PATCH",path:`pinoria/items/${id}`,idempotencyKey:"pap1196-pending-draft",body:{...draftInput,expectedRevision:2}});
+    expect(staged).toMatchObject({status:200,body:{data:{status:"PUBLISHED",revision:3,positionX:0,positionY:0,pendingDraft:{status:"DRAFT",positionX:.36,positionY:-.24,revision:3}}}});
+    const read=await call(founder,{method:"GET",path:`pinoria/items/${id}`});
+    expect(read).toMatchObject({status:200,body:{data:{status:"PUBLISHED",positionX:0,asset,pendingDraft:{positionX:.36,asset}}}});
+    for(const kind of ["media","draft-media"]){
+      const media=await call(founder,{method:"GET",path:`pinoria/items/${id}/${kind}`});
+      expect(media.status).toBe(200);
+      const data=(media.body as {data:{mimeType:string;byteSize:number;bytesBase64:string}}).data;
+      expect(data).toMatchObject({mimeType:"image/png",byteSize:8});
+      expect(atob(data.bytesBase64)).toHaveLength(8);
+    }
+    const list=await call(founder,{method:"GET",path:"pinoria/items"});
+    const listItem=(list.body as {data:{id:string;positionX:number}[]}).data.find(row=>row.id===id);
+    expect(listItem?.positionX).toBe(0);
+    expect((await call(founder,{method:"POST",path:`pinoria/items/${id}/unpublish`,idempotencyKey:"pap1196-pending-unpublish",body:{expectedRevision:3}})).status).toBe(409);
+    expect((await call(founder,{method:"POST",path:`pinoria/items/${id}/publish`,idempotencyKey:"pap1196-stale-publish",body:{expectedRevision:2}})).status).toBe(409);
+    const published=await call(founder,{method:"POST",path:`pinoria/items/${id}/publish`,idempotencyKey:"pap1196-republish",body:{expectedRevision:3}});
+    expect(published).toMatchObject({status:200,body:{data:{status:"PUBLISHED",revision:4,positionX:.36,positionY:-.24,scale:1.3}}});
+    expect((published.body as {data:{pendingDraft?:unknown}}).data.pendingDraft).toBeUndefined();
+    const revisions=await db.prepare("SELECT action,revision FROM pinoria_item_revisions WHERE item_id=? ORDER BY revision").bind(id).all<{action:string;revision:number}>();
+    expect(revisions.results).toEqual([{action:"CREATED",revision:1},{action:"PUBLISHED",revision:2},{action:"UPDATED",revision:3},{action:"PUBLISHED",revision:4}]);
+    const replay=await call(founder,{method:"POST",path:`pinoria/items/${id}/publish`,idempotencyKey:"pap1196-republish",body:{expectedRevision:3}});
+    expect(replay.status).toBe(200);
+  });
   it("refuses publication when an uploaded R2 asset has disappeared",async()=>{
     const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1119-upload-removed",body:{fileName:"removed.png",mimeType:"image/png",bytes:png}});
     expect(upload.status).toBe(201);
