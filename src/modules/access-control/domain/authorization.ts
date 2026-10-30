@@ -77,6 +77,13 @@ export function evaluateSurfaceEntitlement(
   staffMemberProof: StaffMemberAccessProof | null = null,
 ): AuthorizationDecision {
   if (surface === "TOS") {
+    // A verified, protected GLOBAL Founder role may enter TOS without a
+    // synthetic StaffMember. Staff SELF_STAFF_ONLY permissions remain enforced
+    // independently for each data operation; this only authorizes the surface.
+    const founderGrant = grants.find(grant =>
+      grant.roleKey === "founder" && grant.roleType === "system" &&
+      grant.scopeType === "GLOBAL" && grant.scopeId === null);
+    if (founderGrant) return { allowed: true, grant: founderGrant };
     if (!principal.staffMemberId) return { allowed: false, reason: "TOS_STAFF_REQUIRED" };
     if (!staffMemberProof || staffMemberProof.staffMemberId !== principal.staffMemberId || !staffMemberProof.active) {
       return { allowed: false, reason: "TOS_STAFF_INACTIVE" };

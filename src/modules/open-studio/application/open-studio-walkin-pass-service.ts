@@ -1,0 +1,176 @@
+/** PAP-1092 · Founder-approved, manually issued one-use walk-in Passes.
+ * Entirely distinct from the membership/listing open_studio_passes ledger.
+ * All commands require an authenticated/authorized actor at the transport edge.
+ */
+import { createCanonicalId } from "../../../platform/ids/canonical-id";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+
+export type WalkinPath = "AC" | "LPP" | "LPA" | "PH";
+export type WalkinPassStatus = "AVAILABLE" | "ASSIGNED" | "CONSUMED" | "REVOKED";
+export type WalkinPassRow = {
+  id:string;code:string;batch_id:string;status:WalkinPassStatus;path_code:WalkinPath|null;
+  parent_user_id:string|null;center_id:string|null;assigned_at:string|null;consumed_at:string|null;
+  student_id:string|null;child_source:"LINKED"|"MANUAL"|null;child_name:string|null;version:number;
+};
+export type WalkinStudent = {id:string;name:string};
+const PATHS = new Set<WalkinPath>(["AC","LPP","LPA","PH"]);
+const fail=(message:string,status:400|403|404|409):never=>{
+  throw new DomainError({code:status===409?ErrorCode.Conflict:status===404?ErrorCode.NotFound:status===403?ErrorCode.AccessPermissionDenied:ErrorCode.InvalidInput,
+    message,category:status===409?"conflict":status===404?"not_found":status===403?"forbidden":"validation",httpStatus:status});
+};
+const str=(value:unknown,max=120):string=>{
+ if(typeof value!=="string"||!value.trim()||value.trim().length>max)return fail("Invalid required text",400);
+ return value.trim();
+};
+const code=():string=>{
+ const data=crypto.getRandomValues(new Uint8Array(10));
+ return "PINO-OS-"+Array.from(data,byte=>byte.toString(16).padStart(2,"0")).join("").toUpperCase();
+};
+export class OpenStudioWalkinPassService {
+ constructor(private readonly db:D1Database){}
+ async createBatch(input:{name:string;quantity:number;actorId:string},now=new Date().toISOString()) {
+  const name=str(input.name,90),quantity=input.quantity;
+  if(!Number.isInteger(quantity)||quantity<1||quantity>500)fail("Pass quantity must be 1–500",400);
+  const batchId=createCanonicalId<"walkin_pass_batch">();
+  const statements:D1PreparedStatement[]=[
+   this.db.prepare("INSERT INTO open_studio_walkin_pass_batches(id,name,quantity,created_at,created_by_user_id) VALUES(?,?,?,?,?)").bind(batchId,name,quantity,now,input.actorId),
+  ];
+  for(let ordinal=1;ordinal<=quantity;ordinal++) {
+   statements.push(this.db.prepare("INSERT INTO open_studio_walkin_passes(id,code,batch_id,batch_ordinal,created_at) VALUES(?,?,?,?,?)")
+    .bind(createCanonicalId<"walkin_pass">(),code(),batchId,ordinal,now));
+  }
+  statements.push(this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,batch_id,action,actor_user_id,at) VALUES(?,?,'BATCH_CREATED',?,?)")
+   .bind(createCanonicalId<"walkin_pass_event">(),batchId,input.actorId,now));
+  await this.db.batch(statements);
+  return {id:batchId,name,quantity};
+ }
+ async inventory(input:{centerId?:string|null;limit?:number}={}) {
+  const limit=input.limit??100;
+  if(!Number.isInteger(limit)||limit<1||limit>100)fail("Invalid inventory limit",400);
+  const scoped=Boolean(input.centerId);
+  const rows=(await this.db.prepare(
+   "SELECT id,code,batch_id,status,path_code,parent_user_id,center_id,assigned_at,consumed_at,student_id,child_source,child_name,version FROM open_studio_walkin_passes "+
+   (scoped?"WHERE center_id=? ":"")+"ORDER BY created_at DESC,code DESC LIMIT ?")
+   .bind(...(scoped?[input.centerId]:[]),limit).all<WalkinPassRow>()).results;
+  return rows;
+ }
+ async linkedStudents(input:{parentId:string;centerId:string},now=new Date().toISOString()):Promise<WalkinStudent[]> {
+  return (await this.db.prepare(
+   "SELECT DISTINCT s.id,s.display_name name FROM guardian_relationships gr "+
+   "JOIN student_profiles s ON s.id=gr.student_id AND s.status='ACTIVE' "+
+   "WHERE gr.parent_user_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? "+
+   "AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?) "+
+   "AND (EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.id AND a.center_id=?) "+
+   "OR EXISTS(SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id "+
+   "JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=s.id "+
+   "AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? "+
+   "AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id=?)) "+
+   "ORDER BY s.display_name,s.id")
+   .bind(input.parentId,now,now,input.centerId,now.slice(0,10),now.slice(0,10),input.centerId)
+   .all<WalkinStudent>()).results;
+ }
+ async assign(input:{parentId:string;centerId:string;path:WalkinPath;actorId:string},now=new Date().toISOString()) {
+  if(!PATHS.has(input.path))fail("A Path (AC/LPP/LPA/PH) is required",400);
+  const eligible=await this.db.prepare("SELECT id FROM parent_users WHERE id=? AND status='ACTIVE'")
+    .bind(input.parentId).first<{id:string}>();
+  if(!eligible)fail("Parent is unavailable",404);
+  const students=await this.linkedStudents(input,now);
+  if(!students.length)fail("Parent has no authorized linked Student in this Center",403);
+  const available=await this.db.prepare("SELECT id FROM open_studio_walkin_passes WHERE status='AVAILABLE' ORDER BY created_at,code LIMIT 1").first<{id:string}>();
+  if(!available)return fail("No unassigned Open Studio Pass remains",409);
+  const statements=[
+   this.db.prepare("UPDATE open_studio_walkin_passes SET status='ASSIGNED',path_code=?,parent_user_id=?,center_id=?,assigned_at=?,assigned_by_user_id=?,version=version+1 WHERE id=? AND status='AVAILABLE' AND NOT EXISTS(SELECT 1 FROM open_studio_walkin_passes WHERE parent_user_id=? AND status='ASSIGNED')")
+    .bind(input.path,input.parentId,input.centerId,now,input.actorId,available.id,input.parentId),
+   this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,pass_id,action,actor_user_id,center_id,parent_user_id,path_code,at) "+
+    "SELECT ?,id,'ASSIGNED',?,center_id,parent_user_id,path_code,? FROM open_studio_walkin_passes WHERE id=? AND status='ASSIGNED' AND assigned_at=? AND assigned_by_user_id=?")
+    .bind(createCanonicalId<"walkin_pass_event">(),input.actorId,now,available.id,now,input.actorId)
+  ];
+  let result:D1Result[];
+  try{result=await this.db.batch(statements)}catch(cause){
+   if(/UNIQUE constraint failed|OS_PASS_INVALID_TRANSITION|constraint failed/i.test(String(cause)))fail("Parent already has a Pass or assignment was raced",409);
+   throw cause;
+  }
+  if(result[0]?.meta.changes!==1)fail("Open Studio Pass assignment conflicted",409);
+  return this.getPassById(available.id);
+ }
+ async getPassById(id:string) {
+  return this.db.prepare("SELECT id,code,batch_id,status,path_code,parent_user_id,center_id,assigned_at,consumed_at,student_id,child_source,child_name,version FROM open_studio_walkin_passes WHERE id=?")
+   .bind(id).first<WalkinPassRow>();
+ }
+ async history(input:{passId:string;centerId:string}) {
+  // The pass itself is the Center ownership proof. Never expose another Center's
+  // events just because the caller obtained a Pass ID.
+  const pass=await this.db.prepare(
+   "SELECT id FROM open_studio_walkin_passes WHERE id=? AND center_id=?")
+   .bind(input.passId,input.centerId).first<{id:string}>();
+  if(!pass)return fail("Pass history unavailable in this Center",404);
+  return (await this.db.prepare(
+   "SELECT id,action,actor_user_id,center_id,path_code,at FROM open_studio_walkin_pass_events "+
+   "WHERE pass_id=? AND center_id=? ORDER BY at ASC,id ASC LIMIT 100")
+   .bind(input.passId,input.centerId).all<{
+    id:string;action:"ASSIGNED"|"CONSUMED"|"REVOKED";actor_user_id:string;
+    center_id:string;path_code:WalkinPath|null;at:string;
+   }>()).results;
+ }
+ async lookup(input:{code:string;centerId:string},now=new Date().toISOString()) {
+  const pass=await this.db.prepare("SELECT id,code,batch_id,status,path_code,parent_user_id,center_id,assigned_at,consumed_at,student_id,child_source,child_name,version FROM open_studio_walkin_passes WHERE code=? AND center_id=?")
+    .bind(str(input.code,30).toUpperCase(),input.centerId).first<WalkinPassRow>();
+  if(!pass)return fail("Pass is unavailable in this Center",404);
+  const students=pass.status==="ASSIGNED"&&pass.parent_user_id
+    ?await this.linkedStudents({parentId:pass.parent_user_id,centerId:input.centerId},now):[];
+  const parent=pass.parent_user_id
+    ?await this.db.prepare("SELECT display_name FROM parent_users WHERE id=?").bind(pass.parent_user_id).first<{display_name:string|null}>():null;
+  return {pass,parentName:parent?.display_name??null,students};
+ }
+ async consume(input:{code:string;centerId:string;actorId:string;staffMemberId:string;shiftId:string;confirmedHolder:boolean;studentId?:string|null;manualChildName?:string|null},now=new Date().toISOString()) {
+  if(input.confirmedHolder!==true)fail("Holder verification is required",400);
+  const shiftId=str(input.shiftId,160);
+  const currentShift=await this.db.prepare("SELECT id FROM workforce_timekeeping_sessions WHERE id=? AND staff_member_id=? AND center_id=? AND status='OPEN' AND check_in_at<=?").bind(shiftId,input.staffMemberId,input.centerId,now).first<{id:string}>();
+  if(!currentShift)return fail("No active, authorized Reception shift at this Center",403);
+  const lookup=await this.lookup({code:input.code,centerId:input.centerId},now),pass=lookup.pass;
+  if(pass.status!=="ASSIGNED")fail("Pass cannot be consumed again",409);
+  if(!pass.path_code||!pass.parent_user_id)fail("Pass Path and Parent must be assigned by BO",409);
+  const studentId=input.studentId??null;
+  let childName:string,source:"LINKED"|"MANUAL";
+  if(studentId){
+   const linked=lookup.students.find(s=>s.id===studentId);
+   if(!linked)return fail("Student is not an authorized child of this Parent in this Center",403);
+   childName=linked.name;source="LINKED";
+  }else{
+   childName=str(input.manualChildName,120);source="MANUAL";
+  }
+  const statements=[
+   this.db.prepare("UPDATE open_studio_walkin_passes SET status='CONSUMED',consumed_at=?,consumed_by_user_id=?,student_id=?,child_source=?,child_name=?,shift_id=?,version=version+1 "+
+    "WHERE id=? AND status='ASSIGNED' AND center_id=? AND path_code IS NOT NULL")
+    .bind(now,input.actorId,studentId,source,childName,shiftId,pass.id,input.centerId),
+   this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,pass_id,action,actor_user_id,center_id,parent_user_id,path_code,student_id,at) "+
+    "SELECT ?,id,'CONSUMED',?,center_id,parent_user_id,path_code,student_id,? FROM open_studio_walkin_passes WHERE id=? AND status='CONSUMED' AND consumed_at=? AND consumed_by_user_id=?")
+    .bind(createCanonicalId<"walkin_pass_event">(),input.actorId,now,pass.id,now,input.actorId)
+  ];
+  const result=await this.db.batch(statements);
+  if(result[0]?.meta.changes!==1)fail("Pass was already consumed by another receptionist",409);
+  return this.getPassById(pass.id);
+ }
+ async revoke(input:{passId:string;actorId:string;centerId?:string|null},now=new Date().toISOString()) {
+  // Center operators may revoke only their own ASSIGNED Pass. Unassigned/global stock
+  // remains a Founder-only correction; scope is enforced independently at the transport.
+  const scoped=Boolean(input.centerId);
+  if(scoped){
+   const pass=await this.getPassById(input.passId);
+   if(!pass||pass.status!=="ASSIGNED"||pass.center_id!==input.centerId)
+    return fail("Pass is unavailable for Center-scoped revoke",404);
+  }
+  const statements=[
+   this.db.prepare("UPDATE open_studio_walkin_passes SET status='REVOKED',revoked_at=?,revoked_by_user_id=?,version=version+1 WHERE id=? AND status IN ('AVAILABLE','ASSIGNED')"+
+    (scoped?" AND status='ASSIGNED' AND center_id=?":""))
+    .bind(now,input.actorId,input.passId,...(scoped?[input.centerId]:[])),
+   this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,pass_id,action,actor_user_id,center_id,parent_user_id,path_code,at) "+
+    "SELECT ?,id,'REVOKED',?,center_id,parent_user_id,path_code,? FROM open_studio_walkin_passes WHERE id=? AND status='REVOKED' AND revoked_at=? AND revoked_by_user_id=?")
+    .bind(createCanonicalId<"walkin_pass_event">(),input.actorId,now,input.passId,now,input.actorId)
+  ];
+  const result=await this.db.batch(statements);
+  if(result[0]?.meta.changes!==1)fail("Only unconsumed Passes can be revoked",409);
+  return this.getPassById(input.passId);
+ }
+}

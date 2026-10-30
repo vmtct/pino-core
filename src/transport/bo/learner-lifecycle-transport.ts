@@ -9,6 +9,8 @@ import {RunningClassService} from "../../modules/delivery/application/running-cl
 import {SessionService} from "../../modules/delivery/application/session-service";
 import {GuardianRelationshipService} from "../../modules/identity/application/guardian-relationship-service";
 import {ParentUserService} from "../../modules/identity/application/parent-user-service";
+import {ParentDirectoryReadService} from "../../modules/identity/application/parent-directory-read-service";
+import {ParentDetailReadService} from "../../modules/identity/application/parent-detail-read-service";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
@@ -39,12 +41,60 @@ import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
 import type {BoAccessRequest} from "./bo-transport";
 import type {BoDispatchResult} from "./learner-delivery-control-plane";
+import {authorizeRunningClassEnrollmentRead,runningClassEnrollmentReadScope} from "./running-class-enrollment-auth";
 
 export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<BoDispatchResult|null>{
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  const parentDetail=/^identity\/parents\/([0-9a-f-]{36})\/detail$/.exec(path);
+  if(method==="GET"&&parentDetail){
+    const parentId=id<"parent_user">(parentDetail[1]!);
+    const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
+    const studentCenters=await learnerReadCenterIds(access,principal,explicitCenterId);
+    const granted=await access.getAuthorizedBoFeatureCenterScope(principal,"identity.parent_directory.view");
+    const centerIds=granted.global?studentCenters:studentCenters===null?granted.centerIds:studentCenters.filter(centerId=>granted.centerIds.includes(centerId));
+    if(centerIds!==null&&centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent detail Center scope is not authorized",category:"forbidden",httpStatus:403});
+    await requireScopedFeatureCenters(access,principal,"identity.parent_directory.view",centerIds);
+    const auditAuthorized=await canAuthorize(access,principal,"access.audit.view",{});
+    const detail=await new ParentDetailReadService(db).detail({parentId,centerIds,auditAuthorized});
+    if(!detail)throw new DomainError({code:ErrorCode.NotFound,message:"Parent detail was not found in authorized scope",category:"not_found",httpStatus:404});
+    // Only Core, after all three Center permissions and the actual scoped D1 query,
+    // can attest the selected Center. No Team/BO client-generated scope receipt.
+    return ok({...detail,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
+  }
+  if(method==="GET"&&path.split("?")[0]==="identity/parents/directory"){
+    // Core BO requests carry the URL query string in request.path, not request.body.
+    // A full-path string comparison silently falls through for every paginated GET.
+    const query=new URLSearchParams(path.includes("?")?path.slice(path.indexOf("?")+1):"");
+    if([...query.keys()].some(key=>key!=="limit"&&key!=="offset"))invalid("Unexpected Parent Directory query field");
+    if(Object.keys(body).some(key=>key!=="limit"&&key!=="offset"))invalid("Unexpected Parent Directory body field");
+    const pageValue=(key:"limit"|"offset",fallback:number,min:number,max:number):number=>{
+      const entries=query.getAll(key);
+      if(entries.length>1||(entries.length>0&&body[key]!==undefined))invalid("Ambiguous Parent Directory pagination");
+      const raw=entries.length?entries[0]:body[key];
+      if(raw===undefined)return fallback;
+      const parsed=typeof raw==="string"&&/^\d+$/.test(raw)?Number(raw):raw;
+      return integerRange(parsed,min,max);
+    };
+    // Separate read-only grant. Student + subscription scopes additionally bound which centers
+    // a Parent link is allowed to reveal. Never dispatch to unmasked intake search.
+    const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
+    const studentCenters=await learnerReadCenterIds(access,principal,explicitCenterId);
+    const granted=await access.getAuthorizedBoFeatureCenterScope(principal,"identity.parent_directory.view");
+    const centerIds=granted.global?studentCenters:studentCenters===null?granted.centerIds:studentCenters.filter(centerId=>granted.centerIds.includes(centerId));
+    if(centerIds!==null&&centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent Directory Center scope is not authorized",category:"forbidden",httpStatus:403});
+    await requireScopedFeatureCenters(access,principal,"identity.parent_directory.view",centerIds);
+    const page=await new ParentDirectoryReadService(db).directory({
+      limit:pageValue("limit",100,1,100),
+      offset:pageValue("offset",0,0,10000),
+      centerIds
+    });
+    // A Core-attested scope receipt is not a browser assertion: Core attaches this only
+    // after verifying the effective Center and applying it to the directory SQL.
+    return ok({...page,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
+  }
   if(method==="GET"&&path==="identity/parents"){await authorize(access,principal,"student.profile.manage",{});return ok(await parents.searchActive(typeof body.query==="string"?body.query:"",body.limit===undefined?20:integerRange(body.limit,1,25)));}
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
@@ -63,6 +113,32 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(lifecycleMatch[1]){if(explicitCenterId)await authorize(access,principal,"open_studio.manage",{centerId:explicitCenterId});else await requireScopedFeatureCenters(access,principal,"open_studio.manage",centerIds);}
     return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerIds));
   }
+  // PAP-1039: a paginated class-scoped learner read; never enumerate all students.
+  const classEnrollmentMatch=/^delivery\/running-classes\/([0-9a-f-]{36})\/enrollments$/.exec(path);
+  if(method==="GET"&&classEnrollmentMatch){
+    const runningClassId=id<"running_class">(classEnrollmentMatch[1]!);
+    const runningClass=await required(await classes.get(runningClassId),"Running Class");
+    const scope=runningClassEnrollmentReadScope({id:runningClassId,centerId:runningClass.centerId,pathProgramId:runningClass.pathProgramId});
+    await authorizeRunningClassEnrollmentRead(access,principal,scope);
+    const centerTimeZone=(await required(
+      await db.prepare("SELECT time_zone FROM centers WHERE id=?").bind(runningClass.centerId).first<{time_zone:string}>(),
+      "Center"
+    )).time_zone;
+    const parts=new Intl.DateTimeFormat("en-US",{timeZone:centerTimeZone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+    const part=(type:string)=>parts.find(p=>p.type===type)?.value??"";
+    const today=[part("year"),part("month"),part("day")].join("-");
+    const beforeFrom=body.beforeFrom===undefined?undefined:string(body.beforeFrom);
+    const beforeId=body.beforeId===undefined?undefined:id<"enrollment">(body.beforeId);
+    return ok(await lifecycleReads.runningClassEnrollments({
+      runningClassId,pathProgramId:runningClass.pathProgramId,
+      asOfLocalDate:body.asOfLocalDate===undefined?today:string(body.asOfLocalDate),
+      ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
+      ...(body.beforeRank===undefined?{}:{beforeRank:integerRange(body.beforeRank,0,2)}),
+      ...(beforeFrom===undefined?{}:{beforeFrom}),
+      ...(beforeId===undefined?{}:{beforeId}),
+    }));
+  }
+
   const pinoriaMatch=/^students\/([0-9a-f-]{36})\/pinoria$/.exec(path);
   if(method==="GET"&&pinoriaMatch){const studentId=id<"student_profile">(pinoriaMatch[1]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const summary=await new StudentPinoriaReadService(db).summary(studentId),feedCenter=summary.operationContext.openVisit?.centerId,feedAuthorized=feedCenter?await canAuthorize(access,principal,"pinoria.companion.feed",{centerId:feedCenter}):false;return ok({...summary,operationContext:{...summary.operationContext,feedAuthorized},companions:summary.companions.map(companion=>({...companion,actions:{feed:companion.actions.feed.available&&!feedAuthorized?{available:false as const,reason:"NOT_AUTHORIZED" as const}:companion.actions.feed}}))});}
   const companionFeedMatch=/^students\/([0-9a-f-]{36})\/pinoria\/companions\/([0-9a-f-]{36})\/feed$/.exec(path);

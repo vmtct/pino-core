@@ -1,3 +1,4 @@
+import { assignStaffCenter, openShiftPlan } from "./helpers/workforce-center-fixture";
 import { env, SELF } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPolicyDefinitionRegistry } from "../src/app/policy-definition-registry";
@@ -110,6 +111,7 @@ describe("private Workforce weekly planning transport", () => {
       ) VALUES(?,?,?,'Evening','17:30','21:00','ACTIVE',?,?)
     `).bind(templateId, centerId, `ev-${templateId.slice(-8)}`, at, at).run();
 
+    await openShiftPlan(db,centerId,termWeekId,principal.userId);
     availableSubmissionId = await insertAvailability(availableStaffId, "SUBMITTED", "2026-10-06");
     await insertAvailability(draftStaffId, "DRAFT", "2026-10-07");
 
@@ -183,21 +185,21 @@ describe("private Workforce weekly planning transport", () => {
   it("exposes explicit TermWeek availability-registration control through BO transport", async () => {
     const initial = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "week-control", body: { centerId, termWeekId } }, principal);
     expect(initial.status).toBe(200);
-    expect(initial.body).toMatchObject({ data: { availabilityRegistrationOpen: false, availability: { reason: "REGISTRATION_CLOSED", controlVersion: 0 } } });
+    expect(initial.body).toMatchObject({ data: { availabilityRegistrationOpen: true, availability: { reason: "POLICY", controlVersion: 1 } } });
 
     const opened = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "availability/registration", idempotencyKey: "registration-open-" + termWeekId,
-      body: { centerId, termWeekId, expectedVersion: 0, reason: "Open staff registration", open: true },
+      body: { centerId, termWeekId, expectedVersion: 1, reason: "Open staff registration", open: true },
     }, principal);
     expect(opened.status).toBe(200);
-    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "LOCKED", reason: "POLICY", controlVersion: 1 } });
+    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "LOCKED", reason: "POLICY", controlVersion: 2 } });
 
     const closed = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "availability/registration", idempotencyKey: "registration-close-" + termWeekId,
-      body: { centerId, termWeekId, expectedVersion: 1, reason: "Close staff registration", open: false },
+      body: { centerId, termWeekId, expectedVersion: 2, reason: "Close staff registration", open: false },
     }, principal);
     expect(closed.status).toBe(200);
-    expect(closed.body).toMatchObject({ data: { availabilityRegistrationOpen: false, state: "LOCKED", reason: "REGISTRATION_CLOSED", controlVersion: 2 } });
+    expect(closed.body).toMatchObject({ data: { availabilityRegistrationOpen: false, state: "LOCKED", reason: "REGISTRATION_CLOSED", controlVersion: 3 } });
   });
 
   it("resolves Learning Owner permission from canonical PATH and RUNNING_CLASS Session context", async () => {
@@ -360,7 +362,7 @@ describe("private Workforce weekly planning transport", () => {
     expect(result.status).toBe(201);
     expect(result.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
   });
-  it("PAP621 permits multiple Shift Leaders on the same center/date/shift", async () => {
+  it("PAP1112 rejects second active Shift Leader per Center/date/Template; replacement works after cancel", async () => {
     const first = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "operational-assignment",
       idempotencyKey: `pap621-leader-a-${createCanonicalId()}`,
@@ -372,15 +374,12 @@ describe("private Workforce weekly planning transport", () => {
       idempotencyKey: `pap621-leader-b-${createCanonicalId()}`,
       body: { staffMemberId: availableStaffId, centerId, workDate: "2026-10-08", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
     }, principal);
-    expect(second.status).toBe(201);
-    expect(second.body).toMatchObject({ data: { roleAssignments: [{ roleType: "SHIFT_LEADER" }] } });
+    expect(second.status).toBe(409);
     const firstId = (first.body as { data: { assignment: { id: string } } }).data.assignment.id;
-    const secondId = (second.body as { data: { assignment: { id: string } } }).data.assignment.id;
-    expect(firstId).not.toBe(secondId);
     const weekly = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
     expect(weekly.status).toBe(200);
     const roles = (weekly.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string }> } }).data.roleAssignments;
-    expect(roles.filter((role) => role.roleType === "SHIFT_LEADER" && [firstId, secondId].includes(role.shiftAssignmentId))).toHaveLength(2);
+    expect(roles.filter((role) => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === firstId)).toHaveLength(1);
     const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "assignment/cancel", idempotencyKey: `pap621-leader-cancel-${createCanonicalId()}`,
       body: { assignmentId: firstId, reason: "Leader coverage adjustment" },
@@ -388,9 +387,69 @@ describe("private Workforce weekly planning transport", () => {
     expect(cancelled.status).toBe(200);
     const after = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
     expect(after.status).toBe(200);
-    const remaining = (after.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string }> } }).data.roleAssignments;
-    expect(remaining.some((role) => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === secondId)).toBe(true);
+    const remaining = (after.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string; status: string }> } }).data.roleAssignments;
+    expect(remaining.some(role => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === firstId && role.status === "ACTIVE")).toBe(false);
+    const replacement = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment",
+      idempotencyKey: `pap1112-leader-replacement-${createCanonicalId()}`,
+      body: { staffMemberId: availableStaffId, centerId, workDate: "2026-10-08", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "SHIFT_LEADER" }] },
+    }, principal);
+    expect(replacement.status).toBe(201);
+    const replacementId = (replacement.body as { data: { assignment: { id: string } } }).data.assignment.id;
+    expect(replacementId).not.toBe(firstId);
+    const replaced = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(replaced.status).toBe(200);
+    const newest = (replaced.body as { data: { roleAssignments: Array<{ shiftAssignmentId: string; roleType: string; status: string }> } }).data.roleAssignments;
+    expect(newest.filter(role => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === replacementId && role.status === "ACTIVE")).toHaveLength(1);
+    expect(newest.filter(role => role.roleType === "SHIFT_LEADER" && role.shiftAssignmentId === firstId && role.status === "ACTIVE")).toHaveLength(0);
   });
+  it("PAP1111 persists optional shift note, normalizes blank, replays and rejects >500", async () => {
+    const base = { staffMemberId: timeBasisStaffId, centerId, workDate: "2026-10-11", shiftTemplateId: templateId, termWeekId, roles: [{ roleType: "FRONT_DESK" }] };
+    const blankKey = "pap1111-note-blank-" + createCanonicalId();
+    const blank = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment", idempotencyKey: blankKey, body: { ...base, note: "   " },
+    }, principal);
+    expect(blank.status).toBe(201);
+    const blankAssignment = (blank.body as { data: { assignment: { id: string; note: string | null } } }).data.assignment;
+    expect(blankAssignment.note).toBeNull();
+    const voidBlank = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "assignment/cancel", idempotencyKey: "pap1111-blank-cancel-" + createCanonicalId(),
+      body: { assignmentId: blankAssignment.id, reason: "PAP1111 note fixture replacement" },
+    }, principal);
+    expect(voidBlank.status).toBe(200);
+
+    const content = "Chuẩn bị bảng màu cho lớp tối";
+    const key = "pap1111-note-content-" + createCanonicalId();
+    const command = { method: "POST", path: "operational-assignment", idempotencyKey: key, body: { ...base, note: content } };
+    const created = await executeWorkforcePlanningAsPrincipal(env, command, principal);
+    expect(created.status).toBe(201);
+    const current = (created.body as { data: { assignment: { id: string; note: string | null } } }).data.assignment;
+    expect(current.note).toBe(content);
+    const replay = await executeWorkforcePlanningAsPrincipal(env, command, principal);
+    expect(replay.status).toBe(201);
+    expect(replay.body).toMatchObject({ data: { assignment: { id: current.id, note: content } } });
+
+    const weekly = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(weekly.status).toBe(200);
+    const readback = (weekly.body as { data: { assignments: Array<{ id: string; note: string | null }> } }).data.assignments;
+    expect(readback.find(item => item.id === current.id)?.note).toBe(content);
+    const invalid = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment", idempotencyKey: "pap1111-note-too-long-" + createCanonicalId(),
+      body: { ...base, note: "x".repeat(501) },
+    }, principal);
+    expect(invalid.status).toBe(400);
+    const invalidType = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "operational-assignment", idempotencyKey: "pap1111-note-invalid-type-" + createCanonicalId(),
+      body: { ...base, note: 25 },
+    }, principal);
+    expect(invalidType.status).toBe(400);
+    const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "assignment/cancel", idempotencyKey: "pap1111-note-cancel-" + createCanonicalId(),
+      body: { assignmentId: current.id, reason: "PAP1111 note test complete" },
+    }, principal);
+    expect(cancelled.status).toBe(200);
+  });
+
   it("plans Teacher-only time from exact Session windows and reprojects reschedules", async () => {
     const planned = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",
@@ -1181,6 +1240,7 @@ async function insertStaff(label: string, status: "active" | "inactive"): Promis
     INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)
     VALUES(?,?,?,?,?)
   `).bind(id, label, status, at, at).run();
+  await assignStaffCenter(db,id,centerId);
   return id;
 }
 
@@ -1189,6 +1249,9 @@ async function insertAvailability(
   status: "DRAFT" | "SUBMITTED",
   workDate: string,
 ): Promise<CanonicalId<"availability_submission">> {
+  const control=new WorkforceWeekControlService(db,new AccessService(db),new PolicyResolver(db));
+  const decision=await control.availability(centerId,termWeekId);
+  if(!decision.availabilityRegistrationOpen)await control.setAvailabilityRegistration(createRequestContext("development"),principal,{...policyReplay(),centerId,termWeekId,expectedVersion:decision.controlVersion,reason:"Open explicit fixture plan for availability",open:true});
   const id = createCanonicalId<"availability_submission">();
   const at = "2026-08-30T00:00:00.000Z";
   await db.prepare(`

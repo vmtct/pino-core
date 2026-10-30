@@ -38,7 +38,7 @@ describe("WFM-TIME-BO F6 composed acceptance",()=>{
     const staffPrincipal:AccessPrincipal={userId:staffUserId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:`local-password:${staffUserId}`,email:"f6-staff@pino.invalid"};
     const allow:WorkforceShiftAuthorizer={authorizeSurface:()=>Promise.resolve(),authorize:()=>Promise.resolve()};
     let now=new Date("2026-09-06T01:00:00.000Z");
-    const timekeeping=new WorkforceTimekeepingService(db,allow,new StaffMemberService(db),new CenterTimeContextAdapter(new CenterService(centerRepo)),{decide:()=>Promise.resolve({allowed:true})},()=>now);
+    const timekeeping=new WorkforceTimekeepingService(db,allow,new StaffMemberService(db),new CenterTimeContextAdapter(new CenterService(centerRepo)),()=>now);
     const opened=await timekeeping.checkInSelf(ctx,staffPrincipal,centerId,assignmentId);
     expect(opened).toMatchObject({status:"OPEN",assignmentId,workDate:"2026-09-06"});
     const access=new AccessService(db),roleId=await access.createRole(ctx,founder,{roleKey:`f6-manager-${managerUserId.slice(-8)}`,displayName:"F6 Timekeeping Manager",permissionKeys:["team.bo.access","staff.timekeeping.view","staff.timekeeping.correct"]});

@@ -9,6 +9,7 @@ const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 const CENTER_ONLY = ["CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
+  permission("pinoria.avatar.directory.view", "pinoria", "View Pinoria Self Directory", "Read Person/Self Directory with GLOBAL or documented CENTER eligibility, failing closed for unassigned subjects.", "read", "BO", CENTER_SCOPES),
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
   permission("bo.operations.view", "bo", "View BO operations", "View the Founder operational read plane across canonical Catalog and Delivery data.", "read", "BO", GLOBAL_ONLY),
   permission("bo.shared_view.manage", "bo", "Manage shared BO table views", "Create, rename, reorder, update and delete module-wide shared Table view definitions. Requires domain read permission too.", "mutation", "BO", GLOBAL_ONLY),
@@ -33,6 +34,7 @@ export const PERMISSION_REGISTRY = [
   permission("access.audit.view", "access", "View access audit", "View privileged access administration history.", "read", "BO", ALL_SCOPES),
   permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
+  permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
@@ -68,6 +70,7 @@ export const PERMISSION_REGISTRY = [
   permission("staff.record.private.view", "staff", "View private staff data", "View authorized Staff CCCD, Bank information, and protected CCCD documents.", "read", "BO", CENTER_SCOPES),
   permission("staff.record.create", "staff", "Create staff records", "Create a native canonical StaffMember record.", "mutation", "BO", ALL_SCOPES),
   permission("staff.record.update", "staff", "Update staff records", "Update authorized staff operational and profile fields.", "mutation", "BO", ALL_SCOPES),
+  permission("staff.compensation.manage", "staff", "Manage Staff compensation", "Manage HO-owned effective-dated private Staff wage rates; distinct from generic Staff record mutation or BO payroll settlement.", "mutation", "BO", CENTER_SCOPES),
   permission("staff.record.status.manage", "staff", "Manage staff status", "Activate or deactivate a canonical StaffMember.", "mutation", "BO", ALL_SCOPES),
 
   permission("workforce.availability.submit", "workforce", "Submit availability", "Submit own workforce availability.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
@@ -105,6 +108,8 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.wardrobe.manage", "pinoria", "Manage Pinoria Wardrobe", "Apply an owned and slot-compatible Pinoria loadout for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.grant", "pinoria", "Grant Pinoria Wardrobe item", "Grant one bounded MVP wearable variant with explicit provenance for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.effect.catalog.view", "pinoria", "View Pinoria Effect catalog", "View code-defined Pinoria Effect identity, implementation version, capabilities, and read-only behavior documentation.", "read", "BO", GLOBAL_ONLY),
+  permission("pinoria.item.view", "pinoria", "View Pinoria Items", "HO-only private RPC view of Item definitions and immutable revisions; no BO route.", "read", "BO", GLOBAL_ONLY),
+  permission("pinoria.item.manage", "pinoria", "Manage Pinoria Items", "HO-only private RPC mutation of global Item definitions and assets; no BO route. GLOBAL only.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.catalog.view", "pinoria", "View Ward catalog", "View canonical Pinoria wearable items, variants, render metadata, lifecycle, and downstream usage.", "read", "BO", CENTER_SCOPES),
   permission("pinoria.ward.catalog.manage", "pinoria", "Manage Ward catalog", "Create and edit draft Pinoria wearable items and variants.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.catalog.publish", "pinoria", "Publish Ward catalog", "Activate or archive canonical Pinoria wearable items and variants after validation.", "mutation", "BO", GLOBAL_ONLY),
@@ -147,10 +152,12 @@ export const PERMISSION_REGISTRY = [
   permission("practice.resource.manage", "practice", "Manage Practice resources", "Create and edit Piano Practice resource drafts within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
   permission("practice.resource.publish", "practice", "Publish Practice resources", "Publish immutable Piano Practice resource versions within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
   permission("practice.repertoire_access.manage", "practice", "Manage learner repertoire access", "Grant, inspect, and revoke explicit Student access to one Piano repertoire within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
+  permission("delivery.schedule.view", "delivery", "View delivery schedule", "Read authorized Running Classes and schedules without mutation authority.", "read", "BO", ALL_SCOPES),
   permission("delivery.schedule.manage", "delivery", "Manage delivery schedule", "Manage Learning Spaces, Running Classes, exclusions, materialization, and dated Session decisions.", "mutation", "BO", ALL_SCOPES),
   permission("operating_cycle.manage", "operating_cycle", "Manage operating cycle", "Create canonical Terms and TermWeeks for an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
   permission("acquisition.lead.manage", "acquisition", "Manage acquisition leads", "View and manage acquisition intents and manual contact follow-up within authorized Center scope; GLOBAL authority may operate unassigned/public intents.", "mutation", "BO", CENTER_SCOPES),
+  permission("open_studio.walkin_pass.manage", "open_studio", "Manage manually issued Open Studio Passes", "Create bounded batches and manage Center-scoped one-use walk-in Pass assignment and consumption; separate from Membership/Listing Passes.", "mutation", "BOTH", CENTER_SCOPES),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),
   permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];

@@ -1,0 +1,90 @@
+name: PAP-1173 Salary Staging Fixture Actors
+run-name: "PAP-1173 staging-only actor fixture #${{ github.event.issue.number }} @ ${{ github.sha }}"
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+  issues: write
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] PAP-1173 salary staging fixture actors' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  fixture:
+    if: github.event.issue.title == '[GPT] PAP-1173 salary staging fixture actors' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      STAGING_FOUNDER_RECOVERY_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
+      PINO_FIXTURE_APPROVED: PAP-1173
+    steps:
+      - name: Admit exact main + explicit Founder-approved fixture contract
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          reject() {
+            printf 'PAP1173 FIXTURE: REJECTED\n\n%s\nNo Staging or Production mutations attempted.\n' "$1" > "$RUNNER_TEMP/pap1173-rejection.txt"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1173-rejection.txt"
+            exit 1
+          }
+          mapfile -t shas < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#shas[@]}" -eq 1 ] || reject "Expected exactly one CORE_SHA line."
+          sha="${shas[0]}"
+          grep -qx 'CONFIRM: PAP1173_STAGING_ONLY_TWO_SYNTHETIC_STAFF_ACCOUNTS' <<<"$(printf '%s\n' "$ISSUE_BODY" | grep '^CONFIRM:' | head -1)" || reject "Missing exact confirmation."
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot check current main."
+          [ "$sha" = "$main" ] || reject "Exact-main drift before fixture."
+          ci_json="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&per_page=20")" || reject "Cannot verify CI."
+          jq -e --arg sha "$sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at//.created_at)|last|select(.status=="completed" and .conclusion=="success")' <<<"$ci_json" >/dev/null || reject "Core latest exact-main CI not SUCCESS."
+          [ -n "${STAGING_FOUNDER_RECOVERY_PASSWORD:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || reject "Managed Staging secret custody unavailable."
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "PINO_CORE_SHA=$sha" >> "$GITHUB_ENV"
+          printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/pap1173-authority-body.sha"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Revalidate issue and main immediately before API mutation
+        run: |
+          set -euo pipefail
+          sha="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$sha" = "$PINO_CORE_SHA"
+          issue="$(gh api "/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER")"
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="[GPT] PAP-1173 salary staging fixture actors"' <<<"$issue" >/dev/null
+          printf '%s' "$(jq -r '.body' <<<"$issue")" | sha256sum | cut -d' ' -f1 | diff - "$RUNNER_TEMP/pap1173-authority-body.sha"
+          test "$(git rev-parse HEAD)" = "$PINO_CORE_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Authenticated Team Staging-only Actor creation and TOS login E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/pap1173-staging-fixture-actors.mjs 2>&1 | tee "$RUNNER_TEMP/pap1173-fixture.log"
+      - name: Report scoped fixture receipt
+        if: success()
+        run: |
+          {
+            printf 'PAP1173 FIXTURE: PASS\n\nCore source: %s\n' "$PINO_CORE_SHA"
+            printf 'Staging Team Worker: pino-team-os-staging\n'
+            printf 'Synthetic Center: Staging Delivery Syllabus\n'
+            printf 'Auth: independent, audited, least-privileged local-password Staff actors\n'
+            printf 'Fixture labels: [UI TEST] PAP1173 PAYROLL DRAFT A and PAYROLL CHECKOUT B\n'
+            printf 'No direct D1 wage writes, Founder steps, Paid, Production, or existing Finalized edits.\n'
+          } > "$RUNNER_TEMP/pap1173-success.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1173-success.txt"
+      - name: Report bounded failure without secrets
+        if: failure()
+        run: |
+          {
+            printf 'PAP1173 FIXTURE: FAIL_SAFE\n\nCore source: %s\n' "${PINO_CORE_SHA:-unverified}"
+            grep -E 'PAP1173_|Error:|HTTP_' "$RUNNER_TEMP/pap1173-fixture.log" 2>/dev/null | tail -n 20 || true
+          } > "$RUNNER_TEMP/pap1173-failed.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1173-failed.txt" || true

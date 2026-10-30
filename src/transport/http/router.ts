@@ -4,6 +4,7 @@ import { live, ready } from "./routes/health";
 import type { RequestContext } from "../../app/request-context";
 import { teamAccess } from "./routes/team-access";
 import { teamBoSharedViews } from "./routes/team-bo-shared-views";
+import { teamOpenStudioWalkin } from "./routes/team-open-studio-walkin";
 import { teamAuth } from "./routes/team-auth";
 import { publicOpenStudio } from "./routes/public-open-studio";
 import { publicAcquisitionIntents } from "./routes/public-acquisition-intents";
@@ -43,6 +44,8 @@ export async function route(request: Request, env: Env, context: RequestContext)
     || url.pathname.startsWith("/v1/bookings/")
     || url.pathname === "/v1/booking-decisions/evaluate"
   ) learnerDeliveryUnavailable();
+  const walkinResponse = await teamOpenStudioWalkin(request, env, context);
+  if (walkinResponse) return walkinResponse;
   const boSharedViewsResponse = await teamBoSharedViews(request, env, context);
   if (boSharedViewsResponse) return boSharedViewsResponse;
   if (url.pathname === "/v1/team/access" || url.pathname.startsWith("/v1/team/access/")) return teamAccess(request, env, context);

@@ -12,7 +12,7 @@ import { OPEN_STUDIO_CANCELLATION_POLICY } from "../src/modules/open-studio/doma
 import { PolicyResolver } from "../src/modules/policy-center/application/policy-resolver";
 import { PolicyService } from "../src/modules/policy-center/application/policy-service";
 import type { PolicyAuthorizer, PolicyTarget, PolicyVersionId } from "../src/modules/policy-center/domain/policy";
-import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../src/modules/workforce/application/policy-center-adapters";
+import { PolicyCenterAvailabilityGate } from "../src/modules/workforce/application/policy-center-adapters";
 import { WORKFORCE_AVAILABILITY_POLICY, WORKFORCE_TIMEKEEPING_POLICY } from "../src/modules/workforce/domain/policy";
 import { createCanonicalId, isCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -118,13 +118,12 @@ describe("Policy Center runtime — Workforce seed", () => {
 
     const availability=new PolicyCenterAvailabilityGate(resolver);
     expect(await availability.decide({action:"EDIT",centerId,staffMemberId:createCanonicalId<"staff_member">(),termWeekId:createCanonicalId<"term-week">(),now:"2026-09-10T00:00:00.000Z"})).toEqual({allowed:true});
-    const timekeeping=new PolicyCenterTimekeepingGate(resolver);
-    const base={userId,staffMemberId:createCanonicalId<"staff_member">(),centerId,now:"2026-09-10T00:00:00.000Z",workDate:"2026-09-10",currentSession:null,assignment:null,evidence:{ip:"203.0.113.1"}};
-    expect(await timekeeping.decide({...base,action:"CHECK_IN"})).toEqual({allowed:true});
-    expect(await timekeeping.decide({...base,action:"CHECK_OUT"})).toEqual({allowed:false,reason:"ACTION_NOT_ENABLED"});
-    expect(await timekeeping.decide({...base,action:"CHECK_IN",centerId:otherCenterId})).toEqual({allowed:false,reason:"POLICY_UNAVAILABLE"});
-    expect(await timekeeping.decide({...base,action:"CHECK_OUT",centerId:otherCenterId,now:"2026-09-20T00:00:00.000Z"})).toEqual({allowed:true});
-    expect(await timekeeping.decide({...base,action:"CHECK_OUT",now:"2026-09-20T00:00:00.000Z"})).toEqual({allowed:false,reason:"ACTION_NOT_ENABLED"});
+    // Historical typed Policy Center versions are still readable, but no longer govern attendance after PAP-1186.
+    await expect(resolver.resolveWithGlobalFallback(WORKFORCE_TIMEKEEPING_POLICY, otherCenterId, "2026-09-10T00:00:00.000Z")).rejects.toMatchObject({ code: "POLICY_RESOLUTION_UNAVAILABLE" });
+    const inherited = await resolver.resolveWithGlobalFallback(WORKFORCE_TIMEKEEPING_POLICY, otherCenterId, "2026-09-20T00:00:00.000Z");
+    expect(inherited.value.allowedActions).toEqual(["CHECK_IN", "CHECK_OUT"]);
+    const centerOverride = await resolver.resolveWithGlobalFallback(WORKFORCE_TIMEKEEPING_POLICY, centerId, "2026-09-20T00:00:00.000Z");
+    expect(centerOverride.value.allowedActions).toEqual(["CHECK_IN"]);
     const schema=await db.prepare(`PRAGMA table_info(policy_versions)`).all<{name:string}>();
     expect(schema.results.map((x)=>x.name)).not.toContain("evidence");
     expect((await db.prepare(`SELECT payload_json FROM audit_events WHERE action LIKE 'POLICY_VERSION_%'`).all<{payload_json:string}>()).results.every((x)=>!x.payload_json.includes("203.0.113.1"))).toBe(true);

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const CARE_MARKER_START = "<!-- PINO_CARE_RECORD_V1";
@@ -14,22 +14,6 @@ export function resolveProject(config, projectCode) {
   if (!projectCode) return null;
   const normalized = projectCode.toUpperCase();
   return config.projects.find((project) => project.projectCode === normalized) ?? null;
-}
-
-export function waitForCareMutation({ inspect, action, projectCode, attempts = 8, delayMs = 250, sleep = sleepSync }) {
-  let result = null;
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    result = inspect();
-    if (careMutationVisible(result, action, projectCode)) return result;
-    if (attempt + 1 < attempts) sleep(delayMs);
-  }
-  return result;
-}
-
-export function careMutationVisible(result, action, projectCode) {
-  if (!result) return false;
-  if (action === "release") return result.status === "UNCLAIMED";
-  return result.status === "ACTIVE" && result.owner?.projectCode === projectCode && result.materialEditGuard === "PASS";
 }
 
 export function inspectCare({ root, feature, projectCode = null, storePath = null, offline = false, now = new Date() }) {
@@ -90,73 +74,6 @@ export function inspectCare({ root, feature, projectCode = null, storePath = nul
   };
 }
 
-export function claimCare({ root, feature, projectCode, repo, branch, prNumber = null, leaseHours = null, transfer = false, founderApproved = false, reason = null, storePath = null, now = new Date() }) {
-  const config = loadCareConfig(root);
-  const project = resolveProject(config, projectCode);
-  if (!project) throw new Error(`Unknown Project-Code ${projectCode}`);
-  const current = readCareRecord({ config, featureCode: feature.featureCode, storePath, offline: false });
-  if (current.error) throw new Error(current.error);
-
-  const existing = current.record;
-  if (existing?.state === "ACTIVE" && existing.projectCode !== project.projectCode) {
-    const status = inspectCare({ root, feature, projectCode, storePath, now });
-    if (status.status === "ACTIVE" && !(transfer && founderApproved && reason?.length >= 12)) {
-      throw new Error(`${feature.featureCode} is actively cared for by ${existing.projectCode} (${existing.projectName}). Founder-approved transfer with a concrete reason is required.`);
-    }
-  }
-
-  const timestamp = now.toISOString();
-  const record = {
-    schemaVersion: 1,
-    featureCode: feature.featureCode,
-    featureId: feature.featureId,
-    domain: feature.domain,
-    state: "ACTIVE",
-    projectCode: project.projectCode,
-    projectName: project.projectName,
-    repo: repo ?? existing?.repo ?? null,
-    branch: branch ?? existing?.branch ?? null,
-    prNumber: prNumber ?? existing?.prNumber ?? null,
-    leaseHours: Number(leaseHours || existing?.leaseHours || config.defaultLeaseHours),
-    claimedAt: existing?.projectCode === project.projectCode && existing?.claimedAt ? existing.claimedAt : timestamp,
-    lastHeartbeatAt: timestamp,
-    transferredFrom: existing?.projectCode && existing.projectCode !== project.projectCode ? existing.projectCode : null,
-    transferReason: existing?.projectCode && existing.projectCode !== project.projectCode ? reason : null,
-  };
-  return writeCareRecord({ config, record, issueNumber: current.issueNumber, storePath, close: false });
-}
-
-export function heartbeatCare({ root, feature, projectCode, repo = null, branch = null, prNumber = null, storePath = null, now = new Date() }) {
-  const config = loadCareConfig(root);
-  const project = resolveProject(config, projectCode);
-  if (!project) throw new Error(`Unknown Project-Code ${projectCode}`);
-  const current = readCareRecord({ config, featureCode: feature.featureCode, storePath, offline: false });
-  const record = current.record;
-  if (!record || record.state !== "ACTIVE") throw new Error(`${feature.featureCode} has no active care claim.`);
-  if (record.projectCode !== project.projectCode) throw new Error(`${feature.featureCode} is owned by ${record.projectCode}; ${project.projectCode} cannot heartbeat it.`);
-  const updated = {
-    ...record,
-    repo: repo ?? record.repo ?? null,
-    branch: branch ?? record.branch ?? null,
-    prNumber: prNumber ?? record.prNumber ?? null,
-    lastHeartbeatAt: now.toISOString(),
-  };
-  return writeCareRecord({ config, record: updated, issueNumber: current.issueNumber, storePath, close: false });
-}
-
-export function releaseCare({ root, feature, projectCode, founderApproved = false, reason = null, storePath = null, now = new Date() }) {
-  const config = loadCareConfig(root);
-  const project = resolveProject(config, projectCode);
-  if (!project) throw new Error(`Unknown Project-Code ${projectCode}`);
-  const current = readCareRecord({ config, featureCode: feature.featureCode, storePath, offline: false });
-  const record = current.record;
-  if (!record || record.state !== "ACTIVE") throw new Error(`${feature.featureCode} has no active care claim.`);
-  const foreign = record.projectCode !== project.projectCode;
-  if (foreign && !(founderApproved && reason?.length >= 12)) throw new Error(`${feature.featureCode} is owned by ${record.projectCode}; Founder approval is required to release another project's claim.`);
-  const updated = { ...record, state: "RELEASED", releasedAt: now.toISOString(), releaseReason: reason ?? "Feature care released by owner." };
-  return writeCareRecord({ config, record: updated, issueNumber: current.issueNumber, storePath, close: true });
-}
-
 export function listCare({ root, storePath = null, offline = false }) {
   const config = loadCareConfig(root);
   if (storePath) {
@@ -188,29 +105,10 @@ export function careIssuesEndpoint(config) {
 
 function listCareIssues(config) {
   const endpoint = careIssuesEndpoint(config);
-  const result = ghJson(["api", "-X", "GET", endpoint]);
-  return Array.isArray(result)
-    ? result.filter((item) => !item.pull_request && item.title?.startsWith(`${config.issueTitlePrefix} `))
-    : [];
-}
-
-function writeCareRecord({ config, record, issueNumber, storePath, close }) {
-  if (storePath) {
-    const store = readStore(storePath);
-    store.records ??= {};
-    store.records[record.featureCode] = record;
-    writeFileSync(storePath, JSON.stringify(store, null, 2) + "\n");
-    return { record, issueNumber: null, issueUrl: null, transportStatus: "FILE_STORE" };
-  }
-  const title = `${config.issueTitlePrefix} ${record.featureCode}`;
-  const body = renderCareBody(record);
-  let issue;
-  if (issueNumber) {
-    issue = ghJson(["api", "-X", "PATCH", `repos/${config.careRepository}/issues/${issueNumber}`, "-f", `body=${body}`, "-f", `state=${close ? "closed" : "open"}`]);
-  } else {
-    issue = ghJson(["api", "-X", "POST", `repos/${config.careRepository}/issues`, "-f", `title=${title}`, "-f", `body=${body}`]);
-  }
-  return { record, issueNumber: issue?.number ?? issueNumber ?? null, issueUrl: issue?.html_url ?? null, transportStatus: "PASS" };
+  // Inspect all pages, not just the 100 most recently updated issues.
+  const pages = ghJson(["api", "--paginate", "--slurp", endpoint]);
+  const result = Array.isArray(pages) ? pages.flatMap(page => Array.isArray(page) ? page : []) : [];
+  return result.filter(item => !item.pull_request && item.title?.startsWith(config.issueTitlePrefix + " "));
 }
 
 function collectActivityEvidence(record) {
@@ -230,36 +128,14 @@ function collectActivityEvidence(record) {
   return evidence;
 }
 
-function sleepSync(milliseconds) {
-  const state = new Int32Array(new SharedArrayBuffer(4));
-  Atomics.wait(state, 0, 0, milliseconds);
-}
 function ghJson(args) {
-  const output = execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 4 * 1024 * 1024 });
+  const output = execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 });
   return JSON.parse(output || "{}");
 }
 
 function readStore(path) {
   if (!existsSync(path)) return { schemaVersion: 1, records: {} };
   return JSON.parse(readFileSync(path, "utf8"));
-}
-
-function renderCareBody(record) {
-  const detail = [
-    `# PINO Slice Care — ${record.featureCode}`,
-    "",
-    `- Feature: \`${record.featureCode}\` / \`${record.featureId}\``,
-    `- Domain: \`${record.domain}\``,
-    `- Project: \`${record.projectCode}\` — ${record.projectName}`,
-    `- State: **${record.state}**`,
-    `- Repository: \`${record.repo ?? "n/a"}\``,
-    `- Branch: \`${record.branch ?? "n/a"}\``,
-    `- PR: \`${record.prNumber ?? "n/a"}\``,
-    `- Last heartbeat: \`${record.lastHeartbeatAt ?? "n/a"}\``,
-    "",
-    "This issue is coordination metadata. It is not product authority, release approval, or production authorization.",
-  ].join("\n");
-  return `${CARE_MARKER_START}\n${JSON.stringify(record)}\n${CARE_MARKER_END}\n\n${detail}\n`;
 }
 
 function parseCareRecord(body) {

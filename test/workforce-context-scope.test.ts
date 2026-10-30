@@ -98,3 +98,80 @@ describe("Workforce context scope projection", () => {
     expect(data.termWeeks.map((item) => item.id)).toEqual(expect.arrayContaining([weekA, weekB]));
   });
 });
+
+describe("TOS protected Founder read entry", () => {
+  it("admits a canonical GLOBAL Founder without a StaffMember and projects all active Centers", async () => {
+    expect(founder.staffMemberId).toBeNull();
+    const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"context"},founder);
+    expect(response.status).toBe(200);
+    const data=(response.body as {data:{founderMode:boolean;staffMemberId:string|null;centers:Array<{id:string}>}}).data;
+    expect(data.founderMode).toBe(true);
+    expect(data.staffMemberId).toBeNull();
+    expect(data.centers.map(center=>center.id)).toEqual(expect.arrayContaining([centerA,centerB]));
+  });
+
+  it("does not grant non-Founder without a StaffMember the TOS surface", async () => {
+    const principal={...founder,userId:createCanonicalId<"access_user">(),email:"non-founder@pino.invalid"};
+    const at=new Date().toISOString();
+    await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)
+      VALUES(?,NULL,'active',?,?)`).bind(principal.userId,at,at).run();
+    // Even a custom GLOBAL TOS grant cannot impersonate the protected Founder.
+    const roleId=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`nonfounder-tos-${principal.userId.slice(-8)}`,
+      displayName:"Non-Founder TOS role",permissionKeys:["workforce.availability.submit"],
+    });
+    await access.assignRole(createRequestContext("development"),founder,{
+      userId:principal.userId,roleId,scopeType:"GLOBAL",scopeId:null,
+    });
+    const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"context"},principal);
+    expect(response.status).toBe(403);
+    expect((response.body as {error:{details?:{reason:string}}}).error.details?.reason).toBe("TOS_STAFF_REQUIRED");
+  });
+
+  it("does not turn Founder into a Staff self-service actor", async () => {
+    const response=await executeWorkforceAsPrincipal(env,{method:"GET",path:"profile"},founder);
+    expect(response.status).toBe(403);
+  });
+
+  it("PAP-1059 admits only protected Founder for active Center-wide schedule read", async () => {
+    const request={method:"GET",path:"founder/center-schedule",body:{centerId:centerA,startDate:"2026-09-01",endDate:"2026-09-07"}};
+    const response=await executeWorkforceAsPrincipal(env,request,founder);
+    expect(response.status).toBe(200);
+    const data=(response.body as {data:{centerId:string;assignments:unknown[];truncated:boolean}}).data;
+    expect(data.centerId).toBe(centerA);
+    expect(data.assignments).toEqual([]);
+    expect(data.truncated).toBe(false);
+    const other=await staffPrincipal("GLOBAL",null);
+    expect((await executeWorkforceAsPrincipal(env,request,other)).status).toBe(403);
+    const wrongCenter=await executeWorkforceAsPrincipal(env,{...request,body:{...request.body,centerId:createCanonicalId<"center">()}},founder);
+    expect(wrongCenter.status).toBe(403);
+  });
+
+  it("PAP-1059 S2 reads Center visits without Staff impersonation and rejects out-of-scope reads", async () => {
+    const query={method:"GET",path:"founder/center-visits",body:{centerId:centerA,status:"ALL",offset:"0"}};
+    const response=await executeWorkforceAsPrincipal(env,query,founder);
+    expect(response.status).toBe(200);
+    const result=(response.body as {data:{centerId:string;data:unknown[];total:number;summary:{totalVisits:number}}}).data;
+    expect(result.centerId).toBe(centerA);
+    expect(result.data).toEqual([]);
+    expect(result.total).toBe(0);
+    const other=await staffPrincipal("CENTER",centerA);
+    expect((await executeWorkforceAsPrincipal(env,query,other)).status).toBe(403);
+    expect((await executeWorkforceAsPrincipal(env,{...query,body:{...query.body,centerId:createCanonicalId<"center">()}},founder)).status).toBe(403);
+    expect((await executeWorkforceAsPrincipal(env,{...query,body:{...query.body,status:"BAD"}},founder)).status).toBe(400);
+  });
+
+  it("PAP-1059 S3 exposes only bounded Founder read models for authorized Centers", async () => {
+    const paths = ["founder/center-timekeeping", "founder/center-duty", "founder/center-training", "founder/center-station"];
+    for (const path of paths) {
+      const body = {centerId:centerA,workDate:"2026-09-01"};
+      const query = {method:"GET",path,body};
+      const response = await executeWorkforceAsPrincipal(env,query,founder);
+      expect(response.status, path).toBe(200);
+      expect((response.body as {data:{centerId:string}}).data.centerId).toBe(centerA);
+      const staff = await staffPrincipal("CENTER",centerA);
+      expect((await executeWorkforceAsPrincipal(env,query,staff)).status, path).toBe(403);
+      expect((await executeWorkforceAsPrincipal(env,{...query,body:{...body,centerId:createCanonicalId<"center">()}},founder)).status,path).toBe(403);
+    }
+  });
+});

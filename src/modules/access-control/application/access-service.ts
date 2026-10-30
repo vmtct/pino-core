@@ -283,6 +283,7 @@ export class AccessService {
     const displayName = requiredLabel(input.displayName, 120, "Role display name");
     const description = optionalText(input.description, 1000);
     const permissionKeys = validatePermissionKeys(input.permissionKeys ?? []);
+    await this.assertMaterializedPermissionKeys(permissionKeys);
     const id = createCanonicalId<"access_role">();
     const at = new Date().toISOString();
     const statements: D1PreparedStatement[] = [
@@ -367,6 +368,7 @@ export class AccessService {
     const displayName = input.displayName === undefined ? role.displayName : requiredLabel(input.displayName, 120, "Role display name");
     const description = input.description === undefined ? role.description : optionalText(input.description, 1000);
     const permissionKeys = input.permissionKeys === undefined ? undefined : validatePermissionKeys(input.permissionKeys);
+    if (permissionKeys !== undefined) await this.assertMaterializedPermissionKeys(permissionKeys);
     const at = new Date().toISOString();
     const updateSql = `UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active' AND updated_at = ?`;
     const updateArgs = [displayName, description, at, roleId, expectedUpdatedAt];
@@ -515,6 +517,23 @@ export class AccessService {
       if (cause instanceof DomainError) throw cause;
       conflict("StaffMember link conflicts with canonical state");
     }
+  }
+
+  /**
+   * Source registry semantics are authoritative, but role permission identities
+   * must be provisioned by the release control plane before they can be granted.
+   * A missing D1 identity makes INSERT ... SELECT a silent no-op, so fail closed
+   * before either role creation or privileged update can claim success.
+   */
+  private async assertMaterializedPermissionKeys(keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    const placeholders = keys.map(() => "?").join(", ");
+    const rows = await this.db.prepare(
+      `SELECT permission_key FROM access_permissions WHERE permission_key IN (${placeholders})`,
+    ).bind(...keys).all<{ permission_key: string }>();
+    const present = new Set(rows.results.map((row) => row.permission_key));
+    const missing = keys.filter((key) => !present.has(key));
+    if (missing.length > 0) conflict("Permission registry identities have not been reconciled");
   }
 
   private async isFounder(principal: AccessPrincipal): Promise<boolean> {

@@ -1,3 +1,4 @@
+import { assignStaffCenter, openShiftPlan } from "./helpers/workforce-center-fixture";
 import { env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
@@ -51,11 +52,14 @@ describe("Workforce shift operations", () => {
     otherStaffId = await insertStaff("Other Staff", "active");
     userId = createCanonicalId<"access_user">();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffId, at, at).run();
+    await assignStaffCenter(db,staffId,centerId);
+    await assignStaffCenter(db,otherStaffId,centerId);
     principal = { userId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: "shift-user", email: "shift@example.com" };
     const term = await cycles.createTerm({ centerId, code: "SHIFT-TERM", displayName: "Shift Term", startDate: "2026-09-01", endDate: "2026-09-30" });
     weekId = (await cycles.createTermWeek({ termId: term.id, code: "W01", ordinal: 1, startDate: "2026-09-01", endDate: "2026-09-07", rhythmKey: "BUILD" })).id;
     raceWeekId = (await cycles.createTermWeek({ termId: term.id, code: "W02", ordinal: 2, startDate: "2026-09-08", endDate: "2026-09-14", rhythmKey: "BUILD" })).id;
     planningWeekId = (await cycles.createTermWeek({ termId: term.id, code: "W03", ordinal: 3, startDate: "2026-09-15", endDate: "2026-09-21", rhythmKey: "BUILD" })).id;
+    for(const week of [weekId,raceWeekId,planningWeekId])await openShiftPlan(db,centerId,week,userId);
   });
 
   beforeEach(async () => {
@@ -95,12 +99,12 @@ describe("Workforce shift operations", () => {
     await expect(db.prepare(`DELETE FROM workforce_shift_templates WHERE id=?`).bind(templateId).run()).rejects.toThrow(/WORKFORCE_SHIFT_TEMPLATE_DELETE_FORBIDDEN/);
   });
 
-  it("keeps one own draft per StaffMember+TermWeek without using UI window policy as write admission", async () => {
+  it("keeps one own draft per StaffMember+TermWeek inside explicit open Center plan", async () => {
     const first = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const second = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     expect(first.id).toBe(second.id);
     expect(first.staffMemberId).toBe(staffId);
-    expect(policyCalls).toEqual([]);
+    expect(policyCalls.length).toBeGreaterThan(0);
     const count = await db.prepare(`SELECT count(*) count FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?`).bind(staffId, weekId).first<{ count: number }>();
     expect(count?.count).toBe(1);
   });
@@ -131,7 +135,7 @@ describe("Workforce shift operations", () => {
     expect(["2026-09-02", "2026-09-03"]).toContain(current?.items[0]?.workDate);
   });
 
-  it("keeps planning writes independent from UI window policy while preserving auth, versioning, submit audit and void physics", async () => {
+  it("checks availability policy while preserving auth, versioning, submit audit and void physics", async () => {
     const draft = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const updated = await service.replaceOwnAvailabilityItems(principal, draft.id, draft.version, []);
     expect(updated.version).toBe(draft.version + 1);
@@ -141,7 +145,7 @@ describe("Workforce shift operations", () => {
     expect(amended).toMatchObject({ status: "SUBMITTED", version: submitted.version + 1, items: [] });
     const audit = await db.prepare(`SELECT actor_id FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_SUBMITTED' AND subject_id=?`).bind(draft.id).first<{ actor_id: string }>();
     expect(audit?.actor_id).toBe(userId);
-    expect(policyCalls).toEqual([]);
+    expect(policyCalls.length).toBeGreaterThan(0);
     await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
     await expect(service.getOwnAvailability(principal, weekId)).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
     await db.prepare(`UPDATE workforce_staff_members SET status='active' WHERE id=?`).bind(staffId).run();
@@ -177,9 +181,7 @@ describe("Workforce shift operations", () => {
   });
 
   it("derives self target from principal and prevents another staff submission read", async () => {
-    const otherUserId = createCanonicalId<"access_user">();
-    const at = "2026-08-21T00:00:00.000Z";
-    await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(otherUserId, otherStaffId, at, at).run();
+    const otherUserId = (await db.prepare("SELECT id FROM access_users WHERE staff_member_id=?").bind(otherStaffId).first<{id:CanonicalId<"access_user">}>())!.id;
     const otherPrincipal: AccessPrincipal = { userId: otherUserId, staffMemberId: otherStaffId, externalProvider: "local_password", externalSubject: "other", email: "other@example.com" };
     const own = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const other = await service.getOrCreateOwnAvailabilityDraft(otherPrincipal, weekId);
@@ -238,6 +240,28 @@ describe("Workforce shift operations", () => {
     await expect(service.createAssignment(createRequestContext("development"), principal, { ...assignmentReplay(), staffMemberId: otherStaffId, centerId, workDate: "2026-09-08", shiftTemplateId: templateId, termWeekId: weekId })).rejects.toMatchObject({ code: "WORKFORCE_SHIFT_CONFLICT" });
     const nonTerm = await service.createAssignment(createRequestContext("development"), principal, { ...assignmentReplay(), staffMemberId: otherStaffId, centerId, workDate: "2026-10-01", shiftTemplateId: templateId });
     expect(nonTerm.termWeekId).toBeNull();
+  });
+
+  it("PAP-1111 edits note only with ACL, optimistic concurrency, replay and one audit receipt", async () => {
+    const assignment=await service.createAssignment(createRequestContext("development"),principal,{
+      ...assignmentReplay(),staffMemberId:otherStaffId,centerId,workDate:"2026-10-13",shiftTemplateId:templateId,
+    });
+    const replay=assignmentReplay();
+    const updated=await service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,assignment.updatedAt,"  QA ca tối  ",replay);
+    expect(updated).toMatchObject({id:assignment.id,note:"QA ca tối",status:"ACTIVE"});
+    expect(updated.updatedAt).not.toBe(assignment.updatedAt);
+    expect((await service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,assignment.updatedAt,"  QA ca tối  ",replay)).note).toBe("QA ca tối");
+    const audit=await db.prepare("SELECT count(*) AS count FROM audit_events WHERE subject_id=? AND action='WORKFORCE_SHIFT_ASSIGNMENT_NOTE_UPDATED'").bind(assignment.id).first<{count:number}>();
+    expect(audit?.count).toBe(1);
+    await expect(service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,assignment.updatedAt,"Stale",assignmentReplay())).rejects.toMatchObject({httpStatus:409});
+    await expect(service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,updated.updatedAt,"x".repeat(501),assignmentReplay())).rejects.toMatchObject({httpStatus:400});
+    granted.delete("workforce.assignment.assign");
+    await expect(service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,updated.updatedAt,"Denied",assignmentReplay())).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
+    granted.add("workforce.assignment.assign");
+    const cleared=await service.updateAssignmentNote(createRequestContext("development"),principal,assignment.id,updated.updatedAt,null,assignmentReplay());
+    expect(cleared.note).toBeNull();
+    const stored=await db.prepare("SELECT note FROM workforce_shift_assignments WHERE id=?").bind(assignment.id).first<{note:string|null}>();
+    expect(stored?.note).toBeNull();
   });
 
   it("cancels rather than mutating history, then creates a linked correction with atomic audit", async () => {
@@ -435,25 +459,24 @@ describe("Workforce shift operations", () => {
     const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => now);
     const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Late cover", replay: assignmentReplay() });
     const approved = await exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() });
-    const policy = { decide: () => Promise.resolve({ allowed: true as const }) };
-    const timekeeping = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now);
+    const timekeeping = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => now);
     const session = await timekeeping.checkInSelf(createRequestContext("development"), principal, centerId, approved.generatedAssignmentId!);
     expect(session.assignmentId).toBe(approved.generatedAssignmentId);
     expect((await db.prepare(`SELECT assignment_id FROM workforce_timekeeping_sessions WHERE id=?`).bind(session.id).first<{ assignment_id:string }>())?.assignment_id).toBe(approved.generatedAssignmentId);
     await expect(timekeeping.checkInSelf(createRequestContext("development"), principal, centerId, approved.generatedAssignmentId!)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
-    const later = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => new Date(now.valueOf()+60_000));
+    const later = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date(now.valueOf()+60_000));
     await later.checkOutSelf(createRequestContext("development"), principal);
 
     const request2 = await new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z")).requestSelf(createRequestContext("development"), principal, { centerId, reason: "Second cover", replay: assignmentReplay() });
     const exceptions2 = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z"));
     const approved2 = await exceptions2.approve(createRequestContext("development"), principal, { requestId: request2.id, expectedVersion: 1, replay: assignmentReplay() });
     await service.cancelAssignment(createRequestContext("development"), principal, approved2.generatedAssignmentId!, "Cancelled before arrival", assignmentReplay());
-    const timekeeping2 = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => new Date("2026-10-05T11:00:00.000Z"));
+    const timekeeping2 = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z"));
     await expect(timekeeping2.checkInSelf(createRequestContext("development"), principal, centerId, approved2.generatedAssignmentId!)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID" });
   });
 });
 
-async function insertStaff(label: string, status: "active" | "inactive"): Promise<CanonicalId<"staff_member">> { const id = createCanonicalId<"staff_member">(); const at = "2026-08-21T00:00:00.000Z"; await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,?,?,?)`).bind(id,label,status,at,at).run(); return id; }
+async function insertStaff(label: string, status: "active" | "inactive"): Promise<CanonicalId<"staff_member">> { const id = createCanonicalId<"staff_member">(); const at = "2026-08-21T00:00:00.000Z"; await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,?,?,?)`).bind(id,label,status,at,at).run(); if(userId)await assignStaffCenter(db,id,centerId); return id; }
 let replaySequence = 0;
 function assignmentReplay() { const value = (++replaySequence).toString(16).padStart(64, "0"); return { idempotencyKeyHash: value, requestFingerprint: value }; }
 function forbidden(code = "ACCESS_PERMISSION_DENIED") { return Object.assign(new Error("denied"), { code }); }

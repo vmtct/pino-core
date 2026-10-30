@@ -8,6 +8,7 @@ import type {AccessPrincipal,AccessScopeType} from "../src/modules/access-contro
 import {GuardianRelationshipService} from "../src/modules/identity/application/guardian-relationship-service";
 import {ParentUserService} from "../src/modules/identity/application/parent-user-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {openShiftPlan} from "./helpers/workforce-center-fixture";
 import {executeBoAccessAsPrincipal,type BoAccessRequest} from "../src/transport/bo/bo-transport";
 
 const db=env.DB,at="2026-08-23T00:00:00.000Z";
@@ -17,7 +18,25 @@ let policyCommandSequence=0;
 beforeAll(async()=>{const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"f1b1-founder@pino.invalid");await ensurePermissionRegistry(db,createRequestContext("development"));access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"f1b1-founder",email:bootstrap.normalizedEmail};centerA=await seedCenter("f1b1-a");centerB=await seedCenter("f1b1-b");});
 
 describe("F1B1 private BO learner/delivery control plane",()=>{
+  it("PAP-1183 fails closed when Student and Subscription grants have disjoint Centers",async()=>{
+    const actor=await user("pap1183-disjoint",["team.bo.access","student.profile.view"],"CENTER",centerA);
+    const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`pap1183-sub-${actor.userId.slice(-8)}`,displayName:"PAP1183 other Center",permissionKeys:["membership.subscription.view"]});
+    await access.assignRole(createRequestContext("development"),founder,{userId:actor.userId,roleId,scopeType:"CENTER",scopeId:centerB});
+    expect((await call(actor,{method:"GET",path:"learners"})).status).toBe(403);
+    expect((await call(actor,{method:"GET",path:"subscriptions"})).status).toBe(403);
+  });
   it("keeps Center reference data read-only and permission bounded",async()=>{const reader=await user("center-reader",["team.bo.access","bo.operations.view"]),entryOnly=await user("center-entry",["team.bo.access"]),listed=await call(reader,{method:"GET",path:"centers"});expect(listed.status).toBe(200);expect(data<Array<{id:string}>>(listed).some(center=>center.id===centerA)).toBe(true);expect(await call(reader,{method:"GET",path:`centers/${centerA}`})).toMatchObject({status:200,body:{data:{id:centerA}}});expect((await call(entryOnly,{method:"GET",path:"centers"})).status).toBe(403);expect((await call(reader,{method:"POST",path:"centers",body:{centerKey:"forbidden"}})).status).toBe(404);});
+
+  it("allows a CENTER-scoped BO Manager to list only assigned Centers without granting global BO operations",async()=>{
+    const reader=await user("pap1143-center-manager",["team.bo.access","payroll.period.view"],"CENTER",centerA);
+    const listed=await call(reader,{method:"GET",path:"centers"});
+    expect(listed.status).toBe(200);
+    expect(data<Array<{id:string}>>(listed).map(center=>center.id)).toEqual([centerA]);
+    expect(await call(reader,{method:"GET",path:"centers/"+centerA})).toMatchObject({status:200,body:{data:{id:centerA}}});
+    expect((await call(reader,{method:"GET",path:"centers/"+centerB})).status).toBe(403);
+    const globalWithoutDirectory=await user("pap1143-global-entry-only",["team.bo.access"]);
+    expect((await call(globalWithoutDirectory,{method:"GET",path:"centers"})).status).toBe(403);
+  });
 
   it("creates and publishes only registered typed Policy streams with protected idempotent commands",async()=>{
     const operator=await user("policy",["team.bo.access","learning.policy.manage"]),draftRequest=policyDraft("delivery","materialization.v1",{horizonDays:1}),delivery=await call(operator,draftRequest),replayedDraft=await call(operator,draftRequest);
@@ -79,6 +98,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const referencedWeek=data<{id:string;updatedAt:string}>(referenced);
     const staffId=createCanonicalId<"staff_member">(),submissionId=createCanonicalId<"availability_submission">(),mutationId=createCanonicalId<"mutation">();
     await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffId,"Referenced Week Staff",at,at).run();
+    await openShiftPlan(db,centerA,referencedWeek.id,operator.userId);
     await db.prepare(`INSERT INTO workforce_availability_submissions(id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at) VALUES(?,?,?,?,'DRAFT',1,?,NULL,?,?)`).bind(submissionId,staffId,centerA,referencedWeek.id,mutationId,at,at).run();
     const referencedDelete=await call(operator,{method:"POST",path:`delivery/term-weeks/${referencedWeek.id}/delete`,idempotencyKey:"term-week-delete-referenced",body:{centerId:centerA,expectedUpdatedAt:referencedWeek.updatedAt}});
     expect(referencedDelete.status).toBe(409);
@@ -120,7 +140,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
 
   it("adapts Subscription acquisition with replay and authenticated actor provenance",async()=>{const operator=await user("subscription-manage",["team.bo.access","membership.subscription.manage"]),viewOnly=await user("subscription-view",["team.bo.access","membership.subscription.view"]),studentId=await seedStudent("subscription"),pathId=await seedPath("subscription"),request={method:"POST",path:"subscriptions",idempotencyKey:"subscription-acquisition",body:{studentProfileId:studentId,pathProgramId:pathId,serviceStartsOn:"2026-09-01",contractualEndsOn:"2026-12-31",weeklyCommitment:1,purchasedUnits:12,createdByUserId:createCanonicalId<"access_user">()}} satisfies BoAccessRequest,first=await call(operator,request),replayed=await call(operator,request);expect(first.status).toBe(201);expect(data<{id:string}>(replayed).id).toBe(data<{id:string}>(first).id);expect((await call(viewOnly,{...request,idempotencyKey:"view-cannot-write"})).status).toBe(403);expect((await call(operator,{method:"POST",path:"service-unit-movements",body:{quantity:1}})).status).toBe(404);const subscriptionId=data<{id:string}>(first).id,audit=await db.prepare(`SELECT actor_id FROM audit_events WHERE subject_id=? AND action='membership.subscription_created'`).bind(subscriptionId).first<{actor_id:string}>();expect(audit?.actor_id).toBe(operator.userId);});
 
-  it("bulk preflight fails closed on missing reservation policy before mutation, then passes with canonical policy",async()=>{
+  it("bulk preflight ignores legacy reservation policy without mutating and preserves ACL",async()=>{
     const manager=await user("bulk-preflight-manager",["team.bo.access","membership.subscription.manage"]);
     const reader=await user("bulk-preflight-reader",["team.bo.access","membership.subscription.view"]);
     const studentId=await seedStudent("bulk-preflight"),pathId=await seedPath("bulk-preflight"),spaceId=await seedSpace(centerA,"bulk-preflight"),runningClassId=await seedClass(centerA,pathId,spaceId,"Bulk preflight Wednesday");
@@ -128,12 +148,14 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const before=Number((await db.prepare(`SELECT count(*) count FROM enrollments WHERE subscription_id=?`).bind(subscriptionId).first<{count:number}>())?.count??0);
     const body={subscriptions:[{subscriptionId,expectedPathProgramId:pathId,expectedWeeklyCommitment:1,placements:[{runningClassId,effectiveFromLocalDate:"2026-09-01"}]}],pendingSubscriptions:[],commandEffectiveLocalDate:"2026-08-23",policyEffectiveAt:at};
     const missing=await call(reader,{method:"POST",path:"enrollments/bulk-preflight",body});
-    expect(missing).toMatchObject({status:503,body:{error:{message:"No effective policy version exists"}}});
+    expect(missing).toMatchObject({status:200,body:{data:{placedSubscriptions:1,pendingSubscriptions:0,enrollments:1,missing:1,reused:0}}});
+    const denied=await user("bulk-preflight-no-read",["team.bo.access"]);
+    expect((await call(denied,{method:"POST",path:"enrollments/bulk-preflight",body})).status).toBe(403);
     expect(Number((await db.prepare(`SELECT count(*) count FROM enrollments WHERE subscription_id=?`).bind(subscriptionId).first<{count:number}>())?.count??0)).toBe(before);
     const stream=createCanonicalId<"policy_stream">(),version=createCanonicalId<"policy_version">(),mutation=createCanonicalId();
     await db.batch([
       db.prepare(`INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'delivery','future_reservation.v1','CENTER',?,1,?,?)`).bind(stream,centerA,at,manager.userId),
-      db.prepare(`INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'bulk preflight test',?)`).bind(version,stream,at,JSON.stringify({maxDaysAhead:30}),manager.userId,at,mutation),
+      db.prepare(`INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'bulk preflight test',?)`).bind(version,stream,at,JSON.stringify({maxDaysAhead:0}),manager.userId,at,mutation),
     ]);
     const response=await call(reader,{method:"POST",path:"enrollments/bulk-preflight",body});
     expect(response).toMatchObject({status:200,body:{data:{placedSubscriptions:1,pendingSubscriptions:0,enrollments:1,missing:1,reused:0}}});

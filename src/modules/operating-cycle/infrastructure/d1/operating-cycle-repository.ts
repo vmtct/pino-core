@@ -9,6 +9,7 @@ import type { OperatingCycleReplayEvidence, OperatingCycleRepository } from "../
 import { parseRhythmKey, type Term, type TermId, type TermWeek, type TermWeekContext, type TermWeekId } from "../../domain/operating-cycle";
 
 interface TermRow {
+  scope_type: "CENTER" | "GLOBAL";
   id: string;
   center_id: string;
   code: string;
@@ -37,9 +38,9 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
   async insertTerm(term: Term): Promise<void> {
     try {
       await this.executor.prepare(`
-        INSERT INTO terms(id, center_id, code, display_name, start_date, end_date, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).bind(term.id, term.centerId, term.code, term.displayName, term.startDate, term.endDate, term.createdAt, term.updatedAt).run();
+        INSERT INTO terms(scope_type, id, center_id, code, display_name, start_date, end_date, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(term.scopeType ?? "CENTER", term.id, term.centerId, term.code, term.displayName, term.startDate, term.endDate, term.createdAt, term.updatedAt).run();
     } catch (cause) {
       if (hasCause(cause, "UNIQUE constraint failed")) conflict(ErrorCode.TermConflict, "Term code already exists for this Center", cause);
       persistenceUnavailable(cause);
@@ -48,9 +49,9 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
 
   async insertTermWithAuditAndReceipt(term: Term, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void> {
     const insert = this.executor.prepare(`
-      INSERT INTO terms(id, center_id, code, display_name, start_date, end_date, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(term.id, term.centerId, term.code, term.displayName, term.startDate, term.endDate, term.createdAt, term.updatedAt);
+      INSERT INTO terms(scope_type, id, center_id, code, display_name, start_date, end_date, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(term.scopeType ?? "CENTER", term.id, term.centerId, term.code, term.displayName, term.startDate, term.endDate, term.createdAt, term.updatedAt);
     try {
       await new D1AtomicWriter(this.executor).commit([
         insert,
@@ -94,10 +95,15 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
     }
   }
 
+  async listGlobalTerms(): Promise<Term[]> {
+    const rows = await this.executor.prepare("SELECT * FROM terms WHERE scope_type='GLOBAL' ORDER BY start_date,code,id").all<TermRow>();
+    return rows.results.map(mapTerm);
+  }
+
   async listTermsForCenter(centerId: CenterId): Promise<Term[]> {
     try {
       const rows = await this.executor.prepare(`
-        SELECT * FROM terms WHERE center_id = ? ORDER BY start_date, code, id
+        SELECT * FROM terms WHERE center_id = ? AND scope_type='CENTER' ORDER BY start_date, code, id
       `).bind(centerId).all<TermRow>();
       return rows.results.map(mapTerm);
     } catch (cause) {
@@ -264,7 +270,7 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
         SELECT tw.*
         FROM term_weeks tw
         INNER JOIN terms t ON t.id = tw.term_id
-        WHERE tw.term_id = ? AND t.center_id = ? AND ? BETWEEN tw.start_date AND tw.end_date
+        WHERE tw.term_id = ? AND t.scope_type='CENTER' AND t.center_id = ? AND ? BETWEEN tw.start_date AND tw.end_date
         ORDER BY tw.ordinal, tw.id
         LIMIT 2
       `).bind(termId, centerId, date).all<TermWeekRow>();
@@ -277,12 +283,13 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
   async findTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null> {
     try {
       const row = await this.executor.prepare(`
-        SELECT tw.id, t.center_id, tw.start_date, tw.end_date
+        SELECT tw.id, t.center_id, t.scope_type, tw.start_date, tw.end_date
         FROM term_weeks tw JOIN terms t ON t.id = tw.term_id
         WHERE tw.id = ?
-      `).bind(termWeekId).first<{ id: string; center_id: string; start_date: string; end_date: string }>();
+      `).bind(termWeekId).first<{ id: string; center_id: string; scope_type: "CENTER" | "GLOBAL"; start_date: string; end_date: string }>();
       return row ? {
         id: parseCanonicalId<"term-week">(row.id),
+        scopeType: row.scope_type,
         centerId: parseCanonicalId<"center">(row.center_id),
         startDate: row.start_date,
         endDate: row.end_date,
@@ -295,6 +302,7 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
 
 function mapTerm(row: TermRow): Term {
   return {
+    scopeType: row.scope_type,
     id: parseCanonicalId<"term">(row.id),
     centerId: parseCanonicalId<"center">(row.center_id),
     code: row.code,
@@ -393,6 +401,10 @@ function conflict(code: typeof ErrorCode.TermConflict | typeof ErrorCode.TermWee
 }
 
 function persistenceUnavailable(cause: unknown): never {
+  if (cause instanceof DomainError && cause.code === ErrorCode.OperatingCycleInvalidInput) {
+    // Persisted domain-invalid rows are a non-retryable data-integrity failure, not D1 downtime.
+    throw new DomainError({ code: ErrorCode.Internal, message: "Operating Cycle stored data violates its contract", category: "internal", httpStatus: 500, cause });
+  }
   throw new DomainError({
     code: ErrorCode.DatabaseUnavailable,
     message: "Operating Cycle persistence is unavailable",

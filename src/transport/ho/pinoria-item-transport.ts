@@ -1,0 +1,72 @@
+import type { RequestContext } from "../../app/request-context";
+import type { AccessService } from "../../modules/access-control/application/access-service";
+import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import { PinoriaItemService, type CommandEvidence, type PinoriaItemInput } from "../../modules/pinoria/application/pinoria-item-service";
+import { R2MediaStorage } from "../../modules/media/infrastructure/r2/r2-media-storage";
+import { DomainError } from "../../platform/errors/domain-error";
+import { ErrorCode } from "../../platform/errors/error-codes";
+import { parseCanonicalId, type CanonicalId } from "../../platform/ids/canonical-id";
+import type { BoAccessRequest } from "../bo/bo-transport";
+
+type Result={status:number;body:{data:unknown}};
+type Permission="pinoria.item.view"|"pinoria.item.manage";
+const MAX_UPLOAD_BYTES=10*1024*1024;
+
+/** Private HO control-plane contract.  It is intentionally not a Ward/Variant API. */
+export async function dispatchPinoriaItemTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
+  const path=request.path.replace(/^\/+|\/+$/g,"");if(!path.startsWith("pinoria/items"))return null;
+  if(principal.externalProvider!=="local_password")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Pinoria Item V1 requires a canonical authenticated HO session",category:"forbidden",httpStatus:403});
+  const method=request.method.toUpperCase(),body=method==="GET"?{}:objectBody(request.body),service=new PinoriaItemService(env.DB);
+  if(path==="pinoria/items/uploads"&&method==="POST"){
+    await authorize(access,principal,"pinoria.item.manage");return upload(env,principal,request,body);
+  }
+  if(path==="pinoria/items"&&method==="GET"){await authorize(access,principal,"pinoria.item.view");return ok(await service.list());}
+  if(path==="pinoria/items"&&method==="POST"){
+    await authorize(access,principal,"pinoria.item.manage");const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);
+    return created(await service.create(context,principal.userId,await evidence(request,"CREATE",body,principal.userId),input));
+  }
+  const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish|media|draft-media))?$/.exec(path);if(!match)return null;
+  const id=canonical<"pinoria_item">(match[1]!);
+  if(method==="GET"&&!match[2]){await authorize(access,principal,"pinoria.item.view");return ok(await service.get(id));}
+  if(method==="GET"&&(match[2]==="media"||match[2]==="draft-media")){
+    await authorize(access,principal,"pinoria.item.view");
+    const item=await service.get(id);
+    const asset=match[2]==="draft-media"?item.pendingDraft?.asset:item.asset;
+    if(!asset)throw new DomainError({code:ErrorCode.NotFound,message:"Item draft media not found",category:"not_found",httpStatus:404});
+    const object=await env.MEDIA.get(asset.key);
+    if(!object||object.size!==asset.byteSize||object.httpMetadata?.contentType!==asset.mimeType||
+       object.customMetadata?.source!=="PNR-ITEM/V1"||object.customMetadata?.contentSha256!==asset.sha256)
+      throw new DomainError({code:ErrorCode.NotFound,message:"Item media unavailable",category:"not_found",httpStatus:404});
+    const bytes=new Uint8Array(await object.arrayBuffer());
+    if(bytes.byteLength!==asset.byteSize||bytes.byteLength>MAX_UPLOAD_BYTES)invalid("Invalid stored Item media");
+    let binary="";for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+    return ok({mimeType:asset.mimeType,byteSize:bytes.length,bytesBase64:btoa(binary)});
+  }
+  if(method==="PATCH"&&!match[2]){await authorize(access,principal,"pinoria.item.manage");const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);return ok(await service.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),input));}
+  if(method==="POST"&&(match[2]==="publish"||match[2]==="unpublish")){await authorize(access,principal,"pinoria.item.manage");if(match[2]==="publish"){const current=await service.get(id);await requireOwnedUpload(env.MEDIA,current.pendingDraft?.asset??current.asset);}return ok(await service.transition(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,match[2].toUpperCase(),body,principal.userId),match[2]==="publish"?"PUBLISH":"UNPUBLISH"));}
+  return null;
+}
+async function upload(env:Env,principal:AccessPrincipal,request:BoAccessRequest,body:Record<string,unknown>):Promise<Result>{
+  if(!(body.bytes instanceof ArrayBuffer)||body.bytes.byteLength<1||body.bytes.byteLength>MAX_UPLOAD_BYTES)invalid("Item upload must be 1 byte to 10 MB");
+  const mimeType=mime(body.mimeType);validateImage(new Uint8Array(body.bytes),mimeType);const fileName=string(body.fileName),key=requiredKey(request),keyHash=await sha256(`${principal.userId}\n${key}`),contentHash=await sha256Bytes(body.bytes),fingerprint=await sha256(`${principal.userId}\n${mimeType}\n${fileName}\n${contentHash}`),extension=mimeType==="image/png"?"png":"webp",objectKey=`pinoria/item/uploads/${keyHash}.${extension}`,storage=new R2MediaStorage(env.MEDIA);
+  const prior=await storage.head(objectKey);if(prior)return replay(prior,fingerprint,mimeType,body.bytes.byteLength,contentHash);
+  try { const stored=await storage.putIfAbsent({objectKey,body:body.bytes,mimeType,customMetadata:{source:"PNR-ITEM/V1",fileName,idempotencyKeyHash:keyHash,requestFingerprint:fingerprint,contentSha256:contentHash,actorUserId:principal.userId}}); if(stored)return created(result(stored,mimeType,contentHash)); }
+  catch(error){const raced=await storage.head(objectKey);if(!raced)throw error;return replay(raced,fingerprint,mimeType,body.bytes.byteLength,contentHash);}
+  const raced=await storage.head(objectKey);if(!raced)throw new Error("Item conditional upload returned no object");return replay(raced,fingerprint,mimeType,body.bytes.byteLength,contentHash);
+}
+async function requireOwnedUpload(bucket:R2Bucket,asset:PinoriaItemInput["asset"]){const item=await new R2MediaStorage(bucket).head(asset.key);if(!item||item.mimeType!==asset.mimeType||item.byteSize!==asset.byteSize||item.customMetadata.source!=="PNR-ITEM/V1"||item.customMetadata.contentSha256!==asset.sha256)invalid("Item asset must reference a validated PNR-ITEM/V1 upload");}
+async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission){await access.authorize(principal,permission,{});}
+function itemInput(body:Record<string,unknown>):PinoriaItemInput{const asset=objectBody(body.asset);return{key:string(body.key),displayName:string(body.displayName),type:itemType(body.type),slot:itemSlot(body.slot),asset:{key:string(asset.key),mimeType:mime(asset.mimeType),byteSize:positive(asset.byteSize),sha256:string(asset.sha256)},positionX:number(body.positionX),positionY:number(body.positionY),scale:number(body.scale),rotationDegrees:body.rotationDegrees===null||body.rotationDegrees===undefined?null:number(body.rotationDegrees)};}
+async function evidence(request:BoAccessRequest,scope:string,body:unknown,actorUserId:string):Promise<CommandEvidence>{const key=requiredKey(request);return{idempotencyKeyHash:await sha256(`${actorUserId}\n${key}`),requestFingerprint:await sha256(JSON.stringify({scope,method:request.method.toUpperCase(),path:request.path,body}))};}
+function requiredKey(request:BoAccessRequest){const key=request.idempotencyKey?.trim();if(!key||key.length>160)invalid("Idempotency-Key is required");return key;}
+function result(stored:{objectKey:string;byteSize:number},mimeType:"image/png"|"image/webp",sha256:string){return{key:stored.objectKey,mimeType,byteSize:stored.byteSize,sha256};}
+function replay(stored:{mimeType:string|null;byteSize:number;customMetadata:Readonly<Record<string,string>>;objectKey:string},fingerprint:string,mimeType:"image/png"|"image/webp",size:number,sha256:string):Result{if(stored.customMetadata.requestFingerprint!==fingerprint||stored.customMetadata.contentSha256!==sha256||stored.mimeType!==mimeType||stored.byteSize!==size)conflict("Idempotency key was reused with different upload");return created(result(stored,mimeType,sha256));}
+function validateImage(bytes:Uint8Array,mimeType:string){if(mimeType==="image/png"){const sig=[137,80,78,71,13,10,26,10];if(bytes.length<8||sig.some((b,i)=>bytes[i]!==b))invalid("Upload bytes do not match PNG");return;}if(bytes.length<12||String.fromCharCode(...bytes.slice(8,12))!=="WEBP")invalid("Upload bytes do not match WebP");}
+function mime(value:unknown):"image/png"|"image/webp"{if(value==="image/png"||value==="image/webp")return value;invalid("Item image must be PNG or WebP");}
+function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
+function string(value:unknown){if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}function positive(value:unknown){if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Positive integer is required");return Number(value);}function number(value:unknown){if(typeof value!=="number"||!Number.isFinite(value))invalid("Finite number is required");return value;}function canonical<T extends string>(value:string):CanonicalId<T>{try{return parseCanonicalId<T>(value);}catch{invalid("Canonical ID is invalid");}}
+function ok(data:unknown):Result{return{status:200,body:{data}};}function created(data:unknown):Result{return{status:201,body:{data}};}function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}
+async function sha256(value:string){return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value)));}async function sha256Bytes(value:ArrayBuffer){return hex(await crypto.subtle.digest("SHA-256",value));}function hex(value:ArrayBuffer){return Array.from(new Uint8Array(value),b=>b.toString(16).padStart(2,"0")).join("");}
+
+function itemType(x:unknown):"WEARABLE"|"ACCESSORY"{if(x==="WEARABLE"||x==="ACCESSORY")return x;invalid("Invalid item type");}
+function itemSlot(x:unknown):"HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK"{if(["HAIR","FACE","HEADWEAR","OUTFIT","BACK","AURA_BACK","AURA_GROUND","PATH_MARK"].includes(String(x)))return x as ReturnType<typeof itemSlot>;invalid("Invalid Item slot");}

@@ -98,6 +98,8 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     ["staging-staff-pin-secret-bootstrap.yml", "[GPT] Staging staff PIN secret bootstrap"],
     ["workforce-onboarding-staging-verify.yml", "[GPT] Workforce onboarding staging verify"],
     ["candidate-staging-deploy.yml", null],
+    ["pap719-core-staging-one-shot.yml", null],
+    ["pap901-staging-core-once.yml", null],
   ]);
   const mutators = [];
   for (const name of names) {
@@ -121,8 +123,38 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
       assert.match(text, /cancel-in-progress: false/);
       continue;
     }
+    if (name === "pap719-core-staging-one-shot.yml") {
+      assert.match(text, /workflow_dispatch:/);
+      assert.match(text, /approved_sha:/);
+      assert.match(text, /expected_previous_version:/);
+      assert.match(text, /group: pino-core-staging-worker-mutation/);
+      assert.match(text, /cancel-in-progress: false/);
+      assert.match(text, /530bb95a68897fcf0098faa3bb9d710fe8dc44f2/);
+      assert.match(text, /40142905983/);
+      assert.match(text, /CAS mismatch/);
+      assert.match(text, /wrangler rollback/);
+      assert.match(text, /PRAGMA foreign_key_check/);
+      continue;
+    }
+    if (name === "pap901-staging-core-once.yml") {
+      assert.match(text, /workflow_dispatch:/);
+      assert.match(text, /approved_sha:/);
+      assert.match(text, /expected_previous_version:/);
+      assert.match(text, /github\.actor == 'vmtct'/);
+      assert.match(text, /github\.ref == 'refs\/heads\/main'/);
+      assert.match(text, /group: pino-core-staging-d1-mutation/);
+      assert.match(text, /group: pino-core-staging-worker-mutation/);
+      assert.match(text, /cancel-in-progress: false/);
+      assert.match(text, /test "\$\(git rev-parse HEAD\)" = "\$APPROVED_SHA"/);
+      assert.match(text, /test "\$\(active\)" = "\$PREVIOUS_VERSION"/);
+      assert.match(text, /wrangler rollback/);
+      assert.match(text, /PRAGMA foreign_key_check/);
+      assert.match(text, /0140_global_terms_center_shift_plans.sql/);
+      continue;
+    }
     assert.ok(title, `${name} must have a declared issue request title`);
-    const expectedGroup = `group: \${{ github.event.issue.title == '${title}' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}`;
+    const lock = name === "workforce-onboarding-staging-verify.yml" ? "pino-core-staging-d1-mutation" : "pino-core-staging-worker-mutation";
+    const expectedGroup = `group: \${{ github.event.issue.title == '${title}' && github.event.issue.user.login == 'vmtct' && '${lock}' || format('{0}-{1}', github.workflow, github.run_id) }}`;
     assert.ok(text.includes(expectedGroup), `${name} must use the shared lock only for its own issue and a run-unique group for irrelevant fan-out`);
     assert.match(text, /cancel-in-progress: false/);
   }

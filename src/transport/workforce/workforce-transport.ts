@@ -1,7 +1,8 @@
+import { StaffCenterAssignmentReader } from "../../modules/access-control/application/staff-center-assignment";
+import { BoStudentVisitReadService } from "../../modules/participation/application/bo-student-visit-read-service";
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import { AccessRepository } from "../../modules/access-control/infrastructure/d1/access-repository";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { assertSupportRequestAllowed, SupportSessionService, supportRequestContext } from "../../modules/access-control/application/support-session-service";
@@ -11,7 +12,7 @@ import { OperatingCycleService } from "../../modules/operating-cycle/application
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
 import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
-import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../../modules/workforce/application/policy-center-adapters";
+import { PolicyCenterAvailabilityGate } from "../../modules/workforce/application/policy-center-adapters";
 import { StaffRecordsService } from "../../modules/workforce/application/staff-records-service";
 import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastructure/r2/r2-private-staff-document-storage";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
@@ -22,9 +23,7 @@ import { WorkforceTimekeepingService } from "../../modules/workforce/application
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
-import { CenterNetworkCenterAdapter } from "../../modules/workforce/application/center-network-center-adapter";
-import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
-import { D1CenterNetworkAnchorRepository } from "../../modules/workforce/infrastructure/d1/center-network-anchor-repository";
+import { FounderCenterOperationalReadService } from "../../modules/workforce/application/founder-center-operational-read-service";
 import { D1StaffDutyRepository } from "../../modules/workforce/infrastructure/d1/staff-duty-repository";
 import { WorkforceStaffDutyGateService } from "../../modules/workforce/application/staff-duty-gate-service";
 import { StaffDutyAcknowledgementObligationSource, LearningStaffDutyObligationSource, WorkforceShiftBriefingSource } from "../../modules/workforce/application/staff-duty-source-adapters";
@@ -99,6 +98,57 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const trainingAssessment = path.match(/^training\/assignments\/([0-9a-f-]{36})\/assessment$/);
   if (trainingAssessment && method === "POST") return { data: await training.submitAssessment(context, principal, parseCanonicalId<"workforce_training_assignment">(trainingAssessment[1]!), { score: boundedIntegerField(input.score, 0, 100), replay: await trainingReplay(request, input) }) };
   if (path === "context" && method === "GET") return contextProjection(env.DB, principal);
+  // PAP-1059: Center-wide Founder reads are separate from Staff self APIs.
+  // PAP-1059 S2: reuse the vetted BO read projection, but require a protected
+  // Founder and an active Center for every invocation. No TOS Staff-self reads.
+  if (path === "founder/center-visits" && method === "GET") {
+    const founder = (await contextProjection(env.DB, principal)).data;
+    const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+    if (!founder.founderMode || !founder.centers.some(center => center.id === centerId))
+      throw new DomainError({code: ErrorCode.AccessPermissionDenied, message: "Founder Center read is not permitted", category: "forbidden", httpStatus: 403});
+    await access.authorize(principal, "student.arrival.manage", {centerId});
+    const status = input.status === undefined ? "OPEN" : stringField(input.status);
+    if (status !== "OPEN" && status !== "CLOSED" && status !== "ALL") invalid("Invalid Center visit status");
+    const offsetText = input.offset === undefined ? "0" : stringField(input.offset);
+    if (!/^(0|[1-9][0-9]{0,5})$/.test(offsetText) || Number(offsetText) > 100000) invalid("Invalid Center visit offset");
+    const offset = Number(offsetText);
+    const visits = await new BoStudentVisitReadService(env.DB).list({
+      centerId, ...(status === "ALL" ? {} : {status}), offset, limit: 50,
+    });
+    return {data: {centerId, ...visits}};
+  }
+  if (method === "GET" && (
+    path === "founder/center-timekeeping" || path === "founder/center-duty" ||
+    path === "founder/center-training" || path === "founder/center-station"
+  )) {
+    const founder = (await contextProjection(env.DB, principal)).data;
+    const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+    if (!founder.founderMode || !founder.centers.some(center => center.id === centerId))
+      throw new DomainError({code: ErrorCode.AccessPermissionDenied, message: "Founder Center read is not permitted", category: "forbidden", httpStatus: 403});
+    const ops = new FounderCenterOperationalReadService(env.DB, access);
+    if (path === "founder/center-training") return {data: await ops.training(principal, centerId)};
+    if (path === "founder/center-station") return {data: await ops.station(principal, centerId)};
+    const workDate = stringField(input.workDate);
+    if (path === "founder/center-timekeeping") return {data: await ops.timekeeping(principal, centerId, workDate)};
+    return {data: await ops.duty(principal, centerId, workDate)};
+  }
+  if (path === "founder/center-schedule" && method === "GET") {
+    const founder = (await contextProjection(env.DB, principal)).data;
+    const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+    if (!founder.founderMode || !founder.centers.some(center => center.id === centerId))
+      throw new DomainError({code: ErrorCode.AccessPermissionDenied, message: "Founder Center read is not permitted", category: "forbidden", httpStatus: 403});
+    const all = await shifts.listAssignmentsForCenterPreview(principal, {
+      centerId, startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+    });
+    const page = all.slice(0, 100);
+    const projected = await assignmentProjection(env.DB, page);
+    const ids = [...new Set(page.map(item => item.staffMemberId))];
+    const labels = ids.length
+      ? (await env.DB.prepare(`SELECT id,display_label FROM workforce_staff_members WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all<{id:string;display_label:string}>()).results
+      : [];
+    const byId = new Map(labels.map(item => [item.id, item.display_label]));
+    return {data: {centerId, assignments: projected.map(item => ({...item,staffLabel:byId.get(item.staffMemberId) ?? "Nhân sự không còn hoạt động"})), truncated: all.length > page.length}};
+  }
   if (path === "profile" && method === "GET") return { data: selfProfileProjection(await staff.getSelfProfile(principal)) };
   if (path === "profile" && method === "PATCH") {
     await staff.updateSelfProfile(context, principal, pickProfile(input));
@@ -122,22 +172,28 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
     });
     return { data: await assignmentProjection(env.DB, assignments) };
   }
-  if (path === "availability" && method === "GET") return { data: await shifts.getOwnAvailability(principal, parseCanonicalId<"term-week">(stringField(input.termWeekId))) };
+  if (path === "availability" && method === "GET") {
+    return {data: await shifts.getOwnAvailability(principal,parseCanonicalId<"term-week">(stringField(input.termWeekId)),parseCanonicalId<"center">(stringField(input.centerId)))};
+  }
   if (path === "availability/draft" && method === "POST") {
     const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
-    const submission = await shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId);
+    const submission = await shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId, parseCanonicalId<"center">(stringField(input.centerId)));
     const [templates, window] = await Promise.all([
-      shifts.listOwnAvailableShiftTemplates(principal, termWeekId),
+      shifts.listOwnAvailableShiftTemplates(principal, termWeekId, parseCanonicalId<"center">(stringField(input.centerId))),
       new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(submission.centerId, termWeekId),
     ]);
     return { data: { submission, templates, window } };
   }
   if (path === "availability/window" && method === "GET") {
     const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
-    await shifts.getOwnAvailability(principal, termWeekId);
+    await shifts.getOwnAvailability(principal, termWeekId, parseCanonicalId<"center">(stringField(input.centerId)));
     const week = await cyclesFor(env).getTermWeekContext(termWeekId);
     if (!week) throw new DomainError({ code: ErrorCode.NotFound, message: "TermWeek was not found", category: "not_found", httpStatus: 404 });
-    return { data: await new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(week.centerId, termWeekId) };
+    return { data: await new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(parseCanonicalId<"center">(stringField(input.centerId)), termWeekId) };
+  }
+  if((path==="availability/items"&&method==="PUT")||(path==="availability/submit"&&method==="POST")) {
+    const current=await shifts.getOwnAvailability(principal,parseCanonicalId<"term-week">(stringField(input.termWeekId)),parseCanonicalId<"center">(stringField(input.centerId)));
+    if(!current||current.id!==stringField(input.submissionId))throw new DomainError({code:ErrorCode.NotFound,message:"Availability submission was not found in this Center and TermWeek",category:"not_found",httpStatus:404});
   }
   if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
@@ -186,9 +242,7 @@ function timekeepingService(env: Env, access: AccessService) {
     access,
     activeStaff(env.DB),
     new CenterTimeContextAdapter(centers),
-    new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)),
     () => new Date(),
-    new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(env.DB), new CenterNetworkCenterAdapter(centers)),
     new PinoriaStaffTimekeepingPresenceBridge(env.DB),
   );
 }
@@ -213,19 +267,33 @@ function activeStaff(db: D1Database) {
 
 async function contextProjection(db: D1Database, principal: AccessPrincipal) {
   const at = new Date().toISOString();
-  const grants = await new AccessRepository(db).listEffectiveGrants(principal.userId, at);
-  const tosGrants = grants.filter((grant) => grant.surfaceApplicability === "TOS" || grant.surfaceApplicability === "BOTH");
-  const global = tosGrants.some((grant) => grant.scopeType === "GLOBAL" && grant.scopeId === null);
-  const centerIds = [...new Set(tosGrants
-    .filter((grant) => grant.scopeType === "CENTER" && grant.scopeId !== null)
-    .map((grant) => String(grant.scopeId)))];
-
-  if (!global && centerIds.length === 0) {
-    return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: [], termWeeks: [] } };
-  }
-
-  const centerFilter = global ? "" : ` AND c.id IN (${centerIds.map(() => "?").join(",")})`;
-  const centerArgs = global ? [] : centerIds;
+  // Founder authority is derived from the canonical, current protected role,
+  // not from a cookie, email, client parameter or synthetic StaffMember link.
+  const founderAssignment=await db.prepare(`SELECT 1 present
+    FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id
+    WHERE a.user_id=? AND a.status='active' AND r.status='active'
+      AND r.role_key='founder' AND r.role_type='system'
+      AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
+      AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+    LIMIT 1`).bind(principal.userId,at,at).first();
+  const founderMode=founderAssignment!==null;
+  const centerIds=principal.staffMemberId ? await new StaffCenterAssignmentReader(db).listCenterIds(principal.staffMemberId,at) : [];
+  // A GLOBAL TOS grant keeps legacy context discovery across Centers; it does not
+  // confer operational Staff-Center eligibility for submissions or assignments.
+  const globalContextGrant=await db.prepare(`SELECT 1 FROM access_users u
+    JOIN access_role_assignments a ON a.user_id=u.id
+    JOIN access_roles r ON r.id=a.role_id
+    JOIN access_role_permissions rp ON rp.role_id=r.id
+    JOIN access_permissions p ON p.id=rp.permission_id
+    WHERE u.id=? AND u.status='active' AND a.scope_type='GLOBAL'
+      AND a.status='active' AND r.status='active'
+      AND p.permission_key='workforce.availability.submit'
+      AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+    LIMIT 1`).bind(principal.userId,at,at).first();
+  const globalContextVisible=founderMode||globalContextGrant!==null;
+  if (!globalContextVisible && !centerIds.length) return {data:{userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email,founderMode,centers:[],termWeeks:[]}};
+  const centerFilter=globalContextVisible ? "" : ` AND c.id IN (${centerIds.map(()=>"?").join(",")})`;
+  const centerArgs=globalContextVisible ? [] : centerIds;
   const centers = await db.prepare(`
     SELECT c.id,c.center_key key,c.display_name displayName,c.time_zone timeZone
     FROM centers c
@@ -233,14 +301,14 @@ async function contextProjection(db: D1Database, principal: AccessPrincipal) {
     ORDER BY c.display_name,c.id
   `).bind(...centerArgs).all();
   const weeks = await db.prepare(`
-    SELECT tw.id,tw.term_id termId,t.center_id centerId,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate
+    SELECT tw.id,tw.term_id termId,c.id centerId,t.scope_type scopeType,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate
     FROM term_weeks tw
     JOIN terms t ON t.id=tw.term_id
-    JOIN centers c ON c.id=t.center_id AND c.status='active'
+    JOIN centers c ON (t.scope_type='GLOBAL' OR c.id=t.center_id) AND c.status='active'
     WHERE 1=1${centerFilter}
     ORDER BY tw.start_date DESC,tw.ordinal DESC,tw.id
   `).bind(...centerArgs).all();
-  return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: centers.results, termWeeks: weeks.results } };
+  return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, founderMode, centers: centers.results, termWeeks: weeks.results } };
 }
 
 async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnType<WorkforceShiftOperationsService["listOwnAssignments"]>>) {
@@ -254,13 +322,15 @@ async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnT
 }
 
 export async function loadOwnAssignmentRoleFacts(db: D1Database, assignmentIds: readonly string[]) {
-  const roleMap = new Map<string, Array<{ roleType: "FRONT_DESK" | "TEACHER" | "SHIFT_LEADER"; targetType: "CENTER" | "SESSION"; targetId: string }>>();
+  const roleMap = new Map<string, Array<{ roleType: "FRONT_DESK" | "TEACHER" | "TEACHING_ASSISTANT" | "SHIFT_LEADER"; targetType: "CENTER" | "SESSION" | "RUNNING_CLASS"; targetId: string }>>();
   if (assignmentIds.length) {
     const placeholders = assignmentIds.map(() => "?").join(",");
     const roles = await db.prepare(`SELECT shift_assignment_id assignmentId,role_type roleType,target_type targetType,target_id targetId FROM workforce_shift_role_assignments WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;roleType:"FRONT_DESK"|"TEACHER";targetType:"CENTER"|"SESSION";targetId:string}>();
     const leaders = await db.prepare(`SELECT shift_assignment_id assignmentId,center_id targetId FROM workforce_shift_leader_responsibilities WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;targetId:string}>();
+    const classResponsibilities = await db.prepare(`SELECT shift_assignment_id assignmentId,role_type roleType,running_class_id targetId FROM workforce_running_class_responsibilities WHERE status='ACTIVE' AND shift_assignment_id IN (${placeholders})`).bind(...assignmentIds).all<{assignmentId:string;roleType:"TEACHER"|"TEACHING_ASSISTANT";targetId:string}>();
     for (const role of roles.results) roleMap.set(role.assignmentId,[...(roleMap.get(role.assignmentId) ?? []),{roleType:role.roleType,targetType:role.targetType,targetId:role.targetId}]);
     for (const leader of leaders.results) roleMap.set(leader.assignmentId,[...(roleMap.get(leader.assignmentId) ?? []),{roleType:"SHIFT_LEADER",targetType:"CENTER",targetId:leader.targetId}]);
+    for (const role of classResponsibilities.results) roleMap.set(role.assignmentId,[...(roleMap.get(role.assignmentId) ?? []),{roleType:role.roleType,targetType:"RUNNING_CLASS",targetId:role.targetId}]);
   }
   return roleMap;
 }

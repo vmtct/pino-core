@@ -1,0 +1,84 @@
+name: PAP-719 Core Staging One-Shot
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Founder-approved Core source SHA
+        required: true
+        type: string
+      expected_previous_version:
+        description: Current Cloudflare Core staging active version UUID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pino-core-staging-worker-mutation
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.approved_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+          cache: npm
+      - name: Verify approved source and exact CI
+        env:
+          SHA: ${{ inputs.approved_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$SHA" = '530bb95a68897fcf0098faa3bb9d710fe8dc44f2'
+          test "$(gh api repos/${GITHUB_REPOSITORY}/actions/runs/40142905983 --jq '.head_sha')" = "$SHA"
+          test "$(gh api repos/${GITHUB_REPOSITORY}/actions/runs/40142905983 --jq '.conclusion')" = success
+          grep -q '"name": "pino-core-staging"' wrangler.jsonc
+          grep -q '"database_name": "pino-core-staging"' wrangler.jsonc
+      - run: npm ci
+      - name: Staging-only CAS, D1 read-only gate, deploy, smoke and guarded rollback
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+          SHA: ${{ inputs.approved_sha }}
+          PREVIOUS: ${{ inputs.expected_previous_version }}
+        run: |
+          set -euo pipefail
+          worker=pino-core-staging
+          get() { curl --fail --silent --show-error -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${worker}/deployments?per_page=2"; }
+          active() { get | jq -er 'if .success then [.result.deployments[0].versions[] | select(.percentage==100) | .version_id] | if length==1 then .[0] else error("ambiguous active") end else error("Cloudflare error") end'; }
+          test "$(active)" = "$PREVIOUS" || { echo "CAS mismatch" >&2; exit 1; }
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command 'SELECT name FROM d1_migrations ORDER BY id' --json > before.json
+          for file in migrations/*.sql; do
+            name="${file##*/}"
+            jq -e --arg n "$name" '.[0].results | any(.name == $n)' before.json >/dev/null || { echo "Migration admission required: $name"; exit 1; }
+          done
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command 'PRAGMA foreign_key_check' --json > fk.json
+          jq -e 'all(.[]; ((.results // [])|length)==0)' fk.json >/dev/null
+          test "$(active)" = "$PREVIOUS" || { echo "CAS changed" >&2; exit 1; }
+          message="pap719 staging sha=${SHA} run=${GITHUB_RUN_ID}"
+          npx wrangler deploy --env staging --tag "staging-${SHA:0:12}" --message "$message"
+          deployed="$(get | jq -er --arg msg "$message" 'if .success and .result.deployments[0].annotations["workers/message"]==$msg then [.result.deployments[0].versions[]|select(.percentage==100)|.version_id]|if length==1 then .[0] else error("version ambiguous") end else error("annotation mismatch") end')"
+          smoke=true
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command 'SELECT 1 AS ok' --json > smoke.json || smoke=false
+          if [ "$smoke" != true ] || ! jq -e '.[0].success == true and .[0].results[0].ok == 1' smoke.json >/dev/null; then
+            if [ "$(active)" = "$deployed" ]; then
+              npx wrangler rollback "$PREVIOUS" --env staging --message "pap719 rollback run=${GITHUB_RUN_ID}"
+              test "$(active)" = "$PREVIOUS"
+            else
+              echo "Concurrent change; rollback refused" >&2
+            fi
+            exit 1
+          fi
+          test "$(active)" = "$deployed"
+          jq -n --arg sourceSha "$SHA" --arg previousVersionId "$PREVIOUS" --arg activeVersionId "$deployed" --arg runId "$GITHUB_RUN_ID" '{kind:"PAP719_CORE",sourceSha:$sourceSha,previousVersionId:$previousVersionId,activeVersionId:$activeVersionId,runId:$runId,result:"PASS",productionMutation:false}' > receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pap719-core-staging-receipt
+          path: receipt.json

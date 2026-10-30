@@ -202,7 +202,7 @@ export class WorkforceUnscheduledCheckInExceptionService {
     return request;
   }
   private async resolvePlanningWeek(centerId:CenterId,workDate:string):Promise<TermWeekId|null>{
-    const rows=await this.db.prepare(`SELECT w.id FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE t.center_id=? AND ? BETWEEN w.start_date AND w.end_date ORDER BY w.start_date,w.id LIMIT 2`).bind(centerId,workDate).all<{id:string}>();
+    const rows=await this.db.prepare(`SELECT w.id FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE (t.scope_type='GLOBAL' OR t.center_id=?) AND ? BETWEEN w.start_date AND w.end_date ORDER BY w.start_date,w.id LIMIT 2`).bind(centerId,workDate).all<{id:string}>();
     if(rows.results.length>1)planningConflict("Work date resolves to more than one TermWeek");
     return rows.results[0]?parseCanonicalId<"term-week">(rows.results[0].id):null;
   }

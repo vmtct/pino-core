@@ -61,6 +61,7 @@ export interface StaffShiftAssignment {
   centerId: CenterId;
   workDate: string;
   shiftTemplateId: ShiftTemplateId;
+  note?: string | null;
   timeBasis: ShiftTimeBasis;
   coverageMode: ShiftCoverageMode;
   effectiveStartLocal: string | null;
@@ -83,6 +84,7 @@ export interface StaffShiftAssignment {
 }
 
 export interface TermWeekContext {
+  scopeType?: "CENTER" | "GLOBAL";
   id: TermWeekId;
   centerId: CenterId;
   startDate: string;

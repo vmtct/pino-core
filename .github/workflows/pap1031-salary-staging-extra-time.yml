@@ -1,0 +1,90 @@
+name: PAP-1031 Salary Staging Extra Time
+run-name: "PAP-1031 extra time fixture #${{ github.event.issue.number }} @ ${{ github.sha }}"
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+  issues: write
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] PAP-1031 salary staging extra time' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+jobs:
+  extra_time:
+    if: github.event.issue.title == '[GPT] PAP-1031 salary staging extra time' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      STAGING_FOUNDER_RECOVERY_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
+      PINO_FIXTURE_APPROVED: PAP-1031-EXTRA-TIME
+    steps:
+      - name: Require exact main CI success and authorized immutable issue
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          reject() {
+            printf 'PAP1031 EXTRA_TIME: REJECTED\n\n%s\nNo Staging or Production mutation attempted.\n' "$1" > "$RUNNER_TEMP/pap1031-extra-time-rejected.txt"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1031-extra-time-rejected.txt"
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Expected exactly one CORE_SHA line."
+          sha="${sha_lines[0]}"
+          grep -qx 'CONFIRM: PAP1031_STAGING_ONLY_EXTRA_TIME' <<<"$(printf '%s\n' "$ISSUE_BODY" | grep '^CONFIRM:' | head -1)" || reject "Missing exact Staging extra-time confirmation."
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot read Core main."
+          [ "$sha" = "$main" ] || reject "Requested exact-main SHA drifted."
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&per_page=20")" || reject "Cannot verify Core main CI."
+          jq -e --arg sha "$sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at//.created_at)|last|select(.status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null || reject "Latest Core exact-main CI must be SUCCESS."
+          [ -n "${STAGING_FOUNDER_RECOVERY_PASSWORD:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || reject "Managed Staging secret custody unavailable."
+          jq -cn --arg body "$ISSUE_BODY" '$body' | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/pap1031-extra-time-issue.sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "PINO_CORE_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Revalidate issue authorization and exact main before extra-time mutation
+        run: |
+          set -euo pipefail
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$main" = "$PINO_CORE_SHA"
+          issue="$(gh api "/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER")"
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="[GPT] PAP-1031 salary staging extra time"' <<<"$issue" >/dev/null
+          jq -c '.body' <<<"$issue" | sha256sum | cut -d' ' -f1 | diff - "$RUNNER_TEMP/pap1031-extra-time-issue.sha"
+          test "$(git rev-parse HEAD)" = "$PINO_CORE_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Staging Staff extra-time request and BO Founder partial approval
+        run: |
+          set -euo pipefail
+          node scripts/pap1031-staging-extra-time.mjs 2>&1 | tee "$RUNNER_TEMP/pap1031-extra-time.log"
+      - name: Report authenticated extra-time evidence
+        if: success()
+        run: |
+          {
+            printf 'PAP1031 EXTRA_TIME: PASS\n\n'
+            printf 'Core SHA: %s\n' "$PINO_CORE_SHA"
+            printf 'Center: Staging Delivery Syllabus\n'
+            printf 'Work date: 2026-10-30\n'
+            printf 'Staff A: authenticated own request and Founder APPROVED only 5/12 extra-time minutes\n'
+            printf 'Staff B: untouched, original missing-checkout fixture retained\n'
+            printf 'Staff A Draft 44,400 to 47,400 VND; immutable old 62,400 VND Finalized remains unchanged\n'
+            printf 'No direct D1 financial mutations, actual Staff, Production, or Paid.\n'
+          } > "$RUNNER_TEMP/pap1031-extra-time-success.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1031-extra-time-success.txt"
+      - name: Report fail-safe error code
+        if: failure()
+        run: |
+          {
+            printf 'PAP1031 EXTRA_TIME: FAIL_SAFE\n\nCore SHA: %s\n' "${PINO_CORE_SHA:-unverified}"
+            grep -E 'PAP1031_|Error:|_HTTP_' "$RUNNER_TEMP/pap1031-extra-time.log" 2>/dev/null | tail -n 14 || true
+          } > "$RUNNER_TEMP/pap1031-extra-time-error.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1031-extra-time-error.txt" || true

@@ -143,6 +143,24 @@ async function executePlanningWithPrincipal(
       };
     }
 
+    if (path === "global-weeks" && method === "GET") {
+      const centerId=parseCanonicalId<"center">(stringField(input.centerId));
+      await access.authorizeSurface(principal,"BO",{centerId});
+      await access.authorize(principal,"workforce.plan.view",{centerId});
+      const centers=new CenterService(new D1CenterRepository(env.DB));
+      await centers.requireActiveCenter(centerId);
+      const cycles=new OperatingCycleService(new D1OperatingCycleRepository(env.DB),centers);
+      const terms=await cycles.listGlobalTerms();
+      return {status:200,body:{data:{terms,termWeeks:(await Promise.all(terms.map(t=>cycles.listTermWeeks(t.id)))).flat()}},requestId:context.requestId};
+    }
+    if (path === "shift-plan" && method === "POST") {
+      const control=new WorkforceWeekControlService(env.DB,access,new PolicyResolver(env.DB));
+      const data=await control.createShiftPlan(context,principal,{
+        ...(await replayEvidence(request,input)),centerId:parseCanonicalId<"center">(stringField(input.centerId)),
+        termWeekId:parseCanonicalId<"term-week">(stringField(input.termWeekId)),expectedVersion:nonNegativeIntegerField(input.expectedVersion),reason:stringField(input.reason),open:booleanField(input.open),
+      });
+      return {status:201,body:{data},requestId:context.requestId};
+    }
     if (path === "week-control" && method === "GET") {
       const centerId = parseCanonicalId<"center">(stringField(input.centerId));
       const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
@@ -220,6 +238,7 @@ async function executePlanningWithPrincipal(
         centerId: parseCanonicalId<"center">(stringField(input.centerId)),
         workDate: stringField(input.workDate),
         shiftTemplateId: parseCanonicalId<"shift_template">(stringField(input.shiftTemplateId)),
+        ...(input.note === undefined ? {} : { note: input.note === null ? null : (typeof input.note === "string" ? input.note : invalid("Note ca làm must be a string")) }),
         timeBasis: shiftTimeBasis(input.timeBasis),
         ...(input.coverageMode === undefined ? {} : { coverageMode: shiftCoverageMode(input.coverageMode) }),
         ...(input.customStartLocal === undefined ? {} : { customStartLocal: stringField(input.customStartLocal) }),
@@ -251,6 +270,17 @@ async function executePlanningWithPrincipal(
           : { replacesAssignmentId: parseCanonicalId<"shift_assignment">(stringField(input.replacesAssignmentId)) }),
       });
       return { status: 201, body: { data: assignment }, requestId: context.requestId };
+    }
+
+    if (path === "assignment/note" && method === "POST") {
+      if (input.note !== null && typeof input.note !== "string") invalid("Note ca làm must be a string or null");
+      const assignment = await shifts.updateAssignmentNote(
+        context, principal,
+        parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)),
+        stringField(input.expectedUpdatedAt),
+        input.note, await replayEvidence(request, input),
+      );
+      return {status:200, body:{data:assignment}, requestId:context.requestId};
     }
 
     if (path === "assignment/cancel" && method === "POST") {
@@ -341,6 +371,11 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
     for (const term of await cycles.listTermsForCenter(center.id)) {
       terms.push(term);
       termWeeks.push(...await cycles.listTermWeeks(term.id));
+    }
+  }
+  if(visibleCenters.length){
+    for(const term of await cycles.listGlobalTerms()){
+      terms.push(term);termWeeks.push(...await cycles.listTermWeeks(term.id));
     }
   }
   let canManageGlobalPolicy = false;

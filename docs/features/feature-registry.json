@@ -23,7 +23,9 @@
         "docs/features/approved/bo-operational-read-plane-student-intake-neutralization-jcs01.md",
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v7.md",
         "docs/features/approved/bo-operational-read-plane-data-surface-foundation-f6.md",
-        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v8.md"
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v8.md",
+        "docs/features/approved/bo-operational-read-plane-subject-audit-pap979.md",
+        "docs/features/approved/bo-operational-read-plane-shared-views-freeze-pap1107.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -234,7 +236,8 @@
       "supplementalPaths": [
         "docs/adr/0026-operating-cycle-term-week-foundation.md",
         "docs/features/approved/operating-cycle-foundation-runtime-handoff-v1.md",
-        "docs/features/approved/operating-cycle-foundation-runtime-handoff-v2.md"
+        "docs/features/approved/operating-cycle-foundation-runtime-handoff-v2.md",
+        "docs/handoffs/PAP-901-global-weeks-local.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
@@ -563,7 +566,8 @@
       "specPath": "docs/features/approved/workforce-weekly-shift-planning.md",
       "supplementalPaths": [
         "docs/features/proposals/workforce-scheduling.md",
-        "docs/features/proposals/workforce-foundations-review.md"
+        "docs/features/proposals/workforce-foundations-review.md",
+        "docs/handoffs/PAP-901-global-weeks-local.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
@@ -611,7 +615,8 @@
       "specPath": "docs/features/approved/workforce-shift-operations.md",
       "supplementalPaths": [
         "docs/adr/0027-workforce-shift-operations.md",
-        "docs/adr/0041-workforce-manager-finalized-shift-coverage.md"
+        "docs/adr/0041-workforce-manager-finalized-shift-coverage.md",
+        "docs/handoffs/PAP-901-global-weeks-local.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",

@@ -1,0 +1,134 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {OpenStudioWalkinPassService} from "../src/modules/open-studio/application/open-studio-walkin-pass-service.ts";
+
+const ID={
+ actor:"01999999-0000-7000-8000-000000000001",parent:"01999999-0000-7000-8000-000000000002",
+ student:"01999999-0000-7000-8000-000000000003",other:"01999999-0000-7000-8000-000000000004",
+ center:"01999999-0000-7000-8000-000000000005",staff:"01999999-0000-7000-8000-000000000006",
+ shift:"01999999-0000-7000-8000-000000000007",
+};
+const now="2026-10-29T05:00:00.000Z";
+const migration=readFileSync(new URL("../migrations/0147_open_studio_walkin_passes.sql",import.meta.url),"utf8");
+class Prepared {
+ constructor(sqlite,sql,args=[]){this.sqlite=sqlite;this.sql=sql;this.args=args}
+ bind(...args){return new Prepared(this.sqlite,this.sql,args)}
+ async first(){return this.sqlite.prepare(this.sql).get(...this.args)??null}
+ async all(){return {results:this.sqlite.prepare(this.sql).all(...this.args)}}
+ async run(){const result=this.sqlite.prepare(this.sql).run(...this.args);return {meta:{changes:Number(result.changes)}}}
+}
+class D1Emulator {
+ constructor(sqlite){this.sqlite=sqlite}
+ prepare(sql){return new Prepared(this.sqlite,sql)}
+ async batch(statements){
+  this.sqlite.exec("BEGIN TRANSACTION");
+  try{const result=[];for(const s of statements)result.push(await s.run());this.sqlite.exec("COMMIT");return result}
+  catch(error){this.sqlite.exec("ROLLBACK");throw error}
+ }
+}
+function fixture(){
+ const db=new DatabaseSync(":memory:");
+ db.exec("PRAGMA foreign_keys=ON; CREATE TABLE access_users(id TEXT PRIMARY KEY);CREATE TABLE centers(id TEXT PRIMARY KEY);"+
+ "CREATE TABLE parent_users(id TEXT PRIMARY KEY,status TEXT,display_name TEXT);"+
+ "CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT,display_name TEXT);"+
+ "CREATE TABLE guardian_relationships(id TEXT PRIMARY KEY,parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);"+
+ "CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);"+
+ "CREATE TABLE subscriptions(id TEXT PRIMARY KEY,student_profile_id TEXT,lifecycle TEXT);"+
+ "CREATE TABLE enrollments(id TEXT PRIMARY KEY,subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);"+
+ "CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT);"+
+ "CREATE TABLE workforce_timekeeping_sessions(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,status TEXT,check_in_at TEXT);");
+ db.prepare("INSERT INTO access_users VALUES (?)").run(ID.actor);
+ db.prepare("INSERT INTO centers VALUES (?)").run(ID.center);
+ db.prepare("INSERT INTO parent_users VALUES (?,?,?)").run(ID.parent,"ACTIVE","Chị Hà");
+ db.prepare("INSERT INTO student_profiles VALUES (?,?,?)").run(ID.student,"ACTIVE","An Nhiên");
+ db.prepare("INSERT INTO student_profiles VALUES (?,?,?)").run(ID.other,"ACTIVE","Unrelated");
+ db.prepare("INSERT INTO guardian_relationships VALUES (?,?,?,?,?,NULL)").run("gr-1",ID.parent,ID.student,"ACTIVE","2026-01-01T00:00:00.000Z");
+ db.prepare("INSERT INTO student_center_affiliations VALUES (?,?)").run(ID.student,ID.center);
+ db.prepare("INSERT INTO workforce_timekeeping_sessions VALUES (?,?,?,?,?)").run(ID.shift,ID.staff,ID.center,"OPEN","2026-10-29T04:00:00.000Z");
+ db.exec(migration);
+ return {db,service:new OpenStudioWalkinPassService(new D1Emulator(db))};
+}
+test("real D1 service SQL creates batch, assigns Path+Parent, selects linked Student and consumes once",async()=>{
+ const {db,service}=fixture();
+ try {
+  const batch=await service.createBatch({name:"Open Studio October",quantity:3,actorId:ID.actor},now);
+  assert.equal(batch.quantity,3);
+  assert.equal((await service.inventory()).length,3);
+  const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"LPA",actorId:ID.actor},now);
+  assert.equal(assigned.path_code,"LPA");
+  const detail=await service.lookup({code:assigned.code,centerId:ID.center},now);
+  assert.equal(detail.parentName,"Chị Hà");
+  assert.deepEqual(detail.students.map(s=>({id:s.id,name:s.name})),[{id:ID.student,name:"An Nhiên"}]);
+  await assert.rejects(service.assign({parentId:ID.parent,centerId:ID.center,path:"AC",actorId:ID.actor},now),/already has a Pass|conflicted/);
+  await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,studentId:ID.other},now),/not an authorized child/);
+  const used=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,studentId:ID.student},now);
+  assert.equal(used.status,"CONSUMED");assert.equal(used.student_id,ID.student);
+  await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,studentId:ID.student},now),/cannot be consumed again/);
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM open_studio_walkin_pass_events WHERE action='CONSUMED'").get().count,1);
+  assert.equal((await service.assign({parentId:ID.parent,centerId:ID.center,path:"PH",actorId:ID.actor},now)).status,"ASSIGNED");
+ }finally{db.close()}
+});
+test("no Shift/Center spoof or unauthorized Student; manual fallback records provenance",async()=>{
+ const {db,service}=fixture();
+ try{
+  await service.createBatch({name:"Trial",quantity:2,actorId:ID.actor},now);
+  const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"AC",actorId:ID.actor},now);
+  await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.other,shiftId:ID.shift,confirmedHolder:true,manualChildName:"Fallback"},now),/No active/);
+  await assert.rejects(service.lookup({code:assigned.code,centerId:ID.other},now),/unavailable/);
+  const consumed=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,manualChildName:"Walkin child"},now);
+  assert.equal(consumed.child_source,"MANUAL");assert.equal(consumed.student_id,null);
+  await assert.rejects(service.revoke({passId:consumed.id,actorId:ID.actor},now),/Only unconsumed/);
+ }finally{db.close()}
+});
+
+test("Center-only revocation denies unassigned stock, foreign Center and replay; Founder retains GLOBAL stock correction",async()=>{
+ const {db,service}=fixture();
+ try{
+  await service.createBatch({name:"Center ACL negative checks",quantity:3,actorId:ID.actor},now);
+  const firstAvailable=(await service.inventory()).find(p=>p.status==="AVAILABLE");
+  assert.ok(firstAvailable);
+  await assert.rejects(
+   service.revoke({passId:firstAvailable.id,actorId:ID.actor,centerId:ID.center},now),
+   /unavailable for Center-scoped revoke/
+  );
+  const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"LPA",actorId:ID.actor},now);
+  await assert.rejects(
+   service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.other},now),
+   /unavailable for Center-scoped revoke/
+  );
+  assert.equal((await service.getPassById(assigned.id)).status,"ASSIGNED");
+  assert.equal(db.prepare("SELECT count(*) AS total FROM open_studio_walkin_pass_events WHERE action='REVOKED'").get().total,0);
+  const revoked=await service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.center},now);
+  assert.equal(revoked.status,"REVOKED");
+  await assert.rejects(
+   service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.center},now),
+   /unavailable for Center-scoped revoke/
+  );
+  assert.equal(db.prepare("SELECT count(*) AS total FROM open_studio_walkin_pass_events WHERE action='REVOKED'").get().total,1);
+  const globalAvailable=(await service.inventory()).find(p=>p.status==="AVAILABLE");
+  assert.ok(globalAvailable);
+  const globalRevoked=await service.revoke({passId:globalAvailable.id,actorId:ID.actor},now);
+  assert.equal(globalRevoked.status,"REVOKED");
+  assert.equal(db.prepare("SELECT count(*) AS total FROM open_studio_walkin_pass_events WHERE action='REVOKED'").get().total,2);
+ }finally{db.close()}
+});
+
+test("Center-scoped immutable Pass history returns own events only in chronological order",async()=>{
+ const {db,service}=fixture();
+ try{
+  await service.createBatch({name:"Read-only history",quantity:2,actorId:ID.actor},now);
+  const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"PH",actorId:ID.actor},now);
+  await assert.rejects(service.history({passId:assigned.id,centerId:ID.other}),/unavailable in this Center/);
+  const before=await service.history({passId:assigned.id,centerId:ID.center});
+  assert.equal(before.length,1);
+  assert.equal(before[0].action,"ASSIGNED");
+  assert.equal(before[0].center_id,ID.center);
+  await service.revoke({passId:assigned.id,actorId:ID.actor,centerId:ID.center},new Date(Date.parse(now)+1000).toISOString());
+  const events=await service.history({passId:assigned.id,centerId:ID.center});
+  assert.deepEqual(events.map(e=>e.action),["ASSIGNED","REVOKED"]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM open_studio_walkin_pass_events WHERE pass_id=?").get(assigned.id).n,2);
+  await assert.rejects(service.history({passId:ID.other,centerId:ID.center}),/unavailable in this Center/);
+ }finally{db.close()}
+});

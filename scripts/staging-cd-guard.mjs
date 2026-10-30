@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+// PAP-1045: fail-closed automatic staging migration admission.
+// CLI: node scripts/staging-cd-guard.mjs before|after ledger.json migrations/ receipt.json
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
+
+function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
+
+// PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
+// Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
+const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  "0143_optional_staff_registration_pii.sql": Object.freeze({
+    sha256: "f147d7a8aeb68cf9a601ccfd2fd0cfc290853e987988a218b906e3e7d8fcb11e",
+    previousHead: "0142_student_center_affiliations.sql",
+  }),
+  // PAP-1111: explicit, exact-byte admission for a narrow ACTIVE note update.
+  // Keep DROP TRIGGER outside the general additive-only admission list.
+  "0146_workforce_shift_note_only_edit.sql": Object.freeze({
+    sha256: "addbbc5c1a12fe6ae36b4f5958254bee29677a5728c264faaac9a10a98ca4c99",
+    previousHead: "0145_optional_workforce_shift_assignment_note.sql",
+  }),
+  // PAP-1162: exact clone-rehearsed Open Studio one-use Pass migration.
+  // Staging clone from D1 bookmark 0000043a-00000000-00005113-4972cacfdb669006fc8936de58149648.
+  // Ledger head 0146; foreign keys clean and protected counts unchanged after rehearsal.
+  "0147_open_studio_walkin_passes.sql": Object.freeze({
+    sha256: "4d4149f1befc97addf208eb63458276d072fdc3f1925bde7d0a39d87c841302d",
+    previousHead: "0146_workforce_shift_note_only_edit.sql",
+  }),
+  // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
+  // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
+  // Verify trigger rejects stale revisions while retaining protected counts.
+  "0148_pinoria_items_v1.sql": Object.freeze({
+    sha256: "f3ea147b8948747d1ce59a9b61ac45c5ebbc5494920c265051a5966772d8d130",
+    previousHead: "0147_open_studio_walkin_passes.sql",
+  }),
+});
+
+function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
+  const admission = STRUCTURAL_MIGRATION_ADMISSIONS[file];
+  return Boolean(admission &&
+    pending[0] === file &&
+    appliedNames.at(-1) === admission.previousHead &&
+    createHash("sha256").update(contents).digest("hex") === admission.sha256);
+}
+
+export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSources }) {
+  if (!["before", "after"].includes(mode)) fail("invalid migration mode");
+  if (!Array.isArray(appliedNames) || !migrationSources || typeof migrationSources !== "object") fail("invalid ledger/manifest");
+  const files=Object.keys(migrationSources).sort();
+  if (!files.length || files.some(name=>!/^[0-9]{4}_[a-z0-9_]+\.sql$/.test(name))) fail("invalid migration manifest");
+  if (new Set(appliedNames).size !== appliedNames.length) fail("duplicate D1 ledger rows");
+  if (appliedNames.length > files.length) fail("database ahead of source migrations");
+  appliedNames.forEach((name,i) => {
+    if (name !== files[i]) fail("non-prefix ledger divergence at " + (i+1) + ": " + name + " != " + files[i]);
+  });
+  const pending=files.slice(appliedNames.length);
+  const allowed=[
+    /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
+    /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
+    /^CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
+    /^DROP\s+TRIGGER\s+IF\s+EXISTS\s+pinoria_character_loadout_update_learner_guard$/i,
+    /^ALTER\s+TABLE\s+[a-z_]\w*\s+ADD\s+COLUMN\s+[a-z_]/i
+  ];
+  for (const file of pending) {
+    const contents=String(migrationSources[file]);
+    const withoutComments=contents.replace(/\/\*[\s\S]*?\*\//g,"").replace(/^\s*--[^\n]*$/gm,"").trim();
+    const statements=withoutComments.split(";").map(s=>s.trim()).filter(Boolean);
+    if (!statements.length) fail("empty migration " + file);
+    if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
+    for(const statement of statements) {
+      if (!allowed.some(regex=>regex.test(statement))) fail("requires explicit migration admission: " + file + ": " + statement.slice(0,90));
+    }
+  }
+  if(mode==="after" && pending.length) fail("not all migrations applied: " + pending.join(","));
+  const hash=createHash("sha256");
+  for(const file of files) {
+    hash.update(file+"\n"+createHash("sha256").update(String(migrationSources[file])).digest("hex")+"\n");
+  }
+  return {kind:"STAGING_CD_MIGRATION_GUARD",mode,
+    ledgerHead:appliedNames.at(-1)??null,ledgerCount:appliedNames.length,
+    sourceHead:files.at(-1),sourceCount:files.length,pending,
+    manifestSha256:hash.digest("hex"),result:"PASS"};
+}
+
+function main() {
+  const [mode,receiptPath,dir,outputPath]=process.argv.slice(2);
+  if (!mode||!receiptPath||!dir) fail("expected before|after ledger.json migrations-dir [output.json]");
+  const receipt=JSON.parse(readFileSync(receiptPath,"utf8"));
+  if (!Array.isArray(receipt)||!receipt[0]?.success||!Array.isArray(receipt[0].results)) fail("untrusted D1 ledger response");
+  const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")).map(n=>[n,readFileSync(join(dir,n),"utf8")]));
+  const result=verifyStagingMigrationLedger({mode,appliedNames:receipt[0].results.map(r=>r.name),migrationSources:sources});
+  if (outputPath)writeFileSync(outputPath,JSON.stringify(result,null,2)+"\n");
+  console.log(JSON.stringify(result));
+}
+if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) main();

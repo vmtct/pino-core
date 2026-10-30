@@ -9,6 +9,8 @@ export type RhythmKey = string & { readonly __rhythmKey: unique symbol };
 
 export interface Term {
   id: TermId;
+  /** GLOBAL retains centerId only as a legacy storage anchor. */
+  scopeType?: "CENTER" | "GLOBAL";
   centerId: CenterId;
   code: string;
   displayName: string;
@@ -32,6 +34,8 @@ export interface TermWeek {
 
 export interface TermWeekContext {
   id: TermWeekId;
+  /** GLOBAL retains centerId only as a legacy storage anchor. */
+  scopeType?: "CENTER" | "GLOBAL";
   centerId: CenterId;
   startDate: string;
   endDate: string;

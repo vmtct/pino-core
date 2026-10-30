@@ -179,6 +179,47 @@ describe("Access Control security regressions", () => {
     expect(after).toBe(before);
   });
 
+  it("fails closed when a code-known permission is not materialized in D1", async () => {
+    const permissionKey = "pinoria.avatar.directory.view";
+    const permission = await db.prepare(
+      "SELECT id FROM access_permissions WHERE permission_key=?",
+    ).bind(permissionKey).first<{ id: string }>();
+    expect(permission).not.toBeNull();
+    const grants = await db.prepare(
+      "SELECT COUNT(*) count FROM access_role_permissions WHERE permission_id=?",
+    ).bind(permission!.id).first<{ count: number }>();
+    expect(grants?.count).toBe(0);
+    await db.prepare("DELETE FROM access_permissions WHERE id=?").bind(permission!.id).run();
+    try {
+      const deniedRoleKey = uniqueKey("unprovisioned");
+      await expect(service.createRole(context(), founder, {
+        roleKey: deniedRoleKey,
+        displayName: "Unprovisioned role",
+        permissionKeys: [permissionKey],
+      })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT", httpStatus: 409 });
+      const noRole = await db.prepare(
+        "SELECT id FROM access_roles WHERE role_key=?",
+      ).bind(deniedRoleKey).first();
+      expect(noRole).toBeNull();
+
+      const roleId = await service.createRole(context(), founder, {
+        roleKey: uniqueKey("unprovisioned-update"),
+        displayName: "Unprovisioned update",
+        permissionKeys: [],
+      });
+      const before = await roleUpdatedAt(roleId);
+      const auditBefore = await auditCount("ACCESS_ROLE_UPDATED", roleId);
+      await expect(service.updateRole(context(), founder, roleId, {
+        permissionKeys: [permissionKey],
+        expectedUpdatedAt: before,
+      })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT", httpStatus: 409 });
+      expect(await roleUpdatedAt(roleId)).toBe(before);
+      expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(auditBefore);
+    } finally {
+      await ensurePermissionRegistry(db, context());
+    }
+  });
+
   it("leaves legacy persisted permission metadata untouched while code remains semantic authority", async () => {
     const canonical = await db.prepare(`SELECT display_label,description FROM access_permissions WHERE permission_key='student.profile.manage'`).first<{ display_label: string; description: string }>();
     const legacy = {

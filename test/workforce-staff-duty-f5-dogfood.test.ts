@@ -28,6 +28,7 @@ import type { StaffDutyBoard } from "../src/modules/workforce/domain/staff-duty-
 import type { TermWeekContextProvider } from "../src/modules/workforce/domain/shift-operations";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { D1AtomicWriter } from "../src/platform/persistence/atomic-writer";
+import { assignStaffCenter } from "./helpers/workforce-center-fixture";
 
 const db = env.DB;
 const workDate = "2026-09-05";
@@ -39,7 +40,6 @@ const authorizer: WorkforceShiftAuthorizer = {
 };
 const termWeeks: TermWeekContextProvider = { getTermWeekContext: () => Promise.resolve(null) };
 const availabilityPolicy = { decide: () => Promise.resolve({ allowed: true as const }) };
-const timekeepingPolicy = { decide: () => Promise.resolve({ allowed: true as const }) };
 
 function replay() {
   return {
@@ -70,6 +70,7 @@ async function fixture(seed: string, sessionCount: 1 | 2) {
     db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`)
       .bind(managerUserId, at, at),
   ]);
+  await assignStaffCenter(db, staffId, center.id);
   const staffPrincipal: AccessPrincipal = { userId: staffUserId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: `f5:${staffUserId}`, email: `${seed}-staff@pino.invalid` };
   const managerPrincipal: AccessPrincipal = { userId: managerUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `f5:${managerUserId}`, email: `${seed}-manager@pino.invalid` };
   const paths = new PathProgramService(db, clock);
@@ -109,7 +110,7 @@ async function fixture(seed: string, sessionCount: 1 | 2) {
   const gate = new WorkforceStaffDutyGateService([acknowledgements, learning], ["WORKFORCE", "LEARNING"]);
   const duty = new WorkforceStaffDutyService(db, authorizer, briefings, gate, { authorize: () => Promise.resolve() }, clock, undefined, new DeliveryStaffDutyBoardContextProvider(db));
   const centers = new CenterService(centerRepo);
-  const timekeeping = new WorkforceTimekeepingService(db, authorizer, staff, new CenterTimeContextAdapter(centers), timekeepingPolicy, clock);
+  const timekeeping = new WorkforceTimekeepingService(db, authorizer, staff, new CenterTimeContextAdapter(centers), clock);
 
   return {
     center, staffId, staffUserId, managerUserId, staffPrincipal, managerPrincipal,
