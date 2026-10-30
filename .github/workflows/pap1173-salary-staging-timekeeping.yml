@@ -42,7 +42,7 @@ jobs:
           ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&per_page=20")" || reject "Cannot verify Core main CI."
           jq -e --arg sha "$sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at//.created_at)|last|select(.status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null || reject "Latest Core exact-main CI must be SUCCESS."
           [ -n "${STAGING_FOUNDER_RECOVERY_PASSWORD:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || reject "Managed Staging secret custody unavailable."
-          printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/pap1173-timekeeping-issue.sha"
+          jq -cn --arg body "$ISSUE_BODY" '$body' | sha256sum | cut -d' ' -f1 > "$RUNNER_TEMP/pap1173-timekeeping-issue.sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "PINO_CORE_SHA=$sha" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
@@ -59,7 +59,7 @@ jobs:
           test "$main" = "$PINO_CORE_SHA"
           issue="$(gh api "/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER")"
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="[GPT] PAP-1173 salary staging timekeeping"' <<<"$issue" >/dev/null
-          printf '%s' "$(jq -r '.body' <<<"$issue")" | sha256sum | cut -d' ' -f1 | diff - "$RUNNER_TEMP/pap1173-timekeeping-issue.sha"
+          jq -c '.body' <<<"$issue" | sha256sum | cut -d' ' -f1 | diff - "$RUNNER_TEMP/pap1173-timekeeping-issue.sha"
           test "$(git rev-parse HEAD)" = "$PINO_CORE_SHA"
           test -z "$(git status --porcelain)"
       - name: TOS Staging self checkin and checkout using synthetic actor sessions

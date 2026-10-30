@@ -6,7 +6,7 @@ const FINALIZED="01a185d3-f3d4-70c9-9f8b-bc24c114e7c8";
 const WORK_DATE="2026-10-30";
 const ORIGINS={bo:"https://bo.staging.pinohouse.art",tos:"https://tos.staging.pinohouse.art"};
 const ACTORS=[
-  {kind:"CLOSED",email:"pap1173-payroll-draft-20261029@pino.invalid",staffId:"01a18a28-6d8e-7db7-acbb-a18a942a5e72",assignmentId:"01a18a2f-ccf1-7481-87bc-5c82fd79b40e"},
+  {kind:"CLOSED",email:"pap1173-payroll-draft-20261029@pino.invalid",staffId:"01a18a28-6d8e-7db7-acbb-a18a942a5e72",assignmentId:"01a18a2f-ccf1-7481-87bc-5c82fd79b40e",recoverySessionId:"01a18b4a-05e7-77f5-a5ff-e40b0fb2bdc7"},
   {kind:"OPEN",email:"pap1173-payroll-checkout-20261029@pino.invalid",staffId:"01a18a28-83a5-736a-8535-bff2f8fd69e4",assignmentId:"01a18a2f-ce14-76e6-af60-6e65c1994d8a"},
 ];
 const assert=(value,message)=>{if(!value)throw new Error(message)};
@@ -50,10 +50,19 @@ async function run(){
     const schedule=ok(await api(ORIGINS.tos,"/api/workforce/schedule?centerId="+CENTER+"&startDate="+WORK_DATE+"&endDate="+WORK_DATE,{cookie:staff.cookie}),"TOS_SCHEDULE");
     assert(Array.isArray(schedule)&&schedule.some(s=>s.id===actor.assignmentId||s.assignmentId===actor.assignmentId),"ASSIGNMENT_NOT_VISIBLE_ON_TOS");
     const current=ok(await api(ORIGINS.tos,"/api/workforce/timekeeping/current?centerId="+CENTER,{cookie:staff.cookie}),"TOS_CURRENT");
-    assert(current==null,"EXISTING_OPEN_TIMEKEEPING_SESSION");
-    const checkedIn=ok(await api(ORIGINS.tos,"/api/workforce/timekeeping/check-in",{method:"POST",cookie:staff.cookie,key:"pap1173-e2e-self-checkin-20261030-"+actor.kind,body:{centerId:CENTER,assignmentId:actor.assignmentId}}),"SELF_CHECKIN");
+    let checkedIn;
+    if(current!==null){
+      // One strictly bounded recovery: first authorized attempt wrote Staff A's check-in,
+      // then its test harness incorrectly rejected HTTP 201. Never adopt arbitrary sessions.
+      assert(actor.kind==="CLOSED"&&current.id===actor.recoverySessionId&&current.staffMemberId===actor.staffId&&current.centerId===CENTER&&current.assignmentId===actor.assignmentId&&current.workDate===WORK_DATE&&current.status==="OPEN"&&current.checkOutAt==null,"UNEXPECTED_EXISTING_OPEN_TIMEKEEPING_SESSION");
+      checkedIn=current;
+      console.log("PAP1173_APPROVED_CHECKIN_RECOVERY",JSON.stringify({kind:actor.kind,staffId:actor.staffId,sessionId:current.id}));
+    }else{
+      assert(!actor.recoverySessionId,"AUTHORIZED_CHECKIN_RECOVERY_MISSING");
+      checkedIn=ok(await api(ORIGINS.tos,"/api/workforce/timekeeping/check-in",{method:"POST",cookie:staff.cookie,key:"pap1173-e2e-self-checkin-20261030-"+actor.kind,body:{centerId:CENTER,assignmentId:actor.assignmentId}}),"SELF_CHECKIN",201);
+      console.log("PAP1173_SELF_CHECKIN_PASS",JSON.stringify({kind:actor.kind,staffId:actor.staffId,sessionId:checkedIn?.id}));
+    }
     assert(checkedIn?.id&&checkedIn.staffMemberId===actor.staffId&&checkedIn.assignmentId===actor.assignmentId&&checkedIn.status==="OPEN","CHECKIN_RECEIPT_MISMATCH");
-    console.log("PAP1173_SELF_CHECKIN_PASS",JSON.stringify({kind:actor.kind,staffId:actor.staffId,sessionId:checkedIn.id}));
     if(actor.kind==="CLOSED"){
       const closed=ok(await api(ORIGINS.tos,"/api/workforce/timekeeping/check-out",{method:"POST",cookie:staff.cookie,key:"pap1173-e2e-self-checkout-20261030-A",body:{expectedSessionId:checkedIn.id}}),"SELF_CHECKOUT");
       assert(closed?.id===checkedIn.id&&closed.status==="CLOSED"&&closed.checkOutAt,"CHECKOUT_RECEIPT_MISMATCH");
