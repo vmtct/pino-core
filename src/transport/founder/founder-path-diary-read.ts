@@ -5,7 +5,7 @@
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import {createRequestContext} from '../../app/request-context';
-import {PathDiaryService,type DiaryAccess,type DiaryScope} from '../../modules/learning-mission/application/path-diary-service';
+import {PathDiaryService,type DiaryAccess} from '../../modules/learning-mission/application/path-diary-service';
 import {PathDiaryPrivateEvidenceReader} from '../../modules/learning-mission/application/path-diary-private-evidence-reader';
 import {PathDiaryError} from '../../modules/learning-mission/domain/path-diary';
 import {DomainError} from '../../platform/errors/domain-error';
@@ -51,12 +51,12 @@ export async function dispatchFounderPathDiaryRead(
  const ctx=createRequestContext(env.APP_ENV);
  ctx.actor={actorType:'user',actorId:principal.userId,subject:principal.externalSubject,email:principal.email};
  const auth:DiaryAccess={
-  async authorize(_ctx,verb: 'READ'|'WRITE',_scope:DiaryScope){
+  async authorize(_ctx,verb: 'READ'|'WRITE'){
    if(verb!=='READ')denied('HO Diary writer disabled');
    await access.authorize(principal,permission,{});
   },
-  async countConfirmedEvidence(){return 0;},
-  async resolveMission(){return denied('HO Diary writer disabled');},
+  countConfirmedEvidence(){return Promise.resolve(0);},
+  resolveMission(){return Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:'HO Diary writer disabled',category:'forbidden',httpStatus:403}));},
  };
  const service=new PathDiaryService(env.DB,auth);
  const body=request.body===undefined?{}:request.body;
