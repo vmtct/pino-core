@@ -125,3 +125,32 @@ void describe('PAP-1208 independent StudentMissionAssignment Core',()=>{
   expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:1});
  });
 });
+
+void describe('PAP-1208 BO transport admission',()=>{
+ void it('read route is Center-scoped and never falls back to catalog authoring permission',async()=>{
+  const x=setup();const record=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  const {dispatchStudentMissionAssignmentTransport}=await import('../src/transport/bo/student-mission-assignment-transport');
+  const principal={userId:x.actor};
+  const seen:string[]=[];
+  const access={
+   authorizeSurfaceEntry:()=>Promise.resolve(),
+   authorize:(_principal:unknown,permission:string,resource:{centerId:string})=>{
+    assert.equal(resource.centerId,x.center);seen.push(permission);return Promise.resolve();
+   },
+  };
+  const resp=await dispatchStudentMissionAssignmentTransport({DB:x.db} as unknown as Env,
+   x.ctx,access as never,principal as never,{method:'GET',path:'learning/mission-assignments?centerId='+x.center});
+  assert.equal(resp?.status,200);
+  assert.deepStrictEqual((resp?.body.data as Array<{id:string}>).map(r=>r.id),[record.id]);
+  assert.deepStrictEqual(seen,['student.mission_assignment.view']);
+ });
+ void it('BO access denial is fail-closed before service exposes assignments',async()=>{
+  const x=setup();const {dispatchStudentMissionAssignmentTransport}=await import('../src/transport/bo/student-mission-assignment-transport');
+  const access={authorizeSurfaceEntry:()=>Promise.resolve(),
+   authorize:()=>Promise.reject(new Error('DENIED_BY_ROLE_OR_CENTER'))};
+  await assert.rejects(dispatchStudentMissionAssignmentTransport({DB:x.db} as unknown as Env,x.ctx,
+   access as never,{userId:x.actor} as never,
+   {method:'GET',path:'learning/mission-assignments?centerId='+x.center}),
+   (error:unknown)=>String(error).includes('DENIED_BY_ROLE_OR_CENTER'));
+ });
+});
