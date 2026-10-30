@@ -98,6 +98,21 @@ export class OpenStudioWalkinPassService {
   return this.db.prepare("SELECT id,code,batch_id,status,path_code,parent_user_id,center_id,assigned_at,consumed_at,student_id,child_source,child_name,version FROM open_studio_walkin_passes WHERE id=?")
    .bind(id).first<WalkinPassRow>();
  }
+ async history(input:{passId:string;centerId:string}) {
+  // The pass itself is the Center ownership proof. Never expose another Center's
+  // events just because the caller obtained a Pass ID.
+  const pass=await this.db.prepare(
+   "SELECT id FROM open_studio_walkin_passes WHERE id=? AND center_id=?")
+   .bind(input.passId,input.centerId).first<{id:string}>();
+  if(!pass)return fail("Pass history unavailable in this Center",404);
+  return (await this.db.prepare(
+   "SELECT id,action,actor_user_id,center_id,path_code,at FROM open_studio_walkin_pass_events "+
+   "WHERE pass_id=? AND center_id=? ORDER BY at ASC,id ASC LIMIT 100")
+   .bind(input.passId,input.centerId).all<{
+    id:string;action:"ASSIGNED"|"CONSUMED"|"REVOKED";actor_user_id:string;
+    center_id:string;path_code:WalkinPath|null;at:string;
+   }>()).results;
+ }
  async lookup(input:{code:string;centerId:string},now=new Date().toISOString()) {
   const pass=await this.db.prepare("SELECT id,code,batch_id,status,path_code,parent_user_id,center_id,assigned_at,consumed_at,student_id,child_source,child_name,version FROM open_studio_walkin_passes WHERE code=? AND center_id=?")
     .bind(str(input.code,30).toUpperCase(),input.centerId).first<WalkinPassRow>();
@@ -137,10 +152,19 @@ export class OpenStudioWalkinPassService {
   if(result[0]?.meta.changes!==1)fail("Pass was already consumed by another receptionist",409);
   return this.getPassById(pass.id);
  }
- async revoke(input:{passId:string;actorId:string},now=new Date().toISOString()) {
+ async revoke(input:{passId:string;actorId:string;centerId?:string|null},now=new Date().toISOString()) {
+  // Center operators may revoke only their own ASSIGNED Pass. Unassigned/global stock
+  // remains a Founder-only correction; scope is enforced independently at the transport.
+  const scoped=Boolean(input.centerId);
+  if(scoped){
+   const pass=await this.getPassById(input.passId);
+   if(!pass||pass.status!=="ASSIGNED"||pass.center_id!==input.centerId)
+    return fail("Pass is unavailable for Center-scoped revoke",404);
+  }
   const statements=[
-   this.db.prepare("UPDATE open_studio_walkin_passes SET status='REVOKED',revoked_at=?,revoked_by_user_id=?,version=version+1 WHERE id=? AND status IN ('AVAILABLE','ASSIGNED')")
-    .bind(now,input.actorId,input.passId),
+   this.db.prepare("UPDATE open_studio_walkin_passes SET status='REVOKED',revoked_at=?,revoked_by_user_id=?,version=version+1 WHERE id=? AND status IN ('AVAILABLE','ASSIGNED')"+
+    (scoped?" AND status='ASSIGNED' AND center_id=?":""))
+    .bind(now,input.actorId,input.passId,...(scoped?[input.centerId]:[])),
    this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,pass_id,action,actor_user_id,center_id,parent_user_id,path_code,at) "+
     "SELECT ?,id,'REVOKED',?,center_id,parent_user_id,path_code,? FROM open_studio_walkin_passes WHERE id=? AND status='REVOKED' AND revoked_at=? AND revoked_by_user_id=?")
     .bind(createCanonicalId<"walkin_pass_event">(),input.actorId,now,input.passId,now,input.actorId)

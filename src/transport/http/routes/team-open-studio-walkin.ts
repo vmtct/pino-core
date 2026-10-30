@@ -77,6 +77,16 @@ export async function teamOpenStudioWalkin(request:Request,env:Env,context:Reque
   await access.authorize(principal,"open_studio.walkin_pass.manage",center?{centerId:parseCanonicalId<"center">(identifier(center))}:{});
   return output(await service.inventory({centerId:center,limit}));
  }
+ if(suffix==="/history"&&method==="GET"){
+  await ensureBo();
+  if([...url.searchParams.keys()].some(k=>!["passId","centerId"].includes(k)||url.searchParams.getAll(k).length!==1))
+    return reject("Invalid Pass history query",400);
+  const passId=identifier(url.searchParams.get("passId"));
+  const centerId=identifier(url.searchParams.get("centerId"));
+  await access.authorize(principal,"open_studio.walkin_pass.manage",
+    {centerId:parseCanonicalId<"center">(centerId)});
+  return output(await service.history({passId,centerId}));
+ }
  if(suffix==="/batches"&&method==="POST"){
   await ensureBo();await access.authorize(principal,"open_studio.walkin_pass.manage",{}); // GLOBAL only
   const body=await boundedObjectBody(request,MAX_BODY);exactKeys(body,["name","quantity"]);
@@ -90,9 +100,14 @@ export async function teamOpenStudioWalkin(request:Request,env:Env,context:Reque
   return output(await service.assign({parentId:identifier(body.parentId),centerId,path:pathCode(body.path),actorId:principal.userId}));
  }
  if(suffix==="/revoke"&&method==="POST"){
-  await ensureBo();await access.authorize(principal,"open_studio.walkin_pass.manage",{}); // GLOBAL correction
-  const body=await boundedObjectBody(request,MAX_BODY);exactKeys(body,["passId"]);
-  return output(await service.revoke({passId:identifier(body.passId),actorId:principal.userId}));
+  await ensureBo();
+  const body=await boundedObjectBody(request,MAX_BODY);exactKeys(body,["passId","centerId"]);
+  const centerId=body.centerId===undefined?null:identifier(body.centerId);
+  // Passes in shared AVAILABLE stock have no Center, so remain GLOBAL-only.
+  // Center operators explicitly bind authorization and the conditional mutation to one Center.
+  await access.authorize(principal,"open_studio.walkin_pass.manage",
+    centerId?{centerId:parseCanonicalId<"center">(centerId)}:{});
+  return output(await service.revoke({passId:identifier(body.passId),actorId:principal.userId,centerId}));
  }
  if(suffix==="/lookup"&&method==="GET"){
   const centerId=identifier(url.searchParams.get("centerId"));
