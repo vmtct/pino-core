@@ -164,6 +164,17 @@ async function executePlanningWithPrincipal(
       };
     }
 
+    // PAP-1197/PAP-1198: canonical cross-Center Global TermWeeks for Founder HO.
+    // Unlike BO global-weeks, no arbitrary Center is used as a proxy for GLOBAL authority.
+    if (path === "global-weeks/ho" && method === "GET") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.lock", {});
+      const centers = new CenterService(new D1CenterRepository(env.DB));
+      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      const terms = await cycles.listGlobalTerms();
+      const termWeeks = (await Promise.all(terms.map(term => cycles.listTermWeeks(term.id)))).flat();
+      return { status: 200, body: { data: { terms, termWeeks } }, requestId: context.requestId };
+    }
     if (path === "global-weeks" && method === "GET") {
       const centerId=parseCanonicalId<"center">(stringField(input.centerId));
       await access.authorizeSurface(principal,"BO",{centerId});
