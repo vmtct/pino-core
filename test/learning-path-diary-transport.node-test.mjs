@@ -33,6 +33,13 @@ test('POST creates REGISTERED Diary only via Core service, with hashed idempoten
  assert.equal(input.mission.missionId,mission);assert.match(input.idempotencyKeyHash,/^[0-9a-f]{64}$/);
  assert.match(input.requestFingerprint,/^[0-9a-f]{64}$/);
 });
+test('PAP-1219 TOS can register observation-only Diary without selecting Mission',async()=>{
+ const x=harness(),res=await x.run('POST','learning/path-diaries',
+  {centerId:center,studentId:student,runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20'});
+ assert.equal(res.status,201);
+ assert.equal(x.requests[0][0],'register');
+ assert.equal(x.requests[0][2].mission,undefined);
+});
 test('GET resolves Diary scoped to Center; unrelated paths pass through',async()=>{
  const x=harness(),res=await x.run('GET','learning/path-diaries/'+id+'?centerId='+center);
  assert.equal(res.status,200);assert.equal(x.requests[0][0],'get');

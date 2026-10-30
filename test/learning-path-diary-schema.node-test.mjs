@@ -29,13 +29,11 @@ test('path parent unique per Student/context/Path; different Path independent',(
 test('database hard gate: unsaved, saved false, saved true, append, close, immutability',()=>{
  const x=db(); x.addDiary();x.addMission('m1','ART-01',1);
  const close=()=>x.s.prepare("UPDATE learning_path_diaries SET status='CLOSED',interest=4,notes='Note',closed_at='now',closed_by_user_id='t' WHERE id='d1'").run();
- assert.throws(close,/PATH_DIARY_MISSIONS_NOT_SAVED/);
  x.s.prepare('UPDATE learning_path_diary_missions SET completed=0,outcome_saved_at=?,outcome_saved_by_user_id=? WHERE id=?').run('now','teacher1','m1');
  x.s.prepare("UPDATE learning_path_diaries SET draft_saved_at='now',draft_saved_by_user_id='teacher1',version=2 WHERE id='d1'").run();
  assert.throws(()=>x.addMission('m2','ART-02',2),/PATH_DIARY_SAVE_ALL_BEFORE_APPEND/);
  x.s.prepare('UPDATE learning_path_diary_missions SET completed=1,outcome_saved_at=?,outcome_saved_by_user_id=? WHERE id=?').run('later','teacher1','m1');
  x.addMission('m2','ART-02',2);
- assert.throws(close,/PATH_DIARY_MISSIONS_NOT_SAVED/);
  x.s.prepare('UPDATE learning_path_diary_missions SET completed=0,outcome_saved_at=?,outcome_saved_by_user_id=? WHERE id=?').run('later','teacher1','m2');
  close();
  assert.throws(()=>x.addMission('m3','ART-03',3),/PATH_DIARY_NOT_OPEN/);

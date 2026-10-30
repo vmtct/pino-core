@@ -87,13 +87,5 @@ BEGIN
 END;
 CREATE TRIGGER learning_path_diary_mission_no_delete BEFORE DELETE ON learning_path_diary_missions
  BEGIN SELECT RAISE(ABORT,'PATH_DIARY_MISSION_DELETE_DENIED'); END;
-CREATE TRIGGER learning_path_diary_close_gate BEFORE UPDATE OF status ON learning_path_diaries
-WHEN NEW.status='CLOSED'
-BEGIN
- SELECT RAISE(ABORT,'PATH_DIARY_ALREADY_CLOSED') WHERE OLD.status<>'REGISTERED';
- SELECT RAISE(ABORT,'PATH_DIARY_MISSIONS_NOT_SAVED') WHERE NOT EXISTS(
-   SELECT 1 FROM learning_path_diary_missions WHERE diary_id=OLD.id)
-   OR EXISTS(SELECT 1 FROM learning_path_diary_missions WHERE diary_id=OLD.id
-     AND (completed IS NULL OR outcome_saved_at IS NULL));
-END;
+
 -- Private R2 evidence is a future authenticated writer precondition; not inferred from SQL.

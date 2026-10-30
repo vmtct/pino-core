@@ -49,7 +49,7 @@ export class TosPathDiaryAuthority implements DiaryAccess {
   if(!occurrence.roster.some(student=>student.studentProfileId===scope.studentId))
    throw new PathDiaryError('DIARY_STUDENT_NOT_IN_ROSTER');
  }
- async resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NewPathDiary['mission']):Promise<NewPathDiary['mission']>{
+ async resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NonNullable<NewPathDiary['mission']>):Promise<NonNullable<NewPathDiary['mission']>>{
   await this.authorize(ctx,'WRITE',scope);
   if(!requested.missionId)throw new PathDiaryError('DIARY_MISSION_CATALOG_ID_REQUIRED');
   const row=await this.db.prepare('SELECT id,code,name,status,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot FROM learning_missions WHERE id=?')

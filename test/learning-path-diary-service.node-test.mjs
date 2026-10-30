@@ -49,6 +49,24 @@ test('register, readback, idempotency, scoped center, audited receipt',async()=>
  assert.equal(x.count('learning_path_diaries'),1);assert.equal(x.count('command_receipts'),1);
  assert.equal(x.count('audit_events'),1);x.sqlite.close();
 });
+test('PAP-1219 observation-only Diary can register, save and close without Mission or photo',async()=>{
+ const x=setup(),req=x.registration();
+ delete req.mission;
+ const registered=await x.svc.register(x.ctx,req);
+ assert.equal(registered.status,'REGISTERED');
+ assert.deepEqual(registered.missions,[]);
+ assert.equal(x.count('learning_path_diary_missions'),0);
+ const saved=await x.svc.saveDraft(x.ctx,registered.id,'center-01',
+  {...x.key(),expectedVersion:1,outcomes:{},notes:'Observed practice today'});
+ assert.equal(saved.notes,'Observed practice today');
+ const closed=await x.svc.close(x.ctx,registered.id,'center-01',
+  {...x.key(),expectedVersion:saved.version,interest:3,notes:'Observed practice today'});
+ assert.equal(closed.status,'CLOSED');
+ assert.equal(closed.id,registered.id);
+ assert.equal(x.count('learning_path_diaries'),1);
+ assert.equal(x.count('learning_path_diary_missions'),0);
+ x.sqlite.close();
+});
 test('Save Draft TRUE unlocks append under same Diary; false/null gate and retry-safe',async()=>{
  const x=setup(),a=await x.svc.register(x.ctx,x.registration()),m=a.missions[0];
  await assert.rejects(x.svc.append(x.ctx,a.id,'center-01',
@@ -66,12 +84,10 @@ test('Save Draft TRUE unlocks append under same Diary; false/null gate and retry
  assert.equal(x.count('learning_path_diaries'),1);assert.equal(x.count('learning_path_diary_missions'),2);
  x.sqlite.close();
 });
-test('Close requires saved per-Mission outcomes AND confirmed private evidence',async()=>{
+test('Close does not require private evidence when Diary note and other fields are saved',async()=>{
  const x=setup(),a=await x.svc.register(x.ctx,x.registration());
  const draft=await x.svc.saveDraft(x.ctx,a.id,'center-01',{...x.key(),expectedVersion:1,outcomes:{[a.missions[0].id]:false}});
  const req={...x.key(),expectedVersion:draft.version,interest:1,notes:'Difficult concept',difficulty:'Needs support'};
- await assert.rejects(x.svc.close(x.ctx,a.id,'center-01',req),/PRIVATE_EVIDENCE_REQUIRED/);
- x.setEvidence(1);
  const closed=await x.svc.close(x.ctx,a.id,'center-01',req);
  assert.equal(closed.status,'CLOSED');assert.equal(closed.missions[0].completed,false);
  assert.equal((await x.svc.close(x.ctx,a.id,'center-01',req)).id,a.id);

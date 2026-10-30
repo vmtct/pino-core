@@ -93,7 +93,8 @@ export async function dispatchTosPathDiaryTransport(
    const data=await svc.register(ctx,{
     ...await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body}),
     centerId,runningClassId,studentId,pathKey,
-    teachingContextKey:required(body.teachingContextKey,'teachingContextKey'),mission:mission(body.mission),
+    teachingContextKey:required(body.teachingContextKey,'teachingContextKey'),
+    ...(body.mission==null?{}:{mission:mission(body.mission)}),
    });
    return {status:201,body:{data}};
   }

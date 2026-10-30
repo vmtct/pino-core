@@ -25,15 +25,15 @@ export interface DiaryAccess {
  authorize(ctx:RequestContext,verb:'READ'|'WRITE',scope:DiaryScope):Promise<void>;
  /** MUST count authenticated, confirmed private-R2 references; never trust the client. */
  countConfirmedEvidence(ctx:RequestContext,diaryId:string,scope:DiaryScope):Promise<number>;
- resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NewPathDiary['mission']):Promise<NewPathDiary['mission']>;
+ resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NonNullable<NewPathDiary['mission']>):Promise<NonNullable<NewPathDiary['mission']>>;
 }
 export interface DiaryCommand {idempotencyKeyHash:string;requestFingerprint:string}
-export interface DiaryRegister extends DiaryCommand,DiaryScope {mission:NewPathDiary['mission']}
+export interface DiaryRegister extends DiaryCommand,DiaryScope {mission?:NonNullable<NewPathDiary['mission']>}
 export interface DiaryDraft extends DiaryCommand {
  expectedVersion:number;outcomes:Record<string,MissionCompletion>;
  interest?:number|null;notes?:string|null;difficulty?:string|null;
 }
-export interface DiaryAppend extends DiaryCommand {expectedVersion:number;mission:NewPathDiary['mission']}
+export interface DiaryAppend extends DiaryCommand {expectedVersion:number;mission:NonNullable<NewPathDiary['mission']>}
 export interface DiaryClose extends DiaryCommand {expectedVersion:number;interest:number;notes:string;difficulty?:string|null}
 
 function actor(ctx:RequestContext):string {
@@ -97,18 +97,23 @@ export class PathDiaryService {
   const key='learning.path_diary.register';
   const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,input.centerId);
   const id=createCanonicalId<'learning_path_diary'>(),childId=createCanonicalId<'learning_path_diary_mission'>();
-  const verifiedMission=await this.auth.resolveMission(ctx,input,input.mission);
-  const item=registerPathDiary({...input,id,mission:{...verifiedMission,id:childId}});const mission=item.missions[0]!;
+  const verifiedMission=input.mission?await this.auth.resolveMission(ctx,input,input.mission):null;
+  const item=registerPathDiary({...input,id,...(verifiedMission?{mission:{...verifiedMission,id:childId}}:{})});
   const at=this.clock().toISOString();
-  return this.write(ctx,id,input.centerId,key,input,[
+  const statements:D1PreparedStatement[]=[
    this.db.prepare('INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,running_class_id,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
     .bind(id,input.centerId,item.studentId,item.teachingContextKey,item.pathKey,input.runningClassId??null,at,by,at,at),
-   this.db.prepare('INSERT INTO learning_path_diary_missions(id,diary_id,mission_id,mission_code_snapshot,mission_name_snapshot,ordinal,assigned_at,assigned_by_user_id) VALUES(?,?,?,?,?,1,?,?)')
-    .bind(childId,id,mission.missionId,mission.code,mission.name,at,by),
+  ];
+  // Legacy Mission snapshots are optional for historic readers; Diary observation truth does not depend on one.
+  const mission=item.missions[0];
+  if(mission)statements.push(this.db.prepare('INSERT INTO learning_path_diary_missions(id,diary_id,mission_id,mission_code_snapshot,mission_name_snapshot,ordinal,assigned_at,assigned_by_user_id) VALUES(?,?,?,?,?,1,?,?)')
+    .bind(childId,id,mission.missionId,mission.code,mission.name,at,by));
+  statements.push(
    new AuditRepository(this.db).prepareAppend(participationAudit(ctx,'learning.path_diary_registered','learning_path_diary',
     id,{studentId:item.studentId,teachingContextKey:item.teachingContextKey,pathKey:item.pathKey},at)),
    receipt(this.db,key,input,id,{id},at),
-  ]);
+  );
+  return this.write(ctx,id,input.centerId,key,input,statements);
  }
  async saveDraft(ctx:RequestContext,id:string,centerId:string,input:DiaryDraft):Promise<PathDiary> {
   actor(ctx);validateReplay(input);

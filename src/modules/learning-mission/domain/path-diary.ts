@@ -32,7 +32,7 @@ export interface NewPathDiary {
   studentId: string;
   teachingContextKey: string;
   pathKey: string;
-  mission: Pick<PathDiaryMission, 'id' | 'missionId' | 'code' | 'name'>;
+  mission?: Pick<PathDiaryMission, 'id' | 'missionId' | 'code' | 'name'>;
 }
 export interface ClosePathDiary {
   interest: number;
@@ -48,7 +48,7 @@ function required(value: string, code: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new PathDiaryError(code);
   return value.trim();
 }
-function normalizedMission(mission: NewPathDiary['mission']): PathDiaryMission {
+function normalizedMission(mission: NonNullable<NewPathDiary['mission']>): PathDiaryMission {
   const id = required(mission.id, 'MISSION_ENTRY_ID_REQUIRED');
   const code = required(mission.code, 'MISSION_CODE_REQUIRED').toUpperCase();
   const name = required(mission.name, 'MISSION_NAME_REQUIRED');
@@ -66,7 +66,7 @@ export function registerPathDiary(input: NewPathDiary): PathDiary {
   return {
     id: required(input.id,'DIARY_ID_REQUIRED'), studentId: input.studentId.trim(),
     teachingContextKey: input.teachingContextKey.trim(), pathKey: input.pathKey.trim().toLowerCase(),
-    status:'REGISTERED',missions:[normalizedMission(input.mission)],interest:null,notes:null,
+    status:'REGISTERED',missions:input.mission?[normalizedMission(input.mission)]:[],interest:null,notes:null,
     difficulty:null,draftSavedVersion:null,version:1,
   };
 }
@@ -96,7 +96,7 @@ export function savePathDiaryDraft(
 }
 /** The server also checks Path/catalog prerequisite authorization before calling this. */
 export function appendPathMission(
-  current: PathDiary, expectedVersion:number, mission: NewPathDiary['mission'],
+  current: PathDiary, expectedVersion:number, mission: NonNullable<NewPathDiary['mission']>,
 ):PathDiary {
   writable(current,expectedVersion);
   if (!current.missions.length || current.missions.some(m=>m.completed!==true || m.outcomeSavedVersion===null))
@@ -110,19 +110,16 @@ export function closePathDiary(
   current:PathDiary,expectedVersion:number,input:ClosePathDiary,
 ):PathDiary {
   writable(current,expectedVersion);
-  if (!current.missions.length || current.missions.some(m=>typeof m.completed!=='boolean' || m.outcomeSavedVersion===null))
-    throw new PathDiaryError('MISSION_OUTCOMES_REQUIRED');
   if (!Number.isInteger(input.interest) || input.interest<1 || input.interest>4)
     throw new PathDiaryError('INTEREST_INVALID');
   if (!input.notes || !input.notes.trim()) throw new PathDiaryError('DIARY_NOTES_REQUIRED');
   if (input.interest===1 && !input.difficulty?.trim()) throw new PathDiaryError('DIFFICULTY_REQUIRED');
-  if (!Number.isSafeInteger(input.confirmedEvidenceCount)||input.confirmedEvidenceCount<1)
+  if (!Number.isSafeInteger(input.confirmedEvidenceCount)||input.confirmedEvidenceCount<0)
     throw new PathDiaryError('PRIVATE_EVIDENCE_REQUIRED');
   return {...current,status:'CLOSED',version:current.version+1,interest:input.interest,
     notes:input.notes.trim(),difficulty:input.difficulty?.trim()||null};
 }
 /** Closed status, not draft-completed Mission, is the Learning closure evidence. */
 export function isPathDiaryClosed(current:PathDiary):boolean {
-  return current.status==='CLOSED' && current.missions.length>0
-    && current.missions.every(m=>typeof m.completed==='boolean');
+  return current.status==='CLOSED';
 }

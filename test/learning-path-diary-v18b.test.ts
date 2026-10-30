@@ -25,7 +25,7 @@ describe('PAP-724 V18b Path Diary domain',()=>{
    const b=appendPathMission(trueDraft,3,next);
    expect(b).toMatchObject({id:'d1',status:'REGISTERED',version:4,missions:[{}, {completed:null}]});
    expect(()=>appendPathMission(b,4,{id:'entry3',missionId:'m3',code:'A-003',name:'Third'})).toThrow('SAVE_ALL_COMPLETED_MISSIONS_BEFORE_APPEND');
-   expect(()=>closePathDiary(b,4,{interest:4,notes:'Note',confirmedEvidenceCount:1})).toThrow('MISSION_OUTCOMES_REQUIRED');
+   expect(closePathDiary(b,4,{interest:4,notes:'Note',confirmedEvidenceCount:0}).status).toBe('CLOSED');
    const c=savePathDiaryDraft(b,4,{entry2:true});
    expect(appendPathMission(c,5,{id:'entry3',missionId:'m3',code:'A-003',name:'Third'}).missions).toHaveLength(3);
    expect(isPathDiaryClosed(c)).toBe(false);
@@ -35,7 +35,7 @@ describe('PAP-724 V18b Path Diary domain',()=>{
    const form={interest:1,notes:'Limited',difficulty:'Needs extra support',confirmedEvidenceCount:1};
    expect(()=>closePathDiary(a,2,{...form,interest:5})).toThrow('INTEREST_INVALID');
    expect(()=>closePathDiary(a,2,{...form,difficulty:null})).toThrow('DIFFICULTY_REQUIRED');
-   expect(()=>closePathDiary(a,2,{...form,confirmedEvidenceCount:0})).toThrow('PRIVATE_EVIDENCE_REQUIRED');
+   expect(closePathDiary(a,2,{...form,confirmedEvidenceCount:0}).status).toBe('CLOSED');
    const closed=closePathDiary(a,2,form);
    expect(closed.missions[0]!.completed).toBe(false);
    expect(isPathDiaryClosed(closed)).toBe(true);
