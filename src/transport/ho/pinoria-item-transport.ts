@@ -29,7 +29,7 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
   const id=canonical<"pinoria_item">(match[1]!);
   if(method==="GET"&&!match[2]){await authorize(access,principal,"pinoria.item.view");return ok(await service.get(id));}
   if(method==="PATCH"&&!match[2]){await authorize(access,principal,"pinoria.item.manage");const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);return ok(await service.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),input));}
-  if(method==="POST"&&(match[2]==="publish"||match[2]==="unpublish")){await authorize(access,principal,"pinoria.item.manage");if(match[2]==="publish"){const current=await service.get(id);await requireOwnedUpload(env.MEDIA,current.asset);}return ok(await service.transition(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,match[2].toUpperCase(),body,principal.userId),match[2]==="publish"?"PUBLISH":"UNPUBLISH"));}
+  if(method==="POST"&&(match[2]==="publish"||match[2]==="unpublish")){await authorize(access,principal,"pinoria.item.manage");if(match[2]==="publish"){const current=await service.get(id);await requireOwnedUpload(env.MEDIA,current.pendingDraft?.asset??current.asset);}return ok(await service.transition(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,match[2].toUpperCase(),body,principal.userId),match[2]==="publish"?"PUBLISH":"UNPUBLISH"));}
   return null;
 }
 async function upload(env:Env,principal:AccessPrincipal,request:BoAccessRequest,body:Record<string,unknown>):Promise<Result>{

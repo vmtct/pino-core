@@ -14,7 +14,19 @@ type Receipt={request_fingerprint:string;result_json:string};
 export class PinoriaItemService {
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()) {}
   async list(){const rows=await this.db.prepare(`SELECT * FROM pinoria_items ORDER BY display_name,id`).all<Row>();return rows.results.map(project);}
-  async get(id:CanonicalId<"pinoria_item">){const row=await this.db.prepare(`SELECT * FROM pinoria_items WHERE id=?`).bind(id).first<Row>();if(!row)notFound();return project(row);}
+  async get(id:CanonicalId<"pinoria_item">):Promise<ReturnType<typeof project>&{pendingDraft?:PinoriaItemInput&{revision:number}}>{
+    const row=await this.db.prepare(`SELECT * FROM pinoria_items WHERE id=?`).bind(id).first<Row>();
+    if(!row)notFound();
+    const current=project(row);
+    // When Published, the latest UPDATED revision can carry a pending DRAFT.
+    // The published projection stays immutable until an explicit CAS Publish.
+    if(row.status!=="PUBLISHED")return current;
+    const pending=await this.db.prepare(`SELECT action,snapshot_json FROM pinoria_item_revisions WHERE item_id=? AND revision=?`).bind(id,row.revision).first<{action:string;snapshot_json:string}>();
+    if(!pending||pending.action!=="UPDATED")return current;
+    const parsed=JSON.parse(pending.snapshot_json) as PinoriaItemInput&{status:string;pending?:boolean};
+    if(parsed.status!=="DRAFT"||parsed.pending!==true)throw new Error("Invalid published Item draft revision");
+    return {...current,pendingDraft:{...parsed,revision:row.revision}};
+  }
   async create(context:RequestContext,actor:CanonicalId<"access_user">,evidence:CommandEvidence,input:PinoriaItemInput){
     validate(input);const replay=await this.receipt("CREATE",evidence);if(replay)return this.get(replay.id);
     const id=createCanonicalId<"pinoria_item">(),at=this.clock().toISOString();
@@ -23,17 +35,31 @@ export class PinoriaItemService {
     await this.commit(context,actor,"CREATED",id,1,"CREATE",evidence,result,write,{...input,status:"DRAFT"},at);return this.get(id);
   }
   async update(context:RequestContext,actor:CanonicalId<"access_user">,id:CanonicalId<"pinoria_item">,expectedRevision:number,evidence:CommandEvidence,input:PinoriaItemInput){
-    validate(input);const replay=await this.receipt("UPDATE",evidence);if(replay)return this.get(replay.id);const current=await this.get(id);if(current.status!=="DRAFT")conflict("Only DRAFT items can be edited");
-    const at=this.clock().toISOString(),next=expectedRevision+1,result={id,revision:next,status:"DRAFT" as const};
-    const write=this.db.prepare(`UPDATE pinoria_items SET item_key=?,display_name=?,item_type=?,slot=?,asset_key=?,asset_mime_type=?,asset_byte_size=?,asset_sha256=?,position_x=?,position_y=?,scale=?,rotation_degrees=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='DRAFT'`).bind(input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,at,id,expectedRevision);
-    await this.commit(context,actor,"UPDATED",id,next,"UPDATE",evidence,result,write,{...input,status:"DRAFT"},at);return this.get(id);
+    validate(input);const replay=await this.receipt("UPDATE",evidence);if(replay)return this.get(replay.id);
+    const current=await this.get(id);if(current.status==="UNPUBLISHED")conflict("Unpublished Item cannot be edited");
+    const at=this.clock().toISOString(),next=expectedRevision+1;
+    const published=current.status==="PUBLISHED";
+    const result={id,revision:next,status:current.status};
+    // Published image and calibration fields NEVER change during draft edits.
+    // Only the revision counter advances while the pending draft sits in the existing revision ledger.
+    const write=published
+      ? this.db.prepare(`UPDATE pinoria_items SET revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='PUBLISHED'`).bind(at,id,expectedRevision)
+      : this.db.prepare(`UPDATE pinoria_items SET item_key=?,display_name=?,item_type=?,slot=?,asset_key=?,asset_mime_type=?,asset_byte_size=?,asset_sha256=?,position_x=?,position_y=?,scale=?,rotation_degrees=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='DRAFT'`).bind(input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,at,id,expectedRevision);
+    await this.commit(context,actor,"UPDATED",id,next,"UPDATE",evidence,result,write,{...input,status:"DRAFT",...(published?{pending:true}:{})},at);
+    return this.get(id);
   }
   async transition(context:RequestContext,actor:CanonicalId<"access_user">,id:CanonicalId<"pinoria_item">,expectedRevision:number,evidence:CommandEvidence,action:"PUBLISH"|"UNPUBLISH"){
-    const replay=await this.receipt(action,evidence);if(replay)return this.get(replay.id);const current=await this.get(id),target=action==="PUBLISH"?"PUBLISHED":"UNPUBLISHED";
-    if((action==="PUBLISH"&&current.status!=="DRAFT")||(action==="UNPUBLISH"&&current.status!=="PUBLISHED"))conflict(`Cannot ${action.toLowerCase()} item in ${current.status}`);
+    const replay=await this.receipt(action,evidence);if(replay)return this.get(replay.id);
+    const current=await this.get(id),target=action==="PUBLISH"?"PUBLISHED":"UNPUBLISHED";
+    if(action==="PUBLISH"&&current.status!=="DRAFT"&&!(current.status==="PUBLISHED"&&current.pendingDraft))conflict("No publishable draft revision");
+    if(action==="UNPUBLISH"&&(current.status!=="PUBLISHED"||current.pendingDraft))conflict("Published Item with pending draft must publish revision before unpublishing");
     const at=this.clock().toISOString(),next=expectedRevision+1,result={id,revision:next,status:target};
-    const write=this.db.prepare(`UPDATE pinoria_items SET status=?,revision=revision+1,updated_at=?,published_at=?,unpublished_at=? WHERE id=? AND revision=? AND status=?`).bind(target,at,target==="PUBLISHED"?at:null,target==="UNPUBLISHED"?at:null,id,expectedRevision,current.status);
-    await this.commit(context,actor,target==="PUBLISHED"?"PUBLISHED":"UNPUBLISHED",id,next,action,evidence,result,write,{...current,status:target},at);return this.get(id);
+    const input=current.status==="PUBLISHED"&&current.pendingDraft?current.pendingDraft:null;
+    const write=input
+      ? this.db.prepare(`UPDATE pinoria_items SET item_key=?,display_name=?,item_type=?,slot=?,asset_key=?,asset_mime_type=?,asset_byte_size=?,asset_sha256=?,position_x=?,position_y=?,scale=?,rotation_degrees=?,revision=revision+1,updated_at=?,published_at=?,unpublished_at=NULL WHERE id=? AND revision=? AND status='PUBLISHED'`).bind(input.key,input.displayName,input.type,input.slot,input.asset.key,input.asset.mimeType,input.asset.byteSize,input.asset.sha256,input.positionX,input.positionY,input.scale,input.rotationDegrees,at,at,id,expectedRevision)
+      : this.db.prepare(`UPDATE pinoria_items SET status=?,revision=revision+1,updated_at=?,published_at=?,unpublished_at=? WHERE id=? AND revision=? AND status=?`).bind(target,at,target==="PUBLISHED"?at:null,target==="UNPUBLISHED"?at:null,id,expectedRevision,current.status);
+    await this.commit(context,actor,target==="PUBLISHED"?"PUBLISHED":"UNPUBLISHED",id,next,action,evidence,result,write,{...(input??current),status:target},at);
+    return this.get(id);
   }
   private async receipt(scope:string,evidence:CommandEvidence){const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM pinoria_item_command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,evidence.idempotencyKeyHash).first<Receipt>();if(!row)return null;if(row.request_fingerprint!==evidence.requestFingerprint)conflict("Idempotency key was reused with different input");return JSON.parse(row.result_json) as {id:CanonicalId<"pinoria_item">};}
   private async commit(context:RequestContext,actor:CanonicalId<"access_user">,action:"CREATED"|"UPDATED"|"PUBLISHED"|"UNPUBLISHED",id:CanonicalId<"pinoria_item">,revision:number,scope:string,evidence:CommandEvidence,result:unknown,write:D1PreparedStatement,snapshot:unknown,at:string){
