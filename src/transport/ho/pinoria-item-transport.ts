@@ -25,9 +25,23 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
     await authorize(access,principal,"pinoria.item.manage");const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);
     return created(await service.create(context,principal.userId,await evidence(request,"CREATE",body,principal.userId),input));
   }
-  const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish))?$/.exec(path);if(!match)return null;
+  const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish|media|draft-media))?$/.exec(path);if(!match)return null;
   const id=canonical<"pinoria_item">(match[1]!);
   if(method==="GET"&&!match[2]){await authorize(access,principal,"pinoria.item.view");return ok(await service.get(id));}
+  if(method==="GET"&&(match[2]==="media"||match[2]==="draft-media")){
+    await authorize(access,principal,"pinoria.item.view");
+    const item=await service.get(id);
+    const asset=match[2]==="draft-media"?item.pendingDraft?.asset:item.asset;
+    if(!asset)throw new DomainError({code:ErrorCode.NotFound,message:"Item draft media not found",category:"not_found",httpStatus:404});
+    const object=await env.MEDIA.get(asset.key);
+    if(!object||object.size!==asset.byteSize||object.httpMetadata?.contentType!==asset.mimeType||
+       object.customMetadata?.source!=="PNR-ITEM/V1"||object.customMetadata?.contentSha256!==asset.sha256)
+      throw new DomainError({code:ErrorCode.NotFound,message:"Item media unavailable",category:"not_found",httpStatus:404});
+    const bytes=new Uint8Array(await object.arrayBuffer());
+    if(bytes.byteLength!==asset.byteSize||bytes.byteLength>MAX_UPLOAD_BYTES)invalid("Invalid stored Item media");
+    let binary="";for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+    return ok({mimeType:asset.mimeType,byteSize:bytes.length,bytesBase64:btoa(binary)});
+  }
   if(method==="PATCH"&&!match[2]){await authorize(access,principal,"pinoria.item.manage");const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);return ok(await service.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),input));}
   if(method==="POST"&&(match[2]==="publish"||match[2]==="unpublish")){await authorize(access,principal,"pinoria.item.manage");if(match[2]==="publish"){const current=await service.get(id);await requireOwnedUpload(env.MEDIA,current.pendingDraft?.asset??current.asset);}return ok(await service.transition(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,match[2].toUpperCase(),body,principal.userId),match[2]==="publish"?"PUBLISH":"UNPUBLISH"));}
   return null;

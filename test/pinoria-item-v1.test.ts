@@ -46,6 +46,13 @@ describe("PNR-ITEM/V1",()=>{
     expect(staged).toMatchObject({status:200,body:{data:{status:"PUBLISHED",revision:3,positionX:0,positionY:0,pendingDraft:{status:"DRAFT",positionX:.36,positionY:-.24,revision:3}}}});
     const read=await call(founder,{method:"GET",path:`pinoria/items/${id}`});
     expect(read).toMatchObject({status:200,body:{data:{status:"PUBLISHED",positionX:0,asset,pendingDraft:{positionX:.36,asset}}}});
+    for(const kind of ["media","draft-media"]){
+      const media=await call(founder,{method:"GET",path:`pinoria/items/${id}/${kind}`});
+      expect(media.status).toBe(200);
+      const data=(media.body as {data:{mimeType:string;byteSize:number;bytesBase64:string}}).data;
+      expect(data).toMatchObject({mimeType:"image/png",byteSize:8});
+      expect(atob(data.bytesBase64)).toHaveLength(8);
+    }
     const list=await call(founder,{method:"GET",path:"pinoria/items"});
     const listItem=(list.body as {data:{id:string;positionX:number}[]}).data.find(row=>row.id===id);
     expect(listItem?.positionX).toBe(0);
