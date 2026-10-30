@@ -64,7 +64,7 @@ async function run(){
     }
     assert(checkedIn?.id&&checkedIn.staffMemberId===actor.staffId&&checkedIn.assignmentId===actor.assignmentId&&checkedIn.status==="OPEN","CHECKIN_RECEIPT_MISMATCH");
     if(actor.kind==="CLOSED"){
-      const closed=ok(await api(ORIGINS.tos,"/api/workforce/timekeeping/check-out",{method:"POST",cookie:staff.cookie,key:"pap1173-e2e-self-checkout-20261030-A",body:{expectedSessionId:checkedIn.id}}),"SELF_CHECKOUT");
+      const closed=ok(await api(ORIGINS.tos,"/api/workforce/timekeeping/check-out",{method:"POST",cookie:staff.cookie,key:"pap1173-e2e-self-checkout-20261030-A",body:{expectedSessionId:checkedIn.id}}),"SELF_CHECKOUT",201);
       assert(closed?.id===checkedIn.id&&closed.status==="CLOSED"&&closed.checkOutAt,"CHECKOUT_RECEIPT_MISMATCH");
       console.log("PAP1173_SELF_CHECKOUT_PASS",JSON.stringify({staffId:actor.staffId,sessionId:closed.id}));
     }
