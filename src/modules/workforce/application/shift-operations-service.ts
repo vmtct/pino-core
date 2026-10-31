@@ -306,8 +306,8 @@ export class WorkforceShiftOperationsService {
   }
 
   async listShiftTemplates(principal: AccessPrincipal, centerId: CenterId): Promise<ShiftTemplate[]> {
-    await this.requireBo(principal, "workforce.shift_template.manage", centerId);
-    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE center_id=? ORDER BY start_local_time,code,id`).bind(centerId).all<TemplateRow>();
+    await this.requireBo(principal, "workforce.plan.view", centerId);
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE center_id=? AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(centerId).all<TemplateRow>();
     return rows.results.map(mapTemplate);
   }
 

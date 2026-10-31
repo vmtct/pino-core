@@ -358,82 +358,76 @@ describe("private Workforce weekly planning transport", () => {
     expect(updatedAudit?.count).toBe(1);
   });
 
-  it("governs ShiftTemplate create/list/status with permission, idempotency, and audit", async () => {
+  it("PAP-1235 BO reads ACTIVE with plan.view and denies every BO template mutation", async () => {
     const suffix = createCanonicalId().slice(-8);
-    const createRequest = {
-      method: "POST",
-      path: "shift-templates",
-      idempotencyKey: `shift-template-create-${suffix}`,
-      body: { centerId, code: `EARLY-${suffix}`, displayLabel: "Ca sớm", startLocalTime: "08:00", endLocalTime: "10:00" },
-    };
-    const [first, retry] = await Promise.all([
-      executeWorkforcePlanningAsPrincipal(env, createRequest, principal),
-      executeWorkforcePlanningAsPrincipal(env, createRequest, principal),
-    ]);
-    expect(first.status).toBe(201);
-    expect(retry.status).toBe(201);
-    const template = (first.body as { data: { id: CanonicalId<"shift_template">; status: string } }).data;
-    expect((retry.body as { data: { id: string } }).data.id).toBe(template.id);
-
-    const changedReplay = await executeWorkforcePlanningAsPrincipal(env, { ...createRequest, body: { ...createRequest.body, displayLabel: "Khác" } }, principal);
-    expect(changedReplay.status).toBe(409);
-
-    const listed = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "shift-templates", body: { centerId } }, principal);
-    expect(listed.status).toBe(200);
-    expect((listed.body as { data: Array<{ id: string }> }).data.some((item) => item.id === template.id)).toBe(true);
-
-    const denied = await executeWorkforcePlanningAsPrincipal(env, {
-      method: "POST", path: "shift-templates", idempotencyKey: `denied-${suffix}`,
-      body: { centerId, code: `DENIED-${suffix}`, displayLabel: "Denied", startLocalTime: "10:00", endLocalTime: "11:00" },
+    const founderBootstrap = await executeWorkforcePlanningAsPrincipal(env, {method:"GET",path:"bootstrap",body:{}},principal);
+    expect(founderBootstrap.status).toBe(200);
+    expect((founderBootstrap.body as {data:{centers:Array<{canManageShiftTemplates:boolean}>}}).data.centers.every(c=>c.canManageShiftTemplates===false)).toBe(true);
+    const read = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET", path: "shift-templates", body: { centerId },
     }, scopedPrincipal);
-    expect(denied.status).toBe(403);
-    expect(denied.body).toMatchObject({ error: { code: "ACCESS_PERMISSION_DENIED" } });
-
-    const statusRequest = {
-      method: "POST", path: `shift-templates/${template.id}/status`, idempotencyKey: `shift-template-status-${suffix}`,
-      body: { centerId, status: "INACTIVE" },
-    };
-    const [inactive, inactiveRetry] = await Promise.all([
-      executeWorkforcePlanningAsPrincipal(env, statusRequest, principal),
-      executeWorkforcePlanningAsPrincipal(env, statusRequest, principal),
-    ]);
-    expect(inactive.status).toBe(200);
-    expect(inactiveRetry.status).toBe(200);
-    expect(inactive.body).toMatchObject({ data: { id: template.id, status: "INACTIVE" } });
-
-    const assignment = await executeWorkforcePlanningAsPrincipal(env, {
-      method: "POST", path: "assignment", idempotencyKey: `inactive-assignment-${suffix}`,
-      body: { staffMemberId: draftStaffId, centerId, workDate: "2026-10-10", shiftTemplateId: template.id, termWeekId },
+    expect(read.status).toBe(200);
+    expect((read.body as { data: Array<{ id: string; status: string }> }).data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: templateId, status: "ACTIVE" })]));
+    const created = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "shift-templates/ho", idempotencyKey: "bo-cutover-ho-create-" + suffix,
+      body: { centerId, code: "BOCUT-" + suffix, displayLabel: "HO only", startLocalTime: "08:00", endLocalTime: "09:00" },
     }, principal);
-    expect(assignment.status).toBe(409);
-
-    const receipts = await db.prepare(`SELECT command_scope,count(*) count FROM command_receipts WHERE subject_id=? AND command_scope LIKE 'workforce.shift_template.%' GROUP BY command_scope ORDER BY command_scope`).bind(template.id).all<{ command_scope: string; count: number }>();
-    expect(receipts.results).toEqual([
-      { command_scope: "workforce.shift_template.create", count: 1 },
-      { command_scope: "workforce.shift_template.status", count: 1 },
-    ]);
-    const audits = await db.prepare(`SELECT action,actor_id FROM audit_events WHERE subject_id=? AND action LIKE 'WORKFORCE_SHIFT_TEMPLATE_%' ORDER BY action`).bind(template.id).all<{ action: string; actor_id: string }>();
-    expect(audits.results).toEqual([
-      { action: "WORKFORCE_SHIFT_TEMPLATE_CREATED", actor_id: principal.userId },
-      { action: "WORKFORCE_SHIFT_TEMPLATE_STATUS_CHANGED", actor_id: principal.userId },
-    ]);
+    expect(created.status).toBe(201);
+    const made = (created.body as { data: { id: string; updatedAt: string } }).data;
+    const inactive = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "shift-templates/ho/" + made.id + "/status",
+      idempotencyKey: "bo-cutover-ho-status-" + suffix,
+      body: { centerId, status: "INACTIVE", expectedUpdatedAt: made.updatedAt },
+    }, principal);
+    expect(inactive.status).toBe(200);
+    const boRead = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET", path: "shift-templates", body: { centerId },
+    }, scopedPrincipal);
+    expect(boRead.status).toBe(200);
+    const items = (boRead.body as { data: Array<{ id: string; status: string }> }).data;
+    expect(items.every(item => item.status === "ACTIVE")).toBe(true);
+    expect(items.some(item => item.id === made.id)).toBe(false);
+    const hoRead = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET", path: "shift-templates/ho", body: { centerId },
+    }, principal);
+    expect((hoRead.body as { data: Array<{ id: string; status: string }> }).data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: made.id, status: "INACTIVE" })]));
+    for (const actor of [principal, scopedPrincipal]) {
+      const deniedCreate = await executeWorkforcePlanningAsPrincipal(env, {
+        method: "POST", path: "shift-templates", idempotencyKey: "bo-cutover-create-" + actor.userId + suffix,
+        body: { centerId, code: "DENIED-" + suffix, displayLabel: "Denied", startLocalTime: "10:00", endLocalTime: "11:00" },
+      }, actor);
+      expect(deniedCreate.status).toBe(403);
+      expect(deniedCreate.body).toMatchObject({ error: { code: "ACCESS_PERMISSION_DENIED" } });
+      const deniedStatus = await executeWorkforcePlanningAsPrincipal(env, {
+        method: "POST", path: "shift-templates/" + made.id + "/status",
+        idempotencyKey: "bo-cutover-status-" + actor.userId + suffix,
+        body: { centerId, status: "ACTIVE" },
+      }, actor);
+      expect(deniedStatus.status).toBe(403);
+      expect(deniedStatus.body).toMatchObject({ error: { code: "ACCESS_PERMISSION_DENIED" } });
+    }
+    const unchanged = await db.prepare("SELECT count(*) count FROM workforce_shift_templates WHERE code=? AND center_id=?")
+      .bind("DENIED-" + suffix, centerId).first<{count:number}>();
+    expect(unchanged?.count).toBe(0);
   });
 
-  it("rejects malformed ShiftTemplate windows and duplicate Center codes", async () => {
+  it("PAP-1235 HO rejects invalid windows and duplicate codes", async () => {
     const suffix = createCanonicalId().slice(-8);
     const bad = await executeWorkforcePlanningAsPrincipal(env, {
-      method: "POST", path: "shift-templates", idempotencyKey: `bad-${suffix}`,
-      body: { centerId, code: `BAD-${suffix}`, displayLabel: "Bad", startLocalTime: "21:00", endLocalTime: "17:00" },
+      method: "POST", path: "shift-templates/ho", idempotencyKey: "ho-bad-" + suffix,
+      body: { centerId, code: "BAD-" + suffix, displayLabel: "Bad", startLocalTime: "21:00", endLocalTime: "17:00" },
     }, principal);
     expect(bad.status).toBe(400);
     const good = await executeWorkforcePlanningAsPrincipal(env, {
-      method: "POST", path: "shift-templates", idempotencyKey: `good-${suffix}`,
-      body: { centerId, code: `DUP-${suffix}`, displayLabel: "First", startLocalTime: "11:00", endLocalTime: "12:00" },
+      method: "POST", path: "shift-templates/ho", idempotencyKey: "ho-good-" + suffix,
+      body: { centerId, code: "DUP-" + suffix, displayLabel: "First", startLocalTime: "11:00", endLocalTime: "12:00" },
     }, principal);
     expect(good.status).toBe(201);
     const duplicate = await executeWorkforcePlanningAsPrincipal(env, {
-      method: "POST", path: "shift-templates", idempotencyKey: `duplicate-${suffix}`,
-      body: { centerId, code: `DUP-${suffix}`, displayLabel: "Second", startLocalTime: "12:00", endLocalTime: "13:00" },
+      method: "POST", path: "shift-templates/ho", idempotencyKey: "ho-duplicate-" + suffix,
+      body: { centerId, code: "DUP-" + suffix, displayLabel: "Second", startLocalTime: "12:00", endLocalTime: "13:00" },
     }, principal);
     expect(duplicate.status).toBe(409);
   });

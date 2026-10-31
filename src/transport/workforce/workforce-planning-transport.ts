@@ -105,16 +105,7 @@ async function executePlanningWithPrincipal(
     }
 
     if (path === "shift-templates" && method === "POST") {
-      const replay = await replayEvidence(request, input);
-      const template = await shifts.createShiftTemplateCommand(context, principal, {
-        ...replay,
-        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
-        code: stringField(input.code),
-        displayLabel: stringField(input.displayLabel),
-        startLocalTime: stringField(input.startLocalTime),
-        endLocalTime: stringField(input.endLocalTime),
-      });
-      return { status: 201, body: { data: template }, requestId: context.requestId };
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied, message:"BO ShiftTemplate mutations belong to HO", category:"forbidden", httpStatus:403});
     }
 
     const hoTemplateUpdate = path.match(/^shift-templates\/ho\/([0-9a-f-]{36})\/update$/);
@@ -155,16 +146,7 @@ async function executePlanningWithPrincipal(
 
     const templateStatus = path.match(/^shift-templates\/([0-9a-f-]{36})\/status$/);
     if (templateStatus && method === "POST") {
-      const replay = await replayEvidence(request, input);
-      const template = await shifts.setShiftTemplateStatusCommand(
-        context,
-        principal,
-        parseCanonicalId<"center">(stringField(input.centerId)),
-        parseCanonicalId<"shift_template">(templateStatus[1]!),
-        shiftTemplateStatus(input.status),
-        replay,
-      );
-      return { status: 200, body: { data: template }, requestId: context.requestId };
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied, message:"BO ShiftTemplate mutations belong to HO", category:"forbidden", httpStatus:403});
     }
 
     const availabilityVoid = path.match(/^availability\/([0-9a-f-]{36})\/void$/);
@@ -404,12 +386,8 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
       if (error instanceof DomainError && error.httpStatus === 403) continue;
       throw error;
     }
-    let canManageShiftTemplates = true;
-    try { await access.authorize(principal, "workforce.shift_template.manage", resource); }
-    catch (error) {
-      if (error instanceof DomainError && error.httpStatus === 403) canManageShiftTemplates = false;
-      else throw error;
-    }
+    // PAP-1235: BO is read-only for templates, including Founder or cached BO screens.
+    const canManageShiftTemplates = false;
     let canEditPlanning = true;
     try { await access.authorize(principal, "workforce.plan.edit", resource); }
     catch (error) {
