@@ -7,7 +7,7 @@ import {ErrorCode} from '../../platform/errors/error-codes';
 import {parseCanonicalId} from '../../platform/ids/canonical-id';
 import type {TosLearningRequest} from './tos-transport';
 
-/** Staff TOS Mission lookup is strictly read-only; BO remains sole catalog author. */
+/** Staff TOS Mission lookup is strictly read-only; HO owns global catalog authoring. */
 export async function dispatchTosMissionRead(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:TosLearningRequest):Promise<{status:number;body:{data:unknown}}|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');

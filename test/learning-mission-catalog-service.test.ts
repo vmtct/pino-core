@@ -5,6 +5,10 @@ import {createCanonicalId} from '../src/platform/ids/canonical-id';
 import type {RequestContext} from '../src/app/request-context';
 import {MissionCatalogService} from '../src/modules/learning-mission/application/mission-catalog-service';
 import {dispatchLearningMissionTransport} from '../src/transport/bo/learning-mission-transport';
+import {executeFounderRequest} from '../src/transport/founder/founder-transport';
+import {dispatchTosMissionRead} from '../src/transport/tos/learning-mission-transport';
+import {getPermissionDefinition} from '../src/modules/access-control/domain/permission-registry';
+import {evaluateFeatureAuthorization} from '../src/modules/access-control/domain/authorization';
 function setup(){
  const s=new DatabaseSync(':memory:');
  s.exec(readFileSync(new URL('../migrations/0117_learning_mission_catalog_greenfield.sql',import.meta.url),'utf8'));
@@ -57,6 +61,104 @@ describe('PAP-723 MissionCatalogService',()=>{
   expect(x.s.prepare('SELECT name,version FROM learning_missions WHERE id=?').get(r.id)).toMatchObject({name:'Drawing',version:2});
   expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:1});
   expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:1});
+ });
+});
+
+function hoSetup(){
+ const x=setup(),userId=(x.ctx.actor as {actorId:string}).actorId,roleId=createCanonicalId<'access_role'>();
+ x.s.exec(`CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT);
+ CREATE TABLE access_roles(id TEXT PRIMARY KEY,role_key TEXT,role_type TEXT,status TEXT);
+ CREATE TABLE access_role_assignments(id TEXT PRIMARY KEY,user_id TEXT,role_id TEXT,scope_type TEXT,scope_id TEXT,status TEXT,effective_from TEXT,effective_until TEXT);
+ CREATE TABLE access_permissions(id TEXT PRIMARY KEY,permission_key TEXT);
+ CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);`);
+ x.s.prepare("INSERT INTO access_users VALUES(?,NULL,'active')").run(userId);
+ x.s.prepare("INSERT INTO access_roles VALUES(?,'founder','system','active')").run(roleId);
+ x.s.prepare("INSERT INTO access_role_assignments VALUES(?,?,?,'GLOBAL',NULL,'active','2020-01-01T00:00:00.000Z',NULL)").run(createCanonicalId(),userId,roleId);
+ const actor={actorType:'founder' as const,subject:userId};
+ const call=(method:string,path='learning/missions',body?:unknown,idempotencyKey='ho-create')=>executeFounderRequest({DB:x.db,APP_ENV:'development'} as unknown as Env,{method,path,...(body===undefined?{}:{body}),idempotencyKey},actor);
+ return {...x,userId,roleId,actor,call};
+}
+
+describe('PAP-1206 HO MissionDefinition writer and read-only consumers',()=>{
+ it('uses real Founder dispatch for create, replay, filtered list/get and versioned Archive',async()=>{
+  const x=hoSetup(),created=await x.call('POST','learning/missions',x.mission);
+  expect(created.status).toBe(201);
+  const r=(created.body as {data:{id:string;version:number}}).data;
+  expect(((await x.call('POST','learning/missions',x.mission)).body as {data:{id:string}}).data.id).toBe(r.id);
+  const list=await x.call('GET','learning/missions?search=M-001&level=2&status=ACTIVE');
+  expect((list.body as {data:unknown[]}).data).toHaveLength(1);
+  expect((await x.call('GET',`learning/missions/${r.id}`)).status).toBe(200);
+  const archived=await x.call('PUT',`learning/missions/${r.id}`,{...x.mission,status:'INACTIVE',expectedVersion:1},'archive');
+  expect(archived.status).toBe(200);
+  expect((archived.body as {data:unknown}).data).toMatchObject({id:r.id,version:2,status:'INACTIVE'});
+  expect((await x.call('PUT',`learning/missions/${r.id}`,{...x.mission,expectedVersion:1},'stale')).status).toBe(409);
+  expect((await x.call('DELETE',`learning/missions/${r.id}`)).status).toBe(405);
+  expect(()=>x.s.prepare('DELETE FROM learning_missions WHERE id=?').run(r.id)).toThrow('MISSION_DELETE_NOT_ALLOWED');
+  expect(x.s.prepare('SELECT created_by_user_id,updated_by_user_id FROM learning_missions').get()).toMatchObject({created_by_user_id:x.userId,updated_by_user_id:x.userId});
+  const audit=x.s.prepare('SELECT actor_type,actor_id,action,payload_json FROM audit_events ORDER BY rowid').all();
+  expect(audit).toHaveLength(2);
+  expect(audit[1]).toMatchObject({actor_type:'user',actor_id:x.userId,action:'learning.mission_updated'});
+  expect(JSON.parse(String(audit[1]!.payload_json))).toMatchObject({after:{status:'INACTIVE'}});
+  expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:2});
+ });
+ it('returns 400/404/409 with no invalid writes and preserves soft refs',async()=>{
+  const x=hoSetup();
+  for(const patch of [{code:'?'},{level:0},{plsValue:-1},{paperSize:'A5'},{expectedVersion:0}]){
+   const isVersion='expectedVersion' in patch;
+   const r=await x.call(isVersion?'PUT':'POST',isVersion?`learning/missions/${createCanonicalId()}`:'learning/missions',{...x.mission,...patch},JSON.stringify(patch));
+   expect(r.status).toBe(400);
+  }
+  for(const key of ['', '   '])expect((await x.call('POST','learning/missions',x.mission,key)).status).toBe(400);
+  expect((await x.call('GET',`learning/missions/${createCanonicalId()}`)).status).toBe(404);
+  expect((await x.call('GET','learning/missions/00000000-0000-0000-0000-000000000000')).status).toBe(400);
+  expect((await x.call('POST','learning/missions',{...x.mission,pathKeySnapshot:'missing',prerequisiteCodeSnapshot:'missing'})).status).toBe(201);
+  expect((await x.call('POST','learning/missions',{...x.mission,name:'changed'})).status).toBe(409);
+  expect((await x.call('POST','learning/missions',x.mission,'duplicate')).status).toBe(409);
+  expect(x.s.prepare('SELECT count(*) n FROM learning_missions').get()).toMatchObject({n:1});
+ });
+ it.each([
+  "UPDATE access_users SET status='suspended'",
+  "UPDATE access_roles SET role_key='manager',role_type='custom'",
+  "UPDATE access_roles SET role_key='staff',role_type='custom'",
+  "UPDATE access_roles SET status='archived'",
+  "UPDATE access_role_assignments SET scope_type='CENTER',scope_id='another-center'",
+  "UPDATE access_role_assignments SET status='removed'",
+  "UPDATE access_role_assignments SET effective_until='2020-01-02T00:00:00.000Z'",
+  "UPDATE access_role_assignments SET effective_from='2099-01-01T00:00:00.000Z'",
+ ])('denies current non-Founder/inactive/out-of-scope access: %s',async(sql)=>{
+  const x=hoSetup();
+  // Even an explicit GLOBAL action grant cannot replace protected Founder admission.
+  x.s.exec("INSERT INTO access_permissions VALUES('manage','learning.mission.manage')");
+  x.s.prepare("INSERT INTO access_role_permissions VALUES(?,'manage')").run(x.roleId);
+  x.s.exec(sql);
+  for(const method of ['GET','POST','PUT','DELETE'])expect((await x.call(method,'learning/missions',x.mission)).status).toBe(403);
+  expect(x.s.prepare('SELECT count(*) n FROM learning_missions').get()).toMatchObject({n:0});
+  expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:0});
+ });
+ it('denies all BO writes even with catalog manage and retains authorized BO/TOS reads',async()=>{
+  const x=hoSetup();await x.call('POST','learning/missions',x.mission);
+  const principal={userId:x.userId,staffMemberId:null};
+  const calls:string[]=[];
+  const access={authorizeSurface:async()=>{},authorize:(_p:unknown,key:string)=>{calls.push(key);return Promise.resolve();}};
+  for(const method of ['POST','PUT','PATCH','DELETE']){
+   await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method,path:'learning/missions',body:x.mission})).rejects.toMatchObject({httpStatus:403});
+  }
+  const bo=await dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions'});
+  const tos=await dispatchTosMissionRead({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions'});
+  expect(bo?.status).toBe(200);expect(tos?.status).toBe(200);
+  expect(calls).toEqual(['catalog.learning.view','catalog.learning.view']);
+  expect(getPermissionDefinition('learning.mission.manage')?.allowedScopes).toEqual(['GLOBAL']);
+  expect(getPermissionDefinition('catalog.learning.manage')?.allowedScopes).toEqual(['GLOBAL','CENTER','PATH']);
+ });
+ it('enforces the registered GLOBAL action permission independently of surface and other catalog grants',()=>{
+  const principal={userId:createCanonicalId<'access_user'>(),staffMemberId:null,externalProvider:'local_password' as const,externalSubject:'test',email:'test@example.invalid'};
+  const grant={roleId:createCanonicalId<'access_role'>(),roleKey:'custom',roleType:'custom' as const,scopeType:'GLOBAL' as const,scopeId:null,permissionKey:'learning.mission.manage',surfaceApplicability:'BO' as const,contextualPolicy:null};
+  expect(evaluateFeatureAuthorization(principal,'learning.mission.manage',{},[]).allowed).toBe(false);
+  expect(evaluateFeatureAuthorization(principal,'learning.mission.manage',{},[{...grant,permissionKey:'catalog.learning.manage'}]).allowed).toBe(false);
+  expect(evaluateFeatureAuthorization(principal,'learning.mission.manage',{},[grant]).allowed).toBe(true);
+  for(const scopeType of ['CENTER','PATH','RUNNING_CLASS'] as const){
+   expect(evaluateFeatureAuthorization(principal,'learning.mission.manage',{},[{...grant,scopeType,scopeId:createCanonicalId()}]).allowed).toBe(false);
+  }
  });
 });
 

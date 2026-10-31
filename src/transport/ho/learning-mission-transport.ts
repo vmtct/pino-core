@@ -1,0 +1,72 @@
+import type {FounderActorContext,RequestContext} from '../../app/request-context';
+import {AccessService} from '../../modules/access-control/application/access-service';
+import type {AccessPrincipal} from '../../modules/access-control/domain/types';
+import {MissionCatalogService} from '../../modules/learning-mission/application/mission-catalog-service';
+import {MissionDefinitionError,type MissionDefinitionInput} from '../../modules/learning-mission/domain/mission-definition';
+import {DomainError} from '../../platform/errors/domain-error';
+import {ErrorCode} from '../../platform/errors/error-codes';
+import {isCanonicalId,parseCanonicalId} from '../../platform/ids/canonical-id';
+import {commandReplayEvidence} from '../command-replay-evidence';
+import type {FounderRequest} from '../founder/founder-transport';
+
+interface Result{status:number;body:{data:unknown}}
+/** PAP-1206: private FounderControlPlane dispatcher; never exposed through BO or public HTTP. */
+export async function dispatchFounderMission(env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext):Promise<Result|null>{
+ const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
+ const path=url.pathname.replace(/^\/+|\/+$/g,'');
+ if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}$/.test(path))return null;
+ // Recheck the live protected role even when called below the RPC boundary.
+ if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)deny();
+ const at=new Date().toISOString();
+ const founder=await env.DB.prepare(`SELECT u.staff_member_id FROM access_users u
+   JOIN access_role_assignments a ON a.user_id=u.id JOIN access_roles r ON r.id=a.role_id
+   WHERE u.id=? AND u.status='active' AND a.status='active' AND r.status='active'
+   AND r.role_key='founder' AND r.role_type='system' AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
+   AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
+   .bind(actor.subject,at,at).first<{staff_member_id:string|null}>();
+ if(!founder)deny();
+ const principal:AccessPrincipal={userId:parseCanonicalId<'access_user'>(actor.subject),
+   staffMemberId:founder.staff_member_id?parseCanonicalId<'staff_member'>(founder.staff_member_id):null,
+   externalProvider:'support',externalSubject:actor.subject,email:actor.email??''};
+ const access=new AccessService(env.DB);
+ const actorContext:RequestContext={...context,actor:{actorType:'user',actorId:principal.userId,subject:actor.subject,...(actor.email?{email:actor.email}:{})}};
+ const method=request.method.toUpperCase();
+ const key=request.idempotencyKey?.trim();
+ const service=new MissionCatalogService(env.DB,{authorize:async(permission,actor)=>{
+   if(actor!==principal.userId)throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
+   await access.authorize(principal,permission==='MANAGE'?'learning.mission.manage':'catalog.learning.view',{});
+ }});
+ const body=typeof request.body==='object'&&request.body&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
+ const segment=path==='learning/missions'?null:path.split('/')[2]!;
+ if(segment&&!isCanonicalId(segment))throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_ID_INVALID',category:'validation',httpStatus:400});
+ const detail=segment?parseCanonicalId<'learning_mission'>(segment):null;
+ try{
+  if(!detail&&method==='GET'){
+   const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
+   return {status:200,body:{data:await service.list(actorContext,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{})})}};
+  }
+  if(detail&&method==='GET'){const value=await service.get(actorContext,detail);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
+  if(!detail&&method==='POST'){
+   const proof=await commandReplayEvidence({method,path,idempotencyKey:key?principal.userId+':'+key:undefined,body});
+   return {status:201,body:{data:await service.create(actorContext,{...body as unknown as MissionDefinitionInput,...proof})}};
+  }
+  if(detail&&method==='PUT'){
+   const proof=await commandReplayEvidence({method,path,idempotencyKey:key?principal.userId+':'+key:undefined,body});
+   const expectedVersion=body.expectedVersion;
+   if(!Number.isSafeInteger(expectedVersion)||Number(expectedVersion)<1)throw new MissionDefinitionError('MISSION_VERSION_INVALID');
+   return {status:200,body:{data:await service.update(actorContext,detail,{...body as unknown as MissionDefinitionInput,...proof,expectedVersion:Number(expectedVersion)})}};
+  }
+  throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
+ }catch(error){
+  if(!(error instanceof MissionDefinitionError))throw error;
+  const conflict=['MISSION_CODE_DUPLICATE','MISSION_VERSION_CONFLICT','MISSION_REPLAY_MISSING'].includes(error.code);
+  const notFound=error.code==='MISSION_NOT_FOUND';
+  const accessDenied=['MISSION_ACTOR_REQUIRED','MISSION_ACTOR_MISMATCH'].includes(error.code);
+  const wrongMethod=error.code==='MISSION_METHOD_NOT_ALLOWED';
+  throw new DomainError({code:accessDenied?ErrorCode.AccessPermissionDenied:notFound?ErrorCode.NotFound:wrongMethod?ErrorCode.MethodNotAllowed:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
+    message:error.code,category:accessDenied?'forbidden':notFound?'not_found':conflict?'conflict':'validation',
+    httpStatus:accessDenied?403:notFound?404:wrongMethod?405:conflict?409:400,cause:error});
+ }
+}
+
+function deny():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:'Mission definitions require an active GLOBAL Founder',category:'forbidden',httpStatus:403});}
