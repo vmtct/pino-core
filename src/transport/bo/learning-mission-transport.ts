@@ -18,9 +18,19 @@ export async function dispatchLearningMissionTransport(env:Env,context:RequestCo
  if(method!=='GET')throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:'BO Mission catalog is read-only',category:'forbidden',httpStatus:403});
  const service=new MissionCatalogService(env.DB,{authorize:async(permission,actor)=>{
    if(actor!==principal.userId)throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
-   await access.authorizeSurface(principal,'BO',{});
+   // PAP-1267 / Epic PAP-1188: a Center-scoped BO Manager may read the
+   // GLOBAL Mission catalog *for assignment selection*, without gaining
+   // GLOBAL curriculum/catalog read or MissionDefinition write authority.
+   await access.authorizeSurfaceEntry(principal,'BO');
    if(permission!=='READ')throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
-   await access.authorize(principal,'catalog.learning.view',{});
+   try{
+     await access.authorize(principal,'catalog.learning.view',{});
+   }catch(error){
+     if(!(error instanceof DomainError)||error.code!==ErrorCode.AccessPermissionDenied)throw error;
+     // Both the actual BO entry Center and Assignment view Center must overlap.
+     // No caller-controlled Center and no privilege escalation to catalog edit.
+     await access.getAuthorizedBoFeatureCenterScope(principal,'student.mission_assignment.view');
+   }
  }});
  const detail=path==='learning/missions'?null:parseCanonicalId<'learning_mission'>(path.split('/')[2]!);
  try{
