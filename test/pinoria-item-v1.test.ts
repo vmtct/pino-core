@@ -66,6 +66,39 @@ describe("PNR-ITEM/V1",()=>{
     const replay=await call(founder,{method:"POST",path:`pinoria/items/${id}/publish`,idempotencyKey:"pap1196-republish",body:{expectedRevision:3}});
     expect(replay.status).toBe(200);
   });
+  it("PAP-1226 Variant uses real HO transport with draft/published CAS, cycle denial and explicit clear",async()=>{
+    const upload=async(label:string)=>{
+      const response=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1226-upload-"+label,body:{fileName:label+".png",mimeType:"image/png",bytes:png}});
+      expect(response.status).toBe(201);return (response.body as {data:unknown}).data;
+    };
+    const make=async(label:string,asset:unknown)=>{
+      const body={key:"pap1226-"+label,displayName:"S2 "+label,type:"WEARABLE",slot:"HAIR",asset,positionX:0,positionY:0,scale:1,rotationDegrees:null};
+      const response=await call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap1226-create-"+label,body});
+      expect(response.status).toBe(201);
+      const id=(response.body as {data:{id:string}}).data.id;
+      const published=await call(founder,{method:"POST",path:"pinoria/items/"+id+"/publish",idempotencyKey:"pap1226-publish-"+label,body:{expectedRevision:1}});
+      expect(published.status).toBe(200);
+      return{id,body};
+    };
+    const root=await make("root",await upload("root"));
+    const child=await make("child",await upload("child"));
+    const staged=await call(founder,{method:"PATCH",path:"pinoria/items/"+child.id,idempotencyKey:"pap1226-link",body:{...child.body,expectedRevision:2,variantOfItemId:root.id}});
+    expect(staged).toMatchObject({status:200,body:{data:{revision:3,status:"PUBLISHED",variantOfItemId:null,pendingDraft:{variantOfItemId:root.id}}}});
+    const visible=await call(founder,{method:"GET",path:"pinoria/items/"+child.id});
+    expect(visible).toMatchObject({status:200,body:{data:{variantOfItemId:null,pendingDraft:{variantOfItemId:root.id}}}});
+    const commit=await call(founder,{method:"POST",path:"pinoria/items/"+child.id+"/publish",idempotencyKey:"pap1226-publish-link",body:{expectedRevision:3}});
+    expect(commit).toMatchObject({status:200,body:{data:{revision:4,variantOfItemId:root.id}}});
+    const loop=await call(founder,{method:"PATCH",path:"pinoria/items/"+root.id,idempotencyKey:"pap1226-cycle",body:{...root.body,expectedRevision:2,variantOfItemId:child.id}});
+    expect(loop.status).toBe(409);
+    const invalid=await call(founder,{method:"PATCH",path:"pinoria/items/"+child.id,idempotencyKey:"pap1226-missing",body:{...child.body,expectedRevision:4,variantOfItemId:createCanonicalId<"pinoria_item">()}});
+    expect(invalid.status).toBe(400);
+    const cleared=await call(founder,{method:"PATCH",path:"pinoria/items/"+child.id,idempotencyKey:"pap1226-clear",body:{...child.body,expectedRevision:4,variantOfItemId:null}});
+    expect(cleared).toMatchObject({status:200,body:{data:{revision:5,variantOfItemId:root.id,pendingDraft:{variantOfItemId:null}}}});
+    const final=await call(founder,{method:"POST",path:"pinoria/items/"+child.id+"/publish",idempotencyKey:"pap1226-publish-clear",body:{expectedRevision:5}});
+    expect(final).toMatchObject({status:200,body:{data:{revision:6,variantOfItemId:null}}});
+    const row=await db.prepare("SELECT variant_of_item_id,revision FROM pinoria_items WHERE id=?").bind(child.id).first<{variant_of_item_id:string|null;revision:number}>();
+    expect(row).toMatchObject({variant_of_item_id:null,revision:6});
+  });
   it("refuses publication when an uploaded R2 asset has disappeared",async()=>{
     const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1119-upload-removed",body:{fileName:"removed.png",mimeType:"image/png",bytes:png}});
     expect(upload.status).toBe(201);
@@ -78,7 +111,7 @@ describe("PNR-ITEM/V1",()=>{
     expect(denied.status).toBe(400);
     expect((await call(founder,{method:"GET",path:"pinoria/items/"+item.id})).body).toMatchObject({data:{status:"DRAFT",revision:1}});
   });
-  it("namespaces upload idempotency by authenticated actor",async()=>{
+  it("PAP-1057 denies non-Founder HO even with Item manage/view grants",async()=>{
     const userId=createCanonicalId<"access_user">(),email="pap1119-actor-"+userId.slice(-8)+"@pino.invalid",at=new Date().toISOString();
     await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
     const access=new AccessService(db);
@@ -86,8 +119,10 @@ describe("PNR-ITEM/V1",()=>{
     await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
     const request={method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1119-shared-upload-key",body:{fileName:"same.png",mimeType:"image/png",bytes:png}};
     const first=await call(founder,request),second=await call(principal(userId,email),request);
-    expect(first.status).toBe(201);expect(second.status).toBe(201);
-    expect((first.body as {data:{key:string}}).data.key).not.toBe((second.body as {data:{key:string}}).data.key);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(403);
+    expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items"})).status).toBe(403);
+    expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items/"+createCanonicalId<"pinoria_item">()})).status).toBe(403);
   });
   it("denies BO entry-only users and rejects invalid asset provenance",async()=>{
     const userId=createCanonicalId<"access_user">(),email=`pap1119-denied-${userId.slice(-8)}@pino.invalid`,at=new Date().toISOString();

@@ -57,6 +57,14 @@ export class AccessService {
     if (linkedStaffMemberId !== principal.staffMemberId) principalUnknown();
     return principal;
   }
+  /** PAP-1057: HO is a Founder-only surface, independent of feature grants. */
+  async authorizeFounderHo(principal: AccessPrincipal): Promise<void> {
+    await this.validatePrincipal(principal);
+    if (!(await this.isFounder(principal))) {
+      throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "HO requires an active Founder identity", category: "forbidden", httpStatus: 403 });
+    }
+  }
+
   async authorizeSurface(
     principal: AccessPrincipal,
     surface: TeamSurface,

@@ -2,6 +2,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { PinoriaItemService, type CommandEvidence, type PinoriaItemInput } from "../../modules/pinoria/application/pinoria-item-service";
+import { PinoriaSetService, type PinoriaSetInput } from "../../modules/pinoria/application/pinoria-set-service";
 import { R2MediaStorage } from "../../modules/media/infrastructure/r2/r2-media-storage";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -16,21 +17,25 @@ const MAX_UPLOAD_BYTES=10*1024*1024;
 export async function dispatchPinoriaItemTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const path=request.path.replace(/^\/+|\/+$/g,"");if(!path.startsWith("pinoria/items"))return null;
   if(principal.externalProvider!=="local_password")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Pinoria Item V1 requires a canonical authenticated HO session",category:"forbidden",httpStatus:403});
-  const method=request.method.toUpperCase(),body=method==="GET"?{}:objectBody(request.body),service=new PinoriaItemService(env.DB);
+  await access.authorizeFounderHo(principal);
+  const method=request.method.toUpperCase(),body=method==="GET"?{}:objectBody(request.body),service=new PinoriaItemService(env.DB),sets=new PinoriaSetService(env.DB,env.MEDIA);
   if(path==="pinoria/items/uploads"&&method==="POST"){
     await authorize(access,principal,"pinoria.item.manage");return upload(env,principal,request,body);
   }
   if(path==="pinoria/items"&&method==="GET"){await authorize(access,principal,"pinoria.item.view");return ok(await service.list());}
   if(path==="pinoria/items"&&method==="POST"){
-    await authorize(access,principal,"pinoria.item.manage");const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);
+    await authorize(access,principal,"pinoria.item.manage");
+    if(body.type==="SET")return created(await sets.create(context,principal.userId,await evidence(request,"CREATE",body,principal.userId),setInput(body)));
+    const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);
     return created(await service.create(context,principal.userId,await evidence(request,"CREATE",body,principal.userId),input));
   }
   const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish|media|draft-media))?$/.exec(path);if(!match)return null;
   const id=canonical<"pinoria_item">(match[1]!);
-  if(method==="GET"&&!match[2]){await authorize(access,principal,"pinoria.item.view");return ok(await service.get(id));}
+  if(method==="GET"&&!match[2]){await authorize(access,principal,"pinoria.item.view");const item=await service.get(id);return ok(item.type==="SET"?await sets.get(id):item);}
   if(method==="GET"&&(match[2]==="media"||match[2]==="draft-media")){
     await authorize(access,principal,"pinoria.item.view");
     const item=await service.get(id);
+    if(item.type==="SET")throw new DomainError({code:ErrorCode.NotFound,message:"SET owns no media asset",category:"not_found",httpStatus:404});
     const asset=match[2]==="draft-media"?item.pendingDraft?.asset:item.asset;
     if(!asset)throw new DomainError({code:ErrorCode.NotFound,message:"Item draft media not found",category:"not_found",httpStatus:404});
     const object=await env.MEDIA.get(asset.key);
@@ -42,8 +47,20 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
     let binary="";for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
     return ok({mimeType:asset.mimeType,byteSize:bytes.length,bytesBase64:btoa(binary)});
   }
-  if(method==="PATCH"&&!match[2]){await authorize(access,principal,"pinoria.item.manage");const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);return ok(await service.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),input));}
-  if(method==="POST"&&(match[2]==="publish"||match[2]==="unpublish")){await authorize(access,principal,"pinoria.item.manage");if(match[2]==="publish"){const current=await service.get(id);await requireOwnedUpload(env.MEDIA,current.pendingDraft?.asset??current.asset);}return ok(await service.transition(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,match[2].toUpperCase(),body,principal.userId),match[2]==="publish"?"PUBLISH":"UNPUBLISH"));}
+  if(method==="PATCH"&&!match[2]){
+    await authorize(access,principal,"pinoria.item.manage");const current=await service.get(id);
+    if(current.type==="SET")return ok(await sets.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),setInput(body)));
+    const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);
+    return ok(await service.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),input));
+  }
+  if(method==="POST"&&(match[2]==="publish"||match[2]==="unpublish")){
+    await authorize(access,principal,"pinoria.item.manage");const current=await service.get(id);
+    const action=match[2]==="publish"?"PUBLISH" as const:"UNPUBLISH" as const;
+    const proof=await evidence(request,action,body,principal.userId),revision=positive(body.expectedRevision);
+    if(current.type==="SET")return ok(await sets.transition(context,principal.userId,id,revision,proof,action));
+    if(action==="PUBLISH"){const asset=current.pendingDraft?.asset??current.asset;if(!asset)invalid("Item asset missing");await requireOwnedUpload(env.MEDIA,asset);}
+    return ok(await service.transition(context,principal.userId,id,revision,proof,action));
+  }
   return null;
 }
 async function upload(env:Env,principal:AccessPrincipal,request:BoAccessRequest,body:Record<string,unknown>):Promise<Result>{
@@ -56,7 +73,13 @@ async function upload(env:Env,principal:AccessPrincipal,request:BoAccessRequest,
 }
 async function requireOwnedUpload(bucket:R2Bucket,asset:PinoriaItemInput["asset"]){const item=await new R2MediaStorage(bucket).head(asset.key);if(!item||item.mimeType!==asset.mimeType||item.byteSize!==asset.byteSize||item.customMetadata.source!=="PNR-ITEM/V1"||item.customMetadata.contentSha256!==asset.sha256)invalid("Item asset must reference a validated PNR-ITEM/V1 upload");}
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission){await access.authorize(principal,permission,{});}
-function itemInput(body:Record<string,unknown>):PinoriaItemInput{const asset=objectBody(body.asset);return{key:string(body.key),displayName:string(body.displayName),type:itemType(body.type),slot:itemSlot(body.slot),asset:{key:string(asset.key),mimeType:mime(asset.mimeType),byteSize:positive(asset.byteSize),sha256:string(asset.sha256)},positionX:number(body.positionX),positionY:number(body.positionY),scale:number(body.scale),rotationDegrees:body.rotationDegrees===null||body.rotationDegrees===undefined?null:number(body.rotationDegrees)};}
+function itemInput(body:Record<string,unknown>):PinoriaItemInput{const asset=objectBody(body.asset);return{key:string(body.key),displayName:string(body.displayName),type:itemType(body.type),slot:itemSlot(body.slot),asset:{key:string(asset.key),mimeType:mime(asset.mimeType),byteSize:positive(asset.byteSize),sha256:string(asset.sha256)},positionX:number(body.positionX),positionY:number(body.positionY),scale:number(body.scale),rotationDegrees:body.rotationDegrees===null||body.rotationDegrees===undefined?null:number(body.rotationDegrees),...(body.variantOfItemId===undefined?{}:{variantOfItemId:body.variantOfItemId===null?null:canonical<"pinoria_item">(string(body.variantOfItemId))})};}
+function setInput(body:Record<string,unknown>):PinoriaSetInput{
+  if(body.type!=="SET"||typeof body.starterEligible!=="boolean"||!Array.isArray(body.memberItemIds))invalid("Invalid SET input");
+  return {type:"SET",key:string(body.key),displayName:string(body.displayName),starterEligible:body.starterEligible,
+    memberItemIds:body.memberItemIds.map((v:unknown)=>canonical<"pinoria_item">(string(v))),
+    ...(body.variantOfItemId===undefined?{}:{variantOfItemId:body.variantOfItemId===null?null:canonical<"pinoria_item">(string(body.variantOfItemId))})};
+}
 async function evidence(request:BoAccessRequest,scope:string,body:unknown,actorUserId:string):Promise<CommandEvidence>{const key=requiredKey(request);return{idempotencyKeyHash:await sha256(`${actorUserId}\n${key}`),requestFingerprint:await sha256(JSON.stringify({scope,method:request.method.toUpperCase(),path:request.path,body}))};}
 function requiredKey(request:BoAccessRequest){const key=request.idempotencyKey?.trim();if(!key||key.length>160)invalid("Idempotency-Key is required");return key;}
 function result(stored:{objectKey:string;byteSize:number},mimeType:"image/png"|"image/webp",sha256:string){return{key:stored.objectKey,mimeType,byteSize:stored.byteSize,sha256};}
