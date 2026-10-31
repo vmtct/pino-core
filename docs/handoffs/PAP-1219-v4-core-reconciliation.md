@@ -4,7 +4,7 @@ Canonical Epic: PAP-727 v4. Implementation Task: PAP-1219. Related original Core
 ## Safe branch provenance
 - Core main was f40a51d6223fd407006a7f0649050b2fe2b45a92 at discovery.
 - New isolated i5 worktree branch gpt/pap1219-diary-primitive-v4 sourced from dev/pap724-v18b-core-main-20261020 at 463b38e5 and merged with current main; did not mutate source author worktrees.
-- The Diary migration filenames were renumbered from historic 0142/0143 to 0150_learning_path_diaries_v18b.sql / 0151_learning_path_diary_private_evidence.sql to avoid collision with live main migration 0142_student_center_affiliations.sql, 0143_optional_staff_registration_pii.sql and 0149_student_mission_assignments.sql; schema epoch raised to 94 (main epoch 92 after PAP-1208). Any future merge MUST recheck current main's ledger and migration ordering. No remote D1 mutation.
+- Migration ledger reconciled 2026-10-31 against PAP-1230: canonical main now has 0150_open_studio_parent_center_proofs.sql (schema epoch 93); this unmerged Diary branch preserves that file and renumbers its own parent/evidence migrations to 0151_learning_path_diaries_v18b.sql and 0152_learning_path_diary_private_evidence.sql, targeting additive schema epoch 95. Earlier Diary numbering 0150/0151 and main epoch 92/branch 94 are historical only. Validate the current main D1 ledger again before any protected Staging deployment; no remote D1 mutation.
 - TOS transport conflict resolved by retaining both authorized Diary dispatch and the main branch Open Studio support-session and walk-in handling.
 
 ## New bounded Core behavior

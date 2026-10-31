@@ -15,7 +15,7 @@ const principal={userId:'018dfafb-8840-7a22-a95f-785cc68d4f05',
  externalSubject:'founder-test',email:'founder@example.invalid',staffMemberId:null};
 function fixture(){
  const s=new DatabaseSync(':memory:');
- s.exec(readFileSync(new URL('../migrations/0150_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
+ s.exec(readFileSync(new URL('../migrations/0151_learning_path_diaries_v18b.sql',import.meta.url),'utf8'));
  const insert=s.prepare('INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)');
  insert.run(diaryA,centerA,'studentA','class:2026-10-30','ART','2026-10-30T09:00:00Z',principal.userId,'2026-10-30T09:00:00Z','2026-10-30T09:00:00Z');
  insert.run(diaryB,centerB,'studentB','class:2026-10-29','MUSIC','2026-10-29T09:00:00Z',principal.userId,'2026-10-29T09:00:00Z','2026-10-29T09:00:00Z');
