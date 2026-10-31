@@ -43,6 +43,9 @@ test('register, readback, idempotency, scoped center, audited receipt',async()=>
  const x=setup(),req=x.registration();
  const a=await x.svc.register(x.ctx,req);
  assert.equal(a.status,'REGISTERED');assert.equal(a.version,1);
+ assert.equal(a.centerId,'center-01');assert.equal(a.registeredAt,'2026-10-20T05:00:00.000Z');
+ assert.equal(a.registeredByUserId,'teacher-01');assert.equal(a.runningClassId,null);
+ assert.equal(a.closedAt,null);assert.equal(a.closedByUserId,null);
  assert.equal(a.missions.length,1);assert.equal(a.missions[0].completed,null);
  assert.equal((await x.svc.register(x.ctx,req)).id,a.id);
  assert.equal((await x.svc.get(x.ctx,a.id,'wrong-center')),null);
@@ -59,9 +62,13 @@ test('PAP-1219 observation-only Diary can register, save and close without Missi
  const saved=await x.svc.saveDraft(x.ctx,registered.id,'center-01',
   {...x.key(),expectedVersion:1,outcomes:{},notes:'Observed practice today'});
  assert.equal(saved.notes,'Observed practice today');
+ assert.equal(saved.draftSavedAt,'2026-10-20T05:00:00.000Z');
+ assert.equal(saved.draftSavedByUserId,'teacher-01');
  const closed=await x.svc.close(x.ctx,registered.id,'center-01',
   {...x.key(),expectedVersion:saved.version,interest:3,notes:'Observed practice today'});
  assert.equal(closed.status,'CLOSED');
+ assert.equal(closed.closedAt,'2026-10-20T05:00:00.000Z');
+ assert.equal(closed.closedByUserId,'teacher-01');
  assert.equal(closed.id,registered.id);
  assert.equal(x.count('learning_path_diaries'),1);
  assert.equal(x.count('learning_path_diary_missions'),0);
@@ -89,7 +96,9 @@ test('Close does not require private evidence when Diary note and other fields a
  const draft=await x.svc.saveDraft(x.ctx,a.id,'center-01',{...x.key(),expectedVersion:1,outcomes:{[a.missions[0].id]:false}});
  const req={...x.key(),expectedVersion:draft.version,interest:1,notes:'Difficult concept',difficulty:'Needs support'};
  const closed=await x.svc.close(x.ctx,a.id,'center-01',req);
- assert.equal(closed.status,'CLOSED');assert.equal(closed.missions[0].completed,false);
+ assert.equal(closed.status,'CLOSED');
+ assert.equal(closed.closedAt,'2026-10-20T05:00:00.000Z');
+ assert.equal(closed.closedByUserId,'teacher-01');assert.equal(closed.missions[0].completed,false);
  assert.equal((await x.svc.close(x.ctx,a.id,'center-01',req)).id,a.id);
  assert.equal(x.count('audit_events'),3);assert.equal(x.count('command_receipts'),3);
  x.sqlite.close();

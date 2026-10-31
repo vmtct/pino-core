@@ -12,7 +12,7 @@ import {
 interface DiaryRow {
  id:string;center_id:string;student_id:string;teaching_context_key:string;path_key:string;running_class_id:string|null;
  status:'REGISTERED'|'CLOSED';interest:number|null;notes:string|null;difficulty:string|null;
- draft_saved_at:string|null;version:number;
+ draft_saved_at:string|null;draft_saved_by_user_id:string|null;registered_at:string;registered_by_user_id:string;closed_at:string|null;closed_by_user_id:string|null;updated_at:string;version:number;
 }
 interface ChildRow {
  id:string;mission_id:string|null;mission_code_snapshot:string;mission_name_snapshot:string;
@@ -47,6 +47,9 @@ function scopeOf(r:DiaryRow):DiaryScope {
 function mapped(r:DiaryRow,children:ChildRow[]):PathDiary {
  return {id:r.id,studentId:r.student_id,teachingContextKey:r.teaching_context_key,pathKey:r.path_key,
   status:r.status,interest:r.interest,notes:r.notes,difficulty:r.difficulty,
+  centerId:r.center_id,runningClassId:r.running_class_id,registeredAt:r.registered_at,registeredByUserId:r.registered_by_user_id,
+  draftSavedAt:r.draft_saved_at,draftSavedByUserId:r.draft_saved_by_user_id,
+  closedAt:r.closed_at,closedByUserId:r.closed_by_user_id,updatedAt:r.updated_at,
   draftSavedVersion:r.draft_saved_at?r.version:null,version:r.version,
   missions:children.map(c=>({id:c.id,missionId:c.mission_id,code:c.mission_code_snapshot,name:c.mission_name_snapshot,
    completed:c.completed===null?null:c.completed===1,outcomeSavedVersion:c.outcome_saved_at?r.version:null}))};

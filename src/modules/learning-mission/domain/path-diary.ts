@@ -24,6 +24,16 @@ export interface PathDiary {
   interest: number | null;
   notes: string | null;
   difficulty: string | null;
+  /** Persisted server-side origin/audit fields. Present on Core readback; pure domain drafts may omit them. */
+  centerId?: string;
+  runningClassId?: string | null;
+  registeredAt?: string;
+  registeredByUserId?: string;
+  draftSavedAt?: string | null;
+  draftSavedByUserId?: string | null;
+  closedAt?: string | null;
+  closedByUserId?: string | null;
+  updatedAt?: string;
   draftSavedVersion: number | null;
   version: number;
 }
