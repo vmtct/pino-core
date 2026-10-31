@@ -186,3 +186,34 @@ test("PAP-1227 after mode succeeds on full prefix including 0149", () => {
   const sources={...assignmentPrior,[assignmentMigrationName]:assignmentMigrationSql};
   assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
 });
+
+ // PAP-1236: exact 0150 admission after read-only Staging D1 clone rehearsal.
+ // Previous 0149 ledger, SQL bytes and pending position must all match.
+ const parentProofName="0150_open_studio_parent_center_proofs.sql";
+ const parentProofSql=readFileSync(new URL("../migrations/"+parentProofName,import.meta.url),"utf8");
+ const parentProofPrior={...files,"0149_student_mission_assignments.sql":"CREATE TABLE prior_mission(id TEXT PRIMARY KEY);"};
+ const parentProofLedger=Object.keys(parentProofPrior);
+ test("PAP-1236 admits only exact 0150 after Staging ledger 0149",()=>{
+  const v=run({...parentProofPrior,[parentProofName]:parentProofSql},parentProofLedger);
+  assert.deepEqual(v.pending,[parentProofName]);
+  assert.equal(v.result,"PASS");
+ });
+ test("PAP-1236 rejects 0150 byte drift, even comment changes",()=>{
+  assert.throws(()=>run({...parentProofPrior,[parentProofName]:parentProofSql+"\n-- unreviewed drift"},parentProofLedger),/requires explicit migration admission/);
+ });
+ test("PAP-1236 refuses 0150 if immediately preceding ledger is not 0149",()=>{
+  const wrong={...files,"0148_pinoria_items_v1.sql":"CREATE TABLE prior(id TEXT);"};
+  assert.throws(()=>run({...wrong,[parentProofName]:parentProofSql},Object.keys(wrong)),/requires explicit migration admission/);
+ });
+ test("PAP-1236 refuses renamed copy of exact 0150",()=>{
+  assert.throws(()=>run({...parentProofPrior,"0150_renamed.sql":parentProofSql},parentProofLedger),/requires explicit migration admission/);
+ });
+ test("PAP-1236 does not admit unrelated structural or destructive migration",()=>{
+  const source={...parentProofPrior,[parentProofName]:parentProofSql,"0151_danger.sql":"DROP TABLE parent_users;"};
+  assert.throws(()=>run(source,parentProofLedger),/requires explicit migration admission/);
+ });
+ test("PAP-1236 after mode requires 0150 applied and accepts exact completed prefix",()=>{
+  const sources={...parentProofPrior,[parentProofName]:parentProofSql};
+  assert.throws(()=>run(sources,parentProofLedger,"after"),/not all migrations applied/);
+  assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
+ });
