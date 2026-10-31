@@ -14,6 +14,11 @@ export type WalkinPassRow = {
   student_id:string|null;child_source:"LINKED"|"MANUAL"|null;child_name:string|null;version:number;
 };
 export type WalkinStudent = {id:string;name:string};
+export type ParentCenterProof = {
+ id:string;parent_user_id:string;center_id:string;verified_contact_id:string;
+ method:"VERIFIED_CONTACT_ONSITE";verified_by_user_id:string;verified_at:string;
+ request_id:string;revoked_at:string|null;revoked_by_user_id:string|null;version:number;
+};
 const PATHS = new Set<WalkinPath>(["AC","LPP","LPA","PH"]);
 const fail=(message:string,status:400|403|404|409):never=>{
   throw new DomainError({code:status===409?ErrorCode.Conflict:status===404?ErrorCode.NotFound:status===403?ErrorCode.AccessPermissionDenied:ErrorCode.InvalidInput,
@@ -29,6 +34,78 @@ const code=():string=>{
 };
 export class OpenStudioWalkinPassService {
  constructor(private readonly db:D1Database){}
+ /** A Center operator must verify an existing, verified Parent contact on site.
+  * This is an independent Center proof, never a fabricated guardian/Student record. */
+ async verifyParentCenter(input:{
+  parentId:string;centerId:string;contactIdentifierId:string;actorId:string;
+  requestId:string;confirmedContact:boolean;
+ },now=new Date().toISOString()){
+  if(input.confirmedContact!==true)fail("Holder contact confirmation is required",400);
+  const previous=await this.db.prepare("SELECT * FROM open_studio_parent_center_proofs WHERE request_id=?")
+   .bind(input.requestId).first<ParentCenterProof>();
+  if(previous){
+   if(previous.parent_user_id!==input.parentId||previous.center_id!==input.centerId||
+      previous.verified_contact_id!==input.contactIdentifierId||
+      previous.verified_by_user_id!==input.actorId)fail("Onboarding request replay differs",409);
+   return previous;
+  }
+  const valid=await this.db.prepare(
+   "SELECT c.id FROM parent_contact_identifiers c JOIN parent_users p ON p.id=c.parent_user_id "+
+   "WHERE c.id=? AND c.parent_user_id=? AND p.status='ACTIVE' AND c.verified_at IS NOT NULL "+
+   "AND c.verified_at<=? AND c.retired_at IS NULL")
+   .bind(input.contactIdentifierId,input.parentId,now).first<{id:string}>();
+  if(!valid)fail("Parent contact must already be verified and active",403);
+  const id=createCanonicalId<"parent_center_proof">();
+  try{
+   await this.db.batch([
+    this.db.prepare("INSERT INTO open_studio_parent_center_proofs "+
+     "(id,parent_user_id,center_id,verified_contact_id,method,verified_by_user_id,verified_at,request_id) "+
+     "VALUES(?,?,?,?,'VERIFIED_CONTACT_ONSITE',?,?,?)")
+     .bind(id,input.parentId,input.centerId,input.contactIdentifierId,input.actorId,now,input.requestId),
+    this.db.prepare("INSERT INTO open_studio_parent_center_proof_events "+
+     "(id,proof_id,action,actor_user_id,at) VALUES(?,?,'VERIFIED',?,?)")
+     .bind(createCanonicalId<"parent_center_proof_event">(),id,input.actorId,now)
+   ]);
+  }catch(error){
+   const replay=await this.db.prepare("SELECT * FROM open_studio_parent_center_proofs WHERE request_id=?")
+    .bind(input.requestId).first<ParentCenterProof>();
+   if(replay&&replay.parent_user_id===input.parentId&&replay.center_id===input.centerId&&
+      replay.verified_contact_id===input.contactIdentifierId&&replay.verified_by_user_id===input.actorId)return replay;
+   if(/UNIQUE constraint failed|OS_PARENT_|constraint failed/i.test(String(error)))
+    fail("Parent Center verification conflicts with existing proof",409);
+   throw error;
+  }
+  return this.db.prepare("SELECT * FROM open_studio_parent_center_proofs WHERE id=?").bind(id).first<ParentCenterProof>();
+ }
+ async hasParentCenterProof(parentId:string,centerId:string,now=new Date().toISOString()){
+  const row=await this.db.prepare(
+   "SELECT p.id FROM open_studio_parent_center_proofs p "+
+   "JOIN parent_contact_identifiers c ON c.id=p.verified_contact_id "+
+   "JOIN parent_users u ON u.id=p.parent_user_id "+
+   "WHERE p.parent_user_id=? AND p.center_id=? AND p.revoked_at IS NULL "+
+   "AND p.verified_at<=? AND u.status='ACTIVE' AND c.parent_user_id=p.parent_user_id "+
+   "AND c.verified_at IS NOT NULL AND c.verified_at<=? AND c.retired_at IS NULL LIMIT 1")
+   .bind(parentId,centerId,now,now).first<{id:string}>();
+  return Boolean(row);
+ }
+ async revokeParentCenter(input:{proofId:string;centerId:string;actorId:string},now=new Date().toISOString()){
+  const proof=await this.db.prepare(
+   "SELECT * FROM open_studio_parent_center_proofs WHERE id=? AND center_id=? AND revoked_at IS NULL")
+   .bind(input.proofId,input.centerId).first<ParentCenterProof>();
+  if(!proof)fail("Parent Center proof is unavailable in this Center",404);
+  const results=await this.db.batch([
+   this.db.prepare("UPDATE open_studio_parent_center_proofs SET revoked_at=?,revoked_by_user_id=?,version=version+1 "+
+    "WHERE id=? AND center_id=? AND revoked_at IS NULL")
+    .bind(now,input.actorId,input.proofId,input.centerId),
+   this.db.prepare("INSERT INTO open_studio_parent_center_proof_events "+
+    "(id,proof_id,action,actor_user_id,at) SELECT ?,id,'REVOKED',?,? "+
+    "FROM open_studio_parent_center_proofs WHERE id=? AND center_id=? AND revoked_at=? AND revoked_by_user_id=?")
+    .bind(createCanonicalId<"parent_center_proof_event">(),input.actorId,now,input.proofId,input.centerId,now,input.actorId)
+  ]);
+  if(results[0]?.meta.changes!==1)fail("Parent Center proof was already revoked",409);
+  return this.db.prepare("SELECT * FROM open_studio_parent_center_proofs WHERE id=?")
+   .bind(input.proofId).first<ParentCenterProof>();
+ }
  async createBatch(input:{name:string;quantity:number;actorId:string},now=new Date().toISOString()) {
   const name=str(input.name,90),quantity=input.quantity;
   if(!Number.isInteger(quantity)||quantity<1||quantity>500)fail("Pass quantity must be 1–500",400);
@@ -76,7 +153,8 @@ export class OpenStudioWalkinPassService {
     .bind(input.parentId).first<{id:string}>();
   if(!eligible)fail("Parent is unavailable",404);
   const students=await this.linkedStudents(input,now);
-  if(!students.length)fail("Parent has no authorized linked Student in this Center",403);
+  if(!students.length && !await this.hasParentCenterProof(input.parentId,input.centerId,now))
+   fail("Parent has no verified Center onboarding proof or authorized linked Student",403);
   const available=await this.db.prepare("SELECT id FROM open_studio_walkin_passes WHERE status='AVAILABLE' ORDER BY created_at,code LIMIT 1").first<{id:string}>();
   if(!available)return fail("No unassigned Open Studio Pass remains",409);
   const statements=[
@@ -131,6 +209,8 @@ export class OpenStudioWalkinPassService {
   const lookup=await this.lookup({code:input.code,centerId:input.centerId},now),pass=lookup.pass;
   if(pass.status!=="ASSIGNED")fail("Pass cannot be consumed again",409);
   if(!pass.path_code||!pass.parent_user_id)fail("Pass Path and Parent must be assigned by BO",409);
+  if(!lookup.students.length&&!await this.hasParentCenterProof(pass.parent_user_id!,input.centerId,now))
+   fail("Parent Center proof is no longer active",403);
   const studentId=input.studentId??null;
   let childName:string,source:"LINKED"|"MANUAL";
   if(studentId){
