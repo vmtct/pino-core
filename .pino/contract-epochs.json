@@ -163,7 +163,7 @@
     },
     {
       "id": "auth",
-      "epoch": 59,
+      "epoch": 60,
       "domains": [
         "PLATFORM",
         "TOPPI",
