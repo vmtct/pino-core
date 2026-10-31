@@ -1,0 +1,89 @@
+import {env} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {AccessService} from "../src/modules/access-control/application/access-service";
+import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
+import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
+import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import {DomainError} from "../src/platform/errors/domain-error";
+import {dispatchPinoriaItemTransport} from "../src/transport/ho/pinoria-item-transport";
+import type {BoAccessRequest} from "../src/transport/bo/bo-transport";
+
+const db=env.DB,ctx=()=>createRequestContext("development");
+const png=new Uint8Array([137,80,78,71,13,10,26,10]).buffer;
+let founder:ReturnType<typeof principal>;
+function principal(id:string){return{userId:id as never,staffMemberId:null,
+  externalProvider:"local_password" as const,externalSubject:"local-password:"+id,email:"pap1226-set-founder@pino.invalid"};}
+async function call(request:BoAccessRequest){
+ const context={...ctx(),actor:{actorType:"user" as const,actorId:founder.userId,
+   subject:founder.externalSubject,email:founder.email}};
+ try{
+  const response=await dispatchPinoriaItemTransport(env,context,new AccessService(db),founder,request);
+  return response??{status:404,body:{error:{code:"NOT_FOUND"}}};
+ }catch(e){if(e instanceof DomainError)return{status:e.httpStatus,body:{error:{code:e.code,message:e.message}}};throw e;}
+}
+beforeAll(async()=>{
+ const boot=await ensureFounderBootstrap(db,ctx(),"pap1226-set-founder@pino.invalid");
+ await ensurePermissionRegistry(db,ctx());
+ founder=principal(boot.founderUserId);
+});
+describe("PAP-1226 / PNR-ITEM S2 SET HO transport",()=>{
+ it("creates SET inside canonical Item, enforces published members, retains published projection and CAS",async()=>{
+  const unique=createCanonicalId<"pinoria_item">().slice(-10);
+  const make=async(slot:"HAIR"|"FACE"|"OUTFIT")=>{
+    const upload=await call({method:"POST",path:"pinoria/items/uploads",
+      idempotencyKey:`pap1226-set-upload-${unique}-${slot}`,
+      body:{fileName:slot+".png",mimeType:"image/png",bytes:png}});
+    expect(upload.status).toBe(201);
+    const asset=(upload.body as {data:unknown}).data;
+    const create=await call({method:"POST",path:"pinoria/items",
+      idempotencyKey:`pap1226-set-member-${unique}-${slot}`,
+      body:{key:`pap1226-set-${unique}-${slot.toLowerCase()}`,displayName:`SET ${slot}`,
+        type:"WEARABLE",slot,asset,positionX:0,positionY:0,scale:1,rotationDegrees:null}});
+    expect(create.status).toBe(201);
+    const item=(create.body as {data:{id:string}}).data;
+    const pub=await call({method:"POST",path:`pinoria/items/${item.id}/publish`,
+      idempotencyKey:`pap1226-set-member-publish-${unique}-${slot}`,body:{expectedRevision:1}});
+    expect(pub.status).toBe(200);return item.id;
+  };
+  const ids=[await make("HAIR"),await make("FACE"),await make("OUTFIT")];
+  const shape={type:"SET",key:`pap1226-set-${unique}`,displayName:"S2 Starter",
+    starterEligible:true,memberItemIds:ids};
+  const create={method:"POST",path:"pinoria/items",idempotencyKey:`pap1226-set-create-${unique}`,body:shape};
+  const created=await call(create);expect(created.status).toBe(201);
+  const set=(created.body as {data:{id:string;revision:number;type:string;members:unknown[]}}).data;
+  expect(set).toMatchObject({revision:1,type:"SET",status:"DRAFT"});
+  expect(set.members).toHaveLength(3);
+  const replay=await call(create);expect(replay.status).toBe(201);
+  expect(replay.body).toMatchObject({data:{id:set.id}});
+  const pub=await call({method:"POST",path:`pinoria/items/${set.id}/publish`,
+    idempotencyKey:`pap1226-set-publish-${unique}`,body:{expectedRevision:1}});
+  expect(pub).toMatchObject({status:200,body:{data:{revision:2,status:"PUBLISHED",starterEligible:true}}});
+  const first=(pub.body as {data:{members:{id:string}[]}}).data;
+  expect(first.members.map(x=>x.id)).toEqual(ids);
+  const listed=await call({method:"GET",path:"pinoria/items"});
+  expect((listed.body as {data:{id:string;type:string}[]}).data.find(i=>i.id===set.id)).toMatchObject({type:"SET"});
+
+  const invalid=await call({method:"PATCH",path:`pinoria/items/${set.id}`,
+    idempotencyKey:`pap1226-set-stage-short-${unique}`,body:{...shape,memberItemIds:ids.slice(0,2),expectedRevision:2}});
+  expect(invalid).toMatchObject({status:200,body:{data:{status:"PUBLISHED",revision:3,pendingDraft:{revision:3}}}});
+  const unchanged=await call({method:"GET",path:`pinoria/items/${set.id}`});
+  expect((unchanged.body as {data:{members:{id:string}[]}}).data.members.map(x=>x.id)).toEqual(ids);
+  const denied=await call({method:"POST",path:`pinoria/items/${set.id}/publish`,
+    idempotencyKey:`pap1226-set-bad-publish-${unique}`,body:{expectedRevision:3}});
+  expect(denied.status).toBe(400);
+  expect((await db.prepare("SELECT revision,published_membership_revision FROM pinoria_items WHERE id=?").bind(set.id).first<{revision:number;published_membership_revision:number}>())).toMatchObject({revision:3,published_membership_revision:1});
+  const stage=await call({method:"PATCH",path:`pinoria/items/${set.id}`,
+    idempotencyKey:`pap1226-set-stage-restored-${unique}`,body:{...shape,expectedRevision:3}});
+  expect(stage.status).toBe(200);
+  const repub=await call({method:"POST",path:`pinoria/items/${set.id}/publish`,
+    idempotencyKey:`pap1226-set-republish-${unique}`,body:{expectedRevision:4}});
+  expect(repub).toMatchObject({status:200,body:{data:{revision:5,status:"PUBLISHED"}}});
+  const current=(repub.body as {data:{members:{id:string}[];pendingDraft?:unknown}}).data;
+  expect(current.members.map(x=>x.id)).toEqual(ids);
+  expect(current.pendingDraft).toBeUndefined();
+  const stale=await call({method:"PATCH",path:`pinoria/items/${set.id}`,
+    idempotencyKey:`pap1226-set-stale-${unique}`,body:{...shape,expectedRevision:4}});
+  expect(stale.status).toBe(409);
+ });
+});
