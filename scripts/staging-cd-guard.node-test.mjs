@@ -384,3 +384,35 @@ test("PAP-1226 after mode requires both 0154 and 0155 in actual ledger",()=>{
  assert.throws(()=>run(pinoriaS2Sources,[...pinoriaS2Ledger,pinoriaS2First],"after"),/not all migrations applied/);
  assert.equal(run(pinoriaS2Sources,[...pinoriaS2Ledger,pinoriaS2First,pinoriaS2Second],"after").result,"PASS");
 });
+
+
+// PAP-1268 / PAP-1064: exact-byte 0157 admission after isolated real Staging D1 clone.
+// Retains W3 manual FORCE_LOCKED; guard must not allow generic CREATE TRIGGER.
+const globalWeekName="0157_workforce_global_week_lock.sql";
+const globalWeekSql=readFileSync(new URL("../migrations/"+globalWeekName,import.meta.url),"utf8");
+const globalWeekPrior={...optionalShiftSources};
+const globalWeekLedger=Object.keys(globalWeekPrior);
+const globalWeekSources={...globalWeekPrior,[globalWeekName]:globalWeekSql};
+
+test("PAP-1268 admits only exact 0157 after real Staging head 0156",()=>{
+  const receipt=run(globalWeekSources,globalWeekLedger);
+  assert.deepEqual(receipt.pending,[globalWeekName]);
+  assert.equal(receipt.result,"PASS");
+});
+test("PAP-1268 refuses 0157 while predecessor 0156 is unapplied",()=>{
+  assert.throws(()=>run(globalWeekSources,optionalShiftLedger),/requires explicit migration admission/);
+});
+test("PAP-1268 rejects even comment-only byte drift in 0157",()=>{
+  assert.throws(()=>run({...globalWeekPrior,[globalWeekName]:globalWeekSql+"\n-- extra"},globalWeekLedger),/requires explicit migration admission/);
+});
+test("PAP-1268 rejects renamed 0157 even with identical SQL",()=>{
+  assert.throws(()=>run({...globalWeekPrior,"0157_renamed.sql":globalWeekSql},globalWeekLedger),/requires explicit migration admission/);
+});
+test("PAP-1268 never admits an unrelated structural 0158 via 0157 exception",()=>{
+  const next={...globalWeekSources,"0158_rogue.sql":"CREATE TRIGGER rogue_guard AFTER INSERT ON access_users BEGIN SELECT 1; END;"};
+  assert.throws(()=>run(next,globalWeekLedger),/requires explicit migration admission/);
+});
+test("PAP-1268 requires 0157 actually applied for after receipt",()=>{
+  assert.throws(()=>run(globalWeekSources,globalWeekLedger,"after"),/not all migrations applied/);
+  assert.equal(run(globalWeekSources,[...globalWeekLedger,globalWeekName],"after").result,"PASS");
+});
