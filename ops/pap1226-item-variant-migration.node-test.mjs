@@ -27,7 +27,7 @@ function setup() {
     (id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at)
     VALUES(?, ?, 1,'CREATED', ?, ?, 's2-test', '2026-10-30T00:00:00Z')`)
     .run(id(10), id(1), JSON.stringify({ revision: 1, key: "s2-fixture-1" }), actor);
-  db.exec(sql("0150_pinoria_item_variant_relation.sql"));
+  db.exec(sql("0151_pinoria_item_variant_relation.sql"));
   return db;
 }
 test("PAP-1226 additive Variant migration preserves S1 columns, FK references and revision receipts", () => {
