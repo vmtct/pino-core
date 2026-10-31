@@ -44,7 +44,8 @@ test('guarded in-memory rehearsal can restore S1 records/revisions/FKs and accep
     .replace('asset_mime_type TEXT NOT NULL','asset_mime_type TEXT')
     .replace('asset_byte_size INTEGER NOT NULL','asset_byte_size INTEGER')
     .replace('asset_sha256 TEXT NOT NULL','asset_sha256 TEXT')
-    .replace('REFERENCES pinoria_items(id) ON DELETE RESTRICT','REFERENCES pinoria_items_s2(id) ON DELETE RESTRICT');
+    .replace('REFERENCES pinoria_items(id) ON DELETE RESTRICT','REFERENCES pinoria_items_s2(id) ON DELETE RESTRICT')
+    .replace(/\)\s*$/, ", CHECK((item_type='SET' AND slot IS NULL AND asset_key IS NULL AND asset_mime_type IS NULL AND asset_byte_size IS NULL AND asset_sha256 IS NULL) OR (item_type IN ('WEARABLE','ACCESSORY') AND slot IS NOT NULL AND asset_key IS NOT NULL AND asset_mime_type IS NOT NULL AND asset_byte_size IS NOT NULL AND asset_sha256 IS NOT NULL)))");
    assert.match(ddl,/item_type IN \('WEARABLE','ACCESSORY','SET'\)/);
    db.exec('BEGIN; PRAGMA defer_foreign_keys=ON');
    db.exec('CREATE TEMP TABLE item_backup AS SELECT * FROM pinoria_items');
@@ -72,6 +73,8 @@ test('guarded in-memory rehearsal can restore S1 records/revisions/FKs and accep
      VALUES(?, 's2-set','SET','SET',NULL,'DRAFT',NULL,NULL,NULL,NULL,0,0,1,NULL,1,?,'2026-10-30T00:00:00Z','2026-10-30T00:00:00Z',NULL,NULL,NULL)`);
    put.run(id(3),id(99));
    assert.equal(db.prepare('SELECT asset_key FROM pinoria_items WHERE id=?').get(id(3)).asset_key,null);
+   assert.throws(()=>db.prepare('UPDATE pinoria_items SET asset_key=NULL WHERE id=?').run(id(1)),/CHECK constraint failed/);
+   assert.throws(()=>db.prepare("UPDATE pinoria_items SET slot='HAIR' WHERE id=?").run(id(3)),/CHECK constraint failed/);
    assert.throws(()=>db.prepare('UPDATE pinoria_items SET variant_of_item_id=? WHERE id=?').run(id(2),id(1)),/PINORIA_ITEM_VARIANT_CYCLE/);
  }finally{db.close();}
 });
