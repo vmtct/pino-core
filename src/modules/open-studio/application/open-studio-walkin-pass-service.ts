@@ -209,7 +209,7 @@ export class OpenStudioWalkinPassService {
   const lookup=await this.lookup({code:input.code,centerId:input.centerId},now),pass=lookup.pass;
   if(pass.status!=="ASSIGNED")fail("Pass cannot be consumed again",409);
   if(!pass.path_code||!pass.parent_user_id)fail("Pass Path and Parent must be assigned by BO",409);
-  if(!lookup.students.length&&!await this.hasParentCenterProof(pass.parent_user_id,input.centerId,now))
+  if(!lookup.students.length&&!await this.hasParentCenterProof(pass.parent_user_id!,input.centerId,now))
    fail("Parent Center proof is no longer active",403);
   const studentId=input.studentId??null;
   let childName:string,source:"LINKED"|"MANUAL";
