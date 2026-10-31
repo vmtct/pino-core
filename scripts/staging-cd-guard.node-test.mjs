@@ -142,3 +142,47 @@ test("PAP-1175 rejects renamed copy of exact Item migration",()=>{
   const sources={...itemPrior,"0148_different.sql":itemMigrationSql};
   assert.throws(()=>run(sources,itemLedger),/requires explicit migration admission/);
 });
+
+// PAP-1227: explicit exact-byte 0149 admission after real Staging clone rehearsal.
+// No CREATE TRIGGER broad admission; previous ledger head and bytes are pinned.
+const assignmentMigrationName = "0149_student_mission_assignments.sql";
+const assignmentMigrationSql = readFileSync(
+  new URL("../migrations/" + assignmentMigrationName, import.meta.url), "utf8"
+);
+const assignmentPrior = {
+  ...files,
+  "0148_pinoria_items_v1.sql": "CREATE TABLE preceding_item(id TEXT PRIMARY KEY);"
+};
+const assignmentLedger = Object.keys(assignmentPrior);
+
+test("PAP-1227 admits exact 0149 only after staging head 0148", () => {
+  const result = run({...assignmentPrior, [assignmentMigrationName]:assignmentMigrationSql}, assignmentLedger);
+  assert.deepEqual(result.pending, [assignmentMigrationName]);
+  assert.equal(result.result, "PASS");
+});
+test("PAP-1227 forbids 0149 SQL byte drift including a comment", () => {
+  const sources={...assignmentPrior, [assignmentMigrationName]:assignmentMigrationSql+"\\n-- unapproved drift"};
+  assert.throws(()=>run(sources,assignmentLedger),/requires explicit migration admission/);
+});
+test("PAP-1227 denies 0149 without immediately preceding ledger 0148", () => {
+  const wrong={...files, "0147_open_studio_walkin_passes.sql":"CREATE TABLE older(id TEXT);"};
+  assert.throws(()=>run({...wrong,[assignmentMigrationName]:assignmentMigrationSql},Object.keys(wrong)),
+    /requires explicit migration admission/);
+});
+test("PAP-1227 denies renamed 0149 SQL despite identical bytes", () => {
+  const renamed={...assignmentPrior, "0149_renamed.sql":assignmentMigrationSql};
+  assert.throws(()=>run(renamed,assignmentLedger),/requires explicit migration admission/);
+});
+test("PAP-1227 does not admit unrelated destructive migration after exact 0149", () => {
+  const sources={...assignmentPrior,[assignmentMigrationName]:assignmentMigrationSql,
+    "0150_bad.sql":"DELETE FROM student_profiles;"};
+  assert.throws(()=>run(sources,assignmentLedger),/requires explicit migration admission/);
+});
+test("PAP-1227 rejects after-mode receipt when 0149 is not actually applied", () => {
+  const sources={...assignmentPrior,[assignmentMigrationName]:assignmentMigrationSql};
+  assert.throws(()=>run(sources,assignmentLedger,"after"),/not all migrations applied/);
+});
+test("PAP-1227 after mode succeeds on full prefix including 0149", () => {
+  const sources={...assignmentPrior,[assignmentMigrationName]:assignmentMigrationSql};
+  assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
+});
