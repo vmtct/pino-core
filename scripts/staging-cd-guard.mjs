@@ -43,6 +43,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "c8d4e5257a72343d8e4d69c5f1b3fc2a86e9a0c63b9825d76ded87f49c39e1a0",
     previousHead: "0148_pinoria_items_v1.sql",
   }),
+  // PAP-1236 / PAP-1230: 0150 reviewed on read-only export of Staging D1
+  // at ledger 0149. In-memory clone: FK 0->0, protected counts unchanged,
+  // verified contact/Center proof positive, invalid/revoked/immutable negative.
+  // No raw Staging export kept. Never broaden generic CREATE TRIGGER admission.
+  "0150_open_studio_parent_center_proofs.sql": Object.freeze({
+    sha256: "854e80cd7aab09fd4d089fc9b8f5f95a55fa636a31a08fc9d7829a4d8b624a48",
+    previousHead: "0149_student_mission_assignments.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
