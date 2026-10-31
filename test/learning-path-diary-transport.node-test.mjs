@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {dispatchTosPathDiaryTransport} from '../src/transport/tos/path-diary-transport.ts';
+import {PathDiaryError} from '../src/modules/learning-mission/domain/path-diary.ts';
+const id='018dfafb-8840-7a22-a95f-785cc68d4f01';
+const center='018dfafb-8840-7a22-a95f-785cc68d4f02';
+const path='018dfafb-8840-7a22-a95f-785cc68d4f03';
+const student='018dfafb-8840-7a22-a95f-785cc68d4f04';
+const mission='018dfafb-8840-7a22-a95f-785cc68d4f07';
+const entry='018dfafb-8840-7a22-a95f-785cc68d4f08';
+const source={status:'REGISTERED',id,studentId:student,teachingContextKey:id+':2026-10-20',pathKey:path,missions:[],version:1};
+function harness() {
+ const requests=[];
+ const svc={
+  get:async(...args)=>{requests.push(['get',...args]);return source;},
+  register:async(...args)=>{requests.push(['register',...args]);return source;},
+  saveDraft:async(...args)=>{requests.push(['draft',...args]);return source;},
+  append:async(...args)=>{requests.push(['append',...args]);return source;},
+  close:async(...args)=>{requests.push(['close',...args]);throw new PathDiaryError('PRIVATE_EVIDENCE_REQUIRED');},
+ };
+ const ctx={actor:{actorType:'user',actorId:'staff'},requestId:'req'};
+ const principal={userId:'staff',staffMemberId:'staff-member'};
+ const run=(method,route,body)=>dispatchTosPathDiaryTransport(
+  {},ctx,{},principal,{method,path:route,idempotencyKey:'idem-1',...(body===undefined?{}:{body})},svc
+ );
+ return {run,requests};
+}
+const choice={missionId:mission,code:'ART-01',name:'Drawing'};
+test('POST creates REGISTERED Diary only via Core service, with hashed idempotency',async()=>{
+ const x=harness(),res=await x.run('POST','learning/path-diaries',{centerId:center,studentId:student,runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20'});
+ assert.equal(res.status,201);assert.equal(x.requests[0][0],'register');
+ const input=x.requests[0][2];assert.equal(input.centerId,center);assert.equal(input.pathKey,path);
+ assert.equal(input.mission,undefined);assert.match(input.idempotencyKeyHash,/^[0-9a-f]{64}$/);
+ assert.match(input.requestFingerprint,/^[0-9a-f]{64}$/);
+});
+test('PAP-1219 TOS can register observation-only Diary without selecting Mission',async()=>{
+ const x=harness(),res=await x.run('POST','learning/path-diaries',
+  {centerId:center,studentId:student,runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20'});
+ assert.equal(res.status,201);
+ assert.equal(x.requests[0][0],'register');
+ assert.equal(x.requests[0][2].mission,undefined);
+});
+test('GET resolves Diary scoped to Center; unrelated paths pass through',async()=>{
+ const x=harness(),res=await x.run('GET','learning/path-diaries/'+id+'?centerId='+center);
+ assert.equal(res.status,200);assert.equal(x.requests[0][0],'get');
+ assert.equal(x.requests[0][2],id);assert.equal(x.requests[0][3],center);
+ assert.equal(await x.run('GET','learning/missions'),null);
+});
+test('PAP-1219 notes-only Draft succeeds and rejects legacy child Mission writes',async()=>{
+ const x=harness();
+ const success=await x.run('POST','learning/path-diaries/'+id+'/draft',
+  {centerId:center,expectedVersion:1,notes:'Observed today'});
+ assert.equal(success.status,200);
+ assert.equal(x.requests[0][0],'draft');
+ assert.deepEqual(x.requests[0][4].outcomes,{});
+ assert.equal(x.requests[0][4].notes,'Observed today');
+ await assert.rejects(x.run('POST','learning/path-diaries',
+  {centerId:center,studentId:student,runningClassId:id,pathKey:path,
+   teachingContextKey:id+':2026-10-20',mission:choice}),
+  e=>e.httpStatus===409&&e.message==='DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE');
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/draft',
+  {centerId:center,expectedVersion:2,outcomes:{[entry]:true}}),
+  e=>e.httpStatus===409&&e.message==='DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE');
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/missions',
+  {centerId:center,expectedVersion:2,mission:choice}),
+  e=>e.httpStatus===409&&e.message==='DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE');
+ assert.equal(x.requests.length,1,'rejected commands must never reach Core child writer');
+});
+test('Close rejects unverified proof with HTTP 409; ignores caller photo count',async()=>{
+ const x=harness();
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/close',
+  {centerId:center,expectedVersion:2,interest:3,notes:'Class ended',confirmedEvidenceCount:999}),
+  e=>{assert.equal(e.httpStatus,409);assert.equal(e.message,'PRIVATE_EVIDENCE_REQUIRED');return true;});
+ assert.equal(x.requests[0][4].confirmedEvidenceCount,undefined);
+});
+test('Invalid verb, missing field and invalid completion reject with 400/405',async()=>{
+ const x=harness();
+ await assert.rejects(x.run('DELETE','learning/path-diaries/'+id,{}),e=>e.httpStatus===405);
+ await assert.rejects(x.run('POST','learning/path-diaries',{centerId:center}),e=>e.httpStatus===400);
+ await assert.rejects(x.run('POST','learning/path-diaries/'+id+'/draft',
+  {centerId:center,expectedVersion:1,outcomes:{[entry]:'yes'}}),e=>e.httpStatus===400);
+});
+
+test('TOS private evidence upload forwards only bounded input to authenticated writer, never client object keys',async()=>{
+ const calls=[];const media={upload:async(...args)=>{calls.push(args);return {id:entry,diaryId:id,byteSize:12}}};
+ const result=await dispatchTosPathDiaryTransport({},{
+  actor:{actorType:'user',actorId:'staff'},requestId:'r1'}, {},{userId:'staff',staffMemberId:'member'},
+  {method:'POST',path:'learning/path-diaries/'+id+'/evidence',idempotencyKey:'photo-1',
+   body:{centerId:center,mimeType:'image/png',base64:'iVBORw0KGgo=',objectKey:'public/forged',
+    confirmedEvidenceCount:999}},undefined,media);
+ assert.equal(result.status,201);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][1],id);
+ assert.equal(calls[0][3].mimeType,'image/png');
+ assert.equal(calls[0][3].base64,'iVBORw0KGgo=');
+ assert.equal(calls[0][3].objectKey,undefined);
+ assert.equal(calls[0][3].confirmedEvidenceCount,undefined);
+ const reader={list:async()=>[{id:entry,diaryId:id}],read:async()=>({id:entry,diaryId:id,base64:'iVBORw0KGgo='})};
+ const list=await dispatchTosPathDiaryTransport({}, {actor:{actorType:'user',actorId:'staff'}}, {},{userId:'staff',staffMemberId:'member'},
+  {method:'GET',path:'learning/path-diaries/'+id+'/evidence?centerId='+center},undefined,undefined,reader);
+ assert.equal(list.body.data[0].id,entry);
+ const one=await dispatchTosPathDiaryTransport({}, {actor:{actorType:'user',actorId:'staff'}}, {},{userId:'staff',staffMemberId:'member'},
+  {method:'GET',path:'learning/path-diaries/'+id+'/evidence/'+entry+'?centerId='+center},undefined,undefined,reader);
+ assert.equal(one.body.data.base64,'iVBORw0KGgo=');
+});
+
+test('missing private R2 binding is an infrastructure failure, never a successful upload',async()=>{
+ const media={upload:async()=>{throw new PathDiaryError('DIARY_PRIVATE_MEDIA_UNAVAILABLE')}};
+ await assert.rejects(dispatchTosPathDiaryTransport({},{actor:{actorType:'user',actorId:'staff'}},
+  {},{userId:'staff',staffMemberId:'member'},
+  {method:'POST',path:'learning/path-diaries/'+id+'/evidence',idempotencyKey:'photo-2',
+   body:{centerId:center,mimeType:'image/png',base64:'iVBORw0KGgo='}},undefined,media),
+  error=>error.httpStatus===503);
+});

@@ -249,3 +249,57 @@ test("PAP-1237 after mode fails before 0151 but passes after exact ledger",()=>{
   assert.throws(()=>run(sources,billingLedger,"after"),/not all migrations applied/);
   assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
 });
+
+// PAP-1238: exact two-file Classroom Diary migration admission after REAL
+// 0151 Billing ledger head; proven on read-only Staging 0150 clone with exact
+// admitted 0151 applied in memory. Generic CREATE TRIGGER remains denied.
+const diaryParentName="0152_learning_path_diaries_v18b.sql";
+const diaryMediaName="0153_learning_path_diary_private_evidence.sql";
+const diaryParentSql=readFileSync(new URL("../migrations/"+diaryParentName,import.meta.url),"utf8");
+const diaryMediaSql=readFileSync(new URL("../migrations/"+diaryMediaName,import.meta.url),"utf8");
+const diaryPrior={...billingPrior,[billingMigrationName]:billingMigrationSql};
+const diaryLedger=Object.keys(diaryPrior);
+const diarySources={...diaryPrior,[diaryParentName]:diaryParentSql,[diaryMediaName]:diaryMediaSql};
+
+test("PAP-1238 admits exact Diary 0152+0153 pair after ACTUAL ledger 0151",()=>{
+ const r=run(diarySources,diaryLedger);
+ assert.deepEqual(r.pending,[diaryParentName,diaryMediaName]);
+ assert.equal(r.result,"PASS");
+});
+test("PAP-1238 refuses Diary 0152 while Billing 0151 remains pending",()=>{
+ assert.throws(()=>run(diarySources,billingLedger),/requires exact Diary pair/);
+});
+test("PAP-1238 denies byte drift in Diary parent migration",()=>{
+ assert.throws(()=>run({...diarySources,[diaryParentName]:diaryParentSql+"\n-- tampered"},diaryLedger),
+  /requires exact Diary pair/);
+});
+test("PAP-1238 denies byte drift in private evidence migration",()=>{
+ assert.throws(()=>run({...diarySources,[diaryMediaName]:diaryMediaSql+"\n-- tampered"},diaryLedger),
+  /requires exact Diary pair/);
+});
+test("PAP-1238 denies renaming Diary SQL even when bytes match",()=>{
+ const renamed={...diaryPrior,"0152_renamed_diary.sql":diaryParentSql,[diaryMediaName]:diaryMediaSql};
+ assert.throws(()=>run(renamed,diaryLedger),/requires explicit migration admission/);
+});
+test("PAP-1238 refuses parent-only structural migration without evidence pair",()=>{
+ const sources={...diaryPrior,[diaryParentName]:diaryParentSql};
+ assert.throws(()=>run(sources,diaryLedger),/requires exact Diary pair/);
+});
+test("PAP-1238 allows exact 0153 only to recover an already-applied 0152 ledger",()=>{
+ const alreadyApplied=[...diaryLedger,diaryParentName];
+ const r=run(diarySources,alreadyApplied);
+ assert.deepEqual(r.pending,[diaryMediaName]);
+ assert.equal(r.result,"PASS");
+});
+test("PAP-1238 refuses 0153 media alone when 0152 is not applied",()=>{
+ const sources={...diaryPrior,[diaryMediaName]:diaryMediaSql};
+ assert.throws(()=>run(sources,diaryLedger),/requires exact Diary pair/);
+});
+test("PAP-1238 does not admit an unrelated DROP following exact Diary pair",()=>{
+ assert.throws(()=>run({...diarySources,"0154_unapproved.sql":"DROP TABLE payment_transactions;"},diaryLedger),
+  /requires explicit migration admission/);
+});
+test("PAP-1238 after-mode insists both Diary migrations are in D1 ledger",()=>{
+ assert.throws(()=>run(diarySources,diaryLedger,"after"),/not all migrations applied/);
+ assert.equal(run(diarySources,[...diaryLedger,diaryParentName,diaryMediaName],"after").result,"PASS");
+});
