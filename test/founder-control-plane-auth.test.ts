@@ -60,7 +60,20 @@ describe("FounderControlPlane Cloudflare compatibility authorization", () => {
     expect((detail.body as {data:{id:string;centerId:string}}).data).toMatchObject({
       id:firstDiaryId,centerId:firstCenterId,
     });
-  });
+    // PAP-1219: invalid reads and write attempts must remain typed HTTP responses,
+    // never an uncaught Worker service exception or a second Diary writer.
+    const badFilter = await plane.execute({method: "GET", path: "learning/path-diaries",
+      body: {localDate: "2026-02-30"}}, identity("cf-founder-bridge", founder.normalizedEmail));
+    expect(badFilter.status).toBe(400);
+    expect((badFilter.body as {error:{requestId:string}}).error.requestId).toBe(badFilter.requestId);
+    const write = await plane.execute({method: "POST", path: "learning/path-diaries", body: {}},
+      identity("cf-founder-bridge", founder.normalizedEmail));
+    expect(write.status).toBe(405);
+    const missing = await plane.execute({method: "GET",
+      path: `learning/path-diaries/${createCanonicalId<"learning_path_diary">()}`},
+      identity("cf-founder-bridge", founder.normalizedEmail));
+    expect(missing.status).toBe(404);
+  }, 30000);
 
   it("denies a verified Cloudflare identity without canonical Founder authority", async () => {
     const userId = createCanonicalId<"access_user">();
