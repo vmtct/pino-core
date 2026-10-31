@@ -184,6 +184,19 @@ export class WorkforceShiftOperationsService {
     return rows.results.map(mapTemplate);
   }
 
+  /**
+   * PAP-1235: Explicit global HO catalog. The Core principal may use the BO transport
+   * token but a Center-scoped Manager permission never grants this HO capability.
+   * The transport independently verifies a real active Center before invoking this.
+   */
+  async listShiftTemplatesForHo(principal: AccessPrincipal, centerId: CenterId): Promise<ShiftTemplate[]> {
+    await this.authorizer.authorizeSurface(principal, "BO", {});
+    await this.authorizer.authorize(principal, "workforce.shift_template.ho_manage", {});
+    const rows = await this.db.prepare("SELECT * FROM workforce_shift_templates WHERE center_id=? ORDER BY start_local_time,code,id")
+      .bind(centerId).all<TemplateRow>();
+    return rows.results.map(mapTemplate);
+  }
+
   async getShiftTemplate(principal: AccessPrincipal, centerId: CenterId, id: ShiftTemplateId): Promise<ShiftTemplate | null> {
     await this.requireBo(principal, "workforce.shift_template.manage", centerId);
     const row = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id, centerId).first<TemplateRow>();

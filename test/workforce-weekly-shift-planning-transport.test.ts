@@ -244,6 +244,33 @@ describe("private Workforce weekly planning transport", () => {
     expect(audit).toEqual({ actor_id: principal.userId, count: 1 });
   });
 
+  it("PAP-1235 exposes HO template catalog only to GLOBAL authority, not Center Manager", async () => {
+    const allowed = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET", path: "shift-templates/ho", body: { centerId },
+    }, principal);
+    expect(allowed.status).toBe(200);
+    expect((allowed.body as { data: Array<{id:string,centerId:string}> }).data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({id: templateId, centerId})]));
+    const denied = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET", path: "shift-templates/ho", body: { centerId },
+    }, scopedPrincipal);
+    expect(denied.status).toBe(403);
+    expect(denied.body).toMatchObject({error:{code:"ACCESS_SURFACE_DENIED"}});
+    const malformed = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET", path: "shift-templates/ho", body: {centerId:"invalid-id"},
+    }, principal);
+    expect(malformed.status).toBe(400);
+    const missing = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET", path: "shift-templates/ho", body: {centerId:createCanonicalId<"center">()},
+    }, principal);
+    expect(missing.status).toBe(404);
+    const writeNotAdmitted = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "shift-templates/ho", idempotencyKey:"pap1235-no-write",
+      body:{centerId,code:"NO-HO-WRITE",displayLabel:"Denied",startLocalTime:"09:00",endLocalTime:"12:00"},
+    }, principal);
+    expect(writeNotAdmitted.status).toBe(404);
+  });
+
   it("governs ShiftTemplate create/list/status with permission, idempotency, and audit", async () => {
     const suffix = createCanonicalId().slice(-8);
     const createRequest = {

@@ -24,7 +24,7 @@ import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-r
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
-import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 
 export interface WorkforcePlanningRequest {
   method: string;
@@ -72,6 +72,16 @@ async function executePlanningWithPrincipal(
       return { status: 200, body: { data: await planningBootstrap(env, access, principal) }, requestId: context.requestId };
     }
 
+    // PAP-1235: HO Founder-only read contract. Never reuse BO Manager template.manage.
+    if (path === "shift-templates/ho" && method === "GET") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "workforce.shift_template.ho_manage", {});
+      const requestedCenter = stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId = parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      return { status: 200, body: { data: await shifts.listShiftTemplatesForHo(principal, centerId) }, requestId: context.requestId };
+    }
     if (path === "shift-templates" && method === "GET") {
       const centerId = parseCanonicalId<"center">(stringField(input.centerId));
       return { status: 200, body: { data: await shifts.listShiftTemplates(principal, centerId) }, requestId: context.requestId };
