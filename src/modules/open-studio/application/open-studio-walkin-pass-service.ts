@@ -5,6 +5,7 @@
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
+import { normalizeParentContact } from "../../identity/domain/parent-user";
 
 export type WalkinPath = "AC" | "LPP" | "LPA" | "PH";
 export type WalkinPassStatus = "AVAILABLE" | "ASSIGNED" | "CONSUMED" | "REVOKED";
@@ -34,6 +35,66 @@ const code=():string=>{
 };
 export class OpenStudioWalkinPassService {
  constructor(private readonly db:D1Database){}
+
+ /** Purpose-bound exact contact recognition. No generic Parent directory or unverified contacts. */
+ async identifyParentByVerifiedContact(input:{
+  centerId:string;actorId:string;identifierType:"PHONE"|"EMAIL";contactValue:string;
+  environment:string;
+ },now=new Date().toISOString()){
+  if(input.contactValue.length>320)fail("Invalid contact",400);
+  const normalized=normalizeParentContact(input.identifierType,input.contactValue);
+  const lookupRequestId=createCanonicalId<"request">();
+  const start=new Date(new Date(now).getTime()-15*60_000).toISOString();
+  // Resolve the exact contact before audit so successful lookup can be bound to the proof.
+  // Never log raw, normalized or hashed contact values.
+  const rows=(await this.db.prepare(
+   "SELECT p.id parent_id,p.display_name,c.id contact_id,c.normalized_value "+
+   "FROM parent_contact_identifiers c JOIN parent_users p ON p.id=c.parent_user_id "+
+   "WHERE c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL "+
+   "AND c.verified_at IS NOT NULL AND c.verified_at<=? AND p.status='ACTIVE' LIMIT 2"
+  ).bind(input.identifierType,normalized,now).all<{
+   parent_id:string;display_name:string|null;contact_id:string;normalized_value:string;
+  }>()).results;
+  const matched=rows.length===1?rows[0]!:null;
+  // Each attempt is audited atomically and rate limited even if nothing matches.
+  const attempt=await this.db.prepare(
+   "INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) "+
+   "SELECT ?,?,?,'user',?,'OPEN_STUDIO_VERIFIED_CONTACT_LOOKUP','center',?,'succeeded',?,?,1 "+
+   "WHERE (SELECT COUNT(*) FROM audit_events WHERE action='OPEN_STUDIO_VERIFIED_CONTACT_LOOKUP' "+
+   "AND actor_id=? AND subject_id=? AND occurred_at>=?)<6"
+  ).bind(createCanonicalId<"audit_event">(),now,lookupRequestId,
+   input.actorId,input.centerId,input.environment,JSON.stringify({contactType:input.identifierType,scope:"EXACT_CONTACT_ONLY",
+    ...(matched?{parentId:matched.parent_id,contactIdentifierId:matched.contact_id}:{})}),
+   input.actorId,input.centerId,start).run();
+  if(attempt.meta.changes!==1)fail("Contact lookup temporarily unavailable",403);
+  // An ambiguous or unknown match is indistinguishable to the operator.
+  if(!matched)return {candidate:null};
+  const row=matched;
+  const contact=row.normalized_value;
+  const maskedContact=input.identifierType==="EMAIL"
+   ?contact[0]+"•••@"+contact.split("@")[1]
+   :contact.slice(0,3)+"••••"+contact.slice(-3);
+  return {candidate:{
+   parentId:row.parent_id,contactIdentifierId:row.contact_id,
+   parentName:row.display_name,maskedContact,lookupRequestId
+  }};
+ }
+
+ /** Bound lookups only: no guessed Parent/Contact IDs or fabricated on-site proof. */
+ async requireVerifiedContactLookup(input:{
+  centerId:string;actorId:string;requestId:string;parentId:string;contactIdentifierId:string;
+ },now=new Date().toISOString()){
+  const since=new Date(new Date(now).getTime()-15*60_000).toISOString();
+  const receipt=await this.db.prepare(
+   "SELECT payload_json FROM audit_events WHERE request_id=? "+
+   "AND action='OPEN_STUDIO_VERIFIED_CONTACT_LOOKUP' AND actor_type='user' "+
+   "AND actor_id=? AND subject_type='center' AND subject_id=? AND occurred_at>=? AND occurred_at<=? LIMIT 1"
+  ).bind(input.requestId,input.actorId,input.centerId,since,now).first<{payload_json:string}>();
+  if(!receipt)return fail("Verified contact recognition required in this Center",403);
+  const payload=JSON.parse(receipt.payload_json) as {parentId?:string;contactIdentifierId?:string};
+  if(payload.parentId!==input.parentId||payload.contactIdentifierId!==input.contactIdentifierId)
+   fail("Verified contact recognition does not match this Parent",403);
+ }
  /** A Center operator must verify an existing, verified Parent contact on site.
   * This is an independent Center proof, never a fabricated guardian/Student record. */
  async verifyParentCenter(input:{

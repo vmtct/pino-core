@@ -39,6 +39,17 @@ export async function dispatchBoOpenStudioWalkin(env:Env,access:AccessService,pr
   keys(body,["name","quantity"]);await access.authorize(principal,perm,{});
   return{status:201,body:{data:await service.createBatch({name:required(body.name,90),quantity:Number(body.quantity),actorId:principal.userId})}};
  }
+ if(op==="parent-contact-lookup"){
+  if(env.APP_ENV==="production")fail("Contact recognition is not released for Production");
+  keys(body,["centerId","identifierType","contactValue"]);
+  const centerId=id(body.centerId);
+  await access.authorize(principal,perm,{centerId:parseCanonicalId<"center">(centerId)});
+  const identifierType=body.identifierType==="PHONE"||body.identifierType==="EMAIL"?body.identifierType:fail("Invalid contact type");
+  return{status:200,body:{data:await service.identifyParentByVerifiedContact({
+   centerId,actorId:principal.userId,identifierType,
+   contactValue:required(body.contactValue,320),environment:env.APP_ENV
+  })}};
+ }
  if(op==="assign"){
   keys(body,["parentId","centerId","path"]);
   const centerId=id(body.centerId);
@@ -50,6 +61,10 @@ export async function dispatchBoOpenStudioWalkin(env:Env,access:AccessService,pr
   const centerId=id(body.centerId);
   await access.authorize(principal,perm,{centerId:parseCanonicalId<"center">(centerId)});
   if(body.confirmedContact!==true)fail("Verified holder contact confirmation required");
+  await service.requireVerifiedContactLookup({
+   centerId,actorId:principal.userId,requestId:id(body.requestId),
+   parentId:id(body.parentId),contactIdentifierId:id(body.contactIdentifierId)
+  });
   return{status:201,body:{data:await service.verifyParentCenter({
    parentId:id(body.parentId),centerId,contactIdentifierId:id(body.contactIdentifierId),
    actorId:principal.userId,requestId:id(body.requestId),confirmedContact:true
