@@ -45,7 +45,24 @@ export async function dispatchBoOpenStudioWalkin(env:Env,access:AccessService,pr
   await access.authorize(principal,perm,{centerId:parseCanonicalId<"center">(centerId)});
   return{status:200,body:{data:await service.assign({parentId:id(body.parentId),centerId,path:pathCode(body.path),actorId:principal.userId})}};
  }
- if(op==="revoke"){
+ if(op==="parent-center-proofs"&&method==="POST"){
+  keys(body,["parentId","centerId","contactIdentifierId","requestId","confirmedContact"]);
+  const centerId=id(body.centerId);
+  await access.authorize(principal,perm,{centerId:parseCanonicalId<"center">(centerId)});
+  if(body.confirmedContact!==true)fail("Verified holder contact confirmation required");
+  return{status:201,body:{data:await service.verifyParentCenter({
+   parentId:id(body.parentId),centerId,contactIdentifierId:id(body.contactIdentifierId),
+   actorId:principal.userId,requestId:id(body.requestId),confirmedContact:true
+  })}};
+ }
+ if(op==="parent-center-proofs/revoke"&&method==="POST"){
+  keys(body,["proofId","centerId"]);
+  const centerId=id(body.centerId);
+  await access.authorize(principal,perm,{centerId:parseCanonicalId<"center">(centerId)});
+  return{status:200,body:{data:await service.revokeParentCenter({
+   proofId:id(body.proofId),centerId,actorId:principal.userId
+  })}};
+ } if(op==="revoke"){
   keys(body,["passId","centerId"]);
   const passId=id(body.passId);
   // Center-scoped corrections require explicit Center and cannot fall back to GLOBAL.

@@ -145,7 +145,7 @@
     },
     {
       "id": "schema",
-      "epoch": 93,
+      "epoch": 96,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -163,7 +163,7 @@
     },
     {
       "id": "auth",
-      "epoch": 60,
+      "epoch": 62,
       "domains": [
         "PLATFORM",
         "TOPPI",

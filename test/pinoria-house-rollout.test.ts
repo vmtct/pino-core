@@ -25,6 +25,7 @@ beforeAll(async()=>{
   ]);
   const roleId=await access.createRole(context,founder,{roleKey:"pinoria-tos",displayName:"PINO TOS",permissionKeys:["student.arrival.manage"]});
   await access.assignRole(context,founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
+  await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-rollout-test',?,?,1)`).bind(studentId,centerId,at,userId).run();
 });
 
 describe("PINO House rollout",()=>{

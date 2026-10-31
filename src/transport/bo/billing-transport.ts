@@ -62,15 +62,37 @@ export async function dispatchBillingTransport(
     }));
   }
 
+  if(method==="POST"&&path==="billing/open-studio/walkins"){
+    const centerId=id<"center">(requiredString(body.centerId));
+    await access.authorize(principal,"billing.manage",{centerId});
+    const replay=await commandReplayEvidence({
+      method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body
+    });
+    return created(await service.createOpenStudioWalkinBill(context,{
+      ...replay,centerId,
+      payerParentUserId:id<"parent_user">(requiredString(body.payerParentUserId)),
+      pathCode:openStudioPath(body.pathCode),
+      childName:nullableString(body.childName),
+      createdByUserId:principal.userId
+    }));
+  }
   const billMatch=/^billing\/bills\/([0-9a-f-]{36})(?:\/(transactions|void))?$/.exec(path);
   if(billMatch){
     const billId=id<"bill">(billMatch[1]!),action=billMatch[2];
+    const walkin=await env.DB.prepare("SELECT center_id FROM open_studio_walkin_bill_items WHERE bill_id=?")
+      .bind(billId).first<{center_id:string}>();
+    const scope=walkin?{centerId:id<"center">(walkin.center_id)}:{};
     if(method==="GET"&&!action){
-      await access.authorize(principal,"billing.view",{});
+      await access.authorize(principal,"billing.view",scope);
       return ok(await service.billSummary(billId,body.asOfLocalDate===undefined?undefined:requiredString(body.asOfLocalDate)));
     }
     if(method==="POST"&&action==="transactions"){
-      await access.authorize(principal,"billing.manage",{});
+      await access.authorize(principal,"billing.manage",scope);
+      if(walkin&&body.transactionKind==="PAYMENT"){
+        if(body.paymentConfirmed!==true)invalid("Confirm actual payment collection before recording a walk-in payment");
+        if((body.method==="BANK_TRANSFER"||body.method==="CARD")&&!nullableString(body.reference))
+          invalid("A payment provider reference is required for bank/card walk-in payment");
+      }
       const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
       return created(await service.recordTransaction(context,billId,{
         ...replay,
@@ -84,7 +106,7 @@ export async function dispatchBillingTransport(
       }));
     }
     if(method==="POST"&&action==="void"){
-      await access.authorize(principal,"billing.manage",{});
+      await access.authorize(principal,"billing.manage",scope);
       return ok(await service.voidBill(context,billId,{
         expectedVersion:integer(body.expectedVersion,1),
         reason:requiredString(body.reason),
@@ -95,7 +117,12 @@ export async function dispatchBillingTransport(
 
   const transactionVoid=/^billing\/transactions\/([0-9a-f-]{36})\/void$/.exec(path);
   if(method==="POST"&&transactionVoid){
-    await access.authorize(principal,"billing.manage",{});
+    const trxId=id<"payment_transaction">(transactionVoid[1]!);
+    const walkin=await env.DB.prepare(
+      "SELECT w.center_id FROM payment_transactions t JOIN open_studio_walkin_bill_items w ON w.bill_id=t.bill_id WHERE t.id=?")
+      .bind(trxId).first<{center_id:string}>();
+    await access.authorize(principal,"billing.manage",
+      walkin?{centerId:id<"center">(walkin.center_id)}:{});
     return ok(await service.voidTransaction(context,id<"payment_transaction">(transactionVoid[1]!),{
       expectedVersion:integer(body.expectedVersion,1),
       reason:requiredString(body.reason),
@@ -131,6 +158,10 @@ function badge(value:unknown):ProductPlanBadge{
 }
 function transactionKind(value:unknown):PaymentTransactionKind{
   if(value!=="PAYMENT"&&value!=="REFUND")invalid("Payment transaction kind is invalid");return value;
+}
+function openStudioPath(value:unknown):"AC"|"LPP"|"LPA"|"PH"{
+ if(value!=="AC"&&value!=="LPP"&&value!=="LPA"&&value!=="PH")invalid("Choose AC/LPP/LPA/PH");
+ return value;
 }
 function paymentMethod(value:unknown):PaymentMethod{
   if(value!=="CASH"&&value!=="BANK_TRANSFER"&&value!=="CARD"&&value!=="OTHER")invalid("Payment method is invalid");return value;

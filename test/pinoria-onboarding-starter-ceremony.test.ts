@@ -49,6 +49,7 @@ async function starterSet(label:string,webmAssetKey:string|null=null){
 async function studentPresence(name:string){
   const studentProfileId=createCanonicalId<"student_profile">();
   await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(studentProfileId,name,at,at).run();
+  await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-starter-test',?,?,1)`).bind(studentProfileId,centerId,at,actorUserId).run();
   const checked=await new PinoriaHouseService(db,clock).checkIn(context,{...evidence(),studentProfileId,centerId,presetId:null,checkedInAt:at,actorUserId});
   expect(checked.character).toBeNull();
   const person=await new PersonIdentityService(db,clock).personForStudent(studentProfileId);if(!person)throw new Error("missing student Person");

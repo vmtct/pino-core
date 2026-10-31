@@ -16,6 +16,7 @@ import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
 import { dispatchLearningMissionTransport } from "./learning-mission-transport";
+import { dispatchBoPathDiaryRead } from "./path-diary-read-transport";
 import { dispatchStudentMissionAssignmentTransport } from "./student-mission-assignment-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchStaffCompensationTransport } from "./staff-compensation-transport";
@@ -182,6 +183,8 @@ async function executeBoWithPrincipal(
     if(displayPlatform)return{status:displayPlatform.status,body:displayPlatform.body,requestId:context.requestId};
     const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request);
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
+    const pathDiary=await dispatchBoPathDiaryRead(env,actorContext,access,principal,request);
+    if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
     const mission=await dispatchLearningMissionTransport(env,actorContext,access,principal,request);
     if(mission)return{status:mission.status,body:mission.body,requestId:context.requestId};
     const missionAssignment=await dispatchStudentMissionAssignmentTransport(env,actorContext,access,principal,request);

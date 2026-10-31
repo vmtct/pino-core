@@ -55,6 +55,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const at = now.toISOString();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(unlinkedUserId, unlinkedStaffId, at, at).run();
     await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Former Learner Unresolved',2010,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId, at, at).run();
+    await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     const people = new PersonIdentityService(db, () => now);
     const learnerPerson = await people.ensureForStudent(context(), learnerId);
     const learnerSelf = await new PinoriaSelfService(db, () => now).ensureForPerson(context(), learnerPerson.id);
@@ -160,6 +161,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const learnerId = createCanonicalId<"student_profile">();
     const at = now.toISOString();
     await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Former Learner',2010,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId, at, at).run();
+    await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     const people = new PersonIdentityService(db, () => now);
     const learnerPerson = await people.ensureForStudent(context(), learnerId);
     await people.linkStaffToPerson(context(), staffId, learnerPerson.id);
@@ -213,6 +215,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
   it("legacy learner departure reconciles instead of removing a Self with an open Staff source", async () => {
     const learnerId=createCanonicalId<"student_profile">(),at=now.toISOString();
     await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Legacy Overlap Learner',2011,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId,at,at).run();
+    await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     const house=new PinoriaHouseService(db,()=>now),preset=(await house.listPresets())[0]!;
     const legacyCharacterId=createCanonicalId<"pinoria_character">(),presetRow=await db.prepare(`SELECT config_json FROM pinoria_character_presets WHERE id=?`).bind(preset.id).first<{config_json:string}>();
     if(!presetRow)throw new Error("missing overlap preset fixture");
@@ -244,6 +247,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
   it("provisions identity and mirrors a post-migration legacy House-only learner write", async () => {
     const learnerId=createCanonicalId<"student_profile">(),characterId=createCanonicalId<"pinoria_character">(),visitId=createCanonicalId<"student_visit">(),eventId=createCanonicalId<"pinoria_house_event">(),at=now.toISOString();
     await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Legacy Bridge Learner',2012,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId,at,at).run();
+    await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     expect(await db.prepare(`SELECT person_id FROM person_student_profile_links WHERE student_profile_id=?`).bind(learnerId).first()).toBeNull();
     const preset=await db.prepare(`SELECT id,config_json FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order,id LIMIT 1`).first<{id:string;config_json:string}>();
     expect(preset).not.toBeNull();

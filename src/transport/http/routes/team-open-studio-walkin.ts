@@ -99,7 +99,30 @@ export async function teamOpenStudioWalkin(request:Request,env:Env,context:Reque
   await access.authorize(principal,"open_studio.walkin_pass.manage",{centerId:parseCanonicalId<"center">(centerId)});
   return output(await service.assign({parentId:identifier(body.parentId),centerId,path:pathCode(body.path),actorId:principal.userId}));
  }
- if(suffix==="/revoke"&&method==="POST"){
+ if(suffix==="/parent-center-proofs"&&method==="POST"){
+  await ensureBo();
+  const body=await boundedObjectBody(request,MAX_BODY);
+  exactKeys(body,["parentId","centerId","contactIdentifierId","requestId","confirmedContact"]);
+  const centerId=identifier(body.centerId);
+  await access.authorize(principal,"open_studio.walkin_pass.manage",
+   {centerId:parseCanonicalId<"center">(centerId)});
+  if(body.confirmedContact!==true)reject("Verified holder contact confirmation required",400);
+  return output(await service.verifyParentCenter({
+   parentId:identifier(body.parentId),centerId,contactIdentifierId:identifier(body.contactIdentifierId),
+   actorId:principal.userId,requestId:identifier(body.requestId),confirmedContact:true
+  }),201);
+ }
+ if(suffix==="/parent-center-proofs/revoke"&&method==="POST"){
+  await ensureBo();
+  const body=await boundedObjectBody(request,MAX_BODY);
+  exactKeys(body,["proofId","centerId"]);
+  const centerId=identifier(body.centerId);
+  await access.authorize(principal,"open_studio.walkin_pass.manage",
+   {centerId:parseCanonicalId<"center">(centerId)});
+  return output(await service.revokeParentCenter({
+   proofId:identifier(body.proofId),centerId,actorId:principal.userId
+  }));
+ } if(suffix==="/revoke"&&method==="POST"){
   await ensureBo();
   const body=await boundedObjectBody(request,MAX_BODY);exactKeys(body,["passId","centerId"]);
   const centerId=body.centerId===undefined?null:identifier(body.centerId);
