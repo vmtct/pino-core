@@ -366,6 +366,14 @@ describe("private Workforce weekly planning transport", () => {
     },principal);
     expect(created.status).toBe(201);
     const item=(created.body as {data:{id:string,updatedAt:string}}).data;
+    const control=new WorkforceWeekControlService(db,new AccessService(db),new PolicyResolver(db));
+    const registration=await control.availability(centerId,termWeekId);
+    if(!registration.availabilityRegistrationOpen) {
+      await control.setAvailabilityRegistration(createRequestContext("development"),principal,{
+        ...policyReplay(),centerId,termWeekId,expectedVersion:registration.controlVersion,
+        reason:"Open isolated PAP-1235 availability regression fixture",open:true,
+      });
+    }
     const submissionId=createCanonicalId<"availability_submission">();
     const at="2026-08-30T00:00:00.000Z";
     await db.prepare(`INSERT INTO workforce_availability_submissions(
