@@ -43,6 +43,35 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "c8d4e5257a72343d8e4d69c5f1b3fc2a86e9a0c63b9825d76ded87f49c39e1a0",
     previousHead: "0148_pinoria_items_v1.sql",
   }),
+  // PAP-1236 / PAP-1230: 0150 reviewed on read-only export of Staging D1
+  // at ledger 0149. In-memory clone: FK 0->0, protected counts unchanged,
+  // verified contact/Center proof positive, invalid/revoked/immutable negative.
+  // No raw Staging export kept. Never broaden generic CREATE TRIGGER admission.
+  "0150_open_studio_parent_center_proofs.sql": Object.freeze({
+    sha256: "854e80cd7aab09fd4d089fc9b8f5f95a55fa636a31a08fc9d7829a4d8b624a48",
+    previousHead: "0149_student_mission_assignments.sql",
+  }),
+  // PAP-1237: 0151 financial trigger replacement admitted only after real Staging
+  // D1 0150 readback and private clone (FK 0->0, historical rows/balance unchanged,
+  // Center/duplicate/immutable/overpayment/refund negative tests PASS).
+  // Only this exact migration is admitted; generic DROP TRIGGER stays denied.
+  "0151_open_studio_walkin_billing.sql": Object.freeze({
+    sha256: "a8eecfcf71312fd93f468e398ca97e5eb4747beeef1eccfdb2aa0692594f420b",
+    previousHead: "0150_open_studio_parent_center_proofs.sql",
+  }),
+  // PAP-1238: both Diary migrations rehearsed on a PRIVATE real Staging D1
+  // export at ledger 0150. Exact already-admitted Billing 0151 was applied
+  // in memory first: FK 0->0, protected row content hashes unchanged, and
+  // Diary/media immutable/wrong-Center/closed negatives passed. No remote writes.
+  // Diary pair admission below requires ACTUAL applied ledger head 0151.
+  "0152_learning_path_diaries_v18b.sql": Object.freeze({
+    sha256: "c22bd0d647ddd8b4886e78d07fa65ddcc9d144cf34f3f4c22ddf14d089bb4788",
+    previousHead: "0151_open_studio_walkin_billing.sql",
+  }),
+  "0153_learning_path_diary_private_evidence.sql": Object.freeze({
+    sha256: "6b2767edc39384fe2ac099ccd8e7fbe22d6cbb45aad51830956924f02cc41de8",
+    previousHead: "0152_learning_path_diaries_v18b.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
@@ -64,6 +93,15 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if (name !== files[i]) fail("non-prefix ledger divergence at " + (i+1) + ": " + name + " != " + files[i]);
   });
   const pending=files.slice(appliedNames.length);
+  // PAP-1238: one explicit two-file Diary bundle, only after the REAL
+  // Staging ledger has applied Billing 0151. Never extrapolate a generic
+  // virtual-ledger structural admission to unrelated migrations.
+  const diaryPairAdmitted=appliedNames.at(-1)==="0151_open_studio_walkin_billing.sql" &&
+    pending[0]==="0152_learning_path_diaries_v18b.sql" &&
+    pending[1]==="0153_learning_path_diary_private_evidence.sql" &&
+    isAdmittedStructuralMigration(pending[0],String(migrationSources[pending[0]]),appliedNames,pending) &&
+    isAdmittedStructuralMigration(pending[1],String(migrationSources[pending[1]]),
+      [...appliedNames,pending[0]],pending.slice(1));
   const allowed=[
     /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
     /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
@@ -76,6 +114,16 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     const withoutComments=contents.replace(/\/\*[\s\S]*?\*\//g,"").replace(/^\s*--[^\n]*$/gm,"").trim();
     const statements=withoutComments.split(";").map(s=>s.trim()).filter(Boolean);
     if (!statements.length) fail("empty migration " + file);
+    if (file==="0152_learning_path_diaries_v18b.sql" ||
+        file==="0153_learning_path_diary_private_evidence.sql") {
+      // Require the exact 0152+0153 pair, or allow only 0153 recovery when
+      // the D1 ledger proves 0152 was already applied in a partial CD run.
+      const evidenceRecovery=file==="0153_learning_path_diary_private_evidence.sql" &&
+        pending[0]===file && appliedNames.at(-1)==="0152_learning_path_diaries_v18b.sql" &&
+        isAdmittedStructuralMigration(file,contents,appliedNames,pending);
+      if(diaryPairAdmitted || evidenceRecovery) continue;
+      fail("requires exact Diary pair/recovery admission: "+file);
+    }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
       if (!allowed.some(regex=>regex.test(statement))) fail("requires explicit migration admission: " + file + ": " + statement.slice(0,90));
