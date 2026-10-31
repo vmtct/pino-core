@@ -117,6 +117,42 @@ async function executePlanningWithPrincipal(
       return { status: 201, body: { data: template }, requestId: context.requestId };
     }
 
+    const hoTemplateUpdate = path.match(/^shift-templates\/ho\/([0-9a-f-]{36})\/update$/);
+    if (hoTemplateUpdate && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "workforce.shift_template.ho_manage", {});
+      const requestedCenter = stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId = parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const template = await shifts.updateShiftTemplateForHoCommand(context, principal, {
+        ...await replayEvidence(request, input),centerId,
+        id: parseCanonicalId<"shift_template">(hoTemplateUpdate[1]!),
+        expectedUpdatedAt: stringField(input.expectedUpdatedAt),
+        code:stringField(input.code),displayLabel:stringField(input.displayLabel),
+        startLocalTime:stringField(input.startLocalTime),endLocalTime:stringField(input.endLocalTime),
+      });
+      return { status: 200, body: { data: template }, requestId: context.requestId };
+    }
+
+    const hoTemplateStatus = path.match(/^shift-templates\/ho\/([0-9a-f-]{36})\/status$/);
+    if (hoTemplateStatus && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "workforce.shift_template.ho_manage", {});
+      const requestedCenter = stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId = parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const replay = await replayEvidence(request, input);
+      const template = await shifts.setShiftTemplateStatusForHoCommand(
+        context, principal, centerId,
+        parseCanonicalId<"shift_template">(hoTemplateStatus[1]!),
+        shiftTemplateStatus(input.status),
+        stringField(input.expectedUpdatedAt), replay,
+      );
+      return { status: 200, body: { data: template }, requestId: context.requestId };
+    }
+
     const templateStatus = path.match(/^shift-templates\/([0-9a-f-]{36})\/status$/);
     if (templateStatus && method === "POST") {
       const replay = await replayEvidence(request, input);

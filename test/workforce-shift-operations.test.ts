@@ -95,7 +95,7 @@ describe("Workforce shift operations", () => {
     expect((await service.getShiftTemplate(principal, centerId, templateId))?.status).toBe("INACTIVE");
     await service.setShiftTemplateStatus(principal, centerId, templateId, "ACTIVE");
     expect((await service.listShiftTemplates(principal, centerId)).every((item) => item.centerId === centerId)).toBe(true);
-    await expect(db.prepare(`UPDATE workforce_shift_templates SET start_local_time='16:00' WHERE id=?`).bind(templateId).run()).rejects.toThrow(/WORKFORCE_SHIFT_TEMPLATE_IMMUTABLE/);
+    await expect(db.prepare(`UPDATE workforce_shift_templates SET created_at='1999-01-01T00:00:00.000Z' WHERE id=?`).bind(templateId).run()).rejects.toThrow(/WORKFORCE_SHIFT_TEMPLATE_IMMUTABLE/);
     await expect(db.prepare(`DELETE FROM workforce_shift_templates WHERE id=?`).bind(templateId).run()).rejects.toThrow(/WORKFORCE_SHIFT_TEMPLATE_DELETE_FORBIDDEN/);
   });
 

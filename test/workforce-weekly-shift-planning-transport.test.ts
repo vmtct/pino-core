@@ -288,6 +288,74 @@ describe("private Workforce weekly planning transport", () => {
     const receipt=await db.prepare("SELECT command_scope FROM command_receipts WHERE subject_id=?")
       .bind(first.id).first<{command_scope:string}>();
     expect(receipt?.command_scope).toBe("workforce.shift_template.ho_create");
+    const statusRequest = {
+      method:"POST",path:"shift-templates/ho/"+first.id+"/status",
+      idempotencyKey:"pap1235-ho-status-"+suffix,
+      body:{centerId,status:"INACTIVE",expectedUpdatedAt:(created.body as {data:{updatedAt:string}}).data.updatedAt},
+    };
+    const statusDenied=await executeWorkforcePlanningAsPrincipal(env,statusRequest,scopedPrincipal);
+    expect(statusDenied.status).toBe(403);
+    const [inactive,replayedInactive]=await Promise.all([
+      executeWorkforcePlanningAsPrincipal(env,statusRequest,principal),
+      executeWorkforcePlanningAsPrincipal(env,statusRequest,principal),
+    ]);
+    expect(inactive.status).toBe(200);
+    expect(replayedInactive.status).toBe(200);
+    expect((inactive.body as {data:{status:string,updatedAt:string}}).data.status).toBe("INACTIVE");
+    expect((replayedInactive.body as {data:{id:string}}).data.id).toBe(first.id);
+    const staleStatus=await executeWorkforcePlanningAsPrincipal(env,{
+      ...statusRequest,idempotencyKey:"pap1235-stale-"+suffix,
+      body:{...statusRequest.body,status:"ACTIVE"}
+    },principal);
+    expect(staleStatus.status).toBe(409);
+    const statusAudit=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_SHIFT_TEMPLATE_STATUS_CHANGED' AND subject_id=?")
+      .bind(first.id).first<{count:number}>();
+    expect(statusAudit?.count).toBe(1);
+    const updateRequest={
+      method:"POST",path:"shift-templates/ho/"+first.id+"/update",
+      idempotencyKey:"pap1235-ho-update-"+suffix,
+      body:{
+        centerId,code:"HO-UPDATED-"+suffix,displayLabel:"Ca HO mới",
+        startLocalTime:"09:30",endLocalTime:"12:30",
+        expectedUpdatedAt:(inactive.body as {data:{updatedAt:string}}).data.updatedAt,
+      },
+    };
+    const updateDenied=await executeWorkforcePlanningAsPrincipal(env,updateRequest,scopedPrincipal);
+    expect(updateDenied.status).toBe(403);
+    const [updated,replayedUpdate]=await Promise.all([
+      executeWorkforcePlanningAsPrincipal(env,updateRequest,principal),
+      executeWorkforcePlanningAsPrincipal(env,updateRequest,principal),
+    ]);
+    expect(updated.status).toBe(200);
+    expect(replayedUpdate.status).toBe(200);
+    expect((updated.body as {data:{id:string,startLocalTime:string}}).data)
+      .toMatchObject({id:first.id,startLocalTime:"09:30"});
+    const changedUpdateReplay=await executeWorkforcePlanningAsPrincipal(env,{
+      ...updateRequest,body:{...updateRequest.body,displayLabel:"other"},
+    },principal);
+    expect(changedUpdateReplay.status).toBe(409);
+    const staleUpdate=await executeWorkforcePlanningAsPrincipal(env,{
+      ...updateRequest,idempotencyKey:"pap1235-stale-update-"+suffix,
+      body:{...updateRequest.body,displayLabel:"stale change"},
+    },principal);
+    expect(staleUpdate.status).toBe(409);
+    const referenced=await db.prepare("SELECT updated_at,code,display_label,start_local_time,end_local_time FROM workforce_shift_templates WHERE id=?")
+      .bind(templateId).first<{updated_at:string,code:string,display_label:string,start_local_time:string,end_local_time:string}>();
+    expect(referenced).not.toBeNull();
+    const referencedUpdate={
+      method:"POST",path:"shift-templates/ho/"+templateId+"/update",
+      idempotencyKey:"pap1235-reference-"+suffix,
+      body:{centerId,code:referenced!.code,displayLabel:"Referencing time",
+        startLocalTime:"13:00",endLocalTime:"15:00",expectedUpdatedAt:referenced!.updated_at},
+    };
+    const deniedWindow=await executeWorkforcePlanningAsPrincipal(env,referencedUpdate,principal);
+    expect(deniedWindow.status).toBe(409);
+    const retained=await db.prepare("SELECT start_local_time,end_local_time FROM workforce_shift_templates WHERE id=?")
+      .bind(templateId).first<{start_local_time:string,end_local_time:string}>();
+    expect(retained).toEqual({start_local_time:referenced!.start_local_time,end_local_time:referenced!.end_local_time});
+    const updatedAudit=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_SHIFT_TEMPLATE_UPDATED' AND subject_id=?")
+      .bind(first.id).first<{count:number}>();
+    expect(updatedAudit?.count).toBe(1);
   });
 
   it("governs ShiftTemplate create/list/status with permission, idempotency, and audit", async () => {

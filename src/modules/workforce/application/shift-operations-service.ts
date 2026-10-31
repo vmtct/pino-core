@@ -183,6 +183,114 @@ export class WorkforceShiftOperationsService {
     return next;
   }
 
+  // PAP-1235: HO-only status mutation, CAS and atomic receipt/audit.
+  async setShiftTemplateStatusForHoCommand(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    centerId: CenterId,
+    id: ShiftTemplateId,
+    status: "ACTIVE" | "INACTIVE",
+    expectedUpdatedAt: string,
+    replay: WorkforceCommandReplay,
+  ): Promise<ShiftTemplate> {
+    await this.authorizer.authorizeSurface(principal, "BO", {});
+    await this.authorizer.authorize(principal, "workforce.shift_template.ho_manage", {});
+    validateReplay(replay);
+    const scope = "workforce.shift_template.ho_status";
+    const prior = await this.replayShiftTemplate(scope, replay);
+    if (prior) return prior;
+    const current = await this.findShiftTemplate(centerId, id);
+    if (!current) notFound("ShiftTemplate was not found");
+    if (current.updatedAt !== expectedUpdatedAt) conflict("ShiftTemplate was changed concurrently");
+    if (current.status === status) conflict("ShiftTemplate already has that status");
+    const at = new Date(Math.max(this.clock().valueOf(), Date.parse(current.updatedAt) + 1)).toISOString();
+    const next: ShiftTemplate = { ...current, status, updatedAt: at };
+    const event = createAuditEvent(context, "WORKFORCE_SHIFT_TEMPLATE_STATUS_CHANGED", "shift_template", id, {
+      centerId, previousStatus: current.status, status, expectedUpdatedAt,
+    }, { type: "user", id: principal.userId }, at);
+    let results: D1Result[];
+    try {
+      results = await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("UPDATE workforce_shift_templates SET status=?,updated_at=? WHERE id=? AND center_id=? AND updated_at=? AND status<>?")
+          .bind(status, at, id, centerId, expectedUpdatedAt, status),
+        conditionalTemplateReceipt(this.db, scope, replay, next, at),
+        prepareConditionalAudit(this.db, event, "changes()=1", []),
+      ]);
+    } catch (cause) {
+      const raced = await this.replayShiftTemplate(scope, replay);
+      if (raced) return raced;
+      if (String(cause).includes("UNIQUE constraint failed: command_receipts")) idempotencyConflict();
+      throw cause;
+    }
+    if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+      const raced = await this.replayShiftTemplate(scope, replay);
+      if (raced) return raced;
+      conflict("ShiftTemplate status was changed concurrently");
+    }
+    return next;
+  }
+
+  // PAP-1235: source-owned HO metadata CAS; already-used shift windows remain immutable.
+  async updateShiftTemplateForHoCommand(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    input: {
+      centerId: CenterId; id: ShiftTemplateId; expectedUpdatedAt: string;
+      code: string; displayLabel: string; startLocalTime: string; endLocalTime: string;
+    } & WorkforceCommandReplay,
+  ): Promise<ShiftTemplate> {
+    await this.authorizer.authorizeSurface(principal, "BO", {});
+    await this.authorizer.authorize(principal, "workforce.shift_template.ho_manage", {});
+    validateReplay(input);
+    const scope = "workforce.shift_template.ho_update";
+    const prior = await this.replayShiftTemplate(scope, input);
+    if (prior) return prior;
+    const current = await this.findShiftTemplate(input.centerId, input.id);
+    if (!current) notFound("ShiftTemplate was not found");
+    if (current.updatedAt !== input.expectedUpdatedAt) conflict("ShiftTemplate was changed concurrently");
+    const code = text(input.code, "code", 64);
+    const displayLabel = text(input.displayLabel, "displayLabel", 160);
+    const startLocalTime = localTime(input.startLocalTime, "startLocalTime");
+    const endLocalTime = localTime(input.endLocalTime, "endLocalTime");
+    if (endLocalTime <= startLocalTime) invalid("ShiftTemplate must end after it starts; overnight shifts are not supported");
+    const timeUnchanged = current.startLocalTime === startLocalTime && current.endLocalTime === endLocalTime;
+    if (current.code === code && current.displayLabel === displayLabel && timeUnchanged) {
+      conflict("ShiftTemplate metadata has not changed");
+    }
+    const at = new Date(Math.max(this.clock().valueOf(), Date.parse(current.updatedAt) + 1)).toISOString();
+    const next: ShiftTemplate = { ...current, code, displayLabel, startLocalTime, endLocalTime, updatedAt: at };
+    const event = createAuditEvent(context, "WORKFORCE_SHIFT_TEMPLATE_UPDATED", "shift_template", input.id, {
+      centerId: input.centerId, expectedUpdatedAt: input.expectedUpdatedAt,
+      previous: { code: current.code, displayLabel: current.displayLabel, startLocalTime: current.startLocalTime, endLocalTime: current.endLocalTime },
+      next: { code, displayLabel, startLocalTime, endLocalTime },
+    }, { type: "user", id: principal.userId }, at);
+    const sql = "UPDATE workforce_shift_templates SET code=?,display_label=?,start_local_time=?,end_local_time=?,updated_at=? " +
+      "WHERE id=? AND center_id=? AND updated_at=? AND (?=1 OR (NOT EXISTS (" +
+      "SELECT 1 FROM workforce_shift_assignments WHERE shift_template_id=workforce_shift_templates.id" +
+      ") AND NOT EXISTS (" +
+      "SELECT 1 FROM workforce_availability_items WHERE shift_template_id=workforce_shift_templates.id)))";
+    let results: D1Result[];
+    try {
+      results = await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(sql).bind(code, displayLabel, startLocalTime, endLocalTime, at,
+          input.id, input.centerId, input.expectedUpdatedAt, timeUnchanged ? 1 : 0),
+        conditionalTemplateReceipt(this.db, scope, input, next, at),
+        prepareConditionalAudit(this.db, event, "changes()=1", []),
+      ]);
+    } catch (cause) {
+      const raced = await this.replayShiftTemplate(scope, input);
+      if (raced) return raced;
+      if (String(cause).includes("UNIQUE constraint failed: command_receipts")) idempotencyConflict();
+      persistenceConflict(cause, "ShiftTemplate code already exists in this Center");
+    }
+    if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+      const raced = await this.replayShiftTemplate(scope, input);
+      if (raced) return raced;
+      conflict("ShiftTemplate changed concurrently or its time window is already referenced by history");
+    }
+    return next;
+  }
+
   async createShiftTemplate(principal: AccessPrincipal, input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string }): Promise<ShiftTemplate> {
     await this.requireBo(principal, "workforce.shift_template.manage", input.centerId);
     const start = localTime(input.startLocalTime, "startLocalTime");
