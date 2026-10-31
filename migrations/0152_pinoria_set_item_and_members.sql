@@ -2,8 +2,8 @@
 -- D1 migrations execute transactionally; defer FKs while preserving 0148 S1 revisions
 -- and 0151 Variant links across the constrained parent-table rebuild.
 PRAGMA defer_foreign_keys = ON;
-CREATE TEMP TABLE pinoria_s2_item_backup AS SELECT * FROM pinoria_items;
-CREATE TEMP TABLE pinoria_s2_revision_backup AS SELECT * FROM pinoria_item_revisions;
+CREATE TABLE pinoria_s2_item_backup AS SELECT * FROM pinoria_items;
+CREATE TABLE pinoria_s2_revision_backup AS SELECT * FROM pinoria_item_revisions;
 
 DROP TRIGGER pinoria_item_revision_must_match_current;
 DROP TRIGGER pinoria_item_variant_guard_insert;
@@ -147,7 +147,7 @@ WHEN NEW.status IS NOT OLD.status OR NEW.slot IS NOT OLD.slot OR NEW.asset_key I
 END;
 
 -- Fail closed if an unanticipated external FK or old revision relationship was lost.
-CREATE TEMP TABLE pinoria_s2_fk_assert(n INTEGER NOT NULL CHECK(n=0));
+CREATE TABLE pinoria_s2_fk_assert(n INTEGER NOT NULL CHECK(n=0));
 INSERT INTO pinoria_s2_fk_assert SELECT count(*) FROM pragma_foreign_key_check;
 DROP TABLE pinoria_s2_fk_assert;
 DROP TABLE pinoria_s2_revision_backup;
