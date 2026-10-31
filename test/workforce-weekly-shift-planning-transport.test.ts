@@ -358,6 +358,72 @@ describe("private Workforce weekly planning transport", () => {
     expect(updatedAudit?.count).toBe(1);
   });
 
+  it("PAP-1235 denies time edits when only an availability item references a template", async () => {
+    const suffix=createCanonicalId().slice(-8);
+    const created=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"shift-templates/ho",idempotencyKey:"pap1235-avonly-create-"+suffix,
+      body:{centerId,code:"AVONLY-"+suffix,displayLabel:"Availability-only fixture",startLocalTime:"08:00",endLocalTime:"10:00"},
+    },principal);
+    expect(created.status).toBe(201);
+    const item=(created.body as {data:{id:string,updatedAt:string}}).data;
+    const submissionId=createCanonicalId<"availability_submission">();
+    const at="2026-08-30T00:00:00.000Z";
+    await db.prepare(`INSERT INTO workforce_availability_submissions(
+      id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at
+    ) VALUES(?,?,?,?,'DRAFT',1,?,NULL,?,?)`).bind(
+      submissionId,await insertStaff("Availability-only "+suffix,"active"),centerId,termWeekId,createCanonicalId<"workforce_mutation">(),at,at
+    ).run();
+    await db.prepare(`INSERT INTO workforce_availability_items(submission_id,work_date,shift_template_id,created_at)
+      VALUES(?,?,?,?)`).bind(submissionId,"2026-10-08",item.id,at).run();
+    const assignmentCount=await db.prepare("SELECT count(*) count FROM workforce_shift_assignments WHERE shift_template_id=?")
+      .bind(item.id).first<{count:number}>();
+    expect(assignmentCount?.count).toBe(0);
+    const denied=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"shift-templates/ho/"+item.id+"/update",
+      idempotencyKey:"pap1235-avonly-edit-"+suffix,
+      body:{centerId,code:"AVONLY-"+suffix,displayLabel:"Availability-only fixture",startLocalTime:"09:00",endLocalTime:"11:00",expectedUpdatedAt:item.updatedAt},
+    },principal);
+    expect(denied.status).toBe(409);
+    const unchanged=await db.prepare("SELECT start_local_time,end_local_time FROM workforce_shift_templates WHERE id=?")
+      .bind(item.id).first<{start_local_time:string,end_local_time:string}>();
+    expect(unchanged).toEqual({start_local_time:"08:00",end_local_time:"10:00"});
+  });
+  it("PAP-1235 denies time edits for a template referenced only by cancelled assignments", async () => {
+    const suffix=createCanonicalId().slice(-8);
+    const made=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"shift-templates/ho",idempotencyKey:"pap1235-cancel-create-"+suffix,
+      body:{centerId,code:"CANONLY-"+suffix,displayLabel:"Cancelled-only fixture",startLocalTime:"17:30",endLocalTime:"21:00"},
+    },principal);
+    expect(made.status).toBe(201);
+    const template=(made.body as {data:{id:string,updatedAt:string}}).data;
+    const staffMemberId=await insertStaff("Cancelled-only "+suffix,"active");
+    const assigned=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"assignment",idempotencyKey:"pap1235-cancel-assign-"+suffix,
+      body:{staffMemberId,centerId,workDate:"2026-10-08",shiftTemplateId:template.id,termWeekId},
+    },principal);
+    expect(assigned.status).toBe(201);
+    const assignment=(assigned.body as {data:{id:string}}).data;
+    const cancelled=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"assignment/cancel",idempotencyKey:"pap1235-cancel-only-"+suffix,
+      body:{assignmentId:assignment.id,reason:"Historical reference regression"},
+    },principal);
+    expect(cancelled.status).toBe(200);
+    const counts=await db.prepare(`SELECT
+      (SELECT count(*) FROM workforce_shift_assignments WHERE shift_template_id=? AND status='ACTIVE') active,
+      (SELECT count(*) FROM workforce_shift_assignments WHERE shift_template_id=? AND status='CANCELLED') cancelled,
+      (SELECT count(*) FROM workforce_availability_items WHERE shift_template_id=?) availability`)
+      .bind(template.id,template.id,template.id).first<{active:number,cancelled:number,availability:number}>();
+    expect(counts).toEqual({active:0,cancelled:1,availability:0});
+    const denied=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"shift-templates/ho/"+template.id+"/update",
+      idempotencyKey:"pap1235-cancel-edit-"+suffix,
+      body:{centerId,code:"CANONLY-"+suffix,displayLabel:"Cancelled-only fixture",startLocalTime:"18:00",endLocalTime:"20:00",expectedUpdatedAt:template.updatedAt},
+    },principal);
+    expect(denied.status).toBe(409);
+    const retained=await db.prepare("SELECT start_local_time,end_local_time FROM workforce_shift_templates WHERE id=?")
+      .bind(template.id).first<{start_local_time:string,end_local_time:string}>();
+    expect(retained).toEqual({start_local_time:"17:30",end_local_time:"21:00"});
+  });
   it("PAP-1235 BO reads ACTIVE with plan.view and denies every BO template mutation", async () => {
     const suffix = createCanonicalId().slice(-8);
     const founderBootstrap = await executeWorkforcePlanningAsPrincipal(env, {method:"GET",path:"bootstrap",body:{}},principal);
