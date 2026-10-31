@@ -87,21 +87,38 @@ export async function dispatchBoPathDiaryRead(
  await access.authorizeSurfaceEntry(principal,'BO');
  // No global Center permission assumption: individual Diary rows are authorized using
  // canonical Center/Path/RunningClass resources on the same read authority.
- const rows=injected?await injected.list(centerId,day,limit,offset):
-  (await env.DB.prepare(
-   "SELECT id FROM learning_path_diaries WHERE center_id=? AND substr(teaching_context_key,-10)=? "+
-   "ORDER BY registered_at DESC,id DESC LIMIT ? OFFSET ?")
-   .bind(centerId,day,limit,offset).all<{id:string}>()).results;
- const visible=[];
- for(const row of rows){
-  try {
-   const data=await service.get(ctx,row.id,centerId);
-   if(data)visible.push(data);
-  }catch(error){
-   // Narrow Path/RunningClass scoped BO principals see only their authorized rows.
-   if(error instanceof DomainError&&error.httpStatus===403)continue;
-   throw error;
+ // Page over *authorized* records, not raw rows. Paging first and then hiding
+ // denied rows creates short pages, misses permitted later records, and leaks
+ // denied-row existence through hasMore. This offset counts visible records.
+ const BATCH_SIZE=100,MAX_SCAN=20000;
+ const visible:NonNullable<Awaited<ReturnType<PathDiaryService['get']>>>[]=[];
+ let rawOffset=0,skipAuthorized=offset,exhausted=false;
+ while(rawOffset<MAX_SCAN&&visible.length<=limit){
+  const fetchSize=Math.min(BATCH_SIZE,MAX_SCAN-rawOffset);
+  const rows=injected?await injected.list(centerId,day,fetchSize,rawOffset):
+   (await env.DB.prepare(
+    "SELECT id FROM learning_path_diaries WHERE center_id=? AND substr(teaching_context_key,-10)=? "+
+    "ORDER BY registered_at DESC,id DESC LIMIT ? OFFSET ?")
+    .bind(centerId,day,fetchSize,rawOffset).all<{id:string}>()).results;
+  rawOffset+=rows.length;
+  for(const row of rows){
+   try {
+    const data=await service.get(ctx,row.id,centerId);
+    if(!data)continue;
+    if(skipAuthorized>0){skipAuthorized--;continue;}
+    visible.push(data);
+    if(visible.length>limit)break;
+   }catch(error){
+    // Path/RunningClass-denied Diary rows are never returned or counted.
+    if(error instanceof DomainError&&error.httpStatus===403)continue;
+    throw error;
+   }
   }
+  if(rows.length<fetchSize){exhausted=true;break;}
  }
- return {status:200,body:{data:{centerId,localDate:day,diaries:visible,limit,offset,hasMore:rows.length===limit}}};
+ if(!exhausted&&visible.length<=limit)
+  throw new DomainError({code:ErrorCode.Conflict,message:'Diary pagination scan limit reached; narrow the query',
+   category:'conflict',httpStatus:409});
+ return {status:200,body:{data:{centerId,localDate:day,diaries:visible.slice(0,limit),
+  limit,offset,hasMore:visible.length>limit}}};
 }

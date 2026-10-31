@@ -37,7 +37,7 @@ function setup(){
  };
  const ctx={actor:{actorType:'user',actorId:actor},requestId:'bo-r1'};
  const principal={userId:actor,staffMemberId:null};
- const run=(method,route)=>dispatchBoPathDiaryRead({DB:db},ctx,access,principal,{method,path:route});
+ const run=(method,route,injected)=>dispatchBoPathDiaryRead({DB:db},ctx,access,principal,{method,path:route},injected);
  const readMedia=(method,route,reader)=>dispatchBoPathDiaryRead({DB:db},ctx,access,principal,{method,path:route},
   {service:{get:async()=>null},list:async()=>[],reader});
  return {run,readMedia,resources,disable:()=>{enabled=false}};
@@ -84,4 +84,31 @@ test('BO translates private evidence absent/error instead of leaking internal er
   e=>e.httpStatus===404);
  await assert.rejects(h.readMedia('GET','learning/path-diaries/'+diary+'/evidence/'+other+'?centerId='+center,reader),
   e=>e.httpStatus===409);
+});
+
+test('BO pages by visible Diary ACL, never reveals denied rows via hasMore',async()=>{
+ const h=setup();
+ const records=['denied-before','allowed-one','denied-middle','allowed-two','denied-after'];
+ const injected={
+  service:{get:async(_ctx,id)=>{
+   if(id.startsWith('denied'))throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+    message:'Narrow Path denied',category:'forbidden',httpStatus:403});
+   return {id};
+  }},
+  list:async(_center,_day,limit,offset)=>records.slice(offset,offset+limit).map(id=>({id})),
+ };
+ const url='learning/path-diaries?centerId='+center+'&localDate=2026-10-20&limit=1&offset=';
+ const first=await h.run('GET',url+'0',injected);
+ assert.deepEqual(first.body.data.diaries.map(x=>x.id),['allowed-one']);
+ assert.equal(first.body.data.hasMore,true,'only the next authorized Diary is counted');
+ const second=await h.run('GET',url+'1',injected);
+ assert.deepEqual(second.body.data.diaries.map(x=>x.id),['allowed-two']);
+ assert.equal(second.body.data.hasMore,false,'trailing denied Diary is not discoverable');
+ const empty=await h.run('GET',url+'2',injected);
+ assert.deepEqual(empty.body.data.diaries,[]);
+ assert.equal(empty.body.data.hasMore,false);
+ const restricted={...injected,list:async()=>[{id:'denied-only'}]};
+ const denied=await h.run('GET',url+'0',restricted);
+ assert.deepEqual(denied.body.data.diaries,[]);
+ assert.equal(denied.body.data.hasMore,false);
 });
