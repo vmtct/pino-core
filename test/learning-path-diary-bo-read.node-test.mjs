@@ -112,3 +112,23 @@ test('BO pages by visible Diary ACL, never reveals denied rows via hasMore',asyn
  assert.deepEqual(denied.body.data.diaries,[]);
  assert.equal(denied.body.data.hasMore,false);
 });
+
+test('BO observation detail/list never projects legacy Diary-owned Mission outcomes',async()=>{
+ const h=setup();
+ const oldMission={id:other,missionId:other,completed:true,outcomeSavedVersion:2};
+ const injected={
+  service:{get:async()=>({id:diary,studentId:'student-1',notes:'Teacher observation',
+   version:2,status:'REGISTERED',missions:[oldMission]})},
+  list:async()=>[{id:diary}],
+ };
+ const detail=await h.run('GET','learning/path-diaries/'+diary+'?centerId='+center,injected);
+ assert.equal(detail.body.data.id,diary);
+ assert.equal(detail.body.data.centerId,center);
+ assert.equal(detail.body.data.notes,'Teacher observation');
+ assert.equal(Object.hasOwn(detail.body.data,'missions'),false,'legacy Mission child is not StudentMissionResult');
+ const list=await h.run('GET','learning/path-diaries?centerId='+center+'&localDate=2026-10-20',injected);
+ assert.equal(list.body.data.diaries.length,1);
+ assert.equal(list.body.data.diaries[0].id,diary);
+ assert.equal(list.body.data.diaries[0].centerId,center);
+ assert.equal(Object.hasOwn(list.body.data.diaries[0],'missions'),false);
+});

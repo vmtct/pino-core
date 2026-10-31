@@ -39,6 +39,14 @@ function localDate(value:string):string{
  return value;
 }
 type Result={status:number;body:{data:unknown}};
+type DiaryValue=NonNullable<Awaited<ReturnType<PathDiaryService['get']>>>;
+function projectCenterDiary(value:DiaryValue,centerId:string){
+ // Old Diary-owned Mission children are retained in D1 for lossless migration,
+ // but they are NOT the independent PAP-1188 StudentMissionResult source.
+ // Keep them out of BO's center-wide Diary contract; BO Mission linkage is separate.
+ const {missions,...observation}=value; void missions;
+ return {...observation,centerId};
+}
 export async function dispatchBoPathDiaryRead(
  env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,
  injected?:{service:Pick<PathDiaryService,'get'>;list:(centerId:string,day:string,limit:number,offset:number)=>Promise<Array<{id:string}>>;
@@ -77,7 +85,7 @@ export async function dispatchBoPathDiaryRead(
   const diaryId=parseCanonicalId<'learning_path_diary'>(detail[1]!);
   const value=await service.get(ctx,diaryId,centerId);
   if(!value)throw new DomainError({code:ErrorCode.NotFound,message:'Path Diary not found',category:'not_found',httpStatus:404});
-  return {status:200,body:{data:value}};
+  return {status:200,body:{data:projectCenterDiary(value,centerId)}};
  }
  const day=localDate(required(url.searchParams.get('localDate'),'localDate'));
  const requestedLimit=url.searchParams.get('limit')??'50',requestedOffset=url.searchParams.get('offset')??'0';
@@ -91,7 +99,7 @@ export async function dispatchBoPathDiaryRead(
  // denied rows creates short pages, misses permitted later records, and leaks
  // denied-row existence through hasMore. This offset counts visible records.
  const BATCH_SIZE=100,MAX_SCAN=20000;
- const visible:NonNullable<Awaited<ReturnType<PathDiaryService['get']>>>[]=[];
+ const visible:ReturnType<typeof projectCenterDiary>[]=[];
  let rawOffset=0,skipAuthorized=offset,exhausted=false;
  while(rawOffset<MAX_SCAN&&visible.length<=limit){
   const fetchSize=Math.min(BATCH_SIZE,MAX_SCAN-rawOffset);
@@ -106,7 +114,7 @@ export async function dispatchBoPathDiaryRead(
     const data=await service.get(ctx,row.id,centerId);
     if(!data)continue;
     if(skipAuthorized>0){skipAuthorized--;continue;}
-    visible.push(data);
+    visible.push(projectCenterDiary(data,centerId));
     if(visible.length>limit)break;
    }catch(error){
     // Path/RunningClass-denied Diary rows are never returned or counted.
