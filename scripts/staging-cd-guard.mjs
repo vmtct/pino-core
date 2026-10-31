@@ -88,6 +88,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     previousHead: "0155_pinoria_set_item_and_members.sql",
 
   }),
+  // PAP-1268 / Epic PAP-1064: exact 0157 after private real Staging D1
+  // export rehearsal from ledger 0156 (FK 0 -> 0, 9 protected table
+  // counts stable, W3 FORCE_LOCKED retained, GLOBAL-only and immutable
+  // identity trigger negative tests PASS). Never admit generic CREATE TRIGGER.
+  "0157_workforce_global_week_lock.sql": Object.freeze({
+    sha256: "2bdb5abd7a580b8e35c578270e4fefedb309fe11c67cb7b9bf993b74a5dbebe4",
+    previousHead: "0156_open_studio_pass_optional_shift.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
