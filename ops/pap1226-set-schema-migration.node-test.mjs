@@ -9,12 +9,12 @@ const id=(n)=>'019a0000-0000-7000-8000-'+String(n).padStart(12,'0');
 const now='2026-10-30T00:00:00Z';
 const db=new DatabaseSync(':memory:');
 const user=id(99);
-test('0152 preserves S1 published Item, Variant, revision and receipts and enables SET relationships',()=>{
+test('0153 preserves S1 published Item, Variant, revision and receipts and enables SET relationships',()=>{
  try{
    db.exec('PRAGMA foreign_keys=ON; CREATE TABLE access_users (id TEXT PRIMARY KEY)');
    db.prepare('INSERT INTO access_users VALUES (?)').run(user);
    db.exec(sql('0148_pinoria_items_v1.sql'));
-   db.exec(sql('0151_pinoria_item_variant_relation.sql'));
+   db.exec(sql('0152_pinoria_item_variant_relation.sql'));
    const put=db.prepare(`INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,
      asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,
      rotation_degrees,revision,created_by_user_id,created_at,updated_at,published_at,unpublished_at,variant_of_item_id)
@@ -31,7 +31,7 @@ test('0152 preserves S1 published Item, Variant, revision and receipts and enabl
    const snapshot=db.prepare('SELECT * FROM pinoria_items ORDER BY id').all();
    const ledger=db.prepare('SELECT * FROM pinoria_item_revisions ORDER BY id').all();
    const receipts=db.prepare('SELECT * FROM pinoria_item_command_receipts').all();
-   db.exec('BEGIN;'+sql('0152_pinoria_set_item_and_members.sql')+'COMMIT;');
+   db.exec('BEGIN;'+sql('0153_pinoria_set_item_and_members.sql')+'COMMIT;');
    assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
    const current=db.prepare('SELECT * FROM pinoria_items ORDER BY id').all();
    assert.deepEqual(JSON.parse(JSON.stringify(current.map(({starter_eligible,published_membership_revision,...rest})=>rest))),JSON.parse(JSON.stringify(snapshot)));

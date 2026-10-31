@@ -11,7 +11,7 @@ function oldDb(){
   db.exec('PRAGMA foreign_keys=ON; CREATE TABLE access_users(id TEXT PRIMARY KEY)');
   db.prepare('INSERT INTO access_users VALUES (?)').run(id(99));
   db.exec(migration('0148_pinoria_items_v1.sql'));
-  db.exec(migration('0151_pinoria_item_variant_relation.sql'));
+  db.exec(migration('0152_pinoria_item_variant_relation.sql'));
   const ins=db.prepare(`INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,
     asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,
     rotation_degrees,revision,created_by_user_id,created_at,updated_at,published_at,unpublished_at,

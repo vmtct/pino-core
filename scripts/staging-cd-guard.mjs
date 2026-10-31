@@ -51,6 +51,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "854e80cd7aab09fd4d089fc9b8f5f95a55fa636a31a08fc9d7829a4d8b624a48",
     previousHead: "0149_student_mission_assignments.sql",
   }),
+  // PAP-1237: 0151 financial trigger replacement admitted only after real Staging
+  // D1 0150 readback and private clone (FK 0->0, historical rows/balance unchanged,
+  // Center/duplicate/immutable/overpayment/refund negative tests PASS).
+  // Only this exact migration is admitted; generic DROP TRIGGER stays denied.
+  "0151_open_studio_walkin_billing.sql": Object.freeze({
+    sha256: "a8eecfcf71312fd93f468e398ca97e5eb4747beeef1eccfdb2aa0692594f420b",
+    previousHead: "0150_open_studio_parent_center_proofs.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
