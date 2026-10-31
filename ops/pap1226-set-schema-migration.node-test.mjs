@@ -19,7 +19,7 @@ test('0152 preserves S1 published Item, Variant, revision and receipts and enabl
      asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,
      rotation_degrees,revision,created_by_user_id,created_at,updated_at,published_at,unpublished_at,variant_of_item_id)
      VALUES(?,?,?,'WEARABLE',?,'PUBLISHED',?,'image/png',8,?,0,0,1,NULL,2,?,?,?, ?, NULL,?)`);
-   for(const [n,slot,variant] of [[1,'HAIR',null],[2,'FACE',id(1)],[3,'OUTFIT',null],[4,'HAIR',null]]){
+   for(const [n,slot,variant] of [[1,'HAIR',null],[2,'FACE',id(1)],[3,'OUTFIT',null],[4,'HAIR',null],[5,'HEADWEAR',null]]){
      put.run(id(n),'s2-'+n,'Fixture '+n,slot,'pinoria/item/uploads/s2-'+n+'.png','a'.repeat(64),user,now,now,now,variant);
      db.prepare(`INSERT INTO pinoria_item_revisions(id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at)
       VALUES(?, ?, 2,'PUBLISHED','{}',?,'pap1226-fixture',?)`).run(id(30+n),id(n),user,now);
@@ -65,6 +65,7 @@ test('0152 preserves S1 published Item, Variant, revision and receipts and enabl
    db.prepare('INSERT INTO pinoria_item_set_members(set_item_id,set_revision,ordinal,member_item_id) VALUES(?,1,1,?)').run(id(11),id(1));
    assert.throws(()=>db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,published_membership_revision=1,starter_eligible=1 WHERE id=?").run(now,id(11)),/PINORIA_SET_STARTER_REQUIRED/);
    db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,published_membership_revision=1,starter_eligible=1 WHERE id=?").run(now,id(10));
+   assert.throws(()=>member.run(id(10),4,id(5)),/PINORIA_SET_MEMBERS_PUBLISHED_IMMUTABLE/);
    assert.throws(()=>db.prepare("UPDATE pinoria_items SET slot='HEADWEAR' WHERE id=?").run(id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
    assert.throws(()=>db.prepare("UPDATE pinoria_items SET position_x=0.25 WHERE id=?").run(id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
    assert.throws(()=>db.prepare("UPDATE pinoria_items SET scale=1.25 WHERE id=?").run(id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);

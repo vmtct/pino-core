@@ -100,6 +100,9 @@ CREATE TABLE pinoria_item_set_members(
 );
 CREATE INDEX idx_pinoria_item_set_members_member ON pinoria_item_set_members(member_item_id);
 CREATE TRIGGER pinoria_item_set_members_validate BEFORE INSERT ON pinoria_item_set_members BEGIN
+ SELECT RAISE(ABORT,'PINORIA_SET_MEMBERS_PUBLISHED_IMMUTABLE') WHERE EXISTS (
+  SELECT 1 FROM pinoria_items s WHERE s.id=NEW.set_item_id AND s.item_type='SET'
+    AND s.status='PUBLISHED' AND s.published_membership_revision=NEW.set_revision);
  SELECT RAISE(ABORT,'PINORIA_SET_OWNER_REQUIRED')
   WHERE NOT EXISTS(SELECT 1 FROM pinoria_items WHERE id=NEW.set_item_id AND item_type='SET');
  SELECT RAISE(ABORT,'PINORIA_SET_NESTED_MEMBER')
