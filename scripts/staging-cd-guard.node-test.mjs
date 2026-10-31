@@ -303,3 +303,29 @@ test("PAP-1238 after-mode insists both Diary migrations are in D1 ledger",()=>{
  assert.throws(()=>run(diarySources,diaryLedger,"after"),/not all migrations applied/);
  assert.equal(run(diarySources,[...diaryLedger,diaryParentName,diaryMediaName],"after").result,"PASS");
 });
+
+// PAP-1250 exact 0154 admission only after real Staging D1 0153 readback and private rehearsal.
+const optionalShiftName="0154_open_studio_pass_optional_shift.sql";
+const optionalShiftSql=readFileSync(new URL("../migrations/"+optionalShiftName,import.meta.url),"utf8");
+const optionalShiftPrior={...diarySources};
+const optionalShiftLedger=Object.keys(optionalShiftPrior);
+const optionalShiftSources={...optionalShiftPrior,[optionalShiftName]:optionalShiftSql};
+test("PAP-1250 admits exact clone-rehearsed 0154 after 0153",()=>{
+  const result=run(optionalShiftSources,optionalShiftLedger);
+  assert.deepEqual(result.pending,[optionalShiftName]);
+  assert.equal(result.result,"PASS");
+});
+test("PAP-1250 denies 0154 before 0153 is applied",()=>{
+  assert.throws(()=>run(optionalShiftSources,diaryLedger),/requires explicit migration admission|requires exact Diary pair/);
+});
+test("PAP-1250 denies unauthorized 0154 byte drift",()=>{
+  assert.throws(()=>run({...optionalShiftSources,[optionalShiftName]:optionalShiftSql+"\n-- tampered"},optionalShiftLedger),/requires explicit migration admission/);
+});
+test("PAP-1250 denies renamed 0154 or following destructive unrelated DDL",()=>{
+  assert.throws(()=>run({...optionalShiftPrior,"0154_wrong_name.sql":optionalShiftSql},optionalShiftLedger),/requires explicit migration admission/);
+  assert.throws(()=>run({...optionalShiftSources,"0155_rogue.sql":"DROP TABLE student_profiles;"},optionalShiftLedger),/requires explicit migration admission/);
+});
+test("PAP-1250 after-mode requires D1 ledger to contain applied 0154",()=>{
+  assert.throws(()=>run(optionalShiftSources,optionalShiftLedger,"after"),/not all migrations applied/);
+  assert.equal(run(optionalShiftSources,[...optionalShiftLedger,optionalShiftName],"after").result,"PASS");
+});
