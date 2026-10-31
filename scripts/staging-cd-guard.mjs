@@ -82,6 +82,12 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "ee3a327921036fca82b9829abde3b266039a443b701aa204e3bd4b8a552c477d",
     previousHead: "0154_pinoria_item_variant_relation.sql",
   }),
+  // PAP-1250: exact-byte 0156 admission after actual 0155 ledger.
+  "0156_open_studio_pass_optional_shift.sql": Object.freeze({
+    sha256: "b90ea6bfcb3a8733ad10e574b07c4d53a108ccea1e5fd2880cf159bc4557aeb2",
+    previousHead: "0155_pinoria_set_item_and_members.sql",
+
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {

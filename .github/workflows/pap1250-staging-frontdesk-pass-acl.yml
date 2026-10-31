@@ -1,0 +1,96 @@
+name: PAP-1250 Staging Front Desk Pass ACL cutover
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+  issues: write
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] PAP-1250 Staging Front Desk Pass ACL' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+jobs:
+  grant:
+    if: github.event.issue.title == '[GPT] PAP-1250 Staging Front Desk Pass ACL' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+    steps:
+      - name: Verify signed Founder issue and exact current-main CI
+        id: admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          reject() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PAP1250_FRONTDESK_ACL: REJECTED — $1. No D1 mutation attempted." || true
+            exit 1
+          }
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || reject "No reruns of one-shot ACL job"
+          body_hash="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$body_hash" >> "$GITHUB_ENV"
+          [ "$(grep -Ec '^CORE_SHA:[[:space:]]*[0-9a-fA-F]{40}[[:space:]]*$' <<< "$ISSUE_BODY")" = 1 ] || reject "Exactly one Core SHA required"
+          sha="$(sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p' <<< "$ISSUE_BODY" | tr 'A-F' 'a-f')"
+          grep -Fxq 'CONFIRM: PAP1250_STAGING_FRONTDESK_PASS_ACL_EXACT' <<< "$ISSUE_BODY" || reject "Missing exact confirmation"
+          grep -Fxq 'CENTER_ID: 01a0b29a-3acd-7a18-a0f2-cf6016548ab5' <<< "$ISSUE_BODY" || reject "Center mismatch"
+          grep -Fxq 'FRONTDESK_ROLE: pap1246-cp1-frontdesk-cantho-staging' <<< "$ISSUE_BODY" || reject "Front Desk role mismatch"
+          grep -Fxq 'SELF_SERVICE_ROLE: pino-center-staff-self-service-staging' <<< "$ISSUE_BODY" || reject "Staff role mismatch"
+          grep -Fxq 'ADD_PERMISSIONS: open_studio.walkin_pass.view,open_studio.walkin_pass.consume' <<< "$ISSUE_BODY" || reject "Permission mismatch"
+          grep -Fxq 'REMOVE_SELF_PERMISSION: open_studio.walkin_pass.manage' <<< "$ISSUE_BODY" || reject "Old manage must be retired"
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve main"
+          [ "$sha" = "$main" ] || reject "Core main SHA drift"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main&per_page=20")" || reject "Cannot inspect CI"
+          jq -e --arg sha "$sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<< "$ci" >/dev/null || reject "Main CI not SUCCESS"
+          echo "CORE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "core_sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.admission.outputs.core_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Validate exact source and TypeScript
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run types
+          npm run typecheck
+      - name: Recheck signed issue and Core main before Staging D1 write
+        run: |
+          set -euo pipefail
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PAP-1250 Staging Front Desk Pass ACL" "$AUTH_BODY_HASH"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+      - name: Grant only two identities through canonical Core role writer
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          PINO_PAP1250_STAGE_CONFIRM: PAP1250_STAGING_FRONTDESK_PASS_ACL_EXACT
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          npx tsx ops/pap1250-staging-frontdesk-permissions.ts | tee "$RUNNER_TEMP/pap1250-stage-acl.json"
+      - name: Publish audited least-privilege readback
+        if: success()
+        run: |
+          set -euo pipefail
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PAP-1250 Staging Front Desk Pass ACL" "$AUTH_BODY_HASH"
+          {
+            echo "PAP1250_FRONTDESK_ACL: PASS"
+            echo
+            echo "Core main SHA: $CORE_SHA"
+            echo
+            cat "$RUNNER_TEMP/pap1250-stage-acl.json"
+            echo
+            echo "Staging Cần Thơ only; no GLOBAL grant or Production write."
+          } > "$RUNNER_TEMP/pap1250-stage-acl-receipt.md"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pap1250-stage-acl-receipt.md"
+      - name: Report uncertain partial outcome; no blind retry
+        if: failure()
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PAP1250_FRONTDESK_ACL: FAIL_SAFE or READBACK_FAILURE. Inspect Staging permission identities, Role sets and ACCESS_ROLE_UPDATED audits before retry. Do not assume zero writes." || true

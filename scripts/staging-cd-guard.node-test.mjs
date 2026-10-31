@@ -304,6 +304,39 @@ test("PAP-1238 after-mode insists both Diary migrations are in D1 ledger",()=>{
  assert.equal(run(diarySources,[...diaryLedger,diaryParentName,diaryMediaName],"after").result,"PASS");
 });
 
+// PAP-1250 exact 0156 admission only after upstream 0154/0155 are applied and private rehearsal.
+const optionalShiftName="0156_open_studio_pass_optional_shift.sql";
+const optionalShiftSql=readFileSync(new URL("../migrations/"+optionalShiftName,import.meta.url),"utf8");
+const pinoriaVariantName="0154_pinoria_item_variant_relation.sql";
+const pinoriaSetName="0155_pinoria_set_item_and_members.sql";
+const pinoriaVariantSql=readFileSync(new URL("../migrations/"+pinoriaVariantName,import.meta.url),"utf8");
+const pinoriaSetSql=readFileSync(new URL("../migrations/"+pinoriaSetName,import.meta.url),"utf8");
+const optionalShiftPrior={...diarySources,[pinoriaVariantName]:pinoriaVariantSql,[pinoriaSetName]:pinoriaSetSql};
+const optionalShiftLedger=Object.keys(optionalShiftPrior);
+const optionalShiftSources={...optionalShiftPrior,[optionalShiftName]:optionalShiftSql};
+test("PAP-1250 admits exact clone-rehearsed 0156 after real 0155",()=>{
+  const result=run(optionalShiftSources,optionalShiftLedger);
+  assert.deepEqual(result.pending,[optionalShiftName]);
+  assert.equal(result.result,"PASS");
+});
+test("PAP-1250 denies 0156 while predecessor migrations remain unapplied",()=>{
+  assert.throws(()=>run(optionalShiftSources,diaryLedger),/requires explicit migration admission|requires exact Diary pair|requires exact Pinoria S2 pair/);
+});
+test("PAP-1250 holds current Staging 0153 while upstream 0154/0155 remain unadmitted",()=>{
+  assert.throws(()=>run(optionalShiftSources,Object.keys(diarySources)),/requires explicit migration admission/);
+});
+test("PAP-1250 denies unauthorized 0156 byte drift",()=>{
+  assert.throws(()=>run({...optionalShiftSources,[optionalShiftName]:optionalShiftSql+"\n-- tampered"},optionalShiftLedger),/requires explicit migration admission/);
+});
+test("PAP-1250 denies renamed 0156 or following destructive unrelated DDL",()=>{
+  assert.throws(()=>run({...optionalShiftPrior,"0156_wrong_name.sql":optionalShiftSql},optionalShiftLedger),/requires explicit migration admission/);
+  assert.throws(()=>run({...optionalShiftSources,"0157_rogue.sql":"DROP TABLE student_profiles;"},optionalShiftLedger),/requires explicit migration admission/);
+});
+test("PAP-1250 after-mode requires D1 ledger to contain applied 0156",()=>{
+  assert.throws(()=>run(optionalShiftSources,optionalShiftLedger,"after"),/not all migrations applied/);
+  assert.equal(run(optionalShiftSources,[...optionalShiftLedger,optionalShiftName],"after").result,"PASS");
+});
+
 // PAP-1226: exact staged Pinoria S2 0154+0155 pair and safe partial-ledger recovery.
 const pinoriaS2First="0154_pinoria_item_variant_relation.sql";
 const pinoriaS2Second="0155_pinoria_set_item_and_members.sql";

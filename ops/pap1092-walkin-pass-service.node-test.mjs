@@ -12,6 +12,7 @@ const ID={
 };
 const now="2026-10-29T05:00:00.000Z";
 const migration=readFileSync(new URL("../migrations/0147_open_studio_walkin_passes.sql",import.meta.url),"utf8");
+const optionalShiftMigration=readFileSync(new URL("../migrations/0156_open_studio_pass_optional_shift.sql",import.meta.url),"utf8");
 class Prepared {
  constructor(sqlite,sql,args=[]){this.sqlite=sqlite;this.sql=sql;this.args=args}
  bind(...args){return new Prepared(this.sqlite,this.sql,args)}
@@ -48,6 +49,7 @@ function fixture(){
  db.prepare("INSERT INTO student_center_affiliations VALUES (?,?)").run(ID.student,ID.center);
  db.prepare("INSERT INTO workforce_timekeeping_sessions VALUES (?,?,?,?,?)").run(ID.shift,ID.staff,ID.center,"OPEN","2026-10-29T04:00:00.000Z");
  db.exec(migration);
+ db.exec(optionalShiftMigration);
  return {db,service:new OpenStudioWalkinPassService(new D1Emulator(db))};
 }
 test("real D1 service SQL creates batch, assigns Path+Parent, selects linked Student and consumes once",async()=>{
@@ -75,9 +77,10 @@ test("no Shift/Center spoof or unauthorized Student; manual fallback records pro
  try{
   await service.createBatch({name:"Trial",quantity:2,actorId:ID.actor},now);
   const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"AC",actorId:ID.actor},now);
-  await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.other,shiftId:ID.shift,confirmedHolder:true,manualChildName:"Fallback"},now),/No active/);
+  await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.other,shiftId:ID.shift,confirmedHolder:true,manualChildName:"Fallback"},now),/Invalid optional Workforce shift context/);
   await assert.rejects(service.lookup({code:assigned.code,centerId:ID.other},now),/unavailable/);
-  const consumed=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,manualChildName:"Walkin child"},now);
+  const consumed=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,confirmedHolder:true,manualChildName:"Walkin child"},now);
+  assert.equal(db.prepare("SELECT shift_id FROM open_studio_walkin_passes WHERE id=?").get(consumed.id).shift_id,null);
   assert.equal(consumed.child_source,"MANUAL");assert.equal(consumed.student_id,null);
   await assert.rejects(service.revoke({passId:consumed.id,actorId:ID.actor},now),/Only unconsumed/);
  }finally{db.close()}
