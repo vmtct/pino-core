@@ -111,6 +111,7 @@ describe("PNR-SELF F0 neutral Person and Pinoria Self", () => {
       db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(center, `self-${center.slice(-8)}`, "Self Anchor Center", at, at),
       db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(user, at, at),
     ]);
+    await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-self-test',?,?,1)`).bind(student,center,at,user).run();
     const house = new PinoriaHouseService(db, clock);
     const result = await house.checkIn(context(), { studentProfileId: student, centerId: center, presetId: null, checkedInAt: at, actorUserId: user, idempotencyKeyHash: "a".repeat(64), requestFingerprint: "b".repeat(64) });
     expect(result.character).toBeNull();
