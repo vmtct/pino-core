@@ -217,3 +217,35 @@ test("PAP-1227 after mode succeeds on full prefix including 0149", () => {
   assert.throws(()=>run(sources,parentProofLedger,"after"),/not all migrations applied/);
   assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
  });
+
+// PAP-1237: real private Staging D1 clone confirmed 0150 is the current head.
+// The 0151 financial trigger replacement must remain exact-byte/previous-head
+// admitted only; no generic DROP TRIGGER or unknown migration bypass.
+const billingMigrationName="0151_open_studio_walkin_billing.sql";
+const billingMigrationSql=readFileSync(new URL("../migrations/"+billingMigrationName,import.meta.url),"utf8");
+const billingPrior={...files,"0150_open_studio_parent_center_proofs.sql":"CREATE TABLE preceding_proof(id TEXT PRIMARY KEY);"};
+const billingLedger=Object.keys(billingPrior);
+test("PAP-1237 admits only exact 0151 after Staging ledger 0150",()=>{
+  const result=run({...billingPrior,[billingMigrationName]:billingMigrationSql},billingLedger);
+  assert.deepEqual(result.pending,[billingMigrationName]);
+  assert.equal(result.result,"PASS");
+});
+test("PAP-1237 denies any 0151 SQL byte drift",()=>{
+  assert.throws(()=>run({...billingPrior,[billingMigrationName]:billingMigrationSql+"\n-- drift"},billingLedger),/requires explicit migration admission/);
+});
+test("PAP-1237 refuses financial migration when 0150 is not the prior head",()=>{
+  const wrong={...files,"0149_student_mission_assignments.sql":"CREATE TABLE preceding_mission(id TEXT);"};
+  assert.throws(()=>run({...wrong,[billingMigrationName]:billingMigrationSql},Object.keys(wrong)),/requires explicit migration admission/);
+});
+test("PAP-1237 rejects renamed 0151 even with identical SQL bytes",()=>{
+  assert.throws(()=>run({...billingPrior,"0151_renamed.sql":billingMigrationSql},billingLedger),/requires explicit migration admission/);
+});
+test("PAP-1237 does not allow unrelated destructive migration after exact 0151",()=>{
+  const sources={...billingPrior,[billingMigrationName]:billingMigrationSql,"0152_bad.sql":"DROP TRIGGER IF EXISTS billing_payment_guard;"};
+  assert.throws(()=>run(sources,billingLedger),/requires explicit migration admission/);
+});
+test("PAP-1237 after mode fails before 0151 but passes after exact ledger",()=>{
+  const sources={...billingPrior,[billingMigrationName]:billingMigrationSql};
+  assert.throws(()=>run(sources,billingLedger,"after"),/not all migrations applied/);
+  assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
+});

@@ -63,6 +63,20 @@ export interface SpecialtyBillItem {
   createdAt:string;
 }
 
+export interface OpenStudioWalkinBillItem {
+  id:CanonicalId<"open_studio_walkin_bill_item">;
+  billId:BillId;
+  parentUserId:CanonicalId<"parent_user">;
+  centerId:CanonicalId<"center">;
+  pathCode:"AC"|"LPP"|"LPA"|"PH";
+  childName:string|null;
+  quantity:1;
+  unitPriceMinor:190000;
+  discountAmountMinor:0;
+  descriptionSnapshot:string;
+  createdAt:string;
+}
+
 export interface PaymentTransaction {
   id:PaymentTransactionId;
   billId:BillId;
@@ -82,6 +96,7 @@ export interface BillSummary {
   bill:Bill;
   items:readonly BillItem[];
   specialtyItems:readonly SpecialtyBillItem[];
+  walkinItems:readonly OpenStudioWalkinBillItem[];
   transactions:readonly PaymentTransaction[];
   grossAmountMinor:number;
   itemDiscountMinor:number;
