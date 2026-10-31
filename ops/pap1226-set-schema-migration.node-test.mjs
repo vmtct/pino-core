@@ -66,6 +66,10 @@ test('0152 preserves S1 published Item, Variant, revision and receipts and enabl
    assert.throws(()=>db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,published_membership_revision=1,starter_eligible=1 WHERE id=?").run(now,id(11)),/PINORIA_SET_STARTER_REQUIRED/);
    db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,published_membership_revision=1,starter_eligible=1 WHERE id=?").run(now,id(10));
    assert.throws(()=>db.prepare("UPDATE pinoria_items SET slot='HEADWEAR' WHERE id=?").run(id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
+   assert.throws(()=>db.prepare("UPDATE pinoria_items SET position_x=0.25 WHERE id=?").run(id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
+   assert.throws(()=>db.prepare("UPDATE pinoria_items SET scale=1.25 WHERE id=?").run(id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
+   assert.throws(()=>db.prepare("UPDATE pinoria_items SET asset_sha256=? WHERE id=?").run('b'.repeat(64),id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
+   assert.throws(()=>db.prepare("UPDATE pinoria_items SET display_name='Changed' WHERE id=?").run(id(1)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
    assert.throws(()=>db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(2)),/PINORIA_SET_MEMBER_REFERENCED_PUBLISHED/);
    assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0);
  }finally{db.close();}
