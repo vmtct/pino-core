@@ -82,6 +82,23 @@ async function executePlanningWithPrincipal(
       await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
       return { status: 200, body: { data: await shifts.listShiftTemplatesForHo(principal, centerId) }, requestId: context.requestId };
     }
+    if (path === "shift-templates/ho" && method === "POST") {
+      await access.authorizeSurface(principal,"BO",{});
+      await access.authorize(principal,"workforce.shift_template.ho_manage",{});
+      const requestedCenter=stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId=parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const replay=await replayEvidence(request,input);
+      const template=await shifts.createShiftTemplateForHoCommand(context,principal,{
+        ...replay,centerId,
+        code:stringField(input.code),
+        displayLabel:stringField(input.displayLabel),
+        startLocalTime:stringField(input.startLocalTime),
+        endLocalTime:stringField(input.endLocalTime),
+      });
+      return {status:201,body:{data:template},requestId:context.requestId};
+    }
     if (path === "shift-templates" && method === "GET") {
       const centerId = parseCanonicalId<"center">(stringField(input.centerId));
       return { status: 200, body: { data: await shifts.listShiftTemplates(principal, centerId) }, requestId: context.requestId };

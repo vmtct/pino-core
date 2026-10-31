@@ -264,11 +264,30 @@ describe("private Workforce weekly planning transport", () => {
       method: "GET", path: "shift-templates/ho", body: {centerId:createCanonicalId<"center">()},
     }, principal);
     expect(missing.status).toBe(404);
-    const writeNotAdmitted = await executeWorkforcePlanningAsPrincipal(env, {
-      method: "POST", path: "shift-templates/ho", idempotencyKey:"pap1235-no-write",
-      body:{centerId,code:"NO-HO-WRITE",displayLabel:"Denied",startLocalTime:"09:00",endLocalTime:"12:00"},
-    }, principal);
-    expect(writeNotAdmitted.status).toBe(404);
+    const suffix=createCanonicalId().slice(-8);
+    const create={method:"POST",path:"shift-templates/ho",idempotencyKey:"pap1235-ho-"+suffix,
+      body:{centerId,code:"HO-"+suffix,displayLabel:"Ca HO",startLocalTime:"09:00",endLocalTime:"12:00"}};
+    const deniedWrite=await executeWorkforcePlanningAsPrincipal(env,create,scopedPrincipal);
+    expect(deniedWrite.status).toBe(403);
+    const [created,retried]=await Promise.all([
+      executeWorkforcePlanningAsPrincipal(env,create,principal),
+      executeWorkforcePlanningAsPrincipal(env,create,principal),
+    ]);
+    expect(created.status).toBe(201);
+    expect(retried.status).toBe(201);
+    const first=(created.body as {data:{id:string,centerId:string}}).data;
+    expect((retried.body as {data:{id:string}}).data.id).toBe(first.id);
+    expect(first.centerId).toBe(centerId);
+    const replayConflict=await executeWorkforcePlanningAsPrincipal(env,{
+      ...create,body:{...create.body,displayLabel:"Changed under same key"}
+    },principal);
+    expect(replayConflict.status).toBe(409);
+    const audited=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_SHIFT_TEMPLATE_CREATED' AND subject_id=?")
+      .bind(first.id).first<{count:number}>();
+    expect(audited?.count).toBe(1);
+    const receipt=await db.prepare("SELECT command_scope FROM command_receipts WHERE subject_id=?")
+      .bind(first.id).first<{command_scope:string}>();
+    expect(receipt?.command_scope).toBe("workforce.shift_template.ho_create");
   });
 
   it("governs ShiftTemplate create/list/status with permission, idempotency, and audit", async () => {

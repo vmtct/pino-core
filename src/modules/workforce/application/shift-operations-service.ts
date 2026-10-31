@@ -77,8 +77,27 @@ export class WorkforceShiftOperationsService {
     input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string } & WorkforceCommandReplay,
   ): Promise<ShiftTemplate> {
     await this.requireBo(principal, "workforce.shift_template.manage", input.centerId);
+    return this.createShiftTemplateInternal(context,principal,input,"workforce.shift_template.create");
+  }
+
+  async createShiftTemplateForHoCommand(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string } & WorkforceCommandReplay,
+  ): Promise<ShiftTemplate> {
+    await this.authorizer.authorizeSurface(principal,"BO",{});
+    await this.authorizer.authorize(principal,"workforce.shift_template.ho_manage",{});
+    return this.createShiftTemplateInternal(context,principal,input,"workforce.shift_template.ho_create");
+  }
+
+  private async createShiftTemplateInternal(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string } & WorkforceCommandReplay,
+    scope: string,
+  ): Promise<ShiftTemplate> {
     validateReplay(input);
-    const prior = await this.replayShiftTemplate("workforce.shift_template.create", input);
+    const prior = await this.replayShiftTemplate(scope, input);
     if (prior) return prior;
     const start = localTime(input.startLocalTime, "startLocalTime");
     const end = localTime(input.endLocalTime, "endLocalTime");
@@ -108,10 +127,10 @@ export class WorkforceShiftOperationsService {
         this.db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?)`)
           .bind(template.id, template.centerId, template.code, template.displayLabel, template.startLocalTime, template.endLocalTime, at, at),
         new AuditRepository(this.db).prepareAppend(event),
-        templateReceipt(this.db, "workforce.shift_template.create", input, template, at),
+        templateReceipt(this.db, scope, input, template, at),
       ]);
     } catch (cause) {
-      const raced = await this.replayShiftTemplate("workforce.shift_template.create", input);
+      const raced = await this.replayShiftTemplate(scope, input);
       if (raced) return raced;
       if (String(cause).includes("UNIQUE constraint failed: command_receipts")) idempotencyConflict();
       persistenceConflict(cause, "ShiftTemplate code already exists in this Center");
