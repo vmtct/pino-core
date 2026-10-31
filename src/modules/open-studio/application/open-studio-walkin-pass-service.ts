@@ -201,11 +201,14 @@ export class OpenStudioWalkinPassService {
     ?await this.db.prepare("SELECT display_name FROM parent_users WHERE id=?").bind(pass.parent_user_id).first<{display_name:string|null}>():null;
   return {pass,parentName:parent?.display_name??null,students};
  }
- async consume(input:{code:string;centerId:string;actorId:string;staffMemberId:string;shiftId:string;confirmedHolder:boolean;studentId?:string|null;manualChildName?:string|null},now=new Date().toISOString()) {
+ async consume(input:{code:string;centerId:string;actorId:string;staffMemberId:string;shiftId?:string|null;confirmedHolder:boolean;studentId?:string|null;manualChildName?:string|null},now=new Date().toISOString()) {
   if(input.confirmedHolder!==true)fail("Holder verification is required",400);
-  const shiftId=str(input.shiftId,160);
-  const currentShift=await this.db.prepare("SELECT id FROM workforce_timekeeping_sessions WHERE id=? AND staff_member_id=? AND center_id=? AND status='OPEN' AND check_in_at<=?").bind(shiftId,input.staffMemberId,input.centerId,now).first<{id:string}>();
-  if(!currentShift)return fail("No active, authorized Reception shift at this Center",403);
+  // Shift is optional audit context; only supplied shift must be valid.
+  const shiftId=input.shiftId==null?null:str(input.shiftId,160);
+  if(shiftId){
+   const matching=await this.db.prepare("SELECT id FROM workforce_timekeeping_sessions WHERE id=? AND staff_member_id=? AND center_id=? AND status='OPEN' AND check_in_at<=?").bind(shiftId,input.staffMemberId,input.centerId,now).first<{id:string}>();
+   if(!matching)return fail("Invalid optional Workforce shift context",403);
+  }
   const lookup=await this.lookup({code:input.code,centerId:input.centerId},now),pass=lookup.pass;
   if(pass.status!=="ASSIGNED")fail("Pass cannot be consumed again",409);
   if(!pass.path_code||!pass.parent_user_id)fail("Pass Path and Parent must be assigned by BO",409);
