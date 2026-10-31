@@ -303,3 +303,51 @@ test("PAP-1238 after-mode insists both Diary migrations are in D1 ledger",()=>{
  assert.throws(()=>run(diarySources,diaryLedger,"after"),/not all migrations applied/);
  assert.equal(run(diarySources,[...diaryLedger,diaryParentName,diaryMediaName],"after").result,"PASS");
 });
+
+// PAP-1226: exact staged Pinoria S2 0154+0155 pair and safe partial-ledger recovery.
+const pinoriaS2First="0154_pinoria_item_variant_relation.sql";
+const pinoriaS2Second="0155_pinoria_set_item_and_members.sql";
+const pinoriaS2FirstSql=readFileSync(new URL("../migrations/"+pinoriaS2First,import.meta.url),"utf8");
+const pinoriaS2SecondSql=readFileSync(new URL("../migrations/"+pinoriaS2Second,import.meta.url),"utf8");
+const pinoriaS2Prior={...diarySources};
+const pinoriaS2Ledger=Object.keys(pinoriaS2Prior);
+const pinoriaS2Sources={...pinoriaS2Prior,[pinoriaS2First]:pinoriaS2FirstSql,[pinoriaS2Second]:pinoriaS2SecondSql};
+test("PAP-1226 admits exact Pinoria 0154+0155 only after Staging 0153",()=>{
+ const result=run(pinoriaS2Sources,pinoriaS2Ledger);
+ assert.deepEqual(result.pending,[pinoriaS2First,pinoriaS2Second]);
+ assert.equal(result.result,"PASS");
+});
+test("PAP-1226 denies incomplete first-only structural 0154",()=>{
+ assert.throws(()=>run({...pinoriaS2Prior,[pinoriaS2First]:pinoriaS2FirstSql},pinoriaS2Ledger),/requires exact Pinoria S2 pair/);
+});
+test("PAP-1226 denies second-only 0155 without first actual ledger",()=>{
+ assert.throws(()=>run({...pinoriaS2Prior,[pinoriaS2Second]:pinoriaS2SecondSql},pinoriaS2Ledger),/requires exact Pinoria S2 pair/);
+});
+test("PAP-1226 allows 0155 recovery only after 0154 actually applied",()=>{
+ const ledger=[...pinoriaS2Ledger,pinoriaS2First];
+ const result=run(pinoriaS2Sources,ledger);
+ assert.deepEqual(result.pending,[pinoriaS2Second]);
+ assert.equal(result.result,"PASS");
+});
+test("PAP-1226 refuses tampered 0154 bytes",()=>{
+ const src={...pinoriaS2Sources,[pinoriaS2First]:pinoriaS2FirstSql+"\n-- unauthorized"};
+ assert.throws(()=>run(src,pinoriaS2Ledger),/requires exact Pinoria S2 pair/);
+});
+test("PAP-1226 refuses tampered 0155 bytes for pair and recovery",()=>{
+ const src={...pinoriaS2Sources,[pinoriaS2Second]:pinoriaS2SecondSql+"\n-- unauthorized"};
+ assert.throws(()=>run(src,pinoriaS2Ledger),/requires exact Pinoria S2 pair/);
+ assert.throws(()=>run(src,[...pinoriaS2Ledger,pinoriaS2First]),/requires exact Pinoria S2 pair/);
+});
+test("PAP-1226 refuses renamed 0155 with identical content",()=>{
+ const src={...pinoriaS2Prior,[pinoriaS2First]:pinoriaS2FirstSql,"0155_renamed.sql":pinoriaS2SecondSql};
+ assert.throws(()=>run(src,pinoriaS2Ledger),/requires exact Pinoria S2 pair/);
+});
+test("PAP-1226 refuses additional unrelated destructive SQL after exact pair",()=>{
+ const src={...pinoriaS2Sources,"0156_unapproved.sql":"DROP TABLE student_profiles;"};
+ assert.throws(()=>run(src,pinoriaS2Ledger),/requires explicit migration admission/);
+});
+test("PAP-1226 after mode requires both 0154 and 0155 in actual ledger",()=>{
+ assert.throws(()=>run(pinoriaS2Sources,pinoriaS2Ledger,"after"),/not all migrations applied/);
+ assert.throws(()=>run(pinoriaS2Sources,[...pinoriaS2Ledger,pinoriaS2First],"after"),/not all migrations applied/);
+ assert.equal(run(pinoriaS2Sources,[...pinoriaS2Ledger,pinoriaS2First,pinoriaS2Second],"after").result,"PASS");
+});
