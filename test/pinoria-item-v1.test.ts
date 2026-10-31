@@ -111,7 +111,7 @@ describe("PNR-ITEM/V1",()=>{
     expect(denied.status).toBe(400);
     expect((await call(founder,{method:"GET",path:"pinoria/items/"+item.id})).body).toMatchObject({data:{status:"DRAFT",revision:1}});
   });
-  it("namespaces upload idempotency by authenticated actor",async()=>{
+  it("PAP-1057 denies non-Founder HO even with Item manage/view grants",async()=>{
     const userId=createCanonicalId<"access_user">(),email="pap1119-actor-"+userId.slice(-8)+"@pino.invalid",at=new Date().toISOString();
     await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
     const access=new AccessService(db);
@@ -119,8 +119,10 @@ describe("PNR-ITEM/V1",()=>{
     await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
     const request={method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1119-shared-upload-key",body:{fileName:"same.png",mimeType:"image/png",bytes:png}};
     const first=await call(founder,request),second=await call(principal(userId,email),request);
-    expect(first.status).toBe(201);expect(second.status).toBe(201);
-    expect((first.body as {data:{key:string}}).data.key).not.toBe((second.body as {data:{key:string}}).data.key);
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(403);
+    expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items"})).status).toBe(403);
+    expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items/"+createCanonicalId<"pinoria_item">()})).status).toBe(403);
   });
   it("denies BO entry-only users and rejects invalid asset provenance",async()=>{
     const userId=createCanonicalId<"access_user">(),email=`pap1119-denied-${userId.slice(-8)}@pino.invalid`,at=new Date().toISOString();

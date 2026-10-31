@@ -17,6 +17,7 @@ const MAX_UPLOAD_BYTES=10*1024*1024;
 export async function dispatchPinoriaItemTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const path=request.path.replace(/^\/+|\/+$/g,"");if(!path.startsWith("pinoria/items"))return null;
   if(principal.externalProvider!=="local_password")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Pinoria Item V1 requires a canonical authenticated HO session",category:"forbidden",httpStatus:403});
+  await access.authorizeFounderHo(principal);
   const method=request.method.toUpperCase(),body=method==="GET"?{}:objectBody(request.body),service=new PinoriaItemService(env.DB),sets=new PinoriaSetService(env.DB,env.MEDIA);
   if(path==="pinoria/items/uploads"&&method==="POST"){
     await authorize(access,principal,"pinoria.item.manage");return upload(env,principal,request,body);
