@@ -44,6 +44,7 @@ function evidence(){return{idempotencyKeyHash:(sequence++).toString(16).padStart
 async function learner(name:string){
   const studentProfileId=createCanonicalId<"student_profile">();
   await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,2018,NULL,NULL,'YEAR_ONLY','ACTIVE',NULL,?,?,1)`).bind(studentProfileId,name,at,at).run();
+  await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-wardrobe-test',?,?,1)`).bind(studentProfileId,centerId,at,context.actor.actorId).run();
   await new PinoriaHouseService(db).checkIn(context,{...evidence(),studentProfileId,centerId,presetId:null,checkedInAt:at,actorUserId:context.actor.actorId});
   const self=await db.prepare(`SELECT ps.id FROM person_student_profile_links l JOIN pinoria_selfs ps ON ps.person_id=l.person_id WHERE l.student_profile_id=?`).bind(studentProfileId).first<{id:string}>();
   const preset=await db.prepare(`SELECT config_json FROM pinoria_character_presets WHERE id=?`).bind(presetId).first<{config_json:string}>();

@@ -125,7 +125,7 @@ describe("PNR-ONB starter onboarding ceremony",()=>{
   });
 });
 
-async function seedStudent(name:string){const id=createCanonicalId<"student_profile">();await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?, ?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();return id;}
+async function seedStudent(name:string){const id=createCanonicalId<"student_profile">();await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?, ?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-onboarding-test',?,?,1)`).bind(id,centerId,at,userId).run();return id;}
 async function learnerSelf(id:CanonicalId<"student_profile">){const row=await db.prepare(`SELECT ps.id FROM person_student_profile_links l JOIN pinoria_selfs ps ON ps.person_id=l.person_id WHERE l.student_profile_id=?`).bind(id).first<{id:string}>();if(!row)throw new Error("learner Self missing");return row.id as CanonicalId<"pinoria_self">;}
 async function learnerSelfAfterPresence(id:CanonicalId<"student_profile">){await new PinoriaHouseService(db,()=>new Date(at)).checkIn(context,{...evidence(),studentProfileId:id,centerId,presetId:null,checkedInAt:at,actorUserId:userId});return learnerSelf(id);}
 
