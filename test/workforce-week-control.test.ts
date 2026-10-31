@@ -58,22 +58,13 @@ describe("Workforce Week Control",()=>{
     await weekControl("2026-09-20T01:00:00.000Z").createShiftPlan(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:0,reason:"Open canonical test week",open:true});
   });
 
-  beforeEach(()=>{granted=new Set(["workforce.plan.view","workforce.plan.edit","workforce.plan.publish","workforce.plan.reopen","workforce.assignment.assign","workforce.shift_template.manage","workforce.availability.submit","workforce.availability.lock","workforce.availability.reopen","workforce.policy.manage","workforce.policy.manage_center","staff.schedule.view_self"]);});
-  it("WWC-001..005 resolves GLOBAL fallback, CENTER override and exact Center-local cutoffs",async()=>{
-    const control=weekControl("2026-10-03T12:59:59.000Z");
-    const before=await control.availability(centerId,weekId);
-    expect(before).toMatchObject({state:"OPEN",reason:"POLICY",cutoffAt:"2026-10-03T13:00:00.000Z"});
-    const atCutoff=await weekControl("2026-10-03T13:00:00.000Z").availability(centerId,weekId);
-    expect(atCutoff.state).toBe("LOCKED");
-    expect((await weekControl("2026-10-04T12:59:59.000Z").planning(centerId,weekId)).state).toBe("OPEN");
-    expect((await weekControl("2026-10-04T13:00:00.000Z").planning(centerId,weekId)).state).toBe("LOCKED");
-
-    granted=new Set(["workforce.policy.manage_center"]);
-    const service=policyService("2026-09-21T00:00:00.000Z");
-    const draft=await service.createDraft(context(),principal,WORKFORCE_AVAILABILITY_WINDOW_POLICY,{type:"CENTER",id:centerId},{...replay(),value:{autoLock:{enabled:true,timeLocal:"18:00",daysBeforeWeekStart:3}},changeReason:"Center override"});
-    await service.publish(context(),principal,WORKFORCE_AVAILABILITY_WINDOW_POLICY,draft.versionId,{...replay(),effectiveFrom:"2026-09-21T00:00:00.000Z",expectedRevision:draft.revision});
-    const overridden=await weekControl("2026-10-02T11:00:00.000Z").availability(centerId,weekId);
-    expect(overridden).toMatchObject({state:"LOCKED",cutoffAt:"2026-10-02T11:00:00.000Z"});
+  beforeEach(()=>{granted=new Set(["workforce.plan.view","workforce.plan.edit","workforce.plan.publish","workforce.plan.reopen","workforce.assignment.assign","workforce.shift_template.manage","workforce.availability.submit","workforce.availability.lock","workforce.availability.reopen","workforce.availability.registration.manage","workforce.policy.manage","workforce.policy.manage_center","staff.schedule.view_self"]);});
+  it("WWC-001..005 ignores retired automatic cutoff and policy lookup", async () => {
+    const before = await weekControl("2026-10-02T11:00:00.000Z").availability(centerId,weekId);
+    const after = await weekControl("2026-10-05T13:00:00.000Z").availability(centerId,weekId);
+    expect(before).toMatchObject({state:"OPEN",cutoffAt:null,policyVersionId:null});
+    expect(after).toMatchObject({state:"OPEN",cutoffAt:null,policyVersionId:null});
+    expect((await weekControl("2026-10-05T13:00:00.000Z").planning(centerId,weekId))).toMatchObject({state:"OPEN",cutoffAt:null});
   });
 
   it("WWC-006..010 manual lock/reopen is ACL, CAS, idempotency and expiry governed",async()=>{
@@ -84,7 +75,7 @@ describe("Workforce Week Control",()=>{
     const reopened=await control.reopenAvailability(context(),principal,{...key,centerId,termWeekId:weekId,expectedVersion:2,reason:"Late staff update",until:"2026-10-02T03:00:00.000Z"});
     expect(reopened).toMatchObject({state:"OPEN",reason:"MANUAL_REOPEN",controlVersion:3});
     await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:2,reason:"stale",until:"2026-10-02T04:00:00.000Z"})).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_STALE_VERSION"});
-    expect((await weekControl("2026-10-02T03:00:00.000Z").availability(centerId,weekId)).reason).toBe("POLICY");
+    expect((await weekControl("2026-10-02T03:00:00.000Z").availability(centerId,weekId)).reason).toBe("MANUAL_REOPEN");
     granted.delete("workforce.availability.reopen");
     await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:3,reason:"denied",until:"2026-10-02T05:00:00.000Z"})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
   });
@@ -152,7 +143,7 @@ describe("Workforce Week Control",()=>{
     const otherStaff=await makeStaff("Locked Staff");
     const otherPrincipal={...principal,userId:await makeUser(otherStaff),staffMemberId:otherStaff};
     await assignStaffCenter(db,otherStaff,centerId);
-    await expect(late.getOrCreateOwnAvailabilityDraft(otherPrincipal,weekId)).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_POLICY_DENIED"});
+    expect((await late.getOrCreateOwnAvailabilityDraft(otherPrincipal,weekId)).status).toBe("DRAFT");
   });
   it("WWC-014..021 gates weekly planning and preserves distinct publish/reopen authorities",async()=>{
     const clock=()=>new Date("2026-10-01T03:00:00.000Z");

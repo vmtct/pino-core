@@ -72,6 +72,22 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "6b2767edc39384fe2ac099ccd8e7fbe22d6cbb45aad51830956924f02cc41de8",
     previousHead: "0152_learning_path_diaries_v18b.sql",
   }),
+  // PAP-1226: exact Pinoria S2 pair after real Staging 0153 clone rehearsal.
+  // Do not admit structural migrations through any generic virtual-ledger policy.
+  "0154_pinoria_item_variant_relation.sql": Object.freeze({
+    sha256: "2776a34251788071a35dbff081ae40552b8606adfdf873c464a013442fd63299",
+    previousHead: "0153_learning_path_diary_private_evidence.sql",
+  }),
+  "0155_pinoria_set_item_and_members.sql": Object.freeze({
+    sha256: "ee3a327921036fca82b9829abde3b266039a443b701aa204e3bd4b8a552c477d",
+    previousHead: "0154_pinoria_item_variant_relation.sql",
+  }),
+  // PAP-1250: exact-byte 0156 admission after actual 0155 ledger.
+  "0156_open_studio_pass_optional_shift.sql": Object.freeze({
+    sha256: "b90ea6bfcb3a8733ad10e574b07c4d53a108ccea1e5fd2880cf159bc4557aeb2",
+    previousHead: "0155_pinoria_set_item_and_members.sql",
+
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
@@ -102,6 +118,18 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     isAdmittedStructuralMigration(pending[0],String(migrationSources[pending[0]]),appliedNames,pending) &&
     isAdmittedStructuralMigration(pending[1],String(migrationSources[pending[1]]),
       [...appliedNames,pending[0]],pending.slice(1));
+  // PAP-1226: only exact two-file Pinoria S2 pair after real 0153.
+  // Recovery is narrow: real 0154 in ledger, and only exact 0155 pending.
+  const pinoriaFirst="0154_pinoria_item_variant_relation.sql";
+  const pinoriaSecond="0155_pinoria_set_item_and_members.sql";
+  const pinoriaPairAdmitted=appliedNames.at(-1)==="0153_learning_path_diary_private_evidence.sql" &&
+    pending[0]===pinoriaFirst && pending[1]===pinoriaSecond &&
+    isAdmittedStructuralMigration(pinoriaFirst,String(migrationSources[pinoriaFirst]),appliedNames,pending) &&
+    isAdmittedStructuralMigration(pinoriaSecond,String(migrationSources[pinoriaSecond]),
+      [...appliedNames,pinoriaFirst],pending.slice(1));
+  const pinoriaSecondRecovery=appliedNames.at(-1)===pinoriaFirst &&
+    pending[0]===pinoriaSecond &&
+    isAdmittedStructuralMigration(pinoriaSecond,String(migrationSources[pinoriaSecond]),appliedNames,pending);
   const allowed=[
     /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
     /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
@@ -123,6 +151,11 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
         isAdmittedStructuralMigration(file,contents,appliedNames,pending);
       if(diaryPairAdmitted || evidenceRecovery) continue;
       fail("requires exact Diary pair/recovery admission: "+file);
+    }
+    if(file==="0154_pinoria_item_variant_relation.sql" ||
+       file==="0155_pinoria_set_item_and_members.sql") {
+      if(pinoriaPairAdmitted || (file===pinoriaSecond && pinoriaSecondRecovery)) continue;
+      fail("requires exact Pinoria S2 pair/recovery admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {

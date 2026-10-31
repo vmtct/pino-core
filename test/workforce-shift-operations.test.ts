@@ -104,7 +104,7 @@ describe("Workforce shift operations", () => {
     const second = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     expect(first.id).toBe(second.id);
     expect(first.staffMemberId).toBe(staffId);
-    expect(policyCalls.length).toBeGreaterThan(0);
+    expect(policyCalls).toHaveLength(0); // Legacy Policy Center fallback is retired.
     const count = await db.prepare(`SELECT count(*) count FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?`).bind(staffId, weekId).first<{ count: number }>();
     expect(count?.count).toBe(1);
   });
@@ -135,7 +135,7 @@ describe("Workforce shift operations", () => {
     expect(["2026-09-02", "2026-09-03"]).toContain(current?.items[0]?.workDate);
   });
 
-  it("checks availability policy while preserving auth, versioning, submit audit and void physics", async () => {
+  it("uses manual availability window while preserving auth, versioning, submit audit and void physics", async () => {
     const draft = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const updated = await service.replaceOwnAvailabilityItems(principal, draft.id, draft.version, []);
     expect(updated.version).toBe(draft.version + 1);
@@ -145,7 +145,7 @@ describe("Workforce shift operations", () => {
     expect(amended).toMatchObject({ status: "SUBMITTED", version: submitted.version + 1, items: [] });
     const audit = await db.prepare(`SELECT actor_id FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_SUBMITTED' AND subject_id=?`).bind(draft.id).first<{ actor_id: string }>();
     expect(audit?.actor_id).toBe(userId);
-    expect(policyCalls.length).toBeGreaterThan(0);
+    expect(policyCalls).toHaveLength(0); // Legacy Policy Center fallback is retired.
     await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
     await expect(service.getOwnAvailability(principal, weekId)).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
     await db.prepare(`UPDATE workforce_staff_members SET status='active' WHERE id=?`).bind(staffId).run();
