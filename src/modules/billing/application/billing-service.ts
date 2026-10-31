@@ -8,7 +8,7 @@ import {D1AtomicWriter} from "../../../platform/persistence/atomic-writer";
 import type {
   Bill,BillId,BillItem,BillSummary,PaymentMethod,PaymentTransaction,
   PaymentTransactionId,PaymentTransactionKind,ProductPlan,ProductPlanBadge,SpecialtyBillItem,
-  ProductPlanId,SaleResult
+  ProductPlanId,SaleResult,OpenStudioWalkinBillItem
 } from "../domain/billing";
 
 interface ProductPlanRow {
@@ -28,6 +28,10 @@ interface BillItemRow {
 interface SpecialtyBillItemRow {
   id:string;bill_id:string;specialty_purchase_id:string;specialty_offer_id:string;student_profile_id:string;
   quantity:number;unit_price_minor:number;discount_amount_minor:number;description_snapshot:string;created_at:string;
+}
+interface OpenStudioWalkinBillItemRow {
+ id:string;bill_id:string;parent_user_id:string;center_id:string;path_code:"AC"|"LPP"|"LPA"|"PH";
+ child_name:string|null;quantity:1;unit_price_minor:190000;description_snapshot:string;created_at:string;
 }
 interface TransactionRow {
   id:string;bill_id:string;transaction_kind:PaymentTransactionKind;amount_minor:number;
@@ -59,6 +63,15 @@ export interface CreateSaleInput {
   createdByUserId:CanonicalId<"access_user">;
   idempotencyKeyHash:string;
   requestFingerprint:string;
+}
+export interface CreateOpenStudioWalkinBillInput {
+ payerParentUserId:CanonicalId<"parent_user">;
+ centerId:CanonicalId<"center">;
+ pathCode:"AC"|"LPP"|"LPA"|"PH";
+ childName?:string|null;
+ createdByUserId:CanonicalId<"access_user">;
+ idempotencyKeyHash:string;
+ requestFingerprint:string;
 }
 export interface RecordTransactionInput {
   transactionKind:PaymentTransactionKind;
@@ -165,14 +178,68 @@ export class BillingService {
     }
     return this.saleResult(billId,subscriptionId);
   }
+  /** PAP-1231: independent 190000 VND walk-in item; never creates Student,
+   * Subscription, Pass, payment confirmation, or attendance. */
+  async createOpenStudioWalkinBill(context:RequestContext,input:CreateOpenStudioWalkinBillInput):Promise<BillSummary> {
+    validateReplay(input);
+    const scope="billing.open_studio.walkin.create";
+    const replay=await this.db.prepare(
+      "SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
+      .bind(scope,input.idempotencyKeyHash).first<ReceiptRow>();
+    if(replay){
+      if(replay.request_fingerprint!==input.requestFingerprint)replayConflict();
+      const billId=(JSON.parse(replay.result_json) as {billId:string}).billId;
+      return this.billSummary(parseCanonicalId<"bill">(billId));
+    }
+    if(!["AC","LPP","LPA","PH"].includes(input.pathCode))invalid("Choose a valid Open Studio Path");
+    const childName=optionalText(input.childName,120);
+    const at=this.clock().toISOString();
+    const proof=await this.db.prepare(
+      "SELECT p.id FROM open_studio_parent_center_proofs p "+
+      "JOIN parent_users pu ON pu.id=p.parent_user_id AND pu.status='ACTIVE' "+
+      "JOIN parent_contact_identifiers c ON c.id=p.verified_contact_id "+
+      "WHERE p.parent_user_id=? AND p.center_id=? AND p.revoked_at IS NULL "+
+      "AND p.verified_at<=? AND c.retired_at IS NULL AND c.verified_at IS NOT NULL "+
+      "ORDER BY p.verified_at DESC LIMIT 1")
+      .bind(input.payerParentUserId,input.centerId,at).first<{id:string}>();
+    if(!proof)authority("Parent has no valid Center-specific on-site verification");
+    const billId=createCanonicalId<"bill">(),itemId=createCanonicalId<"open_studio_walkin_bill_item">();
+    const statements:D1PreparedStatement[]=[
+      this.db.prepare("INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,created_at,updated_at) VALUES(?,?,'VND',0,?,?)")
+        .bind(billId,input.payerParentUserId,at,at),
+      this.db.prepare("INSERT INTO open_studio_walkin_bill_items "+
+        "(id,bill_id,center_id,parent_user_id,parent_center_proof_id,path_code,child_name,created_by_user_id,created_at) "+
+        "VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(itemId,billId,input.centerId,input.payerParentUserId,proof.id,input.pathCode,childName,input.createdByUserId,at),
+      audit(this.db,context,"billing.open_studio_walkin_bill_created","bill",billId,{
+        centerId:input.centerId,parentUserId:input.payerParentUserId,pathCode:input.pathCode,
+        childName,amountMinor:190000,currency:"VND",paymentState:"OPEN"
+      },at),
+      receipt(this.db,scope,input.idempotencyKeyHash,input.requestFingerprint,billId,{billId},at)
+    ];
+    try{await new D1AtomicWriter(this.db).commit(statements);}
+    catch(error){
+      const raced=await this.db.prepare(
+        "SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
+        .bind(scope,input.idempotencyKeyHash).first<ReceiptRow>();
+      if(raced){
+        if(raced.request_fingerprint!==input.requestFingerprint)replayConflict();
+        return this.billSummary(parseCanonicalId<"bill">((JSON.parse(raced.result_json) as {billId:string}).billId));
+      }
+      mapBillingError(error);
+    }
+    return this.billSummary(billId);
+  }
   async billSummary(id:BillId,asOfLocalDate=this.clock().toISOString().slice(0,10)):Promise<BillSummary> {
     localDate(asOfLocalDate,"asOfLocalDate");
     const row=await this.db.prepare("SELECT * FROM bills WHERE id=?").bind(id).first<BillRow>();
     if(!row)notFound("Bill");
     const items=(await this.db.prepare("SELECT * FROM bill_items WHERE bill_id=? ORDER BY created_at,id").bind(id).all<BillItemRow>()).results.map(mapBillItem);
     const specialtyItems=(await this.db.prepare("SELECT * FROM specialty_bill_items WHERE bill_id=? ORDER BY created_at,id").bind(id).all<SpecialtyBillItemRow>()).results.map(mapSpecialtyBillItem);
+    const walkinItems=(await this.db.prepare("SELECT * FROM open_studio_walkin_bill_items WHERE bill_id=? ORDER BY created_at,id")
+      .bind(id).all<OpenStudioWalkinBillItemRow>()).results.map(mapOpenStudioWalkinBillItem);
     const transactions=(await this.db.prepare("SELECT * FROM payment_transactions WHERE bill_id=? ORDER BY occurred_at,id").bind(id).all<TransactionRow>()).results.map(mapTransaction);
-    const bill=mapBill(row),allItems=[...items,...specialtyItems],grossAmountMinor=allItems.reduce((sum,item)=>sum+item.quantity*item.unitPriceMinor,0);
+    const bill=mapBill(row),allItems=[...items,...specialtyItems,...walkinItems],grossAmountMinor=allItems.reduce((sum,item)=>sum+item.quantity*item.unitPriceMinor,0);
     const itemDiscountMinor=allItems.reduce((sum,item)=>sum+item.discountAmountMinor,0);
     const netAmountMinor=grossAmountMinor-itemDiscountMinor-bill.billDiscountMinor;
     if(netAmountMinor<0)financial("Bill discount exceeds item net amount");
@@ -180,7 +247,7 @@ export class BillingService {
     if(collectedAmountMinor<0||collectedAmountMinor>netAmountMinor)financial("Confirmed payment history is financially inconsistent");
     const balanceMinor=netAmountMinor-collectedAmountMinor;
     const paymentState=bill.voidedAt?"VOID":collectedAmountMinor===0?"OPEN":balanceMinor===0?"PAID":"PARTIALLY_PAID";
-    return {bill,items,specialtyItems,transactions,grossAmountMinor,itemDiscountMinor,netAmountMinor,collectedAmountMinor,balanceMinor,
+    return {bill,items,specialtyItems,walkinItems,transactions,grossAmountMinor,itemDiscountMinor,netAmountMinor,collectedAmountMinor,balanceMinor,
       paymentState,isOverdue:!bill.voidedAt&&balanceMinor>0&&bill.dueOn!==null&&bill.dueOn<asOfLocalDate};
   }
 
@@ -319,6 +386,12 @@ function mapSpecialtyBillItem(row:SpecialtyBillItemRow):SpecialtyBillItem {
     studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),quantity:row.quantity,
     unitPriceMinor:row.unit_price_minor,discountAmountMinor:row.discount_amount_minor,
     descriptionSnapshot:row.description_snapshot,createdAt:row.created_at};
+}
+function mapOpenStudioWalkinBillItem(row:OpenStudioWalkinBillItemRow):OpenStudioWalkinBillItem {
+ return {id:parseCanonicalId<"open_studio_walkin_bill_item">(row.id),billId:parseCanonicalId<"bill">(row.bill_id),
+  parentUserId:parseCanonicalId<"parent_user">(row.parent_user_id),centerId:parseCanonicalId<"center">(row.center_id),
+  pathCode:row.path_code,childName:row.child_name,quantity:row.quantity,
+  unitPriceMinor:row.unit_price_minor,discountAmountMinor:0,descriptionSnapshot:row.description_snapshot,createdAt:row.created_at};
 }
 function mapTransaction(row:TransactionRow):PaymentTransaction {
   return {id:parseCanonicalId<"payment_transaction">(row.id),billId:parseCanonicalId<"bill">(row.bill_id),
