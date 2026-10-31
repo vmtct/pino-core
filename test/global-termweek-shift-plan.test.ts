@@ -56,7 +56,7 @@ describe("global TermWeek and Center Shift Plan",()=>{
   const roleId=await access.createRole(context(),founder,{roleKey:"multi-center-staff",displayName:"Multi Center Staff",permissionKeys:["workforce.availability.submit","staff.schedule.view_self"]});
   for(const centerId of [a,b])await access.assignRole(context(),founder,{userId:staff.userId,roleId,scopeType:"CENTER",scopeId:centerId});
   manager=await user(null);
-  const managerRole=await access.createRole(context(),founder,{roleKey:"center-a-manager",displayName:"A manager",permissionKeys:["team.bo.access","operating_cycle.manage","workforce.plan.view","workforce.plan.edit","workforce.assignment.assign","workforce.availability.lock","workforce.availability.reopen"]});
+  const managerRole=await access.createRole(context(),founder,{roleKey:"center-a-manager",displayName:"A manager",permissionKeys:["team.bo.access","operating_cycle.manage","workforce.plan.view","workforce.plan.edit","workforce.assignment.assign","workforce.availability.lock","workforce.availability.reopen","workforce.availability.registration.manage"]});
   await access.assignRole(context(),founder,{userId:manager.userId,roleId:managerRole,scopeType:"CENTER",scopeId:a});
   const ps=new PolicyService(db,access,createPolicyDefinitionRegistry(),clock);
   for(const definition of [WORKFORCE_AVAILABILITY_WINDOW_POLICY,WORKFORCE_PLANNING_WINDOW_POLICY]){

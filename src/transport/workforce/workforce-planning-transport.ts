@@ -8,6 +8,7 @@ import { D1CenterRepository } from "../../modules/center/infrastructure/d1/cente
 import { DeliveryStaffDutyBoardContextProvider } from "../../modules/delivery/application/staff-duty-board-context-provider";
 import { DeliveryOperationalResponsibilitySessionProvider } from "../../modules/delivery/application/operational-session-context-provider";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
+import { assertGlobalTermForHo } from "../../modules/operating-cycle/application/global-term-week-guard";
 import type { Term, TermWeek } from "../../modules/operating-cycle/domain/operating-cycle";
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
@@ -20,6 +21,7 @@ import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/app
 import { WorkforceDutyPlanningProjectionService } from "../../modules/workforce/application/workforce-duty-planning-projection";
 import { WorkforceOperationalSpaceTargetResolver } from "../../modules/workforce/application/operational-space-target-resolver";
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
+import { GlobalTermWeekRegistrationLockService } from "../../modules/workforce/application/global-termweek-registration-lock-service";
 import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-role-assignment";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -72,6 +74,26 @@ async function executePlanningWithPrincipal(
       return { status: 200, body: { data: await planningBootstrap(env, access, principal) }, requestId: context.requestId };
     }
 
+    // PAP-1197: Global TermWeek switch is HO-hosted by Team facade.
+    // Core independently enforces the GLOBAL-only permission, never Center authority.
+    if (path === "global-week-registration-lock" && method === "GET") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.lock", {});
+      const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
+      const control = new GlobalTermWeekRegistrationLockService(env.DB, access);
+      return { status: 200, body: { data: await control.read(termWeekId) }, requestId: context.requestId };
+    }
+    if (path === "global-week-registration-lock" && method === "POST") {
+      const control = new GlobalTermWeekRegistrationLockService(env.DB, access);
+      const data = await control.set(context, principal, {
+        ...(await replayEvidence(request, input)),
+        termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
+        expectedVersion: nonNegativeIntegerField(input.expectedVersion),
+        reason: stringField(input.reason),
+        locked: booleanField(input.locked),
+      });
+      return { status: 200, body: { data }, requestId: context.requestId };
+    }
     if (path === "shift-templates" && method === "GET") {
       const centerId = parseCanonicalId<"center">(stringField(input.centerId));
       return { status: 200, body: { data: await shifts.listShiftTemplates(principal, centerId) }, requestId: context.requestId };
@@ -143,6 +165,48 @@ async function executePlanningWithPrincipal(
       };
     }
 
+    // PAP-1197/PAP-1198: canonical cross-Center Global TermWeeks for Founder HO.
+    // Unlike BO global-weeks, no arbitrary Center is used as a proxy for GLOBAL authority.
+    if (path === "global-weeks/ho" && method === "GET") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.lock", {});
+      const centers = new CenterService(new D1CenterRepository(env.DB));
+      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      const terms = await cycles.listGlobalTerms();
+      const termWeeks = (await Promise.all(terms.map(term => cycles.listTermWeeks(term.id)))).flat();
+      return { status: 200, body: { data: { terms, termWeeks } }, requestId: context.requestId };
+    }
+    // HO-only global TermWeek creation via BFF; Core independently verifies GLOBAL ACL and parent ownership.
+    if (path === "global-weeks/ho" && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.manage", {});
+      const termId = parseCanonicalId<"term">(stringField(input.termId));
+      const centers = new CenterService(new D1CenterRepository(env.DB));
+      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      assertGlobalTermForHo(await cycles.listGlobalTerms(), termId);
+      const week = await cycles.createTermWeekWithAudit(context, {
+        ...(await replayEvidence(request,input)), termId,
+        code: stringField(input.code), ordinal: integerField(input.ordinal),
+        startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+        rhythmKey: stringField(input.rhythmKey),
+      });
+      return {status:201,body:{data:week},requestId:context.requestId};
+    }
+    const globalWeekUpdate = path.match(/^global-weeks\/ho\/([0-9a-f-]{36})\/update$/);
+    if (globalWeekUpdate && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.manage", {});
+      const termWeekId = parseCanonicalId<"term-week">(globalWeekUpdate[1]!);
+      const centers = new CenterService(new D1CenterRepository(env.DB));
+      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      const updated = await cycles.updateGlobalTermWeekWithAudit(context, termWeekId, {
+        ...(await replayEvidence(request, input)),
+        code: stringField(input.code), ordinal: integerField(input.ordinal),
+        startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+        rhythmKey: stringField(input.rhythmKey), expectedUpdatedAt: stringField(input.expectedUpdatedAt),
+      });
+      return {status:200,body:{data:updated},requestId:context.requestId};
+    }
     if (path === "global-weeks" && method === "GET") {
       const centerId=parseCanonicalId<"center">(stringField(input.centerId));
       await access.authorizeSurface(principal,"BO",{centerId});
@@ -357,7 +421,8 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
       try { await access.authorize(principal, permission, resource); return true; }
       catch (error) { if (error instanceof DomainError && error.httpStatus === 403) return false; throw error; }
     };
-    const [canLockAvailability,canReopenAvailability,canPublishPlanning,canReopenPlanning,canManageCenterPolicy] = await Promise.all([
+    const [canManageRegistration,canLockAvailability,canReopenAvailability,canPublishPlanning,canReopenPlanning,canManageCenterPolicy] = await Promise.all([
+       capability("workforce.availability.registration.manage"),
       capability("workforce.availability.lock"),
       capability("workforce.availability.reopen"),
       capability("workforce.plan.publish"),
@@ -366,7 +431,7 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
     ]);
     visibleCenters.push({
       id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status,
-      canManageShiftTemplates, canEditPlanning, canLockAvailability, canReopenAvailability, canPublishPlanning, canReopenPlanning, canManageCenterPolicy,
+      canManageShiftTemplates, canEditPlanning, canManageRegistration, canLockAvailability, canReopenAvailability, canPublishPlanning, canReopenPlanning, canManageCenterPolicy,
     });
     for (const term of await cycles.listTermsForCenter(center.id)) {
       terms.push(term);

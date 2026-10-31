@@ -8,16 +8,12 @@ import type { AccessPrincipal, AccessResourceContext } from "../../access-contro
 import type { CenterId } from "../../center/domain/center";
 import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import type { PolicyResolver } from "../../policy-center/application/policy-resolver";
-import {
-  WORKFORCE_AVAILABILITY_WINDOW_POLICY,
-  WORKFORCE_PLANNING_WINDOW_POLICY,
-  type WorkforceWindowPolicy,
-} from "../domain/policy";
 import type { WorkforceCommandReplay } from "./shift-operations-service";
+import { GlobalTermWeekRegistrationLockService } from "./global-termweek-registration-lock-service";
 
 export type WorkforceWindowKind = "AVAILABILITY" | "PLANNING";
 export type WorkforceWindowState = "OPEN" | "LOCKED";
-export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE";
+export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE" | "GLOBAL_WEEK_LOCK" | "MANUAL_OPEN";
 
 export interface WorkforceWindowDecision {
   kind: WorkforceWindowKind;
@@ -29,6 +25,7 @@ export interface WorkforceWindowDecision {
   controlVersion: number;
   availabilityRegistrationOpen: boolean;
   shiftPlanExists?: boolean;
+  globalWeekRegistrationLocked?: boolean;
 }
 
 export interface WorkforceWeekControlAuthorizer {
@@ -50,7 +47,7 @@ export class WorkforceWeekControlService {
   constructor(
     private readonly db: D1Database,
     private readonly authorizer: WorkforceWeekControlAuthorizer,
-    private readonly policies: PolicyResolver,
+    _retiredPolicyResolver?: PolicyResolver,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -63,10 +60,16 @@ export class WorkforceWeekControlService {
   }
   async resolve(kind: WorkforceWindowKind, centerId: CenterId, termWeekId: TermWeekId, now: string): Promise<WorkforceWindowDecision> {
     canonicalInstant(now);
-    const week = await this.requireWeek(centerId, termWeekId);
+    await this.requireWeek(centerId, termWeekId);
     const control = await this.control(centerId, termWeekId);
+    const global = await new GlobalTermWeekRegistrationLockService(this.db, this.authorizer).readIfGlobal(termWeekId);
+    if (global?.locked) return {
+      kind, state: "LOCKED", reason: "GLOBAL_WEEK_LOCK", cutoffAt: null, overrideUntil: null,
+      policyVersionId: null, controlVersion: control?.version ?? 0,
+      availabilityRegistrationOpen: control?.plan_created_at != null && control?.availability_registration_open === 1,
+      shiftPlanExists: control?.plan_created_at != null, globalWeekRegistrationLocked: true,
+    };
     const override = kind === "AVAILABILITY" ? control?.availability_override ?? null : control?.planning_override ?? null;
-    const overrideUntil = kind === "AVAILABILITY" ? control?.availability_override_until ?? null : control?.planning_override_until ?? null;
     const availabilityRegistrationOpen = control?.plan_created_at != null && control?.availability_registration_open === 1;
 
     if (kind === "AVAILABILITY" && !availabilityRegistrationOpen) return {
@@ -77,27 +80,12 @@ export class WorkforceWeekControlService {
       kind, state: "LOCKED", reason: "MANUAL_LOCK", cutoffAt: null, overrideUntil: null,
       policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
     };
-    if (override === "FORCE_OPEN" && overrideUntil && overrideUntil > now) return {
-      kind, state: "OPEN", reason: "MANUAL_REOPEN", cutoffAt: null, overrideUntil,
-      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
-    };
-
-    const definition = kind === "AVAILABILITY" ? WORKFORCE_AVAILABILITY_WINDOW_POLICY : WORKFORCE_PLANNING_WINDOW_POLICY;
-    let resolved;
-    try {
-      resolved = await this.policies.resolveWithGlobalFallback(definition, centerId, now);
-    } catch (cause) {
-      if (cause instanceof DomainError && cause.code === ErrorCode.PolicyResolutionUnavailable) return {
-        kind, state: "LOCKED", reason: "CONFIGURATION_UNAVAILABLE", cutoffAt: null, overrideUntil: null,
-        policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
-      };
-      throw cause;
-    }
-    const cutoffAt = cutoffInstant(week.start_date, resolved.value, week.time_zone);
-    const state: WorkforceWindowState = resolved.value.autoLock.enabled && now >= cutoffAt ? "LOCKED" : "OPEN";
+    // All automatic policy cutoffs, published versions and temporary reopen expiry are retired.
+    // No policy-center lookup occurs. Historical policy data remains intact for audit.
     return {
-      kind, state, reason: "POLICY", cutoffAt: resolved.value.autoLock.enabled ? cutoffAt : null,
-      overrideUntil: null, policyVersionId: resolved.versionId, controlVersion: control?.version ?? 0, availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
+      kind, state: "OPEN", reason: override === "FORCE_OPEN" ? "MANUAL_REOPEN" : "MANUAL_OPEN", cutoffAt: null, overrideUntil: null,
+      policyVersionId: null, controlVersion: control?.version ?? 0,
+      availabilityRegistrationOpen, shiftPlanExists: control?.plan_created_at != null,
     };
   }
 
@@ -116,10 +104,9 @@ export class WorkforceWeekControlService {
   private async mutateRegistration(context: RequestContext, principal: AccessPrincipal, input: AvailabilityRegistrationCommand, createPlan: boolean): Promise<WorkforceWindowDecision> {
     validateReplay(input);
     const resource = { centerId: input.centerId };
-    const permission = input.open ? "workforce.availability.reopen" : "workforce.availability.lock";
+    const permission = createPlan ? "workforce.plan.edit" : "workforce.availability.registration.manage";
     await this.authorizer.authorizeSurface(principal, "BO", resource);
     await this.authorizer.authorize(principal, permission, resource);
-    if(createPlan) await this.authorizer.authorize(principal,"workforce.plan.edit",resource);
     await this.requireWeek(input.centerId, input.termWeekId);
     const reason = requiredText(input.reason, "reason", 500);
     const now = this.clock().toISOString();
@@ -183,8 +170,10 @@ export class WorkforceWeekControlService {
   }
   async openAvailabilityTermWeekIds(centerId: CenterId): Promise<TermWeekId[]> {
     const rows = await this.db.prepare(`
-      SELECT term_week_id FROM workforce_week_controls
-      WHERE center_id=? AND plan_created_at IS NOT NULL AND availability_registration_open=1
+      SELECT wc.term_week_id FROM workforce_week_controls wc
+      WHERE wc.center_id=? AND wc.plan_created_at IS NOT NULL AND wc.availability_registration_open=1
+        AND COALESCE(wc.availability_override,'')<>'FORCE_LOCKED'
+        AND NOT EXISTS(SELECT 1 FROM workforce_global_week_controls g WHERE g.term_week_id=wc.term_week_id AND g.registration_locked=1)
       ORDER BY term_week_id
     `).bind(centerId).all<{term_week_id:string}>();
     return rows.results.map((row) => row.term_week_id as TermWeekId);
@@ -207,12 +196,10 @@ export class WorkforceWeekControlService {
     const resource = { centerId: input.centerId };
     await this.authorizer.authorizeSurface(principal, "BO", resource);
     await this.authorizer.authorize(principal, permission, resource);
-    const week = await this.requireWeek(input.centerId, input.termWeekId);
+    await this.requireWeek(input.centerId, input.termWeekId);
     const reason = requiredText(input.reason, "reason", 500);
     const now = this.clock().toISOString();
-    const until = override === "FORCE_OPEN" ? canonicalInstant((input as ReopenCommand).until) : null;
-    if (until && until <= now) invalid("Reopen expiry must be in the future");
-    if (until && until > endOfWeekExclusive(week.end_date, week.time_zone)) invalid("Reopen expiry must not exceed the governed TermWeek");
+    const until = override === "FORCE_OPEN" ? "9999-12-31T23:59:59.999Z" : null; // Compatibility-only sentinel for old CHECK; never used as cutoff.
     const scope = kind === "AVAILABILITY"
       ? (override === "FORCE_OPEN" ? "workforce.availability.reopen" : "workforce.availability.lock")
       : (override === "FORCE_OPEN" ? "workforce.plan.reopen" : "workforce.plan.publish");
@@ -231,7 +218,7 @@ export class WorkforceWeekControlService {
     const eventAction = kind === "AVAILABILITY"
       ? (override === "FORCE_OPEN" ? "WORKFORCE_AVAILABILITY_WINDOW_REOPENED" : "WORKFORCE_AVAILABILITY_WINDOW_LOCKED")
       : (override === "FORCE_OPEN" ? "WORKFORCE_PLANNING_WEEK_REOPENED" : "WORKFORCE_PLANNING_WEEK_PUBLISHED");
-    const policyVersionId = await this.resolvePolicyVersionId(kind, input.centerId, now);
+    const policyVersionId = null;
     const event = createAuditEvent(context, eventAction, "term_week", input.termWeekId, {
       centerId: input.centerId, termWeekId: input.termWeekId, reason, overrideUntil: until, expectedVersion: expected, nextVersion, policyVersionId,
     }, { type: "user", id: principal.userId }, now);
@@ -271,14 +258,6 @@ export class WorkforceWeekControlService {
     return this.resolve(kind,input.centerId,input.termWeekId,now);
   }
 
-  private async resolvePolicyVersionId(kind: WorkforceWindowKind, centerId: CenterId, now: string): Promise<CanonicalId<"policy_version"> | null> {
-    const definition = kind === "AVAILABILITY" ? WORKFORCE_AVAILABILITY_WINDOW_POLICY : WORKFORCE_PLANNING_WINDOW_POLICY;
-    try { return (await this.policies.resolveWithGlobalFallback(definition, centerId, now)).versionId; }
-    catch (cause) {
-      if (cause instanceof DomainError && cause.code === ErrorCode.PolicyResolutionUnavailable) return null;
-      throw cause;
-    }
-  }
   private async requireWeek(centerId: CenterId, termWeekId: TermWeekId): Promise<WeekRow> {
     const row = await this.db.prepare(`
       SELECT c.id center_id,w.start_date,w.end_date,c.time_zone
@@ -305,26 +284,6 @@ export interface WeekCommand extends WorkforceCommandReplay {
 export interface ReopenCommand extends WeekCommand { until: string }
 export interface AvailabilityRegistrationCommand extends WeekCommand { open: boolean }
 
-function cutoffInstant(startDate:string,policy:WorkforceWindowPolicy,timeZone:string):string{
-  const d=new Date(`${startDate}T00:00:00.000Z`);
-  d.setUTCDate(d.getUTCDate()-policy.autoLock.daysBeforeWeekStart);
-  const date=`${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,"0")}-${String(d.getUTCDate()).padStart(2,"0")}`;
-  return zonedMinute(date,policy.autoLock.timeLocal,timeZone);
-}
-function endOfWeekExclusive(endDate:string,timeZone:string):string{
-  const d=new Date(`${endDate}T00:00:00.000Z`);d.setUTCDate(d.getUTCDate()+1);
-  const date=`${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,"0")}-${String(d.getUTCDate()).padStart(2,"0")}`;
-  return zonedMinute(date,"00:00",timeZone);
-}
-function zonedMinute(localDate:string,time:string,timeZone:string):string{
-  const dateParts=localDate.split("-").map(Number), timeParts=time.split(":").map(Number);
-  const y=dateParts[0]!,m=dateParts[1]!,d=dateParts[2]!,h=timeParts[0]!,min=timeParts[1]!;
-  const desired=Date.UTC(y,m-1,d,h,min);
-  const fmt=new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
-  let guess=desired;
-  for(let i=0;i<4;i++){const parts=fmt.formatToParts(new Date(guess));const get=(t:Intl.DateTimeFormatPartTypes)=>Number(parts.find(p=>p.type===t)?.value);const represented=Date.UTC(get("year"),get("month")-1,get("day"),get("hour"),get("minute"));guess+=desired-represented;}
-  return new Date(guess).toISOString();
-}
 function canonicalInstant(v:string):string{const p=Date.parse(v);if(!Number.isFinite(p)||new Date(p).toISOString()!==v)invalid("Expected a canonical UTC instant");return v}
 function requiredText(v:string,f:string,max:number):string{const x=v.trim();if(!x||x.length>max)invalid(`${f} must contain 1-${max} characters`);return x}
 function validateReplay(v:WorkforceCommandReplay){if(!/^[0-9a-f]{64}$/.test(v.idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(v.requestFingerprint))invalid("Invalid command replay evidence")}
