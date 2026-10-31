@@ -1,12 +1,14 @@
 /** PAP-1238: offline Diary D1 rehearsal against a PRIVATE read-only export.
  * Never downloads remote data, touches Staging, prints rows or persists clone.
- * Only safe once all migrations preceding Diary are *already* applied on Staging.
+ * Actual Staging ledger must match, or one separately SHA-admitted predecessor
+ * can be rehearsed in memory (never remote) before the unmerged Diary pair.
  */
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {dirname,resolve,join} from 'node:path';
+import {verifyStagingMigrationLedger} from '../scripts/staging-cd-guard.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const protectedTables=['centers','access_users','parent_users','student_profiles',
@@ -26,7 +28,7 @@ function protectedSnapshot(db){
   return [t,{count:rows.length,sha256:sha(JSON.stringify(rows))}];
  }));
 }
-export function rehearseDiaryOnPrivateExport({exportFile,sourceDir=join(root,'migrations')}){
+export function rehearseDiaryOnPrivateExport({exportFile,sourceDir=join(root,'migrations'),rehearseAdmittedPredecessor=false}){
  assert(exportFile && typeof exportFile==='string','private SQL export path required');
  assert(existsSync(exportFile),'private export is missing');
  const files=readdirSync(sourceDir).filter(x=>/^\d{4}_[a-z0-9_]+\.sql$/.test(x)).sort();
@@ -51,10 +53,28 @@ export function rehearseDiaryOnPrivateExport({exportFile,sourceDir=join(root,'mi
   db.exec(exportBytes.toString('utf8').replace(/^\uFEFF/,''));
   db.exec('PRAGMA foreign_keys=ON');
   const ledger=db.prepare('SELECT name FROM d1_migrations ORDER BY id').all().map(x=>x.name);
-  assert(ledger.length===start && ledger.every((x,i)=>x===files[i]),
+  assert(ledger.length<=start && ledger.every((x,i)=>x===files[i]),
    'Staging ledger must be exact prefix ending at Diary predecessor');
+  const missingPredecessors=files.slice(ledger.length,start);
+  if(missingPredecessors.length){
+   assert(rehearseAdmittedPredecessor && missingPredecessors.length===1 &&
+    missingPredecessors[0]==='0151_open_studio_walkin_billing.sql' &&
+    ledger.at(-1)==='0150_open_studio_parent_center_proofs.sql',
+    'Staging ledger must be exact prefix ending at Diary predecessor');
+   // The merged Open Studio 0151 has an independently vetted exact-hash
+   // admission. Verify exact SQL bytes before simulating it on a clone.
+   const sources=Object.fromEntries(files.slice(0,start).map(name=>
+    [name,readFileSync(join(sourceDir,name),'utf8')]));
+   verifyStagingMigrationLedger({mode:'before',appliedNames:ledger,migrationSources:sources});
+  }
   assert(db.prepare('PRAGMA foreign_key_check').all().length===0,'pre-existing FK violation');
   const before=protectedSnapshot(db);
+  for(const name of missingPredecessors){
+   db.exec(readFileSync(join(sourceDir,name),'utf8'));
+   assert(db.prepare('PRAGMA foreign_key_check').all().length===0,'predecessor introduced FK violation');
+   assert(JSON.stringify(protectedSnapshot(db))===JSON.stringify(before),
+    'admitted predecessor altered protected rows or financial totals');
+  }
   for(const migration of sql)db.exec(migration.bytes.toString('utf8'));
   assert(db.prepare('PRAGMA foreign_key_check').all().length===0,'migration introduced FK violation');
   assert(JSON.stringify(protectedSnapshot(db))===JSON.stringify(before),
@@ -88,7 +108,8 @@ export function rehearseDiaryOnPrivateExport({exportFile,sourceDir=join(root,'mi
     'PATH_DIARY_EVIDENCE_SCOPE',scenarios);
   assert(db.prepare('PRAGMA foreign_key_check').all().length===0,'fixture introduced FK violation');
   return {kind:'PAP1238_DIARY_PRIVATE_CLONE_REHEARSAL',result:'PASS',
-   predecessor:ledger.at(-1),migrations:sql.map(x=>x.name),
+   stagingLedgerHead:ledger.at(-1),predecessor:files[start-1],
+   rehearsedPredecessors:missingPredecessors,migrations:sql.map(x=>x.name),
    migrationSha256:Object.fromEntries(sql.map(x=>[x.name,sha(x.bytes)])),
    exportSha256:sha(exportBytes),protectedRowContentPreserved:true,
    fkViolationsBefore:0,fkViolationsAfter:0,negativeScenarios:scenarios,
@@ -96,6 +117,6 @@ export function rehearseDiaryOnPrivateExport({exportFile,sourceDir=join(root,'mi
  } finally{db.close()}
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- try{const i=process.argv.indexOf('--export');assert(i>=0&&process.argv[i+1],'expected --export PRIVATE_PATH');console.log(JSON.stringify(rehearseDiaryOnPrivateExport({exportFile:process.argv[i+1]})));}
+ try{const i=process.argv.indexOf('--export');assert(i>=0&&process.argv[i+1],'expected --export PRIVATE_PATH');console.log(JSON.stringify(rehearseDiaryOnPrivateExport({exportFile:process.argv[i+1],rehearseAdmittedPredecessor:process.argv.includes('--rehearse-admitted-predecessor')})));}
  catch(error){console.error(String(error).replace(/(?:[A-Z]:\\|\/)\S+\.sql/g,'[PRIVATE_SQL]'));process.exitCode=1}
 }
