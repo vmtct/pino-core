@@ -155,6 +155,31 @@ export class OperatingCycleService {
     return (await this.cycles.replayUpdatedTermWeek("operating_cycle.term_week.update", input)) ?? updated;
   }
 
+  /** PAP-1197: global metadata edits have no Center fallback or legacy Center-scoped writer. */
+  async updateGlobalTermWeekWithAudit(
+    context: RequestContext, termWeekId: TermWeekId,
+    input: UpdateTermWeekInput & OperatingCycleReplayEvidence,
+  ): Promise<TermWeek> {
+    const requireGlobal = async (week: TermWeek): Promise<TermWeek> => {
+      if (week.id !== termWeekId || (await this.requireTerm(week.termId)).scopeType !== "GLOBAL") {
+        notFound(ErrorCode.TermWeekNotFound, "Global TermWeek was not found");
+      }
+      return week;
+    };
+    const replay = await this.cycles.replayUpdatedTermWeek("operating_cycle.term_week.update", input);
+    if (replay) return requireGlobal(replay);
+    const current = await requireGlobal(await this.requireTermWeek(termWeekId));
+    if (current.updatedAt !== input.expectedUpdatedAt) staleTermWeek();
+    const updated = await this.prepareExistingTermWeek(current, input);
+    const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_WEEK_UPDATED", "term_week", current.id, {
+      termId: current.termId, scopeType: "GLOBAL",
+      before: { code: current.code, ordinal: current.ordinal, startDate: current.startDate, endDate: current.endDate, rhythmKey: current.rhythmKey, updatedAt: current.updatedAt },
+      after: { code: updated.code, ordinal: updated.ordinal, startDate: updated.startDate, endDate: updated.endDate, rhythmKey: updated.rhythmKey, updatedAt: updated.updatedAt },
+    }, undefined, updated.updatedAt);
+    await this.cycles.updateTermWeekWithAuditAndReceipt(updated, input.expectedUpdatedAt, event, input);
+    return (await this.cycles.replayUpdatedTermWeek("operating_cycle.term_week.update", input)) ?? updated;
+  }
+
   async deleteTermWeekWithAudit(context: RequestContext, termWeekId: TermWeekId, input: { centerId: CenterId; expectedUpdatedAt: string } & OperatingCycleReplayEvidence): Promise<{ termWeekId: TermWeekId; centerId: CenterId; deleted: true }> {
     const replay = await this.cycles.replayDeletedTermWeek("operating_cycle.term_week.delete", input);
     if (replay) return replay;

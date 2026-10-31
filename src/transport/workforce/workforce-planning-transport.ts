@@ -192,6 +192,21 @@ async function executePlanningWithPrincipal(
       });
       return {status:201,body:{data:week},requestId:context.requestId};
     }
+    const globalWeekUpdate = path.match(/^global-weeks\/ho\/([0-9a-f-]{36})\/update$/);
+    if (globalWeekUpdate && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.manage", {});
+      const termWeekId = parseCanonicalId<"term-week">(globalWeekUpdate[1]!);
+      const centers = new CenterService(new D1CenterRepository(env.DB));
+      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      const updated = await cycles.updateGlobalTermWeekWithAudit(context, termWeekId, {
+        ...(await replayEvidence(request, input)),
+        code: stringField(input.code), ordinal: integerField(input.ordinal),
+        startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+        rhythmKey: stringField(input.rhythmKey), expectedUpdatedAt: stringField(input.expectedUpdatedAt),
+      });
+      return {status:200,body:{data:updated},requestId:context.requestId};
+    }
     if (path === "global-weeks" && method === "GET") {
       const centerId=parseCanonicalId<"center">(stringField(input.centerId));
       await access.authorizeSurface(principal,"BO",{centerId});
