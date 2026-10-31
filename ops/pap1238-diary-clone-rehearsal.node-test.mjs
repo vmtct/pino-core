@@ -1,7 +1,7 @@
 /** PAP-1238 harness tests use SYNTHETIC schema only; never Staging PII. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,mkdirSync,rmSync,readdirSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,mkdirSync,rmSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {rehearseDiaryOnPrivateExport} from './pap1238-diary-clone-rehearsal.mjs';
@@ -54,4 +54,30 @@ test('PAP-1238 rejects clashing migration ordinal before any clone schema applic
  try{assert.throws(()=>rehearseDiaryOnPrivateExport({exportFile:s.file,sourceDir:dir}),
   /duplicate migration ordinals/);}
  finally{rmSync(s.temp,{recursive:true,force:true})}
+});
+
+test('PAP-1238 rejects absent private Staging export without touching any remote database',()=>{
+ const s=synthetic();
+ try{
+  assert.throws(()=>rehearseDiaryOnPrivateExport({exportFile:join(s.temp,'missing.sql')}),
+   /private export is missing/);
+ }finally{rmSync(s.temp,{recursive:true,force:true})}
+});
+
+test('PAP-1238 detects a migration changing existing billing content even if row counts match',()=>{
+ const s=synthetic();
+ const dir=join(s.temp,'changed-financial-content');
+ mkdirSync(dir);
+ for(const name of s.files){
+  let sql='';
+  if(name.endsWith('_learning_path_diaries_v18b.sql'))
+   sql=readFileSync(join(source,name),'utf8')+"\nUPDATE bills SET amount=0 WHERE id='synthetic';\n";
+  if(name.endsWith('_learning_path_diary_private_evidence.sql'))
+   sql=readFileSync(join(source,name),'utf8');
+  writeFileSync(join(dir,name),sql);
+ }
+ try{
+  assert.throws(()=>rehearseDiaryOnPrivateExport({exportFile:s.file,sourceDir:dir}),
+   /migration altered protected rows or financial totals/);
+ }finally{rmSync(s.temp,{recursive:true,force:true})}
 });

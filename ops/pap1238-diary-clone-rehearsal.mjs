@@ -3,7 +3,7 @@
  * Only safe once all migrations preceding Diary are *already* applied on Staging.
  */
 import {DatabaseSync} from 'node:sqlite';
-import {readFileSync,readdirSync} from 'node:fs';
+import {readFileSync,readdirSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {dirname,resolve,join} from 'node:path';
@@ -28,6 +28,7 @@ function protectedSnapshot(db){
 }
 export function rehearseDiaryOnPrivateExport({exportFile,sourceDir=join(root,'migrations')}){
  assert(exportFile && typeof exportFile==='string','private SQL export path required');
+ assert(existsSync(exportFile),'private export is missing');
  const files=readdirSync(sourceDir).filter(x=>/^\d{4}_[a-z0-9_]+\.sql$/.test(x)).sort();
  const ordinals=files.map(x=>Number(x.slice(0,4)));
  // Historical migration 0095 has two different, already-applied filenames.
