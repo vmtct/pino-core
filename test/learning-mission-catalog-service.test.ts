@@ -139,7 +139,7 @@ describe('PAP-1206 HO MissionDefinition writer and read-only consumers',()=>{
   const x=hoSetup();await x.call('POST','learning/missions',x.mission);
   const principal={userId:x.userId,staffMemberId:null};
   const calls:string[]=[];
-  const access={authorizeSurface:async()=>{},authorize:(_p:unknown,key:string)=>{calls.push(key);return Promise.resolve();}};
+  const access={authorizeSurfaceEntry:async()=>{},authorize:(_p:unknown,key:string)=>{calls.push(key);return Promise.resolve();}};
   for(const method of ['POST','PUT','PATCH','DELETE']){
    await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method,path:'learning/missions',body:x.mission})).rejects.toMatchObject({httpStatus:403});
   }
@@ -166,20 +166,20 @@ describe('PAP-723 BO transport guard',()=>{
  it('returns canonical Mission list through authorized BO route',async()=>{
   const x=setup();await x.svc.create(x.ctx,x.mission);
   const principal={userId:(x.ctx.actor as {actorId:string}).actorId};
-  const access={authorizeSurface:async()=>{},authorize:async()=>{}};
+  const access={authorizeSurfaceEntry:async()=>{},authorize:async()=>{}};
   const r=await dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions?search=M-001'});
   expect(r?.status).toBe(200);
   expect((r?.body.data as Array<{code:string}>)).toHaveLength(1);
  });
  it('returns 403 when actor identity cannot match principal',async()=>{
   const x=setup();const principal={userId:createCanonicalId<'access_user'>()};
-  const access={authorizeSurface:async()=>{},authorize:async()=>{}};
+  const access={authorizeSurfaceEntry:async()=>{},authorize:async()=>{}};
   await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions'}))
    .rejects.toMatchObject({httpStatus:403});
  });
  it('returns 404 for a missing canonical Mission',async()=>{
   const x=setup(),principal={userId:(x.ctx.actor as {actorId:string}).actorId};
-  const access={authorizeSurface:async()=>{},authorize:async()=>{}};
+  const access={authorizeSurfaceEntry:async()=>{},authorize:async()=>{}};
   await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions/'+createCanonicalId<'learning_mission'>()}))
    .rejects.toMatchObject({httpStatus:404});
  });
