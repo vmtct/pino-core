@@ -149,6 +149,7 @@ export const PERMISSION_REGISTRY = [
   permission("student.content_preview.manage", "student", "Manage content preview", "Assign, replace, convert, or expire a Student's targeted member-content preview.", "mutation", "BOTH", ALL_SCOPES),
   permission("catalog.learning.view", "catalog", "View learning catalog", "View shared Learning Syllabus catalog metadata and version history within canonical curriculum-owner scope.", "read", "BO", LEARNING_CATALOG_SCOPES),
   permission("catalog.learning.manage", "catalog", "Manage learning catalog", "Manage Path, Specialty, Syllabus, and Piano learning catalog within canonical scope.", "mutation", "BO", CATALOG_SCOPES),
+  permission("learning.mission.manage", "learning", "Manage Mission definitions", "Create, update and archive global Mission definitions through the Founder HO control plane only.", "mutation", "BO", GLOBAL_ONLY),
   permission("catalog.learning.publish", "catalog", "Publish learning catalog", "Publish immutable shared Learning Syllabus versions within canonical curriculum-owner scope.", "mutation", "BO", LEARNING_CATALOG_SCOPES),
   permission("practice.resource.view", "practice", "View Practice resources", "View canonical Piano Practice resources and version history within Path or global scope.", "read", "BO", PRACTICE_SCOPES),
   permission("practice.resource.manage", "practice", "Manage Practice resources", "Create and edit Piano Practice resource drafts within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),

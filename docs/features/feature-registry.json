@@ -3,6 +3,42 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureId": "learning-mission-catalog",
+      "title": "Global Mission Definition Catalog",
+      "specPath": "docs/features/approved/learning-mission-catalog.md",
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/learning-mission-catalog.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/learning-mission-catalog-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-MISSION",
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "PAP-1206 / PAP-1191 under PAP-1188: existing Core MissionDefinition owner and HO-only authoring; BO/TOS lookup preserved. No Assignment, Result, Diary or UI ownership.",
+      "releasePolicy": {
+        "riskClass": "C",
+        "riskSignals": [
+          "AUTHN_OR_AUTHZ"
+        ],
+        "rationale": "Sensitive HO global writer and BO authoring cutover require scoped protected-PR admission and negative ACL evidence."
+      }
+    },
+    {
       "featureId": "bo-operational-read-plane",
       "title": "BO Operational Read Plane",
       "specPath": "docs/features/approved/bo-operational-read-plane.md",
