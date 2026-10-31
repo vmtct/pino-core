@@ -26,7 +26,7 @@ const token=process.env.CLOUDFLARE_API_TOKEN?.trim();
 assert(token,"STAGING_D1_WRITE_TOKEN_MISSING");
 const db=createD1RestDatabase({accountId:ACCOUNT_ID,databaseId:DB_ID,token});
 const ledger=(await db.prepare("SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1").first<{name:string}>());
-assert(ledger?.name==="0154_open_studio_pass_optional_shift.sql","STAGING_0154_MIGRATION_NOT_APPLIED");
+assert(ledger?.name==="0156_open_studio_pass_optional_shift.sql","STAGING_0154_MIGRATION_NOT_APPLIED");
 const defs=TARGET_KEYS.map(k=>getPermissionDefinition(k));
 assert(defs.every(d=>d!=null && d.accessKind===(d.key.endsWith(".view")?"read":"mutation") && d.surfaceApplicability==="TOS" && d.allowedScopes.length===1 && d.allowedScopes[0]==="CENTER"),"PAP1250_SOURCE_SCOPE_DRIFT");
 const activeKeys=(await db.prepare("SELECT permission_key FROM access_permissions").all<{permission_key:string}>()).results.map(r=>r.permission_key);

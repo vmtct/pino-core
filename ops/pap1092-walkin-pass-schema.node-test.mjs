@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 const migration=new URL("../migrations/0147_open_studio_walkin_passes.sql",import.meta.url);
-const optionalShiftMigration=new URL("../migrations/0154_open_studio_pass_optional_shift.sql",import.meta.url);
+const optionalShiftMigration=new URL("../migrations/0156_open_studio_pass_optional_shift.sql",import.meta.url);
 const ids={actor:"01999999-0000-7000-8000-000000000001",parent:"01999999-0000-7000-8000-000000000002",parent2:"01999999-0000-7000-8000-000000000003",student:"01999999-0000-7000-8000-000000000004",other:"01999999-0000-7000-8000-000000000005",center:"01999999-0000-7000-8000-000000000006"};
 function setup(){
  const db=new DatabaseSync(":memory:");db.exec("PRAGMA foreign_keys=ON; CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE workforce_timekeeping_sessions(id TEXT PRIMARY KEY); CREATE TABLE centers(id TEXT PRIMARY KEY); CREATE TABLE parent_users(id TEXT PRIMARY KEY); CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE guardian_relationships(id TEXT PRIMARY KEY, student_id TEXT,parent_user_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);");

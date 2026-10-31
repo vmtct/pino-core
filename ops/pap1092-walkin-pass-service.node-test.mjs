@@ -12,7 +12,7 @@ const ID={
 };
 const now="2026-10-29T05:00:00.000Z";
 const migration=readFileSync(new URL("../migrations/0147_open_studio_walkin_passes.sql",import.meta.url),"utf8");
-const optionalShiftMigration=readFileSync(new URL("../migrations/0154_open_studio_pass_optional_shift.sql",import.meta.url),"utf8");
+const optionalShiftMigration=readFileSync(new URL("../migrations/0156_open_studio_pass_optional_shift.sql",import.meta.url),"utf8");
 class Prepared {
  constructor(sqlite,sql,args=[]){this.sqlite=sqlite;this.sql=sql;this.args=args}
  bind(...args){return new Prepared(this.sqlite,this.sql,args)}

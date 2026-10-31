@@ -72,11 +72,12 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "6b2767edc39384fe2ac099ccd8e7fbe22d6cbb45aad51830956924f02cc41de8",
     previousHead: "0152_learning_path_diaries_v18b.sql",
   }),
-  // PAP-1250: exact-byte 0154 structural rebuild, rehearsed on private 0153 Staging export.
-  // 269 table counts, Pass/events hashes unchanged, foreign keys 0->0.
-  "0154_open_studio_pass_optional_shift.sql": Object.freeze({
+  // PAP-1250: exact-byte 0156 structural rebuild after Pinoria 0154/0155.
+  // Private real Staging 0153 export; simulate 0154+0155+0156 in memory: 269 historical
+  // table counts, Pass/events hashes unchanged, foreign keys 0->0.
+  "0156_open_studio_pass_optional_shift.sql": Object.freeze({
     sha256: "b90ea6bfcb3a8733ad10e574b07c4d53a108ccea1e5fd2880cf159bc4557aeb2",
-    previousHead: "0153_learning_path_diary_private_evidence.sql",
+    previousHead: "0155_pinoria_set_item_and_members.sql",
   }),
 });
 
