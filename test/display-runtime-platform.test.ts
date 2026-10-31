@@ -161,6 +161,33 @@ describe("TV Platform foundation",()=>{
     await expect(service.registerDevice(access,staff.principal,{key:`bo-allowed-${staff.userId.slice(-6)}`,displayName:"Allowed BO Screen",centerId:canThoId,defaultDisplayId:reception!.id},true)).resolves.toHaveProperty("id");
   });
 
+  it("PAP-1252 BO TV health is Center-bound, BO-authorized, and never returns runtime tokens",async()=>{
+    const {dispatchDisplayPlatformTransport}=await import("../src/transport/bo/display-platform-transport");
+    await service.ensureCanonicalDefinitions();
+    const display=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    const screen=await service.registerDevice(access,founder,{key:"bo-health-pap1252",displayName:"BO Health QA Device",centerId:canThoId,defaultDisplayId:display!.id});
+    const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id),parseCanonicalId<"display_device">(screen.id));
+    const staff=await staffPrincipal("pap1252-bo-health@pino.invalid");
+    const request=(centerId:string)=>({method:"GET",path:"tv/operator-health",resource:{centerId}});
+    await expect(dispatchDisplayPlatformTransport(env,context(),access,staff.principal,request(canThoId))).rejects.toMatchObject({httpStatus:403});
+    const viewer=await access.createRole(context(),founder,{roleKey:"pap1252-view",displayName:"Center TV viewer",permissionKeys:["tv.view"]});
+    await access.assignRole(context(),founder,{userId:staff.userId,roleId:viewer,scopeType:"CENTER",scopeId:canThoId});
+    await expect(dispatchDisplayPlatformTransport(env,context(),access,staff.principal,request(canThoId))).rejects.toMatchObject({httpStatus:403});
+    const bo=await access.createRole(context(),founder,{roleKey:"pap1252-bo",displayName:"BO surface",permissionKeys:["team.bo.access"]});
+    await access.assignRole(context(),founder,{userId:staff.userId,roleId:bo,scopeType:"CENTER",scopeId:canThoId});
+    const response=await dispatchDisplayPlatformTransport(env,context(),access,staff.principal,request(canThoId));
+    expect(response?.status).toBe(200);
+    const data=(response?.body as {data:{centerId:string;deviceSessions:Array<{sessionId:string;deviceId:string;displayId:string;heartbeatFresh:boolean;rendererAcknowledged:boolean}>}}).data;
+    expect(data.centerId).toBe(canThoId);
+    expect(data.deviceSessions).toEqual(expect.arrayContaining([expect.objectContaining({
+      sessionId:launched.session.id,deviceId:screen.id,displayId:display!.id,
+      heartbeatFresh:true,rendererAcknowledged:false,
+    })]));
+    expect(JSON.stringify(data)).not.toContain(launched.runtimeToken);
+    await expect(dispatchDisplayPlatformTransport(env,context(),access,staff.principal,request(otherCenterId))).rejects.toMatchObject({httpStatus:403});
+    await expect(dispatchDisplayPlatformTransport(env,context(),access,staff.principal,{method:"GET",path:"tv/operator-health"})).rejects.toMatchObject({httpStatus:400});
+  });
+
   it("revokes active runtime authority when its managed device is disabled",async()=>{
     await service.ensureCanonicalDefinitions();
     const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
