@@ -81,3 +81,17 @@ test('PAP-1238 detects a migration changing existing billing content even if row
    /migration altered protected rows or financial totals/);
  }finally{rmSync(s.temp,{recursive:true,force:true})}
 });
+
+test('PAP-1238 refuses Staging clone with pre-existing FK violations',()=>{
+ const s=synthetic();
+ try{
+  // Deliberately create an orphan while the imported SQL has foreign_keys OFF.
+  // Harness must enable FKs and stop before applying either Diary migration.
+  const old=readFileSync(s.file,'utf8');
+  writeFileSync(s.file,old+
+   "CREATE TABLE synthetic_orphans(id TEXT PRIMARY KEY, center_id TEXT REFERENCES centers(id));\n"+
+   "INSERT INTO synthetic_orphans VALUES('orphan','MISSING_CENTER');\n");
+  assert.throws(()=>rehearseDiaryOnPrivateExport({exportFile:s.file}),
+    /pre-existing FK violation/);
+ }finally{rmSync(s.temp,{recursive:true,force:true})}
+});
