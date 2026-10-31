@@ -26,6 +26,7 @@ import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
 import {dispatchTosMissionRead} from "./learning-mission-transport";
+import {dispatchTosPathDiaryTransport} from "./path-diary-transport";
 import {dispatchTosExtraTimeRequest} from "./payroll-extra-time-transport";
 import {dispatchTosIncomeRequest} from "./payroll-income-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
@@ -70,6 +71,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const pathDiary=await dispatchTosPathDiaryTransport(env,operatorContext,access,principal,request);
+    if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
     if(support && request.path.includes("open-studio/walkin/"))
       throw new DomainError({code:ErrorCode.AccessSupportSessionActionNotAllowed,message:"Support sessions cannot consume walk-in Passes",category:"forbidden",httpStatus:403});
     const walkin=await dispatchTosOpenStudioWalkin(env,access,principal,request);

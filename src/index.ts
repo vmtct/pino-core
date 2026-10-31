@@ -1,6 +1,7 @@
 import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
+import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
 import {executeWorkforceRequest,executeWorkforcePasswordRequest,executeWorkforceSupportRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
@@ -69,6 +70,24 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
       AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
       .bind(principal.userId, now, now).first<{ present: number }>();
     if (!founder) throw new Error("FOUNDER_AUTH_REQUIRED");
+    // PAP-1219: HO Diary enters only after the active GLOBAL Founder gate.
+    // Keep Diary errors on the typed FounderResponse contract; never leak a raw
+    // service exception or partially disclose private evidence to HO callers.
+    try {
+      const diary = await dispatchFounderPathDiaryRead(this.env, request, principal, new AccessService(this.env.DB));
+      if (diary) return diary;
+    } catch (error) {
+      const failure = error instanceof DomainError ? error : new DomainError({
+        code: ErrorCode.Internal, message: "An unexpected error occurred",
+        category: "internal", httpStatus: 500, cause: error,
+      });
+      const { requestId } = createRequestContext(this.env.APP_ENV);
+      return {
+        status: failure.httpStatus,
+        body: { error: { code: failure.code, message: failure.message, details: failure.details, requestId } },
+        requestId,
+      };
+    }
     return executeFounderRequest(this.env, request, { actorType: "founder", subject: principal.userId, email: principal.email });
   }
 }

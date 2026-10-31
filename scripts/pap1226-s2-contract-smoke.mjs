@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { assertAcyclicVariantLink, assertPublishableSetMembers } from "../src/modules/pinoria/domain/pinoria-item-s2-relations.ts";
+const mk = (id, slot="HAIR", opts={}) => ({id,type:"WEARABLE",status:"PUBLISHED",slot,assetKey:"pinoria/item/uploads/"+id+".png",variantOfItemId:null,...opts});
+const row = [mk("a","HAIR",{variantOfItemId:"b"}),mk("b","FACE",{variantOfItemId:"c"}),mk("c")];
+const get = async id => row.find(x=>x.id===id)??null;
+await assertAcyclicVariantLink("fresh","a",get);
+await assert.rejects(()=>assertAcyclicVariantLink("c","a",get),{kind:"CONFLICT"});
+await assert.rejects(()=>assertAcyclicVariantLink("a","a",get),{kind:"INVALID"});
+await assert.rejects(()=>assertAcyclicVariantLink("fresh","missing",get),{kind:"INVALID"});
+const members=[mk("hair"),mk("face","FACE"),mk("outfit","OUTFIT")];
+assertPublishableSetMembers(members,true);
+assert.throws(()=>assertPublishableSetMembers(members.slice(0,2),true));
+assert.throws(()=>assertPublishableSetMembers([mk("set","HAIR",{type:"SET"})],false));
+assert.throws(()=>assertPublishableSetMembers([mk("a"),mk("b")],false));
+assert.throws(()=>assertPublishableSetMembers([mk("draft","FACE",{status:"DRAFT"})],false));
+console.log("PAP-1226 S2 pure contract smoke: PASS (9 assertions)");
