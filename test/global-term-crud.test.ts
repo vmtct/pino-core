@@ -154,7 +154,7 @@ describe("PAP-1318 secure Global Term CRUD (PAP-1317)", () => {
     const current = await cycles.getGlobalTerm(term.id);
     const deletes = await Promise.all([mutation(current, "delete", {}, "pap1318-race-delete"), mutation(current, "delete", {}, "pap1318-race-delete")]);
     expect(deletes.map(r => r.status)).toEqual([200, 200]);
-    expect(deletes[0]!.body).toEqual(deletes[1]!.body);
+    expect(deletes[0].body).toEqual(deletes[1].body);
     expect(await counts(term.id)).toEqual({ audits: 3, receipts: 3 });
   });
 
