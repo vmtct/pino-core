@@ -539,3 +539,43 @@ test("PAP-1283 after-mode requires true 0160 applied receipt",()=>{
   assert.throws(()=>run(pap1283MissionSources,pap1283AppliedLedger,"after"),/not all migrations applied/);
   assert.equal(run(pap1283MissionSources,[...pap1283AppliedLedger,pap1283MissionName],"after").result,"PASS");
 });
+
+// PAP-1286 / Epic PAP-650: reserved 0161 Pinoria TV fallback observation
+// migration cannot skip source-owned Diary 0159 or Mission 0160.
+const pap1286Name="0161_pinoria_tv_fallback_observations.sql";
+const pap1286Sql="-- PAP-1251: preserve all v1 observations while admitting truthful version-2\n-- fallback with revision zero only. No phantom published config or renderer ACK.\n-- New table is built and copied before the original is replaced.\nCREATE TABLE pinoria_tv_runtime_observations_v2 (\n  session_id TEXT PRIMARY KEY NOT NULL REFERENCES display_runtime_sessions(id) ON DELETE RESTRICT,\n  center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,\n  display_id TEXT NOT NULL REFERENCES display_definitions(id) ON DELETE RESTRICT,\n  device_id TEXT NOT NULL REFERENCES display_devices(id) ON DELETE RESTRICT,\n  build_digest TEXT NOT NULL CHECK (length(build_digest)=64 AND build_digest NOT GLOB '*[^0-9a-f]*'),\n  config_source TEXT NOT NULL CHECK (config_source IN ('PUBLISHED','FALLBACK')),\n  applied_config_revision INTEGER NOT NULL CHECK (\n    (config_source='PUBLISHED' AND applied_config_revision>0)\n    OR (config_source='FALLBACK' AND applied_config_revision=0)\n  ),\n  asset_status TEXT NOT NULL CHECK (asset_status IN ('READY','DEGRADED','UNKNOWN')),\n  received_at TEXT NOT NULL\n);\nINSERT INTO pinoria_tv_runtime_observations_v2\n  (session_id,center_id,display_id,device_id,build_digest,config_source,applied_config_revision,asset_status,received_at)\nSELECT session_id,center_id,display_id,device_id,build_digest,'PUBLISHED',applied_config_revision,asset_status,received_at\nFROM pinoria_tv_runtime_observations;\nDROP TABLE pinoria_tv_runtime_observations;\nALTER TABLE pinoria_tv_runtime_observations_v2 RENAME TO pinoria_tv_runtime_observations;\nCREATE INDEX idx_pinoria_tv_runtime_observations_center_fresh\n  ON pinoria_tv_runtime_observations(center_id,received_at DESC);\nCREATE TRIGGER pinoria_tv_runtime_observation_identity_immutable\nBEFORE UPDATE OF session_id,center_id,display_id,device_id ON pinoria_tv_runtime_observations\nBEGIN SELECT RAISE(ABORT,'PINORIA_TV_OBSERVATION_IDENTITY_IMMUTABLE'); END;\n";
+const pap1286Sha="86c9ce78f3d540d5a7983e0d2b3ab5be7f402a5c4b23c8651cbc68643cf5f2d9";
+const pap1286Sources={...pap1283MissionSources,[pap1286Name]:pap1286Sql};
+const pap1286AppliedLedger=Object.keys(pap1283MissionSources);
+test("PAP-1286 pins exact 0161 SQL bytes and refuses source drift",()=>{
+  assert.equal(createHash("sha256").update(pap1286Sql).digest("hex"),pap1286Sha);
+  try{assert.equal(readFileSync(new URL("../migrations/"+pap1286Name,import.meta.url),"utf8"),pap1286Sql)}
+  catch(err){if(err?.code!=="ENOENT")throw err}
+});
+test("PAP-1286 admits only exact 0161 after actual applied Diary 0159 and Mission 0160",()=>{
+  const receipt=run(pap1286Sources,pap1286AppliedLedger);
+  assert.deepEqual(receipt.pending,[pap1286Name]);
+  assert.equal(receipt.ledgerHead,pap1283MissionName);
+  assert.equal(receipt.result,"PASS");
+});
+test("PAP-1286 rejects 0161 when Mission 0160 remains pending",()=>{
+  assert.throws(()=>run(pap1286Sources,pap1283AppliedLedger),/requires explicit migration admission/);
+});
+test("PAP-1286 rejects 0161 after missing or renamed 0160",()=>{
+  const wrong={...pap1283DiarySources,"0160_renamed.sql":pap1283MissionSql,[pap1286Name]:pap1286Sql};
+  assert.throws(()=>run(wrong,Object.keys(wrong).slice(0,-1)),/requires explicit migration admission/);
+});
+test("PAP-1286 rejects changed comments, truncated SQL, and renamed 0161",()=>{
+  for(const text of [pap1286Sql+"\n-- drift",pap1286Sql.slice(0,-20)]){
+    assert.throws(()=>run({...pap1283MissionSources,[pap1286Name]:text},pap1286AppliedLedger),/requires explicit migration admission/);
+  }
+  assert.throws(()=>run({...pap1283MissionSources,"0161_renamed.sql":pap1286Sql},pap1286AppliedLedger),/requires explicit migration admission/);
+});
+test("PAP-1286 denies unrelated 0162 destructive successor",()=>{
+  const next={...pap1286Sources,"0162_rogue.sql":"DROP TRIGGER workforce_shift_assignment_no_delete;"};
+  assert.throws(()=>run(next,pap1286AppliedLedger),/requires explicit migration admission/);
+});
+test("PAP-1286 after mode requires actual 0161 applied receipt",()=>{
+  assert.throws(()=>run(pap1286Sources,pap1286AppliedLedger,"after"),/not all migrations applied/);
+  assert.equal(run(pap1286Sources,[...pap1286AppliedLedger,pap1286Name],"after").result,"PASS");
+});
