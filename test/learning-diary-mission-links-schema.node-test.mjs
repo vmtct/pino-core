@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+const migration=name=>readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8');
+function setup(){
+ const db=new DatabaseSync(':memory:');
+ db.exec('PRAGMA foreign_keys=ON;');
+ db.exec('CREATE TABLE centers(id TEXT PRIMARY KEY); CREATE TABLE student_profiles(id TEXT PRIMARY KEY); CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);');
+ for(const file of ['0117_learning_mission_catalog_greenfield.sql','0149_student_mission_assignments.sql','0152_learning_path_diaries_v18b.sql']) db.exec(migration(file));
+ for(const id of ['center-A','center-B'])db.prepare('INSERT INTO centers(id) VALUES(?)').run(id);
+ for(const id of ['student-A','student-B'])db.prepare('INSERT INTO student_profiles(id) VALUES(?)').run(id);
+ db.prepare('INSERT INTO access_users(id) VALUES(?)').run('actor-A');
+ for(const [student,center] of [['student-A','center-A'],['student-B','center-B']])db.prepare('INSERT INTO student_center_affiliations(student_profile_id,center_id) VALUES(?,?)').run(student,center);
+ const mission=(id,code,path,status='ACTIVE',reconcile='READY')=>db.prepare('INSERT INTO learning_missions(id,code,name,level,status,path_program_id,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(id,code,code,1,status,path,reconcile,'now','now','actor-A','actor-A');
+ mission('mission-A','A01','path-A'); mission('mission-A2','A02','path-A');mission('mission-B','B01','path-B'); mission('mission-inactive','A03','path-A','INACTIVE');mission('mission-pending','A04','path-A','ACTIVE','PENDING');
+ const diary=(id,center,student,context)=>db.prepare('INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run(id,center,student,context,'path-A','now','actor-A','now','now');
+ diary('diary-A','center-A','student-A','class-A:2026-11-01');diary('diary-B','center-B','student-B','class-B:2026-11-01');
+ const assign=(id,center,student,missionId,code,context='')=>db.prepare('INSERT INTO student_mission_assignments(id,center_id,student_profile_id,mission_id,mission_code_snapshot,mission_name_snapshot,context_key,assigned_at,assigned_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(id,center,student,missionId,code,code,context,'now','actor-A','now','actor-A');
+ assign('assignment-A','center-A','student-A','mission-A','A01','class-A:2026-11-01');
+ assign('assignment-other','center-B','student-B','mission-A2','A02');
+ assign('assignment-other-day','center-A','student-A','mission-A2','A02','class-A:2026-10-31');
+ db.exec(migration('0158_learning_path_diary_mission_links.sql'));
+ const insert=(id,missionId,options={})=>db.prepare('INSERT INTO learning_path_diary_mission_links(id,diary_id,center_id,student_profile_id,mission_id,assignment_id,linked_at,linked_by_user_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?)').run(id,options.diary??'diary-A',options.center??'center-A',options.student??'student-A',missionId,options.assignment??null,'now','actor-A',options.key??'key-'+id+'-2026');
+ return {db,insert};
+}
+test('additive and optional: no automatic historical backfill, many explicit links',()=>{
+ const {db,insert}=setup();
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM learning_path_diaries').get().count,2);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM learning_path_diary_mission_links').get().count,0);
+ insert('link-1','mission-A',{assignment:'assignment-A'});
+ insert('link-2','mission-A2');
+ assert.deepEqual(db.prepare('SELECT mission_id FROM learning_path_diary_mission_links WHERE diary_id=? ORDER BY id').all('diary-A').map(r=>r.mission_id),['mission-A','mission-A2']);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM learning_path_diary_mission_links WHERE diary_id=?').get('diary-B').count,0);
+ assert.equal(db.prepare('SELECT COUNT(*) count FROM learning_path_diary_missions').get().count,0);
+ db.close();
+});
+test('scope, path, catalog, assignment and contextual validation fail closed',()=>{
+ const {db,insert}=setup();
+ assert.throws(()=>insert('cross-center','mission-A',{center:'center-B'}),/DIARY_LINK_CENTER_STUDENT_MISMATCH/);
+ assert.throws(()=>insert('cross-student','mission-A',{student:'student-B'}),/DIARY_LINK_CENTER_STUDENT_MISMATCH/);
+ assert.throws(()=>insert('wrong-path','mission-B'),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+ assert.throws(()=>insert('inactive','mission-inactive'),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+ assert.throws(()=>insert('pending','mission-pending'),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+ assert.throws(()=>insert('wrong-assignment','mission-A2',{assignment:'assignment-other'}),/DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH/);
+ assert.throws(()=>insert('wrong-mission','mission-A2',{assignment:'assignment-A'}),/DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH/);
+ assert.throws(()=>insert('wrong-date','mission-A2',{assignment:'assignment-other-day'}),/DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH/);
+ assert.throws(()=>insert('missing-assignment','mission-A2',{assignment:'absent'}),/DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH|FOREIGN KEY/);
+ db.close();
+});
+test('uniqueness, idempotency, immutability, and historical preservation after archive',()=>{
+ const {db,insert}=setup();
+ insert('link-1','mission-A',{assignment:'assignment-A'});
+ assert.throws(()=>insert('link-2','mission-A'),/UNIQUE/);
+ assert.throws(()=>insert('link-2','mission-A2',{key:'key-link-1-2026'}),/UNIQUE/);
+ assert.throws(()=>db.prepare("UPDATE learning_path_diary_mission_links SET mission_id='mission-A2' WHERE id='link-1'").run(),/DIARY_LINK_IMMUTABLE/);
+ assert.throws(()=>db.prepare("DELETE FROM learning_path_diary_mission_links WHERE id='link-1'").run(),/DIARY_LINK_DELETE_DENIED/);
+ db.prepare("UPDATE learning_missions SET status='INACTIVE' WHERE id='mission-A'").run();
+ db.prepare("UPDATE student_mission_assignments SET status='CANCELLED',cancelled_at='later',cancelled_reason='archived',updated_at='later',version=2 WHERE id='assignment-A'").run();
+ assert.equal(db.prepare("SELECT COUNT(*) count FROM learning_path_diary_mission_links WHERE id='link-1'").get().count,1);
+ assert.throws(()=>insert('archived','mission-A'),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+ db.close();
+});
