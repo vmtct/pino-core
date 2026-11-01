@@ -6,6 +6,7 @@ import { AccessService } from "../../../modules/access-control/application/acces
 import { StaffPasswordService } from "../../../modules/access-control/application/staff-password-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../../modules/workforce/application/staff-member-access-proof-provider";
 import { OpenStudioWalkinPassService, type WalkinPath } from "../../../modules/open-studio/application/open-studio-walkin-pass-service";
+import { OpenStudioWalkinEvidenceService } from "../../../modules/open-studio/application/open-studio-walkin-evidence-service";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../../platform/ids/canonical-id";
@@ -13,6 +14,7 @@ import { boundedObjectBody, exactKeys } from "../bounded-json-body";
 
 const ROOT="/v1/team/open-studio/walkin";
 const MAX_BODY=8000;
+const MAX_EVIDENCE_BODY=11_200_000;
 type Surface="BO"|"TOS";
 const reject=(message:string,status:400|401|403|404|405):never=>{throw new DomainError({
  code:status===401?ErrorCode.AccessStaffPasswordSessionInvalid:status===403?ErrorCode.AccessSurfaceDenied:
@@ -138,17 +140,30 @@ export async function teamOpenStudioWalkin(request:Request,env:Env,context:Reque
   await access.authorize(principal,"open_studio.walkin_pass.manage",{centerId:parseCanonicalId<"center">(centerId)});
   return output(await service.lookup({code:required(url.searchParams.get("code"),30),centerId}));
  }
- if(suffix==="/consume"&&method==="POST"){
-  const body=await boundedObjectBody(request,MAX_BODY);
-  exactKeys(body,["code","centerId","shiftId","studentId","manualChildName","confirmedHolder"]);
+ if(suffix==="/evidence"&&method==="POST"){
+  const body=await boundedObjectBody(request,MAX_EVIDENCE_BODY);
+  exactKeys(body,["code","centerId","mimeType","base64","capturedWithConsent"]);
   const centerId=identifier(body.centerId);
   await ensureTos(centerId);
-  await access.authorize(principal,"open_studio.walkin_pass.manage",{centerId:parseCanonicalId<"center">(centerId)});
+  await access.authorize(principal,"open_studio.walkin_pass.consume",{centerId:parseCanonicalId<"center">(centerId)});
+  if(!principal.staffMemberId)return reject("Active Staff identity required",403);
+  return output(await new OpenStudioWalkinEvidenceService(env.DB,env.MEMBER_MEDIA).store({
+   code:required(body.code,30),centerId,actorId:principal.userId,staffMemberId:principal.staffMemberId,
+   capturedWithConsent:body.capturedWithConsent===true,mimeType:body.mimeType,base64:body.base64
+  }),201);
+ }
+ if(suffix==="/consume"&&method==="POST"){
+  const body=await boundedObjectBody(request,MAX_BODY);
+  exactKeys(body,["code","centerId","shiftId","studentId","manualChildName","confirmedHolder","evidenceReceiptId"]);
+  const centerId=identifier(body.centerId);
+  await ensureTos(centerId);
+  await access.authorize(principal,"open_studio.walkin_pass.consume",{centerId:parseCanonicalId<"center">(centerId)});
   if(body.confirmedHolder!==true)reject("The receptionist must verify the Pass holder",400);
   if(!principal.staffMemberId)return reject("Active Staff identity required",403);
   return output(await service.consume({
    code:required(body.code,30),centerId,actorId:principal.userId,staffMemberId:principal.staffMemberId,
-   shiftId:identifier(body.shiftId),confirmedHolder:true,
+   shiftId:body.shiftId===undefined||body.shiftId===null?null:identifier(body.shiftId),confirmedHolder:true,
+   evidenceReceiptId:identifier(body.evidenceReceiptId),
    studentId:body.studentId===null||body.studentId===undefined?null:identifier(body.studentId),
    manualChildName:body.manualChildName===undefined||body.manualChildName===null?null:required(body.manualChildName,120)
   }));

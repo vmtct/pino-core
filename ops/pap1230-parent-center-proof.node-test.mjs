@@ -50,10 +50,17 @@ function fixture(verified=true){
  db.prepare("INSERT INTO parent_users VALUES (?,?,?)").run(I.parent,"ACTIVE","Parent visitor");
  db.prepare("INSERT INTO parent_contact_identifiers VALUES (?,?,?,NULL)").run(I.contact,I.parent,verified?"2026-10-30T00:00:00.000Z":null);
  db.prepare("INSERT INTO workforce_timekeeping_sessions VALUES (?,?,?,?,?)").run(I.shift,I.staff,I.center,"OPEN","2026-10-30T23:00:00.000Z");
- for(const file of ["0147_open_studio_walkin_passes.sql","0150_open_studio_parent_center_proofs.sql"]){
+ for(const file of ["0147_open_studio_walkin_passes.sql","0150_open_studio_parent_center_proofs.sql","0162_open_studio_walkin_e_pass_evidence.sql"]){
   db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
  }
  return {db,service:new OpenStudioWalkinPassService(new D1(db))};
+}
+function seedEvidence(db,pass){
+ const receiptId="01999999-0000-7000-8000-000000000099";
+ db.prepare("INSERT INTO open_studio_walkin_e_pass_evidence(id,pass_id,center_id,actor_user_id,staff_member_id,object_key,mime_type,byte_size,sha256,captured_with_consent,status,created_at,consumed_at) "+
+  "VALUES(?,?,?,?,?,?,?,?,?,1,'STORED',?,NULL)")
+  .run(receiptId,pass.id,I.center,I.actor,I.staff,"qa/private/"+pass.id,"image/png",25,"a".repeat(64),now);
+ return receiptId;
 }
 const verify=(service,extra={})=>service.verifyParentCenter({
  parentId:I.parent,centerId:I.center,contactIdentifierId:I.contact,
@@ -76,8 +83,9 @@ test("PAP-1230: zero-Student Parent requires real contact proof, idempotent on-s
   assert.equal(pass.status,"ASSIGNED");
   const lookup=await service.lookup({code:pass.code,centerId:I.center},now);
   assert.deepEqual(lookup.students,[]);
+  const receiptId=seedEvidence(db,pass);
   const used=await service.consume({code:pass.code,centerId:I.center,actorId:I.actor,
-    staffMemberId:I.staff,shiftId:I.shift,confirmedHolder:true,manualChildName:"A new walk-in child"},now);
+    staffMemberId:I.staff,shiftId:I.shift,confirmedHolder:true,manualChildName:"A new walk-in child",evidenceReceiptId:receiptId},now);
   assert.equal(used.status,"CONSUMED");
   assert.equal(used.child_source,"MANUAL");
   await assert.rejects(service.consume({code:pass.code,centerId:I.center,actorId:I.actor,

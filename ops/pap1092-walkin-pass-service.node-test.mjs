@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {OpenStudioWalkinPassService} from "../src/modules/open-studio/application/open-studio-walkin-pass-service.ts";
+import {OpenStudioWalkinEvidenceService} from "../src/modules/open-studio/application/open-studio-walkin-evidence-service.ts";
 
 const ID={
  actor:"01999999-0000-7000-8000-000000000001",parent:"01999999-0000-7000-8000-000000000002",
@@ -13,6 +14,7 @@ const ID={
 const now="2026-10-29T05:00:00.000Z";
 const migration=readFileSync(new URL("../migrations/0147_open_studio_walkin_passes.sql",import.meta.url),"utf8");
 const optionalShiftMigration=readFileSync(new URL("../migrations/0156_open_studio_pass_optional_shift.sql",import.meta.url),"utf8");
+const evidenceMigration=readFileSync(new URL("../migrations/0162_open_studio_walkin_e_pass_evidence.sql",import.meta.url),"utf8");
 class Prepared {
  constructor(sqlite,sql,args=[]){this.sqlite=sqlite;this.sql=sql;this.args=args}
  bind(...args){return new Prepared(this.sqlite,this.sql,args)}
@@ -50,7 +52,15 @@ function fixture(){
  db.prepare("INSERT INTO workforce_timekeeping_sessions VALUES (?,?,?,?,?)").run(ID.shift,ID.staff,ID.center,"OPEN","2026-10-29T04:00:00.000Z");
  db.exec(migration);
  db.exec(optionalShiftMigration);
+ db.exec(evidenceMigration);
  return {db,service:new OpenStudioWalkinPassService(new D1Emulator(db))};
+}
+function seedEvidence(db,pass){
+ const receiptId="01999999-0000-7000-8000-000000000099";
+ db.prepare("INSERT INTO open_studio_walkin_e_pass_evidence(id,pass_id,center_id,actor_user_id,staff_member_id,object_key,mime_type,byte_size,sha256,captured_with_consent,status,created_at,consumed_at) "+
+  "VALUES(?,?,?,?,?,?,?,?,?,1,'STORED',?,NULL)")
+  .run(receiptId,pass.id,ID.center,ID.actor,ID.staff,"qa/private/"+pass.id,"image/png",25,"a".repeat(64),now);
+ return receiptId;
 }
 test("real D1 service SQL creates batch, assigns Path+Parent, selects linked Student and consumes once",async()=>{
  const {db,service}=fixture();
@@ -65,7 +75,10 @@ test("real D1 service SQL creates batch, assigns Path+Parent, selects linked Stu
   assert.deepEqual(detail.students.map(s=>({id:s.id,name:s.name})),[{id:ID.student,name:"An Nhiên"}]);
   await assert.rejects(service.assign({parentId:ID.parent,centerId:ID.center,path:"AC",actorId:ID.actor},now),/already has a Pass|conflicted/);
   await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,studentId:ID.other},now),/not an authorized child/);
-  const used=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,studentId:ID.student},now);
+  await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,
+   staffMemberId:ID.staff,confirmedHolder:true,studentId:ID.student},now),/Stored e-pass evidence receipt is required/);
+  const receiptId=seedEvidence(db,assigned);
+  const used=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,studentId:ID.student,evidenceReceiptId:receiptId},now);
   assert.equal(used.status,"CONSUMED");assert.equal(used.student_id,ID.student);
   await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,shiftId:ID.shift,confirmedHolder:true,studentId:ID.student},now),/cannot be consumed again/);
   assert.equal(db.prepare("SELECT COUNT(*) count FROM open_studio_walkin_pass_events WHERE action='CONSUMED'").get().count,1);
@@ -79,7 +92,8 @@ test("no Shift/Center spoof or unauthorized Student; manual fallback records pro
   const assigned=await service.assign({parentId:ID.parent,centerId:ID.center,path:"AC",actorId:ID.actor},now);
   await assert.rejects(service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.other,shiftId:ID.shift,confirmedHolder:true,manualChildName:"Fallback"},now),/Invalid optional Workforce shift context/);
   await assert.rejects(service.lookup({code:assigned.code,centerId:ID.other},now),/unavailable/);
-  const consumed=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,confirmedHolder:true,manualChildName:"Walkin child"},now);
+  const receiptId=seedEvidence(db,assigned);
+  const consumed=await service.consume({code:assigned.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,confirmedHolder:true,manualChildName:"Walkin child",evidenceReceiptId:receiptId},now);
   assert.equal(db.prepare("SELECT shift_id FROM open_studio_walkin_passes WHERE id=?").get(consumed.id).shift_id,null);
   assert.equal(consumed.child_source,"MANUAL");assert.equal(consumed.student_id,null);
   await assert.rejects(service.revoke({passId:consumed.id,actorId:ID.actor},now),/Only unconsumed/);
@@ -133,5 +147,45 @@ test("Center-scoped immutable Pass history returns own events only in chronologi
   assert.deepEqual(events.map(e=>e.action),["ASSIGNED","REVOKED"]);
   assert.equal(db.prepare("SELECT count(*) AS n FROM open_studio_walkin_pass_events WHERE pass_id=?").get(assigned.id).n,2);
   await assert.rejects(service.history({passId:ID.other,centerId:ID.center}),/unavailable in this Center/);
+ }finally{db.close()}
+});
+
+test("PAP-1313: protected R2 evidence receipt is mandatory, scoped and one-use",async()=>{
+ const {db,service}=fixture();
+ const objects=new Map();
+ const bucket={
+  async put(key,bytes,options){objects.set(key,{bytes,options})},
+  async delete(key){objects.delete(key)}
+ };
+ const writer=new OpenStudioWalkinEvidenceService(new D1Emulator(db),bucket);
+ const image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL0kQAAAABJRU5ErkJggg==";
+ try{
+  await service.createBatch({name:"PAP-1313 capture",quantity:1,actorId:ID.actor},now);
+  const pass=await service.assign({parentId:ID.parent,centerId:ID.center,path:"AC",actorId:ID.actor},now);
+  await assert.rejects(service.consume({code:pass.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,
+   confirmedHolder:true,studentId:ID.student},now),/Stored e-pass evidence receipt is required/);
+  assert.throws(()=>db.prepare("UPDATE open_studio_walkin_passes SET status='CONSUMED',consumed_by_user_id=? WHERE id=?").run(ID.actor,pass.id),
+   /OS_E_PASS_EVIDENCE_REQUIRED/);
+  const base={code:pass.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,
+   mimeType:"image/png",base64:image,capturedWithConsent:true};
+  await assert.rejects(writer.store({...base,capturedWithConsent:false},now),/consent/);
+  await assert.rejects(writer.store({...base,mimeType:"image/jpeg"},now),/mismatched/);
+  assert.equal(objects.size,0);
+  const receipt=await writer.store(base,now);
+  assert.equal(receipt.status,"STORED");
+  assert.equal(receipt.passId,pass.id);
+  assert.equal("objectKey" in receipt,false);
+  assert.equal(objects.size,1);
+  const object=[...objects.values()][0];
+  assert.equal(object.options.httpMetadata.cacheControl,"private, no-store");
+  await assert.rejects(service.consume({code:pass.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.other,
+    confirmedHolder:true,studentId:ID.student,evidenceReceiptId:receipt.receiptId},now),/Stored e-pass evidence receipt is required/);
+  const consumed=await service.consume({code:pass.code,centerId:ID.center,actorId:ID.actor,
+    staffMemberId:ID.staff,confirmedHolder:true,studentId:ID.student,evidenceReceiptId:receipt.receiptId},now);
+  assert.equal(consumed.status,"CONSUMED");
+  assert.equal(db.prepare("SELECT status FROM open_studio_walkin_e_pass_evidence WHERE id=?").get(receipt.receiptId).status,"CONSUMED");
+  await assert.rejects(service.consume({code:pass.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,
+    confirmedHolder:true,studentId:ID.student,evidenceReceiptId:receipt.receiptId},now),/cannot be consumed again/);
+  await assert.rejects(writer.store(base,now),/Assigned Pass required/);
  }finally{db.close()}
 });

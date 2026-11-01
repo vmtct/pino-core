@@ -262,9 +262,8 @@ export class OpenStudioWalkinPassService {
     ?await this.db.prepare("SELECT display_name FROM parent_users WHERE id=?").bind(pass.parent_user_id).first<{display_name:string|null}>():null;
   return {pass,parentName:parent?.display_name??null,students};
  }
- async consume(input:{code:string;centerId:string;actorId:string;staffMemberId:string;shiftId?:string|null;confirmedHolder:boolean;studentId?:string|null;manualChildName?:string|null},now=new Date().toISOString()) {
+ async consume(input:{code:string;centerId:string;actorId:string;staffMemberId:string;shiftId?:string|null;confirmedHolder:boolean;studentId?:string|null;manualChildName?:string|null;evidenceReceiptId?:string|null},now=new Date().toISOString()) {
   if(input.confirmedHolder!==true)fail("Holder verification is required",400);
-  // Shift is optional audit context; only supplied shift must be valid.
   const shiftId=input.shiftId==null?null:str(input.shiftId,160);
   if(shiftId){
    const matching=await this.db.prepare("SELECT id FROM workforce_timekeeping_sessions WHERE id=? AND staff_member_id=? AND center_id=? AND status='OPEN' AND check_in_at<=?").bind(shiftId,input.staffMemberId,input.centerId,now).first<{id:string}>();
@@ -284,16 +283,31 @@ export class OpenStudioWalkinPassService {
   }else{
    childName=str(input.manualChildName,120);source="MANUAL";
   }
+  // PAP-1313: only an existing private R2-backed receipt for this Pass, Staff and actor
+  // can unlock consume. Image selection in the browser is NEVER sufficient.
+  const evidenceReceiptId=input.evidenceReceiptId==null?fail("Stored e-pass evidence receipt is required",400):str(input.evidenceReceiptId,160);
+  const evidence=await this.db.prepare(
+   "SELECT id FROM open_studio_walkin_e_pass_evidence WHERE id=? AND pass_id=? AND center_id=? "+
+   "AND actor_user_id=? AND staff_member_id=? AND status='STORED'"
+  ).bind(evidenceReceiptId,pass.id,input.centerId,input.actorId,input.staffMemberId).first<{id:string}>();
+  if(!evidence)fail("Stored e-pass evidence receipt is required",403);
   const statements=[
    this.db.prepare("UPDATE open_studio_walkin_passes SET status='CONSUMED',consumed_at=?,consumed_by_user_id=?,student_id=?,child_source=?,child_name=?,shift_id=?,version=version+1 "+
-    "WHERE id=? AND status='ASSIGNED' AND center_id=? AND path_code IS NOT NULL")
-    .bind(now,input.actorId,studentId,source,childName,shiftId,pass.id,input.centerId),
+    "WHERE id=? AND status='ASSIGNED' AND center_id=? AND path_code IS NOT NULL "+
+    "AND EXISTS(SELECT 1 FROM open_studio_walkin_e_pass_evidence e WHERE e.id=? AND e.pass_id=? AND e.center_id=? "+
+    "AND e.actor_user_id=? AND e.staff_member_id=? AND e.status='STORED')")
+    .bind(now,input.actorId,studentId,source,childName,shiftId,pass.id,input.centerId,
+     evidenceReceiptId,pass.id,input.centerId,input.actorId,input.staffMemberId),
+   this.db.prepare("UPDATE open_studio_walkin_e_pass_evidence SET status='CONSUMED',consumed_at=? "+
+    "WHERE id=? AND pass_id=? AND center_id=? AND actor_user_id=? AND staff_member_id=? AND status='STORED'")
+    .bind(now,evidenceReceiptId,pass.id,input.centerId,input.actorId,input.staffMemberId),
    this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,pass_id,action,actor_user_id,center_id,parent_user_id,path_code,student_id,at) "+
     "SELECT ?,id,'CONSUMED',?,center_id,parent_user_id,path_code,student_id,? FROM open_studio_walkin_passes WHERE id=? AND status='CONSUMED' AND consumed_at=? AND consumed_by_user_id=?")
     .bind(createCanonicalId<"walkin_pass_event">(),input.actorId,now,pass.id,now,input.actorId)
   ];
   const result=await this.db.batch(statements);
-  if(result[0]?.meta.changes!==1)fail("Pass was already consumed by another receptionist",409);
+  if(result[0]?.meta.changes!==1||result[1]?.meta.changes!==1)
+   fail("Pass/evidence consume conflict; inspect readback before retry",409);
   return this.getPassById(pass.id);
  }
  async revoke(input:{passId:string;actorId:string;centerId?:string|null},now=new Date().toISOString()) {
