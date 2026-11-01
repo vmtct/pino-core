@@ -2,7 +2,7 @@
 -- administrative affiliation OR currently-effective legitimate Center Enrollment.
 -- Do not infer by Student name, Visit, Mission code, or draft Billing status.
 -- No Staging data backfill or production side effects.
--- 0159 is AFTER independently admitted Workforce 0158 (PAP-1235).
+-- 0160 follows admitted Workforce 0158 and Diary 0159 (PAP-1254).
 DROP TRIGGER IF EXISTS student_mission_authorized_source_insert;
 CREATE TRIGGER student_mission_authorized_source_insert
 BEFORE INSERT ON student_mission_assignments

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 const base=readFileSync(new URL('../migrations/0149_student_mission_assignments.sql',import.meta.url),'utf8');
-const fix=readFileSync(new URL('../migrations/0159_mission_assignment_center_enrollment_proof.sql',import.meta.url),'utf8');
+const fix=readFileSync(new URL('../migrations/0160_mission_assignment_center_enrollment_proof.sql',import.meta.url),'utf8');
 const when='2026-11-01T00:00:00.000Z';
 function prepare(){
  const db=new DatabaseSync(':memory:');
@@ -40,7 +40,7 @@ function prepare(){
 test('PAP-1278 reproduces 0149 legacy bug for real enrolled Student',()=>{
  const x=prepare();try{x.enrollment('S-A','C-A','A');assert.throws(()=>x.assignment('S-A'),/MISSION_ASSIGNMENT_STUDENT_CENTER_MISMATCH/);}finally{x.db.close()}
 });
-test('PAP-1278 0159 permits effective Enrollment even with DRAFT Subscription and preserves affiliation path',()=>{
+test('PAP-1278 0160 permits effective Enrollment even with DRAFT Subscription and preserves affiliation path',()=>{
  const x=prepare();try{x.enrollment('S-A','C-A','A');x.affiliation('S-B','C-A');x.db.exec(fix);
   x.assignment('S-A');x.assignment('S-B');
   assert.equal(x.db.prepare('SELECT COUNT(*) n FROM student_mission_assignments').get().n,2);
