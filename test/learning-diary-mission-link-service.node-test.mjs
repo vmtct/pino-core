@@ -1,0 +1,109 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {PathDiaryMissionLinkService} from '../src/modules/learning-mission/application/path-diary-mission-link-service.ts';
+
+const id=n=>'018dfafb-8840-7a22-a95f-'+String(n).padStart(12,'0');
+const c1=id(1),c2=id(2),s1=id(3),s2=id(4),actor=id(5),classId=id(6);
+const m1=id(7),m2=id(8),badPath=id(9),inactive=id(10),d1=id(11),d2=id(12);
+const assignment=id(13),otherAssignment=id(14);
+const occurrence=classId+':2026-11-01';
+function setup(){
+ const sqlite=new DatabaseSync(':memory:');
+ sqlite.exec('PRAGMA foreign_keys=ON;');
+ sqlite.exec('CREATE TABLE centers(id TEXT PRIMARY KEY);CREATE TABLE student_profiles(id TEXT PRIMARY KEY);'+
+  'CREATE TABLE access_users(id TEXT PRIMARY KEY);'+
+  'CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);');
+ const migration=file=>readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8');
+ for(const file of ['0117_learning_mission_catalog_greenfield.sql',
+  '0149_student_mission_assignments.sql','0152_learning_path_diaries_v18b.sql',
+  '0159_learning_path_diary_mission_links.sql'])sqlite.exec(migration(file));
+ sqlite.exec('CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),schema_version INTEGER)');
+ for(const id of [c1,c2])sqlite.prepare('INSERT INTO centers(id) VALUES(?)').run(id);
+ for(const id of [s1,s2])sqlite.prepare('INSERT INTO student_profiles(id) VALUES(?)').run(id);
+ sqlite.prepare('INSERT INTO access_users(id) VALUES(?)').run(actor);
+ sqlite.prepare('INSERT INTO student_center_affiliations(student_profile_id,center_id) VALUES(?,?)').run(s1,c1);
+ sqlite.prepare('INSERT INTO student_center_affiliations(student_profile_id,center_id) VALUES(?,?)').run(s2,c2);
+ const mission=(id,code,path,status='ACTIVE')=>sqlite.prepare(
+  'INSERT INTO learning_missions(id,code,name,level,status,path_program_id,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
+ ).run(id,code,code,1,status,path,'READY','now','now',actor,actor);
+ for(const item of [[m1,'A01','path-A'],[m2,'A02','path-A'],
+  [badPath,'B01','path-B'],[inactive,'A03','path-A','INACTIVE']])mission(...item);
+ const diary=(id,center,student)=>sqlite.prepare(
+  'INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)'
+ ).run(id,center,student,occurrence,'path-A','now',actor,'now','now');
+ diary(d1,c1,s1);diary(d2,c2,s2);
+ const assign=(id,center,student,missionId,code)=>sqlite.prepare(
+  'INSERT INTO student_mission_assignments(id,center_id,student_profile_id,mission_id,mission_code_snapshot,mission_name_snapshot,context_key,assigned_at,assigned_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
+ ).run(id,center,student,missionId,code,code,occurrence,'now',actor,'now',actor);
+ assign(assignment,c1,s1,m1,'A01');
+ assign(otherAssignment,c2,s2,m2,'A02');
+ class Statement{
+  constructor(sql,args=[]){this.sql=sql;this.args=args;}
+  bind(...args){return new Statement(this.sql,args);}
+  first(){return Promise.resolve(sqlite.prepare(this.sql).get(...this.args)??null);}
+  all(){return Promise.resolve({results:sqlite.prepare(this.sql).all(...this.args)});}
+  run(){return Promise.resolve(sqlite.prepare(this.sql).run(...this.args));}
+ }
+ const db={prepare:sql=>new Statement(sql),batch:async statements=>{
+  sqlite.exec('BEGIN');
+  try{for(const st of statements)await st.run();sqlite.exec('COMMIT');return [];}
+  catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }};
+ let denied=false;
+ const auth={authorize:async()=>{if(denied)throw new Error('ACCESS_DENIED')}};
+ const service=new PathDiaryMissionLinkService(db,auth,()=>new Date('2026-11-01T03:00:00Z'));
+ const ctx={requestId:'request-link-1',environment:'development',
+  actor:{actorType:'user',actorId:actor,subject:'synthetic'}};
+ const key=n=>String(n).padStart(64,'a');
+ const count=table=>sqlite.prepare('SELECT COUNT(*) n FROM '+table).get().n;
+ return {sqlite,service,ctx,key,count,deny:value=>{denied=value}};
+}
+test('PAP-1254 link is explicit, durable, audited and idempotent; multi-Mission; no Result/child writes',async()=>{
+ const x=setup();try{
+  assert.deepEqual(await x.service.list(x.ctx,d1,c1),[]);
+  const req={missionId:m1,idempotencyKeyHash:x.key(1)};
+  const first=await x.service.link(x.ctx,d1,c1,req);
+  assert.equal(first.diaryId,d1);assert.equal(first.missionId,m1);
+  assert.equal(first.assignmentId,assignment);
+  assert.equal(first.linkedByUserId,actor);
+  assert.equal((await x.service.link(x.ctx,d1,c1,req)).id,first.id);
+  assert.equal((await x.service.link(x.ctx,d1,c1,{...req,idempotencyKeyHash:x.key(2)})).id,first.id);
+  const second=await x.service.link(x.ctx,d1,c1,{missionId:m2,idempotencyKeyHash:x.key(3)});
+  assert.equal(second.assignmentId,null);
+  assert.deepEqual((await x.service.list(x.ctx,d1,c1)).map(x=>x.missionId),[m1,m2]);
+  assert.equal(x.count('learning_path_diary_mission_links'),2);
+  assert.equal(x.count('learning_path_diary_missions'),0);
+  assert.equal(x.count('audit_events'),2);
+  assert.equal(x.count('learning_path_diaries'),2);
+ }finally{x.sqlite.close()}
+});
+test('PAP-1254 fail-closed cross-center, wrong path, inactive Mission and Assignment spoofing',async()=>{
+ const x=setup();try{
+  await assert.rejects(x.service.link(x.ctx,d1,c2,{missionId:m1,idempotencyKeyHash:x.key(11)}),/DIARY_NOT_FOUND/);
+  await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:badPath,idempotencyKeyHash:x.key(12)}),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+  await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:inactive,idempotencyKeyHash:x.key(13)}),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+  await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m2,assignmentId:otherAssignment,idempotencyKeyHash:x.key(14)}),/DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH/);
+  await assert.rejects(x.service.list(x.ctx,d1,c2),/DIARY_NOT_FOUND/);
+  x.deny(true);
+  await assert.rejects(x.service.list(x.ctx,d1,c1),/ACCESS_DENIED/);
+  await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m1,idempotencyKeyHash:x.key(15)}),/ACCESS_DENIED/);
+  assert.equal(x.count('learning_path_diary_mission_links'),0);
+  assert.equal(x.count('audit_events'),0);
+ }finally{x.sqlite.close()}
+});
+test('PAP-1254 replay mismatch never rebinds key; historical link survives archiving',async()=>{
+ const x=setup();try{
+  const key=x.key(21);
+  const first=await x.service.link(x.ctx,d1,c1,{missionId:m1,idempotencyKeyHash:key});
+  await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m2,idempotencyKeyHash:key}),/DIARY_LINK_IDEMPOTENCY_CONFLICT/);
+  x.sqlite.prepare("UPDATE learning_missions SET status='INACTIVE' WHERE id=?").run(m1);
+  const replay=await x.service.link(x.ctx,d1,c1,{missionId:m1,idempotencyKeyHash:key});
+  assert.equal(replay.id,first.id);
+  assert.equal(replay.missionStatus,'INACTIVE');
+  assert.equal((await x.service.list(x.ctx,d1,c1))[0].id,first.id);
+  assert.equal(x.count('learning_path_diary_mission_links'),1);
+  assert.equal(x.count('audit_events'),1);
+ }finally{x.sqlite.close()}
+});

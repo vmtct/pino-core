@@ -112,3 +112,59 @@ test('missing private R2 binding is an infrastructure failure, never a successfu
    body:{centerId:center,mimeType:'image/png',base64:'iVBORw0KGgo='}},undefined,media),
   error=>error.httpStatus===503);
 });
+
+// PAP-1254 / PAP-727: the new source-owned link endpoint is distinct from legacy /missions.
+test('PAP-1254 TOS mission-links POST and GET bind same authenticated Diary and idempotency proof',async()=>{
+ const calls=[];
+ const link={id:entry,diaryId:id,missionId:mission,assignmentId:null};
+ const links={
+  link:async(...args)=>{calls.push(['link',...args]);return link;},
+  list:async(...args)=>{calls.push(['list',...args]);return [link];},
+ };
+ const ctx={actor:{actorType:'user',actorId:'staff'},requestId:'req-pap1254'};
+ const principal={userId:'staff',staffMemberId:'staff-member'};
+ const request={method:'POST',path:'learning/path-diaries/'+id+'/mission-links',idempotencyKey:'link-12345',
+  body:{centerId:center,missionId:mission}};
+ const created=await dispatchTosPathDiaryTransport({},ctx,{},principal,request,
+  undefined,undefined,undefined,links);
+ assert.equal(created.status,201);
+ assert.equal(created.body.data.missionId,mission);
+ assert.equal(calls[0][0],'link');
+ assert.equal(calls[0][2],id);
+ assert.equal(calls[0][3],center);
+ assert.equal(calls[0][4].missionId,mission);
+ assert.match(calls[0][4].idempotencyKeyHash,/^[0-9a-f]{64}$/);
+ const read=await dispatchTosPathDiaryTransport({},ctx,{},principal,
+  {method:'GET',path:'learning/path-diaries/'+id+'/mission-links?centerId='+center},
+  undefined,undefined,undefined,links);
+ assert.equal(read.status,200);
+ assert.deepEqual(read.body.data,[link]);
+ assert.equal(calls[1][0],'list');
+ assert.equal(calls[1][3],center);
+});
+test('PAP-1254 missing Mission link choice rejects without entering source writer',async()=>{
+ let called=0;
+ const links={link:async()=>{called++;return {}},list:async()=>[]};
+ const ctx={actor:{actorType:'user',actorId:'staff'},requestId:'req-pap1254'};
+ const principal={userId:'staff',staffMemberId:'staff-member'};
+ await assert.rejects(dispatchTosPathDiaryTransport({},ctx,{},principal,
+  {method:'POST',path:'learning/path-diaries/'+id+'/mission-links',idempotencyKey:'link-22222',
+   body:{centerId:center}},undefined,undefined,undefined,links),e=>e.httpStatus===400);
+ assert.equal(called,0);
+ await assert.rejects(dispatchTosPathDiaryTransport({},ctx,{},principal,
+  {method:'POST',path:'learning/path-diaries/'+id+'/missions',idempotencyKey:'link-33333',
+   body:{centerId:center,missionId:mission,expectedVersion:1}},undefined,undefined,undefined,links),
+  e=>e.httpStatus===409&&e.message==='DIARY_MISSION_RESULT_WRITER_MOVED_TO_INDEPENDENT_CORE');
+ assert.equal(called,0);
+});
+
+test('PAP-1254 invalid canonical MissionId rejects HTTP 400 before link service',async()=>{
+ let called=0;
+ const links={link:async()=>{called++;return {}},list:async()=>[]};
+ await assert.rejects(dispatchTosPathDiaryTransport({},
+  {actor:{actorType:'user',actorId:'staff'},requestId:'r'}, {},{userId:'staff',staffMemberId:'member'},
+  {method:'POST',path:'learning/path-diaries/'+id+'/mission-links',idempotencyKey:'idempotent-zz',
+   body:{centerId:center,missionId:'not-a-canonical-id'}},undefined,undefined,undefined,links),
+  error=>error.httpStatus===400);
+ assert.equal(called,0);
+});
