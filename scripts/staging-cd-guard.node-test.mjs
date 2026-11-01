@@ -493,3 +493,49 @@ test("PAP-1277 after-mode requires 0158 actually applied",()=>{
   assert.throws(()=>run(hoTemplateSources,hoTemplateLedger,"after"),/not all migrations applied/);
   assert.equal(run(hoTemplateSources,[...hoTemplateLedger,hoTemplateMigrationName],"after").result,"PASS");
 });
+
+// PAP-1283 / Epic PAP-1188: 0160 Center Enrollment trigger repair only AFTER Diary 0159.
+const pap1283DiaryName="0159_learning_path_diary_mission_links.sql";
+const pap1283DiarySql="-- PAP-1254 / Epic PAP-727: OPTIONAL, explicit, source-owned Diary -> Mission link.\n-- No existing Diary is rewritten, linked or required to have a Mission.\n-- Links are not results/progression; they do not backfill legacy diary-owned mission children.\n-- This is SCHEMA ONLY; no application writer/consumer is authorized by applying it.\nCREATE TABLE learning_path_diary_mission_links (\n id TEXT PRIMARY KEY NOT NULL,\n diary_id TEXT NOT NULL REFERENCES learning_path_diaries(id) ON DELETE RESTRICT,\n center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,\n student_profile_id TEXT NOT NULL REFERENCES student_profiles(id) ON DELETE RESTRICT,\n mission_id TEXT NOT NULL REFERENCES learning_missions(id) ON DELETE RESTRICT,\n assignment_id TEXT REFERENCES student_mission_assignments(id) ON DELETE RESTRICT,\n linked_at TEXT NOT NULL CHECK(length(trim(linked_at))>0),\n linked_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,\n idempotency_key TEXT NOT NULL CHECK(length(trim(idempotency_key)) BETWEEN 8 AND 120),\n UNIQUE(diary_id, mission_id),\n UNIQUE(linked_by_user_id, idempotency_key)\n);\nCREATE INDEX idx_path_diary_link_mission\n ON learning_path_diary_mission_links(mission_id, diary_id);\nCREATE INDEX idx_path_diary_link_assignment\n ON learning_path_diary_mission_links(assignment_id, linked_at)\n WHERE assignment_id IS NOT NULL;\nCREATE INDEX idx_path_diary_link_center_student\n ON learning_path_diary_mission_links(center_id, student_profile_id, linked_at DESC);\n\n-- Center and Student are provenance, never arbitrary client-supplied authorization.\n-- ACTIVE/READY checked only at the moment of link admission; historical links\n-- survive later catalog archival and assignment cancellation.\nCREATE TRIGGER path_diary_link_admission BEFORE INSERT ON learning_path_diary_mission_links\nBEGIN\n SELECT RAISE(ABORT,'DIARY_LINK_CENTER_STUDENT_MISMATCH')\n WHERE NOT EXISTS (\n   SELECT 1 FROM learning_path_diaries d\n   WHERE d.id=NEW.diary_id AND d.center_id=NEW.center_id\n     AND d.student_id=NEW.student_profile_id\n );\n SELECT RAISE(ABORT,'DIARY_LINK_MISSION_NOT_ELIGIBLE')\n WHERE NOT EXISTS (\n   SELECT 1 FROM learning_path_diaries d\n   JOIN learning_missions m ON m.id=NEW.mission_id\n   WHERE d.id=NEW.diary_id AND m.status='ACTIVE'\n     AND m.reconciliation_status='READY'\n     AND (m.path_program_id=d.path_key OR m.path_key_snapshot=d.path_key)\n );\n SELECT RAISE(ABORT,'DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH')\n WHERE NEW.assignment_id IS NOT NULL AND NOT EXISTS (\n   SELECT 1 FROM learning_path_diaries d\n   JOIN student_mission_assignments a ON a.id=NEW.assignment_id\n   WHERE d.id=NEW.diary_id AND a.status='ASSIGNED'\n     AND a.center_id=d.center_id AND a.student_profile_id=d.student_id\n     AND a.mission_id=NEW.mission_id\n     AND (a.context_key='' OR a.context_key=d.teaching_context_key)\n );\nEND;\nCREATE TRIGGER path_diary_link_identity_immutable\n BEFORE UPDATE ON learning_path_diary_mission_links\nBEGIN SELECT RAISE(ABORT,'DIARY_LINK_IMMUTABLE'); END;\nCREATE TRIGGER path_diary_link_no_delete\n BEFORE DELETE ON learning_path_diary_mission_links\nBEGIN SELECT RAISE(ABORT,'DIARY_LINK_DELETE_DENIED'); END;\n";
+const pap1283MissionName="0160_mission_assignment_center_enrollment_proof.sql";
+const pap1283MissionSql="-- PAP-1278 / Epic PAP-1188: Assignment Center eligibility follows durable\n-- administrative affiliation OR currently-effective legitimate Center Enrollment.\n-- Do not infer by Student name, Visit, Mission code, or draft Billing status.\n-- No Staging data backfill or production side effects.\n-- 0160 follows admitted Workforce 0158 and Diary 0159 (PAP-1254).\nDROP TRIGGER IF EXISTS student_mission_authorized_source_insert;\nCREATE TRIGGER student_mission_authorized_source_insert\nBEFORE INSERT ON student_mission_assignments\nBEGIN\n SELECT RAISE(ABORT,'MISSION_ASSIGNMENT_STUDENT_CENTER_MISMATCH')\n WHERE NOT EXISTS (\n  SELECT 1 FROM student_center_affiliations a\n  WHERE a.student_profile_id=NEW.student_profile_id AND a.center_id=NEW.center_id\n ) AND NOT EXISTS (\n  SELECT 1 FROM subscriptions sb\n  JOIN enrollments en ON en.subscription_id=sb.id\n  JOIN running_classes rc ON rc.id=en.running_class_id\n  WHERE sb.student_profile_id=NEW.student_profile_id\n    AND rc.center_id=NEW.center_id AND rc.status='ACTIVE'\n    AND en.ended_at IS NULL\n    AND en.effective_from_local_date<=date('now','+7 hours')\n    AND (en.effective_until_exclusive_local_date IS NULL\n      OR en.effective_until_exclusive_local_date>date('now','+7 hours'))\n );\n SELECT RAISE(ABORT,'MISSION_ASSIGNMENT_MISSION_INACTIVE')\n WHERE NOT EXISTS(SELECT 1 FROM learning_missions m\n  WHERE m.id=NEW.mission_id AND m.status='ACTIVE');\n SELECT RAISE(ABORT,'MISSION_ASSIGNMENT_SNAPSHOT_MISMATCH')\n WHERE NOT EXISTS(SELECT 1 FROM learning_missions m\n  WHERE m.id=NEW.mission_id AND m.code=NEW.mission_code_snapshot);\nEND;\n";
+const pap1283DiarySha="37059550df7fe87bc752e55d40b0ffb04186650ed14e95bef3e22adebdb98efb";
+const pap1283MissionSha="55577223d746fb1d24a6587e6637c8678a6abf583f4e5888ba51e5374ce313db";
+const pap1283DiarySources={...hoTemplateSources,[pap1283DiaryName]:pap1283DiarySql};
+const pap1283MissionSources={...pap1283DiarySources,[pap1283MissionName]:pap1283MissionSql};
+const pap1283AppliedLedger=Object.keys(pap1283DiarySources);
+test("PAP-1283 pins 0160 exact bytes and actual Diary predecessor source",()=>{
+  assert.equal(createHash("sha256").update(pap1283MissionSql).digest("hex"),pap1283MissionSha);
+  assert.equal(createHash("sha256").update(pap1283DiarySql).digest("hex"),pap1283DiarySha);
+  for(const [name,sql] of [[pap1283MissionName,pap1283MissionSql],[pap1283DiaryName,pap1283DiarySql]]){
+    try { assert.equal(readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"),sql); }
+    catch(err) { if(err?.code!=="ENOENT") throw err; }
+  }
+});
+test("PAP-1283 admits ONLY exact 0160 after ACTUAL applied 0159 ledger",()=>{
+  const receipt=run(pap1283MissionSources,pap1283AppliedLedger);
+  assert.deepEqual(receipt.pending,[pap1283MissionName]);
+  assert.equal(receipt.result,"PASS");
+});
+test("PAP-1283 rejects 0160 while Diary 0159 is merely pending",()=>{
+  assert.throws(()=>run(pap1283MissionSources,Object.keys(hoTemplateSources)),/requires explicit migration admission/);
+});
+test("PAP-1283 rejects 0160 if predecessor ledger lacks canonical 0159",()=>{
+  const wrong={...hoTemplateSources,"0159_renamed.sql":"CREATE TABLE staging_fixture(id TEXT PRIMARY KEY);",[pap1283MissionName]:pap1283MissionSql};
+  assert.throws(()=>run(wrong,Object.keys(wrong).slice(0,-1)),/requires explicit migration admission/);
+});
+test("PAP-1283 rejects comment-only 0160 SQL drift",()=>{
+  assert.throws(()=>run({...pap1283DiarySources,[pap1283MissionName]:pap1283MissionSql+"\n-- unauthorized change"},pap1283AppliedLedger),/requires explicit migration admission/);
+});
+test("PAP-1283 rejects 0160 renamed with identical SQL",()=>{
+  const wrong={...pap1283DiarySources,"0160_renamed.sql":pap1283MissionSql};
+  assert.throws(()=>run(wrong,pap1283AppliedLedger),/requires explicit migration admission/);
+});
+test("PAP-1283 denies unrelated next DROP TRIGGER after exact 0160",()=>{
+  const next={...pap1283MissionSources,"0161_unrelated.sql":"DROP TRIGGER IF EXISTS workforce_shift_assignment_cancel_only;"};
+  assert.throws(()=>run(next,pap1283AppliedLedger),/requires explicit migration admission/);
+});
+test("PAP-1283 after-mode requires true 0160 applied receipt",()=>{
+  assert.throws(()=>run(pap1283MissionSources,pap1283AppliedLedger,"after"),/not all migrations applied/);
+  assert.equal(run(pap1283MissionSources,[...pap1283AppliedLedger,pap1283MissionName],"after").result,"PASS");
+});

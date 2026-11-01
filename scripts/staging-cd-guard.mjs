@@ -105,6 +105,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "d425f186a93a7a7454d73a69c6494eac6760a2182ef96d78694856f4d4753237",
     previousHead: "0157_workforce_global_week_lock.sql",
   }),
+  // PAP-1283 / PAP-1278 / PAP-1188: exact-byte Mission Center Enrollment
+  // trigger replacement 0160 only AFTER real D1 applied Diary 0159.
+  // SQL source hash pinned; full real-data clone rehearsal & L3 required
+  // BEFORE merging this Draft. Never broaden generic DROP/CREATE TRIGGER.
+  "0160_mission_assignment_center_enrollment_proof.sql": Object.freeze({
+    sha256: "55577223d746fb1d24a6587e6637c8678a6abf583f4e5888ba51e5374ce313db",
+    previousHead: "0159_learning_path_diary_mission_links.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
