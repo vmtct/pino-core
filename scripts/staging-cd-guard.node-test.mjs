@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { verifyStagingMigrationLedger as verify } from "./staging-cd-guard.mjs";
 
 const files={
@@ -415,4 +416,80 @@ test("PAP-1268 never admits an unrelated structural 0158 via 0157 exception",()=
 test("PAP-1268 requires 0157 actually applied for after receipt",()=>{
   assert.throws(()=>run(globalWeekSources,globalWeekLedger,"after"),/not all migrations applied/);
   assert.equal(run(globalWeekSources,[...globalWeekLedger,globalWeekName],"after").result,"PASS");
+});
+
+
+// PAP-1277: no 0158 migration file is shipped with this guard-only PR.
+// Pin the exact future SQL fixture here; when the R2 migration lands in main,
+// also compare its actual source bytes. An unrelated 0158 never inherits approval.
+const hoTemplateMigrationName = "0158_ho_shift_template_metadata_guard.sql";
+const hoTemplateMigrationSql = String.raw`-- PAP-1235: permit HO-owned Shift Template metadata edit with guarded history.
+-- Replaces only the original 0013 status-only trigger; never mutate applied migrations.
+-- Shift identity, Center, creation provenance and delete remain immutable.
+-- Time windows already referenced by ANY assignment (including cancelled)
+-- or availability history must not change. Label/code may be corrected via
+-- source-owned HO CAS + idempotent audit, not direct BO mutation.
+PRAGMA foreign_keys = ON;
+
+DROP TRIGGER workforce_shift_template_status_only;
+
+CREATE TRIGGER workforce_shift_template_status_only
+BEFORE UPDATE ON workforce_shift_templates
+BEGIN
+  SELECT RAISE(ABORT, 'WORKFORCE_SHIFT_TEMPLATE_IMMUTABLE')
+  WHERE NEW.id <> OLD.id
+     OR NEW.center_id <> OLD.center_id
+     OR NEW.created_at <> OLD.created_at;
+
+  SELECT RAISE(ABORT, 'WORKFORCE_SHIFT_TEMPLATE_REFERENCED')
+  WHERE (NEW.start_local_time <> OLD.start_local_time
+     OR NEW.end_local_time <> OLD.end_local_time)
+    AND (
+      EXISTS (
+        SELECT 1 FROM workforce_shift_assignments a
+        WHERE a.shift_template_id = OLD.id
+      )
+      OR EXISTS (
+        SELECT 1 FROM workforce_availability_items ai
+        WHERE ai.shift_template_id = OLD.id
+      )
+    );
+END;
+`;
+const hoTemplateMigrationSha = "d425f186a93a7a7454d73a69c6494eac6760a2182ef96d78694856f4d4753237";
+const hoTemplatePrior = globalWeekSources;
+const hoTemplateLedger = Object.keys(hoTemplatePrior);
+const hoTemplateSources = {...hoTemplatePrior,[hoTemplateMigrationName]:hoTemplateMigrationSql};
+test("PAP-1277 source fixture pins exact audited 0158 SHA and adopted file bytes",()=>{
+  assert.equal(createHash("sha256").update(hoTemplateMigrationSql).digest("hex"),hoTemplateMigrationSha);
+  const sourceUrl=new URL("../migrations/"+hoTemplateMigrationName,import.meta.url);
+  // Guard-only PR does not introduce the migration file; R2 PR introduces it.
+  try {
+    const source=readFileSync(sourceUrl,"utf8");
+    assert.equal(source,hoTemplateMigrationSql);
+  } catch(err) {
+    if(err?.code!=="ENOENT") throw err;
+  }
+});
+test("PAP-1277 admits only 0158 after real applied Staging 0157",()=>{
+  const receipt=run(hoTemplateSources,hoTemplateLedger);
+  assert.deepEqual(receipt.pending,[hoTemplateMigrationName]);
+  assert.equal(receipt.result,"PASS");
+});
+test("PAP-1277 refuses 0158 if predecessor 0157 is pending",()=>{
+  assert.throws(()=>run(hoTemplateSources,globalWeekLedger),/requires explicit migration admission/);
+});
+test("PAP-1277 rejects 0158 byte drift, including a comment",()=>{
+  assert.throws(()=>run({...hoTemplatePrior,[hoTemplateMigrationName]:hoTemplateMigrationSql+"\n-- unauthorized"},hoTemplateLedger),/requires explicit migration admission/);
+});
+test("PAP-1277 rejects renamed 0158 despite identical SQL",()=>{
+  assert.throws(()=>run({...hoTemplatePrior,"0158_renamed.sql":hoTemplateMigrationSql},hoTemplateLedger),/requires explicit migration admission/);
+});
+test("PAP-1277 does not admit arbitrary following trigger change",()=>{
+  const next={...hoTemplateSources,"0159_rogue.sql":"DROP TRIGGER workforce_shift_assignment_no_delete;"};
+  assert.throws(()=>run(next,hoTemplateLedger),/requires explicit migration admission/);
+});
+test("PAP-1277 after-mode requires 0158 actually applied",()=>{
+  assert.throws(()=>run(hoTemplateSources,hoTemplateLedger,"after"),/not all migrations applied/);
+  assert.equal(run(hoTemplateSources,[...hoTemplateLedger,hoTemplateMigrationName],"after").result,"PASS");
 });
