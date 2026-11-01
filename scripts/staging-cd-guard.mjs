@@ -121,6 +121,15 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "55577223d746fb1d24a6587e6637c8678a6abf583f4e5888ba51e5374ce313db",
     previousHead: "0159_learning_path_diary_mission_links.sql",
   }),
+  // PAP-1286 / PAP-1251 / PAP-650: protected 0161 TV observation table
+  // replacement after ACTUALLY applied Diary 0159 and Mission 0160.
+  // Admission is exact-file/bytes only; no general DROP TABLE exception.
+  // Live Staging clone rehearsal and fresh L3 HEAD approval are required
+  // before this Draft guard may merge or any remote D1 migration may run.
+  "0161_pinoria_tv_fallback_observations.sql": Object.freeze({
+    sha256: "86c9ce78f3d540d5a7983e0d2b3ab5be7f402a5c4b23c8651cbc68643cf5f2d9",
+    previousHead: "0160_mission_assignment_center_enrollment_proof.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
