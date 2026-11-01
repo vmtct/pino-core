@@ -78,3 +78,18 @@ test('HO Diary media remains reader-gated, does not expose R2 keys or admit writ
   assert.equal(await h.run('GET','not-a-diary',{}),null);
  }finally{h.close();}
 });
+
+test('PAP-1254 HO GLOBAL Mission links route verifies live Founder permission and read only',async()=>{
+ const h=fixture();
+ const link={id:evidenceId,diaryId:diaryB,missionId:evidenceId};
+ const read={list:async()=>[link]};
+ try {
+  const path='learning/path-diaries/'+diaryB+'/mission-links';
+  const result=await h.run('GET',path,{}, {linkReader:read});
+  assert.equal(result.status,200);
+  assert.deepEqual(result.body.data,[link]);
+  h.disable();
+  await assert.rejects(h.run('GET',path,{}, {linkReader:read}),e=>e.httpStatus===403);
+  await assert.rejects(h.run('PATCH',path,{}, {linkReader:read}),e=>e.httpStatus===405);
+ }finally {h.close()}
+});
