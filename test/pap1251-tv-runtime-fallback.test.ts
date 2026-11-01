@@ -19,12 +19,12 @@ describe("PAP-1251 TV runtime observation compatibility and fallback",()=>{
   });
   it("requires a trusted published-config read before admitting fallback",async()=>{
     const {mayPersistTvRuntimeSource}=await import("../src/modules/display/domain/tv-runtime-observation");
-    expect(await mayPersistTvRuntimeSource(fallback,async()=>null)).toBe(true);
-    expect(await mayPersistTvRuntimeSource(fallback,async()=>({appliedRevision:1}))).toBe(false);
-    await expect(mayPersistTvRuntimeSource(fallback,async()=>{throw Error("D1 unavailable")}))
+    expect(await mayPersistTvRuntimeSource(fallback,()=>Promise.resolve(null))).toBe(true);
+    expect(await mayPersistTvRuntimeSource(fallback,()=>Promise.resolve({appliedRevision:1}))).toBe(false);
+    await expect(mayPersistTvRuntimeSource(fallback,()=>Promise.reject(new Error("D1 unavailable"))))
       .rejects.toThrow("D1 unavailable");
     // Published v1 behavior is unchanged: Core still requires the v1 positive revision.
-    expect(await mayPersistTvRuntimeSource(base,async()=>{throw Error("should not read")})).toBe(true);
+    expect(await mayPersistTvRuntimeSource(base,()=>Promise.reject(new Error("should not read")))).toBe(true);
   });
   it("rejects spoofed revision, source, version, extra fields and build digest",()=>{
     for(const invalid of [
