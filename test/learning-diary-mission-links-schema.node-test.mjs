@@ -20,7 +20,7 @@ function setup(){
  assign('assignment-A','center-A','student-A','mission-A','A01','class-A:2026-11-01');
  assign('assignment-other','center-B','student-B','mission-A2','A02');
  assign('assignment-other-day','center-A','student-A','mission-A2','A02','class-A:2026-10-31');
- db.exec(migration('0158_learning_path_diary_mission_links.sql'));
+ db.exec(migration('0159_learning_path_diary_mission_links.sql'));
  const insert=(id,missionId,options={})=>db.prepare('INSERT INTO learning_path_diary_mission_links(id,diary_id,center_id,student_profile_id,mission_id,assignment_id,linked_at,linked_by_user_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?)').run(id,options.diary??'diary-A',options.center??'center-A',options.student??'student-A',missionId,options.assignment??null,'now','actor-A',options.key??'key-'+id+'-2026');
  return {db,insert};
 }
