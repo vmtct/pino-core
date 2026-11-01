@@ -46,6 +46,7 @@ import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transp
 import { dispatchSubjectAudit } from "./subject-audit-transport";
 import { dispatchPinoriaAvatarDirectoryTransport } from "./pinoria-avatar-directory-transport";
 import { dispatchBoOpenStudioWalkin } from "./open-studio-walkin-transport";
+import { dispatchStagingCenterAffiliationFixture } from "./staging-center-affiliation-fixture-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -165,6 +166,8 @@ async function executeBoWithPrincipal(
       else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
       return {status,body:{data},requestId:context.requestId};
     }
+    const stagingFixture=await dispatchStagingCenterAffiliationFixture(env,actorContext,access,principal,request);
+    if(stagingFixture)return{status:stagingFixture.status,body:stagingFixture.body,requestId:context.requestId};
     const walkin=await dispatchBoOpenStudioWalkin(env,access,principal,request);
     if(walkin)return{status:walkin.status,body:walkin.body,requestId:context.requestId};
     const avatars=await dispatchPinoriaAvatarDirectoryTransport(env,access,principal,request);

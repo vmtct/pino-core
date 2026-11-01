@@ -35,6 +35,7 @@ export const PERMISSION_REGISTRY = [
   permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
+  permission("identity.staging_affiliation_fixture.manage", "identity", "Staging QA Center affiliation fixture", "Create a single synthetic intake-owned Student Center affiliation in Staging only with explicit Center grant; never mutate real Student history or subscriptions.", "mutation", "BO", CENTER_ONLY),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
