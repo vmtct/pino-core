@@ -2,6 +2,8 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {StudentMissionAssignmentService} from '../../modules/learning-mission/application/student-mission-assignment-service';
+import {listStudentMissionLinkedDiaries} from '../../modules/learning-mission/application/student-mission-linked-diary-reader';
+import {dispatchBoPathDiaryRead} from './path-diary-read-transport';
 import {StudentMissionAssignmentError,type AssignmentInput,type AssignmentChange} from '../../modules/learning-mission/domain/student-mission-assignment';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -40,7 +42,7 @@ export async function dispatchStudentMissionAssignmentTransport(
 ):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const route=url.pathname.replace(/^\/+|\/+$/g,'');
- const matched=/^learning\/mission-assignments(?:\/([0-9a-f-]{36}))?(?:\/(cancel))?$/.exec(route);
+ const matched=/^learning\/mission-assignments(?:\/([0-9a-f-]{36}))?(?:\/(cancel|diaries))?$/.exec(route);
  if(!matched)return null;
  await access.authorizeSurfaceEntry(principal,'BO');
  const method=request.method.toUpperCase();
@@ -66,6 +68,32 @@ export async function dispatchStudentMissionAssignmentTransport(
     ...(qs.has('offset')?{offset:Number(qs.get('offset'))}:{}),
    };
    return {status:200,body:{data:await service.list(ctx,centerId,opts)}};
+  }
+  if(method==='GET'&&matched[1]&&matched[2]==='diaries'){
+   if([...qs.keys()].some(k=>!['centerId','limit','offset'].includes(k)||qs.getAll(k).length!==1))
+    return invalid('Unsupported linked Diary list filter');
+   const limit=qs.has('limit')?Number(qs.get('limit')):50;
+   const offset=qs.has('offset')?Number(qs.get('offset')):0;
+   if(!Number.isSafeInteger(limit)||limit<1||limit>100||
+      !Number.isSafeInteger(offset)||offset<0||offset>10000)
+    return invalid('Invalid linked Diary pagination');
+   // Assignment permission is checked FIRST; a link cannot be enumerated by
+   // guessing a valid Diary/Assignment ID or using a different Center.
+   const assignment=await service.get(ctx,centerId,id(matched[1]));
+   if(!assignment)throw new StudentMissionAssignmentError('MISSION_ASSIGNMENT_NOT_FOUND');
+   const data=await listStudentMissionLinkedDiaries(env.DB,assignment,async(diaryId,scopeCenter)=>{
+    try {
+     const detail=await dispatchBoPathDiaryRead(env,ctx,access,principal,{
+      method:'GET',path:'learning/path-diaries/'+diaryId+'?centerId='+scopeCenter,
+     });
+     return detail?.body.data??null;
+    }catch(error){
+     if(error instanceof DomainError&&(error.httpStatus===403||error.httpStatus===404))
+      return null; // Hidden Diary rows do not count toward visible pagination.
+     throw error;
+    }
+   },{limit,offset});
+   return {status:200,body:{data}};
   }
   if(method==='GET'&&matched[1]&&!matched[2]){
    const row=await service.get(ctx,centerId,id(matched[1]));
