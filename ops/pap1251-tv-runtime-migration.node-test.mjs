@@ -19,7 +19,7 @@ test("PAP-1251 migration preserves every v1 row and enforces strict fallback and
   db.prepare("INSERT INTO pinoria_tv_runtime_observations(session_id,center_id,display_id,device_id,build_digest,applied_config_revision,asset_status,received_at) VALUES (?,?,?,?,?,?,?,?)")
     .run("session1","center1","display1","device1",digest,3,"READY",at);
   const before=db.prepare("SELECT * FROM pinoria_tv_runtime_observations").all();
-  db.exec(sql("migrations/0159_pinoria_tv_fallback_observations.sql"));
+  db.exec(sql("migrations/0161_pinoria_tv_fallback_observations.sql"));
   const after=db.prepare("SELECT * FROM pinoria_tv_runtime_observations").all();
   assert.equal(after.length,before.length);
   assert.deepEqual(after.map(({config_source,...rest})=>({...rest})),before.map(r=>({...r})));
