@@ -237,6 +237,7 @@
         "docs/adr/0026-operating-cycle-term-week-foundation.md",
         "docs/features/approved/operating-cycle-foundation-runtime-handoff-v1.md",
         "docs/features/approved/operating-cycle-foundation-runtime-handoff-v2.md",
+        "docs/features/approved/operating-cycle-global-term-pap1318.md",
         "docs/handoffs/PAP-901-global-weeks-local.md"
       ],
       "specStatus": "APPROVED",

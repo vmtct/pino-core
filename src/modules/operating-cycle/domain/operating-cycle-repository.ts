@@ -12,6 +12,10 @@ export interface OperatingCycleRepository {
   insertTermWithAuditAndReceipt(term: Term, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   findTermById(termId: TermId): Promise<Term | null>;
   listGlobalTerms(): Promise<Term[]>;
+  listTermHistory(termId: TermId): Promise<Array<{ id: string; occurredAt: string; action: string; actorId: string | null; payload: unknown }>>;
+  replayUpdatedGlobalTerm(replay: OperatingCycleReplayEvidence): Promise<Term | null>;
+  updateGlobalTermWithAuditAndReceipt(term: Term, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
+  deleteGlobalTermWithAuditAndReceipt(term: Term, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   listTermsForCenter(centerId: CenterId): Promise<Term[]>;
   deleteTermWithAuditAndReceipt(termId: TermId, centerId: CenterId, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   insertTermWeek(termWeek: TermWeek): Promise<void>;

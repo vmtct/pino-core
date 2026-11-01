@@ -22,6 +22,11 @@ Provide neutral shared temporal context for PINO operations and learning. A PINO
 
 ## Behavior
 
+The [PAP-1318 Global Term amendment](operating-cycle-global-term-pap1318.md)
+extends the existing GLOBAL foundation with independently Founder-authorized
+private HO list/detail/create/update/delete. It supersedes historical Term-update
+exclusions only within that bounded contract; CENTER behavior remains unchanged.
+
 - Internal/admin callers can create and read Terms for a canonical Center.
 - Internal/admin callers can create and list TermWeeks in ordinal order.
 - A caller can resolve a date to exactly one TermWeek within an explicit Term and Center context.
