@@ -20,9 +20,18 @@ function setup(){
  }
  const db={prepare:sql=>new Stmt(sql)};
  let studentInRoster=true,permissions=true,projectionActive=true;
+ let proofStatus='active';let proofCalls=0;
+ const proofProvider={getProof:async requested=>{
+  proofCalls++;assert.equal(requested,staff);
+  if(proofStatus==='missing')return null;
+  return {staffMemberId:proofStatus==='wrong' ? prior : staff,active:proofStatus!=='inactive'};
+ }};
  const permLog=[];
  const access={
-  authorizeSurface:async()=>{if(!permissions)throw new Error('FORBIDDEN')},
+  authorizeSurface:async (_principal,_surface,_resource,verifiedProof)=>{
+   assert.deepEqual(verifiedProof,{staffMemberId:staff,active:true});
+   if(!permissions)throw new Error('FORBIDDEN')
+  },
   authorize:async(_principal,permission,resource)=>{permLog.push({permission,resource});if(!permissions)throw new Error('FORBIDDEN')},
  };
  const projector={projectDay:async()=>({
@@ -32,8 +41,9 @@ function setup(){
  const principal={userId:user,staffMemberId:staff,externalProvider:'staff_pin',externalSubject:'test',email:'staff@local.invalid'};
  const ctx={actor:{actorType:'user',actorId:user},environment:'development',requestId:'r1'};
  const scope={centerId:center,studentId:student,teachingContextKey:id+':2026-10-20',pathKey:path,runningClassId:id};
- const auth=new TosPathDiaryAuthority(db,access,principal,projector,()=>new Date('2026-10-20T05:00:00Z'));
+ const auth=new TosPathDiaryAuthority(db,access,principal,projector,()=>new Date('2026-10-20T05:00:00Z'),null,null,proofProvider);
  return {sqlite,ctx,scope,auth,principal,permLog,disable:()=>{permissions=false},
+  proofState:v=>{proofStatus=v},proofReads:()=>proofCalls,
   removeRoster:()=>{studentInRoster=false},cancel:()=>{projectionActive=false}};
 }
 test('verified roster/class scope authorizes exact TOS resource and not client global flag',async()=>{
@@ -99,5 +109,32 @@ test('canonical lowercase Path survives a full Diary register/read authorization
    mission:{id:'entry1',missionId:mission,code:'ART-01',name:'Drawing'}});
  assert.equal(item.pathKey,path);
  await x.auth.authorize(x.ctx,'READ',{...x.scope,pathKey:item.pathKey});
+ x.sqlite.close();
+});
+
+test('PAP-1324: nested Diary surface requires freshly verified active matching Staff proof for READ and WRITE',async()=>{
+ for(const badProof of ['missing','inactive','wrong']){
+  const x=setup();
+  x.proofState(badProof);
+  await assert.rejects(x.auth.authorize(x.ctx,'READ',x.scope),/DIARY_TOS_ACTOR_REQUIRED/);
+  await assert.rejects(x.auth.authorize(x.ctx,'WRITE',x.scope),/DIARY_TOS_ACTOR_REQUIRED/);
+  assert.equal(x.proofReads(),2,'READ and WRITE independently re-resolve authoritative Staff proof');
+  assert.equal(x.permLog.length,0,'neither operation reaches feature authorization');
+  x.sqlite.close();
+ }
+ const x=setup();
+ await x.auth.authorize(x.ctx,'READ',x.scope);
+ await x.auth.authorize(x.ctx,'WRITE',x.scope);
+ assert.equal(x.proofReads(),2);
+ assert.deepEqual(x.permLog.map(v=>v.permission),['session.roster.view','session.evidence.submit']);
+ x.sqlite.close();
+});
+test('PAP-1324: Staff proof is not reused after revocation',async()=>{
+ const x=setup();
+ await x.auth.authorize(x.ctx,'READ',x.scope);
+ x.proofState('inactive');
+ await assert.rejects(x.auth.authorize(x.ctx,'WRITE',x.scope),/DIARY_TOS_ACTOR_REQUIRED/);
+ assert.equal(x.proofReads(),2);
+ assert.deepEqual(x.permLog.map(v=>v.permission),['session.roster.view']);
  x.sqlite.close();
 });
