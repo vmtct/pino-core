@@ -12,7 +12,8 @@ type Identity = Readonly<{
 export type TvRuntimeObservation = Identity & Readonly<
   { version: 1 } | { version: 2; configSource: "FALLBACK" }
 >;
-const canonical = /^[a-z][a-z0-9_]*_[0-9a-f-]{8,}$/i;
+/** Core canonical IDs are plain UUIDs. Preserve legacy prefixed fixture IDs without accepting arbitrary strings. */
+const canonical = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z][a-z0-9_]*_[0-9a-f-]{8,})$/i;
 const digest = /^[a-f0-9]{64}$/;
 const v1Keys = "appliedConfigRevision,assetStatus,buildDigest,deviceId,displayId,sessionId,version";
 const v2Keys = "appliedConfigRevision,assetStatus,buildDigest,configSource,deviceId,displayId,sessionId,version";
