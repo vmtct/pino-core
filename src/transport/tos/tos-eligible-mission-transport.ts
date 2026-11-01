@@ -1,0 +1,58 @@
+/** PAP-1319 / Epic PAP-727: least-privilege TOS Mission choices.
+ * A classroom roster read does NOT grant BO/global Mission Catalog access.
+ * Scope is built from server-projected occurrence and actual roster, not client Path.
+ */
+import type {AccessService} from "../../modules/access-control/application/access-service";
+import type {AccessPrincipal,StaffMemberAccessProof} from "../../modules/access-control/domain/types";
+import {SessionFreeClassroomTodayService} from "../../modules/participation/application/session-free-classroom-today-service";
+import {DomainError} from "../../platform/errors/domain-error";
+import {ErrorCode} from "../../platform/errors/error-codes";
+import {parseCanonicalId} from "../../platform/ids/canonical-id";
+import type {RequestContext} from "../../app/request-context";
+
+type Projector=Pick<SessionFreeClassroomTodayService,"projectDay">;
+type Input={centerId:string;runningClassId:string;studentId:string;localDate:string;teachingContextKey:string;limit:number;offset:number};
+const deny=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"No authorized TOS Mission choices",category:"forbidden",httpStatus:403})};
+const invalid=(message:string):never=>{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400})};
+interface MissionRow {id:string;code:string;name:string;level:number;assignment_id:string|null}
+export async function projectTosEligibleMissions(
+ db:D1Database,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,
+ proof:StaffMemberAccessProof|null,input:Input,
+ projector:Projector=new SessionFreeClassroomTodayService(db),
+){
+ if(ctx.actor?.actorType!=="user"||ctx.actor.actorId!==principal.userId
+  ||!principal.staffMemberId||!proof?.active||proof.staffMemberId!==principal.staffMemberId)deny();
+ const centerId=parseCanonicalId<"center">(input.centerId),
+  runningClassId=parseCanonicalId<"running_class">(input.runningClassId),
+  studentId=parseCanonicalId<"student_profile">(input.studentId);
+ const localDate=input.localDate;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(localDate)
+   ||!Number.isFinite(Date.parse(localDate+"T12:00:00Z"))
+   ||new Date(localDate+"T12:00:00Z").toISOString().slice(0,10)!==localDate)
+  invalid("Invalid classroom date");
+ if(input.teachingContextKey!==runningClassId+":"+localDate)invalid("Invalid occurrence key");
+ if(!Number.isSafeInteger(input.limit)||input.limit<1||input.limit>100
+  ||!Number.isSafeInteger(input.offset)||input.offset<0||input.offset>10000)
+  invalid("Invalid Mission page");
+ const staffMemberId=principal.staffMemberId;
+ if(!staffMemberId)deny();
+ await access.authorizeSurface(principal,"TOS",{targetStaffMemberId:staffMemberId},proof);
+ const day=await projector.projectDay({centerId,localDate,asOfEffectiveInstant:new Date().toISOString()});
+ const occurrence=day.occurrences.find(o=>o.runningClassId===runningClassId&&o.teachingContextKey===input.teachingContextKey);
+ if(!occurrence)deny();
+ if(!occurrence.roster.some(member=>member.studentProfileId===studentId&&member.status==="CANDIDATE"))deny();
+ const pathId=occurrence.occurrence.pathProgramId;
+ await access.authorize(principal,"session.roster.view",{centerId,pathId,runningClassId});
+ const sql="SELECT m.id,m.code,m.name,m.level,("+
+   "SELECT a.id FROM student_mission_assignments a WHERE a.mission_id=m.id AND a.center_id=? "+
+   "AND a.student_profile_id=? AND a.status='ASSIGNED' AND (a.context_key=? OR a.context_key='') "+
+   "ORDER BY CASE WHEN a.context_key=? THEN 0 ELSE 1 END,a.id LIMIT 1) assignment_id "+
+   "FROM learning_missions m WHERE m.status='ACTIVE' AND m.reconciliation_status='READY' "+
+   "AND (m.path_program_id=? OR m.path_key_snapshot=?) ORDER BY m.code,m.id LIMIT ? OFFSET ?";
+ const rows=await db.prepare(sql).bind(centerId,studentId,input.teachingContextKey,input.teachingContextKey,
+  pathId,pathId,input.limit+1,input.offset).all<MissionRow>();
+ return {centerId,runningClassId,studentId,localDate,teachingContextKey:input.teachingContextKey,
+  pathProgramId:pathId,
+  items:rows.results.slice(0,input.limit).map(m=>({missionId:m.id,code:m.code,name:m.name,level:m.level,assignmentId:m.assignment_id})),
+  hasMore:rows.results.length>input.limit};
+}
