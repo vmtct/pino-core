@@ -5,6 +5,7 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {PathDiaryService} from '../../modules/learning-mission/application/path-diary-service';
+import {PathDiaryMissionLinkService} from '../../modules/learning-mission/application/path-diary-mission-link-service';
 import {PathDiaryEvidenceService} from '../../modules/learning-mission/application/path-diary-evidence-service';
 import {PathDiaryPrivateEvidenceReader} from '../../modules/learning-mission/application/path-diary-private-evidence-reader';
 import {TosPathDiaryAuthority} from '../../modules/learning-mission/application/tos-path-diary-authority';
@@ -17,6 +18,7 @@ import type {TosLearningRequest} from './tos-transport';
 
 type Answer={status:number;body:{data:unknown}};
 type Service=Pick<PathDiaryService,'get'|'register'|'saveDraft'|'append'|'close'>;
+type LinkService=Pick<PathDiaryMissionLinkService,'list'|'link'>;
 function invalid(message:string):never{
  throw new DomainError({code:ErrorCode.InvalidInput,message,category:'validation',httpStatus:400});
 }
@@ -27,6 +29,10 @@ function object(value:unknown):Record<string,unknown>{
 function required(value:unknown,name:string):string{
  if(typeof value!=='string'||!value.trim())return invalid('Missing '+name);
  return value.trim();
+}
+function linkId<TKind extends string>(value:unknown,name:string){
+ const raw=required(value,name);
+ try{return parseCanonicalId<TKind>(raw);}catch{return invalid('Invalid '+name);}
 }
 function opt(value:unknown,name:string):string|null{
  return value==null?null:required(value,name);
@@ -58,7 +64,7 @@ function knownError(error:PathDiaryError):never {
  const forbidden=/ACTOR_REQUIRED|USER_ACTOR_REQUIRED|TOS_ACTOR_REQUIRED/.test(code);
  const missing=/NOT_FOUND|COMMIT_MISSING|MISSION_NOT_ACTIVE/.test(code);
  const unavailable=/PRIVATE_MEDIA_UNAVAILABLE/.test(code);
- const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|EVIDENCE_UNAVAILABLE|EVIDENCE_R2_UNCONFIRMED|EVIDENCE_R2_WRITE_REJECTED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
+ const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_ELIGIBLE|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|EVIDENCE_UNAVAILABLE|EVIDENCE_R2_UNCONFIRMED|EVIDENCE_R2_WRITE_REJECTED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
  throw new DomainError({
   code:forbidden?ErrorCode.AccessPermissionDenied:missing?ErrorCode.NotFound:unavailable?ErrorCode.Internal:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
   message:code,
@@ -72,14 +78,15 @@ export async function dispatchTosPathDiaryTransport(
  testService?:Service,
  testEvidenceService?:Pick<PathDiaryEvidenceService,'upload'>,
  testEvidenceReader?:Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>,
+ testMissionLinkService?:LinkService,
 ):Promise<Answer|null> {
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  const isIndex=path==='learning/path-diaries';
- const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|close|evidence)(?:\/([0-9a-f-]{36}))?)?$/.exec(path);
+ const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|mission-links|close|evidence)(?:\/([0-9a-f-]{36}))?)?$/.exec(path);
  if(!isIndex&&!match)return null;
  const method=request.method.toUpperCase();
- if(!((isIndex&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'))||
+ if(!((isIndex&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
    (match&&method==='POST'&&match[2]&&!match[3])))
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
  const body=method==='POST'?object(request.body):{};
@@ -106,6 +113,11 @@ export async function dispatchTosPathDiaryTransport(
     await media.list(ctx,diaryId,centerId);
    return {status:200,body:{data}};
   }
+  if(method==='GET'&&match![2]==='mission-links'){
+   const links=testMissionLinkService??new PathDiaryMissionLinkService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal));
+   const data=await links.list(ctx,diaryId,centerId);
+   return {status:200,body:{data}};
+  }
   if(method==='GET'){
    const data=await svc.get(ctx,diaryId,centerId);
    if(!data)throw new PathDiaryError('DIARY_NOT_FOUND');
@@ -118,6 +130,13 @@ export async function dispatchTosPathDiaryTransport(
    const mimeType=required(body.mimeType,'mimeType');
    if(mimeType!=='image/jpeg'&&mimeType!=='image/png'&&mimeType!=='image/webp')invalid('Unsupported Diary evidence image type');
    const data=await media.upload(ctx,diaryId,centerId,{...proof,mimeType,base64:required(body.base64,'base64')});
+   return {status:201,body:{data}};
+  }
+  if(match![2]==='mission-links'){
+   const links=testMissionLinkService??new PathDiaryMissionLinkService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal));
+   const missionId=linkId<'learning_mission'>(body.missionId,'missionId');
+   const assignmentId=body.assignmentId==null?null:linkId<'student_mission_assignment'>(body.assignmentId,'assignmentId');
+   const data=await links.link(ctx,diaryId,centerId,{missionId,assignmentId,idempotencyKeyHash:proof.idempotencyKeyHash});
    return {status:201,body:{data}};
   }
   const expectedVersion=version(body.expectedVersion);
