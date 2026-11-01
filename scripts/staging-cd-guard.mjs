@@ -130,6 +130,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "86c9ce78f3d540d5a7983e0d2b3ab5be7f402a5c4b23c8651cbc68643cf5f2d9",
     previousHead: "0160_mission_assignment_center_enrollment_proof.sql",
   }),
+  // PAP-1326 / PAP-1299: precise 0162 greenfield Self Item schema successor to
+  // actually applied 0161 Pinoria TV. PAP-1326 actual full Staging D1 clone:
+  // 159 migrations, 10 protected groups / 353 rows preserved, FK 0 -> 0.
+  // No general PRAGMA/CREATE TRIGGER exception; never admit changed SQL bytes.
+  "0162_pinoria_self_item_ownership.sql": Object.freeze({
+    sha256: "e9aaf4533614aeaa2a73fa776fb4c4bda9ccb25601df722164002927435b31d0",
+    previousHead: "0161_pinoria_tv_fallback_observations.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
