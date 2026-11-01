@@ -12,7 +12,7 @@ import type {RequestContext} from "../../app/request-context";
 
 type Projector=Pick<SessionFreeClassroomTodayService,"projectDay">;
 type Input={centerId:string;runningClassId:string;studentId:string;localDate:string;teachingContextKey:string;limit:number;offset:number};
-const deny=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"No authorized TOS Mission choices",category:"forbidden",httpStatus:403})};
+function deny():never {throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"No authorized TOS Mission choices",category:"forbidden",httpStatus:403})}
 const invalid=(message:string):never=>{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400})};
 interface MissionRow {id:string;code:string;name:string;level:number;assignment_id:string|null}
 export async function projectTosEligibleMissions(
