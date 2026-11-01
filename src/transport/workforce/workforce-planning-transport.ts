@@ -26,7 +26,7 @@ import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-r
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
-import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 
 export interface WorkforcePlanningRequest {
   method: string;
@@ -74,6 +74,34 @@ async function executePlanningWithPrincipal(
       return { status: 200, body: { data: await planningBootstrap(env, access, principal) }, requestId: context.requestId };
     }
 
+    // PAP-1235: HO Founder-only read contract. Never reuse BO Manager template.manage.
+    if (path === "shift-templates/ho" && method === "GET") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "workforce.shift_template.ho_manage", {});
+      const requestedCenter = stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId = parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      return { status: 200, body: { data: await shifts.listShiftTemplatesForHo(principal, centerId) }, requestId: context.requestId };
+    }
+    if (path === "shift-templates/ho" && method === "POST") {
+      await access.authorizeSurface(principal,"BO",{});
+      await access.authorize(principal,"workforce.shift_template.ho_manage",{});
+      const requestedCenter=stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId=parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const replay=await replayEvidence(request,input);
+      const template=await shifts.createShiftTemplateForHoCommand(context,principal,{
+        ...replay,centerId,
+        code:stringField(input.code),
+        displayLabel:stringField(input.displayLabel),
+        startLocalTime:stringField(input.startLocalTime),
+        endLocalTime:stringField(input.endLocalTime),
+      });
+      return {status:201,body:{data:template},requestId:context.requestId};
+    }
+
     // PAP-1197: Global TermWeek switch is HO-hosted by Team facade.
     // Core independently enforces the GLOBAL-only permission, never Center authority.
     if (path === "global-week-registration-lock" && method === "GET") {
@@ -100,30 +128,48 @@ async function executePlanningWithPrincipal(
     }
 
     if (path === "shift-templates" && method === "POST") {
-      const replay = await replayEvidence(request, input);
-      const template = await shifts.createShiftTemplateCommand(context, principal, {
-        ...replay,
-        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
-        code: stringField(input.code),
-        displayLabel: stringField(input.displayLabel),
-        startLocalTime: stringField(input.startLocalTime),
-        endLocalTime: stringField(input.endLocalTime),
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied, message:"BO ShiftTemplate mutations belong to HO", category:"forbidden", httpStatus:403});
+    }
+
+    const hoTemplateUpdate = path.match(/^shift-templates\/ho\/([0-9a-f-]{36})\/update$/);
+    if (hoTemplateUpdate && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "workforce.shift_template.ho_manage", {});
+      const requestedCenter = stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId = parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const template = await shifts.updateShiftTemplateForHoCommand(context, principal, {
+        ...await replayEvidence(request, input),centerId,
+        id: parseCanonicalId<"shift_template">(hoTemplateUpdate[1]!),
+        expectedUpdatedAt: stringField(input.expectedUpdatedAt),
+        code:stringField(input.code),displayLabel:stringField(input.displayLabel),
+        startLocalTime:stringField(input.startLocalTime),endLocalTime:stringField(input.endLocalTime),
       });
-      return { status: 201, body: { data: template }, requestId: context.requestId };
+      return { status: 200, body: { data: template }, requestId: context.requestId };
+    }
+
+    const hoTemplateStatus = path.match(/^shift-templates\/ho\/([0-9a-f-]{36})\/status$/);
+    if (hoTemplateStatus && method === "POST") {
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "workforce.shift_template.ho_manage", {});
+      const requestedCenter = stringField(input.centerId);
+      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
+      const centerId = parseCanonicalId<"center">(requestedCenter);
+      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const replay = await replayEvidence(request, input);
+      const template = await shifts.setShiftTemplateStatusForHoCommand(
+        context, principal, centerId,
+        parseCanonicalId<"shift_template">(hoTemplateStatus[1]!),
+        shiftTemplateStatus(input.status),
+        stringField(input.expectedUpdatedAt), replay,
+      );
+      return { status: 200, body: { data: template }, requestId: context.requestId };
     }
 
     const templateStatus = path.match(/^shift-templates\/([0-9a-f-]{36})\/status$/);
     if (templateStatus && method === "POST") {
-      const replay = await replayEvidence(request, input);
-      const template = await shifts.setShiftTemplateStatusCommand(
-        context,
-        principal,
-        parseCanonicalId<"center">(stringField(input.centerId)),
-        parseCanonicalId<"shift_template">(templateStatus[1]!),
-        shiftTemplateStatus(input.status),
-        replay,
-      );
-      return { status: 200, body: { data: template }, requestId: context.requestId };
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied, message:"BO ShiftTemplate mutations belong to HO", category:"forbidden", httpStatus:403});
     }
 
     const availabilityVoid = path.match(/^availability\/([0-9a-f-]{36})\/void$/);
@@ -405,12 +451,8 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
       if (error instanceof DomainError && error.httpStatus === 403) continue;
       throw error;
     }
-    let canManageShiftTemplates = true;
-    try { await access.authorize(principal, "workforce.shift_template.manage", resource); }
-    catch (error) {
-      if (error instanceof DomainError && error.httpStatus === 403) canManageShiftTemplates = false;
-      else throw error;
-    }
+    // PAP-1235: BO is read-only for templates, including Founder or cached BO screens.
+    const canManageShiftTemplates = false;
     let canEditPlanning = true;
     try { await access.authorize(principal, "workforce.plan.edit", resource); }
     catch (error) {
