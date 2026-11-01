@@ -6,6 +6,7 @@ import type {AccessService} from '../../modules/access-control/application/acces
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {PathDiaryService,type DiaryAccess,type DiaryScope} from '../../modules/learning-mission/application/path-diary-service';
 import {PathDiaryPrivateEvidenceReader} from '../../modules/learning-mission/application/path-diary-private-evidence-reader';
+import {PathDiaryMissionLinkService} from '../../modules/learning-mission/application/path-diary-mission-link-service';
 import {PathDiaryError} from '../../modules/learning-mission/domain/path-diary';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -50,18 +51,30 @@ function projectCenterDiary(value:DiaryValue,centerId:string){
 export async function dispatchBoPathDiaryRead(
  env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,
  injected?:{service:Pick<PathDiaryService,'get'>;list:(centerId:string,day:string,limit:number,offset:number)=>Promise<Array<{id:string}>>;
-  reader?:Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>},
+  reader?:Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>;
+  linkReader?:Pick<PathDiaryMissionLinkService,'list'>},
 ):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  const detail=/^learning\/path-diaries\/([0-9a-f-]{36})$/.exec(path);
  const evidence=/^learning\/path-diaries\/([0-9a-f-]{36})\/evidence(?:\/([0-9a-f-]{36}))?$/.exec(path);
- if(path!=='learning/path-diaries'&&!detail&&!evidence)return null;
+ const links=/^learning\/path-diaries\/([0-9a-f-]{36})\/mission-links$/.exec(path);
+ if(path!=='learning/path-diaries'&&!detail&&!evidence&&!links)return null;
  if(request.method.toUpperCase()!=='GET')
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'BO Path Diary is read only',category:'validation',httpStatus:405});
  const centerId=parseCanonicalId<'center'>(required(url.searchParams.get('centerId'),'centerId'));
  const auth=new BoDiaryReadAuthority(access,principal);
  const service=injected?.service??new PathDiaryService(env.DB,auth);
+ if(links){
+  const diaryId=parseCanonicalId<'learning_path_diary'>(links[1]!);
+  const reader=injected?.linkReader??new PathDiaryMissionLinkService(env.DB,auth);
+  try{return {status:200,body:{data:await reader.list(ctx,diaryId,centerId)}};}
+  catch(error){
+   if(error instanceof PathDiaryError&&error.code==='DIARY_NOT_FOUND')
+    throw new DomainError({code:ErrorCode.NotFound,message:'Diary not found',category:'not_found',httpStatus:404,cause:error});
+   throw error;
+  }
+ }
  if(evidence){
   const diaryId=parseCanonicalId<'learning_path_diary'>(evidence[1]!);
   const reader=injected?.reader??new PathDiaryPrivateEvidenceReader(env.DB,auth,

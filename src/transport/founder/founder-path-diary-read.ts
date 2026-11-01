@@ -7,6 +7,7 @@ import type {AccessService} from '../../modules/access-control/application/acces
 import {createRequestContext} from '../../app/request-context';
 import {PathDiaryService,type DiaryAccess} from '../../modules/learning-mission/application/path-diary-service';
 import {PathDiaryPrivateEvidenceReader} from '../../modules/learning-mission/application/path-diary-private-evidence-reader';
+import {PathDiaryMissionLinkService} from '../../modules/learning-mission/application/path-diary-mission-link-service';
 import {PathDiaryError} from '../../modules/learning-mission/domain/path-diary';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -38,12 +39,13 @@ interface ParentRow{ id:string;center_id:string;student_id:string;teaching_conte
 type Reader=Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>;
 export async function dispatchFounderPathDiaryRead(
  env:Env,request:FounderRequest,principal:AccessPrincipal,access:Pick<AccessService,'authorize'|'validatePrincipal'>,
- injected?:{reader?:Reader},
+ injected?:{reader?:Reader;linkReader?:Pick<PathDiaryMissionLinkService,'list'>},
 ):Promise<FounderResponse|null>{
  const path=request.path.replace(/^\/+|\/+$/g,'');
  const detail=/^learning\/path-diaries\/([0-9a-f-]{36})$/.exec(path);
  const evidence=/^learning\/path-diaries\/([0-9a-f-]{36})\/evidence(?:\/([0-9a-f-]{36}))?$/.exec(path);
- if(path!=='learning/path-diaries'&&!detail&&!evidence)return null;
+ const links=/^learning\/path-diaries\/([0-9a-f-]{36})\/mission-links$/.exec(path);
+ if(path!=='learning/path-diaries'&&!detail&&!evidence&&!links)return null;
  if(request.method.toUpperCase()!=='GET')
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'HO Diary read only',category:'validation',httpStatus:405});
  await access.validatePrincipal(principal);
@@ -79,10 +81,13 @@ export async function dispatchFounderPathDiaryRead(
   data={diaries:rows.results.slice(0,limit).map(project),centerId:center??null,localDate:localDate??null,
    limit,offset,hasMore:rows.results.length>limit};
  }else{
-  const diaryId=canonical((detail??evidence)![1],'diaryId');
+  const diaryId=canonical((detail??evidence??links)![1],'diaryId');
   const row=await env.DB.prepare('SELECT * FROM learning_path_diaries WHERE id=?').bind(diaryId).first<ParentRow>();
   if(!row)throw new DomainError({code:ErrorCode.NotFound,message:'Diary not found',category:'not_found',httpStatus:404});
-  if(evidence){
+  if(links){
+   const reader=injected?.linkReader??new PathDiaryMissionLinkService(env.DB,auth);
+   data=await reader.list(ctx,diaryId,row.center_id);
+  }else if(evidence){
    const reader=injected?.reader??new PathDiaryPrivateEvidenceReader(env.DB,auth,
     env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null);
    try{

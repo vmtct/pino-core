@@ -132,3 +132,14 @@ test('BO observation detail/list never projects legacy Diary-owned Mission outco
  assert.equal(list.body.data.diaries[0].centerId,center);
  assert.equal(Object.hasOwn(list.body.data.diaries[0],'missions'),false);
 });
+
+test('PAP-1254 BO source Mission links are read-only',async()=>{
+ const h=setup();
+ const link={id:other,diaryId:diary,missionId:other};
+ const injected={service:{get:async()=>null},list:async()=>[],linkReader:{list:async()=>[link]}};
+ const url='learning/path-diaries/'+diary+'/mission-links?centerId='+center;
+ const response=await h.run('GET',url,injected);
+ assert.equal(response.status,200);
+ assert.deepEqual(response.body.data,[link]);
+ await assert.rejects(h.run('POST',url,injected),e=>e.httpStatus===405);
+});
