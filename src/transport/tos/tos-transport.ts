@@ -187,7 +187,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
           d.definition_version definitionVersion,d.runtime_type runtimeType,
           replay.id latestReplayCommandId,replay.resolution latestReplayResolution,
           replay.created_at latestReplayDispatchedAt,replay.resolved_at latestReplayResolvedAt,
-          observation.build_digest buildDigest,observation.applied_config_revision appliedConfigRevision,
+          observation.build_digest buildDigest,observation.config_source configSource,observation.applied_config_revision appliedConfigRevision,
           observation.asset_status assetStatus,observation.received_at observationReceivedAt
         FROM display_runtime_sessions s
         JOIN display_definitions d ON d.id=s.display_id
@@ -205,14 +205,15 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
         ORDER BY s.last_seen_at DESC,s.id DESC LIMIT 20
       `).bind(centerId,centerId,centerId,centerId,now.toISOString(),centerId).all<{
         sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;expiresAt:string;
-        definitionVersion:number;runtimeType:string;latestReplayCommandId:string|null;latestReplayResolution:"PENDING"|"ACKED"|"CANCELED"|null;latestReplayDispatchedAt:string|null;latestReplayResolvedAt:string|null;buildDigest:string|null;appliedConfigRevision:number|null;assetStatus:"READY"|"DEGRADED"|"UNKNOWN"|null;observationReceivedAt:string|null;
+        definitionVersion:number;runtimeType:string;latestReplayCommandId:string|null;latestReplayResolution:"PENDING"|"ACKED"|"CANCELED"|null;latestReplayDispatchedAt:string|null;latestReplayResolvedAt:string|null;buildDigest:string|null;configSource:"PUBLISHED"|"FALLBACK"|null;appliedConfigRevision:number|null;assetStatus:"READY"|"DEGRADED"|"UNKNOWN"|null;observationReceivedAt:string|null;
       }>();
       const deviceSessions=sessions.results.map(session=>{
         const heartbeatFresh=session.lastSeenAt>=liveSince&&session.lastSeenAt<=now.toISOString();
         const observationFresh=!!session.observationReceivedAt&&session.observationReceivedAt>=liveSince&&session.observationReceivedAt<=now.toISOString()&&session.observationReceivedAt<session.expiresAt;
-        const {buildDigest,appliedConfigRevision,assetStatus,observationReceivedAt,...identity}=session;
+        const {buildDigest,configSource,appliedConfigRevision,assetStatus,observationReceivedAt,...identity}=session;
         return {...identity,heartbeatFresh,runtimeConnectivity:heartbeatFresh?"ONLINE":"STALE",
           buildIdentity:observationFresh?buildDigest:null,
+          configSource:observationFresh?configSource:null,
           appliedConfigVersion:observationFresh?appliedConfigRevision:null,
           assetHealth:observationFresh?assetStatus:null,
           observationReceivedAt:observationFresh?observationReceivedAt:null,

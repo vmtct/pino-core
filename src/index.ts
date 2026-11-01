@@ -42,7 +42,7 @@ import { prepareActiveStaffMemberCommitGuard, requireActiveStaffMember } from ".
 import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
 import { AiDataSnapshotService, type AiDataSnapshotRequest } from "./modules/ai-data/application/ai-data-snapshot-service";
 import { DisplayPlatformService } from "./modules/display/application/display-platform-service";
-import { bindTvRuntimeObservation } from "./modules/display/domain/tv-runtime-observation";
+import { bindTvRuntimeObservation, mayPersistTvRuntimeSource } from "./modules/display/domain/tv-runtime-observation";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -258,17 +258,21 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
     const valid=bindTvRuntimeObservation(report,{sessionId:ctx.sessionId,displayId,deviceId:ctx.deviceId});
     if(!valid) throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid TV runtime observation",category:"validation",httpStatus:400});
     const centerId=this.pinoriaCenter(ctx);
+    // A client cannot claim fallback if Core has a published Center/default config.
+    if(!await mayPersistTvRuntimeSource(valid,()=>new PinoriaTvSpatialConfigService(this.env.DB).active(centerId)))
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"Fallback observation conflicts with published spatial config",category:"validation",httpStatus:400});
     const receivedAt=new Date().toISOString();
     await this.env.DB.prepare(`
       INSERT INTO pinoria_tv_runtime_observations
-        (session_id,center_id,display_id,device_id,build_digest,applied_config_revision,asset_status,received_at)
-      VALUES (?,?,?,?,?,?,?,?)
+        (session_id,center_id,display_id,device_id,build_digest,config_source,applied_config_revision,asset_status,received_at)
+      VALUES (?,?,?,?,?,?,?,?,?)
       ON CONFLICT(session_id) DO UPDATE SET
         build_digest=excluded.build_digest,
+        config_source=excluded.config_source,
         applied_config_revision=excluded.applied_config_revision,
         asset_status=excluded.asset_status,
         received_at=excluded.received_at
-    `).bind(ctx.sessionId,centerId,displayId,ctx.deviceId,valid.buildDigest,valid.appliedConfigRevision,valid.assetStatus,receivedAt).run();
+    `).bind(ctx.sessionId,centerId,displayId,ctx.deviceId,valid.buildDigest,valid.version===2?"FALLBACK":"PUBLISHED",valid.appliedConfigRevision,valid.assetStatus,receivedAt).run();
     return {data:{valid:true,persisted:true,receivedAt,rendererAcknowledged:false}};
   });}  async projectionPolicy(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
