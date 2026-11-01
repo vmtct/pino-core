@@ -40,7 +40,7 @@ describe("PAP-659 runtime observation intake contract (not persistence or ACK)",
     const expiry = "2026-10-21T12:01:00Z";
     const now = Date.parse("2026-10-21T12:00:00Z");
     const projected = projectFreshTvRuntimeObservation(valid,auth,"2026-10-21T11:59:50Z",expiry,now);
-    expect(projected).toEqual({buildDigest:valid.buildDigest,appliedConfigRevision:2,assetStatus:"READY"});
+    expect(projected).toEqual({buildDigest:valid.buildDigest,configSource:"PUBLISHED",appliedConfigRevision:2,assetStatus:"READY"});
     expect(projected).not.toHaveProperty("rendererAcknowledged");
     expect(projectFreshTvRuntimeObservation(valid,auth,"2026-10-21T11:59:29Z",expiry,now)).toBeNull();
     expect(projectFreshTvRuntimeObservation(valid,{...auth,deviceId:null},"2026-10-21T11:59:50Z",expiry,now)).toBeNull();
