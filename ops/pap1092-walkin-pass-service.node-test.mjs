@@ -53,7 +53,8 @@ function fixture(){
  db.exec(migration);
  db.exec(optionalShiftMigration);
  db.exec(evidenceMigration);
- return {db,service:new OpenStudioWalkinPassService(new D1Emulator(db))};
+ const adapter=new D1Emulator(db);
+ return {db,adapter,service:new OpenStudioWalkinPassService(adapter)};
 }
 function seedEvidence(db,pass){
  const receiptId="01999999-0000-7000-8000-000000000099";
@@ -187,5 +188,31 @@ test("PAP-1313: protected R2 evidence receipt is mandatory, scoped and one-use",
   await assert.rejects(service.consume({code:pass.code,centerId:ID.center,actorId:ID.actor,staffMemberId:ID.staff,
     confirmedHolder:true,studentId:ID.student,evidenceReceiptId:receipt.receiptId},now),/cannot be consumed again/);
   await assert.rejects(writer.store(base,now),/Assigned Pass required/);
+ }finally{db.close()}
+});
+
+test("PAP-1331 losing consume CAS cannot mark evidence CONSUMED",async()=>{
+ const {db,adapter,service}=fixture();
+ try{
+  await service.createBatch({name:"PAP-1331 race",quantity:1,actorId:ID.actor},now);
+  const pass=await service.assign({parentId:ID.parent,centerId:ID.center,path:"AC",actorId:ID.actor},now);
+  const receiptId=seedEvidence(db,pass);
+  const prior="2026-10-29T04:59:59.000Z";
+  const runBatch=adapter.batch.bind(adapter);
+  // Another consume wins after preflight, before our conditional Pass update.
+  adapter.batch=async statements=>{
+   db.prepare("UPDATE open_studio_walkin_passes SET status='CONSUMED',consumed_at=?,consumed_by_user_id=?,student_id=?,child_source='LINKED',child_name=? WHERE id=?")
+     .run(prior,ID.actor,ID.student,"An Nhiên",pass.id);
+   return runBatch(statements);
+  };
+  await assert.rejects(service.consume({code:pass.code,centerId:ID.center,actorId:ID.actor,
+   staffMemberId:ID.staff,confirmedHolder:true,studentId:ID.student,evidenceReceiptId:receiptId},now),
+   /conflict/i);
+  assert.equal(db.prepare("SELECT status FROM open_studio_walkin_e_pass_evidence WHERE id=?")
+    .get(receiptId).status,"STORED");
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM open_studio_walkin_pass_events WHERE action='CONSUMED'")
+    .get().count,0);
+  assert.equal(db.prepare("SELECT consumed_at FROM open_studio_walkin_passes WHERE id=?")
+    .get(pass.id).consumed_at,prior);
  }finally{db.close()}
 });

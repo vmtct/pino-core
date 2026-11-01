@@ -299,8 +299,11 @@ export class OpenStudioWalkinPassService {
     .bind(now,input.actorId,studentId,source,childName,shiftId,pass.id,input.centerId,
      evidenceReceiptId,pass.id,input.centerId,input.actorId,input.staffMemberId),
    this.db.prepare("UPDATE open_studio_walkin_e_pass_evidence SET status='CONSUMED',consumed_at=? "+
-    "WHERE id=? AND pass_id=? AND center_id=? AND actor_user_id=? AND staff_member_id=? AND status='STORED'")
-    .bind(now,evidenceReceiptId,pass.id,input.centerId,input.actorId,input.staffMemberId),
+    "WHERE id=? AND pass_id=? AND center_id=? AND actor_user_id=? AND staff_member_id=? AND status='STORED' "+
+    "AND EXISTS(SELECT 1 FROM open_studio_walkin_passes p WHERE p.id=? AND p.center_id=? "+
+    "AND p.status='CONSUMED' AND p.consumed_by_user_id=? AND p.consumed_at=?)")
+    .bind(now,evidenceReceiptId,pass.id,input.centerId,input.actorId,input.staffMemberId,
+     pass.id,input.centerId,input.actorId,now),
    this.db.prepare("INSERT INTO open_studio_walkin_pass_events(id,pass_id,action,actor_user_id,center_id,parent_user_id,path_code,student_id,at) "+
     "SELECT ?,id,'CONSUMED',?,center_id,parent_user_id,path_code,student_id,? FROM open_studio_walkin_passes WHERE id=? AND status='CONSUMED' AND consumed_at=? AND consumed_by_user_id=?")
     .bind(createCanonicalId<"walkin_pass_event">(),input.actorId,now,pass.id,now,input.actorId)
