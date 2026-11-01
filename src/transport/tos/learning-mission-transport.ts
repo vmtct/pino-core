@@ -15,9 +15,14 @@ export async function dispatchTosMissionRead(env:Env,context:RequestContext,acce
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  if(path==='learning/missions/eligible'){
   if(request.method.toUpperCase()!=='GET')throw new DomainError({code:ErrorCode.InvalidInput,message:'TOS eligible Mission list is read-only',category:'validation',httpStatus:405});
-  const required=(key:string)=>{const value=url.searchParams.get(key);if(!value?.trim())throw new DomainError({code:ErrorCode.InvalidInput,message:'Missing '+key,category:'validation',httpStatus:400});return value};
-  const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50;
-  const offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
+  // Team OS facade forwards URL search params in request.body, not request.path.
+  const body=request.body&&typeof request.body==='object'&&!Array.isArray(request.body)
+   ?request.body as Record<string,unknown>:{};
+  const raw=(key:string):unknown=>url.searchParams.has(key)?url.searchParams.get(key):body[key];
+  const required=(key:string)=>{const value=raw(key);if(typeof value!=='string'||!value.trim())throw new DomainError({code:ErrorCode.InvalidInput,message:'Missing '+key,category:'validation',httpStatus:400});return value.trim()};
+  const number=(key:string,fallback:number)=>{const value=raw(key);return value===undefined?fallback:Number(value)};
+  const limit=number('limit',50);
+  const offset=number('offset',0);
   const data=await projectTosEligibleMissions(env.DB,context,access,principal,staffProof,{
    centerId:required('centerId'),runningClassId:required('runningClassId'),studentId:required('studentId'),
    localDate:required('localDate'),teachingContextKey:required('teachingContextKey'),limit,offset,

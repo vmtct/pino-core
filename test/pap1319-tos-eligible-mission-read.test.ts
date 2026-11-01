@@ -96,6 +96,10 @@ describe("PAP-1319 TOS Mission eligible read: authorized Staff and scoped projec
   const read=await dispatchTosMissionRead({DB:s.db} as Env,context,s.access,principal,
    {method:"GET",path:"learning/missions/eligible?"+query.toString()},proof,s.projector);
   expect(read?.body).toMatchObject({data:{items:[{missionId:row.id}]}});
+  // Actual Team OS facade serializes GET search parameters into Core request.body.
+  const viaFacade=await dispatchTosMissionRead({DB:s.db} as Env,context,s.access,principal,
+    {method:'GET',path:'/learning/missions/eligible',body:{...input,limit:50,offset:'0'}},proof,s.projector);
+  expect(viaFacade?.body).toMatchObject({data:{items:[{missionId:row.id}]}});
   await expect(dispatchTosMissionRead({DB:s.db} as Env,context,s.access,principal,
    {method:"POST",path:"learning/missions/eligible?"+query.toString()},proof)).rejects.toMatchObject({httpStatus:405});
   const access={...s.access,authorizeSurface:async()=>{},authorize:async(_:unknown,key:string)=>{expect(key).toBe("catalog.learning.view");throw rejected()}};
