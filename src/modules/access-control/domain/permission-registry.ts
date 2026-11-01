@@ -54,6 +54,8 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.plan.publish", "workforce", "Publish workforce plans", "Publish workforce plans within assigned scope.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.assignment.assign", "workforce", "Assign workforce", "Create or change workforce assignments.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.shift_template.manage", "workforce", "Manage shift templates", "Create and activate or deactivate operational Shift Templates.", "mutation", "BO", ALL_SCOPES),
+  // PAP-1235: Founder HO-only authority; Core BO is transport identity, not Manager delegation.
+  permission("workforce.shift_template.ho_manage", "workforce", "Manage HO Shift Templates", "Manage canonical Shift Templates across Centers from Founder-authorized HO only.", "mutation", "BO", GLOBAL_ONLY),
   permission("workforce.policy.manage", "workforce", "Manage workforce policy", "Manage canonical Workforce policy through the approved policy boundary.", "mutation", "BO", GLOBAL_ONLY),
   permission("workforce.policy.manage_center", "workforce", "Manage Center workforce policy", "Manage canonical Workforce policy overrides for an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("workforce.availability.lock", "workforce", "Lock staff availability", "Manually lock Staff availability for an authorized Center and TermWeek.", "mutation", "BO", CENTER_SCOPES),
