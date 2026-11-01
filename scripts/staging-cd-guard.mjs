@@ -96,6 +96,15 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "2bdb5abd7a580b8e35c578270e4fefedb309fe11c67cb7b9bf993b74a5dbebe4",
     previousHead: "0156_open_studio_pass_optional_shift.sql",
   }),
+  // PAP-1277 / PAP-1235: exact 0158 (DROP/CREATE trigger) after isolated
+  // clone of the *real* 0157 Staging ledger: 12 protected groups stable,
+  // FK 0->0, W3 unchanged, CANCELLED/availability/VOIDED history guards
+  // and positive metadata/unreferenced time edits PASS. Admission requires
+  // actual applied 0157 and these immutable SQL bytes, never a generic rule.
+  "0158_ho_shift_template_metadata_guard.sql": Object.freeze({
+    sha256: "d425f186a93a7a7454d73a69c6494eac6760a2182ef96d78694856f4d4753237",
+    previousHead: "0157_workforce_global_week_lock.sql",
+  }),
 });
 
 function isAdmittedStructuralMigration(file, contents, appliedNames, pending) {
