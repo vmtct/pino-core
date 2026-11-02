@@ -100,6 +100,19 @@ describe("TOS Access Control runtime", () => {
     await expect(service.authorizeSurface(staff.principal, "BO", {})).resolves.toBeUndefined();
   });
 
+  it("PAP-1337 denies HO admission to a non-Founder even with GLOBAL BO permissions", async () => {
+    const staff = await createStaffUser("ho-non-founder-contract@pino.invalid");
+    const role = await service.createRole(context(), founder, {
+      roleKey: "ho-contract-non-founder",
+      displayName: "HO negative authorization test",
+      permissionKeys: ["team.bo.access", "bo.operations.view"],
+    });
+    await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "GLOBAL", scopeId: null });
+    expect((await executeBoAccessAsPrincipal(env, { method: "GET", path: "context" }, staff.principal)).status).toBe(200);
+    expect((await executeBoAccessAsPrincipal(env, { method: "GET", path: "ho/admission" }, staff.principal)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env, { method: "GET", path: "ho/admission" }, founder)).status).toBe(200);
+  });
+
   it("lets scoped BO entry grants open the shell without weakening resource scope", async () => {
     const staff = await createStaffUser("bo-path-entry@pino.invalid");
     const pathA = createCanonicalId<"path_program">(), pathB = createCanonicalId<"path_program">();
