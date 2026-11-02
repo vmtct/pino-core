@@ -26,11 +26,11 @@ class MemoryDb {
     const statement: Stmt = {
       sql, args: [],
       bind(...values) { this.args = values; return this; },
-      first: async () => sql.includes("FROM centers WHERE center_key") ? this.center : null,
+      first: () => Promise.resolve(sql.includes("FROM centers WHERE center_key") ? this.center : null),
     };
     return statement;
   }
-  async batch(statements: Stmt[]) {
+  batch(statements: Stmt[]) {
     if (this.failBatch) throw new Error("DATABASE_NOT_WRITABLE");
     const center = statements.find(s => s.sql.includes("INSERT INTO centers("));
     const receipt = statements.find(s => s.sql.includes("INSERT INTO command_receipts("));
@@ -42,12 +42,12 @@ class MemoryDb {
     };
     this.receipted++;
     this.audited++;
-    return [{meta:{changes:1}}];
+    return Promise.resolve([{meta:{changes:1}}]);
   }
 }
 const db = (value: MemoryDb) => value as unknown as D1Database;
 
-test("only exact Founder workflow / repo / main / staging / fixed D1 / token is admissible", () => {
+void test("only exact Founder workflow / repo / main / staging / fixed D1 / token is admissible", () => {
   assert.deepEqual(assertPap1349Execution(valid), exec);
   for (const [name, bad] of [
     ["GITHUB_ACTOR","other"],["GITHUB_REPOSITORY","another/repo"],["GITHUB_REF","refs/heads/dev"],
@@ -58,7 +58,7 @@ test("only exact Founder workflow / repo / main / staging / fixed D1 / token is 
     assert.throws(() => assertPap1349Execution({...valid,[name]:bad}), /PAP1349_/);
   }
 });
-test("first authorized invocation atomically creates exactly one synthetic Center, receipt and audit", async () => {
+void test("first authorized invocation atomically creates exactly one synthetic Center, receipt and audit", async () => {
   const store = new MemoryDb();
   const result = await provisionPap1349ComparatorCenter(db(store), exec, new Date("2026-11-02T08:00:00Z"));
   assert.equal(result.transition, "CREATED");
@@ -74,7 +74,7 @@ test("first authorized invocation atomically creates exactly one synthetic Cente
   assert.equal(store.audited, 1);
   assert.equal(store.receipted, 1);
 });
-test("existing inactive / renamed / different-timezone Center fails closed", async () => {
+void test("existing inactive / renamed / different-timezone Center fails closed", async () => {
   for (const difference of [
     { status:"inactive" }, { display_name:"Live Center" }, { time_zone:"UTC" },
   ]) {
@@ -85,12 +85,12 @@ test("existing inactive / renamed / different-timezone Center fails closed", asy
     assert.equal(store.audited,0);
   }
 });
-test("database failure cannot claim created Center or audit", async () => {
+void test("database failure cannot claim created Center or audit", async () => {
   const store = new MemoryDb();store.failBatch = true;
   await assert.rejects(() => provisionPap1349ComparatorCenter(db(store),exec), /DATABASE_NOT_WRITABLE/);
   assert.equal(store.center,null);assert.equal(store.audited,0);assert.equal(store.receipted,0);
 });
-test("invalid source SHA, issue or timestamp cannot reach database", async () => {
+void test("invalid source SHA, issue or timestamp cannot reach database", async () => {
   const store = new MemoryDb();
   await assert.rejects(() => provisionPap1349ComparatorCenter(db(store), {...exec,coreSha:"invalid"}), /UNAUTHORIZED/);
   await assert.rejects(() => provisionPap1349ComparatorCenter(db(store), exec, new Date("invalid")), /INVALID_CLOCK/);

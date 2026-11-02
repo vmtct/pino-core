@@ -62,7 +62,7 @@ jobs:
 
       - name: PAP-1349 scoped operator and policy tests
         run: |
-          node --import tsx --test ops/pap1349-comparator-center-staging.test.ts
+          node --import tsx --test ops/pap1349-comparator-center-staging.node-test.ts
           node --test scripts/pap1349-comparator-workflow.node-test.mjs
           npm run types
 
