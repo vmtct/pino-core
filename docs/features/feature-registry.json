@@ -1701,7 +1701,9 @@
       "featureId": "pinoria-wardrobe-loadout",
       "title": "Pinoria Wardrobe & Loadout",
       "specPath": "docs/features/approved/pinoria-wardrobe-loadout.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/pinoria-wardrobe-loadout-runtime-handoff-v1.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
@@ -1710,7 +1712,7 @@
         "docs/features/approved/pinoria-wardrobe-loadout.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/pinoria-wardrobe-loadout-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/pinoria-wardrobe-loadout-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -1739,7 +1741,7 @@
         "pinoria-session-effects",
         "pinoria-starter-onboarding-ceremony"
       ],
-      "scopeNote": "Owns learner wearable possession and the canonical 8-slot visual loadout: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned. ACCESSORY remains catalog-owned but outside the 8-slot loadout."
+      "scopeNote": "Owns canonical Item render/catalog references and greenfield Person-to-Pinoria Self-to-Item ownership plus base eight-slot Loadout. Current base slot keys: HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Legacy StudentProfile/Variant/Character loadout is historical only for the new Self path; no backfill or dual-write. Set overlay/Starter remains separate S6; WISH draw/pity/banner semantics remain PNR-WISH-owned."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
