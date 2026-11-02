@@ -22,6 +22,7 @@ class MemoryDb {
   audited = 0;
   receipted = 0;
   failBatch = false;
+  simulateCenterRaceOnFailure = false;
   prepare(sql: string): Stmt {
     const statement: Stmt = {
       sql, args: [],
@@ -31,7 +32,14 @@ class MemoryDb {
     return statement;
   }
   batch(statements: Stmt[]) {
-    if (this.failBatch) throw new Error("DATABASE_NOT_WRITABLE");
+    if (this.failBatch) {
+      if (this.simulateCenterRaceOnFailure) {
+        this.center = { id:"019a01a1-1111-7000-8000-111111111111",center_key:COMPARATOR_CENTER.key,
+          display_name:COMPARATOR_CENTER.displayName,time_zone:COMPARATOR_CENTER.timeZone,
+          status:COMPARATOR_CENTER.status,created_at:"",updated_at:"" };
+      }
+      throw new Error("DATABASE_NOT_WRITABLE");
+    }
     const center = statements.find(s => s.sql.includes("INSERT INTO centers("));
     const receipt = statements.find(s => s.sql.includes("INSERT INTO command_receipts("));
     const audit = statements.find(s => s.sql.includes("INSERT INTO audit_events ("));
@@ -89,6 +97,15 @@ void test("database failure cannot claim created Center or audit", async () => {
   const store = new MemoryDb();store.failBatch = true;
   await assert.rejects(() => provisionPap1349ComparatorCenter(db(store),exec), /DATABASE_NOT_WRITABLE/);
   assert.equal(store.center,null);assert.equal(store.audited,0);assert.equal(store.receipted,0);
+});
+void test("concurrent canonical Center cannot turn a failed atomic batch into fake REPLAYED success", async () => {
+  const store = new MemoryDb();
+  store.failBatch = true;
+  store.simulateCenterRaceOnFailure = true;
+  await assert.rejects(() => provisionPap1349ComparatorCenter(db(store), exec), /DATABASE_NOT_WRITABLE/);
+  assert.equal(store.center?.center_key, COMPARATOR_CENTER.key);
+  assert.equal(store.receipted, 0);
+  assert.equal(store.audited, 0);
 });
 void test("invalid source SHA, issue or timestamp cannot reach database", async () => {
   const store = new MemoryDb();

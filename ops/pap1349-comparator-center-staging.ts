@@ -96,16 +96,10 @@ export async function provisionPap1349ComparatorCenter(db: D1Database, execution
   const receipt = db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
     VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(now.getTime()), COMPARATOR_SCOPE, idempotencyKeyHash,
     requestFingerprint, center.id, JSON.stringify({centerId:center.id,centerKey:center.key,status:center.status}), at);
-  try {
-    await new D1AtomicWriter(db).commit([centerRepo.prepareInsert(center), receipt, new AuditRepository(db).prepareAppend(event)]);
-  } catch (error) {
-    // A concurrent winner is acceptable only after exact canonical readback.
-    const raced = await centerRepo.findByKey(COMPARATOR_CENTER.key);
-    if (!raced) throw error;
-    assertCanonicalCenter(raced);
-    return { status:"PASS",transition:"REPLAYED",centerId:raced.id,centerKey:raced.key,
-      coreSha:execution.coreSha,workflowRunId:execution.workflowRunId,auditAction:AUDIT_ACTION };
-  }
+  // Fail closed on any failed atomic batch. A concurrent Center alone is not
+  // evidence of this command's receipt and audit. A subsequent authorized run
+  // may inspect the canonical Center through the non-mutating EXISTING path.
+  await new D1AtomicWriter(db).commit([centerRepo.prepareInsert(center), receipt, new AuditRepository(db).prepareAppend(event)]);
   const actual = await centerRepo.findByKey(COMPARATOR_CENTER.key);
   if (!actual || actual.id !== center.id) throw new Error("PAP1349_POSTCOMMIT_CENTER_DRIFT");
   assertCanonicalCenter(actual);
