@@ -4,7 +4,6 @@ import {describe,it} from "node:test";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {PinoriaSelfItemOwnershipCommandService} from "../src/modules/pinoria/application/pinoria-self-item-ownership-command-service.ts";
-import {createCanonicalId} from "../src/platform/ids/canonical-id.ts";
 
 const migration=readFileSync(new URL("../migrations/0162_pinoria_self_item_ownership.sql",import.meta.url),"utf8");
 const id=n=>"019a0000-0000-7000-8000-"+String(n).padStart(12,"0");
