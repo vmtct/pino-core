@@ -46,6 +46,31 @@ test('GET resolves Diary scoped to Center; unrelated paths pass through',async()
  assert.equal(x.requests[0][2],id);assert.equal(x.requests[0][3],center);
  assert.equal(await x.run('GET','learning/missions'),null);
 });
+
+test('PAP-1341 GET accepts canonical BFF-forwarded Center in request body for Diary and Mission links',async()=>{
+ const x=harness();
+ const read=await x.run('GET','learning/path-diaries/'+id,{centerId:center});
+ assert.equal(read.status,200);
+ assert.deepEqual(x.requests[0].slice(0,4),['get',x.requests[0][1],id,center]);
+ const calls=[];
+ const link={id:entry,diaryId:id,missionId:mission,assignmentId:null};
+ const links={list:async(...args)=>{calls.push(args);return [link];},link:async()=>{throw Error('not a GET')}};
+ const result=await dispatchTosPathDiaryTransport({}, {actor:{actorType:'user',actorId:'staff'}},
+  {},{userId:'staff',staffMemberId:'staff-member'},
+  {method:'GET',path:'learning/path-diaries/'+id+'/mission-links',body:{centerId:center}},
+  undefined,undefined,undefined,links);
+ assert.equal(result.status,200);
+ assert.deepEqual(result.body.data,[link]);
+ assert.equal(calls[0][2],center);
+});
+test('PAP-1341 GET rejects missing, malformed or disagreeing forwarded Center before source read',async()=>{
+ const x=harness();
+ await assert.rejects(x.run('GET','learning/path-diaries/'+id,{}),e=>e.httpStatus===400);
+ await assert.rejects(x.run('GET','learning/path-diaries/'+id,{centerId:'invalid-id'}));
+ await assert.rejects(x.run('GET','learning/path-diaries/'+id+'?centerId='+center,
+  {centerId:'018dfafb-8840-7a22-a95f-785cc68d4f99'}),e=>e.httpStatus===400);
+ assert.equal(x.requests.length,0);
+});
 test('PAP-1219 notes-only Draft succeeds and rejects legacy child Mission writes',async()=>{
  const x=harness();
  const success=await x.run('POST','learning/path-diaries/'+id+'/draft',
