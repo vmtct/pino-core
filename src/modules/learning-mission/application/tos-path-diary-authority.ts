@@ -5,6 +5,7 @@
 import type {RequestContext} from '../../../app/request-context';
 import type {AccessService} from '../../access-control/application/access-service';
 import type {AccessPrincipal} from '../../access-control/domain/types';
+import {WorkforceStaffMemberAccessProofProvider,type StaffMemberAccessProofProvider} from '../../workforce/application/staff-member-access-proof-provider';
 import {SessionFreeClassroomTodayService} from '../../participation/application/session-free-classroom-today-service';
 import {parseCanonicalId} from '../../../platform/ids/canonical-id';
 import {PathDiaryError,type NewPathDiary} from '../domain/path-diary';
@@ -22,7 +23,8 @@ export class TosPathDiaryAuthority implements DiaryAccess {
   private readonly projector:ClassroomProjector=new SessionFreeClassroomTodayService(db),
   private readonly clock:()=>Date=()=>new Date(),
   private readonly evidenceBucket:Pick<R2Bucket,'head'>|null=null,
-  private readonly evidenceBucketIdentity:string|null=null){}
+  private readonly evidenceBucketIdentity:string|null=null,
+  private readonly staffProofProvider:StaffMemberAccessProofProvider=new WorkforceStaffMemberAccessProofProvider(db)){}
  async authorize(ctx:RequestContext,verb:'READ'|'WRITE',scope:DiaryScope):Promise<void> {
   if(ctx.actor?.actorType!=='user'||ctx.actor.actorId!==this.principal.userId||!this.principal.staffMemberId)
    throw new PathDiaryError('DIARY_TOS_ACTOR_REQUIRED');
@@ -38,7 +40,12 @@ export class TosPathDiaryAuthority implements DiaryAccess {
    throw new PathDiaryError('DIARY_CONTEXT_SCOPE_MISMATCH');
   const centerId=parseCanonicalId<'center'>(row.center_id),pathId=parseCanonicalId<'path_program'>(row.path_program_id);
   const runningClassId=parseCanonicalId<'running_class'>(row.id);
-  await this.access.authorizeSurface(this.principal,'TOS',{targetStaffMemberId:this.principal.staffMemberId});
+  // A verified StaffMember proof must accompany this nested surface check.
+  // The outer TOS transport's entry authorization does not replace the per-Diary guard.
+  const staffProof=await this.staffProofProvider.getProof(this.principal.staffMemberId);
+  if(!staffProof||!staffProof.active||staffProof.staffMemberId!==this.principal.staffMemberId)
+   throw new PathDiaryError('DIARY_TOS_ACTOR_REQUIRED');
+  await this.access.authorizeSurface(this.principal,'TOS',{targetStaffMemberId:this.principal.staffMemberId},staffProof);
   await this.access.authorize(this.principal,verb==='WRITE'?'session.evidence.submit':'session.roster.view',
    {centerId,pathId,runningClassId});
   const day=await this.projector.projectDay({
