@@ -54,7 +54,7 @@ void test("only exact Founder workflow / repo / main / staging / fixed D1 / toke
     ["PINO_APP_ENV","production"],["PAP1349_ISSUE","PAP-999"],["PAP1349_CONFIRM","no"],
     ["PAP1349_STAGING_D1_ID","production"],["GITHUB_SHA","b".repeat(40)],["GITHUB_RUN_ID","0"],
     ["CLOUDFLARE_API_TOKEN",""],
-  ]) {
+  ] as const) {
     assert.throws(() => assertPap1349Execution({...valid,[name]:bad}), /PAP1349_/);
   }
 });
