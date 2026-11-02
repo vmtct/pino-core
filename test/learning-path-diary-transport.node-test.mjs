@@ -13,6 +13,7 @@ function harness() {
  const requests=[];
  const svc={
   get:async(...args)=>{requests.push(['get',...args]);return source;},
+  findRegisterReceipt:async(...args)=>{requests.push(['receipt',...args]);return source;},
   register:async(...args)=>{requests.push(['register',...args]);return source;},
   saveDraft:async(...args)=>{requests.push(['draft',...args]);return source;},
   append:async(...args)=>{requests.push(['append',...args]);return source;},
@@ -192,4 +193,26 @@ test('PAP-1254 invalid canonical MissionId rejects HTTP 400 before link service'
    body:{centerId:center,missionId:'not-a-canonical-id'}},undefined,undefined,undefined,links),
   error=>error.httpStatus===400);
  assert.equal(called,0);
+});
+
+test('PAP-1359 POST receipt reconciliation uses exact original Register fingerprint and read-only service',async()=>{
+ const x=harness();
+ const body={centerId,studentId:student,runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20'};
+ const result=await x.run('POST','learning/path-diaries/register-receipt',body);
+ assert.equal(result.status,200);assert.equal(result.body.data.id,id);
+ assert.equal(x.requests.length,1);assert.equal(x.requests[0][0],'receipt');
+ const input=x.requests[0][2];
+ assert.equal(input.centerId,center);assert.equal(input.studentId,student);
+ assert.equal(input.runningClassId,id);assert.equal(input.pathKey,path);
+ assert.match(input.idempotencyKeyHash,/^[0-9a-f]{64}$/);
+ assert.match(input.requestFingerprint,/^[0-9a-f]{64}$/);
+});
+test('PAP-1359 receipt lookup rejects unsupported methods and legacy Mission input',async()=>{
+ const x=harness();
+ await assert.rejects(x.run('GET','learning/path-diaries/register-receipt',{centerId,studentId:student,
+  runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20'}),e=>e.httpStatus===405);
+ await assert.rejects(x.run('POST','learning/path-diaries/register-receipt',{centerId,studentId:student,
+  runningClassId:id,pathKey:path,teachingContextKey:id+':2026-10-20',mission:choice}),
+  e=>e.httpStatus===409);
+ assert.equal(x.requests.length,0);
 });
