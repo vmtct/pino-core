@@ -118,6 +118,13 @@ async function executeBoWithPrincipal(
       };
     }
 
+    // PAP-1337: HO admission is a live Founder-role check, never a static user-ID allowlist grant.
+    if (path === "ho/admission" && request.method.toUpperCase() === "GET") {
+      await access.authorizeSurfaceEntry(principal, "BO");
+      await access.authorizeFounderHo(principal);
+      return { status: 200, body: { data: { admitted: true } }, requestId: context.requestId };
+    }
+
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
     if(path==="access/support-sessions"&&request.method.toUpperCase()==="POST"){
       await access.authorizeSurfaceEntry(principal,"BO");
