@@ -6,7 +6,7 @@ import type { CanonicalId } from "../../../platform/ids/canonical-id";
 export class PinoriaSelfItemOwnershipReadService {
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()) {}
 
-  private async eligible(selfId:CanonicalId<"pinoria_self">,centerId:CanonicalId<"center">) {
+  async assertEligible(selfId:CanonicalId<"pinoria_self">,centerId:CanonicalId<"center">) {
     const sql=[
       "SELECT ps.id,ps.version FROM pinoria_selfs ps WHERE ps.id=? AND ps.status='ACTIVE'",
       "AND EXISTS (SELECT 1 FROM centers c WHERE c.id=? AND c.status='active')",
@@ -31,7 +31,7 @@ export class PinoriaSelfItemOwnershipReadService {
   }
 
   async owned(selfId:CanonicalId<"pinoria_self">,centerId:CanonicalId<"center">) {
-    const self=await this.eligible(selfId,centerId);
+    const self=await this.assertEligible(selfId,centerId);
     const sql=[
       "SELECT o.item_id,o.status ownership_status,o.revision ownership_revision,o.provenance,",
       "o.first_granted_at,o.revoked_at,o.updated_at,",
@@ -55,7 +55,7 @@ export class PinoriaSelfItemOwnershipReadService {
   }
 
   async catalog(selfId:CanonicalId<"pinoria_self">,centerId:CanonicalId<"center">) {
-    const self=await this.eligible(selfId,centerId);
+    const self=await this.assertEligible(selfId,centerId);
     const sql=[
       "SELECT i.id,i.item_key,i.display_name,i.item_type,i.slot,i.asset_key,i.revision,",
       "o.status ownership_status,o.revision ownership_revision",

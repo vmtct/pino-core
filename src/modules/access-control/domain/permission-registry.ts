@@ -9,6 +9,7 @@ const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 const CENTER_ONLY = ["CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
+  permission("pinoria.self.item.manage", "pinoria", "Manage canonical Self Item ownership", "Grant or revoke canonical published Item ownership to active Self under explicit Center, with CAS, idempotent command receipts and provenance audit.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.self.item.view", "pinoria", "View Self Item ownership", "Read canonical SelfId + ItemId ownership and published catalog under a selected Center, without legacy Variant access.", "read", "BO", CENTER_SCOPES),
   permission("pinoria.avatar.directory.view", "pinoria", "View Pinoria Self Directory", "Read Person/Self Directory with GLOBAL or documented CENTER eligibility, failing closed for unassigned subjects.", "read", "BO", CENTER_SCOPES),
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
