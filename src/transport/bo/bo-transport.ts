@@ -46,6 +46,7 @@ import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transp
 import { dispatchSubjectAudit } from "./subject-audit-transport";
 import { dispatchPinoriaAvatarDirectoryTransport } from "./pinoria-avatar-directory-transport";
 import { dispatchPinoriaSelfItemReadTransport } from "./pinoria-self-item-read-transport";
+import { dispatchPinoriaSelfItemCommandTransport } from "./pinoria-self-item-command-transport";
 import { dispatchBoOpenStudioWalkin } from "./open-studio-walkin-transport";
 import { dispatchStagingCenterAffiliationFixture } from "./staging-center-affiliation-fixture-transport";
 
@@ -171,6 +172,8 @@ async function executeBoWithPrincipal(
     if(stagingFixture)return{status:stagingFixture.status,body:stagingFixture.body,requestId:context.requestId};
     const walkin=await dispatchBoOpenStudioWalkin(env,access,principal,request);
     if(walkin)return{status:walkin.status,body:walkin.body,requestId:context.requestId};
+    const selfItemCommand=await dispatchPinoriaSelfItemCommandTransport(env,context,access,principal,request);
+    if(selfItemCommand)return{status:selfItemCommand.status,body:selfItemCommand.body,requestId:context.requestId};
     const selfItems=await dispatchPinoriaSelfItemReadTransport(env,access,principal,request);
     if(selfItems)return{status:selfItems.status,body:selfItems.body,requestId:context.requestId};
     const avatars=await dispatchPinoriaAvatarDirectoryTransport(env,access,principal,request);
