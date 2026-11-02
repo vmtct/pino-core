@@ -89,8 +89,13 @@ export async function dispatchTosPathDiaryTransport(
  if(!((isIndex&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
    (match&&method==='POST'&&match[2]&&!match[3])))
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
- const body=method==='POST'?object(request.body):{};
- const centerId=parseCanonicalId<'center'>(required(method==='GET'?url.searchParams.get('centerId'):body.centerId,'centerId'));
+ // PAP-1341: Team BFF forwards query params in request.body, whereas direct Core
+ // clients can still send them in request.path. Never accept contradictory scopes.
+ const body=method==='POST'||request.body!==undefined?object(request.body):{};
+ const queryCenterId=url.searchParams.get('centerId');
+ if(method==='GET'&&queryCenterId!==null&&body.centerId!==undefined&&body.centerId!==queryCenterId)
+  invalid('Conflicting centerId');
+ const centerId=parseCanonicalId<'center'>(required(method==='GET'?queryCenterId??body.centerId:body.centerId,'centerId'));
  const svc=testService??new PathDiaryService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal,undefined,undefined,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null));
  try {
   if(isIndex){
