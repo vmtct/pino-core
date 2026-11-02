@@ -14,7 +14,7 @@ const ID={
 const now="2026-10-29T05:00:00.000Z";
 const migration=readFileSync(new URL("../migrations/0147_open_studio_walkin_passes.sql",import.meta.url),"utf8");
 const optionalShiftMigration=readFileSync(new URL("../migrations/0156_open_studio_pass_optional_shift.sql",import.meta.url),"utf8");
-const evidenceMigration=readFileSync(new URL("../migrations/0162_open_studio_walkin_e_pass_evidence.sql",import.meta.url),"utf8");
+const evidenceMigration=readFileSync(new URL("../migrations/0163_open_studio_walkin_e_pass_evidence.sql",import.meta.url),"utf8");
 class Prepared {
  constructor(sqlite,sql,args=[]){this.sqlite=sqlite;this.sql=sql;this.args=args}
  bind(...args){return new Prepared(this.sqlite,this.sql,args)}
@@ -214,5 +214,25 @@ test("PAP-1331 losing consume CAS cannot mark evidence CONSUMED",async()=>{
     .get().count,0);
   assert.equal(db.prepare("SELECT consumed_at FROM open_studio_walkin_passes WHERE id=?")
     .get(pass.id).consumed_at,prior);
+ }finally{db.close()}
+});
+
+test("PAP-1331 same actor and identical timestamp still cannot consume losing receipt",async()=>{
+ const {db,adapter,service}=fixture();
+ try{
+  await service.createBatch({name:"PAP-1331 same timestamp",quantity:1,actorId:ID.actor},now);
+  const pass=await service.assign({parentId:ID.parent,centerId:ID.center,path:"LPA",actorId:ID.actor},now);
+  const receiptId=seedEvidence(db,pass);
+  const runBatch=adapter.batch.bind(adapter);
+  adapter.batch=async statements=>{
+   db.prepare("UPDATE open_studio_walkin_passes SET status='CONSUMED',consumed_at=?,consumed_by_user_id=?,student_id=?,child_source='LINKED',child_name=? WHERE id=?")
+     .run(now,ID.actor,ID.student,"An Nhiên",pass.id);
+   return runBatch(statements);
+  };
+  await assert.rejects(service.consume({code:pass.code,centerId:ID.center,actorId:ID.actor,
+   staffMemberId:ID.staff,confirmedHolder:true,studentId:ID.student,evidenceReceiptId:receiptId},now),
+   /conflict/i);
+  assert.equal(db.prepare("SELECT status FROM open_studio_walkin_e_pass_evidence WHERE id=?").get(receiptId).status,"STORED");
+  assert.equal(db.prepare("SELECT COUNT(*) count FROM open_studio_walkin_pass_events WHERE action='CONSUMED'").get().count,0);
  }finally{db.close()}
 });
