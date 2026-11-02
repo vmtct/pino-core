@@ -70,6 +70,64 @@ async function executePlanningWithPrincipal(
     const path = request.path.replace(/^\/+|\/+$/g, "");
     const input = objectBody(request.body);
 
+    // PAP-1318 / PAP-1317: exact private HO contracts; never a BO/Center alias.
+    const globalTermPath = path.match(/^global-terms\/ho(?:\/([0-9a-f-]{36})(?:\/(update|delete))?)?$/);
+    if (globalTermPath && ((method === "GET" && !globalTermPath[2]) ||
+      (method === "POST" && (!globalTermPath[1] || !!globalTermPath[2])))) {
+      await access.authorizeFounderHo(principal);
+      await access.authorizeSurface(principal, "BO", {});
+      await access.authorize(principal, "operating_cycle.global_week.manage", {});
+      const centers = new CenterService(new D1CenterRepository(env.DB));
+      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+      const termId = globalTermPath[1] ? parseCanonicalId<"term">(globalTermPath[1]) : null;
+      const operation = globalTermPath[2];
+      // Reject caller-controlled ownership, including on reads. No Center picker.
+      const allowed = method === "GET" ? [] : operation === "delete" ? ["expectedUpdatedAt"] :
+        ["code", "displayName", "startDate", "endDate", ...(operation === "update" ? ["expectedUpdatedAt"] : [])];
+      if (Object.keys(input).some(key => !allowed.includes(key))) invalid("Unsupported Global Term field");
+      if (method === "GET") {
+        if (termId) {
+          const term = await cycles.getGlobalTerm(termId);
+          return { status: 200, body: { data: { ...term, weeks: await cycles.listTermWeeks(termId), history: await cycles.getGlobalTermHistory(termId) } }, requestId: context.requestId };
+        }
+        const terms = await cycles.listGlobalTerms();
+        const data = await Promise.all(terms.map(async term => ({ ...term, weekCount: (await cycles.listTermWeeks(term.id)).length })));
+        return { status: 200, body: { data }, requestId: context.requestId };
+      }
+      const actorContext = { ...context, actor: { actorType: "user" as const, actorId: principal.userId, subject: principal.externalSubject, email: principal.email } };
+      const replay = await replayEvidence(request, input);
+      if (termId && operation === "delete") {
+        const data = await cycles.deleteGlobalTermWithAudit(actorContext, termId, {
+          ...replay, expectedUpdatedAt: stringField(input.expectedUpdatedAt),
+        });
+        return { status: 200, body: { data }, requestId: context.requestId };
+      }
+      if (termId && operation === "update") {
+        const data = await cycles.updateGlobalTermWithAudit(actorContext, termId, {
+          ...replay, expectedUpdatedAt: stringField(input.expectedUpdatedAt), displayName: stringField(input.displayName),
+          ...(input.code === undefined ? {} : { code: stringField(input.code) }),
+          ...(input.startDate === undefined ? {} : { startDate: stringField(input.startDate) }),
+          ...(input.endDate === undefined ? {} : { endDate: stringField(input.endDate) }),
+        });
+        return { status: 200, body: { data }, requestId: context.requestId };
+      }
+      // Canonical active Center directory supplies a deterministic storage anchor only.
+      const replayed = await new D1OperatingCycleRepository(env.DB).replayCreatedTerm("operating_cycle.term.create", replay);
+      if (replayed) {
+        if (replayed.scopeType !== "GLOBAL") throw new DomainError({ code: ErrorCode.TermNotFound, message: "Global Term was not found", category: "not_found", httpStatus: 404 });
+        return { status: 201, body: { data: replayed }, requestId: context.requestId };
+      }
+      const anchor = (await centers.listActiveCenters()).sort((a, b) => a.id.localeCompare(b.id))[0];
+      if (!anchor) throw new DomainError({ code: ErrorCode.CenterNotFound, message: "Global Term creation requires an active canonical Center", category: "conflict", httpStatus: 409 });
+      const data = await cycles.createTermWithAudit(actorContext, {
+        ...replay, scopeType: "GLOBAL", centerId: anchor.id,
+        code: stringField(input.code), displayName: stringField(input.displayName),
+        startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+      });
+      if (data.scopeType !== "GLOBAL") throw new DomainError({ code: ErrorCode.TermNotFound, message: "Global Term was not found", category: "not_found", httpStatus: 404 });
+      return { status: 201, body: { data }, requestId: context.requestId };
+    }
+
     if (path === "bootstrap" && method === "GET") {
       return { status: 200, body: { data: await planningBootstrap(env, access, principal) }, requestId: context.requestId };
     }

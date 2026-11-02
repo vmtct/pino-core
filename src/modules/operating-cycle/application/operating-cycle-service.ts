@@ -101,6 +101,60 @@ export class OperatingCycleService {
 
   listGlobalTerms(): Promise<Term[]> { return this.cycles.listGlobalTerms(); }
 
+  /** PAP-1318: GLOBAL ownership is independent of the legacy Center storage anchor. */
+  async getGlobalTerm(termId: TermId): Promise<Term> {
+    const term = await this.requireTerm(termId);
+    if (term.scopeType !== "GLOBAL") notFound(ErrorCode.TermNotFound, "Global Term was not found");
+    return term;
+  }
+
+  async getGlobalTermHistory(termId: TermId) {
+    await this.getGlobalTerm(termId);
+    return this.cycles.listTermHistory(termId);
+  }
+
+  async updateGlobalTermWithAudit(context: RequestContext, termId: TermId, input: {
+    displayName: string; code?: string; startDate?: string; endDate?: string; expectedUpdatedAt: string;
+  } & OperatingCycleReplayEvidence): Promise<Term> {
+    const replay = await this.cycles.replayUpdatedGlobalTerm(input);
+    if (replay) {
+      if (replay.id !== termId || replay.scopeType !== "GLOBAL") notFound(ErrorCode.TermNotFound, "Global Term was not found");
+      return replay;
+    }
+    const current = await this.getGlobalTerm(termId);
+    if (current.updatedAt !== input.expectedUpdatedAt) staleTerm();
+    const updated: Term = {
+      ...current,
+      displayName: validateText(input.displayName, "displayName", 160),
+      code: input.code === undefined ? current.code : validateText(input.code, "code", 96),
+      startDate: input.startDate ?? current.startDate,
+      endDate: input.endDate ?? current.endDate,
+      updatedAt: nextTimestamp(current.updatedAt, this.clock()),
+    };
+    validateDateRange(updated.startDate, updated.endDate);
+    const event = createAuditEvent(context, "OPERATING_CYCLE_GLOBAL_TERM_UPDATED", "term", termId,
+      { scopeType: "GLOBAL", before: { ...current }, after: { ...updated } }, undefined, updated.updatedAt);
+    await this.cycles.updateGlobalTermWithAuditAndReceipt(updated, input.expectedUpdatedAt, event, input);
+    return (await this.cycles.replayUpdatedGlobalTerm(input)) ?? updated;
+  }
+
+  async deleteGlobalTermWithAudit(context: RequestContext, termId: TermId, input: {
+    expectedUpdatedAt: string;
+  } & OperatingCycleReplayEvidence): Promise<{ termId: TermId; centerId: CenterId; deleted: true }> {
+    const scope = "operating_cycle.global_term.delete";
+    const replay = await this.cycles.replayDeletedTerm(scope, input);
+    if (replay) {
+      if (replay.termId !== termId) notFound(ErrorCode.TermNotFound, "Global Term was not found");
+      return replay;
+    }
+    const current = await this.getGlobalTerm(termId);
+    if (current.updatedAt !== input.expectedUpdatedAt) staleTerm();
+    const event = createAuditEvent(context, "OPERATING_CYCLE_GLOBAL_TERM_DELETED", "term", termId,
+      { ...current }, undefined, this.clock().toISOString());
+    await this.cycles.deleteGlobalTermWithAuditAndReceipt(current, input.expectedUpdatedAt, event, input);
+    return (await this.cycles.replayDeletedTerm(scope, input)) ?? { termId, centerId: current.centerId, deleted: true };
+  }
+
   async listTermsForCenter(centerId: CenterId): Promise<Term[]> {
     const center = await this.centers.getCenter(centerId);
     if (!center) notFound(ErrorCode.CenterNotFound, "Center was not found");
