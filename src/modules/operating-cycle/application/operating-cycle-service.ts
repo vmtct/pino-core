@@ -39,6 +39,7 @@ export interface CreateTermWeekInput {
   startDate: string;
   endDate: string;
   rhythmKey: string;
+  reason?: string;
 }
 
 export interface UpdateTermWeekInput {
@@ -48,6 +49,7 @@ export interface UpdateTermWeekInput {
   endDate: string;
   rhythmKey: string;
   expectedUpdatedAt: string;
+  reason?: string;
 }
 
 export class OperatingCycleService {
@@ -178,6 +180,7 @@ export class OperatingCycleService {
       startDate: termWeek.startDate,
       endDate: termWeek.endDate,
       rhythmKey: termWeek.rhythmKey,
+      ...(input.reason ? {reason: input.reason} : {}),
     }, undefined, termWeek.createdAt);
     await this.cycles.insertTermWeekWithAuditAndReceipt(termWeek, event, input);
     return (await this.cycles.replayCreatedTermWeek("operating_cycle.term_week.create", input)) ?? termWeek;
@@ -226,12 +229,34 @@ export class OperatingCycleService {
     if (current.updatedAt !== input.expectedUpdatedAt) staleTermWeek();
     const updated = await this.prepareExistingTermWeek(current, input);
     const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_WEEK_UPDATED", "term_week", current.id, {
-      termId: current.termId, scopeType: "GLOBAL",
+      termId: current.termId, scopeType: "GLOBAL", reason: input.reason,
       before: { code: current.code, ordinal: current.ordinal, startDate: current.startDate, endDate: current.endDate, rhythmKey: current.rhythmKey, updatedAt: current.updatedAt },
       after: { code: updated.code, ordinal: updated.ordinal, startDate: updated.startDate, endDate: updated.endDate, rhythmKey: updated.rhythmKey, updatedAt: updated.updatedAt },
     }, undefined, updated.updatedAt);
     await this.cycles.updateTermWeekWithAuditAndReceipt(updated, input.expectedUpdatedAt, event, input);
     return (await this.cycles.replayUpdatedTermWeek("operating_cycle.term_week.update", input)) ?? updated;
+  }
+
+  /** PAP-1373: no Center authority fallback; parent and identity remain canonical. */
+  async getGlobalTermWeek(id: TermWeekId): Promise<TermWeek> {
+    const week=await this.requireTermWeek(id);
+    await this.getGlobalTerm(week.termId);
+    return week;
+  }
+
+  async deleteGlobalTermWeekWithAudit(context: RequestContext,id: TermWeekId,input: {
+    expectedUpdatedAt:string;reason:string;
+  } & OperatingCycleReplayEvidence): Promise<{termWeekId:TermWeekId;centerId:CenterId;deleted:true}> {
+    const scope="operating_cycle.term_week.delete";
+    const replay=await this.cycles.replayDeletedTermWeek(scope,input);
+    if(replay){if(replay.termWeekId!==id)notFound(ErrorCode.TermWeekNotFound,"Global TermWeek was not found");return replay;}
+    const week=await this.getGlobalTermWeek(id);
+    const term=await this.getGlobalTerm(week.termId);
+    if(week.updatedAt!==input.expectedUpdatedAt)staleTermWeek();
+    const event=createAuditEvent(context,"OPERATING_CYCLE_TERM_WEEK_DELETED","term_week",id,
+      {scopeType:"GLOBAL",reason:validateText(input.reason,"reason",500),before:{...week}},undefined,this.clock().toISOString());
+    await this.cycles.deleteTermWeekWithAuditAndReceipt(id,term.centerId,input.expectedUpdatedAt,event,input);
+    return (await this.cycles.replayDeletedTermWeek(scope,input)) ?? {termWeekId:id,centerId:term.centerId,deleted:true};
   }
 
   async deleteTermWeekWithAudit(context: RequestContext, termWeekId: TermWeekId, input: { centerId: CenterId; expectedUpdatedAt: string } & OperatingCycleReplayEvidence): Promise<{ termWeekId: TermWeekId; centerId: CenterId; deleted: true }> {

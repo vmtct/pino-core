@@ -217,7 +217,7 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
       await new D1AtomicWriter(this.executor).commit([
         insert,
         new AuditRepository(this.executor).prepareAppend(event),
-        receipt(this.executor, "operating_cycle.term_week.create", replay, termWeek.id, { termWeekId: termWeek.id }, termWeek.createdAt),
+        receipt(this.executor, "operating_cycle.term_week.create", replay, termWeek.id, { termWeekId: termWeek.id, termWeek }, termWeek.createdAt),
       ]);
     } catch (cause) {
       const raced = await this.replayCreatedTermWeek("operating_cycle.term_week.create", replay);
@@ -242,6 +242,8 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
   }
 
   async replayCreatedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<TermWeek | null> {
+    const snapshot=await replayResult<{termWeek?:TermWeek}>(this.executor,scope,replay);
+    if(snapshot?.termWeek)return snapshot.termWeek;
     const subjectId = await replaySubject(this.executor, scope, replay);
     if (!subjectId) return null;
     const row = await this.executor.prepare("SELECT * FROM term_weeks WHERE id = ?").bind(subjectId).first<TermWeekRow>();
@@ -311,6 +313,29 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
       if (hasCause(cause, "FOREIGN KEY constraint failed")) conflict(ErrorCode.TermWeekConflict, "TermWeek is already referenced by operational data and cannot be deleted", cause);
       persistenceUnavailable(cause);
     }
+  }
+
+  /** PAP-1373: projected eligibility is advisory; RESTRICT FKs guard the delete. */
+  async globalTermWeekInfo(id: TermWeekId) {
+    const row=await this.executor.prepare(`SELECT
+      global_week_registration_locked,global_week_registration_version,
+      (SELECT COUNT(*) FROM workforce_availability_submissions WHERE term_week_id=w.id)+
+      (SELECT COUNT(*) FROM workforce_shift_assignments WHERE term_week_id=w.id)+
+      (SELECT COUNT(*) FROM workforce_week_controls WHERE term_week_id=w.id)+
+      (SELECT COUNT(*) FROM workforce_global_week_controls_pre_cutover WHERE term_week_id=w.id) AS reference_count
+      FROM term_weeks w WHERE id=?`).bind(id).first<{global_week_registration_locked:number;global_week_registration_version:number;reference_count:number}>();
+    if(!row)throw new DomainError({code:ErrorCode.TermWeekNotFound,message:"Global TermWeek was not found",category:"not_found",httpStatus:404});
+    return {global_week_registration_locked:row.global_week_registration_locked===1,
+      lockVersion:row.global_week_registration_version,referenceCount:row.reference_count,deletionEligible:row.reference_count===0};
+  }
+
+  async listTermWeekHistory(id: TermWeekId) {
+    const rows=await this.executor.prepare(`SELECT id,occurred_at,action,actor_id,payload_json
+      FROM audit_events WHERE subject_type='term_week' AND subject_id=?
+      ORDER BY occurred_at DESC,id DESC LIMIT 100`).bind(id)
+      .all<{id:string;occurred_at:string;action:string;actor_id:string|null;payload_json:string}>();
+    return rows.results.map(row=>({id:row.id,occurredAt:row.occurred_at,action:row.action,
+      actorId:row.actor_id,payload:JSON.parse(row.payload_json) as unknown}));
   }
 
   async listTermWeeks(termId: TermId): Promise<TermWeek[]> {

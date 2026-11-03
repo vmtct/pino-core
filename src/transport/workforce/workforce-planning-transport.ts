@@ -21,7 +21,7 @@ import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/app
 import { WorkforceDutyPlanningProjectionService } from "../../modules/workforce/application/workforce-duty-planning-projection";
 import { WorkforceOperationalSpaceTargetResolver } from "../../modules/workforce/application/operational-space-target-resolver";
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
-import { GlobalTermWeekRegistrationLockService } from "../../modules/workforce/application/global-termweek-registration-lock-service";
+import { GlobalTermWeekRegistrationLockService } from "../../modules/operating-cycle/application/global-termweek-registration-lock-service";
 import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-role-assignment";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -69,6 +69,9 @@ async function executePlanningWithPrincipal(
     const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
     const input = objectBody(request.body);
+    // PAP-1373: GLOBAL permission alone never admits a Manager or Staff to HO.
+    if (path === "global-week-registration-lock" || /^global-weeks\/ho(?:\/|$)/.test(path))
+      await access.authorizeFounderHo(principal);
 
     // PAP-1318 / PAP-1317: exact private HO contracts; never a BO/Center alias.
     const globalTermPath = path.match(/^global-terms\/ho(?:\/([0-9a-f-]{36})(?:\/(update|delete))?)?$/);
@@ -269,47 +272,40 @@ async function executePlanningWithPrincipal(
       };
     }
 
-    // PAP-1197/PAP-1198: canonical cross-Center Global TermWeeks for Founder HO.
-    // Unlike BO global-weeks, no arbitrary Center is used as a proxy for GLOBAL authority.
-    if (path === "global-weeks/ho" && method === "GET") {
-      await access.authorizeSurface(principal, "BO", {});
-      await access.authorize(principal, "operating_cycle.global_week.lock", {});
-      const centers = new CenterService(new D1CenterRepository(env.DB));
-      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
-      const terms = await cycles.listGlobalTerms();
-      const termWeeks = (await Promise.all(terms.map(term => cycles.listTermWeeks(term.id)))).flat();
-      return { status: 200, body: { data: { terms, termWeeks } }, requestId: context.requestId };
-    }
-    // HO-only global TermWeek creation via BFF; Core independently verifies GLOBAL ACL and parent ownership.
-    if (path === "global-weeks/ho" && method === "POST") {
-      await access.authorizeSurface(principal, "BO", {});
-      await access.authorize(principal, "operating_cycle.global_week.manage", {});
-      const termId = parseCanonicalId<"term">(stringField(input.termId));
-      const centers = new CenterService(new D1CenterRepository(env.DB));
-      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
-      assertGlobalTermForHo(await cycles.listGlobalTerms(), termId);
-      const week = await cycles.createTermWeekWithAudit(context, {
-        ...(await replayEvidence(request,input)), termId,
-        code: stringField(input.code), ordinal: integerField(input.ordinal),
-        startDate: stringField(input.startDate), endDate: stringField(input.endDate),
-        rhythmKey: stringField(input.rhythmKey),
-      });
-      return {status:201,body:{data:week},requestId:context.requestId};
-    }
-    const globalWeekUpdate = path.match(/^global-weeks\/ho\/([0-9a-f-]{36})\/update$/);
-    if (globalWeekUpdate && method === "POST") {
-      await access.authorizeSurface(principal, "BO", {});
-      await access.authorize(principal, "operating_cycle.global_week.manage", {});
-      const termWeekId = parseCanonicalId<"term-week">(globalWeekUpdate[1]!);
-      const centers = new CenterService(new D1CenterRepository(env.DB));
-      const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
-      const updated = await cycles.updateGlobalTermWeekWithAudit(context, termWeekId, {
-        ...(await replayEvidence(request, input)),
-        code: stringField(input.code), ordinal: integerField(input.ordinal),
-        startDate: stringField(input.startDate), endDate: stringField(input.endDate),
-        rhythmKey: stringField(input.rhythmKey), expectedUpdatedAt: stringField(input.expectedUpdatedAt),
-      });
-      return {status:200,body:{data:updated},requestId:context.requestId};
+    // PAP-1373: one canonical HO TermWeek lifecycle on the existing private API.
+    const globalWeekPath=path.match(/^global-weeks\/ho(?:\/([0-9a-f-]{36})(?:\/(update|delete))?)?$/);
+    if(globalWeekPath && ((method==="GET"&&!globalWeekPath[2])||
+      (method==="POST"&&(!globalWeekPath[1]||!!globalWeekPath[2])))) {
+      await access.authorizeFounderHo(principal);
+      await access.authorizeSurface(principal,"BO",{});
+      await access.authorize(principal,"operating_cycle.global_week.manage",{});
+      const repository=new D1OperatingCycleRepository(env.DB);
+      const cycles=new OperatingCycleService(repository,new CenterService(new D1CenterRepository(env.DB)));
+      const id=globalWeekPath[1]?parseCanonicalId<"term-week">(globalWeekPath[1]):null;
+      const operation=globalWeekPath[2];
+      const allowed=method==="GET"?(id?[]:["termId"]):operation==="delete"?["expectedUpdatedAt","reason"]:
+        ["code","ordinal","startDate","endDate","rhythmKey","reason",operation==="update"?"expectedUpdatedAt":"termId"];
+      if(Object.keys(input).some(key=>!allowed.includes(key)))invalid("Unsupported Global TermWeek field");
+      if(method==="GET") {
+        if(id){const week=await cycles.getGlobalTermWeek(id);
+          return {status:200,body:{data:{...week,...await repository.globalTermWeekInfo(id),
+            parent:await cycles.getGlobalTerm(week.termId),history:await repository.listTermWeekHistory(id)}},requestId:context.requestId};}
+        const terms=input.termId?[await cycles.getGlobalTerm(parseCanonicalId<"term">(stringField(input.termId)))]:await cycles.listGlobalTerms();
+        const weeks=(await Promise.all(terms.map(term=>cycles.listTermWeeks(term.id)))).flat();
+        const termWeeks=await Promise.all(weeks.map(async week=>({...week,...await repository.globalTermWeekInfo(week.id)})));
+        return {status:200,body:{data:{terms,termWeeks}},requestId:context.requestId};
+      }
+      const reason=stringField(input.reason);if(reason.length>500)invalid("reason is too long");
+      const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+      const replay=await replayEvidence(request,input);
+      if(id&&operation==="delete")return {status:200,body:{data:await cycles.deleteGlobalTermWeekWithAudit(actorContext,id,
+        {...replay,expectedUpdatedAt:stringField(input.expectedUpdatedAt),reason})},requestId:context.requestId};
+      const fields={code:stringField(input.code),ordinal:integerField(input.ordinal),startDate:stringField(input.startDate),endDate:stringField(input.endDate),rhythmKey:stringField(input.rhythmKey),reason};
+      if(id&&operation==="update")return {status:200,body:{data:await cycles.updateGlobalTermWeekWithAudit(actorContext,id,
+        {...replay,...fields,expectedUpdatedAt:stringField(input.expectedUpdatedAt)})},requestId:context.requestId};
+      const termId=parseCanonicalId<"term">(stringField(input.termId));
+      assertGlobalTermForHo(await cycles.listGlobalTerms(),termId);
+      return {status:201,body:{data:await cycles.createTermWeekWithAudit(actorContext,{...replay,...fields,termId})},requestId:context.requestId};
     }
     if (path === "global-weeks" && method === "GET") {
       const centerId=parseCanonicalId<"center">(stringField(input.centerId));

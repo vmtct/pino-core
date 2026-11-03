@@ -20,6 +20,9 @@ code_modules: src/modules/operating-cycle
 
 Provide neutral shared temporal context for PINO operations and learning. A PINO Term contains named weeks whose identity and rhythm have domain meaning; a `TermWeek` is not an ISO or Monday-start calendar bucket.
 
+The [PAP-1373 Global TermWeek amendment](operating-cycle-global-termweek-pap1373.md)
+adds the canonical Founder HO lifecycle and coordinated global-lock ownership.
+
 ## Behavior
 
 The [PAP-1318 Global Term amendment](operating-cycle-global-term-pap1318.md)
