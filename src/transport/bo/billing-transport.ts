@@ -106,6 +106,11 @@ export async function dispatchBillingTransport(
       }));
     }
     if(method==="POST"&&action==="void"){
+      // PAP-1424 / PLT-BILL-HO: only a current Founder may Void Subscription Bills.
+      // Keep the independent Specialty and Open Studio legacy Bill rules intact.
+      const subscriptionBill=await env.DB.prepare("SELECT 1 ok FROM bill_items WHERE bill_id=? LIMIT 1")
+        .bind(billId).first<{ok:number}>();
+      if(subscriptionBill)await access.authorizeFounderHo(principal);
       await access.authorize(principal,"billing.manage",scope);
       return ok(await service.voidBill(context,billId,{
         expectedVersion:integer(body.expectedVersion,1),
