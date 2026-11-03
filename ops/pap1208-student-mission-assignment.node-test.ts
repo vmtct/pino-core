@@ -215,3 +215,60 @@ void describe('PAP-1208 BO assignment mutation and access boundaries',()=>{
   assert.equal((x.s.prepare('SELECT count(*) n FROM audit_events').get() as {n:number}).n,0);
  });
 });
+
+
+void describe('PAP-1188 / PAP-1208 protected Assignment History transport',()=>{
+ void it('returns redacted Create/Edit/Cancel history after real Center + BO reauthorization',async()=>{
+  const x=setup(),{dispatchStudentMissionAssignmentTransport}=await import('../src/transport/bo/student-mission-assignment-transport');
+  const row=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  await x.svc.update(x.ctx,x.center,row.id,{expectedVersion:1,contextLabel:'new private text',...x.cmd('b')});
+  await x.svc.cancel(x.ctx,x.center,row.id,{expectedVersion:2,cancelReason:'private reason',...x.cmd('c')});
+  const principal={userId:x.actor};
+  let authorized=0;
+  const access={
+   authorizeSurfaceEntry:()=>{authorized++;return Promise.resolve();},
+   authorizeSurface:()=>{authorized++;return Promise.resolve();},
+   validatePrincipal:()=>{authorized++;return Promise.resolve();},
+   authorize:async(_p:unknown,key:string,res:{centerId:string})=>{
+    assert.equal(key,'student.mission_assignment.view');assert.equal(res.centerId,x.center);authorized++;return Promise.resolve();
+   },
+   getAuthorizedBoFeatureCenterScope:()=>Promise.resolve({global:false,centerIds:[x.center]}),
+  };
+  const request={method:'GET',path:'learning/mission-assignments/'+row.id+'/history?centerId='+x.center+'&limit=2'};
+  const env={DB:x.db,APP_ENV:'development',STAFF_PASSWORD_PEPPER:'pap1188-mission-history-test-secret-32-or-more'} as unknown as Env;
+  const first=await dispatchStudentMissionAssignmentTransport(env,x.ctx,access as never,principal as never,request);
+  assert.equal(first?.status,200);
+  const page=first?.body.data as {events:Array<{action:string;redacted:boolean}>,nextCursor:string|null};
+  assert.equal(page.events.length,2);assert.equal(typeof page.nextCursor,'string');
+  assert.deepStrictEqual(page.events.map(e=>e.action),['Hủy giao nhiệm vụ','Cập nhật giao nhiệm vụ']);
+  assert.equal(JSON.stringify(page).includes('private reason'),false);assert.equal(JSON.stringify(page).includes(x.actor),false);
+  const second=await dispatchStudentMissionAssignmentTransport(env,x.ctx,access as never,principal as never,{
+   method:'GET',path:request.path+'&cursor='+encodeURIComponent(page.nextCursor!),
+  });
+  assert.equal((second?.body.data as {events:unknown[]}).events.length,1);
+  assert.ok(authorized>=8,'both reads rechecked Center and principal');
+ });
+ void it('blocks foreign Center, wrong historical provenance and revoked scope before disclosure',async()=>{
+  const x=setup(),{dispatchStudentMissionAssignmentTransport}=await import('../src/transport/bo/student-mission-assignment-transport');
+  const row=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  const env={DB:x.db,APP_ENV:'development',STAFF_PASSWORD_PEPPER:'pap1188-mission-history-test-secret-32-or-more'} as unknown as Env;
+  const principal={userId:x.actor},path='learning/mission-assignments/'+row.id+'/history?centerId='+x.center;
+  let scope=[x.center];
+  const access={
+   authorizeSurfaceEntry:async()=>{},
+   authorizeSurface:async()=>{},
+   validatePrincipal:async()=>{},
+   authorize:async()=>{},
+   getAuthorizedBoFeatureCenterScope:()=>Promise.resolve({global:false,centerIds:scope}),
+  };
+  await assert.rejects(dispatchStudentMissionAssignmentTransport(env,x.ctx,
+   access as never,principal as never,{method:'GET',path:path.replace(x.center,x.otherCenter)}),
+   (e:unknown)=>String(e).includes('MISSION_ASSIGNMENT_NOT_FOUND'));
+  scope=[];await assert.rejects(dispatchStudentMissionAssignmentTransport(env,x.ctx,access as never,principal as never,{method:'GET',path}),
+   (e:unknown)=>String(e).includes('Mission history Center denied'));
+  scope=[x.center];
+  x.s.prepare("UPDATE audit_events SET payload_json=? WHERE subject_type='student_mission_assignment'").run(JSON.stringify({before:{centerId:x.otherCenter}}));
+  await assert.rejects(dispatchStudentMissionAssignmentTransport(env,x.ctx,access as never,principal as never,{method:'GET',path}),
+   (e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
+ });
+});
