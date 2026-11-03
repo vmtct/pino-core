@@ -1,4 +1,4 @@
-import { env, SELF } from "cloudflare:test";
+import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
@@ -30,9 +30,7 @@ async function create(code = `PAP1373-${++sequence}`) {
   expect(response.status).toBe(201);
   return (response.body as { data: Term }).data;
 }
-function mutation(term: Term, operation: string, body: object, key?: string) {
-  return call("POST", `global-terms/ho/${term.id}/${operation}`, { expectedUpdatedAt: term.updatedAt, ...body }, key);
-}
+
 async function counts(id: string) {
   return {
     audits: (await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE subject_id=?").bind(id).first<{ n: number }>())!.n,
@@ -71,7 +69,9 @@ describe("PAP-1373 secure Global Term CRUD (PAP-1317)", () => {
     const created=await call('POST','global-weeks/ho',createInput,key);expect(created.status).toBe(201);
     const second=(created.body as {data:TermWeek}).data;
     const detail=await call('GET','global-weeks/ho/'+w.id);expect(detail.status).toBe(200);
-    expect(detail.body).toMatchObject({data:{id:w.id,termId:term.id,global_week_registration_locked:false,lockVersion:0,deletionEligible:true,referenceCount:0,history:[expect.objectContaining({actorId:founder.userId,payload:expect.objectContaining({reason:input.reason})})]}});
+    expect(detail.body).toMatchObject({data:{id:w.id,termId:term.id,global_week_registration_locked:false,lockVersion:0,deletionEligible:true,referenceCount:0}});
+    const audited=(detail.body as {data:{history:Array<{actorId:string;payload:{reason:string}}>}}).data.history[0];
+    expect(audited?.actorId).toBe(founder.userId);expect(audited?.payload.reason).toBe(input.reason);
     const body={code:'W02A',ordinal:2,startDate:second.startDate,endDate:second.endDate,rhythmKey:'SHOWCASE',reason:'Correct rhythm',expectedUpdatedAt:second.updatedAt};
     const updated=await call('POST','global-weeks/ho/'+second.id+'/update',body,'pap1373-update');expect(updated.status).toBe(200);
     expect((await call('POST','global-weeks/ho/'+second.id+'/update',body,'pap1373-update')).body).toEqual(updated.body);
@@ -127,6 +127,13 @@ describe("PAP-1373 secure Global Term CRUD (PAP-1317)", () => {
     expect((await call('POST','global-week-registration-lock',payload,key)).body).toEqual(results[0].body);
     expect((await call('GET','global-week-registration-lock',{termWeekId:w.id})).body).toMatchObject({data:{locked:false,version:2}});
     expect(await counts(w.id)).toEqual({audits:3,receipts:3});
+  });
+  it('audit failure rolls business state and command receipt back atomically',async()=>{
+    const {week:w}=await week();const before=await counts(w.id);
+    await db.exec("CREATE TRIGGER pap1373_audit_failure BEFORE INSERT ON audit_events WHEN NEW.action='WORKFORCE_GLOBAL_TERM_WEEK_REGISTRATION_LOCK_CHANGED' BEGIN SELECT RAISE(ABORT,'PAP1373_INJECTED_AUDIT_FAILURE'); END;");
+    try{const result=await call('POST','global-week-registration-lock',{termWeekId:w.id,locked:true,expectedVersion:0,reason:'Atomic audit test'});expect(result.status).toBe(500);
+      expect((await call('GET','global-week-registration-lock',{termWeekId:w.id})).body).toMatchObject({data:{locked:false,version:0}});expect(await counts(w.id)).toEqual(before);
+    }finally{await db.exec('DROP TRIGGER pap1373_audit_failure;');}
   });
   it('identity is immutable in the database as well as transport',async()=>{
     const {week:w}=await week();const term=await create();

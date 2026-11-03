@@ -28,6 +28,7 @@ export class GlobalTermWeekRegistrationLockService {
     await this.requireGlobal(termWeekId);
     const row = await this.db.prepare("SELECT global_week_registration_locked AS registration_locked,global_week_registration_version AS version FROM term_weeks WHERE id=?")
       .bind(termWeekId).first<{registration_locked:number;version:number}>();
+    if(!row)this.fail(404,ErrorCode.TermWeekNotFound,"Global TermWeek not found");
     return { termWeekId, locked: row?.registration_locked === 1, version: row?.version ?? 0 };
   }
 
