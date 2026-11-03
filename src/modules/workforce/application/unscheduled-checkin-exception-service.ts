@@ -1,3 +1,5 @@
+// PAP-1202: canonical Operating Cycle read fence; business semantics unchanged.
+import { GLOBAL_WEEK_REGISTRATION_OPEN_SQL } from "../../operating-cycle/application/global-week-registration-contract";
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
@@ -229,7 +231,7 @@ function mapAssignment(row:AssignmentRow):StaffShiftAssignment{
 
 function weekControlGuard(centerId:CenterId,termWeekId:TermWeekId,decision:WorkforceWindowDecision):{sql:string;args:unknown[]}{
   const version=decision.controlVersion;
-  return {sql:"NOT EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND registration_locked=1) AND ((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",args:[termWeekId,version,centerId,termWeekId,centerId,termWeekId,version]};
+  return {sql:`${GLOBAL_WEEK_REGISTRATION_OPEN_SQL} AND ((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))`,args:[termWeekId,version,centerId,termWeekId,centerId,termWeekId,version]};
 }
 function planningLocked(reason?:string):never{
   throw new DomainError({code:ErrorCode.WorkforceShiftConflict,message:"Workforce planning is locked for this TermWeek",category:"conflict",httpStatus:409,...(reason?{details:{reason}}:{})});

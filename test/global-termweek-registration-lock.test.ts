@@ -6,7 +6,7 @@ import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/cent
 import { CenterService } from "../src/modules/center/application/center-service";
 import { OperatingCycleService } from "../src/modules/operating-cycle/application/operating-cycle-service";
 import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
-import { GlobalTermWeekRegistrationLockService } from "../src/modules/workforce/application/global-termweek-registration-lock-service";
+import { GlobalTermWeekRegistrationLockService } from "../src/modules/operating-cycle/application/global-termweek-registration-lock-service";
 import { WorkforceWeekControlService } from "../src/modules/workforce/application/workforce-week-control-service";
 import { PolicyResolver } from "../src/modules/policy-center/application/policy-resolver";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";

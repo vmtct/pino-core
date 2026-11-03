@@ -5,7 +5,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal } from "../../access-control/domain/types";
-import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
+import type { TermWeekId } from "../domain/operating-cycle";
 
 export interface GlobalWeekLockAuthorizer {
   authorizeSurface(principal: AccessPrincipal, surface: "BO", resource: object): Promise<void>;
@@ -26,8 +26,9 @@ export class GlobalTermWeekRegistrationLockService {
 
   async read(termWeekId: TermWeekId): Promise<GlobalWeekLockState> {
     await this.requireGlobal(termWeekId);
-    const row = await this.db.prepare("SELECT registration_locked,version FROM workforce_global_week_controls WHERE term_week_id=?")
+    const row = await this.db.prepare("SELECT global_week_registration_locked AS registration_locked,global_week_registration_version AS version FROM term_weeks WHERE id=?")
       .bind(termWeekId).first<{registration_locked:number;version:number}>();
+    if(!row)this.fail(404,ErrorCode.TermWeekNotFound,"Global TermWeek not found");
     return { termWeekId, locked: row?.registration_locked === 1, version: row?.version ?? 0 };
   }
 
@@ -48,32 +49,28 @@ export class GlobalTermWeekRegistrationLockService {
       this.fail(400, ErrorCode.WorkforceShiftInvalidInput, "Invalid global week lock command");
     const scope = "workforce.global_termweek.registration_lock";
     const existing = await this.db.prepare(
-      "SELECT request_fingerprint FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?",
-    ).bind(scope, input.idempotencyKeyHash).first<{request_fingerprint:string}>();
+      "SELECT request_fingerprint,subject_id,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?",
+    ).bind(scope, input.idempotencyKeyHash).first<{request_fingerprint:string;subject_id:string;result_json:string}>();
     if (existing) {
-      if (existing.request_fingerprint !== input.requestFingerprint)
+      if (existing.request_fingerprint !== input.requestFingerprint || existing.subject_id !== input.termWeekId)
         this.fail(409, ErrorCode.WorkforceShiftConflict, "Reused idempotency key with another command");
-      return this.read(input.termWeekId);
+      return JSON.parse(existing.result_json) as GlobalWeekLockState;
     }
+    const previous = await this.read(input.termWeekId);
     const at = this.now().toISOString();
     const mutationId = createCanonicalId<"workforce_mutation">();
     const version = input.expectedVersion + 1;
     const event = createAuditEvent(context, "WORKFORCE_GLOBAL_TERM_WEEK_REGISTRATION_LOCK_CHANGED",
       "term_week", input.termWeekId,
-      { locked: input.locked, reason: input.reason.trim(), expectedVersion: input.expectedVersion, version },
+      { previousLocked: previous.locked, locked: input.locked, reason: input.reason.trim(), expectedVersion: input.expectedVersion, version },
       { type: "user", id: principal.userId }, at);
     const change = this.db.prepare(`
-      INSERT INTO workforce_global_week_controls
-        (term_week_id,registration_locked,version,updated_at,updated_by_user_id,last_mutation_id)
-      SELECT ?,?,?,?,?,? WHERE (?=0 AND NOT EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=?))
-        OR EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND version=?)
-      ON CONFLICT(term_week_id) DO UPDATE SET registration_locked=excluded.registration_locked,
-        version=workforce_global_week_controls.version+1,updated_at=excluded.updated_at,
-        updated_by_user_id=excluded.updated_by_user_id,last_mutation_id=excluded.last_mutation_id
-      WHERE workforce_global_week_controls.version=?
-    `).bind(input.termWeekId,input.locked?1:0,version,at,principal.userId,mutationId,
-      input.expectedVersion,input.termWeekId,input.termWeekId,input.expectedVersion,input.expectedVersion);
-    const fence = "EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND version=? AND last_mutation_id=?)";
+      UPDATE term_weeks SET global_week_registration_locked=?,global_week_registration_version=?,
+        global_week_registration_updated_at=?,global_week_registration_actor_id=?,global_week_registration_mutation_id=?
+      WHERE id=? AND global_week_registration_version=?
+        AND EXISTS(SELECT 1 FROM terms t WHERE t.id=term_weeks.term_id AND t.scope_type='GLOBAL')
+    `).bind(input.locked?1:0,version,at,principal.userId,mutationId,input.termWeekId,input.expectedVersion);
+    const fence = "EXISTS(SELECT 1 FROM term_weeks WHERE id=? AND global_week_registration_version=? AND global_week_registration_mutation_id=?)";
     const audit = this.db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${fence}`).bind(
       event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,
@@ -82,10 +79,25 @@ export class GlobalTermWeekRegistrationLockService {
       SELECT ?,?,?,?,?,?,? WHERE ${fence}`).bind(
       createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,input.termWeekId,
       JSON.stringify({termWeekId:input.termWeekId,locked:input.locked,version}),at,input.termWeekId,version,mutationId);
-    const result = await new D1AtomicWriter(this.db).commit([change,audit,receipt]);
-    if (Number(result[0]?.meta.changes ?? 0) !== 1 || Number(result[2]?.meta.changes ?? 0) !== 1)
+    let result;
+    try { result = await new D1AtomicWriter(this.db).commit([change,audit,receipt]); }
+    catch (cause) {
+      const raced = await this.db.prepare("SELECT request_fingerprint,subject_id,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
+        .bind(scope,input.idempotencyKeyHash).first<{request_fingerprint:string;subject_id:string;result_json:string}>();
+      if (raced && raced.request_fingerprint===input.requestFingerprint && raced.subject_id===input.termWeekId)
+        return JSON.parse(raced.result_json) as GlobalWeekLockState;
+      if (raced) this.fail(409,ErrorCode.WorkforceShiftConflict,"Reused idempotency key with another command");
+      throw cause;
+    }
+    if (Number(result[0]?.meta.changes ?? 0) !== 1 || Number(result[2]?.meta.changes ?? 0) !== 1) {
+      const raced=await this.db.prepare("SELECT request_fingerprint,subject_id,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
+        .bind(scope,input.idempotencyKeyHash).first<{request_fingerprint:string;subject_id:string;result_json:string}>();
+      if(raced&&raced.request_fingerprint===input.requestFingerprint&&raced.subject_id===input.termWeekId)
+        return JSON.parse(raced.result_json) as GlobalWeekLockState;
+      if(raced)this.fail(409,ErrorCode.WorkforceShiftConflict,"Reused idempotency key with another command");
       this.fail(409, ErrorCode.WorkforceAvailabilityStaleVersion, "Global TermWeek lock changed; reload");
-    return this.read(input.termWeekId);
+    }
+    return {termWeekId:input.termWeekId,locked:input.locked,version};
   }
 
   private async requireGlobal(id: TermWeekId): Promise<void> {
