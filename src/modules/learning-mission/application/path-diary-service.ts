@@ -73,6 +73,23 @@ export class PathDiaryService {
   const m=await this.db.prepare('SELECT * FROM learning_path_diary_missions WHERE diary_id=? ORDER BY ordinal,id').bind(id).all<ChildRow>();
   return mapped(r,m.results);
  }
+
+ /** Read-only lost-ACK reconciliation for the exact original Register command.
+  * It queries only the source receipt; no Register, new receipt, audit or retry is issued.
+  * replay() validates the original request fingerprint before returning the subject ID.
+  */
+ async findRegisterReceipt(ctx:RequestContext,input:DiaryRegister):Promise<PathDiary|null>{
+  actor(ctx);validateReplay(input);
+  const previous=await replay<{id:string}>(this.db,'learning.path_diary.register',input);
+  if(!previous)return null;
+  const diary=await this.get(ctx,previous.id,input.centerId);
+  if(!diary)return null;
+  if(diary.centerId!==input.centerId||diary.studentId!==input.studentId||
+    diary.runningClassId!==(input.runningClassId??null)||
+    diary.teachingContextKey!==input.teachingContextKey||diary.pathKey!==input.pathKey)
+   throw new PathDiaryError('DIARY_REGISTER_RECEIPT_SCOPE_MISMATCH');
+  return diary;
+ }
  private async current(ctx:RequestContext,id:string,centerId:string) {
   const r=await this.raw(id,centerId);if(!r)throw new PathDiaryError('DIARY_NOT_FOUND');
   await this.auth.authorize(ctx,'WRITE',scopeOf(r));
