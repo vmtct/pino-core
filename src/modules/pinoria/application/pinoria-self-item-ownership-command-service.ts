@@ -15,7 +15,7 @@ type ActorId=CanonicalId<"access_user">;
 type Mode="GRANT"|"REVOKE";
 type Owner={status:"ACTIVE"|"REVOKED";revision:number};
 type Receipt={self_id:string;actor_user_id:string;request_fingerprint:string;result_json:string};
-type CommandResult={selfId:string;itemId:string;status:"ACTIVE"|"REVOKED";revision:number;selfVersion:number};
+type CommandResult={selfId:string;itemId:string;status:"ACTIVE"|"REVOKED";revision:number;selfVersion:number;loadoutVersion?:number;unequippedSlots?:string[]};
 export type SelfItemCommandInput={
   context:RequestContext; actorId:ActorId; centerId:CenterId; selfId:SelfId;
   itemId:ItemId; mode:Mode; expectedSelfVersion:number; reason:string;
@@ -53,18 +53,27 @@ export class PinoriaSelfItemOwnershipCommandService {
       if(owner?.status==="ACTIVE")conflict("Item is already owned");
     }else{
       if(!owner||owner.status!=="ACTIVE")conflict("Item is not currently owned");
-      // S5 introduces a canonical loadout. No revoke may race with an equipped
-      // canonical Item until that feature supplies atomic unequip + revoke.
-      const loadout=await this.db.prepare([
-        "SELECT name FROM sqlite_master WHERE type='table' AND",
-        "(name LIKE 'pinoria_self_%loadout%' OR name LIKE 'pinoria_self_%equipment%') LIMIT 1"
-      ].join(" ")).first<{name:string}>();
-      if(loadout)conflict("Canonical loadout must provide atomic unequip before revoke");
+
     }
+
+    const equippedSlot=mode==="REVOKE"
+      ?await this.db.prepare("SELECT slot,loadout_version FROM pinoria_self_loadout_slots WHERE self_id=? AND item_id=?")
+        .bind(selfId,itemId).first<{slot:string;loadout_version:number}>()
+      :null;
+    const loadoutHeader=equippedSlot
+      ?await this.db.prepare("SELECT version FROM pinoria_self_loadouts WHERE self_id=?").bind(selfId).first<{version:number}>()
+      :null;
+    if(equippedSlot&&!loadoutHeader)conflict("Equipped Item has no canonical Self Loadout header");
+    const loadoutBefore=equippedSlot
+      ?(await this.db.prepare("SELECT slot,item_id FROM pinoria_self_loadout_slots WHERE self_id=? ORDER BY slot")
+        .bind(selfId).all<{slot:string;item_id:string}>()).results
+      :[];
+    const nextLoadoutVersion=equippedSlot&&loadoutHeader?loadoutHeader.version+1:null;
+    const loadoutAfter=equippedSlot?loadoutBefore.filter(row=>row.item_id!==itemId):loadoutBefore;
 
     const revision=(owner?.revision??0)+1,selfVersion=expected+1;
     const status:CommandResult["status"]=mode==="GRANT"?"ACTIVE":"REVOKED";
-    const result:CommandResult={selfId,itemId,status,revision,selfVersion};
+    const result:CommandResult={selfId,itemId,status,revision,selfVersion,...(nextLoadoutVersion!==null?{loadoutVersion:nextLoadoutVersion,unequippedSlots:[equippedSlot!.slot]}:{})};
     const at=this.clock().toISOString(),receiptId=createCanonicalId<"pinoria_self_item_receipt">();
     // The receipt is the exact-request CAS admission token. Its NOT NULL
     // self_id guard aborts the entire D1 batch when Self version has drifted.
@@ -115,12 +124,28 @@ export class PinoriaSelfItemOwnershipCommandService {
       selfId,itemId,revision,mode,actorId,reason,context.requestId,at);
     const audit=new AuditRepository(this.db).prepareAppend(
       createAuditEvent(context,"PINORIA_SELF_ITEM_"+mode,"pinoria_self",selfId,
-        {itemId,centerId,revision,provenance:"BO_MANUAL"},
+        {itemId,centerId,revision,provenance:"BO_MANUAL",
+          ...(equippedSlot?{atomicUnequip:true,slot:equippedSlot.slot,loadoutVersion:nextLoadoutVersion}: {})},
         {type:"user",id:actorId},at));
+    const loadoutBeforeOwner:D1PreparedStatement[]=[];
+    const loadoutAfterOwner:D1PreparedStatement[]=[];
+    if(equippedSlot&&loadoutHeader&&nextLoadoutVersion!==null){
+      loadoutBeforeOwner.push(this.db.prepare(
+        "UPDATE pinoria_self_loadouts SET version=version+1,last_command_key_hash=?,updated_at=?,updated_by_user_id=? WHERE self_id=? AND version=?"
+      ).bind(evidence.idempotencyKeyHash,at,actorId,selfId,loadoutHeader.version));
+      loadoutBeforeOwner.push(this.db.prepare(
+        "DELETE FROM pinoria_self_loadout_slots WHERE self_id=? AND item_id=? AND loadout_version=?"
+      ).bind(selfId,itemId,equippedSlot.loadout_version));
+      loadoutAfterOwner.push(this.db.prepare(
+        "INSERT INTO pinoria_self_loadout_events(id,self_id,version,action,before_slots_json,after_slots_json,actor_user_id,reason,request_id,created_at) VALUES(?,?,?,'REVOKE_UNEQUIP',?,?,?,?,?,?)"
+      ).bind(createCanonicalId<"pinoria_self_loadout_event">(),selfId,nextLoadoutVersion,
+        JSON.stringify(Object.fromEntries(loadoutBefore.map(row=>[row.slot,row.item_id]))),
+        JSON.stringify(Object.fromEntries(loadoutAfter.map(row=>[row.slot,row.item_id]))),
+        actorId,reason,context.requestId,at));
+    }
     try{
-      // D1.batch is one atomic transaction; event trigger checks the exact
-      // projection revision/status, rolling back receipt+CAS on any stale write.
-      await this.db.batch([receipt,selfCas,ownerWrite,event,audit]);
+      // Ownership revoke, Loadout CAS+slot removal, both event streams and audit are one D1 batch.
+      await this.db.batch([receipt,selfCas,...loadoutBeforeOwner,ownerWrite,event,audit,...loadoutAfterOwner]);
       return result;
     }catch(error){
       const message=String(error);

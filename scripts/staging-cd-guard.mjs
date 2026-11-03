@@ -35,6 +35,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "1e181d7f46793677f61b45e2c4df76e0baed0f35ba3d0f81db7d2edacb413586",
     previousHead: "0162_pinoria_self_item_ownership.sql",
   }),
+  // PAP-1354 / PAP-1097: canonical SelfId+ItemId Loadout 0164 after
+  // private actual Staging D1 clone at ledger 0163: 276 historic tables,
+  // 1,392 schema objects, 3,977 rows preserved, FK 0 -> 0; 10 new triggers.
+  // Only this exact SQL hash / actual 0163 predecessor is admitted.
+  "0164_pinoria_self_item_loadout.sql": Object.freeze({
+    sha256: "48ad1c2600748982024240ad133e9ff7e1bc53c4353754688ef8e071cc0f0310",
+    previousHead: "0163_open_studio_walkin_e_pass_evidence.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
