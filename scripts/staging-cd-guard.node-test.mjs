@@ -752,3 +752,27 @@ test("PAP-1354 exact 0164 admission never authorizes a second destructive migrat
   const next={...selfLoadout0163Prior,[selfLoadout0164]:selfLoadout0164Sql,"0165_rogue.sql":"DROP TABLE pinoria_selfs;"};
   assert.throws(()=>run(next,Object.keys(selfLoadout0163Prior)),/requires explicit migration admission/);
 });
+
+
+// PAP-1235 / PAP-1396: scoped real-Staging-clone-rehearsed 0165 structural admission.
+const shiftTemplate0165Name = "0165_workforce_global_shift_templates.sql";
+const shiftTemplate0165Sql = readFileSync(new URL("../migrations/" + shiftTemplate0165Name, import.meta.url), "utf8");
+const shiftTemplate0165Sha = "c117830af6c8eda403cd4c274529df8c7e9fd4fc6c845b565c6b761d3a65a85c";
+const shiftTemplate0164Prior = {"0164_pinoria_self_item_loadout.sql": "CREATE TABLE predecessor_0164(id TEXT);"};
+test("PAP-1396 exact-byte 0165 migration matches real Staging rehearsal", () => {
+  assert.equal(createHash("sha256").update(shiftTemplate0165Sql).digest("hex"), shiftTemplate0165Sha);
+});
+test("PAP-1396 admits exact 0165 only following actual 0164 Staging ledger", () => {
+  const before = run({...shiftTemplate0164Prior, [shiftTemplate0165Name]: shiftTemplate0165Sql}, Object.keys(shiftTemplate0164Prior));
+  assert.equal(before.result, "PASS");
+  assert.deepEqual(before.pending, [shiftTemplate0165Name]);
+  assert.equal(run({...shiftTemplate0164Prior, [shiftTemplate0165Name]: shiftTemplate0165Sql}, [...Object.keys(shiftTemplate0164Prior), shiftTemplate0165Name], "after").result, "PASS");
+});
+test("PAP-1396 denies changed 0165 SQL or a renamed migration", () => {
+  assert.throws(() => run({...shiftTemplate0164Prior, [shiftTemplate0165Name]: shiftTemplate0165Sql + "\n-- unsigned"}, Object.keys(shiftTemplate0164Prior)), /requires explicit migration admission/);
+  assert.throws(() => run({...shiftTemplate0164Prior, "0165_renamed.sql": shiftTemplate0165Sql}, Object.keys(shiftTemplate0164Prior)), /requires explicit migration admission/);
+});
+test("PAP-1396 refuses 0165 without exact preceding 0164 ledger", () => {
+  const files = {"0163_open_studio_walkin_e_pass_evidence.sql": "CREATE TABLE predecessor_0163(id TEXT);", [shiftTemplate0165Name]: shiftTemplate0165Sql};
+  assert.throws(() => run(files, ["0163_open_studio_walkin_e_pass_evidence.sql"]), /requires explicit migration admission/);
+});
