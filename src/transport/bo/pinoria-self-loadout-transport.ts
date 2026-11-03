@@ -2,7 +2,8 @@
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
-import { PinoriaSelfLoadoutService, PINORIA_SELF_LOADOUT_SLOTS, type ItemIdsBySlot } from "../../modules/pinoria/application/pinoria-self-loadout-service";
+import { PinoriaSelfLoadoutService, PINORIA_SELF_LOADOUT_SLOTS, type ItemIdsBySlot, type PinoriaSelfLoadoutSlot } from "../../modules/pinoria/application/pinoria-self-loadout-service";
+import { readAuthorizedSelfLoadoutMedia } from "./pinoria-self-loadout-media";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -13,10 +14,11 @@ export async function dispatchPinoriaSelfLoadoutTransport(
   env: Env, context: RequestContext, access: AccessService, principal: AccessPrincipal, request: BoAccessRequest,
 ) {
   const path = request.path.replace(/^\/+|\/+$/g, "");
-  const match = /^pinoria\/selfs\/([0-9a-f-]{36})\/loadout$/.exec(path);
+  const mediaMatch = /^pinoria\/selfs\/([0-9a-f-]{36})\/loadout\/media\/(AURA_GROUND|AURA_BACK|BACK|OUTFIT|HAIR|FACE|HEADWEAR|PATH_MARK)$/.exec(path);
+  const match = mediaMatch ?? /^pinoria\/selfs\/([0-9a-f-]{36})\/loadout$/.exec(path);
   if (!match) return null;
   const method = request.method.toUpperCase();
-  if (method !== "GET" && method !== "POST") {
+  if ((mediaMatch && method !== "GET") || (method !== "GET" && method !== "POST")) {
     throw new DomainError({ code: ErrorCode.MethodNotAllowed, message: "GET or POST required", category: "validation", httpStatus: 405 });
   }
   if (!request.resource || Object.keys(request.resource).some(key => key !== "centerId") || !request.resource.centerId) invalid("Explicit Center scope is required");
@@ -35,6 +37,12 @@ export async function dispatchPinoriaSelfLoadoutTransport(
   await authorize();
   const service = new PinoriaSelfLoadoutService(env.DB);
   if (method === "GET") {
+    if (mediaMatch) {
+      // PAP-1428: media comes from the persisted equipped slot only; deny arbitrary R2 keys and keep HO private.
+      const data = await readAuthorizedSelfLoadoutMedia(mediaMatch[2] as PinoriaSelfLoadoutSlot,
+        () => service.read(selfId, centerId), authorize, env.MEDIA);
+      return { status: 200, body: { data } };
+    }
     const data = await service.read(selfId, centerId);
     await authorize();
     return { status: 200, body: { data } };
