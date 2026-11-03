@@ -21,13 +21,13 @@ const denied=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:
 function harness(){
  const calls:unknown[][]=[];let founder=true,permission=true;
  const access={
-  async authorizeFounderHo(p:AccessPrincipal){calls.push(["founder",p.userId]);if(!founder)throw denied();},
-  async authorize(p:AccessPrincipal,key:string,scope:unknown){calls.push(["permission",p.userId,key,scope]);if(!permission)throw denied();},
+  authorizeFounderHo(p:AccessPrincipal){calls.push(["founder",p.userId]);return founder?Promise.resolve():Promise.reject(denied());},
+  authorize(p:AccessPrincipal,key:string,scope:unknown){calls.push(["permission",p.userId,key,scope]);return permission?Promise.resolve():Promise.reject(denied());},
  };
  const injected={reader:(kind:string):FounderTvConfigReader=>{
   calls.push(["reader",kind]);
-  return {head:async s=>({kind,scope:s,revision:2}),versions:async s=>[{kind,scope:s,id:version}],
-   version:async(s,id)=>({kind,scope:s,id}),active:async id=>({kind,centerId:id,scope:"CORE_RESOLVED"})};
+  return {head:s=>Promise.resolve({kind,scope:s,revision:2}),versions:s=>Promise.resolve([{kind,scope:s,id:version}]),
+   version:(s,id)=>Promise.resolve({kind,scope:s,id}),active:id=>Promise.resolve({kind,centerId:id,scope:"CORE_RESOLVED"})};
  }};
  const run=(path:string,body:unknown,method="GET")=>dispatchFounderTvConfigRead(env,{method,path,body},principal,access,injected);
  return {run,calls,denyFounder:()=>{founder=false},denyPermission:()=>{permission=false}};
@@ -135,7 +135,7 @@ it("PAP-1371 real Founder RPC preserves typed reads, validation and write denial
  const subject="pap1371-rpc-founder";
  await env.DB.prepare("INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)")
   .bind(createCanonicalId(),founder.userId,subject,founder.email,new Date().toISOString(),new Date().toISOString()).run();
- const identity={provider:"cloudflare_access" as const,subject,email:founder.email!,issuer:"https://pino.cloudflareaccess.com",audience:["team"],expiresAt:2_000_000_000};
+ const identity={provider:"cloudflare_access" as const,subject,email:founder.email,issuer:"https://pino.cloudflareaccess.com",audience:["team"],expiresAt:2_000_000_000};
  const plane=new FounderControlPlane(createExecutionContext(),env);
  const read=await plane.execute({method:"GET",path:"pinoria/tv-config/policy/head",body:{scope:{kind:"DEFAULT"}}},identity);
  expect(read.status).toBe(200);expect(read.body).toEqual({data:null});
