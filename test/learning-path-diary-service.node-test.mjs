@@ -121,3 +121,36 @@ test('concurrent CAS losing draft fails closed: no phantom audit, receipt, or ch
  assert.equal(x.sqlite.prepare('SELECT completed FROM learning_path_diary_missions WHERE diary_id=?').get(a.id).completed,null);
  x.sqlite.close();
 });
+
+test('PAP-1359 read-only Register receipt lookup recovers same Diary after lost ACK',async()=>{
+ const x=setup(),req=x.registration();const created=await x.svc.register(x.ctx,req);
+ const recovered=await x.svc.findRegisterReceipt(x.ctx,req);
+ assert.equal(recovered.id,created.id);assert.equal(recovered.centerId,created.centerId);
+ assert.equal(recovered.registeredByUserId,'teacher-01');
+ assert.equal(x.count('learning_path_diaries'),1);
+ assert.equal(x.count('command_receipts'),1);
+ assert.equal(x.count('audit_events'),1);
+ x.sqlite.close();
+});
+test('PAP-1359 unknown receipt returns null and performs no write',async()=>{
+ const x=setup(),req=x.registration();
+ assert.equal(await x.svc.findRegisterReceipt(x.ctx,req),null);
+ assert.equal(x.count('learning_path_diaries'),0);
+ assert.equal(x.count('command_receipts'),0);
+ assert.equal(x.count('audit_events'),0);x.sqlite.close();
+});
+test('PAP-1359 same key with altered Register scope conflicts, never reveals Diary',async()=>{
+ const x=setup(),req=x.registration();const created=await x.svc.register(x.ctx,req);
+ await assert.rejects(x.svc.findRegisterReceipt(x.ctx,{...req,studentId:'student-other'}),
+  /IDEMPOTENCY|different request|CONFLICT/i);
+ assert.equal(x.count('learning_path_diaries'),1);
+ assert.notEqual((await x.svc.get(x.ctx,created.id,'wrong-center')),created);
+ x.sqlite.close();
+});
+test('PAP-1359 forbidden source read cannot reveal an existing Register receipt',async()=>{
+ const x=setup(),req=x.registration();await x.svc.register(x.ctx,req);x.setDenied(true);
+ await assert.rejects(x.svc.findRegisterReceipt(x.ctx,req),/FORBIDDEN/);
+ assert.equal(x.count('learning_path_diaries'),1);
+ assert.equal(x.count('command_receipts'),1);
+ x.sqlite.close();
+});

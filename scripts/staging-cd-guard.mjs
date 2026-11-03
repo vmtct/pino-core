@@ -28,6 +28,21 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "4d4149f1befc97addf208eb63458276d072fdc3f1925bde7d0a39d87c841302d",
     previousHead: "0146_workforce_shift_note_only_edit.sql",
   }),
+  // PAP-1330 / PAP-1313: 0163 private e-pass receipt migration only after the
+  // separately admitted 0162 Pinoria Self migration is actually in the ledger.
+  // Exact-byte allowlist is a code-owned guard, not authorization to run Staging CD.
+  "0163_open_studio_walkin_e_pass_evidence.sql": Object.freeze({
+    sha256: "1e181d7f46793677f61b45e2c4df76e0baed0f35ba3d0f81db7d2edacb413586",
+    previousHead: "0162_pinoria_self_item_ownership.sql",
+  }),
+  // PAP-1354 / PAP-1097: canonical SelfId+ItemId Loadout 0164 after
+  // private actual Staging D1 clone at ledger 0163: 276 historic tables,
+  // 1,392 schema objects, 3,977 rows preserved, FK 0 -> 0; 10 new triggers.
+  // Only this exact SQL hash / actual 0163 predecessor is admitted.
+  "0164_pinoria_self_item_loadout.sql": Object.freeze({
+    sha256: "48ad1c2600748982024240ad133e9ff7e1bc53c4353754688ef8e071cc0f0310",
+    previousHead: "0163_open_studio_walkin_e_pass_evidence.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.

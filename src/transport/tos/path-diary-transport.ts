@@ -17,7 +17,7 @@ import {commandReplayEvidence} from '../command-replay-evidence';
 import type {TosLearningRequest} from './tos-transport';
 
 type Answer={status:number;body:{data:unknown}};
-type Service=Pick<PathDiaryService,'get'|'register'|'saveDraft'|'append'|'close'>;
+type Service=Pick<PathDiaryService,'get'|'register'|'findRegisterReceipt'|'saveDraft'|'append'|'close'>;
 type LinkService=Pick<PathDiaryMissionLinkService,'list'|'link'>;
 function invalid(message:string):never{
  throw new DomainError({code:ErrorCode.InvalidInput,message,category:'validation',httpStatus:400});
@@ -83,10 +83,11 @@ export async function dispatchTosPathDiaryTransport(
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  const isIndex=path==='learning/path-diaries';
+ const isRegisterReceipt=path==='learning/path-diaries/register-receipt';
  const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|mission-links|close|evidence)(?:\/([0-9a-f-]{36}))?)?$/.exec(path);
- if(!isIndex&&!match)return null;
+ if(!isIndex&&!isRegisterReceipt&&!match)return null;
  const method=request.method.toUpperCase();
- if(!((isIndex&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
+ if(!((isIndex&&method==='POST')||(isRegisterReceipt&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
    (match&&method==='POST'&&match[2]&&!match[3])))
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
  // PAP-1341: Team BFF forwards query params in request.body, whereas direct Core
@@ -98,6 +99,21 @@ export async function dispatchTosPathDiaryTransport(
  const centerId=parseCanonicalId<'center'>(required(method==='GET'?queryCenterId??body.centerId:body.centerId,'centerId'));
  const svc=testService??new PathDiaryService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal,undefined,undefined,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null));
  try {
+  if(isRegisterReceipt){
+   if(body.mission!==undefined)movedMissionWriter();
+   const proof=await commandReplayEvidence({method:'POST',path:'learning/path-diaries',
+    idempotencyKey:request.idempotencyKey,body});
+   const input={
+    ...proof,centerId,
+    runningClassId:parseCanonicalId<'running_class'>(required(body.runningClassId,'runningClassId')),
+    studentId:parseCanonicalId<'student_profile'>(required(body.studentId,'studentId')),
+    pathKey:parseCanonicalId<'path_program'>(required(body.pathKey,'pathKey')),
+    teachingContextKey:required(body.teachingContextKey,'teachingContextKey'),
+   };
+   const data=await svc.findRegisterReceipt(ctx,input);
+   if(!data)throw new PathDiaryError('DIARY_REGISTER_RECEIPT_NOT_FOUND');
+   return {status:200,body:{data}};
+  }
   if(isIndex){
    if(body.mission!==undefined)movedMissionWriter();
    const runningClassId=parseCanonicalId<'running_class'>(required(body.runningClassId,'runningClassId'));

@@ -6,7 +6,7 @@ const at='2026-11-03T00:00:00.000Z';
 const id=n=>`019a4000-0000-7000-8000-${String(n).padStart(12,'0')}`;
 test('PAP-1235 populated full migration chain preserves all facts, FKs and time-history guards',()=>{
  const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');
- for(const name of readdirSync('migrations').filter(n=>/^\d+.*\.sql$/.test(n)&&n<'0163').sort()){
+ for(const name of readdirSync('migrations').filter(n=>/^\d+.*\.sql$/.test(n)&&n<'0165').sort()){
   db.exec('BEGIN');db.exec(readFileSync('migrations/'+name,'utf8'));db.exec('COMMIT');
  }
  db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'pap1235','Template migration','Asia/Ho_Chi_Minh','active',?,?)").run(id(1),at,at);
@@ -23,7 +23,7 @@ test('PAP-1235 populated full migration chain preserves all facts, FKs and time-
  db.prepare("INSERT INTO workforce_availability_items(submission_id,work_date,shift_template_id,created_at) VALUES(?,'2027-01-04',?,?)").run(id(10),id(4),at);
  const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(r=>r.name);
  const before=Object.fromEntries(tables.map(t=>[t,db.prepare(`SELECT * FROM "${t}" ORDER BY rowid`).all()]));
- db.exec('BEGIN');db.exec(readFileSync('migrations/0163_workforce_global_shift_templates.sql','utf8'));db.exec('COMMIT');
+ db.exec('BEGIN');db.exec(readFileSync('migrations/0165_workforce_global_shift_templates.sql','utf8'));db.exec('COMMIT');
  for(const name of tables){
   const rows=db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all();
   if(name==='workforce_shift_templates')for(const r of rows){assert.equal(r.scope_type,'CENTER');delete r.scope_type;}

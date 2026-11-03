@@ -110,3 +110,11 @@ Arbitrary digital-signage content authoring; remote screen control; public TV la
 - docs/features/approved/tos-access-control.md
 - docs/features/approved/display-runtime-platform-foundation-review.md
 - docs/features/approved/display-runtime-platform-runtime-handoff-v1.md
+
+## Current TV administration ownership — Founder 2026-11-03 (PAP-650 / PAP-1371)
+
+[PAP-650](https://vmtct97.atlassian.net/browse/PAP-650) supersedes the earlier BO management allocation: HO is the sole TV administration/configuration surface for DEFAULT and every independently authorized CENTER scope. BO TV management is paused; existing BO source and release evidence remain historical during transition and are not removed by this amendment. TOS retains authorized Staff launch and TV remains presentation-only.
+
+PAP-1371 adds only private FounderControlPlane GET reads for `pinoria/tv-config/{spatial|dialogue|policy}/{head|versions|version|active}`. The live `AccessService.authorizeFounderHo` gate and `pinoria.tv.config.view` permission apply independently to every GLOBAL/DEFAULT or exact CENTER request. Core's existing spatial/dialogue/projection services retain versioning and effective-resolution authority. No BO authorization fallback, public HTTP route, writer, role grant, schema or deployment change is introduced.
+
+PAP-1012 owns the eventual HO read-only directory/diagnostics; PAP-1245 owns HO authoring. Center roster, device diagnostics, Team/HO BFF/UI integration and config writes are follow-up slices, not capabilities claimed by this read-contract change. Production release remains separately authorized.

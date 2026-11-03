@@ -32,6 +32,17 @@ describe("TOS Access Control runtime", () => {
     }
   });
 
+  it("registers the canonical Self Loadout permissions as BO Center-only and keeps non-granted actors denied", async () => {
+    for (const [key, kind] of [["pinoria.self.loadout.view","read"],["pinoria.self.loadout.manage","mutation"]] as const) {
+      expect(PERMISSION_REGISTRY.filter(item=>item.key===key)).toHaveLength(1);
+      expect(getPermissionDefinition(key)).toMatchObject({surfaceApplicability:"BO",accessKind:kind,allowedScopes:["GLOBAL","CENTER"],contextualPolicy:null});
+      await expect(service.authorize(founder,key,{centerId:parseCanonicalId<"center">("019a0000-0000-7000-8000-000000000010")})).resolves.toBeUndefined();
+      expect(evaluateFeatureAuthorization(
+        {userId:parseCanonicalId<"access_user">("019a0000-0000-7000-8000-000000000099"),staffMemberId:null,externalProvider:"local_password",externalSubject:"test",email:"manager-test@pino.invalid"},
+        key,{centerId:parseCanonicalId<"center">("019a0000-0000-7000-8000-000000000010")},[]
+      )).toMatchObject({allowed:false,reason:"PERMISSION_NOT_GRANTED"});
+    }
+  });
   it("bootstraps exactly one protected Founder and all canonical permissions", async () => {
     const rerun = await ensureFounderBootstrap(db, context(), "changed-email@pino.invalid");
     expect(rerun.created).toBe(false);
