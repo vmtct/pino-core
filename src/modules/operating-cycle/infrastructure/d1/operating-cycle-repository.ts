@@ -56,7 +56,8 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
       await new D1AtomicWriter(this.executor).commit([
         insert,
         new AuditRepository(this.executor).prepareAppend(event),
-        receipt(this.executor, "operating_cycle.term.create", replay, term.id, { termId: term.id }, term.createdAt),
+        receipt(this.executor, "operating_cycle.term.create", replay, term.id,
+          { termId: term.id, ...(term.scopeType === "GLOBAL" ? { term } : {}) }, term.createdAt),
       ]);
     } catch (cause) {
       const raced = await this.replayCreatedTerm("operating_cycle.term.create", replay);
@@ -98,6 +99,63 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
   async listGlobalTerms(): Promise<Term[]> {
     const rows = await this.executor.prepare("SELECT * FROM terms WHERE scope_type='GLOBAL' ORDER BY start_date,code,id").all<TermRow>();
     return rows.results.map(mapTerm);
+  }
+
+  async listTermHistory(termId: TermId) {
+    const rows = await this.executor.prepare(`SELECT id,occurred_at,action,actor_id,payload_json
+      FROM audit_events WHERE subject_type='term' AND subject_id=?
+      ORDER BY occurred_at DESC,id DESC LIMIT 100`).bind(termId)
+      .all<{ id: string; occurred_at: string; action: string; actor_id: string | null; payload_json: string }>();
+    return rows.results.map(row => ({ id: row.id, occurredAt: row.occurred_at,
+      action: row.action, actorId: row.actor_id, payload: JSON.parse(row.payload_json) as unknown }));
+  }
+
+  async replayUpdatedGlobalTerm(replay: OperatingCycleReplayEvidence): Promise<Term | null> {
+    const result = await replayResult<{ term: Term }>(this.executor, "operating_cycle.global_term.update", replay);
+    return result?.term ?? null;
+  }
+
+  async updateGlobalTermWithAuditAndReceipt(term: Term, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void> {
+    // All current operational Term links go through term_weeks (RESTRICT FK).
+    // Guard dependent structural edits inside the same statement as the CAS.
+    const update = this.executor.prepare(`
+      UPDATE terms SET display_name=?, code=?, start_date=?, end_date=?, updated_at=?
+      WHERE id=? AND scope_type='GLOBAL' AND center_id=? AND updated_at=?
+        AND ((code=? AND start_date=? AND end_date=?)
+          OR NOT EXISTS (SELECT 1 FROM term_weeks WHERE term_id=terms.id))
+    `).bind(term.displayName, term.code, term.startDate, term.endDate, term.updatedAt,
+      term.id, term.centerId, expectedUpdatedAt, term.code, term.startDate, term.endDate);
+    await this.commitGlobalTermMutation(update, term, event, replay, "update", { term });
+  }
+
+  async deleteGlobalTermWithAuditAndReceipt(term: Term, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void> {
+    const deletion = this.executor.prepare(`
+      DELETE FROM terms WHERE id=? AND scope_type='GLOBAL' AND center_id=? AND updated_at=?
+        AND NOT EXISTS (SELECT 1 FROM term_weeks WHERE term_id=terms.id)
+    `).bind(term.id, term.centerId, expectedUpdatedAt);
+    await this.commitGlobalTermMutation(deletion, term, event, replay, "delete",
+      { termId: term.id, centerId: term.centerId, deleted: true });
+  }
+
+  private async commitGlobalTermMutation(statement: D1PreparedStatement, term: Term, event: AuditEvent,
+    replay: OperatingCycleReplayEvidence, operation: "update" | "delete", result: unknown): Promise<void> {
+    const scope = `operating_cycle.global_term.${operation}`;
+    try {
+      await new D1AtomicWriter(this.executor).commit([
+        statement, conditionalAudit(this.executor, event),
+        receiptAfterAudit(this.executor, scope, replay, term.id, result, event.occurredAt, event.id),
+      ]);
+      if (!(await replayResult(this.executor, scope, replay))) {
+        conflict(ErrorCode.TermConflict, "Global Term changed or has dependent weeks; refresh before retrying", new Error("No audited mutation receipt after conditional write"));
+      }
+    } catch (cause) {
+      if (cause instanceof DomainError) throw cause;
+      if (await replayResult(this.executor, scope, replay)) return;
+      if (hasCause(cause, "UNIQUE constraint failed: command_receipts")) replayConflict();
+      if (hasCause(cause, "FOREIGN KEY constraint failed")) conflict(ErrorCode.TermConflict, "Global Term has operational references", cause);
+      if (hasCause(cause, "UNIQUE constraint failed")) conflict(ErrorCode.TermConflict, "Term code already exists", cause);
+      persistenceUnavailable(cause);
+    }
   }
 
   async listTermsForCenter(centerId: CenterId): Promise<Term[]> {
@@ -173,6 +231,8 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
   }
 
   async replayCreatedTerm(scope: string, replay: OperatingCycleReplayEvidence): Promise<Term | null> {
+    const snapshot = await replayResult<{ term?: Term }>(this.executor, scope, replay);
+    if (snapshot?.term) return snapshot.term;
     const subjectId = await replaySubject(this.executor, scope, replay);
     return subjectId ? this.findTermById(parseCanonicalId<"term">(subjectId)) : null;
   }

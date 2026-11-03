@@ -678,6 +678,41 @@ test("PAP-1286 after mode requires actual 0161 applied receipt",()=>{
   assert.equal(run(pap1286Sources,[...pap1286AppliedLedger,pap1286Name],"after").result,"PASS");
 });
 
+// PAP-1326 exact 0162 admission only after ACTUAL applied 0161, never general SQL.
+const pap1326Name="0162_pinoria_self_item_ownership.sql";
+const pap1326Sql=readFileSync(new URL("../migrations/"+pap1326Name,import.meta.url),"utf8");
+const pap1326Sha="e9aaf4533614aeaa2a73fa776fb4c4bda9ccb25601df722164002927435b31d0";
+const pap1326Sources={...pap1286Sources,[pap1326Name]:pap1326Sql};
+const pap1326Applied=Object.keys(pap1286Sources);
+test("PAP-1326 exact 0162 source bytes match scoped approval",()=>{
+  assert.equal(createHash("sha256").update(pap1326Sql).digest("hex"),pap1326Sha);
+});
+test("PAP-1326 only admits exact 0162 after actually applied 0161",()=>{
+  const receipt=run(pap1326Sources,pap1326Applied);
+  assert.equal(receipt.ledgerHead,pap1286Name);
+  assert.deepEqual(receipt.pending,[pap1326Name]);
+  assert.equal(receipt.result,"PASS");
+});
+test("PAP-1326 0162 wrong predecessor ledger fails closed",()=>{
+  assert.throws(()=>run(pap1326Sources,pap1286AppliedLedger),/requires explicit migration admission/);
+  const renamed={...pap1283MissionSources,"0161_renamed.sql":pap1286Sql,[pap1326Name]:pap1326Sql};
+  assert.throws(()=>run(renamed,Object.keys(renamed).slice(0,-1)),/requires explicit migration admission/);
+});
+test("PAP-1326 changed bytes, truncated SQL, renamed 0162 all denied",()=>{
+  for(const altered of [pap1326Sql+"\n-- malicious comment",pap1326Sql.slice(0,-50)]){
+    assert.throws(()=>run({...pap1286Sources,[pap1326Name]:altered},pap1326Applied),/requires explicit migration admission/);
+  }
+  assert.throws(()=>run({...pap1286Sources,"0162_renamed.sql":pap1326Sql},pap1326Applied),/requires explicit migration admission/);
+});
+test("PAP-1326 rejects unrelated 0163 successor even after exact 0162",()=>{
+  const sources={...pap1326Sources,"0163_rogue.sql":"PRAGMA foreign_keys=OFF; DROP TABLE student_profiles;"};
+  assert.throws(()=>run(sources,[...pap1326Applied,pap1326Name]),/requires explicit migration admission/);
+});
+test("PAP-1326 after mode cannot claim 0162 before ledger receipt",()=>{
+  assert.throws(()=>run(pap1326Sources,pap1326Applied,"after"),/not all migrations applied/);
+  assert.equal(run(pap1326Sources,[...pap1326Applied,pap1326Name],"after").result,"PASS");
+});
+
 // PAP-1330: a separate 0162 Pinoria Self predecessor must be in the actual
 // Staging ledger; Open Studio 0163 may never piggyback on a reserved ordinal.
 const osEvidenceName="0163_open_studio_walkin_e_pass_evidence.sql";

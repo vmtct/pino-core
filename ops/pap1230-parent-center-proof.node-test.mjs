@@ -50,7 +50,7 @@ function fixture(verified=true){
  db.prepare("INSERT INTO parent_users VALUES (?,?,?)").run(I.parent,"ACTIVE","Parent visitor");
  db.prepare("INSERT INTO parent_contact_identifiers VALUES (?,?,?,NULL)").run(I.contact,I.parent,verified?"2026-10-30T00:00:00.000Z":null);
  db.prepare("INSERT INTO workforce_timekeeping_sessions VALUES (?,?,?,?,?)").run(I.shift,I.staff,I.center,"OPEN","2026-10-30T23:00:00.000Z");
- for(const file of ["0147_open_studio_walkin_passes.sql","0150_open_studio_parent_center_proofs.sql","0162_open_studio_walkin_e_pass_evidence.sql"]){
+ for(const file of ["0147_open_studio_walkin_passes.sql","0150_open_studio_parent_center_proofs.sql","0163_open_studio_walkin_e_pass_evidence.sql"]){
   db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
  }
  return {db,service:new OpenStudioWalkinPassService(new D1(db))};

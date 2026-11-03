@@ -147,7 +147,20 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   if(method==="POST"&&path==="delivery/calendar-exclusions"){const centerId=id<"center">(body.centerId),scope=exclusionScope(body),resource=await exclusionResource(centerId,scope,centers,paths,classes);await authorize(access,principal,"delivery.schedule.manage",resource);const replay=await replayEvidence(request,body);return created(await exclusions.publish(context,{...replay,centerId,scope,startsOnLocalDate:string(body.startsOnLocalDate),endsBeforeLocalDate:string(body.endsBeforeLocalDate),reason:exclusionReason(body.reason),...(body.reasonDetail===undefined?{}:{reasonDetail:nullableString(body.reasonDetail)}),createdByUserId:principal.userId}));}
   const exclusionMatch=/^delivery\/calendar-exclusions\/([0-9a-f-]{36})$/.exec(path);
   if(exclusionMatch){const exclusionId=id<"calendar_exclusion">(exclusionMatch[1]!),current=await required(await exclusions.get(exclusionId),"Calendar Exclusion");await authorize(access,principal,"delivery.schedule.manage",await exclusionResource(current.centerId,current.scope,centers,paths,classes));if(method==="GET")return ok(current);if(method==="POST"&&body.action==="archive")return ok(await exclusions.archive(context,exclusionId,{expectedVersion:integer(body.expectedVersion,1),archivedByUserId:principal.userId,...(body.archiveReason===undefined?{}:{archiveReason:nullableString(body.archiveReason)})}));}
-  if(method==="POST"&&path==="delivery/materializations"){const centerId=id<"center">(body.centerId);await centers.requireActiveCenter(centerId);await authorize(access,principal,"delivery.schedule.manage",{centerId});return ok(await new MaterializationHorizonService(db,policies,sessions).run(context,{centerId,startsOnLocalDate:string(body.startsOnLocalDate),effectiveAt:string(body.effectiveAt),createdByUserId:principal.userId}));}
+  if(method==="POST"&&(path==="delivery/materializations"||path==="delivery/materializations/targeted")){
+    const centerId=id<"center">(body.centerId);
+    const targeted=path==="delivery/materializations/targeted";
+    // Explicit identity on the legacy route is a caller error, not permission
+    // to silently materialize every active class in the Center.
+    if(!targeted&&body.runningClassId!==undefined)throw new DomainError({code:ErrorCode.InvalidInput,message:"Use targeted materialization for a Running Class",category:"validation",httpStatus:400});
+    const runningClassId=targeted?id<"running_class">(body.runningClassId):undefined;
+    await centers.requireActiveCenter(centerId);
+    await authorize(access,principal,"delivery.schedule.manage",{centerId});
+    return ok(await new MaterializationHorizonService(db,policies,sessions).run(context,{
+      centerId,startsOnLocalDate:string(body.startsOnLocalDate),effectiveAt:string(body.effectiveAt),
+      createdByUserId:principal.userId,...(runningClassId===undefined?{}:{runningClassId}),
+    }));
+  }
   const sessionSyllabusMatch=/^delivery\/sessions\/([0-9a-f-]{36})\/syllabus-binding$/.exec(path);
   if(sessionSyllabusMatch){const sessionId=id<"session">(sessionSyllabusMatch[1]!),session=await required(await sessions.get(sessionId),"Session");await authorize(access,principal,"delivery.schedule.manage",sessionResource(session));if(method==="GET")return ok(await sessionSyllabi.project(sessionId));if(method==="POST"){const replay=await replayEvidence(request,body);return ok(await sessionSyllabi.bind(context,sessionId,{...replay,learningSyllabusVersionId:id<"learning_syllabus_version">(body.learningSyllabusVersionId),expectedSessionVersion:integer(body.expectedSessionVersion,1),actorUserId:principal.userId,...(body.correctionReason===undefined?{}:{correctionReason:nullableString(body.correctionReason)})}));}}
   const sessionMatch=/^delivery\/sessions\/([0-9a-f-]{36})$/.exec(path);

@@ -81,7 +81,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(ownIncome)return{status:ownIncome.status,body:ownIncome.body,requestId:context.requestId};
     const extraTime=await dispatchTosExtraTimeRequest(env,operatorContext,access,principal,request);
     if(extraTime)return{status:extraTime.status,body:extraTime.body,requestId:context.requestId};
-    const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request);
+    const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request,proof);
     if(missionRead)return{status:missionRead.status,body:missionRead.body,requestId:context.requestId};
     const path=request.path.replace(/^\/+|\/+$/g,"");
     if(request.method.toUpperCase()==="GET"&&path==="arrival-desk"){

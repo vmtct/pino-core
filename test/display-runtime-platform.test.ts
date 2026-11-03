@@ -188,6 +188,70 @@ describe("TV Platform foundation",()=>{
     await expect(dispatchDisplayPlatformTransport(env,context(),access,staff.principal,{method:"GET",path:"tv/operator-health"})).rejects.toMatchObject({httpStatus:400});
   });
 
+  it("PAP-1333 projects only fresh session-bound FALLBACK/PUBLISHED facts, without ACK or cross-Center leakage",async()=>{
+    const {dispatchDisplayPlatformTransport}=await import("../src/transport/bo/display-platform-transport");
+    await service.ensureCanonicalDefinitions();
+    const found=await db.prepare("SELECT id FROM display_definitions WHERE display_key='reception-pinoria'").first<{id:string}>();
+    const display=parseCanonicalId<"display_definition">(found!.id);
+    const device=await service.registerDevice(access,founder,{
+      key:"pap1333-health-projection",displayName:"PAP-1333 Health QA",
+      centerId:canThoId,defaultDisplayId:display,
+    });
+    const deviceId=parseCanonicalId<"display_device">(device.id);
+    const launch=await service.launch(access,founder,display,deviceId);
+    const read=async(centerId:string)=>{
+      const result=await dispatchDisplayPlatformTransport(env,context(),access,founder,{
+        method:"GET",path:"tv/operator-health",resource:{centerId},
+      });
+      return (result?.body as {data:{deviceSessions:Array<{
+        sessionId:string;rendererAcknowledged:boolean;
+        observationStatus:string;latestObservation:null|{
+          configSource:string;appliedConfigRevision:number;buildDigest:string;
+          assetStatus:string;observedAt:string;fresh:boolean;
+        };
+      }>}}).data.deviceSessions.find(row=>row.sessionId===launch.session.id);
+    };
+    const before=await read(canThoId);
+    expect(before).toMatchObject({rendererAcknowledged:false,observationStatus:"NONE",latestObservation:null});
+    const digest="a".repeat(64),receivedAt=new Date().toISOString();
+    await db.prepare(`INSERT INTO pinoria_tv_runtime_observations(
+      session_id,center_id,display_id,device_id,build_digest,config_source,
+      applied_config_revision,asset_status,received_at
+    ) VALUES(?,?,?,?,?,'FALLBACK',0,'UNKNOWN',?)`).bind(
+      launch.session.id,canThoId,display,device.id,digest,receivedAt,
+    ).run();
+    const fresh=await read(canThoId);
+    expect(fresh?.observationStatus).toBe("FRESH");
+    expect(fresh?.latestObservation).toEqual({
+      configSource:"FALLBACK",appliedConfigRevision:0,
+      buildDigest:digest,assetStatus:"UNKNOWN",observedAt:receivedAt,fresh:true,
+    });
+    expect(fresh?.rendererAcknowledged).toBe(false);
+    expect(JSON.stringify(fresh)).not.toContain(launch.runtimeToken);
+    expect(await read(otherCenterId)).toBeUndefined();
+
+    await db.prepare("UPDATE pinoria_tv_runtime_observations SET received_at=? WHERE session_id=?")
+      .bind(new Date(Date.now()-90_000).toISOString(),launch.session.id).run();
+    const stale=await read(canThoId);
+    expect(stale).toMatchObject({observationStatus:"STALE",latestObservation:null});
+    // Published v1 retains a positive revision; it is independent of FALLBACK v2.
+    const published=await service.launch(access,founder,display,deviceId);
+    await db.prepare(`INSERT INTO pinoria_tv_runtime_observations(
+      session_id,center_id,display_id,device_id,build_digest,config_source,
+      applied_config_revision,asset_status,received_at
+    ) VALUES(?,?,?,?,?,'PUBLISHED',3,'READY',?)`).bind(
+      published.session.id,canThoId,display,device.id,"b".repeat(64),new Date().toISOString(),
+    ).run();
+    const result=await dispatchDisplayPlatformTransport(env,context(),access,founder,{
+      method:"GET",path:"tv/operator-health",resource:{centerId:canThoId},
+    });
+    const sessions=(result?.body as {data:{deviceSessions:Array<{
+      sessionId:string;latestObservation:null|{configSource:string;appliedConfigRevision:number}
+    }>}}).data.deviceSessions;
+    expect(sessions.find(row=>row.sessionId===published.session.id)?.latestObservation)
+      .toMatchObject({configSource:"PUBLISHED",appliedConfigRevision:3});
+  });
+
   it("revokes active runtime authority when its managed device is disabled",async()=>{
     await service.ensureCanonicalDefinitions();
     const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();

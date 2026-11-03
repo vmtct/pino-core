@@ -139,7 +139,7 @@ describe('PAP-1206 HO MissionDefinition writer and read-only consumers',()=>{
   const x=hoSetup();await x.call('POST','learning/missions',x.mission);
   const principal={userId:x.userId,staffMemberId:null};
   const calls:string[]=[];
-  const access={authorizeSurfaceEntry:async()=>{},authorize:(_p:unknown,key:string)=>{calls.push(key);return Promise.resolve();}};
+  const access={authorizeSurfaceEntry:async()=>{},authorizeSurface:async()=>{},authorize:(_p:unknown,key:string)=>{calls.push(key);return Promise.resolve();}};
   for(const method of ['POST','PUT','PATCH','DELETE']){
    await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method,path:'learning/missions',body:x.mission})).rejects.toMatchObject({httpStatus:403});
   }

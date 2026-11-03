@@ -2,6 +2,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { DisplayPlatformService } from "../../modules/display/application/display-platform-service";
+import { projectFreshTvRuntimeObservation } from "../../modules/display/domain/tv-runtime-observation";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -26,10 +27,16 @@ export async function dispatchDisplayPlatformTransport(
     const sessions=await env.DB.prepare(`
       SELECT s.id sessionId,s.device_id deviceId,s.display_id displayId,
         s.last_seen_at lastSeenAt,s.expires_at expiresAt,
-        d.definition_version definitionVersion,d.runtime_type runtimeType
+        d.definition_version definitionVersion,d.runtime_type runtimeType,
+        obs.build_digest observationBuildDigest,obs.config_source observationConfigSource,
+        obs.applied_config_revision observationRevision,obs.asset_status observationAssetStatus,
+        obs.received_at observedAt
       FROM display_runtime_sessions s
       JOIN display_definitions d ON d.id=s.display_id
       JOIN display_devices dv ON dv.id=s.device_id
+      LEFT JOIN pinoria_tv_runtime_observations obs ON obs.session_id=s.id
+        AND obs.center_id=s.effective_scope_id AND obs.display_id=s.display_id
+        AND obs.device_id=s.device_id
       WHERE s.effective_scope_type='CENTER' AND s.effective_scope_id=?
         AND d.scope_type='CENTER' AND d.scope_id=? AND d.runtime_type='PINORIA_HOUSE'
         AND s.status='ACTIVE' AND s.expires_at>? AND dv.status='ACTIVE' AND dv.center_id=?
@@ -37,11 +44,36 @@ export async function dispatchDisplayPlatformTransport(
     `).bind(centerId,centerId,nowIso,centerId).all<{
       sessionId:string;deviceId:string;displayId:string;lastSeenAt:string;
       expiresAt:string;definitionVersion:number;runtimeType:string;
+      observationBuildDigest:string|null;observationConfigSource:"PUBLISHED"|"FALLBACK"|null;
+      observationRevision:number|null;observationAssetStatus:"READY"|"DEGRADED"|"UNKNOWN"|null;
+      observedAt:string|null;
     }>();
-    return {status:200,body:{data:{centerId,deviceSessions:sessions.results.map(row=>({
-      ...row,heartbeatFresh:row.lastSeenAt>=liveSince&&row.lastSeenAt<=nowIso,
-      rendererAcknowledged:false,
-    }))}}};
+    return {status:200,body:{data:{centerId,deviceSessions:sessions.results.map(row=>{
+      // D1 row identity is joined to the exact authenticated Center/session/display/device.
+      // Only strict fresh v1/v2 reports may be displayed; stale facts stay unavailable.
+      const report=row.observedAt && row.observationBuildDigest && row.observationConfigSource &&
+        row.observationRevision!==null && row.observationAssetStatus
+        ? {
+          version:row.observationConfigSource==="FALLBACK"?2:1,
+          sessionId:row.sessionId,displayId:row.displayId,deviceId:row.deviceId,
+          buildDigest:row.observationBuildDigest,appliedConfigRevision:row.observationRevision,
+          assetStatus:row.observationAssetStatus,
+          ...(row.observationConfigSource==="FALLBACK"?{configSource:"FALLBACK"}:{}),
+        }:null;
+      const projected=report && row.observedAt ? projectFreshTvRuntimeObservation(
+        report,{sessionId:row.sessionId,displayId:row.displayId,deviceId:row.deviceId},
+        row.observedAt,row.expiresAt,now.getTime(),
+      ):null;
+      return {
+        sessionId:row.sessionId,deviceId:row.deviceId,displayId:row.displayId,
+        lastSeenAt:row.lastSeenAt,expiresAt:row.expiresAt,
+        definitionVersion:row.definitionVersion,runtimeType:row.runtimeType,
+        heartbeatFresh:row.lastSeenAt>=liveSince&&row.lastSeenAt<=nowIso,
+        rendererAcknowledged:false,
+        observationStatus:projected?"FRESH":row.observedAt?"STALE":"NONE",
+        latestObservation:projected?{...projected,observedAt:row.observedAt,fresh:true}:null,
+      };
+    })}}};
   }
   if(method==="POST"&&path==="tv/devices"){
     const body=objectBody(request.body),metadata=objectOptional(body.metadata);

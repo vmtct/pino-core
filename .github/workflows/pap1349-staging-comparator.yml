@@ -1,0 +1,113 @@
+name: PAP-1349 Staging Comparator Center Bootstrap
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Exact approval token for staging-only e2e-comparator Center
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pap1349-staging-comparator-center
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    if: >-
+      github.repository == 'vmtct/pino-core' &&
+      github.actor == 'vmtct' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'PAP1349_STAGING_E2E_COMPARATOR_ONLY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_SHA: ${{ github.sha }}
+      PINO_APP_ENV: staging
+      PAP1349_ISSUE: PAP-1349
+      PAP1349_CONFIRM: ${{ inputs.confirmation }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PAP1349_STAGING_D1_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Fail closed without exact-current-main and successful trusted push CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$CORE_SHA"
+          git merge-base --is-ancestor "$CORE_SHA" origin/main
+          merged="$(gh api -H 'Accept: application/vnd.github+json' "repos/$GITHUB_REPOSITORY/commits/$CORE_SHA/pulls")"
+          jq -e --arg sha "$CORE_SHA" 'any(.[]; .merged_at != null and .base.ref=="main" and .merge_commit_sha==$sha)' <<<"$merged"
+          ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&status=completed&per_page=50")"
+          jq -e --arg sha "$CORE_SHA" '.workflow_runs | any(.[]; .head_sha==$sha and .head_branch=="main" and .event=="push" and .conclusion=="success" and .status=="completed")' <<<"$ci"
+          node --version
+
+      - name: Install locked runtime dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: PAP-1349 scoped operator and policy tests
+        run: |
+          node --import tsx --test ops/pap1349-comparator-center-staging.node-test.ts
+          node --test scripts/pap1349-comparator-workflow.node-test.mjs
+          npm run types
+
+      - name: Revalidate current main and STAGING D1 identity before any write
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$CORE_SHA"
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          grep -Fq '"database_name": "pino-core-staging"' ops/wrangler.workforce-onboarding-staging.jsonc
+          grep -Fq '"database_id": "a1eb92f1-66b8-4f03-a01b-73dfec1480f4"' ops/wrangler.workforce-onboarding-staging.jsonc
+          ! grep -qiE 'pino-core-prod|production' ops/wrangler.workforce-onboarding-staging.jsonc
+
+      - name: Provision exact synthetic Center with atomic receipt and audit
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$CORE_SHA"
+          if ! result="$(npx tsx ops/pap1349-comparator-center-staging.ts)"; then
+            echo "HOLD: comparator bootstrap failed; reconcile staging D1 before retry" >&2
+            exit 1
+          fi
+          printf '%s\n' "$result" | tail -1 | jq -e --arg sha "$CORE_SHA" '
+            .status=="PASS" and
+            (.transition=="CREATED" or .transition=="EXISTING" or .transition=="REPLAYED") and
+            .centerKey=="e2e-comparator" and
+            .coreSha==$sha and
+            .auditAction=="PLT_PAP1349_STAGING_COMPARATOR_CENTER_BOOTSTRAPPED" and
+            (.centerId|test("^[0-9a-fA-F-]{36}$"))
+          ' > pap1349-receipt.json
+          {
+            echo "PAP-1349 STAGING CENTER BOOTSTRAP PASS"
+            echo "Source: $CORE_SHA"
+            echo "Workflow: $GITHUB_RUN_ID"
+            echo "Center key: e2e-comparator"
+            echo "No Production mutation or Worker deployment."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pap1349-staging-comparator-receipt
+          path: pap1349-receipt.json
+          if-no-files-found: ignore
+          retention-days: 21
