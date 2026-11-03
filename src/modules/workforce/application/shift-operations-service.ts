@@ -1,3 +1,5 @@
+// PAP-1202: canonical Operating Cycle read fence; business semantics unchanged.
+import { GLOBAL_WEEK_REGISTRATION_OPEN_SQL } from "../../operating-cycle/application/global-week-registration-contract";
 import { StaffCenterAssignmentReader } from "../../access-control/application/staff-center-assignment";
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
@@ -356,7 +358,7 @@ export class WorkforceShiftOperationsService {
     const at = this.now();
     const id = createCanonicalId<"availability_submission">(this.clock().valueOf());
     try {
-      const result = await this.db.prepare(`INSERT INTO workforce_availability_submissions(id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at) SELECT ?,?,?,?,'DRAFT',1,?,NULL,?,? WHERE EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?) AND NOT EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND registration_locked=1)`)
+      const result = await this.db.prepare(`INSERT INTO workforce_availability_submissions(id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at) SELECT ?,?,?,?,'DRAFT',1,?,NULL,?,? WHERE EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?) AND ${GLOBAL_WEEK_REGISTRATION_OPEN_SQL}`)
         .bind(id, staffId, centerId, termWeekId, id, at, at,centerId,termWeekId,gate.controlVersion,termWeekId).run();
       if (Number(result.meta.changes ?? 0) !== 1) {
         const raced = await this.findSubmission(staffId, termWeekId, centerId);
@@ -397,7 +399,7 @@ export class WorkforceShiftOperationsService {
     const nextVersion = expectedVersion + 1;
     const mutationId = createCanonicalId<"workforce_mutation">();
     const statements: D1PreparedStatement[] = [
-      this.db.prepare(`UPDATE workforce_availability_submissions SET version=?,last_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=? AND NOT EXISTS(SELECT 1 FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_type='availability_submission' AND subject_id=? AND outcome='succeeded') AND EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?) AND NOT EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND registration_locked=1)`).bind(nextVersion, mutationId, at, submissionId, staffId, expectedVersion, submissionId,centerId,submission.term_week_id,gate.controlVersion,submission.term_week_id),
+      this.db.prepare(`UPDATE workforce_availability_submissions SET version=?,last_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=? AND NOT EXISTS(SELECT 1 FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_type='availability_submission' AND subject_id=? AND outcome='succeeded') AND EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?) AND ${GLOBAL_WEEK_REGISTRATION_OPEN_SQL}`).bind(nextVersion, mutationId, at, submissionId, staffId, expectedVersion, submissionId,centerId,submission.term_week_id,gate.controlVersion,submission.term_week_id),
       this.db.prepare(`DELETE FROM workforce_availability_items WHERE submission_id=? AND EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, submissionId, mutationId),
       ...normalized.map((item) => this.db.prepare(`INSERT INTO workforce_availability_items(submission_id,work_date,shift_template_id,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, item.workDate, item.shiftTemplateId, at, submissionId, mutationId)),
     ];
@@ -421,7 +423,7 @@ export class WorkforceShiftOperationsService {
     const gate=await this.requirePolicy("SUBMIT",centerId,staffId,parseCanonicalId<"term-week">(submission.term_week_id));
     const event = createAuditEvent(context, "WORKFORCE_AVAILABILITY_SUBMITTED", "availability_submission", submissionId, { termWeekId: submission.term_week_id, version: nextVersion }, { type: "user", id: principal.userId }, at);
     const results = await new D1AtomicWriter(this.db).commit([
-      this.db.prepare(`UPDATE workforce_availability_submissions SET status='SUBMITTED',version=?,last_mutation_id=?,submitted_at=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=? AND NOT EXISTS(SELECT 1 FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_type='availability_submission' AND subject_id=? AND outcome='succeeded') AND EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?) AND NOT EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND registration_locked=1)`).bind(nextVersion, mutationId, at, at, submissionId, staffId, expectedVersion, submissionId,centerId,submission.term_week_id,gate.controlVersion,submission.term_week_id),
+      this.db.prepare(`UPDATE workforce_availability_submissions SET status='SUBMITTED',version=?,last_mutation_id=?,submitted_at=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=? AND NOT EXISTS(SELECT 1 FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_type='availability_submission' AND subject_id=? AND outcome='succeeded') AND EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?) AND ${GLOBAL_WEEK_REGISTRATION_OPEN_SQL}`).bind(nextVersion, mutationId, at, at, submissionId, staffId, expectedVersion, submissionId,centerId,submission.term_week_id,gate.controlVersion,submission.term_week_id),
       prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND status='SUBMITTED' AND last_mutation_id=?)`, [submissionId, mutationId]),
     ]);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) stale();
@@ -801,7 +803,7 @@ function conditionalAssignmentReceipt(db: D1Database, scope: string, replay: Wor
 function planningWeekControlGuard(centerId: CenterId, termWeekId: TermWeekId, decision: WorkforceWindowDecision): { sql: string; args: unknown[] } {
   const version = decision.controlVersion;
   return {
-    sql: "NOT EXISTS(SELECT 1 FROM workforce_global_week_controls WHERE term_week_id=? AND registration_locked=1) AND ((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",
+    sql:`${GLOBAL_WEEK_REGISTRATION_OPEN_SQL} AND ((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))`,
     args: [termWeekId, version, centerId, termWeekId, centerId, termWeekId, version],
   };
 }

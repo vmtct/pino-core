@@ -1,3 +1,5 @@
+// PAP-1202: canonical Operating Cycle read fence; business semantics unchanged.
+import { GLOBAL_WEEK_REGISTRATION_CONTROL_OPEN_SQL } from "../../operating-cycle/application/global-week-registration-contract";
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -9,7 +11,7 @@ import type { CenterId } from "../../center/domain/center";
 import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import type { PolicyResolver } from "../../policy-center/application/policy-resolver";
 import type { WorkforceCommandReplay } from "./shift-operations-service";
-import { GlobalTermWeekRegistrationLockService } from "./global-termweek-registration-lock-service";
+import { GlobalTermWeekRegistrationLockService } from "../../operating-cycle/application/global-termweek-registration-lock-service";
 
 export type WorkforceWindowKind = "AVAILABILITY" | "PLANNING";
 export type WorkforceWindowState = "OPEN" | "LOCKED";
@@ -173,7 +175,7 @@ export class WorkforceWeekControlService {
       SELECT wc.term_week_id FROM workforce_week_controls wc
       WHERE wc.center_id=? AND wc.plan_created_at IS NOT NULL AND wc.availability_registration_open=1
         AND COALESCE(wc.availability_override,'')<>'FORCE_LOCKED'
-        AND NOT EXISTS(SELECT 1 FROM workforce_global_week_controls g WHERE g.term_week_id=wc.term_week_id AND g.registration_locked=1)
+        AND ${GLOBAL_WEEK_REGISTRATION_CONTROL_OPEN_SQL}
       ORDER BY term_week_id
     `).bind(centerId).all<{term_week_id:string}>();
     return rows.results.map((row) => row.term_week_id as TermWeekId);
