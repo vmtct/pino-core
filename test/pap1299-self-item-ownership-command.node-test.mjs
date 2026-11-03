@@ -18,6 +18,9 @@ function fixture(){
     "CREATE TABLE pinoria_selfs(id TEXT PRIMARY KEY,person_id TEXT,status TEXT,version INTEGER,updated_at TEXT)",
     "CREATE TABLE pinoria_items(id TEXT PRIMARY KEY,item_type TEXT,status TEXT)",
     "CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT)",
+    "CREATE TABLE pinoria_self_loadouts(self_id TEXT PRIMARY KEY,version INTEGER,last_command_key_hash TEXT,updated_at TEXT,updated_by_user_id TEXT)",
+    "CREATE TABLE pinoria_self_loadout_slots(self_id TEXT,item_id TEXT,slot TEXT,loadout_version INTEGER,PRIMARY KEY(self_id,slot),UNIQUE(self_id,item_id))",
+    "CREATE TABLE pinoria_self_loadout_events(id TEXT PRIMARY KEY,self_id TEXT,version INTEGER,action TEXT,before_slots_json TEXT,after_slots_json TEXT,actor_user_id TEXT,reason TEXT,request_id TEXT,created_at TEXT)",
     "CREATE TABLE person_student_profile_links(student_profile_id TEXT,person_id TEXT)",
     "CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT)",
     "CREATE TABLE person_staff_member_links(staff_member_id TEXT,person_id TEXT)",
@@ -114,14 +117,14 @@ describe("PAP-1299 Core Self–Item Grant/Revoke atomic writer",()=>{
       assert.deepEqual(counts(),before);
     }finally{db.close()}
   });
-  it("S5 canonical loadout table fails revoke closed until atomic unequip writer",async()=>{
+  it("does not globally block S4 revoke when canonical Loadout has no slot for the Item",async()=>{
     const {db,call,counts}=fixture();try{
-      await call("GRANT");db.exec("CREATE TABLE pinoria_self_loadout_slots(id TEXT PRIMARY KEY)");
-      await assert.rejects(call("REVOKE",4,2,mkEvidence("2","2")),x=>x.httpStatus===409);
-      assert.deepEqual(Object.values(counts()),[1,1,1,1]);
+      await call("GRANT");
+      const revoked=await call("REVOKE",4,2,mkEvidence("2","2"));
+      assert.equal(revoked.status,"REVOKED");
+      assert.deepEqual(Object.values(counts()),[1,2,2,2]);
     }finally{db.close()}
-  });
-  it("trigger failure rolls back receipt, Self version, owner and audit together",async()=>{
+  });  it("trigger failure rolls back receipt, Self version, owner and audit together",async()=>{
     const {db,call,counts}=fixture();try{
       db.exec("CREATE TRIGGER pap1299_test_fail BEFORE INSERT ON pinoria_self_item_ownership_events BEGIN SELECT RAISE(ABORT,'INJECT_EVENT_FAILURE');END;");
       await assert.rejects(call("GRANT"),/INJECT_EVENT_FAILURE/);

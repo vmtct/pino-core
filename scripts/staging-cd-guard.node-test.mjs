@@ -730,3 +730,25 @@ test("PAP-1330 denies byte-drift, renamed migration or unapplied Self 0162",()=>
  assert.throws(()=>run(renamed,osApplied),/requires explicit migration admission/);
  assert.throws(()=>run(osSources,Object.keys(files)),/requires explicit migration admission/);
 });
+
+
+// PAP-1354 — exact real-clone-rehearsed 0164 admission ONLY following 0163.
+const selfLoadout0164 = "0164_pinoria_self_item_loadout.sql";
+const selfLoadout0164Sql = readFileSync(new URL("../migrations/" + selfLoadout0164, import.meta.url), "utf8");
+const selfLoadout0163Prior = {"0163_open_studio_walkin_e_pass_evidence.sql": "CREATE TABLE predecessor_0163(id TEXT);"};
+test("PAP-1354 admits only exact 0164 after actual Staging 0163 ledger", () => {
+  const result=run({...selfLoadout0163Prior,[selfLoadout0164]:selfLoadout0164Sql},Object.keys(selfLoadout0163Prior));
+  assert.equal(result.result,"PASS");
+  assert.deepEqual(result.pending,[selfLoadout0164]);
+});
+test("PAP-1354 denies even one-character drift of 0164 migration", () => {
+  assert.throws(()=>run({...selfLoadout0163Prior,[selfLoadout0164]:selfLoadout0164Sql+"\n-- unsigned"},Object.keys(selfLoadout0163Prior)),/requires explicit migration admission/);
+});
+test("PAP-1354 rejects 0164 without 0163 actually in ledger", () => {
+  const old={"0162_pinoria_self_item_ownership.sql":"CREATE TABLE predecessor_0162(id TEXT);"};
+  assert.throws(()=>run({...old,[selfLoadout0164]:selfLoadout0164Sql},Object.keys(old)),/requires explicit migration admission/);
+});
+test("PAP-1354 exact 0164 admission never authorizes a second destructive migration", () => {
+  const next={...selfLoadout0163Prior,[selfLoadout0164]:selfLoadout0164Sql,"0165_rogue.sql":"DROP TABLE pinoria_selfs;"};
+  assert.throws(()=>run(next,Object.keys(selfLoadout0163Prior)),/requires explicit migration admission/);
+});
