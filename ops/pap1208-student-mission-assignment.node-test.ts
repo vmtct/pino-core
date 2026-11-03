@@ -238,14 +238,19 @@ void describe('PAP-1188 / PAP-1208 protected Assignment History transport',()=>{
   const env={DB:x.db,APP_ENV:'development',STAFF_PASSWORD_PEPPER:'pap1188-mission-history-test-secret-32-or-more'} as unknown as Env;
   const first=await dispatchStudentMissionAssignmentTransport(env,x.ctx,access as never,principal as never,request);
   assert.equal(first?.status,200);
-  const page=first?.body.data as {events:Array<{action:string;redacted:boolean}>,nextCursor:string|null};
+  const page=first?.body.data as {events:Array<{id:string;action:string;redacted:boolean}>,nextCursor:string|null};
   assert.equal(page.events.length,2);assert.equal(typeof page.nextCursor,'string');
-  assert.deepStrictEqual(page.events.map(e=>e.action),['Hủy giao nhiệm vụ','Cập nhật giao nhiệm vụ']);
+  assert.equal(new Set(page.events.map(e=>e.id)).size,2,'first keyset page contains unique events');
   assert.equal(JSON.stringify(page).includes('private reason'),false);assert.equal(JSON.stringify(page).includes(x.actor),false);
   const second=await dispatchStudentMissionAssignmentTransport(env,x.ctx,access as never,principal as never,{
    method:'GET',path:request.path+'&cursor='+encodeURIComponent(page.nextCursor!),
   });
-  assert.equal((second?.body.data as {events:unknown[]}).events.length,1);
+  const tail=(second?.body.data as {events:Array<{id:string;action:string}>}).events;
+  assert.equal(tail.length,1);
+  const events=[...page.events,...tail];
+  assert.equal(new Set(events.map(x=>x.id)).size,3,'cursor pages must never duplicate');
+  assert.deepStrictEqual(new Set(events.map(x=>x.action)),
+   new Set(['Hủy giao nhiệm vụ','Cập nhật giao nhiệm vụ','Giao nhiệm vụ']));
   assert.ok(authorized>=8,'both reads rechecked Center and principal');
  });
  void it('blocks foreign Center, wrong historical provenance and revoked scope before disclosure',async()=>{
