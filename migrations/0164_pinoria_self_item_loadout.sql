@@ -110,7 +110,7 @@ CREATE TRIGGER pinoria_self_loadout_slots_delete_guard
 BEFORE DELETE ON pinoria_self_loadout_slots
 WHEN NOT EXISTS(
   SELECT 1 FROM pinoria_self_loadouts l
-  WHERE l.self_id=OLD.self_id AND l.version=OLD.loadout_version+1
+  WHERE l.self_id=OLD.self_id AND l.version>OLD.loadout_version
     AND (
       EXISTS(SELECT 1 FROM pinoria_self_loadout_command_receipts r
         WHERE r.self_id=l.self_id AND r.command_scope='SAVE_SLOTS'

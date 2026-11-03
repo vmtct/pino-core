@@ -16,7 +16,7 @@ assert migration.name == "0164_pinoria_self_item_loadout.sql", "wrong migration 
 assert source != migration
 sql = migration.read_bytes()
 sha = hashlib.sha256(sql).hexdigest()
-assert sha == "e712fed60bb5b36b3685e16b1183f0d3a86557810d620215202bd564745de397", "migration draft bytes changed"
+assert sha == "48ad1c2600748982024240ad133e9ff7e1bc53c4353754688ef8e071cc0f0310", "migration draft bytes changed"
 
 db = sqlite3.connect(":memory:")
 db.row_factory = sqlite3.Row

@@ -40,7 +40,7 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   // 1,392 schema objects, 3,977 rows preserved, FK 0 -> 0; 10 new triggers.
   // Only this exact SQL hash / actual 0163 predecessor is admitted.
   "0164_pinoria_self_item_loadout.sql": Object.freeze({
-    sha256: "e712fed60bb5b36b3685e16b1183f0d3a86557810d620215202bd564745de397",
+    sha256: "48ad1c2600748982024240ad133e9ff7e1bc53c4353754688ef8e071cc0f0310",
     previousHead: "0163_open_studio_walkin_e_pass_evidence.sql",
   }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on

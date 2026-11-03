@@ -153,7 +153,48 @@ describe("PAP-1354 canonical Self Loadout", () => {
       assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_events").get().n, 2);
     } finally { db.close(); }
   });
-  it("rolls back S4 ownership revoke when the atomic Loadout event fails", async () => {
+  it("preserves surviving slot eligibility through Revoke then subsequent SaveSlots", async () => {
+    const { db, save, revokeItem, loadout } = fixture();
+    try {
+      await save(slots({ HAIR: id(4), FACE: id(5) }), 0, evidence("b"));
+      const revoke = await revokeItem(4, 1, evidence("c"));
+      assert.equal(revoke.loadoutVersion, 2);
+      const stored = await loadout.read(id(2), id(10));
+      assert.equal(stored.slots.HAIR, null);
+      assert.equal(stored.slots.FACE.itemId, id(5));
+      assert.equal(stored.version, 2);
+      const resaved = await save(slots({ FACE: id(5) }), 2, evidence("d"));
+      assert.equal(resaved.version, 3);
+      assert.equal(resaved.slots.FACE.itemId, id(5));
+    } finally { db.close(); }
+  });
+  it("retains direct-delete protection for surviving slot after partial Revoke", async () => {
+    const { db, save, revokeItem } = fixture();
+    try {
+      await save(slots({ HAIR: id(4), FACE: id(5) }), 0, evidence("e"));
+      await revokeItem(4, 1, evidence("f"));
+      assert.throws(
+        () => db.prepare("DELETE FROM pinoria_self_loadout_slots WHERE self_id=? AND item_id=?").run(id(2), id(5)),
+        /PINORIA_SELF_LOADOUT_SLOT_DELETE_GUARD/,
+      );
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM pinoria_self_loadout_slots WHERE self_id=?").get(id(2)).n, 1);
+    } finally { db.close(); }
+  });
+  it("atomically revokes successive equipped Items while their untouched slot versions lag", async () => {
+    const { db, save, revokeItem, loadout } = fixture();
+    try {
+      await save(slots({ HAIR: id(4), FACE: id(5) }), 0, evidence("21"));
+      await revokeItem(4, 1, evidence("22"));
+      const second = await revokeItem(5, 2, evidence("23"));
+      assert.equal(second.status, "REVOKED");
+      assert.equal(second.loadoutVersion, 3);
+      const loaded = await loadout.read(id(2), id(10));
+      assert.equal(loaded.version, 3);
+      assert.equal(loaded.slots.HAIR, null);
+      assert.equal(loaded.slots.FACE, null);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_ownership WHERE status='REVOKED'").get().n, 2);
+    } finally { db.close(); }
+  });  it("rolls back S4 ownership revoke when the atomic Loadout event fails", async () => {
     const { db, save, revokeItem } = fixture();
     try {
       await save(slots({ HAIR: id(4) }), 0, evidence("8"));
