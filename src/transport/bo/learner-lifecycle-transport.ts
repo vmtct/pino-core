@@ -148,8 +148,10 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
   if(method==="GET"&&path==="subscriptions"){
-    await authorize(access,principal,"membership.subscription.view",{});
+    // Authorization follows the Center-scoped result set. Requiring an empty
+    // resource here erroneously forces GLOBAL access for every Manager.
     const centerIds=await learnerReadCenterIds(access,principal,body.centerId===undefined?undefined:id<"center">(body.centerId));
+    await requireScopedFeatureCenters(access,principal,"membership.subscription.view",centerIds);
     const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
     if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))invalid("Subscription lifecycle filter is invalid");
     const pathProgramId=body.pathProgramId===undefined?undefined:id<"path_program">(body.pathProgramId);
