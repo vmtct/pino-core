@@ -712,3 +712,21 @@ test("PAP-1326 after mode cannot claim 0162 before ledger receipt",()=>{
   assert.throws(()=>run(pap1326Sources,pap1326Applied,"after"),/not all migrations applied/);
   assert.equal(run(pap1326Sources,[...pap1326Applied,pap1326Name],"after").result,"PASS");
 });
+
+// PAP-1330: a separate 0162 Pinoria Self predecessor must be in the actual
+// Staging ledger; Open Studio 0163 may never piggyback on a reserved ordinal.
+const osEvidenceName="0163_open_studio_walkin_e_pass_evidence.sql";
+const osEvidenceSql=readFileSync(new URL("../migrations/"+osEvidenceName,import.meta.url),"utf8");
+const osPredecessor="0162_pinoria_self_item_ownership.sql";
+const osSources={...files,[osPredecessor]:"CREATE TABLE pinoria_self_test(id TEXT PRIMARY KEY);",[osEvidenceName]:osEvidenceSql};
+const osApplied=[...Object.keys(files),osPredecessor];
+test("PAP-1330 admits exact 0163 Open Studio evidence only after applied Self 0162",()=>{
+ assert.deepEqual(run(osSources,osApplied).pending,[osEvidenceName]);
+ assert.equal(run(osSources,[...osApplied,osEvidenceName],"after").result,"PASS");
+});
+test("PAP-1330 denies byte-drift, renamed migration or unapplied Self 0162",()=>{
+ assert.throws(()=>run({...osSources,[osEvidenceName]:osEvidenceSql+"\n-- drift"},osApplied),/requires explicit migration admission/);
+ const renamed={...files,[osPredecessor]:osSources[osPredecessor],"0163_renamed.sql":osEvidenceSql};
+ assert.throws(()=>run(renamed,osApplied),/requires explicit migration admission/);
+ assert.throws(()=>run(osSources,Object.keys(files)),/requires explicit migration admission/);
+});
