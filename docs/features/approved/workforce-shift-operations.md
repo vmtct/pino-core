@@ -147,3 +147,27 @@ Availability Window and **Mở đăng ký ca** remain valid surface/operator con
 ## Founder amendment ? 2026-10-26
 
 The approved [PAP-901 global week and Center Shift Plan amendment](../../handoffs/PAP-901-global-weeks-local.md) supersedes conflicting Center-only time and progressive availability mutation assumptions for this bounded backend slice. Existing CENTER Delivery semantics remain unchanged.
+
+## GLOBAL template amendment — Founder 2026-11-03, PAP-1064 / PAP-1235 / PAP-1198
+
+ADR 0042 supersedes Center-only template scope and BO template management above.
+F1: Workforce owns the same UUID/table; explicit GLOBAL has null Center, CENTER
+requires a canonical Center. No fake Center or copies. F2: HO active Founder plus
+existing GLOBAL action permission; BO ACTIVE GLOBAL union own Center reads only,
+server-denied template mutations; no cross-Center assignment authority. F3: scope,
+Center and creation identity immutable; ACTIVE/INACTIVE, no destructive deletion;
+referenced bounds protected for all assignment and availability history. F4:
+Founder policy B forbids matching GLOBAL/CENTER codes including INACTIVE and code
+edits, enforced by serialized SQL INSERT/UPDATE guards and global unique index;
+different Centers retain their independent code namespaces. Existing exact trimmed
+case-sensitive semantics, CAS and idempotency/replay remain. F5: atomic actor audit,
+subject-specific HO history (latest 100) and true usage counts. F6: scope/uniqueness/
+history are invariants, metadata and status edits are operational decisions, no
+new policy hierarchy. F7: malformed scope/Center 400, authorization 403, missing
+Center 404, duplicate/stale/referenced-time/replay conflict 409. Never return a
+successful mutation before durable state, receipt and audit commit.
+
+Migration 0163 preserves original IDs/columns and all child facts with exact-copy
+and FK assertions. Core/HO/BO consumers change together; assignment visibility and
+publish semantics are unchanged. No new template management in TOS. Source/CI is
+separate from merge, Staging rehearsal/deployment/E2E and manual Production release.

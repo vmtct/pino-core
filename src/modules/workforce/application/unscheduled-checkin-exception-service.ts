@@ -208,7 +208,7 @@ export class WorkforceUnscheduledCheckInExceptionService {
   }
 
   private async resolveTemplate(centerId:CenterId,localTime:string):Promise<TemplateRow>{
-    const rows=await this.db.prepare(`SELECT id,start_local_time,end_local_time FROM workforce_shift_templates WHERE center_id=? AND status='ACTIVE' AND start_local_time<=? AND end_local_time>? ORDER BY start_local_time,end_local_time,id`).bind(centerId,localTime,localTime).all<TemplateRow>();
+    const rows=await this.db.prepare(`SELECT id,start_local_time,end_local_time FROM workforce_shift_templates WHERE (scope_type='GLOBAL' OR center_id=?) AND status='ACTIVE' AND start_local_time<=? AND end_local_time>? ORDER BY start_local_time,end_local_time,id`).bind(centerId,localTime,localTime).all<TemplateRow>();
     if(rows.results.length!==1)templateUnavailable();
     return rows.results[0]!;
   }
