@@ -442,6 +442,13 @@ describe("PAP-1424 / PLT-BILL-HO — ownership of Subscription Bill void",()=>{
     expect(response.status).toBe(403);
     expect((await billing.billSummary(sale.bill.bill.id)).bill.voidedAt).toBeNull();
     expect(await auditCount("billing.bill_voided",sale.bill.bill.id)).toBe(before);
+    // A currently authorized Founder can use the existing Core command until the HO BFF is wired.
+    const granted=await executeBoAccessAsPrincipal(env,{
+      method:"POST",path:`billing/bills/${sale.bill.bill.id}/void`,body:{expectedVersion:sale.bill.bill.version,reason:"Founder approved void"},
+    },founder);
+    expect(granted.status).toBe(200);
+    expect((await billing.billSummary(sale.bill.bill.id)).paymentState).toBe("VOID");
+    expect(await auditCount("billing.bill_voided",sale.bill.bill.id)).toBe(before+1);
   });
 });
 
