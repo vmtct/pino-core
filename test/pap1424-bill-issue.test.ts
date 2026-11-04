@@ -109,6 +109,35 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
      expect(item).toMatchObject({quantity:1,unitPriceMinor:price,discountAmountMinor:100000});
    }
    expect(first.bill.netAmountMinor).toBe(2*(price-100000)-10000);
+   // Newly issued Subscription Bills are read-only in BO: Finance/VOID ownership
+   // is NOT inherited from billing.manage, even when Manager owns this Center.
+   const seen:Array<{permission:string;centerId:string|undefined}>=[];
+   const access={
+     authorizeSurfaceEntry:async()=>{},
+     authorize:(_p:AccessPrincipal,permission:string,scope:{centerId?:string})=>{
+       seen.push({permission,centerId:scope.centerId});return Promise.resolve();
+     },
+   } as unknown as AccessService;
+   const principal={userId:actor} as AccessPrincipal;
+   const readable=await dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
+     method:"GET",path:`billing/bills/${first.bill.bill.id}`,
+   });
+   expect(readable?.status).toBe(200);
+   expect(seen.some(row=>row.permission==="billing.view"&&row.centerId===center)).toBe(true);
+   await expect(dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
+     method:"POST",path:`billing/bills/${first.bill.bill.id}/transactions`,
+     idempotencyKey:"payment-not-approved",body:{transactionKind:"PAYMENT",amountMinor:1000,
+       occurredAt:stamp,method:"CASH"},
+   })).rejects.toMatchObject({code:ErrorCode.AccessSurfaceDenied});
+   await expect(dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
+     method:"POST",path:`billing/bills/${first.bill.bill.id}/void`,
+     body:{expectedVersion:first.bill.bill.version,reason:"Must be HO"},
+   })).rejects.toMatchObject({code:ErrorCode.AccessSurfaceDenied});
+   expect(seen.filter(row=>row.permission==="billing.manage").every(row=>row.centerId===center)).toBe(true);
+   expect((await db.prepare("SELECT COUNT(*) n FROM payment_transactions WHERE bill_id=?")
+     .bind(first.bill.bill.id).first<{n:number}>())?.n).toBe(0);
+   expect((await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE subject_id=? AND action='billing.bill_voided'")
+     .bind(first.bill.bill.id).first<{n:number}>())?.n).toBe(0);
    const again=await issuer.issue(context(),input(draft.id,ready.version,"d"));
    expect(again.bill.bill.id).toBe(first.bill.bill.id);
    expect((await db.prepare("SELECT COUNT(*) n FROM bill_items WHERE bill_id=?")
