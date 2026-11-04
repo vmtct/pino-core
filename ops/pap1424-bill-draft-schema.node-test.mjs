@@ -22,12 +22,14 @@ function fixture(){
  "CREATE TABLE student_profiles(id TEXT PRIMARY KEY)",
  "CREATE TABLE product_plans(id TEXT PRIMARY KEY)",
  "CREATE TABLE subscriptions(id TEXT PRIMARY KEY, student_profile_id TEXT, product_plan_id TEXT)",
+ "CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT NOT NULL)",
  "CREATE TABLE bills(id TEXT PRIMARY KEY,payer_parent_user_id TEXT,currency TEXT,bill_discount_minor INTEGER,due_on TEXT,voided_at TEXT)",
  "CREATE TABLE bill_items(id TEXT PRIMARY KEY,bill_id TEXT,subscription_id TEXT UNIQUE,student_profile_id TEXT,product_plan_id TEXT,quantity INTEGER,unit_price_minor INTEGER,discount_amount_minor INTEGER,description_snapshot TEXT)"
  ].join(";\n")+";");
  db.exec(sql);
  for(const [table,k] of [["centers",center],["parent_users",parent],["parent_users",other],["access_users",actor],["student_profiles",student],["product_plans",plan]])prepare(db,"INSERT INTO "+table+"(id) VALUES(?)",k);
  prepare(db,"INSERT INTO subscriptions(id,student_profile_id,product_plan_id) VALUES(?,?,?)",sub,student,plan);
+ prepare(db,"INSERT INTO student_center_affiliations(student_profile_id,center_id) VALUES(?,?)",student,center);
  return db;
 }
 function createDraft(db,k=draft,who=parent,key="a".repeat(64)){
@@ -72,6 +74,23 @@ test("Draft permits line corrections but blocks deletion, payer switch and prema
  assert.throws(()=>addItem(db),/UNIQUE/);
  prepare(db,"DELETE FROM bill_draft_items WHERE id=?",item);
  assert.equal(db.prepare("SELECT count(*) n FROM bill_draft_items").get().n,0);
+ db.close();
+});
+test("Draft items fail closed on incorrect Center and Issue detects Center transfer",()=>{
+ const db=fixture();createDraft(db);
+ prepare(db,"UPDATE student_center_affiliations SET center_id=? WHERE student_profile_id=?",id(20),student);
+ assert.throws(()=>addItem(db),/BILL_DRAFT_ITEM_CENTER_MISMATCH/);
+ prepare(db,"UPDATE student_center_affiliations SET center_id=? WHERE student_profile_id=?",center,student);
+ addItem(db);
+ prepare(db,"INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,due_on,voided_at) VALUES(?,?,'VND',0,'2026-11-10',NULL)",bill,parent);
+ prepare(db,"INSERT INTO bill_items(id,bill_id,subscription_id,student_profile_id,product_plan_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot) VALUES(?,?,?,?,?,1,?,?,?)",
+   id(11),bill,sub,student,plan,3900000,100000,"12 weeks Art");
+ prepare(db,"UPDATE student_center_affiliations SET center_id=? WHERE student_profile_id=?",id(20),student);
+ assert.throws(()=>issueDraft(db),/BILL_DRAFT_ISSUE_CENTER_MISMATCH/);
+ assert.equal(db.prepare("SELECT status FROM bill_drafts WHERE id=?").get(draft).status,"DRAFT");
+ prepare(db,"UPDATE student_center_affiliations SET center_id=? WHERE student_profile_id=?",center,student);
+ issueDraft(db);
+ assert.equal(db.prepare("SELECT status FROM bill_drafts WHERE id=?").get(draft).status,"ISSUED");
  db.close();
 });
 test("Issue requires exact immutable Bill/items; issued Draft cannot be edited or removed",()=>{
