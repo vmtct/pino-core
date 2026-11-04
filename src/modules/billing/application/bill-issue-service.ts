@@ -56,7 +56,8 @@ export class BillIssueService {
      this.db.prepare("INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,due_on,"+
        "campaign_reference,created_at,updated_at,version) "+
        "SELECT ?,d.payer_parent_user_id,d.currency,d.bill_discount_minor,d.due_on,NULL,?,?,1 "+
-       "FROM bill_drafts d WHERE d.id=? AND d.center_id=? AND d.status='DRAFT' AND d.version=?")
+       "FROM bill_drafts d WHERE d.id=? AND d.center_id=? AND d.status='DRAFT' AND d.version=? "+
+       "AND EXISTS (SELECT 1 FROM centers c WHERE c.id=d.center_id AND c.status='active')")
        .bind(billId,at,at,input.draftId,input.centerId,input.expectedVersion),
      ...draft.items.map(item=>this.db.prepare(
        "INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,"+
