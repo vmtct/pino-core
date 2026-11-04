@@ -89,6 +89,15 @@ BEGIN
   );
  SELECT RAISE(ABORT,'BILL_DRAFT_ISSUE_EMPTY')
   WHERE NOT EXISTS(SELECT 1 FROM bill_draft_items WHERE bill_draft_id=OLD.id);
+ SELECT RAISE(ABORT,'BILL_DRAFT_ISSUE_CENTER_MISMATCH')
+  WHERE EXISTS(
+    SELECT 1 FROM bill_draft_items di
+    WHERE di.bill_draft_id=OLD.id
+      AND NOT EXISTS(
+        SELECT 1 FROM student_center_affiliations sca
+        WHERE sca.student_profile_id=di.student_profile_id AND sca.center_id=OLD.center_id
+      )
+  );
  SELECT RAISE(ABORT,'BILL_DRAFT_ISSUE_TOTAL_INVALID')
   WHERE NEW.bill_discount_minor >= (
    SELECT COALESCE(SUM(quantity*unit_price_minor-discount_amount_minor),0)
@@ -127,6 +136,12 @@ BEGIN
   );
  SELECT RAISE(ABORT,'BILL_DRAFT_ITEM_ALREADY_BILLED')
   WHERE EXISTS(SELECT 1 FROM bill_items bi WHERE bi.subscription_id=NEW.subscription_id);
+ SELECT RAISE(ABORT,'BILL_DRAFT_ITEM_CENTER_MISMATCH')
+  WHERE NOT EXISTS(
+    SELECT 1 FROM bill_drafts d
+    JOIN student_center_affiliations sca ON sca.student_profile_id=NEW.student_profile_id
+    WHERE d.id=NEW.bill_draft_id AND sca.center_id=d.center_id
+  );
 END;
 CREATE TRIGGER bill_draft_item_update_guard BEFORE UPDATE ON bill_draft_items
 WHEN (SELECT status FROM bill_drafts WHERE id=OLD.bill_draft_id)<>'DRAFT'
