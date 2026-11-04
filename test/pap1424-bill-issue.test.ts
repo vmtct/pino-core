@@ -18,8 +18,8 @@ const drafts=new BillDraftService(db,clock),issuer=new BillIssueService(db,clock
 const actor=createCanonicalId<"access_user">(),center=createCanonicalId<"center">(),
  payer=createCanonicalId<"parent_user">();
 const hash=(x:string)=>x.charCodeAt(0).toString(16).padStart(2,"0").repeat(32);
-let planId:string,price:number,pathId:CanonicalId<"path_program">;
-let subIds:Array<CanonicalId<"subscription">>=[];
+let price:number,pathId:CanonicalId<"path_program">;
+const subIds:Array<CanonicalId<"subscription">>=[];
 beforeAll(async()=>{
  await db.batch([
    db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)")
@@ -36,7 +36,7 @@ beforeAll(async()=>{
    "SELECT id,list_price_minor FROM product_plans WHERE cadence=2 AND term_weeks=12 AND enabled=1"
  ).first<{id:string;list_price_minor:number}>();
  if(!plan)throw Error("Missing enabled 12-week Plan fixture");
- planId=plan.id;price=plan.list_price_minor;
+ price=plan.list_price_minor;
  const students=new StudentProfileService(db,clock);
  for(let i=0;i<4;i++){
    const student=(await students.create(context(),{
