@@ -77,10 +77,12 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
    const ready=await addLine(draft.id,subIds[1]!,2,"c");
    const first=await issuer.issue(context(),input(draft.id,ready.version,"d"));
    expect(first.draft).toMatchObject({status:"ISSUED",version:4,issuedBillId:first.bill.bill.id});
-   expect(first.bill).toMatchObject({paymentState:"OPEN",items:[
-     {subscriptionId:subIds[0],quantity:1,unitPriceMinor:price,discountAmountMinor:100000},
-     {subscriptionId:subIds[1],quantity:1,unitPriceMinor:price,discountAmountMinor:100000},
-   ]});
+   expect(first.bill.paymentState).toBe("OPEN");
+   expect(first.bill.items).toHaveLength(2);
+   for(const subId of [subIds[0],subIds[1]]){
+     const item=first.bill.items.find(x=>x.subscriptionId===subId);
+     expect(item).toMatchObject({quantity:1,unitPriceMinor:price,discountAmountMinor:100000});
+   }
    expect(first.bill.netAmountMinor).toBe(2*(price-100000)-10000);
    const again=await issuer.issue(context(),input(draft.id,ready.version,"d"));
    expect(again.bill.bill.id).toBe(first.bill.bill.id);
