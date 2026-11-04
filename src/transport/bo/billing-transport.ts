@@ -96,6 +96,18 @@ export async function dispatchBillingTransport(
       actorUserId:principal.userId,
     }));
   }
+  // PAP-1424: only an authorized Center Manager may inspect Issue eligibility.
+  // No Issue/payment mutation is reachable from this read-only route.
+  const draftPreview=/^billing\/bill-drafts\/([0-9a-f-]{36})\/issue-preview$/.exec(path);
+  if(method==="GET"&&draftPreview){
+    const draftId=id<"bill_draft">(draftPreview[1]!);
+    const owner=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!owner)notFound();
+    const centerId=id<"center">(owner.center_id);
+    await access.authorize(principal,"billing.manage",{centerId});
+    return ok(await drafts.preflightIssue(draftId,centerId));
+  }
   const draftItem=/^billing\/bill-drafts\/([0-9a-f-]{36})$/.exec(path);
   if(draftItem&&(method==="GET"||method==="PATCH")){
     const draftId=id<"bill_draft">(draftItem[1]!);
