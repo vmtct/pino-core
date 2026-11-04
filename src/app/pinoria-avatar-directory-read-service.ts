@@ -52,11 +52,12 @@ export class PinoriaAvatarDirectoryReadService {
   constructor(private readonly db: D1Database, private readonly secret: string, private readonly environment: string) {}
 
   async page(input: AvatarDirectoryQuery, actorUserId: string, centerId: string | null = null): Promise<AvatarDirectoryPage> {
-    // Until the S4/S5 owned-item and slot writer exists, no legacy Character or
-    // Variant loadout may establish Self READY. Keep counts nullable and state truthful.
+    // PAP-1467 / Epic PAP-1097 (PNR-WARD): project only the persisted S5
+    // canonical Loadout, never legacy Character/Variant or invented Items.
+    // One grouped read avoids unbounded per-Directory-row database round trips.
     // CENTER uses only active Staff CENTER access-role binding / explicit Learner affiliation.
     // Project each eligible role BEFORE Person deduplication to avoid cross-Center role leaks.
-    const binding = JSON.stringify(["self-directory-v9-scope", this.environment, actorUserId, centerId, input.q, input.subjectType, input.avatarStatus, input.subjectStatus]);
+    const binding = JSON.stringify(["self-directory-v10-scope", this.environment, actorUserId, centerId, input.q, input.subjectType, input.avatarStatus, input.subjectStatus]);
     const position = input.cursor ? await this.decode(input.cursor, binding) : null;
     const sql = `WITH subjects AS (
  SELECT CASE WHEN l.person_id IS NULL THEN 'STAFF:'||s.id ELSE 'PERSON:'||l.person_id END row_key,
@@ -85,16 +86,25 @@ export class PinoriaAvatarDirectoryReadService {
  FROM subjects GROUP BY row_key
 ), projection AS (
  SELECT p.*, ps.id self_id, ps.status self_status,
- NULL loadout_version, NULL equipped_count,
+ CASE WHEN ps.id IS NULL THEN NULL ELSE coalesce(lo.version,0) END loadout_version,
+ CASE WHEN ps.id IS NULL THEN NULL ELSE coalesce(equipped.equipped_count,0) END equipped_count,
  CASE WHEN p.staff_status IS NOT NULL AND p.learner_status IS NOT NULL AND p.staff_status<>p.learner_status
  THEN 'MIXED' ELSE coalesce(p.staff_status,p.learner_status) END subject_status,
  CASE WHEN p.person_id IS NULL THEN 'IDENTITY_UNLINKED'
  WHEN ps.id IS NULL THEN 'SELF_MISSING'
  WHEN ps.status='ARCHIVED' THEN 'NEEDS_REPAIR'
- ELSE 'NOT_STARTED' END avatar_status,
+ WHEN coalesce(lo.version,0)=0 THEN 'NOT_STARTED'
+ WHEN coalesce(equipped.base_count,0)=3 THEN 'READY'
+ ELSE 'IN_PROGRESS' END avatar_status,
  CASE WHEN p.person_id IS NOT NULL AND person.id IS NULL THEN 1 ELSE 0 END inconsistent
  FROM people p LEFT JOIN persons person ON person.id=p.person_id
  LEFT JOIN pinoria_selfs ps ON ps.person_id=person.id
+ LEFT JOIN pinoria_self_loadouts lo ON lo.self_id=ps.id
+ LEFT JOIN (
+   SELECT self_id, count(*) equipped_count,
+   sum(CASE WHEN slot IN ('HAIR','FACE','OUTFIT') THEN 1 ELSE 0 END) base_count
+   FROM pinoria_self_loadout_slots GROUP BY self_id
+ ) equipped ON equipped.self_id=ps.id
 ) SELECT * FROM projection WHERE (? IS NULL OR row_key>?)
  AND (?='' OR instr(lower(display_name),?)>0)
  AND (?='ALL' OR (?='STAFF' AND staff_id IS NOT NULL) OR (?='LEARNER' AND learner_id IS NOT NULL))
