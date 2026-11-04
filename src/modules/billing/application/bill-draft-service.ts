@@ -287,7 +287,7 @@ function localDateOrNull(x:string|null):string|null {
  if(Number.isNaN(date.valueOf())||date.toISOString().slice(0,10)!==x)fail(ErrorCode.InvalidInput,"Due date is invalid",400);
  return x;
 }
-function validateReplay(v:CreateBillDraftInput):void {
+function validateReplay(v:{idempotencyKeyHash:string;requestFingerprint:string}):void {
  if(!/^[a-f0-9]{64}$/.test(v.idempotencyKeyHash)||!/^[a-f0-9]{64}$/.test(v.requestFingerprint))
    fail(ErrorCode.InvalidInput,"Idempotency proof must be SHA-256",400);
 }
