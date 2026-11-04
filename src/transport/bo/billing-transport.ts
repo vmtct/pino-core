@@ -214,7 +214,17 @@ export async function dispatchBillingTransport(
     }
     if(method==="POST"&&action==="void"){
       await access.authorize(principal,"billing.manage",scope);
-      // Founder-only HO Void; the BO dispatcher must never become a shortcut.
+      // PAP-1424 / PLT-BILL-HO cross-branch parity with Core PR #1981:
+      // BO cannot Void *any* Subscription Bill, including legacy single-Sale
+      // Bills and new multi-line Draft-issued Bills. Founder Void is HO only.
+      const subscriptionBill=await env.DB.prepare(
+        "SELECT 1 ok FROM bill_items WHERE bill_id=? LIMIT 1"
+      ).bind(billId).first<{ok:number}>();
+      if(subscriptionBill)throw new DomainError({
+        code:ErrorCode.AccessSurfaceDenied,
+        message:"Subscription Bill Void is available only in Founder HO",
+        category:"forbidden",httpStatus:403,
+      });
       if(issuedDraft)unapprovedDraftBillFinance();
       return ok(await service.voidBill(context,billId,{
         expectedVersion:integer(body.expectedVersion,1),
