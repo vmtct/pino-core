@@ -148,8 +148,12 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
   if(method==="GET"&&path==="subscriptions"){
-    await authorize(access,principal,"membership.subscription.view",{});
-    const centerIds=await learnerReadCenterIds(access,principal,body.centerId===undefined?undefined:id<"center">(body.centerId));
+    // PAP-1451: a Center-only BO Manager must be checked against the requested
+    // Center, not an empty/global surface context. Core independently verifies
+    // Student + Subscription permission and SQL binds the directory below.
+    const selectedCenterId=body.centerId===undefined?undefined:id<"center">(body.centerId);
+    await authorize(access,principal,"membership.subscription.view",selectedCenterId?{centerId:selectedCenterId}:{});
+    const centerIds=await learnerReadCenterIds(access,principal,selectedCenterId);
     const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
     if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))invalid("Subscription lifecycle filter is invalid");
     const pathProgramId=body.pathProgramId===undefined?undefined:id<"path_program">(body.pathProgramId);
