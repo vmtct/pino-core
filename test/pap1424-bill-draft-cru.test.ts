@@ -57,15 +57,16 @@ describe("PAP-1424 / PLT-BILL-HO Draft CRU",()=>{
    .rejects.toMatchObject({code:ErrorCode.InvalidInput});
   expect((await db.prepare("SELECT COUNT(*) n FROM bill_drafts WHERE idempotency_key_hash IN (?,?)").bind(hash("d"),hash("e")).first<{n:number}>())?.n).toBe(0);
  });
-});it("PAP-1424 BO blocks unauthorized Draft creation at Center boundary",async()=>{
+});
+it("PAP-1424 BO blocks unauthorized Draft creation at Center boundary",async()=>{
  const principal={userId:actor} as AccessPrincipal;
  let scope:string|null=null;
  const access={
   authorizeSurfaceEntry:async()=>{},
-  authorize:async(_p:AccessPrincipal,permission:string,resource:{centerId?:string})=>{
+  authorize:(_p:AccessPrincipal,permission:string,resource:{centerId?:string})=>{
     scope=String(resource.centerId??"");
     expect(permission).toBe("billing.manage");
-    throw Error("DENIED_BY_CENTER_ACL");
+    return Promise.reject(new Error("DENIED_BY_CENTER_ACL"));
   },
  } as unknown as AccessService;
  await expect(dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
