@@ -8,6 +8,9 @@ import {StudentProfileService} from "../src/modules/identity/application/student
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {ErrorCode} from "../src/platform/errors/error-codes";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {dispatchBillingTransport} from "../src/transport/bo/billing-transport";
+import type {AccessService} from "../src/modules/access-control/application/access-service";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 
 const db=env.DB,stamp="2026-11-04T03:00:00.000Z",clock=()=>new Date(stamp);
 const context=()=>createRequestContext("development");
@@ -71,6 +74,28 @@ function input(draftId:CanonicalId<"bill_draft">,expectedVersion:number,key:stri
    idempotencyKeyHash:hash(key),requestFingerprint:hash("x")};
 }
 describe("PAP-1424 exact-price atomic Issue contract",()=>{
+ it("rejects BO Issue when billing.manage Center ACL denies, with zero Bill mutation",async()=>{
+   const draft=await newDraft("m");
+   let checkedCenter:string|null=null;
+   const access={
+     authorizeSurfaceEntry:async()=>{},
+     authorize:(_p:AccessPrincipal,permission:string,scope:{centerId?:string})=>{
+       expect(permission).toBe("billing.manage");
+       checkedCenter=scope.centerId??null;
+       return Promise.reject(new Error("DENIED_BY_CENTER_ACL"));
+     },
+   } as unknown as AccessService;
+   const principal={userId:actor} as AccessPrincipal;
+   await expect(dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
+     method:"POST",path:`billing/bill-drafts/${draft.id}/issue`,
+     idempotencyKey:"denied",body:{expectedVersion:draft.version},
+   })).rejects.toThrow("DENIED_BY_CENTER_ACL");
+   expect(checkedCenter).toBe(center);
+   expect((await drafts.getByCenter(draft.id,center)).status).toBe("DRAFT");
+   expect((await db.prepare("SELECT COUNT(*) n FROM bill_items WHERE bill_id=?")
+     .bind(draft.id).first<{n:number}>())?.n).toBe(0);
+ });
+
  it("issues one immutable Bill with two Subscription line snapshots, receipt and audit",async()=>{
    const draft=await newDraft("a",10000);
    await addLine(draft.id,subIds[0]!,1,"b");
