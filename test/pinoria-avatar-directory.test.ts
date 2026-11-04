@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { avatarDirectoryInput, PinoriaAvatarDirectoryReadService, type AvatarDirectoryPage } from "../src/app/pinoria-avatar-directory-read-service";
 import { createRequestContext } from "../src/app/request-context";
+import { PinoriaSelfLoadoutService, type ItemIdsBySlot } from "../src/modules/pinoria/application/pinoria-self-loadout-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
@@ -86,13 +87,54 @@ it("derives missing, archived and unconfigured Self without trusting legacy Char
     expect(page.items.find(item => item.personId === missing)?.avatarStatus).toBe("SELF_MISSING");
     expect(page.items.find(item => item.personId === archived)?.avatarStatus).toBe("NEEDS_REPAIR");
     expect(page.items.find(item => item.personId === active)).toMatchObject({
-      pinoriaSelfId: activeSelf, avatarStatus: "NOT_STARTED", loadoutVersion: null, equippedCount: null,
+      pinoriaSelfId: activeSelf, avatarStatus: "NOT_STARTED", loadoutVersion: 0, equippedCount: 0,
     });
     for (const status of ["SELF_MISSING", "NEEDS_REPAIR", "NOT_STARTED"]) {
       expect(data(await call(founder, { q: name, avatarStatus: status })).items).toHaveLength(1);
     }
-    // No Item/Loadout S4/S5 writer means READY must not be synthesized.
+    // A legacy Character cannot synthesize canonical S5 READY without saved base Items.
     expect(data(await call(founder, { q: name, avatarStatus: "READY" })).items).toEqual([]);
+  });
+  it("PAP-1467 projects canonical saved Loadout slots, version and READY state without row multiplication", async () => {
+    const name = "S5 Projection " + createCanonicalId(), p = await person();
+    await staff(name, p);
+    const sid = await self(p);
+    const read = async () => data(await call(founder, { q:name })).items.find(x=>x.pinoriaSelfId===sid)!;
+    expect(await read()).toMatchObject({avatarStatus:"NOT_STARTED",loadoutVersion:0,equippedCount:0});
+    const center = createCanonicalId<"center">();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(center,"pap1467-"+center.slice(-12),"Projection Center",at,at).run();
+    const learnerId = await learner(name,p);
+    await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE','pap1467-projection',?)")
+      .bind(learnerId,center,at).run();
+    const service = new PinoriaSelfLoadoutService(db);
+    const chosen: ItemIdsBySlot = { AURA_GROUND:null,AURA_BACK:null,BACK:null,OUTFIT:null,HAIR:null,FACE:null,HEADWEAR:null,PATH_MARK:null };
+    for (const [index,slot] of (["HAIR","FACE","OUTFIT","HEADWEAR"] as const).entries()) {
+      const id=createCanonicalId<"pinoria_item">(), key="pap1467-"+id, asset="pinoria/item/uploads/"+id+".png", sha="a".repeat(64);
+      await db.prepare(
+        "INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,asset_key,asset_mime_type,asset_byte_size,asset_sha256,"+
+        "position_x,position_y,scale,rotation_degrees,revision,created_by_user_id,created_at,updated_at,published_at) "+
+        "VALUES(?,?,?,'WEARABLE',?,'PUBLISHED',?,'image/png',64,?,0,0,1,NULL,1,?,?,?,?)")
+        .bind(id,key,"S5 "+slot,slot,asset,sha,founder.userId,at,at,at).run();
+      await db.prepare(
+        "INSERT INTO pinoria_self_item_ownership(self_id,item_id,status,revision,provenance,last_actor_user_id,last_reason,first_granted_at,revoked_at,updated_at) "+
+        "VALUES(?,?,'ACTIVE',1,'BO_MANUAL',?,'PAP-1467 authorized local fixture',?,NULL,?)")
+        .bind(sid,id,founder.userId,at,at).run();
+      chosen[slot] = id;
+      const receipt = await service.save({
+        context, actorId:founder.userId, centerId:center, selfId:sid as CanonicalId<"pinoria_self">,
+        expectedVersion:index, itemIdsBySlot:{...chosen}, reason:"PAP-1467 local canonical SaveSlots",
+        evidence:{idempotencyKeyHash:(index+1).toString(16).padStart(64,"0"),
+          requestFingerprint:(index+1).toString(16).padStart(64,"a")},
+      });
+      expect(receipt.version).toBe(index+1);
+      const expected=index<2?"IN_PROGRESS":"READY";
+      expect(await read()).toMatchObject({avatarStatus:expected,loadoutVersion:index+1,equippedCount:index+1});
+      expect(data(await call(founder,{q:name,avatarStatus:expected})).items).toHaveLength(1);
+    }
+    expect(data(await call(founder,{q:name,avatarStatus:"NOT_STARTED"})).items).toHaveLength(0);
+    await db.prepare("UPDATE pinoria_selfs SET status='ARCHIVED' WHERE id=?").bind(sid).run();
+    expect(await read()).toMatchObject({avatarStatus:"NEEDS_REPAIR",loadoutVersion:4,equippedCount:4});
   });
   it("preserves inactive/archived lifecycle and supports explicit filtering", async () => {
     const name = "Lifecycle " + createCanonicalId();
@@ -127,7 +169,7 @@ it("does not leak legacy Character or invented slot data", async () => {
     const response = data(await call(founder, { q: name })).items[0]!;
     expect(response.avatarStatus).toBe("NOT_STARTED");
     expect(JSON.stringify(response)).not.toContain(characterId);
-    expect(response.equippedCount).toBeNull();
+    expect(response.equippedCount).toBe(0);
   });
   it("searches only disclosed fields, treats SQL wildcards literally and projects no sensitive/config/preview data", async () => {
     const name = "Privacy " + createCanonicalId(), p = await person();
