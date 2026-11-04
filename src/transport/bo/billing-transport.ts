@@ -2,6 +2,7 @@ import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
+import {BillDraftService} from "../../modules/billing/application/bill-draft-service";
 import type {PaymentMethod,PaymentTransactionKind,ProductPlanBadge} from "../../modules/billing/domain/billing";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -76,6 +77,75 @@ export async function dispatchBillingTransport(
       createdByUserId:principal.userId
     }));
   }
+  // PAP-1424 / PAP-1362: BO Draft-only CRU; never create Bill/Issue/payment here.
+  const drafts=new BillDraftService(env.DB);
+  const draftList=/^billing\/bill-drafts\/center\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="GET"&&draftList){
+    const centerId=id<"center">(draftList[1]!);
+    await access.authorize(principal,"billing.view",{centerId});
+    return ok(await drafts.listByCenter(centerId));
+  }
+  if(method==="POST"&&path==="billing/bill-drafts"){
+    const centerId=id<"center">(requiredString(body.centerId));
+    await access.authorize(principal,"billing.manage",{centerId});
+    const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
+    return created(await drafts.create(context,{
+      ...replay,centerId,payerParentUserId:id<"parent_user">(requiredString(body.payerParentUserId)),
+      billDiscountMinor:body.billDiscountMinor===undefined?0:integer(body.billDiscountMinor,0),
+      dueOn:nullableString(body.dueOn),note:body.note===undefined?"":requiredOrEmptyString(body.note),
+      actorUserId:principal.userId,
+    }));
+  }
+  const draftItem=/^billing\/bill-drafts\/([0-9a-f-]{36})$/.exec(path);
+  if(draftItem&&(method==="GET"||method==="PATCH")){
+    const draftId=id<"bill_draft">(draftItem[1]!);
+    const row=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!row)notFound();
+    const centerId=id<"center">(row.center_id);
+    await access.authorize(principal,method==="GET"?"billing.view":"billing.manage",{centerId});
+    if(method==="GET")return ok(await drafts.getByCenter(draftId,centerId));
+    return ok(await drafts.update(context,draftId,centerId,{
+      expectedVersion:integer(body.expectedVersion,1),
+      billDiscountMinor:integer(body.billDiscountMinor,0),
+      dueOn:nullableString(body.dueOn),note:requiredOrEmptyString(body.note),
+      actorUserId:principal.userId,
+    }));
+  }
+
+  const draftLineMatch=/^billing\/bill-drafts\/([0-9a-f-]{36})\/items(?:\/([0-9a-f-]{36}))?$/.exec(path);
+  if(draftLineMatch&&(method==="POST"||method==="PATCH"||method==="DELETE")){
+    const draftId=id<"bill_draft">(draftLineMatch[1]!);
+    const lineId=draftLineMatch[2]?id<"bill_draft_item">(draftLineMatch[2]):null;
+    const owner=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!owner)notFound();
+    const centerId=id<"center">(owner.center_id);
+    await access.authorize(principal,"billing.manage",{centerId});
+    if(method==="POST"&&!lineId){
+      const replay=await commandReplayEvidence({
+        method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body
+      });
+      return created(await drafts.addLine(context,draftId,centerId,{
+        ...replay,subscriptionId:id<"subscription">(requiredString(body.subscriptionId)),
+        expectedVersion:integer(body.expectedVersion,1),
+        unitPriceMinor:integer(body.unitPriceMinor,0),
+        discountAmountMinor:body.discountAmountMinor===undefined?0:integer(body.discountAmountMinor,0),
+        descriptionSnapshot:requiredString(body.descriptionSnapshot),actorUserId:principal.userId,
+      }));
+    }
+    if(method==="PATCH"&&lineId)return ok(await drafts.editLine(context,draftId,centerId,lineId,{
+      expectedVersion:integer(body.expectedVersion,1),
+      unitPriceMinor:integer(body.unitPriceMinor,0),
+      discountAmountMinor:integer(body.discountAmountMinor,0),
+      descriptionSnapshot:requiredString(body.descriptionSnapshot),actorUserId:principal.userId,
+    }));
+    if(method==="DELETE"&&lineId)return ok(await drafts.removeLine(context,draftId,centerId,lineId,{
+      expectedVersion:integer(body.expectedVersion,1),actorUserId:principal.userId,
+    }));
+    notFound();
+  }
+
   const billMatch=/^billing\/bills\/([0-9a-f-]{36})(?:\/(transactions|void))?$/.exec(path);
   if(billMatch){
     const billId=id<"bill">(billMatch[1]!),action=billMatch[2];
@@ -152,6 +222,10 @@ function objectBody(value:unknown):Record<string,unknown>{
 }
 function requiredString(value:unknown):string{
   if(typeof value!=="string"||!value.trim())invalid("Required billing string is missing");return value.trim();
+}
+function requiredOrEmptyString(value:unknown):string{
+  if(typeof value!=="string")invalid("Bill Draft note must be a string");
+  return value;
 }
 function nullableString(value:unknown):string|null{
   if(value===undefined||value===null)return null;return requiredString(value);
