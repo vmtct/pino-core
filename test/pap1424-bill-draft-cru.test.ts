@@ -86,6 +86,11 @@ it("adds, edits and removes Subscription lines atomically with Draft CAS and one
   expect(added).toMatchObject({status:"DRAFT",version:3,items:[{
     subscriptionId:sub,quantity:1,unitPriceMinor:3900000,discountAmountMinor:100000,
   }]});
+  // A positive preflight only validates eligible snapshot; it cannot Issue a Bill.
+  const fresh=await service.preflightIssue(draftId,center);
+  expect(fresh).toMatchObject({preflightPass:true,blockers:[],lineCount:1,
+    subtotalMinor:3800000,billDiscountMinor:10000,netAmountMinor:3790000});
+  expect((await service.getByCenter(draftId,center)).version).toBe(3);
   const line=added.items[0]!;
   expect((await service.addLine(context(),draftId,center,{
     subscriptionId:sub,expectedVersion:2,unitPriceMinor:3900000,discountAmountMinor:100000,
@@ -101,12 +106,23 @@ it("adds, edits and removes Subscription lines atomically with Draft CAS and one
       descriptionSnapshot:"Edited discount",actorUserId:actor,
     });
   expect(updated).toMatchObject({version:4,items:[{unitPriceMinor:3850000,descriptionSnapshot:"Edited discount"}]});
+  // Current 0091 immutable BillItem guard rejects custom unit price at Issue.
+  // Do not silently reprice or claim completed atomic Issue.
+  const custom=await service.preflightIssue(draftId,center);
+  expect(custom.preflightPass).toBe(false);
+  expect(custom.blockers).toContain("CUSTOM_PRICE_GUARD_PENDING");
+  expect(custom.subtotalMinor).toBe(3750000);
   await expect(service.editLine(context(),draftId,center,line.id as CanonicalId<"bill_draft_item">,{
     expectedVersion:3,unitPriceMinor:0,discountAmountMinor:0,descriptionSnapshot:"stale",actorUserId:actor,
   })).rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
   const removed=await service.removeLine(context(),draftId,center,
     line.id as CanonicalId<"bill_draft_item">,{expectedVersion:4,actorUserId:actor});
   expect(removed).toMatchObject({version:5,items:[]});
+  const empty=await service.preflightIssue(draftId,center);
+  expect(empty).toMatchObject({preflightPass:false,lineCount:0});
+  expect(empty.blockers).toContain("DRAFT_EMPTY");
+  expect(empty.blockers).toContain("DRAFT_TOTAL_INVALID");
+  await expect(service.preflightIssue(draftId,otherCenter)).rejects.toMatchObject({code:ErrorCode.NotFound});
   expect((await db.prepare("SELECT COUNT(*) n FROM bills WHERE id=?").bind(draftId).first<{n:number}>())?.n).toBe(0);
   for(const action of ["billing.bill_draft_line_added","billing.bill_draft_line_updated","billing.bill_draft_line_removed"])
     expect((await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE subject_id=? AND action=?")
@@ -146,6 +162,11 @@ it("PAP-1424 BO blocks unauthorized Draft creation at Center boundary",async()=>
   method:"POST",path:"billing/bill-drafts",idempotencyKey:"denied",body:{
    centerId:center,payerParentUserId:payer,billDiscountMinor:0,dueOn:null,note:"Blocked",
   },
+ })).rejects.toThrow("DENIED_BY_CENTER_ACL");
+ expect(scope).toBe(center);
+ // Preview is gated through the same Center-specific billing.manage privilege.
+ await expect(dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
+  method:"GET",path:`billing/bill-drafts/${draftId}/issue-preview`,
  })).rejects.toThrow("DENIED_BY_CENTER_ACL");
  expect(scope).toBe(center);
 });
