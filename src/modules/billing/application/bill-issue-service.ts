@@ -1,6 +1,6 @@
-// PAP-1424 / PAP-1362 PLT-BILL-HO — protected, atomic Issue for list-price Drafts.
-// This deliberately does not implement edited transaction prices. The existing
-// bill_item_sale_authority_guard remains authoritative for every issued Bill.
+// PAP-1424 / PAP-1468 / PAP-1362 PLT-BILL-HO — protected atomic Issue.
+// MIG-0167 binds any edited-price snapshot to a unique, DB-validated Issue
+// intent. Legacy Sales retain the original strict ProductPlan pricing guard.
 import type {RequestContext} from "../../../app/request-context";
 import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {AuditRepository} from "../../../platform/audit/audit-repository";
@@ -49,6 +49,7 @@ export class BillIssueService {
      expectedVersion:input.expectedVersion,
    },undefined,at);
    const receipt=createCanonicalId<"command_receipt">();
+   const authorityId=createCanonicalId<"bill_issue_authorization">();
    const statements:D1PreparedStatement[]=[
      // CAS is in the initial INSERT. If no row is inserted because Draft changed,
      // the mandatory BillItem FK write below aborts the full D1 batch, not leaving
@@ -59,6 +60,12 @@ export class BillIssueService {
        "FROM bill_drafts d WHERE d.id=? AND d.center_id=? AND d.status='DRAFT' AND d.version=? "+
        "AND EXISTS (SELECT 1 FROM centers c WHERE c.id=d.center_id AND c.status='active')")
        .bind(billId,at,at,input.draftId,input.centerId,input.expectedVersion),
+     // This provenance is immutable, one-to-one Draft↔Bill and verified by
+     // MIG-0167. A missing/stale parent Bill aborts the entire D1 batch.
+     this.db.prepare("INSERT INTO bill_issue_authorizations(id,draft_id,bill_id,"+
+       "center_id,actor_user_id,expected_draft_version,created_at) VALUES(?,?,?,?,?,?,?)")
+       .bind(authorityId,input.draftId,billId,input.centerId,input.actorUserId,
+         input.expectedVersion,at),
      ...draft.items.map(item=>this.db.prepare(
        "INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,"+
        "quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) "+
@@ -82,7 +89,8 @@ export class BillIssueService {
    try{
      const results=await new D1AtomicWriter(this.db).commit(statements);
      if(Number(results[0]?.meta.changes??0)!==1)stale();
-     if(Number(results[1+draft.items.length]?.meta.changes??0)!==1)stale();
+     if(Number(results[1]?.meta.changes??0)!==1)stale();
+     if(Number(results[2+draft.items.length]?.meta.changes??0)!==1)stale();
    }catch(error){
      const raced=await this.db.prepare(
        "SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?"
@@ -91,7 +99,9 @@ export class BillIssueService {
      const message=String(error);
      if(message.includes("UNIQUE")||message.includes("BILLING_SALE_PLAN_STALE")||
        message.includes("BILL_DRAFT_ISSUE")||message.includes("BILLING_SALE_AUTHORITY_STALE")||
-       message.includes("BILL_DRAFT_INVALID_UPDATE")||message.includes("FOREIGN KEY"))
+       message.includes("BILL_DRAFT_INVALID_UPDATE")||
+       message.includes("BILL_ISSUE_AUTHORITY")||message.includes("BILL_ISSUE_ITEM")||
+       message.includes("FOREIGN KEY"))
        conflict("Bill Issue stale, already billed, or financial authority changed");
      throw error;
    }
