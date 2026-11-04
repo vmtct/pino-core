@@ -2,6 +2,7 @@ import type {FounderActorContext,RequestContext} from '../../app/request-context
 import {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {MissionCatalogService} from '../../modules/learning-mission/application/mission-catalog-service';
+import {MissionHistoryReader,parseMissionHistoryQuery} from '../../platform/audit/mission-history-reader';
 import {MissionDefinitionError,type MissionDefinitionInput} from '../../modules/learning-mission/domain/mission-definition';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -14,7 +15,7 @@ interface Result{status:number;body:{data:unknown}}
 export async function dispatchFounderMission(env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
- if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}$/.test(path))return null;
+ if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/history)?$/.test(path))return null;
  // Recheck the live protected role even when called below the RPC boundary.
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)deny();
  const at=new Date().toISOString();
@@ -38,6 +39,7 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
  }});
  const body=typeof request.body==='object'&&request.body&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
  const segment=path==='learning/missions'?null:path.split('/')[2]!;
+ const history=path.endsWith('/history');
  if(segment&&!isCanonicalId(segment))throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_ID_INVALID',category:'validation',httpStatus:400});
  const detail=segment?parseCanonicalId<'learning_mission'>(segment):null;
  try{
@@ -45,7 +47,29 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
    const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
    return {status:200,body:{data:await service.list(actorContext,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{})})}};
   }
-  if(detail&&method==='GET'){const value=await service.get(actorContext,detail);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
+  if(detail&&history&&method==='GET'){
+   const query=parseMissionHistoryQuery(url.searchParams);
+   const before=await service.get(actorContext,detail);
+   if(!before)throw new MissionDefinitionError('MISSION_NOT_FOUND');
+   const reader=new MissionHistoryReader(env.DB,env.STAFF_PASSWORD_PEPPER??'',env.APP_ENV);
+   const data=await reader.page({subject:'learning_mission',id:detail,...query},
+    JSON.stringify([principal.userId,actor.subject,before.version]),null);
+   // No stale GLOBAL Founder admission or version after the audit SELECT.
+   const now=new Date().toISOString();
+   const stillFounder=await env.DB.prepare("SELECT 1 FROM access_users u "+
+    "JOIN access_role_assignments a ON a.user_id=u.id JOIN access_roles r ON r.id=a.role_id "+
+    "WHERE u.id=? AND u.status='active' AND a.status='active' AND r.status='active' "+
+    "AND r.role_key='founder' AND r.role_type='system' AND a.scope_type='GLOBAL' AND a.scope_id IS NULL "+
+    "AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1")
+    .bind(actor.subject,now,now).first();
+   if(!stillFounder)deny();
+   const after=await service.get(actorContext,detail);
+   if(!after||after.version!==before.version)throw new DomainError({
+    code:ErrorCode.Conflict,message:'MISSION_HISTORY_RACE',category:'conflict',httpStatus:409,
+   });
+   return {status:200,body:{data}};
+  }
+  if(detail&&!history&&method==='GET'){const value=await service.get(actorContext,detail);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
   if(!detail&&method==='POST'){
    const proof=await commandReplayEvidence({method,path,idempotencyKey:key?principal.userId+':'+key:undefined,body});
    return {status:201,body:{data:await service.create(actorContext,{...body as unknown as MissionDefinitionInput,...proof})}};
