@@ -113,6 +113,39 @@ export async function dispatchBillingTransport(
     }));
   }
 
+  const draftLineMatch=/^billing\/bill-drafts\/([0-9a-f-]{36})\/items(?:\/([0-9a-f-]{36}))?$/.exec(path);
+  if(draftLineMatch&&(method==="POST"||method==="PATCH"||method==="DELETE")){
+    const draftId=id<"bill_draft">(draftLineMatch[1]!);
+    const lineId=draftLineMatch[2]?id<"bill_draft_item">(draftLineMatch[2]):null;
+    const owner=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!owner)notFound();
+    const centerId=id<"center">(owner.center_id);
+    await access.authorize(principal,"billing.manage",{centerId});
+    if(method==="POST"&&!lineId){
+      const replay=await commandReplayEvidence({
+        method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body
+      });
+      return created(await drafts.addLine(context,draftId,centerId,{
+        ...replay,subscriptionId:id<"subscription">(requiredString(body.subscriptionId)),
+        expectedVersion:integer(body.expectedVersion,1),
+        unitPriceMinor:integer(body.unitPriceMinor,0),
+        discountAmountMinor:body.discountAmountMinor===undefined?0:integer(body.discountAmountMinor,0),
+        descriptionSnapshot:requiredString(body.descriptionSnapshot),actorUserId:principal.userId,
+      }));
+    }
+    if(method==="PATCH"&&lineId)return ok(await drafts.editLine(context,draftId,centerId,lineId,{
+      expectedVersion:integer(body.expectedVersion,1),
+      unitPriceMinor:integer(body.unitPriceMinor,0),
+      discountAmountMinor:integer(body.discountAmountMinor,0),
+      descriptionSnapshot:requiredString(body.descriptionSnapshot),actorUserId:principal.userId,
+    }));
+    if(method==="DELETE"&&lineId)return ok(await drafts.removeLine(context,draftId,centerId,lineId,{
+      expectedVersion:integer(body.expectedVersion,1),actorUserId:principal.userId,
+    }));
+    notFound();
+  }
+
   const billMatch=/^billing\/bills\/([0-9a-f-]{36})(?:\/(transactions|void))?$/.exec(path);
   if(billMatch){
     const billId=id<"bill">(billMatch[1]!),action=billMatch[2];
