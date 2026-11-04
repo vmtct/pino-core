@@ -25,6 +25,22 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     expect((await call(actor,{method:"GET",path:"learners"})).status).toBe(403);
     expect((await call(actor,{method:"GET",path:"subscriptions"})).status).toBe(403);
   });
+  it("PAP-1451: Manager reads Subscription directory only within explicit authorized Center",async()=>{
+    const manager=await user("pap1451-center-manager",["team.bo.access","student.profile.view","membership.subscription.view"],"CENTER",centerA);
+    const own=await call(manager,{method:"GET",path:"subscriptions",body:{centerId:centerA,limit:2}});
+    expect(own.status).toBe(200);
+    const wrong=await call(manager,{method:"GET",path:"subscriptions",body:{centerId:centerB,limit:2}});
+    expect(wrong.status).toBe(403);
+    const unscoped=await call(manager,{method:"GET",path:"subscriptions",body:{limit:2}});
+    expect(unscoped.status).toBe(403);
+    const missingSubscriptionPermission=await user("pap1451-entry-only",["team.bo.access","student.profile.view"],"CENTER",centerA);
+    expect((await call(missingSubscriptionPermission,{method:"GET",path:"subscriptions",body:{centerId:centerA}})).status).toBe(403);
+    // Global Founder authorization remains unchanged; the legacy fixture
+    // cannot guarantee an unscoped directory SQL projection during this test.
+    await expect(access.authorizeSurface(founder,"BO",{})).resolves.toBeUndefined();
+    await expect(access.authorize(founder,"membership.subscription.view",{})).resolves.toBeUndefined();
+  });
+
   it("keeps Center reference data read-only and permission bounded",async()=>{const reader=await user("center-reader",["team.bo.access","bo.operations.view"]),entryOnly=await user("center-entry",["team.bo.access"]),listed=await call(reader,{method:"GET",path:"centers"});expect(listed.status).toBe(200);expect(data<Array<{id:string}>>(listed).some(center=>center.id===centerA)).toBe(true);expect(await call(reader,{method:"GET",path:`centers/${centerA}`})).toMatchObject({status:200,body:{data:{id:centerA}}});expect((await call(entryOnly,{method:"GET",path:"centers"})).status).toBe(403);expect((await call(reader,{method:"POST",path:"centers",body:{centerKey:"forbidden"}})).status).toBe(404);});
 
   it("allows a CENTER-scoped BO Manager to list only assigned Centers without granting global BO operations",async()=>{
