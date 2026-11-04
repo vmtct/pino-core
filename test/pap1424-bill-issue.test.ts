@@ -145,8 +145,10 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
      .bind(first.bill.bill.id).first<{n:number}>())?.n).toBe(2);
    expect((await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE subject_id=? AND action='billing.bill_issued'")
      .bind(first.bill.bill.id).first<{n:number}>())?.n).toBe(1);
+   // A new idempotency key cannot re-Issue an already-issued Draft:
+   // the correct refusal is stale-version, not a new financial mutation.
    await expect(issuer.issue(context(),input(draft.id,ready.version,"e")))
-     .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
+     .rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
    await expect(drafts.update(context(),draft.id,center,{
      expectedVersion:4,billDiscountMinor:0,dueOn:null,note:"mutate issued",actorUserId:actor,
    })).rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
