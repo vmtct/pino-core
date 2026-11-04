@@ -13,7 +13,7 @@ import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 const db=env.DB,actor=createCanonicalId<"access_user">(),center=createCanonicalId<"center">(),
   otherCenter=createCanonicalId<"center">(),payer=createCanonicalId<"parent_user">(),otherParent=createCanonicalId<"parent_user">();
 const stamp="2026-11-04T02:00:00.000Z",context=()=>createRequestContext("development");
-const service=new BillDraftService(db,()=>new Date(stamp)),hash=(x:string)=>x.repeat(64);
+const service=new BillDraftService(db,()=>new Date(stamp)),hash=(x:string)=>x.charCodeAt(0).toString(16).padStart(2,"0").repeat(32);
 let draftId:CanonicalId<"bill_draft">;
 beforeAll(async()=>{
  await db.batch([
