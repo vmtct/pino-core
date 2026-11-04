@@ -83,7 +83,8 @@ describe("PAP-1422 PLT-BILL-HO Founder-only Bill read/void",()=>{
    const detail=await call("GET",`billing/bills/${paidBillId}`);
    expect(detail.status).toBe(200);
    expect(detail.body).toMatchObject({data:{paymentState:"PARTIALLY_PAID",items:[{quantity:1}],
-     transactions:[{transactionKind:"PAYMENT",amountMinor:100000}],history:expect.any(Array)}});
+     transactions:[{transactionKind:"PAYMENT",amountMinor:100000}]}});
+   expect(Array.isArray((detail.body as {data:{history:unknown}}).data.history)).toBe(true);
  });
  it("refuses paid/partial Bills and invalid or unconfirmed Void without changing audit",async()=>{
    const paid=(await billing.billSummary(paidBillId)).bill;
@@ -105,7 +106,8 @@ describe("PAP-1422 PLT-BILL-HO Founder-only Bill read/void",()=>{
    const result=await call("POST",`billing/bills/${unpaidBillId}/void`,
      {expectedVersion:unpaidVersion,reason:"Duplicate parent purchase",confirmed:true});
    expect(result.status).toBe(200);
-   expect(result.body).toMatchObject({data:{paymentState:"VOID",bill:{voidedAt:expect.any(String)}}});
+   expect(result.body).toMatchObject({data:{paymentState:"VOID"}});
+   expect(typeof (result.body as {data:{bill:{voidedAt:unknown}}}).data.bill.voidedAt).toBe("string");
    const again=await call("POST",`billing/bills/${unpaidBillId}/void`,
      {expectedVersion:unpaidVersion,reason:"Repeat void",confirmed:true});
    expect(again.status).toBe(409);
@@ -115,6 +117,7 @@ describe("PAP-1422 PLT-BILL-HO Founder-only Bill read/void",()=>{
    const summary=await billing.billSummary(unpaidBillId);
    expect(summary.items).toHaveLength(1);
    const detail=await call("GET",`billing/bills/${unpaidBillId}`);
-   expect(detail.body).toMatchObject({data:{history:expect.arrayContaining([expect.objectContaining({action:"billing.bill_voided"})])}});
+   const history=(detail.body as {data:{history:Array<{action:string}>}}).data.history;
+   expect(history.some(entry=>entry.action==="billing.bill_voided")).toBe(true);
  });
 });
