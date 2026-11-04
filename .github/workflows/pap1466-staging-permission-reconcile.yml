@@ -30,6 +30,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       CORE_SHA: ${{ inputs.core_sha }}
       EXPECTED_ADMISSION: RECONCILE_PAP1466_STAGING_EXACT_TEN_PERMISSION_IDENTITIES_ONLY
+      ADMISSION_INPUT: ${{ inputs.admission }}
     steps:
       - name: Validate Founder caller, exact current main, and successful trusted main CI
         shell: bash
@@ -37,7 +38,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_ACTOR" = "vmtct"
           test "$GITHUB_REF" = "refs/heads/main"
-          test "${{ inputs.admission }}" = "$EXPECTED_ADMISSION"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
           [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
           test "$CORE_SHA" = "$main"
