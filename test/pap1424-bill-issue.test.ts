@@ -1,0 +1,124 @@
+// PAP-1424 / PAP-1362 / PLT-BILL-HO — atomic exact-list-price Issue only.
+import {env} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
+import {BillIssueService} from "../src/modules/billing/application/bill-issue-service";
+import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
+import {ErrorCode} from "../src/platform/errors/error-codes";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+
+const db=env.DB,stamp="2026-11-04T03:00:00.000Z",clock=()=>new Date(stamp);
+const context=()=>createRequestContext("development");
+const drafts=new BillDraftService(db,clock),issuer=new BillIssueService(db,clock);
+const actor=createCanonicalId<"access_user">(),center=createCanonicalId<"center">(),
+ payer=createCanonicalId<"parent_user">();
+const hash=(x:string)=>x.charCodeAt(0).toString(16).padStart(2,"0").repeat(32);
+let planId:string,price:number,pathId:CanonicalId<"path_program">;
+let subIds:Array<CanonicalId<"subscription">>=[];
+beforeAll(async()=>{
+ await db.batch([
+   db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)")
+     .bind(actor,stamp,stamp),
+   db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+     .bind(center,"pap1424-issue-"+center.slice(0,8),"Bill Issue Test Center",stamp,stamp),
+   db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Bill Issue Parent','ACTIVE',?,?,1)")
+     .bind(payer,stamp,stamp),
+ ]);
+ pathId=(await new PathProgramService(db,clock).create(context(),{
+   code:"bill-issue-"+center.slice(0,8),displayName:"Bill Issue Path",
+ })).id;
+ const plan=await db.prepare(
+   "SELECT id,list_price_minor FROM product_plans WHERE cadence=2 AND term_weeks=12 AND enabled=1"
+ ).first<{id:string;list_price_minor:number}>();
+ if(!plan)throw Error("Missing enabled 12-week Plan fixture");
+ planId=plan.id;price=plan.list_price_minor;
+ const students=new StudentProfileService(db,clock);
+ for(let i=0;i<4;i++){
+   const student=(await students.create(context(),{
+     displayName:"Issue Learner "+i,birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY",
+   })).id;
+   const sub=createCanonicalId<"subscription">();
+   await db.batch([
+     db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+       .bind(createCanonicalId<"guardian_relationship">(),student,payer,"2026-01-01T00:00:00.000Z",stamp,stamp),
+     db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+       .bind(student,center,"PAP-1424-issue-test",stamp,actor),
+     db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,1)")
+       .bind(sub,student,pathId,"2026-11-05","2026-11-05","2027-01-28",2,
+         "issue:"+sub,plan.id,12,1,stamp,stamp),
+   ]);
+   subIds.push(sub);
+ }
+});
+async function newDraft(key:string,discount=0){
+ return drafts.create(context(),{
+   centerId:center,payerParentUserId:payer,billDiscountMinor:discount,dueOn:"2026-11-20",
+   note:"PAP-1424 Issue fixture",actorUserId:actor,
+   idempotencyKeyHash:hash(key),requestFingerprint:hash("z"),
+ });
+}
+async function addLine(draftId:CanonicalId<"bill_draft">,sub:CanonicalId<"subscription">,version:number,key:string){
+ return drafts.addLine(context(),draftId,center,{
+   subscriptionId:sub,expectedVersion:version,unitPriceMinor:price,
+   discountAmountMinor:100000,descriptionSnapshot:"12 weeks path tuition",actorUserId:actor,
+   idempotencyKeyHash:hash(key),requestFingerprint:hash("y"),
+ });
+}
+function input(draftId:CanonicalId<"bill_draft">,expectedVersion:number,key:string){
+ return {draftId,centerId:center,expectedVersion,actorUserId:actor,
+   idempotencyKeyHash:hash(key),requestFingerprint:hash("x")};
+}
+describe("PAP-1424 exact-price atomic Issue contract",()=>{
+ it("issues one immutable Bill with two Subscription line snapshots, receipt and audit",async()=>{
+   const draft=await newDraft("a",10000);
+   await addLine(draft.id,subIds[0]!,1,"b");
+   const ready=await addLine(draft.id,subIds[1]!,2,"c");
+   const first=await issuer.issue(context(),input(draft.id,ready.version,"d"));
+   expect(first.draft).toMatchObject({status:"ISSUED",version:4,issuedBillId:first.bill.bill.id});
+   expect(first.bill).toMatchObject({paymentState:"OPEN",items:[
+     {subscriptionId:subIds[0],quantity:1,unitPriceMinor:price,discountAmountMinor:100000},
+     {subscriptionId:subIds[1],quantity:1,unitPriceMinor:price,discountAmountMinor:100000},
+   ]});
+   expect(first.bill.netAmountMinor).toBe(2*(price-100000)-10000);
+   const again=await issuer.issue(context(),input(draft.id,ready.version,"d"));
+   expect(again.bill.bill.id).toBe(first.bill.bill.id);
+   expect((await db.prepare("SELECT COUNT(*) n FROM bill_items WHERE bill_id=?")
+     .bind(first.bill.bill.id).first<{n:number}>())?.n).toBe(2);
+   expect((await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE subject_id=? AND action='billing.bill_issued'")
+     .bind(first.bill.bill.id).first<{n:number}>())?.n).toBe(1);
+   await expect(issuer.issue(context(),input(draft.id,ready.version,"e")))
+     .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
+   await expect(drafts.update(context(),draft.id,center,{
+     expectedVersion:4,billDiscountMinor:0,dueOn:null,note:"mutate issued",actorUserId:actor,
+   })).rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+ });
+ it("fails closed for edited transaction price without creating any Bill or receipt",async()=>{
+   const draft=await newDraft("f");
+   const ready=await addLine(draft.id,subIds[2]!,1,"g");
+   const edited=await drafts.editLine(context(),draft.id,center,
+     ready.items[0]!.id as CanonicalId<"bill_draft_item">,{
+       expectedVersion:ready.version,unitPriceMinor:price-50000,discountAmountMinor:0,
+       descriptionSnapshot:"Custom negotiated price",actorUserId:actor,
+     });
+   await expect(issuer.issue(context(),input(draft.id,edited.version,"h")))
+     .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
+   expect((await drafts.getByCenter(draft.id,center))).toMatchObject({status:"DRAFT",issuedBillId:null});
+   expect((await db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE command_scope='billing.bill_draft.issue' AND idempotency_key_hash=?")
+     .bind(hash("h")).first<{n:number}>())?.n).toBe(0);
+ });
+ it("rejects stale Draft CAS and idempotency-key fingerprint collisions",async()=>{
+   const draft=await newDraft("i");
+   const ready=await addLine(draft.id,subIds[3]!,1,"j");
+   await expect(issuer.issue(context(),input(draft.id,1,"k")))
+     .rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+   expect((await drafts.getByCenter(draft.id,center)).version).toBe(ready.version);
+   const first=await issuer.issue(context(),input(draft.id,ready.version,"l"));
+   await expect(issuer.issue(context(),{
+     ...input(draft.id,ready.version,"l"),requestFingerprint:hash("w"),
+   })).rejects.toMatchObject({code:ErrorCode.BillingReplayConflict});
+   expect((await db.prepare("SELECT COUNT(*) n FROM bill_items WHERE bill_id=?")
+     .bind(first.bill.bill.id).first<{n:number}>())?.n).toBe(1);
+ });
+});
