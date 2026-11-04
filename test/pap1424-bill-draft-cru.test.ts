@@ -18,9 +18,9 @@ let draftId:CanonicalId<"bill_draft">;
 beforeAll(async()=>{
  await db.batch([
   db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(actor,stamp,stamp),
-  db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','ACTIVE',?,?)")
+  db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
    .bind(center,"pap1424-draft-a-"+center.slice(0,8),"Bill Draft A",stamp,stamp),
-  db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','ACTIVE',?,?)")
+  db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
    .bind(otherCenter,"pap1424-draft-b-"+otherCenter.slice(0,8),"Bill Draft B",stamp,stamp),
   db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Payer','ACTIVE',?,?,1)")
    .bind(payer,stamp,stamp),
