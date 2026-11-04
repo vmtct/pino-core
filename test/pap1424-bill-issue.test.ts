@@ -4,10 +4,11 @@ import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
 import {BillIssueService} from "../src/modules/billing/application/bill-issue-service";
+import {BillingService} from "../src/modules/billing/application/billing-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {ErrorCode} from "../src/platform/errors/error-codes";
-import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {dispatchBillingTransport} from "../src/transport/bo/billing-transport";
 import type {AccessService} from "../src/modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
@@ -149,6 +150,41 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
    await expect(drafts.update(context(),draft.id,center,{
      expectedVersion:4,billDiscountMinor:0,dueOn:null,note:"mutate issued",actorUserId:actor,
    })).rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+ });
+ it("also rejects BO Void of a legacy single-Sale Subscription Bill (PR #1981 parity)",async()=>{
+   // Independent legacy Sale is not linked to bill_drafts. The BO Void rule
+   // must protect it too when the two unmerged feature branches converge.
+   const prior=await db.prepare(
+     "SELECT student_profile_id,product_plan_id FROM subscriptions WHERE id=?"
+   ).bind(subIds[0]).first<{student_profile_id:string;product_plan_id:string}>();
+   if(!prior)throw Error("Missing Subscription fixture");
+   const sale=await new BillingService(db,clock).createSale(context(),{
+     payerParentUserId:payer,
+     studentProfileId:parseCanonicalId<"student_profile">(prior.student_profile_id),
+     pathProgramId:pathId,
+     productPlanId:parseCanonicalId<"product_plan">(prior.product_plan_id),
+     contractualStartsOn:"2026-11-05",deferActivation:true,
+     itemDiscountMinor:0,billDiscountMinor:0,dueOn:"2026-11-20",
+     createdByUserId:actor,idempotencyKeyHash:hash("r"),requestFingerprint:hash("s"),
+   });
+   expect((await db.prepare("SELECT COUNT(*) n FROM bill_drafts WHERE issued_bill_id=?")
+     .bind(sale.bill.bill.id).first<{n:number}>())?.n).toBe(0);
+   const access={
+     authorizeSurfaceEntry:async()=>{},
+     authorize:async(_p:AccessPrincipal,permission:string)=>{
+       expect(permission).toBe("billing.manage");
+     },
+   } as unknown as AccessService;
+   await expect(dispatchBillingTransport({DB:db} as Env,context(),access,
+     {userId:actor} as AccessPrincipal,{
+       method:"POST",path:`billing/bills/${sale.bill.bill.id}/void`,
+       body:{expectedVersion:sale.bill.bill.version,reason:"BO should never Void Subscription Bills"},
+     })).rejects.toMatchObject({code:ErrorCode.AccessSurfaceDenied});
+   const summary=await new BillingService(db,clock).billSummary(sale.bill.bill.id);
+   expect(summary.bill.voidedAt).toBeNull();
+   expect((await db.prepare(
+     "SELECT COUNT(*) n FROM audit_events WHERE subject_id=? AND action='billing.bill_voided'"
+   ).bind(sale.bill.bill.id).first<{n:number}>())?.n).toBe(0);
  });
  it("fails closed for edited transaction price without creating any Bill or receipt",async()=>{
    const draft=await newDraft("f");
