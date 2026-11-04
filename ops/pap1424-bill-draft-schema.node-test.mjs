@@ -23,6 +23,7 @@ function fixture(){
  "CREATE TABLE product_plans(id TEXT PRIMARY KEY)",
  "CREATE TABLE subscriptions(id TEXT PRIMARY KEY, student_profile_id TEXT, product_plan_id TEXT)",
  "CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT NOT NULL)",
+ "CREATE TABLE guardian_relationships(parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT)",
  "CREATE TABLE bills(id TEXT PRIMARY KEY,payer_parent_user_id TEXT,currency TEXT,bill_discount_minor INTEGER,due_on TEXT,voided_at TEXT)",
  "CREATE TABLE bill_items(id TEXT PRIMARY KEY,bill_id TEXT,subscription_id TEXT UNIQUE,student_profile_id TEXT,product_plan_id TEXT,quantity INTEGER,unit_price_minor INTEGER,discount_amount_minor INTEGER,description_snapshot TEXT)"
  ].join(";\n")+";");
@@ -30,6 +31,7 @@ function fixture(){
  for(const [table,k] of [["centers",center],["parent_users",parent],["parent_users",other],["access_users",actor],["student_profiles",student],["product_plans",plan]])prepare(db,"INSERT INTO "+table+"(id) VALUES(?)",k);
  prepare(db,"INSERT INTO subscriptions(id,student_profile_id,product_plan_id) VALUES(?,?,?)",sub,student,plan);
  prepare(db,"INSERT INTO student_center_affiliations(student_profile_id,center_id) VALUES(?,?)",student,center);
+ prepare(db,"INSERT INTO guardian_relationships(parent_user_id,student_id,status,effective_from,effective_until_exclusive) VALUES(?,?,?,? ,NULL)",parent,student,"ACTIVE","2026-01-01T00:00:00.000Z");
  return db;
 }
 function createDraft(db,k=draft,who=parent,key="a".repeat(64)){
@@ -89,6 +91,29 @@ test("Draft items fail closed on incorrect Center and Issue detects Center trans
  assert.throws(()=>issueDraft(db),/BILL_DRAFT_ISSUE_CENTER_MISMATCH/);
  assert.equal(db.prepare("SELECT status FROM bill_drafts WHERE id=?").get(draft).status,"DRAFT");
  prepare(db,"UPDATE student_center_affiliations SET center_id=? WHERE student_profile_id=?",center,student);
+ issueDraft(db);
+ assert.equal(db.prepare("SELECT status FROM bill_drafts WHERE id=?").get(draft).status,"ISSUED");
+ db.close();
+});
+test("Draft line requires current parent guardian authority even when Center matches",()=>{
+ const db=fixture();
+ createDraft(db,id(13),other,"c".repeat(64));
+ assert.throws(()=>addItem(db,id(14),id(13)),/BILL_DRAFT_ITEM_GUARDIAN_MISMATCH/);
+ createDraft(db); 
+ prepare(db,"UPDATE guardian_relationships SET status='INACTIVE' WHERE parent_user_id=?",parent);
+ assert.throws(()=>addItem(db),/BILL_DRAFT_ITEM_GUARDIAN_MISMATCH/);
+ prepare(db,"UPDATE guardian_relationships SET status='ACTIVE',effective_until_exclusive=? WHERE parent_user_id=?",at,parent);
+ assert.throws(()=>addItem(db),/BILL_DRAFT_ITEM_GUARDIAN_MISMATCH/);
+ db.close();
+});
+test("Issue re-checks current parent guardian proof after a Draft was created",()=>{
+ const db=fixture();createDraft(db);addItem(db);
+ prepare(db,"INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,due_on,voided_at) VALUES(?,?,'VND',0,'2026-11-10',NULL)",bill,parent);
+ prepare(db,"INSERT INTO bill_items(id,bill_id,subscription_id,student_profile_id,product_plan_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot) VALUES(?,?,?,?,?,1,?,?,?)",id(11),bill,sub,student,plan,3900000,100000,"12 weeks Art");
+ prepare(db,"UPDATE guardian_relationships SET status='INACTIVE' WHERE parent_user_id=?",parent);
+ assert.throws(()=>issueDraft(db),/BILL_DRAFT_ISSUE_GUARDIAN_MISMATCH/);
+ assert.equal(db.prepare("SELECT status FROM bill_drafts WHERE id=?").get(draft).status,"DRAFT");
+ prepare(db,"UPDATE guardian_relationships SET status='ACTIVE' WHERE parent_user_id=?",parent);
  issueDraft(db);
  assert.equal(db.prepare("SELECT status FROM bill_drafts WHERE id=?").get(draft).status,"ISSUED");
  db.close();
