@@ -39,6 +39,17 @@ export interface UpdateBillDraftInput {
  expectedVersion:number;billDiscountMinor:number;dueOn:string|null;
  note:string;actorUserId:ActorId;
 }
+export interface AddBillDraftLineInput {
+ subscriptionId:CanonicalId<"subscription">;expectedVersion:number;
+ unitPriceMinor:number;discountAmountMinor:number;descriptionSnapshot:string;
+ actorUserId:ActorId;idempotencyKeyHash:string;requestFingerprint:string;
+}
+export interface EditBillDraftLineInput {
+ expectedVersion:number;unitPriceMinor:number;discountAmountMinor:number;
+ descriptionSnapshot:string;actorUserId:ActorId;
+}
+export interface RemoveBillDraftLineInput {expectedVersion:number;actorUserId:ActorId;}
+interface LineReceiptRow {request_fingerprint:string;result_json:string;}
 export class BillDraftService {
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
  async listByCenter(centerId:CenterId):Promise<BillDraftView[]> {
@@ -103,6 +114,123 @@ export class BillDraftService {
    }
    return this.getByCenter(id,centerId);
  }
+
+ /** Changes only mutable Draft lines. Never issues Bills or posts payments. */
+ async addLine(context:RequestContext,draftId:DraftId,centerId:CenterId,input:AddBillDraftLineInput):Promise<BillDraftView> {
+   validateReplay(input);
+   const scope="billing.bill_draft.line.add";
+   const priorReceipt=await this.db.prepare(
+     "SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?"
+   ).bind(scope,input.idempotencyKeyHash).first<LineReceiptRow>();
+   if(priorReceipt)return this.replayLine(priorReceipt,draftId,centerId,input.requestFingerprint);
+   const draft=await this.getByCenter(draftId,centerId);
+   if(draft.status!=="DRAFT"||draft.version!==input.expectedVersion)stale();
+   const price=money(input.unitPriceMinor),discount=money(input.discountAmountMinor),
+     description=validDescription(input.descriptionSnapshot);
+   if(discount>price)fail(ErrorCode.BillingFinancialConflict,"Line discount exceeds price",409);
+   const sub=await this.db.prepare(
+     "SELECT s.student_profile_id,s.product_plan_id,p.enabled,p.currency,sp.status AS student_status "+
+     "FROM subscriptions s JOIN product_plans p ON p.id=s.product_plan_id "+
+     "JOIN student_profiles sp ON sp.id=s.student_profile_id WHERE s.id=?"
+   ).bind(input.subscriptionId).first<{
+     student_profile_id:string;product_plan_id:string;enabled:number;currency:string;student_status:string;
+   }>();
+   if(!sub||sub.enabled!==1||sub.currency!=="VND"||sub.student_status!=="ACTIVE")
+     fail(ErrorCode.BillingProductPlanUnavailable,"Subscription or Product Plan is not eligible",409);
+   const at=this.clock().toISOString(),lineId=createCanonicalId<"bill_draft_item">();
+   const event=createAuditEvent(context,"billing.bill_draft_line_added","bill_draft",draftId,
+     {centerId,subscriptionId:input.subscriptionId,lineId,unitPriceMinor:price,
+       discountAmountMinor:discount,actorUserId:input.actorUserId},undefined,at);
+   try{
+     const results=await new D1AtomicWriter(this.db).commit([
+       this.db.prepare("UPDATE bill_drafts SET updated_by_user_id=?,updated_at=?,version=version+1 "+
+         "WHERE id=? AND center_id=? AND status='DRAFT' AND version=?")
+         .bind(input.actorUserId,at,draftId,centerId,input.expectedVersion),
+       this.db.prepare("INSERT INTO bill_draft_items(id,bill_draft_id,subscription_id,student_profile_id,"+
+         "product_plan_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at,updated_at) "+
+         "SELECT ?,?,?,?,?,1,?,?,?,?,? WHERE changes()=1")
+         .bind(lineId,draftId,input.subscriptionId,sub.student_profile_id,sub.product_plan_id,price,discount,description,at,at),
+       guardedLineAudit(this.db,event),
+       this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,"+
+         "request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1")
+         .bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,
+           lineId,JSON.stringify({draftId,lineId}),at),
+     ]);
+     if(Number(results[0]?.meta.changes??0)!==1)stale();
+     if(Number(results[1]?.meta.changes??0)!==1)
+       fail(ErrorCode.BillingFinancialConflict,"Draft line was not written",409);
+   }catch(error){
+     const raced=await this.db.prepare(
+       "SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?"
+     ).bind(scope,input.idempotencyKeyHash).first<LineReceiptRow>();
+     if(raced)return this.replayLine(raced,draftId,centerId,input.requestFingerprint);
+     mapDraftLineError(error);
+   }
+   return this.getByCenter(draftId,centerId);
+ }
+ async editLine(context:RequestContext,draftId:DraftId,centerId:CenterId,
+   lineId:CanonicalId<"bill_draft_item">,input:EditBillDraftLineInput):Promise<BillDraftView> {
+   await this.assertLineEditable(draftId,centerId,lineId,input.expectedVersion);
+   const price=money(input.unitPriceMinor),discount=money(input.discountAmountMinor),
+     description=validDescription(input.descriptionSnapshot);
+   if(discount>price)fail(ErrorCode.BillingFinancialConflict,"Line discount exceeds price",409);
+   const at=this.clock().toISOString();
+   const event=createAuditEvent(context,"billing.bill_draft_line_updated","bill_draft",draftId,
+     {centerId,lineId,unitPriceMinor:price,discountAmountMinor:discount,actorUserId:input.actorUserId},undefined,at);
+   try{
+     const results=await new D1AtomicWriter(this.db).commit([
+       this.lineParentCAS(draftId,centerId,lineId,input.actorUserId,at,input.expectedVersion),
+       this.db.prepare("UPDATE bill_draft_items SET unit_price_minor=?,discount_amount_minor=?,"+
+         "description_snapshot=?,updated_at=? WHERE id=? AND bill_draft_id=? AND changes()=1")
+         .bind(price,discount,description,at,lineId,draftId),
+       guardedLineAudit(this.db,event),
+     ]);
+     if(Number(results[0]?.meta.changes??0)!==1)stale();
+     if(Number(results[1]?.meta.changes??0)!==1)stale();
+   }catch(error){mapDraftLineError(error);}
+   return this.getByCenter(draftId,centerId);
+ }
+ async removeLine(context:RequestContext,draftId:DraftId,centerId:CenterId,
+   lineId:CanonicalId<"bill_draft_item">,input:RemoveBillDraftLineInput):Promise<BillDraftView> {
+   await this.assertLineEditable(draftId,centerId,lineId,input.expectedVersion);
+   const at=this.clock().toISOString();
+   const event=createAuditEvent(context,"billing.bill_draft_line_removed","bill_draft",draftId,
+     {centerId,lineId,actorUserId:input.actorUserId},undefined,at);
+   try{
+     const results=await new D1AtomicWriter(this.db).commit([
+       this.lineParentCAS(draftId,centerId,lineId,input.actorUserId,at,input.expectedVersion),
+       this.db.prepare("DELETE FROM bill_draft_items WHERE id=? AND bill_draft_id=? AND changes()=1")
+         .bind(lineId,draftId),
+       guardedLineAudit(this.db,event),
+     ]);
+     if(Number(results[0]?.meta.changes??0)!==1)stale();
+     if(Number(results[1]?.meta.changes??0)!==1)stale();
+   }catch(error){mapDraftLineError(error);}
+   return this.getByCenter(draftId,centerId);
+ }
+ private async assertLineEditable(draftId:DraftId,centerId:CenterId,
+   lineId:CanonicalId<"bill_draft_item">,expectedVersion:number):Promise<void> {
+   const draft=await this.getByCenter(draftId,centerId);
+   if(draft.status!=="DRAFT"||draft.version!==expectedVersion)stale();
+   if(!draft.items.some(item=>item.id===lineId))
+     fail(ErrorCode.NotFound,"Draft line was not found",404);
+ }
+ private lineParentCAS(draftId:DraftId,centerId:CenterId,lineId:CanonicalId<"bill_draft_item">,
+   actorId:ActorId,at:string,expectedVersion:number):D1PreparedStatement {
+   return this.db.prepare("UPDATE bill_drafts SET updated_by_user_id=?,updated_at=?,version=version+1 "+
+     "WHERE id=? AND center_id=? AND status='DRAFT' AND version=? AND EXISTS "+
+     "(SELECT 1 FROM bill_draft_items WHERE id=? AND bill_draft_id=?)")
+     .bind(actorId,at,draftId,centerId,expectedVersion,lineId,draftId);
+ }
+ private async replayLine(receipt:LineReceiptRow,draftId:DraftId,centerId:CenterId,
+   fingerprint:string):Promise<BillDraftView> {
+   if(receipt.request_fingerprint!==fingerprint)
+     fail(ErrorCode.BillingReplayConflict,"Idempotency key reused with a different request",409);
+   const result=JSON.parse(receipt.result_json) as {draftId:string;lineId:string};
+   if(result.draftId!==draftId)
+     fail(ErrorCode.BillingReplayConflict,"Idempotency key reused for another Draft",409);
+   return this.getByCenter(draftId,centerId);
+ }
  private async replay(row:DraftRow,input:CreateBillDraftInput):Promise<BillDraftView> {
    if(row.request_fingerprint!==input.requestFingerprint||row.center_id!==input.centerId||
      row.payer_parent_user_id!==input.payerParentUserId)
@@ -121,6 +249,28 @@ export class BillDraftService {
        quantity:item.quantity,unitPriceMinor:item.unit_price_minor,
        discountAmountMinor:item.discount_amount_minor,descriptionSnapshot:item.description_snapshot}))};
  }
+}
+function validDescription(value:string):string {
+ if(typeof value!=="string"||!value.trim()||value.trim().length>200)
+   fail(ErrorCode.InvalidInput,"Bill Draft line description must be 1-200 chars",400);
+ return value.trim();
+}
+function guardedLineAudit(db:D1Database,event:ReturnType<typeof createAuditEvent>):D1PreparedStatement {
+ return db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,"+
+   "subject_type,subject_id,outcome,environment,payload_json,schema_version) "+
+   "SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1")
+   .bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,
+     event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion);
+}
+function mapDraftLineError(error:unknown):never {
+ const text=String(error);
+ if(text.includes("BILL_DRAFT_ITEM_GUARDIAN_MISMATCH")||text.includes("BILL_DRAFT_ITEM_CENTER_MISMATCH"))
+   fail(ErrorCode.BillingPayerStudentMismatch,"Parent–Student or Center authority changed",403);
+ if(text.includes("BILL_DRAFT_ITEM_ALREADY_BILLED")||text.includes("UNIQUE"))
+   fail(ErrorCode.BillingFinancialConflict,"Subscription is already on an effective Bill or Draft",409);
+ if(text.includes("BILL_DRAFT_ITEM_NOT_EDITABLE")||text.includes("BILL_DRAFT_INVALID_UPDATE"))
+   stale();
+ throw error;
 }
 function money(x:number):number{
  if(!Number.isSafeInteger(x)||x<0)fail(ErrorCode.InvalidInput,"Bill discount must be a non-negative integer",400);
