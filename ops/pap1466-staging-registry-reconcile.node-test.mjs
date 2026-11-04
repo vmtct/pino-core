@@ -30,7 +30,8 @@ test("the Staging mutation invokes only the existing atomic code-owned registry 
   assert.match(source, /ensurePermissionRegistry\(db, context\)/);
   assert.match(source, /PAP1466_STAGING_PERMISSION_ADMISSION/);
   assert.match(source, /PINO_TARGET_ENV === "staging"/);
-  assert.match(source, /CHECKOUT_SHA_MISMATCH/);
+  assert.match(source, /EXACT_SHA_REQUIRED/);
+  assert.doesNotMatch(source, /node:child_process|execFileSync|spawnSync|spawn\(/);
   assert.match(source, /validateExactStagingDelta\(source, before\)/);
   assert.match(source, /ROLE_GRANTS_CHANGED/);
   assert.match(source, /ASSIGNMENTS_CHANGED/);
@@ -45,6 +46,9 @@ test("workflow requires exact main, successful trusted CI, Founder actor, stagin
   assert.match(workflow, /pino-core-staging-worker-mutation/);
   assert.match(workflow, /CLOUDFLARE_D1_STAGING_WRITE_TOKEN/);
   assert.match(workflow, /head_sha=/);
+  assert.match(workflow, /git rev-parse HEAD/);
+  assert.match(workflow, /ADMISSION_INPUT: \$\{\{ inputs\.admission \}\}/);
+  assert.doesNotMatch(workflow, /test "\$\{\{ inputs\.admission \}\}"/);
   assert.match(workflow, /status=="completed" and .conclusion=="success"/);
   assert.match(workflow, /PINO_TARGET_ENV: staging/);
   assert.match(workflow, /node --import tsx --test ops\/pap1466-staging-registry-reconcile\.node-test\.mjs/);
