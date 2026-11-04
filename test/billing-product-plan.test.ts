@@ -420,8 +420,8 @@ describe("PLT-BILLING payments, refunds and voids",()=>{
   });
 });
 
-describe("PAP-1424 / PLT-BILL-HO — ownership of Subscription Bill void",()=>{
-  it("rejects a BO operator with billing.manage but without Founder identity",async()=>{
+describe("PAP-1424 / PLT-BILL-HO — HO-only Subscription Bill void",()=>{
+  it("rejects BO Manager and Founder without mutating the Bill or audit",async()=>{
     const bootstrap=await ensureFounderBootstrap(db,context(),"pap1424-founder@pino.invalid");
     await ensurePermissionRegistry(db,context());
     const access=new AccessService(db);
@@ -442,13 +442,13 @@ describe("PAP-1424 / PLT-BILL-HO — ownership of Subscription Bill void",()=>{
     expect(response.status).toBe(403);
     expect((await billing.billSummary(sale.bill.bill.id)).bill.voidedAt).toBeNull();
     expect(await auditCount("billing.bill_voided",sale.bill.bill.id)).toBe(before);
-    // A currently authorized Founder can use the existing Core command until the HO BFF is wired.
-    const granted=await executeBoAccessAsPrincipal(env,{
-      method:"POST",path:`billing/bills/${sale.bill.bill.id}/void`,body:{expectedVersion:sale.bill.bill.version,reason:"Founder approved void"},
+    // Founder identity alone must not turn the BO surface into a Void channel.
+    const deniedFounder=await executeBoAccessAsPrincipal(env,{
+      method:"POST",path:`billing/bills/${sale.bill.bill.id}/void`,body:{expectedVersion:sale.bill.bill.version,reason:"Forbidden on BO"},
     },founder);
-    expect(granted.status).toBe(200);
-    expect((await billing.billSummary(sale.bill.bill.id)).paymentState).toBe("VOID");
-    expect(await auditCount("billing.bill_voided",sale.bill.bill.id)).toBe(before+1);
+    expect(deniedFounder.status).toBe(403);
+    expect((await billing.billSummary(sale.bill.bill.id)).bill.voidedAt).toBeNull();
+    expect(await auditCount("billing.bill_voided",sale.bill.bill.id)).toBe(before);
   });
 });
 
