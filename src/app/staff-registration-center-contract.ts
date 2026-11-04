@@ -125,8 +125,25 @@ export function requireAuthorizedStaffReviewCenter(
   return id;
 }
 
-/** Prevent a token resolved for A being attached to a pending request for B.
- * A disabled link cannot accept NEW submissions, but historic rows remain.
+/** Bind a public bearer to the ONE active Center link resolved from Core D1.
+ * Compare the SHA digest to the persisted link registry row before allowing
+ * intake; never trust client-supplied Center IDs or match only enabled=true.
+ */
+export async function resolveActiveRegistrationCenterFromToken(
+  bearer: unknown,
+  link: CenterRegistrationLink | null,
+): Promise<RegistrationCenterId> {
+  const token = parseCenterRegistrationToken(bearer);
+  const digest = await digestCenterRegistrationToken(token);
+  if (!link || !link.enabled || !isCanonicalId(link.centerId) || link.tokenSha256 !== digest) {
+    forbidden();
+  }
+  return link.centerId;
+}
+
+/** Lower-level enabled policy used ONLY after the caller has already bound
+ * bearer to the exact Center via resolveActiveRegistrationCenterFromToken.
+ * A disabled link cannot accept NEW submissions, but history remains.
  */
 export function requireActiveRegistrationCenter(link: CenterRegistrationLink | null): RegistrationCenterId {
   if (!link || !link.enabled) {

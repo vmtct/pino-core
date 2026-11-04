@@ -10,6 +10,7 @@ import {
   parseStaffOnlyApprovalPayload,
   requireActiveRegistrationCenter,
   requireAuthorizedStaffReviewCenter,
+  resolveActiveRegistrationCenterFromToken,
 } from "../src/app/staff-registration-center-contract";
 
 describe("PAP-1406 Center registration contract, fail closed", () => {
@@ -76,6 +77,23 @@ describe("PAP-1406 Center registration contract, fail closed", () => {
     expect(() => requireAuthorizedStaffReviewCenter(null, [first])).toThrow(DomainError);
     expect(() => requireAuthorizedStaffReviewCenter("invalid-uuid", [first])).toThrow(DomainError);
     expect(() => requireAuthorizedStaffReviewCenter(first, [])).toThrow(DomainError);
+  });
+
+  it("binds each public token to its exact active Core Center link digest", async () => {
+    const secret = btoa(String.fromCharCode(...new Uint8Array(32).fill(29)))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    const key = await importCenterRegistrationSigningKey(secret);
+    const centerId = createCanonicalId<"center">();
+    const otherCenter = createCanonicalId<"center">();
+    const bearer = await deriveCenterRegistrationToken(centerId, key);
+    const otherBearer = await deriveCenterRegistrationToken(otherCenter, key);
+    const link = { centerId, tokenSha256: await digestCenterRegistrationToken(bearer), enabled: true };
+    await expect(resolveActiveRegistrationCenterFromToken(bearer, link)).resolves.toBe(centerId);
+    await expect(resolveActiveRegistrationCenterFromToken(otherBearer, link)).rejects.toThrow(DomainError);
+    await expect(resolveActiveRegistrationCenterFromToken(bearer, { ...link, enabled: false })).rejects.toThrow(DomainError);
+    await expect(resolveActiveRegistrationCenterFromToken(bearer, null)).rejects.toThrow(DomainError);
+    await expect(resolveActiveRegistrationCenterFromToken(bearer, { ...link, centerId: "invalid" as never })).rejects.toThrow(DomainError);
+    await expect(resolveActiveRegistrationCenterFromToken(bearer, { ...link, tokenSha256: "a".repeat(64) })).rejects.toThrow(DomainError);
   });
 
   it("rejects closed/unresolved Center links while leaving historical application policy outside this gate", () => {
