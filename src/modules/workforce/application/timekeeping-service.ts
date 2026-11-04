@@ -78,7 +78,7 @@ export class WorkforceTimekeepingService {
     const workDate = await this.resolveWorkDate(centerId, instant);
     const assignment = await this.requireEligibleAssignment(assignmentId, staffId, centerId, workDate);
     const id = createCanonicalId<"timekeeping_session">(instant.valueOf());
-    const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment.id, workDate, checkInAt: now }, { type: "user", id: principal.userId }, now);
+    const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment.id, workDate, checkInAt: now, photoEvidenceStatus: "MISSING_EVIDENCE", photoMissingReason: "CAPTURE_PENDING" }, { type: "user", id: principal.userId }, now);
     const presence = await this.presence?.planCheckIn(context, { sessionId: id, staffMemberId: staffId, centerId, occurredAt: now, committedAt: now }) ?? [];
     const receipt = replay ? [timekeepingReceipt(this.db, "workforce.timekeeping.check-in", replay, id, now)] : [];
     try {

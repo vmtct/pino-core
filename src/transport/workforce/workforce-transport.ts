@@ -20,6 +20,7 @@ import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/app
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
+import { WorkforcePhotoSoftGateService } from "../../modules/workforce/application/timekeeping-photo-softgate-service";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
@@ -202,6 +203,30 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "duty/checkout-exceptions" && method === "POST") return { data: await duty.requestCheckoutException(context, principal, { reason: stringField(input.reason) }) };
   if (path === "check-in-exceptions/status" && method === "GET") return { data: await checkInExceptions.getSelfState(principal, parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "check-in-exceptions" && method === "POST") return { data: await checkInExceptions.requestSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), reason: stringField(input.reason), replay: await trainingReplay(request, input) }) };
+  if (path === "timekeeping/photo/upload" && method === "POST") {
+    return {data: await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).uploadSelf(
+      context,principal,{
+        sessionId:parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),
+        clientUploadKey:stringField(input.clientUploadKey),
+        mimeType:stringField(input.mimeType),
+        bytes:input.bytes as ArrayBuffer,
+      },
+    )};
+  }
+  if (path === "timekeeping/photo/missing" && method === "POST") {
+    return {data: await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).recordMissingSelf(
+      context,principal,{
+        sessionId:parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),
+        clientEventKey:stringField(input.clientEventKey),
+        reason:stringField(input.reason),
+      },
+    )};
+  }
+  if (path === "timekeeping/photo/status" && method === "GET") {
+    return {data: await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).evidenceStateSelf(
+      principal,parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),
+    )};
+  }
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal, input.centerId === undefined ? undefined : parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
   if (path === "timekeeping/check-in" && method === "POST") {
