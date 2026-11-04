@@ -1,0 +1,108 @@
+name: PAP-1466 Staging Exact-Ten Permission Identity Reconciliation
+
+# One-shot, non-promoting Core Staging release-control-plane operation.
+# No trigger on push, merge, issue text, or other Epic. Production is excluded.
+on:
+  workflow_dispatch:
+    inputs:
+      core_sha:
+        description: Exact current Core main SHA with completed successful main CI
+        required: true
+        type: string
+      admission:
+        description: Founder PAP-1466 exact-ten Staging-only authorization
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pino-core-staging-worker-mutation
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_SHA: ${{ inputs.core_sha }}
+      EXPECTED_ADMISSION: RECONCILE_PAP1466_STAGING_EXACT_TEN_PERMISSION_IDENTITIES_ONLY
+    steps:
+      - name: Validate Founder caller, exact current main, and successful trusted main CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "${{ inputs.admission }}" = "$EXPECTED_ADMISSION"
+          [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$CORE_SHA" = "$main"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build, verify source, and run PAP-1466 negative admission tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci --no-audit --no-fund
+          npm run types
+          npm run typecheck
+          node --import tsx --test ops/pap1466-staging-registry-reconcile.node-test.mjs
+
+      - name: Recheck exact current main CI before any D1 write
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+
+      - name: Append exact ten Staging permission identities with Core audit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          PINO_TARGET_ENV: staging
+          PAP1466_STAGING_PERMISSION_ADMISSION: RECONCILE_PAP1466_STAGING_EXACT_TEN_PERMISSION_IDENTITIES_ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          node --import tsx ops/pap1466-staging-registry-reconcile.ts | tee "$RUNNER_TEMP/pap1466-receipt.json"
+
+      - name: Publish Staging-only registry identity readback receipt
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pap1466-receipt.json"
+          {
+            echo 'PAP-1466 REGISTRY IDENTITIES: PASS'
+            echo "Core main SHA: $CORE_SHA"
+            echo "GitHub run: $GITHUB_RUN_ID"
+            echo
+            cat "$RUNNER_TEMP/pap1466-receipt.json"
+            echo
+            echo 'Ten identity rows only; roles/assignments unchanged; no Production; Student E2E separately required.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report uncertain failure without claiming rollback
+        if: failure()
+        shell: bash
+        run: |
+          echo 'PAP-1466: FAIL_SAFE_OR_READBACK_UNVERIFIED — inspect Staging D1 and current role state before any retry.' >> "$GITHUB_STEP_SUMMARY"
