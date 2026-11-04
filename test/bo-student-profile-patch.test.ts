@@ -110,4 +110,27 @@ describe("PAP-1404 explicit Center Student name-only PATCH",()=>{
     expect(await current(id)).toMatchObject({display_name:"Before Student",status:"ACTIVE",version:1});
     expect(await countAudit(id)).toBe(0);
   });
+  it("projects Student edit capability for the selected Center, never the union of grants",async()=>{
+    const editor=await boUser("pap1404-capability",["team.bo.access"],"CENTER",centerA);
+    const otherBoRole=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`pap1404-cap-other-${editor.userId.slice(-8)}`,displayName:"BO access in other Center",permissionKeys:["team.bo.access"],
+    });
+    await access.assignRole(createRequestContext("development"),founder,{userId:editor.userId,roleId:otherBoRole,scopeType:"CENTER",scopeId:centerB});
+    const editRole=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`pap1404-cap-edit-${editor.userId.slice(-8)}`,displayName:"Student Edit Center A",permissionKeys:["student.profile.edit"],
+    });
+    const grantId=await access.assignRole(createRequestContext("development"),founder,{userId:editor.userId,roleId:editRole,scopeType:"CENTER",scopeId:centerA});
+    const context=(centerId?:CanonicalId<"center">)=>call(editor,{method:"GET",path:"context",...(centerId?{resource:{centerId}}:{})});
+    const allowed=await context(centerA);
+    expect(allowed).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:true}}});
+    const otherCenter=await context(centerB);
+    expect(otherCenter).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:false}}});
+    // Legacy union remains present but must never be interpreted as Center-specific.
+    expect((otherCenter.body as {data:{permissionKeys:string[]}}).data.permissionKeys).toContain("student.profile.edit");
+    const legacy=await context();
+    expect(legacy.status).toBe(200);
+    expect(Object.hasOwn((legacy.body as {data:object}).data,"studentProfileEditAllowed")).toBe(false);
+    await access.removeRoleAssignment(createRequestContext("development"),founder,grantId);
+    expect(await context(centerA)).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:false}}});
+  });
 });
