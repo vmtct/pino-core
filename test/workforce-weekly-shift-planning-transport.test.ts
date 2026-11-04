@@ -255,7 +255,7 @@ describe("private Workforce weekly planning transport", () => {
       method: "GET", path: "shift-templates/ho", body: { centerId },
     }, scopedPrincipal);
     expect(denied.status).toBe(403);
-    expect(denied.body).toMatchObject({error:{code:"ACCESS_SURFACE_DENIED"}});
+    expect(denied.body).toMatchObject({error:{code:"ACCESS_PERMISSION_DENIED"}});
     const malformed = await executeWorkforcePlanningAsPrincipal(env, {
       method: "GET", path: "shift-templates/ho", body: {centerId:"invalid-id"},
     }, principal);

@@ -455,7 +455,7 @@ export class WorkforceOperationalShiftPlanningService {
     return row;
   }
   private async requireTemplateContext(centerId:CenterId,id:ShiftTemplateId):Promise<TemplateRow>{
-    const row=await this.db.prepare(`SELECT id,center_id,start_local_time,end_local_time,status FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id,centerId).first<TemplateRow>();
+    const row=await this.db.prepare(`SELECT id,center_id,start_local_time,end_local_time,status FROM workforce_shift_templates WHERE id=? AND (scope_type='GLOBAL' OR center_id=?)`).bind(id,centerId).first<TemplateRow>();
     if(!row)notFound("ShiftTemplate was not found");
     return row;
   }

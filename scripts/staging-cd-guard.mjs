@@ -43,6 +43,15 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "48ad1c2600748982024240ad133e9ff7e1bc53c4353754688ef8e071cc0f0310",
     previousHead: "0163_open_studio_walkin_e_pass_evidence.sql",
   }),
+  // PAP-1235 / PAP-1396 / PAP-1064: explicit structural table/trigger admission
+  // after read-only real Staging D1 export at 0164, in-memory 0165 rehearsal.
+  // 280 tables, 1408 pre-existing schema objects, 3980 rows and 13 old
+  // templates preserved; FK 0 -> 0; GLOBAL/CENTER collision guard PASS.
+  // Exact SQL hash and predecessor only; never broaden generic SQL allowlist.
+  "0165_workforce_global_shift_templates.sql": Object.freeze({
+    sha256: "c117830af6c8eda403cd4c274529df8c7e9fd4fc6c845b565c6b761d3a65a85c",
+    previousHead: "0164_pinoria_self_item_loadout.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.

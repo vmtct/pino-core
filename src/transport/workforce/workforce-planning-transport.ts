@@ -132,26 +132,23 @@ async function executePlanningWithPrincipal(
       return { status: 200, body: { data: await planningBootstrap(env, access, principal) }, requestId: context.requestId };
     }
 
+    if (/^shift-templates\/ho(?:\/|$)/.test(path)) await access.authorizeFounderHo(principal);
     // PAP-1235: HO Founder-only read contract. Never reuse BO Manager template.manage.
     if (path === "shift-templates/ho" && method === "GET") {
       await access.authorizeSurface(principal, "BO", {});
       await access.authorize(principal, "workforce.shift_template.ho_manage", {});
-      const requestedCenter = stringField(input.centerId);
-      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
-      const centerId = parseCanonicalId<"center">(requestedCenter);
-      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const centerId = input.scopeType === undefined && input.centerId === undefined ? undefined : templateCenter(input);
+      if (centerId) await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
       return { status: 200, body: { data: await shifts.listShiftTemplatesForHo(principal, centerId) }, requestId: context.requestId };
     }
     if (path === "shift-templates/ho" && method === "POST") {
       await access.authorizeSurface(principal,"BO",{});
       await access.authorize(principal,"workforce.shift_template.ho_manage",{});
-      const requestedCenter=stringField(input.centerId);
-      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
-      const centerId=parseCanonicalId<"center">(requestedCenter);
-      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const centerId = templateCenter(input);
+      if (centerId) await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
       const replay=await replayEvidence(request,input);
       const template=await shifts.createShiftTemplateForHoCommand(context,principal,{
-        ...replay,centerId,
+        ...replay,centerId,scopeType: input.scopeType === "GLOBAL" ? "GLOBAL" : "CENTER", status: input.status === undefined ? "ACTIVE" : shiftTemplateStatus(input.status),
         code:stringField(input.code),
         displayLabel:stringField(input.displayLabel),
         startLocalTime:stringField(input.startLocalTime),
@@ -193,12 +190,10 @@ async function executePlanningWithPrincipal(
     if (hoTemplateUpdate && method === "POST") {
       await access.authorizeSurface(principal, "BO", {});
       await access.authorize(principal, "workforce.shift_template.ho_manage", {});
-      const requestedCenter = stringField(input.centerId);
-      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
-      const centerId = parseCanonicalId<"center">(requestedCenter);
-      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const centerId = templateCenter(input);
+      if (centerId) await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
       const template = await shifts.updateShiftTemplateForHoCommand(context, principal, {
-        ...await replayEvidence(request, input),centerId,
+        ...await replayEvidence(request, input),centerId,scopeType: input.scopeType === "GLOBAL" ? "GLOBAL" : "CENTER",
         id: parseCanonicalId<"shift_template">(hoTemplateUpdate[1]!),
         expectedUpdatedAt: stringField(input.expectedUpdatedAt),
         code:stringField(input.code),displayLabel:stringField(input.displayLabel),
@@ -211,10 +206,8 @@ async function executePlanningWithPrincipal(
     if (hoTemplateStatus && method === "POST") {
       await access.authorizeSurface(principal, "BO", {});
       await access.authorize(principal, "workforce.shift_template.ho_manage", {});
-      const requestedCenter = stringField(input.centerId);
-      if (!isCanonicalId(requestedCenter)) invalid("centerId must be a canonical UUIDv7");
-      const centerId = parseCanonicalId<"center">(requestedCenter);
-      await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
+      const centerId = templateCenter(input);
+      if (centerId) await new CenterService(new D1CenterRepository(env.DB)).requireActiveCenter(centerId);
       const replay = await replayEvidence(request, input);
       const template = await shifts.setShiftTemplateStatusForHoCommand(
         context, principal, centerId,
@@ -665,4 +658,15 @@ function invalid(message: string): never {
     category: "validation",
     httpStatus: 400,
   });
+}
+
+function templateCenter(input: Record<string, unknown>) {
+  const scope = input.scopeType === undefined ? "CENTER" : input.scopeType;
+  if (scope !== "GLOBAL" && scope !== "CENTER") invalid("Invalid ShiftTemplate scope");
+  if (scope === "GLOBAL") {
+    if (input.centerId !== null) invalid("GLOBAL template centerId must be null");
+    return null;
+  }
+  if (typeof input.centerId !== "string" || !isCanonicalId(input.centerId)) invalid("CENTER template requires a canonical Center");
+  return parseCanonicalId<"center">(input.centerId);
 }

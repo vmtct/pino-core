@@ -56,7 +56,7 @@ export interface WorkforceCommandReplay {
 }
 
 interface SubmissionRow { id: string; staff_member_id: string; center_id: string; term_week_id: string; status: "DRAFT" | "SUBMITTED"; version: number; last_mutation_id: string; submitted_at: string | null; created_at: string; updated_at: string }
-interface TemplateRow { id: string; center_id: string; code: string; display_label: string; start_local_time: string; end_local_time: string; status: "ACTIVE" | "INACTIVE"; created_at: string; updated_at: string }
+interface TemplateRow { id: string; scope_type: "GLOBAL" | "CENTER"; center_id: string | null; code: string; display_label: string; start_local_time: string; end_local_time: string; status: "ACTIVE" | "INACTIVE"; created_at: string; updated_at: string }
 interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; note?:string|null; time_basis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS"; coverage_mode:"FULL_SHIFT"|"CLASSROOM_TIME"|"CUSTOM_RANGE"; effective_start_local:string|null; effective_end_local:string|null; coverage_source_json:string|null; coverage_decided_by_user_id:string|null; coverage_decided_at:string|null; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
 interface ShiftRoleCancelRow { id:string; role_type:"FRONT_DESK"|"TEACHER"; target_type:"CENTER"|"SESSION"; target_id:string; version:number }
 
@@ -83,7 +83,7 @@ export class WorkforceShiftOperationsService {
   async createShiftTemplateForHoCommand(
     context: RequestContext,
     principal: AccessPrincipal,
-    input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string } & WorkforceCommandReplay,
+    input: { scopeType?: "GLOBAL" | "CENTER"; centerId: CenterId | null; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string; status?: "ACTIVE" | "INACTIVE" } & WorkforceCommandReplay,
   ): Promise<ShiftTemplate> {
     await this.authorizer.authorizeSurface(principal,"BO",{});
     await this.authorizer.authorize(principal,"workforce.shift_template.ho_manage",{});
@@ -93,9 +93,12 @@ export class WorkforceShiftOperationsService {
   private async createShiftTemplateInternal(
     context: RequestContext,
     principal: AccessPrincipal,
-    input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string } & WorkforceCommandReplay,
+    input: { scopeType?: "GLOBAL" | "CENTER"; centerId: CenterId | null; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string; status?: "ACTIVE" | "INACTIVE" } & WorkforceCommandReplay,
     scope: string,
   ): Promise<ShiftTemplate> {
+    const scopeType = input.scopeType === undefined ? "CENTER" : input.scopeType;
+    validateTemplateScope(scopeType, input.centerId);
+    if (input.status !== undefined && input.status !== "ACTIVE" && input.status !== "INACTIVE") invalid("Invalid ShiftTemplate status");
     validateReplay(input);
     const prior = await this.replayShiftTemplate(scope, input);
     if (prior) return prior;
@@ -105,16 +108,18 @@ export class WorkforceShiftOperationsService {
     const at = this.now();
     const template: ShiftTemplate = {
       id: createCanonicalId<"shift_template">(this.clock().valueOf()),
+      scopeType,
       centerId: input.centerId,
       code: text(input.code, "code", 64),
       displayLabel: text(input.displayLabel, "displayLabel", 160),
       startLocalTime: start,
       endLocalTime: end,
-      status: "ACTIVE",
+      status: input.status ?? "ACTIVE",
       createdAt: at,
       updatedAt: at,
     };
     const event = createAuditEvent(context, "WORKFORCE_SHIFT_TEMPLATE_CREATED", "shift_template", template.id, {
+      scopeType: template.scopeType,
       centerId: template.centerId,
       code: template.code,
       displayLabel: template.displayLabel,
@@ -124,8 +129,8 @@ export class WorkforceShiftOperationsService {
     }, { type: "user", id: principal.userId }, at);
     try {
       await new D1AtomicWriter(this.db).commit([
-        this.db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?)`)
-          .bind(template.id, template.centerId, template.code, template.displayLabel, template.startLocalTime, template.endLocalTime, at, at),
+        this.db.prepare(`INSERT INTO workforce_shift_templates(id,scope_type,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+          .bind(template.id, template.scopeType, template.centerId, template.code, template.displayLabel, template.startLocalTime, template.endLocalTime, template.status, at, at),
         new AuditRepository(this.db).prepareAppend(event),
         templateReceipt(this.db, scope, input, template, at),
       ]);
@@ -187,7 +192,7 @@ export class WorkforceShiftOperationsService {
   async setShiftTemplateStatusForHoCommand(
     context: RequestContext,
     principal: AccessPrincipal,
-    centerId: CenterId,
+    centerId: CenterId | null,
     id: ShiftTemplateId,
     status: "ACTIVE" | "INACTIVE",
     expectedUpdatedAt: string,
@@ -199,7 +204,7 @@ export class WorkforceShiftOperationsService {
     const scope = "workforce.shift_template.ho_status";
     const prior = await this.replayShiftTemplate(scope, replay);
     if (prior) return prior;
-    const current = await this.findShiftTemplate(centerId, id);
+    const current = await this.findHoShiftTemplate(centerId, id);
     if (!current) notFound("ShiftTemplate was not found");
     if (current.updatedAt !== expectedUpdatedAt) conflict("ShiftTemplate was changed concurrently");
     if (current.status === status) conflict("ShiftTemplate already has that status");
@@ -211,7 +216,7 @@ export class WorkforceShiftOperationsService {
     let results: D1Result[];
     try {
       results = await new D1AtomicWriter(this.db).commit([
-        this.db.prepare("UPDATE workforce_shift_templates SET status=?,updated_at=? WHERE id=? AND center_id=? AND updated_at=? AND status<>?")
+        this.db.prepare("UPDATE workforce_shift_templates SET status=?,updated_at=? WHERE id=? AND center_id IS ? AND updated_at=? AND status<>?")
           .bind(status, at, id, centerId, expectedUpdatedAt, status),
         conditionalTemplateReceipt(this.db, scope, replay, next, at),
         prepareConditionalAudit(this.db, event, "changes()=1", []),
@@ -235,7 +240,7 @@ export class WorkforceShiftOperationsService {
     context: RequestContext,
     principal: AccessPrincipal,
     input: {
-      centerId: CenterId; id: ShiftTemplateId; expectedUpdatedAt: string;
+      scopeType?: "GLOBAL" | "CENTER"; status?: "ACTIVE" | "INACTIVE"; centerId: CenterId | null; id: ShiftTemplateId; expectedUpdatedAt: string;
       code: string; displayLabel: string; startLocalTime: string; endLocalTime: string;
     } & WorkforceCommandReplay,
   ): Promise<ShiftTemplate> {
@@ -243,10 +248,13 @@ export class WorkforceShiftOperationsService {
     await this.authorizer.authorize(principal, "workforce.shift_template.ho_manage", {});
     validateReplay(input);
     const scope = "workforce.shift_template.ho_update";
+    const scopeType = input.scopeType === undefined ? "CENTER" : input.scopeType;
+    validateTemplateScope(scopeType, input.centerId);
     const prior = await this.replayShiftTemplate(scope, input);
     if (prior) return prior;
-    const current = await this.findShiftTemplate(input.centerId, input.id);
+    const current = await this.findHoShiftTemplate(input.centerId, input.id);
     if (!current) notFound("ShiftTemplate was not found");
+    if (current.scopeType !== scopeType) invalid("ShiftTemplate scope identity is immutable");
     if (current.updatedAt !== input.expectedUpdatedAt) conflict("ShiftTemplate was changed concurrently");
     const code = text(input.code, "code", 64);
     const displayLabel = text(input.displayLabel, "displayLabel", 160);
@@ -260,12 +268,12 @@ export class WorkforceShiftOperationsService {
     const at = new Date(Math.max(this.clock().valueOf(), Date.parse(current.updatedAt) + 1)).toISOString();
     const next: ShiftTemplate = { ...current, code, displayLabel, startLocalTime, endLocalTime, updatedAt: at };
     const event = createAuditEvent(context, "WORKFORCE_SHIFT_TEMPLATE_UPDATED", "shift_template", input.id, {
-      centerId: input.centerId, expectedUpdatedAt: input.expectedUpdatedAt,
+      scopeType, centerId: input.centerId, expectedUpdatedAt: input.expectedUpdatedAt,
       previous: { code: current.code, displayLabel: current.displayLabel, startLocalTime: current.startLocalTime, endLocalTime: current.endLocalTime },
       next: { code, displayLabel, startLocalTime, endLocalTime },
     }, { type: "user", id: principal.userId }, at);
     const sql = "UPDATE workforce_shift_templates SET code=?,display_label=?,start_local_time=?,end_local_time=?,updated_at=? " +
-      "WHERE id=? AND center_id=? AND updated_at=? AND (?=1 OR (NOT EXISTS (" +
+      "WHERE id=? AND center_id IS ? AND updated_at=? AND (?=1 OR (NOT EXISTS (" +
       "SELECT 1 FROM workforce_shift_assignments WHERE shift_template_id=workforce_shift_templates.id" +
       ") AND NOT EXISTS (" +
       "SELECT 1 FROM workforce_availability_items WHERE shift_template_id=workforce_shift_templates.id)))";
@@ -297,7 +305,7 @@ export class WorkforceShiftOperationsService {
     const end = localTime(input.endLocalTime, "endLocalTime");
     if (end <= start) invalid("ShiftTemplate must end after it starts; overnight shifts are not supported");
     const at = this.now();
-    const template: ShiftTemplate = { id: createCanonicalId<"shift_template">(this.clock().valueOf()), centerId: input.centerId, code: text(input.code, "code", 64), displayLabel: text(input.displayLabel, "displayLabel", 160), startLocalTime: start, endLocalTime: end, status: "ACTIVE", createdAt: at, updatedAt: at };
+    const template: ShiftTemplate = { id: createCanonicalId<"shift_template">(this.clock().valueOf()), scopeType: "CENTER", centerId: input.centerId, code: text(input.code, "code", 64), displayLabel: text(input.displayLabel, "displayLabel", 160), startLocalTime: start, endLocalTime: end, status: "ACTIVE", createdAt: at, updatedAt: at };
     try {
       await this.db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?)`)
         .bind(template.id, template.centerId, template.code, template.displayLabel, start, end, at, at).run();
@@ -307,7 +315,7 @@ export class WorkforceShiftOperationsService {
 
   async listShiftTemplates(principal: AccessPrincipal, centerId: CenterId): Promise<ShiftTemplate[]> {
     await this.requireBo(principal, "workforce.plan.view", centerId);
-    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE center_id=? AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(centerId).all<TemplateRow>();
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE (scope_type='GLOBAL' OR center_id=?) AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(centerId).all<TemplateRow>();
     return rows.results.map(mapTemplate);
   }
 
@@ -316,12 +324,23 @@ export class WorkforceShiftOperationsService {
    * token but a Center-scoped Manager permission never grants this HO capability.
    * The transport independently verifies a real active Center before invoking this.
    */
-  async listShiftTemplatesForHo(principal: AccessPrincipal, centerId: CenterId): Promise<ShiftTemplate[]> {
+  async listShiftTemplatesForHo(principal: AccessPrincipal, centerId?: CenterId | null) {
     await this.authorizer.authorizeSurface(principal, "BO", {});
     await this.authorizer.authorize(principal, "workforce.shift_template.ho_manage", {});
-    const rows = await this.db.prepare("SELECT * FROM workforce_shift_templates WHERE center_id=? ORDER BY start_local_time,code,id")
-      .bind(centerId).all<TemplateRow>();
-    return rows.results.map(mapTemplate);
+    type AuditRow = {id:string;occurredAt:string;actorId:string|null;action:string;payload:string};
+    // One authorized D1 read; avoid two remote reads per catalog row.
+    const rows = await this.db.prepare(`SELECT t.*,
+      (SELECT count(*) FROM workforce_shift_assignments a WHERE a.shift_template_id=t.id) assignment_count,
+      (SELECT count(*) FROM workforce_availability_items a WHERE a.shift_template_id=t.id) availability_count,
+      (SELECT json_group_array(json_object('id',h.id,'occurredAt',h.occurred_at,'actorId',h.actor_id,'action',h.action,'payload',h.payload_json))
+       FROM (SELECT id,occurred_at,actor_id,action,payload_json FROM audit_events
+         WHERE subject_type='shift_template' AND subject_id=t.id AND outcome='succeeded'
+         ORDER BY occurred_at DESC,id DESC LIMIT 100) h) history_json
+      FROM workforce_shift_templates t` +
+      (centerId === undefined ? "" : " WHERE t.center_id IS ?") + " ORDER BY t.scope_type,t.start_local_time,t.code,t.id")
+      .bind(...(centerId === undefined ? [] : [centerId])).all<TemplateRow & {assignment_count:number;availability_count:number;history_json:string}>();
+    return rows.results.map(row=>({...mapTemplate(row), assignmentCount:row.assignment_count,availabilityCount:row.availability_count,
+      history:(JSON.parse(row.history_json) as AuditRow[]).map(({payload,...event})=>({...event,changes:templateAuditChanges(payload)}))}));
   }
 
   async getShiftTemplate(principal: AccessPrincipal, centerId: CenterId, id: ShiftTemplateId): Promise<ShiftTemplate | null> {
@@ -379,7 +398,7 @@ export class WorkforceShiftOperationsService {
     if(week.scopeType !== "GLOBAL" && week.centerId !== centerId) conflict("TermWeek must belong to the selected Center");
     await this.requireSelf(principal, staffId, centerId, "workforce.availability.submit");
     await this.requirePolicy("EDIT", centerId, staffId, termWeekId);
-    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE center_id=? AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(centerId).all<TemplateRow>();
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE (scope_type='GLOBAL' OR center_id=?) AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(centerId).all<TemplateRow>();
     return rows.results.map(mapTemplate);
   }
 
@@ -485,7 +504,7 @@ export class WorkforceShiftOperationsService {
     const assignedStaffIds=await new StaffCenterAssignmentReader(this.db).listStaffIds(input.centerId,this.now());
     const [staffRows, templateRows, submissionRows, historyRows, assignmentRows] = await Promise.all([
       this.db.prepare(`SELECT id,display_label FROM workforce_staff_members WHERE status='active' ORDER BY display_label,id`).all<{ id: string; display_label: string }>(),
-      this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE center_id=? AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(input.centerId).all<TemplateRow>(),
+      this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE (scope_type='GLOBAL' OR center_id=?) AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(input.centerId).all<TemplateRow>(),
       this.db.prepare(`SELECT * FROM workforce_availability_submissions s WHERE s.center_id=? AND s.term_week_id=? AND s.status='SUBMITTED' AND NOT EXISTS(SELECT 1 FROM audit_events a WHERE a.action='WORKFORCE_AVAILABILITY_VOIDED' AND a.subject_type='availability_submission' AND a.subject_id=s.id AND a.outcome='succeeded') ORDER BY s.staff_member_id,s.id`).bind(input.centerId, input.termWeekId).all<SubmissionRow>(),
       this.db.prepare(`SELECT * FROM workforce_availability_submissions WHERE center_id=? AND term_week_id=? AND status='SUBMITTED' ORDER BY staff_member_id,id`).bind(input.centerId, input.termWeekId).all<SubmissionRow>(),
       this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE center_id=? AND work_date BETWEEN ? AND ? ORDER BY work_date,id`).bind(input.centerId, week.startDate, week.endDate).all<AssignmentRow>(),
@@ -750,7 +769,11 @@ export class WorkforceShiftOperationsService {
   }
   private async findAssignment(id: ShiftAssignmentId): Promise<StaffShiftAssignment | null> { const row = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE id=?`).bind(id).first<AssignmentRow>(); return row ? mapAssignment(row) : null; }
   private async findShiftTemplate(centerId: CenterId, id: ShiftTemplateId): Promise<ShiftTemplate | null> {
-    const row = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id, centerId).first<TemplateRow>();
+    const row = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE id=? AND (scope_type='GLOBAL' OR center_id=?)`).bind(id, centerId).first<TemplateRow>();
+    return row ? mapTemplate(row) : null;
+  }
+  private async findHoShiftTemplate(centerId: CenterId | null, id: ShiftTemplateId): Promise<ShiftTemplate | null> {
+    const row = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE id=? AND center_id IS ?`).bind(id, centerId).first<TemplateRow>();
     return row ? mapTemplate(row) : null;
   }
   private async replayShiftTemplate(scope: string, replay: WorkforceCommandReplay): Promise<ShiftTemplate | null> {
@@ -759,8 +782,8 @@ export class WorkforceShiftOperationsService {
     if (row.request_fingerprint !== replay.requestFingerprint) idempotencyConflict();
     const parsed = JSON.parse(row.result_json) as { template?: ShiftTemplate };
     const template = parsed.template;
-    if (!template || typeof template.id !== "string" || typeof template.centerId !== "string") idempotencyConflict();
-    return { ...template, id: parseCanonicalId<"shift_template">(template.id), centerId: parseCanonicalId<"center">(template.centerId) };
+    if (!template || typeof template.id !== "string" || (template.centerId !== null && typeof template.centerId !== "string")) idempotencyConflict();
+    return { ...template, scopeType: template.scopeType ?? "CENTER", id: parseCanonicalId<"shift_template">(template.id), centerId: template.centerId === null ? null : parseCanonicalId<"center">(template.centerId) };
   }
   private async replayAvailabilityVoid(scope: string, replay: WorkforceCommandReplay): Promise<AvailabilitySubmission | null> {
     const row = await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope, replay.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
@@ -785,7 +808,7 @@ export class WorkforceShiftOperationsService {
   private now(): string { return this.clock().toISOString(); }
 }
 
-function mapTemplate(row: TemplateRow): ShiftTemplate { return { id: parseCanonicalId<"shift_template">(row.id), centerId: parseCanonicalId<"center">(row.center_id), code: row.code, displayLabel: row.display_label, startLocalTime: row.start_local_time, endLocalTime: row.end_local_time, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at }; }
+function mapTemplate(row: TemplateRow): ShiftTemplate { return { id: parseCanonicalId<"shift_template">(row.id), scopeType: row.scope_type, centerId: row.center_id === null ? null : parseCanonicalId<"center">(row.center_id), code: row.code, displayLabel: row.display_label, startLocalTime: row.start_local_time, endLocalTime: row.end_local_time, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at }; }
 function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), note: row.note ?? null, timeBasis: row.time_basis ?? "SHIFT_TEMPLATE", coverageMode: row.coverage_mode ?? (row.time_basis === "TEACHING_SESSIONS" ? "CLASSROOM_TIME" : "FULL_SHIFT"), effectiveStartLocal: row.effective_start_local ?? null, effectiveEndLocal: row.effective_end_local ?? null, coverageSource: parseShiftCoverageSource(row.coverage_source_json), coverageDecidedByUserId: row.coverage_decided_by_user_id ? parseCanonicalId<"access_user">(row.coverage_decided_by_user_id) : null, coverageDecidedAt: row.coverage_decided_at ?? null, termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
 function requireStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) forbidden("An active linked StaffMember is required"); return principal.staffMemberId; }
 function uniqueItems(items: readonly AvailabilityItem[]): AvailabilityItem[] { const seen = new Set<string>(); return items.map((item) => { validateIsoDate(item.workDate, "workDate"); const key = `${item.workDate}:${item.shiftTemplateId}`; if (seen.has(key)) invalid("Availability items must be unique"); seen.add(key); return item; }); }
@@ -807,7 +830,7 @@ function planningWeekControlGuard(centerId: CenterId, termWeekId: TermWeekId, de
 }
 function validateReplay(input: WorkforceCommandReplay): void { if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) invalid("Workforce command replay evidence is invalid"); }
 function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("WORKFORCE_ASSIGNMENT_OVERLAP") || message.includes("idx_workforce_shift_assignments_active_exact")) conflict("StaffMember already has an overlapping active assignment"); if (message.includes("WORKFORCE_TERM_WEEK_CONTEXT_INVALID")) conflict("workDate and Center must match the optional TermWeek"); if (message.includes("WORKFORCE_SHIFT_TEMPLATE_CENTER_MISMATCH")) conflict("ShiftTemplate must be active and belong to the assignment Center"); if (message.includes("WORKFORCE_ASSIGNMENT_REPLACEMENT_INVALID")) conflict("Replacement must reference a cancelled assignment for the same StaffMember, Center, and date"); if (message.includes("WORKFORCE_AVAILABILITY_ITEM_CONTEXT_INVALID")) conflict("Availability item must use an active same-Center ShiftTemplate and a date inside the TermWeek"); throw cause; }
-function persistenceConflict(cause: unknown, message: string): never { if (String(cause).includes("UNIQUE constraint failed")) conflict(message); throw cause; }
+function persistenceConflict(cause: unknown, message: string): never { if (String(cause).includes("UNIQUE constraint failed") || String(cause).includes("WORKFORCE_SHIFT_TEMPLATE_CODE_CONFLICT")) conflict(message); throw cause; }
 function invalid(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftInvalidInput, message, category: "validation", httpStatus: 400 }); }
 function conflict(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftConflict, message, category: "conflict", httpStatus: 409 }); }
 function idempotencyConflict(): never { conflict("Idempotency key was reused with a different Workforce command"); }
@@ -817,3 +840,18 @@ function planningLocked(reason?: string): never { throw new DomainError({ code: 
 function policyDenied(reason?: string): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityPolicyDenied, message: "Availability edit or submit is outside the approved policy window", category: "forbidden", httpStatus: 403, ...(reason ? { details: { reason } } : {}) }); }
 function forbidden(message: string): never { throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message, category: "forbidden", httpStatus: 403 }); }
 function notFound(message: string): never { throw new DomainError({ code: ErrorCode.NotFound, message, category: "not_found", httpStatus: 404 }); }
+function validateTemplateScope(scope: string, centerId: CenterId | null): void {
+  if (scope !== "GLOBAL" && scope !== "CENTER") invalid("Invalid ShiftTemplate scope");
+  if ((scope === "GLOBAL") !== (centerId === null)) invalid("GLOBAL has no Center; CENTER requires a Center");
+}
+
+function templateAuditChanges(raw: string) {
+  const payload = JSON.parse(raw) as {previous?: Record<string,unknown>; next?: Record<string,unknown>; previousStatus?: unknown; status?: unknown};
+  const changes: Array<{field:string;before:string|null;after:string|null}> = [];
+  for (const field of ["code","displayLabel","startLocalTime","endLocalTime"] as const) {
+    const before = payload.previous?.[field], after = payload.next?.[field];
+    if (typeof before === "string" && typeof after === "string" && before !== after) changes.push({field,before,after});
+  }
+  if (typeof payload.previousStatus === "string" && typeof payload.status === "string") changes.push({field:"status",before:payload.previousStatus,after:payload.status});
+  return changes;
+}

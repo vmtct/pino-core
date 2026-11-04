@@ -24,7 +24,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export interface ShiftTemplate {
   id: ShiftTemplateId;
-  centerId: CenterId;
+  scopeType: "GLOBAL" | "CENTER";
+  centerId: CenterId | null;
   code: string;
   displayLabel: string;
   startLocalTime: string;
