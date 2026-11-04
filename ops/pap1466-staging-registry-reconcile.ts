@@ -1,7 +1,6 @@
 // PAP-1466 / SCH-STUDENT-MGMT — cross-Epic Staging permission identities ONLY.
 // Founder approved the exact ten-key materialization scope on 2026-11-04.
 // No grant, assignment, business-record, migration, runtime request or Production writer.
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { createD1RestDatabase } from "./d1-rest-database";
@@ -83,8 +82,8 @@ export async function run(): Promise<void> {
   assert(process.env.PAP1466_STAGING_PERMISSION_ADMISSION === ADMISSION, "ADMISSION_REQUIRED");
   assert(process.env.PINO_TARGET_ENV === "staging", "STAGING_ONLY");
   assert(process.env.CORE_SHA && /^[0-9a-f]{40}$/.test(process.env.CORE_SHA), "EXACT_SHA_REQUIRED");
-  const checkedOut = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  assert(checkedOut === process.env.CORE_SHA, "CHECKOUT_SHA_MISMATCH");
+  // Checkout-to-main SHA is checked (twice) by the guarded workflow. The runtime
+  // deliberately avoids launching subprocesses in Core operational code.
   const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
   assert(token, "STAGING_D1_WRITE_TOKEN_REQUIRED");
 
