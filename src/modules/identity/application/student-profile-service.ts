@@ -3,12 +3,15 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import { createCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
 import { enrichBirthProfile, studentDisplayName, validateBirthProfile, type StudentBirthPrecision, type StudentProfile, type StudentProfileId, type StudentStatus } from "../domain/student-profile";
 import { conditionalIdentityAudit, identityAudit, identityNotFound, identityStale, mapIdentityError } from "./identity-support";
 
 interface StudentRow{id:string;display_name:string;birth_year:number|null;birth_month:number|null;birth_day:number|null;birth_precision:StudentBirthPrecision;status:StudentStatus;source_registration_id:string|null;created_at:string;updated_at:string;version:number}
 export interface CreateStudentProfileInput{displayName:string;birthYear:number|null;birthMonth:number|null;birthDay:number|null;birthPrecision:StudentBirthPrecision;sourceRegistrationId?:CanonicalId<"registration">|null}
 export interface UpdateStudentProfileInput{displayName:string;status:StudentStatus;expectedVersion:number}
+export interface UpdateStudentNameInCenterInput{displayName:string;expectedVersion:number;centerId:CanonicalId<"center">}
 export interface EnrichStudentBirthProfileInput{birthYear:number;birthMonth:number;birthDay:number;expectedVersion:number}
 
 export class StudentProfileService{
@@ -16,6 +19,27 @@ export class StudentProfileService{
   async get(id:StudentProfileId):Promise<StudentProfile|null>{const row=await this.db.prepare(`SELECT * FROM student_profiles WHERE id=?`).bind(id).first<StudentRow>();return row?map(row):null;}
   async create(context:RequestContext,input:CreateStudentProfileInput):Promise<StudentProfile>{const birth=validateBirthProfile(input,this.clock().getUTCFullYear()),displayName=studentDisplayName(input.displayName),id=createCanonicalId<"student_profile">(this.clock().valueOf()),at=this.clock().toISOString(),source=input.sourceRegistrationId??null;try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,?,1)`).bind(id,displayName,birth.birthYear,birth.birthMonth,birth.birthDay,birth.birthPrecision,source,at,at),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.student_created","student_profile",id,{birthPrecision:birth.birthPrecision,sourceRegistrationId:source},at))]);}catch(error){mapIdentityError(error);}return(await this.get(id))!;}
   async update(context:RequestContext,id:StudentProfileId,input:UpdateStudentProfileInput):Promise<StudentProfile>{const current=await this.get(id);if(!current)identityNotFound("Student Profile");if(current.version!==input.expectedVersion)identityStale("Student Profile");const displayName=studentDisplayName(input.displayName),at=this.clock().toISOString(),event=identityAudit(context,"identity.student_updated","student_profile",id,{changedFields:["displayName","status"],beforeStatus:current.status,afterStatus:input.status},at);try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE student_profiles SET display_name=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,input.status,at,id,input.expectedVersion),conditionalIdentityAudit(this.db,event,`EXISTS(SELECT 1 FROM student_profiles WHERE id=? AND version=?)`,[id,input.expectedVersion+1])]);}catch(error){mapIdentityError(error);}return this.requireUpdated(id,input.expectedVersion+1);}
+  // PAP-1404: rename only, never implicitly mutate status or rely on historical Enrollment as Center write authority.
+  async updateNameInCenter(context:RequestContext,id:StudentProfileId,input:UpdateStudentNameInCenterInput):Promise<StudentProfile>{
+    const current=await this.get(id);
+    if(!current)identityNotFound("Student Profile");
+    if(current.version!==input.expectedVersion)identityStale("Student Profile");
+    const affiliation=await this.db.prepare("SELECT center_id FROM student_center_affiliations WHERE student_profile_id=?").bind(id).first<{center_id:string}>();
+    if(affiliation?.center_id!==input.centerId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Student is not affiliated with the authorized Center",category:"forbidden",httpStatus:403});
+    if(current.status==="ARCHIVED")throw new DomainError({code:ErrorCode.Conflict,message:"Archived Student cannot be renamed",category:"conflict",httpStatus:409});
+    const displayName=studentDisplayName(input.displayName),at=this.clock().toISOString();
+    const event=identityAudit(context,"identity.student_updated","student_profile",id,{changedFields:["displayName"],centerId:input.centerId},at);
+    let result:D1Result[];
+    try{
+      result=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`UPDATE student_profiles SET display_name=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status!='ARCHIVED' AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=? AND a.center_id=?)`).bind(displayName,at,id,input.expectedVersion,id,input.centerId),
+        // SQLite changes() refers only to the preceding UPDATE within this D1 batch transaction.
+        conditionalIdentityAudit(this.db,event,"changes()=1",[]),
+      ]);
+    }catch(error){mapIdentityError(error);}
+    if(result[0]?.meta?.changes!==1||result[1]?.meta?.changes!==1)identityStale("Student Profile");
+    return this.requireUpdated(id,input.expectedVersion+1);
+  }
   async enrichBirthPrecision(context:RequestContext,id:StudentProfileId,input:EnrichStudentBirthProfileInput):Promise<StudentProfile>{const current=await this.get(id);if(!current)identityNotFound("Student Profile");if(current.version!==input.expectedVersion)identityStale("Student Profile");const birth=enrichBirthProfile(current,input,this.clock().getUTCFullYear()),at=this.clock().toISOString(),event=identityAudit(context,"identity.student_updated","student_profile",id,{changedFields:["birthYear","birthMonth","birthDay","birthPrecision"],birthPrecision:"FULL_DATE"},at);try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE student_profiles SET birth_year=?,birth_month=?,birth_day=?,birth_precision='FULL_DATE',updated_at=?,version=version+1 WHERE id=? AND version=? AND birth_precision IN ('UNKNOWN','YEAR_ONLY','YEAR_MONTH') AND (birth_year IS NULL OR birth_year=?) AND (birth_precision IN ('UNKNOWN','YEAR_ONLY') OR birth_month=?)`).bind(birth.birthYear,birth.birthMonth,birth.birthDay,at,id,input.expectedVersion,input.birthYear,input.birthMonth),conditionalIdentityAudit(this.db,event,`EXISTS(SELECT 1 FROM student_profiles WHERE id=? AND version=? AND birth_precision='FULL_DATE')`,[id,input.expectedVersion+1])]);}catch(error){mapIdentityError(error);}return this.requireUpdated(id,input.expectedVersion+1);}
   private async requireUpdated(id:StudentProfileId,version:number):Promise<StudentProfile>{const updated=await this.get(id);if(!updated)identityNotFound("Student Profile");if(updated.version!==version)identityStale("Student Profile");return updated;}
 }

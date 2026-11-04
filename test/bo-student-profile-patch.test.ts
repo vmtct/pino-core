@@ -1,43 +1,136 @@
+// PAP-1404 / SCH-STUDENT-MGMT: protected Center-scoped, name-only Student PATCH.
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
-import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
-import {createCanonicalId} from "../src/platform/ids/canonical-id";
-import {executeBoAccessAsPrincipal} from "../src/transport/bo/bo-transport";
+import type {AccessPrincipal,AccessScopeType} from "../src/modules/access-control/domain/types";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {executeBoAccessAsPrincipal,type BoAccessRequest} from "../src/transport/bo/bo-transport";
 
-const db=env.DB, at="2026-10-23T00:00:00.000Z";
-let access:AccessService, founder:AccessPrincipal;
+const db=env.DB,at="2026-10-23T00:00:00.000Z";
+let access:AccessService,founder:AccessPrincipal,centerA:CanonicalId<"center">,centerB:CanonicalId<"center">;
 beforeAll(async()=>{
-  const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"student-patch-founder@pino.invalid");
+  const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"pap1404-student-founder@pino.invalid");
   await ensurePermissionRegistry(db,createRequestContext("development"));
   access=new AccessService(db);
-  founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"student-patch-founder",email:bootstrap.normalizedEmail};
+  founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"pap1404-student-founder",email:bootstrap.normalizedEmail};
+  centerA=await center("pap1404-a");centerB=await center("pap1404-b");
 });
-
-describe("PAP-891 BO student profile PATCH",()=>{
-  it("denies read-only actors, requires valid input, audits authorized update and rejects stale versions",async()=>{
-    const id=createCanonicalId<"student_profile">();
-    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,"Before",at,at).run();
-    const reader=await boUser("student-patch-reader",["team.bo.access","student.profile.view"]);
-    const editor=await boUser("student-patch-editor",["team.bo.access","student.profile.manage"]);
-    const body={displayName:"After",status:"ACTIVE",expectedVersion:1};
-    expect((await executeBoAccessAsPrincipal(env,{method:"PATCH",path:`students/${id}`,body},reader)).status).toBe(403);
-    expect((await executeBoAccessAsPrincipal(env,{method:"PATCH",path:`students/${id}`,body:{...body,status:"UNKNOWN"}},editor)).status).toBe(400);
-    const updated=await executeBoAccessAsPrincipal(env,{method:"PATCH",path:`students/${id}`,body},editor);
-    expect(updated).toMatchObject({status:200,body:{data:{id,displayName:"After",status:"ACTIVE",version:2}}});
-    expect((await executeBoAccessAsPrincipal(env,{method:"PATCH",path:`students/${id}`,body},editor)).status).toBe(409);
-    const audit=await db.prepare(`SELECT count(*) AS count FROM audit_events WHERE subject_id=? AND action='identity.student_updated'`).bind(id).first<{count:number}>();
-    expect(audit?.count).toBe(1);
-  });
+const body={displayName:"Renamed Student",expectedVersion:1};
+const request=(studentId:string,centerId?:CanonicalId<"center">,b:Record<string,unknown>=body):BoAccessRequest=>({
+  method:"PATCH",path:`students/${studentId}`,...(centerId?{resource:{centerId}}:{}),body:b
 });
-
-async function boUser(prefix:string,permissionKeys:string[]):Promise<AccessPrincipal>{
+async function countAudit(id:string){return Number((await db.prepare("SELECT count(*) AS count FROM audit_events WHERE subject_id=? AND action='identity.student_updated'").bind(id).first<{count:number}>())?.count??0);}
+async function current(id:string){return await db.prepare("SELECT display_name,status,version FROM student_profiles WHERE id=?").bind(id).first<{display_name:string;status:string;version:number}>();}
+async function student(affiliation?:CanonicalId<"center">){
+  const id=createCanonicalId<"student_profile">();
+  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(id,"Before Student",at,at).run();
+  if(affiliation) await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'FOUNDER_LEGACY','pap1404-test',?,NULL,1)").bind(id,affiliation,at).run();
+  return id;
+}
+async function center(label:string){
+  const id=createCanonicalId<"center">();
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,`${label}-${id.slice(-6)}`,label,at,at).run();
+  return id;
+}
+async function boUser(prefix:string,permissions:string[],scopeType:AccessScopeType="GLOBAL",scopeId:CanonicalId|null=null):Promise<AccessPrincipal>{
   const userId=createCanonicalId<"access_user">(),email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
-  await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId,at,at).run();
-  const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`${prefix}-${userId.slice(-8)}`,displayName:prefix,permissionKeys});
-  await access.assignRole(createRequestContext("development"),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+  const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`${prefix}-${userId.slice(-8)}`,displayName:prefix,permissionKeys:permissions});
+  await access.assignRole(createRequestContext("development"),founder,{userId,roleId,scopeType,scopeId});
   return{userId,staffMemberId:null,externalProvider:"local_password",externalSubject:`${prefix}-${userId}`,email};
 }
+async function call(actor:AccessPrincipal,request:BoAccessRequest){return executeBoAccessAsPrincipal(env,request,actor);}
+describe("PAP-1404 explicit Center Student name-only PATCH",()=>{
+  it("permits only an explicitly granted Center editor, preserves status, CAS and one audit",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1404-editor",["team.bo.access","student.profile.edit"],"CENTER",centerA);
+    const updated=await call(editor,request(id,centerA));
+    expect(updated).toMatchObject({status:200,body:{data:{id,displayName:"Renamed Student",status:"ACTIVE",version:2}}});
+    expect(await current(id)).toMatchObject({display_name:"Renamed Student",status:"ACTIVE",version:2});
+    expect(await countAudit(id)).toBe(1);
+    const event=await db.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='identity.student_updated'").bind(id).first<{payload_json:string}>();
+    expect(JSON.parse(event!.payload_json)).toMatchObject({changedFields:["displayName"],centerId:centerA});
+    expect((await call(editor,request(id,centerA))).status).toBe(409);
+    expect(await countAudit(id)).toBe(1);
+  });
+  it("never lets Global Intake manage substitute for Center profile edit",async()=>{
+    const id=await student(centerA),intake=await boUser("pap1404-intake",["team.bo.access","student.profile.manage"]);
+    expect((await call(intake,request(id,centerA))).status).toBe(403);
+    expect((await call(intake,request(id,centerA,{...body,status:"ARCHIVED"}))).status).toBe(400);
+    expect(await current(id)).toMatchObject({status:"ACTIVE",version:1});
+    expect(await countAudit(id)).toBe(0);
+  });
+  it("denies reader-only, wrong Center, current-affiliation mismatch and orphan without audit",async()=>{
+    const id=await student(centerB),orphan=await student(),reader=await boUser("pap1404-reader",["team.bo.access","student.profile.view"],"CENTER",centerA);
+    const editor=await boUser("pap1404-scope",["team.bo.access","student.profile.edit"],"CENTER",centerA);
+    expect((await call(reader,request(id,centerA))).status).toBe(403);
+    expect((await call(editor,request(id,centerB))).status).toBe(403);
+    expect((await call(editor,request(id,centerA))).status).toBe(403);
+    expect((await call(editor,request(orphan,centerA))).status).toBe(403);
+    expect(await countAudit(id)).toBe(0);
+    expect(await countAudit(orphan)).toBe(0);
+    expect(await current(id)).toMatchObject({display_name:"Before Student",version:1});
+  });
+  it("requires a selected Center and blocks status/field injection, invalid name",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1404-validate",["team.bo.access","student.profile.edit"],"CENTER",centerA);
+    expect((await call(editor,request(id))).status).toBe(400);
+    expect((await call(editor,request(id,centerA,{...body,status:"INACTIVE"}))).status).toBe(400);
+    expect((await call(editor,request(id,centerA,{...body,centerId:centerB}))).status).toBe(400);
+    expect((await call(editor,request(id,centerA,{displayName:"",expectedVersion:1}))).status).toBe(400);
+    expect((await call(editor,request(id,centerA,{displayName:"Valid",expectedVersion:0}))).status).toBe(400);
+    expect(await current(id)).toMatchObject({version:1,status:"ACTIVE"});
+    expect(await countAudit(id)).toBe(0);
+  });
+  it("denies edit after canonical Center transfer, without modifying name or audit",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1404-transfer",["team.bo.access","student.profile.edit"],"CENTER",centerA);
+    await db.prepare("UPDATE student_center_affiliations SET center_id=?,source='AUTHORIZED_TRANSFER',source_reference='pap1404-transfer',version=version+1 WHERE student_profile_id=?").bind(centerB,id).run();
+    expect((await call(editor,request(id,centerA))).status).toBe(403);
+    expect(await current(id)).toMatchObject({display_name:"Before Student",version:1});
+    expect(await countAudit(id)).toBe(0);
+  });
+  it("denies name changes on archived Student, without profile or audit mutations",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1404-archived",["team.bo.access","student.profile.edit"],"CENTER",centerA);
+    await db.prepare("UPDATE student_profiles SET status='ARCHIVED' WHERE id=?").bind(id).run();
+    expect((await call(editor,request(id,centerA))).status).toBe(409);
+    expect(await current(id)).toMatchObject({display_name:"Before Student",status:"ARCHIVED",version:1});
+    expect(await countAudit(id)).toBe(0);
+  });
+  it("denies a formerly authorized Center editor after the grant is revoked",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1404-baseaccess",["team.bo.access"],"CENTER",centerA);
+    const roleId=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`pap1404-revoked-${editor.userId.slice(-8)}`,displayName:"Revocable Center Student editor",permissionKeys:["student.profile.edit"],
+    });
+    const assignmentId=await access.assignRole(createRequestContext("development"),founder,{
+      userId:editor.userId,roleId,scopeType:"CENTER",scopeId:centerA,
+    });
+    await access.removeRoleAssignment(createRequestContext("development"),founder,assignmentId);
+    expect((await call(editor,request(id,centerA))).status).toBe(403);
+    expect(await current(id)).toMatchObject({display_name:"Before Student",status:"ACTIVE",version:1});
+    expect(await countAudit(id)).toBe(0);
+  });
+  it("projects Student edit capability for the selected Center, never the union of grants",async()=>{
+    const editor=await boUser("pap1404-capability",["team.bo.access"],"CENTER",centerA);
+    const otherBoRole=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`pap1404-cap-other-${editor.userId.slice(-8)}`,displayName:"BO access in other Center",permissionKeys:["team.bo.access"],
+    });
+    await access.assignRole(createRequestContext("development"),founder,{userId:editor.userId,roleId:otherBoRole,scopeType:"CENTER",scopeId:centerB});
+    const editRole=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`pap1404-cap-edit-${editor.userId.slice(-8)}`,displayName:"Student Edit Center A",permissionKeys:["student.profile.edit"],
+    });
+    const grantId=await access.assignRole(createRequestContext("development"),founder,{userId:editor.userId,roleId:editRole,scopeType:"CENTER",scopeId:centerA});
+    const context=(centerId?:CanonicalId<"center">)=>call(editor,{method:"GET",path:"context",...(centerId?{resource:{centerId}}:{})});
+    const allowed=await context(centerA);
+    expect(allowed).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:true}}});
+    const otherCenter=await context(centerB);
+    expect(otherCenter).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:false}}});
+    // Legacy union remains present but must never be interpreted as Center-specific.
+    expect((otherCenter.body as {data:{permissionKeys:string[]}}).data.permissionKeys).toContain("student.profile.edit");
+    const legacy=await context();
+    expect(legacy.status).toBe(200);
+    expect(Object.hasOwn((legacy.body as {data:object}).data,"studentProfileEditAllowed")).toBe(false);
+    await access.removeRoleAssignment(createRequestContext("development"),founder,grantId);
+    expect(await context(centerA)).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:false}}});
+  });
+});
