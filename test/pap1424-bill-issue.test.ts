@@ -171,8 +171,9 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
      .bind(sale.bill.bill.id).first<{n:number}>())?.n).toBe(0);
    const access={
      authorizeSurfaceEntry:async()=>{},
-     authorize:async(_p:AccessPrincipal,permission:string)=>{
+     authorize:(_p:AccessPrincipal,permission:string)=>{
        expect(permission).toBe("billing.manage");
+       return Promise.resolve();
      },
    } as unknown as AccessService;
    await expect(dispatchBillingTransport({DB:db} as Env,context(),access,
