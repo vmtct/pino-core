@@ -90,4 +90,24 @@ describe("PAP-1404 explicit Center Student name-only PATCH",()=>{
     expect(await current(id)).toMatchObject({display_name:"Before Student",version:1});
     expect(await countAudit(id)).toBe(0);
   });
+  it("denies name changes on archived Student, without profile or audit mutations",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1404-archived",["team.bo.access","student.profile.edit"],"CENTER",centerA);
+    await db.prepare("UPDATE student_profiles SET status='ARCHIVED' WHERE id=?").bind(id).run();
+    expect((await call(editor,request(id,centerA))).status).toBe(409);
+    expect(await current(id)).toMatchObject({display_name:"Before Student",status:"ARCHIVED",version:1});
+    expect(await countAudit(id)).toBe(0);
+  });
+  it("denies a formerly authorized Center editor after the grant is revoked",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1404-baseaccess",["team.bo.access"],"CENTER",centerA);
+    const roleId=await access.createRole(createRequestContext("development"),founder,{
+      roleKey:`pap1404-revoked-${editor.userId.slice(-8)}`,displayName:"Revocable Center Student editor",permissionKeys:["student.profile.edit"],
+    });
+    const assignmentId=await access.assignRole(createRequestContext("development"),founder,{
+      userId:editor.userId,roleId,scopeType:"CENTER",scopeId:centerA,
+    });
+    await access.removeRoleAssignment(createRequestContext("development"),founder,assignmentId);
+    expect((await call(editor,request(id,centerA))).status).toBe(403);
+    expect(await current(id)).toMatchObject({display_name:"Before Student",status:"ACTIVE",version:1});
+    expect(await countAudit(id)).toBe(0);
+  });
 });
