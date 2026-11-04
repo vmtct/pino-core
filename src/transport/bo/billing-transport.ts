@@ -216,13 +216,6 @@ export async function dispatchBillingTransport(
       // PAP-1424 / PLT-BILL-HO: Subscription Bill Void is HO-only.
       // BO must fail closed for every actor, including Founder; preserve unrelated
       // Specialty and Open Studio legacy Bill operations until separately scoped.
-      const subscriptionBill=await env.DB.prepare("SELECT 1 ok FROM bill_items WHERE bill_id=? LIMIT 1")
-        .bind(billId).first<{ok:number}>();
-      if(subscriptionBill)throw new DomainError({
-        code:ErrorCode.AccessSurfaceDenied,
-        message:"Subscription Bill Void is available only in Founder HO",
-        category:"forbidden",httpStatus:403,
-      });
       await access.authorize(principal,"billing.manage",scope);
       // PAP-1424 / PLT-BILL-HO cross-branch parity with Core PR #1981:
       // BO cannot Void *any* Subscription Bill, including legacy single-Sale
