@@ -108,9 +108,11 @@ it("adds, edits and removes Subscription lines atomically with Draft CAS and one
   expect(updated).toMatchObject({version:4,items:[{unitPriceMinor:3850000,descriptionSnapshot:"Edited discount"}]});
   // Current 0091 immutable BillItem guard rejects custom unit price at Issue.
   // Do not silently reprice or claim completed atomic Issue.
+  // PAP-1468: negotiated Draft transaction price is accepted for 0167-scoped
+  // Issue provenance, not silently normalized to ProductPlan list price.
   const custom=await service.preflightIssue(draftId,center);
-  expect(custom.preflightPass).toBe(false);
-  expect(custom.blockers).toContain("CUSTOM_PRICE_GUARD_PENDING");
+  expect(custom.preflightPass).toBe(true);
+  expect(custom.blockers).toEqual([]);
   expect(custom.subtotalMinor).toBe(3750000);
   await expect(service.editLine(context(),draftId,center,line.id as CanonicalId<"bill_draft_item">,{
     expectedVersion:3,unitPriceMinor:0,discountAmountMinor:0,descriptionSnapshot:"stale",actorUserId:actor,

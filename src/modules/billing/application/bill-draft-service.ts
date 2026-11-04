@@ -34,7 +34,7 @@ export interface BillDraftView {
 export type BillIssueBlocker=
  "DRAFT_NOT_EDITABLE"|"DRAFT_EMPTY"|"CENTER_INACTIVE"|"PAYER_INACTIVE"|
  "DRAFT_TOTAL_INVALID"|"SUBSCRIPTION_UNAVAILABLE"|"AUTHORITY_STALE"|
- "PLAN_UNAVAILABLE"|"SUBSCRIPTION_ALREADY_BILLED"|"CUSTOM_PRICE_GUARD_PENDING";
+ "PLAN_UNAVAILABLE"|"SUBSCRIPTION_ALREADY_BILLED";
 export interface BillIssuePreflight {
  draftId:DraftId;centerId:CenterId;expectedVersion:number;
  subtotalMinor:number;billDiscountMinor:number;netAmountMinor:number;
@@ -42,7 +42,7 @@ export interface BillIssuePreflight {
 }
 interface IssueLineAuthority {
  student_profile_id:string;product_plan_id:string;
- student_status:string;path_status:string;enabled:number;currency:string;list_price_minor:number;
+ student_status:string;path_status:string;enabled:number;currency:string;
  guardian_ok:number;center_ok:number;already_billed:number;
 }
 
@@ -105,7 +105,7 @@ export class BillDraftService {
    const checked=await Promise.all(draft.items.map(async line=>{
      const authority=await this.db.prepare(
        "SELECT s.student_profile_id,s.product_plan_id,sp.status AS student_status,"+
-       "pp.status AS path_status,p.enabled,p.currency,p.list_price_minor,"+
+       "pp.status AS path_status,p.enabled,p.currency,"+
        "EXISTS(SELECT 1 FROM guardian_relationships g "+
        "WHERE g.parent_user_id=? AND g.student_id=s.student_profile_id "+
        "AND g.status='ACTIVE' AND g.effective_from<=? "+
@@ -128,9 +128,9 @@ export class BillDraftService {
        authority.guardian_ok!==1||authority.center_ok!==1)add("AUTHORITY_STALE");
      if(authority.enabled!==1||authority.currency!=="VND")add("PLAN_UNAVAILABLE");
      if(authority.already_billed===1)add("SUBSCRIPTION_ALREADY_BILLED");
-     // Existing 0091 bill_item_sale_authority_guard requires list price.
-     // Do not normalize an edited price or weaken the global Sale trigger.
-     if(authority.list_price_minor!==line.unitPriceMinor)add("CUSTOM_PRICE_GUARD_PENDING");
+     // PAP-1468 / MIG-0167: any Draft price is eligible only for the exact
+     // authenticated Issue-intent path. The DB still rejects normal legacy
+     // Sale BillItems whose price differs from current ProductPlan list price.
    }
    return {draftId:id,centerId,expectedVersion:draft.version,
      subtotalMinor,billDiscountMinor:draft.billDiscountMinor,

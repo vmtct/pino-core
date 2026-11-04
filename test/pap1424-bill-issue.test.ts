@@ -39,7 +39,7 @@ beforeAll(async()=>{
  if(!plan)throw Error("Missing enabled 12-week Plan fixture");
  price=plan.list_price_minor;
  const students=new StudentProfileService(db,clock);
- for(let i=0;i<4;i++){
+ for(let i=0;i<5;i++){
    const student=(await students.create(context(),{
      displayName:"Issue Learner "+i,birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY",
    })).id;
@@ -189,7 +189,7 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
      "SELECT COUNT(*) n FROM audit_events WHERE subject_id=? AND action='billing.bill_voided'"
    ).bind(sale.bill.bill.id).first<{n:number}>())?.n).toBe(0);
  });
- it("fails closed for edited transaction price without creating any Bill or receipt",async()=>{
+ it("PAP-1468 issues the exact negotiated Draft price without repricing or legacy bypass",async()=>{
    const draft=await newDraft("f");
    const ready=await addLine(draft.id,subIds[2]!,1,"g");
    const edited=await drafts.editLine(context(),draft.id,center,
@@ -197,11 +197,42 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
        expectedVersion:ready.version,unitPriceMinor:price-50000,discountAmountMinor:0,
        descriptionSnapshot:"Custom negotiated price",actorUserId:actor,
      });
-   await expect(issuer.issue(context(),input(draft.id,edited.version,"h")))
-     .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
-   expect((await drafts.getByCenter(draft.id,center))).toMatchObject({status:"DRAFT",issuedBillId:null});
+   const before=await drafts.preflightIssue(draft.id,center);
+   expect(before).toMatchObject({preflightPass:true,blockers:[],netAmountMinor:price-50000});
+   const issued=await issuer.issue(context(),input(draft.id,edited.version,"h"));
+   expect(issued.draft).toMatchObject({status:"ISSUED",issuedBillId:issued.bill.bill.id});
+   expect(issued.bill.items).toMatchObject([{
+     subscriptionId:subIds[2],quantity:1,unitPriceMinor:price-50000,
+     discountAmountMinor:0,descriptionSnapshot:"Custom negotiated price",
+   }]);
+   expect(issued.bill.netAmountMinor).toBe(price-50000);
+   expect((await db.prepare("SELECT COUNT(*) n FROM bill_issue_authorizations WHERE bill_id=? AND draft_id=?")
+     .bind(issued.bill.bill.id,draft.id).first<{n:number}>())?.n).toBe(1);
    expect((await db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE command_scope='billing.bill_draft.issue' AND idempotency_key_hash=?")
-     .bind(hash("h")).first<{n:number}>())?.n).toBe(0);
+     .bind(hash("h")).first<{n:number}>())?.n).toBe(1);
+   const replay=await issuer.issue(context(),input(draft.id,edited.version,"h"));
+   expect(replay.bill.bill.id).toBe(issued.bill.bill.id);
+ });
+ it("PAP-1468 rejects forged Issue intent and legacy direct custom-price BillItem",async()=>{
+   const draft=await newDraft("u");
+   const forgedBill=createCanonicalId<"bill">();
+   await db.prepare("INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,due_on,campaign_reference,created_at,updated_at,version) VALUES(?,?,'VND',0,NULL,NULL,?,?,1)")
+     .bind(forgedBill,payer,stamp,stamp).run();
+   // Mismatched due date proves a random Bill cannot pose as a Draft Issue.
+   await expect(db.prepare("INSERT INTO bill_issue_authorizations(id,draft_id,bill_id,center_id,actor_user_id,expected_draft_version,created_at) VALUES(?,?,?,?,?,?,?)")
+     .bind(createCanonicalId<"bill_issue_authorization">(),draft.id,forgedBill,center,actor,draft.version,stamp).run())
+     .rejects.toThrow(/BILL_ISSUE_AUTHORITY_INVALID/);
+   expect((await db.prepare("SELECT COUNT(*) n FROM bill_issue_authorizations WHERE bill_id=?")
+     .bind(forgedBill).first<{n:number}>())?.n).toBe(0);
+   const source=await db.prepare("SELECT student_profile_id,product_plan_id FROM subscriptions WHERE id=?")
+     .bind(subIds[4]).first<{student_profile_id:string;product_plan_id:string}>();
+   if(!source)throw Error("Missing unbilled Subscription fixture");
+   await expect(db.prepare("INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) VALUES(?,?,?,?,?,1,?,?,?,?)")
+     .bind(createCanonicalId<"bill_item">(),forgedBill,source.product_plan_id,source.student_profile_id,
+       subIds[4],price-50000,0,"direct forged discount",stamp).run())
+     .rejects.toThrow(/BILLING_SALE_PLAN_STALE/);
+   expect((await db.prepare("SELECT COUNT(*) n FROM bill_items WHERE bill_id=?")
+     .bind(forgedBill).first<{n:number}>())?.n).toBe(0);
  });
  it("rejects stale Draft CAS and idempotency-key fingerprint collisions",async()=>{
    const draft=await newDraft("i");
