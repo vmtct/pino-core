@@ -71,7 +71,7 @@ export class BillDraftService {
    if(existing)return this.replay(existing,input);
    const due=localDateOrNull(input.dueOn),note=validNote(input.note),discount=money(input.billDiscountMinor);
    const [center,parent]=await Promise.all([
-     this.db.prepare("SELECT id FROM centers WHERE id=? AND status='ACTIVE'").bind(input.centerId).first(),
+     this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'").bind(input.centerId).first(),
      this.db.prepare("SELECT id FROM parent_users WHERE id=? AND status='ACTIVE'").bind(input.payerParentUserId).first(),
    ]);
    if(!center||!parent)fail(ErrorCode.BillingPayerStudentMismatch,"Active Center and Payer Parent are required",403);
