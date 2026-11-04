@@ -30,6 +30,22 @@ export interface BillDraftView {
  items:Array<{id:string;subscriptionId:string;studentProfileId:string;productPlanId:string;
    quantity:number;unitPriceMinor:number;discountAmountMinor:number;descriptionSnapshot:string}>;
 }
+/** PAP-1424: read-only Issue preflight. PASS is not an Issue command or approval. */
+export type BillIssueBlocker=
+ "DRAFT_NOT_EDITABLE"|"DRAFT_EMPTY"|"CENTER_INACTIVE"|"PAYER_INACTIVE"|
+ "DRAFT_TOTAL_INVALID"|"SUBSCRIPTION_UNAVAILABLE"|"AUTHORITY_STALE"|
+ "PLAN_UNAVAILABLE"|"SUBSCRIPTION_ALREADY_BILLED"|"CUSTOM_PRICE_GUARD_PENDING";
+export interface BillIssuePreflight {
+ draftId:DraftId;centerId:CenterId;expectedVersion:number;
+ subtotalMinor:number;billDiscountMinor:number;netAmountMinor:number;
+ lineCount:number;preflightPass:boolean;blockers:BillIssueBlocker[];
+}
+interface IssueLineAuthority {
+ student_profile_id:string;product_plan_id:string;
+ student_status:string;path_status:string;enabled:number;currency:string;list_price_minor:number;
+ guardian_ok:number;center_ok:number;already_billed:number;
+}
+
 export interface CreateBillDraftInput {
  centerId:CenterId;payerParentUserId:ParentId;billDiscountMinor:number;
  dueOn:string|null;note:string;actorUserId:ActorId;
@@ -63,6 +79,63 @@ export class BillDraftService {
      .bind(id,centerId).first<DraftRow>();
    if(!row)fail(ErrorCode.NotFound,"Bill Draft not found",404);
    return this.toView(row);
+ }
+ /**
+  * Read-only eligibility check for the future atomic Issue command.
+  * Never writes Bill/Subscription/receipt or implicitly changes Draft prices.
+  * A positive preflight is not Issue authorization or Staging acceptance.
+  */
+ async preflightIssue(id:DraftId,centerId:CenterId):Promise<BillIssuePreflight> {
+   const draft=await this.getByCenter(id,centerId),blockers:BillIssueBlocker[]=[];
+   const add=(reason:BillIssueBlocker):void=>{if(!blockers.includes(reason))blockers.push(reason);};
+   if(draft.status!=="DRAFT")add("DRAFT_NOT_EDITABLE");
+   if(draft.items.length===0)add("DRAFT_EMPTY");
+   const now=this.clock().toISOString();
+   const [center,parent]=await Promise.all([
+     this.db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'")
+       .bind(centerId).first<{ok:number}>(),
+     this.db.prepare("SELECT 1 ok FROM parent_users WHERE id=? AND status='ACTIVE'")
+       .bind(draft.payerParentUserId).first<{ok:number}>(),
+   ]);
+   if(!center)add("CENTER_INACTIVE");
+   if(!parent)add("PAYER_INACTIVE");
+   const subtotalMinor=draft.items.reduce((sum,line)=>
+     sum+line.quantity*line.unitPriceMinor-line.discountAmountMinor,0);
+   if(subtotalMinor<=0||draft.billDiscountMinor>=subtotalMinor)add("DRAFT_TOTAL_INVALID");
+   const checked=await Promise.all(draft.items.map(async line=>{
+     const authority=await this.db.prepare(
+       "SELECT s.student_profile_id,s.product_plan_id,sp.status AS student_status,"+
+       "pp.status AS path_status,p.enabled,p.currency,p.list_price_minor,"+
+       "EXISTS(SELECT 1 FROM guardian_relationships g "+
+       "WHERE g.parent_user_id=? AND g.student_id=s.student_profile_id "+
+       "AND g.status='ACTIVE' AND g.effective_from<=? "+
+       "AND (g.effective_until_exclusive IS NULL OR ?<g.effective_until_exclusive)) AS guardian_ok,"+
+       "EXISTS(SELECT 1 FROM student_center_affiliations sca "+
+       "WHERE sca.student_profile_id=s.student_profile_id AND sca.center_id=?) AS center_ok,"+
+       "EXISTS(SELECT 1 FROM bill_items bi WHERE bi.subscription_id=s.id) AS already_billed "+
+       "FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id "+
+       "JOIN product_plans p ON p.id=s.product_plan_id "+
+       "JOIN path_programs pp ON pp.id=s.path_program_id WHERE s.id=?"
+     ).bind(draft.payerParentUserId,now,now,centerId,line.subscriptionId).first<IssueLineAuthority>();
+     return {line,authority};
+   }));
+   for(const {line,authority} of checked){
+     if(!authority||authority.student_profile_id!==line.studentProfileId||
+       authority.product_plan_id!==line.productPlanId){
+       add("SUBSCRIPTION_UNAVAILABLE");continue;
+     }
+     if(authority.student_status!=="ACTIVE"||authority.path_status!=="ACTIVE"||
+       authority.guardian_ok!==1||authority.center_ok!==1)add("AUTHORITY_STALE");
+     if(authority.enabled!==1||authority.currency!=="VND")add("PLAN_UNAVAILABLE");
+     if(authority.already_billed===1)add("SUBSCRIPTION_ALREADY_BILLED");
+     // Existing 0091 bill_item_sale_authority_guard requires list price.
+     // Do not normalize an edited price or weaken the global Sale trigger.
+     if(authority.list_price_minor!==line.unitPriceMinor)add("CUSTOM_PRICE_GUARD_PENDING");
+   }
+   return {draftId:id,centerId,expectedVersion:draft.version,
+     subtotalMinor,billDiscountMinor:draft.billDiscountMinor,
+     netAmountMinor:subtotalMinor-draft.billDiscountMinor,
+     lineCount:draft.items.length,preflightPass:blockers.length===0,blockers};
  }
  async create(context:RequestContext,input:CreateBillDraftInput):Promise<BillDraftView> {
    validateReplay(input);
