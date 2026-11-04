@@ -2,6 +2,7 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {StudentMissionAssignmentService} from '../../modules/learning-mission/application/student-mission-assignment-service';
+import {MissionHistoryReader,parseMissionHistoryQuery} from '../../platform/audit/mission-history-reader';
 import {listStudentMissionLinkedDiaries} from '../../modules/learning-mission/application/student-mission-linked-diary-reader';
 import {dispatchBoPathDiaryRead} from './path-diary-read-transport';
 import {StudentMissionAssignmentError,type AssignmentInput,type AssignmentChange} from '../../modules/learning-mission/domain/student-mission-assignment';
@@ -42,7 +43,7 @@ export async function dispatchStudentMissionAssignmentTransport(
 ):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const route=url.pathname.replace(/^\/+|\/+$/g,'');
- const matched=/^learning\/mission-assignments(?:\/([0-9a-f-]{36}))?(?:\/(cancel|diaries))?$/.exec(route);
+ const matched=/^learning\/mission-assignments(?:\/([0-9a-f-]{36}))?(?:\/(cancel|diaries|history))?$/.exec(route);
  if(!matched)return null;
  await access.authorizeSurfaceEntry(principal,'BO');
  const method=request.method.toUpperCase();
@@ -93,6 +94,36 @@ export async function dispatchStudentMissionAssignmentTransport(
      throw error;
     }
    },{limit,offset});
+   return {status:200,body:{data}};
+  }
+  if(method==='GET'&&matched[1]&&matched[2]==='history'){
+   // PAP-1208: Center and Assignment ACL precede every history reader query.
+   const query=parseMissionHistoryQuery(qs,true);
+   const assignment=await service.get(ctx,centerId,id(matched[1]));
+   if(!assignment)throw new StudentMissionAssignmentError('MISSION_ASSIGNMENT_NOT_FOUND');
+   const canonicalCenter=parseCanonicalId<'center'>(assignment.centerId);
+   const scope=await access.getAuthorizedBoFeatureCenterScope(principal,'student.mission_assignment.view');
+   if(!scope.global&&!scope.centerIds.includes(canonicalCenter))throw new DomainError({
+    code:ErrorCode.AccessPermissionDenied,message:'Mission history Center denied',
+    category:'forbidden',httpStatus:403,
+   });
+   await access.authorizeSurface(principal,'BO',{centerId:canonicalCenter});
+   const data=await new MissionHistoryReader(env.DB,env.STAFF_PASSWORD_PEPPER??'',env.APP_ENV).page(
+    {subject:'student_mission_assignment',id:assignment.id,...query},
+    JSON.stringify([principal.userId,assignment.centerId,assignment.version,scope.global]),
+    assignment.centerId
+   );
+   // Authorization changes or record updates during SELECT must never disclose stale data.
+   await access.validatePrincipal(principal);
+   await access.authorizeSurfaceEntry(principal,'BO');
+   await access.authorizeSurface(principal,'BO',{centerId:canonicalCenter});
+   const latest=await service.get(ctx,centerId,id(matched[1]));
+   const latestScope=await access.getAuthorizedBoFeatureCenterScope(principal,'student.mission_assignment.view');
+   if(!latest||latest.version!==assignment.version||latest.centerId!==assignment.centerId||
+      (!latestScope.global&&!latestScope.centerIds.includes(canonicalCenter)))throw new DomainError({
+    code:ErrorCode.Conflict,message:'MISSION_ASSIGNMENT_HISTORY_SCOPE_CHANGED',
+    category:'conflict',httpStatus:409,
+   });
    return {status:200,body:{data}};
   }
   if(method==='GET'&&matched[1]&&!matched[2]){
