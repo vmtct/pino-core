@@ -40,7 +40,7 @@ test("the Staging mutation invokes only the existing atomic code-owned registry 
 });
 
 test("workflow requires exact main, successful trusted CI, Founder actor, staging secret and serial writer lease", () => {
-  assert.match(workflow, /github.actor == 'vmtct'/);
+  assert.match(workflow, /test "\$GITHUB_ACTOR" = "vmtct"/);
   assert.match(workflow, /PAP1466/);
   assert.match(workflow, /RECONCILE_PAP1466_STAGING_EXACT_TEN_PERMISSION_IDENTITIES_ONLY/);
   assert.match(workflow, /pino-core-staging-worker-mutation/);
