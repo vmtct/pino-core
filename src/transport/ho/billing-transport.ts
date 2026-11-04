@@ -23,9 +23,9 @@ export async function dispatchFounderBill(
   env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext,
 ):Promise<HoBillResult|null>{
   const method=request.method.toUpperCase();
-  const path=request.path.replace(/^\\/+|\\/+$/g,"");
+  const path=request.path.replace(/^\/+|\/+$/g,"");
   const list=path==="billing/bills";
-  const detail=/^billing\\/bills\\/([0-9a-f-]{36})(?:\\/(void))?$/.exec(path);
+  const detail=/^billing\/bills\/([0-9a-f-]{36})(?:\/(void))?$/.exec(path);
   if(!list&&!detail)return null;
 
   if(actor.actorType!=="founder"||!isCanonicalId(actor.subject)||
