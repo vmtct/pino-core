@@ -98,6 +98,19 @@ BEGIN
         WHERE sca.student_profile_id=di.student_profile_id AND sca.center_id=OLD.center_id
       )
   );
+ SELECT RAISE(ABORT,'BILL_DRAFT_ISSUE_GUARDIAN_MISMATCH')
+  WHERE EXISTS(
+    SELECT 1 FROM bill_draft_items di
+    WHERE di.bill_draft_id=OLD.id
+      AND NOT EXISTS(
+        SELECT 1 FROM guardian_relationships g
+        WHERE g.parent_user_id=OLD.payer_parent_user_id
+          AND g.student_id=di.student_profile_id
+          AND g.status='ACTIVE'
+          AND g.effective_from<=NEW.issued_at
+          AND (g.effective_until_exclusive IS NULL OR NEW.issued_at<g.effective_until_exclusive)
+      )
+  );
  SELECT RAISE(ABORT,'BILL_DRAFT_ISSUE_TOTAL_INVALID')
   WHERE NEW.bill_discount_minor >= (
    SELECT COALESCE(SUM(quantity*unit_price_minor-discount_amount_minor),0)
@@ -136,6 +149,16 @@ BEGIN
   );
  SELECT RAISE(ABORT,'BILL_DRAFT_ITEM_ALREADY_BILLED')
   WHERE EXISTS(SELECT 1 FROM bill_items bi WHERE bi.subscription_id=NEW.subscription_id);
+ SELECT RAISE(ABORT,'BILL_DRAFT_ITEM_GUARDIAN_MISMATCH')
+  WHERE NOT EXISTS(
+    SELECT 1 FROM bill_drafts d
+    JOIN guardian_relationships g
+      ON g.parent_user_id=d.payer_parent_user_id AND g.student_id=NEW.student_profile_id
+    WHERE d.id=NEW.bill_draft_id
+      AND g.status='ACTIVE'
+      AND g.effective_from<=NEW.created_at
+      AND (g.effective_until_exclusive IS NULL OR NEW.created_at<g.effective_until_exclusive)
+  );
  SELECT RAISE(ABORT,'BILL_DRAFT_ITEM_CENTER_MISMATCH')
   WHERE NOT EXISTS(
     SELECT 1 FROM bill_drafts d
