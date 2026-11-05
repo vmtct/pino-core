@@ -88,14 +88,40 @@ test("private R2 documents cannot duplicate sides or refer to nonexistent reques
   db.close();
 });
 
-test("0168 remains fail-closed in Staging CD until exact-byte guard admission", async()=>{
+test("0168 Staging guard admits exact bytes only after actual 0167 ledger", async()=>{
   const { verifyStagingMigrationLedger } = await import("../scripts/staging-cd-guard.mjs");
-  assert.throws(() => verifyStagingMigrationLedger({
+  const prior="0167_bill_draft_issue_price_authority.sql";
+  const target="0168_workforce_staff_center_registration.sql";
+  const sources={
+    [prior]:"CREATE TABLE mock_bill_predecessor(id TEXT);",
+    [target]:sql,
+  };
+  const before=verifyStagingMigrationLedger({
     mode:"before",
-    appliedNames:["0167_bill_draft_issue_price_authority.sql"],
+    appliedNames:[prior],
+    migrationSources:sources,
+  });
+  assert.equal(before.result,"PASS");
+  assert.deepEqual(before.pending,[target]);
+  const after=verifyStagingMigrationLedger({
+    mode:"after",
+    appliedNames:[prior,target],
+    migrationSources:sources,
+  });
+  assert.equal(after.result,"PASS");
+  assert.deepEqual(after.pending,[]);
+  // Even a comment-only change cannot fall through generic additive DDL.
+  assert.throws(()=>verifyStagingMigrationLedger({
+    mode:"before",
+    appliedNames:[prior],
+    migrationSources:{...sources,[target]:sql+"\n-- drift"},
+  }),/STAGING_CD_HOLD: requires exact Staff Center 0168 admission/);
+  assert.throws(()=>verifyStagingMigrationLedger({
+    mode:"before",
+    appliedNames:["0166_bill_draft_workspace.sql"],
     migrationSources:{
-      "0167_bill_draft_issue_price_authority.sql":"CREATE TABLE mock_bill_predecessor(id TEXT);",
-      "0168_workforce_staff_center_registration.sql":sql,
+      "0166_bill_draft_workspace.sql":"CREATE TABLE mock_previous(id TEXT);",
+      [target]:sql,
     },
-  }),/STAGING_CD_HOLD/);
+  }),/STAGING_CD_HOLD: requires exact Staff Center 0168 admission/);
 });
