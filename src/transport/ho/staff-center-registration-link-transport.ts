@@ -23,7 +23,7 @@ export async function dispatchFounderStaffCenterRegistrationLink(
   const path = request.path.replace(/^\/+|\/+$/g, "");
   if (!path.startsWith(ROOT)) return null;
   const match = /^workforce\/staff-center-registration-links\/([0-9a-f-]{36})(?:\/(status))?$/.exec(path);
-  if (!match || !isCanonicalId(match[1])) throw invalid("Invalid Staff link path");
+  if (!match || !match[1] || !isCanonicalId(match[1])) throw invalid("Invalid Staff link path");
   const method = request.method.toUpperCase();
   const isRead = method === "GET" && !match[2];
   const isWrite = method === "POST" && match[2] === "status";
