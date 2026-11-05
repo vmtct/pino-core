@@ -29,7 +29,7 @@ describe("PAP-1493 / SPEC-UNLOCK catalog Mission guards", () => {
     const result = validateSpecialtyMissionLinks(a, input, missions);
     expect(result.map(l => l.id)).toEqual(["l1", "l2"]);
     expect(result.map(l => l.missionIds)).toEqual([["m1"], ["m2"]]);
-    result[0]!.missionIds.push("m2");
+    (result[0]!.missionIds as string[]).push("m2");
     expect(input[1]!.missionIds).toEqual(["m1"]);
   });
   it.each([
