@@ -59,7 +59,10 @@ export class PinoriaSelfItemOwnershipCommandService {
 
     const setService = new PinoriaSelfSetService(this.db, this.clock);
     const setState = mode === "REVOKE" ? await setService.state(selfId) : null;
-    const clearSet = setState?.set_item_id && JSON.parse(setState.members_json).some((m: {itemId:string}) => m.itemId === itemId)
+    const snapshottedMembers: unknown = setState?.set_item_id ? JSON.parse(setState.members_json) as unknown : null;
+    const memberInActiveSet = Array.isArray(snapshottedMembers) && snapshottedMembers.some((member: unknown) =>
+      member !== null && typeof member === "object" && "itemId" in member && member.itemId === itemId);
+    const clearSet = setState?.set_item_id && memberInActiveSet
       ? await setService.prepare({ ...input, expectedVersion: setState.version, mode: "CLEAR_SET" }) : null;
     const equippedSlot=mode==="REVOKE"
       ?await this.db.prepare("SELECT slot,loadout_version FROM pinoria_self_loadout_slots WHERE self_id=? AND item_id=?")
