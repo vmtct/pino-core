@@ -11,9 +11,9 @@ import {isCanonicalId,parseCanonicalId} from '../../platform/ids/canonical-id';
 export async function dispatchFounderSpecialtyV2(
  env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext,
 ):Promise<{status:number;body:{data:unknown}}|null>{
- const url=new URL(request.path.replace(/^\\/+/,''),'https://local.invalid/');
- const path=url.pathname.replace(/^\\/+|\\/+$/g,'');
- if(path!=='learning/specialties'&&!/^learning\\/specialties\\/[0-9a-f-]{36}$/.test(path))return null;
+ const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
+ const path=url.pathname.replace(/^\/+|\/+$/g,'');
+ if(path!=='learning/specialties'&&!/^learning\/specialties\/[0-9a-f-]{36}$/.test(path))return null;
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||
     context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)
    deny();
@@ -43,7 +43,7 @@ export async function dispatchFounderSpecialtyV2(
    const number=(key:string,fallback:number)=>{
     if(!q.has(key))return fallback;
     const raw=q.get(key);
-    if(!raw||!/^\\d+$/.test(raw))throw new TypeError('SPECIALTY_PAGE_INVALID');
+    if(!raw||!/^\d+$/.test(raw))throw new TypeError('SPECIALTY_PAGE_INVALID');
     return Number(raw);
    };
    const filter={
