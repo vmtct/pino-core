@@ -85,7 +85,7 @@ export async function dispatchTosStudentMissionAssignments(
     return invalid('Invalid assignment page');
    if(body.status!==undefined&&body.status!=='ASSIGNED'&&body.status!=='CANCELLED')return invalid('Invalid assignment status');
    return ok(await service.list(ctx,scope.centerId,{studentId:scope.studentId,limit,offset,
-    ...(body.status===undefined?{}:{status:body.status as 'ASSIGNED'|'CANCELLED'})}));
+    ...(body.status===undefined?{}:{status:body.status})}));
   }
   if(!Number.isSafeInteger(body.expectedVersion)||(create?body.expectedVersion!==0:(body.expectedVersion as number)<1))
    return invalid('Expected assignment version required');
@@ -100,7 +100,7 @@ export async function dispatchTosStudentMissionAssignments(
    body:{...body,...scope,actorUserId:principal.userId}});
   if(create)return ok(await service.create(ctx,{...scope,missionId:missionId!,contextKey:scope.teachingContextKey,
    ...(body.contextLabel===undefined?{}:{contextLabel:body.contextLabel as string|null}),...replay}),201);
-  if(update)return ok(await service.update(ctx,scope.centerId,assignmentId!,{expectedVersion:body.expectedVersion as number,
+  if(update)return ok(await service.update(ctx,scope.centerId,assignmentId!,{expectedVersion:body.expectedVersion,
    contextLabel:body.contextLabel as string|null,...replay}));
   return ok(await service.cancel(ctx,scope.centerId,assignmentId!,{expectedVersion:body.expectedVersion as number,
    cancelReason:string(body.reason),...replay}));
