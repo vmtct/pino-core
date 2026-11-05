@@ -29,6 +29,27 @@ function setup(){
  const mission={code:'M-001',name:'Drawing',level:2,status:'ACTIVE' as const,plsValue:50,...key('a')};
  return {s,db,access,ctx,svc,key,mission,block:()=>{blocked=true;},beforeNextCommit:(fn:()=>void)=>{beforeCommit=fn;}};
 }
+describe('PAP-1493 / SPEC-UNLOCK Founder Mission search',()=>{
+ it('matches Vietnamese names/code without diacritics, preserving filters and stable offset',async()=>{
+  const x=setup();
+  for(let i=0;i<103;i++){
+   const hash=i.toString(16).padStart(64,'0');
+   await x.svc.create(x.ctx,{...x.mission,code:'AA-'+String(i).padStart(3,'0'),name:'Khác '+i,idempotencyKeyHash:hash,requestFingerprint:hash});
+  }
+  const first=await x.svc.create(x.ctx,{...x.mission,code:'ZZ-100',name:'Vẽ vật thể 3D',...x.key('f')});
+  const second=await x.svc.create(x.ctx,{...x.mission,code:'ZZ-101',name:'VẼ chân dung',...x.key('e')});
+  const third=await x.svc.create(x.ctx,{...x.mission,code:'ZZ-102',name:'Đồ họa',...x.key('d')});
+  await x.svc.create(x.ctx,{...x.mission,code:'ZZ-103',name:'Vẽ nháp',status:'INACTIVE',...x.key('c')});
+  expect((await x.svc.list(x.ctx,10,0,{search:'ve',status:'ACTIVE'})).map(r=>r.id)).toEqual([first.id,second.id]);
+  expect((await x.svc.list(x.ctx,1,1,{search:'VẼ',status:'ACTIVE'})).map(r=>r.id)).toEqual([second.id]);
+  expect((await x.svc.list(x.ctx,10,0,{search:'do',status:'ACTIVE'})).map(r=>r.id)).toEqual([third.id]);
+  expect((await x.svc.list(x.ctx,10,0,{search:'zz-102'})).map(r=>r.id)).toEqual([third.id]);
+  expect((await x.svc.list(x.ctx,10,0,{search:'ve',status:'INACTIVE'})).map(r=>r.code)).toEqual(['ZZ-103']);
+  expect(await x.svc.list(x.ctx,10,0,{search:'%'})).toEqual([]);
+  expect(await x.svc.list(x.ctx,10,0,{search:'khong co'})).toEqual([]);
+ });
+});
+
 describe('PAP-723 MissionCatalogService',()=>{
  it('creates durable audited record and replays idempotently',async()=>{
   const x=setup(),r=await x.svc.create(x.ctx,x.mission);
