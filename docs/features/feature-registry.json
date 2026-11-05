@@ -3,6 +3,28 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "PLT-SPEC-UNLOCK",
+      "featureId": "specialty-unlock-v2",
+      "domain": "PLATFORM",
+      "title": "Specialty Unlock V2 — Catalog and Student Mission Access",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "specPath": "docs/features/proposals/specialty-unlock-v2.md",
+      "specStatus": "PROPOSED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1_IN_PROGRESS",
+      "foundationReviewStatus": "IN_PROGRESS",
+      "foundationReviewEvidence": ["docs/features/proposals/specialty-unlock-v2.md"],
+      "readinessStatus": "PROPOSAL_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {"featureId": "center-identity", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "tos-student-mission-assignment", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["pino-core", "pino-team-os"],
+      "scopeNote": "Epic PAP-1491 / SPEC-UNLOCK; Founder approved i5 prototype in PAP-1492. V2 permanent grant and derived completion are not existing Specialty V1 commercial purchase/completion facts. Pending PAP-1204 authoritative Result and three explicit product decisions before runtime."
+    },
+    {
       "featureCode": "PLT-TOS-MISSION-ASSIGN",
       "featureId": "tos-student-mission-assignment",
       "domain": "PLATFORM",
