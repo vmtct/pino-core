@@ -12,6 +12,7 @@ test("execution is explicit Founder dispatch only, serialized and staging-only",
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /inputs\.confirmation == 'PAP1349_STAGING_E2E_COMPARATOR_ONLY'/);
   assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(workflow, /pull-requests: read/);
   assert.doesNotMatch(workflow, /on:\s*push:/);
   assert.doesNotMatch(workflow, /wrangler deploy|migrations apply|secret put|--env production/);
   assert.match(stagingConfig, /"database_name": "pino-core-staging"/);
