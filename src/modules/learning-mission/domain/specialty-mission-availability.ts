@@ -74,27 +74,28 @@ export function projectSpecialtyMissionAvailability(
       throw new TypeError("Incomplete authorized Mission projection");
     const reasons: SpecialtyMissionLockReason[] = [];
     let qualifyingGrant = false;
-    let anyFutureGrant = false;
-    let blockedBySpecialtyPrerequisite = false;
-    let missingGrant = false;
+    const future = new Set<string>(), missing = new Set<string>(), incomplete = new Set<string>();
     for (const specialtyId of new Set(mission.linkedSpecialtyIds)) {
       const grant = grants.get(specialtyId);
-      if (!grant) { missingGrant = true; continue; }
+      if (!grant) { missing.add(specialtyId); continue; }
       if (!validLocalDate(grant.startDate)) throw new TypeError("Invalid authorized grant date");
-      if (grant.startDate > evidence.occurrenceLocalDate) { anyFutureGrant = true; continue; }
+      if (grant.startDate > evidence.occurrenceLocalDate) { future.add(specialtyId); continue; }
       const prereqs = evidence.prerequisitesBySpecialty.get(specialtyId);
       if (!prereqs || !prereqs.every(id => evidence.completedSpecialtyIdsForVerifiedStudent.has(id))) {
-        blockedBySpecialtyPrerequisite = true;
+        incomplete.add(specialtyId);
         continue;
       }
       qualifyingGrant = true;
       break;
     }
     if (!qualifyingGrant) {
-      if (anyFutureGrant) reasons.push({ code: "FUTURE_START_DATE" });
-      if (blockedBySpecialtyPrerequisite) reasons.push({ code: "PREREQUISITE_SPECIALTY_INCOMPLETE" });
-      if (missingGrant || mission.linkedSpecialtyIds.length === 0 ||
-          (!anyFutureGrant && !blockedBySpecialtyPrerequisite))
+      for (const relatedId of future)
+        reasons.push({ code: "FUTURE_START_DATE", relatedId });
+      for (const relatedId of incomplete)
+        reasons.push({ code: "PREREQUISITE_SPECIALTY_INCOMPLETE", relatedId });
+      for (const relatedId of missing)
+        reasons.push({ code: "NO_EFFECTIVE_SPECIALTY_GRANT", relatedId });
+      if (!mission.linkedSpecialtyIds.length)
         reasons.push({ code: "NO_EFFECTIVE_SPECIALTY_GRANT" });
     }
     for (const prerequisiteId of new Set(mission.prerequisiteMissionIds)) {
