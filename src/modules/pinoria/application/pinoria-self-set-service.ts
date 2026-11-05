@@ -85,5 +85,5 @@ export class PinoriaSelfSetService {
   }
 }
 function fail(status: number, message: string, details?: Record<string, unknown>): never {
-  throw new DomainError({ code: status === 400 ? ErrorCode.InvalidInput : ErrorCode.Conflict, category: status === 400 ? "validation" : "conflict", httpStatus: status, message, details });
+  throw new DomainError({ code: status === 400 ? ErrorCode.InvalidInput : ErrorCode.Conflict, category: status === 400 ? "validation" : "conflict", httpStatus: status, message, ...(details === undefined ? {} : { details }) });
 }
