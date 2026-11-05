@@ -56,8 +56,8 @@ function setup(){
   {DB:db,APP_ENV:'development'} as unknown as Env,{method,path},actor);
  return {s,call,actorId,pathA,pathB};
 }
-describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
- it('returns same-Path list, real Mission count and grouped detail without V1 purchase',async()=>{
+void describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
+ void it('returns same-Path list, real Mission count and grouped detail without V1 purchase',async()=>{
   const x=setup();
   const list=await x.call('GET',`learning/specialties?pathProgramId=${x.pathA}&status=ACTIVE&limit=10`);
   assert.equal(list.status,200);
@@ -76,7 +76,7 @@ describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
   assert.deepEqual(x.s.prepare('PRAGMA foreign_key_check').all(),[]);
   x.s.close();
  });
- it('rejects forged/non-Founder and all writers; no mutation before authorized Catalog service',async()=>{
+ void it('rejects forged/non-Founder and all writers; no mutation before authorized Catalog service',async()=>{
   const x=setup();
   for(const method of ['POST','PUT','PATCH','DELETE']){
    const denial=await x.call(method,'learning/specialties');
