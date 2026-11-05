@@ -10,6 +10,7 @@ type Input = Omit<SaveSelfLoadoutInput, "itemIdsBySlot"> & { expectedSelfVersion
 type State = { version: number; set_item_id: string | null; membership_revision: number | null; members_json: string };
 type Receipt = { self_id: string; actor_user_id: string; request_fingerprint: string; result_json: string };
 type Member = { itemId: string; slot: string; [key: string]: unknown };
+type SetCommandResult = { selfId: string; version: number; selfVersion: number; setItemId: string | null; membershipRevision: number | null; members: Member[] };
 export class PinoriaSelfSetService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
 
@@ -34,7 +35,7 @@ export class PinoriaSelfSetService {
         .bind(input.mode, input.evidence.idempotencyKeyHash).first<Receipt>();
       if (!r) return null;
       if (r.self_id !== input.selfId || r.actor_user_id !== input.actorId || r.request_fingerprint !== input.evidence.requestFingerprint) fail(409, "Idempotency key reused with different actor or request");
-      return JSON.parse(r.result_json);
+      return JSON.parse(r.result_json) as SetCommandResult;
     };
     const prior = await replay();
     if (prior) return prior;
