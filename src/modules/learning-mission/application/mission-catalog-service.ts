@@ -31,6 +31,11 @@ function vals(data:ReturnType<typeof normalizeMissionDefinition>):unknown[]{
  data.pathProgramId,data.pathKeySnapshot,data.prerequisiteMissionId,data.prerequisiteCodeSnapshot,
  data.reconciliation,JSON.stringify(data.diagnostics)];
 }
+/** PAP-1493 / SPEC-UNLOCK: Vietnamese code/name search parity with approved HO Mission picker. */
+export function foldMissionSearch(value:string):string{
+ return value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLocaleLowerCase('vi');
+}
+
 export class MissionCatalogService {
  constructor(private readonly db:D1Database,private readonly access:MissionAccess,private readonly clock:()=>Date=()=>new Date()){}
  private async require(context:RequestContext,permission:'READ'|'MANAGE'):Promise<string>{
@@ -45,13 +50,39 @@ export class MissionCatalogService {
   await this.require(context,'READ');
   if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)throw new MissionDefinitionError('MISSION_PAGE_INVALID');
   const where:string[]=[],args:unknown[]=[];
-  if(filters.search){const q=filters.search.trim();if(q.length>100)throw new MissionDefinitionError('MISSION_SEARCH_INVALID');where.push('(code LIKE ? OR name LIKE ?)');args.push('%'+q+'%','%'+q+'%');}
+  const rawSearch=filters.search?.trim()??'';
+  if(rawSearch.length>100)throw new MissionDefinitionError('MISSION_SEARCH_INVALID');
+  const search=foldMissionSearch(rawSearch);
+  if(rawSearch&&!search)throw new MissionDefinitionError('MISSION_SEARCH_INVALID');
   if(filters.status){if(!['ACTIVE','INACTIVE'].includes(filters.status))throw new MissionDefinitionError('MISSION_STATUS_INVALID');where.push('status=?');args.push(filters.status);}
   if(filters.level!==undefined){if(!Number.isInteger(filters.level)||filters.level<1||filters.level>5)throw new MissionDefinitionError('MISSION_LEVEL_INVALID');where.push('level=?');args.push(filters.level);}
   if(filters.pathProgramId){where.push('path_program_id=?');args.push(filters.pathProgramId);}
-  const sql='SELECT * FROM learning_missions'+(where.length?' WHERE '+where.join(' AND '):'')+' ORDER BY code,id LIMIT ? OFFSET ?';
-  const r=await this.db.prepare(sql).bind(...args,limit,offset).all<Row>();
-  return r.results.map(map);
+  const prefix='SELECT * FROM learning_missions'+(where.length?' WHERE '+where.join(' AND '):'');
+  if(!search){
+   const r=await this.db.prepare(prefix+' ORDER BY code,id LIMIT ? OFFSET ?').bind(...args,limit,offset).all<Row>();
+   return r.results.map(map);
+  }
+  // SQLite LIKE is ASCII-oriented and does not match "ve" to "Vẽ".
+  // Read ordered, filtered catalog pages then normalize both code/name and term.
+  // Apply offset AFTER search so callers get stable full-result pagination.
+  const matched:MissionRecord[]=[];
+  let skipped=0,cursor:{code:string;id:string}|null=null;
+  const batchSize=100;
+  for(;;){
+   const predicates=[...where],values=[...args];
+   if(cursor){predicates.push('(code > ? OR (code = ? AND id > ?))');values.push(cursor.code,cursor.code,cursor.id);}
+   const sql='SELECT * FROM learning_missions'+(predicates.length?' WHERE '+predicates.join(' AND '):'')+' ORDER BY code,id LIMIT ?';
+   const r=await this.db.prepare(sql).bind(...values,batchSize).all<Row>();
+   for(const row of r.results){
+    if(!foldMissionSearch(row.code).includes(search)&&!foldMissionSearch(row.name).includes(search))continue;
+    if(skipped<offset){skipped++;continue;}
+    matched.push(map(row));
+    if(matched.length===limit)return matched;
+   }
+   if(r.results.length<batchSize)return matched;
+   const last=r.results[r.results.length-1]!;
+   cursor={code:last.code,id:last.id};
+  }
  }
  async create(context:RequestContext,input:MissionDefinitionInput&MissionCommand):Promise<MissionRecord>{
   const actor=await this.require(context,'MANAGE');validateReplay(input);
