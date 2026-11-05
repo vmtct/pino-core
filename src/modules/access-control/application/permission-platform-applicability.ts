@@ -90,6 +90,17 @@ const VERIFIED_CONSUMERS: Readonly<Record<UiPlatform, readonly string[]>> = {
     "open_studio.manage",
     "session.participation.manage",
     "staff.timekeeping.record_self",
+    // TOS staff self-service action guards in Core Workforce applications.
+    "workforce.training.view_self",
+    "workforce.training.progress_self",
+    "workforce.availability.submit",
+    "payroll.income.view_own",
+    "payroll.extra_time.view_own",
+    "payroll.extra_time.request",
+    "staff.schedule.view_self",
+    "staff.profile.view_self",
+    "staff.profile.update_self",
+    "staff.timekeeping.view_self",
   ],
 };
 
