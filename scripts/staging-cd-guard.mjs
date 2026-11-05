@@ -52,6 +52,17 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "c117830af6c8eda403cd4c274529df8c7e9fd4fc6c845b565c6b761d3a65a85c",
     previousHead: "0164_pinoria_self_item_loadout.sql",
   }),
+  // PAP-1477 / PAP-1362 / PLT-BILL-HO: populated Staging clone rehearsal at
+  // actual ledger 0165; exact 0166 -> 0167 bytes and predecessor only.
+  // Preserve generic fail-closed PRAGMA/trigger policy.
+  "0166_bill_draft_workspace.sql": Object.freeze({
+    sha256: "ae994eb7b77b2750bfcc2fa8b2044e4b9a27511bb6bdc35f9f9c3632b1feaff2",
+    previousHead: "0165_workforce_global_shift_templates.sql",
+  }),
+  "0167_bill_draft_issue_price_authority.sql": Object.freeze({
+    sha256: "1ff6eedd6afb76ed0e9e296c46de2140207d649441560a36a4f62a25808fd80c",
+    previousHead: "0166_bill_draft_workspace.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -204,6 +215,17 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
   const pinoriaSecondRecovery=appliedNames.at(-1)===pinoriaFirst &&
     pending[0]===pinoriaSecond &&
     isAdmittedStructuralMigration(pinoriaSecond,String(migrationSources[pinoriaSecond]),appliedNames,pending);
+  // PAP-1477: exact Bills pair from the actual 0165 applied ledger; permit
+  // 0167-only recovery only when 0166 is ACTUALLY recorded as applied.
+  const billFirst="0166_bill_draft_workspace.sql";
+  const billSecond="0167_bill_draft_issue_price_authority.sql";
+  const billPairAdmitted=appliedNames.at(-1)==="0165_workforce_global_shift_templates.sql" &&
+    pending[0]===billFirst && pending[1]===billSecond &&
+    isAdmittedStructuralMigration(billFirst,String(migrationSources[billFirst]),appliedNames,pending) &&
+    isAdmittedStructuralMigration(billSecond,String(migrationSources[billSecond]),
+      [...appliedNames,billFirst],pending.slice(1));
+  const billSecondRecovery=appliedNames.at(-1)===billFirst && pending[0]===billSecond &&
+    isAdmittedStructuralMigration(billSecond,String(migrationSources[billSecond]),appliedNames,pending);
   const allowed=[
     /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
     /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
@@ -230,6 +252,10 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
        file==="0155_pinoria_set_item_and_members.sql") {
       if(pinoriaPairAdmitted || (file===pinoriaSecond && pinoriaSecondRecovery)) continue;
       fail("requires exact Pinoria S2 pair/recovery admission: "+file);
+    }
+    if(file===billFirst || file===billSecond) {
+      if(billPairAdmitted || (file===billSecond && billSecondRecovery)) continue;
+      fail("requires exact Bills 0166/0167 pair/recovery admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {

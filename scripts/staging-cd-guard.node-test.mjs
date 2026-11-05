@@ -776,3 +776,49 @@ test("PAP-1396 refuses 0165 without exact preceding 0164 ledger", () => {
   const files = {"0163_open_studio_walkin_e_pass_evidence.sql": "CREATE TABLE predecessor_0163(id TEXT);", [shiftTemplate0165Name]: shiftTemplate0165Sql};
   assert.throws(() => run(files, ["0163_open_studio_walkin_e_pass_evidence.sql"]), /requires explicit migration admission/);
 });
+
+// PAP-1477 / PAP-1362 / PLT-BILL-HO — exact Bills 0166/0167 admission.
+const bill0165 = "0165_workforce_global_shift_templates.sql";
+const bill0166 = "0166_bill_draft_workspace.sql";
+const bill0167 = "0167_bill_draft_issue_price_authority.sql";
+const bill0166Sql = readFileSync(new URL("../migrations/" + bill0166, import.meta.url), "utf8");
+const bill0167Sql = readFileSync(new URL("../migrations/" + bill0167, import.meta.url), "utf8");
+const billPrior = {[bill0165]: "CREATE TABLE predecessor(id TEXT);"};
+const billSources = {...billPrior, [bill0166]: bill0166Sql, [bill0167]: bill0167Sql};
+
+test("PAP-1477 pins Bills 0166 and 0167 to exact SQL SHA-256", () => {
+  assert.equal(createHash("sha256").update(bill0166Sql).digest("hex"), "ae994eb7b77b2750bfcc2fa8b2044e4b9a27511bb6bdc35f9f9c3632b1feaff2");
+  assert.equal(createHash("sha256").update(bill0167Sql).digest("hex"), "1ff6eedd6afb76ed0e9e296c46de2140207d649441560a36a4f62a25808fd80c");
+});
+test("PAP-1477 admits only exact 0166 then 0167 after real 0165 ledger", () => {
+  const before = run(billSources, [bill0165]);
+  assert.equal(before.result, "PASS");
+  assert.deepEqual(before.pending, [bill0166, bill0167]);
+  assert.throws(() => run(billSources, [bill0165], "after"), /not all migrations applied/);
+  assert.equal(run(billSources, [bill0165, bill0166, bill0167], "after").result, "PASS");
+});
+test("PAP-1477 permits 0167 recovery only when 0166 is already applied", () => {
+  assert.deepEqual(run(billSources, [bill0165, bill0166]).pending, [bill0167]);
+  assert.equal(run(billSources, [bill0165, bill0166, bill0167], "after").result, "PASS");
+});
+test("PAP-1477 rejects tampered and truncated SQL for either migration", () => {
+  for (const altered of [bill0166Sql + " --tamper", bill0166Sql.slice(0, -20)]) {
+    assert.throws(() => run({...billSources, [bill0166]: altered}, [bill0165]), /requires exact Bills/);
+  }
+  for (const altered of [bill0167Sql + " --tamper", bill0167Sql.slice(0, -20)]) {
+    assert.throws(() => run({...billSources, [bill0167]: altered}, [bill0165]), /requires exact Bills/);
+    assert.throws(() => run({...billSources, [bill0167]: altered}, [bill0165, bill0166]), /requires exact Bills/);
+  }
+});
+test("PAP-1477 denies missing predecessor, renamed successor and non-prefix ledger", () => {
+  const wrong = {"0164_pinoria_self_item_loadout.sql": "CREATE TABLE prior(id TEXT);"};
+  assert.throws(() => run({...wrong, [bill0166]: bill0166Sql, [bill0167]: bill0167Sql}, Object.keys(wrong)), /requires exact Bills/);
+  assert.throws(() => run({[bill0165]: billPrior[bill0165], [bill0167]: bill0167Sql}, [bill0165]), /requires exact Bills/);
+  assert.throws(() => run({...billPrior, [bill0166]: bill0166Sql, "0167_renamed.sql": bill0167Sql}, [bill0165]), /requires exact Bills/);
+  assert.throws(() => run(billSources, [bill0165, bill0167]), /non-prefix ledger divergence/);
+});
+test("PAP-1477 does not admit an unrelated destructive migration after Bills pair", () => {
+  const rogue = {...billSources, "0168_rogue.sql": "PRAGMA foreign_keys=OFF; DROP TABLE access_users;"};
+  assert.throws(() => run(rogue, [bill0165]), /requires explicit migration admission/);
+  assert.throws(() => run(rogue, [bill0165, bill0166, bill0167]), /requires explicit migration admission/);
+});

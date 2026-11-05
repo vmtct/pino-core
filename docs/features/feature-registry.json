@@ -3,6 +3,28 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "PLT-TOS-MISSION-ASSIGN",
+      "featureId": "tos-student-mission-assignment",
+      "domain": "PLATFORM",
+      "title": "TOS Student Mission Assignment",
+      "featureKind": "INTEGRATION_SLICE",
+      "specPath": "docs/features/approved/tos-student-mission-assignment.md",
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/tos-student-mission-assignment.md"],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/tos-student-mission-assignment-handoff.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "participation-attendance-visit-diary", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["pino-core", "pino-team-os"],
+      "scopeNote": "PAP-1487 / Epic PAP-1188 MISSION, explicit Founder instruction 2026-11-05. Bounded transport only; prerequisite Missions fail closed, no grants or BO cutover."
+    },
+    {
       "featureId": "bo-operational-read-plane",
       "title": "BO Operational Read Plane",
       "specPath": "docs/features/approved/bo-operational-read-plane.md",

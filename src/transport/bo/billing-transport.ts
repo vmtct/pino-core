@@ -2,6 +2,8 @@ import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
+import {BillDraftService} from "../../modules/billing/application/bill-draft-service";
+import {BillIssueService} from "../../modules/billing/application/bill-issue-service";
 import type {PaymentMethod,PaymentTransactionKind,ProductPlanBadge} from "../../modules/billing/domain/billing";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -76,18 +78,123 @@ export async function dispatchBillingTransport(
       createdByUserId:principal.userId
     }));
   }
+  // PAP-1424 / PAP-1362: BO Draft-only CRU; never create Bill/Issue/payment here.
+  const drafts=new BillDraftService(env.DB);
+  const draftList=/^billing\/bill-drafts\/center\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="GET"&&draftList){
+    const centerId=id<"center">(draftList[1]!);
+    await access.authorize(principal,"billing.view",{centerId});
+    return ok(await drafts.listByCenter(centerId));
+  }
+  if(method==="POST"&&path==="billing/bill-drafts"){
+    const centerId=id<"center">(requiredString(body.centerId));
+    await access.authorize(principal,"billing.manage",{centerId});
+    const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
+    return created(await drafts.create(context,{
+      ...replay,centerId,payerParentUserId:id<"parent_user">(requiredString(body.payerParentUserId)),
+      billDiscountMinor:body.billDiscountMinor===undefined?0:integer(body.billDiscountMinor,0),
+      dueOn:nullableString(body.dueOn),note:body.note===undefined?"":requiredOrEmptyString(body.note),
+      actorUserId:principal.userId,
+    }));
+  }
+  // PAP-1424: only an authorized Center Manager may inspect Issue eligibility.
+  // No Issue/payment mutation is reachable from this read-only route.
+  const draftPreview=/^billing\/bill-drafts\/([0-9a-f-]{36})\/issue-preview$/.exec(path);
+  if(method==="GET"&&draftPreview){
+    const draftId=id<"bill_draft">(draftPreview[1]!);
+    const owner=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!owner)notFound();
+    const centerId=id<"center">(owner.center_id);
+    await access.authorize(principal,"billing.manage",{centerId});
+    return ok(await drafts.preflightIssue(draftId,centerId));
+  }
+  // PAP-1424: Issue only at the already-authorized Center and exact Draft version.
+  // This path rejects custom-price Drafts until separately approved authority exists.
+  const draftIssue=/^billing\/bill-drafts\/([0-9a-f-]{36})\/issue$/.exec(path);
+  if(method==="POST"&&draftIssue){
+    const draftId=id<"bill_draft">(draftIssue[1]!);
+    const owner=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!owner)notFound();
+    const centerId=id<"center">(owner.center_id);
+    await access.authorize(principal,"billing.manage",{centerId});
+    const replay=await commandReplayEvidence({
+      method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body
+    });
+    return created(await new BillIssueService(env.DB).issue(context,{
+      ...replay,draftId,centerId,
+      expectedVersion:integer(body.expectedVersion,1),actorUserId:principal.userId,
+    }));
+  }
+  const draftItem=/^billing\/bill-drafts\/([0-9a-f-]{36})$/.exec(path);
+  if(draftItem&&(method==="GET"||method==="PATCH")){
+    const draftId=id<"bill_draft">(draftItem[1]!);
+    const row=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!row)notFound();
+    const centerId=id<"center">(row.center_id);
+    await access.authorize(principal,method==="GET"?"billing.view":"billing.manage",{centerId});
+    if(method==="GET")return ok(await drafts.getByCenter(draftId,centerId));
+    return ok(await drafts.update(context,draftId,centerId,{
+      expectedVersion:integer(body.expectedVersion,1),
+      billDiscountMinor:integer(body.billDiscountMinor,0),
+      dueOn:nullableString(body.dueOn),note:requiredOrEmptyString(body.note),
+      actorUserId:principal.userId,
+    }));
+  }
+
+  const draftLineMatch=/^billing\/bill-drafts\/([0-9a-f-]{36})\/items(?:\/([0-9a-f-]{36}))?$/.exec(path);
+  if(draftLineMatch&&(method==="POST"||method==="PATCH"||method==="DELETE")){
+    const draftId=id<"bill_draft">(draftLineMatch[1]!);
+    const lineId=draftLineMatch[2]?id<"bill_draft_item">(draftLineMatch[2]):null;
+    const owner=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE id=?")
+      .bind(draftId).first<{center_id:string}>();
+    if(!owner)notFound();
+    const centerId=id<"center">(owner.center_id);
+    await access.authorize(principal,"billing.manage",{centerId});
+    if(method==="POST"&&!lineId){
+      const replay=await commandReplayEvidence({
+        method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body
+      });
+      return created(await drafts.addLine(context,draftId,centerId,{
+        ...replay,subscriptionId:id<"subscription">(requiredString(body.subscriptionId)),
+        expectedVersion:integer(body.expectedVersion,1),
+        unitPriceMinor:integer(body.unitPriceMinor,0),
+        discountAmountMinor:body.discountAmountMinor===undefined?0:integer(body.discountAmountMinor,0),
+        descriptionSnapshot:requiredString(body.descriptionSnapshot),actorUserId:principal.userId,
+      }));
+    }
+    if(method==="PATCH"&&lineId)return ok(await drafts.editLine(context,draftId,centerId,lineId,{
+      expectedVersion:integer(body.expectedVersion,1),
+      unitPriceMinor:integer(body.unitPriceMinor,0),
+      discountAmountMinor:integer(body.discountAmountMinor,0),
+      descriptionSnapshot:requiredString(body.descriptionSnapshot),actorUserId:principal.userId,
+    }));
+    if(method==="DELETE"&&lineId)return ok(await drafts.removeLine(context,draftId,centerId,lineId,{
+      expectedVersion:integer(body.expectedVersion,1),actorUserId:principal.userId,
+    }));
+    notFound();
+  }
+
   const billMatch=/^billing\/bills\/([0-9a-f-]{36})(?:\/(transactions|void))?$/.exec(path);
   if(billMatch){
     const billId=id<"bill">(billMatch[1]!),action=billMatch[2];
     const walkin=await env.DB.prepare("SELECT center_id FROM open_studio_walkin_bill_items WHERE bill_id=?")
       .bind(billId).first<{center_id:string}>();
-    const scope=walkin?{centerId:id<"center">(walkin.center_id)}:{};
+    // PAP-1424 / PLT-BILL-HO: issued Draft Bills are Center-bound.
+    const issuedDraft=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE issued_bill_id=? LIMIT 1")
+      .bind(billId).first<{center_id:string}>();
+    const scope=issuedDraft?{centerId:id<"center">(issuedDraft.center_id)}:
+      walkin?{centerId:id<"center">(walkin.center_id)}:{};
     if(method==="GET"&&!action){
       await access.authorize(principal,"billing.view",scope);
       return ok(await service.billSummary(billId,body.asOfLocalDate===undefined?undefined:requiredString(body.asOfLocalDate)));
     }
     if(method==="POST"&&action==="transactions"){
       await access.authorize(principal,"billing.manage",scope);
+      // No payment posting policy has been approved for new Bill Draft Issue.
+      if(issuedDraft)unapprovedDraftBillFinance();
       if(walkin&&body.transactionKind==="PAYMENT"){
         if(body.paymentConfirmed!==true)invalid("Confirm actual payment collection before recording a walk-in payment");
         if((body.method==="BANK_TRANSFER"||body.method==="CARD")&&!nullableString(body.reference))
@@ -106,7 +213,22 @@ export async function dispatchBillingTransport(
       }));
     }
     if(method==="POST"&&action==="void"){
+      // PAP-1424 / PLT-BILL-HO: Subscription Bill Void is HO-only.
+      // BO must fail closed for every actor, including Founder; preserve unrelated
+      // Specialty and Open Studio legacy Bill operations until separately scoped.
       await access.authorize(principal,"billing.manage",scope);
+      // PAP-1424 / PLT-BILL-HO cross-branch parity with Core PR #1981:
+      // BO cannot Void *any* Subscription Bill, including legacy single-Sale
+      // Bills and new multi-line Draft-issued Bills. Founder Void is HO only.
+      const subscriptionBill=await env.DB.prepare(
+        "SELECT 1 ok FROM bill_items WHERE bill_id=? LIMIT 1"
+      ).bind(billId).first<{ok:number}>();
+      if(subscriptionBill)throw new DomainError({
+        code:ErrorCode.AccessSurfaceDenied,
+        message:"Subscription Bill Void is available only in Founder HO",
+        category:"forbidden",httpStatus:403,
+      });
+      if(issuedDraft)unapprovedDraftBillFinance();
       return ok(await service.voidBill(context,billId,{
         expectedVersion:integer(body.expectedVersion,1),
         reason:requiredString(body.reason),
@@ -121,8 +243,13 @@ export async function dispatchBillingTransport(
     const walkin=await env.DB.prepare(
       "SELECT w.center_id FROM payment_transactions t JOIN open_studio_walkin_bill_items w ON w.bill_id=t.bill_id WHERE t.id=?")
       .bind(trxId).first<{center_id:string}>();
+    const issuedDraft=await env.DB.prepare(
+      "SELECT d.center_id FROM payment_transactions t JOIN bill_drafts d ON d.issued_bill_id=t.bill_id WHERE t.id=?")
+      .bind(trxId).first<{center_id:string}>();
     await access.authorize(principal,"billing.manage",
+      issuedDraft?{centerId:id<"center">(issuedDraft.center_id)}:
       walkin?{centerId:id<"center">(walkin.center_id)}:{});
+    if(issuedDraft)unapprovedDraftBillFinance();
     return ok(await service.voidTransaction(context,id<"payment_transaction">(transactionVoid[1]!),{
       expectedVersion:integer(body.expectedVersion,1),
       reason:requiredString(body.reason),
@@ -133,6 +260,11 @@ export async function dispatchBillingTransport(
   notFound();
 }
 
+function unapprovedDraftBillFinance():never{
+  throw new DomainError({code:ErrorCode.AccessSurfaceDenied,
+    message:"Issued Draft Bill payment and Void operations are not authorized on BO",
+    category:"forbidden",httpStatus:403});
+}
 function ok(data:unknown):BillingDispatchResult{return{status:200,body:{data}};}
 function created(data:unknown):BillingDispatchResult{return{status:201,body:{data}};}
 function objectBody(value:unknown):Record<string,unknown>{
@@ -142,6 +274,10 @@ function objectBody(value:unknown):Record<string,unknown>{
 }
 function requiredString(value:unknown):string{
   if(typeof value!=="string"||!value.trim())invalid("Required billing string is missing");return value.trim();
+}
+function requiredOrEmptyString(value:unknown):string{
+  if(typeof value!=="string")invalid("Bill Draft note must be a string");
+  return value;
 }
 function nullableString(value:unknown):string|null{
   if(value===undefined||value===null)return null;return requiredString(value);

@@ -12,6 +12,10 @@ import {SubscriptionService} from "../src/modules/membership/application/subscri
 import {LearnerLifecycleReadService} from "../src/modules/membership/application/learner-lifecycle-read-service";
 import {ErrorCode} from "../src/platform/errors/error-codes";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {AccessService} from "../src/modules/access-control/application/access-service";
+import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
+import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
+import {executeBoAccessAsPrincipal} from "../src/transport/bo/bo-transport";
 
 const db=env.DB;
 const clock=()=>new Date("2026-09-23T05:00:00.000Z");
@@ -413,6 +417,38 @@ describe("PLT-BILLING payments, refunds and voids",()=>{
     expect(voided.paymentState).toBe("VOID");
     expect(voided.bill.voidedAt).not.toBeNull();
     await expect(db.prepare("DELETE FROM bills WHERE id=?").bind(sale.bill.bill.id).run()).rejects.toThrow(/HISTORY_IMMUTABLE/);
+  });
+});
+
+describe("PAP-1424 / PLT-BILL-HO — HO-only Subscription Bill void",()=>{
+  it("rejects BO Manager and Founder without mutating the Bill or audit",async()=>{
+    const bootstrap=await ensureFounderBootstrap(db,context(),"pap1424-founder@pino.invalid");
+    await ensurePermissionRegistry(db,context());
+    const access=new AccessService(db);
+    const founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:`local-password:${bootstrap.founderUserId}`,email:bootstrap.normalizedEmail};
+    const managerId=createCanonicalId<"access_user">(),at=clock().toISOString();
+    const email=`pap1424-manager-${managerId.slice(-8)}@pino.invalid`;
+    await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(managerId,at,at).run();
+    const role=await access.createRole(context(),founder,{roleKey:`pap1424-manager-${managerId.slice(-8)}`,displayName:"PAP-1424 Manager",permissionKeys:["team.bo.access","billing.manage"]});
+    await access.assignRole(context(),founder,{userId:managerId,roleId:role,scopeType:"GLOBAL",scopeId:null});
+    const manager={userId:managerId,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:`local-password:${managerId}`,email};
+    await expect(access.authorize(manager,"billing.manage",{})).resolves.toBeUndefined();
+    const plan=(await billing.listProductPlans()).find(x=>x.enabled&&x.cadence===2&&x.termWeeks===12)!;
+    const sale=await billing.createSale(context(),saleInput("pap1424-manager-void",plan.id,0,0));
+    const before=await auditCount("billing.bill_voided",sale.bill.bill.id);
+    const response=await executeBoAccessAsPrincipal(env,{
+      method:"POST",path:`billing/bills/${sale.bill.bill.id}/void`,body:{expectedVersion:sale.bill.bill.version,reason:"Disallowed manager void"},
+    },manager);
+    expect(response.status).toBe(403);
+    expect((await billing.billSummary(sale.bill.bill.id)).bill.voidedAt).toBeNull();
+    expect(await auditCount("billing.bill_voided",sale.bill.bill.id)).toBe(before);
+    // Founder identity alone must not turn the BO surface into a Void channel.
+    const deniedFounder=await executeBoAccessAsPrincipal(env,{
+      method:"POST",path:`billing/bills/${sale.bill.bill.id}/void`,body:{expectedVersion:sale.bill.bill.version,reason:"Forbidden on BO"},
+    },founder);
+    expect(deniedFounder.status).toBe(403);
+    expect((await billing.billSummary(sale.bill.bill.id)).bill.voidedAt).toBeNull();
+    expect(await auditCount("billing.bill_voided",sale.bill.bill.id)).toBe(before);
   });
 });
 

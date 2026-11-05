@@ -1,6 +1,7 @@
 import type { FounderActorContext } from "../../app/request-context";
 import {dispatchFounderStaffRate} from "./founder-staff-rate";
 import {dispatchFounderMission} from "../ho/learning-mission-transport";
+import {dispatchFounderBill} from "../ho/billing-transport";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
 import { FounderWishReleasePhaseService, type WishReleaseRole } from "../../modules/wish/application/founder-wish-release-phase-service";
@@ -33,6 +34,8 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   try{
     const mission=await dispatchFounderMission(env,request,actor,context);
     if(mission)return {...mission,requestId:context.requestId};
+    const bill=await dispatchFounderBill(env,request,actor,context);
+    if(bill)return {...bill,requestId:context.requestId};
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
     const founderRate=await dispatchFounderStaffRate(env,request,actor,context);
     if(founderRate)return founderRate;
