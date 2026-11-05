@@ -1,4 +1,5 @@
 import type { PermissionDefinition } from "../domain/types";
+import { FOUNDER_APPROVED_PLATFORMS } from "./permission-platform-founder-approved";
 
 /**
  * PAP-1506 / PLT-ACCESS: UI applicability is evidence about a platform consumer,
@@ -109,6 +110,10 @@ export function verifiedPlatformCatalogKeys(): Readonly<Record<UiPlatform, reado
 }
 
 export function applicablePlatformsForKey(key: string): UiPlatform[] | null {
+  // Founder-reviewed taxonomy takes precedence over source-derived consumers.
+  // [] explicitly means no UI; null is reserved for an unclassified future key.
+  if (Object.prototype.hasOwnProperty.call(FOUNDER_APPROVED_PLATFORMS, key))
+    return Array.from(FOUNDER_APPROVED_PLATFORMS[key] as readonly UiPlatform[]);
   const result = (["HO", "BO", "TOS"] as const).filter((platform) => VERIFIED_CONSUMERS[platform].includes(key));
   return result.length ? [...result] : null;
 }

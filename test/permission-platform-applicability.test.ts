@@ -5,8 +5,32 @@ import {
   verifiedPlatformCatalogKeys,
 } from "../src/modules/access-control/application/permission-platform-applicability";
 import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry";
+import { FOUNDER_APPROVED_PLATFORMS } from "../src/modules/access-control/application/permission-platform-founder-approved";
 
 describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
+  it("covers 86/86 Founder decisions exactly, no overlap with 75 source-attributed keys", () => {
+    const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS);
+    expect(approved).toHaveLength(86);
+    const known = new Set(PERMISSION_REGISTRY.map((definition) => definition.key));
+    const source = new Set(Object.values(verifiedPlatformCatalogKeys()).flat());
+    for (const [key, platforms] of approved) {
+      expect(known.has(key), key).toBe(true);
+      expect(source.has(key), "overlapping source provenance: " + key).toBe(false);
+      expect(new Set(platforms).size, key).toBe(platforms.length);
+      expect(platforms.every((p) => p === "HO" || p === "BO" || p === "TOS")).toBe(true);
+    }
+    expect(approved.filter(([, p]) => p.join("+") === "HO")).toHaveLength(34);
+    expect(approved.filter(([, p]) => p.join("+") === "BO")).toHaveLength(41);
+    expect(approved.filter(([, p]) => p.join("+") === "HO+BO")).toHaveLength(5);
+    expect(approved.filter(([, p]) => p.join("+") === "TOS")).toHaveLength(4);
+    expect(approved.filter(([, p]) => p.join("+") === "BO+TOS")).toHaveLength(1);
+    expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
+    const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
+    expect(catalog).toHaveLength(161);
+    expect(catalog.filter((p) => p.applicablePlatforms === null)).toHaveLength(0);
+    expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
+  });
+
   it("only classifies verified canonical permission keys with no duplicates", () => {
     const known = new Set(PERMISSION_REGISTRY.map((definition) => definition.key));
     for (const [platform, keys] of Object.entries(verifiedPlatformCatalogKeys())) {
@@ -28,7 +52,9 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(applicablePlatformsForKey("payroll.income.view_own")).toEqual(["TOS"]);
     expect(applicablePlatformsForKey("student.profile.view")).toEqual(["BO", "TOS"]);
     expect(applicablePlatformsForKey("billing.manage")).toEqual(["BO", "TOS"]);
-    expect(applicablePlatformsForKey("access.role.create")).toBeNull();
+    expect(applicablePlatformsForKey("access.role.create")).toEqual(["HO"]);
+    expect(applicablePlatformsForKey("access.support.impersonate")).toEqual(["HO"]);
+    expect(applicablePlatformsForKey("identity.staging_affiliation_fixture.manage")).toEqual([]);
     expect(applicablePlatformsForKey("unknown.permission")).toBeNull();
   });
 
@@ -41,8 +67,13 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],
     });
-    const unresolved = catalog.find((row) => row.key === "access.role.create");
-    expect(unresolved?.applicablePlatforms).toBeNull();
+    const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
+    expect(classifiedNone?.applicablePlatforms).toEqual([]);
+    expect(catalog.every((row) => row.applicablePlatforms !== null)).toBe(true);
+    expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
+      surfaceApplicability: "BO",
+      applicablePlatforms: ["HO"],
+    });
     expect(JSON.stringify(PERMISSION_REGISTRY)).toEqual(before);
     expect(catalog[0]?.allowedScopes).toEqual(PERMISSION_REGISTRY[0]?.allowedScopes);
     expect(catalog[0]?.allowedScopes).not.toBe(PERMISSION_REGISTRY[0]?.allowedScopes);
