@@ -5,6 +5,7 @@ import type {FounderActorContext,RequestContext} from "../../app/request-context
 import {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
+import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
@@ -25,8 +26,9 @@ export async function dispatchFounderBill(
   const method=request.method.toUpperCase();
   const path=request.path.replace(/^\/+|\/+$/g,"");
   const list=path==="billing/bills";
+  const table=/^billing\/bill-table\/center\/([0-9a-f-]{36})(?:\?.*)?$/.exec(path);
   const detail=/^billing\/bills\/([0-9a-f-]{36})(?:\/(void))?$/.exec(path);
-  if(!list&&!detail)return null;
+  if(!list&&!detail&&!table)return null;
 
   if(actor.actorType!=="founder"||!isCanonicalId(actor.subject)||
      context.actor?.actorType!=="founder"||context.actor.subject!==actor.subject)deny();
@@ -39,7 +41,13 @@ export async function dispatchFounderBill(
     staffMemberId:founder.staff_member_id?parseCanonicalId<"staff_member">(founder.staff_member_id):null,
     externalProvider:"support",externalSubject:actor.subject,email:actor.email??"",
   };
-  await new AccessService(env.DB).authorizeFounderHo(principal);
+  const access=new AccessService(env.DB);
+  await access.authorizeFounderHo(principal);
+  if(table&&method==="GET"){
+    const centerId=parseCanonicalId<"center">(table[1]!);
+    await access.authorize(principal,"billing.view",{centerId});
+    return {status:200,body:{data:await new BillTableReadService(env.DB).page(centerId,billTablePage(path))}};
+  }
 
   const service=new BillingService(env.DB);
   if(list&&method==="GET"){
