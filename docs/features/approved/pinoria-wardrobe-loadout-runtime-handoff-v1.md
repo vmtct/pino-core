@@ -9,6 +9,32 @@ canonical_repo: pino-core
 parent_spec: docs/features/approved/pinoria-wardrobe-loadout.md
 ---
 
+## Current S6 handoff ? PAP-1484 / PAP-1499 / Epic PAP-1097
+
+For canonical greenfield Self + Item, the [current S2/S4/S5/S6 authority and
+F1?F7 review](./pinoria-wardrobe-loadout.md#current-s2s4s5s6-authority--pap-1484--pap-1097-2026-11-05)
+supersedes conflicting F0-only stop conditions and Variant/WEBM/derived-completion
+wording below. It records the latest Founder contract and explicitly approved
+migration + test fallback. The feature remains PARTIAL / IMPLEMENTING.
+
+0169 provides only separate active SET persistence, canonical ordered member
+snapshots, independent Set CAS + expected Self version, immutable receipts/history,
+matching audit and a fail-closed member-revoke guard. Existing eight base slots
+and ownership remain authoritative. No applied SQL migration is modified.
+
+ApplySet/ClearSet services, BO read/command transport and effective READY,
+complete missing-owned errors, application replay, Starter atomic grant+activate,
+and automatic S4 revoke-clear-slot orchestration are **NOT_IMPLEMENTED**.
+The test-only SQL helpers are storage rehearsals, never executable service/ACL
+implementation or proof of S6 completion. No routes are assigned in this handoff.
+
+Before enabling runtime, implement the entire relevant transaction and registered
+permission/Center boundary, test roles/401/403/stale409/replay and Starter races,
+and run authorized populated clone rehearsal plus repository-required checks.
+No push, merge, deploy, shared Staging SQL or Production mutation is authorized
+by this local change. Remaining historical packets below govern only their
+nonconflicting scope; they cannot restore legacy authority for canonical Self.
+
 # PNR-WARD Runtime Handoff v2
 
 ## Delivery packets

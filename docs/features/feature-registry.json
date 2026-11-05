@@ -1761,7 +1761,7 @@
         "pinoria-session-effects",
         "pinoria-starter-onboarding-ceremony"
       ],
-      "scopeNote": "Owns learner wearable possession and the canonical 8-slot visual loadout: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned. ACCESSORY remains catalog-owned but outside the 8-slot loadout."
+      "scopeNote": "Owns canonical Self concrete Item possession, eight independent personal slots and one separately persisted active canonical SET overlay (PAP-1097/PAP-1484). S2 Item+Set, S4 ownership and S5 slots supersede historical Variant/WEBM semantics for this scope. S6 0169 is a local persistence foundation only; services, BO transport, Starter and atomic revoke integration remain NOT_IMPLEMENTED. Wish draw/pity/banner semantics remain PNR-WISH-owned."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",

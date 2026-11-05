@@ -10,6 +10,102 @@ canonical_repo: pino-core
 surfaces: pino-core, pino-team-os
 ---
 
+## Current S2/S4/S5/S6 authority ? PAP-1484 / PAP-1097, 2026-11-05
+
+This amendment supersedes Variant/WEBM, derived equipped-Set completion,
+Set-to-Slots, and revoke-denied product wording below **for greenfield canonical
+Self + Item**. It does not rewrite historical runtime or authorize Wish/Shop/World
+changes. Authority: latest Founder instruction, PAP-1123/PAP-1484; Founder explicitly
+confirms S6 visual approval PAP-1312 dated 2026-11-01 in the implementation request.
+Older Jira descriptions still saying visual acceptance pending are historical on
+that point. No remote Jira status/description was mutated in this session.
+
+- S2 owns `pinoria_items` (`WEARABLE|ACCESSORY|SET`) and immutable
+  `pinoria_item_set_members` at `published_membership_revision` (0155).
+  SET has no asset of its own in this schema; freeze concrete member render
+  metadata and acquisition provenance rather than inventing a WEBM asset.
+- S4 owns concrete Self?Item ownership (0162). SET itself is never granted.
+- S5 owns all eight independent personal slots (0164): HAIR, FACE, OUTFIT,
+  HEADWEAR, BACK, AURA_BACK, AURA_GROUND, PATH_MARK.
+- S6 owns one separate persisted active canonical SET selection. Applying it
+  never equips, clears or remaps the eight base slots. SaveSlots changes only
+  that underlay. ClearSet reveals the exact saved underlay. The approved visual
+  is an opaque topmost full portrait 9:16 composition; effective READY must
+  derive from the visible composition, never just a hidden base.
+- Normal ApplySet requires a published valid SET and every published concrete
+  member ACTIVE owned. Return the complete missing-owned list without writing.
+- First eligible Starter must grant missing published members and activate in
+  one atomic canonical ownership/Set command, preserving the base slots. No
+  separate onboarding ledger or normal-apply implicit grant is authorized.
+- Revoking an active member must atomically clear the Set and any matching base
+  equipped slot, preserve other slots, and report the effective READY impact.
+
+### Local delivery boundary
+
+This change deliberately takes the Founder-authorized **migration + test fallback**.
+0169 is a persistence foundation, not completion of PAP-1484. Normal ApplySet,
+ClearSet, Starter, read projection/effective READY, BO transport, missing-member
+error list, automatic S4 revoke orchestration and API 401/403/409/replay tests are
+**NOT_IMPLEMENTED**. Do not expose a partial writer or claim S6 acceptance.
+
+Starter blocker: existing S4 service commands own one member and advance Self
+CAS per command. Calling them sequentially would permit partial grants; neither
+0169 nor its test-only SQL helpers replaces that protocol. A follow-up within
+PAP-1484 must compose the existing invariants into one D1 batch, with bounded
+first-Starter eligibility and concurrent competing-Starter tests, before enabling it.
+
+### Persistence protocol and foundations F1?F7
+
+1. **F1 / identity:** Core Pinoria remains sole owner. UUIDv7 receipt IDs,
+   canonical Self/Item IDs and immutable S2 revision FKs; no new Item owner.
+2. **F2 / access:** no new endpoint. Future BO handlers must resolve the actor,
+   authorize BO + registered `pinoria.self.loadout.view/manage` against explicit
+   Center, and use the existing Self Center-eligibility proof before read/replay
+   and mutation. Starter additionally needs canonical ownership-grant authority.
+   SQL storage guards do not implement actor/role/Center authorization.
+3. **F3 / time:** keep a cleared header with monotonic independent Set `version`;
+   do not reset/delete it. Receipts also capture expected Self version. Preserve
+   historical membership, member revisions, acquisition and render snapshots
+   after catalog unpublish/republish. Future projection must evaluate effective
+   composition from this snapshot and current entitlement, not current membership.
+4. **F4 / atomicity:** future writer batches header initialization if absent,
+   canonical audit, receipt, state transition, and any ownership/slot effects.
+   Receipt insertion and state update both enforce CAS/eligibility. The SQL view
+   yields only full active ownership; state update rechecks the exact ordered
+   snapshot. Set CAS is separate from S5 slot CAS, so SaveSlots preserves it.
+   Receipt uniqueness is scoped idempotency admission; application replay must
+   compare Self, actor, request fingerprint and return the saved result. The
+   database alone does not implement HTTP idempotent replay.
+5. **F5 / audit:** receipt requires matching canonical successful audit actor,
+   subject, action and request. State transition automatically appends immutable
+   history linked to that receipt; receipt freezes the after snapshot and event
+   freezes the before snapshot. Failure must roll back the entire batch.
+6. **F6 / classification:** separate Set, complete ownership, slot preservation,
+   CAS and audit are INVARIANT; grant/apply/clear/revoke are OPERATIONAL_DECISION.
+   No new editable POLICY or DEPLOYMENT_CONFIG is introduced.
+7. **F7 / failure:** storage rejects invalid/unpublished/incompletely owned Sets,
+   forged provenance, stale versions and dangling member revoke. **Until S4 is
+   integrated**, revoking an active member fails closed and rolls back S4 rather
+   than automatically clearing. This is a temporary implementation limitation,
+   not the approved final product behavior. Map storage conflicts and provide
+   truthful API validation/error detail only when the authorized transport exists.
+
+### Validation and remaining delivery
+
+`node.exe --import tsx --test test/pap1484-self-active-set.node-test.mjs` exercises
+actual 0148/0154/0155/0162/0164/0169 SQL with synthetic populated native SQLite,
+existing S4/S5 services and D1 batch harness. This is **not** a populated actual
+Staging clone, migration admission, authenticated E2E, or remote CI evidence.
+No applied migration, shared D1, production state or deployment was changed.
+Do not ship the foundation as complete S6: implement the missing services and
+atomic revoke/Starter, cover role/Center/401/403/CAS/replay, rehearse exact bytes on
+an authorized isolated populated clone, and obtain normal repository admission.
+MIG-0169 reservation: PAP-1499. Predecessor 0168 exists in local origin/main
+`fde1d5392483d807cff815d3861a32507f8a9e5c`; shared application is Founder-reported,
+not independently read back by these offline tests.
+
+
+
 # Pinoria Wardrobe
 
 ## Canonical hierarchy
