@@ -53,7 +53,7 @@ function setup(){
  const db={prepare:(sql:string)=>new Stmt(sql)};
  const actor={actorType:'founder' as const,subject:actorId};
  const call=(method:string,path:string)=>executeFounderRequest(
-  {DB:db,APP_ENV:'development'} as unknown as Env,{method,path},actor);
+  {DB:db,APP_ENV:'development'} as Env,{method,path},actor);
  return {s,call,actorId,pathA,pathB};
 }
 void describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
