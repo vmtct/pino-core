@@ -70,8 +70,7 @@ export function projectSpecialtyMissionAvailability(
     // inactive/unreconciled Missions to the Staff.
     if (mission.pathProgramId !== evidence.occurrencePathProgramId ||
         mission.status !== "ACTIVE" || mission.reconciliation !== "READY") continue;
-    if (!mission.missionId || !mission.code || !mission.name ||
-        !Array.isArray(mission.linkedSpecialtyIds) || !Array.isArray(mission.prerequisiteMissionIds))
+    if (!mission.missionId || !mission.code || !mission.name)
       throw new TypeError("Incomplete authorized Mission projection");
     const reasons: SpecialtyMissionLockReason[] = [];
     let qualifyingGrant = false;
