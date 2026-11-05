@@ -3,28 +3,6 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
-      "featureCode": "PLT-SPEC-UNLOCK",
-      "featureId": "specialty-unlock-v2",
-      "domain": "PLATFORM",
-      "title": "Specialty Unlock V2 — Catalog and Student Mission Access",
-      "featureKind": "PRODUCT_CAPABILITY",
-      "specPath": "docs/features/proposals/specialty-unlock-v2.md",
-      "specStatus": "PROPOSED",
-      "implementationStatus": "NOT_STARTED",
-      "governanceMode": "STANDARD_V1_IN_PROGRESS",
-      "foundationReviewStatus": "IN_PROGRESS",
-      "foundationReviewEvidence": ["docs/features/proposals/specialty-unlock-v2.md"],
-      "readinessStatus": "PROPOSAL_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [
-        {"featureId": "center-identity", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
-        {"featureId": "tos-student-mission-assignment", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
-      ],
-      "surfaces": ["pino-core", "pino-team-os"],
-      "scopeNote": "Epic PAP-1491 / SPEC-UNLOCK; Founder approved i5 prototype in PAP-1492. V2 permanent grant and derived completion are not existing Specialty V1 commercial purchase/completion facts. Pending PAP-1204 authoritative Result and three explicit product decisions before runtime."
-    },
-    {
       "featureCode": "PLT-TOS-MISSION-ASSIGN",
       "featureId": "tos-student-mission-assignment",
       "domain": "PLATFORM",
@@ -1783,7 +1761,7 @@
         "pinoria-session-effects",
         "pinoria-starter-onboarding-ceremony"
       ],
-      "scopeNote": "Owns learner wearable possession and the canonical 8-slot visual loadout: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned. ACCESSORY remains catalog-owned but outside the 8-slot loadout."
+      "scopeNote": "Owns canonical Self concrete Item possession, eight independent personal slots and one separately persisted active canonical SET overlay (PAP-1097/PAP-1484). S2 Item+Set, S4 ownership and S5 slots supersede historical Variant/WEBM semantics for this scope. S6 0169 is a local persistence foundation only; services, BO transport, Starter and atomic revoke integration remain NOT_IMPLEMENTED. Wish draw/pity/banner semantics remain PNR-WISH-owned."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
