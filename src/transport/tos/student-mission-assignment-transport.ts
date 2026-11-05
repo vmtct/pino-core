@@ -100,7 +100,7 @@ export async function dispatchTosStudentMissionAssignments(
    body:{...body,...scope,actorUserId:principal.userId}});
   if(create)return ok(await service.create(ctx,{...scope,missionId:missionId!,contextKey:scope.teachingContextKey,
    ...(body.contextLabel===undefined?{}:{contextLabel:body.contextLabel as string|null}),...replay}),201);
-  if(update)return ok(await service.update(ctx,scope.centerId,assignmentId,{expectedVersion:body.expectedVersion,
+  if(update)return ok(await service.update(ctx,scope.centerId,assignmentId,{expectedVersion:body.expectedVersion as number,
    contextLabel:body.contextLabel as string|null,...replay}));
   return ok(await service.cancel(ctx,scope.centerId,assignmentId!,{expectedVersion:body.expectedVersion as number,
    cancelReason:string(body.reason),...replay}));
