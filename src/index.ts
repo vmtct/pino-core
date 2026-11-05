@@ -3,6 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
 import { dispatchFounderTvConfigRead } from "./transport/founder/founder-tv-config-read";
+import { dispatchFounderTvHealthRead } from "./transport/founder/founder-tv-health-read";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
 import {executeWorkforceRequest,executeWorkforcePasswordRequest,executeWorkforceSupportRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
@@ -77,6 +78,8 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
     try {
       const tvConfig = await dispatchFounderTvConfigRead(this.env, request, principal, new AccessService(this.env.DB));
       if (tvConfig) return tvConfig;
+      const tvHealth = await dispatchFounderTvHealthRead(this.env, request, principal, new AccessService(this.env.DB));
+      if (tvHealth) return tvHealth;
       const diary = await dispatchFounderPathDiaryRead(this.env, request, principal, new AccessService(this.env.DB));
       if (diary) return diary;
     } catch (error) {

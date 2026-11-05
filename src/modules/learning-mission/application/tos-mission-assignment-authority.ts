@@ -1,0 +1,60 @@
+import type {RequestContext} from '../../../app/request-context';
+import type {AccessService} from '../../access-control/application/access-service';
+import type {AccessPrincipal,StaffMemberAccessProof} from '../../access-control/domain/types';
+import {SessionFreeClassroomTodayService} from '../../participation/application/session-free-classroom-today-service';
+import {DomainError} from '../../../platform/errors/domain-error';
+import {ErrorCode} from '../../../platform/errors/error-codes';
+import {parseCanonicalId} from '../../../platform/ids/canonical-id';
+
+export interface TosAssignmentScope {
+ centerId:string;studentId:string;runningClassId:string;localDate:string;teachingContextKey:string;
+}
+export type AssignmentClassroomProjector=Pick<SessionFreeClassroomTodayService,'projectDay'>;
+type AssignmentAuthorization={operation:'READ'|'MUTATE'}|{operation:'CREATE';missionId:string};
+const deny=(message:string):never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+ message,category:'forbidden',httpStatus:403});};
+interface MissionEligibility {
+ status:string;reconciliation_status:string;path_program_id:string|null;
+ prerequisite_mission_id:string|null;prerequisite_code_snapshot:string|null;
+}
+
+/** PAP-1487 / PAP-1188: server evidence only, independent of catalog read projections. */
+export class TosMissionAssignmentAuthority {
+ constructor(private readonly db:D1Database,private readonly access:AccessService,
+  private readonly principal:AccessPrincipal,private readonly proof:StaffMemberAccessProof|null,
+  private readonly projector:AssignmentClassroomProjector=new SessionFreeClassroomTodayService(db)){}
+
+ async authorize(ctx:RequestContext,scope:TosAssignmentScope,options:AssignmentAuthorization={operation:'READ'}):Promise<void>{
+  const p=this.principal;
+  if(ctx.actor?.actorType!=='user'||ctx.actor.actorId!==p.userId||!p.staffMemberId||
+   !this.proof?.active||this.proof.staffMemberId!==p.staffMemberId)
+   deny('MISSION_ASSIGNMENT_STAFF_REQUIRED');
+  await this.access.validatePrincipal(p);
+  const centerId=parseCanonicalId<'center'>(scope.centerId);
+  const runningClassId=parseCanonicalId<'running_class'>(scope.runningClassId);
+  await this.access.authorizeSurface(p,'TOS',{centerId,targetStaffMemberId:p.staffMemberId!},this.proof);
+  // Authorize the selected Center BEFORE projecting private classroom data.
+  const rosterScope=await this.access.getAuthorizedCenterScope(p,'session.roster.view');
+  if(!rosterScope.global&&!rosterScope.centerIds.includes(centerId))deny('MISSION_ASSIGNMENT_CENTER_DENIED');
+  if(options.operation!=='READ')await this.access.authorize(p,'student.mission_assignment.execute',{centerId});
+  const day=await this.projector.projectDay({centerId,localDate:scope.localDate,asOfEffectiveInstant:new Date().toISOString()});
+  const item=day.occurrences.find(o=>o.runningClassId===runningClassId&&o.teachingContextKey===scope.teachingContextKey);
+  if(day.centerId!==centerId||day.localDate!==scope.localDate||!item||
+   item.occurrence.status!=='PROJECTED'||item.occurrence.centerId!==centerId||
+   item.occurrence.runningClassId!==runningClassId||item.occurrence.localDate!==scope.localDate)
+   return deny('MISSION_ASSIGNMENT_OCCURRENCE_DENIED');
+  if(!item.roster.some(s=>s.studentProfileId===scope.studentId&&s.status==='CANDIDATE'))
+   deny('MISSION_ASSIGNMENT_STUDENT_DENIED');
+  const pathId=parseCanonicalId<'path_program'>(item.occurrence.pathProgramId);
+  await this.access.authorize(p,'session.roster.view',{centerId,pathId,runningClassId});
+  // Existing assignments retain their lifecycle independently of catalog eligibility.
+  if(options.operation!=='CREATE')return;
+  const mission=await this.db.prepare('SELECT status,reconciliation_status,path_program_id,prerequisite_mission_id,prerequisite_code_snapshot FROM learning_missions WHERE id=?')
+   .bind(options.missionId).first<MissionEligibility>();
+  if(!mission||mission.status!=='ACTIVE'||mission.reconciliation_status!=='READY'||mission.path_program_id!==pathId)
+   return deny('MISSION_ASSIGNMENT_MISSION_INELIGIBLE');
+  // The Diary result reader is not an approved Assignment prerequisite proof source.
+  if(mission.prerequisite_mission_id||mission.prerequisite_code_snapshot)
+   deny('MISSION_ASSIGNMENT_PREREQUISITE_PROOF_UNAVAILABLE');
+ }
+}
