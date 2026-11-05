@@ -63,6 +63,16 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "1ff6eedd6afb76ed0e9e296c46de2140207d649441560a36a4f62a25808fd80c",
     previousHead: "0166_bill_draft_workspace.sql",
   }),
+  // PAP-1409 / PAP-220: real current pino-core-staging 0167 D1 export
+  // SHA256 57e1a338b0198464ea35811d87191ed5f271142e8123dfdaf2773f8f008ddd07;
+  // isolated in-memory 0168 rehearsal PASS: 283 historical tables,
+  // 1,432 original schema objects, 4,090 historical rows unchanged,
+  // 5 new empty Center Registration tables, FK 0 -> 0, integrity ok -> ok.
+  // This admits only the pinned SQL bytes after the actual 0167 ledger.
+  "0168_workforce_staff_center_registration.sql": Object.freeze({
+    sha256: "0e2f91f6664f94c9a6aee045776affd908bab376582539bd2793483b264478b3",
+    previousHead: "0167_bill_draft_issue_price_authority.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -256,6 +266,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file===billFirst || file===billSecond) {
       if(billPairAdmitted || (file===billSecond && billSecondRecovery)) continue;
       fail("requires exact Bills 0166/0167 pair/recovery admission: "+file);
+    }
+    // PAP-1409: do not let a drifted 0168 fall through the generic
+    // additive-DDL allowlist. Require its exact clone-rehearsed byte hash.
+    if(file==="0168_workforce_staff_center_registration.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact Staff Center 0168 admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
