@@ -25,7 +25,7 @@ function map(row:SpecialtyRow):SpecialtyV2Summary {
   if(!Array.isArray(tags)||!tags.every(x=>typeof x==='string'))
     throw new TypeError('Corrupt V2 Specialty tag snapshot');
   return {id:row.id,pathProgramId:row.path_program_id,name:row.name,
-    description:row.description,status:row.status,tags:tags as string[],
+    description:row.description,status:row.status,tags,
     version:row.version,missionCountDistinct:row.mission_count_distinct};
 }
 export class SpecialtyV2CatalogReader {
