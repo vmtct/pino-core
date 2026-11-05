@@ -1,6 +1,7 @@
 import type { FounderActorContext } from "../../app/request-context";
 import {dispatchFounderStaffRate} from "./founder-staff-rate";
 import {dispatchFounderMission} from "../ho/learning-mission-transport";
+import {dispatchFounderSpecialtyV2} from "../ho/specialty-v2-founder-transport";
 import {dispatchFounderBill} from "../ho/billing-transport";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
@@ -32,6 +33,8 @@ export interface FounderResponse { status:number;body:unknown;requestId:string }
 export async function executeFounderRequest(env:Env,request:FounderRequest,actor:FounderActorContext):Promise<FounderResponse>{
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
+    const specialtyV2=await dispatchFounderSpecialtyV2(env,request,actor,context);
+    if(specialtyV2)return {...specialtyV2,requestId:context.requestId};
     const mission=await dispatchFounderMission(env,request,actor,context);
     if(mission)return {...mission,requestId:context.requestId};
     const bill=await dispatchFounderBill(env,request,actor,context);
