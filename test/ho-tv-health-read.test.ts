@@ -37,12 +37,13 @@ function fixture(){
     sqls.push(sql);
     const key=(Object.keys(records) as Array<keyof typeof records>).find(k=>sql.includes("FROM "+k));
     const rows=key?records[key]:[];
-    return {all:async()=>({results:rows}),bind:()=>({all:async()=>({results:rows})})};
+    return {all:()=>Promise.resolve({results:rows}),bind:()=>({all:()=>Promise.resolve({results:rows})})};
   }} as unknown as D1Database;
   const access={
-    authorizeFounderHo:async()=>{calls.push(["founder"]);if(!founderAllowed)throw denied();},
-    authorize:async(_:unknown,key:string,scope:unknown)=>{calls.push(["permission",key,scope]);
-      if(!permissionAllowed || (scope as {centerId?:string}).centerId===c2)throw denied();},
+    authorizeFounderHo:()=>{calls.push(["founder"]);return founderAllowed?Promise.resolve():Promise.reject(denied());},
+    authorize:(_:unknown,key:string,scope:unknown)=>{calls.push(["permission",key,scope]);
+      return !permissionAllowed || (scope as {centerId?:string}).centerId===c2
+        ? Promise.reject(denied()):Promise.resolve();},
   };
   const run=(kind:string,body:unknown={},method="GET")=>
     dispatchFounderTvHealthRead(env,{method,path:"pinoria/tv-health/"+kind,body},principal,access,db);
