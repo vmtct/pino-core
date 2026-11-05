@@ -1,4 +1,5 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it} from 'node:test';
+import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {executeFounderRequest} from '../src/transport/founder/founder-transport';
@@ -25,7 +26,7 @@ function setup(){
  for(const p of [pathA,pathB])s.prepare("INSERT INTO path_programs VALUES (?,'ACTIVE')").run(p);
  s.prepare("INSERT INTO learning_missions VALUES (?,?,'ACTIVE','READY')").run(id(10),pathA);
  s.exec(readFileSync(new URL('../migrations/0170_specialty_unlock_v2_catalog.sql',import.meta.url),'utf8'));
- const specialty=(n:number,name:string,path:string,status='ACTIVE')=>s.prepare(`INSERT INTO learning_specialties_v2
+ const specialty=(n:number,name:string,path:string,status='DRAFT')=>s.prepare(`INSERT INTO learning_specialties_v2
  (id,path_program_id,name,status,tags_json,created_at,updated_at,created_by_user_id,updated_by_user_id)
  VALUES (?,?,?,?,?,'2026-11-05','2026-11-05',?,?)`).run(id(n),path,name,status,'["art"]',actorId,actorId);
  specialty(20,'Vẽ chân dung',pathA);
@@ -40,6 +41,8 @@ function setup(){
  s.prepare(`INSERT INTO learning_specialty_v2_prerequisites
  (specialty_id,prerequisite_specialty_id,created_at,created_by_user_id)
  VALUES (?,?,'2026-11-05',?)`).run(id(21),id(20),actorId);
+ // Publish only after building catalog membership while it is still DRAFT.
+ s.exec("UPDATE learning_specialties_v2 SET status='ACTIVE'");
  class Stmt {
   constructor(readonly sql:string,readonly args:unknown[]=[]){}
   bind(...args:unknown[]){return new Stmt(this.sql,args);}
@@ -57,43 +60,43 @@ describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
  it('returns same-Path list, real Mission count and grouped detail without V1 purchase',async()=>{
   const x=setup();
   const list=await x.call('GET',`learning/specialties?pathProgramId=${x.pathA}&status=ACTIVE&limit=10`);
-  expect(list.status).toBe(200);
+  assert.equal(list.status,200);
   const rows=(list.body as {data:Array<{id:string;missionCountDistinct:number}>}).data;
-  expect(rows.map(r=>r.id)).toEqual([id(20),id(21)]);
-  expect(rows[0]?.missionCountDistinct).toBe(1);
+  assert.deepEqual(rows.map(r=>r.id),[id(20),id(21)]);
+  assert.equal(rows[0]?.missionCountDistinct,1);
   const detail=await x.call('GET',`learning/specialties/${id(20)}`);
-  expect(detail.status).toBe(200);
-  expect((detail.body as {data:unknown}).data).toMatchObject({
+  assert.equal(detail.status,200);
+  assert.partialDeepStrictEqual((detail.body as {data:unknown}).data,{
    id:id(20),pathProgramId:x.pathA,tags:['art'],missionCountDistinct:1,
    levels:[{id:id(30),order:1,name:'Cấp 1',missionIds:[id(10)]}],
    prerequisiteIds:[],
   });
   const dependent=await x.call('GET',`learning/specialties/${id(21)}`);
-  expect((dependent.body as {data:{prerequisiteIds:string[]}}).data.prerequisiteIds).toEqual([id(20)]);
-  expect(x.s.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  assert.deepEqual((dependent.body as {data:{prerequisiteIds:string[]}}).data.prerequisiteIds,[id(20)]);
+  assert.deepEqual(x.s.prepare('PRAGMA foreign_key_check').all(),[]);
   x.s.close();
  });
  it('rejects forged/non-Founder and all writers; no mutation before authorized Catalog service',async()=>{
   const x=setup();
   for(const method of ['POST','PUT','PATCH','DELETE']){
    const denial=await x.call(method,'learning/specialties');
-   expect(denial.status).toBe(405);
+   assert.equal(denial.status,405);
   }
-  expect((await x.call('GET','learning/specialties?limit=0')).status).toBe(400);
-  expect((await x.call('GET','learning/specialties?limit=1000')).status).toBe(400);
-  expect((await x.call('GET','learning/specialties?pathProgramId=forged')).status).toBe(400);
-  expect((await x.call('GET',`learning/specialties/${id(999)}`)).status).toBe(404);
-  expect((await x.call('GET','learning/specialties?search=%25')).body).toMatchObject({data:[]});
+  assert.equal((await x.call('GET','learning/specialties?limit=0')).status,400);
+  assert.equal((await x.call('GET','learning/specialties?limit=1000')).status,400);
+  assert.equal((await x.call('GET','learning/specialties?pathProgramId=forged')).status,400);
+  assert.equal((await x.call('GET',`learning/specialties/${id(999)}`)).status,404);
+  assert.partialDeepStrictEqual((await x.call('GET','learning/specialties?search=%25')).body,{data:[]});
   for(const sql of [
     "UPDATE access_users SET status='suspended'",
     "UPDATE access_role_assignments SET scope_type='CENTER',scope_id='other'",
     "UPDATE access_roles SET role_key='manager'",
   ]){
     const y=setup();y.s.exec(sql);
-    expect((await y.call('GET','learning/specialties')).status).toBe(403);
+    assert.equal((await y.call('GET','learning/specialties')).status,403);
     y.s.close();
   }
-  expect(x.s.prepare('SELECT COUNT(*) n FROM learning_specialties_v2').get()).toMatchObject({n:3});
+  assert.equal((x.s.prepare('SELECT COUNT(*) n FROM learning_specialties_v2').get() as {n:number}).n,3);
   x.s.close();
  });
 });
