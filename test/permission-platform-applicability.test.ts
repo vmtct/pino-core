@@ -22,6 +22,9 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(applicablePlatformsForKey("open_studio.walkin_pass.manage")).toEqual(["HO", "BO"]);
     expect(applicablePlatformsForKey("tv.launch")).toEqual(["TOS"]);
     expect(applicablePlatformsForKey("student.arrival.manage")).toEqual(["TOS"]);
+    expect(applicablePlatformsForKey("pinoria.presentation.view")).toEqual(["TOS"]);
+    expect(applicablePlatformsForKey("student.profile.view")).toEqual(["BO", "TOS"]);
+    expect(applicablePlatformsForKey("billing.manage")).toEqual(["BO", "TOS"]);
     expect(applicablePlatformsForKey("access.role.create")).toBeNull();
     expect(applicablePlatformsForKey("unknown.permission")).toBeNull();
   });
