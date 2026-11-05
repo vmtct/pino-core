@@ -38,11 +38,11 @@ export function validateSpecialtyMissionLinks(
   levels: readonly SpecialtyLevelLink[],
   missionCatalog: ReadonlyMap<string, SpecialtyMissionRef>,
 ): SpecialtyLevelLink[] {
-  if (!Array.isArray(levels) || !levels.length) reject("LEVELS_REQUIRED");
+  if (!levels.length) reject("LEVELS_REQUIRED");
   const levelIds = new Set<string>(), positions = new Set<number>(), linked = new Set<string>();
   return levels.map(level => {
     if (!level || typeof level.id !== "string" || !level.id.trim() ||
-        !Number.isSafeInteger(level.order) || level.order < 1 || !Array.isArray(level.missionIds))
+        !Number.isSafeInteger(level.order) || level.order < 1)
       reject("LEVEL_INVALID");
     if (levelIds.has(level.id) || positions.has(level.order)) reject("LEVEL_DUPLICATE");
     levelIds.add(level.id); positions.add(level.order);
