@@ -26,19 +26,19 @@ describe("PAP-1494 / SPEC-UNLOCK scoped TOS Mission availability", () => {
         mission({ missionId: "m1", code: "ART-01" })],
     }));
     expect(list.map(x => [x.missionId, x.available])).toEqual([["m1", true], ["m2", false]]);
-    expect(list[1]?.lockReasons.map(x => x.code)).toEqual(["NO_EFFECTIVE_SPECIALTY_GRANT"]);
+    expect(list[1]?.lockReasons).toEqual([{ code: "NO_EFFECTIVE_SPECIALTY_GRANT", relatedId: "not-granted" }]);
   });
   it("same-Path Student A granted, Student B not granted: no cross-student leakage", () => {
     expect(projectSpecialtyMissionAvailability(input())[0]?.available).toBe(true);
     const b = projectSpecialtyMissionAvailability(input({ grantsForVerifiedStudent: [] }));
     expect(b[0]?.available).toBe(false);
-    expect(b[0]?.lockReasons[0]?.code).toBe("NO_EFFECTIVE_SPECIALTY_GRANT");
+    expect(b[0]?.lockReasons).toEqual([{ code: "NO_EFFECTIVE_SPECIALTY_GRANT", relatedId: "anime" }]);
   });
   it("future grant locks until actual occurrence date; no fake current unlock", () => {
     const future = projectSpecialtyMissionAvailability(input({
       grantsForVerifiedStudent: [{ specialtyId: "anime", startDate: "2026-11-06" }],
     }));
-    expect(future[0]?.lockReasons).toEqual([{ code: "FUTURE_START_DATE" }]);
+    expect(future[0]?.lockReasons).toEqual([{ code: "FUTURE_START_DATE", relatedId: "anime" }]);
   });
   it("specialty prerequisite is AND-gated and cannot be bypassed by a grant", () => {
     const policy = new Map([["anime", ["intro", "colors"]]]);
@@ -46,7 +46,7 @@ describe("PAP-1494 / SPEC-UNLOCK scoped TOS Mission availability", () => {
     const incomplete = projectSpecialtyMissionAvailability(input({
       ...base, completedSpecialtyIdsForVerifiedStudent: new Set(["intro"]),
     }));
-    expect(incomplete[0]?.lockReasons).toEqual([{ code: "PREREQUISITE_SPECIALTY_INCOMPLETE" }]);
+    expect(incomplete[0]?.lockReasons).toEqual([{ code: "PREREQUISITE_SPECIALTY_INCOMPLETE", relatedId: "anime" }]);
     const complete = projectSpecialtyMissionAvailability(input({
       ...base, completedSpecialtyIdsForVerifiedStudent: new Set(["intro", "colors"]),
     }));
@@ -79,8 +79,10 @@ describe("PAP-1494 / SPEC-UNLOCK scoped TOS Mission availability", () => {
       grantsForVerifiedStudent: [{ specialtyId: "anime", startDate: "2026-11-06" }],
     }));
     expect(locked[0]?.available).toBe(false);
-    expect(locked[0]?.lockReasons.map(x => x.code)).toEqual([
-      "FUTURE_START_DATE", "NO_EFFECTIVE_SPECIALTY_GRANT", "MISSION_PREREQUISITE_INCOMPLETE",
+    expect(locked[0]?.lockReasons).toEqual([
+      { code: "FUTURE_START_DATE", relatedId: "anime" },
+      { code: "NO_EFFECTIVE_SPECIALTY_GRANT", relatedId: "ungranted" },
+      { code: "MISSION_PREREQUISITE_INCOMPLETE", relatedId: "prior" },
     ]);
   });
   it("never includes wrong Path, inactive, unreconciled definitions", () => {
