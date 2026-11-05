@@ -1,0 +1,88 @@
+import type { PermissionDefinition } from "../domain/types";
+
+/**
+ * PAP-1506 / PLT-ACCESS: UI applicability is evidence about a platform consumer,
+ * not the Core BO/TOS authorization surface or a grant. Unverified keys are null.
+ * Never classify an unknown key by prefix, domain or surfaceApplicability.
+ */
+export type UiPlatform = "HO" | "BO" | "TOS";
+
+const VERIFIED_CONSUMERS: Readonly<Record<UiPlatform, readonly string[]>> = {
+  // HO Founder-only modules and explicit narrow facades (Team OS app/ho + lib/ho-*).
+  // tv.launch is only inspected as role membership in HO QA, not executed there.
+  HO: [
+    "bo.operations.view",
+    "access.staff_password.reset",
+    "access.role.view",
+    "access.role.edit",
+    "access.role.assign",
+    "access.audit.view",
+    "staff.compensation.manage",
+    "workforce.shift_template.ho_manage",
+    "pinoria.item.view",
+    "pinoria.item.manage",
+    "catalog.learning.view",
+    "learning.mission.manage",
+    "operating_cycle.global_week.manage",
+    "operating_cycle.global_week.lock",
+    "open_studio.walkin_pass.manage",
+  ],
+  // Verified BO feature consumers (Team OS app/bo + lib/bo-*).
+  BO: [
+    "team.bo.access",
+    "bo.operations.view",
+    "pinoria.self.item.manage",
+    "pinoria.self.item.view",
+    "pinoria.self.loadout.manage",
+    "pinoria.self.loadout.view",
+    "pinoria.avatar.directory.view",
+    "bo.shared_view.manage",
+    "access.staff_password.reset",
+    "access.audit.view",
+    "identity.parent_directory.view",
+    "workforce.plan.view",
+    "payroll.period.view",
+    "workforce.plan.edit",
+    "session.roster.view",
+    "tv.view",
+    "student.profile.view",
+    "student.mission_assignment.view",
+    "student.mission_assignment.manage",
+    "membership.subscription.view",
+    "billing.view",
+    "billing.manage",
+    "delivery.schedule.view",
+    "delivery.schedule.manage",
+    "acquisition.lead.manage",
+    "open_studio.walkin_pass.manage",
+  ],
+  // Explicit Core TOS authorized command/read consumers, not merely role labels.
+  TOS: [
+    "student.arrival.manage",
+    "session.attendance.submit",
+    "session.evidence.submit",
+    "session.participation.manage",
+    "open_studio.manage",
+    "tv.launch",
+    "toppi.attendance.manage",
+    "open_studio.walkin_pass.consume",
+    "staff.timekeeping.record_self",
+  ],
+};
+
+export function verifiedPlatformCatalogKeys(): Readonly<Record<UiPlatform, readonly string[]>> {
+  return VERIFIED_CONSUMERS;
+}
+
+export function applicablePlatformsForKey(key: string): UiPlatform[] | null {
+  const result = (["HO", "BO", "TOS"] as const).filter((platform) => VERIFIED_CONSUMERS[platform].includes(key));
+  return result.length ? [...result] : null;
+}
+
+export function projectPermissionCatalog(definitions: readonly PermissionDefinition[]) {
+  return definitions.map((definition) => ({
+    ...definition,
+    allowedScopes: [...definition.allowedScopes],
+    applicablePlatforms: applicablePlatformsForKey(definition.key),
+  }));
+}
