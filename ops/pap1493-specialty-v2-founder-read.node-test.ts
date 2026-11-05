@@ -52,8 +52,10 @@ function setup(){
  }
  const db={prepare:(sql:string)=>new Stmt(sql)};
  const actor={actorType:'founder' as const,subject:actorId};
+ // Transport integration fixture deliberately implements only the accessed Env properties.
+ const fixtureEnv:unknown={DB:db,APP_ENV:'development'};
  const call=(method:string,path:string)=>executeFounderRequest(
-  {DB:db,APP_ENV:'development'} as Env,{method,path},actor);
+  fixtureEnv as Env,{method,path},actor);
  return {s,call,actorId,pathA,pathB};
 }
 void describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
