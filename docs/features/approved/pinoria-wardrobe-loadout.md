@@ -42,33 +42,41 @@ that point. No remote Jira status/description was mutated in this session.
 
 ### Local delivery boundary
 
-This change deliberately takes the Founder-authorized **migration + test fallback**.
-0169 is a persistence foundation, not completion of PAP-1484. Normal ApplySet,
-ClearSet, Starter, read projection/effective READY, BO transport, missing-member
-error list, automatic S4 revoke orchestration and API 401/403/409/replay tests are
-**NOT_IMPLEMENTED**. Do not expose a partial writer or claim S6 acceptance.
+PAP-1484 now implements real ApplySet/ClearSet/read services and registered private
+BO transport via the existing worker BO dispatch. Routes are GET
+`pinoria/selfs/:selfId/set` and POST `pinoria/selfs/:selfId/set/apply|clear`.
+Explicit Center, BO entitlement and canonical `pinoria.self.loadout.view/manage`
+permissions are required. Both command versions are mandatory; missing ownership
+returns all missing Item IDs with no writes. Replay matches actor, Self and the
+request fingerprint (including Center in transport). Selection preserves all slots.
+S4 revoke composes ClearSet before Self/ownership transition in the same batch,
+retains the SQL fail-closed guard and reports clearedSet plus resulting base READY.
+GET derives visible READY from the frozen Set composition, or base when cleared.
+0169 is unchanged and remains not applied to shared Staging by this work.
 
-Starter blocker: existing S4 service commands own one member and advance Self
-CAS per command. Calling them sequentially would permit partial grants; neither
-0169 nor its test-only SQL helpers replaces that protocol. A follow-up within
-PAP-1484 must compose the existing invariants into one D1 batch, with bounded
-first-Starter eligibility and concurrent competing-Starter tests, before enabling it.
+**Starter remains unavailable** (`starterAvailable: false`; no Starter route).
+S4 currently admits one member per receipt and advances Self CAS per command.
+A first-Starter batch must introduce bounded first-use admission, compose all
+missing-member S4 receipts/events/provenance with a single Self CAS and Set
+activation, and test competing starters and stale rollback. That composition has
+not been implemented or validated; independent grants would permit partial state.
+The feature remains PARTIAL; this delivery does not claim complete S6 acceptance.
 
 ### Persistence protocol and foundations F1?F7
 
 1. **F1 / identity:** Core Pinoria remains sole owner. UUIDv7 receipt IDs,
    canonical Self/Item IDs and immutable S2 revision FKs; no new Item owner.
-2. **F2 / access:** no new endpoint. Future BO handlers must resolve the actor,
+2. **F2 / access:** BO handlers resolve the actor,
    authorize BO + registered `pinoria.self.loadout.view/manage` against explicit
    Center, and use the existing Self Center-eligibility proof before read/replay
    and mutation. Starter additionally needs canonical ownership-grant authority.
-   SQL storage guards do not implement actor/role/Center authorization.
+   SQL guards complement the registered BO authorization boundary.
 3. **F3 / time:** keep a cleared header with monotonic independent Set `version`;
    do not reset/delete it. Receipts also capture expected Self version. Preserve
    historical membership, member revisions, acquisition and render snapshots
    after catalog unpublish/republish. Future projection must evaluate effective
    composition from this snapshot and current entitlement, not current membership.
-4. **F4 / atomicity:** future writer batches header initialization if absent,
+4. **F4 / atomicity:** the writer batches header initialization if absent,
    canonical audit, receipt, state transition, and any ownership/slot effects.
    Receipt insertion and state update both enforce CAS/eligibility. The SQL view
    yields only full active ownership; state update rechecks the exact ordered
@@ -84,21 +92,17 @@ first-Starter eligibility and concurrent competing-Starter tests, before enablin
    CAS and audit are INVARIANT; grant/apply/clear/revoke are OPERATIONAL_DECISION.
    No new editable POLICY or DEPLOYMENT_CONFIG is introduced.
 7. **F7 / failure:** storage rejects invalid/unpublished/incompletely owned Sets,
-   forged provenance, stale versions and dangling member revoke. **Until S4 is
-   integrated**, revoking an active member fails closed and rolls back S4 rather
-   than automatically clearing. This is a temporary implementation limitation,
-   not the approved final product behavior. Map storage conflicts and provide
-   truthful API validation/error detail only when the authorized transport exists.
+   forged provenance, stale versions and dangling member revoke. S4 batches clear before ownership transition; the guard still rejects any
+   writer attempting an uncomposed revoke. Storage conflicts map to 409.
 
 ### Validation and remaining delivery
 
-`node.exe --import tsx --test test/pap1484-self-active-set.node-test.mjs` exercises
+Node 24 `--experimental-transform-types` with an extension resolver exercises
 actual 0148/0154/0155/0162/0164/0169 SQL with synthetic populated native SQLite,
 existing S4/S5 services and D1 batch harness. This is **not** a populated actual
 Staging clone, migration admission, authenticated E2E, or remote CI evidence.
 No applied migration, shared D1, production state or deployment was changed.
-Do not ship the foundation as complete S6: implement the missing services and
-atomic revoke/Starter, cover role/Center/401/403/CAS/replay, rehearse exact bytes on
+Do not ship the foundation as complete S6: complete atomic Starter and authenticated worker E2E, rehearse exact bytes on
 an authorized isolated populated clone, and obtain normal repository admission.
 MIG-0169 reservation: PAP-1499. Predecessor 0168 exists in local origin/main
 `fde1d5392483d807cff815d3861a32507f8a9e5c`; shared application is Founder-reported,

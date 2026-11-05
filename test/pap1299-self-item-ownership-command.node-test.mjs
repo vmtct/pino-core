@@ -38,6 +38,7 @@ function fixture(){
   for(const [n,type,status] of [[4,"WEARABLE","PUBLISHED"],[5,"ACCESSORY","PUBLISHED"],[6,"SET","PUBLISHED"],[7,"WEARABLE","DRAFT"]])
     db.prepare("INSERT INTO pinoria_items VALUES(?,?,?)").run(id(n),type,status);
   db.exec(migration);
+  db.exec(readFileSync(new URL("../migrations/0169_pinoria_self_active_set_overlay.sql",import.meta.url),"utf8"));
   // D1 .batch is one transaction. Test same atomicity with BEGIN/ROLLBACK.
   const wrapper={
     prepare(sql){

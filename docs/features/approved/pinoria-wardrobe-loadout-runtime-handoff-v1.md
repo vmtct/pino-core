@@ -22,14 +22,17 @@ snapshots, independent Set CAS + expected Self version, immutable receipts/histo
 matching audit and a fail-closed member-revoke guard. Existing eight base slots
 and ownership remain authoritative. No applied SQL migration is modified.
 
-ApplySet/ClearSet services, BO read/command transport and effective READY,
-complete missing-owned errors, application replay, Starter atomic grant+activate,
-and automatic S4 revoke-clear-slot orchestration are **NOT_IMPLEMENTED**.
-The test-only SQL helpers are storage rehearsals, never executable service/ACL
-implementation or proof of S6 completion. No routes are assigned in this handoff.
+PAP-1484 implements ApplySet/ClearSet/read, complete missing-owned errors,
+application replay and atomic S4 revoke-clear-slot composition. Registered BO
+GET `pinoria/selfs/:selfId/set` and POST `.../set/apply|clear` use canonical
+loadout view/manage permissions, BO entitlement and explicit Center proof.
+The private worker already delegates to bo-transport, which now dispatches these
+routes. Node24 SQLite tests exercise real service/transport and rollback.
+Starter atomic grant+activate is NOT_IMPLEMENTED: GET returns
+`starterAvailable: false`, and no Starter command is exposed. See parent spec
+for the single-Self-CAS/multi-member S4 receipt composition blocker.
 
-Before enabling runtime, implement the entire relevant transaction and registered
-permission/Center boundary, test roles/401/403/stale409/replay and Starter races,
+Before enabling runtime, finish atomic Starter, authenticated worker E2E and Starter races,
 and run authorized populated clone rehearsal plus repository-required checks.
 No push, merge, deploy, shared Staging SQL or Production mutation is authorized
 by this local change. Remaining historical packets below govern only their
