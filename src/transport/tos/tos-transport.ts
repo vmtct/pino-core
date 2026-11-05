@@ -26,6 +26,7 @@ import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
 import {dispatchTosMissionRead} from "./learning-mission-transport";
+import {dispatchTosStudentMissionAssignments} from "./student-mission-assignment-transport";
 import {dispatchTosPathDiaryTransport} from "./path-diary-transport";
 import {dispatchTosExtraTimeRequest} from "./payroll-extra-time-transport";
 import {dispatchTosIncomeRequest} from "./payroll-income-transport";
@@ -81,6 +82,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(ownIncome)return{status:ownIncome.status,body:ownIncome.body,requestId:context.requestId};
     const extraTime=await dispatchTosExtraTimeRequest(env,operatorContext,access,principal,request);
     if(extraTime)return{status:extraTime.status,body:extraTime.body,requestId:context.requestId};
+    const assignments=await dispatchTosStudentMissionAssignments(env,operatorContext,access,principal,request,proof);
+    if(assignments)return{status:assignments.status,body:assignments.body,requestId:context.requestId};
     const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request,proof);
     if(missionRead)return{status:missionRead.status,body:missionRead.body,requestId:context.requestId};
     const path=request.path.replace(/^\/+|\/+$/g,"");
