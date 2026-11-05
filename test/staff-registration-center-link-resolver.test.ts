@@ -17,7 +17,7 @@ function fixture(rows: Map<string, StubRow>) {
       return {
         bind(...params: unknown[]) {
           observations.push({ sql, bound: params });
-          return { first: async () => rows.get(String(params[0])) ?? null };
+          return { first: () => Promise.resolve(rows.get(String(params[0])) ?? null) };
         },
       };
     },
