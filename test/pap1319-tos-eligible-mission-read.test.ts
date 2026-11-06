@@ -17,7 +17,7 @@ const proof={staffMemberId:staff,active:true} as StaffMemberAccessProof;
 const context={actor:{actorType:"user",actorId:user},requestId:id(9),environment:"staging"} as RequestContext;
 const input={centerId:center,runningClassId:runningClass,studentId:student,localDate:date,teachingContextKey:contextKey,limit:50,offset:0};
 const row={id:id(10),code:"ART-1",name:"Artist Mission",level:1,assignment_id:id(11),
- status:"ACTIVE",reconciliation_status:"READY",path_program_id:path,
+ status:"ACTIVE",reconciliation_status:"READY",path_program_id:path as string|null,
  prerequisite_mission_id:null as string|null,prerequisite_code_snapshot:null as string|null};
 const rejected=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403});
 function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean}={}){
