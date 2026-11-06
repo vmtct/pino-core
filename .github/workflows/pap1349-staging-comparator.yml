@@ -90,12 +90,14 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$result" | tail -1 | jq -e --arg sha "$CORE_SHA" '
-            .status=="PASS" and
-            (.transition=="CREATED" or .transition=="EXISTING" or .transition=="REPLAYED") and
-            .centerKey=="e2e-comparator" and
-            .coreSha==$sha and
-            .auditAction=="PLT_PAP1349_STAGING_COMPARATOR_CENTER_BOOTSTRAPPED" and
-            (.centerId|test("^[0-9a-fA-F-]{36}$"))
+            select(
+              .status=="PASS" and
+              (.transition=="CREATED" or .transition=="EXISTING" or .transition=="REPLAYED") and
+              .centerKey=="e2e-comparator" and
+              .coreSha==$sha and
+              .auditAction=="PLT_PAP1349_STAGING_COMPARATOR_CENTER_BOOTSTRAPPED" and
+              (.centerId|test("^[0-9a-fA-F-]{36}$"))
+            )
           ' > pap1349-receipt.json
           {
             echo "PAP-1349 STAGING CENTER BOOTSTRAP PASS"
