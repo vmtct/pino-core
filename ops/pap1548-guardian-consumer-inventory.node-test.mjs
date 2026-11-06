@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "ops/pap1548-guardian-consumer-inventory.json"), "utf8"));
-const files = () => execFileSync(
-  "git", ["grep", "-l", "--fixed-strings", "guardian_relationships", "--", "src"],
-  { cwd: root, encoding: "utf8" },
-).trim().split(/\r?\n/).filter(Boolean).map(file => file.replaceAll("\\", "/")).sort();
+function sourceFiles(directory = "src") {
+  return readdirSync(join(root, directory), { withFileTypes: true }).flatMap(entry => {
+    const name = directory + "/" + entry.name;
+    if (entry.isDirectory()) return sourceFiles(name);
+    return entry.isFile() && /\.(?:ts|tsx|js|mjs)$/.test(entry.name) ? [name] : [];
+  });
+}
+const files = () => sourceFiles().filter(file =>
+  readFileSync(join(root, file), "utf8").includes("guardian_relationships"),
+).sort();
 
 test("PAP-1548 SCH-PARENTS-GUARDIANS — direct reader/writer cutover inventory is exhaustive", () => {
   assert.equal(manifest.task, "PAP-1548");
