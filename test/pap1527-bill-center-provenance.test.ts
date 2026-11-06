@@ -30,7 +30,7 @@ describe("PAP-1527 strict issued Bill Center provenance",()=>{
     [{billId,centerId,centerName:"PINO"},{billId,centerId,centerName:"Duplicate"}],
   ]){
     const reader=new BillCenterProvenanceReader({
-      prepare:()=>({bind:()=>({all:async()=>({results})})}),
+      prepare:()=>({bind:()=>({all:()=>Promise.resolve({results})})}),
     } as never);
     expect(await reader.lookup(billId)).toEqual({state:"UNAVAILABLE",centerId:null,centerName:null});
   }
