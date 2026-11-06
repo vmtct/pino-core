@@ -8,6 +8,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { evaluateBoSurfaceEntryEntitlement, evaluateFeatureAuthorization, evaluateFeatureEntryAuthorization, evaluateSurfaceEntitlement } from "../domain/authorization";
 import { getPermissionDefinition, PERMISSION_REGISTRY } from "../domain/permission-registry";
+import { projectPermissionCatalog } from "./permission-platform-applicability";
 import type {
   AccessPrincipal,
   AccessResourceContext,
@@ -253,7 +254,7 @@ export class AccessService {
 
   async listPermissionRegistry(principal: AccessPrincipal, resource: AccessResourceContext): Promise<unknown[]> {
     await this.authorize(principal, "access.role.view", resource);
-    return PERMISSION_REGISTRY.map((definition) => ({ ...definition, allowedScopes: [...definition.allowedScopes] }));
+    return projectPermissionCatalog(PERMISSION_REGISTRY);
   }
 
   async listAudit(principal: AccessPrincipal, resource: AccessResourceContext, limit = 100): Promise<unknown[]> {
