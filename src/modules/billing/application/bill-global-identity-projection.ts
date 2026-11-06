@@ -73,7 +73,7 @@ export class BillGlobalIdentityProjection {
     LIMIT 10001
   `).bind(at,at,...ids).all<IdentityRow>()).results;
   if(rows.length>10000)return result;
-  const known=new Map(bills.map(b=>[b.bill.id,b]));
+  const known=new Map<string,BillSummary>(bills.map(b=>[b.bill.id,b]));
   const proofs=new Map<string,{payerId:string;parentName:string|null;students:Map<string,string>}>();
   const conflicts=new Set<string>();
   for(const row of rows){
