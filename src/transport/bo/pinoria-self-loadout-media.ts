@@ -50,7 +50,7 @@ export async function readAuthorizedSelfLoadoutMedia(
 // Never accept a raw storage key or reconstruct media from mutable catalog data.
 type SetMember = {itemId:string;slot:string;[key:string]:unknown};
 type SetRead = {setItemId:string|null;version:number;members:SetMember[]};
-function memberAt(state:SetRead,index:number) {
+function memberAt(state:SetRead,index:number):{itemId:string;slot:string;key:string;sha:string;mimeType:MediaResult["mimeType"]} {
   if(!state.setItemId || !Number.isInteger(index) || index<0 || index>7 ||
     state.members.length<1 || state.members.length>8) unavailable();
   const m=state.members[index];
