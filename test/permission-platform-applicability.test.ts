@@ -26,7 +26,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.join("+") === "BO+TOS")).toHaveLength(1);
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
-    expect(catalog).toHaveLength(162);
+    expect(catalog).toHaveLength(163);
     expect(catalog.filter((p) => p.applicablePlatforms === null)).toHaveLength(0);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
@@ -53,6 +53,8 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(applicablePlatformsForKey("student.profile.view")).toEqual(["BO", "TOS"]);
     expect(applicablePlatformsForKey("billing.manage")).toEqual(["BO", "TOS"]);
     expect(applicablePlatformsForKey("identity.parent.create")).toEqual(["BO"]);
+    // PAP-1539 / PLT-BILL-HO: HO private Bill subjects, not BO/TOS auto-grant.
+    expect(applicablePlatformsForKey("identity.bill_subject.global_view")).toEqual(["HO"]);
     expect(applicablePlatformsForKey("access.role.create")).toEqual(["HO"]);
     expect(applicablePlatformsForKey("access.support.impersonate")).toEqual(["HO"]);
     expect(applicablePlatformsForKey("identity.staging_affiliation_fixture.manage")).toEqual([]);
