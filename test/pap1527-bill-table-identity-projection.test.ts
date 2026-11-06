@@ -1,5 +1,5 @@
 // PAP-1527 / PAP-1362 / PLT-BILL-HO: independently proven PII in BO Center Bills.
-import {describe,expect,it,vi} from "vitest";
+import {describe,expect,it} from "vitest";
 import {BillTableIdentityProjection} from "../src/modules/billing/application/bill-table-identity-projection";
 
 const at="2026-11-06T07:00:00.000Z";
