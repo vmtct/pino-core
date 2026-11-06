@@ -39,6 +39,8 @@ export const PERMISSION_REGISTRY = [
   permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
+  // PAP-1304: creating an unlinked canonical Parent is not Student Intake and does not grant Center visibility.
+  permission("identity.parent.create", "identity", "Create Parent", "Create a canonical unlinked Parent identity with audited, replay-safe contacts from an explicitly authorized BO Center; does not establish Center ownership or a Guardian link.", "mutation", "BO", CENTER_SCOPES),
   permission("identity.staging_affiliation_fixture.manage", "identity", "Staging QA Center affiliation fixture", "Create a single synthetic intake-owned Student Center affiliation in Staging only with explicit Center grant; never mutate real Student history or subscriptions.", "mutation", "BO", CENTER_ONLY),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 

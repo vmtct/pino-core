@@ -96,6 +96,23 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     return ok({...page,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
   }
   if(method==="GET"&&path==="identity/parents"){await authorize(access,principal,"student.profile.manage",{});return ok(await parents.searchActive(typeof body.query==="string"?body.query:"",body.limit===undefined?20:integerRange(body.limit,1,25)));}
+  // PAP-1304: standalone Parent creation is separate from Student Intake; no synthetic Center ownership.
+  if(method==="POST"&&path==="identity/parents"){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required for Parent Create");
+    const centerId=id<"center">(request.resource.centerId);
+    await authorize(access,principal,"identity.parent.create",{centerId});
+    if(Object.keys(body).some(key=>key!=="displayName"&&key!=="contacts"))invalid("Unexpected Parent Create field");
+    if(!Array.isArray(body.contacts)||body.contacts.length<1||body.contacts.length>5)invalid("Parent Create requires 1–5 contacts");
+    const contacts=body.contacts.map(item=>{
+      const contact=objectBody(item);
+      if(Object.keys(contact).some(key=>!["identifierType","value","isPrimary"].includes(key)))invalid("Unexpected Parent contact field");
+      if(contact.isPrimary!==undefined&&typeof contact.isPrimary!=="boolean")invalid("Parent contact primary flag must be boolean");
+      return{identifierType:contactType(contact.identifierType),value:string(contact.value),isPrimary:contact.isPrimary===true};
+    });
+    // Include the authorized selected Center in the replay fingerprint, never in Parent ownership.
+    const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
+    return created(await parents.createStandalone(context,{...replay,displayName:string(body.displayName),contacts,initiatedForCenterId:centerId}));
+  }
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
   if(method==="POST"&&intakeVoid){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body);return ok(await new StudentIntakeService(db).voidIntake(context,{...replay,studentProfileId:id<"student_profile">(intakeVoid[1]!),expectedStudentVersion:integer(body.expectedStudentVersion,1),reason:string(body.reason)}));}
