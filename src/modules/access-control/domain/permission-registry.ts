@@ -38,9 +38,10 @@ export const PERMISSION_REGISTRY = [
   permission("access.audit.view", "access", "View access audit", "View privileged access administration history.", "read", "BO", ALL_SCOPES),
   permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
-  permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
-  // PAP-1304: creating an unlinked canonical Parent is not Student Intake and does not grant Center visibility.
   permission("identity.parent.create", "identity", "Create Parent", "Create a canonical unlinked Parent identity with audited, replay-safe contacts from an explicitly authorized BO Center; does not establish Center ownership or a Guardian link.", "mutation", "BO", CENTER_SCOPES),
+  permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
+  // PAP-1539 / PLT-BILL-HO: separate HO GLOBAL identity authority, never inferred from billing.view or Founder.
+  permission("identity.bill_subject.global_view", "identity", "View Bill subject identities across Centers", "HO Founder reads authorized Bill payer and student display names across Centers only with a separately assigned active custom GLOBAL grant; financial billing.view alone never suffices.", "read", "BO", GLOBAL_ONLY),
   permission("identity.staging_affiliation_fixture.manage", "identity", "Staging QA Center affiliation fixture", "Create a single synthetic intake-owned Student Center affiliation in Staging only with explicit Center grant; never mutate real Student history or subscriptions.", "mutation", "BO", CENTER_ONLY),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
@@ -183,6 +184,10 @@ export const PERMISSION_REGISTRY = [
 ] as const satisfies readonly PermissionDefinition[];
 
 const registryByKey = new Map<string, PermissionDefinition>(PERMISSION_REGISTRY.map((definition) => [definition.key, definition]));
+
+// PAP-1539 / PLT-BILL-HO: sensitive identity keys are never implicit Founder entitlements.
+// An active explicitly assigned custom GLOBAL role is required; see BillGlobalIdentityGrantReader.
+export const EXPLICIT_ONLY_PERMISSION_KEYS: ReadonlySet<string> = new Set(["identity.bill_subject.global_view"]);
 
 export function getPermissionDefinition(key: string): PermissionDefinition | null {
   return registryByKey.get(key) ?? null;
