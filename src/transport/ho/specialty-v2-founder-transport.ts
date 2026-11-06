@@ -4,6 +4,8 @@ import {AccessService} from '../../modules/access-control/application/access-ser
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {SpecialtyV2CatalogReader} from '../../modules/catalog/application/specialty-v2-catalog-reader';
 import {readSpecialtyV2CanonicalPathOptions} from '../../modules/catalog/application/specialty-v2-canonical-paths';
+import {SpecialtyV2DraftWriter} from '../../modules/catalog/application/specialty-v2-draft-writer';
+import {commandReplayEvidence} from '../command-replay-evidence';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
 import {isCanonicalId,parseCanonicalId} from '../../platform/ids/canonical-id';
@@ -34,8 +36,24 @@ export async function dispatchFounderSpecialtyV2(
    staffMemberId:live.staff_member_id?parseCanonicalId<'staff_member'>(live.staff_member_id):null,
    externalProvider:'support',externalSubject:actor.subject,email:actor.email??'',
  };
- await new AccessService(env.DB).authorize(principal,'catalog.learning.view',{});
  const method=request.method.toUpperCase();
+ const permission=method==='POST'&&path==='learning/specialties'
+   ?'catalog.learning.manage':'catalog.learning.view';
+ await new AccessService(env.DB).authorize(principal,permission,{});
+ if(method==='POST'&&path==='learning/specialties'){
+  if(!request.body||typeof request.body!=='object'||Array.isArray(request.body))
+   throw new DomainError({code:ErrorCode.InvalidInput,
+    message:'SPECIALTY_V2_DRAFT_BODY_INVALID',category:'validation',httpStatus:400});
+  const body=request.body as Record<string,unknown>;
+  const key=request.idempotencyKey?.trim();
+  const proof=await commandReplayEvidence({method,path,
+   idempotencyKey:key?actor.subject+':'+key:undefined,body});
+  const auditContext:RequestContext={...context,actor:{actorType:'user',
+   actorId:parseCanonicalId<'access_user'>(actor.subject),subject:actor.subject,
+   ...(actor.email?{email:actor.email}:{})}};
+  const dto=await new SpecialtyV2DraftWriter(env.DB).createDraft(auditContext,actor.subject,body,proof);
+  return {status:201,body:{data:dto}};
+ }
  if(method!=='GET')throw new DomainError({code:ErrorCode.MethodNotAllowed,
    message:'SPECIALTY_V2_WRITER_NOT_READY',category:'validation',httpStatus:405});
  const reader=new SpecialtyV2CatalogReader(env.DB);
