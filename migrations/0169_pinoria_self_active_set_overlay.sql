@@ -193,7 +193,7 @@ CREATE TRIGGER pinoria_self_starter_claim_guard BEFORE INSERT ON pinoria_self_st
    AND r.center_id IS NOT NULL AND s.status='ACTIVE' AND s.version=r.expected_self_version
    AND a.version=r.expected_version);
  -- Each missing-member write must have canonical immutable S4 evidence and a
- -- distinct matching audit; already ACTIVE owners need no new grant evidence.
+ -- distinct matching audit and no redundant grant for already ACTIVE owners.
  SELECT RAISE(ABORT,'PINORIA_SELF_SET_STARTER_EVIDENCE_REQUIRED') WHERE EXISTS(
   SELECT 1 FROM json_each(NEW.grants_json) g WHERE NOT EXISTS(
    SELECT 1 FROM pinoria_self_set_command_receipts sr
