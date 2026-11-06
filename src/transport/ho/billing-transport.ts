@@ -7,6 +7,7 @@ import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
 import {BillGlobalIdentityProjection} from "../../modules/billing/application/bill-global-identity-projection";
 import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
+import {BillCenterProvenanceReader} from "../../modules/billing/application/bill-center-provenance-reader";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
@@ -58,12 +59,15 @@ export async function dispatchFounderBill(
       "(SELECT 1 FROM bill_items bi WHERE bi.bill_id=b.id) "+
       "ORDER BY b.created_at DESC,b.id DESC LIMIT 100").all<BillIdRow>()).results;
     const items=await Promise.all(rows.map(row=>service.billSummary(parseCanonicalId<"bill">(row.id))));
-    // Independent explicit custom GLOBAL grant + canonical Issue/Guardian/Center
-    // relation are required for every subject label. No grant => REDACTED.
-    const names=await new BillGlobalIdentityProjection(env.DB)
+    // PAP-1527: one read-only provenance query for the HO page, not N+1.
+    // Historical Bills without authoritative Draft Issue remain UNAVAILABLE.
+    const centers=await new BillCenterProvenanceReader(env.DB).lookupBatch(items.map(item=>item.bill.id));
+    // PAP-1539: explicit custom GLOBAL grant and current Issue/Guardian/Center.
+    const subjects=await new BillGlobalIdentityProjection(env.DB)
       .project(principal.userId,items,new Date().toISOString());
     return {status:200,body:{data:items.map(item=>({
-      ...item,billSubjects:names.get(item.bill.id),
+      ...item,originCenter:centers.get(item.bill.id)??{state:"UNAVAILABLE",centerId:null,centerName:null},
+      billSubjects:subjects.get(item.bill.id),
     }))}};
   }
   if(!detail)notAllowed();
@@ -80,9 +84,10 @@ export async function dispatchFounderBill(
         "FROM audit_events WHERE subject_type='bill' AND subject_id=? "+
         "ORDER BY occurred_at DESC,id DESC LIMIT 100").bind(billId).all<BillAuditRow>(),
     ]);
-    const names=await new BillGlobalIdentityProjection(env.DB)
+    const originCenter=await new BillCenterProvenanceReader(env.DB).lookup(billId);
+    const subjects=await new BillGlobalIdentityProjection(env.DB)
       .project(principal.userId,[summary],new Date().toISOString());
-    return {status:200,body:{data:{...summary,billSubjects:names.get(billId),
+    return {status:200,body:{data:{...summary,originCenter,billSubjects:subjects.get(billId),
       history:audits.results.map(x=>({
       occurredAt:x.occurred_at,actorType:x.actor_type,actorId:x.actor_id,
       action:x.action,outcome:x.outcome,payloadJson:x.payload_json,
