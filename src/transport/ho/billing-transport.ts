@@ -5,6 +5,7 @@ import type {FounderActorContext,RequestContext} from "../../app/request-context
 import {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
+import {BillGlobalIdentityProjection} from "../../modules/billing/application/bill-global-identity-projection";
 import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -51,12 +52,19 @@ export async function dispatchFounderBill(
 
   const service=new BillingService(env.DB);
   if(list&&method==="GET"){
+    await access.authorize(principal,"billing.view",{});
     // Only Subscription Bills. Specialty and Open Studio are separate scopes.
     const rows=(await env.DB.prepare("SELECT b.id FROM bills b WHERE EXISTS "+
       "(SELECT 1 FROM bill_items bi WHERE bi.bill_id=b.id) "+
       "ORDER BY b.created_at DESC,b.id DESC LIMIT 100").all<BillIdRow>()).results;
     const items=await Promise.all(rows.map(row=>service.billSummary(parseCanonicalId<"bill">(row.id))));
-    return {status:200,body:{data:items}};
+    // Independent explicit custom GLOBAL grant + canonical Issue/Guardian/Center
+    // relation are required for every subject label. No grant => REDACTED.
+    const names=await new BillGlobalIdentityProjection(env.DB)
+      .project(principal.userId,items,new Date().toISOString());
+    return {status:200,body:{data:items.map(item=>({
+      ...item,billSubjects:names.get(item.bill.id),
+    }))}};
   }
   if(!detail)notAllowed();
   const billId=parseCanonicalId<"bill">(detail[1]!);
@@ -65,13 +73,17 @@ export async function dispatchFounderBill(
   if(!billItem)notFound();
 
   if(!detail[2]&&method==="GET"){
+    await access.authorize(principal,"billing.view",{});
     const [summary,audits]=await Promise.all([
       service.billSummary(billId),
       env.DB.prepare("SELECT occurred_at,actor_type,actor_id,action,outcome,payload_json "+
         "FROM audit_events WHERE subject_type='bill' AND subject_id=? "+
         "ORDER BY occurred_at DESC,id DESC LIMIT 100").bind(billId).all<BillAuditRow>(),
     ]);
-    return {status:200,body:{data:{...summary,history:audits.results.map(x=>({
+    const names=await new BillGlobalIdentityProjection(env.DB)
+      .project(principal.userId,[summary],new Date().toISOString());
+    return {status:200,body:{data:{...summary,billSubjects:names.get(billId),
+      history:audits.results.map(x=>({
       occurredAt:x.occurred_at,actorType:x.actor_type,actorId:x.actor_id,
       action:x.action,outcome:x.outcome,payloadJson:x.payload_json,
     }))}}};
