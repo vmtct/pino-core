@@ -822,3 +822,45 @@ test("PAP-1477 does not admit an unrelated destructive migration after Bills pai
   assert.throws(() => run(rogue, [bill0165]), /requires explicit migration admission/);
   assert.throws(() => run(rogue, [bill0165, bill0166, bill0167]), /requires explicit migration admission/);
 });
+
+// PAP-1499 / Epic PAP-1097 PNR-WARD — greenfield Staging MIG-0169.
+// Fail closed by exact SQL bytes, actual ledger 0168, and no general PRAGMA
+// or trigger exception. The one-file admission is not a live D1 write.
+const pinoria0168Name = "0168_workforce_staff_center_registration.sql";
+const pinoria0169Name = "0169_pinoria_self_active_set_overlay.sql";
+const pinoria0169Sql = readFileSync(new URL("../migrations/" + pinoria0169Name, import.meta.url), "utf8");
+const pinoria0169Sha = "434810f549e6993a9adcabd18e2f4f6dca638d930f0f860ee866527e24a6d025";
+const pinoria0169Before = {[pinoria0168Name]: "CREATE TABLE predecessor_0168(id TEXT);"};
+const pinoria0169Sources = {...pinoria0169Before, [pinoria0169Name]: pinoria0169Sql};
+
+test("PAP-1499 pins unchanged 0169 SQL to its reviewed SHA256", () => {
+  assert.equal(createHash("sha256").update(pinoria0169Sql).digest("hex"), pinoria0169Sha);
+});
+test("PAP-1499 only admits exact MIG-0169 after actually applied 0168", () => {
+  const result = run(pinoria0169Sources, [pinoria0168Name]);
+  assert.equal(result.result, "PASS");
+  assert.equal(result.ledgerHead, pinoria0168Name);
+  assert.deepEqual(result.pending, [pinoria0169Name]);
+  assert.throws(() => run(pinoria0169Sources, [pinoria0168Name], "after"), /not all migrations applied/);
+  assert.equal(run(pinoria0169Sources, [pinoria0168Name, pinoria0169Name], "after").result, "PASS");
+});
+test("PAP-1499 denies modified, truncated or FK-disabled 0169 SQL", () => {
+  for (const altered of [
+    pinoria0169Sql + "\n-- unauthorized drift",
+    pinoria0169Sql.slice(0, -40),
+    pinoria0169Sql.replace("PRAGMA foreign_keys = ON", "PRAGMA foreign_keys = OFF")
+  ]) {
+    assert.throws(() => run({...pinoria0169Before, [pinoria0169Name]: altered}, [pinoria0168Name]), /requires explicit migration admission/);
+  }
+});
+test("PAP-1499 denies wrong predecessor, renamed file and non-prefix ledger", () => {
+  const wrong = {"0167_bill_draft_issue_price_authority.sql": "CREATE TABLE predecessor_0167(id TEXT);"};
+  assert.throws(() => run({...wrong, [pinoria0169Name]: pinoria0169Sql}, Object.keys(wrong)), /requires explicit migration admission/);
+  assert.throws(() => run({...pinoria0169Before, "0169_renamed.sql": pinoria0169Sql}, [pinoria0168Name]), /requires explicit migration admission/);
+  assert.throws(() => run(pinoria0169Sources, [pinoria0169Name]), /non-prefix ledger divergence/);
+});
+test("PAP-1499 rejects unrelated destructive successor even with admitted 0169", () => {
+  const rogue = {...pinoria0169Sources, "0170_rogue.sql": "PRAGMA foreign_keys = OFF; DROP TABLE student_profiles;"};
+  assert.throws(() => run(rogue, [pinoria0168Name]), /requires explicit migration admission/);
+  assert.throws(() => run(rogue, [pinoria0168Name, pinoria0169Name]), /requires explicit migration admission/);
+});
