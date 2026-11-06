@@ -97,6 +97,14 @@ export class ParentContactRetireCommandService {
         "UPDATE parent_auth_challenges SET cancelled_at=?,cancellation_reason='CONTACT_RETIRED',version=version+1 " +
         "WHERE parent_contact_identifier_id=? AND parent_user_id=? AND consumed_at IS NULL AND cancelled_at IS NULL AND issued_at<=?"
       ).bind(at,input.contactIdentifierId,input.parentUserId,at),
+      // An OTP session issued from the retired contact must not remain usable.
+      // PIN and HANDOFF sessions have different credential authorities and remain untouched.
+      this.db.prepare(
+        "UPDATE parent_auth_sessions SET revoked_at=?,revocation_reason='CONTACT_RETIRED',version=version+1 "
+        + "WHERE parent_user_id=? AND auth_method='OTP' AND revoked_at IS NULL AND issued_at<=? "
+        + "AND source_auth_challenge_id IN (SELECT c.id FROM parent_auth_challenges c "
+        + "WHERE c.parent_user_id=? AND c.parent_contact_identifier_id=?)"
+      ).bind(at,input.parentUserId,at,input.parentUserId,input.contactIdentifierId),
       this.db.prepare(
         "UPDATE parent_users SET updated_at=?,version=version+1 WHERE id=? AND status='ACTIVE' AND version=? " +
         "AND EXISTS(SELECT 1 FROM command_receipts WHERE id=? AND command_scope=?)"
@@ -112,7 +120,7 @@ export class ParentContactRetireCommandService {
     try {
       const results = await new D1AtomicWriter(this.db).commit(statements);
       if (Number(results[1]?.meta.changes ?? 0) !== 1 ||
-          Number(results[3]?.meta.changes ?? 0) !== 1) conflict("Parent Contact Retire did not commit");
+          Number(results[4]?.meta.changes ?? 0) !== 1) conflict("Parent Contact Retire did not commit");
     } catch (error) {
       const raced = await this.replay(input);
       if (raced) return raced;

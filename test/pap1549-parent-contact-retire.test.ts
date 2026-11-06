@@ -60,6 +60,23 @@ describe("PAP-1549 / SCH-PARENTS-GUARDIANS — safe internal Retire Contact",()=
       "VALUES(?,?,? ,?,?,'PBKDF2-HMAC-SHA-256',210000,0,5,?,?,?,1)"
     ).bind(challengeId,p.parentUserId,p.createdContactIdentifierIds[0],"A".repeat(43),"B".repeat(22),
       "2026-11-06T13:00:00.000Z","2026-11-06T13:15:00.000Z","2026-11-06T13:00:00.000Z").run();
+    // OTP login already completed through the retiring contact: its session must be revoked.
+    const consumedChallengeId=createCanonicalId<"parent_auth_challenge">();
+    await db.prepare(
+      "INSERT INTO parent_auth_challenges("+
+      "id,parent_user_id,parent_contact_identifier_id,otp_verifier,otp_salt,verifier_algorithm,verifier_iterations,"+
+      "attempt_count,max_attempts,issued_at,expires_at,consumed_at,created_at,version) "+
+      "VALUES(?,?,? ,?,?,'PBKDF2-HMAC-SHA-256',210000,0,5,?,?,?,?,1)"
+    ).bind(consumedChallengeId,p.parentUserId,p.createdContactIdentifierIds[0],"C".repeat(43),"D".repeat(22),
+      "2026-11-06T13:00:00.000Z","2026-11-06T13:15:00.000Z",
+      "2026-11-06T13:00:00.000Z","2026-11-06T13:00:00.000Z").run();
+    const sessionId=createCanonicalId<"parent_auth_session">();
+    await db.prepare(
+      "INSERT INTO parent_auth_sessions(id,parent_user_id,auth_method,source_auth_challenge_id,"+
+      "token_hash,issued_at,expires_at,created_at,version) VALUES(?,?,'OTP',?,?,?,?,?,1)"
+    ).bind(sessionId,p.parentUserId,consumedChallengeId,"e".repeat(64),
+      "2026-11-06T13:00:00.000Z","2026-11-06T14:00:00.000Z",
+      "2026-11-06T13:00:00.000Z").run();
     const input=command(p.parentUserId,p.createdContactIdentifierIds[0]!,"01",2);
     const r=await retires.retire(context(),input);
     expect(r).toEqual({parentUserId:p.parentUserId,contactIdentifierId:p.createdContactIdentifierIds[0],parentVersion:3,retiredAt:clock().toISOString()});
@@ -70,6 +87,9 @@ describe("PAP-1549 / SCH-PARENTS-GUARDIANS — safe internal Retire Contact",()=
     const challenge=await db.prepare("SELECT cancelled_at,cancellation_reason,version FROM parent_auth_challenges WHERE id=?")
       .bind(challengeId).first<{cancelled_at:string|null;cancellation_reason:string|null;version:number}>();
     expect(challenge).toMatchObject({cancelled_at:r.retiredAt,cancellation_reason:"CONTACT_RETIRED",version:2});
+    const session=await db.prepare("SELECT revoked_at,revocation_reason,version FROM parent_auth_sessions WHERE id=?")
+      .bind(sessionId).first<{revoked_at:string|null;revocation_reason:string|null;version:number}>();
+    expect(session).toMatchObject({revoked_at:r.retiredAt,revocation_reason:"CONTACT_RETIRED",version:2});
     expect(await auditCount(r.contactIdentifierId)).toBe(1);
     const audit=(await db.prepare(
       "SELECT payload_json FROM audit_events WHERE subject_id=? AND action='identity.parent_contact_identifier_retired'"
