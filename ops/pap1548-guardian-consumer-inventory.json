@@ -1,0 +1,88 @@
+{
+  "epic": "PAP-1384 / SCH-PARENTS-GUARDIANS",
+  "task": "PAP-1548",
+  "migration": "PAP-1552 / 0171 (reserved, pending 0170 predecessor)",
+  "note": "Complete inventory of direct guardian_relationships runtime references as of Core main f7ad7d3aafb97a77a5616ac77cdf32e3d77682dc. This is scope evidence, NOT a passing current-only migration.",
+  "consumers": [
+    {
+      "path": "src/modules/billing/application/bill-draft-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Draft payer eligibility; never expose invoice to wrong guardian"
+    },
+    {
+      "path": "src/modules/billing/application/billing-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Payment authorization based on current Parent–Student link"
+    },
+    {
+      "path": "src/modules/identity/application/guardian-relationship-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Canonical single relationship writer, CAS, link/unlink, audit and last guardian"
+    },
+    {
+      "path": "src/modules/identity/application/parent-detail-read-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Center-scoped current Students tab, masked contacts"
+    },
+    {
+      "path": "src/modules/identity/application/parent-directory-read-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Center-scoped linked Parent listing/counts"
+    },
+    {
+      "path": "src/modules/identity/application/parent-student-access-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Parent portal child authorization"
+    },
+    {
+      "path": "src/modules/identity/application/piner-handoff-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Parent–Student handoff authorization"
+    },
+    {
+      "path": "src/modules/identity/application/staging-center-affiliation-fixture-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Staging fixture Center eligibility; no privileged bypass"
+    },
+    {
+      "path": "src/modules/identity/application/student-intake-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Create/void intake and link rollback, stable guarded receipt"
+    },
+    {
+      "path": "src/modules/identity/application/toppi-learner-eligibility-reader.ts",
+      "kind": "read",
+      "cutoverRequirement": "Toppi learner eligibility/current guardian"
+    },
+    {
+      "path": "src/modules/legacy-import/application/pap21-legacy-import-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Legacy import shape cutover, no historical ENDED row reuse"
+    },
+    {
+      "path": "src/modules/membership/application/learner-lifecycle-read-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Student lifecycle Parent summaries"
+    },
+    {
+      "path": "src/modules/membership/application/open-studio-membership-reader.ts",
+      "kind": "read",
+      "cutoverRequirement": "Shared Parent sibling eligibility"
+    },
+    {
+      "path": "src/modules/membership/application/specialty-foundation-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Specialty payer Parent authorization"
+    },
+    {
+      "path": "src/modules/open-studio/application/open-studio-walkin-pass-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Walk-in Parent/Student link eligibility"
+    },
+    {
+      "path": "src/modules/participation/application/first-attendance-promotion-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Promotion transaction creates current Parent link and receipt"
+    }
+  ]
+}
