@@ -84,5 +84,14 @@
       "kind": "read-write",
       "cutoverRequirement": "Promotion transaction creates current Parent link and receipt"
     }
+  ],
+  "plannedConsumers": [
+    {
+      "path": "src/modules/identity/application/parent-contact-atomic-center-guard.ts",
+      "kind": "read",
+      "owner": "PAP-1549 / Core Draft PR #2018",
+      "status": "PENDING_MERGE",
+      "cutoverRequirement": "Contact Add/Retire atomic Center eligibility must migrate from temporal Guardian SQL to current-only link contract in PAP-1552 before runtime release"
+    }
   ]
 }

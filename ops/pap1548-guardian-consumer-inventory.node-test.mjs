@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,9 +23,25 @@ test("PAP-1548 SCH-PARENTS-GUARDIANS — direct reader/writer cutover inventory 
   assert.equal(manifest.consumers.length, 16, "G0 baseline is exactly 16 direct runtime consumers");
   const documented = manifest.consumers.map(row => row.path).sort();
   assert.equal(new Set(documented).size, documented.length, "duplicate inventory entries");
+  // Contacts PAP-1549 is an unmerged sibling PR. Exactly this one declared
+  // future reader may appear when the two guarded PRs are integrated.
+  const planned = manifest.plannedConsumers ?? [];
+  const futurePath = "src/modules/identity/application/parent-contact-atomic-center-guard.ts";
+  assert.deepEqual(planned.map(row => row.path), [futurePath], "Only the reviewed PAP-1549 consumer may be pending");
+  const plannedPaths = new Set(planned.map(row => row.path));
+  for (const row of planned) {
+    assert.equal(row.owner, "PAP-1549 / Core Draft PR #2018");
+    assert.equal(row.status, "PENDING_MERGE");
+    assert.equal(row.kind, "read");
+    assert.ok(row.cutoverRequirement.length >= 50, "Pending consumer lacks migration obligation");
+    if (existsSync(join(root,row.path))) {
+      assert.match(readFileSync(join(root,row.path), "utf8"), /guardian_relationships/,
+        "Pending consumer is present but no longer accesses Guardian schema");
+    }
+  }
   assert.deepEqual(
-    files(), documented,
-    "New, removed or renamed guardian_relationships consumers must be reconciled in PAP-1548 before release",
+    files().filter(file => !plannedPaths.has(file)), documented,
+    "Unreviewed guardian_relationships consumer change; reconcile PAP-1548 inventory",
   );
   for (const row of manifest.consumers) {
     assert.match(row.path, /^src\/modules\/[a-z-]+\/application\/[a-z0-9-]+\.ts$/);
