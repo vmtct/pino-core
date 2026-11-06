@@ -6,6 +6,7 @@ import { dispatchFounderTvConfigRead } from "./transport/founder/founder-tv-conf
 import { dispatchFounderTvHealthRead } from "./transport/founder/founder-tv-health-read";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
+import { readStaffCenterRegistrationPublicLink, type StaffCenterRegistrationPublicRead } from "./app/staff-registration-center-public-read";
 import {executeWorkforceRequest,executeWorkforcePasswordRequest,executeWorkforceSupportRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
 import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
@@ -175,6 +176,15 @@ export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
   async status(): Promise<StaffRegistrationIntakeState> {
     return new StaffRegistrationService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER).intakeState();
   }
+
+  /**
+   * PAP-1406 / PAP-220: new Center-bound public link preflight, read-only.
+   * Never silently fall back to the legacy GLOBAL status/submit methods.
+   */
+  async resolveCenterLink(bearer: string): Promise<StaffCenterRegistrationPublicRead> {
+    return readStaffCenterRegistrationPublicLink(this.env.DB, bearer);
+  }
+
   async submit(input: StaffRegistrationSubmissionInput): Promise<{ status: "PENDING" }> {
     const context = asPublicAnonymousRequestContext(createRequestContext(this.env.APP_ENV));
     const env = this.env as Env & { STAFF_REGISTRATION_PII_KEY?: string };
