@@ -41,7 +41,7 @@ describe("PAP-1527 BO assigned-Center Bill identity proof",()=>{
   it("rejects ambiguous or missing evidence",async()=>{
     for(const record of [null,{allowed:0},{allowed:2},{allowed:null}]){
       const reader=new BillCenterIdentityGrantReader({
-        prepare:()=>({bind:()=>({first:async()=>record})}),
+        prepare:()=>({bind:()=>({first:()=>Promise.resolve(record)})}),
       } as never);
       expect(await reader.canDisclose(userId,centerId,"parent",at)).toBe(false);
     }
