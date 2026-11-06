@@ -5,10 +5,13 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { PinoriaSelfItemOwnershipReadService } from "./pinoria-self-item-ownership-read-service";
 import { PinoriaSelfLoadoutService, type SaveSelfLoadoutInput } from "./pinoria-self-loadout-service";
+import { prepareStarterSet } from "./pinoria-self-starter-set";
 
-type Input = Omit<SaveSelfLoadoutInput, "itemIdsBySlot"> & { expectedSelfVersion: number; setItemId?: string; mode: "APPLY_SET" | "CLEAR_SET" };
+export type SelfSetInput = Omit<SaveSelfLoadoutInput, "itemIdsBySlot"> & { expectedSelfVersion: number } &
+  ({ mode: "APPLY_SET" | "STARTER_SET"; setItemId: string } | { mode: "CLEAR_SET"; setItemId?: undefined });
+type Input = SelfSetInput;
 type State = { version: number; set_item_id: string | null; membership_revision: number | null; members_json: string };
-type Receipt = { self_id: string; actor_user_id: string; request_fingerprint: string; result_json: string };
+type Receipt = { self_id: string; actor_user_id: string; request_fingerprint: string; result_json: string; center_id: string | null };
 type Member = { itemId: string; slot: string; [key: string]: unknown };
 type SetCommandResult = { selfId: string; version: number; selfVersion: number; setItemId: string | null; membershipRevision: number | null; members: Member[] };
 export class PinoriaSelfSetService {
@@ -50,10 +53,10 @@ export class PinoriaSelfSetService {
     await reader.assertEligible(input.selfId, input.centerId);
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || !Number.isSafeInteger(input.expectedSelfVersion) || input.expectedSelfVersion < 1 || !input.reason.trim() || input.reason.trim().length > 1000 || !/^[0-9a-f]{64}$/.test(input.evidence.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.evidence.requestFingerprint)) fail(400, "Invalid Set command");
     const replay = async () => {
-      const r = await this.db.prepare("SELECT self_id,actor_user_id,request_fingerprint,result_json FROM pinoria_self_set_command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
+      const r = await this.db.prepare("SELECT self_id,actor_user_id,request_fingerprint,result_json,center_id FROM pinoria_self_set_command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
         .bind(input.mode, input.evidence.idempotencyKeyHash).first<Receipt>();
       if (!r) return null;
-      if (r.self_id !== input.selfId || r.actor_user_id !== input.actorId || r.request_fingerprint !== input.evidence.requestFingerprint) fail(409, "Idempotency key reused with different actor or request");
+      if (r.self_id !== input.selfId || r.actor_user_id !== input.actorId || r.request_fingerprint !== input.evidence.requestFingerprint || (input.mode === "STARTER_SET" && r.center_id !== input.centerId)) fail(409, "Idempotency key reused with different actor or request");
       return JSON.parse(r.result_json) as SetCommandResult;
     };
     const prior = await replay();
@@ -63,10 +66,12 @@ export class PinoriaSelfSetService {
     catch (error) {
       const converged = await replay();
       if (converged) return converged;
-      if (/PINORIA_SELF_SET_|constraint/i.test(String(error))) fail(409, "Set or Self changed; refresh and retry");
+      if (/PINORIA_(SELF_SET|SELF_ITEM|SET|ITEM)_|constraint/i.test(String(error))) fail(409, "Set or Self changed; refresh and retry");
       throw error;
     }
-    return prepared.result;
+    const committed = await replay();
+    if (!committed) throw new Error("Committed Set receipt missing");
+    return committed;
   }
 
   // Shared batch composition for S4 revoke: never performs an independent commit.
@@ -74,6 +79,7 @@ export class PinoriaSelfSetService {
     const state = await this.state(input.selfId);
     const self = await new PinoriaSelfItemOwnershipReadService(this.db, this.clock).assertEligible(input.selfId, input.centerId);
     if (state.version !== input.expectedVersion || self.version !== input.expectedSelfVersion) fail(409, "Stale Set or Self version");
+    if (input.mode === "STARTER_SET") return prepareStarterSet(this.db, input, this.clock().toISOString());
     let snapshot: { membership_revision: number; members_json: string } | null = null;
     if (input.mode === "APPLY_SET") {
       const item = await this.db.prepare("SELECT id FROM pinoria_items WHERE id=? AND item_type='SET' AND status='PUBLISHED'").bind(input.setItemId).first();

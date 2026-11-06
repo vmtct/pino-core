@@ -33,7 +33,7 @@ export async function dispatchPinoriaSelfSetTransport(env: Env, context: Request
   if (apply) { try { setItemId = parseCanonicalId<"pinoria_item">(body.setItemId as string); } catch { invalid("Canonical SET ID required"); } }
   const evidence = await commandReplayEvidence({ method: "POST", path, idempotencyKey: request.idempotencyKey, body: { ...body, centerId } });
   await authorize();
-  const data = await service.execute({ context, actorId: principal.userId, selfId, centerId, mode: apply ? "APPLY_SET" : "CLEAR_SET", ...(setItemId === undefined ? {} : { setItemId }),
+  const data = await service.execute({ context, actorId: principal.userId, selfId, centerId, ...(apply ? { mode: "APPLY_SET" as const, setItemId: setItemId! } : { mode: "CLEAR_SET" as const }),
     expectedVersion: body.expectedVersion as number, expectedSelfVersion: body.expectedSelfVersion as number, reason: body.reason, evidence });
   return { status: 200, body: { data } };
 }

@@ -21,7 +21,7 @@ const evidence = (key, fingerprint = key) => ({
 function slots(overrides = {}) {
   return { AURA_GROUND: null, AURA_BACK: null, BACK: null, OUTFIT: null, HAIR: null, FACE: null, HEADWEAR: null, PATH_MARK: null, ...overrides };
 }
-function fixture() {
+function fixture({ missing = [] } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec([
     "PRAGMA foreign_keys=ON",
@@ -58,7 +58,8 @@ function fixture() {
   seedItem(6, "OUTFIT");
   seedItem(7, "HAIR", "PUBLISHED");
   const own = n => db.prepare("INSERT INTO pinoria_self_item_ownership(self_id,item_id,status,revision,provenance,last_actor_user_id,last_reason,first_granted_at,revoked_at,updated_at) VALUES(?,?,'ACTIVE',1,'BO_MANUAL',?,'fixture',?,NULL,?)").run(id(2), id(n), id(1), now, now);
-  own(4); own(5); own(6); own(7); db.prepare("UPDATE pinoria_items SET status=\u0027UNPUBLISHED\u0027,published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(7));
+  for (const n of [4,5,6,7]) if (!missing.includes(n)) own(n);
+  db.prepare("UPDATE pinoria_items SET status=\u0027UNPUBLISHED\u0027,published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(7));
   const wrapper = {
     prepare(sql) {
       const make = (params = []) => ({
@@ -94,8 +95,8 @@ function fixture() {
 
 const overlaySql = readFileSync(new URL('../migrations/0169_pinoria_self_active_set_overlay.sql', import.meta.url), 'utf8');
 const readState = db => db.prepare('SELECT * FROM pinoria_self_active_sets WHERE self_id=?').get(id(2));
-function setup({ owned = true } = {}) {
-  const f = fixture(), { db } = f;
+function setup({ owned = true, missing = [] } = {}) {
+  const f = fixture({ missing }), { db } = f;
   // Real S2 immutable revision/member ledger, not an invented SET schema.
   for (const n of [4, 5, 6]) db.prepare("INSERT INTO pinoria_item_revisions VALUES(?,?,1,'CREATED','{}',?,'fixture',?)")
     .run(id(300 + n), id(n), id(1), now);
@@ -278,6 +279,196 @@ function commands(f) {
     expectedSelfVersion: 1, reason: 'PAP-1484 full command', mode: 'APPLY_SET', setItemId: id(30), evidence: evidence('31'), ...changes });
   return { service, input, apply: changes => service.execute(input(changes)) };
 }
+
+function allState(db) {
+  return {...digest(db), ...Object.fromEntries(['pinoria_self_active_sets','pinoria_self_set_events',
+    'pinoria_self_set_command_receipts','pinoria_self_starter_claims']
+    .map(t=>[t,JSON.stringify(db.prepare('SELECT * FROM '+t+' ORDER BY rowid').all())]))};
+}
+describe('PAP-1484 first Starter atomic grant/apply',()=>{
+  it('preserves every one of eight personal slots through Starter and ClearSet',async()=>{
+    const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+    try {
+      const baseSlots={};
+      for(const [index,slot] of Object.keys(slots()).entries()) {
+        const itemId=id(60+index); baseSlots[slot]=itemId;
+        f.db.prepare(`INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,rotation_degrees,revision,created_by_user_id,created_at,updated_at,published_at)
+          VALUES(?,?,'Base fixture','WEARABLE',?,'PUBLISHED',?,'image/png',100,?,0.2,0.3,1.25,0,1,?,?,?,?)`)
+          .run(itemId,'base-'+index,slot,'pinoria/item/uploads/base-'+index+'.png','b'.repeat(64),id(1),now,now,now);
+        f.db.prepare("INSERT INTO pinoria_self_item_ownership(self_id,item_id,status,revision,provenance,last_actor_user_id,last_reason,first_granted_at,updated_at) VALUES(?,?,'ACTIVE',1,'BO_MANUAL',?,'base fixture',?,?)").run(id(2),itemId,id(1),now,now);
+      }
+      await f.save(baseSlots); const before=await f.loadout.read(id(2),id(10));
+      await service.execute(input({mode:'STARTER_SET'}));
+      assert.deepEqual(await f.loadout.read(id(2),id(10)),before);
+      await service.execute(input({mode:'CLEAR_SET',setItemId:undefined,expectedVersion:1,expectedSelfVersion:2,evidence:evidence('32')}));
+      assert.deepEqual(await f.loadout.read(id(2),id(10)),before);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_loadout_slots').get().n,8);
+    }finally{f.db.close();}
+  });
+  for(const invalid of ['unpublished','not-starter','wrong-type','stale-self','stale-set']) it('rejects '+invalid+' before any Starter write',async()=>{
+    const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+    try{
+      if(invalid==='unpublished')f.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+      if(invalid==='not-starter')f.db.prepare('UPDATE pinoria_items SET starter_eligible=0 WHERE id=?').run(id(30));
+      const before=allState(f.db);
+      await assert.rejects(service.execute(input({mode:'STARTER_SET',...(invalid==='wrong-type'?{setItemId:id(4)}:{}),
+        ...(invalid==='stale-self'?{expectedSelfVersion:2}:{}),...(invalid==='stale-set'?{expectedVersion:1}:{})})),e=>e.httpStatus===409);
+      assert.deepEqual(allState(f.db),before);
+    }finally{f.db.close();}
+  });
+  it('rechecks required complete membership in SQL after grant writes',async()=>{
+    const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+    try{
+      // Corruption simulation only: remove one required published member inside
+      // the transaction after the last grant audit, without weakening migration bytes.
+      f.db.exec('DROP TRIGGER pinoria_item_set_members_no_delete');
+      f.db.exec(`CREATE TRIGGER inject_incomplete_starter AFTER INSERT ON audit_events
+        WHEN NEW.action='PINORIA_SELF_STARTER_SET' BEGIN
+        DELETE FROM pinoria_item_set_members WHERE member_item_id='${id(5)}'; END`);
+      const before=allState(f.db);
+      await assert.rejects(service.execute(input({mode:'STARTER_SET'})),e=>e.httpStatus===409);
+      assert.deepEqual(allState(f.db),before);
+    }finally{f.db.close();}
+  });
+  it('parallel Starter requests serialize with one success and one 409',async()=>{
+    const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+    try{
+      const batch=f.wrapper.batch; let tail=Promise.resolve();
+      f.wrapper.batch=statements=>{const next=tail.then(()=>batch(statements));tail=next.catch(()=>{});return next;};
+      const results=await Promise.allSettled([service.execute(input({mode:'STARTER_SET'})),
+        service.execute(input({mode:'STARTER_SET',evidence:evidence('32')}))]);
+      assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+      assert.equal(results.find(r=>r.status==='rejected').reason.httpStatus,409);
+      assert.equal(f.db.prepare('SELECT version FROM pinoria_selfs').get().version,2);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_item_ownership_events').get().n,3);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_starter_claims').get().n,1);
+    }finally{f.db.close();}
+  });
+  for (let count=0;count<=3;count++) it('commits '+count+' missing grants, one Self CAS and one Set CAS',async()=>{
+    const f=setup({missing:[4,5,6].slice(0,count)}), {service,input}=commands(f);
+    try {
+      let batches=0; const batch=f.wrapper.batch;
+      f.wrapper.batch=async statements=>{batches++;return batch(statements);};
+      const ownersBefore=f.db.prepare('SELECT * FROM pinoria_self_item_ownership').all();
+      const result=await service.execute(input({mode:'STARTER_SET'}));
+      assert.equal(batches,1); assert.equal(result.selfVersion,2); assert.equal(result.version,1);
+      assert.equal(result.setItemId,id(30)); assert.equal(result.members.length,3);
+      assert.equal(f.db.prepare('SELECT version FROM pinoria_selfs').get().version,2);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_item_ownership_events').get().n,count);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_item_command_receipts').get().n,count);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM audit_events').get().n,count+1);
+      for (const n of [4,5,6].slice(0,count)) {
+        const owner=f.db.prepare('SELECT * FROM pinoria_self_item_ownership WHERE item_id=?').get(id(n));
+        assert.equal(owner.provenance,'STARTER_SET'); assert.equal(owner.revision,1);
+        assert.equal(owner.first_granted_at,now);
+      }
+      for(const owner of ownersBefore) assert.deepEqual(f.db.prepare('SELECT * FROM pinoria_self_item_ownership WHERE item_id=?').get(owner.item_id),owner);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_item_ownership WHERE item_id=?').get(id(30)).n,0);
+      assert.equal(f.db.prepare('SELECT members_json FROM pinoria_self_eligible_set_snapshots WHERE self_id=? AND set_item_id=?').get(id(2),id(30)).members_json,readState(f.db).members_json);
+      assert.deepEqual(f.db.prepare('PRAGMA foreign_key_check').all(),[]);
+      assert.equal(f.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+      const committed=allState(f.db);
+      assert.deepEqual(await service.execute(input({mode:'STARTER_SET'})),result);
+      assert.deepEqual(allState(f.db),committed); assert.equal(batches,1);
+    } finally {f.db.close();}
+  });
+  it('regrants revoked members with monotonic revision and original first_granted_at',async()=>{
+    const f=setup({owned:false}),{service,input}=commands(f);
+    try {
+      const before=f.db.prepare('SELECT first_granted_at FROM pinoria_self_item_ownership WHERE item_id=?').get(id(4));
+      await service.execute(input({mode:'STARTER_SET'}));
+      const owner=f.db.prepare('SELECT * FROM pinoria_self_item_ownership WHERE item_id=?').get(id(4));
+      assert.equal(owner.revision,3); assert.equal(owner.provenance,'STARTER_SET'); assert.equal(owner.first_granted_at,before.first_granted_at);
+    }finally{f.db.close();}
+  });
+  it('rejects replay under another actor, fingerprint or eligible Center',async()=>{
+    const f=setup({missing:[4]}),{service,input}=commands(f);
+    try{
+      await service.execute(input({mode:'STARTER_SET'})); const before=allState(f.db);
+      f.db.prepare("INSERT INTO centers VALUES(?,'active')").run(id(20));
+      f.db.prepare('INSERT INTO student_center_affiliations VALUES(?,?)').run(id(11),id(20));
+      for(const change of [{actorId:id(99)},{evidence:evidence('31','abc')},{centerId:id(20)}])
+        await assert.rejects(service.execute(input({mode:'STARTER_SET',...change})),e=>e.httpStatus===409);
+      await assert.rejects(service.execute(input({mode:'STARTER_SET',centerId:id(99)})),e=>e.httpStatus===403);
+      assert.deepEqual(allState(f.db),before);
+    }finally{f.db.close();}
+  });
+  it('prohibits another Starter after ClearSet even with fresh CAS and another Set',async()=>{
+    const f=setup(),{service,input}=commands(f);
+    try{
+      await service.execute(input({mode:'STARTER_SET'}));
+      await service.execute(input({mode:'CLEAR_SET',setItemId:undefined,expectedVersion:1,expectedSelfVersion:2,evidence:evidence('32')}));
+      // A different published eligible SET referencing the same concrete members.
+      f.db.prepare(`INSERT INTO pinoria_items(id,item_key,display_name,item_type,status,position_x,position_y,scale,revision,created_by_user_id,created_at,updated_at)
+        VALUES(?,'second-set','Second Set','SET','DRAFT',0,0,1,1,?,?,?)`).run(id(31),id(1),now,now);
+      f.db.prepare("INSERT INTO pinoria_item_revisions VALUES(?,?,1,'CREATED','{}',?,'fixture',?)").run(id(331),id(31),id(1),now);
+      for(const [ordinal,n] of [[1,4],[2,5],[3,6]])f.db.prepare('INSERT INTO pinoria_item_set_members VALUES(?,1,?,?)').run(id(31),ordinal,id(n));
+      f.db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,published_membership_revision=1,starter_eligible=1 WHERE id=?").run(now,id(31));
+      const before=allState(f.db);
+      for(const setItemId of [id(30),id(31)])await assert.rejects(service.execute(input({mode:'STARTER_SET',setItemId,expectedVersion:2,expectedSelfVersion:2,evidence:evidence('33')})),e=>e.httpStatus===409);
+      assert.deepEqual(allState(f.db),before);
+      assert.throws(()=>f.db.exec('DELETE FROM pinoria_self_starter_claims'),/IMMUTABLE/);
+    }finally{f.db.close();}
+  });
+  for(const table of ['audit_events','pinoria_self_item_ownership_events','pinoria_self_item_command_receipts',
+    'pinoria_self_set_command_receipts','pinoria_self_set_events','pinoria_self_starter_claims']) {
+    it('rolls back every Starter write on injected '+table+' failure',async()=>{
+      const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+      try{
+        f.db.exec("CREATE TRIGGER inject_starter_failure BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(ABORT,'INJECT_STARTER_FAILURE'); END");
+        const before=allState(f.db);
+        await assert.rejects(service.execute(input({mode:'STARTER_SET'})),/INJECT_STARTER_FAILURE/);
+        assert.deepEqual(allState(f.db),before);
+      }finally{f.db.close();}
+    });
+  }
+  it('rolls back early grants when Set audit fails after all ownership writes',async()=>{
+    const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+    try{
+      f.db.exec("CREATE TRIGGER fail_set_audit BEFORE INSERT ON audit_events WHEN NEW.action='PINORIA_SELF_STARTER_SET' BEGIN SELECT RAISE(ABORT,'INJECT_SET_AUDIT'); END");
+      const before=allState(f.db);
+      await assert.rejects(service.execute(input({mode:'STARTER_SET'})),/INJECT_SET_AUDIT/);
+      assert.deepEqual(allState(f.db),before);
+    }finally{f.db.close();}
+  });
+  for(const change of ['self','set','catalog','membership','starter','member']) it('rejects late '+change+' drift with full rollback',async()=>{
+    const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+    try{
+      const batch=f.wrapper.batch; let before;
+      f.wrapper.batch=async statements=>{
+        if(change==='self')f.db.prepare('UPDATE pinoria_selfs SET version=2 WHERE id=?').run(id(2));
+        if(change==='set')command(f.db,51,{clear:true});
+        if(change==='catalog'||change==='member')f.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+        if(change==='catalog') {
+          f.db.prepare("UPDATE pinoria_items SET display_name='Changed' WHERE id=?").run(id(4));
+          f.db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,unpublished_at=NULL WHERE id=?").run(now,id(30));
+        }
+        if(change==='starter')f.db.prepare('UPDATE pinoria_items SET starter_eligible=0 WHERE id=?').run(id(30));
+        if(change==='member')f.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(4));
+        if(change==='membership') {
+          f.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=?,revision=2 WHERE id=?").run(now,id(30));
+          f.db.prepare("INSERT INTO pinoria_item_revisions VALUES(?,?,2,'UPDATED','{}',?,'fixture',?)").run(id(430),id(30),id(1),now);
+          for(const [ordinal,n] of [[1,4],[2,5],[3,6]])f.db.prepare('INSERT INTO pinoria_item_set_members VALUES(?,2,?,?)').run(id(30),ordinal,id(n));
+          f.db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,unpublished_at=NULL,published_membership_revision=2 WHERE id=?").run(now,id(30));
+        }
+        before=allState(f.db); return batch(statements);
+      };
+      await assert.rejects(service.execute(input({mode:'STARTER_SET'})),e=>e.httpStatus===409);
+      assert.deepEqual(allState(f.db),before);
+    }finally{f.db.close();}
+  });
+  it('admits only one of two prepared competing Starter commands',async()=>{
+    const f=setup({missing:[4,5,6]}),{service,input}=commands(f);
+    try{
+      const a=await service.prepare(input({mode:'STARTER_SET'}));
+      const b=await service.prepare(input({mode:'STARTER_SET',evidence:evidence('32')}));
+      await f.wrapper.batch(a.statements); const before=allState(f.db);
+      await assert.rejects(f.wrapper.batch(b.statements));
+      assert.deepEqual(allState(f.db),before);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_starter_claims').get().n,1);
+    }finally{f.db.close();}
+  });
+});
 describe('PAP-1484 real Set commands and BO transport', () => {
   it('returns Center-scoped, fully owned published Set choices without writes or media URLs', async () => {
     const f = setup(), {service} = commands(f);
