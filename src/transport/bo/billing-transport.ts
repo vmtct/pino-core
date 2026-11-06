@@ -5,6 +5,7 @@ import {BillingService} from "../../modules/billing/application/billing-service"
 import {BillDraftService} from "../../modules/billing/application/bill-draft-service";
 import {BillIssueService} from "../../modules/billing/application/bill-issue-service";
 import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
+import {BillTableIdentityProjection} from "../../modules/billing/application/bill-table-identity-projection";
 import type {PaymentMethod,PaymentTransactionKind,ProductPlanBadge} from "../../modules/billing/domain/billing";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -30,7 +31,13 @@ export async function dispatchBillingTransport(
     const centerId=id<"center">(table[1]!);
     if(request.resource?.centerId&&request.resource.centerId!==centerId)invalid("Bill Table Center mismatch");
     await access.authorize(principal,"billing.view",{centerId});
-    return ok(await new BillTableReadService(env.DB).page(centerId,billTablePage(path)));
+    // PAP-1527: financial billing.view is NOT an identity-disclosure grant.
+    // Independent Manager CENTER/parent/student scope + current Guardian/Center
+    // proof are required before names may leave Core.
+    const page=await new BillTableReadService(env.DB).page(centerId,billTablePage(path));
+    const projected=await new BillTableIdentityProjection(env.DB)
+      .enrich(page,principal.userId,centerId,new Date().toISOString());
+    return ok(projected);
   }
   if(method==="GET"&&path==="billing/product-plans"){
     await access.authorizeFeatureEntry(principal,"billing.view");
