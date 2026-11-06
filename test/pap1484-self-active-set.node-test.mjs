@@ -478,7 +478,7 @@ describe('PAP-1484 real Set commands and BO transport', () => {
       assert.deepEqual(read.eligibleSets, [{
         setItemId:id(30), displayName:'Set fixture', membershipRevision:1, memberCount:3,
       }]);
-      assert.equal(read.starterAvailable,false);
+      assert.equal(read.starterAvailable,true);
       assert.equal('assetKey' in read.eligibleSets[0],false);
       assert.deepEqual(digest(f.db),before);
       await assert.rejects(service.read(id(2),id(99)),e=>e.httpStatus===403);
@@ -505,7 +505,7 @@ describe('PAP-1484 real Set commands and BO transport', () => {
       await assert.rejects(apply({evidence:evidence('31','abc')}), e => e.httpStatus===409);
       await assert.rejects(apply({actorId:id(99)}), e => e.httpStatus===409);
       assert.equal((await service.read(id(2),id(10))).ready,true);
-      assert.equal((await service.read(id(2),id(10))).starterAvailable,false);
+      assert.equal((await service.read(id(2),id(10))).starterAvailable,true);
       await service.execute(input({mode:'CLEAR_SET',setItemId:undefined,expectedVersion:1,evidence:evidence('32')}));
       assert.equal(readState(f.db).set_item_id,null);
       assert.deepEqual(await f.loadout.read(id(2),id(10)),before);
@@ -566,6 +566,24 @@ describe('PAP-1484 real Set commands and BO transport', () => {
       const result=await f.revokeItem(4); assert.equal(result.clearedSet,true); assert.equal(result.ready,false);
       assert.equal((await service.read(id(2),id(10))).ready,false);
     }finally{f.db.close();}
+  });
+  it('offers only published Starter choices before first claim with no asset references', async()=>{
+    const f=setup({owned:false}); const {service,input}=commands(f);
+    try {
+      const before=digest(f.db), discovered=await service.read(id(2),id(10));
+      assert.equal(discovered.starterAvailable,true);
+      assert.deepEqual(discovered.starterSets,[{setItemId:id(30),displayName:'Set fixture',membershipRevision:1,memberCount:3}]);
+      assert.equal('assetKey' in discovered.starterSets[0],false);
+      assert.deepEqual(digest(f.db),before);
+      f.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+      assert.equal((await service.read(id(2),id(10))).starterAvailable,false);
+      f.db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,unpublished_at=NULL WHERE id=?").run(now,id(30));
+      await service.execute(input({mode:'STARTER_SET'}));
+      const after=await service.read(id(2),id(10));
+      assert.equal(after.starterAvailable,false);
+      assert.deepEqual(after.starterSets,[]);
+      assert.equal(after.setItemId,id(30));
+    } finally {f.db.close();}
   });
   it('BO Starter transport atomically grants once, authenticates Center and replays without duplicate writes', async()=>{
     const f=setup({owned:false});

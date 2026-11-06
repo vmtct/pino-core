@@ -40,12 +40,25 @@ export class PinoriaSelfSetService {
       membershipRevision: row.membership_revision,
       memberCount: (JSON.parse(row.members_json) as Member[]).length,
     }));
+    const starterRows = (await this.db.prepare([
+      "SELECT c.set_item_id, s.display_name, c.membership_revision, c.catalog_json",
+      "FROM pinoria_starter_set_catalog_snapshots c JOIN pinoria_items s ON s.id=c.set_item_id",
+      "WHERE NOT EXISTS (SELECT 1 FROM pinoria_self_starter_claims k WHERE k.self_id=?)",
+      "ORDER BY s.display_name,s.id",
+    ].join(" ")).bind(selfId).all<{
+      set_item_id: string; display_name: string; membership_revision: number; catalog_json: string;
+    }>()).results;
+    const starterSets = starterRows.map(row => ({
+      setItemId: row.set_item_id, displayName: row.display_name,
+      membershipRevision: row.membership_revision,
+      memberCount: (JSON.parse(row.catalog_json) as Member[]).length,
+    }));
     const members = JSON.parse(state.members_json) as Member[];
     const active = state.set_item_id !== null;
     // The opaque Set is the visible composition; a hidden base cannot make it READY.
     const ready = active ? ["HAIR", "FACE", "OUTFIT"].every(slot => members.some(m => m.slot === slot)) : base.ready;
     return { selfId, selfVersion: self.version, version: state.version, setItemId: state.set_item_id,
-      membershipRevision: state.membership_revision, members, ready, base, eligibleSets, starterAvailable: false };
+      membershipRevision: state.membership_revision, members, ready, base, eligibleSets, starterAvailable: starterSets.length > 0, starterSets };
   }
 
   async execute(input: Input) {
