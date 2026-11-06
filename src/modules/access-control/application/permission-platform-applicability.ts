@@ -18,6 +18,8 @@ const VERIFIED_CONSUMERS: Readonly<Record<UiPlatform, readonly string[]>> = {
     "access.role.edit",
     "access.role.assign",
     "access.audit.view",
+    // PAP-1539: Core Founder HO Bills list/detail now consumes this explicit-only key.
+    "identity.bill_subject.global_view",
     "staff.compensation.manage",
     "workforce.shift_template.ho_manage",
     "pinoria.item.view",
