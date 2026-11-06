@@ -9,7 +9,7 @@ import { commandReplayEvidence } from "../command-replay-evidence";
 import type { BoAccessRequest } from "./bo-transport";
 export async function dispatchPinoriaSelfSetTransport(env: Env, context: RequestContext, access: AccessService, principal: AccessPrincipal, request: BoAccessRequest) {
   const path = request.path.replace(/^\/+|\/+$/g, "");
-  const match = /^pinoria\/selfs\/([0-9a-f-]{36})\/set(?:\/(apply|clear))?$/.exec(path);
+  const match = /^pinoria\/selfs\/([0-9a-f-]{36})\/set(?:\/(apply|clear|starter))?$/.exec(path);
   if (!match) return null;
   const method = request.method.toUpperCase();
   if (method !== (match[2] ? "POST" : "GET")) invalid("Method not allowed", 405);
@@ -27,13 +27,15 @@ export async function dispatchPinoriaSelfSetTransport(env: Env, context: Request
   if (method === "GET") { const data = await service.read(selfId, centerId); await authorize(); return { status: 200, body: { data } }; }
   if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) invalid("Body required");
   const body = request.body as Record<string, unknown>;
-  const apply = match[2] === "apply";
-  if (Object.keys(body).some(k => !["expectedVersion", "expectedSelfVersion", "reason", ...(apply ? ["setItemId"] : [])].includes(k)) || typeof body.reason !== "string") invalid("Invalid Set command");
+  const needsSetItem = match[2] === "apply" || match[2] === "starter";
+  if (Object.keys(body).some(k => !["expectedVersion", "expectedSelfVersion", "reason", ...(needsSetItem ? ["setItemId"] : [])].includes(k)) || typeof body.reason !== "string") invalid("Invalid Set command");
   let setItemId: string | undefined;
-  if (apply) { try { setItemId = parseCanonicalId<"pinoria_item">(body.setItemId as string); } catch { invalid("Canonical SET ID required"); } }
+  if (needsSetItem) { try { setItemId = parseCanonicalId<"pinoria_item">(body.setItemId as string); } catch { invalid("Canonical SET ID required"); } }
   const evidence = await commandReplayEvidence({ method: "POST", path, idempotencyKey: request.idempotencyKey, body: { ...body, centerId } });
   await authorize();
-  const data = await service.execute({ context, actorId: principal.userId, selfId, centerId, ...(apply ? { mode: "APPLY_SET" as const, setItemId: setItemId! } : { mode: "CLEAR_SET" as const }),
+  const command = match[2] === "starter" ? { mode: "STARTER_SET" as const, setItemId: setItemId! } :
+    match[2] === "apply" ? { mode: "APPLY_SET" as const, setItemId: setItemId! } : { mode: "CLEAR_SET" as const };
+  const data = await service.execute({ context, actorId: principal.userId, selfId, centerId, ...command,
     expectedVersion: body.expectedVersion as number, expectedSelfVersion: body.expectedSelfVersion as number, reason: body.reason, evidence });
   return { status: 200, body: { data } };
 }

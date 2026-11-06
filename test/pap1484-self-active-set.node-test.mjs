@@ -567,6 +567,34 @@ describe('PAP-1484 real Set commands and BO transport', () => {
       assert.equal((await service.read(id(2),id(10))).ready,false);
     }finally{f.db.close();}
   });
+  it('BO Starter transport atomically grants once, authenticates Center and replays without duplicate writes', async()=>{
+    const f=setup({owned:false});
+    const calls=[];
+    const access={validatePrincipal:async()=>{},authorizeSurface:async(...args)=>calls.push(args[1]),authorize:async(...args)=>calls.push(args[1])};
+    const principal={userId:id(1)};
+    const request={path:'pinoria/selfs/'+id(2)+'/set/starter',method:'POST',resource:{centerId:id(10)},
+      idempotencyKey:'pap1484-starter-http-001',body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:'first starter'}};
+    const dispatch=(r=request,a=access)=>dispatchPinoriaSelfSetTransport({DB:f.wrapper},context,a,principal,r);
+    try {
+      await assert.rejects(dispatch(request,{...access,authorize:async()=>{throw Object.assign(new Error('denied'),{httpStatus:403});}}),e=>e.httpStatus===403);
+      await assert.rejects(dispatch({...request,resource:{centerId:id(99)}}),e=>e.httpStatus===403);
+      const before=digest(f.db);
+      await assert.rejects(dispatch({...request,body:{...request.body,setItemId:'forged'}}),e=>e.httpStatus===400);
+      assert.deepEqual(digest(f.db),before);
+      const first=await dispatch();
+      assert.equal(first.status,200);
+      assert.equal(first.body.data.setItemId,id(30));
+      assert.ok(calls.includes('pinoria.self.loadout.manage'));
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_starter_claims').get().n,1);
+      assert.equal(f.db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership WHERE self_id=? AND item_id IN (?,?,?) AND status='ACTIVE'").get(id(2),id(4),id(5),id(6)).n,3);
+      const after=digest(f.db);
+      const replay=await dispatch();
+      assert.deepEqual(replay.body,first.body);
+      assert.deepEqual(digest(f.db),after);
+      await assert.rejects(dispatch({...request,idempotencyKey:'pap1484-starter-http-002'}),e=>e.httpStatus===409);
+      assert.deepEqual(digest(f.db),after);
+    } finally {f.db.close();}
+  });
   it('BO dispatcher requires BO surface and canonical permission and routes GET/POST', async()=>{
     const f=setup(), calls=[];
     const access={validatePrincipal:async()=>{},authorizeSurface:async(...a)=>calls.push(a[1]),authorize:async(...a)=>calls.push(a[1])};
