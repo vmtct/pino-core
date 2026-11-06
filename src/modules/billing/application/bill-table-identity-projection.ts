@@ -22,7 +22,8 @@ function verified(label:string|null|undefined):Display{
 
 /** Authoritative Bill/Guardian/current Center proof; never a browser permission. */
 export class BillTableIdentityProjection {
- constructor(private readonly db:D1Database){}
+ private readonly db:D1Database;
+ constructor(db:D1Database){this.db=db;}
  async enrich(
    page:Page,userId:CanonicalId<"access_user">,centerId:CanonicalId<"center">,
    at:string,
@@ -74,13 +75,16 @@ export class BillTableIdentityProjection {
    // result. Fail closed instead of returning partial or uncertain PII.
    if(rows.length>10000)return page;
    const names=new Map<string,{payerId:string;parentName:string|null;students:Map<string,string>}>();
+   const conflicted=new Set<string>();
+   const itemsByDraft=new Map(page.items.map(item=>[item.draftId,item]));
    for(const row of rows){
-     const item=page.items.find(it=>it.draftId===row.draftId);
+     if(conflicted.has(row.draftId))continue;
+     const item=itemsByDraft.get(row.draftId);
      if(!item||row.payerId!==item.payerParentUserId||
         !item.students.some(student=>student.studentProfileId===row.studentId))continue;
      const group=names.get(row.draftId);
      if(group&&group.payerId!==row.payerId){
-       names.delete(row.draftId);continue;
+       names.delete(row.draftId);conflicted.add(row.draftId);continue;
      }
      if(group){
        if(group.students.has(row.studentId)&&group.students.get(row.studentId)!==row.studentName){
