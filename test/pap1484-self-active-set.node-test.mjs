@@ -2,12 +2,39 @@
 // Synthetic populated local database; NOT an actual Staging clone or API E2E.
 import { PinoriaSelfSetService } from "../src/modules/pinoria/application/pinoria-self-set-service.ts";
 import { dispatchPinoriaSelfSetTransport } from "../src/transport/bo/pinoria-self-set-transport.ts";
+import { readAuthorizedSelfSetMemberMedia } from "../src/transport/bo/pinoria-self-loadout-media.ts";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { PinoriaSelfLoadoutService } from "../src/modules/pinoria/application/pinoria-self-loadout-service.ts";
 import { PinoriaSelfItemOwnershipCommandService } from "../src/modules/pinoria/application/pinoria-self-item-ownership-command-service.ts";
+
+describe('PAP-1484 Set member scoped R2 media',()=>{
+  it('streams only immutable active snapshot media after Center reauthorization',async()=>{
+    const bytes=Uint8Array.from([137,80,78,71,13,10,26,10,1,2,3]);
+    const sha=createHash('sha256').update(bytes).digest('hex');
+    const member={itemId:'019a0000-0000-7000-8000-000000000004',slot:'HAIR',assetKey:'pinoria/item/uploads/member.png',assetMimeType:'image/png',assetSha256:sha};
+    let state={setItemId:'019a0000-0000-7000-8000-000000000030',version:1,members:[member]};
+    let authorized=0,requested=0;
+    const auth=async()=>{authorized++;};
+    const bucket={get:async key=>{requested++;assert.equal(key,member.assetKey);return {size:bytes.length,httpMetadata:{contentType:'image/png'},customMetadata:{source:'PNR-ITEM/V1',contentSha256:sha},arrayBuffer:async()=>bytes.buffer};}};
+    const read=async()=>state;
+    const ok=await readAuthorizedSelfSetMemberMedia(0,read,auth,bucket);
+    assert.equal(ok.mimeType,'image/png');assert.equal(ok.bytesBase64,Buffer.from(bytes).toString('base64'));
+    assert.equal(authorized,2);assert.equal(requested,1);
+    await assert.rejects(readAuthorizedSelfSetMemberMedia(1,read,auth,bucket),e=>e.httpStatus===404);
+    await assert.rejects(readAuthorizedSelfSetMemberMedia(0,read,async()=>{throw Object.assign(new Error('forbidden'),{httpStatus:403});},bucket),e=>e.httpStatus===403);
+    assert.equal(requested,1);
+    const wrong={get:async()=>({...await bucket.get(member.assetKey),customMetadata:{source:'UNKNOWN',contentSha256:sha}})};
+    await assert.rejects(readAuthorizedSelfSetMemberMedia(0,read,auth,wrong),e=>e.httpStatus===404);
+    let calls=0;
+    await assert.rejects(readAuthorizedSelfSetMemberMedia(0,async()=>{calls++;return calls===1?state:{...state,version:2};},auth,bucket),e=>e.httpStatus===404);
+    state={...state,setItemId:null};
+    await assert.rejects(readAuthorizedSelfSetMemberMedia(0,read,auth,bucket),e=>e.httpStatus===404);
+  });
+});
 
 const migration162 = readFileSync(new URL("../migrations/0162_pinoria_self_item_ownership.sql", import.meta.url), "utf8");
 const migration163 = readFileSync(new URL("../migrations/0164_pinoria_self_item_loadout.sql", import.meta.url), "utf8");
@@ -612,6 +639,25 @@ describe('PAP-1484 real Set commands and BO transport', () => {
       await assert.rejects(dispatch({...request,idempotencyKey:'pap1484-starter-http-002'}),e=>e.httpStatus===409);
       assert.deepEqual(digest(f.db),after);
     } finally {f.db.close();}
+  });
+  it('BO Set media denies missing overlay, wrong Center and stale or missing R2 member',async()=>{
+    const f=setup(); const calls=[]; let gets=0;
+    const access={validatePrincipal:async()=>{},authorizeSurface:async()=>{},authorize:async(...a)=>calls.push(a[1])};
+    const request={path:'pinoria/selfs/'+id(2)+'/set/media/0',method:'GET',resource:{centerId:id(10)}};
+    const dispatch=(r=request,a=access)=>dispatchPinoriaSelfSetTransport({DB:f.wrapper,MEDIA:{get:async()=>{gets++;return null;}}},context,a,{userId:id(1)},r);
+    try {
+      await assert.rejects(dispatch(),e=>e.httpStatus===404);
+      assert.equal(gets,0);
+      assert.ok(calls.includes('pinoria.self.loadout.view'));
+      await assert.rejects(dispatch({...request,resource:{centerId:id(99)}}),e=>e.httpStatus===403);
+      await assert.rejects(dispatch({...request,method:'POST'}),e=>e.httpStatus===405);
+      assert.equal(await dispatch({...request,path:request.path.replace(/\/media\/0$/, '/media/8')}),null);
+      assert.equal(gets,0);
+      const {apply}=commands(f);
+      await apply();
+      await assert.rejects(dispatch(),e=>e.httpStatus===404);
+      assert.equal(gets,1);
+    }finally{f.db.close();}
   });
   it('BO dispatcher requires BO surface and canonical permission and routes GET/POST', async()=>{
     const f=setup(), calls=[];
