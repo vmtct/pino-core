@@ -238,7 +238,10 @@ function localDateValue(value:unknown):string{const result=string(value);if(!/^\
 function optionalString(value:unknown):string|null{if(value===undefined||value===null)return null;return string(value);}
 function integer(value:unknown,min:number):number{if(!Number.isSafeInteger(value)||Number(value)<min)invalid("Integer field is invalid");return Number(value);}
 function boolean(value:unknown):boolean{if(typeof value!=="boolean")invalid("Boolean field is invalid");return value;}
-function id<T extends string>(value:unknown):CanonicalId<T>{return parseCanonicalId<T>(string(value));}
+function id<T extends string>(value:unknown):CanonicalId<T>{
+  const raw=string(value);
+  try{return parseCanonicalId<T>(raw);}catch{invalid("Canonical ID must be a lowercase UUIDv7 string");}
+}
 function optionalId<T extends string>(value:unknown):CanonicalId<T>|null{return value===undefined||value===null?null:id<T>(value);}
 function attendanceStatus(value:unknown):AttendanceStatus{if(value!=="PRESENT"&&value!=="ABSENT")invalid("Attendance status is invalid");return value;}
 function participationBasis(value:unknown):ParticipationBasis{if(!["RECURRING","EXPLORE","MAKE_UP","PAID_EXTRA","CAMPAIGN_EVENT","AUTHORIZED_EXCEPTION","OCCURRENCE_SWAP","ADVANCE_UNIT","RENEWAL_GRACE"].includes(String(value)))invalid("Participation basis is invalid");return value as ParticipationBasis;}
