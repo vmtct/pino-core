@@ -105,7 +105,8 @@ CREATE TRIGGER pinoria_self_active_set_update_guard BEFORE UPDATE ON pinoria_sel
   OR NEW.version<>OLD.version+1 OR NOT EXISTS(
    SELECT 1 FROM pinoria_self_set_command_receipts r JOIN pinoria_selfs s ON s.id=r.self_id
    WHERE r.id=NEW.last_receipt_id AND r.self_id=OLD.self_id AND r.expected_version=OLD.version
-    AND s.status='ACTIVE' AND s.version=r.expected_self_version+CASE WHEN r.command_scope='STARTER_SET' THEN 1 ELSE 0 END
+    AND s.status='ACTIVE' AND ((r.command_scope='STARTER_SET' AND s.version=r.expected_self_version+1)
+      OR (r.command_scope<>'STARTER_SET' AND s.version=r.expected_self_version))
     AND (r.command_scope<>'STARTER_SET' OR EXISTS(SELECT 1 FROM pinoria_self_starter_claims c WHERE c.receipt_id=r.id AND c.self_id=r.self_id))
     AND r.set_item_id IS NEW.set_item_id AND r.membership_revision IS NEW.membership_revision
     AND r.members_json=NEW.members_json AND r.actor_user_id=NEW.updated_by_user_id
