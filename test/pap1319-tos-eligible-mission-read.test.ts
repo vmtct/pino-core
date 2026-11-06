@@ -4,6 +4,7 @@ import type {AccessPrincipal,StaffMemberAccessProof} from "../src/modules/access
 import type {AccessService} from "../src/modules/access-control/application/access-service";
 import type {RequestContext} from "../src/app/request-context";
 import {projectTosEligibleMissions} from "../src/transport/tos/tos-eligible-mission-transport";
+import {missionAssignmentDefinitionReadiness} from "../src/modules/learning-mission/application/tos-mission-assignment-authority";
 import {dispatchTosMissionRead} from "../src/transport/tos/learning-mission-transport";
 import {DomainError} from "../src/platform/errors/domain-error";
 import {ErrorCode} from "../src/platform/errors/error-codes";
@@ -15,9 +16,11 @@ const principal={userId:user,staffMemberId:staff,externalProvider:"local_passwor
 const proof={staffMemberId:staff,active:true} as StaffMemberAccessProof;
 const context={actor:{actorType:"user",actorId:user},requestId:id(9),environment:"staging"} as RequestContext;
 const input={centerId:center,runningClassId:runningClass,studentId:student,localDate:date,teachingContextKey:contextKey,limit:50,offset:0};
-const row={id:id(10),code:"ART-1",name:"Artist Mission",level:1,assignment_id:id(11)};
+const row={id:id(10),code:"ART-1",name:"Artist Mission",level:1,assignment_id:id(11),
+ status:"ACTIVE",reconciliation_status:"READY",path_program_id:path as string|null,
+ prerequisite_mission_id:null as string|null,prerequisite_code_snapshot:null as string|null};
 const rejected=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403});
-function setup(options:{empty?:boolean;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean}={}){
+function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean}={}){
  const calls:string[]=[];let queries=0;
  const fakeDb={prepare:(sql:string)=>{queries++;return {bind:(...params:unknown[])=>{calls.push("SQL:"+params.length);
    expect(sql).toContain("m.status='ACTIVE'");
@@ -28,7 +31,7 @@ function setup(options:{empty?:boolean;noOccurrence?:boolean;studentId?:string;c
    expect(sql).toContain("a.status='ASSIGNED'");
    expect(params.slice(0,2)).toEqual([center,student]);
    expect(params.slice(4,6)).toEqual([path,path]);
-   return {all:async()=>({results:options.empty?[]:[row]})};
+   return {all:async()=>({results:options.empty?[]:options.missionRows??[row]})};
   }};}} as unknown as D1Database;
  const fakeAccess={
   authorizeSurface:async(_p:unknown,_s:unknown,_res:unknown,gotProof:StaffMemberAccessProof|null)=>{
@@ -56,9 +59,38 @@ describe("PAP-1319 TOS Mission eligible read: authorized Staff and scoped projec
  it("returns only ACTIVE+READY exact Path Mission and matching student Assignment, no global catalog",async()=>{
   const s=setup();const result=await call(s);
   expect(result).toMatchObject({centerId:center,runningClassId:runningClass,studentId:student,pathProgramId:path,hasMore:false,
-    items:[{missionId:row.id,code:row.code,name:row.name,assignmentId:row.assignment_id}]});
+    items:[{missionId:row.id,code:row.code,name:row.name,assignmentId:row.assignment_id,
+      assignmentDefinitionEligible:true,assignmentDefinitionBlockReason:null}]});
   expect(result).not.toHaveProperty("description");
   expect(s.calls).toEqual(["surface","project","feature","SQL:8"]);
+ });
+ it("PAP-1529 retains Diary choices but explains canonical Assignment CREATE readiness",async()=>{
+  const prereq={...row,id:id(20),prerequisite_mission_id:id(21)};
+  const snapshotPrereq={...row,id:id(22),prerequisite_code_snapshot:"ART-0"};
+  const snapshotOnly={...row,id:id(23),path_program_id:null};
+  const s=setup({missionRows:[row,prereq,snapshotPrereq,snapshotOnly]});
+  const choices=(await call(s)).items;
+  expect(choices).toHaveLength(4); // no silent filter of Diary's shared catalog
+  expect(choices.map(x=>({id:x.missionId,allowed:x.assignmentDefinitionEligible,reason:x.assignmentDefinitionBlockReason})))
+   .toEqual([
+    {id:row.id,allowed:true,reason:null},
+    {id:prereq.id,allowed:false,reason:"PREREQUISITE_PROOF_UNAVAILABLE"},
+    {id:snapshotPrereq.id,allowed:false,reason:"PREREQUISITE_PROOF_UNAVAILABLE"},
+    {id:snapshotOnly.id,allowed:false,reason:"MISSION_INELIGIBLE"},
+   ]);
+  expect(choices[0]?.assignmentId).toBe(row.assignment_id); // persisted Assignment still rendered
+  expect(s.queries).toBe(1);
+ });
+ it("PAP-1529 uses the same definition predicate for READ metadata and CREATE authorization",()=>{
+  expect(missionAssignmentDefinitionReadiness(row,path)).toEqual({allowed:true,reason:null});
+  for(const variant of [{...row,status:"INACTIVE"},{...row,reconciliation_status:"PENDING"},
+   {...row,path_program_id:id(90)},{...row,path_program_id:null}]){
+   expect(missionAssignmentDefinitionReadiness(variant,path)).toEqual({allowed:false,reason:"MISSION_INELIGIBLE"});
+  }
+  for(const variant of [{...row,prerequisite_mission_id:id(88)},
+   {...row,prerequisite_code_snapshot:"ART-001"}]){
+   expect(missionAssignmentDefinitionReadiness(variant,path)).toEqual({allowed:false,reason:"PREREQUISITE_PROOF_UNAVAILABLE"});
+  }
  });
  it("returns bounded empty catalog rather than fake choices",async()=>{
   const s=setup({empty:true});expect((await call(s)).items).toEqual([]);
