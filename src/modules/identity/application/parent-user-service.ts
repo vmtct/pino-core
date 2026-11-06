@@ -1,5 +1,7 @@
 import type { RequestContext } from "../../../app/request-context";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { normalizeParentContact, parentDisplayName, type ParentContactIdentifier, type ParentContactIdentifierId, type ParentContactIdentifierType, type ParentUser, type ParentUserId, type ParentUserStatus } from "../domain/parent-user";
@@ -10,8 +12,61 @@ interface ContactRow{id:string;parent_user_id:string;identifier_type:ParentConta
 export interface ParentContactInput{identifierType:ParentContactIdentifierType;value:string;isPrimary?:boolean;verified?:boolean}
 export interface ParentSearchResult{parent:ParentUser;contacts:ParentContactIdentifier[]}
 
+export interface StandaloneParentCreateInput {
+  displayName: string;
+  contacts: readonly ParentContactInput[];
+  initiatedForCenterId: string;
+  idempotencyKeyHash: string;
+  requestFingerprint: string;
+}
+export interface StandaloneParentCreateResult {
+  parentUserId: ParentUserId;
+  version: 1;
+  createdContactIdentifierIds: ParentContactIdentifierId[];
+  directoryVisibility: "UNLINKED_NOT_LISTED";
+}
+
 export class ParentUserService{
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
+
+  // PAP-1304: standalone creation never establishes an inferred Parent/Center or Guardian relation.
+  // A Center-scoped caller can read its command receipt, but the ordinary Directory only shows linked Parents.
+  async createStandalone(context:RequestContext,input:StandaloneParentCreateInput):Promise<StandaloneParentCreateResult>{
+    const scope="identity.parent_user.create";
+    const replay=async():Promise<StandaloneParentCreateResult|null>=>{
+      const row=await this.db.prepare("SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=? LIMIT 1")
+        .bind(scope,input.idempotencyKeyHash).first<{request_fingerprint:string;result_json:string}>();
+      if(!row)return null;
+      if(row.request_fingerprint!==input.requestFingerprint)throw new DomainError({code:ErrorCode.Conflict,message:"Parent Create idempotency key was reused for another request",category:"conflict",httpStatus:409});
+      return JSON.parse(row.result_json) as StandaloneParentCreateResult;
+    };
+    const previous=await replay();
+    if(previous)return previous;
+    const displayName=parentDisplayName(input.displayName);
+    if(!displayName||!Array.isArray(input.contacts)||input.contacts.length===0||input.contacts.length>5){
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"Parent Create requires a name and 1–5 contacts",category:"validation",httpStatus:400});
+    }
+    const at=this.clock().toISOString(),parentUserId=createCanonicalId<"parent_user">(this.clock().valueOf());
+    const contactStatements=(input.contacts as readonly ParentContactInput[]).map(contact=>this.contactInsertStatements(context,parentUserId,{...contact,verified:false},at));
+    const result:StandaloneParentCreateResult={parentUserId,version:1,createdContactIdentifierIds:contactStatements.map(c=>c.id),directoryVisibility:"UNLINKED_NOT_LISTED"};
+    const statements:D1PreparedStatement[]=[
+      this.db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(parentUserId,displayName,at,at),
+      new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",parentUserId,{source:"BO_STANDALONE_PARENT_CREATE",initiatedForCenterId:input.initiatedForCenterId},at)),
+      ...contactStatements.flatMap(contact=>contact.statements),
+      this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)")
+        .bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,parentUserId,JSON.stringify(result),at),
+    ];
+    try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){
+      const raced=await replay();
+      if(raced)return raced;
+      mapIdentityError(error);
+    }
+    const parent=await this.get(parentUserId);
+    if(!parent||parent.status!=="ACTIVE"||parent.version!==1){
+      throw new DomainError({code:ErrorCode.Conflict,message:"Parent Create readback was incomplete",category:"conflict",httpStatus:409});
+    }
+    return result;
+  }
   async get(id:ParentUserId):Promise<ParentUser|null>{const row=await this.db.prepare(`SELECT * FROM parent_users WHERE id=?`).bind(id).first<ParentRow>();return row?mapParent(row):null;}
   async create(context:RequestContext,input:{displayName?:string|null;contacts?:readonly ParentContactInput[]}):Promise<ParentUser>{const id=createCanonicalId<"parent_user">(this.clock().valueOf()),at=this.clock().toISOString(),displayName=parentDisplayName(input.displayName),statements:D1PreparedStatement[]=[this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(id,displayName,at,at),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",id,{},at))];for(const contact of input.contacts??[])statements.push(...this.contactInsertStatements(context,id,contact,at).statements);try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){mapIdentityError(error);}return(await this.get(id))!;}
   async update(context:RequestContext,id:ParentUserId,input:{displayName?:string|null;status:ParentUserStatus;expectedVersion:number}):Promise<ParentUser>{const current=await this.get(id);if(!current)identityNotFound("Parent User");if(current.version!==input.expectedVersion)identityStale("Parent User");const displayName=parentDisplayName(input.displayName),at=this.clock().toISOString(),event=identityAudit(context,"identity.parent_user_updated","parent_user",id,{beforeStatus:current.status,afterStatus:input.status},at);try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE parent_users SET display_name=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,input.status,at,id,input.expectedVersion),conditionalIdentityAudit(this.db,event,`EXISTS(SELECT 1 FROM parent_users WHERE id=? AND version=?)`,[id,input.expectedVersion+1])]);}catch(error){mapIdentityError(error);}const updated=await this.get(id);if(!updated||updated.version!==input.expectedVersion+1)identityStale("Parent User");return updated;}

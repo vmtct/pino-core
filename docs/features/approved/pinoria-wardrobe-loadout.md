@@ -52,6 +52,12 @@ request fingerprint (including Center in transport). Selection preserves all slo
 S4 revoke composes ClearSet before Self/ownership transition in the same batch,
 retains the SQL fail-closed guard and reports clearedSet plus resulting base READY.
 GET derives visible READY from the frozen Set composition, or base when cleared.
+The same authorized GET also returns `eligibleSets` read-only: only current
+published Set revisions whose complete concrete members are ACTIVE owned by
+this Self, sorted by display name and ID. Each option exposes Set ID/name,
+published membership revision and member count; no media URLs, implicit grants,
+or separate unverified catalog endpoint. ApplySet still rechecks eligibility
+transactionally, and the list may become stale before the command.
 0169 is unchanged and remains not applied to shared Staging by this work.
 
 **Starter remains unavailable** (`starterAvailable: false`; no Starter route).

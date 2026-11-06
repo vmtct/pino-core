@@ -3,6 +3,7 @@ import {dispatchFounderStaffRate} from "./founder-staff-rate";
 import {dispatchFounderMission} from "../ho/learning-mission-transport";
 import {dispatchFounderSpecialtyV2} from "../ho/specialty-v2-founder-transport";
 import {dispatchFounderBill} from "../ho/billing-transport";
+import {dispatchFounderStaffCenterRegistrationLink} from "../ho/staff-center-registration-link-transport";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
 import { FounderWishReleasePhaseService, type WishReleaseRole } from "../../modules/wish/application/founder-wish-release-phase-service";
@@ -35,6 +36,8 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   try{
     const specialtyV2=await dispatchFounderSpecialtyV2(env,request,actor,context);
     if(specialtyV2)return {...specialtyV2,requestId:context.requestId};
+    const staffCenterLink=await dispatchFounderStaffCenterRegistrationLink(env,request,actor);
+    if(staffCenterLink)return {...staffCenterLink,requestId:context.requestId};
     const mission=await dispatchFounderMission(env,request,actor,context);
     if(mission)return {...mission,requestId:context.requestId};
     const bill=await dispatchFounderBill(env,request,actor,context);

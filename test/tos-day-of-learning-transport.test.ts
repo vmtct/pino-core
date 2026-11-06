@@ -19,6 +19,18 @@ describe("F1B2B private TOS day-of learning transport",()=>{
 
   it("projects a materialized roster on BOTH surfaces without receipts, audit, or materialization",async()=>{const tos=await staffUser("roster",["session.roster.view"]),bo=await boUser("roster-bo",["team.bo.access","session.roster.view"]),before=await counts();expect(await call(tos,{method:"GET",path:`sessions/${sessionId}/roster`})).toMatchObject({status:200,body:{data:{entries:[],unresolvedRegistrations:[]}}});expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:`sessions/${sessionId}/roster`},bo.principal)).toMatchObject({status:200,body:{data:{entries:[]}}});expect(await counts()).toEqual(before);const wrong=await staffUser("wrong-roster",["session.roster.view"],"CENTER",otherCenter);expect((await call(wrong,{method:"GET",path:`sessions/${sessionId}/roster`})).status).toBe(403);});
 
+  it("PAP-1581: rejects malformed Classroom Center IDs without masking unknown or foreign Centers",async()=>{
+    const operator=await staffUser("classroom-center-id-negative",["session.roster.view"],"CENTER",center);
+    const before=await counts();
+    const invalidUuid=await call(operator,{method:"GET",path:"classroom/day",body:{centerId:"00000000-0000-4000-8000-000000000001",localDate:"2026-09-01"}});
+    expect(invalidUuid).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
+    const nonexistent=await call(operator,{method:"GET",path:"classroom/day",body:{centerId:createCanonicalId<"center">(),localDate:"2026-09-01"}});
+    expect(nonexistent).toMatchObject({status:404,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
+    const foreign=await call(operator,{method:"GET",path:"classroom/day",body:{centerId:otherCenter,localDate:"2026-09-01"}});
+    expect(foreign).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
+    expect(await counts()).toEqual(before);
+  });
+
   it("discovers bounded day Sessions for the requested Center and validates date",async()=>{const operator=await staffUser("day-sessions",["session.roster.view"],"CENTER",center),response=await call(operator,{method:"GET",path:"sessions/day",body:{centerId:center,localDate:"2026-09-01"}}),day=data<{centerId:string;localDate:string;sessions:Array<{id:string;pathProgramId:string;pathDisplayName:string;runningClassId:string|null;operationalName:string|null;learningSpaceId:string|null;learningSpaceDisplayName:string|null;scheduledStartsLocal:string;scheduledEndsLocal:string;status:string}>}>(response);expect(response.status).toBe(200);expect(day.centerId).toBe(center);expect(day.localDate).toBe("2026-09-01");expect(day.sessions).toEqual([{id:sessionId,pathProgramId:pathId,pathDisplayName:"TOS Path",runningClassId:null,operationalName:null,learningSpaceId:null,learningSpaceDisplayName:null,localDate:"2026-09-01",scheduledStartsLocal:"2026-09-01T09:00",scheduledEndsLocal:"2026-09-01T10:00",status:"SCHEDULED",primarySyllabusId:null}]);expect((await call(operator,{method:"GET",path:"sessions/day",body:{centerId:otherCenter,localDate:"2026-09-01"}})).status).toBe(403);expect((await call(operator,{method:"GET",path:"sessions/day",body:{centerId:center,localDate:"bad"}})).status).toBe(400);});
 
   it("lists only authorized BO Sessions without cross-scope starvation",async()=>{
