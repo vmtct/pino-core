@@ -1,3 +1,4 @@
+import { dispatchPinoriaSelfSetTransport } from "./pinoria-self-set-transport";
 import { createRequestContext } from "../../app/request-context";
 import { PublicBoViewsService } from "../../modules/bo-shared-views/application/public-view-service";
 import { publicViewModulePolicy } from "../../modules/bo-shared-views/domain/public-view-policy";
@@ -189,6 +190,8 @@ async function executeBoWithPrincipal(
     if(walkin)return{status:walkin.status,body:walkin.body,requestId:context.requestId};
     const selfItemCommand=await dispatchPinoriaSelfItemCommandTransport(env,context,access,principal,request);
     if(selfItemCommand)return{status:selfItemCommand.status,body:selfItemCommand.body,requestId:context.requestId};
+    const selfSet=await dispatchPinoriaSelfSetTransport(env,context,access,principal,request);
+    if(selfSet)return{status:selfSet.status,body:selfSet.body,requestId:context.requestId};
     const selfLoadout=await dispatchPinoriaSelfLoadoutTransport(env,context,access,principal,request);
     if(selfLoadout)return{status:selfLoadout.status,body:selfLoadout.body,requestId:context.requestId};
     const selfItems=await dispatchPinoriaSelfItemReadTransport(env,access,principal,request);

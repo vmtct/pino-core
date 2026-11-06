@@ -1,3 +1,4 @@
+import { PinoriaSelfSetService } from "./pinoria-self-set-service";
 // PAP-1299 / PAP-1097 S4. Canonical SelfId+ItemId, never legacy StudentProfile/Variant.
 import type { RequestContext } from "../../../app/request-context";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
@@ -15,7 +16,7 @@ type ActorId=CanonicalId<"access_user">;
 type Mode="GRANT"|"REVOKE";
 type Owner={status:"ACTIVE"|"REVOKED";revision:number};
 type Receipt={self_id:string;actor_user_id:string;request_fingerprint:string;result_json:string};
-type CommandResult={selfId:string;itemId:string;status:"ACTIVE"|"REVOKED";revision:number;selfVersion:number;loadoutVersion?:number;unequippedSlots?:string[]};
+type CommandResult={selfId:string;itemId:string;status:"ACTIVE"|"REVOKED";revision:number;selfVersion:number;loadoutVersion?:number;unequippedSlots?:string[];clearedSet?:boolean;ready?:boolean};
 export type SelfItemCommandInput={
   context:RequestContext; actorId:ActorId; centerId:CenterId; selfId:SelfId;
   itemId:ItemId; mode:Mode; expectedSelfVersion:number; reason:string;
@@ -56,6 +57,13 @@ export class PinoriaSelfItemOwnershipCommandService {
 
     }
 
+    const setService = new PinoriaSelfSetService(this.db, this.clock);
+    const setState = mode === "REVOKE" ? await setService.state(selfId) : null;
+    const snapshottedMembers: unknown = setState?.set_item_id ? JSON.parse(setState.members_json) as unknown : null;
+    const memberInActiveSet = Array.isArray(snapshottedMembers) && snapshottedMembers.some((member: unknown) =>
+      member !== null && typeof member === "object" && "itemId" in member && member.itemId === itemId);
+    const clearSet = setState?.set_item_id && memberInActiveSet
+      ? await setService.prepare({ ...input, expectedVersion: setState.version, mode: "CLEAR_SET" }) : null;
     const equippedSlot=mode==="REVOKE"
       ?await this.db.prepare("SELECT slot,loadout_version FROM pinoria_self_loadout_slots WHERE self_id=? AND item_id=?")
         .bind(selfId,itemId).first<{slot:string;loadout_version:number}>()
@@ -64,7 +72,7 @@ export class PinoriaSelfItemOwnershipCommandService {
       ?await this.db.prepare("SELECT version FROM pinoria_self_loadouts WHERE self_id=?").bind(selfId).first<{version:number}>()
       :null;
     if(equippedSlot&&!loadoutHeader)conflict("Equipped Item has no canonical Self Loadout header");
-    const loadoutBefore=equippedSlot
+    const loadoutBefore=(equippedSlot||clearSet)
       ?(await this.db.prepare("SELECT slot,item_id FROM pinoria_self_loadout_slots WHERE self_id=? ORDER BY slot")
         .bind(selfId).all<{slot:string;item_id:string}>()).results
       :[];
@@ -73,7 +81,7 @@ export class PinoriaSelfItemOwnershipCommandService {
 
     const revision=(owner?.revision??0)+1,selfVersion=expected+1;
     const status:CommandResult["status"]=mode==="GRANT"?"ACTIVE":"REVOKED";
-    const result:CommandResult={selfId,itemId,status,revision,selfVersion,...(nextLoadoutVersion!==null?{loadoutVersion:nextLoadoutVersion,unequippedSlots:[equippedSlot!.slot]}:{})};
+    const result:CommandResult={selfId,itemId,status,revision,selfVersion,...(clearSet?{clearedSet:true,ready:["HAIR","FACE","OUTFIT"].every(slot=>loadoutAfter.some(row=>row.slot===slot))}:{}),...(nextLoadoutVersion!==null?{loadoutVersion:nextLoadoutVersion,unequippedSlots:[equippedSlot!.slot]}:{})};
     const at=this.clock().toISOString(),receiptId=createCanonicalId<"pinoria_self_item_receipt">();
     // The receipt is the exact-request CAS admission token. Its NOT NULL
     // self_id guard aborts the entire D1 batch when Self version has drifted.
@@ -145,7 +153,7 @@ export class PinoriaSelfItemOwnershipCommandService {
     }
     try{
       // Ownership revoke, Loadout CAS+slot removal, both event streams and audit are one D1 batch.
-      await this.db.batch([receipt,selfCas,...loadoutBeforeOwner,ownerWrite,event,audit,...loadoutAfterOwner]);
+      await this.db.batch([...(clearSet?.statements ?? []),receipt,selfCas,...loadoutBeforeOwner,ownerWrite,event,audit,...loadoutAfterOwner]);
       return result;
     }catch(error){
       const message=String(error);
