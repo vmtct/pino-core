@@ -822,3 +822,40 @@ test("PAP-1477 does not admit an unrelated destructive migration after Bills pai
   assert.throws(() => run(rogue, [bill0165]), /requires explicit migration admission/);
   assert.throws(() => run(rogue, [bill0165, bill0166, bill0167]), /requires explicit migration admission/);
 });
+
+// PAP-1499 / PAP-1578: exact-byte greenfield 0169 Staging admission.
+// Prior 0168 must be in the actual ledger; other structural SQL stays denied.
+const selfSet0169 = "0169_pinoria_self_active_set_overlay.sql";
+const selfSet0168 = "0168_workforce_staff_center_registration.sql";
+const selfSet0169Sql = readFileSync(new URL("../migrations/" + selfSet0169, import.meta.url), "utf8");
+const selfSet0168Prior = {[selfSet0168]: "CREATE TABLE predecessor_0168(id TEXT);"};
+const selfSet0169Sources = {...selfSet0168Prior, [selfSet0169]: selfSet0169Sql};
+
+test("PAP-1499 exact 0169 source hash is immutable", () => {
+  assert.equal(createHash("sha256").update(selfSet0169Sql).digest("hex"),
+    "434810f549e6993a9adcabd18e2f4f6dca638d930f0f860ee866527e24a6d025");
+});
+test("PAP-1499 admits only exact 0169 after ACTUAL 0168 Staging ledger", () => {
+  const before = run(selfSet0169Sources, [selfSet0168]);
+  assert.equal(before.result, "PASS");
+  assert.deepEqual(before.pending, [selfSet0169]);
+  assert.throws(() => run(selfSet0169Sources, [selfSet0168], "after"), /not all migrations applied/);
+  assert.equal(run(selfSet0169Sources, [selfSet0168, selfSet0169], "after").result, "PASS");
+});
+test("PAP-1499 denies any 0169 SQL byte drift or rename", () => {
+  assert.throws(() => run({...selfSet0168Prior, [selfSet0169]: selfSet0169Sql + "\n-- unauthorized drift"}, [selfSet0168]),
+    /requires explicit migration admission/);
+  assert.throws(() => run({...selfSet0168Prior, "0169_renamed.sql": selfSet0169Sql}, [selfSet0168]),
+    /requires explicit migration admission/);
+});
+test("PAP-1499 denies 0169 without immediately applied 0168", () => {
+  const wrong={"0167_bill_draft_issue_price_authority.sql":"CREATE TABLE predecessor_0167(id TEXT);",
+    [selfSet0169]:selfSet0169Sql};
+  assert.throws(() => run(wrong, ["0167_bill_draft_issue_price_authority.sql"]),
+    /requires explicit migration admission/);
+});
+test("PAP-1499 admission never permits a later unrelated structural operation", () => {
+  const unauthorized={...selfSet0169Sources, "0170_unrelated.sql":"PRAGMA foreign_keys=OFF; DROP TABLE access_users;"};
+  assert.throws(() => run(unauthorized, [selfSet0168]), /requires explicit migration admission/);
+  assert.throws(() => run(unauthorized, [selfSet0168, selfSet0169]), /requires explicit migration admission/);
+});
