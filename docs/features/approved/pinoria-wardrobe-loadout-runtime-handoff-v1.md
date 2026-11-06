@@ -9,6 +9,39 @@ canonical_repo: pino-core
 parent_spec: docs/features/approved/pinoria-wardrobe-loadout.md
 ---
 
+## Current S6 handoff ? PAP-1484 / PAP-1499 / Epic PAP-1097
+
+For canonical greenfield Self + Item, the [current S2/S4/S5/S6 authority and
+F1?F7 review](./pinoria-wardrobe-loadout.md#current-s2s4s5s6-authority--pap-1484--pap-1097-2026-11-05)
+supersedes conflicting F0-only stop conditions and Variant/WEBM/derived-completion
+wording below. It records the latest Founder contract and explicitly approved
+migration + test fallback. The feature remains PARTIAL / IMPLEMENTING.
+
+0169 provides only separate active SET persistence, canonical ordered member
+snapshots, independent Set CAS + expected Self version, immutable receipts/history,
+matching audit and a fail-closed member-revoke guard. Existing eight base slots
+and ownership remain authoritative. No applied SQL migration is modified.
+
+PAP-1484 implements ApplySet/ClearSet/read, complete missing-owned errors,
+application replay and atomic S4 revoke-clear-slot composition. Registered BO
+GET `pinoria/selfs/:selfId/set` and POST `.../set/apply|clear` use canonical
+loadout view/manage permissions, BO entitlement and explicit Center proof.
+The private worker already delegates to bo-transport, which now dispatches these
+routes. GET additionally emits `eligibleSets` derived only from fully owned,
+published and current Set revisions (Set ID, display name, membership revision,
+member count; no R2 media URLs or automatic grants). Normal ApplySet rechecks
+eligibility in the transaction. Node24 SQLite tests exercise real service/transport,
+Center denial, eligible-list invalidation and rollback.
+Starter atomic grant+activate is NOT_IMPLEMENTED: GET returns
+`starterAvailable: false`, and no Starter command is exposed. See parent spec
+for the single-Self-CAS/multi-member S4 receipt composition blocker.
+
+Before enabling runtime, finish atomic Starter, authenticated worker E2E and Starter races,
+and run authorized populated clone rehearsal plus repository-required checks.
+No push, merge, deploy, shared Staging SQL or Production mutation is authorized
+by this local change. Remaining historical packets below govern only their
+nonconflicting scope; they cannot restore legacy authority for canonical Self.
+
 # PNR-WARD Runtime Handoff v2
 
 ## Delivery packets
