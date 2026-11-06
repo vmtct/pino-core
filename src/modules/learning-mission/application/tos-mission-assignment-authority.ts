@@ -13,9 +13,22 @@ export type AssignmentClassroomProjector=Pick<SessionFreeClassroomTodayService,'
 type AssignmentAuthorization={operation:'READ'|'MUTATE'}|{operation:'CREATE';missionId:string};
 const deny=(message:string):never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,
  message,category:'forbidden',httpStatus:403});};
-interface MissionEligibility {
+export interface MissionAssignmentDefinitionEvidence {
  status:string;reconciliation_status:string;path_program_id:string|null;
  prerequisite_mission_id:string|null;prerequisite_code_snapshot:string|null;
+}
+export type MissionAssignmentDefinitionBlockReason =
+ 'MISSION_INELIGIBLE'|'PREREQUISITE_PROOF_UNAVAILABLE'|null;
+
+/** PAP-1529: definition-level CREATE admission, not an ACL/roster/duplicate-active grant. */
+export function missionAssignmentDefinitionReadiness(
+ mission:MissionAssignmentDefinitionEvidence|null,pathId:string,
+):{allowed:boolean;reason:MissionAssignmentDefinitionBlockReason}{
+ if(!mission||mission.status!=='ACTIVE'||mission.reconciliation_status!=='READY'||mission.path_program_id!==pathId)
+  return {allowed:false,reason:'MISSION_INELIGIBLE'};
+ if(mission.prerequisite_mission_id||mission.prerequisite_code_snapshot)
+  return {allowed:false,reason:'PREREQUISITE_PROOF_UNAVAILABLE'};
+ return {allowed:true,reason:null};
 }
 
 /** PAP-1487 / PAP-1188: server evidence only, independent of catalog read projections. */
@@ -50,11 +63,12 @@ export class TosMissionAssignmentAuthority {
   // Existing assignments retain their lifecycle independently of catalog eligibility.
   if(options.operation!=='CREATE')return;
   const mission=await this.db.prepare('SELECT status,reconciliation_status,path_program_id,prerequisite_mission_id,prerequisite_code_snapshot FROM learning_missions WHERE id=?')
-   .bind(options.missionId).first<MissionEligibility>();
-  if(!mission||mission.status!=='ACTIVE'||mission.reconciliation_status!=='READY'||mission.path_program_id!==pathId)
-   return deny('MISSION_ASSIGNMENT_MISSION_INELIGIBLE');
-  // The Diary result reader is not an approved Assignment prerequisite proof source.
-  if(mission.prerequisite_mission_id||mission.prerequisite_code_snapshot)
+   .bind(options.missionId).first<MissionAssignmentDefinitionEvidence>();
+  // Shared with TOS eligible choice metadata; the actual writer still independently
+  // checks actor, Center, occurrence, roster, scope, CAS and replay.
+  const readiness=missionAssignmentDefinitionReadiness(mission,pathId);
+  if(readiness.reason==='MISSION_INELIGIBLE')return deny('MISSION_ASSIGNMENT_MISSION_INELIGIBLE');
+  if(readiness.reason==='PREREQUISITE_PROOF_UNAVAILABLE')
    deny('MISSION_ASSIGNMENT_PREREQUISITE_PROOF_UNAVAILABLE');
  }
 }
