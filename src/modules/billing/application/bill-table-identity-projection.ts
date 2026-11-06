@@ -4,7 +4,7 @@
 // Financial scope authorization and HTTP-level authentication belong to the
 // calling BO transport. Never derive parent/student names from opaque IDs.
 import type {CanonicalId} from "../../../platform/ids/canonical-id";
-import {BillTableReadService} from "./bill-table-read-service";
+import type {BillTableReadService} from "./bill-table-read-service";
 import {BillCenterIdentityGrantReader} from "./bill-center-identity-grant";
 
 type Page=Awaited<ReturnType<BillTableReadService["page"]>>;
