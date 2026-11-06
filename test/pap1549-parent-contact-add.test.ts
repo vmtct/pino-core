@@ -1,5 +1,7 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
+import { GuardianRelationshipService } from "../src/modules/identity/application/guardian-relationship-service";
 import { createRequestContext } from "../src/app/request-context";
 import { ParentContactCommandService } from "../src/modules/identity/application/parent-contact-command-service";
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
@@ -11,6 +13,12 @@ const fixedClock = () => new Date("2026-11-06T12:00:00.000Z");
 const parentService = new ParentUserService(db, fixedClock);
 const commands = new ParentContactCommandService(db, fixedClock);
 const centerId = createCanonicalId<"center">();
+beforeAll(async () => {
+  await db.prepare(
+    "INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) " +
+    "VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)"
+  ).bind(centerId,"pap1549-add-"+centerId.slice(-6),"PAP1549 Contact Add","2026-11-06T00:00:00.000Z","2026-11-06T00:00:00.000Z").run();
+});
 
 async function parent(suffix: string) {
   const result = await parentService.createStandalone(context(),{
@@ -20,11 +28,23 @@ async function parent(suffix: string) {
     idempotencyKeyHash:suffix.padEnd(64,"a"),
     requestFingerprint:suffix.padEnd(64,"b"),
   });
+  const student = await new StudentProfileService(db).create(context(), {
+    displayName:"PAP1549 Add Student "+suffix,birthYear:2018,birthMonth:6,birthDay:null,birthPrecision:"YEAR_MONTH",
+  });
+  await new GuardianRelationshipService(db).create(context(), {
+    studentId:student.id,parentUserId:result.parentUserId,relationshipType:"PARENT",
+    isPrimaryGuardian:true,effectiveFrom:"2026-11-06T00:00:00.000Z",
+  });
+  await db.prepare(
+    "INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) " +
+    "VALUES(?,?,'FOUNDER_LEGACY',?,?)"
+  ).bind(student.id,centerId,"PAP1549 Add fixture","2026-11-06T00:00:00.000Z").run();
   return result.parentUserId;
 }
 function command(parentUserId: Awaited<ReturnType<typeof parent>>, suffix: string, expectedParentVersion: number) {
   return {
     parentUserId,
+    selectedCenterId:centerId,
     expectedParentVersion,
     identifierType:"EMAIL" as const,
     value:"pap1549-added-"+suffix+"@example.invalid",

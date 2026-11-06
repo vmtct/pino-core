@@ -1,6 +1,9 @@
 import type { RequestContext } from "../../../app/request-context";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
+import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import { ParentContactCenterEligibilityService } from "./parent-contact-center-eligibility-service";
+import { currentParentCenterSql } from "./parent-contact-atomic-center-guard";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { ParentContactIdentifierId, ParentUserId } from "../domain/parent-user";
@@ -9,6 +12,7 @@ import { conditionalIdentityAudit, identityAudit, identityNotFound, identityStal
 /** PAP-1549: fail-closed internal Retire primitive; no BO/PII transport and no new grants. */
 export interface ParentContactRetireCommand {
   parentUserId: ParentUserId;
+  selectedCenterId: CanonicalId<"center">;
   contactIdentifierId: ParentContactIdentifierId;
   expectedParentVersion: number;
   idempotencyKeyHash: string;
@@ -16,6 +20,7 @@ export interface ParentContactRetireCommand {
 }
 export interface ParentContactRetireReceipt {
   parentUserId: ParentUserId;
+  selectedCenterId: CanonicalId<"center">;
   contactIdentifierId: ParentContactIdentifierId;
   parentVersion: number;
   retiredAt: string;
@@ -45,7 +50,7 @@ export class ParentContactRetireCommandService {
     if (!row) return null;
     if (row.request_fingerprint !== input.requestFingerprint) conflict("Retire replay key was used for another request");
     const receipt = JSON.parse(row.result_json) as ParentContactRetireReceipt;
-    if (receipt.parentUserId !== input.parentUserId ||
+    if (receipt.selectedCenterId !== input.selectedCenterId || receipt.parentUserId !== input.parentUserId ||
         receipt.contactIdentifierId !== input.contactIdentifierId ||
         receipt.parentVersion !== input.expectedParentVersion + 1) conflict("Retire replay scope changed");
     return receipt;
@@ -54,9 +59,14 @@ export class ParentContactRetireCommandService {
   async retire(context: RequestContext, input: ParentContactRetireCommand): Promise<ParentContactRetireReceipt> {
     if (!Number.isSafeInteger(input.expectedParentVersion) || input.expectedParentVersion < 1 ||
         !/^[a-f0-9]{64}$/.test(input.idempotencyKeyHash) ||
-        !/^[a-f0-9]{64}$/.test(input.requestFingerprint)) invalid();
+        !/^[a-f0-9]{64}$/.test(input.requestFingerprint) || !input.selectedCenterId) invalid();
     const previous = await this.replay(input);
     if (previous) return previous;
+    const now = this.clock();
+    await new ParentContactCenterEligibilityService(this.db).requireVisibleCurrentParent({
+      parentUserId: input.parentUserId, centerId: input.selectedCenterId, now: now.toISOString(),
+    });
+    const scope = currentParentCenterSql(input.parentUserId, input.selectedCenterId, now);
     const parent = await this.db.prepare("SELECT version,status FROM parent_users WHERE id=?")
       .bind(input.parentUserId).first<{version:number;status:string}>();
     if (!parent) identityNotFound("Parent User");
@@ -71,9 +81,10 @@ export class ParentContactRetireCommandService {
     ).bind(input.parentUserId,input.contactIdentifierId).first<{count:number}>();
     if (!eligible?.count) conflict("Cannot retire the last verified alternative contact");
 
-    const at = this.clock().toISOString();
+    const at = now.toISOString();
     const receipt: ParentContactRetireReceipt = {
-      parentUserId:input.parentUserId,contactIdentifierId:input.contactIdentifierId,
+      parentUserId:input.parentUserId,selectedCenterId:input.selectedCenterId,
+      contactIdentifierId:input.contactIdentifierId,
       parentVersion:input.expectedParentVersion+1,retiredAt:at
     };
     const receiptId = createCanonicalId<"command_receipt">();
@@ -81,12 +92,13 @@ export class ParentContactRetireCommandService {
       "JOIN parent_contact_identifiers c ON c.parent_user_id=p.id " +
       "WHERE p.id=? AND p.status='ACTIVE' AND p.version=? AND c.id=? AND c.retired_at IS NULL " +
       "AND EXISTS(SELECT 1 FROM parent_contact_identifiers alt WHERE alt.parent_user_id=p.id " +
-      "AND alt.id<>c.id AND alt.retired_at IS NULL AND alt.verified_at IS NOT NULL))";
+      "AND alt.id<>c.id AND alt.retired_at IS NULL AND alt.verified_at IS NOT NULL) " +
+      "AND " + scope.sql + ")";
     const statements: D1PreparedStatement[] = [
       this.db.prepare(
         "INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) " +
         "SELECT ?,CASE WHEN "+guard+" THEN ? ELSE '' END,?,?,?,?,?"
-      ).bind(receiptId,input.parentUserId,input.expectedParentVersion,input.contactIdentifierId,
+      ).bind(receiptId,input.parentUserId,input.expectedParentVersion,input.contactIdentifierId,...scope.binds,
         SCOPE,input.idempotencyKeyHash,input.requestFingerprint,input.contactIdentifierId,JSON.stringify(receipt),at),
       this.db.prepare(
         "UPDATE parent_contact_identifiers SET retired_at=?,is_primary=0 WHERE id=? AND parent_user_id=? AND retired_at IS NULL " +

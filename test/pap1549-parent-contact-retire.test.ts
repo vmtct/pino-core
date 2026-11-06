@@ -1,5 +1,7 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
+import { GuardianRelationshipService } from "../src/modules/identity/application/guardian-relationship-service";
 import { createRequestContext } from "../src/app/request-context";
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
 import { ParentContactCommandService } from "../src/modules/identity/application/parent-contact-command-service";
@@ -13,19 +15,38 @@ const parents = new ParentUserService(db,clock);
 const adds = new ParentContactCommandService(db,clock);
 const retires = new ParentContactRetireCommandService(db,clock);
 const center = createCanonicalId<"center">();
+beforeAll(async () => {
+  await db.prepare(
+    "INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) " +
+    "VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)"
+  ).bind(center,"pap1549-retire-"+center.slice(-6),"PAP1549 Contact Retire","2026-11-06T00:00:00.000Z","2026-11-06T00:00:00.000Z").run();
+});
 
 async function parent(suffix:string){
-  return parents.createStandalone(context(),{
+  const result = await parents.createStandalone(context(),{
     displayName:"PAP-1549 Retire "+suffix,
     contacts:[{identifierType:"EMAIL",value:"pap1549-retire-main-"+suffix+"@example.invalid",isPrimary:true}],
     initiatedForCenterId:center,
     idempotencyKeyHash:suffix.padEnd(64,"1"),
     requestFingerprint:suffix.padEnd(64,"2"),
   });
+  const student = await new StudentProfileService(db).create(context(),{
+    displayName:"PAP1549 Retire Student "+suffix,
+    birthYear:2018,birthMonth:6,birthDay:null,birthPrecision:"YEAR_MONTH",
+  });
+  await new GuardianRelationshipService(db).create(context(),{
+    studentId:student.id,parentUserId:result.parentUserId,relationshipType:"PARENT",
+    isPrimaryGuardian:true,effectiveFrom:"2026-11-06T00:00:00.000Z",
+  });
+  await db.prepare(
+    "INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) " +
+    "VALUES(?,?,'FOUNDER_LEGACY',?,?)"
+  ).bind(student.id,center,"PAP1549 Retire fixture","2026-11-06T00:00:00.000Z").run();
+  return result;
 }
 async function alternative(parentUserId: Awaited<ReturnType<typeof parent>>["parentUserId"],suffix:string){
   const result=await adds.add(context(),{
-    parentUserId,expectedParentVersion:1,
+    parentUserId,selectedCenterId:center,expectedParentVersion:1,
     identifierType:"EMAIL",value:"pap1549-retire-alt-"+suffix+"@example.invalid",isPrimary:false,
     idempotencyKeyHash:suffix.padEnd(64,"3"),requestFingerprint:suffix.padEnd(64,"4"),
   });
@@ -33,7 +54,7 @@ async function alternative(parentUserId: Awaited<ReturnType<typeof parent>>["par
 }
 function command(parentUserId:Awaited<ReturnType<typeof parent>>["parentUserId"],contactIdentifierId: Awaited<ReturnType<typeof alternative>>,suffix:string,version:number) {
   return {
-    parentUserId,contactIdentifierId,expectedParentVersion:version,
+    parentUserId,selectedCenterId:center,contactIdentifierId,expectedParentVersion:version,
     idempotencyKeyHash:suffix.padEnd(64,"5"),requestFingerprint:suffix.padEnd(64,"6")
   };
 }
@@ -79,7 +100,7 @@ describe("PAP-1549 / SCH-PARENTS-GUARDIANS — safe internal Retire Contact",()=
       "2026-11-06T13:00:00.000Z").run();
     const input=command(p.parentUserId,p.createdContactIdentifierIds[0]!,"01",2);
     const r=await retires.retire(context(),input);
-    expect(r).toEqual({parentUserId:p.parentUserId,contactIdentifierId:p.createdContactIdentifierIds[0],parentVersion:3,retiredAt:clock().toISOString()});
+    expect(r).toEqual({parentUserId:p.parentUserId,selectedCenterId:center,contactIdentifierId:p.createdContactIdentifierIds[0],parentVersion:3,retiredAt:clock().toISOString()});
     expect((await parents.get(p.parentUserId))?.version).toBe(3);
     const c=await db.prepare("SELECT retired_at,is_primary FROM parent_contact_identifiers WHERE id=?")
       .bind(r.contactIdentifierId).first<{retired_at:string|null;is_primary:number}>();
