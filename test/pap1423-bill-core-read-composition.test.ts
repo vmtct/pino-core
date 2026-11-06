@@ -1,13 +1,14 @@
 // PAP-1423 / PAP-1362 / PLT-BILL-HO: integration protection for shared HO route.
 // Both independent Core feature branches used to modify the same transport file.
 // This regression locks the composed read behavior; it never authorizes PII.
+/// <reference types="vite/client" />
 import {describe,expect,it} from "vitest";
-import {readFileSync} from "node:fs";
-
-const ho=readFileSync("src/transport/ho/billing-transport.ts","utf8");
-const bo=readFileSync("src/transport/bo/billing-transport.ts","utf8");
-const registry=readFileSync("src/modules/access-control/domain/permission-registry.ts","utf8");
-const access=readFileSync("src/modules/access-control/infrastructure/d1/access-repository.ts","utf8");
+// The Cloudflare Vitest pool runs inside /bundle without checkout files.
+// Vite raw imports embed source at transform time for this structural contract test.
+import ho from "../src/transport/ho/billing-transport.ts?raw";
+import bo from "../src/transport/bo/billing-transport.ts?raw";
+import registry from "../src/modules/access-control/domain/permission-registry.ts?raw";
+import access from "../src/modules/access-control/infrastructure/d1/access-repository.ts?raw";
 
 describe("PAP-1423 merged Bills Core read contract",()=>{
  it("HO list and detail preserve financial read, guarded subject names, and verified Center",()=>{
