@@ -49,7 +49,7 @@ export function parseTvRemoteTypeSwitch(value: unknown): TvRemoteTypeSwitch | nu
   const row=value as Record<string,unknown>;
   if (Object.keys(row).sort().join(",")!==commandFields || row.version!==1) return null;
   for (const k of ["centerId","targetDeviceId","expectedSessionId","nextDisplayId"] as const) {
-    if (typeof row[k]!=="string" || !isCanonicalId(row[k] as string)) return null;
+    if (typeof row[k]!=="string" || !isCanonicalId(row[k])) return null;
   }
   if (typeof row.expectedRevision!=="number" ||
       !Number.isSafeInteger(row.expectedRevision) || row.expectedRevision<0) return null;
