@@ -9,12 +9,15 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import type {RequestContext} from "../../app/request-context";
+import {missionAssignmentDefinitionReadiness,type MissionAssignmentDefinitionEvidence} from "../../modules/learning-mission/application/tos-mission-assignment-authority";
 
 type Projector=Pick<SessionFreeClassroomTodayService,"projectDay">;
 type Input={centerId:string;runningClassId:string;studentId:string;localDate:string;teachingContextKey:string;limit:number;offset:number};
 function deny():never {throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"No authorized TOS Mission choices",category:"forbidden",httpStatus:403})}
 const invalid=(message:string):never=>{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400})};
-interface MissionRow {id:string;code:string;name:string;level:number;assignment_id:string|null}
+interface MissionRow extends MissionAssignmentDefinitionEvidence {
+ id:string;code:string;name:string;level:number;assignment_id:string|null;
+}
 export async function projectTosEligibleMissions(
  db:D1Database,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,
  proof:StaffMemberAccessProof|null,input:Input,
@@ -43,7 +46,8 @@ export async function projectTosEligibleMissions(
  if(!occurrence.roster.some(member=>member.studentProfileId===studentId&&member.status==="CANDIDATE"))deny();
  const pathId=occurrence.occurrence.pathProgramId;
  await access.authorize(principal,"session.roster.view",{centerId,pathId,runningClassId});
- const sql="SELECT m.id,m.code,m.name,m.level,("+
+ const sql="SELECT m.id,m.code,m.name,m.level,m.status,m.reconciliation_status,m.path_program_id,"+
+   "m.prerequisite_mission_id,m.prerequisite_code_snapshot,("+
    "SELECT a.id FROM student_mission_assignments a WHERE a.mission_id=m.id AND a.center_id=? "+
    "AND a.student_profile_id=? AND a.status='ASSIGNED' AND (a.context_key=? OR a.context_key='') "+
    "ORDER BY CASE WHEN a.context_key=? THEN 0 ELSE 1 END,a.id LIMIT 1) assignment_id "+
@@ -53,6 +57,12 @@ export async function projectTosEligibleMissions(
   pathId,pathId,input.limit+1,input.offset).all<MissionRow>();
  return {centerId,runningClassId,studentId,localDate,teachingContextKey:input.teachingContextKey,
   pathProgramId:pathId,
-  items:rows.results.slice(0,input.limit).map(m=>({missionId:m.id,code:m.code,name:m.name,level:m.level,assignmentId:m.assignment_id})),
+  // Preserve every Diary-eligible Mission and its ordering. Definition-level
+  // Assignment admission is additive metadata, not permission to execute CREATE.
+  items:rows.results.slice(0,input.limit).map(m=>{
+   const admission=missionAssignmentDefinitionReadiness(m,pathId);
+   return {missionId:m.id,code:m.code,name:m.name,level:m.level,assignmentId:m.assignment_id,
+    assignmentDefinitionEligible:admission.allowed,assignmentDefinitionBlockReason:admission.reason};
+  }),
   hasMore:rows.results.length>input.limit};
 }

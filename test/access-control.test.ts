@@ -23,6 +23,21 @@ beforeAll(async () => {
 });
 
 describe("TOS Access Control runtime", () => {
+  it("projects PAP-1506 UI platform metadata through the authorized Core catalog read", async () => {
+    const catalog = await service.listPermissionRegistry(founder, {}) as Array<{
+      key: string; surfaceApplicability: string; applicablePlatforms: string[] | null;
+    }>;
+    expect(catalog).toHaveLength(PERMISSION_REGISTRY.length);
+    expect(catalog.find((row) => row.key === "pinoria.item.manage")).toMatchObject({
+      surfaceApplicability: "BO", applicablePlatforms: ["HO"],
+    });
+    expect(catalog.find((row) => row.key === "tv.launch")).toMatchObject({
+      surfaceApplicability: "TOS", applicablePlatforms: ["TOS"],
+    });
+    expect(catalog.find((row) => row.key === "access.role.create")?.applicablePlatforms).toEqual(["HO"]);
+    expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({ surfaceApplicability: "BO", applicablePlatforms: ["HO"] });
+    expect(catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage")?.applicablePlatforms).toEqual([]);
+  });
   it("registers the approved learner-delivery permissions exactly once without staff grants",()=>{const expected={"catalog.learning.manage":{surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER","PATH"]},"delivery.schedule.manage":{surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER","PATH","RUNNING_CLASS"]},"operating_cycle.manage":{surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER"]},"session.roster.view":{surfaceApplicability:"BOTH",allowedScopes:["GLOBAL","CENTER","PATH","RUNNING_CLASS"]}} as const;for(const [key,shape] of Object.entries(expected)){expect(PERMISSION_REGISTRY.filter(item=>item.key===key)).toHaveLength(1);expect(getPermissionDefinition(key)).toMatchObject(shape);}});
 
   it("registers bounded BO-only Center-scoped WFM-DUTY exception permissions",()=>{

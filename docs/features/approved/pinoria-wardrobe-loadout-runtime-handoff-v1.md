@@ -27,7 +27,11 @@ application replay and atomic S4 revoke-clear-slot composition. Registered BO
 GET `pinoria/selfs/:selfId/set` and POST `.../set/apply|clear` use canonical
 loadout view/manage permissions, BO entitlement and explicit Center proof.
 The private worker already delegates to bo-transport, which now dispatches these
-routes. Node24 SQLite tests exercise real service/transport and rollback.
+routes. GET additionally emits `eligibleSets` derived only from fully owned,
+published and current Set revisions (Set ID, display name, membership revision,
+member count; no R2 media URLs or automatic grants). Normal ApplySet rechecks
+eligibility in the transaction. Node24 SQLite tests exercise real service/transport,
+Center denial, eligible-list invalidation and rollback.
 Starter atomic grant+activate is NOT_IMPLEMENTED: GET returns
 `starterAvailable: false`, and no Starter command is exposed. See parent spec
 for the single-Self-CAS/multi-member S4 receipt composition blocker.
