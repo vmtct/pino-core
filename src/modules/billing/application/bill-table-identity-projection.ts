@@ -15,8 +15,11 @@ interface IdentityRow {
 }
 const redacted=():Display=>({state:"REDACTED",label:null});
 function verified(label:string|null|undefined):Display{
- if(typeof label!=="string"||label.trim()!==label||!label||label.length>160||
-   /[\u0000-\u001f\u007f]/.test(label))return redacted();
+ if(typeof label!=="string"||label.trim()!==label||!label||label.length>160)return redacted();
+ for(let i=0;i<label.length;i++){
+   const code=label.charCodeAt(i);
+   if(code<32||code===127)return redacted();
+ }
  return {state:"VERIFIED",label};
 }
 
