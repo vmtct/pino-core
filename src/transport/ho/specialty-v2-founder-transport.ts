@@ -5,6 +5,7 @@ import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {SpecialtyV2CatalogReader} from '../../modules/catalog/application/specialty-v2-catalog-reader';
 import {readSpecialtyV2CanonicalPathOptions} from '../../modules/catalog/application/specialty-v2-canonical-paths';
 import {SpecialtyV2DraftWriter} from '../../modules/catalog/application/specialty-v2-draft-writer';
+import {SpecialtyV2DraftEditor} from '../../modules/catalog/application/specialty-v2-draft-editor';
 import {commandReplayEvidence} from '../command-replay-evidence';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -37,8 +38,9 @@ export async function dispatchFounderSpecialtyV2(
    externalProvider:'support',externalSubject:actor.subject,email:actor.email??'',
  };
  const method=request.method.toUpperCase();
- const permission=method==='POST'&&path==='learning/specialties'
-   ?'catalog.learning.manage':'catalog.learning.view';
+ const write=(method==='POST'&&path==='learning/specialties')||
+  (method==='PUT'&&path.startsWith('learning/specialties/'));
+ const permission=write?'catalog.learning.manage':'catalog.learning.view';
  await new AccessService(env.DB).authorize(principal,permission,{});
  if(method==='POST'&&path==='learning/specialties'){
   if(!request.body||typeof request.body!=='object'||Array.isArray(request.body))
@@ -53,6 +55,22 @@ export async function dispatchFounderSpecialtyV2(
    ...(actor.email?{email:actor.email}:{})}};
   const dto=await new SpecialtyV2DraftWriter(env.DB).createDraft(auditContext,actor.subject,body,proof);
   return {status:201,body:{data:dto}};
+ }
+ if(method==='PUT'&&path.startsWith('learning/specialties/')){
+  if(!request.body||typeof request.body!=='object'||Array.isArray(request.body))
+   throw new DomainError({code:ErrorCode.InvalidInput,
+    message:'SPECIALTY_V2_DRAFT_BODY_INVALID',category:'validation',httpStatus:400});
+  const id=path.slice('learning/specialties/'.length);
+  if(!isCanonicalId(id))throw new DomainError({code:ErrorCode.InvalidInput,
+   message:'SPECIALTY_V2_ID_INVALID',category:'validation',httpStatus:400});
+  const body=request.body as Record<string,unknown>,key=request.idempotencyKey?.trim();
+  const proof=await commandReplayEvidence({method,path,
+   idempotencyKey:key?actor.subject+':'+key:undefined,body});
+  const auditContext:RequestContext={...context,actor:{actorType:'user',
+   actorId:parseCanonicalId<'access_user'>(actor.subject),subject:actor.subject,
+   ...(actor.email?{email:actor.email}:{})}};
+  const dto=await new SpecialtyV2DraftEditor(env.DB).updateDraft(auditContext,actor.subject,id,body,proof);
+  return {status:200,body:{data:dto}};
  }
  if(method!=='GET')throw new DomainError({code:ErrorCode.MethodNotAllowed,
    message:'SPECIALTY_V2_WRITER_NOT_READY',category:'validation',httpStatus:405});

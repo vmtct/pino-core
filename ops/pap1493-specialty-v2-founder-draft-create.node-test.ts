@@ -47,8 +47,8 @@ function setup(){
  };
  const actor={actorType:'founder' as const,subject:actorId};
  const env={DB:db,APP_ENV:'development'} as unknown as Env;
- const call=(method:string,body?:unknown,key?:string,acting:unknown=actor)=>
-  executeFounderRequest(env,{method,path:'learning/specialties',
+ const call=(method:string,body?:unknown,key?:string,acting:unknown=actor,path='learning/specialties')=>
+  executeFounderRequest(env,{method,path,
    ...(body!==undefined?{body}:{}),...(key?{idempotencyKey:key}:{})},acting as typeof actor);
  const count=(table:string)=>(s.prepare('SELECT COUNT(*) n FROM '+table).get() as {n:number}).n;
  return {s,call,count,actor,actorId,pathA,pathB};
@@ -103,6 +103,53 @@ void describe('PAP-1493 / SPEC-UNLOCK — Founder DRAFT create (no publish or gr
   assert.equal(saved.status,201);
   assert.equal(x.count('learning_specialty_v2_events'),1);
   assert.equal(x.count('command_receipts'),1);
+  x.s.close();
+ });
+ void it('updates only DRAFT metadata with expectedVersion CAS, append-only audit and stable idempotent replay',async()=>{
+  const x=setup(),created=await x.call('POST',{pathProgramId:x.pathA,name:'Bút chì'},'create-edit');
+  assert.equal(created.status,201);
+  const specialtyId=(created.body as {data:{id:string}}).data.id;
+  const route='learning/specialties/'+specialtyId;
+  const change={expectedVersion:1,name:'Bút chì nâng cao',tags:['Art']};
+  const updated=await x.call('PUT',change,'edit-one',x.actor,route);
+  assert.equal(updated.status,200);
+  const dto=(updated.body as {data:{name:string;version:number;tags:string[]}}).data;
+  assert.equal(dto.name,'Bút chì nâng cao');
+  assert.equal(dto.version,2);assert.deepEqual(dto.tags,['Art']);
+  assert.equal(x.count('learning_specialties_v2'),1);
+  assert.equal(x.count('learning_specialty_v2_events'),2);
+  assert.equal(x.count('audit_events'),2);
+  assert.equal(x.count('command_receipts'),2);
+  assert.deepEqual((await x.call('PUT',change,'edit-one',x.actor,route)).body,updated.body);
+  assert.equal((await x.call('PUT',{...change,name:'Different'},'edit-one',x.actor,route)).status,409);
+  assert.equal((await x.call('PUT',change,'edit-two',x.actor,route)).status,409);
+  assert.equal((await x.call('PUT',{...change,pathProgramId:x.pathB},'invalid-path',x.actor,route)).status,400);
+  assert.equal((await x.call('PUT',{...change,status:'ACTIVE'},'publish',x.actor,route)).status,400);
+  assert.equal((await x.call('PUT',{...change,expectedVersion:2,tags:['ART','art']},'tags-duplicate',x.actor,route)).status,400);
+  assert.equal(x.count('learning_specialty_v2_events'),2);
+  const readback=await x.call('GET',undefined,undefined,x.actor,route);
+  assert.equal((readback.body as {data:{version:number}}).data.version,2);
+  x.s.prepare("UPDATE learning_specialties_v2 SET status='ACTIVE' WHERE id=?").run(specialtyId);
+  assert.equal((await x.call('PUT',{expectedVersion:2,name:'No historical rewrite'},'published-attempt',x.actor,route)).status,409);
+  assert.equal(x.count('learning_specialty_v2_events'),2);
+  x.s.exec("UPDATE access_roles SET role_key='manager'");
+  assert.equal((await x.call('PUT',{expectedVersion:2,name:'Forbidden edit'},'manager-edit',x.actor,route)).status,403);
+  assert.deepEqual(x.s.prepare('PRAGMA foreign_key_check').all(),[]);
+  x.s.close();
+ });
+ void it('fails closed with rollback when versioned UPDATE affects zero rows',async()=>{
+  const x=setup(),created=await x.call('POST',{pathProgramId:x.pathA,name:'Nhạc Film'},'new-draft');
+  const specialtyId=(created.body as {data:{id:string}}).data.id;
+  const route='learning/specialties/'+specialtyId;
+  x.s.exec("CREATE TRIGGER update_deny BEFORE UPDATE ON learning_specialties_v2 BEGIN SELECT RAISE(IGNORE); END;");
+  assert.equal((await x.call('PUT',{expectedVersion:1,name:'Nhạc Film 2'},'edit-trigger',x.actor,route)).status,409);
+  assert.equal(x.count('learning_specialty_v2_events'),1);
+  assert.equal(x.count('command_receipts'),1);
+  assert.equal(x.count('audit_events'),1);
+  x.s.exec('DROP TRIGGER update_deny');
+  assert.equal((await x.call('PUT',{expectedVersion:1,name:'Nhạc Film 2'},'edit-trigger',x.actor,route)).status,200);
+  assert.equal(x.count('learning_specialty_v2_events'),2);
+  assert.equal(x.count('command_receipts'),2);
   x.s.close();
  });
 });
