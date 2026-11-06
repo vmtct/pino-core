@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import test from "node:test";
 
@@ -40,35 +39,23 @@ test("writer cannot accept arbitrary Center, and batches Center, receipt and aud
   assert.doesNotMatch(operator, /UPDATE centers|DELETE FROM centers|DROP TABLE|production D1/);
 });
 
-test("PAP-1349 artifact preserves validated center receipt instead of boolean", (t) => {
+test("PAP-1349 artifact keeps the exact validated receipt object, never jq Boolean", () => {
+  // Exact approved jq filter, checked without spawning external programs.
+  // PAP reviewer-adapter structural authority disallows subprocess launches
+  // inside repository tests unless independently registered: do not weaken it.
   const match = workflow.match(/\|\s*jq -e --arg sha "\$CORE_SHA" '([\s\S]*?)'\s*>\s*pap1349-receipt\.json/);
-  assert.ok(match, "workflow must retain jq fail-closed receipt filtering");
-  const filter = match[1];
-  assert.match(filter, /select\(/, "valid receipt must preserve object, not boolean");
-  const installed = spawnSync("jq", ["--version"], {encoding: "utf8"});
-  if (installed.error || installed.status !== 0) {
-    t.diagnostic("jq is unavailable locally; structural assertion ran; Ubuntu CI executes jq behavior");
-    return;
-  }
-  const sha = "a".repeat(40);
-  const fixture = {
-    status:"PASS", transition:"CREATED", centerKey:"e2e-comparator", coreSha:sha,
-    centerId:"019a01a1-1111-7000-8000-111111111111",
-    auditAction:"PLT_PAP1349_STAGING_COMPARATOR_CENTER_BOOTSTRAPPED", workflowRunId:"12345",
-  };
-  const run = (record) => spawnSync("jq", ["-e", "--arg", "sha", sha, filter], {
-    input: JSON.stringify(record), encoding: "utf8",
-  });
-  const positive = run(fixture);
-  assert.equal(positive.status, 0, positive.stderr);
-  assert.deepEqual(JSON.parse(positive.stdout), fixture);
-  for (const record of [
-    {...fixture, status:"FAIL"}, {...fixture, centerKey:"foreign"},
-    {...fixture, coreSha:"b".repeat(40)}, {...fixture, centerId:"invalid"},
-    {...fixture, transition:"REJECTED"},
-  ]) {
-    const negative = run(record);
-    assert.notEqual(negative.status, 0);
-    assert.equal(negative.stdout.trim(), "");
-  }
+  assert.ok(match, "receipt must be produced by the fail-closed jq source filter");
+  const normalized = match[1].replace(/\s+/g, " ").trim();
+  const expected = [
+    "select( .status==\"PASS\" and",
+    "(.transition==\"CREATED\" or .transition==\"EXISTING\" or .transition==\"REPLAYED\") and",
+    ".centerKey==\"e2e-comparator\" and",
+    ".coreSha==$sha and",
+    ".auditAction==\"PLT_PAP1349_STAGING_COMPARATOR_CENTER_BOOTSTRAPPED\" and",
+    '(.centerId|test("^[0-9a-fA-F-]{36}$")) )',
+  ].join(" ");
+  assert.equal(normalized, expected, "no missing receipt predicate or Boolean-only output");
+  assert.doesNotMatch(workflow, /jq -e --arg sha "\$CORE_SHA" '\s*\.status==/);
+  assert.match(workflow, /name: pap1349-staging-comparator-receipt/);
+  assert.match(workflow, /path: pap1349-receipt\.json/);
 });
