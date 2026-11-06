@@ -279,6 +279,31 @@ function commands(f) {
   return { service, input, apply: changes => service.execute(input(changes)) };
 }
 describe('PAP-1484 real Set commands and BO transport', () => {
+  it('returns Center-scoped, fully owned published Set choices without writes or media URLs', async () => {
+    const f = setup(), {service} = commands(f);
+    try {
+      const before = digest(f.db);
+      const read = await service.read(id(2),id(10));
+      assert.deepEqual(read.eligibleSets, [{
+        setItemId:id(30), displayName:'Set fixture', membershipRevision:1, memberCount:3,
+      }]);
+      assert.equal(read.starterAvailable,false);
+      assert.equal('assetKey' in read.eligibleSets[0],false);
+      assert.deepEqual(digest(f.db),before);
+      await assert.rejects(service.read(id(2),id(99)),e=>e.httpStatus===403);
+      await assert.rejects(service.read(id(99),id(10)),e=>e.httpStatus===403);
+      assert.deepEqual(digest(f.db),before);
+      f.db.prepare("UPDATE pinoria_self_item_ownership SET status='REVOKED',revision=revision+1,revoked_at=? WHERE self_id=? AND item_id=?")
+        .run(now,id(2),id(4));
+      assert.deepEqual((await service.read(id(2),id(10))).eligibleSets,[]);
+    } finally { f.db.close(); }
+    const g = setup();
+    try {
+      g.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+      const {service} = commands(g);
+      assert.deepEqual((await service.read(id(2),id(10))).eligibleSets,[]);
+    } finally { g.db.close(); }
+  });
   it('applies, replays exact receipt, rejects reuse and clears preserving personal slots', async () => {
     const f = setup(); const { service, apply, input } = commands(f);
     try {

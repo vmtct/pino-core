@@ -18,12 +18,31 @@ export class PinoriaSelfSetService {
     const self = await new PinoriaSelfItemOwnershipReadService(this.db, this.clock).assertEligible(selfId, centerId);
     const state = await this.state(selfId);
     const base = await new PinoriaSelfLoadoutService(this.db, this.clock).read(selfId, centerId);
+    // Eligible choices are read-only and derived exclusively from the current
+    // published Set revision with every concrete member actively owned.
+    // No Set is granted by discovery; the Core ApplySet transaction rechecks eligibility.
+    const eligibleRows = (await this.db.prepare([
+      "SELECT v.set_item_id, s.display_name, v.membership_revision, v.members_json",
+      "FROM pinoria_self_eligible_set_snapshots v",
+      "JOIN pinoria_items s ON s.id=v.set_item_id",
+      "WHERE v.self_id=? AND s.item_type='SET' AND s.status='PUBLISHED'",
+      "AND s.published_membership_revision=v.membership_revision",
+      "ORDER BY s.display_name,s.id",
+    ].join(" ")).bind(selfId).all<{
+      set_item_id: string; display_name: string; membership_revision: number; members_json: string;
+    }>()).results;
+    const eligibleSets = eligibleRows.map(row => ({
+      setItemId: row.set_item_id,
+      displayName: row.display_name,
+      membershipRevision: row.membership_revision,
+      memberCount: (JSON.parse(row.members_json) as Member[]).length,
+    }));
     const members = JSON.parse(state.members_json) as Member[];
     const active = state.set_item_id !== null;
     // The opaque Set is the visible composition; a hidden base cannot make it READY.
     const ready = active ? ["HAIR", "FACE", "OUTFIT"].every(slot => members.some(m => m.slot === slot)) : base.ready;
     return { selfId, selfVersion: self.version, version: state.version, setItemId: state.set_item_id,
-      membershipRevision: state.membership_revision, members, ready, base, starterAvailable: false };
+      membershipRevision: state.membership_revision, members, ready, base, eligibleSets, starterAvailable: false };
   }
 
   async execute(input: Input) {
