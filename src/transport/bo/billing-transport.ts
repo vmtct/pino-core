@@ -4,6 +4,7 @@ import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
 import {BillDraftService} from "../../modules/billing/application/bill-draft-service";
 import {BillIssueService} from "../../modules/billing/application/bill-issue-service";
+import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
 import type {PaymentMethod,PaymentTransactionKind,ProductPlanBadge} from "../../modules/billing/domain/billing";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -24,6 +25,13 @@ export async function dispatchBillingTransport(
   if(!path.startsWith("billing/"))return null;
   await access.authorizeSurfaceEntry(principal,"BO");
   const body=objectBody(request.body),service=new BillingService(env.DB);
+  const table=/^billing\/bill-table\/center\/([0-9a-f-]{36})(?:\?.*)?$/.exec(path);
+  if(method==="GET"&&table){
+    const centerId=id<"center">(table[1]!);
+    if(request.resource?.centerId&&request.resource.centerId!==centerId)invalid("Bill Table Center mismatch");
+    await access.authorize(principal,"billing.view",{centerId});
+    return ok(await new BillTableReadService(env.DB).page(centerId,billTablePage(path)));
+  }
   if(method==="GET"&&path==="billing/product-plans"){
     await access.authorizeFeatureEntry(principal,"billing.view");
     return ok(await service.listProductPlans());
