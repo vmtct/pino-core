@@ -73,6 +73,15 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "0e2f91f6664f94c9a6aee045776affd908bab376582539bd2793483b264478b3",
     previousHead: "0167_bill_draft_issue_price_authority.sql",
   }),
+  // PAP-1499 / PAP-1578: scoped greenfield Staging structural admission for
+  // Pinoria Self S6 after the ACTUAL 0168 D1 ledger. Exact SQL bytes were
+  // validated with ordered Wrangler migrations (0001–0169), FK=0, and
+  // Set/Starter replay, Center ACL, CAS and revoke negatives under PAP-1484.
+  // This permits no other PRAGMA, trigger, migration file, or predecessor.
+  "0169_pinoria_self_active_set_overlay.sql": Object.freeze({
+    sha256: "434810f549e6993a9adcabd18e2f4f6dca638d930f0f860ee866527e24a6d025",
+    previousHead: "0168_workforce_staff_center_registration.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
