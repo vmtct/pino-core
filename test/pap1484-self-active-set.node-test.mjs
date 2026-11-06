@@ -1,5 +1,7 @@
-// PAP-1484 / PAP-1499 / PAP-1097: persistence-only S6 rehearsal, native SQLite.
+// PAP-1484 / PAP-1499 / PAP-1097: S6 commands and persistence, native SQLite.
 // Synthetic populated local database; NOT an actual Staging clone or API E2E.
+import { PinoriaSelfSetService } from "../src/modules/pinoria/application/pinoria-self-set-service.ts";
+import { dispatchPinoriaSelfSetTransport } from "../src/transport/bo/pinoria-self-set-transport.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -139,7 +141,7 @@ function advance(db, c) {
 }
 const command = (db, n, options) => transaction(db, () => advance(db, prepareCommand(db, n, options)));
 
-describe('PAP-1484 S6 persistence foundation (application/transport NOT_IMPLEMENTED)', () => {
+describe('PAP-1484 S6 persistence invariants', () => {
   it('applies one owned canonical SET, snapshots member revisions/provenance, preserves all base slots and ownership', async () => {
     const { db, save } = setup();
     try {
@@ -233,21 +235,16 @@ describe('PAP-1484 S6 persistence foundation (application/transport NOT_IMPLEMEN
         .run(id(2), id(30), '[]', now, id(1)), /INITIAL_STATE/);
     } finally { db.close(); }
   });
-  it('fails closed on S4 revoke of an overlay member and rolls back S4 slot/Self/receipt/audit', async () => {
+  it('atomically clears active Set and matching base slot on S4 revoke', async () => {
     const { db, save, revokeItem } = setup();
     try {
       await save(slots({ HAIR: id(4), FACE: id(5), OUTFIT: id(6) }));
       command(db, 14);
-      const before = digest(db), state = readState(db);
-      await assert.rejects(revokeItem(4), /PINORIA_SELF_SET_MEMBER_REVOKE_REQUIRES_ATOMIC_CLEAR/);
-      assert.deepEqual(digest(db), before);
-      assert.deepEqual(readState(db), state);
-      // Persistence supports an atomic clear+S4 revoke; application orchestration is NOT implemented.
-      command(db, 15, { clear: true });
       const revoked = await revokeItem(4);
       assert.equal(revoked.status, 'REVOKED');
       assert.deepEqual(revoked.unequippedSlots, ['HAIR']);
       assert.equal(readState(db).set_item_id, null);
+      assert.equal(db.prepare('SELECT count(*) n FROM pinoria_self_loadout_slots WHERE slot IN (\'FACE\',\'OUTFIT\')').get().n, 2);
     } finally { db.close(); }
   });
   it('retains historical snapshot when Set is unpublished and guards snapshotted member revoke', () => {
@@ -272,5 +269,101 @@ describe('PAP-1484 S6 persistence foundation (application/transport NOT_IMPLEMEN
       assert.deepEqual(digest(db), before);
       assert.equal(db.prepare('SELECT count(*) n FROM pinoria_self_set_command_receipts').get().n, 0);
     } finally { db.close(); }
+  });
+});
+
+function commands(f) {
+  const service = new PinoriaSelfSetService(f.wrapper, () => new Date(now));
+  const input = (changes = {}) => ({ context, actorId: id(1), centerId: id(10), selfId: id(2), expectedVersion: 0,
+    expectedSelfVersion: 1, reason: 'PAP-1484 full command', mode: 'APPLY_SET', setItemId: id(30), evidence: evidence('31'), ...changes });
+  return { service, input, apply: changes => service.execute(input(changes)) };
+}
+describe('PAP-1484 real Set commands and BO transport', () => {
+  it('applies, replays exact receipt, rejects reuse and clears preserving personal slots', async () => {
+    const f = setup(); const { service, apply, input } = commands(f);
+    try {
+      await f.save(slots({HAIR:id(4),FACE:id(5),OUTFIT:id(6)}));
+      const before = await f.loadout.read(id(2),id(10));
+      const result = await apply();
+      assert.deepEqual(await apply(),result);
+      await assert.rejects(apply({evidence:evidence('31','abc')}), e => e.httpStatus===409);
+      await assert.rejects(apply({actorId:id(99)}), e => e.httpStatus===409);
+      assert.equal((await service.read(id(2),id(10))).ready,true);
+      assert.equal((await service.read(id(2),id(10))).starterAvailable,false);
+      await service.execute(input({mode:'CLEAR_SET',setItemId:undefined,expectedVersion:1,evidence:evidence('32')}));
+      assert.equal(readState(f.db).set_item_id,null);
+      assert.deepEqual(await f.loadout.read(id(2),id(10)),before);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_set_command_receipts').get().n,2);
+    } finally { f.db.close(); }
+  });
+  it('lists ALL missing owners and writes nothing', async () => {
+    const f=setup({owned:false}); const {apply}=commands(f);
+    try { const before=digest(f.db); await assert.rejects(apply(), e => e.httpStatus===409 && JSON.stringify(e.details.missingItemIds)===JSON.stringify([id(4),id(5)])); assert.deepEqual(digest(f.db),before); }
+    finally {f.db.close();}
+  });
+  it('rejects wrong Center/Self, forged Item, stale Set and Self', async () => {
+    const f=setup(); const {apply}=commands(f);
+    try {
+      for(const changes of [{centerId:id(99)},{selfId:id(99)}]) await assert.rejects(apply(changes),e=>e.httpStatus===403);
+      for(const changes of [{setItemId:id(4)},{setItemId:id(99)},{expectedVersion:1},{expectedSelfVersion:2}]) await assert.rejects(apply(changes),e=>e.httpStatus===409);
+      assert.equal(readState(f.db).version,0);
+    }finally{f.db.close();}
+  });
+  for(const table of ['audit_events','pinoria_self_set_command_receipts','pinoria_self_set_events']) {
+    it('rolls back full Apply and S4 revoke on injected '+table+' failure', async()=>{
+      const f=setup(); const {apply}=commands(f);
+      try {
+        f.db.exec("CREATE TRIGGER inject_failure BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(ABORT,'INJECT_FAILURE'); END");
+        const before=digest(f.db);
+        await assert.rejects(apply(),/INJECT_FAILURE/);
+        assert.deepEqual(digest(f.db),before); assert.equal(readState(f.db).version,0);
+        f.db.exec('DROP TRIGGER inject_failure'); await apply(); await f.save(slots({HAIR:id(4),FACE:id(5),OUTFIT:id(6)}));
+        f.db.exec("CREATE TRIGGER inject_failure BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(ABORT,'INJECT_FAILURE'); END");
+        const beforeRevoke=digest(f.db), state=readState(f.db);
+        await assert.rejects(f.revokeItem(4),/INJECT_FAILURE/);
+        assert.deepEqual(digest(f.db),beforeRevoke); assert.deepEqual(readState(f.db),state);
+      }finally{f.db.close();}
+    });
+  }
+  it('full command rejects unpublished Set and rejects a late Self CAS with no partial writes', async()=>{
+    const f=setup(); const {apply}=commands(f);
+    try {
+      f.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+      await assert.rejects(apply(),e=>e.httpStatus===409);
+      f.db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,unpublished_at=NULL WHERE id=?").run(now,id(30));
+      const batch=f.wrapper.batch;
+      f.wrapper.batch=async statements=>{ f.db.prepare('UPDATE pinoria_selfs SET version=2 WHERE id=?').run(id(2)); return batch(statements); };
+      const before=digest(f.db);
+      await assert.rejects(apply(),e=>e.httpStatus===409);
+      assert.equal(readState(f.db).version,0);
+      assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_set_command_receipts').get().n,0);
+      assert.equal(digest(f.db).audit_events,before.audit_events);
+    }finally{f.db.close();}
+  });
+  it('visible Set READY ignores hidden base and retained snapshot survives catalog unpublish',async()=>{
+    const f=setup(); const {service,apply}=commands(f);
+    try{
+      assert.equal((await service.read(id(2),id(10))).ready,false);
+      await apply(); const selected=await service.read(id(2),id(10)); assert.equal(selected.ready,true);
+      f.db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+      assert.deepEqual((await service.read(id(2),id(10))).members,selected.members);
+      const result=await f.revokeItem(4); assert.equal(result.clearedSet,true); assert.equal(result.ready,false);
+      assert.equal((await service.read(id(2),id(10))).ready,false);
+    }finally{f.db.close();}
+  });
+  it('BO dispatcher requires BO surface and canonical permission and routes GET/POST', async()=>{
+    const f=setup(), calls=[];
+    const access={validatePrincipal:async()=>{},authorizeSurface:async(...a)=>calls.push(a[1]),authorize:async(...a)=>calls.push(a[1])};
+    const principal={userId:id(1)};
+    const request={path:'pinoria/selfs/'+id(2)+'/set',method:'GET',resource:{centerId:id(10)}};
+    const dispatch=(r=request,a=access)=>dispatchPinoriaSelfSetTransport({DB:f.wrapper},context,a,principal,r);
+    try {
+      assert.equal((await dispatch()).status,200); assert.ok(calls.includes('BO')); assert.ok(calls.includes('pinoria.self.loadout.view'));
+      await assert.rejects(dispatch(request,{...access,authorize:async()=>{throw Object.assign(new Error('denied'),{httpStatus:403});}}),e=>e.httpStatus===403);
+      const response=await dispatch({...request,path:request.path+'/apply',method:'POST',idempotencyKey:'pap1484-transport-key',body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:'transport'}});
+      assert.equal(response.status,200); assert.ok(calls.includes('pinoria.self.loadout.manage'));
+      await assert.rejects(dispatch({...request,resource:{centerId:id(99)}}),e=>e.httpStatus===403);
+      assert.equal(await dispatch({...request,path:'unrelated'}),null);
+    }finally{f.db.close();}
   });
 });
