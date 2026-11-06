@@ -1,5 +1,5 @@
 import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
-import { PERMISSION_REGISTRY, getPermissionDefinition, isPermissionApplicableToSurface } from "../../domain/permission-registry";
+import { PERMISSION_REGISTRY, EXPLICIT_ONLY_PERMISSION_KEYS, getPermissionDefinition, isPermissionApplicableToSurface } from "../../domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant } from "../../domain/types";
 
 
@@ -114,6 +114,7 @@ export class AccessRepository {
 
     for (const row of founderScopes.values()) {
       for (const definition of PERMISSION_REGISTRY) {
+        if (EXPLICIT_ONLY_PERMISSION_KEYS.has(definition.key)) continue;
         grants.push(mapGrant(row, definition.key, definition.surfaceApplicability, definition.contextualPolicy));
       }
     }
@@ -212,7 +213,7 @@ export class AccessRepository {
     const role = await this.getRole(roleId);
     if (!role) return null;
     const permissionKeys = role.roleType === "system" && role.roleKey === "founder"
-      ? PERMISSION_REGISTRY.map((definition) => definition.key)
+      ? PERMISSION_REGISTRY.filter((definition) => !EXPLICIT_ONLY_PERMISSION_KEYS.has(definition.key)).map((definition) => definition.key)
       : await this.listRolePermissions(roleId);
     return { ...role, permissionKeys };
   }
