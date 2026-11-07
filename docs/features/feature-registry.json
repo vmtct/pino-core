@@ -3,6 +3,40 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "SCH-PARENTS-GUARDIANS",
+      "featureId": "parents-guardians-canonical",
+      "domain": "SCHOOL",
+      "title": "Parents & Guardians — Canonical Identity, Contacts and Current Links",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "Epic PAP-1384: Core Identity owns Parent, masked Contacts and current-only Guardian link; BO School is a PINO DS Table/Drawer/Detail consumer, Student Intake and Parent Portal remain separate. PAP-1652 governance only; PAP-1548/1552 0171 cutover and PAP-1549 Contacts pending, S2 Founder acceptance pending.",
+      "specPath": "docs/features/approved/parents-guardians-canonical.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/parents-guardians-canonical.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/parents-guardians-canonical-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureCode": "PLT-BILL-HO",
       "featureId": "bill-table-read-projection",
       "domain": "PLATFORM",

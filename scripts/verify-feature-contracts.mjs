@@ -177,7 +177,7 @@ if (!Array.isArray(registry.features) || registry.features.length === 0) fail("f
 
 const ids = new Set();
 const codes = new Set();
-const domainPrefixes = { AFTERWORK: "AFW", PINER_SPACE: "PSP", PINORIA: "PNR", PLATFORM: "PLT", TOPPI: "TPP", WORKFORCE: "WFM" };
+const domainPrefixes = { AFTERWORK: "AFW", PINER_SPACE: "PSP", PINORIA: "PNR", PLATFORM: "PLT", SCHOOL: "SCH", TOPPI: "TPP", WORKFORCE: "WFM" };
 const allowedFeatureKinds = new Set(["PRODUCT_CAPABILITY", "EXPERIENCE_SLICE", "FOUNDATION", "INTEGRATION_SLICE", "GOVERNANCE", "LEGACY_SNAPSHOT"]);
 const referencedDocs = new Set();
 const featureById = new Map();

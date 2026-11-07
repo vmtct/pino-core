@@ -99,3 +99,14 @@ test('delivery checkpoint guide keeps resume/entry facts-only compatibility tele
   assert.match(body, /factual attention signals, not a second workflow authority or continuation gate/);
   assert.doesNotMatch(body, /standard continuation entry command|normal entry|reruns the gate/);
 });
+
+test('SCHOOL Parent/Guardian identity is canonical, never a PLT-BO alias', () => {
+  const parent = byCode.get('SCH-PARENTS-GUARDIANS');
+  assert.ok(parent, 'canonical SCH feature is registered');
+  assert.equal(parent.featureId, 'parents-guardians-canonical');
+  assert.equal(parent.domain, 'SCHOOL');
+  assert.equal(parent.featureKind, 'PRODUCT_CAPABILITY');
+  assert.equal(parent.specStatus, 'APPROVED');
+  assert.equal(parent.readinessStatus, 'READY_FOR_IMPLEMENTATION');
+  assert.notEqual(parent.featureId, byCode.get('PLT-BO').featureId);
+});
