@@ -64,7 +64,7 @@ export class SpecialtyV2DraftEditor{
   const at=this.clock().toISOString(),nextVersion=existing.version+1;
   const dto:SpecialtyV2Detail={...existing,name:input.name?.trim()??existing.name,
    description:input.description===undefined?existing.description:input.description===null?null:input.description.trim(),
-   tags:input.tags??existing.tags,version:nextVersion};
+   tags:input.tags??existing.tags,version:nextVersion,updatedAt:at};
   const change='DRAFT_METADATA_UPDATED';
   const statements=[
    this.db.prepare("UPDATE learning_specialties_v2 SET name=?,description=?,tags_json=?,version=version+1,updated_at=?,updated_by_user_id=? WHERE id=? AND status='DRAFT' AND version=?")
