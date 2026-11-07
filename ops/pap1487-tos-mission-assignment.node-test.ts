@@ -34,7 +34,11 @@ function setup(){
  sql.exec(`CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,
  action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);
  CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,
- subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));`);
+ subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));
+ CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,status TEXT);
+ CREATE TABLE workforce_running_class_responsibilities(id TEXT PRIMARY KEY,shift_assignment_id TEXT,role_type TEXT,running_class_id TEXT,status TEXT);`);
+ sql.prepare('INSERT INTO workforce_shift_assignments VALUES (?,?,?,?,?)').run(id(91),staff,center,localDate,'ACTIVE');
+ sql.prepare('INSERT INTO workforce_running_class_responsibilities VALUES (?,?,?,?,?)').run(id(92),id(91),'TEACHER',runningClass,'ACTIVE');
  sql.prepare('INSERT INTO centers VALUES (?)').run(center);
  sql.prepare('INSERT INTO access_users VALUES (?)').run(user);
  for(const s of [student,id(20)]){
@@ -205,6 +209,37 @@ void describe('PAP-1487 / PAP-1188 TOS Assignment transport',()=>{
    const a=await x.row();x.grants([grant('session.roster.view')]);
    await assert.rejects(x.request('POST','/'+a.id+'/cancel',{expectedVersion:1,reason:'No'},'revoked'),status(403));
    await assert.rejects(x.request('GET','',{},'unauth',{...ctx,actor:undefined} as unknown as RequestContext),status(403));
+  }finally{x.sql.close();}
+ });
+ void it('requires canonical ACTIVE TEACHER responsibility on exact Staff Center RunningClass and date',async()=>{
+  const scenarios=[
+   ['missing',"DELETE FROM workforce_running_class_responsibilities"],
+   ['ta',"UPDATE workforce_running_class_responsibilities SET role_type='TEACHING_ASSISTANT'"],
+   ['cancelled-teacher',"UPDATE workforce_running_class_responsibilities SET status='CANCELLED'"],
+   ['wrong-class',"UPDATE workforce_running_class_responsibilities SET running_class_id='"+id(90)+"'"],
+   ['cancelled-shift',"UPDATE workforce_shift_assignments SET status='CANCELLED'"],
+   ['wrong-staff',"UPDATE workforce_shift_assignments SET staff_member_id='"+id(90)+"'"],
+   ['wrong-center',"UPDATE workforce_shift_assignments SET center_id='"+id(90)+"'"],
+   ['wrong-date',"UPDATE workforce_shift_assignments SET work_date='2026-11-06'"],
+  ] as const;
+  for(const [label,change] of scenarios){
+   const x=setup();try{
+    x.sql.exec(change);
+    assert.deepEqual((await x.request('GET'))?.body.data,[],label+' read is unaffected');
+    await assert.rejects(x.create({},'negative-'+label),status(403),label);
+    assert.equal(x.sql.prepare('SELECT COUNT(*) n FROM student_mission_assignments').get()?.n,0);
+    assert.equal(x.sql.prepare('SELECT COUNT(*) n FROM audit_events').get()?.n,0);
+   }finally{x.sql.close();}
+  }
+ });
+ void it('retains scoped READ but denies EDIT and CANCEL after Teacher responsibility revocation',async()=>{
+  const x=setup();try{
+   const row=await x.row();
+   x.sql.exec("UPDATE workforce_running_class_responsibilities SET status='CANCELLED'");
+   assert.equal(((await x.request('GET','/'+row.id))?.body.data as StudentMissionAssignmentRecord).id,row.id);
+   await assert.rejects(x.request('PUT','/'+row.id+'/context',{expectedVersion:1,contextLabel:'Denied'},'revoked-edit'),status(403));
+   await assert.rejects(x.request('POST','/'+row.id+'/cancel',{expectedVersion:1,reason:'Denied'},'revoked-cancel'),status(403));
+   assert.equal(x.sql.prepare('SELECT COUNT(*) n FROM audit_events').get()?.n,1);
   }finally{x.sql.close();}
  });
  void it('denies inactive/PENDING/wrong real Path and any prerequisite Mission',async()=>{
