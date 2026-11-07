@@ -49,7 +49,19 @@ export class TosMissionAssignmentAuthority {
   // Authorize the selected Center BEFORE projecting private classroom data.
   const rosterScope=await this.access.getAuthorizedCenterScope(p,'session.roster.view');
   if(!rosterScope.global&&!rosterScope.centerIds.includes(centerId))deny('MISSION_ASSIGNMENT_CENTER_DENIED');
-  if(options.operation!=='READ')await this.access.authorize(p,'student.mission_assignment.execute',{centerId});
+  if(options.operation!=='READ'){
+   await this.access.authorize(p,'student.mission_assignment.execute',{centerId});
+   // PAP-1487: an execute grant is necessary but cannot substitute actual
+   // Workforce TEACHER responsibility on the precise classroom occurrence.
+   // TA, another class/date/Center, or cancelled responsibility fail closed.
+   const teacher=await this.db.prepare(`SELECT r.id FROM workforce_running_class_responsibilities r
+    JOIN workforce_shift_assignments s ON s.id=r.shift_assignment_id
+    WHERE r.role_type='TEACHER' AND r.status='ACTIVE'
+      AND r.running_class_id=? AND s.status='ACTIVE'
+      AND s.staff_member_id=? AND s.center_id=? AND s.work_date=?
+    LIMIT 1`).bind(runningClassId,p.staffMemberId,centerId,scope.localDate).first<{id:string}>();
+   if(!teacher)deny('MISSION_ASSIGNMENT_TEACHER_RESPONSIBILITY_DENIED');
+  }
   const day=await this.projector.projectDay({centerId,localDate:scope.localDate,asOfEffectiveInstant:new Date().toISOString()});
   const item=day.occurrences.find(o=>o.runningClassId===runningClassId&&o.teachingContextKey===scope.teachingContextKey);
   if(day.centerId!==centerId||day.localDate!==scope.localDate||!item||
