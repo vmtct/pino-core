@@ -82,6 +82,15 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "434810f549e6993a9adcabd18e2f4f6dca638d930f0f860ee866527e24a6d025",
     previousHead: "0168_workforce_staff_center_registration.sql",
   }),
+  // PAP-1586 / Epic PAP-1491 SPEC-UNLOCK: only exact MIG-0170 bytes
+  // following verified actual Staging ledger 0169 are admitted. Greenfield
+  // representative Wrangler CI and prior Main CI passed; Staging CD #42314636483
+  // halted before any DB change for this missing structural admission.
+  // Do not relax the generic PRAGMA/CREATE TRIGGER rejection policy.
+  "0170_specialty_unlock_v2_catalog.sql": Object.freeze({
+    sha256: "f8f7179229d2f4e3831d98ab3f4cfac506dfeccd50c148981a025a4e374bda9e",
+    previousHead: "0169_pinoria_self_active_set_overlay.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
