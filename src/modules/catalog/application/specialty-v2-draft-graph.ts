@@ -13,7 +13,7 @@ import {SpecialtyV2CatalogReader,type SpecialtyV2Detail} from './specialty-v2-ca
 import type {SpecialtyV2DraftProof} from './specialty-v2-draft-writer';
 
 const scope='learning.specialty.v2.draft_graph';
-const maxLevels=20,maxPrerequisites=20,maxTags=20;
+const maxLevels=12,maxPrerequisites=20,maxTags=20;
 type SetOverview={type:'SET_OVERVIEW';expectedVersion:number;levelCount:number;prerequisiteIds:string[];tags:string[]};
 type MissionAction={type:'LINK_MISSION'|'UNLINK_MISSION';expectedVersion:number;levelId:string;missionId:string};
 type Command=SetOverview|MissionAction;
@@ -29,7 +29,7 @@ export function normalizeSpecialtyV2DraftCommand(raw:unknown):Command{
  if(!Number.isSafeInteger(v.expectedVersion)||Number(v.expectedVersion)<1)invalid('SPECIALTY_V2_VERSION_INVALID');
  if(v.type==='SET_OVERVIEW'){
   assertKeys(v,['type','expectedVersion','levelCount','prerequisiteIds','tags']);
-  if(!Number.isSafeInteger(v.levelCount)||Number(v.levelCount)<0||Number(v.levelCount)>maxLevels)
+  if(!Number.isSafeInteger(v.levelCount)||Number(v.levelCount)<1||Number(v.levelCount)>maxLevels)
    invalid('SPECIALTY_V2_LEVEL_COUNT_INVALID');
   if(!Array.isArray(v.prerequisiteIds)||v.prerequisiteIds.length>maxPrerequisites||
      !v.prerequisiteIds.every(x=>typeof x==='string'&&isCanonicalId(x))||

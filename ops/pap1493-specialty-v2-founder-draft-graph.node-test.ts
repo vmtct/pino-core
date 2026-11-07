@@ -77,7 +77,7 @@ void describe('PAP-1493 / PAP-1491 S5 DRAFT graph — real SQLite constraints, a
   assert.equal(x.count('learning_specialty_v2_levels'),2);
   assert.equal(x.count('learning_specialty_v2_prerequisites'),1);
   assert.equal((await x.call('POST',{...layout,tags:['Modified']},'s5-structure',x.actor,endpoint)).status,409);
-  const link={type:'LINK_MISSION',expectedVersion:2,levelId:data.levels[0]!.id,missionId:id(10)};
+  const link={type:'LINK_MISSION',expectedVersion:2,levelId:data.levels[1]!.id,missionId:id(10)};
   const linked=await x.call('POST',link,'s5-link',x.actor,endpoint);
   assert.equal(linked.status,200,JSON.stringify(linked.body));
   assert.equal((linked.body as {data:{version:number;missionCountDistinct:number}}).data.version,3);
@@ -85,9 +85,9 @@ void describe('PAP-1493 / PAP-1491 S5 DRAFT graph — real SQLite constraints, a
   assert.equal(x.count('learning_specialty_v2_mission_links'),1);
   assert.equal((await x.call('POST',link,'s5-link',x.actor,endpoint)).status,200);
   assert.equal((await x.call('POST',{...link,expectedVersion:3},'s5-duplicate',x.actor,endpoint)).status,409);
-  const invalidRemove={type:'SET_OVERVIEW',expectedVersion:3,levelCount:0,prerequisiteIds:[],tags:[]};
+  const invalidRemove={type:'SET_OVERVIEW',expectedVersion:3,levelCount:1,prerequisiteIds:[],tags:[]};
   assert.equal((await x.call('POST',invalidRemove,'s5-nonempty',x.actor,endpoint)).status,409);
-  const unlink={type:'UNLINK_MISSION',expectedVersion:3,levelId:data.levels[0]!.id,missionId:id(10)};
+  const unlink={type:'UNLINK_MISSION',expectedVersion:3,levelId:data.levels[1]!.id,missionId:id(10)};
   const unlinked=await x.call('POST',unlink,'s5-unlink',x.actor,endpoint);
   assert.equal(unlinked.status,200);
   assert.equal((unlinked.body as {data:{missionCountDistinct:number;version:number}}).data.missionCountDistinct,0);
@@ -95,8 +95,8 @@ void describe('PAP-1493 / PAP-1491 S5 DRAFT graph — real SQLite constraints, a
   assert.equal(x.count('learning_specialty_v2_mission_links'),0);
   const resized=await x.call('POST',{...invalidRemove,expectedVersion:4},'s5-shrink',x.actor,endpoint);
   assert.equal(resized.status,200,JSON.stringify(resized.body));
-  assert.equal((resized.body as {data:{levels:unknown[];tags:string[];prerequisiteIds:string[];version:number}}).data.levels.length,0);
-  assert.equal(x.count('learning_specialty_v2_levels'),0);
+  assert.equal((resized.body as {data:{levels:unknown[];tags:string[];prerequisiteIds:string[];version:number}}).data.levels.length,1);
+  assert.equal(x.count('learning_specialty_v2_levels'),1);
   assert.equal(x.count('learning_specialty_v2_prerequisites'),0);
   assert.equal(x.count('learning_specialty_v2_events'),6); // 2 create + 4 successful versioned graph actions
   assert.equal(x.count('audit_events'),6);
@@ -118,6 +118,11 @@ void describe('PAP-1493 / PAP-1491 S5 DRAFT graph — real SQLite constraints, a
   assert.equal((await x.call('POST',overview([ids[1]!,ids[1]!]),'duplicate-b',x.actor,route(ids[1]!))).status,400);
   assert.equal((await x.call('POST',overview([ids[1]!]),undefined,x.actor,route(ids[1]!))).status,400);
   assert.equal((await x.call('POST',{...overview([]),status:'ACTIVE'},'status-b',x.actor,route(ids[1]!))).status,400);
+  assert.equal((await x.call('POST',{...overview([]),levelCount:0},'zero-level',x.actor,route(ids[1]!))).status,400);
+  assert.equal((await x.call('POST',{...overview([]),levelCount:13},'over-limit',x.actor,route(ids[1]!))).status,400);
+  const approvedMaximum=await x.call('POST',{...overview([]),levelCount:12},'twelve-levels',x.actor,route(ids[1]!));
+  assert.equal(approvedMaximum.status,200);
+  assert.equal((approvedMaximum.body as {data:{levels:unknown[]}}).data.levels.length,12);
   const aRead=await x.call('GET',undefined,undefined,x.actor,'learning/specialties/'+ids[0]);
   const aLevel=(aRead.body as {data:{levels:Array<{id:string}>}}).data.levels[0]!.id;
   assert.equal((await x.call('POST',{type:'LINK_MISSION',expectedVersion:2,levelId:aLevel,missionId:id(999)},'missing-mission',x.actor,route(ids[0]!))).status,409);
