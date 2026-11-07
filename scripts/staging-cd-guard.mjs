@@ -82,6 +82,15 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "434810f549e6993a9adcabd18e2f4f6dca638d930f0f860ee866527e24a6d025",
     previousHead: "0168_workforce_staff_center_registration.sql",
   }),
+  // PAP-1521 / PAP-1491 SPEC-UNLOCK: exact unchanged MIG-0170 Catalog SQL,
+  // on isolated greenfield Staging after D1 ACTUALLY applied predecessor 0169.
+  // Protected PR #2011, exact-head CI #42309132322 and merged-main CI
+  // #42311688925 PASS, official Wrangler local migration and SQLite/FK
+  // trigger tests PASS. Do not broaden generic PRAGMA/TRIGGER admission.
+  "0170_specialty_unlock_v2_catalog.sql": Object.freeze({
+    sha256: "f8f7179229d2f4e3831d98ab3f4cfac506dfeccd50c148981a025a4e374bda9e",
+    previousHead: "0169_pinoria_self_active_set_overlay.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
