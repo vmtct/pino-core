@@ -8,7 +8,7 @@ import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permis
 import { FOUNDER_APPROVED_PLATFORMS } from "../src/modules/access-control/application/permission-platform-founder-approved";
 
 describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
-  it("covers 86/86 Founder decisions exactly, no overlap with 76 source-attributed keys", () => {
+  it("covers 86/86 Founder decisions exactly, no overlap with 77 source-attributed keys", () => {
     const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS);
     expect(approved).toHaveLength(86);
     const known = new Set(PERMISSION_REGISTRY.map((definition) => definition.key));
@@ -26,7 +26,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.join("+") === "BO+TOS")).toHaveLength(1);
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
-    expect(catalog).toHaveLength(162);
+    expect(catalog).toHaveLength(163);
     expect(catalog.filter((p) => p.applicablePlatforms === null)).toHaveLength(0);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });

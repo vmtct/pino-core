@@ -42,6 +42,7 @@ const VERIFIED_CONSUMERS: Readonly<Record<UiPlatform, readonly string[]>> = {
     "access.audit.view",
     "identity.parent_directory.view",
     "identity.parent.create",
+    "identity.parent_contact.reveal",
     "workforce.plan.view",
     "payroll.period.view",
     "workforce.plan.edit",
