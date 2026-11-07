@@ -16,7 +16,27 @@ let userId:CanonicalId<"access_user">;
 const actor=()=>({actorType:"founder" as const,subject:userId,email:"founder-fixture@example.invalid"});
 const path=()=>`workforce/staff/${staffId}/compensation`;
 const request=(method:string,body?:unknown,extraPath="")=>({method,path:path()+extraPath,body,idempotencyKey:"pap1108-isolated-test"});
+
+/** PAP-1595 / Epic PAP-1063: assert audit field schema, not arbitrary substrings of opaque UUIDs. */
+function assertRateAuditRedacted(rows:Array<{action:string;payload_json:string}>):void {
+ for(const row of rows){
+  const payload=JSON.parse(row.payload_json) as Record<string,unknown>;
+  const keys=row.action==="WORKFORCE_STAFF_COMPENSATION_CORRECTED" ?
+   ["staffMemberId","effectiveFrom","fromVersion","toVersion","actorSubject","actorEmail"] :
+   ["staffMemberId","effectiveFrom","actorSubject","actorEmail"];
+  expect(Object.keys(payload).sort()).toEqual(keys.sort());
+ }
+}
 describe("PAP-1108 founder HO Staff rate isolated Core transport",()=>{
+ it("PAP-1595 audit privacy checks field shape, not digits inside an opaque Staff UUID",()=>{
+  const base={staffMemberId:"01a1b45f-39db-75f5-9e03-f5a12227500f",
+   effectiveFrom:"2026-08-01",actorSubject:"01a1b45f-39db-7b26-84c2-84fce22ce8c8",
+   actorEmail:"founder-fixture@example.invalid"};
+  const created={action:"WORKFORCE_STAFF_COMPENSATION_CREATED",payload_json:JSON.stringify(base)};
+  expect(()=>assertRateAuditRedacted([created])).not.toThrow();
+  const leaked={...created,payload_json:JSON.stringify({...base,amountMinor:27500})};
+  expect(()=>assertRateAuditRedacted([leaked])).toThrow();
+ });
  beforeAll(async()=>{
    staffId=createCanonicalId<"staff_member">();userId=createCanonicalId<"access_user">();
    const time=new Date().toISOString();
@@ -53,7 +73,7 @@ describe("PAP-1108 founder HO Staff rate isolated Core transport",()=>{
   expect(conflict.status).toBe(409);
   const audit=await env.DB.prepare("SELECT action,payload_json FROM audit_events WHERE subject_id=?").bind(id).all<{action:string;payload_json:string}>();
   expect(audit.results.map(x=>x.action).sort()).toEqual(["WORKFORCE_STAFF_COMPENSATION_CORRECTED","WORKFORCE_STAFF_COMPENSATION_CREATED"]);
-  expect(JSON.stringify(audit.results)).not.toContain("27500");
+  assertRateAuditRedacted(audit.results);
  });
  it("rejects a non-Founder rate writer even when private Staff read is permitted",async()=>{
   const staffPrincipal={userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:"fixture",email:"fixture@example.invalid"} as AccessPrincipal;
