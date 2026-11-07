@@ -2,6 +2,7 @@ import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
+import { dispatchFounderPathDirectoryRead } from "./transport/founder/founder-path-directory-read";
 import { dispatchFounderTvConfigRead } from "./transport/founder/founder-tv-config-read";
 import { dispatchFounderTvHealthRead } from "./transport/founder/founder-tv-health-read";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
@@ -83,6 +84,8 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
       if (tvHealth) return tvHealth;
       const diary = await dispatchFounderPathDiaryRead(this.env, request, principal, new AccessService(this.env.DB));
       if (diary) return diary;
+      const paths = await dispatchFounderPathDirectoryRead(this.env, request, principal, new AccessService(this.env.DB));
+      if (paths) return paths;
     } catch (error) {
       const failure = error instanceof DomainError ? error : new DomainError({
         code: ErrorCode.Internal, message: "An unexpected error occurred",
