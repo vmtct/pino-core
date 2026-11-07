@@ -56,7 +56,7 @@ export class SpecialtyV2DraftWriter {
   const id=createCanonicalId<'learning_specialty_v2'>(),at=this.clock().toISOString();
   const dto:SpecialtyV2Detail={id,pathProgramId:input.pathProgramId,name:input.name,
    description:input.description,status:'DRAFT',tags:input.tags,version:1,
-   missionCountDistinct:0,prerequisiteIds:[],levels:[]};
+   missionCountDistinct:0,prerequisiteIds:[],levels:[],createdAt:at,updatedAt:at};
   const statements=[
    this.db.prepare("INSERT INTO learning_specialties_v2(id,path_program_id,name,description,status,tags_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,?,'DRAFT',?,1,?,?,?,?)")
     .bind(id,input.pathProgramId,input.name,input.description,JSON.stringify(input.tags),at,at,actorUserId,actorUserId),
