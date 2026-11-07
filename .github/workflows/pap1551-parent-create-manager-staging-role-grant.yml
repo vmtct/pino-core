@@ -1,0 +1,109 @@
+name: PAP-1551 Parent Create Center Manager Staging Grant
+
+# One-shot, non-promoting Core Staging release-control-plane operation.
+# No trigger on push, merge, issue text, or other Epic. Production is excluded.
+on:
+  workflow_dispatch:
+    inputs:
+      core_sha:
+        description: Exact current Core main SHA with completed successful main CI
+        required: true
+        type: string
+      admission:
+        description: Founder standing-authorized exact Center Manager Staging grant
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pino-core-staging-worker-mutation
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_SHA: ${{ inputs.core_sha }}
+      EXPECTED_ADMISSION: GRANT_PARENT_CREATE_TO_MANAGER_STAGING_CENTER_ONLY
+      ADMISSION_INPUT: ${{ inputs.admission }}
+    steps:
+      - name: Validate Founder caller, exact current main, and successful trusted main CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$CORE_SHA" = "$main"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build, verify source, and run PAP-1551 negative admission tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci --no-audit --no-fund
+          npm run types
+          npm run typecheck
+          node --import tsx --test ops/pap1551-parent-create-manager-staging-role-grant.node-test.mjs
+
+      - name: Recheck exact current main CI before any D1 write
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+
+      - name: Grant exact Parent Create Center Manager right via Core AccessService with audit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          PINO_TARGET_ENV: staging
+          PINO_PARENT_CENTER_ACL_ADMISSION: GRANT_PARENT_CREATE_TO_MANAGER_STAGING_CENTER_ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          node --import tsx ops/pap1551-parent-create-manager-staging-role-grant.ts | tee "$RUNNER_TEMP/pap1551-receipt.json"
+
+      - name: Publish Center-bound role grant and negative ACL readback receipt
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pap1551-receipt.json"
+          {
+            echo 'PAP-1551 MANAGER CENTER ROLE GRANT: PASS'
+            echo "Core main SHA: $CORE_SHA"
+            echo "GitHub run: $GITHUB_RUN_ID"
+            echo
+            cat "$RUNNER_TEMP/pap1551-receipt.json"
+            echo
+            echo 'One Center-bound Manager role grant only; prior grants preserved; assignments unchanged; 403 wrong Center; no Production.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report partial-grant uncertainty without claiming rollback
+        if: failure()
+        shell: bash
+        run: |
+          echo 'PAP-1551: ROLE_GRANT_FAIL_SAFE_OR_READBACK_UNVERIFIED — inspect Staging D1 role, grants and audit before any retry.' >> "$GITHUB_STEP_SUMMARY"
