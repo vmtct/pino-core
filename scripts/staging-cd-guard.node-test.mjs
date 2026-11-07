@@ -864,3 +864,41 @@ test("PAP-1499 rejects unrelated destructive successor even with admitted 0169",
   assert.throws(() => run(rogue, [pinoria0168Name]), /requires explicit migration admission/);
   assert.throws(() => run(rogue, [pinoria0168Name, pinoria0169Name]), /requires explicit migration admission/);
 });
+
+// PAP-1521 / Epic PAP-1491 SPEC-UNLOCK: reviewed unchanged V2 Catalog 0170.
+// Greenfield Staging admission must pin exact bytes and actual applied 0169.
+const specialty0170Name = "0170_specialty_unlock_v2_catalog.sql";
+const specialty0170Sql = readFileSync(new URL("../migrations/" + specialty0170Name, import.meta.url), "utf8");
+const specialty0170Sha = "f8f7179229d2f4e3831d98ab3f4cfac506dfeccd50c148981a025a4e374bda9e";
+const specialty0170Before = {[pinoria0169Name]: "CREATE TABLE predecessor_0169(id TEXT);"};
+const specialty0170Sources = {...specialty0170Before, [specialty0170Name]: specialty0170Sql};
+
+test("PAP-1521 verifies unchanged 0170 SQL hash and admits it only after actual 0169 ledger", () => {
+  assert.equal(createHash("sha256").update(specialty0170Sql).digest("hex"), specialty0170Sha);
+  const receipt=run(specialty0170Sources, [pinoria0169Name]);
+  assert.equal(receipt.result,"PASS");
+  assert.deepEqual(receipt.pending,[specialty0170Name]);
+  assert.throws(()=>run(specialty0170Sources,[pinoria0169Name],"after"),/not all migrations applied/);
+  assert.equal(run(specialty0170Sources,[pinoria0169Name,specialty0170Name],"after").result,"PASS");
+});
+
+test("PAP-1521 denies any changed, truncated or FK-disabled 0170 SQL", () => {
+  for(const altered of [
+    specialty0170Sql+"\n-- unsigned byte drift",
+    specialty0170Sql.slice(0,-50),
+    specialty0170Sql.replace("PRAGMA foreign_keys = ON","PRAGMA foreign_keys = OFF")
+  ]) assert.throws(()=>run({...specialty0170Before,[specialty0170Name]:altered},[pinoria0169Name]),/requires explicit migration admission/);
+});
+
+test("PAP-1521 denies 0170 without actual 0169 predecessor, or under a renamed filename", () => {
+  const wrong={"0168_workforce_staff_center_registration.sql":"CREATE TABLE predecessor_0168(id TEXT);"};
+  assert.throws(()=>run({...wrong,[specialty0170Name]:specialty0170Sql},Object.keys(wrong)),/requires explicit migration admission/);
+  assert.throws(()=>run({...specialty0170Before,"0170_renamed.sql":specialty0170Sql},[pinoria0169Name]),/requires explicit migration admission/);
+  assert.throws(()=>run(specialty0170Sources,[specialty0170Name]),/non-prefix ledger divergence/);
+});
+
+test("PAP-1521 keeps arbitrary structural/destructive successor fail-closed", () => {
+  const rogue={...specialty0170Sources,"0171_rogue.sql":"PRAGMA foreign_keys = OFF; DROP TABLE student_profiles;"};
+  assert.throws(()=>run(rogue,[pinoria0169Name]),/requires explicit migration admission/);
+  assert.throws(()=>run(rogue,[pinoria0169Name,specialty0170Name]),/requires explicit migration admission/);
+});
