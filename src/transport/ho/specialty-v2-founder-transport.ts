@@ -1,0 +1,81 @@
+import type {FounderActorContext,RequestContext} from '../../app/request-context';
+import type {FounderRequest} from '../founder/founder-transport';
+import {AccessService} from '../../modules/access-control/application/access-service';
+import type {AccessPrincipal} from '../../modules/access-control/domain/types';
+import {SpecialtyV2CatalogReader} from '../../modules/catalog/application/specialty-v2-catalog-reader';
+import {readSpecialtyV2CanonicalPathOptions} from '../../modules/catalog/application/specialty-v2-canonical-paths';
+import {DomainError} from '../../platform/errors/domain-error';
+import {ErrorCode} from '../../platform/errors/error-codes';
+import {isCanonicalId,parseCanonicalId} from '../../platform/ids/canonical-id';
+
+/** PAP-1493 / SPEC-UNLOCK: GLOBAL Founder read only; add writers only after proven BE contract. */
+export async function dispatchFounderSpecialtyV2(
+ env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext,
+):Promise<{status:number;body:{data:unknown}}|null>{
+ const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
+ const path=url.pathname.replace(/^\/+|\/+$/g,'');
+ if(path!=='learning/specialties'&&path!=='learning/specialties/path-options'&&
+    !/^learning\/specialties\/[0-9a-f-]{36}$/.test(path))return null;
+ if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||
+    context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)
+   deny();
+ // No BO Access route or client-supplied "Founder" flag is accepted.
+ const now=new Date().toISOString();
+ const live=await env.DB.prepare(`SELECT u.staff_member_id FROM access_users u
+  JOIN access_role_assignments a ON a.user_id=u.id JOIN access_roles r ON r.id=a.role_id
+  WHERE u.id=? AND u.status='active' AND a.status='active' AND r.status='active'
+    AND r.role_key='founder' AND r.role_type='system'
+    AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
+    AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
+    .bind(actor.subject,now,now).first<{staff_member_id:string|null}>();
+ if(!live)deny();
+ const principal:AccessPrincipal={
+   userId:parseCanonicalId<'access_user'>(actor.subject),
+   staffMemberId:live.staff_member_id?parseCanonicalId<'staff_member'>(live.staff_member_id):null,
+   externalProvider:'support',externalSubject:actor.subject,email:actor.email??'',
+ };
+ await new AccessService(env.DB).authorize(principal,'catalog.learning.view',{});
+ const method=request.method.toUpperCase();
+ if(method!=='GET')throw new DomainError({code:ErrorCode.MethodNotAllowed,
+   message:'SPECIALTY_V2_WRITER_NOT_READY',category:'validation',httpStatus:405});
+ const reader=new SpecialtyV2CatalogReader(env.DB);
+ try {
+  if(path==='learning/specialties/path-options'){
+   if(url.search)throw new TypeError('SPECIALTY_V2_PATH_OPTIONS_QUERY_INVALID');
+   return {status:200,body:{data:await readSpecialtyV2CanonicalPathOptions(env.DB)}};
+  }
+  if(path==='learning/specialties'){
+   const q=url.searchParams;
+   const number=(key:string,fallback:number)=>{
+    if(!q.has(key))return fallback;
+    const raw=q.get(key);
+    if(!raw||!/^\d+$/.test(raw))throw new TypeError('SPECIALTY_PAGE_INVALID');
+    return Number(raw);
+   };
+   const filter={
+    ...(q.has('search')?{search:q.get('search')??''}:{}),
+    ...(q.has('status')?{status:q.get('status') as 'DRAFT'|'ACTIVE'|'ARCHIVED'}:{}),
+    ...(q.has('pathProgramId')?{pathProgramId:q.get('pathProgramId')??''}:{}),
+    limit:number('limit',50),offset:number('offset',0),
+   };
+   if(filter.pathProgramId&&!isCanonicalId(filter.pathProgramId))
+    throw new TypeError('SPECIALTY_PATH_INVALID');
+   return {status:200,body:{data:await reader.list(filter)}};
+  }
+  const id=path.slice('learning/specialties/'.length);
+  if(!isCanonicalId(id))throw new TypeError('SPECIALTY_ID_INVALID');
+  const detail=await reader.get(id);
+  if(!detail)throw new DomainError({code:ErrorCode.NotFound,
+    message:'SPECIALTY_V2_NOT_FOUND',category:'not_found',httpStatus:404});
+  return {status:200,body:{data:detail}};
+ }catch(error){
+  if(!(error instanceof TypeError))throw error;
+  throw new DomainError({code:ErrorCode.InvalidInput,
+    message:error.message,category:'validation',httpStatus:400,cause:error});
+ }
+}
+function deny():never {
+ throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+   message:'V2 Specialty requires an active GLOBAL Founder',
+   category:'forbidden',httpStatus:403});
+}
