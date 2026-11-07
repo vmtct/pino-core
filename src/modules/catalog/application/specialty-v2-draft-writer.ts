@@ -10,6 +10,7 @@ import {ErrorCode} from '../../../platform/errors/error-codes';
 import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
 import type {SpecialtyV2Detail} from './specialty-v2-catalog-reader';
 import {SpecialtyV2CatalogReader} from './specialty-v2-catalog-reader';
+import {SPECIALTY_V2_CANONICAL_PATH_CODES} from './specialty-v2-canonical-paths';
 
 export interface SpecialtyV2DraftProof {idempotencyKeyHash:string;requestFingerprint:string}
 const scope='learning.specialty.v2.create';
@@ -26,9 +27,8 @@ function normalized(input:unknown):NormalizedDraft {
  if(!input||typeof input!=='object'||Array.isArray(input))invalid('SPECIALTY_V2_DRAFT_BODY_INVALID');
  const row=input as Record<string,unknown>;
  for(const k of Object.keys(row))
-  if(!['pathProgramId','name','description','tags','status'].includes(k))
+  if(!['pathProgramId','name','description'].includes(k))
    invalid('SPECIALTY_V2_DRAFT_FIELD_NOT_ALLOWED');
- if(row.status!==undefined&&row.status!=='DRAFT')invalid('SPECIALTY_V2_PUBLISH_NOT_READY');
  if(typeof row.pathProgramId!=='string'||!isCanonicalId(row.pathProgramId))
   invalid('SPECIALTY_V2_PATH_INVALID');
  if(typeof row.name!=='string'||row.name.trim().length<3||row.name.trim().length>160)
@@ -36,15 +36,8 @@ function normalized(input:unknown):NormalizedDraft {
  const description=row.description===undefined||row.description===null?null:row.description;
  if(description!==null&&(typeof description!=='string'||description.length>4000))
   invalid('SPECIALTY_V2_DESCRIPTION_INVALID');
- const rawTags=row.tags??[];
- if(!Array.isArray(rawTags)||rawTags.length>20||
-    !rawTags.every(t=>typeof t==='string'&&t===t.trim()&&t.length>=1&&t.length<=48))
-  invalid('SPECIALTY_V2_TAGS_INVALID');
- const tags=rawTags as string[];
- const distinct=new Set(tags.map(t=>t.normalize('NFD').toLocaleLowerCase('vi')));
- if(distinct.size!==tags.length)invalid('SPECIALTY_V2_TAG_DUPLICATE');
  return {pathProgramId:row.pathProgramId,name:row.name.trim(),
-  description:description===null?null:description.trim(),tags};
+  description:description===null?null:description.trim(),tags:[]};
 }
 export class SpecialtyV2DraftWriter {
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
@@ -57,8 +50,8 @@ export class SpecialtyV2DraftWriter {
   const input=normalized(raw);
   const prior=await replay<{dto:SpecialtyV2Detail}>(this.db,scope,proof);
   if(prior)return prior.dto;
-  const path=await this.db.prepare("SELECT id FROM path_programs WHERE id=? AND status='ACTIVE'")
-   .bind(input.pathProgramId).first<{id:string}>();
+  const path=await this.db.prepare("SELECT id FROM path_programs WHERE id=? AND status='ACTIVE' AND code IN (?,?,?,?)")
+   .bind(input.pathProgramId,...SPECIALTY_V2_CANONICAL_PATH_CODES).first<{id:string}>();
   if(!path)invalid('SPECIALTY_V2_PATH_NOT_ACTIVE');
   const id=createCanonicalId<'learning_specialty_v2'>(),at=this.clock().toISOString();
   const dto:SpecialtyV2Detail={id,pathProgramId:input.pathProgramId,name:input.name,

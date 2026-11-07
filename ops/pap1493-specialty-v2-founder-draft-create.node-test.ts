@@ -10,7 +10,7 @@ function setup(){
  const s=new DatabaseSync(':memory:');
  s.exec([
   "PRAGMA foreign_keys=ON;",
-  "CREATE TABLE path_programs(id TEXT PRIMARY KEY,status TEXT NOT NULL);",
+  "CREATE TABLE path_programs(id TEXT PRIMARY KEY,code TEXT NOT NULL,display_name TEXT NOT NULL,status TEXT NOT NULL);",
   "CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT);",
   "CREATE TABLE access_roles(id TEXT PRIMARY KEY,role_key TEXT,role_type TEXT,status TEXT);",
   "CREATE TABLE access_role_assignments(id TEXT PRIMARY KEY,user_id TEXT,role_id TEXT,scope_type TEXT,scope_id TEXT,status TEXT,effective_from TEXT,effective_until TEXT);",
@@ -24,7 +24,9 @@ function setup(){
  s.prepare("INSERT INTO access_users VALUES (?,NULL,'active')").run(actorId);
  s.prepare("INSERT INTO access_roles VALUES (?,'founder','system','active')").run(roleId);
  s.prepare("INSERT INTO access_role_assignments VALUES (?,?,?,'GLOBAL',NULL,'active','2020-01-01T00:00:00.000Z',NULL)").run(id(5),actorId,roleId);
- for(const p of [pathA,pathB])s.prepare("INSERT INTO path_programs VALUES (?,'ACTIVE')").run(p);
+ for(const [pathId,code,label] of ([[pathA,'little-piner-art','Little Piner Art'],[pathB,'little-piner-piano','Little Piner Piano'],[id(6),'artchitect','Artchitect'],[id(7),'pianohouse','PianoHouse']] as const))
+  s.prepare("INSERT INTO path_programs VALUES (?,?,?,'ACTIVE')").run(pathId,code,label);
+ s.prepare("INSERT INTO path_programs VALUES (?,'staging-fixture','Staging Fixture','ACTIVE')").run(id(8));
  s.prepare("INSERT INTO learning_missions VALUES (?,?,'ACTIVE','READY')").run(id(10),pathA);
  s.exec(readFileSync(new URL('../migrations/0170_specialty_unlock_v2_catalog.sql',import.meta.url),'utf8'));
  class Stmt{
@@ -56,13 +58,13 @@ function setup(){
 void describe('PAP-1493 / SPEC-UNLOCK — Founder DRAFT create (no publish or grant)',()=>{
  void it('creates exactly one DRAFT with atomic V2 event, system audit and immutable replay receipt',async()=>{
   const x=setup();
-  const body={pathProgramId:x.pathA,name:'Anime căn bản',description:'Khởi đầu',tags:['Anime','Acrylic']};
+  const body={pathProgramId:x.pathA,name:'Anime căn bản',description:'Khởi đầu'};
   const first=await x.call('POST',body,'create-a');
   assert.equal(first.status,201);
   const dto=(first.body as {data:{id:string;version:number;status:string;missionCountDistinct:number;tags:string[]}}).data;
   assert.match(dto.id,/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
   assert.equal(dto.version,1);assert.equal(dto.status,'DRAFT');
-  assert.equal(dto.missionCountDistinct,0);assert.deepEqual(dto.tags,['Anime','Acrylic']);
+  assert.equal(dto.missionCountDistinct,0);assert.deepEqual(dto.tags,[]);
   assert.equal(x.count('learning_specialties_v2'),1);
   assert.equal(x.count('learning_specialty_v2_events'),1);
   assert.equal(x.count('audit_events'),1);
@@ -83,6 +85,8 @@ void describe('PAP-1493 / SPEC-UNLOCK — Founder DRAFT create (no publish or gr
   assert.equal((await x.call('POST',{...body,studentId:x.actorId},'invalid')).status,400);
   assert.equal((await x.call('POST',{...body,tags:['Art','art']},'duplicate-tags')).status,400);
   assert.equal((await x.call('POST',{...body,pathProgramId:id(900)},'missing-path')).status,400);
+  assert.equal((await x.call('POST',{...body,pathProgramId:id(8)},'staging-fixture')).status,400);
+  assert.equal((await x.call('POST',{...body,status:'DRAFT'},'status-overwrite')).status,400);
   assert.equal((await x.call('POST',body,'valid')).status,201);
   assert.equal((await x.call('POST',{...body,name:'Changed'},'valid')).status,409);
   x.s.exec("UPDATE access_roles SET role_key='manager'");
