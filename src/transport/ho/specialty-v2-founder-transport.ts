@@ -6,6 +6,7 @@ import {SpecialtyV2CatalogReader} from '../../modules/catalog/application/specia
 import {readSpecialtyV2CanonicalPathOptions} from '../../modules/catalog/application/specialty-v2-canonical-paths';
 import {SpecialtyV2DraftWriter} from '../../modules/catalog/application/specialty-v2-draft-writer';
 import {SpecialtyV2DraftEditor} from '../../modules/catalog/application/specialty-v2-draft-editor';
+import {SpecialtyV2DraftGraph} from '../../modules/catalog/application/specialty-v2-draft-graph';
 import {commandReplayEvidence} from '../command-replay-evidence';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -18,7 +19,8 @@ export async function dispatchFounderSpecialtyV2(
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  if(path!=='learning/specialties'&&path!=='learning/specialties/path-options'&&
-    !/^learning\/specialties\/[0-9a-f-]{36}$/.test(path))return null;
+    !/^learning\/specialties\/[0-9a-f-]{36}$/.test(path)&&
+    !/^learning\/specialties\/[0-9a-f-]{36}\/commands$/.test(path))return null;
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||
     context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)
    deny();
@@ -39,7 +41,8 @@ export async function dispatchFounderSpecialtyV2(
  };
  const method=request.method.toUpperCase();
  const write=(method==='POST'&&path==='learning/specialties')||
-  (method==='PUT'&&path.startsWith('learning/specialties/'));
+  (method==='PUT'&&path.startsWith('learning/specialties/'))||
+  (method==='POST'&&/^learning\/specialties\/[0-9a-f-]{36}\/commands$/.test(path));
  const permission=write?'catalog.learning.manage':'catalog.learning.view';
  await new AccessService(env.DB).authorize(principal,permission,{});
  if(method==='POST'&&path==='learning/specialties'){
@@ -70,6 +73,21 @@ export async function dispatchFounderSpecialtyV2(
    actorId:parseCanonicalId<'access_user'>(actor.subject),subject:actor.subject,
    ...(actor.email?{email:actor.email}:{})}};
   const dto=await new SpecialtyV2DraftEditor(env.DB).updateDraft(auditContext,actor.subject,id,body,proof);
+  return {status:200,body:{data:dto}};
+ }
+ if(method==='POST'&&/^learning\/specialties\/[0-9a-f-]{36}\/commands$/.test(path)){
+  if(!request.body||typeof request.body!=='object'||Array.isArray(request.body))
+   throw new DomainError({code:ErrorCode.InvalidInput,message:'SPECIALTY_V2_GRAPH_BODY_INVALID',category:'validation',httpStatus:400});
+  const id=path.slice('learning/specialties/'.length,-'/commands'.length);
+  if(!isCanonicalId(id))throw new DomainError({code:ErrorCode.InvalidInput,
+   message:'SPECIALTY_V2_ID_INVALID',category:'validation',httpStatus:400});
+  const body=request.body as Record<string,unknown>,key=request.idempotencyKey?.trim();
+  const proof=await commandReplayEvidence({method,path,
+   idempotencyKey:key?actor.subject+':'+key:undefined,body});
+  const auditContext:RequestContext={...context,actor:{actorType:'user',
+   actorId:parseCanonicalId<'access_user'>(actor.subject),subject:actor.subject,
+   ...(actor.email?{email:actor.email}:{})}};
+  const dto=await new SpecialtyV2DraftGraph(env.DB).execute(auditContext,actor.subject,id,body,proof);
   return {status:200,body:{data:dto}};
  }
  if(method!=='GET')throw new DomainError({code:ErrorCode.MethodNotAllowed,
