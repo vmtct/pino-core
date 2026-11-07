@@ -3,6 +3,7 @@ import type {FounderRequest} from '../founder/founder-transport';
 import {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {SpecialtyV2CatalogReader} from '../../modules/catalog/application/specialty-v2-catalog-reader';
+import {readSpecialtyV2CanonicalPathOptions} from '../../modules/catalog/application/specialty-v2-canonical-paths';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
 import {isCanonicalId,parseCanonicalId} from '../../platform/ids/canonical-id';
@@ -13,7 +14,8 @@ export async function dispatchFounderSpecialtyV2(
 ):Promise<{status:number;body:{data:unknown}}|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
- if(path!=='learning/specialties'&&!/^learning\/specialties\/[0-9a-f-]{36}$/.test(path))return null;
+ if(path!=='learning/specialties'&&path!=='learning/specialties/path-options'&&
+    !/^learning\/specialties\/[0-9a-f-]{36}$/.test(path))return null;
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||
     context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)
    deny();
@@ -38,6 +40,10 @@ export async function dispatchFounderSpecialtyV2(
    message:'SPECIALTY_V2_WRITER_NOT_READY',category:'validation',httpStatus:405});
  const reader=new SpecialtyV2CatalogReader(env.DB);
  try {
+  if(path==='learning/specialties/path-options'){
+   if(url.search)throw new TypeError('SPECIALTY_V2_PATH_OPTIONS_QUERY_INVALID');
+   return {status:200,body:{data:await readSpecialtyV2CanonicalPathOptions(env.DB)}};
+  }
   if(path==='learning/specialties'){
    const q=url.searchParams;
    const number=(key:string,fallback:number)=>{

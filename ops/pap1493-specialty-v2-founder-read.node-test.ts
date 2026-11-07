@@ -9,7 +9,7 @@ const id=(n:number)=>'01a03c6e-cc58-7d81-ac8e-'+n.toString(16).padStart(12,'0');
 function setup(){
  const s=new DatabaseSync(':memory:');
  s.exec(`PRAGMA foreign_keys=ON;
- CREATE TABLE path_programs(id TEXT PRIMARY KEY,status TEXT NOT NULL);
+ CREATE TABLE path_programs(id TEXT PRIMARY KEY,code TEXT NOT NULL,display_name TEXT NOT NULL,status TEXT NOT NULL);
  CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT);
  CREATE TABLE access_roles(id TEXT PRIMARY KEY,role_key TEXT,role_type TEXT,status TEXT);
  CREATE TABLE access_role_assignments(
@@ -23,7 +23,14 @@ function setup(){
  s.prepare("INSERT INTO access_users VALUES (?,NULL,'active')").run(actorId);
  s.prepare("INSERT INTO access_roles VALUES (?,'founder','system','active')").run(roleId);
  s.prepare("INSERT INTO access_role_assignments VALUES (?,?,?,'GLOBAL',NULL,'active','2020-01-01T00:00:00.000Z',NULL)").run(id(5),actorId,roleId);
- for(const p of [pathA,pathB])s.prepare("INSERT INTO path_programs VALUES (?,'ACTIVE')").run(p);
+ const canonicalPaths=[
+  [pathA,'little-piner-art','Little Piner Art'],
+  [pathB,'little-piner-piano','Little Piner Piano'],
+  [id(6),'artchitect','Artchitect'],
+  [id(7),'pianohouse','PianoHouse'],
+ ] as const;
+ for(const [pathId,code,label] of canonicalPaths)s.prepare("INSERT INTO path_programs VALUES (?,?,?,'ACTIVE')").run(pathId,code,label);
+ s.prepare("INSERT INTO path_programs VALUES (?,'staging-fixture','Fixture Only','ACTIVE')").run(id(8));
  s.prepare("INSERT INTO learning_missions VALUES (?,?,'ACTIVE','READY')").run(id(10),pathA);
  s.exec(readFileSync(new URL('../migrations/0170_specialty_unlock_v2_catalog.sql',import.meta.url),'utf8'));
  const specialty=(n:number,name:string,path:string,status='DRAFT')=>s.prepare(`INSERT INTO learning_specialties_v2
@@ -59,6 +66,21 @@ function setup(){
  return {s,call,actorId,pathA,pathB};
 }
 void describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
+ void it('exposes precisely four active canonical Path IDs, excludes fixture and fails closed on missing Path',async()=>{
+  const x=setup();
+  const options=await x.call('GET','learning/specialties/path-options');
+  assert.equal(options.status,200);
+  assert.deepEqual((options.body as {data:Array<{id:string;code:string;label:string}>}).data,[
+   {id:x.pathA,code:'little-piner-art',label:'Little Piner Art'},
+   {id:x.pathB,code:'little-piner-piano',label:'Little Piner Piano'},
+   {id:id(6),code:'artchitect',label:'Artchitect'},
+   {id:id(7),code:'pianohouse',label:'PianoHouse'},
+  ]);
+  assert.equal((await x.call('GET','learning/specialties/path-options?all=1')).status,400);
+  x.s.exec("UPDATE path_programs SET status='INACTIVE' WHERE code='pianohouse'");
+  assert.equal((await x.call('GET','learning/specialties/path-options')).status,503);
+  x.s.close();
+ });
  void it('returns same-Path list, real Mission count and grouped detail without V1 purchase',async()=>{
   const x=setup();
   const list=await x.call('GET',`learning/specialties?pathProgramId=${x.pathA}&status=ACTIVE&limit=10`);
