@@ -16,6 +16,17 @@ let userId:CanonicalId<"access_user">;
 const actor=()=>({actorType:"founder" as const,subject:userId,email:"founder-fixture@example.invalid"});
 const path=()=>`workforce/staff/${staffId}/compensation`;
 const request=(method:string,body?:unknown,extraPath="")=>({method,path:path()+extraPath,body,idempotencyKey:"pap1108-isolated-test"});
+
+// PAP-1595 / Epic PAP-1063: inspect only audit content, excluding opaque
+// identity fields. A random Staff UUID can legitimately contain rate digits.
+function auditWithoutOpaqueIdentities(payloadJson:string):Record<string,unknown>{
+ const parsed:unknown=JSON.parse(payloadJson);
+ if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("INVALID_AUDIT_PAYLOAD");
+ const content={...parsed} as Record<string,unknown>;
+ delete content.staffMemberId;
+ delete content.actorSubject;
+ return content;
+}
 describe("PAP-1108 founder HO Staff rate isolated Core transport",()=>{
  beforeAll(async()=>{
    staffId=createCanonicalId<"staff_member">();userId=createCanonicalId<"access_user">();
@@ -53,7 +64,17 @@ describe("PAP-1108 founder HO Staff rate isolated Core transport",()=>{
   expect(conflict.status).toBe(409);
   const audit=await env.DB.prepare("SELECT action,payload_json FROM audit_events WHERE subject_id=?").bind(id).all<{action:string;payload_json:string}>();
   expect(audit.results.map(x=>x.action).sort()).toEqual(["WORKFORCE_STAFF_COMPENSATION_CORRECTED","WORKFORCE_STAFF_COMPENSATION_CREATED"]);
-  expect(JSON.stringify(audit.results)).not.toContain("27500");
+  for(const record of audit.results)
+   expect(JSON.stringify(auditWithoutOpaqueIdentities(record.payload_json))).not.toContain("27500");
+ });
+ it("PAP-1595 protects monetary audit fields without false-positive on opaque Staff UUID",()=>{
+  const identity="01a1b45f-39db-75f5-9e03-f5a12227500f";
+  const safe=JSON.stringify({staffMemberId:identity,actorSubject:identity,effectiveFrom:"2026-08-01"});
+  expect(JSON.stringify(auditWithoutOpaqueIdentities(safe))).not.toContain("27500");
+  const leaked=JSON.stringify({staffMemberId:identity,effectiveFrom:"2026-08-01",amountMinor:27500});
+  expect(JSON.stringify(auditWithoutOpaqueIdentities(leaked))).toContain("27500");
+  const leakedText=JSON.stringify({staffMemberId:identity,privateNote:"Corrected to 27500"});
+  expect(JSON.stringify(auditWithoutOpaqueIdentities(leakedText))).toContain("27500");
  });
  it("rejects a non-Founder rate writer even when private Staff read is permitted",async()=>{
   const staffPrincipal={userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:"fixture",email:"fixture@example.invalid"} as AccessPrincipal;
