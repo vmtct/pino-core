@@ -22,7 +22,7 @@ function harness() {
 describe("PAP-1594 HO-PATH-READ Core private Founder directory",()=>{
   it("returns only four named canonical codes, real metadata, no writes",async()=>{
     const h=harness();
-    const result=await dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"learning/paths",body:{}},principal,h.access);
+    const result=await dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"learning/paths",body:{}},principal as never,h.access);
     expect(result?.status).toBe(200);
     expect((result?.body as {data:{paths:unknown[]}}).data.paths).toEqual([{
       id:row.id,code:row.code,displayName:row.display_name,status:row.status,version:1,
@@ -36,14 +36,14 @@ describe("PAP-1594 HO-PATH-READ Core private Founder directory",()=>{
   });
   it("is inaccessible for unknown paths and cannot accept writes/filters",async()=>{
     const h=harness();
-    expect(await dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"wrong"},principal,h.access)).toBeNull();
-    await expect(dispatchFounderPathDirectoryRead(h.env as never,{method:"POST",path:"learning/paths"},principal,h.access)).rejects.toMatchObject({httpStatus:405});
-    await expect(dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"learning/paths",body:{status:"ACTIVE"}},principal,h.access)).rejects.toMatchObject({httpStatus:400});
+    expect(await dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"wrong"},principal as never,h.access)).toBeNull();
+    await expect(dispatchFounderPathDirectoryRead(h.env as never,{method:"POST",path:"learning/paths"},principal as never,h.access)).rejects.toMatchObject({httpStatus:405});
+    await expect(dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"learning/paths",body:{status:"ACTIVE"}},principal as never,h.access)).rejects.toMatchObject({httpStatus:400});
     expect(h.calls).toHaveLength(0);
   });
   it("does not skip denied founder authorization",async()=>{
     const h=harness();h.access.authorizeFounderHo.mockRejectedValueOnce(new Error("FOUNDER_AUTH_REQUIRED"));
-    await expect(dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"learning/paths"},principal,h.access)).rejects.toThrow("FOUNDER_AUTH_REQUIRED");
+    await expect(dispatchFounderPathDirectoryRead(h.env as never,{method:"GET",path:"learning/paths"},principal as never,h.access)).rejects.toThrow("FOUNDER_AUTH_REQUIRED");
     expect(h.calls).toHaveLength(0);
   });
 });
