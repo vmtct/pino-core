@@ -69,3 +69,40 @@ test("PAP-1548 — every writer and authorization-sensitive consumer is explicit
     assert.ok(byPath.has(securityConsumer), "Authorization path missing: " + securityConsumer);
   }
 });
+
+
+test("PAP-1548 — every historic Guardian SQL migration and trigger is classified before 0171", () => {
+  const history = manifest.guardianSqlHistory;
+  assert.equal(history.length, 10, "current 10-file pre-0171 inventory is explicit");
+  assert.equal(new Set(history.map(row => row.path)).size, history.length, "duplicate SQL migration entry");
+  const expectedFiles = readdirSync(join(root, "migrations"))
+    .filter(name => name.endsWith(".sql"))
+    .filter(name => /\bguardian_relationships\b/i.test(readFileSync(join(root, "migrations", name), "utf8")))
+    .map(name => "migrations/" + name).sort();
+  assert.deepEqual(history.map(row => row.path).sort(), expectedFiles,
+    "Unclassified Guardian SQL migration (0171 or another): reconcile trigger/consumer cutover before release");
+
+  for (const entry of history) {
+    assert.match(entry.path, /^migrations\/\d{4}_[a-z0-9_]+\.sql$/);
+    assert.ok(entry.reason.length >= 30, "Migration must explain the 0171 cutover risk: " + entry.path);
+    assert.equal(new Set(entry.guardianTriggerNames).size, entry.guardianTriggerNames.length);
+    const sql = readFileSync(join(root, entry.path), "utf8");
+    const sourceTriggers = [...sql.matchAll(/CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z0-9_]+)\b([\s\S]*?)\bEND\s*;/gi)]
+      .filter(match => /\bguardian_relationships\b/i.test(match[0]))
+      .map(match => match[1]).sort();
+    assert.deepEqual([...entry.guardianTriggerNames].sort(), sourceTriggers,
+      "Unclassified Guardian-referencing CREATE TRIGGER in " + entry.path);
+  }
+
+  const names = new Set(history.flatMap(row => row.guardianTriggerNames));
+  for (const required of [
+    "identity_promotions_guardian_match",
+    "guardian_relationship_overlap_insert", "guardian_relationship_overlap_update",
+    "guardian_primary_overlap_insert", "guardian_primary_overlap_update",
+    "guardian_relationship_delete_guard", "toppi_enrollment_eligibility_insert",
+    "bill_item_sale_authority_guard", "os_walkin_linked_student_guard",
+    "bill_draft_issue_guard", "bill_draft_item_insert_guard",
+  ]) assert.ok(names.has(required), "Critical legacy Guardian trigger missing: " + required);
+  assert.match(manifest.guardianSqlHistoryNote, /not a snapshot of SQLite's active triggers/,
+    "Do not confuse source DDL inventory with actual local D1 trigger evidence");
+});
