@@ -2,9 +2,9 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 
 /**
- * PAP-1660 / PNR-WARD: Self-owned Nickname input contract.
- * Pure validation only. Persistent D1 write/read remains blocked by
- * reserved MIG-0173 and its missing 0171/0172 predecessors.
+ * PAP-1660 / PAP-1097 PNR-WARD: Self-owned Nickname input contract.
+ * MIG-0171 persists nullable Nickname on pinoria_selfs; this validator
+ * runs before the authorized BO Create command's atomic write.
  *
  * Do not substitute the canonical Person's legal name for this display name.
  */
