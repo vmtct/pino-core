@@ -100,9 +100,10 @@ void describe('PAP-1493 / SPEC-UNLOCK Founder read-only V2 Catalog',()=>{
   assert.deepEqual(x.s.prepare('PRAGMA foreign_key_check').all(),[]);
   x.s.close();
  });
- void it('rejects forged/non-Founder and all writers; no mutation before authorized Catalog service',async()=>{
+ void it('rejects forged/non-Founder and unsupported writers; DRAFT create requires idempotency',async()=>{
   const x=setup();
-  for(const method of ['POST','PUT','PATCH','DELETE']){
+  assert.equal((await x.call('POST','learning/specialties')).status,400);
+  for(const method of ['PUT','PATCH','DELETE']){
    const denial=await x.call(method,'learning/specialties');
    assert.equal(denial.status,405);
   }
