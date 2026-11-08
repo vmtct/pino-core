@@ -70,6 +70,12 @@ export async function dispatchStaffOnboardingTransport(
     if (method !== "GET") invalid("Staff onboarding support reads require GET");
     await access.authorizeSurface(principal, "BO", {});
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
+    // PAP-1536 / PAP-220: broad Staff list does not enforce Center
+    // membership. Reject any claimed resource until PAP-1537 supplies
+    // an audited Core reader that authorizes and filters the exact Center.
+    if (request.resource && Object.keys(request.resource).length > 0) {
+      throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Center-scoped Staff directory is unavailable", category: "forbidden", httpStatus: 403 });
+    }
     return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
   }
   const privateDocumentMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/documents\/([0-9a-f-]{36})$/);
