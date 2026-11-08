@@ -55,6 +55,10 @@ Stable `featureId` and `featureCode` values are not renamed merely to improve di
 
 `WFM-CUT` is only the Team OS integration/cutover. `WFM-STAFF`, `WFM-SHIFT`, and `WFM-TIME` remain semantic owners. `WFM-SCHED` is a future aggregate proposal and cannot redefine already-canonical `WFM-PLAN` or `WFM-SHIFT` behavior without explicit reconciliation.
 
+### School
+
+SCH-PARENTS-GUARDIANS is the standalone Core Identity product capability for canonical Parent/Contact/current-only Guardian truth. SCHOOL is an explicit feature domain (SCH- prefix), not an alias for PLT-BO, which owns only BO shell/surface composition. Parent/Student identity and audit truth are never duplicated in Student or Portal consumers.
+
 ### Legacy Platform records
 
 Legacy Identity/Trial, Member Session, Membership/Booking, Open Studio, Registration/Attendance, Running Class, and Session records point to their canonical replacement features. `PLT-SYLLABUS-LEGACY` has no one-to-one replacement and therefore remains evidence only until a new canonical syllabus feature is explicitly approved.
