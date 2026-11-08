@@ -46,7 +46,7 @@ export async function dispatchTosStudentMissionCompletion(
  if(method!=='GET'&&method!=='POST')return invalid('Unsupported completion method');
  // Browser GET has query-scope only; POST completion remains JSON-body-only.
  let body:Record<string,unknown>;
- try{body=missionCompletionHttpPayload(method as 'GET'|'POST',request.path,request.body)}
+ try{body=missionCompletionHttpPayload(method,request.path,request.body)}
  catch(error){return invalid(error instanceof Error?error.message:'Invalid completion scope')}
  const allowed=['centerId','studentId','runningClassId','localDate','teachingContextKey',
   ...(method==='POST'?['completed','expectedVersion']:[])];
