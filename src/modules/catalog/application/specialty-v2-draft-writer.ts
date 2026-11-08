@@ -10,6 +10,7 @@ import {ErrorCode} from '../../../platform/errors/error-codes';
 import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
 import type {SpecialtyV2Detail} from './specialty-v2-catalog-reader';
 import {SpecialtyV2CatalogReader} from './specialty-v2-catalog-reader';
+import {requireAvailableSpecialtyV2Name,specialtyV2SnapshotGuard} from './specialty-v2-name-guard';
 import {SPECIALTY_V2_CANONICAL_PATH_CODES} from './specialty-v2-canonical-paths';
 
 export interface SpecialtyV2DraftProof {idempotencyKeyHash:string;requestFingerprint:string}
@@ -53,13 +54,15 @@ export class SpecialtyV2DraftWriter {
   const path=await this.db.prepare("SELECT id FROM path_programs WHERE id=? AND status='ACTIVE' AND code IN (?,?,?,?)")
    .bind(input.pathProgramId,...SPECIALTY_V2_CANONICAL_PATH_CODES).first<{id:string}>();
   if(!path)invalid('SPECIALTY_V2_PATH_NOT_ACTIVE');
+  const nameSnapshot=await requireAvailableSpecialtyV2Name(this.db,input.pathProgramId,null,input.name);
   const id=createCanonicalId<'learning_specialty_v2'>(),at=this.clock().toISOString();
   const dto:SpecialtyV2Detail={id,pathProgramId:input.pathProgramId,name:input.name,
    description:input.description,status:'DRAFT',tags:input.tags,version:1,
    missionCountDistinct:0,prerequisiteIds:[],levels:[],createdAt:at,updatedAt:at};
   const statements=[
-   this.db.prepare("INSERT INTO learning_specialties_v2(id,path_program_id,name,description,status,tags_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,?,'DRAFT',?,1,?,?,?,?)")
-    .bind(id,input.pathProgramId,input.name,input.description,JSON.stringify(input.tags),at,at,actorUserId,actorUserId),
+   this.db.prepare("INSERT INTO learning_specialties_v2(id,path_program_id,name,description,status,tags_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) SELECT ?,?,?,?,'DRAFT',?,1,?,?,?,? WHERE 1=1"+specialtyV2SnapshotGuard())
+    .bind(id,input.pathProgramId,input.name,input.description,JSON.stringify(input.tags),at,at,actorUserId,actorUserId,
+     input.pathProgramId,nameSnapshot.rowCount,input.pathProgramId,nameSnapshot.totalVersion),
    this.db.prepare('INSERT INTO learning_specialty_v2_events(id,specialty_id,action,actor_user_id,resulting_version,payload_json,occurred_at) VALUES(?,?,?,?,1,?,?)')
     .bind(createCanonicalId<'specialty_event'>(),id,'DRAFT_CREATED',actorUserId,JSON.stringify({after:dto}),at),
    new AuditRepository(this.db).prepareAppend(
@@ -73,7 +76,7 @@ export class SpecialtyV2DraftWriter {
    if(again)return again.dto;
    const message=String(error);
    if(message.includes('SPECIALTY_V2_PATH_NOT_ACTIVE'))invalid('SPECIALTY_V2_PATH_NOT_ACTIVE');
-   if(message.includes('UNIQUE constraint'))conflict('SPECIALTY_V2_DRAFT_CONFLICT');
+   if(message.includes('UNIQUE constraint')||message.includes('FOREIGN KEY constraint'))conflict('SPECIALTY_V2_DRAFT_CONFLICT');
    throw error;
   }
   const check=await new SpecialtyV2CatalogReader(this.db).get(id);

@@ -156,4 +156,26 @@ void describe('PAP-1493 / SPEC-UNLOCK — Founder DRAFT create (no publish or gr
   assert.equal(x.count('command_receipts'),2);
   x.s.close();
  });
+ void it('PAP-1493 S5: normalized Vietnamese Name unique per Path on create and edit',async()=>{
+  const x=setup();
+  const first=await x.call('POST',{pathProgramId:x.pathA,name:'Vẽ   Chibi'},'unique-a');
+  assert.equal(first.status,201);
+  const firstId=(first.body as {data:{id:string}}).data.id;
+  assert.equal((await x.call('POST',{pathProgramId:x.pathA,name:'  ve chibi '},'unique-dup')).status,409);
+  assert.equal((await x.call('POST',{pathProgramId:x.pathB,name:'VE CHIBI'},'other-path')).status,201);
+  const second=await x.call('POST',{pathProgramId:x.pathA,name:'Chân dung'},'unique-b');
+  assert.equal(second.status,201);
+  const secondId=(second.body as {data:{id:string}}).data.id;
+  const route='learning/specialties/'+secondId;
+  assert.equal((await x.call('PUT',{expectedVersion:1,name:' vE    CHIBI '},'collision',x.actor,route)).status,409);
+  assert.equal((await x.call('PUT',{expectedVersion:1,description:'Giữ nguyên tên'},'valid-desc',x.actor,route)).status,200);
+  assert.equal(((await x.call('GET',undefined,undefined,x.actor,route)).body as {data:{name:string}}).data.name,'Chân dung');
+  assert.equal(x.count('learning_specialties_v2'),3);
+  assert.equal(x.count('command_receipts'),4);
+  assert.equal(x.count('learning_specialty_v2_events'),4);
+  assert.equal((await x.call('GET',undefined,undefined,x.actor,'learning/specialties/'+firstId)).status,200);
+  assert.deepEqual(x.s.prepare('PRAGMA foreign_key_check').all(),[]);
+  x.s.close();
+ });
+
 });
