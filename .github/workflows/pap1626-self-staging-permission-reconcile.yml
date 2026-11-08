@@ -63,7 +63,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run types
           npm run typecheck
-          node --import tsx --test ops/pap1626-staging-registry-reconcile.node-test.mjs
+          node --import tsx --test ops/pap1626-self-staging-registry-reconcile.node-test.mjs
 
       - name: Recheck exact current main CI before any D1 write
         shell: bash
@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${CLOUDFLARE_API_TOKEN:-}"
-          node --import tsx ops/pap1626-staging-registry-reconcile.ts | tee "$RUNNER_TEMP/pap1626-receipt.json"
+          node --import tsx ops/pap1626-self-staging-registry-reconcile.ts | tee "$RUNNER_TEMP/pap1626-receipt.json"
 
       - name: Publish Staging-only registry identity readback receipt
         if: success()

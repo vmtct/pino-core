@@ -2,10 +2,10 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import { APPROVED_MISSING_KEYS, validateExactStagingDelta } from "./pap1626-staging-registry-reconcile.ts";
+import { APPROVED_MISSING_KEYS, validateExactStagingDelta } from "./pap1626-self-staging-registry-reconcile.ts";
 
-const source = readFileSync(new URL("./pap1626-staging-registry-reconcile.ts", import.meta.url), "utf8");
-const workflow = readFileSync(new URL("../.github/workflows/pap1626-staging-permission-reconcile.yml", import.meta.url), "utf8");
+const source = readFileSync(new URL("./pap1626-self-staging-registry-reconcile.ts", import.meta.url), "utf8");
+const workflow = readFileSync(new URL("../.github/workflows/pap1626-self-staging-permission-reconcile.yml", import.meta.url), "utf8");
 const sorted = values => [...values].sort();
 const persisted = ["a.one", "b.two"];
 const current = [...persisted, ...APPROVED_MISSING_KEYS];
@@ -52,6 +52,6 @@ test("workflow requires exact main, successful trusted CI, Founder actor, stagin
   assert.doesNotMatch(workflow, /test "\$\{\{ inputs\.admission \}\}"/);
   assert.match(workflow, /status=="completed" and .conclusion=="success"/);
   assert.match(workflow, /PINO_TARGET_ENV: staging/);
-  assert.match(workflow, /node --import tsx --test ops\/pap1626-staging-registry-reconcile\.node-test\.mjs/);
+  assert.match(workflow, /node --import tsx --test ops\/pap1626-self-staging-registry-reconcile\.node-test\.mjs/);
   assert.doesNotMatch(workflow, /wrangler deploy|--env production|CLOUDFLARE_D1_PRODUCTION|workflow_call/);
 });
