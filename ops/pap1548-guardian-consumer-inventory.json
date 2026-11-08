@@ -1,7 +1,7 @@
 {
   "epic": "PAP-1384 / SCH-PARENTS-GUARDIANS",
   "task": "PAP-1548",
-  "migration": "PAP-1552 / 0171 (reserved, pending 0170 predecessor)",
+  "migration": "PAP-1552 / MIG-TBD (ordinal unallocated; former 0171 released by Founder)",
   "note": "Complete inventory of direct guardian_relationships runtime references as of Core main f7ad7d3aafb97a77a5616ac77cdf32e3d77682dc. This is scope evidence, NOT a passing current-only migration.",
   "consumers": [
     {
@@ -167,5 +167,5 @@
       "reason": "Updated bill item sale trigger; ensure live version is cut over."
     }
   ],
-  "guardianSqlHistoryNote": "Historical source inventory only: not a snapshot of SQLite's active triggers after ordered DROP TABLE, DROP TRIGGER, or table rebuild. Query isolated local D1 sqlite_master and rehearse 0171 before rollout. Updating 0171 must intentionally update this exact inventory."
+  "guardianSqlHistoryNote": "Historical source inventory only: not a snapshot of SQLite's active triggers after ordered DROP TABLE, DROP TRIGGER, or table rebuild. Query isolated local D1 sqlite_master and rehearse the just-in-time numbered current-only cutover before rollout. No ordinal is booked while MIG-TBD; unrelated migrations after 0170 must not be blocked. Any Guardian SQL or live trigger change requires re-attestation."
 }

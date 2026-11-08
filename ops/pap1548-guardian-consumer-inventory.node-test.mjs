@@ -20,6 +20,7 @@ const files = () => sourceFiles().filter(file =>
 
 test("PAP-1548 SCH-PARENTS-GUARDIANS — direct reader/writer cutover inventory is exhaustive", () => {
   assert.equal(manifest.task, "PAP-1548");
+  assert.match(manifest.migration, /MIG-TBD.*unallocated/i, "Guardian migration remains unbooked");
   assert.match(manifest.epic, /SCH-PARENTS-GUARDIANS/);
   assert.equal(manifest.consumers.length, 16, "G0 baseline is exactly 16 direct runtime consumers");
   const documented = manifest.consumers.map(row => row.path).sort();
@@ -72,20 +73,20 @@ test("PAP-1548 — every writer and authorization-sensitive consumer is explicit
 });
 
 
-test("PAP-1548 — every historic Guardian SQL migration and trigger is classified before 0171", () => {
+test("PAP-1548 — historic Guardian SQL migration and trigger changes remain classified before MIG-TBD cutover", () => {
   const history = manifest.guardianSqlHistory;
-  assert.equal(history.length, 10, "current 10-file pre-0171 inventory is explicit");
+  assert.equal(history.length, 10, "10-file baseline Guardian SQL history remains explicit");
   assert.equal(new Set(history.map(row => row.path)).size, history.length, "duplicate SQL migration entry");
   const expectedFiles = readdirSync(join(root, "migrations"))
     .filter(name => name.endsWith(".sql"))
     .filter(name => /\bguardian_relationships\b/i.test(readFileSync(join(root, "migrations", name), "utf8")))
     .map(name => "migrations/" + name).sort();
   assert.deepEqual(history.map(row => row.path).sort(), expectedFiles,
-    "Unclassified Guardian SQL migration (0171 or another): reconcile trigger/consumer cutover before release");
+    "Unclassified Guardian SQL migration: reconcile actual Guardian change without blocking unrelated migrations");
 
   for (const entry of history) {
     assert.match(entry.path, /^migrations\/\d{4}_[a-z0-9_]+\.sql$/);
-    assert.ok(entry.reason.length >= 30, "Migration must explain the 0171 cutover risk: " + entry.path);
+    assert.ok(entry.reason.length >= 30, "Migration must explain the future current-only cutover risk: " + entry.path);
     assert.equal(new Set(entry.guardianTriggerNames).size, entry.guardianTriggerNames.length);
     const sql = readFileSync(join(root, entry.path), "utf8");
     const sourceTriggers = [...sql.matchAll(/CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z0-9_]+)\b([\s\S]*?)\bEND\s*;/gi)]
@@ -109,17 +110,19 @@ test("PAP-1548 — every historic Guardian SQL migration and trigger is classifi
 });
 
 
-test("PAP-1548 — historic SQL chain exposes exactly the current pre-0171 Guardian triggers", () => {
-  // PRE-0171 baseline: replace with current-only schema/trigger assertions after 0171.
+test("PAP-1548 — ordered SQL chain preserves the pre-cutover Guardian trigger contract", () => {
+  // MIG-TBD: migration numbering is just-in-time. Other Epics may append SQL after 0170.
+  // Re-attest these schema/trigger assertions on the actual Guardian current-only cutover.
   // No Staging or Production D1 used: all ordered migrations run in-memory.
   const db = new DatabaseSync(":memory:");
   try {
     db.exec("PRAGMA foreign_keys=ON");
     const migrationFiles = readdirSync(join(root, "migrations"))
       .filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
-    assert.equal(migrationFiles.at(-1), "0170_specialty_unlock_v2_catalog.sql",
-      "0171 or another migration exists: update this guard for current-only cutover");
-    assert.equal(migrationFiles.length, 168, "Ordered migration chain changed; re-attest Guardian schema");
+    assert.equal(migrationFiles[167], "0170_specialty_unlock_v2_catalog.sql",
+      "Immutable baseline through 0170 changed; re-attest the Guardian baseline");
+    assert.ok(migrationFiles.length >= 168,
+      "Expected at least the 168 pre-cutover migrations; unrelated later migrations are allowed");
     for (const name of migrationFiles) {
       db.exec(readFileSync(join(root, "migrations", name), "utf8"));
     }
@@ -137,10 +140,10 @@ test("PAP-1548 — historic SQL chain exposes exactly the current pre-0171 Guard
       "guardian_relationship_overlap_update",
       "os_walkin_linked_student_guard",
       "toppi_enrollment_eligibility_insert",
-    ], "Active pre-0171 Guardian triggers changed: reconcile all cutover consumers");
+    ], "Active pre-cutover Guardian triggers changed: reconcile all cutover consumers");
     const columns = db.prepare("PRAGMA table_info(guardian_relationships)").all().map(row => row.name);
     for (const temporal of ["status", "effective_from", "effective_until_exclusive", "is_primary_guardian"]) {
-      assert.ok(columns.includes(temporal), "Pre-0171 Guardian column changed: " + temporal);
+      assert.ok(columns.includes(temporal), "Pre-cutover Guardian column changed: " + temporal);
     }
     assert.equal(db.prepare("PRAGMA foreign_keys").get().foreign_keys, 1);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
