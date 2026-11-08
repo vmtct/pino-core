@@ -106,7 +106,8 @@ export class MissionCompletionService {
   const planned=planMissionCompletion(assignment.status,current?{
    status:current.status,version:current.version,
   }:null,{
-   action,source:action==='COMPLETE'?'TOS':'BO',expectedVersion:input.expectedVersion,reason:input.reason,
+   action,source:action==='COMPLETE'?'TOS':'BO',expectedVersion:input.expectedVersion,
+    ...(input.reason!==undefined?{reason:input.reason}:{}),
   });
   const at=this.clock().toISOString(),eventId=createCanonicalId<'mission_completion_event'>();
   const source=action==='COMPLETE'?'TOS':'BO';
@@ -134,7 +135,7 @@ export class MissionCompletionService {
      planned.statusBefore,planned.statusAfter,actor,planned.reason,at,
      assignment.id,centerId,planned.nextVersion,planned.statusAfter);
   const audit=participationAudit(ctx,'learning.student_mission_'+action.toLowerCase(),
-   'student_mission_assignment',assignment.id,{
+   'student_mission_assignment',parseCanonicalId<'student_mission_assignment'>(assignment.id),{
     assignmentId:assignment.id,centerId,action,source,before:planned.statusBefore,
     after:planned.statusAfter,reason:planned.reason,version:planned.nextVersion,eventId,
    },at);
@@ -151,7 +152,7 @@ export class MissionCompletionService {
     eventId,assignment.id,planned.nextVersion,JSON.stringify(audit.payload),audit.schemaVersion);
   try{
    await new D1AtomicWriter(this.db).commit([
-    change,event,guardAudit,receipt(this.db,scope,input,assignment.id,{id:assignment.id,eventId},at),
+    change,event,guardAudit,receipt(this.db,scope,input,parseCanonicalId<'student_mission_assignment'>(assignment.id),{id:assignment.id,eventId},at),
    ]);
   }catch(error){
    const saved=await replay<{id:string}>(this.db,scope,input);
