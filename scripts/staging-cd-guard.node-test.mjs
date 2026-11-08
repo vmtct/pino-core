@@ -928,3 +928,49 @@ test("PAP-1660 after-mode requires applied 0171, not just safe pending",()=>{
   assert.throws(()=>run(sources,selfNicknameLedger,"after"),/not all migrations applied/);
   assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
 });
+
+// PAP-1719 / PAP-1676 MISSION-ASSIGNMENT — exact MIG-0172 release admission.
+const mission0172Name="0172_student_mission_completion_events.sql";
+const mission0172Sql=readFileSync(new URL("../migrations/"+mission0172Name,import.meta.url),"utf8");
+const mission0172Sha="7b60fec579c6547c0753b4a86295e48aa06deb1eb10cdcddb3870f8a92e53317";
+const mission0171Prior={...files,[selfNicknameName]:"CREATE TABLE predecessor_0171(id TEXT);"};
+const mission0171Ledger=Object.keys(mission0171Prior);
+const mission0172Sources={...mission0171Prior,[mission0172Name]:mission0172Sql};
+
+test("PAP-1719 pins actual MIG-0172 SQL to immutable reviewed SHA256",()=>{
+  assert.equal(createHash("sha256").update(mission0172Sql).digest("hex"),mission0172Sha);
+});
+test("PAP-1719 admits only MIG-0172 after actual applied 0171 Staging ledger",()=>{
+  const receipt=run(mission0172Sources,mission0171Ledger);
+  assert.equal(receipt.result,"PASS");
+  assert.deepEqual(receipt.pending,[mission0172Name]);
+  assert.equal(receipt.ledgerHead,selfNicknameName);
+  assert.equal(receipt.sourceHead,mission0172Name);
+  assert.throws(()=>run(mission0172Sources,mission0171Ledger,"after"),/not all migrations applied/);
+  assert.equal(run(mission0172Sources,[...mission0171Ledger,mission0172Name],"after").result,"PASS");
+});
+test("PAP-1719 denies changed, truncated or trigger-stripped MIG-0172 SQL",()=>{
+  const tampered=[
+    mission0172Sql+"\n-- unsigned drift",
+    mission0172Sql.slice(0,-50),
+    mission0172Sql.replace("CREATE TRIGGER","CREATE TEMP TRIGGER"),
+  ];
+  for(const contents of tampered){
+    assert.notEqual(contents,mission0172Sql);
+    assert.throws(()=>run({...mission0171Prior,[mission0172Name]:contents},mission0171Ledger),
+      /requires explicit migration admission/);
+  }
+});
+test("PAP-1719 denies MIG-0172 without applied 0171 or under renamed filename",()=>{
+  const older={...files,"0170_specialty_unlock_v2_catalog.sql":"CREATE TABLE predecessor_0170(id TEXT);"};
+  assert.throws(()=>run({...older,[mission0172Name]:mission0172Sql},Object.keys(older)),
+    /requires explicit migration admission/);
+  assert.throws(()=>run({...mission0171Prior,"0172_renamed.sql":mission0172Sql},mission0171Ledger),
+    /requires explicit migration admission/);
+  assert.throws(()=>run(mission0172Sources,[mission0172Name]),/non-prefix ledger divergence/);
+});
+test("PAP-1719 does not allow an arbitrary destructive successor to MIG-0172",()=>{
+  const sources={...mission0172Sources,"0173_rogue.sql":"DROP TABLE student_profiles;"};
+  assert.throws(()=>run(sources,[...mission0171Ledger,mission0172Name]),
+    /requires explicit migration admission/);
+});
