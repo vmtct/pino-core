@@ -6,6 +6,8 @@ export interface SpecialtyV2Summary {
   id:string;pathProgramId:string;name:string;description:string|null;
   status:'DRAFT'|'ACTIVE'|'ARCHIVED';tags:string[];version:number;
   missionCountDistinct:number;
+  /** PAP-1493 S3: DB-owned timestamps. Verified CCCD legal actor name not asserted here. */
+  createdAt?:string;updatedAt?:string;
 }
 export interface SpecialtyV2Detail extends SpecialtyV2Summary {
   prerequisiteIds:string[];
@@ -15,6 +17,7 @@ interface SpecialtyRow {
   id:string;path_program_id:string;name:string;description:string|null;
   status:'DRAFT'|'ACTIVE'|'ARCHIVED';tags_json:string;version:number;
   mission_count_distinct:number;
+  created_at:string;updated_at:string;
 }
 export interface SpecialtyV2ListFilter {
   search?:string;pathProgramId?:string;status?:'DRAFT'|'ACTIVE'|'ARCHIVED';
@@ -26,7 +29,8 @@ function map(row:SpecialtyRow):SpecialtyV2Summary {
     throw new TypeError('Corrupt V2 Specialty tag snapshot');
   return {id:row.id,pathProgramId:row.path_program_id,name:row.name,
     description:row.description,status:row.status,tags,
-    version:row.version,missionCountDistinct:row.mission_count_distinct};
+    version:row.version,missionCountDistinct:row.mission_count_distinct,
+    createdAt:row.created_at,updatedAt:row.updated_at};
 }
 export class SpecialtyV2CatalogReader {
   constructor(private readonly db:D1Database){}
@@ -59,6 +63,7 @@ export class SpecialtyV2CatalogReader {
     const where=conditions.length?' WHERE '+conditions.join(' AND '):'';
     const result=await this.db.prepare(
       'SELECT s.id,s.path_program_id,s.name,s.description,s.status,s.tags_json,s.version,'+
+      's.created_at,s.updated_at,'+
       '(SELECT COUNT(*) FROM learning_specialty_v2_mission_links l WHERE l.specialty_id=s.id) mission_count_distinct '+
       'FROM learning_specialties_v2 s'+where+
       ' ORDER BY s.name COLLATE NOCASE,s.id LIMIT ? OFFSET ?'
@@ -68,6 +73,7 @@ export class SpecialtyV2CatalogReader {
   async get(id:string):Promise<SpecialtyV2Detail|null> {
     const row=await this.db.prepare(
       'SELECT s.id,s.path_program_id,s.name,s.description,s.status,s.tags_json,s.version,'+
+      's.created_at,s.updated_at,'+
       '(SELECT COUNT(*) FROM learning_specialty_v2_mission_links l WHERE l.specialty_id=s.id) mission_count_distinct '+
       'FROM learning_specialties_v2 s WHERE s.id=?'
     ).bind(id).first<SpecialtyRow>();
