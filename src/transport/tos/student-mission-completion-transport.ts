@@ -16,6 +16,7 @@ import {parseCanonicalId} from '../../platform/ids/canonical-id';
 import {canonicalLocalDate} from '../../modules/delivery/domain/calendar-exclusion';
 import {commandReplayEvidence} from '../command-replay-evidence';
 import type {TosLearningRequest} from './tos-transport';
+import {missionCompletionHttpPayload} from './student-mission-completion-input';
 
 const invalid=(message:string):never=>{throw new DomainError({code:ErrorCode.InvalidInput,
  message,category:'validation',httpStatus:400})};
@@ -43,9 +44,10 @@ export async function dispatchTosStudentMissionCompletion(
  if(!matched)return null;
  const method=request.method.toUpperCase();
  if(method!=='GET'&&method!=='POST')return invalid('Unsupported completion method');
- if(request.body==null||typeof request.body!=='object'||Array.isArray(request.body))
-  return invalid('Completion scope object required');
- const body=request.body as Record<string,unknown>;
+ // Browser GET has query-scope only; POST completion remains JSON-body-only.
+ let body:Record<string,unknown>;
+ try{body=missionCompletionHttpPayload(method as 'GET'|'POST',request.path,request.body)}
+ catch(error){return invalid(error instanceof Error?error.message:'Invalid completion scope')}
  const allowed=['centerId','studentId','runningClassId','localDate','teachingContextKey',
   ...(method==='POST'?['completed','expectedVersion']:[])];
  if(Object.keys(body).some(k=>!allowed.includes(k)))return invalid('Unexpected completion field');
