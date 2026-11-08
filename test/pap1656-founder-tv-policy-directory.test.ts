@@ -21,6 +21,7 @@ function h(){
   listActiveCenters:vi.fn(()=>{calls.push("centers");return Promise.resolve([{id:a,displayName:"Cần Thơ"},{id:b,displayName:"Long Xuyên"}])}),
   head:vi.fn((scope:TvConfigScope)=>{calls.push("head");return Promise.resolve(unconfigured?null:scope.kind==="DEFAULT"?{revision:9,active_version_id:d}:scope.centerId===a?{revision:12,active_version_id:x}:null)}),
   version:vi.fn((_s:TvConfigScope,id:string)=>Promise.resolve({revision:id===d?7:10,configuration:safeDefaultTvProjectionPolicy()})),
+  versions:vi.fn((scope:TvConfigScope)=>Promise.resolve(scope.kind==="DEFAULT"?[{revision:7}]:scope.centerId===a?[{revision:10}]:[])),
   active:vi.fn((centerId:CanonicalId<"center">)=>{calls.push("active");return Promise.resolve(unconfigured?{scope:"SAFE_DEFAULT",appliedVersion:null}:centerId===a?{scope:"CENTER:"+a,appliedVersion:x}:{scope:"DEFAULT",appliedVersion:d})}),
  };
  const run=(body:unknown=undefined,method="GET",path="pinoria/tv-policies/directory")=>
@@ -36,7 +37,7 @@ describe("PAP-1656 / PNR-TV private Founder Policy Directory",()=>{
   expect(data.policies.map(p=>p.id)).toEqual(["tvp1-default","tvp1-center-"+a,"tvp1-center-"+b]);
   expect(data.policies.map(p=>p.resolution)).toEqual(["PUBLISHED","PUBLISHED","INHERITED"]);
   expect(data.policies.map(p=>p.active)).toEqual([7,10,7]);
-  expect(data.policies.map(p=>p.latest)).toEqual([9,12,null]);
+  expect(data.policies.map(p=>p.latest)).toEqual([7,10,null]);
   for(const p of data.policies){expect(p.displaysCount).toBeNull();expect(p.createdAt).toBeNull();expect(p.createdByUser).toBeNull();expect(p.updatedAt).toBeNull();expect(p.updatedByUser).toBeNull();expect(p.typeName).toBe("Ambient Welcome");expect(p.aspectRatio).toBe("16:9")}
   expect(data.policies[2]?.inherited).toBe("DEFAULT");
   expect(k.calls.slice(0,5)).toEqual(["founder","auth:DEFAULT","centers","auth:"+a,"auth:"+b]);

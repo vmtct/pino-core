@@ -21,6 +21,7 @@ export interface FounderTvPolicyDirectoryReader {
  listActiveCenters():Promise<CenterRow[]>;
  head(scope:TvConfigScope):Promise<Head|null>;
  version(scope:TvConfigScope,id:string):Promise<Version|null>;
+ versions(scope:TvConfigScope):Promise<Array<{revision:number}>>;
  active(centerId:CanonicalId<"center">):Promise<Active>;
 }
 export type TvPolicyDirectoryRow={
@@ -61,6 +62,7 @@ function createReader(env:Env):FounderTvPolicyDirectoryReader{
   },
   head:scope=>service.head(scope),
   version:(scope,id)=>service.version(scope,id),
+  versions:scope=>service.versions(scope),
   active:centerId=>service.active(centerId),
  };
 }
@@ -75,6 +77,11 @@ async function project(reader:FounderTvPolicyDirectoryReader,scope:TvConfigScope
  const isDefault=scope.kind==="DEFAULT";
  const centerId=isDefault?null:scope.centerId;
  const id=isDefault?"tvp1-default":"tvp1-center-"+centerId;
+ // PAP-1658: Head Revision is the latest immutable DRAFT version, not the CAS counter.
+ const versions=await reader.versions(scope);
+ const latestRevision=versions.length===0?null:versions[0]?.revision??null;
+ if(latestRevision!==null&&(!Number.isSafeInteger(latestRevision)||latestRevision<1))
+  return unavailable("TV Policy head version revision cannot be verified");
  let resolution:TvPolicyDirectoryRow["resolution"]="UNCONFIGURED";
  let inherited:TvPolicyDirectoryRow["inherited"]=null;
  let activeRevision:number|null=null;
@@ -105,7 +112,7 @@ async function project(reader:FounderTvPolicyDirectoryReader,scope:TvConfigScope
  return {
   id,centerId,name:isDefault?"Ambient Welcome · Mặc định":"Ambient Welcome · "+centerName,
   typeName:"Ambient Welcome",scope:isDefault?"DEFAULT":"CENTER",center:centerName,
-  resolution,inherited,active:activeRevision,latest:ownHead?.revision??null,
+  resolution,inherited,active:activeRevision,latest:latestRevision,
   displaysCount:null,aspectRatio:"16:9",
   // Logical Policy createdAt/actor and verified legal User names are NOT in this Core source.
   // Head.updated_at is not enough evidence of the Policy/audit quartet.
