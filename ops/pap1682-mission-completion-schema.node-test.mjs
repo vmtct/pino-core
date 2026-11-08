@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 
-const schema=readFileSync(new URL('./pap1682-mission-completion-schema.sql',import.meta.url),'utf8');
+const schema=readFileSync(new URL('../migrations/0172_student_mission_completion_events.sql',import.meta.url),'utf8');
 const aSchema=readFileSync(new URL('../migrations/0149_student_mission_assignments.sql',import.meta.url),'utf8');
 function fixture(){
  const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON;');

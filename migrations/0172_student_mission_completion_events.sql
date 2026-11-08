@@ -1,3 +1,10 @@
+-- PAP-1682 / PAP-1676 MISSION-ASSIGNMENT, MIG-0172 candidate.
+-- Predecessor: 0171_pinoria_self_nickname.sql
+-- Predecessor SHA256: 8b99f55e41b4244ca77f061be633368da52dd2c0f3829d37a2e905d70861d07a
+-- Additive standalone completion/reopen events; NOT Diary or C2 Result.
+-- Never apply to Staging until independent D1 clone rehearsal and exact-byte
+-- guarded migration admission under the protected Core PR.
+
 -- PAP-1682 / PAP-1676 MISSION-ASSIGNMENT.
 -- SQL-ready local candidate only. Do not deploy or reserve ordinal until fresh ledger/collision proof.
 -- Standalone execution state, NOT StudentMissionResult nor Diary.
@@ -41,22 +48,20 @@ CREATE INDEX idx_student_mission_completion_events_center
 CREATE TRIGGER student_mission_execution_insert_guard
  BEFORE INSERT ON student_mission_execution_states
  BEGIN
-  SELECT CASE WHEN NEW.version <> 1 OR NEW.status <> 'COMPLETED'
+  SELECT RAISE(ABORT,'MISSION_EXECUTION_INITIAL_STATE_INVALID') WHERE NEW.version <> 1 OR NEW.status <> 'COMPLETED'
     OR NOT EXISTS(SELECT 1 FROM student_mission_assignments a
-      WHERE a.id=NEW.assignment_id AND a.center_id=NEW.center_id AND a.status='ASSIGNED')
-    THEN RAISE(ABORT,'MISSION_EXECUTION_INITIAL_STATE_INVALID') END;
+      WHERE a.id=NEW.assignment_id AND a.center_id=NEW.center_id AND a.status='ASSIGNED');
  END;
 
 CREATE TRIGGER student_mission_execution_update_guard
  BEFORE UPDATE ON student_mission_execution_states
  BEGIN
-  SELECT CASE WHEN NEW.assignment_id<>OLD.assignment_id OR NEW.center_id<>OLD.center_id
+  SELECT RAISE(ABORT,'MISSION_EXECUTION_STATE_TRANSITION_INVALID') WHERE NEW.assignment_id<>OLD.assignment_id OR NEW.center_id<>OLD.center_id
     OR NEW.version<>OLD.version+1
     OR NOT ((OLD.status='COMPLETED' AND NEW.status='IN_PROGRESS')
        OR (OLD.status='IN_PROGRESS' AND NEW.status='COMPLETED'))
     OR NOT EXISTS(SELECT 1 FROM student_mission_assignments a
-      WHERE a.id=NEW.assignment_id AND a.center_id=NEW.center_id AND a.status='ASSIGNED')
-    THEN RAISE(ABORT,'MISSION_EXECUTION_STATE_TRANSITION_INVALID') END;
+      WHERE a.id=NEW.assignment_id AND a.center_id=NEW.center_id AND a.status='ASSIGNED');
  END;
 
 CREATE TRIGGER student_mission_execution_no_delete
@@ -66,12 +71,11 @@ CREATE TRIGGER student_mission_execution_no_delete
 CREATE TRIGGER student_mission_event_insert_guard
  BEFORE INSERT ON student_mission_completion_events
  BEGIN
-  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM student_mission_assignments a
+  SELECT RAISE(ABORT,'MISSION_COMPLETION_EVENT_STATE_MISMATCH') WHERE NOT EXISTS(SELECT 1 FROM student_mission_assignments a
    WHERE a.id=NEW.assignment_id AND a.center_id=NEW.center_id AND a.status='ASSIGNED')
    OR NOT EXISTS(SELECT 1 FROM student_mission_execution_states s
    WHERE s.assignment_id=NEW.assignment_id AND s.center_id=NEW.center_id
-     AND s.version=NEW.version AND s.status=NEW.status_after)
-   THEN RAISE(ABORT,'MISSION_COMPLETION_EVENT_STATE_MISMATCH') END;
+     AND s.version=NEW.version AND s.status=NEW.status_after);
  END;
 
 CREATE TRIGGER student_mission_event_no_update

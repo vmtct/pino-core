@@ -16,7 +16,7 @@ function fixture(){
  CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT UNIQUE,name TEXT,status TEXT);
  CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);`);
  sqlite.exec(readFileSync(new URL('../migrations/0149_student_mission_assignments.sql',import.meta.url),'utf8'));
- sqlite.exec(readFileSync(new URL('./pap1682-mission-completion-schema.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0172_student_mission_completion_events.sql',import.meta.url),'utf8'));
  sqlite.exec(`CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,
  actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,
  outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);
