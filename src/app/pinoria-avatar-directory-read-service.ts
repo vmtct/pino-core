@@ -13,6 +13,7 @@ export interface AvatarDirectoryQuery {
 }
 export interface AvatarDirectoryItem {
   rowKey: string; personId: string | null; pinoriaSelfId: string | null;
+  nickname: string | null;
   selfStatus: "ACTIVE" | "ARCHIVED" | null;
   displayName: string; subjectTypes: ("STAFF" | "LEARNER")[];
   staffMemberId: string | null; studentProfileId: string | null;
@@ -22,7 +23,7 @@ export interface AvatarDirectoryItem {
 }
 export interface AvatarDirectoryPage { items: AvatarDirectoryItem[]; nextCursor: string | null }
 interface Row {
-  row_key: string; person_id: string | null; self_id: string | null; self_status: "ACTIVE" | "ARCHIVED" | null;
+  row_key: string; person_id: string | null; self_id: string | null; nickname: string | null; self_status: "ACTIVE" | "ARCHIVED" | null;
   display_name: string; staff_id: string | null; learner_id: string | null;
   staff_status: "ACTIVE" | "INACTIVE" | null; learner_status: "ACTIVE" | "INACTIVE" | "ARCHIVED" | null;
   subject_status: SubjectStatus; avatar_status: AvatarStatus; loadout_version: number | null; equipped_count: number | null;
@@ -85,7 +86,7 @@ export class PinoriaAvatarDirectoryReadService {
  max(staff_status) staff_status, max(learner_status) learner_status
  FROM subjects GROUP BY row_key
 ), projection AS (
- SELECT p.*, ps.id self_id, ps.status self_status,
+ SELECT p.*, ps.id self_id, ps.status self_status, ps.nickname nickname,
  CASE WHEN ps.id IS NULL THEN NULL ELSE coalesce(lo.version,0) END loadout_version,
  CASE WHEN ps.id IS NULL THEN NULL ELSE coalesce(equipped.equipped_count,0) END equipped_count,
  CASE WHEN p.staff_status IS NOT NULL AND p.learner_status IS NOT NULL AND p.staff_status<>p.learner_status
@@ -118,7 +119,7 @@ export class PinoriaAvatarDirectoryReadService {
     if (rows.some(row => row.inconsistent)) conflict();
     const selected = rows.slice(0, input.limit);
     const items: AvatarDirectoryItem[] = selected.map(row => ({
-      rowKey: row.row_key, personId: row.person_id, pinoriaSelfId: row.self_id, selfStatus: row.self_status,
+      rowKey: row.row_key, personId: row.person_id, pinoriaSelfId: row.self_id, nickname: row.nickname, selfStatus: row.self_status,
       displayName: row.display_name,
       subjectTypes: [...(row.staff_id ? ["STAFF" as const] : []), ...(row.learner_id ? ["LEARNER" as const] : [])],
       staffMemberId: row.staff_id, studentProfileId: row.learner_id, subjectStatus: row.subject_status,

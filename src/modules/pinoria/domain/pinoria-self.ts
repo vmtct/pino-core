@@ -6,6 +6,7 @@ export type PinoriaSelfId = CanonicalId<"pinoria_self">;
 export interface PinoriaSelf {
   id: PinoriaSelfId;
   personId: PersonId;
+  nickname: string | null;
   status: "ACTIVE" | "ARCHIVED";
   createdAt: string;
   updatedAt: string;

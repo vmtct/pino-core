@@ -32,6 +32,7 @@ const VERIFIED_CONSUMERS: Readonly<Record<UiPlatform, readonly string[]>> = {
   BO: [
     "team.bo.access",
     "bo.operations.view",
+    "pinoria.self.create",
     "pinoria.self.item.manage",
     "pinoria.self.item.view",
     "pinoria.self.loadout.manage",
