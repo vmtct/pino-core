@@ -902,3 +902,29 @@ test("PAP-1521 keeps arbitrary structural/destructive successor fail-closed", ()
   assert.throws(()=>run(rogue,[pinoria0169Name]),/requires explicit migration admission/);
   assert.throws(()=>run(rogue,[pinoria0169Name,specialty0170Name]),/requires explicit migration admission/);
 });
+
+// PAP-1660 / PAP-1662: MIG-0171 exact-byte nickname admission; no generic PRAGMA bypass.
+const selfNicknameName = "0171_pinoria_self_nickname.sql";
+const selfNicknameSql = readFileSync(new URL("../migrations/"+selfNicknameName, import.meta.url), "utf8");
+const selfNicknamePrior = {...files,"0170_specialty_unlock_v2_catalog.sql":"CREATE TABLE predecessor(id TEXT);"};
+const selfNicknameLedger = Object.keys(selfNicknamePrior);
+test("PAP-1660 admits exact 0171 only after actual 0170 predecessor",()=>{
+  const v=run({...selfNicknamePrior,[selfNicknameName]:selfNicknameSql},selfNicknameLedger);
+  assert.equal(v.result,"PASS");
+  assert.deepEqual(v.pending,[selfNicknameName]);
+});
+test("PAP-1660 rejects any 0171 SQL byte drift",()=>{
+  assert.throws(()=>run({...selfNicknamePrior,[selfNicknameName]:selfNicknameSql+"\n-- drift"},selfNicknameLedger),/requires explicit migration admission/);
+});
+test("PAP-1660 rejects 0171 against incorrect predecessor head",()=>{
+  const wrong={...files,"0169_pinoria_self_active_set_overlay.sql":"CREATE TABLE predecessor(id TEXT);"};
+  assert.throws(()=>run({...wrong,[selfNicknameName]:selfNicknameSql},Object.keys(wrong)),/requires explicit migration admission/);
+});
+test("PAP-1660 rejects renamed migration even with identical bytes",()=>{
+  assert.throws(()=>run({...selfNicknamePrior,"0171_renamed.sql":selfNicknameSql},selfNicknameLedger),/requires explicit migration admission/);
+});
+test("PAP-1660 after-mode requires applied 0171, not just safe pending",()=>{
+  const sources={...selfNicknamePrior,[selfNicknameName]:selfNicknameSql};
+  assert.throws(()=>run(sources,selfNicknameLedger,"after"),/not all migrations applied/);
+  assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
+});
