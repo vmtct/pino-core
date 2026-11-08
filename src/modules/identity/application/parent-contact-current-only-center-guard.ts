@@ -2,7 +2,7 @@ import type { ParentUserId } from "../domain/parent-user";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 
 /**
- * PAP-1549 / SCH-PARENTS-GUARDIANS — future post-MIG-0171 SQL Center guard.
+ * PAP-1549 / SCH-PARENTS-GUARDIANS — future PAP-1552 MIG-TBD current-only Center guard (ordinal allocated just-in-time).
  *
  * NOT WIRED into Contact Add/Retire or deployed. This expression must replace
  * the old temporal guard only in the coordinated PAP-1548/PAP-1552 cutover.
