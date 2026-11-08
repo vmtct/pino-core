@@ -64,6 +64,20 @@ describe("BO staff onboarding support reads", () => {
     expect(record).not.toHaveProperty("mobile");
   });
 
+  it("PAP-1536 fails closed for a Center resource even with broad Staff permission", async () => {
+    const user = await provisionUser("bo-center-read-denied", "active", ["team.bo.access", "staff.record.view"]);
+    const phantomCenterId = createCanonicalId<"center">();
+    const scoped = await executeBoAccessAsPrincipal(env, {
+      method: "GET", path: "workforce/staff-records", resource: { centerId: phantomCenterId },
+    }, user.principal);
+    expect(scoped.status).toBe(403);
+    expect(scoped.body).toMatchObject({ error: { code: "ACCESS_PERMISSION_DENIED" } });
+    expect(scoped.body).not.toHaveProperty("data");
+
+    const legacy = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/staff-records" }, user.principal);
+    expect(legacy.status).toBe(200);
+  });
+
   it("serves and updates the full authorized Staff profile while broad listing stays narrow", async () => {
     const user = await provisionUser("bo-staff-full-profile", "active", ["team.bo.access", "staff.record.view", "staff.record.update", "staff.record.status.manage"]);
     const staffMemberId = createCanonicalId<"staff_member">();
