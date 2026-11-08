@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DomainError } from "../src/platform/errors/domain-error";
 import { ErrorCode } from "../src/platform/errors/error-codes";
-import { requireCurrentGuardianUnlinkPreconditions } from "../src/modules/identity/domain/guardian-current-only-preconditions";
+import { requireCurrentGuardianLinkPreconditions, requireCurrentGuardianUnlinkPreconditions } from "../src/modules/identity/domain/guardian-current-only-preconditions";
 import type { CurrentGuardianLinkSnapshot } from "../src/modules/identity/domain/guardian-current-only-preconditions";
 import type { GuardianRelationshipId } from "../src/modules/identity/domain/guardian-relationship";
 import type { ParentUserId } from "../src/modules/identity/domain/parent-user";
@@ -38,6 +38,55 @@ function rejectsWithCode(run: () => unknown, code: string, httpStatus: number) {
     return true;
   });
 }
+
+
+const linkCandidate = (overrides: Partial<Parameters<typeof requireCurrentGuardianLinkPreconditions>[1]> = {}) => ({
+  studentId,
+  parentUserId: parent("parent-C"),
+  relationshipType: "PARENT" as const,
+  ...overrides,
+});
+
+void test("PAP-1548 current-only LINK permits first and additional distinct Parent associations", () => {
+  assert.doesNotThrow(() => requireCurrentGuardianLinkPreconditions([], linkCandidate()));
+  assert.doesNotThrow(() => requireCurrentGuardianLinkPreconditions([
+    link("guardian-1", "parent-A", 2),
+    link("guardian-2", "parent-B"),
+  ], linkCandidate({ relationshipType: "GUARDIAN" })));
+});
+
+void test("PAP-1548 current-only LINK rejects duplicate current Parent-Student association", () => {
+  rejectsWithCode(
+    () => requireCurrentGuardianLinkPreconditions([link("guardian-1", "parent-A")],
+      linkCandidate({ parentUserId: parent("parent-A") })),
+    ErrorCode.IdentityGuardianConflict, 409,
+  );
+});
+
+void test("PAP-1548 current-only LINK rejects ambiguous per-Student snapshot", () => {
+  for (const rows of [
+    [link("guardian-1", "parent-A"), link("guardian-1", "parent-B")],
+    [link("guardian-1", "parent-A"), link("guardian-2", "parent-A")],
+    [link("guardian-1", "parent-A", 0)],
+    [link("guardian-1", "parent-A", Number.NaN)],
+  ]) {
+    rejectsWithCode(() => requireCurrentGuardianLinkPreconditions(rows, linkCandidate()),
+      ErrorCode.IdentityGuardianConflict, 409);
+  }
+});
+
+void test("PAP-1548 current-only LINK ignores unrelated Student associations", () => {
+  assert.doesNotThrow(() => requireCurrentGuardianLinkPreconditions([
+    link("guardian-1", "parent-C", 1, otherStudentId),
+    link("guardian-2", "parent-A"),
+  ], linkCandidate()));
+});
+
+void test("PAP-1548 current-only LINK rejects unsupported relationship type", () => {
+  rejectsWithCode(() => requireCurrentGuardianLinkPreconditions([], linkCandidate({
+    relationshipType: "PRIMARY" as "PARENT",
+  })), ErrorCode.InvalidInput, 400);
+});
 
 void test("PAP-1548 current-only: permits version-matched unlink with a second distinct current Parent", () => {
   const first = link("guardian-1", "parent-A", 2);

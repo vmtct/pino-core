@@ -1,6 +1,6 @@
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import type { GuardianRelationshipId } from "./guardian-relationship";
+import type { GuardianRelationshipId, GuardianRelationshipType } from "./guardian-relationship";
 import type { ParentUserId } from "./parent-user";
 import type { StudentProfileId } from "./student-profile";
 
@@ -76,6 +76,56 @@ export function requireCurrentGuardianUnlinkPreconditions(
   }
 
   return target;
+}
+
+
+export interface CurrentGuardianLinkCandidate {
+  readonly studentId: StudentProfileId;
+  readonly parentUserId: ParentUserId;
+  readonly relationshipType: GuardianRelationshipType;
+}
+
+/**
+ * PAP-1548 current-only LINK: precondition for a transactionally consistent
+ * snapshot only. Caller must check authenticated actor/Center/resource scope,
+ * durable replay receipt, and enforce D1 uniqueness/CAS/audit atomically.
+ * This helper is NOT a permission check or a D1 writer.
+ */
+export function requireCurrentGuardianLinkPreconditions(
+  currentLinks: readonly CurrentGuardianLinkSnapshot[],
+  candidate: CurrentGuardianLinkCandidate,
+): void {
+  if (
+    candidate.relationshipType !== "PARENT" &&
+    candidate.relationshipType !== "GUARDIAN" &&
+    candidate.relationshipType !== "OTHER"
+  ) {
+    throw new DomainError({
+      code: ErrorCode.InvalidInput,
+      message: "Guardian relationship type is invalid",
+      category: "validation",
+      httpStatus: 400,
+    });
+  }
+
+  const seenIds = new Set<GuardianRelationshipId>();
+  const currentParents = new Set<ParentUserId>();
+  for (const link of currentLinks) {
+    if (link.studentId !== candidate.studentId) continue;
+    if (
+      !Number.isSafeInteger(link.version) ||
+      link.version <= 0 ||
+      seenIds.has(link.id) ||
+      currentParents.has(link.parentUserId)
+    ) {
+      conflict("Guardian current-link snapshot is ambiguous");
+    }
+    seenIds.add(link.id);
+    currentParents.add(link.parentUserId);
+  }
+  if (currentParents.has(candidate.parentUserId)) {
+    conflict("Guardian Parent-Student link already exists");
+  }
 }
 
 function conflict(message: string): never {
