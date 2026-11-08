@@ -112,7 +112,8 @@ function requireCurrentStudentSnapshot(
   currentLinks: readonly CurrentGuardianLinkSnapshot[],
   studentId: StudentProfileId,
 ): CurrentGuardianLinkSnapshot[] {
-  if (!Array.isArray(currentLinks)) conflict("Guardian current-link snapshot is invalid");
+  const snapshotValue: unknown = currentLinks;
+  if (!Array.isArray(snapshotValue)) conflict("Guardian current-link snapshot is invalid");
 
   const seenRelationshipIds = new Set<GuardianRelationshipId>();
   const seenTargetParents = new Set<ParentUserId>();
