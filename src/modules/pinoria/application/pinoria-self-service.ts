@@ -9,18 +9,18 @@ import { PersonIdentityService } from "../../identity/application/person-identit
 import type { PersonId } from "../../identity/domain/person";
 import type { PinoriaSelf, PinoriaSelfId } from "../domain/pinoria-self";
 
-interface SelfRow { id: string; person_id: string; status: "ACTIVE" | "ARCHIVED"; created_at: string; updated_at: string; version: number }
+interface SelfRow { id: string; person_id: string; nickname: string | null; status: "ACTIVE" | "ARCHIVED"; created_at: string; updated_at: string; version: number }
 
 export class PinoriaSelfService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
 
   async get(id: PinoriaSelfId): Promise<PinoriaSelf | null> {
-    const row = await this.db.prepare(`SELECT id,person_id,status,created_at,updated_at,version FROM pinoria_selfs WHERE id=?`).bind(id).first<SelfRow>();
+    const row = await this.db.prepare(`SELECT id,person_id,nickname,status,created_at,updated_at,version FROM pinoria_selfs WHERE id=?`).bind(id).first<SelfRow>();
     return row ? mapSelf(row) : null;
   }
 
   async forPerson(personId: PersonId): Promise<PinoriaSelf | null> {
-    const row = await this.db.prepare(`SELECT id,person_id,status,created_at,updated_at,version FROM pinoria_selfs WHERE person_id=?`).bind(personId).first<SelfRow>();
+    const row = await this.db.prepare(`SELECT id,person_id,nickname,status,created_at,updated_at,version FROM pinoria_selfs WHERE person_id=?`).bind(personId).first<SelfRow>();
     return row ? mapSelf(row) : null;
   }
 
@@ -50,13 +50,13 @@ export class PinoriaSelfService {
   }
 
   // PAP-1624: explicit BO Create rejects an existing Self; internal ensure remains unchanged.
-  async createForPerson(context: RequestContext, personId: PersonId, actorUserId: CanonicalId<"access_user">): Promise<PinoriaSelf> {
+  async createForPerson(context: RequestContext, personId: PersonId, actorUserId: CanonicalId<"access_user">, nickname: string | null = null): Promise<PinoriaSelf> {
     if (await this.forPerson(personId)) duplicate();
     if (!await new PersonIdentityService(this.db, this.clock).get(personId)) notFound("Eligible Person not found");
     const id=createCanonicalId<"pinoria_self">(this.clock().valueOf()), at=this.clock().toISOString();
     try {
       await new D1AtomicWriter(this.db).commit([
-        this.db.prepare("INSERT INTO pinoria_selfs(id,person_id,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(id,personId,at,at),
+        this.db.prepare("INSERT INTO pinoria_selfs(id,person_id,nickname,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)").bind(id,personId,nickname,at,at),
         new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "PINORIA_SELF_CREATED_BY_BO", "pinoria_self", id, {personId}, {type:"user",id:actorUserId}, at)),
       ]);
     } catch (error) {
@@ -73,7 +73,7 @@ export class PinoriaSelfService {
 }
 
 function mapSelf(row: SelfRow): PinoriaSelf {
-  return { id: parseCanonicalId<"pinoria_self">(row.id), personId: parseCanonicalId<"person">(row.person_id), status: row.status, createdAt: row.created_at, updatedAt: row.updated_at, version: row.version };
+  return { id: parseCanonicalId<"pinoria_self">(row.id), personId: parseCanonicalId<"person">(row.person_id), nickname: row.nickname, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at, version: row.version };
 }
 
 function duplicate(): never { throw new DomainError({code:ErrorCode.Conflict,message:"Person already has a Pinoria Self",category:"conflict",httpStatus:409}); }

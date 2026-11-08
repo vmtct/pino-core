@@ -1,5 +1,6 @@
 import { avatarDirectoryInput, PinoriaAvatarDirectoryReadService } from "../../app/pinoria-avatar-directory-read-service";
 import { PinoriaSelfService } from "../../modules/pinoria/application/pinoria-self-service";
+import { normalizePinoriaSelfNickname } from "../../modules/pinoria/application/pinoria-self-nickname";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
@@ -25,7 +26,8 @@ export async function dispatchPinoriaAvatarDirectoryTransport(env: Env, context:
     await access.authorize(principal,"pinoria.self.create",{centerId});
     if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) invalid("Person selection is required");
     const body=request.body as Record<string,unknown>;
-    if (Object.keys(body).length!==1 || !Object.hasOwn(body,"personId") || typeof body.personId!=="string") invalid("Only Person ID is accepted");
+    if (Object.keys(body).some(key=>!["personId","nickname"].includes(key)) || !Object.hasOwn(body,"personId") || typeof body.personId!=="string") invalid("Only Person ID and optional Nickname are accepted");
+    const nickname=normalizePinoriaSelfNickname(body.nickname);
     let personId:ReturnType<typeof parseCanonicalId<"person">>;
     try{personId=parseCanonicalId<"person">(body.personId);}catch{invalid("Invalid Person ID");}
     if (!await isEligiblePersonForSelfCreate(env.DB,personId,centerId))
@@ -33,7 +35,7 @@ export async function dispatchPinoriaAvatarDirectoryTransport(env: Env, context:
     // Revalidate admission before the atomic write, never after committing.
     await authorize();
     await access.authorize(principal,"pinoria.self.create",{centerId});
-    const created=await new PinoriaSelfService(env.DB).createForPerson(context,personId,principal.userId);
+    const created=await new PinoriaSelfService(env.DB).createForPerson(context,personId,principal.userId,nickname);
     return {status:201,body:{data:created}};
   }
   if (path !== "pinoria/avatars" || request.method.toUpperCase() !== "GET") {
