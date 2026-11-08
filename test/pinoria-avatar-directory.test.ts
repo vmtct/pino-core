@@ -175,7 +175,7 @@ it("does not leak legacy Character or invented slot data", async () => {
     const name = "Privacy " + createCanonicalId(), p = await person();
     await staff(name, p); await self(p);
     const page = data(await call(founder, { q: name }));
-    expect(Object.keys(page.items[0]!).sort()).toEqual(["rowKey", "personId", "pinoriaSelfId", "selfStatus", "displayName", "subjectTypes", "staffMemberId", "studentProfileId", "subjectStatus", "subjectStatuses", "avatarStatus", "loadoutVersion", "equippedCount"].sort());
+    expect(Object.keys(page.items[0]!).sort()).toEqual(["rowKey", "personId", "pinoriaSelfId", "nickname", "selfStatus", "displayName", "subjectTypes", "staffMemberId", "studentProfileId", "subjectStatus", "subjectStatuses", "avatarStatus", "loadoutVersion", "equippedCount"].sort());
     expect(data(await call(founder, { q: "%_' OR 1=1 --" })).items).toEqual([]);
   });
   it("preserves exact Unicode name search while folding ASCII consistently with SQLite", async () => {
@@ -286,5 +286,34 @@ describe("PAP-984 bounded request schema", () => {
     for (const value of [null, [], "", { limit: 0 }, { limit: -1 }, { limit: 101 }, { limit: 1.5 }, { limit: "25" }, { cursor: "" }, { cursor: "x".repeat(4097) }, { cursor: 2 }, { q: "x".repeat(121) }, { q: "\n" }, { q: null }, { actorId: createCanonicalId() }, { subjectType: "STUDENT" }, { avatarStatus: "fake" }, { subjectStatus: "fake" }]) {
       expect(() => avatarDirectoryInput(value), JSON.stringify(value)).toThrow();
     }
+  });
+});
+
+
+describe("PAP-1660 BO Create Self Nickname on actual D1", () => {
+  it("persists normalized Nickname on canonical Self, with selected-Center ACL and idempotent 409", async () => {
+    const centerId=createCanonicalId<"center">(), personId=await person();
+    const studentId=await learner("Nickname scoped " + centerId,personId);
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(centerId,"nickname-"+centerId.slice(-12),"Nickname test Center",at,at).run();
+    await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
+      .bind(studentId,centerId,"nickname-test",at).run();
+    const create = (body: Record<string,unknown>) => executeBoAccessAsPrincipal(testEnv,{method:"POST",path:"pinoria/avatars",resource:{centerId},body},founder);
+    const created=await create({personId,nickname:"  Mây Hồng  "});
+    expect(created.status,JSON.stringify(created.body)).toBe(201);
+    const self=(created.body as {data:{id:string,personId:string,nickname:string|null}}).data;
+    expect(self).toMatchObject({personId,nickname:"Mây Hồng"});
+    const read=await db.prepare("SELECT nickname FROM pinoria_selfs WHERE id=?").bind(self.id).first<{nickname:string|null}>();
+    expect(read?.nickname).toBe("Mây Hồng");
+    const directory=data(await call(founder,{q:"Nickname scoped",limit:100}));
+    expect(directory.items.find(x=>x.personId===personId)?.nickname).toBe("Mây Hồng");
+    expect((await create({personId,nickname:"Another name"})).status).toBe(409);
+    for(const nickname of ["  ", "x".repeat(41), "bad\nname", 12, null]){
+      expect((await create({personId:createCanonicalId(),nickname})).status).toBe(400);
+    }
+    const totals=await db.prepare("SELECT COUNT(*) AS total FROM pinoria_selfs WHERE person_id=?").bind(personId).first<{total:number}>();
+    expect(totals?.total).toBe(1);
+    const equipped=await db.prepare("SELECT COUNT(*) AS total FROM pinoria_self_loadouts WHERE self_id=?").bind(self.id).first<{total:number}>();
+    expect(equipped?.total).toBe(0);
   });
 });
