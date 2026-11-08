@@ -56,12 +56,13 @@ function fixture(){
  const staffCtx=makeCtx(staff),managerCtx=makeCtx(manager);
  let granted=true;
  const permissions={
-  authorize:async(p:string,actor:string,scope:string)=>{
+  authorize:(p:string,actor:string,scope:string)=>{
    if(!granted||scope!==center||(
     p==='COMPLETE'&&actor!==staff||
     p==='REOPEN'&&actor!==manager||
     p==='READ'&&actor!==staff&&actor!==manager
    ))throw new Error('DENIED_ACTOR_ROLE_CENTER');
+    return Promise.resolve();
   }
  };
  const service=new MissionCompletionService(db as unknown as D1Database,permissions);
@@ -73,8 +74,8 @@ function fixture(){
  return {sqlite,db,service,center,anotherCenter,assignment,staff,manager,staffCtx,managerCtx,command,count,
   deny:()=>{granted=false},race:(cb:()=>void)=>{race=cb},close:()=>sqlite.close()};
 }
-describe('PAP-1682 standalone Mission Completion Core persistence',()=>{
- it('only an explicit completion event persists; default is in progress',async()=>{
+void describe('PAP-1682 standalone Mission Completion Core persistence',()=>{
+ void it('only an explicit completion event persists; default is in progress',async()=>{
   const x=fixture();try{
    assert.deepEqual(await x.service.get(x.staffCtx,x.center,x.assignment),{
     assignmentId:x.assignment,centerId:x.center,assignmentStatus:'ASSIGNED',
@@ -86,7 +87,7 @@ describe('PAP-1682 standalone Mission Completion Core persistence',()=>{
    assert.equal((await x.service.listEvents(x.staffCtx,x.center,x.assignment))[0]?.actorUserId,x.staff);
   }finally{x.close()}
  });
- it('replay is idempotent and BO can reopen without deleting old completion',async()=>{
+ void it('replay is idempotent and BO can reopen without deleting old completion',async()=>{
   const x=fixture();try{
    await x.service.complete(x.staffCtx,x.center,x.assignment,x.command('a',0));
    await x.service.complete(x.staffCtx,x.center,x.assignment,x.command('a',0));
@@ -101,7 +102,7 @@ describe('PAP-1682 standalone Mission Completion Core persistence',()=>{
    assert.equal(x.count('audit_events'),3);
   }finally{x.close()}
  });
- it('wrong actor, Center and hidden assignment never leak or write',async()=>{
+ void it('wrong actor, Center and hidden assignment never leak or write',async()=>{
   const x=fixture();try{
    await assert.rejects(x.service.reopen(x.staffCtx,x.center,x.assignment,
     x.command('a',0,'Chưa đủ kết quả nhiệm vụ')),/DENIED_ACTOR_ROLE_CENTER/);
@@ -112,7 +113,7 @@ describe('PAP-1682 standalone Mission Completion Core persistence',()=>{
    assert.equal(x.count('student_mission_completion_events'),0);
   }finally{x.close()}
  });
- it('reopen unfinished and complete canceled assignment reject safely',async()=>{
+ void it('reopen unfinished and complete canceled assignment reject safely',async()=>{
   const x=fixture();try{
    await assert.rejects(x.service.reopen(x.managerCtx,x.center,x.assignment,
     x.command('a',0,'Chưa đủ kết quả nhiệm vụ')),/MISSION_COMPLETION_NOT_COMPLETED/);
@@ -124,7 +125,7 @@ describe('PAP-1682 standalone Mission Completion Core persistence',()=>{
    assert.equal(x.count('student_mission_completion_events'),0);
   }finally{x.close()}
  });
- it('stale version cannot append new completion or audit; all-or-nothing CAS',async()=>{
+ void it('stale version cannot append new completion or audit; all-or-nothing CAS',async()=>{
   const x=fixture();try{
    await x.service.complete(x.staffCtx,x.center,x.assignment,x.command('a',0));
    await assert.rejects(x.service.reopen(x.managerCtx,x.center,x.assignment,
@@ -133,7 +134,7 @@ describe('PAP-1682 standalone Mission Completion Core persistence',()=>{
    assert.equal(x.count('audit_events'),1);
   }finally{x.close()}
  });
- it('two concurrent commands with same version cannot commit twice',async()=>{
+ void it('two concurrent commands with same version cannot commit twice',async()=>{
   const x=fixture();try{
    await x.service.complete(x.staffCtx,x.center,x.assignment,x.command('a',0));
    x.race(()=>x.sqlite.prepare(`UPDATE student_mission_execution_states

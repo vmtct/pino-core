@@ -53,7 +53,7 @@ export async function dispatchBoMissionCompletion(
  if(qs.has('centerId')&&body.centerId!==undefined)return invalid('Ambiguous Center');
  const centerId=canonical(body.centerId??qs.get('centerId'));
  const assignmentId=canonical(matched[1]);
- const op=write?'REOPEN':'READ';
+
  const service=new MissionCompletionService(env.DB,{authorize:async(permission,actor,center)=>{
   if(actor!==principal.userId||center!==centerId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,
    message:'Completion actor/Center mismatch',category:'forbidden',httpStatus:403});
