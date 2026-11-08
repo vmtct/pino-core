@@ -91,6 +91,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "f8f7179229d2f4e3831d98ab3f4cfac506dfeccd50c148981a025a4e374bda9e",
     previousHead: "0169_pinoria_self_active_set_overlay.sql",
   }),
+  // PAP-1660 / PAP-1662 / PAP-1097 PNR-WARD: MIG-0171 Self-owned nullable nickname.
+  // Explicit exact-byte admission for PRAGMA foreign_keys=ON, not a general
+  // relaxation. Must follow actual D1 0170 and its independent data/FK check;
+  // only the immutable SQL hash below is admitted on Staging.
+  "0171_pinoria_self_nickname.sql": Object.freeze({
+    sha256: "8b99f55e41b4244ca77f061be633368da52dd2c0f3829d37a2e905d70861d07a",
+    previousHead: "0170_specialty_unlock_v2_catalog.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
