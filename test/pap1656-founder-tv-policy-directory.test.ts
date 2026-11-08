@@ -1,5 +1,6 @@
 import {describe,it,expect,vi} from "vitest";
-import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import type {TvConfigScope} from "../src/modules/pinoria/application/pinoria-tv-projection-policy-service";
 import {safeDefaultTvProjectionPolicy} from "../src/modules/pinoria/domain/pinoria-tv-projection-policy";
 import {DomainError} from "../src/platform/errors/domain-error";
 import {ErrorCode} from "../src/platform/errors/error-codes";
@@ -13,14 +14,14 @@ const forbid=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:
 function h(){
  const calls:string[]=[];let denied:string|null=null,founder=true,unconfigured=false;
  const access={
-  authorizeFounderHo:vi.fn(async()=>{calls.push("founder");if(!founder)throw forbid()}),
-  authorize:vi.fn(async(_p:AccessPrincipal,_key:string,resource:{centerId?:string})=>{calls.push("auth:"+(resource.centerId??"DEFAULT"));if(resource.centerId===denied)throw forbid()}),
+  authorizeFounderHo:vi.fn(()=>{calls.push("founder");return founder?Promise.resolve():Promise.reject(forbid())}),
+  authorize:vi.fn((_p:AccessPrincipal,_key:string,resource:{centerId?:string})=>{calls.push("auth:"+(resource.centerId??"DEFAULT"));return resource.centerId===denied?Promise.reject(forbid()):Promise.resolve()}),
  };
  const reader:FounderTvPolicyDirectoryReader={
-  listActiveCenters:vi.fn(async()=>{calls.push("centers");return [{id:a,displayName:"Cần Thơ"},{id:b,displayName:"Long Xuyên"}]}),
-  head:vi.fn(async(scope)=>unconfigured?null:scope.kind==="DEFAULT"?{revision:9,active_version_id:d}:scope.centerId===a?{revision:12,active_version_id:x}:null),
-  version:vi.fn(async(_s,id)=>({revision:id===d?7:10,configuration:safeDefaultTvProjectionPolicy()})),
-  active:vi.fn(async(centerId)=>unconfigured?{scope:"SAFE_DEFAULT",appliedVersion:null}:centerId===a?{scope:"CENTER:"+a,appliedVersion:x}:{scope:"DEFAULT",appliedVersion:d}),
+  listActiveCenters:vi.fn(()=>{calls.push("centers");return Promise.resolve([{id:a,displayName:"Cần Thơ"},{id:b,displayName:"Long Xuyên"}])}),
+  head:vi.fn((scope:TvConfigScope)=>{calls.push("head");return Promise.resolve(unconfigured?null:scope.kind==="DEFAULT"?{revision:9,active_version_id:d}:scope.centerId===a?{revision:12,active_version_id:x}:null)}),
+  version:vi.fn((_s:TvConfigScope,id:string)=>Promise.resolve({revision:id===d?7:10,configuration:safeDefaultTvProjectionPolicy()})),
+  active:vi.fn((centerId:CanonicalId<"center">)=>{calls.push("active");return Promise.resolve(unconfigured?{scope:"SAFE_DEFAULT",appliedVersion:null}:centerId===a?{scope:"CENTER:"+a,appliedVersion:x}:{scope:"DEFAULT",appliedVersion:d})}),
  };
  const run=(body:unknown=undefined,method="GET",path="pinoria/tv-policies/directory")=>
   dispatchFounderTvPolicyDirectoryRead({APP_ENV:"staging"} as never,{method,path,body},principal,access,{reader});
@@ -44,11 +45,11 @@ describe("PAP-1656 / PNR-TV private Founder Policy Directory",()=>{
   const k=h(),res=await k.run({offset:1,limit:1});
   const data=(res?.body as {data:{total:number;nextOffset:number;policies:Array<{id:string}>}}).data;
   expect(data.total).toBe(3);expect(data.nextOffset).toBe(2);expect(data.policies.map(p=>p.id)).toEqual(["tvp1-center-"+a]);
-  expect(k.access.authorize).toHaveBeenCalledTimes(3);expect(k.reader.head).toHaveBeenCalledOnce();
+  expect(k.calls.filter(v=>v.startsWith("auth:"))).toHaveLength(3);expect(k.calls.filter(v=>v==="head")).toHaveLength(1);
  });
  it("fails closed before querying configuration on a denied Center",async()=>{
   const k=h();k.deny(b);await expect(k.run()).rejects.toMatchObject({httpStatus:403});
-  expect(k.reader.head).not.toHaveBeenCalled();expect(k.reader.active).not.toHaveBeenCalled();
+  expect(k.calls).not.toContain("head");expect(k.calls.some(v=>v.startsWith("active:"))).toBe(false);
  });
  it("requires Founder before any data/permission calls",async()=>{
   const k=h();k.denyFounder();await expect(k.run()).rejects.toMatchObject({httpStatus:403});
@@ -67,6 +68,6 @@ describe("PAP-1656 / PNR-TV private Founder Policy Directory",()=>{
    await expect(k.run(body)).rejects.toMatchObject({httpStatus:400});
   for(const path of ["/pinoria/tv-policies/directory","pinoria/tv-policies/directory/","pinoria/tv-policies/directory?foo=1"])
    expect(await k.run({},"GET",path)).toBeNull();
-  expect(k.reader.listActiveCenters).not.toHaveBeenCalled();
+  expect(k.calls).not.toContain("centers");
  });
 });
