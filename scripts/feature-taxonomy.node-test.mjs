@@ -4,6 +4,7 @@ import test from 'node:test';
 
 const registry = JSON.parse(readFileSync(new URL('../docs/features/feature-registry.json', import.meta.url), 'utf8'));
 const retiredRegistry = JSON.parse(readFileSync(new URL('../docs/features/retired-feature-registry.json', import.meta.url), 'utf8'));
+const contractEpochs = JSON.parse(readFileSync(new URL('../.pino/contract-epochs.json', import.meta.url), 'utf8'));
 const byCode = new Map(registry.features.map((feature) => [feature.featureCode, feature]));
 const source = readFileSync(new URL('../docs/features/feature-registry.json', import.meta.url), 'utf8');
 
@@ -98,4 +99,17 @@ test('delivery checkpoint guide keeps resume/entry facts-only compatibility tele
   assert.match(body, /never grant, deny, or expand Jira Job \+ Directive authority/);
   assert.match(body, /factual attention signals, not a second workflow authority or continuation gate/);
   assert.doesNotMatch(body, /standard continuation entry command|normal entry|reruns the gate/);
+});
+
+test('SCHOOL Parent/Guardian identity is canonical, never a PLT-BO alias', () => {
+  const parent = byCode.get('SCH-PARENTS-GUARDIANS');
+  assert.ok(parent, 'canonical SCH feature is registered');
+  assert.equal(parent.featureId, 'parents-guardians-canonical');
+  assert.equal(parent.domain, 'SCHOOL');
+  const featureGovernance = contractEpochs.contracts.find((contract) => contract.id === 'feature-governance');
+  assert.ok(featureGovernance?.domains.includes('SCHOOL'), 'SCHOOL must participate in feature governance epoch checks');
+  assert.equal(parent.featureKind, 'PRODUCT_CAPABILITY');
+  assert.equal(parent.specStatus, 'APPROVED');
+  assert.equal(parent.readinessStatus, 'READY_FOR_IMPLEMENTATION');
+  assert.notEqual(parent.featureId, byCode.get('PLT-BO').featureId);
 });
