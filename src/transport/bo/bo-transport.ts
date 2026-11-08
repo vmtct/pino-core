@@ -196,7 +196,7 @@ async function executeBoWithPrincipal(
     if(selfLoadout)return{status:selfLoadout.status,body:selfLoadout.body,requestId:context.requestId};
     const selfItems=await dispatchPinoriaSelfItemReadTransport(env,access,principal,request);
     if(selfItems)return{status:selfItems.status,body:selfItems.body,requestId:context.requestId};
-    const avatars=await dispatchPinoriaAvatarDirectoryTransport(env,access,principal,request);
+    const avatars=await dispatchPinoriaAvatarDirectoryTransport(env,context,access,principal,request);
     if(avatars)return{status:avatars.status,body:avatars.body,requestId:context.requestId};
     const subjectAudit=await dispatchSubjectAudit(env,access,principal,request);
     if(subjectAudit)return{status:subjectAudit.status,body:subjectAudit.body,requestId:context.requestId};

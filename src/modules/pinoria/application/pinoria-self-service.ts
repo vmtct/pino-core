@@ -49,6 +49,23 @@ export class PinoriaSelfService {
     }
   }
 
+  // PAP-1624: explicit BO Create rejects an existing Self; internal ensure remains unchanged.
+  async createForPerson(context: RequestContext, personId: PersonId, actorUserId: CanonicalId<"access_user">): Promise<PinoriaSelf> {
+    if (await this.forPerson(personId)) duplicate();
+    if (!await new PersonIdentityService(this.db, this.clock).get(personId)) notFound("Eligible Person not found");
+    const id=createCanonicalId<"pinoria_self">(this.clock().valueOf()), at=this.clock().toISOString();
+    try {
+      await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("INSERT INTO pinoria_selfs(id,person_id,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(id,personId,at,at),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "PINORIA_SELF_CREATED_BY_BO", "pinoria_self", id, {personId}, {type:"user",id:actorUserId}, at)),
+      ]);
+    } catch (error) {
+      if (await this.forPerson(personId)) duplicate();
+      throw error;
+    }
+    return (await this.get(id))!;
+  }
+
   async characterId(selfId: PinoriaSelfId): Promise<CanonicalId<"pinoria_character"> | null> {
     const row = await this.db.prepare(`SELECT id FROM pinoria_characters WHERE pinoria_self_id=?`).bind(selfId).first<{ id: string }>();
     return row ? parseCanonicalId<"pinoria_character">(row.id) : null;
@@ -59,5 +76,6 @@ function mapSelf(row: SelfRow): PinoriaSelf {
   return { id: parseCanonicalId<"pinoria_self">(row.id), personId: parseCanonicalId<"person">(row.person_id), status: row.status, createdAt: row.created_at, updatedAt: row.updated_at, version: row.version };
 }
 
+function duplicate(): never { throw new DomainError({code:ErrorCode.Conflict,message:"Person already has a Pinoria Self",category:"conflict",httpStatus:409}); }
 function archived(): never { throw new DomainError({ code: ErrorCode.Conflict, message: "Pinoria Self is archived", category: "conflict", httpStatus: 409 }); }
 function notFound(message: string): never { throw new DomainError({ code: ErrorCode.NotFound, message, category: "not_found", httpStatus: 404 }); }

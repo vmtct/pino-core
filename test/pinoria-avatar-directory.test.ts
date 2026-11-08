@@ -260,7 +260,7 @@ describe("PAP-984 BO authorization, scope and opaque cursors", () => {
     });
     try { expect((await call(actor)).status).toBe(403); } finally { spy.mockRestore(); }
   });
-  it("reads without any database writes; unknown methods/targets are 404 and query errors remain 500", async () => {
+  it("GET reads without writes; Create POST requires exact Center+body and unknown targets stay 404", async () => {
     // D1's local adapter maintains its own bookkeeping; enforce read-only at
     // the application binding, including authorization and registry preflight.
     const queries: string[] = [];
@@ -271,9 +271,9 @@ describe("PAP-984 BO authorization, scope and opaque cursors", () => {
     }, batch() { throw new Error("Unexpected batch"); }, exec() { throw new Error("Unexpected exec"); } } as unknown as D1Database;
     const response = await executeBoAccessAsPrincipal({ ...testEnv, DB: readonlyDb }, { method: "GET", path: "pinoria/avatars" }, founder);
     expect(response.status).toBe(200); expect(queries.length).toBeGreaterThan(1);
-    for (const request of [{ method: "POST", path: "pinoria/avatars" }, { method: "GET", path: "pinoria/avatars/" + createCanonicalId() }]) {
-      expect((await executeBoAccessAsPrincipal(testEnv, request, founder)).status).toBe(404);
-    }
+    // PAP-1624 Create is admitted only for a selected Center and valid canonical Person.
+    expect((await executeBoAccessAsPrincipal(testEnv, { method: "POST", path: "pinoria/avatars" }, founder)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(testEnv, { method: "GET", path: "pinoria/avatars/" + createCanonicalId() }, founder)).status).toBe(404);
     const spy = vi.spyOn(PinoriaAvatarDirectoryReadService.prototype, "page").mockRejectedValueOnce(new Error("private-db-error"));
     try { const response = await call(founder); expect(response.status).toBe(500); expect(JSON.stringify(response.body)).not.toContain("private-db-error"); } finally { spy.mockRestore(); }
   });
