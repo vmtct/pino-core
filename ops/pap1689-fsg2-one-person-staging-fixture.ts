@@ -97,7 +97,7 @@ export async function run(): Promise<void> {
   assert(after.persons === before.persons + 1, "PERSON_COUNT_DELTA");
   assert(after.student_center_affiliations === before.student_center_affiliations + 1, "CENTER_COUNT_DELTA");
   for (const name of ["pinoria_selfs", "access_role_permissions", "access_role_assignments",
-    "pinoria_self_item_ownership", "pinoria_self_starter_claims"]) {
+    "pinoria_self_item_ownership", "pinoria_self_starter_claims"] as const) {
     assert(after[name] === before[name], "UNAUTHORIZED_COUNT_DELTA_" + name);
   }
   const auditCount = await count(db,
