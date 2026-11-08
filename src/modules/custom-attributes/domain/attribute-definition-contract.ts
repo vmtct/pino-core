@@ -38,8 +38,9 @@ export function parseAttributeDefinitionDraft(raw:unknown):DefinitionDraft {
   reject("ATTRIBUTE_BODY_INVALID",400);
  const input=raw as Record<string,unknown>;
  if(Object.keys(input).some(k=>!PERMITTED.has(k)))reject("ATTRIBUTE_FIELD_NOT_ALLOWED",400);
- let bytes=0;
- try{bytes=new TextEncoder().encode(JSON.stringify(input)).byteLength;}catch{return reject("ATTRIBUTE_BODY_INVALID",400);}
+ let bytes: number;
+ try{bytes=new TextEncoder().encode(JSON.stringify(input)).byteLength;}
+ catch{return reject("ATTRIBUTE_BODY_INVALID",400);}
  if(bytes>12288)reject("ATTRIBUTE_PAYLOAD_TOO_LARGE",400);
  if(typeof input.displayName!=="string"||input.displayName.trim().length<1||input.displayName.trim().length>120)
   reject("ATTRIBUTE_NAME_INVALID");
@@ -48,26 +49,35 @@ export function parseAttributeDefinitionDraft(raw:unknown):DefinitionDraft {
  if(!inList(ENTITY_TYPES,input.entityType))reject("ATTRIBUTE_ENTITY_TYPE_INVALID");
  if(!inList(VALUE_TYPES,input.valueType))reject("ATTRIBUTE_VALUE_TYPE_INVALID");
  if(input.scope!=="GLOBAL"&&input.scope!=="CENTER")reject("ATTRIBUTE_SCOPE_INVALID");
- const scope=input.scope as Scope;
+ const scope=input.scope;
  if(scope==="CENTER"&&(typeof input.centerId!=="string"||!UUID.test(input.centerId)))
   reject("ATTRIBUTE_CENTER_REQUIRED");
  if(scope==="GLOBAL"&&input.centerId!=null)reject("ATTRIBUTE_GLOBAL_CENTER_FORBIDDEN");
  if(typeof input.required!=="boolean")reject("ATTRIBUTE_REQUIRED_INVALID");
- if(!Array.isArray(input.visibility)||input.visibility.length<1||input.visibility.length>3||
-   !input.visibility.every(v=>inList(SURFACES,v))||!unique(input.visibility))
+ if(!Array.isArray(input.visibility)||input.visibility.length<1||input.visibility.length>3)
   reject("ATTRIBUTE_VISIBILITY_INVALID");
- const options=input.options===undefined?[]:input.options;
- if(!Array.isArray(options)||options.length>50||
-   !options.every(v=>typeof v==="string"&&v===v.trim()&&v.length>=1&&v.length<=100))
-  reject("ATTRIBUTE_OPTIONS_INVALID");
+ const rawVisibility:unknown[]=input.visibility;
+ const visibility=rawVisibility.map((v):Surface=>{
+  if(!inList(SURFACES,v))reject("ATTRIBUTE_VISIBILITY_INVALID");
+  return v;
+ });
+ if(!unique(visibility))reject("ATTRIBUTE_VISIBILITY_INVALID");
+ const rawOptions=input.options===undefined?[]:input.options;
+ if(!Array.isArray(rawOptions)||rawOptions.length>50)reject("ATTRIBUTE_OPTIONS_INVALID");
+ const optionValues:unknown[]=rawOptions;
+ const options=optionValues.map((v):string=>{
+  if(typeof v!=="string"||v!==v.trim()||v.length<1||v.length>100)
+   reject("ATTRIBUTE_OPTIONS_INVALID");
+  return v;
+ });
  const select=input.valueType==="select"||input.valueType==="multiselect";
  if(select&&(!options.length||!unique(options)))reject("ATTRIBUTE_OPTIONS_INVALID");
  if(!select&&options.length)reject("ATTRIBUTE_OPTIONS_NOT_APPLICABLE");
  return {
-  displayName:(input.displayName as string).trim(),attributeKey:input.attributeKey as string,
-  entityType:input.entityType as EntityType,valueType:input.valueType as ValueType,scope,
-  centerId:scope==="CENTER"?input.centerId as string:null,required:input.required as boolean,
-  visibility:[...input.visibility] as Surface[],options:[...options] as string[],
+  displayName:input.displayName.trim(),attributeKey:input.attributeKey,
+  entityType:input.entityType,valueType:input.valueType,scope,
+  centerId:scope==="CENTER"?input.centerId as string:null,required:input.required,
+  visibility,options,
  };
 }
 /** Preflight only; database must enforce duplicate-scope exclusion atomically. */

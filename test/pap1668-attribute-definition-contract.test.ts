@@ -2,7 +2,7 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import {
  parseAttributeDefinitionDraft,assertDefinitionKeyAvailable,
- AttributeContractError,type DefinitionDraft,
+ AttributeContractError
 } from "../src/modules/custom-attributes/domain/attribute-definition-contract";
 
 const centerA="019d1000-0001-7000-8000-000000000001";
