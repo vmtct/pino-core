@@ -10,6 +10,7 @@ import {ErrorCode} from '../../../platform/errors/error-codes';
 import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
 import {SpecialtyV2CatalogReader,type SpecialtyV2Detail} from './specialty-v2-catalog-reader';
 import type {SpecialtyV2DraftProof} from './specialty-v2-draft-writer';
+import {requireAvailableSpecialtyV2Name,specialtyV2SnapshotGuard} from './specialty-v2-name-guard';
 
 const scope='learning.specialty.v2.update_draft';
 function invalid(message:string):never{
@@ -61,14 +62,16 @@ export class SpecialtyV2DraftEditor{
   if(!existing)notFound();
   if(existing.status!=='DRAFT')conflict('SPECIALTY_V2_PUBLISHED_METADATA_LOCKED');
   if(existing.version!==input.expectedVersion)conflict('SPECIALTY_V2_VERSION_CONFLICT');
+  const nameSnapshot=await requireAvailableSpecialtyV2Name(this.db,existing.pathProgramId,id,input.name??existing.name);
   const at=this.clock().toISOString(),nextVersion=existing.version+1;
   const dto:SpecialtyV2Detail={...existing,name:input.name?.trim()??existing.name,
    description:input.description===undefined?existing.description:input.description===null?null:input.description.trim(),
    tags:input.tags??existing.tags,version:nextVersion,updatedAt:at};
   const change='DRAFT_METADATA_UPDATED';
   const statements=[
-   this.db.prepare("UPDATE learning_specialties_v2 SET name=?,description=?,tags_json=?,version=version+1,updated_at=?,updated_by_user_id=? WHERE id=? AND status='DRAFT' AND version=?")
-    .bind(dto.name,dto.description,JSON.stringify(dto.tags),at,actorUserId,id,input.expectedVersion),
+   this.db.prepare("UPDATE learning_specialties_v2 SET name=?,description=?,tags_json=?,version=version+1,updated_at=?,updated_by_user_id=? WHERE id=? AND status='DRAFT' AND version=?"+specialtyV2SnapshotGuard())
+    .bind(dto.name,dto.description,JSON.stringify(dto.tags),at,actorUserId,id,input.expectedVersion,
+     existing.pathProgramId,nameSnapshot.rowCount,existing.pathProgramId,nameSnapshot.totalVersion),
    this.db.prepare("INSERT INTO learning_specialty_v2_events(id,specialty_id,action,actor_user_id,resulting_version,payload_json,occurred_at) SELECT ?,?,?,?,?,CASE WHEN changes()=1 AND EXISTS(SELECT 1 FROM learning_specialties_v2 WHERE id=? AND version=? AND updated_at=? AND status='DRAFT') THEN ? ELSE json_extract('!','$') END,?")
     .bind(createCanonicalId<'specialty_event'>(),id,change,actorUserId,nextVersion,id,nextVersion,at,JSON.stringify({before:existing,after:dto}),at),
    new AuditRepository(this.db).prepareAppend(
