@@ -39,13 +39,13 @@ function rejectsWithCode(run: () => unknown, code: string, httpStatus: number) {
   });
 }
 
-test("PAP-1548 current-only: permits version-matched unlink with a second distinct current Parent", () => {
+void test("PAP-1548 current-only: permits version-matched unlink with a second distinct current Parent", () => {
   const first = link("guardian-1", "parent-A", 2);
   const second = link("guardian-2", "parent-B");
   assert.equal(requireCurrentGuardianUnlinkPreconditions([first, second], candidate()), first);
 });
 
-test("PAP-1548 current-only: final Guardian is never unlinked", () => {
+void test("PAP-1548 current-only: final Guardian is never unlinked", () => {
   rejectsWithCode(
     () => requireCurrentGuardianUnlinkPreconditions([link("guardian-1", "parent-A", 2)], candidate()),
     ErrorCode.IdentityGuardianConflict,
@@ -53,7 +53,7 @@ test("PAP-1548 current-only: final Guardian is never unlinked", () => {
   );
 });
 
-test("PAP-1548 current-only: a link belonging to another Student cannot prevent last-Guardian denial", () => {
+void test("PAP-1548 current-only: a link belonging to another Student cannot prevent last-Guardian denial", () => {
   rejectsWithCode(
     () => requireCurrentGuardianUnlinkPreconditions([
       link("guardian-1", "parent-A", 2),
@@ -64,7 +64,7 @@ test("PAP-1548 current-only: a link belonging to another Student cannot prevent 
   );
 });
 
-test("PAP-1548 current-only: stale and invalid expected versions fail closed", () => {
+void test("PAP-1548 current-only: stale and invalid expected versions fail closed", () => {
   const rows = [link("guardian-1", "parent-A", 2), link("guardian-2", "parent-B")];
   rejectsWithCode(() => requireCurrentGuardianUnlinkPreconditions(rows, candidate({ expectedVersion: 1 })),
     ErrorCode.IdentityGuardianConflict, 409);
@@ -74,7 +74,7 @@ test("PAP-1548 current-only: stale and invalid expected versions fail closed", (
   }
 });
 
-test("PAP-1548 current-only: missing or wrong-Student relationship returns not-found", () => {
+void test("PAP-1548 current-only: missing or wrong-Student relationship returns not-found", () => {
   const rows = [link("guardian-1", "parent-A", 2), link("guardian-2", "parent-B")];
   rejectsWithCode(() => requireCurrentGuardianUnlinkPreconditions(rows, candidate({ guardianRelationshipId: id("absent") })),
     ErrorCode.NotFound, 404);
@@ -82,7 +82,7 @@ test("PAP-1548 current-only: missing or wrong-Student relationship returns not-f
     ErrorCode.NotFound, 404);
 });
 
-test("PAP-1548 current-only: duplicate identifiers or duplicate Parent rows never manufacture another Guardian", () => {
+void test("PAP-1548 current-only: duplicate identifiers or duplicate Parent rows never manufacture another Guardian", () => {
   for (const rows of [
     [link("guardian-1", "parent-A", 2), link("guardian-1", "parent-B")],
     [link("guardian-1", "parent-A", 2), link("guardian-2", "parent-A")],
