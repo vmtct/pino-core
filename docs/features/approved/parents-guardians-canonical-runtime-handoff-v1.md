@@ -13,11 +13,11 @@ parent_spec: docs/features/approved/parents-guardians-canonical.md
 # Parents & Guardians Canonical Core Runtime Handoff v1
 
 ## Purpose
-Implement the already-approved current-only Parent/Guardian identity contracts under PAP-1384 without inventing historical Guardian states or duplicating identity writers. This handoff is subordinate to `parents-guardians-canonical.md` and grants no release/Founder Gate acceptance. It is especially the source of truth for PAP-1548 and its exclusive MIG-0171 PAP-1552 cutover. PAP-1549 may resume Contact Manage/Reveal only against the matching post-cutover current-link contract.
+Implement the already-approved current-only Parent/Guardian identity contracts under PAP-1384 without inventing historical Guardian states or duplicating identity writers. This handoff is subordinate to `parents-guardians-canonical.md` and grants no release/Founder Gate acceptance. It is especially the source of truth for PAP-1548 and the PAP-1552 current-only cutover request (MIG-TBD; no ordinal booked). PAP-1549 may resume Contact Manage/Reveal only against the matching post-cutover current-link contract.
 
 ## Scope
 - PAP-1548: current-only Guardian link/unlink, current-record uniqueness, version/CAS, durable replay, atomic redacted audit, immediate scoped Parent Portal deny-after-unlink.
-- PAP-1552: one reserved `0171_guardian_current_only.sql`, no conflict with existing 0170 specialty precursor, and a coordinated guarded migration + consumers.
+- PAP-1552: MIG-TBD, ordinal and SQL filename unallocated until the entire current-only schema and consumer cutover are implementation-ready; 0170 was the last verified Staging ledger head on 08/11/2026 and must be refreshed when allocating; it is not an exclusive booking.
 - PAP-1549: current Contact Add/Retire/Reveal, separate Center-only permissions and OTP login recovery safety, removing temporal Guardian predicates during coordinated rollout.
 - PAP-1304 Parent Create is an existing upstream source-owned contract; PAP-1593 separately owns truthful Created/Modified actor/timestamp read projection. PAP-1550/1551 consume Core over official BO transport; do not copy business rules.
 - Do not implement BO S3–S6 until sequential Founder approval; source/backend implementation and local safety testing are distinct from a staging UI gate.
@@ -28,7 +28,7 @@ No archived/ENDED Guardian rows, effective-dated/scheduled Guardian history, pri
 ## Dependencies and prerequisites
 - Live Core Access, Center Identity, Student Identity, Parent Create contracts and the approved PAP-739/PAP-742 current-only decisions.
 - Registration of SCH-PARENTS-GUARDIANS featureId parents-guardians-canonical and this source-owned spec/handoff via PAP-1652. Domain SCHOOL / operator prefix SCH are explicitly supported by registry validator.
-- PAP-1552 holds exclusive MIG-0171; 0170 is already applied on Staging, but refresh ordered ledger before actual release.
+- PAP-1552 owns the Guardian current-only schema requirement (MIG-TBD), not a numbered slot. Just before authoring SQL, claim the next available ordinal through PAP-1387 after fresh Core main, open PR, epoch and official D1 ledger collision checks.
 - PAP-1548 inventory guard covers 16 current direct runtime consumers (four writers) and PAP-1549 adds the 17th planned Contact SQL consumer. Also reconcile original 0021 Guardian overlap/primary/delete triggers and surviving Toppi 0044, Walk-in 0156, Bill Draft 0166 and billing 0167 trigger contracts (including superseded originals) before merge.
 - Source owners must verify current main, exact PR heads, active writers and existing reservations. One safe shared-main state is required; a green inventory-only PR does not prove migration readiness.
 
@@ -44,17 +44,17 @@ No archived/ENDED Guardian rows, effective-dated/scheduled Guardian history, pri
 - Contact current-only Add/Retire obeys verified recovery method and OTP session revocation; separate Reveal reads raw value only after distinct explicit grant, Center + current-link proof and redacted audit.
 
 ## Persistence and migration
-- PAP-1552 owns `0171_guardian_current_only.sql`. Use official Wrangler/D1 local synthetic migration chain, including representative permitted fixtures and FK checks. Do not modify historical migration SQL or create a parallel authoritative table.
+- PAP-1552 owns the eventual just-in-time numbered current-only SQL migration after PAP-1387 allocation; never presume former 0171 is reserved. Use official Wrangler/D1 local synthetic migration chain, including representative permitted fixtures and FK checks. Do not modify historical migration SQL or create a parallel authoritative table.
 - Cutover schema, original 0021 interval/primary/delete guards and 0044/0156/0166/0167 external triggers, all 16 existing + planned Contact consumer SQL, domain types, transport payloads and test fixtures in one coordinated release boundary. Remove old columns only when no consumer depends on them.
 - Staging is disposable isolated preview. No mandatory live Staging export or legacy-row reconciliation just for compatibility; only sanctioned scoped reset if separately authorized, not direct ad hoc D1 mutation. Production real-data migration/backup/provenance remain manual separate decisions.
-- Do not deploy old temporal Guardian Contact Add/Retire while current-only 0171 is live; do not merge 0171 without compatible consumers/triggers.
+- Do not deploy old temporal Guardian Contact Add/Retire while the new current-only schema is live; do not merge the numbered current-only migration without compatible consumers/triggers.
 
 ## Access and trust boundary
 - BO access requires authenticated identity, actual effective `team.bo.access`, then separate Parent/Guardian/Contact feature permission and exact selected Center with resource eligibility.
 - Core must source-register narrow BO CENTER-only Guardian Link/Unlink and Contact Manage keys with matching applicability under PAP-1548/1549; no broad `student.profile.manage` substitute, no automatic role grants.
 - Parent Create uses existing `identity.parent.create`, Parent Directory `identity.parent_directory.view`, Contact Reveal `identity.parent_contact.reveal` (a proposed new key in Contacts draft, not presumed deployed). Distinct Contact Manage must be registered, not guessed via client flags.
 - Recheck current Center/Student/Guardian eligibility in write-time atomic D1. Anonymous/disabled/foreign/withdrawn scope: 401/403/404; stale/duplicate/replay collision: 409. No success audit for denied commands. Default list and detail contact values always masked.
-- Do not share login secrets with Codex, reuse identity on Chrome port labels, or attempt forbidden synthetic Manager login through alternate transport. Only lawful authenticated E2E evidence counts.
+- Do not share login secrets with any worker or tool, reuse identity on Chrome port labels, or attempt forbidden synthetic Manager login through alternate transport. Only lawful authenticated E2E evidence counts.
 
 ## Lifecycle and time
 Guardian has only present/absent current link. Unlink is not a status transition to ENDED, and audit timestamp is event provenance, not a new effective interval. Server timestamps and version are canonical. Local VN UI `DD/MM/YYYY · HH:mm` display is separate from source instants. Parent and contact lifecycles remain Core-owned.
@@ -104,13 +104,13 @@ Return honest 400/401/403/404/409 with minimal redacted caller-visible reason an
 `npm run features:index` (generated index), `node scripts/verify-feature-contracts.mjs`, `node scripts/verify-foundation-reviews.mjs`, `npm run verify:feature-contracts`, `npm run verify:migrations:portable`, `npm run verify`, `git diff --check`; run targeted Guardian/Contacts/Access/consumer tests and isolated Wrangler/D1 migration rehearsal, then exact-head GitHub PR CI.
 
 ## Release risk classification
-Class C: cross-domain identity/authorization and D1 schema/trigger cutover. No automatic Production approval. Keep MIG-0171 and Contacts draft until coordinated source, exact protected CI, guarded Staging CD and authenticated E2E, with a separately authorized Production plan including real-data provenance.
+Class C: cross-domain identity/authorization and D1 schema/trigger cutover. No automatic Production approval. Keep the unallocated Guardian MIG-TBD and Contacts draft until coordinated source, exact protected CI, guarded Staging CD and authenticated E2E, with a separately authorized Production plan including real-data provenance.
 
 ## Rollout and rollback safety
-Sequence: PAP-1652 feature contract source registration → PAP-1548+PAP-1552 coherent 0171 migration and 16-consumer writer/read cutover → PAP-1549 contact guard conversion and gated transport → local synthetic D1 rehearsal/CI → authorized merge/main CI/guarded Staging release → Core serving SHA/D1 ledger/readback → authenticated BO/portal negatives → separate S2 Founder acceptance. Rollback is only through an authorized migration/data recovery plan; do not pretend a reversed 0171 schema is trivial.
+Sequence: PAP-1652 feature contract source registration → PAP-1548+PAP-1552 coherent just-in-time numbered current-only migration and all 16 existing consumer writer/read cutovers → PAP-1549 Contact guard conversion (planned 17th consumer) and gated transport → local synthetic D1 rehearsal/CI → authorized merge/main CI/guarded Staging release → Core serving SHA/D1 ledger/readback → authenticated BO/portal negatives → separate S2 Founder acceptance. Rollback is only through an authorized migration/data recovery plan; do not pretend reversing a current-only schema is trivial.
 
 ## Implementation stop conditions
-Stop the affected operation if feature registry is missing/not validated, another writer owns conflicting paths, 0171 reservation collides, any old-schema consumer/trigger remains, crucial hard invariant is ambiguous, permission/scope is not source-owned, a local tool operation receives safety refusal or trusted exact-head CI fails. Isolate the blocker rather than grant a bypass, patch disposable staging legacy data or reinterpret a visual smoke as G4 PASS.
+Stop the affected operation if feature registry is missing/not validated, another writer owns conflicting paths, the implementation-time migration ordinal claim conflicts with Core main, open PRs, epochs or official D1 ledger, any old-schema consumer/trigger remains, crucial hard invariant is ambiguous, permission/scope is not source-owned, a local tool operation receives safety refusal or trusted exact-head CI fails. Isolate the blocker rather than grant a bypass, patch disposable staging legacy data or reinterpret a visual smoke as G4 PASS.
 
 ## Definition of Done
 This handoff itself is complete once feature registry/spec/7-foundations and generated INDEX validate under PAP-1652 with an evidence-backed PR. Runtime current-only completion requires PAP-1548/PAP-1552 coherent schema/consumer cutover, PAP-1549 compatibility, focused security/regression tests, exact-head CI and stage evidence. A docs PR passing CI is **not** Guardian implementation, Staging readiness, Founder S2 approval or Production delivery.

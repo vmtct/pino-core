@@ -8,7 +8,7 @@
       "domain": "SCHOOL",
       "title": "Parents & Guardians — Canonical Identity, Contacts and Current Links",
       "featureKind": "PRODUCT_CAPABILITY",
-      "scopeNote": "Epic PAP-1384: Core Identity owns Parent, masked Contacts and current-only Guardian link; BO School is a PINO DS Table/Drawer/Detail consumer, Student Intake and Parent Portal remain separate. PAP-1652 governance only; PAP-1548/1552 0171 cutover and PAP-1549 Contacts pending, S2 Founder acceptance pending.",
+      "scopeNote": "Epic PAP-1384: Core Identity owns Parent, masked Contacts and current-only Guardian link; BO School is a PINO DS Table/Drawer/Detail consumer, Student Intake and Parent Portal remain separate. PAP-1652 governance only; PAP-1548/1552 MIG-TBD current-only cutover and PAP-1549 Contacts pending, S2 Founder acceptance pending.",
       "specPath": "docs/features/approved/parents-guardians-canonical.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
