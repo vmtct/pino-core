@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -105,4 +106,45 @@ test("PAP-1548 — every historic Guardian SQL migration and trigger is classifi
   ]) assert.ok(names.has(required), "Critical legacy Guardian trigger missing: " + required);
   assert.match(manifest.guardianSqlHistoryNote, /not a snapshot of SQLite's active triggers/,
     "Do not confuse source DDL inventory with actual local D1 trigger evidence");
+});
+
+
+test("PAP-1548 — historic SQL chain exposes exactly the current pre-0171 Guardian triggers", () => {
+  // PRE-0171 baseline: replace with current-only schema/trigger assertions after 0171.
+  // No Staging or Production D1 used: all ordered migrations run in-memory.
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("PRAGMA foreign_keys=ON");
+    const migrationFiles = readdirSync(join(root, "migrations"))
+      .filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
+    assert.equal(migrationFiles.at(-1), "0170_specialty_unlock_v2_catalog.sql",
+      "0171 or another migration exists: update this guard for current-only cutover");
+    assert.equal(migrationFiles.length, 168, "Ordered migration chain changed; re-attest Guardian schema");
+    for (const name of migrationFiles) {
+      db.exec(readFileSync(join(root, "migrations", name), "utf8"));
+    }
+    const active = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND sql LIKE '%guardian_relationships%' ORDER BY name",
+    ).all().map(row => row.name);
+    assert.deepEqual(active, [
+      "bill_draft_issue_guard",
+      "bill_draft_item_insert_guard",
+      "bill_item_sale_authority_guard",
+      "guardian_primary_overlap_insert",
+      "guardian_primary_overlap_update",
+      "guardian_relationship_delete_guard",
+      "guardian_relationship_overlap_insert",
+      "guardian_relationship_overlap_update",
+      "os_walkin_linked_student_guard",
+      "toppi_enrollment_eligibility_insert",
+    ], "Active pre-0171 Guardian triggers changed: reconcile all cutover consumers");
+    const columns = db.prepare("PRAGMA table_info(guardian_relationships)").all().map(row => row.name);
+    for (const temporal of ["status", "effective_from", "effective_until_exclusive", "is_primary_guardian"]) {
+      assert.ok(columns.includes(temporal), "Pre-0171 Guardian column changed: " + temporal);
+    }
+    assert.equal(db.prepare("PRAGMA foreign_keys").get().foreign_keys, 1);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+  }
 });
