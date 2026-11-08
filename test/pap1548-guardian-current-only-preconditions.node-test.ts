@@ -8,10 +8,22 @@ import type { GuardianRelationshipId } from "../src/modules/identity/domain/guar
 import type { ParentUserId } from "../src/modules/identity/domain/parent-user";
 import type { StudentProfileId } from "../src/modules/identity/domain/student-profile";
 
-const studentId = "student-A" as StudentProfileId;
-const otherStudentId = "student-B" as StudentProfileId;
-const id = (value: string) => value as GuardianRelationshipId;
-const parent = (value: string) => value as ParentUserId;
+const fixtureIds: Record<string, string> = {
+  "student-A": "00000000-0000-7000-8000-000000000001",
+  "student-B": "00000000-0000-7000-8000-000000000002",
+  "guardian-1": "00000000-0000-7000-8000-000000000003",
+  "guardian-2": "00000000-0000-7000-8000-000000000004",
+  "parent-A": "00000000-0000-7000-8000-000000000005",
+  "parent-B": "00000000-0000-7000-8000-000000000006",
+  "parent-C": "00000000-0000-7000-8000-000000000007",
+  "absent": "00000000-0000-7000-8000-000000000008"
+};
+
+const fixtureUuid = (value: string): string => fixtureIds[value] ?? value;
+const studentId = fixtureUuid("student-A") as StudentProfileId;
+const otherStudentId = fixtureUuid("student-B") as StudentProfileId;
+const id = (value: string) => fixtureUuid(value) as GuardianRelationshipId;
+const parent = (value: string) => fixtureUuid(value) as ParentUserId;
 const link = (
   linkId: string,
   parentId: string,
@@ -140,4 +152,42 @@ void test("PAP-1548 current-only: duplicate identifiers or duplicate Parent rows
     rejectsWithCode(() => requireCurrentGuardianUnlinkPreconditions(rows, candidate()),
       ErrorCode.IdentityGuardianConflict, 409);
   }
+});
+
+void test("PAP-1548 current-only: rejects noncanonical Link and Unlink command identifiers", () => {
+  const rows = [link("guardian-1", "parent-A", 2), link("guardian-2", "parent-B")];
+  for (const malformed of ["", "   ", "not-a-uuid", "00000000-0000-4000-8000-000000000001", "AAAAAAAA-AAAA-7AAA-8AAA-AAAAAAAAAAAA"]) {
+    rejectsWithCode(() => requireCurrentGuardianLinkPreconditions(rows,
+      linkCandidate({ studentId: malformed as StudentProfileId })), ErrorCode.InvalidInput, 400);
+    rejectsWithCode(() => requireCurrentGuardianLinkPreconditions(rows,
+      linkCandidate({ parentUserId: parent(malformed) })), ErrorCode.InvalidInput, 400);
+    rejectsWithCode(() => requireCurrentGuardianUnlinkPreconditions(rows,
+      candidate({ studentId: malformed as StudentProfileId })), ErrorCode.InvalidInput, 400);
+    rejectsWithCode(() => requireCurrentGuardianUnlinkPreconditions(rows,
+      candidate({ guardianRelationshipId: id(malformed) })), ErrorCode.InvalidInput, 400);
+  }
+});
+
+void test("PAP-1548 current-only: fails closed on malformed or repeated IDs in current snapshots", () => {
+  const good = link("guardian-1", "parent-A", 2);
+  const wrongSnapshots = [
+    [link("guardian-1", "", 2), link("guardian-2", "parent-B")],
+    [link("guardian-1", "parent-A", 2, "bad" as StudentProfileId), link("guardian-2", "parent-B")],
+    [link("", "parent-A", 2), link("guardian-2", "parent-B")],
+    [good, link("guardian-1", "parent-B", 1, otherStudentId)],
+  ];
+  for (const rows of wrongSnapshots) {
+    rejectsWithCode(() => requireCurrentGuardianLinkPreconditions(rows, linkCandidate()),
+      ErrorCode.IdentityGuardianConflict, 409);
+    rejectsWithCode(() => requireCurrentGuardianUnlinkPreconditions(rows, candidate()),
+      ErrorCode.IdentityGuardianConflict, 409);
+  }
+});
+
+void test("PAP-1548 current-only: malformed non-array snapshot never authorizes Link or Unlink", () => {
+  const malformed = null as unknown as CurrentGuardianLinkSnapshot[];
+  rejectsWithCode(() => requireCurrentGuardianLinkPreconditions(malformed, linkCandidate()),
+    ErrorCode.IdentityGuardianConflict, 409);
+  rejectsWithCode(() => requireCurrentGuardianUnlinkPreconditions(malformed, candidate()),
+    ErrorCode.IdentityGuardianConflict, 409);
 });

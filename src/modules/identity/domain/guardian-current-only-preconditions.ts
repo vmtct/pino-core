@@ -1,3 +1,4 @@
+import { isCanonicalId } from "../../../platform/ids/canonical-id";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { GuardianRelationshipId, GuardianRelationshipType } from "./guardian-relationship";
@@ -5,12 +6,10 @@ import type { ParentUserId } from "./parent-user";
 import type { StudentProfileId } from "./student-profile";
 
 /**
- * PAP-1548 / SCH-PARENTS-GUARDIANS — policy precondition only, NOT a D1 writer.
- *
- * Call only after the authenticated caller's Center/role eligibility is checked
- * and the current-only schema has been atomically selected within the same
- * D1 transaction as Unlink+CAS+redacted audit. Never use an earlier read as
- * the authorization or concurrency guarantee.
+ * PAP-1548 / SCH-PARENTS-GUARDIANS — pure current-only policy, NOT a D1 writer.
+ * The authenticated actor/Center, replay receipt, selected current-state rows
+ * and CAS/atomic audit must be enforced by the future canonical D1 writer.
+ * Neither helper is authorization, a transaction, nor proof of deployment.
  */
 export interface CurrentGuardianLinkSnapshot {
   readonly id: GuardianRelationshipId;
@@ -25,14 +24,19 @@ export interface CurrentGuardianUnlinkCandidate {
   readonly expectedVersion: number;
 }
 
-/**
- * Fail closed on stale/missing/ambiguous snapshots and on the final unique
- * Parent link. Does not model temporal intervals, ENDED rows or "Primary".
- */
+export interface CurrentGuardianLinkCandidate {
+  readonly studentId: StudentProfileId;
+  readonly parentUserId: ParentUserId;
+  readonly relationshipType: GuardianRelationshipType;
+}
+
+/** Present/absent association only: no ENDED, effective-dated or Primary fields. */
 export function requireCurrentGuardianUnlinkPreconditions(
   currentLinks: readonly CurrentGuardianLinkSnapshot[],
   candidate: CurrentGuardianUnlinkCandidate,
 ): CurrentGuardianLinkSnapshot {
+  requireCommandId(candidate.studentId);
+  requireCommandId(candidate.guardianRelationshipId);
   if (!Number.isSafeInteger(candidate.expectedVersion) || candidate.expectedVersion <= 0) {
     throw new DomainError({
       code: ErrorCode.InvalidInput,
@@ -42,22 +46,7 @@ export function requireCurrentGuardianUnlinkPreconditions(
     });
   }
 
-  const sameStudent = currentLinks.filter((link) => link.studentId === candidate.studentId);
-  const seenIds = new Set<GuardianRelationshipId>();
-  const uniqueParents = new Set<ParentUserId>();
-  for (const link of sameStudent) {
-    if (
-      !Number.isSafeInteger(link.version) ||
-      link.version <= 0 ||
-      seenIds.has(link.id) ||
-      uniqueParents.has(link.parentUserId)
-    ) {
-      conflict("Guardian current-link snapshot is ambiguous");
-    }
-    seenIds.add(link.id);
-    uniqueParents.add(link.parentUserId);
-  }
-
+  const sameStudent = requireCurrentStudentSnapshot(currentLinks, candidate.studentId);
   const target = sameStudent.find((link) => link.id === candidate.guardianRelationshipId);
   if (!target) {
     throw new DomainError({
@@ -71,30 +60,22 @@ export function requireCurrentGuardianUnlinkPreconditions(
   if (target.version !== candidate.expectedVersion) {
     conflict("Guardian link version is stale");
   }
-  if (uniqueParents.size <= 1) {
+  if (sameStudent.length <= 1) {
     conflict("Cannot unlink the last current Guardian");
   }
-
   return target;
 }
 
-
-export interface CurrentGuardianLinkCandidate {
-  readonly studentId: StudentProfileId;
-  readonly parentUserId: ParentUserId;
-  readonly relationshipType: GuardianRelationshipType;
-}
-
 /**
- * PAP-1548 current-only LINK: precondition for a transactionally consistent
- * snapshot only. Caller must check authenticated actor/Center/resource scope,
- * durable replay receipt, and enforce D1 uniqueness/CAS/audit atomically.
- * This helper is NOT a permission check or a D1 writer.
+ * Link guard on a transactionally consistent snapshot only. The future writer
+ * must atomically check actual Center authority, uniqueness, replay and audit.
  */
 export function requireCurrentGuardianLinkPreconditions(
   currentLinks: readonly CurrentGuardianLinkSnapshot[],
   candidate: CurrentGuardianLinkCandidate,
 ): void {
+  requireCommandId(candidate.studentId);
+  requireCommandId(candidate.parentUserId);
   if (
     candidate.relationshipType !== "PARENT" &&
     candidate.relationshipType !== "GUARDIAN" &&
@@ -108,24 +89,59 @@ export function requireCurrentGuardianLinkPreconditions(
     });
   }
 
-  const seenIds = new Set<GuardianRelationshipId>();
-  const currentParents = new Set<ParentUserId>();
-  for (const link of currentLinks) {
-    if (link.studentId !== candidate.studentId) continue;
-    if (
-      !Number.isSafeInteger(link.version) ||
-      link.version <= 0 ||
-      seenIds.has(link.id) ||
-      currentParents.has(link.parentUserId)
-    ) {
-      conflict("Guardian current-link snapshot is ambiguous");
-    }
-    seenIds.add(link.id);
-    currentParents.add(link.parentUserId);
-  }
-  if (currentParents.has(candidate.parentUserId)) {
+  const sameStudent = requireCurrentStudentSnapshot(currentLinks, candidate.studentId);
+  if (sameStudent.some((link) => link.parentUserId === candidate.parentUserId)) {
     conflict("Guardian Parent-Student link already exists");
   }
+}
+
+/** Malformed external IDs are invalid input, not an authorization decision. */
+function requireCommandId(value: unknown): void {
+  if (typeof value !== "string" || !isCanonicalId(value)) {
+    throw new DomainError({
+      code: ErrorCode.InvalidInput,
+      message: "Guardian command contains an invalid canonical ID",
+      category: "validation",
+      httpStatus: 400,
+    });
+  }
+}
+
+/** Reject an inconsistent read set instead of treating corrupt links as valid. */
+function requireCurrentStudentSnapshot(
+  currentLinks: readonly CurrentGuardianLinkSnapshot[],
+  studentId: StudentProfileId,
+): CurrentGuardianLinkSnapshot[] {
+  if (!Array.isArray(currentLinks)) conflict("Guardian current-link snapshot is invalid");
+
+  const seenRelationshipIds = new Set<GuardianRelationshipId>();
+  const seenTargetParents = new Set<ParentUserId>();
+  const result: CurrentGuardianLinkSnapshot[] = [];
+  for (const link of currentLinks) {
+    if (
+      link === null ||
+      typeof link !== "object" ||
+      typeof link.id !== "string" ||
+      !isCanonicalId(link.id) ||
+      typeof link.studentId !== "string" ||
+      !isCanonicalId(link.studentId) ||
+      typeof link.parentUserId !== "string" ||
+      !isCanonicalId(link.parentUserId) ||
+      !Number.isSafeInteger(link.version) ||
+      link.version <= 0 ||
+      seenRelationshipIds.has(link.id)
+    ) {
+      conflict("Guardian current-link snapshot is invalid");
+    }
+    seenRelationshipIds.add(link.id);
+    if (link.studentId !== studentId) continue;
+    if (seenTargetParents.has(link.parentUserId)) {
+      conflict("Guardian current-link snapshot is ambiguous");
+    }
+    seenTargetParents.add(link.parentUserId);
+    result.push(link);
+  }
+  return result;
 }
 
 function conflict(message: string): never {
