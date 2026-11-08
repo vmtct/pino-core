@@ -1,0 +1,72 @@
+import {describe,it,expect,vi} from "vitest";
+import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import {safeDefaultTvProjectionPolicy} from "../src/modules/pinoria/domain/pinoria-tv-projection-policy";
+import {DomainError} from "../src/platform/errors/domain-error";
+import {ErrorCode} from "../src/platform/errors/error-codes";
+import {dispatchFounderTvPolicyDirectoryRead,type FounderTvPolicyDirectoryReader} from "../src/transport/founder/founder-tv-policy-directory-read";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+
+const a=createCanonicalId<"center">(),b=createCanonicalId<"center">();
+const d=createCanonicalId<"pinoria_tv_config_version">(),x=createCanonicalId<"pinoria_tv_config_version">();
+const principal={userId:createCanonicalId<"access_user">(),staffMemberId:null,externalProvider:"local_password",externalSubject:"pap1656-test",email:"pap1656@example.invalid"} as AccessPrincipal;
+const forbid=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Forbidden",category:"forbidden",httpStatus:403});
+function h(){
+ const calls:string[]=[];let denied:string|null=null,founder=true,unconfigured=false;
+ const access={
+  authorizeFounderHo:vi.fn(async()=>{calls.push("founder");if(!founder)throw forbid()}),
+  authorize:vi.fn(async(_p:AccessPrincipal,_key:string,resource:{centerId?:string})=>{calls.push("auth:"+(resource.centerId??"DEFAULT"));if(resource.centerId===denied)throw forbid()}),
+ };
+ const reader:FounderTvPolicyDirectoryReader={
+  listActiveCenters:vi.fn(async()=>{calls.push("centers");return [{id:a,displayName:"Cần Thơ"},{id:b,displayName:"Long Xuyên"}]}),
+  head:vi.fn(async(scope)=>unconfigured?null:scope.kind==="DEFAULT"?{revision:9,active_version_id:d}:scope.centerId===a?{revision:12,active_version_id:x}:null),
+  version:vi.fn(async(_s,id)=>({revision:id===d?7:10,configuration:safeDefaultTvProjectionPolicy()})),
+  active:vi.fn(async(centerId)=>unconfigured?{scope:"SAFE_DEFAULT",appliedVersion:null}:centerId===a?{scope:"CENTER:"+a,appliedVersion:x}:{scope:"DEFAULT",appliedVersion:d}),
+ };
+ const run=(body:unknown=undefined,method="GET",path="pinoria/tv-policies/directory")=>
+  dispatchFounderTvPolicyDirectoryRead({APP_ENV:"staging"} as never,{method,path,body},principal,access,{reader});
+ return {run,calls,reader,access,deny:(id:string)=>{denied=id},denyFounder:()=>{founder=false},unconfigure:()=>{unconfigured=true}};
+}
+describe("PAP-1656 / PNR-TV private Founder Policy Directory",()=>{
+ it("projects approved 14 fields from scope and published revisions, no invented audit/Display",async()=>{
+  const k=h(),response=await k.run({});
+  expect(response?.status).toBe(200);
+  const data=(response?.body as {data:{policies:Array<Record<string,unknown>>;total:number;nextOffset:number|null}}).data;
+  expect(data.total).toBe(3);expect(data.nextOffset).toBeNull();
+  expect(data.policies.map(p=>p.id)).toEqual(["tvp1-default","tvp1-center-"+a,"tvp1-center-"+b]);
+  expect(data.policies.map(p=>p.resolution)).toEqual(["PUBLISHED","PUBLISHED","INHERITED"]);
+  expect(data.policies.map(p=>p.active)).toEqual([7,10,7]);
+  expect(data.policies.map(p=>p.latest)).toEqual([9,12,null]);
+  for(const p of data.policies){expect(p.displaysCount).toBeNull();expect(p.createdAt).toBeNull();expect(p.createdByUser).toBeNull();expect(p.updatedAt).toBeNull();expect(p.updatedByUser).toBeNull();expect(p.typeName).toBe("Ambient Welcome");expect(p.aspectRatio).toBe("16:9")}
+  expect(data.policies[2]?.inherited).toBe("DEFAULT");
+  expect(k.calls.slice(0,5)).toEqual(["founder","auth:DEFAULT","centers","auth:"+a,"auth:"+b]);
+ });
+ it("paginates stably and authorizes every Center before projecting the selected page",async()=>{
+  const k=h(),res=await k.run({offset:1,limit:1});
+  const data=(res?.body as {data:{total:number;nextOffset:number;policies:Array<{id:string}>}}).data;
+  expect(data.total).toBe(3);expect(data.nextOffset).toBe(2);expect(data.policies.map(p=>p.id)).toEqual(["tvp1-center-"+a]);
+  expect(k.access.authorize).toHaveBeenCalledTimes(3);expect(k.reader.head).toHaveBeenCalledOnce();
+ });
+ it("fails closed before querying configuration on a denied Center",async()=>{
+  const k=h();k.deny(b);await expect(k.run()).rejects.toMatchObject({httpStatus:403});
+  expect(k.reader.head).not.toHaveBeenCalled();expect(k.reader.active).not.toHaveBeenCalled();
+ });
+ it("requires Founder before any data/permission calls",async()=>{
+  const k=h();k.denyFounder();await expect(k.run()).rejects.toMatchObject({httpStatus:403});
+  expect(k.calls).toEqual(["founder"]);
+ });
+ it("SAFE_DEFAULT never becomes a fake published Policy",async()=>{
+  const k=h();k.unconfigure();const r=await k.run();
+  const policies=(r?.body as {data:{policies:Array<{resolution:string;active:number|null}>}}).data.policies;
+  expect(policies.map(p=>p.resolution)).toEqual(["UNCONFIGURED","UNCONFIGURED","UNCONFIGURED"]);
+  expect(policies.every(p=>p.active===null)).toBe(true);
+ });
+ it("rejects writes, unsupported filters, bad pagination and non-exact path",async()=>{
+  const k=h();
+  for(const method of ["POST","PUT","PATCH","DELETE"])await expect(k.run({},method)).rejects.toMatchObject({httpStatus:405});
+  for(const body of [null,[],{limit:0},{limit:51},{offset:-1},{offset:10001},{sort:"foo"},{centerId:a},{limit:"2"}])
+   await expect(k.run(body)).rejects.toMatchObject({httpStatus:400});
+  for(const path of ["/pinoria/tv-policies/directory","pinoria/tv-policies/directory/","pinoria/tv-policies/directory?foo=1"])
+   expect(await k.run({},"GET",path)).toBeNull();
+  expect(k.reader.listActiveCenters).not.toHaveBeenCalled();
+ });
+});
