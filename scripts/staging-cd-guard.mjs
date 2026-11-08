@@ -99,6 +99,16 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "8b99f55e41b4244ca77f061be633368da52dd2c0f3829d37a2e905d70861d07a",
     previousHead: "0170_specialty_unlock_v2_catalog.sql",
   }),
+  // PAP-1719 / PAP-1676 MISSION-ASSIGNMENT: exact-byte MIG-0172 admission.
+  // Core PR #2045 merged as 69f338c8; current-main CI c75275a2 SUCCESS.
+  // Official isolated Wrangler chain through 0172 and readback PASS (two
+  // completion tables, zero FK violations); actual Staging D1 remains 0171.
+  // Admit only this immutable SQL after real ledger 0171. Do not permit
+  // arbitrary CREATE TRIGGER or infer deployment/Founder acceptance.
+  "0172_student_mission_completion_events.sql": Object.freeze({
+    sha256: "7b60fec579c6547c0753b4a86295e48aa06deb1eb10cdcddb3870f8a92e53317",
+    previousHead: "0171_pinoria_self_nickname.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
