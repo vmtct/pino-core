@@ -226,3 +226,36 @@ void describe('PAP-1731 / PAP-1491 SPEC-UNLOCK S1L-A Archive/Restore fail-closed
   x.s.close();
  });
 });
+
+void describe('PAP-1731 / PAP-1491 SPEC-UNLOCK S1L-A bounded Founder History',()=>{
+ void it('reads only redacted immutable events in descending version, correct cursor and no write',async()=>{
+  const x=setup();
+  const create=await x.call('POST',{name:'Read-Only History Subject',pathProgramId:x.pathA},'hist-create');
+  assert.equal(create.status,201,JSON.stringify(create.body));
+  const sid=(create.body as {data:{id:string}}).data.id,route='learning/specialties/'+sid;
+  assert.equal((await x.call('POST',{type:'ARCHIVE',expectedVersion:1},'hist-arch',x.actor,route+'/commands')).status,200);
+  assert.equal((await x.call('POST',{type:'RESTORE',expectedVersion:2},'hist-rest',x.actor,route+'/commands')).status,200);
+  const before={events:x.count('learning_specialty_v2_events'),audit:x.count('audit_events'),receipts:x.count('command_receipts')};
+  const first=await x.call('GET',undefined,undefined,x.actor,route+'/history?limit=2');
+  assert.equal(first.status,200,JSON.stringify(first.body));
+  const dto=(first.body as {data:{events:Array<Record<string,unknown>>;nextCursor:string|null}}).data;
+  assert.equal(dto.events.length,2);
+  assert.deepEqual(dto.events.map(e=>e.action),['Khôi phục','Lưu trữ']);
+  assert.equal(dto.nextCursor,'2');
+  assert.equal(dto.events.every(e=>e.redacted===true&&e.actorId===null&&e.actorLabel===null&&
+   e.before===null&&e.after===null&&e.description===null&&e.outcome==='succeeded'),true);
+  assert.equal(JSON.stringify(dto).includes('payload_json'),false);
+  assert.equal(JSON.stringify(dto).includes(x.actorId),false);
+  const second=await x.call('GET',undefined,undefined,x.actor,route+'/history?limit=2&beforeVersion=2');
+  assert.equal(second.status,200);
+  const page=(second.body as {data:{events:Array<{action:string}>;nextCursor:string|null}}).data;
+  assert.deepEqual(page.events.map(e=>e.action),['Tạo chuyên đề']);assert.equal(page.nextCursor,null);
+  for(const q of ['?limit=0','?limit=51','?beforeVersion=no','?unknown=1','?limit=2&limit=1','?beforeVersion=100'])
+   assert.equal((await x.call('GET',undefined,undefined,x.actor,route+'/history'+q)).status,400,q);
+  assert.equal((await x.call('POST',{},'fakepost',x.actor,route+'/history')).status,405);
+  assert.deepEqual({events:x.count('learning_specialty_v2_events'),audit:x.count('audit_events'),receipts:x.count('command_receipts')},before);
+  x.s.exec("UPDATE access_roles SET role_key='manager'");
+  assert.equal((await x.call('GET',undefined,undefined,x.actor,route+'/history')).status,403);
+  x.s.close();
+ });
+});

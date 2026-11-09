@@ -3,6 +3,7 @@ import type {FounderRequest} from '../founder/founder-transport';
 import {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {SpecialtyV2CatalogReader} from '../../modules/catalog/application/specialty-v2-catalog-reader';
+import {SpecialtyV2HistoryReader,parseSpecialtyHistoryQuery} from '../../modules/catalog/application/specialty-v2-history-reader';
 import {readSpecialtyV2CanonicalPathOptions} from '../../modules/catalog/application/specialty-v2-canonical-paths';
 import {SpecialtyV2DraftWriter} from '../../modules/catalog/application/specialty-v2-draft-writer';
 import {SpecialtyV2DraftEditor} from '../../modules/catalog/application/specialty-v2-draft-editor';
@@ -22,7 +23,7 @@ export async function dispatchFounderSpecialtyV2(
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  if(path!=='learning/specialties'&&path!=='learning/specialties/path-options'&&
-    !/^learning\/specialties\/[0-9a-f-]{36}$/.test(path)&&
+    !/^learning\/specialties\/[0-9a-f-]{36}(?:\/history)?$/.test(path)&&
     !/^learning\/specialties\/[0-9a-f-]{36}\/commands$/.test(path))return null;
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||
     context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)
@@ -106,6 +107,13 @@ export async function dispatchFounderSpecialtyV2(
   if(path==='learning/specialties/path-options'){
    if(url.search)throw new TypeError('SPECIALTY_V2_PATH_OPTIONS_QUERY_INVALID');
    return {status:200,body:{data:await readSpecialtyV2CanonicalPathOptions(env.DB)}};
+  }
+  // PAP-1731 / S1L-A — Founder-authorized immutable redacted History, read-only.
+  if(/^learning\/specialties\/[0-9a-f-]{36}\/history$/.test(path)){
+   const id=path.slice('learning/specialties/'.length,-'/history'.length);
+   if(!isCanonicalId(id))throw new TypeError('SPECIALTY_V2_HISTORY_ID_INVALID');
+   const query=parseSpecialtyHistoryQuery(url.searchParams);
+   return {status:200,body:{data:await new SpecialtyV2HistoryReader(env.DB).page(id,query)}};
   }
   if(path==='learning/specialties'){
    const q=url.searchParams;
