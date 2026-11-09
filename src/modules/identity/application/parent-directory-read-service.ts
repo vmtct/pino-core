@@ -56,10 +56,14 @@ export class ParentDirectoryReadService {
       " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id IN (" + centerIds.map(() => "?").join(",") + "))" +
       " OR EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
     const currentRelationship = "gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR ?<gr.effective_until_exclusive)";
-    const parentScope = centerIds === null ? "" :
-      " AND EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")";
+    // PAP-1725: an authorized Center sees a Parent through either a current
+    // eligible Guardian link OR its explicit administrative affiliation. The
+    // latter does not create a fake student/Guardian relation.
+    const parentScope = centerIds === null ? "" : centerIds.length === 0 ? " AND 1=0" :
+      " AND (EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")" +
+      " OR EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers ac ON ac.id=pa.center_id AND ac.status='active' WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
     const centerBindings = centerIds === null || centerIds.length === 0 ? [] : [...centerIds, localDate, localDate, ...centerIds];
-    const scopeBindings = centerIds === null ? [] : [now, now, ...centerBindings];
+    const scopeBindings = centerIds === null || centerIds.length === 0 ? [] : [now, now, ...centerBindings, ...centerIds];
     const totalRow = await this.db.prepare(
       "SELECT COUNT(*) total FROM parent_users p WHERE p.status='ACTIVE'" + parentScope
     ).bind(...scopeBindings).first<{ total: number }>();
@@ -87,7 +91,22 @@ export class ParentDirectoryReadService {
         "AND (e.effective_until_exclusive_local_date IS NULL OR e.effective_until_exclusive_local_date>?) AND rc.center_id=c.id))" +
         allowed + " ORDER BY gr.parent_user_id,c.display_name"
       ).bind(...ids, now, now, localDate, localDate, ...(centerIds ?? [])).all<CenterRow>()).results;
-      for (const row of rows) centers.set(row.parent_user_id, [...(centers.get(row.parent_user_id) ?? []), row.center_name]);
+      const addCenter=(parentId:string,name:string)=> {
+        const values=centers.get(parentId)??[];
+        if(!values.includes(name))centers.set(parentId,[...values,name]);
+      };
+      for (const row of rows) addCenter(row.parent_user_id,row.center_name);
+      // Merge direct administrative affiliations without exposing other
+      // Centers to a scoped Manager and without duplicating Parent rows.
+      const directScope=centerIds===null?"":centerIds.length===0?" AND 1=0":
+        " AND c.id IN ("+centerIds.map(()=>"?").join(",")+")";
+      const directRows=(await this.db.prepare(
+        "SELECT pa.parent_user_id,c.display_name center_name FROM parent_center_affiliations pa " +
+        "JOIN centers c ON c.id=pa.center_id AND c.status='active' " +
+        "WHERE pa.status='ACTIVE' AND pa.parent_user_id IN ("+ids.map(()=>"?").join(",")+")" +
+        directScope+" ORDER BY pa.parent_user_id,c.display_name"
+      ).bind(...ids,...(centerIds??[])).all<CenterRow>()).results;
+      for(const row of directRows)addCenter(row.parent_user_id,row.center_name);
     }
     return {
       total: Number(totalRow?.total ?? 0), limit, offset,

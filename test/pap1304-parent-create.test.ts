@@ -1,7 +1,9 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
+import { ParentDirectoryReadService } from "../src/modules/identity/application/parent-directory-read-service";
+import { ParentDetailReadService } from "../src/modules/identity/application/parent-detail-read-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { DomainError } from "../src/platform/errors/domain-error";
 import { ErrorCode } from "../src/platform/errors/error-codes";
@@ -13,6 +15,11 @@ const db = env.DB;
 const context = () => createRequestContext("development");
 const center = createCanonicalId<"center">();
 const parentService = new ParentUserService(db, () => new Date("2026-11-06T07:00:00.000Z"));
+beforeAll(async () => {
+  const now="2026-11-09T00:00:00.000Z";
+  await db.prepare("INSERT OR IGNORE INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+    .bind(center,"pap1725-"+center.slice(-6),"PAP1725 Test Center",now,now).run();
+});
 
 function createInput(id: string, contactValue: string) {
   return {
@@ -25,10 +32,10 @@ function createInput(id: string, contactValue: string) {
 }
 
 describe("PAP-1304 — BO standalone Parent Create", () => {
-  it("atomically creates unlinked Parent/contact/audit/receipt, with no invented Center relationship", async () => {
+  it("atomically creates Center-affiliated unlinked Parent/contact/audit/receipt, without invented Guardian", async () => {
     const input = createInput("01", "pap1304-01@example.invalid");
     const result = await parentService.createStandalone(context(), input);
-    expect(result).toMatchObject({ version: 1, directoryVisibility: "UNLINKED_NOT_LISTED" });
+    expect(result).toMatchObject({ version: 1, directoryVisibility: "CENTER_VISIBLE" });
     expect(result.createdContactIdentifierIds).toHaveLength(1);
     expect(await db.prepare("SELECT display_name,status,version FROM parent_users WHERE id=?").bind(result.parentUserId).first())
       .toMatchObject({ display_name: input.displayName, status: "ACTIVE", version: 1 });
@@ -38,6 +45,26 @@ describe("PAP-1304 — BO standalone Parent Create", () => {
       });
     expect(Number((await db.prepare("SELECT count(*) AS count FROM guardian_relationships WHERE parent_user_id=?")
       .bind(result.parentUserId).first<{count:number}>())?.count)).toBe(0);
+    const affiliation=await db.prepare("SELECT center_id,status,source FROM parent_center_affiliations WHERE parent_user_id=?")
+      .bind(result.parentUserId).first<{center_id:string;status:string;source:string}>();
+    expect(affiliation).toMatchObject({center_id:center,status:"ACTIVE",source:"BO_STANDALONE_CREATE"});
+    const directory=new ParentDirectoryReadService(db);
+    const listed=await directory.directory({centerIds:[center],now:"2026-11-09T00:00:00.000Z"});
+    expect(listed.items.find(row=>row.id===result.parentUserId)).toMatchObject({
+      linkedStudentCount:0,centers:["PAP1725 Test Center"],
+    });
+    const otherCenter=createCanonicalId<"center">();
+    expect((await directory.directory({centerIds:[otherCenter],now:"2026-11-09T00:00:00.000Z"}))
+      .items.some(row=>row.id===result.parentUserId)).toBe(false);
+    const scopedDetail=await new ParentDetailReadService(db).detail({
+      parentId:result.parentUserId,centerIds:[center],auditAuthorized:true,now:"2026-11-09T00:00:00.000Z",
+    });
+    expect(scopedDetail?.students).toEqual([]);
+    expect(scopedDetail?.contacts).toHaveLength(1);
+    expect(JSON.stringify(scopedDetail)).not.toContain(input.contacts[0]!.value);
+    expect(await new ParentDetailReadService(db).detail({
+      parentId:result.parentUserId,centerIds:[otherCenter],auditAuthorized:false,now:"2026-11-09T00:00:00.000Z",
+    })).toBeNull();
     const audits = (await db.prepare("SELECT action,payload_json FROM audit_events WHERE subject_id=?")
       .bind(result.parentUserId).all<{action:string;payload_json:string}>()).results;
     expect(audits.filter(a => a.action === "identity.parent_user_created")).toHaveLength(1);
@@ -83,7 +110,7 @@ describe("PAP-1304 — BO standalone Parent Create", () => {
     expect(created?.status).toBe(201);
     expect(grants).toContainEqual({key:"identity.parent.create",center});
     const result = (created?.body as {data:{parentUserId:string;directoryVisibility:string}}).data;
-    expect(result.directoryVisibility).toBe("UNLINKED_NOT_LISTED");
+    expect(result.directoryVisibility).toBe("CENTER_VISIBLE");
     expect((await dispatchLearnerLifecycleTransport(env,context(),allow,actor,input))?.body).toEqual(created?.body);
     await expect(dispatchLearnerLifecycleTransport(env,context(),allow,actor,{
       ...input,resource:{centerId:createCanonicalId<"center">()},

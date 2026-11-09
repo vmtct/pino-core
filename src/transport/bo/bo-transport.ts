@@ -19,6 +19,7 @@ import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport
 import { dispatchLearningMissionTransport } from "./learning-mission-transport";
 import { dispatchBoPathDiaryRead } from "./path-diary-read-transport";
 import { dispatchStudentMissionAssignmentTransport } from "./student-mission-assignment-transport";
+import { dispatchBoMissionCompletion } from "./student-mission-completion-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchStaffCenterRegistrationReadTransport } from "./staff-center-registration-read-transport";
 import { dispatchStaffCompensationTransport } from "./staff-compensation-transport";
@@ -218,6 +219,8 @@ async function executeBoWithPrincipal(
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
     const mission=await dispatchLearningMissionTransport(env,actorContext,access,principal,request);
     if(mission)return{status:mission.status,body:mission.body,requestId:context.requestId};
+    const missionCompletion=await dispatchBoMissionCompletion(env,actorContext,access,principal,request);
+    if(missionCompletion)return{status:missionCompletion.status,body:missionCompletion.body,requestId:context.requestId};
     const missionAssignment=await dispatchStudentMissionAssignmentTransport(env,actorContext,access,principal,request);
     if(missionAssignment)return{status:missionAssignment.status,body:missionAssignment.body,requestId:context.requestId};
     const syllabus=await dispatchLearningSyllabusTransport(env,actorContext,access,principal,request);
