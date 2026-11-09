@@ -23,14 +23,14 @@ export interface StandaloneParentCreateResult {
   parentUserId: ParentUserId;
   version: 1;
   createdContactIdentifierIds: ParentContactIdentifierId[];
-  directoryVisibility: "UNLINKED_NOT_LISTED";
+  directoryVisibility: "CENTER_VISIBLE";
 }
 
 export class ParentUserService{
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
 
-  // PAP-1304: standalone creation never establishes an inferred Parent/Center or Guardian relation.
-  // A Center-scoped caller can read its command receipt, but the ordinary Directory only shows linked Parents.
+  // PAP-1725: BO Standalone Create grants a scoped administrative Parent-Center
+  // affiliation; it never invents a Guardian/student or verified-contact proof.
   async createStandalone(context:RequestContext,input:StandaloneParentCreateInput):Promise<StandaloneParentCreateResult>{
     const scope="identity.parent_user.create";
     const replay=async():Promise<StandaloneParentCreateResult|null>=>{
@@ -46,11 +46,20 @@ export class ParentUserService{
     if(!displayName||!Array.isArray(input.contacts)||input.contacts.length===0||input.contacts.length>5){
       throw new DomainError({code:ErrorCode.InvalidInput,message:"Parent Create requires a name and 1–5 contacts",category:"validation",httpStatus:400});
     }
+    // Transport already authorizes the selected Center. Check its active status
+    // before any atomic Parent write, including direct service calls.
+    const selectedCenter=await this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active' LIMIT 1")
+      .bind(input.initiatedForCenterId).first<{id:string}>();
+    if(!selectedCenter)throw new DomainError({code:ErrorCode.NotFound,message:"Selected active Center was not found",category:"not_found",httpStatus:404});
     const at=this.clock().toISOString(),parentUserId=createCanonicalId<"parent_user">(this.clock().valueOf());
+    const actorId=context.actor?.actorType==="user"?context.actor.actorId:null;
     const contactStatements=(input.contacts as readonly ParentContactInput[]).map(contact=>this.contactInsertStatements(context,parentUserId,{...contact,verified:false},at));
-    const result:StandaloneParentCreateResult={parentUserId,version:1,createdContactIdentifierIds:contactStatements.map(c=>c.id),directoryVisibility:"UNLINKED_NOT_LISTED"};
+    const result:StandaloneParentCreateResult={parentUserId,version:1,createdContactIdentifierIds:contactStatements.map(c=>c.id),directoryVisibility:"CENTER_VISIBLE"};
     const statements:D1PreparedStatement[]=[
       this.db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(parentUserId,displayName,at,at),
+      this.db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at,assigned_by_user_id) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?,?)")
+        .bind(parentUserId,input.initiatedForCenterId,input.idempotencyKeyHash,at,actorId),
+      new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_center_affiliation_created","parent_user",parentUserId,{centerId:input.initiatedForCenterId,source:"BO_STANDALONE_PARENT_CREATE"},at)),
       new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",parentUserId,{source:"BO_STANDALONE_PARENT_CREATE",initiatedForCenterId:input.initiatedForCenterId},at)),
       ...contactStatements.flatMap(contact=>contact.statements),
       this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)")

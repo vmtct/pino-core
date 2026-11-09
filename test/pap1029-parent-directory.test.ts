@@ -16,6 +16,7 @@ function database() {
           return {
             first() { return Promise.resolve({ total: 1 }); },
             all() {
+              if (sql.startsWith("SELECT pa.parent_user_id,c.display_name center_name FROM parent_center_affiliations pa ")) return Promise.resolve({results:[]});
               if (sql.includes("SELECT DISTINCT gr.parent_user_id,c.display_name")) {
                 return Promise.resolve({ results: [{ parent_user_id: parent, center_name: "Center 1" }] });
               }
@@ -36,7 +37,7 @@ describe("PAP-1029 Parent Directory read security", () => {
   it("uses Can Tho local enrollment date near midnight rather than UTC calendar day", async () => {
     const { db, trace } = database();
     await new ParentDirectoryReadService(db).directory({ centerIds: [parseCanonicalId<"center">(center)], now: "2026-10-27T18:30:00.000Z" });
-    for (const command of trace) expect(command.params).toContain("2026-10-28");
+    for (const command of trace.filter(entry=>entry.sql.includes("guardian_relationships"))) expect(command.params).toContain("2026-10-28");
   });
 
   it("redacts PHONE and EMAIL in Core, not in BO", () => {
@@ -54,8 +55,8 @@ describe("PAP-1029 Parent Directory read security", () => {
       maskedContact: "+8••••67", linkedStudentCount: 1, centers: ["Center 1"], attention: null,
     }]);
     expect(JSON.stringify(page)).not.toContain("+84901234567");
-    expect(trace).toHaveLength(3);
-    for (const item of trace) {
+    expect(trace).toHaveLength(4);
+    for (const item of trace.slice(0,3)) {
       expect(item.sql).toContain("student_center_affiliations");
       expect(item.sql).toContain("rc.center_id");
       expect(item.params).toContain(center);
@@ -64,6 +65,8 @@ describe("PAP-1029 Parent Directory read security", () => {
     }
     expect(trace[1]?.sql).toContain("COUNT(DISTINCT gr.student_id)");
     expect(trace[2]?.sql).toContain("sp.status='ACTIVE'");
+    expect(trace[3]?.sql).toContain("parent_center_affiliations");
+    expect(trace[3]?.params).toContain(center);
   });
   it("rejects invalid pagination and never queries D1 on invalid requests", async () => {
     const { db, trace } = database();
