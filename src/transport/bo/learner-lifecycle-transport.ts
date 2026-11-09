@@ -64,6 +64,19 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // can attest the selected Center. No Team/BO client-generated scope receipt.
     return ok({...detail,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
   }
+  // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: scoped, name-only CAS edit.
+  const parentNameEdit=/^identity\/parents\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="PATCH"&&parentNameEdit){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required for Parent Edit");
+    const centerId=id<"center">(request.resource.centerId);
+    if(Object.keys(body).length!==2||Object.keys(body).some(key=>key!=="displayName"&&key!=="expectedVersion"))
+      invalid("Only Parent displayName and expectedVersion may be edited");
+    await authorize(access,principal,"identity.parent.edit",{centerId});
+    await authorize(access,principal,"identity.parent_directory.view",{centerId});
+    return ok(await parents.updateNameInCenter(context,id<"parent_user">(parentNameEdit[1]!),{
+      centerId,displayName:string(body.displayName),expectedVersion:integer(body.expectedVersion,1),
+    }));
+  }
   if(method==="GET"&&path.split("?")[0]==="identity/parents/directory"){
     // Core BO requests carry the URL query string in request.path, not request.body.
     // A full-path string comparison silently falls through for every paginated GET.

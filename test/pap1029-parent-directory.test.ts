@@ -21,7 +21,7 @@ function database() {
                 return Promise.resolve({ results: [{ parent_user_id: parent, center_name: "Center 1" }] });
               }
               return Promise.resolve({ results: [{
-                id: parent, display_name: "Parent A", created_at: NOW, updated_at: NOW,
+                id: parent, display_name: "Parent A", version: 1, created_at: NOW, updated_at: NOW,
                 linked_student_count: 1, primary_contact: "+84901234567", contact_type: "PHONE"
               }] });
             },
@@ -51,7 +51,7 @@ describe("PAP-1029 Parent Directory read security", () => {
     const page = await new ParentDirectoryReadService(db).directory({ centerIds: [parseCanonicalId<"center">(center)], limit: 100, offset: 0, now: NOW });
     expect(page.total).toBe(1);
     expect(page.items).toEqual([{
-      id: parent, displayName: "Parent A", createdAt: NOW, createdBy: null, updatedAt: NOW, updatedBy: null,
+      id: parent, displayName: "Parent A", version: 1, createdAt: NOW, createdBy: null, updatedAt: NOW, updatedBy: null,
       maskedContact: "+8••••67", linkedStudentCount: 1, centers: ["Center 1"], attention: null,
     }]);
     expect(JSON.stringify(page)).not.toContain("+84901234567");
