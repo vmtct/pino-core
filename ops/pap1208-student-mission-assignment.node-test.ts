@@ -155,67 +155,51 @@ void describe('PAP-1208 BO transport admission',()=>{
  });
 });
 
-void describe('PAP-1208 BO assignment mutation and access boundaries',()=>{
- void it('Center-scoped Manager can create, edit and cancel through transport and preserves data',async()=>{
-  const x=setup();
-  const {dispatchStudentMissionAssignmentTransport}=await import('../src/transport/bo/student-mission-assignment-transport');
-  const seen:string[]=[];
-  const access={
-   authorizeSurfaceEntry:()=>Promise.resolve(),
-   authorize:(_p:unknown,permission:string,resource:{centerId:string})=>{
-    assert.equal(resource.centerId,x.center);seen.push(permission);return Promise.resolve();
-   }
-  };
-  const call=async(method:string,path:string,body?:Record<string,unknown>,key?:string)=>{
-   return dispatchStudentMissionAssignmentTransport({DB:x.db} as unknown as Env,x.ctx,access as never,
-    {userId:x.actor} as never,{method,path,body,...(key?{idempotencyKey:key}:{})});
-  };
-  const route='learning/mission-assignments';
-  const body={...x.seed,contextLabel:'Morning group'};
-  const created=await call('POST',route,body,'qa-create-1');
-  assert.equal(created?.status,201);
-  const a=created?.body.data as {id:string;version:number;status:string};
-  assert.equal(a.status,'ASSIGNED');
-  const retry=await call('POST',route,body,'qa-create-1');
-  assert.equal((retry?.body.data as {id:string}).id,a.id);
-  const edited=await call('PUT',route+'/'+a.id,{centerId:x.center,expectedVersion:1,contextLabel:'Afternoon'},'qa-edit-1');
-  assert.equal((edited?.body.data as {version:number}).version,2);
-  const canceled=await call('POST',route+'/'+a.id+'/cancel',{centerId:x.center,expectedVersion:2,reason:'Rescheduled'},'qa-cancel-1');
-  assert.equal((canceled?.body.data as {status:string}).status,'CANCELLED');
-  const history=await call('GET',route+'?centerId='+x.center);
-  assert.equal((history?.body.data as Array<{id:string;status:string}>)[0]?.status,'CANCELLED');
-  assert.deepStrictEqual(seen,['student.mission_assignment.manage','student.mission_assignment.manage',
-   'student.mission_assignment.manage','student.mission_assignment.manage','student.mission_assignment.view']);
-  assert.equal((x.s.prepare('SELECT count(*) n FROM audit_events').get() as {n:number}).n,3);
+void describe('PAP-1678 / PAP-1676 MISSION-ASSIGNMENT BO writer retirement',()=>{
+ void it('denies BO Create/Edit/Cancel before Center/body/record reveal and without SQL mutation',async()=>{
+  const x=setup(),record=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  const {dispatchStudentMissionAssignmentTransport:dispatch}=await import('../src/transport/bo/student-mission-assignment-transport');
+  let entry=0,manage=0;
+  const access={authorizeSurfaceEntry:()=>{entry++;return Promise.resolve()},authorize:()=>{manage++;return Promise.resolve()}};
+  const samples=[
+   {method:'POST',path:'learning/mission-assignments',body:{...x.seed},idempotencyKey:'pap1678-no-bo-create'},
+   {method:'PUT',path:'learning/mission-assignments/'+record.id,body:{centerId:x.center,expectedVersion:1,contextLabel:'Should never persist'},idempotencyKey:'pap1678-no-bo-update'},
+   {method:'POST',path:'learning/mission-assignments/'+record.id+'/cancel',body:{centerId:x.center,expectedVersion:1,reason:'Should never persist'},idempotencyKey:'pap1678-no-bo-cancel'},
+   {method:'POST',path:'learning/mission-assignments',body:{...x.seed,centerId:x.otherCenter},idempotencyKey:'pap1678-no-foreign-center'},
+   {method:'PUT',path:'learning/mission-assignments/'+x.otherCenter,body:{centerId:'forged',expectedVersion:1,contextLabel:'No leak'},idempotencyKey:'pap1678-no-foreign-id'},
+   {method:'POST',path:'learning/mission-assignments/'+x.otherCenter+'/cancel',body:{centerId:x.otherCenter,expectedVersion:1,reason:'Do not reveal record'}},
+  ];
+  const beforeAudit=(x.s.prepare('SELECT count(*) AS n FROM audit_events').get() as {n:number}).n;
+  const beforeReceipt=(x.s.prepare('SELECT count(*) AS n FROM command_receipts').get() as {n:number}).n;
+  for(const request of samples){
+   await assert.rejects(dispatch({DB:x.db} as unknown as Env,x.ctx,access as never,{userId:x.actor} as never,request),
+    (e:unknown)=>{const q=e as {httpStatus?:number;message?:string};return q.httpStatus===403&&
+     String(q.message).includes('BO_ASSIGNMENT_WRITER_RETIRED_USE_TOS');});
+  }
+  assert.equal(entry,samples.length);
+  assert.equal(manage,0,'BO generic writes denied before any Center/manage service');
+  expect(x.s.prepare('SELECT status,version,context_label FROM student_mission_assignments WHERE id=?').get(record.id))
+    .toMatchObject({status:'ASSIGNED',version:1,context_label:null});
+  assert.equal((x.s.prepare('SELECT count(*) AS n FROM audit_events').get() as {n:number}).n,beforeAudit);
+  assert.equal((x.s.prepare('SELECT count(*) AS n FROM command_receipts').get() as {n:number}).n,beforeReceipt);
  });
- void it('transport rejects ungranted roles and cross-Center IDs before mutation',async()=>{
-  const x=setup(),{dispatchStudentMissionAssignmentTransport}=await import('../src/transport/bo/student-mission-assignment-transport');
-  const deny={authorizeSurfaceEntry:()=>Promise.resolve(),
-   authorize:()=>Promise.reject(new Error('CENTER_ROLE_DENIED'))};
-  await assert.rejects(dispatchStudentMissionAssignmentTransport({DB:x.db} as unknown as Env,x.ctx,deny as never,
-   {userId:x.actor} as never,{method:'POST',path:'learning/mission-assignments',
-    body:{...x.seed},idempotencyKey:'deny-1'}),(e:unknown)=>String(e).includes('CENTER_ROLE_DENIED'));
-  const limited={authorizeSurfaceEntry:()=>Promise.resolve(),
-   authorize:(_p:unknown,_key:string,resource:{centerId:string})=>
-    resource.centerId!==x.center?Promise.reject(new Error('WRONG_CENTER')):Promise.resolve()};
-  await assert.rejects(dispatchStudentMissionAssignmentTransport({DB:x.db} as unknown as Env,x.ctx,limited as never,
-   {userId:x.actor} as never,{method:'POST',path:'learning/mission-assignments',
-    body:{...x.seed,centerId:x.otherCenter},idempotencyKey:'deny-2'}),(e:unknown)=>String(e).includes('WRONG_CENTER'));
-  assert.equal((x.s.prepare('SELECT count(*) n FROM student_mission_assignments').get() as {n:number}).n,0);
- });
- void it('transport denies unsupported mutating fields and missing idempotency without audit',async()=>{
-  const x=setup(),{dispatchStudentMissionAssignmentTransport}=await import('../src/transport/bo/student-mission-assignment-transport');
-  const grant={authorizeSurfaceEntry:()=>Promise.resolve(),authorize:()=>Promise.resolve()};
-  const call=(body:Record<string,unknown>,key?:string)=>dispatchStudentMissionAssignmentTransport(
-   {DB:x.db} as unknown as Env,x.ctx,grant as never,{userId:x.actor} as never,
-   {method:'POST',path:'learning/mission-assignments',body,...(key?{idempotencyKey:key}:{})});
-  await assert.rejects(call({...x.seed,status:'COMPLETED'},'qa-bad-field-1'));
-  await assert.rejects(call({...x.seed}));
-  assert.equal((x.s.prepare('SELECT count(*) n FROM student_mission_assignments').get() as {n:number}).n,0);
-  assert.equal((x.s.prepare('SELECT count(*) n FROM audit_events').get() as {n:number}).n,0);
+ void it('preserves authenticated BO read of same historical Assignment and rejects missing BO surface',async()=>{
+  const x=setup(),record=await x.svc.create(x.ctx,{...x.seed,...x.cmd('a')});
+  const {dispatchStudentMissionAssignmentTransport:dispatch}=await import('../src/transport/bo/student-mission-assignment-transport');
+  const access={authorizeSurfaceEntry:()=>Promise.resolve(),authorize:(_p:unknown,key:string,res:{centerId:string})=>{
+   assert.equal(key,'student.mission_assignment.view');assert.equal(res.centerId,x.center);
+   return Promise.resolve();
+  }};
+  const result=await dispatch({DB:x.db} as unknown as Env,x.ctx,access as never,
+   {userId:x.actor} as never,{method:'GET',path:'learning/mission-assignments/'+record.id+'?centerId='+x.center});
+  assert.equal(result?.status,200);
+  assert.equal((result?.body.data as {id:string}).id,record.id);
+  const deny={authorizeSurfaceEntry:()=>Promise.reject(new Error('BO_SURFACE_NOT_ENTITLED'))};
+  await assert.rejects(dispatch({DB:x.db} as unknown as Env,x.ctx,deny as never,
+   {userId:x.actor} as never,{method:'POST',path:'learning/mission-assignments',body:{...x.seed}}),
+    (e:unknown)=>String(e).includes('BO_SURFACE_NOT_ENTITLED'));
  });
 });
-
 
 void describe('PAP-1188 / PAP-1208 protected Assignment History transport',()=>{
  void it('returns redacted Create/Edit/Cancel history after real Center + BO reauthorization',async()=>{
