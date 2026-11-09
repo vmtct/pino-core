@@ -124,7 +124,7 @@ describe("PAP-1763 FSG5 bounded Parent name-only Edit",()=>{
   it("revoked affiliation or inactive Parent cannot be renamed and cannot append audit",async()=>{
     const unlinked=await parent(),inactive=await parent();
     const user=await actor("pap1763-revoke",["team.bo.access","identity.parent.edit","identity.parent_directory.view"]);
-    await db.prepare("UPDATE parent_center_affiliations SET status='REVOKED' WHERE parent_user_id=?").bind(unlinked).run();
+    await db.prepare("UPDATE parent_center_affiliations SET status='REVOKED',revoked_at=? WHERE parent_user_id=?").bind(at,unlinked).run();
     await db.prepare("UPDATE parent_users SET status='ARCHIVED' WHERE id=?").bind(inactive).run();
     expect((await call(user,req(unlinked))).status).toBe(403);
     expect((await call(user,req(inactive))).status).toBe(403);
