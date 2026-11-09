@@ -1,5 +1,8 @@
--- PAP-1702 / PAP-1665 PLT-ATTR; local MIG-TBD rehearsal only, never apply remotely.
-PRAGMA foreign_keys = ON;
+-- PAP-1702 / Epic PAP-1665 PLT-ATTR · JIT migration 0174.
+-- Predecessor: 0173_parent_center_affiliations.sql
+-- Predecessor SHA256: 9a5caadea61084a1a88df97405dcd9251f8a10dbecb2a61a15baf8ce0163ebc8
+-- Schema epoch: 115 -> 116 (.pino/contract-epochs.json).
+-- D1 sidecar only; no PII backfill, Core grants, or native entity-table edits.
 CREATE TABLE attribute_definitions (
  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
  display_name TEXT NOT NULL CHECK(length(trim(display_name)) BETWEEN 1 AND 120 AND trim(display_name)=display_name),

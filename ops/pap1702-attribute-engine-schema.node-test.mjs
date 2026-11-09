@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const matches=fs.readdirSync(path.join(root,'migrations')).filter(n=>/^0\d{3}_attribute_engine_v1\.sql$/.test(n));
-const filepath=process.env.PAP1702_SCHEMA_DRAFT || (matches.length===1?path.join(root,'migrations',matches[0]):path.join(root,'ops','pap1702-attribute-engine-schema-draft.sql'));
+if(matches.length!==1||matches[0]!=='0174_attribute_engine_v1.sql')throw Error('PAP1702_JIT_MIGRATION_0174_REQUIRED');
+const filepath=path.join(root,'migrations',matches[0]);
 if(!filepath)throw Error('PAP1702_MIGRATION_FILE_NOT_FOUND');
 const sql=fs.readFileSync(filepath,'utf8');
 const uuid=n=>'019d1000-0001-7000-8000-'+String(n).padStart(12,'0');
