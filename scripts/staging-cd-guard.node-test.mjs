@@ -974,3 +974,49 @@ test("PAP-1719 does not allow an arbitrary destructive successor to MIG-0172",()
   assert.throws(()=>run(sources,[...mission0171Ledger,mission0172Name]),
     /requires explicit migration admission/);
 });
+
+
+/** PAP-1702 / Epic PAP-1665 PLT-ATTR — explicit exact-byte 0174 Staging admission.
+ * Greenfield-only rehearsal per PAP-1053, no production/staging D1 write here.
+ */
+const attr0173Name="0173_parent_center_affiliations.sql";
+const attr0174Name="0174_attribute_engine_v1.sql";
+const attr0174Sql=readFileSync(new URL("../migrations/"+attr0174Name,import.meta.url),"utf8");
+const attr0174Sha="005be76072d83f89cf0f58c6709978cd626f5b1aa67e5a407a7c4e283bd672b7";
+const attr0173Prefix={[attr0173Name]:"CREATE TABLE predecessor_0173(id TEXT);"};
+const attr0174Source={...attr0173Prefix,[attr0174Name]:attr0174Sql};
+test("PAP-1702 pins immutable exact SQL SHA256 and admits ONLY after actually applied 0173",()=>{
+  assert.equal(createHash("sha256").update(attr0174Sql).digest("hex"),attr0174Sha);
+  const receipt=run(attr0174Source,[attr0173Name]);
+  assert.equal(receipt.result,"PASS");
+  assert.equal(receipt.ledgerHead,attr0173Name);
+  assert.deepEqual(receipt.pending,[attr0174Name]);
+  assert.throws(()=>run(attr0174Source,[attr0173Name],"after"),/not all migrations applied/);
+  assert.equal(run(attr0174Source,[attr0173Name,attr0174Name],"after").result,"PASS");
+});
+test("PAP-1702 denies byte drift, trigger deletion and additive-only downgrade of 0174",()=>{
+  const tampered=[
+    attr0174Sql+"\n-- unsigned byte drift",
+    attr0174Sql.slice(0,-80),
+    attr0174Sql.replace("CREATE TRIGGER","CREATE TEMP TRIGGER"),
+    "CREATE TABLE attribute_definitions(id TEXT PRIMARY KEY);"
+  ];
+  for(const contents of tampered) {
+    assert.notEqual(contents,attr0174Sql);
+    assert.throws(()=>run({...attr0173Prefix,[attr0174Name]:contents},[attr0173Name]),
+      /requires exact PLT-ATTR 0174 admission/);
+  }
+});
+test("PAP-1702 0174 wrong predecessor, renamed file and diverged ledger stay fail-closed",()=>{
+  const wrong={"0172_student_mission_completion_events.sql":"CREATE TABLE predecessor_0172(id TEXT);"};
+  assert.throws(()=>run({...wrong,[attr0174Name]:attr0174Sql},Object.keys(wrong)),
+    /requires exact PLT-ATTR 0174 admission/);
+  assert.throws(()=>run({...attr0173Prefix,"0174_renamed.sql":attr0174Sql},[attr0173Name]),
+    /requires explicit migration admission/);
+  assert.throws(()=>run(attr0174Source,[attr0174Name]),/non-prefix ledger divergence/);
+});
+test("PAP-1702 0174 admits neither arbitrary next structural migration nor destructive SQL",()=>{
+  const rogue={...attr0174Source,"0175_rogue.sql":"DROP TABLE student_profiles;"};
+  assert.throws(()=>run(rogue,[attr0173Name]),/requires explicit migration admission/);
+  assert.throws(()=>run(rogue,[attr0173Name,attr0174Name]),/requires explicit migration admission/);
+});
