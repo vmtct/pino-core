@@ -109,6 +109,16 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "7b60fec579c6547c0753b4a86295e48aa06deb1eb10cdcddb3870f8a92e53317",
     previousHead: "0171_pinoria_self_nickname.sql",
   }),
+  // PAP-1702 / Epic PAP-1665 PLT-ATTR: exact-byte structural 0174 admission.
+  // Founder-approved FSG0, JIT ordinal + epoch 116, full Wrangler LOCAL chain
+  // 0001..0174 PASS (3 sidecar tables, 11 triggers, replay unique index);
+  // official Staging D1 independently read back at applied predecessor 0173.
+  // PAP-1053 greenfield-only policy does not require a populated legacy clone.
+  // This never relaxes generic CREATE TRIGGER or grants Production release.
+  "0174_attribute_engine_v1.sql": Object.freeze({
+    sha256: "005be76072d83f89cf0f58c6709978cd626f5b1aa67e5a407a7c4e283bd672b7",
+    previousHead: "0173_parent_center_affiliations.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -308,6 +318,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0168_workforce_staff_center_registration.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact Staff Center 0168 admission: "+file);
+    }
+    // PAP-1702: 0174 has mandatory immutable hash even if SQL was stripped
+    // down to generically allowed CREATE TABLE/INDEX statements.
+    if(file==="0174_attribute_engine_v1.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PLT-ATTR 0174 admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
