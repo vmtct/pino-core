@@ -6,7 +6,11 @@ export interface ParentDirectoryItem {
   maskedContact: string | null;
   linkedStudentCount: number;
   centers: string[];
+  /** Canonical database timestamps; formatted in Vietnam time only by the BO renderer. */
+  createdAt: string;
+  createdBy: null;
   updatedAt: string;
+  updatedBy: null;
   attention: null;
 }
 export interface ParentDirectoryPage {
@@ -19,6 +23,7 @@ export interface ParentDirectoryPage {
 interface ParentListRow {
   id: string;
   display_name: string | null;
+  created_at: string;
   updated_at: string;
   linked_student_count: number;
   primary_contact: string | null;
@@ -71,7 +76,7 @@ export class ParentDirectoryReadService {
     const contact = "(SELECT i.normalized_value FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
     const contactType = "(SELECT i.identifier_type FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
     const pageRows = (await this.db.prepare(
-      "SELECT p.id,p.display_name,p.updated_at," + currentCount + " linked_student_count," +
+      "SELECT p.id,p.display_name,p.created_at,p.updated_at," + currentCount + " linked_student_count," +
       contact + " primary_contact," + contactType + " contact_type FROM parent_users p " +
       "WHERE p.status='ACTIVE'" + parentScope + " ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ? OFFSET ?"
     ).bind(now, now, ...centerBindings, ...scopeBindings, limit, offset).all<ParentListRow>()).results;
@@ -116,7 +121,12 @@ export class ParentDirectoryReadService {
         maskedContact: maskParentContact(row.primary_contact, row.contact_type),
         linkedStudentCount: Number(row.linked_student_count),
         centers: centers.get(row.id) ?? [],
+        createdAt: row.created_at,
+        // PAP-1740: No CCCD-verified actor name is available in Parent Directory.
+        // Do not infer an actor name from audit IDs, email, or staff display labels.
+        createdBy: null,
         updatedAt: row.updated_at,
+        updatedBy: null,
         attention: null,
       })),
     };
