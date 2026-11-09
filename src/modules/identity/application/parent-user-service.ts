@@ -2,10 +2,11 @@ import type { RequestContext } from "../../../app/request-context";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import { createCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { normalizeParentContact, parentDisplayName, type ParentContactIdentifier, type ParentContactIdentifierId, type ParentContactIdentifierType, type ParentUser, type ParentUserId, type ParentUserStatus } from "../domain/parent-user";
 import { conditionalIdentityAudit, identityAudit, identityNotFound, identityStale, mapIdentityError } from "./identity-support";
+import { ParentDetailReadService } from "./parent-detail-read-service";
 
 interface ParentRow{id:string;display_name:string|null;status:ParentUserStatus;created_at:string;updated_at:string;version:number}
 interface ContactRow{id:string;parent_user_id:string;identifier_type:ParentContactIdentifierType;normalized_value:string;is_primary:number;verified_at:string|null;created_at:string;retired_at:string|null}
@@ -79,6 +80,49 @@ export class ParentUserService{
   async get(id:ParentUserId):Promise<ParentUser|null>{const row=await this.db.prepare(`SELECT * FROM parent_users WHERE id=?`).bind(id).first<ParentRow>();return row?mapParent(row):null;}
   async create(context:RequestContext,input:{displayName?:string|null;contacts?:readonly ParentContactInput[]}):Promise<ParentUser>{const id=createCanonicalId<"parent_user">(this.clock().valueOf()),at=this.clock().toISOString(),displayName=parentDisplayName(input.displayName),statements:D1PreparedStatement[]=[this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(id,displayName,at,at),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",id,{},at))];for(const contact of input.contacts??[])statements.push(...this.contactInsertStatements(context,id,contact,at).statements);try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){mapIdentityError(error);}return(await this.get(id))!;}
   async update(context:RequestContext,id:ParentUserId,input:{displayName?:string|null;status:ParentUserStatus;expectedVersion:number}):Promise<ParentUser>{const current=await this.get(id);if(!current)identityNotFound("Parent User");if(current.version!==input.expectedVersion)identityStale("Parent User");const displayName=parentDisplayName(input.displayName),at=this.clock().toISOString(),event=identityAudit(context,"identity.parent_user_updated","parent_user",id,{beforeStatus:current.status,afterStatus:input.status},at);try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE parent_users SET display_name=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,input.status,at,id,input.expectedVersion),conditionalIdentityAudit(this.db,event,`EXISTS(SELECT 1 FROM parent_users WHERE id=? AND version=?)`,[id,input.expectedVersion+1])]);}catch(error){mapIdentityError(error);}const updated=await this.get(id);if(!updated||updated.version!==input.expectedVersion+1)identityStale("Parent User");return updated;}
+  // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: name-only Center edit, never status/contact/Guardian.
+  async updateNameInCenter(context:RequestContext,id:ParentUserId,input:{displayName:string;expectedVersion:number;centerId:CanonicalId<"center">}):Promise<ParentUser>{
+    // Scope first: even an authorized Center editor must not learn the version/status
+    // of a Parent visible only in another Center.
+    const at=this.clock().toISOString();
+    const scoped=await new ParentDetailReadService(this.db).detail({parentId:id,centerIds:[input.centerId],auditAuthorized:false,now:at});
+    if(!scoped)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent is not visible in authorized Center",category:"forbidden",httpStatus:403});
+    const current=await this.get(id);
+    if(!current)identityNotFound("Parent User");
+    if(current.version!==input.expectedVersion)identityStale("Parent User");
+    if(current.status!=="ACTIVE")throw new DomainError({code:ErrorCode.Conflict,message:"Inactive Parent cannot be renamed",category:"conflict",httpStatus:409});
+    const displayName=parentDisplayName(input.displayName);
+    if(!displayName)throw new DomainError({code:ErrorCode.InvalidInput,message:"Parent name is required",category:"validation",httpStatus:400});
+    if(displayName===current.displayName)return current;
+    const localDate=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(this.clock());
+    const event=identityAudit(context,"identity.parent_user_updated","parent_user",id,{changedFields:["displayName"],centerId:input.centerId},at);
+    const sql=[
+      "UPDATE parent_users SET display_name=?,updated_at=?,version=version+1",
+      "WHERE id=? AND version=? AND status='ACTIVE' AND (",
+      "EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers c ON c.id=pa.center_id AND c.status='active'",
+      "WHERE pa.parent_user_id=parent_users.id AND pa.status='ACTIVE' AND pa.center_id=?)",
+      "OR EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'",
+      "WHERE gr.parent_user_id=parent_users.id AND gr.status='ACTIVE' AND gr.effective_from<=?",
+      "AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)",
+      "AND (EXISTS (SELECT 1 FROM student_center_affiliations sa WHERE sa.student_profile_id=gr.student_id AND sa.center_id=?)",
+      "OR EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id",
+      "JOIN running_classes rc ON rc.id=en.running_class_id",
+      "WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE'",
+      "AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?)",
+      "AND rc.center_id=?))))",
+    ].join(" ");
+    let result:D1Result[];
+    try{
+      result=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(sql).bind(displayName,at,id,input.expectedVersion,input.centerId,at,at,input.centerId,localDate,localDate,input.centerId),
+        conditionalIdentityAudit(this.db,event,"changes()=1",[]),
+      ]);
+    }catch(error){mapIdentityError(error);}
+    if(result[0]?.meta?.changes!==1||result[1]?.meta?.changes!==1)identityStale("Parent User");
+    const updated=await this.get(id);
+    if(!updated||updated.version!==input.expectedVersion+1)identityStale("Parent User");
+    return updated;
+  }
   async addContact(context:RequestContext,parentUserId:ParentUserId,input:ParentContactInput):Promise<ParentContactIdentifier>{if(!await this.get(parentUserId))identityNotFound("Parent User");const at=this.clock().toISOString(),prepared=this.contactInsertStatements(context,parentUserId,input,at);try{await new D1AtomicWriter(this.db).commit(prepared.statements);}catch(error){mapIdentityError(error);}return(await this.getContact(prepared.id))!;}
   async verifyContact(context:RequestContext,id:ParentContactIdentifierId):Promise<ParentContactIdentifier>{const current=await this.getContact(id);if(!current||current.retiredAt)identityNotFound("Parent Contact Identifier");if(current.verifiedAt)return current;const at=this.clock().toISOString();await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE parent_contact_identifiers SET verified_at=? WHERE id=? AND verified_at IS NULL AND retired_at IS NULL`).bind(at,id),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_contact_identifier_verified","parent_contact_identifier",id,{parentUserId:current.parentUserId},at))]);return(await this.getContact(id))!;}
   async retireContact(context:RequestContext,id:ParentContactIdentifierId):Promise<ParentContactIdentifier>{const current=await this.getContact(id);if(!current)identityNotFound("Parent Contact Identifier");if(current.retiredAt)return current;const at=this.clock().toISOString();await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE parent_contact_identifiers SET retired_at=?,is_primary=0 WHERE id=? AND retired_at IS NULL`).bind(at,id),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_contact_identifier_retired","parent_contact_identifier",id,{parentUserId:current.parentUserId},at))]);return(await this.getContact(id))!;}

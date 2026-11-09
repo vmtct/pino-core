@@ -26,9 +26,12 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.join("+") === "BO+TOS")).toHaveLength(1);
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
-    expect(catalog).toHaveLength(163);
+    expect(catalog).toHaveLength(164);
     expect(catalog.find((p) => p.key === "pinoria.self.create")?.applicablePlatforms).toEqual(["BO"]);
-    expect(catalog.filter((p) => p.applicablePlatforms === null)).toHaveLength(0);
+    // PAP-1763 / SCH-PARENTS-GUARDIANS: Core name-only writer exists, but
+    // BO inline-edit consumer is not shipped yet. Preserve truthful null
+    // rather than misclassifying an unverified UI permission as BO.
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["identity.parent.edit"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
@@ -71,7 +74,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     });
     const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
     expect(classifiedNone?.applicablePlatforms).toEqual([]);
-    expect(catalog.every((row) => row.applicablePlatforms !== null)).toBe(true);
+    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["identity.parent.edit"]);
     expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],
