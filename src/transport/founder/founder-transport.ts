@@ -1,5 +1,6 @@
 import type { FounderActorContext } from "../../app/request-context";
 import {dispatchFounderStaffRate} from "./founder-staff-rate";
+import {dispatchFounderAttributeDefinitions} from "./founder-attribute-definitions";
 import {dispatchFounderMission} from "../ho/learning-mission-transport";
 import {dispatchFounderSpecialtyV2} from "../ho/specialty-v2-founder-transport";
 import {dispatchFounderBill} from "../ho/billing-transport";
@@ -34,6 +35,8 @@ export interface FounderResponse { status:number;body:unknown;requestId:string }
 export async function executeFounderRequest(env:Env,request:FounderRequest,actor:FounderActorContext):Promise<FounderResponse>{
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
+    const attributes=await dispatchFounderAttributeDefinitions(env,request,actor,context);
+    if(attributes)return attributes;
     const specialtyV2=await dispatchFounderSpecialtyV2(env,request,actor,context);
     if(specialtyV2)return {...specialtyV2,requestId:context.requestId};
     const staffCenterLink=await dispatchFounderStaffCenterRegistrationLink(env,request,actor);

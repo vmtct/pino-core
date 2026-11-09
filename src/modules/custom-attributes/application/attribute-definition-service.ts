@@ -1,0 +1,102 @@
+/** PAP-1668 / Epic PAP-1665 PLT-ATTR — Founder Draft definitions via PAP-1702 D1 0174. */
+import { parseAttributeDefinitionDraft, AttributeContractError } from "../domain/attribute-definition-contract";
+import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import { createCanonicalId } from "../../../platform/ids/canonical-id";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import type { CommandReplayEvidence } from "../../../transport/command-replay-evidence";
+
+interface DefinitionRow {
+  id:string;display_name:string;attribute_key:string;entity_type:string;value_type:string;
+  scope:string;center_id:string|null;status:string;required:number;
+  visibility_json:string;options_json:string;version:number;
+  created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string;
+}
+export interface DefinitionRead {
+  id:string;displayName:string;attributeKey:string;entityType:string;valueType:string;
+  scope:string;centerId:string|null;status:string;required:boolean;
+  visibility:string[];options:string[];revision:number;
+  createdAt:string;updatedAt:string;createdByUserId:string;updatedByUserId:string;
+}
+const projection="id,display_name,attribute_key,entity_type,value_type,scope,center_id,status,required,visibility_json,options_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id";
+function fail(code:string,status:400|403|404|409|422):never {
+  const errorCode=status===404?ErrorCode.NotFound:status===403?ErrorCode.AccessPermissionDenied:
+    status===409?ErrorCode.Conflict:ErrorCode.InvalidInput;
+  throw new DomainError({code:errorCode,message:code,category:
+    status===404?"not_found":status===403?"forbidden":"validation",httpStatus:status});
+}
+function read(row:DefinitionRow):DefinitionRead {
+  return {id:row.id,displayName:row.display_name,attributeKey:row.attribute_key,
+    entityType:row.entity_type,valueType:row.value_type,scope:row.scope,centerId:row.center_id,
+    status:row.status,required:row.required===1,visibility:JSON.parse(row.visibility_json) as string[],
+    options:JSON.parse(row.options_json) as string[],revision:row.version,
+    createdAt:row.created_at,updatedAt:row.updated_at,
+    createdByUserId:row.created_by_user_id,updatedByUserId:row.updated_by_user_id};
+}
+export class AttributeDefinitionService {
+  constructor(private readonly db:D1Database) {}
+  async get(id:string):Promise<DefinitionRead> {
+    const row=await this.db.prepare("SELECT "+projection+" FROM attribute_definitions WHERE id=?")
+      .bind(id).first<DefinitionRow>();
+    if(!row)fail("ATTRIBUTE_DEFINITION_NOT_FOUND",404);
+    return read(row);
+  }
+  async list(limit=50,offset=0):Promise<{items:DefinitionRead[];limit:number;offset:number}> {
+    if(!Number.isSafeInteger(limit)||limit<1||limit>50||!Number.isSafeInteger(offset)||offset<0||offset>10000)
+      fail("ATTRIBUTE_PAGE_INVALID",400);
+    const rows=await this.db.prepare("SELECT "+projection+" FROM attribute_definitions ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
+      .bind(limit,offset).all<DefinitionRow>();
+    return {items:rows.results.map(read),limit,offset};
+  }
+  private async replay(actorId:string,proof:CommandReplayEvidence):Promise<DefinitionRead|null> {
+    const row=await this.db.prepare(
+      "SELECT d."+projection.split(",").join(",d.")+
+      ",json_extract(a.payload_json,'$.requestFingerprint') AS request_fingerprint "+
+      "FROM attribute_audit_events a JOIN attribute_definitions d ON d.id=a.definition_id "+
+      "WHERE a.action='DEFINITION_CREATED' AND a.actor_user_id=? "+
+      "AND json_extract(a.payload_json,'$.idempotencyKeyHash')=? LIMIT 1"
+    ).bind(actorId,proof.idempotencyKeyHash).first<DefinitionRow & {request_fingerprint:string}>();
+    if(!row)return null;
+    if(row.request_fingerprint!==proof.requestFingerprint)
+      fail("ATTRIBUTE_IDEMPOTENCY_PAYLOAD_CONFLICT",409);
+    return read(row);
+  }
+  async create(body:unknown,actorId:string,proof:CommandReplayEvidence):Promise<{definition:DefinitionRead;replayed:boolean}> {
+    let draft:ReturnType<typeof parseAttributeDefinitionDraft>;
+    try { draft=parseAttributeDefinitionDraft(body); }
+    catch(error) {
+      if(error instanceof AttributeContractError)fail(error.code,error.status);
+      throw error;
+    }
+    const prior=await this.replay(actorId,proof);
+    if(prior)return {definition:prior,replayed:true};
+    if(draft.scope==="CENTER") {
+      const center=await this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'")
+        .bind(draft.centerId).first<{id:string}>();
+      if(!center)fail("ATTRIBUTE_CENTER_NOT_FOUND_OR_INACTIVE",404);
+    }
+    const id=createCanonicalId<"attribute_definition">(),eventId=createCanonicalId<"attribute_audit_event">();
+    const at=new Date().toISOString();
+    const insert=this.db.prepare(
+      "INSERT INTO attribute_definitions (id,display_name,attribute_key,entity_type,value_type,scope,center_id,status,required,visibility_json,options_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES (?,?,?,?,?,?,?,'DRAFT',?,?,?,1,?,?,?,?)"
+    ).bind(id,draft.displayName,draft.attributeKey,draft.entityType,draft.valueType,
+      draft.scope,draft.centerId,draft.required?1:0,JSON.stringify(draft.visibility),
+      JSON.stringify(draft.options),at,at,actorId,actorId);
+    const audit=this.db.prepare(
+      "INSERT INTO attribute_audit_events (id,definition_id,action,resulting_version,actor_user_id,center_id,payload_json,occurred_at) VALUES (?,?,'DEFINITION_CREATED',1,?,?,?,?)"
+    ).bind(eventId,id,actorId,draft.centerId,JSON.stringify({
+      idempotencyKeyHash:proof.idempotencyKeyHash,requestFingerprint:proof.requestFingerprint
+    }),at);
+    try {
+      // D1 batch is atomic: audit failure rolls back the definition insert.
+      await new D1AtomicWriter(this.db).commit([insert,audit]);
+    } catch(error) {
+      const raced=await this.replay(actorId,proof);
+      if(raced)return {definition:raced,replayed:true};
+      if(/UNIQUE|ATTRIBUTE_SCOPE_KEY_CONFLICT|constraint/i.test(String(error)))
+        fail("ATTRIBUTE_KEY_CONFLICT_OR_INVALID",409);
+      throw error;
+    }
+    return {definition:await this.get(id),replayed:false};
+  }
+}
