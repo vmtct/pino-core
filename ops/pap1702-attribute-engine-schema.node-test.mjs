@@ -92,3 +92,18 @@ test('PAP-1702 value type matrix protects scalar/select/multiselect',()=>{
  value(d,{id:uuid(54),defId:uuid(44),json:'{"some":"json"}'});
  d.close();
 });
+
+test('PAP-1702 CREATE replay key is unique per actor and survives atomic rollback',()=>{
+ const d=setup();def(d);
+ const insert=d.prepare('INSERT INTO attribute_audit_events (id,definition_id,action,resulting_version,actor_user_id,payload_json,occurred_at) VALUES(?,?,?,?,?,?,?)');
+ const payload=JSON.stringify({idempotencyKeyHash:'x'.repeat(64),requestFingerprint:'y'.repeat(64)});
+ insert.run(uuid(30),uuid(10),'DEFINITION_CREATED',1,actor,payload,at);
+ assert.throws(()=>insert.run(uuid(31),uuid(10),'DEFINITION_CREATED',1,actor,payload,at),/UNIQUE constraint/);
+ d.exec('BEGIN');
+ def(d,{id:uuid(11),key:'second_key'});
+ assert.throws(()=>insert.run(uuid(32),uuid(11),'DEFINITION_CREATED',1,actor,payload,at),/UNIQUE constraint/);
+ d.exec('ROLLBACK');
+ assert.equal(d.prepare('SELECT count(*) n FROM attribute_definitions WHERE id=?').get(uuid(11)).n,0);
+ assert.equal(d.prepare('SELECT count(*) n FROM attribute_audit_events').get().n,1);
+ d.close();
+});

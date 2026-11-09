@@ -115,6 +115,11 @@ CREATE TABLE attribute_audit_events (
 );
 CREATE INDEX idx_attribute_event_def ON attribute_audit_events(definition_id,occurred_at,id);
 CREATE INDEX idx_attribute_event_value ON attribute_audit_events(entity_value_id,occurred_at,id);
+-- PAP-1702: One Founder CREATE replay key per actor is atomic with audit insertion.
+-- NULL/missing keys are not indexed for historical synthetic audit evidence.
+CREATE UNIQUE INDEX uq_attribute_definition_create_replay
+ ON attribute_audit_events(actor_user_id,json_extract(payload_json,'$.idempotencyKeyHash'))
+ WHERE action='DEFINITION_CREATED' AND json_type(payload_json,'$.idempotencyKeyHash')='text';
 CREATE TRIGGER attribute_audit_immutable BEFORE UPDATE ON attribute_audit_events
 BEGIN SELECT RAISE(ABORT,'ATTRIBUTE_AUDIT_IMMUTABLE'); END;
 CREATE TRIGGER attribute_audit_no_delete BEFORE DELETE ON attribute_audit_events
