@@ -147,6 +147,64 @@ describe("private Workforce weekly planning transport", () => {
     runningClassOwnerPrincipal=await createScopedOwnerPrincipal("rc","RUNNING_CLASS",teachingRunningClassId);
   });
 
+  it("PAP-1744 admits a canonical projected occurrence without materializing Session", async () => {
+    const stamp="2026-10-04T09:00:00.000Z";
+    const date="2026-10-06";
+    const row=await db.prepare("SELECT path_program_id,learning_space_id FROM running_classes WHERE id=?")
+      .bind(teachingRunningClassId).first<{path_program_id:string;learning_space_id:string}>();
+    expect(row).toBeTruthy();
+    const runningClassId=createCanonicalId<"running_class">();
+    const staffId=await insertStaff("PAP1744 Session-free Teacher","active");
+    await db.prepare("INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,2,'18:15','19:15','FIXED_COHORT',60,6,8,'ACTIVE',1,?,?)")
+      .bind(runningClassId,centerId,row!.path_program_id,row!.learning_space_id,"PAP1744 projected-only Tuesday",stamp,stamp).run();
+    const absent=await db.prepare("SELECT count(*) count FROM sessions WHERE running_class_id=? AND local_date=?").bind(runningClassId,date).first<{count:number}>();
+    expect(Number(absent?.count??0)).toBe(0);
+    const body={staffMemberId:staffId,centerId,workDate:date,shiftTemplateId:templateId,termWeekId,
+      coverageMode:"CUSTOM_RANGE",customStartLocal:"18:15",customEndLocal:"19:15",roles:[{roleType:"TEACHER",runningClassId}]};
+    const request={method:"POST",path:"operational-assignment",idempotencyKey:"pap1744-projected-"+runningClassId,body};
+    const created=await executeWorkforcePlanningAsPrincipal(env,request,principal);
+    if(created.status!==201)throw new Error("PAP1744_CREATE_RECEIPT "+JSON.stringify(created.body));
+    expect(created.status).toBe(201);
+    const data=(created.body as {data:{assignment:{id:string;effectiveStartLocal:string;effectiveEndLocal:string;coverageSource:Record<string,unknown>};
+      runningClassResponsibilities:Array<{id:string;roleType:string;status:string;runningClassId:string}>}}).data;
+    expect(data.assignment).toMatchObject({
+      effectiveStartLocal:"2026-10-06T18:15",effectiveEndLocal:"2026-10-06T19:15",
+      coverageSource:{sourceType:"MANAGER_CUSTOM",sessionIds:[],occurrenceKeys:[runningClassId+":2026-10-06"]},
+    });
+    expect(data.runningClassResponsibilities).toEqual([
+      expect.objectContaining({runningClassId,roleType:"TEACHER",status:"ACTIVE"}),
+    ]);
+    const stillNoSessions=await db.prepare("SELECT count(*) count FROM sessions WHERE running_class_id=?").bind(runningClassId).first<{count:number}>();
+    expect(Number(stillNoSessions?.count??0)).toBe(0);
+    const audit=await db.prepare("SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_ASSIGNED'")
+      .bind(data.runningClassResponsibilities[0]!.id).first<{count:number}>();
+    expect(Number(audit?.count??0)).toBe(1);
+    const replay=await executeWorkforcePlanningAsPrincipal(env,request,principal);
+    expect(replay.status).toBe(201);
+    expect((replay.body as {data:{assignment:{id:string}}}).data.assignment.id).toBe(data.assignment.id);
+    const otherStaff=await insertStaff("PAP1744 competing Teacher","active");
+    const overlap=await executeWorkforcePlanningAsPrincipal(env,{...request,idempotencyKey:"pap1744-overlap-"+runningClassId,
+      body:{...body,staffMemberId:otherStaff}},principal);
+    expect(overlap.status).toBe(409);
+    const cancelled=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:"assignment/cancel",
+      idempotencyKey:"pap1744-cancel-"+runningClassId,
+      body:{assignmentId:data.assignment.id,reason:"PAP1744 test cleanup"}},principal);
+    expect(cancelled.status).toBe(200);
+    const unsupportedClassroom=await executeWorkforcePlanningAsPrincipal(env,{...request,idempotencyKey:"pap1744-session-free-classroom-mode-"+runningClassId,
+      body:{...body,coverageMode:"CLASSROOM_TIME",customStartLocal:undefined,customEndLocal:undefined}},principal);
+    expect(unsupportedClassroom.status).toBe(409);
+    const deniedDay=await executeWorkforcePlanningAsPrincipal(env,{...request,idempotencyKey:"pap1744-wrong-weekday-"+runningClassId,
+      body:{...body,workDate:"2026-10-07"}},principal);
+    expect(deniedDay.status).toBe(409);
+    await db.prepare("UPDATE running_classes SET status='INACTIVE',version=version+1,updated_at=? WHERE id=?").bind(stamp,runningClassId).run();
+    const deniedInactive=await executeWorkforcePlanningAsPrincipal(env,{...request,idempotencyKey:"pap1744-inactive-"+runningClassId,
+      body:{...body,staffMemberId:otherStaff}},principal);
+    expect(deniedInactive.status).toBe(409);
+    const failed=await db.prepare("SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date=? AND status='ACTIVE'")
+      .bind(otherStaff,date).first<{count:number}>();
+    expect(Number(failed?.count??0)).toBe(0);
+  });
+
   it("returns the bounded weekly projection and excludes DRAFT availability/PII", async () => {
     const response = await executeWorkforcePlanningAsPrincipal(env, {
       method: "GET",
