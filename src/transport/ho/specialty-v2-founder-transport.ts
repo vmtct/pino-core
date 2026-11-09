@@ -8,6 +8,7 @@ import {SpecialtyV2DraftWriter} from '../../modules/catalog/application/specialt
 import {SpecialtyV2DraftEditor} from '../../modules/catalog/application/specialty-v2-draft-editor';
 import {SpecialtyV2DraftGraph} from '../../modules/catalog/application/specialty-v2-draft-graph';
 import {SpecialtyV2Publisher} from '../../modules/catalog/application/specialty-v2-publisher';
+import {SpecialtyV2Unpublisher} from '../../modules/catalog/application/specialty-v2-unpublisher';
 import {commandReplayEvidence} from '../command-replay-evidence';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -90,6 +91,8 @@ export async function dispatchFounderSpecialtyV2(
    ...(actor.email?{email:actor.email}:{})}};
   const dto=body.type==='PUBLISH'
    ? await new SpecialtyV2Publisher(env.DB).publish(auditContext,actor.subject,id,body,proof)
+   : body.type==='UNPUBLISH'
+   ? await new SpecialtyV2Unpublisher(env.DB).unpublish(auditContext,actor.subject,id,body,proof)
    : await new SpecialtyV2DraftGraph(env.DB).execute(auditContext,actor.subject,id,body,proof);
   return {status:200,body:{data:dto}};
  }
