@@ -1207,3 +1207,46 @@ test("PAP-1522 never admits arbitrary destructive 0178 successor",()=>{
     assert.throws(()=>run(source,[...grant0176Ledger,grant0177Name]),/requires explicit migration admission/);
   }
 });
+
+/** PAP-1815 / PAP-1751 / Epic PAP-650 PNR-TV — exact MIG-0178 schema admission. */
+const tv0178Name="0178_pinoria_tv_logical_visibility.sql";
+const tv0178Sql=readFileSync(new URL("../migrations/"+tv0178Name,import.meta.url),"utf8");
+const tv0178Sha="7e80fd43da27ada8801a624bbce0fa02cd861245a115d75ba935f4092444a19e";
+const tv0177Ledger=[...grant0176Ledger,grant0177Name];
+const tv0178Sources={...grant0177Sources,[tv0178Name]:tv0178Sql};
+test("PAP-1815 pins MIG-0178 exact SQL after actually applied MIG-0177",()=>{
+  assert.equal(createHash("sha256").update(tv0178Sql).digest("hex"),tv0178Sha);
+  const r=run(tv0178Sources,tv0177Ledger);
+  assert.equal(r.result,"PASS");
+  assert.equal(r.ledgerHead,grant0177Name);
+  assert.equal(r.sourceHead,tv0178Name);
+  assert.deepEqual(r.pending,[tv0178Name]);
+  assert.throws(()=>run(tv0178Sources,tv0177Ledger,"after"),/not all migrations applied/);
+  assert.equal(run(tv0178Sources,[...tv0177Ledger,tv0178Name],"after").result,"PASS");
+});
+test("PAP-1815 denies tampered, truncated, triggerless and forged additive-only MIG-0178",()=>{
+  for(const bad of [
+    tv0178Sql+"\n-- drift",
+    tv0178Sql.slice(0,-23),
+    tv0178Sql.replace("CREATE TRIGGER","CREATE TEMP TRIGGER"),
+    tv0178Sql.replace("PRAGMA foreign_keys = ON","PRAGMA foreign_keys = OFF"),
+    "CREATE TABLE fake_tv(id TEXT PRIMARY KEY);",
+  ]) {
+    assert.notEqual(bad,tv0178Sql);
+    assert.throws(()=>run({...grant0177Sources,[tv0178Name]:bad},tv0177Ledger),/requires exact PAP-1815 0178 admission/);
+  }
+});
+test("PAP-1815 denies 0178 when 0177 predecessor is absent, renamed or unapplied",()=>{
+  assert.throws(()=>run(tv0178Sources,grant0176Ledger),/requires exact PAP-1815 0178 admission/);
+  const absent={...subscription0176Sources,[tv0178Name]:tv0178Sql};
+  assert.throws(()=>run(absent,grant0176Ledger),/requires exact PAP-1815 0178 admission/);
+  const renamed={...grant0177Sources,"0178_tv_visibility_renamed.sql":tv0178Sql};
+  assert.throws(()=>run(renamed,tv0177Ledger),/requires explicit migration admission/);
+  assert.throws(()=>run(tv0178Sources,[tv0178Name]),/non-prefix ledger divergence/);
+});
+test("PAP-1815 does not admit any arbitrary destructive 0179 successor",()=>{
+  for(const bad of ["DROP TABLE access_users;","PRAGMA foreign_keys=OFF;","CREATE TRIGGER rogue BEFORE INSERT ON subscriptions BEGIN SELECT RAISE(ABORT,'x'); END;"]){
+    const sources={...tv0178Sources,"0179_rogue.sql":bad};
+    assert.throws(()=>run(sources,[...tv0177Ledger,tv0178Name]),/requires explicit migration admission/);
+  }
+});
