@@ -49,6 +49,8 @@ export interface UpdateProductPlanInput {
   actorUserId:CanonicalId<"access_user">;
 }
 export interface CreateSaleInput {
+  /** PAP-1350: immutable owning Center, never inferred from current UI selection. */
+  centerId:CanonicalId<"center">;
   payerParentUserId:CanonicalId<"parent_user">;
   studentProfileId:CanonicalId<"student_profile">;
   pathProgramId:CanonicalId<"path_program">;
@@ -137,6 +139,7 @@ export class BillingService {
     if(billDiscount>plan.listPriceMinor-itemDiscount)financial("Bill discount exceeds item net amount");
     if(input.dueOn!=null)localDate(input.dueOn,"dueOn");
     await this.requireSaleAuthority(input.payerParentUserId,input.studentProfileId,input.pathProgramId);
+    await this.requireSaleCenterProof(input.centerId,input.studentProfileId);
     const at=this.clock().toISOString(),billId=createCanonicalId<"bill">(),itemId=createCanonicalId<"bill_item">(),
       subscriptionId=createCanonicalId<"subscription">(),movementId=createCanonicalId<"service_unit_movement">();
     const campaign=optionalText(input.campaignReference,200),description=plan.cadence+" session/week · "+plan.termWeeks+" weeks";
@@ -144,8 +147,8 @@ export class BillingService {
     const statements:D1PreparedStatement[]=[
       this.db.prepare("INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,due_on,campaign_reference,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,1)")
         .bind(billId,input.payerParentUserId,plan.currency,billDiscount,input.dueOn??null,campaign,at,at),
-      this.db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,1)")
-        .bind(subscriptionId,input.studentProfileId,input.pathProgramId,starts,starts,ends,plan.cadence,commercialReference,plan.id,plan.termWeeks,activateImmediately?0:1,at,at),
+      this.db.prepare("INSERT INTO subscriptions(id,center_id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,1)")
+        .bind(subscriptionId,input.centerId,input.studentProfileId,input.pathProgramId,starts,starts,ends,plan.cadence,commercialReference,plan.id,plan.termWeeks,activateImmediately?0:1,at,at),
       this.db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES(?,?,'PURCHASED',?,?,?)")
         .bind(movementId,subscriptionId,plan.purchasedUnits,input.createdByUserId,at),
       this.db.prepare("INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) VALUES(?,?,?,?,?,1,?,?,?,?)")
@@ -153,14 +156,14 @@ export class BillingService {
       ...(activateImmediately?[this.db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'")
         .bind(at,at,subscriptionId)]:[]),
       audit(this.db,context,"billing.sale_created","bill",billId,{
-        payerParentUserId:input.payerParentUserId,studentProfileId:input.studentProfileId,
+        centerId:input.centerId,payerParentUserId:input.payerParentUserId,studentProfileId:input.studentProfileId,
         pathProgramId:input.pathProgramId,productPlanId:plan.id,subscriptionId,
         listPriceMinor:plan.listPriceMinor,itemDiscountMinor:itemDiscount,billDiscountMinor:billDiscount,
         cadence:plan.cadence,termWeeks:plan.termWeeks,purchasedUnits:plan.purchasedUnits,
         contractualStartsOn:starts,contractualEndsOn:ends
       },at),
       audit(this.db,context,"membership.subscription_created","subscription",subscriptionId,{
-        studentProfileId:input.studentProfileId,pathProgramId:input.pathProgramId,productPlanId:plan.id
+        centerId:input.centerId,studentProfileId:input.studentProfileId,pathProgramId:input.pathProgramId,productPlanId:plan.id
       },at),
       audit(this.db,context,"membership.service_unit_purchased","service_unit_movement",movementId,{
         subscriptionId,quantity:plan.purchasedUnits,productPlanId:plan.id
@@ -319,6 +322,13 @@ export class BillingService {
     return mapTransaction(row);
   }
 
+  /** PAP-1350 / PAP-1100: verify durable Center+Student provenance without Enrollment. */
+  private async requireSaleCenterProof(centerId:CanonicalId<"center">,studentId:CanonicalId<"student_profile">):Promise<void> {
+    const row=await this.db.prepare("SELECT 1 ok FROM centers c JOIN student_center_affiliations a ON a.center_id=c.id WHERE c.id=? AND c.status='active' AND a.student_profile_id=? LIMIT 1")
+      .bind(centerId,studentId).first<{ok:number}>();
+    if(!row)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"PAP1350_SUBSCRIPTION_SALE_CENTER_STUDENT_PROOF_REQUIRED",category:"forbidden",httpStatus:403});
+  }
+
   private async requireSaleAuthority(
     parentId:CanonicalId<"parent_user">,
     studentId:CanonicalId<"student_profile">,
@@ -471,6 +481,8 @@ function replayConflict():never {
 }
 function mapBillingError(error:unknown):never {
   const text=String(error);
+  if(text.includes("SUBSCRIPTION_SALE_CENTER_STUDENT_PROOF_REQUIRED")||text.includes("SUBSCRIPTION_CENTER_INVALID"))
+    throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"PAP1350_SUBSCRIPTION_CENTER_PROOF_STALE",category:"forbidden",httpStatus:403});
   if(text.includes("BILLING_SALE_PLAN_STALE"))unavailable("Product Plan changed before sale commit");
   if(text.includes("BILLING_SALE_AUTHORITY_STALE"))authority("Sale authority changed before commit");
   if(text.includes("BILLING_BILL_HAS_CONFIRMED_TRANSACTIONS"))financial("Bill with confirmed financial transactions cannot be voided");

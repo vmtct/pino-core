@@ -161,6 +161,7 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
    ).bind(subIds[0]).first<{student_profile_id:string;product_plan_id:string}>();
    if(!prior)throw Error("Missing Subscription fixture");
    const sale=await new BillingService(db,clock).createSale(context(),{
+      centerId:center, // PAP-1350 immutable Sale Center
      payerParentUserId:payer,
      studentProfileId:parseCanonicalId<"student_profile">(prior.student_profile_id),
      pathProgramId:pathId,
