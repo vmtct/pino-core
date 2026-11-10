@@ -136,6 +136,13 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "39fbb635c901272d8ae4ce2ba7cdab5c84c7035a1d70bac6560d74feff74883d",
     previousHead: "0175_workforce_session_free_teacher_responsibility.sql",
   }),
+  // PAP-1522 / PAP-1518+1519, Epic PAP-1491 SPEC-UNLOCK:
+  // Durable Subscription-owned Grant + manual Completion schema, exact SQL
+  // hash ONLY after official Staging D1 ledger has actually applied 0176.
+  "0177_subscription_specialty_grant_completion.sql": Object.freeze({
+    sha256: "b9a0953f4e9e61d1f005c22e4dd349eee95668fa1b31ff24899144e70f04fb6a",
+    previousHead: "0176_subscription_center_owner.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -366,6 +373,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0176_subscription_center_owner.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1350 0176 admission: "+file);
+    }
+    // PAP-1522: never silently admit a downgraded or edited 0177 via
+    // the generic additive-DDL allowlist: byte + ordered-ledger pin required.
+    if(file==="0177_subscription_specialty_grant_completion.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PAP-1522 0177 admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
