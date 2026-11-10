@@ -1,0 +1,113 @@
+name: PAP-1751 PNR-TV Staging Exact-One Center Staff Visibility Grant
+
+# Founder-approved one-shot Staging role edit. No trigger on push/merge/issue/PR.
+on:
+  workflow_dispatch:
+    inputs:
+      core_sha:
+        description: Exact current Core main SHA (successful CI and official Staging CD)
+        required: true
+        type: string
+      admission:
+        description: Founder approval — only list permission on PAP-1243 Center Cần Thơ QA role
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pino-core-staging-worker-mutation
+  cancel-in-progress: false
+
+jobs:
+  exact-one-grant:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_SHA: ${{ inputs.core_sha }}
+      ADMISSION_INPUT: ${{ inputs.admission }}
+      EXPECTED_ADMISSION: GRANT_PAP1751_TV_VISIBILITY_LIST_TO_PAP1243_QA_CANTHO_STAGING_EXACT_ONE
+    steps:
+      - name: Verify Founder actor, exact current Main, CI and official Staging CD
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          test "$main" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          runs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$CORE_SHA&branch=main&per_page=50")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .name=="Staging CD" and .status=="completed" and .conclusion=="success")] | length > 0' <<<"$runs" >/dev/null
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Source/typecheck and fail-closed admission regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci --no-audit --no-fund
+          npm run types
+          npm run typecheck
+          node --import tsx --test ops/pap1751-staging-center-visibility-grant.node-test.mjs
+
+      - name: Recheck current Main, trusted CI and Staging CD before any writer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          runs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$CORE_SHA&branch=main&per_page=50")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .name=="Staging CD" and .status=="completed" and .conclusion=="success")] | length > 0' <<<"$runs" >/dev/null
+
+      - name: Grant exactly one Center-scoped Staff permission with canonical AccessService audit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          PINO_TARGET_ENV: staging
+          PAP1751_STAGING_CENTER_GRANT_ADMISSION: GRANT_PAP1751_TV_VISIBILITY_LIST_TO_PAP1243_QA_CANTHO_STAGING_EXACT_ONE
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          node --import tsx ops/pap1751-staging-center-visibility-grant.ts | tee "$RUNNER_TEMP/pap1751-center-grant-receipt.json"
+
+      - name: Publish exact-one grant receipt
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pap1751-center-grant-receipt.json"
+          {
+            echo 'PAP-1751 CENTER STAFF VISIBILITY LIST GRANT: PASS'
+            echo "Core Main SHA: $CORE_SHA"
+            echo "GitHub run: $GITHUB_RUN_ID"
+            echo
+            cat "$RUNNER_TEMP/pap1751-center-grant-receipt.json"
+            echo
+            echo 'ONE role, ONE permission, ONE existing Staff at Center Cần Thơ. No assignment or Production writes.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report uncertain failures without claiming rollback
+        if: failure()
+        shell: bash
+        run: |
+          echo 'PAP-1751: FAIL_SAFE_OR_READBACK_UNVERIFIED — inspect live Staging role, permission grants, assignments and ACCESS_ROLE_UPDATED audit before retry; never assume rollback.' >> "$GITHUB_STEP_SUMMARY"
