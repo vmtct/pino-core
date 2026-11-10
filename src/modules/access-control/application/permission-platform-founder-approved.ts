@@ -1,10 +1,12 @@
 /**
  * PAP-1506 / PLT-ACCESS — Founder decision 2026-11-05.
  * This is UI catalog filtering metadata ONLY, not the authorization surface
- * or a grant. 85 of 86 review proposals were approved as-is. Sole override:
+ * or a grant. Baseline PAP-1506: 85 of 86 review proposals approved as-is. Sole override:
  * access.support.impersonate => HO (proposal was BO).
  * The legacy BO support consumer remains unchanged and separately auditable.
  * The synthetic Staging affiliation fixture is expressly classified as no UI.
+ * PAP-1751 (Founder BE-FSG0-A / BE-SEC, 10 Nov): two additional narrow
+ * TV metadata keys approved independently; preserve PAP-1506 original 86.
  */
 import type { UiPlatform } from "./permission-platform-applicability";
 
