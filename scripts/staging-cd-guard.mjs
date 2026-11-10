@@ -128,6 +128,14 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "b3a269291f8bb3a41bab02ff5342dbdbaa31be4f0b5eba25d12e41a3a294d4e1",
     previousHead: "0174_attribute_engine_v1.sql",
   }),
+  // PAP-1804 / PAP-1350 (Epic PAP-1100; consumer PAP-1491 SPEC-UNLOCK):
+  // Exact, preflight-validated 0176 Subscription Center ownership only after
+  // the actual Staging D1 ledger confirms applied 0175. PRAGMA/trigger remain
+  // disallowed globally; changed/renamed SQL is never admitted.
+  "0176_subscription_center_owner.sql": Object.freeze({
+    sha256: "39fbb635c901272d8ae4ce2ba7cdab5c84c7035a1d70bac6560d74feff74883d",
+    previousHead: "0175_workforce_session_free_teacher_responsibility.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -352,6 +360,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file===workforceSecond) {
       if(workforcePairAdmitted || workforceSecondRecovery) continue;
       fail("requires exact Workforce 0174/0175 pair/recovery admission: "+file);
+    }
+    // PAP-1804: 0176 cannot fall through generic additive-DDL admission even
+    // if modified to only contain allowed statements. Exact hash is mandatory.
+    if(file==="0176_subscription_center_owner.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PAP-1350 0176 admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {

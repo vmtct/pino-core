@@ -1093,3 +1093,61 @@ test("PAP-1744 denies arbitrary 0176 structural/destructive migration after admi
     assert.throws(()=>run(rogue,[attr0173Name,attr0174Name,workforce0175Name]),/requires explicit migration admission/);
   }
 });
+
+
+/** PAP-1804 / PAP-1350 / PAP-1100; consumer PAP-1491 SPEC-UNLOCK.
+ * Pin only immutable MIG-0176 after actual Staging ledger 0175. No remote D1 write.
+ */
+const subscription0176Name="0176_subscription_center_owner.sql";
+const subscription0176Sql=readFileSync(new URL("../migrations/"+subscription0176Name,import.meta.url),"utf8");
+const subscription0176Sha="39fbb635c901272d8ae4ce2ba7cdab5c84c7035a1d70bac6560d74feff74883d";
+const subscription0175Ledger=[attr0173Name,attr0174Name,workforce0175Name];
+const subscription0176Sources={...workforce0175Sources,[subscription0176Name]:subscription0176Sql};
+
+test("PAP-1804 exact 0176 hash and ACTUALLY applied 0175 predecessor permit before-only",()=>{
+  assert.equal(createHash("sha256").update(subscription0176Sql).digest("hex"),subscription0176Sha);
+  const receipt=run(subscription0176Sources,subscription0175Ledger);
+  assert.equal(receipt.result,"PASS");
+  assert.deepEqual(receipt.pending,[subscription0176Name]);
+  assert.equal(receipt.ledgerHead,workforce0175Name);
+  assert.equal(receipt.sourceHead,subscription0176Name);
+  assert.throws(()=>run(subscription0176Sources,subscription0175Ledger,"after"),/not all migrations applied/);
+  assert.equal(run(subscription0176Sources,[...subscription0175Ledger,subscription0176Name],"after").result,"PASS");
+});
+
+test("PAP-1804 rejects ANY changed, stripped, forged or additive-only downgrade of 0176",()=>{
+  const invalid=[
+    subscription0176Sql+"\n-- unauthorized drift",
+    subscription0176Sql.slice(0,-90),
+    subscription0176Sql.replace("CREATE TRIGGER","CREATE TEMP TRIGGER"),
+    subscription0176Sql.replace("PRAGMA foreign_keys = ON","PRAGMA foreign_keys = OFF"),
+    "CREATE TABLE only_fake_0176(id TEXT PRIMARY KEY);",
+  ];
+  for(const sql of invalid){
+    assert.notEqual(sql,subscription0176Sql);
+    assert.throws(()=>run({...workforce0175Sources,[subscription0176Name]:sql},subscription0175Ledger),
+      /requires exact PAP-1350 0176 admission/);
+  }
+});
+
+test("PAP-1804 refuses 0176 without verified 0175, even when 0174 or 0175 pending",()=>{
+  const no0175={...attr0174Source,[subscription0176Name]:subscription0176Sql};
+  assert.throws(()=>run(no0175,[attr0173Name,attr0174Name]),/requires exact PAP-1350 0176 admission/);
+  assert.throws(()=>run(subscription0176Sources,[attr0173Name]),/requires exact PAP-1350 0176 admission/);
+  const renamed={...workforce0175Sources,"0176_center_owner_renamed.sql":subscription0176Sql};
+  assert.throws(()=>run(renamed,subscription0175Ledger),/requires explicit migration admission/);
+  assert.throws(()=>run(subscription0176Sources,[subscription0176Name]),/non-prefix ledger divergence/);
+});
+
+test("PAP-1804 admission does not admit arbitrary 0177 structural/destructive SQL",()=>{
+  const payloads=[
+    "DROP TABLE subscriptions;",
+    "PRAGMA foreign_keys = OFF;",
+    "CREATE TRIGGER malicious BEFORE UPDATE ON subscriptions BEGIN SELECT RAISE(ABORT,'x'); END;",
+  ];
+  for(const sql of payloads){
+    const sources={...subscription0176Sources,"0177_rogue.sql":sql};
+    assert.throws(()=>run(sources,subscription0175Ledger),/requires explicit migration admission/);
+    assert.throws(()=>run(sources,[...subscription0175Ledger,subscription0176Name]),/requires explicit migration admission/);
+  }
+});
