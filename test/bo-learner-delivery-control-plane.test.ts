@@ -41,6 +41,31 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     await expect(access.authorize(founder,"membership.subscription.view",{})).resolves.toBeUndefined();
   });
 
+  it("PAP-1334 / PAP-1491: BO Subscription Center Detail checks immutable owner, selected Center, role and Founder",async()=>{
+    const managerA=await user("pap1334-center-a",["team.bo.access","membership.subscription.view"],"CENTER",centerA);
+    const managerB=await user("pap1334-center-b",["team.bo.access","membership.subscription.view"],"CENTER",centerB);
+    const noPermission=await user("pap1334-no-view",["team.bo.access"],"CENTER",centerA);
+    const studentId=await seedStudent("PAP1334 scoped Subscription");
+    const pathId=await seedPath("pap1334-scoped-subscription");
+    const subscriptionId=createCanonicalId<"subscription">();
+    const legacyId=createCanonicalId<"subscription">();
+    await db.batch([
+      db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,center_id,created_at,updated_at,version)
+        VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,?,1)`).bind(subscriptionId,studentId,pathId,centerA,at,at),
+      db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,created_at,updated_at,version)
+        VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,1)`).bind(legacyId,studentId,pathId,at,at)
+    ]);
+    const path=`subscriptions/${subscriptionId}/center-detail`;
+    const own=await call(managerA,{method:"GET",path,resource:{centerId:centerA}});
+    expect(own).toMatchObject({status:200,body:{data:{id:subscriptionId,centerId:centerA,pathProgramId:pathId}}});
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:centerA}},founder)).status).toBe(200);
+    expect((await call(managerA,{method:"GET",path})).status).toBe(400);
+    expect((await call(managerB,{method:"GET",path,resource:{centerId:centerB}})).status).toBe(404);
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:centerB}},founder)).status).toBe(404);
+    expect((await call(noPermission,{method:"GET",path,resource:{centerId:centerA}})).status).toBe(403);
+    expect((await call(managerA,{method:"GET",path:`subscriptions/${legacyId}/center-detail`,resource:{centerId:centerA}})).status).toBe(404);
+  });
+
   it("keeps Center reference data read-only and permission bounded",async()=>{const reader=await user("center-reader",["team.bo.access","bo.operations.view"]),entryOnly=await user("center-entry",["team.bo.access"]),listed=await call(reader,{method:"GET",path:"centers"});expect(listed.status).toBe(200);expect(data<Array<{id:string}>>(listed).some(center=>center.id===centerA)).toBe(true);expect(await call(reader,{method:"GET",path:`centers/${centerA}`})).toMatchObject({status:200,body:{data:{id:centerA}}});expect((await call(entryOnly,{method:"GET",path:"centers"})).status).toBe(403);expect((await call(reader,{method:"POST",path:"centers",body:{centerKey:"forbidden"}})).status).toBe(404);});
 
   it("allows a CENTER-scoped BO Manager to list only assigned Centers without granting global BO operations",async()=>{
