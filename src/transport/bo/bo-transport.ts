@@ -108,6 +108,7 @@ async function executeBoWithPrincipal(
       // The legacy unscoped permissionKeys projection remains unchanged for other BO consumers.
       const scopedStudentEditAllowed = request.resource?.centerId
         ? (await access.evaluateAnyFeatureResources(principal, "BO", ["student.profile.edit"], [boResourceContext(request.resource)]))[0] === true
+          || await access.hasFounderCenterAuthority(principal, boResourceContext(request.resource).centerId!)
         : null;
       return {
         status: 200,

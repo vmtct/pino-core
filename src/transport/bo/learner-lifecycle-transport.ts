@@ -179,7 +179,10 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(!request.resource?.centerId)invalid("Selected Center is required to edit a Student");
     const centerId=id<"center">(request.resource.centerId);
     if(Object.keys(body).length!==2||Object.keys(body).some(key=>key!=="displayName"&&key!=="expectedVersion"))invalid("Only Student displayName and expectedVersion may be edited");
-    await authorize(access,principal,"student.profile.edit",{centerId});
+    // PAP-1807: active Founder may use a real selected Center without a
+    // Manager Center grant; the Student write still checks affiliation/CAS/audit.
+    if(!(await access.hasFounderCenterAuthority(principal,centerId)))
+      await authorize(access,principal,"student.profile.edit",{centerId});
     return ok(await students.updateNameInCenter(context,studentId,{centerId,displayName:string(body.displayName),expectedVersion:integer(body.expectedVersion,1)}));
   }
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
