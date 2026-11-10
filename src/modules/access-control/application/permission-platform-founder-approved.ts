@@ -26,6 +26,8 @@ export const FOUNDER_APPROVED_PLATFORMS: Readonly<Record<string, readonly UiPlat
   "tv.manage": ["HO"],
   "pinoria.tv.config.view": ["HO"],
   "pinoria.tv.config.manage": ["HO"],
+  "pinoria.tv.visibility.manage": ["HO"],
+  "pinoria.tv.visibility.list": ["TOS"],
   "pinoria.tv.config.publish": ["HO"],
   "pinoria.effect.catalog.view": ["HO"],
   "pinoria.ward.catalog.view": ["HO"],
