@@ -6,6 +6,7 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal,AccessResourceContext} from '../../modules/access-control/domain/types';
 import {SubscriptionSpecialtyGrantService} from '../../modules/membership/application/subscription-specialty-grant-service';
+import {SubscriptionSpecialtyCompletionService} from '../../modules/membership/application/subscription-specialty-completion-service';
 import {commandReplayEvidence} from '../command-replay-evidence';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -28,15 +29,16 @@ export async function dispatchSubscriptionSpecialtyGrantTransport(
  const path=request.path.replace(/^\/+|\/+$/g,'').split('?')[0]!;
  const list=/^subscriptions\/([0-9a-f-]{36})\/specialties$/.exec(path);
  const create=/^subscriptions\/([0-9a-f-]{36})\/specialty-grants$/.exec(path);
- if(!list&&!create)return null;
+ const completion=/^subscriptions\/([0-9a-f-]{36})\/specialty-grants\/([0-9a-f-]{36})\/completion$/.exec(path);
+ if(!list&&!create&&!completion)return null;
  const method=request.method.toUpperCase();
- if((list&&method!=='GET')||(create&&method!=='POST'))
+ if((list&&method!=='GET')||(create&&method!=='POST')||(completion&&method!=='PATCH'))
    invalid('SUBSCRIPTION_SPECIALTY_METHOD_NOT_ALLOWED');
  if(!request.resource?.centerId||!isCanonicalId(request.resource.centerId))
    invalid('SUBSCRIPTION_SPECIALTY_SELECTED_CENTER_REQUIRED');
  if(request.resource.runningClassId)invalid('SUBSCRIPTION_SPECIALTY_RUNNING_CLASS_NOT_APPLICABLE');
  const centerId=parseCanonicalId<'center'>(request.resource.centerId);
- const subscriptionId=list?.[1]??create?.[1]??'';
+ const subscriptionId=list?.[1]??create?.[1]??completion?.[1]??'';
  if(!isCanonicalId(subscriptionId))invalid('SUBSCRIPTION_SPECIALTY_ID_INVALID');
  const service=new SubscriptionSpecialtyGrantService(env.DB);
  // Avoid even reading a subject belonging to another Center. Historical NULL
@@ -63,5 +65,10 @@ export async function dispatchSubscriptionSpecialtyGrantTransport(
   method,path,idempotencyKey:request.idempotencyKey,
   body:{...body,__selectedCenterId:centerId}
  });
+ if(completion){
+  const completionService=new SubscriptionSpecialtyCompletionService(env.DB);
+  return {status:200,body:{data:await completionService.complete(
+   context,principal.userId,subject,completion[2]!,body,replay)}};
+ }
  return {status:201,body:{data:await service.grant(context,principal.userId,subject,body,replay)}};
 }
