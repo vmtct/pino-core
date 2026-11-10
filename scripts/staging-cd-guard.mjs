@@ -143,6 +143,12 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "b9a0953f4e9e61d1f005c22e4dd349eee95668fa1b31ff24899144e70f04fb6a",
     previousHead: "0176_subscription_center_owner.sql",
   }),
+  // PAP-1815 / PAP-1751, Epic PAP-650 PNR-TV: exact durable logical TV
+  // metadata schema only after applied MIG-0177; no generic trigger admission.
+  "0178_pinoria_tv_logical_visibility.sql": Object.freeze({
+    sha256: "7e80fd43da27ada8801a624bbce0fa02cd861245a115d75ba935f4092444a19e",
+    previousHead: "0177_subscription_specialty_grant_completion.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -379,6 +385,10 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0177_subscription_specialty_grant_completion.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1522 0177 admission: "+file);
+    }
+    if(file==="0178_pinoria_tv_logical_visibility.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PAP-1815 0178 admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
