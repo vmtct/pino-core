@@ -1151,3 +1151,59 @@ test("PAP-1804 admission does not admit arbitrary 0177 structural/destructive SQ
     assert.throws(()=>run(sources,[...subscription0175Ledger,subscription0176Name]),/requires explicit migration admission/);
   }
 });
+
+
+/** PAP-1522 / PAP-1518+1519 / Epic PAP-1491 SPEC-UNLOCK:
+ * Only exact MIG-0177 after actually applied 0176 on Staging.
+ */
+const grant0177Name="0177_subscription_specialty_grant_completion.sql";
+const grant0177Sql=readFileSync(new URL("../migrations/"+grant0177Name,import.meta.url),"utf8");
+const grant0177Sha="b9a0953f4e9e61d1f005c22e4dd349eee95668fa1b31ff24899144e70f04fb6a";
+const grant0176Ledger=[...subscription0175Ledger,subscription0176Name];
+const grant0177Sources={...subscription0176Sources,[grant0177Name]:grant0177Sql};
+
+test("PAP-1522 pins exact MIG-0177 SHA and admits only after applied 0176",()=>{
+  assert.equal(createHash("sha256").update(grant0177Sql).digest("hex"),grant0177Sha);
+  const result=run(grant0177Sources,grant0176Ledger);
+  assert.equal(result.result,"PASS");
+  assert.equal(result.ledgerHead,subscription0176Name);
+  assert.equal(result.sourceHead,grant0177Name);
+  assert.deepEqual(result.pending,[grant0177Name]);
+  assert.throws(()=>run(grant0177Sources,grant0176Ledger,"after"),/not all migrations applied/);
+  assert.equal(run(grant0177Sources,[...grant0176Ledger,grant0177Name],"after").result,"PASS");
+});
+test("PAP-1522 denies changed, truncated, triggerless or additive-only forged 0177",()=>{
+  for(const bad of [
+    grant0177Sql+"\n-- unauthorized drift",
+    grant0177Sql.slice(0,-20),
+    grant0177Sql.replace("CREATE TRIGGER","CREATE TEMP TRIGGER"),
+    grant0177Sql.replace("PRAGMA foreign_keys = ON","PRAGMA foreign_keys = OFF"),
+    "CREATE TABLE unsafe_grants(id TEXT PRIMARY KEY);",
+  ]) {
+    assert.notEqual(bad,grant0177Sql);
+    assert.throws(()=>run({...subscription0176Sources,[grant0177Name]:bad},grant0176Ledger),
+      /requires exact PAP-1522 0177 admission/);
+  }
+});
+test("PAP-1522 denies absent/renamed 0176 and wrong applied D1 head",()=>{
+  assert.throws(()=>run(grant0177Sources,subscription0175Ledger),
+    /requires exact PAP-1522 0177 admission/);
+  const without0176={...workforce0175Sources,[grant0177Name]:grant0177Sql};
+  assert.throws(()=>run(without0176,subscription0175Ledger),
+    /requires exact PAP-1522 0177 admission/);
+  const renamed={...subscription0176Sources,"0177_specialty_grant_renamed.sql":grant0177Sql};
+  assert.throws(()=>run(renamed,grant0176Ledger),
+    /requires explicit migration admission/);
+  assert.throws(()=>run(grant0177Sources,[grant0177Name]),/non-prefix ledger divergence/);
+});
+test("PAP-1522 never admits arbitrary destructive 0178 successor",()=>{
+  for(const bad of [
+    "DROP TABLE access_users;",
+    "PRAGMA foreign_keys = OFF;",
+    "CREATE TRIGGER malicious BEFORE INSERT ON subscriptions BEGIN SELECT RAISE(ABORT,'x'); END;",
+  ]) {
+    const source={...grant0177Sources,"0178_rogue.sql":bad};
+    assert.throws(()=>run(source,grant0176Ledger),/requires explicit migration admission/);
+    assert.throws(()=>run(source,[...grant0176Ledger,grant0177Name]),/requires explicit migration admission/);
+  }
+});
