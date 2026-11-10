@@ -53,6 +53,7 @@ import { dispatchPinoriaSelfItemCommandTransport } from "./pinoria-self-item-com
 import { dispatchPinoriaSelfLoadoutTransport } from "./pinoria-self-loadout-transport";
 import { dispatchBoOpenStudioWalkin } from "./open-studio-walkin-transport";
 import { dispatchStagingCenterAffiliationFixture } from "./staging-center-affiliation-fixture-transport";
+import { dispatchSubscriptionSpecialtyGrantTransport } from "./subscription-specialty-grant-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -186,6 +187,8 @@ async function executeBoWithPrincipal(
       else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
       return {status,body:{data},requestId:context.requestId};
     }
+    const subscriptionSpecialty=await dispatchSubscriptionSpecialtyGrantTransport(env,actorContext,access,principal,request);
+    if(subscriptionSpecialty)return{status:subscriptionSpecialty.status,body:subscriptionSpecialty.body,requestId:context.requestId};
     const stagingFixture=await dispatchStagingCenterAffiliationFixture(env,actorContext,access,principal,request);
     if(stagingFixture)return{status:stagingFixture.status,body:stagingFixture.body,requestId:context.requestId};
     const walkin=await dispatchBoOpenStudioWalkin(env,access,principal,request);
