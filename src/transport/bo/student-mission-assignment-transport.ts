@@ -4,6 +4,7 @@ import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {StudentMissionAssignmentService} from '../../modules/learning-mission/application/student-mission-assignment-service';
 import {MissionHistoryReader,parseMissionHistoryQuery} from '../../platform/audit/mission-history-reader';
 import {listStudentMissionLinkedDiaries} from '../../modules/learning-mission/application/student-mission-linked-diary-reader';
+import {verifiedDiaryTeacherLegalName} from '../../modules/learning-mission/application/verified-diary-teacher-name';
 import {dispatchBoPathDiaryRead} from './path-diary-read-transport';
 import {StudentMissionAssignmentError} from '../../modules/learning-mission/domain/student-mission-assignment';
 import {DomainError} from '../../platform/errors/domain-error';
@@ -92,7 +93,14 @@ export async function dispatchStudentMissionAssignmentTransport(
      const detail=await dispatchBoPathDiaryRead(env,ctx,access,principal,{
       method:'GET',path:'learning/path-diaries/'+diaryId+'?centerId='+scopeCenter,
      });
-     return detail?.body.data??null;
+     const raw=detail?.body.data??null;
+     if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+     const diary=raw as Record<string,unknown>;
+     // PAP-1819: exact authorized Diary first, then vetted source registration.
+     // notes is already a canonical Diary property; no separate private read.
+     const teacherLegalFullName=typeof diary.registeredByUserId==='string'
+      ?await verifiedDiaryTeacherLegalName(env.DB,diary.registeredByUserId):null;
+     return {...diary,teacherLegalFullName};
     }catch(error){
      if(error instanceof DomainError&&(error.httpStatus===403||error.httpStatus===404))
       return null; // Hidden Diary rows do not count toward visible pagination.
