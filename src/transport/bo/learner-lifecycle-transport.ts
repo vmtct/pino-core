@@ -207,6 +207,22 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     }));
   }
   if(method==="POST"&&path==="subscriptions"){const studentProfileId=id<"student_profile">(body.studentProfileId),pathProgramId=id<"path_program">(body.pathProgramId);await required(await students.get(studentProfileId),"Student Profile");await authorize(access,principal,"membership.subscription.manage",{pathId:pathProgramId});const replay=await replayEvidence(request,body);return created(await subscriptions.createAndActivate(context,{...replay,studentProfileId,pathProgramId,serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
+  // PAP-1334 / PAP-1491 SPEC-UNLOCK: the explicit selected-Center BO
+  // Subscription detail transport is separate from legacy by-ID semantics.
+  // Core derives owning Center from the immutable Subscription, then applies
+  // active Center entitlement; non-owned/legacy-null identities fail closed.
+  const scopedSubscriptionDetail=/^subscriptions\/([0-9a-f-]{36})\/center-detail$/.exec(path);
+  if(method==="GET"&&scopedSubscriptionDetail){
+    if(!request.resource?.centerId)invalid("Selected Center is required for Subscription Detail");
+    const selectedCenterId=id<"center">(request.resource.centerId);
+    const subscriptionId=id<"subscription">(scopedSubscriptionDetail[1]!);
+    const subscription=await subscriptions.get(subscriptionId);
+    if(!subscription||subscription.centerId!==selectedCenterId)
+      throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
+    if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
+      await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId,pathId:subscription.pathProgramId});
+    return ok(subscription);
+  }
   const subscriptionMatch=/^subscriptions\/([0-9a-f-]{36})(?:\/(summary|activate|renew|supersede|cancel|neutralize|service-grants|pauses|enrollments|placement|projected-completion|renewal-grace))?$/.exec(path);
   if(subscriptionMatch){const subscriptionId=id<"subscription">(subscriptionMatch[1]!),subscription=await required(await subscriptions.get(subscriptionId),"Subscription"),action=subscriptionMatch[2]??"";await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
     if(method==="GET"&&(action===""||action==="summary"))return ok(action==="summary"?await subscriptions.summary(subscriptionId,string(body.localDate)):subscription);
