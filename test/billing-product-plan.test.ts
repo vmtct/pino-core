@@ -500,6 +500,14 @@ describe("PAP-1868 / PAP-1350 — Center-scoped Sale payer options",()=>{
     expect(await executeBoAccessAsPrincipal(env,request,manager))
       .toMatchObject({status:200,body:{data:[{id:parentId,displayName:"Billing Parent"}]}});
     expect((await executeBoAccessAsPrincipal(env,request,founder)).status).toBe(200);
+    // Real HTTP GET carries parameters in request.path, never relies on GET body.
+    const queryPath=`${path}?centerId=${centerId}&studentProfileId=${studentId}`;
+    const getQuery={method:"GET" as const,path:queryPath,resource:{centerId}};
+    expect(await executeBoAccessAsPrincipal(env,getQuery,manager))
+      .toMatchObject({status:200,body:{data:[{id:parentId,displayName:"Billing Parent"}]}});
+    expect((await executeBoAccessAsPrincipal(env,{...getQuery,path:queryPath+`&centerId=${centerId}`},manager)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(env,{...getQuery,path:queryPath+"&secret=1"},manager)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(env,{...getQuery,body:{centerId}},manager)).status).toBe(400);
     expect((await executeBoAccessAsPrincipal(env,request,noManage)).status).toBe(403);
     expect((await executeBoAccessAsPrincipal(env,{...request,body:{studentProfileId:studentId}},manager)).status).toBe(400);
     const otherCenter=createCanonicalId<"center">();

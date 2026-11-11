@@ -37,9 +37,21 @@ export async function dispatchBillingTransport(
     return ok(await service.listProductPlans());
   }
   // PAP-1868 / PAP-1350: narrow source-backed Parent chooser, not broad identity search.
-  if(method==="GET"&&path==="billing/sales/eligible-payers"){
-    const centerId=id<"center">(requiredString(body.centerId));
-    const studentId=id<"student_profile">(requiredString(body.studentProfileId));
+  if(method==="GET"&&path.split("?")[0]==="billing/sales/eligible-payers"){
+    // PAP-1868: actual Core BO GET forwards query in request.path, not request.body.
+    const query=new URLSearchParams(path.includes("?")?path.slice(path.indexOf("?")+1):"");
+    const allowed=["centerId","studentProfileId"];
+    if([...query.keys()].some(key=>!allowed.includes(key))
+      ||Object.keys(body).some(key=>!allowed.includes(key)))
+      invalid("Unexpected eligible-payer field");
+    const field=(key:"centerId"|"studentProfileId"):string=>{
+      const values=query.getAll(key);
+      if(values.length>1||(values.length===1&&body[key]!==undefined))
+        invalid("Ambiguous eligible-payer field");
+      return requiredString(values.length?values[0]:body[key]);
+    };
+    const centerId=id<"center">(field("centerId"));
+    const studentId=id<"student_profile">(field("studentProfileId"));
     if(request.resource?.centerId&&request.resource.centerId!==centerId)
       invalid("Sale eligible-payer selected Center mismatch");
     await access.authorize(principal,"billing.manage",{centerId});
