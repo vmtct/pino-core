@@ -1,4 +1,5 @@
 import { dispatchPinoriaSelfSetTransport } from "./pinoria-self-set-transport";
+import { stagingStarterDiagnostic } from "./pinoria-starter-error-diagnostic";
 import { createRequestContext } from "../../app/request-context";
 import { PublicBoViewsService } from "../../modules/bo-shared-views/application/public-view-service";
 import { publicViewModulePolicy } from "../../modules/bo-shared-views/domain/public-view-policy";
@@ -276,6 +277,13 @@ async function executeBoWithPrincipal(
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
     return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {
+    // PAP-1591 / Epic PAP-1097 PNR-WARD: a generic error wrapper obscured
+    // the exact first Starter G4 failure. Observe ONLY this Staging route;
+    // never expose underlying D1/identity details in the public response.
+    if (!(error instanceof DomainError)) {
+      const diagnostic = stagingStarterDiagnostic(env.APP_ENV, request.path, context.requestId, error);
+      if (diagnostic) console.error("PAP-1591 PINORIA_STARTER_UNHANDLED", diagnostic);
+    }
     const failure = error instanceof DomainError
       ? error
       : new DomainError({
