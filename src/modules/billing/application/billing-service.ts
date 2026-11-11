@@ -322,6 +322,29 @@ export class BillingService {
     return mapTransaction(row);
   }
 
+  /** PAP-1868 / PAP-1350 — Center-attested Sale picker. No contacts or global Parent search. */
+  async eligibleSalePayers(
+    centerId:CanonicalId<"center">,studentId:CanonicalId<"student_profile">,
+  ):Promise<Array<{id:CanonicalId<"parent_user">;displayName:string}>> {
+    await this.requireSaleCenterProof(centerId,studentId);
+    const active=await this.db.prepare("SELECT 1 ok FROM student_profiles WHERE id=? AND status='ACTIVE'")
+      .bind(studentId).first<{ok:number}>();
+    if(!active)throw new DomainError({code:ErrorCode.NotFound,message:"Active Student not found in selected Center",
+      category:"not_found",httpStatus:404});
+    const at=this.clock().toISOString();
+    const rows=(await this.db.prepare(`SELECT DISTINCT p.id,p.display_name
+      FROM guardian_relationships g
+      JOIN parent_users p ON p.id=g.parent_user_id AND p.status='ACTIVE'
+      JOIN student_center_affiliations a ON a.student_profile_id=g.student_id AND a.center_id=?
+      JOIN centers c ON c.id=a.center_id AND c.status='active'
+      WHERE g.student_id=? AND g.status='ACTIVE' AND g.effective_from<=?
+        AND (g.effective_until_exclusive IS NULL OR ?<g.effective_until_exclusive)
+      ORDER BY p.display_name COLLATE NOCASE,p.id LIMIT 40`)
+      .bind(centerId,studentId,at,at).all<{id:string;display_name:string|null}>()).results;
+    return rows.map(row=>({id:parseCanonicalId<"parent_user">(row.id),
+      displayName:row.display_name?.trim()||"—"}));
+  }
+
   /** PAP-1350 / PAP-1100: verify durable Center+Student provenance without Enrollment. */
   private async requireSaleCenterProof(centerId:CanonicalId<"center">,studentId:CanonicalId<"student_profile">):Promise<void> {
     const row=await this.db.prepare("SELECT 1 ok FROM centers c JOIN student_center_affiliations a ON a.center_id=c.id WHERE c.id=? AND c.status='active' AND a.student_profile_id=? LIMIT 1")
