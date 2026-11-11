@@ -38,6 +38,32 @@ export async function dispatchPinoriaAvatarDirectoryTransport(env: Env, context:
     const created=await new PinoriaSelfService(env.DB).createForPerson(context,personId,principal.userId,nickname);
     return {status:201,body:{data:created}};
   }
+
+  // PAP-1846 / PAP-1714 FSG5: strict selected-Center Nickname PATCH only.
+  const edit=/^pinoria\/avatars\/([0-9a-f-]{36})$/i.exec(path);
+  if(edit && request.method.toUpperCase()==="PATCH") {
+    if(!centerId)invalid("Selected Center is required for Avatar Edit");
+    await access.authorize(principal,"pinoria.self.nickname.manage",{centerId});
+    if(!request.body||typeof request.body!=="object"||Array.isArray(request.body))
+      invalid("Avatar Edit requires an object");
+    const body=request.body as Record<string,unknown>;
+    if(Object.keys(body).length!==2||!Object.hasOwn(body,"nickname")||!Object.hasOwn(body,"expectedSelfVersion")||
+      Object.keys(body).some(key=>key!=="nickname"&&key!=="expectedSelfVersion"))
+      invalid("Only nickname and expectedSelfVersion may be edited");
+    const version=body.expectedSelfVersion;
+    if(!Number.isSafeInteger(version)||Number(version)<1)invalid("Invalid expectedSelfVersion");
+    const nickname=body.nickname===null?null:normalizePinoriaSelfNickname(body.nickname);
+    let id:ReturnType<typeof parseCanonicalId<"pinoria_self">>;
+    try{id=parseCanonicalId<"pinoria_self">(edit[1]!);}catch{invalid("Invalid Avatar ID");}
+    // Verify identity, BO surface and edit permission again at the mutation boundary.
+    await authorize();
+    await access.authorize(principal,"pinoria.self.nickname.manage",{centerId});
+    const updated=await new PinoriaSelfService(env.DB).updateNicknameInCenter(context,id,{
+      centerId,expectedSelfVersion:Number(version),nickname,actorUserId:principal.userId
+    });
+    return {status:200,body:{data:updated}};
+  }
+
   if (path !== "pinoria/avatars" || request.method.toUpperCase() !== "GET") {
     throw new DomainError({ code: ErrorCode.NotFound, message: "Avatar directory operation not found", category: "not_found", httpStatus: 404 });
   }
