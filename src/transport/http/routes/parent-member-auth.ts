@@ -13,6 +13,9 @@ import { MemberPrincipalResolver } from "../../member/member-principal";
 import { boundedObjectBody, exactKeys } from "../bounded-json-body";
 
 const CHALLENGE_PATH = "/v1/parent-auth/challenges";
+// Piner routes are NOT connected to the public Core router or default member transport.
+// Only a future guarded member-service binding can supply pinerOtpEnabled + scoped auth.
+const PINER_CHALLENGE_PATH = "/v1/piner-auth/challenges";
 const PIN_LOGIN_PATH = "/v1/parent-auth/pin/login";
 const PIN_CHANGE_PATH = "/v1/parent-auth/pin/change";
 const SESSION_PATH = "/v1/member/session";
@@ -28,6 +31,8 @@ export interface ParentMemberAuthDependencies {
   parents: ParentUserService;
   students: ParentStudentAccessService;
   clock: () => Date;
+  /** Explicit internal member-boundary opt-in; never set on the public Core router. */
+  pinerOtpEnabled?: true;
 }
 
 export async function parentMemberAuth(
@@ -38,12 +43,16 @@ export async function parentMemberAuth(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const verifyMatch = /^\/v1\/parent-auth\/challenges\/([0-9a-f-]{36})\/verify$/.exec(url.pathname);
+  const pinerVerifyMatch = new RegExp("^/v1/piner-auth/challenges/([0-9a-f-]{36})/verify$").exec(url.pathname);
+  const isPinerOtp = url.pathname === PINER_CHALLENGE_PATH || Boolean(pinerVerifyMatch);
   const studentMatch = /^\/v1\/member\/students\/([0-9a-f-]{36})$/.exec(url.pathname);
-  const matched = url.pathname === CHALLENGE_PATH || Boolean(verifyMatch)
+  const matched = url.pathname === CHALLENGE_PATH || Boolean(verifyMatch) || isPinerOtp
     || url.pathname === PIN_LOGIN_PATH || url.pathname === PIN_CHANGE_PATH
     || url.pathname === SESSION_PATH || url.pathname === LOGOUT_PATH
     || url.pathname === STUDENTS_PATH || Boolean(studentMatch);
   if (!matched) return null;
+  // No opt-in exists in defaultDependencies: public requests MUST remain 404.
+  if (isPinerOtp && (dependencies?.pinerOtpEnabled !== true || !dependencies.auth.usesPinerOtpPolicy())) return null;
 
   if (!dependencies && (url.pathname === CHALLENGE_PATH || verifyMatch)) {
     return json({ error: { code: ErrorCode.ParentOtpLoginRetired, message: "Parent OTP login is no longer available" } }, 410);
@@ -73,7 +82,7 @@ export async function parentMemberAuth(
     return json({ data: { authState: "AUTHENTICATED", token: result.token, tokenType: "Bearer", expiresAt: result.expiresAt } });
   }
 
-  if (url.pathname === CHALLENGE_PATH && request.method === "POST") {
+  if ((url.pathname === CHALLENGE_PATH || url.pathname === PINER_CHALLENGE_PATH) && request.method === "POST") {
     if (env.APP_ENV !== "development" && services.auth.usesDevelopmentOnlyDelivery()) deliveryUnavailable();
     const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
     exactKeys(body, ["identifierType", "identifierValue"]);
@@ -93,10 +102,10 @@ export async function parentMemberAuth(
     }
   }
 
-  if (verifyMatch && request.method === "POST") {
+  if ((verifyMatch || pinerVerifyMatch) && request.method === "POST") {
     const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
     exactKeys(body, ["otp"]);
-    const challengeId = canonicalId<"parent_auth_challenge">(verifyMatch[1]!);
+    const challengeId = canonicalId<"parent_auth_challenge">((verifyMatch ?? pinerVerifyMatch)![1]!);
     try {
       const result = await services.auth.verifyParentAuthChallenge(context, {
         challengeId,
