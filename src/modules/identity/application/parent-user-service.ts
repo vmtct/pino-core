@@ -128,6 +128,31 @@ export class ParentUserService{
   async retireContact(context:RequestContext,id:ParentContactIdentifierId):Promise<ParentContactIdentifier>{const current=await this.getContact(id);if(!current)identityNotFound("Parent Contact Identifier");if(current.retiredAt)return current;const at=this.clock().toISOString();await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE parent_contact_identifiers SET retired_at=?,is_primary=0 WHERE id=? AND retired_at IS NULL`).bind(at,id),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_contact_identifier_retired","parent_contact_identifier",id,{parentUserId:current.parentUserId},at))]);return(await this.getContact(id))!;}
   async findByContact(identifierType:ParentContactIdentifierType,value:string):Promise<ParentUser|null>{const normalized=normalizeParentContact(identifierType,value),row=await this.db.prepare(`SELECT p.* FROM parent_users p JOIN parent_contact_identifiers i ON i.parent_user_id=p.id WHERE i.identifier_type=? AND i.normalized_value=? AND i.retired_at IS NULL`).bind(identifierType,normalized).first<ParentRow>();return row?mapParent(row):null;}
   async searchActive(query:string,limit=20):Promise<ParentSearchResult[]>{const term=query.trim().toLowerCase().slice(0,100),phoneAlias=/^0\d+$/.test(term)?`+84${term.slice(1)}`:term,like=`%${term}%`,phoneLike=`%${phoneAlias}%`;const rows=await this.db.prepare(`SELECT DISTINCT p.* FROM parent_users p LEFT JOIN parent_contact_identifiers i ON i.parent_user_id=p.id AND i.retired_at IS NULL WHERE p.status='ACTIVE' AND (?='' OR lower(coalesce(p.display_name,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ?) ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ?`).bind(term,like,like,phoneLike,Math.max(1,Math.min(25,limit))).all<ParentRow>();return Promise.all(rows.results.map(async row=>({parent:mapParent(row),contacts:(await this.listContacts(parseCanonicalId<"parent_user">(row.id))).filter(contact=>contact.retiredAt===null)})));}
+  /** PAP-1844: Center-authorized Student Intake picker; never return out-of-Center Parent identities. */
+  async searchActiveInCenter(query:string,centerId:CanonicalId<"center">,now:string,limit=20):Promise<ParentSearchResult[]> {
+    const term=query.trim().toLowerCase().slice(0,100);
+    const phoneAlias=/^0\d+$/.test(term)?`+84${term.slice(1)}`:term;
+    const like=`%${term}%`,phoneLike=`%${phoneAlias}%`;
+    const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now));
+    const rows=await this.db.prepare(`
+      SELECT DISTINCT p.* FROM parent_users p
+      LEFT JOIN parent_contact_identifiers i ON i.parent_user_id=p.id AND i.retired_at IS NULL
+      WHERE p.status='ACTIVE'
+        AND (?='' OR lower(coalesce(p.display_name,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ?)
+        AND (EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers c ON c.id=pa.center_id AND c.status='active'
+          WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id=?)
+          OR EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+            WHERE gr.parent_user_id=p.id AND gr.status='ACTIVE' AND gr.effective_from<=?
+              AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)
+              AND (EXISTS (SELECT 1 FROM student_center_affiliations sa WHERE sa.student_profile_id=sp.id AND sa.center_id=?)
+                OR EXISTS (SELECT 1 FROM subscriptions su JOIN enrollments en ON en.subscription_id=su.id
+                  JOIN running_classes rc ON rc.id=en.running_class_id
+                  WHERE su.student_profile_id=sp.id AND su.lifecycle='ACTIVE' AND en.effective_from_local_date<=?
+                    AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id=?))))
+      ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ?
+    `).bind(term,like,like,phoneLike,centerId,now,now,centerId,date,date,centerId,Math.max(1,Math.min(25,limit))).all<ParentRow>();
+    return Promise.all(rows.results.map(async row=>({parent:mapParent(row),contacts:(await this.listContacts(parseCanonicalId<"parent_user">(row.id))).filter(contact=>contact.retiredAt===null)})));
+  }
   async listContacts(parentUserId:ParentUserId):Promise<ParentContactIdentifier[]>{const rows=await this.db.prepare(`SELECT * FROM parent_contact_identifiers WHERE parent_user_id=? ORDER BY created_at,id`).bind(parentUserId).all<ContactRow>();return rows.results.map(mapContact);}
   private contactInsertStatements(context:RequestContext,parentUserId:ParentUserId,input:ParentContactInput,at:string):{id:ParentContactIdentifierId;statements:D1PreparedStatement[]}{const id=createCanonicalId<"parent_contact_identifier">(),normalized=normalizeParentContact(input.identifierType,input.value),verifiedAt=input.verified?at:null,statement=this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,?,?,?,NULL)`).bind(id,parentUserId,input.identifierType,normalized,input.isPrimary?1:0,verifiedAt,at),audit=new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_contact_identifier_added","parent_contact_identifier",id,{parentUserId,identifierType:input.identifierType,isPrimary:Boolean(input.isPrimary)},at));return{id,statements:[statement,audit]};}
   private async getContact(id:ParentContactIdentifierId):Promise<ParentContactIdentifier|null>{const row=await this.db.prepare(`SELECT * FROM parent_contact_identifiers WHERE id=?`).bind(id).first<ContactRow>();return row?mapContact(row):null;}
