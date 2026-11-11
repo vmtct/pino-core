@@ -12,6 +12,22 @@ permissions:
 # Preserve the mandatory 'CI / validate' status and the workflow_run
 # success signal consumed by guarded Core Staging CD.
 jobs:
+  fast-feedback:
+    name: Fast feedback (lint, typecheck, reviewer boundary)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Keep the generated Cloudflare.Env types available to all checks.
+      - run: npm run types
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run verify:reviewer-adapters
+
   core-gates:
     name: Core governance, migrations and typecheck
     runs-on: ubuntu-latest
@@ -70,15 +86,17 @@ jobs:
   validate:
     name: validate
     if: always()
-    needs: [core-gates, core-vitest]
+    needs: [fast-feedback, core-gates, core-vitest]
     runs-on: ubuntu-latest
     steps:
       - name: Exact-HEAD fail-closed full validation admission
         env:
+          FAST_RESULT: ${{ needs.fast-feedback.result }}
           GATES_RESULT: ${{ needs.core-gates.result }}
           TESTS_RESULT: ${{ needs.core-vitest.result }}
         run: |
           set -euo pipefail
+          test "$FAST_RESULT" = "success"
           test "$GATES_RESULT" = "success"
           test "$TESTS_RESULT" = "success"
           echo "PAP-1860 PLT-CI-ACCEL: all original gates and four Vitest partitions passed."

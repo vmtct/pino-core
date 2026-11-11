@@ -15,6 +15,19 @@ test("derives the complete non-Vitest gates from the canonical verify script", (
   assert.ok(!gates.endsWith("npm test"));
 });
 
+test("PAP-1864 fast feedback is required by fail-closed full validate", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const fast = workflow.split("  fast-feedback:")[1]?.split("  core-gates:")[0];
+  assert.ok(fast, "fast-feedback job missing");
+  for (const check of ["npm ci", "npm run types", "npm run lint", "npm run typecheck", "npm run verify:reviewer-adapters"]) {
+    assert.ok(fast.includes(check), `missing fast check: ${check}`);
+  }
+  assert.ok(!fast.includes("npm test"), "fast lane must not replace the full Vitest gate");
+  assert.match(workflow, /needs: \[fast-feedback, core-gates, core-vitest\]/);
+  assert.match(workflow, /FAST_RESULT: \$\{\{ needs\.fast-feedback\.result \}\}/);
+  assert.match(workflow, /test "\$FAST_RESULT" = "success"/);
+});
+
 test("rejects changed or duplicated npm test sentinel", () => {
   assert.throws(() => extractCoreVerificationGates("npm run lint"), /Fail-closed/);
   assert.throws(() => extractCoreVerificationGates("npm test && npm run lint && npm test"), /Fail-closed/);
