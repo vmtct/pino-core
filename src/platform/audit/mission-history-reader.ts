@@ -21,11 +21,20 @@ const ACTION: Readonly<Record<string, string>> = {
   "learning.student_mission_updated": "Cập nhật giao nhiệm vụ",
   "learning.student_mission_cancelled": "Hủy giao nhiệm vụ",
 };
-const BY_SUBJECT: Record<MissionHistorySubject, readonly string[]> = {
+// PAP-1816 / Epic PAP-1676: C1 Complete/Reopen also write audit_events for
+// the Assignment subject. Validate their Center proof, but reserve rendering
+// those events for the independent C1 Completion History reader.
+const ASSIGNMENT_ACTIONS = [
+  "learning.student_mission_assigned", "learning.student_mission_updated", "learning.student_mission_cancelled",
+] as const;
+const C1_ACTIONS = ["learning.student_mission_complete", "learning.student_mission_reopen"] as const;
+const VISIBLE_BY_SUBJECT: Record<MissionHistorySubject, readonly string[]> = {
   learning_mission: ["learning.mission_created", "learning.mission_updated"],
-  student_mission_assignment: [
-    "learning.student_mission_assigned", "learning.student_mission_updated", "learning.student_mission_cancelled",
-  ],
+  student_mission_assignment: ASSIGNMENT_ACTIONS,
+};
+const BY_SUBJECT: Record<MissionHistorySubject, readonly string[]> = {
+  learning_mission: VISIBLE_BY_SUBJECT.learning_mission,
+  student_mission_assignment: [...ASSIGNMENT_ACTIONS, ...C1_ACTIONS],
 };
 const error = (status: 400 | 409 | 500, message: string): never => {
   throw new DomainError({
@@ -67,10 +76,13 @@ export class MissionHistoryReader {
         "SELECT 1 AS invalid FROM audit_events WHERE subject_type=? AND subject_id=? AND environment=? AND (" +
         " action NOT IN (" + allowed + ") OR COALESCE((" +
         " (action='learning.student_mission_assigned' AND json_type(payload_json,'$.centerId')='text' AND json_extract(payload_json,'$.centerId')=?) OR " +
+        // C1 events share this audit subject but remain in a separate timeline.
+        // Verify the exact root Center; do not accept a missing or foreign one.
+        " (action IN ('learning.student_mission_complete','learning.student_mission_reopen') AND json_type(payload_json,'$.centerId')='text' AND json_extract(payload_json,'$.centerId')=?) OR " +
         " (action IN ('learning.student_mission_updated','learning.student_mission_cancelled') AND json_type(payload_json,'$.before.centerId')='text' AND json_extract(payload_json,'$.before.centerId')=? " +
         " AND (json_type(payload_json,'$.centerId') IS NULL OR (json_type(payload_json,'$.centerId')='text' AND json_extract(payload_json,'$.centerId')=?)))" +
         "),0)=0) LIMIT 1"
-      ).bind(input.subject, input.id, this.environment, ...known, centerId, centerId, centerId).first();
+      ).bind(input.subject, input.id, this.environment, ...known, centerId, centerId, centerId, centerId).first();
       if (invalid) error(409, "Historical Center provenance cannot be verified");
     } else {
       const invalid = await this.db.prepare(
@@ -78,12 +90,16 @@ export class MissionHistoryReader {
       ).bind(input.subject, input.id, this.environment, ...known).first();
       if (invalid) error(409, "Unrecognized Mission history event");
     }
+    const visible = VISIBLE_BY_SUBJECT[input.subject];
+    const visiblePlaceholders = visible.map(() => "?").join(",");
     const page = await this.db.prepare(
       "SELECT id,occurred_at,action,outcome FROM audit_events " +
       "WHERE subject_type=? AND subject_id=? AND environment=? " +
+      // Keep C1 events in the separately authorized C1 Completion History.
+      "AND action IN (" + visiblePlaceholders + ") " +
       "AND (? IS NULL OR occurred_at<? OR (occurred_at=? AND id<?)) " +
       "ORDER BY occurred_at DESC,id DESC LIMIT ?"
-    ).bind(input.subject, input.id, this.environment,
+    ).bind(input.subject, input.id, this.environment, ...visible,
       position?.at ?? null, position?.at ?? null, position?.at ?? null, position?.id ?? null,
       input.limit + 1).all<AuditRow>();
     const rows = page.results.slice(0, input.limit), last = rows.at(-1);
