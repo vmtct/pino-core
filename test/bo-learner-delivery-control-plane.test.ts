@@ -319,6 +319,13 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     expect(directory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
     const inferredDirectory=await call(manager,{method:"GET",path:"learners",body:{query:"center scoped learner",limit:10}});
     expect(inferredDirectory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
+    const schoolEnrollments=await call(manager,{method:"GET",path:"school/enrollments",body:{limit:100}});
+    expect(schoolEnrollments.status).toBe(200);
+    const scopedEnrollmentItems=data<{items:Array<{id:string;subscriptionId:string;runningClassId:string}>;nextCursor:null}>(schoolEnrollments);
+    expect(scopedEnrollmentItems.items).toEqual(expect.arrayContaining([expect.objectContaining({id:enrollmentA,subscriptionId:subscriptionA,runningClassId:classA})]));
+    expect(scopedEnrollmentItems.items.map(item=>item.id)).not.toContain(enrollmentB);
+    expect((await call(manager,{method:"GET",path:"school/enrollments",resource:{centerId:centerB},body:{limit:10}})).status).toBe(403);
+    expect((await call(manager,{method:"GET",path:"school/enrollments",body:{limit:101}})).status).toBe(400);
     const openStudioDirectory=await call(openStudioManager,{method:"GET",path:"open-studio/learners",resource:{centerId:centerA},body:{query:"center scoped learner",limit:10}});
     expect(openStudioDirectory).toMatchObject({status:200,body:{data:[{id:studentId,activeSubscriptions:1,activePaths:[{id:pathA}]}]}});
     expect((await call(openStudioManager,{method:"GET",path:"open-studio/learners",resource:{centerId:centerB},body:{query:"center scoped learner",limit:10}})).status).toBe(403);

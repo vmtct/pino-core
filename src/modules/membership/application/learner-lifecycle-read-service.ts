@@ -151,6 +151,56 @@ export class LearnerLifecycleReadService {
     return rows.map((row) => this.directoryItem(row, houses.has(row.id), paths.get(row.id) ?? []));
   }
 
+  /** PAP-1116: BO Enrollment directory strictly filtered by authorized Centers. */
+  async schoolEnrollmentsDirectory(input:{
+    centerIds:readonly CanonicalId<"center">[]|null;
+    limit?:number;beforeCreatedAt?:string;beforeEnrollmentId?:CanonicalId<"enrollment">;
+  }):Promise<{items:Array<{
+    id:CanonicalId<"enrollment">;subscriptionId:CanonicalId<"subscription">;
+    runningClassId:CanonicalId<"running_class">;studentDisplayName:string;
+    runningClassName:string;pathDisplayName:string;
+    effectiveFromLocalDate:string;effectiveUntilExclusiveLocalDate:string|null;
+    plannedEntryLocalTime:string|null;plannedDurationMinutes:number|null;
+  }>;nextCursor:{createdAt:string;id:CanonicalId<"enrollment">}|null}>{
+    const limit=input.limit??100,beforeCreatedAt=input.beforeCreatedAt??null,beforeEnrollmentId=input.beforeEnrollmentId??null;
+    if(!Number.isSafeInteger(limit)||limit<1||limit>100||
+      (beforeCreatedAt===null)!==(beforeEnrollmentId===null)||
+      (beforeCreatedAt!==null&&(!/^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/.test(beforeCreatedAt)||beforeCreatedAt.length>40)))
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid School Enrollment cursor",category:"validation",httpStatus:400});
+    const centerIds=input.centerIds;
+    const centerWhere=centerIds===null?"1=1":centerIds.length?
+      `rc.center_id IN (${centerIds.map(()=>"?").join(",")})`:"0=1";
+    const rows=(await this.db.prepare(`SELECT e.id,s.id subscriptionId,rc.id runningClassId,
+      sp.display_name studentDisplayName,rc.operational_name runningClassName,p.display_name pathDisplayName,
+      e.effective_from_local_date effectiveFromLocalDate,e.effective_until_exclusive_local_date effectiveUntilExclusiveLocalDate,
+      e.planned_entry_local_time plannedEntryLocalTime,e.planned_duration_minutes plannedDurationMinutes,e.created_at createdAt
+      FROM enrollments e JOIN subscriptions s ON s.id=e.subscription_id
+      JOIN student_profiles sp ON sp.id=s.student_profile_id
+      JOIN running_classes rc ON rc.id=e.running_class_id
+      JOIN path_programs p ON p.id=s.path_program_id
+      WHERE ${centerWhere} AND (? IS NULL OR e.created_at<? OR (e.created_at=? AND e.id<?))
+      ORDER BY e.created_at DESC,e.id DESC LIMIT ?`)
+      .bind(...(centerIds??[]),beforeCreatedAt,beforeCreatedAt,beforeCreatedAt,beforeEnrollmentId,limit+1)
+      .all<{
+        id:string;subscriptionId:string;runningClassId:string;studentDisplayName:string;
+        runningClassName:string;pathDisplayName:string;effectiveFromLocalDate:string;
+        effectiveUntilExclusiveLocalDate:string|null;plannedEntryLocalTime:string|null;
+        plannedDurationMinutes:number|null;createdAt:string;
+      }>()).results;
+    const selected=rows.slice(0,limit);
+    return {items:selected.map(row=>({
+      id:parseCanonicalId<"enrollment">(row.id),
+      subscriptionId:parseCanonicalId<"subscription">(row.subscriptionId),
+      runningClassId:parseCanonicalId<"running_class">(row.runningClassId),
+      studentDisplayName:row.studentDisplayName,runningClassName:row.runningClassName,pathDisplayName:row.pathDisplayName,
+      effectiveFromLocalDate:row.effectiveFromLocalDate,effectiveUntilExclusiveLocalDate:row.effectiveUntilExclusiveLocalDate,
+      plannedEntryLocalTime:row.plannedEntryLocalTime,plannedDurationMinutes:row.plannedDurationMinutes
+    })),nextCursor:rows.length>limit&&selected.length?{
+      createdAt:selected[selected.length-1]!.createdAt,
+      id:parseCanonicalId<"enrollment">(selected[selected.length-1]!.id)
+    }:null};
+  }
+
   async subscriptionsDirectory(input:{
     query?:string;lifecycle?:string;pathProgramId?:CanonicalId<"path_program">;limit?:number;
     beforeCreatedAt?:string;beforeSubscriptionId?:CanonicalId<"subscription">;centerIds?:readonly CanonicalId<"center">[]|null;
