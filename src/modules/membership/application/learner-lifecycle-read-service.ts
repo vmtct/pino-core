@@ -154,6 +154,9 @@ export class LearnerLifecycleReadService {
   async subscriptionsDirectory(input:{
     query?:string;lifecycle?:string;pathProgramId?:CanonicalId<"path_program">;limit?:number;
     beforeCreatedAt?:string;beforeSubscriptionId?:CanonicalId<"subscription">;centerIds?:readonly CanonicalId<"center">[]|null;
+    // PAP-1334: strict immutable subscription owner, distinct from legacy
+    // student-affiliation/Enrollment Center projection used by old readers.
+    owningCenterId?:CanonicalId<"center">;
   }={}):Promise<SubscriptionDirectoryPage>{
     const query=(input.query??"").trim().toLowerCase(),lifecycle=input.lifecycle??"",limit=Math.min(Math.max(input.limit??50,1),100),
       pathProgramId=input.pathProgramId??null,beforeCreatedAt=input.beforeCreatedAt??null,beforeSubscriptionId=input.beforeSubscriptionId??null;
@@ -166,6 +169,12 @@ export class LearnerLifecycleReadService {
     const centerClause=centerScope.sql;
     filters.push(centerClause);
     filterParams.push(...centerScope.bindings);
+    // PAP-1334: AND persisted ownership, never infer that a legacy NULL
+    // subscription is owned just because its Student is affiliated/placed.
+    if(input.owningCenterId){
+      filters.push("s.center_id=?");
+      filterParams.push(input.owningCenterId);
+    }
     const filterWhere=filters.join(" AND "),cursorClause="(? IS NULL OR s.created_at<? OR (s.created_at=? AND s.id<?))";
     const totalRow=await this.db.prepare(`SELECT count(*) total FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id WHERE ${filterWhere}`)
       .bind(...filterParams).first<{total:number}>();
