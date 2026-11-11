@@ -19,6 +19,18 @@ export interface DefinitionRead {
   createdAt:string;updatedAt:string;createdByUserId:string;updatedByUserId:string;
 }
 const projection="id,display_name,attribute_key,entity_type,value_type,scope,center_id,status,required,visibility_json,options_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id";
+/** PAP-1840 / Epic PAP-1665 PLT-ATTR FSG3: only these exact table columns can order SQL. */
+export const DEFINITION_SORT_COLUMNS={
+  createdAt:"created_at",updatedAt:"updated_at",displayName:"display_name",
+  attributeKey:"attribute_key",entityType:"entity_type",valueType:"value_type",
+  scope:"scope",center:"center_id",lifecycleState:"status",
+  required:"required",revision:"version"
+} as const;
+export type DefinitionSortKey=keyof typeof DEFINITION_SORT_COLUMNS;
+export interface DefinitionListQuery {
+  search?:string;sort?:DefinitionSortKey;order?:"asc"|"desc";
+  entityType?:string;status?:string;scope?:"GLOBAL"|"CENTER";centerId?:string;
+}
 function fail(code:string,status:400|403|404|409|422):never {
   const errorCode=status===404?ErrorCode.NotFound:status===403?ErrorCode.AccessPermissionDenied:
     status===409?ErrorCode.Conflict:ErrorCode.InvalidInput;
@@ -41,12 +53,54 @@ export class AttributeDefinitionService {
     if(!row)fail("ATTRIBUTE_DEFINITION_NOT_FOUND",404);
     return read(row);
   }
-  async list(limit=50,offset=0):Promise<{items:DefinitionRead[];limit:number;offset:number}> {
+  /** PAP-1840: Founder-only FSG3 bounded server query. No arbitrary SQL from query strings. */
+  async list(limit=50,offset=0,query:DefinitionListQuery={}):Promise<{
+    items:DefinitionRead[];limit:number;offset:number;total:number;
+  }> {
     if(!Number.isSafeInteger(limit)||limit<1||limit>50||!Number.isSafeInteger(offset)||offset<0||offset>10000)
       fail("ATTRIBUTE_PAGE_INVALID",400);
-    const rows=await this.db.prepare("SELECT "+projection+" FROM attribute_definitions ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?")
-      .bind(limit,offset).all<DefinitionRow>();
-    return {items:rows.results.map(read),limit,offset};
+    const sort=DEFINITION_SORT_COLUMNS[query.sort??"createdAt"];
+    if(!sort||(query.order!==undefined&&query.order!=="asc"&&query.order!=="desc"))
+      fail("ATTRIBUTE_SORT_INVALID",400);
+    const clauses:string[]=[];
+    const bindings:string[]=[];
+    if(query.search!==undefined) {
+      if(typeof query.search!=="string"||query.search!==query.search.trim()||
+         query.search.length<1||query.search.length>120||[...query.search].some(char=>{const code=char.codePointAt(0)??0;return code<32||code===127;}))
+        fail("ATTRIBUTE_SEARCH_INVALID",400);
+      // instr() treats %, _, backslash and quotes literally; bound values cannot change SQL.
+      clauses.push("(instr(lower(display_name),lower(?))>0 OR instr(lower(attribute_key),lower(?))>0)");
+      bindings.push(query.search,query.search);
+    }
+    if(query.entityType!==undefined){
+      if(!["Student","Parent","Center","Staff","Subscription","Mission"].includes(query.entityType))
+        fail("ATTRIBUTE_ENTITY_TYPE_INVALID",400);
+      clauses.push("entity_type=?");bindings.push(query.entityType);
+    }
+    if(query.status!==undefined){
+      if(!["DRAFT","PILOT","ACTIVE","DEPRECATED","ARCHIVED"].includes(query.status))
+        fail("ATTRIBUTE_STATUS_INVALID",400);
+      clauses.push("status=?");bindings.push(query.status);
+    }
+    if(query.scope!==undefined){
+      if(query.scope!=="GLOBAL"&&query.scope!=="CENTER")fail("ATTRIBUTE_SCOPE_INVALID",400);
+      clauses.push("scope=?");bindings.push(query.scope);
+    }
+    if(query.centerId!==undefined){
+      // A Center picker includes GLOBAL definitions plus definitions owned by that Center.
+      const center=await this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'")
+        .bind(query.centerId).first<{id:string}>();
+      if(!center)fail("ATTRIBUTE_CENTER_NOT_FOUND_OR_INACTIVE",404);
+      clauses.push("(scope='GLOBAL' OR center_id=?)");bindings.push(query.centerId);
+    }
+    const where=clauses.length?" WHERE "+clauses.join(" AND "):"";
+    const counted=await this.db.prepare("SELECT COUNT(*) AS total FROM attribute_definitions"+where)
+      .bind(...bindings).first<{total:number}>();
+    const direction=(query.order??"desc")==="asc"?"ASC":"DESC";
+    const rows=await this.db.prepare("SELECT "+projection+" FROM attribute_definitions"+where+
+      " ORDER BY "+sort+" "+direction+",id "+direction+" LIMIT ? OFFSET ?")
+      .bind(...bindings,limit,offset).all<DefinitionRow>();
+    return {items:rows.results.map(read),limit,offset,total:counted?.total??0};
   }
   private async replay(actorId:string,proof:CommandReplayEvidence):Promise<DefinitionRead|null> {
     const row=await this.db.prepare(
