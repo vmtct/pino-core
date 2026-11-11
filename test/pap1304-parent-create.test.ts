@@ -54,8 +54,8 @@ describe("PAP-1304 — BO standalone Parent Create", () => {
       linkedStudentCount:0,centers:["PAP1725 Test Center"],
     });
     const otherCenter=createCanonicalId<"center">();
-    expect((await directory.directory({centerIds:[otherCenter],now:"2026-11-09T00:00:00.000Z"}))
-      .items.some(row=>row.id===result.parentUserId)).toBe(false);
+    await expect(directory.directory({centerIds:[otherCenter],now:"2026-11-09T00:00:00.000Z"}))
+      .rejects.toMatchObject({code:ErrorCode.NotFound,httpStatus:404});
     const scopedDetail=await new ParentDetailReadService(db).detail({
       parentId:result.parentUserId,centerIds:[center],auditAuthorized:true,now:"2026-11-09T00:00:00.000Z",
     });

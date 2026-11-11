@@ -1,3 +1,5 @@
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 
 export interface ParentDirectoryItem {
@@ -54,6 +56,21 @@ export class ParentDirectoryReadService {
       throw new Error("Invalid bounded Parent Directory page");
     }
     const centerIds = input.centerIds ?? null;
+    // PAP-1752 / Epic PAP-1384 SCH-PARENTS-GUARDIANS:
+    // A globally entitled Founder may query any real Center, but an unknown
+    // single selected Center must not receive a falsely attested scope receipt.
+    // Authorization is checked by the BO transport before this data read.
+    if (centerIds?.length === 1) {
+      const activeCenter = await this.db.prepare(
+        "SELECT id FROM centers WHERE id=? AND status='active' LIMIT 1"
+      ).bind(centerIds[0]).first<{ id: string }>();
+      if (!activeCenter) throw new DomainError({
+        code: ErrorCode.NotFound,
+        message: "Selected active Center was not found",
+        category: "not_found",
+        httpStatus: 404,
+      });
+    }
     const now = input.now ?? new Date().toISOString();
     const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
     // Mirror the canonical Learner visibility rule: administrative Center affiliation
