@@ -42,7 +42,11 @@ jobs:
       - name: Assert exact canonical verify partition
         run: node --test scripts/run-ci-core-gates.node-test.mjs
       - name: Run all original verification gates (excluding only final sharded Vitest)
-        run: node scripts/run-ci-core-gates.mjs
+        run: |
+          set -euo pipefail
+          gates="$(node scripts/run-ci-core-gates.mjs)"
+          test -n "$gates"
+          bash -euo pipefail -c "$gates"
 
   core-vitest:
     name: Core Vitest shard ${{ matrix.shard }}/4
