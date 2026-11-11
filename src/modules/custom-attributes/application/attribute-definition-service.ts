@@ -53,6 +53,31 @@ export class AttributeDefinitionService {
     if(!row)fail("ATTRIBUTE_DEFINITION_NOT_FOUND",404);
     return read(row);
   }
+  /** PAP-1873 / PLT-ATTR FSG4: immutable Definition history only, never Value events.
+   * No JSON payload, actor UUID, replay fingerprint, or unaudited legal name leaves Core.
+   */
+  async history(definitionId:string,limit=20,offset=0):Promise<{
+    items:{action:string;revision:number;occurredAt:string;actorName:null}[];
+    total:number;limit:number;offset:number;
+  }> {
+    if(!Number.isSafeInteger(limit)||limit<1||limit>50||
+       !Number.isSafeInteger(offset)||offset<0||offset>10000)
+      fail("ATTRIBUTE_HISTORY_PAGE_INVALID",400);
+    await this.get(definitionId); // Definitively distinguish unknown Definition from empty history.
+    const where="definition_id=? AND entity_value_id IS NULL AND action IN ('DEFINITION_CREATED','DEFINITION_UPDATED','DEFINITION_LIFECYCLE')";
+    const counted=await this.db.prepare("SELECT COUNT(*) AS total FROM attribute_audit_events WHERE "+where)
+      .bind(definitionId).first<{total:number}>();
+    const rows=await this.db.prepare(
+      "SELECT action,resulting_version,occurred_at FROM attribute_audit_events WHERE "+where+
+      " ORDER BY occurred_at DESC,id DESC LIMIT ? OFFSET ?"
+    ).bind(definitionId,limit,offset)
+      .all<{action:string;resulting_version:number;occurred_at:string}>();
+    return {items:rows.results.map(row=>({
+      action:row.action,revision:row.resulting_version,occurredAt:row.occurred_at,
+      // No verified legal-name source in this contract: an honest null is rendered '—'.
+      actorName:null
+    })),total:counted?.total??0,limit,offset};
+  }
   /** PAP-1840: Founder-only FSG3 bounded server query. No arbitrary SQL from query strings. */
   async list(limit=50,offset=0,query:DefinitionListQuery={}):Promise<{
     items:DefinitionRead[];limit:number;offset:number;total:number;

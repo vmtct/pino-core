@@ -95,9 +95,20 @@ export async function dispatchFounderAttributeDefinitions(
     }
     reject("ATTRIBUTE_METHOD_NOT_ALLOWED",405);
   }
-  const id=path.slice("custom-attributes/definitions/".length);
+  const detail=path.slice("custom-attributes/definitions/".length);
+  const history=detail.endsWith("/history");
+  const id=history?detail.slice(0,-"/history".length):detail;
   if(!isCanonicalId(id))reject("ATTRIBUTE_DEFINITION_NOT_FOUND",404);
   if(method!=="GET")reject("ATTRIBUTE_METHOD_NOT_ALLOWED",405);
+  if(history){
+    // PAP-1873: exact bounded GET-only history; fail closed on every unknown or duplicate key.
+    for(const key of url.searchParams.keys())
+      if(!["limit","offset"].includes(key)||url.searchParams.getAll(key).length!==1)
+        reject("ATTRIBUTE_HISTORY_QUERY_INVALID",400);
+    return {status:200,body:{data:await service.history(id,
+      page(url.searchParams,"limit",20),page(url.searchParams,"offset",0))},
+      requestId:context.requestId};
+  }
   if(url.search)reject("ATTRIBUTE_FILTER_NOT_SUPPORTED",400);
   return {status:200,body:{data:await service.get(id)},requestId:context.requestId};
 }
