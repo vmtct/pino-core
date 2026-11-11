@@ -195,7 +195,7 @@ it("does not leak legacy Character or invented slot data", async () => {
     const name = "Privacy " + createCanonicalId(), p = await person();
     await staff(name, p); await self(p);
     const page = data(await call(founder, { q: name }));
-    expect(Object.keys(page.items[0]!).sort()).toEqual(["rowKey", "personId", "pinoriaSelfId", "nickname", "selfStatus", "displayName", "subjectTypes", "staffMemberId", "studentProfileId", "subjectStatus", "subjectStatuses", "avatarStatus", "loadoutVersion", "equippedCount", "ownedCount", "createdAt", "createdBy", "updatedAt", "updatedBy"].sort());
+    expect(Object.keys(page.items[0]!).sort()).toEqual(["rowKey", "personId", "pinoriaSelfId", "nickname", "selfVersion", "selfStatus", "displayName", "subjectTypes", "staffMemberId", "studentProfileId", "subjectStatus", "subjectStatuses", "avatarStatus", "loadoutVersion", "equippedCount", "ownedCount", "createdAt", "createdBy", "updatedAt", "updatedBy"].sort());
     expect(data(await call(founder, { q: "%_' OR 1=1 --" })).items).toEqual([]);
   });
   it("preserves exact Unicode name search while folding ASCII consistently with SQLite", async () => {
