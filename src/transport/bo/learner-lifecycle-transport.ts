@@ -187,6 +187,32 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   }
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
+  // PAP-1334 / PAP-1491: an exclusive immutable owning-Center Directory.
+  // Unlike legacy Student affiliation/Enrollment projections, a Subscription
+  // with NULL or a different persisted center_id must never appear here.
+  if(method==="GET"&&path==="subscriptions/center-directory"){
+    if(!request.resource?.centerId)invalid("Selected Center is required for owned Subscription directory");
+    const selectedCenterId=id<"center">(request.resource.centerId);
+    if(body.centerId!==undefined&&id<"center">(body.centerId)!==selectedCenterId)
+      invalid("Selected Center does not match requested directory");
+    if(Object.keys(body).some(key=>!["centerId","query","lifecycle","pathProgramId","limit","beforeCreatedAt","beforeSubscriptionId"].includes(key)))
+      invalid("Unsupported Subscription Center directory filter");
+    if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
+      await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId});
+    const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
+    if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))
+      invalid("Subscription lifecycle filter is invalid");
+    const page=await lifecycleReads.subscriptionsDirectory({
+      owningCenterId:selectedCenterId,
+      ...(typeof body.query==="string"?{query:body.query}:{}),
+      ...(lifecycle?{lifecycle}:{}),
+      ...(body.pathProgramId===undefined?{}:{pathProgramId:id<"path_program">(body.pathProgramId)}),
+      ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
+      ...(body.beforeCreatedAt===undefined?{}:{beforeCreatedAt:string(body.beforeCreatedAt)}),
+      ...(body.beforeSubscriptionId===undefined?{}:{beforeSubscriptionId:id<"subscription">(body.beforeSubscriptionId)}),
+    });
+    return ok({...page,items:page.items.map(item=>({...item,centerId:selectedCenterId}))});
+  }
   if(method==="GET"&&path==="subscriptions"){
     // PAP-1451: a Center-only BO Manager must be checked against the requested
     // Center, not an empty/global surface context. Core independently verifies
