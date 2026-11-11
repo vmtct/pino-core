@@ -27,6 +27,21 @@ beforeAll(async () => {
 });
 
 describe("private BO entitlement transport", () => {
+  it("PAP-1752 / SCH-PARENTS-GUARDIANS rejects invalid canonical Center v4 and malformed IDs as bounded 400", async () => {
+    const user = await provisionUser("pap1752-invalid-canonical", "active", ["team.bo.access"]);
+    for (const centerId of ["00000000-0000-4000-8000-000000000099", "not-a-canonical-id"]) {
+      for (const path of ["context", "identity/parents/directory"]) {
+        const response = await executeBoAccessAsPrincipal(env, {method: "GET", path, resource: {centerId}}, user.principal);
+        expect(response.status).toBe(400);
+        expect(response.body).toMatchObject({error: {code: "PLATFORM_INVALID_INPUT"}});
+        const serialized = JSON.stringify(response.body);
+        expect(serialized).not.toContain("BO entitlement lookup failed");
+        expect(serialized).not.toContain("Canonical IDs must be lowercase UUIDv7 strings");
+        expect(serialized).not.toContain("parent_users");
+      }
+    }
+  });
+
   it("returns a bounded BO context for a canonical User with team.bo.access", async () => {
     const user = await provisionUser("bo-context-success", "active", ["team.bo.access"]);
 

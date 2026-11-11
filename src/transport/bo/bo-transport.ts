@@ -276,9 +276,21 @@ async function executeBoWithPrincipal(
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
     return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {
+    // PAP-1752 / Epic PAP-1384 SCH-PARENTS-GUARDIANS:
+    // Canonical ID parse rejects invalid UUIDv7 input with this exact TypeError.
+    // Other unexpected TypeErrors remain internal (500); ACL/CAS are unchanged.
+    const invalidCanonicalId = error instanceof TypeError
+      && error.message === "Canonical IDs must be lowercase UUIDv7 strings";
     const failure = error instanceof DomainError
       ? error
-      : new DomainError({
+      : invalidCanonicalId
+        ? new DomainError({
+            code: ErrorCode.InvalidInput,
+            message: "Invalid canonical identifier",
+            category: "validation",
+            httpStatus: 400,
+          })
+        : new DomainError({
         code: ErrorCode.Internal,
         message: "BO entitlement lookup failed",
         category: "internal",
