@@ -151,6 +151,29 @@ export class LearnerLifecycleReadService {
     return rows.map((row) => this.directoryItem(row, houses.has(row.id), paths.get(row.id) ?? []));
   }
 
+  /** PAP-1858 / SPEC-UNLOCK: authoritative Center-bound by-ID presentation truth.
+   * Use the same source-backed Path and service-unit calculation as Directory;
+   * never infer these fields from a cached FE row.
+   */
+  async centerSubscriptionDetailProjection(
+    subscriptionId:CanonicalId<"subscription">,centerId:CanonicalId<"center">,
+  ):Promise<{pathProgramId:CanonicalId<"path_program">;pathDisplayName:string;effectiveAvailableUnits:number}>{
+    const row=await this.db.prepare(`SELECT s.path_program_id,p.display_name path_display_name,s.lifecycle,
+      COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) unit_balance
+      FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id
+      WHERE s.id=? AND s.center_id=?`)
+      .bind(subscriptionId,centerId)
+      .first<{path_program_id:string;path_display_name:string;lifecycle:string;unit_balance:number}>();
+    if(!row)throw new DomainError({code:ErrorCode.NotFound,
+      message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
+    const balance=Number(row.unit_balance??0);
+    if(!row.path_display_name.trim()||!Number.isSafeInteger(balance))
+      throw new Error("Invalid Center Subscription projection");
+    return {pathProgramId:parseCanonicalId<"path_program">(row.path_program_id),
+      pathDisplayName:row.path_display_name,
+      effectiveAvailableUnits:row.lifecycle==="ACTIVE"?balance:0};
+  }
+
   async subscriptionsDirectory(input:{
     query?:string;lifecycle?:string;pathProgramId?:CanonicalId<"path_program">;limit?:number;
     beforeCreatedAt?:string;beforeSubscriptionId?:CanonicalId<"subscription">;centerIds?:readonly CanonicalId<"center">[]|null;
