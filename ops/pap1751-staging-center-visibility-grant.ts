@@ -164,8 +164,12 @@ async function run(): Promise<void> {
     && event.outcome === "succeeded" && event.environment === "staging",
     "ACCESS_ROLE_UPDATED_AUDIT_MISSING");
   const payload = JSON.parse(event.payload_json) as Record<string, unknown>;
-  assert(Array.isArray(payload.permissionKeys)
-    && JSON.stringify([...payload.permissionKeys].sort()) === JSON.stringify([PERMISSION, PRIOR_PERMISSION].sort()),
+  const rawAuditKeys: unknown = payload.permissionKeys;
+  assert(Array.isArray(rawAuditKeys)
+    && rawAuditKeys.length === 2
+    && rawAuditKeys.every((key: unknown) => typeof key === "string")
+    && rawAuditKeys.includes(PERMISSION)
+    && rawAuditKeys.includes(PRIOR_PERMISSION),
     "AUDIT_PERMISSION_KEYS_MISMATCH");
   console.log(JSON.stringify({
     outcome: "PASS", task: "PAP-1751", epic: "PAP-650", operation: "EXACT_ONE_CENTER_QA_ROLE_VISIBILITY_LIST_GRANT",
