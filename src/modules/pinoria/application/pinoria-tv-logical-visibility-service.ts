@@ -99,6 +99,21 @@ export class PinoriaTvLogicalVisibilityService {
   }
   return this.get(policyRef);
  }
+ /** PAP-1859 / Epic PAP-650 PNR-TV: one bulk SELECT for an authorized Directory page.
+  * Missing rows preserve the implicit logical-slot fallback; never make N queries.
+  */
+ async persistedForPolicies(policyRefs:readonly string[]):Promise<LogicalVisibility[]> {
+  if(policyRefs.length===0)return [];
+  if(policyRefs.length>50||new Set(policyRefs).size!==policyRefs.length)
+   return invalid("TV Directory visibility page is invalid");
+  for(const ref of policyRefs)policyOrigin(ref);
+  const placeholders=policyRefs.map(()=>"?").join(",");
+  const sql="SELECT policy_ref,origin_center_id,display_name,visibility_scope,"
+   +" assigned_center_ids_json,revision,created_at,created_by_user_id,updated_at,updated_by_user_id"
+   +" FROM pinoria_tv_logical_visibility WHERE policy_ref IN ("+placeholders+")";
+  const rows=await this.db.prepare(sql).bind(...policyRefs).all<Row>();
+  return rows.results.map(project);
+ }
  /** Authenticated Center-bound metadata only: no config, display, player, or link. */
  async listForCenter(centerId:CanonicalId<"center">):Promise<Array<{id:string;name:string;scope:VisibilityScope}>>{
   const center=await this.activeCenter(centerId);

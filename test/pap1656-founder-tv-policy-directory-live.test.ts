@@ -8,6 +8,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {PinoriaTvProjectionPolicyService} from "../src/modules/pinoria/application/pinoria-tv-projection-policy-service";
+import {PinoriaTvLogicalVisibilityService} from "../src/modules/pinoria/application/pinoria-tv-logical-visibility-service";
 import {safeDefaultTvProjectionPolicy} from "../src/modules/pinoria/domain/pinoria-tv-projection-policy";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {dispatchFounderTvPolicyDirectoryRead} from "../src/transport/founder/founder-tv-policy-directory-read";
@@ -75,7 +76,35 @@ describe("PAP-1656 / PNR-TV actual Core SELECT-only private read + ACL",()=>{
   response=await list();rows=(response.body as Response).data.policies;
   expect(rows.find(p=>p.centerId===centerId)).toMatchObject({resolution:"PUBLISHED",inherited:null,active:1,latest:1});
  });
- it("real active non-Founder with GLOBAL config view still gets 403, no HO session fixture",async()=>{
+ it("PAP-1859 live D1 persist → one Founder Directory batch readback, multi-Center and DEFAULT",async()=>{
+  const another=createCanonicalId<"center">(),now=new Date().toISOString();
+  await env.DB.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'PAP1859 Second Center','Asia/Ho_Chi_Minh','active',?,?)")
+   .bind(another,"pap1859-"+another,now,now).run();
+  const service=new PinoriaTvLogicalVisibilityService(env.DB),ref="tvp1-center-"+centerId;
+  const prior=await service.get(ref);
+  const first=await service.save(ref,{name:"Founder Canonical P0",scope:"CENTER",
+   assignedCenterIds:[centerId,another],expectedRevision:prior.revision},founder.userId);
+  expect(first.revision).toBe(prior.revision+1);
+  let policies=((await list()).body as Response).data.policies;
+  let row=policies.find(p=>p.id===ref) as Policy & {visibility:{
+   name:string;scope:string;assignedCenterIds:string[];assignedCenterNames:string[];revision:number}};
+  expect(row).toMatchObject({id:ref,centerId});
+  expect(row.visibility).toEqual({name:"Founder Canonical P0",scope:"CENTER",
+   assignedCenterIds:[centerId,another],
+   assignedCenterNames:["PAP1656 Real Core Center","PAP1859 Second Center"],revision:first.revision});
+  // The immutable directory slot remains exactly one Center origin (no retarget).
+  const second=await service.save(ref,{name:"Founder Canonical P0",scope:"DEFAULT",
+   assignedCenterIds:[],expectedRevision:first.revision},founder.userId);
+  policies=((await list()).body as Response).data.policies;
+  row=policies.find(p=>p.id===ref) as typeof row;
+  expect(row.centerId).toBe(centerId);
+  expect(row.visibility).toEqual({name:"Founder Canonical P0",scope:"DEFAULT",
+   assignedCenterIds:[],assignedCenterNames:[],revision:second.revision});
+  const audit=await env.DB.prepare(
+   "SELECT COUNT(*) AS n FROM pinoria_tv_logical_visibility_audit WHERE policy_ref=?"
+  ).bind(ref).first<{n:number}>();
+  expect(audit?.n).toBeGreaterThanOrEqual(2);
+ }); it("real active non-Founder with GLOBAL config view still gets 403, no HO session fixture",async()=>{
   await expect(dispatchFounderTvPolicyDirectoryRead(env,
    {method:"GET",path:"pinoria/tv-policies/directory",body:{}},
    nonFounder,access)).rejects.toMatchObject({httpStatus:403});
