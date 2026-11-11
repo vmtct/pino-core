@@ -34,6 +34,10 @@ describe("PAP-1029 real D1 Parent Directory read isolation", () => {
     expect(row?.maskedContact).toContain("••••");
     expect(JSON.stringify(global)).not.toContain("+84901234567");
     const unrelatedCenter = createCanonicalId<"center">();
+    // PAP-1752: a real but unrelated Center legitimately returns an empty page.
+    // A nonexistent canonical Center instead fails closed (covered separately).
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(unrelatedCenter, "pap1029-unrelated-" + unrelatedCenter.slice(-6), "PAP1029 Unrelated Center", at, at).run();
     const scoped = await reader.directory({ limit: 100, offset: 0, now: at, centerIds: [unrelatedCenter] });
     expect(scoped.items.find(item => item.id === parent.id)).toBeUndefined();
     expect(scoped.total).toBe(0);

@@ -14,7 +14,7 @@ function database() {
         bind(...params: unknown[]) {
           trace.push({ sql, params });
           return {
-            first() { return Promise.resolve({ total: 1 }); },
+            first() { return Promise.resolve(sql.startsWith("SELECT id FROM centers") ? { id: center } : { total: 1 }); },
             all() {
               if (sql.startsWith("SELECT pa.parent_user_id,c.display_name center_name FROM parent_center_affiliations pa ")) return Promise.resolve({results:[]});
               if (sql.includes("SELECT DISTINCT gr.parent_user_id,c.display_name")) {
@@ -55,18 +55,20 @@ describe("PAP-1029 Parent Directory read security", () => {
       maskedContact: "+8••••67", linkedStudentCount: 1, centers: ["Center 1"], attention: null,
     }]);
     expect(JSON.stringify(page)).not.toContain("+84901234567");
-    expect(trace).toHaveLength(4);
-    for (const item of trace.slice(0,3)) {
+    expect(trace).toHaveLength(5);
+    expect(trace[0]?.sql).toContain("SELECT id FROM centers");
+    expect(trace[0]?.params).toContain(center);
+    for (const item of trace.slice(1,4)) {
       expect(item.sql).toContain("student_center_affiliations");
       expect(item.sql).toContain("rc.center_id");
       expect(item.params).toContain(center);
       expect(item.params).toContain("2026-10-27");
       expect(item.params).toContain(NOW);
     }
-    expect(trace[1]?.sql).toContain("COUNT(DISTINCT gr.student_id)");
-    expect(trace[2]?.sql).toContain("sp.status='ACTIVE'");
-    expect(trace[3]?.sql).toContain("parent_center_affiliations");
-    expect(trace[3]?.params).toContain(center);
+    expect(trace[2]?.sql).toContain("COUNT(DISTINCT gr.student_id)");
+    expect(trace[3]?.sql).toContain("sp.status='ACTIVE'");
+    expect(trace[4]?.sql).toContain("parent_center_affiliations");
+    expect(trace[4]?.params).toContain(center);
   });
   it("rejects invalid pagination and never queries D1 on invalid requests", async () => {
     const { db, trace } = database();
