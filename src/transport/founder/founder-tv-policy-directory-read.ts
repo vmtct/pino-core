@@ -6,6 +6,7 @@ import {createRequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {PinoriaTvProjectionPolicyService,type TvConfigScope} from "../../modules/pinoria/application/pinoria-tv-projection-policy-service";
+import {PinoriaTvLogicalVisibilityService,validateDraft,type LogicalVisibility} from "../../modules/pinoria/application/pinoria-tv-logical-visibility-service";
 import {validateTvProjectionPolicy} from "../../modules/pinoria/domain/pinoria-tv-projection-policy";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -23,6 +24,7 @@ export interface FounderTvPolicyDirectoryReader {
  version(scope:TvConfigScope,id:string):Promise<Version|null>;
  versions(scope:TvConfigScope):Promise<Array<{revision:number}>>;
  active(centerId:CanonicalId<"center">):Promise<Active>;
+ persistedVisibility(policyRefs:readonly string[]):Promise<LogicalVisibility[]>;
 }
 export type TvPolicyDirectoryRow={
  id:string;centerId:CanonicalId<"center">|null;
@@ -30,6 +32,9 @@ export type TvPolicyDirectoryRow={
  resolution:"PUBLISHED"|"INHERITED"|"UNCONFIGURED";inherited:"DEFAULT"|null;
  active:number|null;latest:number|null;displaysCount:null;aspectRatio:"16:9";
  createdAt:null;createdByUser:null;updatedAt:null;updatedByUser:null;
+ /** PAP-1859: canonical Visibility metadata independent of immutable Policy origin. */
+ visibility:{name:string;scope:"DEFAULT"|"CENTER";assignedCenterIds:CanonicalId<"center">[];
+  assignedCenterNames:string[];revision:number};
 };
 const invalid=(message:string):never=>{throw new DomainError({
  code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400,
@@ -52,6 +57,7 @@ function queryOf(value:unknown):{limit:number;offset:number}{
 }
 function createReader(env:Env):FounderTvPolicyDirectoryReader{
  const service=new PinoriaTvProjectionPolicyService(env.DB);
+ const visibility=new PinoriaTvLogicalVisibilityService(env.DB);
  return {
   async listActiveCenters(){
    // PAP-1656: canonical SELECT-only Center source. Do NOT use Display provisioning.
@@ -64,6 +70,7 @@ function createReader(env:Env):FounderTvPolicyDirectoryReader{
   version:(scope,id)=>service.version(scope,id),
   versions:scope=>service.versions(scope),
   active:centerId=>service.active(centerId),
+  persistedVisibility:policyRefs=>visibility.persistedForPolicies(policyRefs),
  };
 }
 async function revisionFor(reader:FounderTvPolicyDirectoryReader,scope:TvConfigScope,id:string):Promise<number>{
@@ -72,7 +79,8 @@ async function revisionFor(reader:FounderTvPolicyDirectoryReader,scope:TvConfigS
   return unavailable("Published TV Policy revision cannot be verified");
  return version.revision;
 }
-async function project(reader:FounderTvPolicyDirectoryReader,scope:TvConfigScope,centerName:string|null):Promise<TvPolicyDirectoryRow>{
+async function project(reader:FounderTvPolicyDirectoryReader,scope:TvConfigScope,centerName:string|null,
+ visibility:TvPolicyDirectoryRow["visibility"]):Promise<TvPolicyDirectoryRow>{
  const ownHead=await reader.head(scope);
  const isDefault=scope.kind==="DEFAULT";
  const centerId=isDefault?null:scope.centerId;
@@ -113,7 +121,7 @@ async function project(reader:FounderTvPolicyDirectoryReader,scope:TvConfigScope
   id,centerId,name:isDefault?"Ambient Welcome · Mặc định":"Ambient Welcome · "+centerName,
   typeName:"Ambient Welcome",scope:isDefault?"DEFAULT":"CENTER",center:centerName,
   resolution,inherited,active:activeRevision,latest:latestRevision,
-  displaysCount:null,aspectRatio:"16:9",
+  displaysCount:null,aspectRatio:"16:9",visibility,
   // Logical Policy createdAt/actor and verified legal User names are NOT in this Core source.
   // Head.updated_at is not enough evidence of the Policy/audit quartet.
   createdAt:null,createdByUser:null,updatedAt:null,updatedByUser:null,
@@ -142,7 +150,44 @@ export async function dispatchFounderTvPolicyDirectoryRead(
   {scope:{kind:"DEFAULT"},name:null},
   ...centers.map(center=>({scope:{kind:"CENTER" as const,centerId:center.id},name:center.displayName})),
  ];
- const policies=await Promise.all(items.slice(offset,offset+limit).map(i=>project(reader,i.scope,i.name)));
+ // PAP-1859: all active Centers (not merely this page) were authorized above.
+ // One bulk SELECT per page; no FE N+1 requests or partial Center admission.
+ const page=items.slice(offset,offset+limit);
+ const ids=page.map(i=>i.scope.kind==="DEFAULT"?"tvp1-default":"tvp1-center-"+i.scope.centerId);
+ let persisted:LogicalVisibility[];
+ try { persisted=await reader.persistedVisibility(ids); }
+ catch { return unavailable("TV Policy visibility directory cannot be verified"); }
+ if(persisted.length>ids.length)return unavailable("Unexpected TV Policy visibility count");
+ const authorizedNames=new Map(centers.map(center=>[center.id,center.displayName]));
+ const overlays=new Map<string,LogicalVisibility>();
+ for(const row of persisted){
+  const position=ids.indexOf(row.id);
+  if(position<0||overlays.has(row.id))return unavailable("Unexpected TV Policy visibility source");
+  const slot=page[position]!.scope;
+  const origin=slot.kind==="DEFAULT"?null:slot.centerId;
+  if(row.originCenterId!==origin||!Number.isSafeInteger(row.revision)||row.revision<1)
+   return unavailable("TV Policy visibility origin/revision mismatch");
+  try { validateDraft({name:row.name,scope:row.scope,
+    assignedCenterIds:row.assignedCenterIds,expectedRevision:row.revision}); }
+  catch { return unavailable("Invalid persisted TV Policy visibility"); }
+  if(row.assignedCenterIds.some(id=>!authorizedNames.has(id)))
+   return unavailable("TV Policy assigned Center is unavailable");
+  overlays.set(row.id,row);
+ }
+ const policies=await Promise.all(page.map((item,index)=>{
+  const row=overlays.get(ids[index]!);
+  const name=row?.name??(item.scope.kind==="DEFAULT"?
+   "Ambient Welcome · Mặc định":"Ambient Welcome · "+item.name);
+  const scope=row?.scope??item.scope.kind;
+  const assignedCenterIds=row?.assignedCenterIds??(item.scope.kind==="DEFAULT"?[]:[item.scope.centerId]);
+  const assignedCenterNames=assignedCenterIds.map(id=>{
+   const label=authorizedNames.get(id);
+   if(!label)return unavailable("TV Policy assigned Center is unavailable");
+   return label;
+  });
+  return project(reader,item.scope,item.name,
+   {name,scope,assignedCenterIds,assignedCenterNames,revision:row?.revision??0});
+ }));
  return {status:200,body:{data:{policies,total:items.length,limit,offset,
   nextOffset:offset+policies.length<items.length?offset+policies.length:null}},
   requestId:createRequestContext(env.APP_ENV).requestId};
