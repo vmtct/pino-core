@@ -91,3 +91,75 @@ test('Private Founder dispatch positive read and authenticated non-Founder negat
  await assert.rejects(()=>dispatchFounderAttributeDefinitions({DB:db},req,identity,ctx),e=>e.httpStatus===403);
  sqlite.close();
 });
+
+
+/** PAP-1840 / Epic PAP-1665 PLT-ATTR FSG3: server-owned directory paging/query contract. */
+test('PAP-1840 FSG3: stable server paging, truthful filtered total and sort',async()=>{
+ const {service,sqlite}=setup();
+ for(const [i,key] of ['apple_first','banana_second','carrot_third','delta_fourth','echo_fifth'].entries())
+  await service.create(draft(key,'GLOBAL'),actor,proof(String.fromCharCode(97+i),'b'));
+ const first=await service.list(2,0,{sort:'attributeKey',order:'asc'});
+ assert.equal(first.total,5);
+ assert.deepEqual(first.items.map(x=>x.attributeKey),['apple_first','banana_second']);
+ const second=await service.list(2,2,{sort:'attributeKey',order:'asc'});
+ assert.equal(second.total,5);
+ assert.deepEqual(second.items.map(x=>x.attributeKey),['carrot_third','delta_fourth']);
+ const tail=await service.list(2,20,{sort:'attributeKey',order:'asc'});
+ assert.equal(tail.total,5);
+ assert.equal(tail.items.length,0);
+ assert.deepEqual((await service.list(5,0,{sort:'attributeKey',order:'desc'})).items.map(x=>x.attributeKey),
+  ['echo_fifth','delta_fourth','carrot_third','banana_second','apple_first']);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM attribute_audit_events').get().n,5);
+ sqlite.close();
+});
+test('PAP-1840 FSG3: Center selection includes GLOBAL or same active Center only; type/status/scope filters use identical total',async()=>{
+ const {service,sqlite}=setup();
+ await service.create(draft('global_one','GLOBAL'),actor,proof('a','b'));
+ await service.create(draft('center_one','CENTER',center),actor,proof('c','d'));
+ await service.create(draft('center_two','CENTER',otherCenter),actor,proof('e','f'));
+ const a=await service.list(50,0,{centerId:center,sort:'attributeKey',order:'asc'});
+ assert.equal(a.total,2);assert.deepEqual(a.items.map(x=>x.attributeKey),['center_one','global_one']);
+ const scoped=await service.list(50,0,{centerId:center,scope:'CENTER'});
+ assert.equal(scoped.total,1);assert.equal(scoped.items[0]?.attributeKey,'center_one');
+ const other=await service.list(50,0,{centerId:otherCenter,scope:'CENTER'});
+ assert.equal(other.total,1);assert.equal(other.items[0]?.attributeKey,'center_two');
+ const globals=await service.list(50,0,{centerId:center,scope:'GLOBAL'});
+ assert.equal(globals.total,1);assert.equal(globals.items[0]?.attributeKey,'global_one');
+ assert.equal((await service.list(50,0,{centerId:center,status:'ACTIVE'})).total,0);
+ assert.equal((await service.list(50,0,{centerId:center,entityType:'Parent'})).total,0);
+ await assert.rejects(()=>service.list(50,0,{centerId:uuid(999)}),e=>e.httpStatus===404);
+ sqlite.close();
+});
+test('PAP-1840 FSG3: literal search is bound, not SQL wildcard or injection, total matches same filter',async()=>{
+ const {service,sqlite}=setup();
+ await service.create(draft('first_keyword','GLOBAL'),actor,proof('a','b'));
+ await service.create(draft('second_other','GLOBAL'),actor,proof('c','d'));
+ const matching=await service.list(20,0,{search:'KEYWORD'});
+ assert.equal(matching.total,1);assert.equal(matching.items[0]?.attributeKey,'first_keyword');
+ const injected=await service.list(20,0,{search:"%' OR 1=1 --"});
+ assert.equal(injected.total,0);assert.equal(injected.items.length,0);
+ const underscore=await service.list(20,0,{search:'first_'});
+ assert.equal(underscore.total,1);
+ sqlite.close();
+});
+test('PAP-1840 FSG3: Founder transport accepts bounded filters; denies unsupported or duplicate query, invalid sort, foreign Center',async()=>{
+ const {db,sqlite,service}=setup();
+ await service.create(draft('first_keyword','GLOBAL'),actor,proof('a','b'));
+ const identity={actorType:'founder',subject:actor,email:'synthetic@pino.invalid'};
+ const ctx={requestId:'PAP1840',actor:identity};
+ const get=path=>dispatchFounderAttributeDefinitions({DB:db},{method:'GET',path},identity,ctx);
+ const response=await get('custom-attributes/definitions?limit=1&offset=0&search=first&sort=attributeKey&order=asc&scope=GLOBAL&entityType=Student&status=DRAFT');
+ assert.equal(response.status,200);assert.equal(response.body.data.total,1);
+ assert.equal(response.body.data.items[0].attributeKey,'first_keyword');
+ for(const path of [
+  'custom-attributes/definitions?limit=10&limit=20',
+  'custom-attributes/definitions?sort=id%3BDROP%20TABLE',
+  'custom-attributes/definitions?status=SECURE',
+  'custom-attributes/definitions?search=%00',
+  'custom-attributes/definitions?evil=true'
+ ]) await assert.rejects(()=>get(path),e=>e.httpStatus===400);
+ await assert.rejects(()=>get('custom-attributes/definitions?centerId='+uuid(99)),e=>e.httpStatus===404);
+ sqlite.prepare("UPDATE access_roles SET role_key='manager'").run();
+ await assert.rejects(()=>get('custom-attributes/definitions?search=first'),e=>e.httpStatus===403);
+ sqlite.close();
+});

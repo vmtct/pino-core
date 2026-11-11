@@ -1,7 +1,8 @@
 /** PAP-1668 / Epic PAP-1665 PLT-ATTR — private Founder-only definition routes. */
 import type { FounderRequest, FounderResponse } from "./founder-transport";
 import type { FounderActorContext, RequestContext } from "../../app/request-context";
-import { AttributeDefinitionService } from "../../modules/custom-attributes/application/attribute-definition-service";
+import { AttributeDefinitionService, DEFINITION_SORT_COLUMNS, type DefinitionListQuery } from "../../modules/custom-attributes/application/attribute-definition-service";
+import { ENTITY_TYPES } from "../../modules/custom-attributes/domain/attribute-definition-contract";
 import { commandReplayEvidence } from "../command-replay-evidence";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -17,6 +18,40 @@ function page(q:URLSearchParams,key:"limit"|"offset",fallback:number):number {
   if(raw===null)return fallback;
   if(!/^\d{1,5}$/.test(raw))reject("ATTRIBUTE_PAGE_INVALID",400);
   return Number(raw);
+}
+/** PAP-1840 FSG3 / Epic PAP-1665: strict query boundary, no raw SQL identifiers. */
+function definitionListQuery(params:URLSearchParams):DefinitionListQuery {
+  const keys=new Set(["limit","offset","search","sort","order","entityType","status","scope","centerId"]);
+  for(const key of params.keys()){
+    if(!keys.has(key)||params.getAll(key).length!==1)reject("ATTRIBUTE_FILTER_NOT_SUPPORTED",400);
+  }
+  const search=params.get("search");
+  if(search!==null&&(search!==search.trim()||search.length<1||search.length>120||
+     [...search].some(char=>{const code=char.codePointAt(0)??0;return code<32||code===127;})))reject("ATTRIBUTE_SEARCH_INVALID",400);
+  const sort=params.get("sort");
+  if(sort!==null&&!Object.prototype.hasOwnProperty.call(DEFINITION_SORT_COLUMNS,sort))
+    reject("ATTRIBUTE_SORT_INVALID",400);
+  const order=params.get("order");
+  if(order!==null&&order!=="asc"&&order!=="desc")reject("ATTRIBUTE_SORT_INVALID",400);
+  const entityType=params.get("entityType");
+  if(entityType!==null&&!(ENTITY_TYPES as readonly string[]).includes(entityType))
+    reject("ATTRIBUTE_ENTITY_TYPE_INVALID",400);
+  const status=params.get("status");
+  if(status!==null&&!["DRAFT","PILOT","ACTIVE","DEPRECATED","ARCHIVED"].includes(status))
+    reject("ATTRIBUTE_STATUS_INVALID",400);
+  const scope=params.get("scope");
+  if(scope!==null&&scope!=="GLOBAL"&&scope!=="CENTER")reject("ATTRIBUTE_SCOPE_INVALID",400);
+  const centerId=params.get("centerId");
+  if(centerId!==null&&!isCanonicalId(centerId))reject("ATTRIBUTE_CENTER_INVALID",400);
+  return {
+    ...(search===null?{}:{search}),
+    ...(sort===null?{}:{sort:sort as NonNullable<DefinitionListQuery["sort"]>}),
+    ...(order===null?{}:{order}),
+    ...(entityType===null?{}:{entityType}),
+    ...(status===null?{}:{status}),
+    ...(scope===null?{}:{scope}),
+    ...(centerId===null?{}:{centerId})
+  };
 }
 export async function dispatchFounderAttributeDefinitions(
   env:Env, request:FounderRequest, actor:FounderActorContext, context:RequestContext
@@ -42,10 +77,9 @@ export async function dispatchFounderAttributeDefinitions(
   const method=request.method.toUpperCase();
   if(path==="custom-attributes/definitions") {
     if(method==="GET") {
-      if([...url.searchParams.keys()].some(k=>k!=="limit"&&k!=="offset"))
-        reject("ATTRIBUTE_FILTER_NOT_SUPPORTED",400);
+      const query=definitionListQuery(url.searchParams);
       return {status:200,body:{data:await service.list(page(url.searchParams,"limit",50),
-        page(url.searchParams,"offset",0))},requestId:context.requestId};
+        page(url.searchParams,"offset",0),query)},requestId:context.requestId};
     }
     if(method==="POST") {
       if(url.search)reject("ATTRIBUTE_CREATE_QUERY_FORBIDDEN",400);
