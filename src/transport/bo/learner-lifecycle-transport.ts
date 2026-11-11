@@ -108,6 +108,17 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // after verifying the effective Center and applying it to the directory SQL.
     return ok({...page,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
   }
+  // PAP-1844: independent Center-scoped Parent picker. The legacy unscoped
+  // identity/parents route is reserved for GLOBAL Founder Student Intake.
+  if(method==="GET"&&path==="identity/parents/center-search"){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required");
+    const centerId=id<"center">(request.resource.centerId);
+    await authorize(access,principal,"student.intake.create_center",{centerId});
+    await authorize(access,principal,"identity.parent_directory.view",{centerId});
+    const query=typeof body.query==="string"?body.query:"";
+    const limit=body.limit===undefined?20:integerRange(body.limit,1,25);
+    return ok(await parents.searchActiveInCenter(query,centerId,new Date().toISOString(),limit));
+  }
   if(method==="GET"&&path==="identity/parents"){await authorize(access,principal,"student.profile.manage",{});return ok(await parents.searchActive(typeof body.query==="string"?body.query:"",body.limit===undefined?20:integerRange(body.limit,1,25)));}
   // PAP-1304: standalone Parent creation is separate from Student Intake; no synthetic Center ownership.
   if(method==="POST"&&path==="identity/parents"){
@@ -125,6 +136,26 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // Include the authorized selected Center in the replay fingerprint, never in Parent ownership.
     const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
     return created(await parents.createStandalone(context,{...replay,displayName:string(body.displayName),contacts,initiatedForCenterId:centerId}));
+  }
+  // PAP-1844: new Center-only command; never share the GLOBAL neutralization grant.
+  if(method==="POST"&&path==="student-intakes/center"){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required for Student Intake");
+    const centerId=id<"center">(request.resource.centerId);
+    const scope=await access.getAuthorizedBoFeatureCenterScope(principal,"student.intake.create_center");
+    if(!scope.global&&!scope.centerIds.includes(centerId))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Center is outside Manager grant",category:"forbidden",httpStatus:403});
+    await authorize(access,principal,"student.intake.create_center",{centerId});
+    const allowed=["displayName","birthYear","birthMonth","birthDay","birthPrecision","relationshipType","effectiveFrom","existingParentUserId","guardianDisplayName","contactType","contactValue"];
+    if(Object.keys(body).some(key=>!allowed.includes(key)))invalid("Unexpected Student Intake field");
+    const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
+    const existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);
+    if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");
+    const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};
+    return created(await new StudentIntakeService(db).createInCenter(context,{
+      ...replay,...parentInput,displayName:string(body.displayName),
+      birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),
+      birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),
+      relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom),
+    },centerId,principal.userId));
   }
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);

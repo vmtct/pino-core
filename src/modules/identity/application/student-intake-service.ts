@@ -54,7 +54,16 @@ export class StudentIntakeService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
 
   async create(context: RequestContext, input: CreateStudentIntakeInput): Promise<StudentIntakeResult> {
-    const scope = "identity.student_intake.create";
+    return this.createInternal(context, input, null);
+  }
+
+  /** PAP-1844: independent CENTER-only create; GLOBAL Intake and void are unchanged. */
+  async createInCenter(context: RequestContext, input: CreateStudentIntakeInput, centerId: CanonicalId<"center">, actorUserId: CanonicalId<"access_user">): Promise<StudentIntakeResult> {
+    return this.createInternal(context, input, { centerId, actorUserId });
+  }
+
+  private async createInternal(context: RequestContext, input: CreateStudentIntakeInput, center: { centerId: CanonicalId<"center">; actorUserId: CanonicalId<"access_user"> } | null): Promise<StudentIntakeResult> {
+    const scope = center ? "identity.student_intake.create_center" : "identity.student_intake.create";
     const replayed = await this.replay(scope, input);
     if (replayed) return replayed;
 
@@ -89,6 +98,35 @@ export class StudentIntakeService {
       throw new DomainError({ code: ErrorCode.Conflict, message: selectedParentId ? "Selected Parent is inactive" : "Parent contact belongs to an inactive Parent", category: "conflict", httpStatus: 409 });
     }
 
+    // PAP-1844: Center identity may be created only for one real active Center.
+    // Recheck Parent visibility in the atomic Guardian SELECT below; this preflight
+    // is for a generic 404/409 rather than leaking an out-of-Center Parent.
+    const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+    const parentCenterPredicate = center ? ` AND (
+      EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers c ON c.id=pa.center_id AND c.status='active'
+        WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id=?)
+      OR EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+        WHERE gr.parent_user_id=p.id AND gr.status='ACTIVE' AND gr.effective_from<=?
+          AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)
+          AND (EXISTS (SELECT 1 FROM student_center_affiliations sa WHERE sa.student_profile_id=sp.id AND sa.center_id=?)
+            OR EXISTS (SELECT 1 FROM subscriptions su JOIN enrollments en ON en.subscription_id=su.id
+              JOIN running_classes rc ON rc.id=en.running_class_id
+              WHERE su.student_profile_id=sp.id AND su.lifecycle='ACTIVE' AND en.effective_from_local_date<=?
+                AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id=?)))
+    )` : "";
+    const parentCenterArgs = center ? [center.centerId, at, at, center.centerId, localDate, localDate, center.centerId] : [];
+    if (center) {
+      const active = await this.db.prepare("SELECT 1 AS ok FROM centers WHERE id=? AND status='active'").bind(center.centerId).first();
+      if (!active) throw new DomainError({ code: ErrorCode.NotFound, message: "Selected Center is not active", category: "not_found", httpStatus: 404 });
+      if (effectiveFrom > at) throw new DomainError({ code: ErrorCode.InvalidInput, message: "Center Intake Guardian must be effective now", category: "validation", httpStatus: 400 });
+      if (existingParent) {
+        const permitted = await this.db.prepare(`SELECT 1 AS ok FROM parent_users p WHERE p.id=? AND p.status='ACTIVE' ${parentCenterPredicate} LIMIT 1`)
+          .bind(existingParent.id, ...parentCenterArgs).first();
+        if (!permitted) throw new DomainError({ code: selectedParentId ? ErrorCode.NotFound : ErrorCode.Conflict,
+          message: "Parent is not eligible in selected Center", category: selectedParentId ? "not_found" : "conflict", httpStatus: selectedParentId ? 404 : 409 });
+      }
+    }
+
     const parentUserId = existingParent ? parseCanonicalId<"parent_user">(existingParent.id) : createCanonicalId<"parent_user">();
     const studentProfileId = createCanonicalId<"student_profile">();
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
@@ -105,14 +143,26 @@ export class StudentIntakeService {
       );
     }
 
+    const parentGuard = existingParent && center ? parentCenterPredicate : "";
     const parentReferenceSql = selectedParentId
-      ? `(SELECT id FROM parent_users WHERE id=? AND status='ACTIVE' LIMIT 1)`
-      : `(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL LIMIT 1)`;
-    const parentReferenceArgs = selectedParentId ? [parentUserId] : [parentUserId, contactType, normalizedContact];
+      ? `(SELECT p.id FROM parent_users p WHERE p.id=? AND p.status='ACTIVE' ${parentGuard} LIMIT 1)`
+      : `(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL ${parentGuard} LIMIT 1)`;
+    const parentReferenceArgs = [...(selectedParentId ? [parentUserId] : [parentUserId, contactType, normalizedContact]), ...(existingParent && center ? parentCenterArgs : [])];
 
+    const studentInsert = center
+      ? this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version)
+          SELECT ?,?,?,?,?,?,'ACTIVE',NULL,?,?,1 FROM centers WHERE id=? AND status='active'`)
+        .bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at, center.centerId)
+      : this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',NULL,?,?,1)`)
+        .bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at);
     statements.push(
-      this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',NULL,?,?,1)`).bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at),
-      new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_created", "student_profile", studentProfileId, { birthPrecision: birth.birthPrecision, sourceRegistrationId: null, source: "BO_STUDENT_INTAKE" }, at)),
+      studentInsert,
+      ...(center ? [
+        this.db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version)
+          VALUES(?, ?, 'INTAKE', ?, ?, ?, 1)`).bind(studentProfileId, center.centerId, input.idempotencyKeyHash, at, center.actorUserId),
+        new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_center_affiliation_created", "student_profile", studentProfileId, { centerId: center.centerId, source: "INTAKE" }, at)),
+      ] : []),
+      new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_created", "student_profile", studentProfileId, { birthPrecision: birth.birthPrecision, sourceRegistrationId: null, source: center ? "BO_STUDENT_INTAKE_CENTER" : "BO_STUDENT_INTAKE", ...(center ? { centerId: center.centerId } : {}) }, at)),
       this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,${parentReferenceSql},?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, ...parentReferenceArgs, input.relationshipType, effectiveFrom, at, at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.guardian_relationship_created", "guardian_relationship", guardianRelationshipId, { studentId: studentProfileId, parentUserId, relationshipType: input.relationshipType, isPrimaryGuardian: true, effectiveFrom, sourceRegistrationId: null, parentSelection: selectedParentId ? "EXPLICIT_EXISTING" : "CONTACT_RESOLUTION" }, at)),
       receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) }, at),
