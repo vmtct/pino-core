@@ -163,3 +163,42 @@ test('PAP-1840 FSG3: Founder transport accepts bounded filters; denies unsupport
  await assert.rejects(()=>get('custom-attributes/definitions?search=first'),e=>e.httpStatus===403);
  sqlite.close();
 });
+
+/** PAP-1873 / PLT-ATTR FSG4: immutable Definition history read must redact replay evidence. */
+test('PAP-1873 FSG4: Founder History is bounded, ordered, read-only, no PII/replay payload',async()=>{
+ const {service,sqlite}=setup();
+ const a=await service.create(draft('history_one','GLOBAL'),actor,proof('a','b'));
+ const b=await service.create(draft('history_two','CENTER',center),actor,proof('c','d'));
+ const result=await service.history(a.definition.id,10,0);
+ assert.equal(result.total,1);assert.equal(result.items.length,1);
+ assert.deepEqual(Object.keys(result.items[0]).sort(),['action','actorName','occurredAt','revision'].sort());
+ assert.equal(result.items[0].action,'DEFINITION_CREATED');
+ assert.equal(result.items[0].revision,1);assert.equal(result.items[0].actorName,null);
+ assert.equal(JSON.stringify(result).includes('idempotencyKeyHash'),false);
+ assert.equal(JSON.stringify(result).includes(actor),false);
+ const page=await service.history(a.definition.id,1,1);
+ assert.equal(page.total,1);assert.equal(page.items.length,0);
+ assert.equal((await service.history(b.definition.id)).total,1);
+ for(const invalid of [[0,0],[51,0],[1,-1],[1,10001],[1,1.1]])
+  await assert.rejects(()=>service.history(a.definition.id,...invalid),e=>e.httpStatus===400);
+ await assert.rejects(()=>service.history(uuid(8999)),e=>e.httpStatus===404);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM attribute_audit_events').get().n,2);
+ sqlite.close();
+});
+test('PAP-1873 FSG4: real Founder transport History strict query, GET only, Manager denied',async()=>{
+ const {db,sqlite,service}=setup();
+ const {definition}=await service.create(draft('history_one','GLOBAL'),actor,proof());
+ const identity={actorType:'founder',subject:actor,email:'synthetic@pino.invalid'};
+ const ctx={requestId:'PAP1873',actor:identity};
+ const path='custom-attributes/definitions/'+definition.id+'/history';
+ const send=(route,method='GET')=>dispatchFounderAttributeDefinitions({DB:db},{method,path:route},identity,ctx);
+ const ok=await send(path+'?limit=1&offset=0');
+ assert.equal(ok.status,200);assert.equal(ok.body.data.total,1);
+ for(const suffix of ['?limit=1&limit=2','?page=1','?offset=-1','?limit=51'])
+  await assert.rejects(()=>send(path+suffix),e=>e.httpStatus===400);
+ await assert.rejects(()=>send(path,'POST'),e=>e.httpStatus===405);
+ await assert.rejects(()=>send('custom-attributes/definitions/'+uuid(8999)+'/history'),e=>e.httpStatus===404);
+ sqlite.prepare("UPDATE access_roles SET role_key='manager'").run();
+ await assert.rejects(()=>send(path),e=>e.httpStatus===403);
+ sqlite.close();
+});
