@@ -36,6 +36,16 @@ export async function dispatchBillingTransport(
     await access.authorizeFeatureEntry(principal,"billing.view");
     return ok(await service.listProductPlans());
   }
+  // PAP-1868 / PAP-1350: narrow source-backed Parent chooser, not broad identity search.
+  if(method==="GET"&&path==="billing/sales/eligible-payers"){
+    const centerId=id<"center">(requiredString(body.centerId));
+    const studentId=id<"student_profile">(requiredString(body.studentProfileId));
+    if(request.resource?.centerId&&request.resource.centerId!==centerId)
+      invalid("Sale eligible-payer selected Center mismatch");
+    await access.authorize(principal,"billing.manage",{centerId});
+    await access.authorize(principal,"student.profile.view",{centerId});
+    return ok(await service.eligibleSalePayers(centerId,studentId));
+  }
 
   const planMatch=/^billing\/product-plans\/([0-9a-f-]{36})$/.exec(path);
   if(method==="PATCH"&&planMatch){
