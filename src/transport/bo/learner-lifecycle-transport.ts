@@ -247,7 +247,12 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
       throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
     if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
       await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId,pathId:subscription.pathProgramId});
-    return ok(subscription);
+    const projection=await lifecycleReads.centerSubscriptionDetailProjection(subscriptionId,selectedCenterId);
+    if(projection.pathProgramId!==subscription.pathProgramId)
+      throw new DomainError({code:ErrorCode.Conflict,message:"Subscription changed while reading detail",
+        category:"conflict",httpStatus:409});
+    return ok({...subscription,pathDisplayName:projection.pathDisplayName,
+      effectiveAvailableUnits:projection.effectiveAvailableUnits});
   }
   const subscriptionMatch=/^subscriptions\/([0-9a-f-]{36})(?:\/(summary|activate|renew|supersede|cancel|neutralize|service-grants|pauses|enrollments|placement|projected-completion|renewal-grace))?$/.exec(path);
   if(subscriptionMatch){const subscriptionId=id<"subscription">(subscriptionMatch[1]!),subscription=await required(await subscriptions.get(subscriptionId),"Subscription"),action=subscriptionMatch[2]??"";await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});

@@ -57,7 +57,19 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     ]);
     const path=`subscriptions/${subscriptionId}/center-detail`;
     const own=await call(managerA,{method:"GET",path,resource:{centerId:centerA}});
-    expect(own).toMatchObject({status:200,body:{data:{id:subscriptionId,centerId:centerA,pathProgramId:pathId}}});
+    expect(own).toMatchObject({status:200,body:{data:{id:subscriptionId,centerId:centerA,pathProgramId:pathId,
+      pathDisplayName:"pap1334-scoped-subscription",effectiveAvailableUnits:0}}});
+    // PAP-1858: live detail must reflect the same source-backed unit balance as Directory.
+    await db.batch([
+      db.prepare(`INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,created_at)
+        VALUES(?,?,'PURCHASED',4,?)`).bind(createCanonicalId<"service_unit_movement">(),subscriptionId,at),
+      db.prepare(`UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=2 WHERE id=?`)
+        .bind(at,at,subscriptionId),
+    ]);
+    const active=await call(managerA,{method:"GET",path,resource:{centerId:centerA}});
+    expect(active).toMatchObject({status:200,body:{data:{
+      pathDisplayName:"pap1334-scoped-subscription",effectiveAvailableUnits:4,lifecycle:"ACTIVE",
+    }}});
     expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:centerA}},founder)).status).toBe(200);
     expect((await call(managerA,{method:"GET",path})).status).toBe(400);
     expect((await call(managerB,{method:"GET",path,resource:{centerId:centerB}})).status).toBe(404);
