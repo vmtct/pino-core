@@ -31,7 +31,8 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.join("+") === "BO+TOS")).toHaveLength(1);
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
-    expect(catalog).toHaveLength(168);
+    // PAP-1768 / SCH-PARENTS-GUARDIANS: Parent Center edit adds one identity to the 168-key Main.
+    expect(catalog).toHaveLength(169);
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.manage")?.applicablePlatforms).toEqual(["HO"]);
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.list")?.applicablePlatforms).toEqual(["TOS"]);
     expect(catalog.find((p) => p.key === "pinoria.self.create")?.applicablePlatforms).toEqual(["BO"]);
@@ -42,7 +43,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     // Keep UI applicability null until PAP-1847 consumer evidence is verified.
     // PAP-1844: Core intake is implemented, but the BO Team consumer has not shipped;
     // preserve null until verified runtime source/consumer evidence is available.
-    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "student.intake.create_center"]);
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "student.intake.create_center"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
@@ -85,7 +86,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     });
     const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
     expect(classifiedNone?.applicablePlatforms).toEqual([]);
-    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "student.intake.create_center"]);
+    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "student.intake.create_center"]);
     expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],
