@@ -23,6 +23,12 @@ async function parent(): Promise<CanonicalId<"parent_user">> {
       { identifierType: "PHONE", value: `+849${nextPhone++}`, isPrimary: true },
     ] },
   );
+  // Existing S1-A regression must now create a genuinely verified primary
+  // contact, because S1-C atomically rejects unverified phone at INSERT time.
+  await db.prepare(
+    "UPDATE parent_contact_identifiers SET verified_at=created_at " +
+    "WHERE parent_user_id=? AND identifier_type='PHONE' AND is_primary=1 AND retired_at IS NULL",
+  ).bind(account.id).run();
   return account.id;
 }
 
