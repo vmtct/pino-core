@@ -9,6 +9,8 @@ const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 const CENTER_ONLY = ["CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
+  // PAP-1846 / PAP-1705: narrow nickname-only edit; never alias Create or Loadout grant.
+  permission("pinoria.self.nickname.manage", "pinoria", "Edit Pinoria Avatar nickname", "Change only a Center-visible active Avatar nickname with CAS and audit.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.self.create", "pinoria", "Create canonical Pinoria Self", "Create one Self for an existing eligible Person in the selected BO Center; no automatic Starter or ownership.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.self.item.manage", "pinoria", "Manage canonical Self Item ownership", "Grant or revoke canonical published Item ownership to active Self under explicit Center, with CAS, idempotent command receipts and provenance audit.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.self.item.view", "pinoria", "View Self Item ownership", "Read canonical SelfId + ItemId ownership and published catalog under a selected Center, without legacy Variant access.", "read", "BO", CENTER_SCOPES),
