@@ -61,6 +61,15 @@ export async function dispatchStudentMissionAssignmentTransport(
    if(actor!==principal.userId)throw new StudentMissionAssignmentError('MISSION_ASSIGNMENT_ACTOR_REQUIRED');
    await access.authorize(principal,permission==='MANAGE'?'student.mission_assignment.manage':'student.mission_assignment.view',
     {centerId:parseCanonicalId<'center'>(center)});
+   // PAP-1913: Founder GLOBAL permission does not establish real Center existence.
+   // Preserve unauthorized Manager 403 by checking selected Center only after ACL.
+   const selectedCenter=await env.DB.prepare(
+    "SELECT 1 AS present FROM centers WHERE id=? AND status='active' LIMIT 1"
+   ).bind(center).first<{present:number}>();
+   if(!selectedCenter)throw new DomainError({
+    code:ErrorCode.NotFound,message:'Selected Mission Center does not exist or is inactive',
+    category:'not_found',httpStatus:404,
+   });
   },
  });
  try{

@@ -24,7 +24,7 @@ function denied():never{throw Object.assign(new Error('DENIED'),{httpStatus:403}
 function setup(){
  const sql=new DatabaseSync(':memory:');
  sql.exec(`PRAGMA foreign_keys=ON;
- CREATE TABLE centers(id TEXT PRIMARY KEY);
+ CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'active');
  CREATE TABLE student_profiles(id TEXT PRIMARY KEY);
  CREATE TABLE access_users(id TEXT PRIMARY KEY);
  CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);
@@ -39,7 +39,7 @@ function setup(){
  CREATE TABLE workforce_running_class_responsibilities(id TEXT PRIMARY KEY,shift_assignment_id TEXT,role_type TEXT,running_class_id TEXT,status TEXT);`);
  sql.prepare('INSERT INTO workforce_shift_assignments VALUES (?,?,?,?,?)').run(id(91),staff,center,localDate,'ACTIVE');
  sql.prepare('INSERT INTO workforce_running_class_responsibilities VALUES (?,?,?,?,?)').run(id(92),id(91),'TEACHER',runningClass,'ACTIVE');
- sql.prepare('INSERT INTO centers VALUES (?)').run(center);
+ sql.prepare('INSERT INTO centers(id) VALUES (?)').run(center);
  sql.prepare('INSERT INTO access_users VALUES (?)').run(user);
  for(const s of [student,id(20)]){
   sql.prepare('INSERT INTO student_profiles VALUES (?)').run(s);
