@@ -70,6 +70,30 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
     });
   }
 
+  // PAP-1930: search Center-affiliated learners for the authorized class Add flow.
+  if(method==="GET"&&path==="classroom/roster-candidates"&&surface==="TOS"){
+    const centerId=id<"center">(body.centerId),runningClassId=id<"running_class">(body.runningClassId);
+    const actual=await db.prepare("SELECT center_id,path_program_id FROM running_classes WHERE id=?")
+      .bind(runningClassId).first<{center_id:string;path_program_id:string}>();
+    if(!actual||actual.center_id!==centerId)notFound("Running Class in Center");
+    await permit(access,principal,surface,"session.evidence.submit",{
+      centerId,pathId:id<"path_program">(actual.path_program_id),runningClassId,
+    });
+    const query=typeof body.query==="string"?body.query.trim().slice(0,100):"";
+    const offset=Number(body.offset??0);
+    if(!Number.isSafeInteger(offset)||offset<0||offset>10000)
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid roster search offset",category:"validation",httpStatus:400});
+    const pageSize=50;
+    const rows=(await db.prepare(
+      "SELECT s.id,s.display_name,s.status FROM student_profiles s "+
+      "WHERE EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.id AND a.center_id=?) "+
+      "AND instr(lower(s.display_name),lower(?))>0 ORDER BY s.display_name COLLATE NOCASE,s.id LIMIT ? OFFSET ?",
+    ).bind(centerId,query,pageSize+1,offset).all<{id:string;display_name:string;status:string}>()).results;
+    return ok({centerId,runningClassId,items:rows.slice(0,pageSize).map(row=>({
+      id:row.id,name:row.display_name,canAdd:row.status==="ACTIVE",
+    })),hasMore:rows.length>pageSize});
+  }
+
   // Persist immediate cross-staff roster inclusion, independently of Attendance,
   // Visit, Diary, Subscription or Mission assignment.
   if(method==="POST"&&path==="classroom/roster-inclusions"&&surface==="TOS"){
