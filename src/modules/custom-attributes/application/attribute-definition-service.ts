@@ -69,7 +69,7 @@ export class AttributeDefinitionService {
       .bind(definitionId).first<{total:number}>();
     const rows=await this.db.prepare(
       "SELECT action,resulting_version,occurred_at FROM attribute_audit_events WHERE "+where+
-      " ORDER BY occurred_at DESC,id DESC LIMIT ? OFFSET ?"
+      " ORDER BY resulting_version DESC,occurred_at DESC,id DESC LIMIT ? OFFSET ?"
     ).bind(definitionId,limit,offset)
       .all<{action:string;resulting_version:number;occurred_at:string}>();
     return {items:rows.results.map(row=>({

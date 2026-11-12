@@ -339,3 +339,18 @@ test('PAP-1904 select options, GLOBAL selected Center, history write and PUT den
  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events WHERE action='DEFINITION_UPDATED'").get().n,1);
  sqlite.close();
 });
+test('PAP-1911 equal-millisecond Definition events sort by authoritative revision, not random event ID',async()=>{
+ const {service,sqlite}=setup();
+ const {definition}=await service.create(draft('history_revision_order'),actor,proof('y','z'));
+ const existing=sqlite.prepare("SELECT id,occurred_at FROM attribute_audit_events WHERE definition_id=?").get(definition.id);
+ const newerId='00000000-0000-7000-8000-000000000001';
+ assert.ok(newerId<existing.id,'deterministic negative control requires UPDATE event ID lexically smaller');
+ sqlite.prepare("INSERT INTO attribute_audit_events (id,definition_id,action,resulting_version,actor_user_id,center_id,payload_json,occurred_at) VALUES (?,?,'DEFINITION_UPDATED',2,?,?,?,?)")
+  .run(newerId,definition.id,actor,center,JSON.stringify({changedField:'displayName'}),existing.occurred_at);
+ const list=await service.history(definition.id,10,0);
+ assert.deepEqual(list.items.map(e=>e.revision),[2,1]);
+ assert.deepEqual(list.items.map(e=>e.action),['DEFINITION_UPDATED','DEFINITION_CREATED']);
+ assert.deepEqual((await service.history(definition.id,1,1)).items.map(e=>e.revision),[1]);
+ assert.deepEqual(Object.keys(list.items[0]).sort(),['action','actorName','occurredAt','revision'].sort());
+ sqlite.close();
+});
