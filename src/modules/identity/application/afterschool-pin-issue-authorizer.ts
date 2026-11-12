@@ -65,6 +65,7 @@ export class AfterschoolPinIssueAuthorizer {
     parentId: ParentId;
     selectedCenterId: CenterId;
     confirmedPhone: string;
+    effectiveAt?: string;
   }): Promise<{ parentId: ParentId; selectedCenterId: CenterId }> {
     const { context, principal } = input;
     if (context.actor?.actorType !== "user" || context.actor.actorId !== principal.userId) unauthorized();
@@ -80,6 +81,7 @@ export class AfterschoolPinIssueAuthorizer {
     // PAP-1768 read service; never accept client-controlled authorizedCenterIds.
     const eligibility = await new AfterschoolAccountEligibilityService(this.db).read({
       parentId, selectedCenterId, authorizedCenterIds: [selectedCenterId],
+      ...(input.effectiveAt ? { now: input.effectiveAt } : {}),
     });
     if (!eligibility) notFound();
     if (eligibility.state !== "READY_FOR_SEPARATELY_AUTHORIZED_CREATE") conflict();

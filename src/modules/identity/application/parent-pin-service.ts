@@ -2,9 +2,10 @@ import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import { createCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { conditionalIdentityAudit } from "./identity-support";
+import { ParentCenterMembershipReadService } from "./parent-center-membership-read-service";
 import {
   PARENT_PIN_CHANGE_SESSION_LIFETIME_MS,
   PARENT_PIN_LOCKOUT_MS,
@@ -76,6 +77,27 @@ export class ParentPinService {
     return this.writeTemporaryCredential(context, parentUserId, "STRICT_ISSUE", effectiveAt);
   }
 
+  /**
+   * PAP-1885 S1-C3 — internal protected command target only. The caller MUST
+   * obtain real Founder/Center/confirmed-phone authorization via
+   * AfterschoolPinIssueCommand. This INSERT then rechecks selected-Center
+   * membership and the confirmed PHONE atomically with strict credential
+   * uniqueness. It is NOT an HTTP route or an entitlement.
+   */
+  async issueAfterschoolInitialParentPinForCenter(
+    context: RequestContext,
+    parentUserId: ParentUserId,
+    selectedCenterId: CanonicalId<"center">,
+    confirmedPhone: string,
+    effectiveAt?: string,
+  ): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
+    requireStaffActor(context);
+    return this.writeTemporaryCredential(context, parentUserId, "STRICT_ISSUE", effectiveAt, {
+      selectedCenterId: parseCanonicalId<"center">(selectedCenterId),
+      confirmedPhone: normalizeParentContact("PHONE", confirmedPhone),
+    });
+  }
+
   async resetParentPin(context: RequestContext, parentUserId: ParentUserId, effectiveAt?: string): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
     requireStaffActor(context);
     return this.writeTemporaryCredential(context, parentUserId, "RESET", effectiveAt);
@@ -145,7 +167,13 @@ export class ParentPinService {
     return { token: rawSessionToken, expiresAt, principal: { principalType: "PARENT_USER", parentUserId: parseCanonicalId(session.parent_user_id), sessionId } };
   }
 
-  private async writeTemporaryCredential(context: RequestContext, parentUserId: ParentUserId, mode: "ISSUE" | "STRICT_ISSUE" | "RESET", effectiveAt?: string) {
+  private async writeTemporaryCredential(
+    context: RequestContext,
+    parentUserId: ParentUserId,
+    mode: "ISSUE" | "STRICT_ISSUE" | "RESET",
+    effectiveAt?: string,
+    scope?: { selectedCenterId: CanonicalId<"center">; confirmedPhone: string },
+  ) {
     const at = instant(effectiveAt ?? this.clock().toISOString());
     const expiresAt = new Date(Date.parse(at) + PARENT_PIN_TEMPORARY_LIFETIME_MS).toISOString();
     const pin = generatePin();
@@ -166,10 +194,45 @@ export class ParentPinService {
       ? ` AND EXISTS (SELECT 1 FROM parent_contact_identifiers phone
           WHERE phone.parent_user_id=parent_users.id AND phone.identifier_type='PHONE'
             AND phone.is_primary=1 AND phone.retired_at IS NULL AND phone.verified_at IS NOT NULL
+            ${scope ? "AND phone.normalized_value=?" : ""}
             AND NOT EXISTS (SELECT 1 FROM parent_contact_identifiers other
               WHERE other.identifier_type='PHONE' AND other.normalized_value=phone.normalized_value
                 AND other.retired_at IS NULL AND other.parent_user_id<>parent_users.id))`
       : "";
+    // PAP-1885 S1-C3: the selected Center must STILL be active and directly
+    // or inheritedly linked to the Parent at the instant of credential INSERT.
+    // Match PAP-1768 membership projection; no cross-Center browser scope.
+    const localDate = scope ? new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date(at)) : "";
+    const strictCenterGuard = scope ? `
+        AND EXISTS (SELECT 1 FROM centers c WHERE c.id=? AND c.status='active')
+        AND (
+          EXISTS (SELECT 1 FROM parent_center_affiliations pca
+            WHERE pca.parent_user_id=parent_users.id AND pca.center_id=? AND pca.status='ACTIVE')
+          OR EXISTS (SELECT 1 FROM guardian_relationships gr
+            JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+            JOIN student_center_affiliations sa ON sa.student_profile_id=sp.id
+            WHERE gr.parent_user_id=parent_users.id AND gr.status='ACTIVE' AND gr.effective_from<=?
+              AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)
+              AND sa.center_id=?)
+          OR EXISTS (SELECT 1 FROM guardian_relationships gr
+            JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+            JOIN subscriptions sb ON sb.student_profile_id=sp.id AND sb.lifecycle='ACTIVE'
+            JOIN enrollments en ON en.subscription_id=sb.id
+            JOIN running_classes rc ON rc.id=en.running_class_id
+            WHERE gr.parent_user_id=parent_users.id AND gr.status='ACTIVE' AND gr.effective_from<=?
+              AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)
+              AND en.effective_from_local_date<=?
+              AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?)
+              AND rc.center_id=?)
+        )` : "";
+    const strictScopeBindings = scope ? [
+      scope.confirmedPhone,
+      scope.selectedCenterId, scope.selectedCenterId,
+      at, at, scope.selectedCenterId,
+      at, at, localDate, localDate, scope.selectedCenterId,
+    ] : [];
     const initialConflict = mode === "STRICT_ISSUE"
       ? "ON CONFLICT(parent_user_id) DO NOTHING"
       : "ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.status='REVOKED'";
@@ -177,8 +240,9 @@ export class ParentPinService {
       ? this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
           ${strictVerifiedPhoneGuard}
+          ${strictCenterGuard}
           ${initialConflict}`)
-        .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId)
+        .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, ...strictScopeBindings)
       : this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
           ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.credential_version=?`)
@@ -200,6 +264,20 @@ export class ParentPinService {
         const active = await this.db.prepare(
           "SELECT 1 present FROM parent_users WHERE id=? AND status='ACTIVE' LIMIT 1",
         ).bind(parentUserId).first<{ present: number }>();
+        if (active && scope) {
+          const stillVisible = await new ParentCenterMembershipReadService(this.db).read({
+            parentId: parentUserId,
+            selectedCenterId: scope.selectedCenterId,
+            authorizedCenterIds: [scope.selectedCenterId],
+            now: at,
+          });
+          if (!stillVisible) throw new DomainError({
+            code: ErrorCode.NotFound,
+            message: "Parent not found in selected authorized Center",
+            category: "not_found",
+            httpStatus: 404,
+          });
+        }
         if (active) conflict("A verified primary phone owned by this Parent is required");
         parentUnavailable();
       }
