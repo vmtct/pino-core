@@ -119,6 +119,8 @@ export const PERMISSION_REGISTRY = [
   // PAP-1751 / PNR-TV: separate metadata actions; neither grants physical Display or published Viewer.
   permission("pinoria.tv.visibility.manage", "pinoria", "Manage logical TV visibility", "Founder HO-only CAS edit of TV name, visibility scope and active Center assignments.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.tv.visibility.list", "pinoria", "List visible logical TVs", "Authenticated Staff TOS Center-scoped metadata only, without Policy config, Player or Display.", "read", "TOS", CENTER_SCOPES),
+  // PAP-1650 / PNR-TV: dedicated published-only Center permission; not a physical TV, private config or role grant.
+  permission("pinoria.tv.published.view", "pinoria", "View published logical TV Policy", "Read only the active published projection Policy for an explicitly authorized TOS Staff Center, without drafts, private data, Device or Viewer session.", "read", "TOS", CENTER_ONLY),
   permission("pinoria.tv.config.publish", "pinoria", "Publish Pinoria TV configuration", "Publish or revert validated TV configuration by optimistic revision in authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
