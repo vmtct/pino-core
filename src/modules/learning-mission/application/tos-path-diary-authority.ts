@@ -26,6 +26,11 @@ export class TosPathDiaryAuthority implements DiaryAccess {
   private readonly evidenceBucketIdentity:string|null=null,
   private readonly staffProofProvider:StaffMemberAccessProofProvider=new WorkforceStaffMemberAccessProofProvider(db)){}
  async authorize(ctx:RequestContext,verb:'READ'|'WRITE',scope:DiaryScope):Promise<void> {
+  const occurrence=await this.authorizeOccurrence(ctx,verb,scope);
+  if(!occurrence.roster.some(student=>student.studentProfileId===scope.studentId))
+   throw new PathDiaryError('DIARY_STUDENT_NOT_IN_ROSTER');
+ }
+ async authorizeOccurrence(ctx:RequestContext,verb:'READ'|'WRITE',scope:Omit<DiaryScope,'studentId'>){
   if(ctx.actor?.actorType!=='user'||ctx.actor.actorId!==this.principal.userId||!this.principal.staffMemberId)
    throw new PathDiaryError('DIARY_TOS_ACTOR_REQUIRED');
   const classId=scope.runningClassId;
@@ -53,8 +58,7 @@ export class TosPathDiaryAuthority implements DiaryAccess {
   });
   const occurrence=day.occurrences.find(item=>item.runningClassId===classId&&item.teachingContextKey===scope.teachingContextKey);
   if(!occurrence)throw new PathDiaryError('DIARY_OCCURRENCE_NOT_PROJECTED');
-  if(!occurrence.roster.some(student=>student.studentProfileId===scope.studentId))
-   throw new PathDiaryError('DIARY_STUDENT_NOT_IN_ROSTER');
+  return occurrence;
  }
  async resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NonNullable<NewPathDiary['mission']>):Promise<NonNullable<NewPathDiary['mission']>>{
   await this.authorize(ctx,'WRITE',scope);

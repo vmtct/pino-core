@@ -87,7 +87,7 @@ export async function dispatchTosPathDiaryTransport(
  const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|mission-links|close|evidence)(?:\/([0-9a-f-]{36}))?)?$/.exec(path);
  if(!isIndex&&!isRegisterReceipt&&!match)return null;
  const method=request.method.toUpperCase();
- if(!((isIndex&&method==='POST')||(isRegisterReceipt&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
+ if(!((isIndex&&(method==='POST'||method==='GET'))||(isRegisterReceipt&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
    (match&&method==='POST'&&match[2]&&!match[3])))
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
  // PAP-1341: Team BFF forwards query params in request.body, whereas direct Core
@@ -97,7 +97,8 @@ export async function dispatchTosPathDiaryTransport(
  if(method==='GET'&&queryCenterId!==null&&body.centerId!==undefined&&body.centerId!==queryCenterId)
   invalid('Conflicting centerId');
  const centerId=parseCanonicalId<'center'>(required(method==='GET'?queryCenterId??body.centerId:body.centerId,'centerId'));
- const svc=testService??new PathDiaryService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal,undefined,undefined,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null));
+ const authority=new TosPathDiaryAuthority(env.DB,access,principal,undefined,undefined,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null);
+ const svc=testService??new PathDiaryService(env.DB,authority);
  try {
   if(isRegisterReceipt){
    if(body.mission!==undefined)movedMissionWriter();
@@ -113,6 +114,29 @@ export async function dispatchTosPathDiaryTransport(
    const data=await svc.findRegisterReceipt(ctx,input);
    if(!data)throw new PathDiaryError('DIARY_REGISTER_RECEIPT_NOT_FOUND');
    return {status:200,body:{data}};
+  }
+  if(isIndex&&method==='GET'){
+   const read=(name:string)=>{
+    const query=url.searchParams.get(name);
+    if(query!==null&&body[name]!==undefined&&body[name]!==query)invalid('Conflicting '+name);
+    return query??body[name];
+   };
+   const runningClassId=linkId<'running_class'>(read('runningClassId'),'runningClassId');
+   const pathKey=linkId<'path_program'>(read('pathKey'),'pathKey');
+   const localDate=required(read('localDate'),'localDate');
+   const teachingContextKey=runningClassId+':'+localDate;
+   const occurrence=await authority.authorizeOccurrence(ctx,'READ',{centerId,runningClassId,pathKey,teachingContextKey});
+   const roster=new Set<string>(occurrence.roster.map(student=>student.studentProfileId));
+   const rows=await env.DB.prepare(
+    'SELECT id, student_id FROM learning_path_diaries WHERE center_id=? AND teaching_context_key=? AND running_class_id=? AND path_key=? ORDER BY registered_at DESC,id DESC'
+   ).bind(centerId,teachingContextKey,runningClassId,pathKey).all<{id:string;student_id:string}>();
+   const diaries=[];
+   for(const row of rows.results){
+    if(!roster.has(row.student_id))continue;
+    const diary=await svc.get(ctx,row.id,centerId);
+    if(diary)diaries.push(diary);
+   }
+   return {status:200,body:{data:{centerId,localDate,teachingContextKey,diaries}}};
   }
   if(isIndex){
    if(body.mission!==undefined)movedMissionWriter();
