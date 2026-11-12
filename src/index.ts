@@ -28,6 +28,7 @@ import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { DomainError } from "./platform/errors/domain-error";
 import { ErrorCode } from "./platform/errors/error-codes";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
+import { inspectPAP1839Allowlist } from "./transport/operations/pap1839-allowlist-diagnostic";
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
 import { executeFamilyProgramSummaryRead, type FamilyProgramSummaryReadRequest } from "./transport/integrations/family-program-summary-transport";
 import type { FamilyProgramSummaryProjection } from "./modules/family-program-summary/domain/family-program-summary";
@@ -399,6 +400,12 @@ export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
   async completePresentation(centerId:string,presentationId:string){return new PinoriaTvPresentationService(this.env.DB).complete(parseCanonicalId<"center">(centerId),presentationId);}
   async claimWishReveal(centerId:string){return new PinoriaWishTvRevealService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}
   async completeWishReveal(centerId:string,revealId:string){return new PinoriaWishTvRevealService(this.env.DB).complete(parseCanonicalId<"center">(centerId),parseCanonicalId<"pinoria_wish_outbox_event">(revealId));}
+}
+
+export class PAP1839AllowlistDiagnosticControlPlane extends WorkerEntrypoint<Env> {
+  async execute(): Promise<{ status: "MATCH" | "MISMATCH" | "INVALID_ALLOWLIST" | "NO_EVIDENCE" | "NOT_AVAILABLE" }> {
+    return inspectPAP1839Allowlist(this.env);
+  }
 }
 
 export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {
