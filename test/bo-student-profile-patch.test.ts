@@ -50,7 +50,8 @@ describe("PAP-1404 explicit Center Student name-only PATCH",()=>{
     expect(await ctx(centerA)).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:true}}});
     expect(await ctx(centerB)).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:true}}});
     const fake=createCanonicalId<"center">();
-    expect((await ctx(fake)).body).toMatchObject({data:{studentProfileEditAllowed:false}});
+    // PAP-1913: an unknown Center is not an authorized selected-Center scope, even for Founder.
+    expect(await ctx(fake)).toMatchObject({status:404,body:{error:{code:"PLATFORM_NOT_FOUND"}}});
     expect((await call(founder,request(a,centerA))).status).toBe(200);
     expect((await call(founder,request(b,centerB))).status).toBe(200);
     expect(await current(a)).toMatchObject({version:2,display_name:"Renamed Student"});

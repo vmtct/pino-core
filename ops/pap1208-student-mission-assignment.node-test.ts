@@ -25,7 +25,7 @@ import type {RequestContext} from '../src/app/request-context';
 function setup(){
  const s=new DatabaseSync(':memory:');
  s.exec('PRAGMA foreign_keys=ON');
- s.exec(`CREATE TABLE centers(id TEXT PRIMARY KEY);
+ s.exec(`CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'active');
   CREATE TABLE student_profiles(id TEXT PRIMARY KEY);
   CREATE TABLE access_users(id TEXT PRIMARY KEY);
   CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT UNIQUE,name TEXT,status TEXT);
@@ -52,8 +52,8 @@ function setup(){
  const center=createCanonicalId<'center'>(),otherCenter=createCanonicalId<'center'>(),
   student=createCanonicalId<'student_profile'>(),mission=createCanonicalId<'learning_mission'>(),
   actor=createCanonicalId<'access_user'>();
- s.prepare('INSERT INTO centers VALUES(?)').run(center);
- s.prepare('INSERT INTO centers VALUES(?)').run(otherCenter);
+ s.prepare('INSERT INTO centers(id) VALUES(?)').run(center);
+ s.prepare('INSERT INTO centers(id) VALUES(?)').run(otherCenter);
  s.prepare('INSERT INTO student_profiles VALUES(?)').run(student);
  s.prepare('INSERT INTO access_users VALUES(?)').run(actor);
  s.prepare('INSERT INTO learning_missions VALUES(?,?,?,?)').run(mission,'ART-001','Line art','ACTIVE');

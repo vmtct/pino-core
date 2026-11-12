@@ -96,7 +96,20 @@ async function executeBoWithPrincipal(
     if (path === "context") {
       if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
       else await access.authorizeSurfaceEntry(principal, "BO");
-
+      // PAP-1913: a selected Center is not an existence grant, even for Founder.
+      // Authorize first so a Manager's forbidden Center remains 403.
+      if (request.resource?.centerId) {
+        const selectedCenter = parseCanonicalId<"center">(request.resource.centerId);
+        const activeCenter = await env.DB.prepare(
+          "SELECT 1 AS present FROM centers WHERE id=? AND status='active' LIMIT 1",
+        ).bind(selectedCenter).first<{ present: number }>();
+        if (!activeCenter) throw new DomainError({
+          code: ErrorCode.NotFound,
+          message: "Selected BO Center does not exist or is inactive",
+          category: "not_found",
+          httpStatus: 404,
+        });
+      }
 
       const staffProfile = principal.staffMemberId
         ? await env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType FROM workforce_staff_members WHERE id=?`)
