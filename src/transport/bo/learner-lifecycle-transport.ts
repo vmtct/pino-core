@@ -11,6 +11,7 @@ import {GuardianRelationshipService} from "../../modules/identity/application/gu
 import {ParentUserService} from "../../modules/identity/application/parent-user-service";
 import {ParentDirectoryReadService} from "../../modules/identity/application/parent-directory-read-service";
 import {ParentDetailReadService} from "../../modules/identity/application/parent-detail-read-service";
+import {dispatchParentCenterMembershipTransport} from "./parent-center-membership-transport";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
@@ -48,6 +49,9 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  // PAP-1768: distinct Center-only authenticated mutation; no name-only edit reuse.
+  const parentCenterMembership=await dispatchParentCenterMembershipTransport(env,context,access,principal,request);
+  if(parentCenterMembership)return parentCenterMembership;
   const parentDetail=/^identity\/parents\/([0-9a-f-]{36})\/detail$/.exec(path);
   if(method==="GET"&&parentDetail){
     const parentId=id<"parent_user">(parentDetail[1]!);

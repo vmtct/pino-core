@@ -44,6 +44,8 @@ export const PERMISSION_REGISTRY = [
   permission("identity.parent.create", "identity", "Create Parent", "Create a canonical unlinked Parent identity with audited, replay-safe contacts from an explicitly authorized BO Center; does not establish Center ownership or a Guardian link.", "mutation", "BO", CENTER_SCOPES),
   // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: separate narrow name-only writer; never reuse Create grant.
   permission("identity.parent.edit", "identity", "Edit Parent name", "Rename an existing Center-visible Parent with CAS and atomic audit; no status, contacts, Center, or Guardian writes.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-1768 / SCH-PARENTS-GUARDIANS: separate Center-only grant; no Manager GLOBAL shortcut or implicit role assignment.
+  permission("identity.parent.center_membership.edit", "identity", "Edit Parent Center affiliations", "Differential direct Parent Center affiliation edit with effective per-Center write grants, CAS and redacted atomic audit; inherited Student/Guardian affiliations are immutable.", "mutation", "BO", CENTER_ONLY),
   permission("identity.staging_affiliation_fixture.manage", "identity", "Staging QA Center affiliation fixture", "Create a single synthetic intake-owned Student Center affiliation in Staging only with explicit Center grant; never mutate real Student history or subscriptions.", "mutation", "BO", CENTER_ONLY),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
