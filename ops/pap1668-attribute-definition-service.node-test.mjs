@@ -22,6 +22,7 @@ function setup() {
  sqlite.prepare("INSERT INTO access_roles VALUES (?,'founder','system','active')").run(uuid(4));
  sqlite.prepare("INSERT INTO access_role_assignments VALUES (?,?,?,'active','GLOBAL',NULL,'2020-01-01T00:00:00Z',NULL)").run(uuid(5),actor,uuid(4));
  sqlite.exec(migration);
+ let batchQueue=Promise.resolve();
  const db={
   prepare(query) {
    const stmt=sqlite.prepare(query);
@@ -32,9 +33,16 @@ function setup() {
    }}};
   },
   async batch(statements){
-   sqlite.exec('BEGIN');
-   try{const result=[];for(const statement of statements)result.push(await statement.run());sqlite.exec('COMMIT');return result;}
-   catch(error){sqlite.exec('ROLLBACK');throw error;}
+   // PAP-1904: one SQLite connection must serialize D1 batch transactions.
+   // Multiple asynchronous simulated requests cannot issue nested BEGIN.
+   const task=async()=>{
+    sqlite.exec('BEGIN');
+    try{const result=[];for(const statement of statements)result.push(await statement.run());sqlite.exec('COMMIT');return result;}
+    catch(error){sqlite.exec('ROLLBACK');throw error;}
+   };
+   const done=batchQueue.then(task,task);
+   batchQueue=done.catch(()=>{});
+   return done;
   }
  };
  return {db,sqlite,service:new AttributeDefinitionService(db)};
@@ -200,5 +208,134 @@ test('PAP-1873 FSG4: real Founder transport History strict query, GET only, Mana
  await assert.rejects(()=>send('custom-attributes/definitions/'+uuid(8999)+'/history'),e=>e.httpStatus===404);
  sqlite.prepare("UPDATE access_roles SET role_key='manager'").run();
  await assert.rejects(()=>send(path),e=>e.httpStatus===403);
+ sqlite.close();
+});
+
+// PAP-1904 / PAP-1665 PLT-ATTR FSG5-A — Founder metadata-only PATCH under CAS/audit.
+test('PAP-1904 Founder PATCH one metadata field persists exactly one immutable event',async()=>{
+ const {db,sqlite,service}=setup();
+ const first=(await service.create(draft(),actor,proof())).definition;
+ const identity={actorType:'founder',subject:actor,email:'founder@pino.invalid'};
+ const ctx={requestId:'PAP1904',actor:identity};
+ const body={selectedCenterId:center,expectedRevision:1,displayName:'Referral Channel'};
+ const updated=await dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path:'custom-attributes/definitions/'+first.id,body
+ },identity,ctx);
+ assert.equal(updated.status,200);
+ assert.equal(updated.body.data.displayName,'Referral Channel');
+ assert.equal(updated.body.data.revision,2);
+ assert.equal(updated.body.data.updatedByUserId,actor);
+ const readback=await service.get(first.id);
+ assert.equal(readback.displayName,'Referral Channel');
+ assert.equal(readback.attributeKey,first.attributeKey);
+ assert.equal(readback.status,'DRAFT');
+ const history=await service.history(first.id);
+ assert.deepEqual(history.items.map(x=>x.action),['DEFINITION_UPDATED','DEFINITION_CREATED']);
+ assert.deepEqual(history.items.map(x=>x.revision),[2,1]);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events WHERE action='DEFINITION_UPDATED'").get().n,1);
+ sqlite.close();
+});
+test('PAP-1904 CAS stale replay returns 409, audit and version remain unchanged',async()=>{
+ const {db,sqlite,service}=setup();const first=(await service.create(draft(),actor,proof())).definition;
+ const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1904',actor:identity};
+ const patch=body=>dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path:'custom-attributes/definitions/'+first.id,body
+ },identity,ctx);
+ await patch({selectedCenterId:center,expectedRevision:1,required:true});
+ await assert.rejects(()=>patch({selectedCenterId:center,expectedRevision:1,required:false}),e=>e.httpStatus===409);
+ assert.equal((await service.get(first.id)).required,true);
+ assert.equal((await service.get(first.id)).revision,2);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events WHERE action='DEFINITION_UPDATED'").get().n,1);
+ sqlite.close();
+});
+test('PAP-1904 reject immutable identity, lifecycle, mass fields and invalid values',async()=>{
+ const {db,sqlite,service}=setup();const first=(await service.create(draft(),actor,proof())).definition;
+ const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1904',actor:identity};
+ const patch=body=>dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path:'custom-attributes/definitions/'+first.id,body
+ },identity,ctx);
+ for(const changes of [
+  {attributeKey:'corrupted'}, {status:'ACTIVE'}, {lifecycleState:'ACTIVE'},
+  {options:['Friend'],required:true}, {required:'true'},
+  {visibility:['BO','BO']}, {options:[]}, {displayName:''}
+ ]) await assert.rejects(()=>patch({selectedCenterId:center,expectedRevision:1,...changes}),e=>[400,422].includes(e.httpStatus));
+ assert.equal((await service.get(first.id)).revision,1);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events").get().n,1);
+ sqlite.close();
+});
+test('PAP-1904 selected Center and Founder role effective ACL fail closed',async()=>{
+ const {db,sqlite,service}=setup();const first=(await service.create(draft(),actor,proof())).definition;
+ const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1904',actor:identity};
+ const patch=body=>dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path:'custom-attributes/definitions/'+first.id,body
+ },identity,ctx);
+ await assert.rejects(()=>patch({selectedCenterId:otherCenter,expectedRevision:1,displayName:'Bad Center'}),e=>e.httpStatus===403);
+ await assert.rejects(()=>patch({selectedCenterId:uuid(999),expectedRevision:1,displayName:'Missing Center'}),e=>e.httpStatus===404);
+ sqlite.prepare("UPDATE access_roles SET role_key='manager'").run();
+ await assert.rejects(()=>patch({selectedCenterId:center,expectedRevision:1,displayName:'Bad Role'}),e=>e.httpStatus===403);
+ assert.equal((await service.get(first.id)).revision,1);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events").get().n,1);
+ sqlite.close();
+});
+test('PAP-1904 audit fault rolls back PATCH with no partial write',async()=>{
+ const {db,sqlite,service}=setup();const first=(await service.create(draft(),actor,proof())).definition;
+ sqlite.exec("CREATE TRIGGER deny_attribute_update_audit BEFORE INSERT ON attribute_audit_events WHEN NEW.action='DEFINITION_UPDATED' BEGIN SELECT RAISE(ABORT,'AUDIT_FAULT'); END;");
+ const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1904',actor:identity};
+ await assert.rejects(()=>dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path:'custom-attributes/definitions/'+first.id,
+  body:{selectedCenterId:center,expectedRevision:1,displayName:'Bad Commit'}
+ },identity,ctx),/AUDIT_FAULT/);
+ assert.equal((await service.get(first.id)).revision,1);
+ assert.equal((await service.get(first.id)).displayName,'Referral Source');
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events").get().n,1);
+ sqlite.close();
+});test('PAP-1904 concurrent same revision: exactly one update and one immutable audit',async()=>{
+ const {db,sqlite,service}=setup();
+ const {definition}=await service.create(draft(),actor,proof());
+ const identity={actorType:'founder',subject:actor};
+ const ctx={requestId:'PAP1904',actor:identity};
+ const patch=displayName=>dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path:'custom-attributes/definitions/'+definition.id,
+  body:{selectedCenterId:center,expectedRevision:1,displayName}
+ },identity,ctx);
+ const outcomes=await Promise.allSettled([patch('Concurrent A'),patch('Concurrent B')]);
+ assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal(outcomes.filter(x=>x.status==='rejected'&&x.reason.httpStatus===409).length,1);
+ assert.equal((await service.get(definition.id)).revision,2);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events WHERE action='DEFINITION_UPDATED'").get().n,1);
+ sqlite.close();
+});
+test('PAP-1904 DRAFT-only protection refuses ACTIVE metadata and keeps history unchanged',async()=>{
+ const {db,sqlite,service}=setup();
+ const {definition}=await service.create(draft(),actor,proof());
+ sqlite.prepare("UPDATE attribute_definitions SET status='ACTIVE',version=2 WHERE id=?").run(definition.id);
+ const identity={actorType:'founder',subject:actor};
+ await assert.rejects(()=>dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path:'custom-attributes/definitions/'+definition.id,
+  body:{selectedCenterId:center,expectedRevision:2,required:true}
+ },identity,{requestId:'PAP1904',actor:identity}),e=>e.httpStatus===409);
+ assert.equal((await service.get(definition.id)).status,'ACTIVE');
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events").get().n,1);
+ sqlite.close();
+});
+test('PAP-1904 select options, GLOBAL selected Center, history write and PUT denied',async()=>{
+ const {db,sqlite,service}=setup();
+ const {definition}=await service.create(draft('global_select','GLOBAL'),actor,proof());
+ const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1904',actor:identity};
+ const at=method=>dispatchFounderAttributeDefinitions({DB:db},{method,
+  path:'custom-attributes/definitions/'+definition.id,
+  body:{selectedCenterId:center,expectedRevision:1,options:['School','Community']}
+ },identity,ctx);
+ const response=await at('PATCH');
+ assert.deepEqual(response.body.data.options,['School','Community']);
+ assert.equal(response.body.data.revision,2);
+ for(const path of [
+  'custom-attributes/definitions/'+definition.id+'/history',
+  'custom-attributes/definitions/'+definition.id+'?oops=1'
+ ]) await assert.rejects(()=>dispatchFounderAttributeDefinitions({DB:db},{
+  method:'PATCH',path,body:{selectedCenterId:center,expectedRevision:2,displayName:'Wrong'}
+ },identity,ctx),e=>[400,405].includes(e.httpStatus));
+ await assert.rejects(()=>at('PUT'),e=>e.httpStatus===405);
+ assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events WHERE action='DEFINITION_UPDATED'").get().n,1);
  sqlite.close();
 });
