@@ -14,6 +14,7 @@ const context=()=>createRequestContext("development");
 const billing=new BillingService(db,()=>new Date(at));
 const proof=(v:string)=>v.repeat(64);
 let founderId:CanonicalId<"access_user">;
+let centerId:CanonicalId<"center">; // PAP-1350 required direct Sale fixture
 let nonFounderId:CanonicalId<"access_user">;
 let parentId:CanonicalId<"parent_user">;
 let studentId:CanonicalId<"student_profile">;
@@ -30,12 +31,15 @@ beforeAll(async()=>{
  founderId=boot.founderUserId;
  nonFounderId=createCanonicalId<"access_user">();
  parentId=createCanonicalId<"parent_user">();
+  centerId=createCanonicalId<"center">();
  await db.batch([
    db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)")
      .bind(nonFounderId,at,at),
    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'PAP1422 Payer','ACTIVE',?,?,1)")
      .bind(parentId,at,at),
  ]);
+ await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+   .bind(centerId,"pap1422-ho-bill-center","PAP1422 HO Billing Center",at,at).run();
  studentId=(await new StudentProfileService(db,()=>new Date(at)).create(context(),{
    displayName:"PAP1422 Learner",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY",
  })).id;
@@ -45,8 +49,10 @@ beforeAll(async()=>{
  await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) "+
    "VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
    .bind(createCanonicalId<"guardian_relationship">(),studentId,parentId,"2026-01-01T00:00:00.000Z",at,at).run();
- const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12&&p.enabled)!;
- const base={payerParentUserId:parentId,studentProfileId:studentId,pathProgramId:pathId,
+ await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+    .bind(studentId,centerId,"PAP1350-PAP1422",at,founderId).run();
+  const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12&&p.enabled)!;
+ const base={centerId,payerParentUserId:parentId,studentProfileId:studentId,pathProgramId:pathId,
    productPlanId:plan.id,contractualStartsOn:"2026-11-04",deferActivation:true,
    itemDiscountMinor:0,billDiscountMinor:0,dueOn:"2026-11-20",createdByUserId:founderId};
  const unpaid=await billing.createSale(context(),{

@@ -27,11 +27,13 @@ import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
 import {dispatchTosMissionRead} from "./learning-mission-transport";
 import {dispatchTosStudentMissionAssignments} from "./student-mission-assignment-transport";
+import {dispatchTosStudentMissionCompletion} from "./student-mission-completion-transport";
 import {dispatchTosPathDiaryTransport} from "./path-diary-transport";
 import {dispatchTosExtraTimeRequest} from "./payroll-extra-time-transport";
 import {dispatchTosIncomeRequest} from "./payroll-income-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {dispatchTosOpenStudioWalkin} from "./open-studio-walkin-transport";
+import {dispatchTosTvLogicalVisibility} from "./tos-tv-logical-visibility";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
@@ -71,6 +73,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     }
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
+    const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
+    if(tvVisibility)return{status:tvVisibility.status,body:tvVisibility.body,requestId:context.requestId};
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
     const pathDiary=await dispatchTosPathDiaryTransport(env,operatorContext,access,principal,request);
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
@@ -82,6 +86,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(ownIncome)return{status:ownIncome.status,body:ownIncome.body,requestId:context.requestId};
     const extraTime=await dispatchTosExtraTimeRequest(env,operatorContext,access,principal,request);
     if(extraTime)return{status:extraTime.status,body:extraTime.body,requestId:context.requestId};
+    const completion=await dispatchTosStudentMissionCompletion(env,operatorContext,access,principal,request,proof);
+    if(completion)return{status:completion.status,body:completion.body,requestId:context.requestId};
     const assignments=await dispatchTosStudentMissionAssignments(env,operatorContext,access,principal,request,proof);
     if(assignments)return{status:assignments.status,body:assignments.body,requestId:context.requestId};
     const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request,proof);

@@ -2,6 +2,7 @@ import type { RequestContext } from "../../../app/request-context";
 import { ParentAuthService } from "../../../modules/identity/application/parent-auth-service";
 import { ParentPinService } from "../../../modules/identity/application/parent-pin-service";
 import type { ParentOtpDeliveryPort } from "../../../modules/identity/application/parent-otp-delivery-port";
+import { createZaloParentOtpDeliveryAdapter } from "../../../integrations/zalo-oa/zalo-parent-otp-composition";
 import { ParentStudentAccessService } from "../../../modules/identity/application/parent-student-access-service";
 import { ParentUserService } from "../../../modules/identity/application/parent-user-service";
 import type { ParentAuthChallengeHandle } from "../../../modules/identity/domain/parent-auth";
@@ -13,6 +14,9 @@ import { MemberPrincipalResolver } from "../../member/member-principal";
 import { boundedObjectBody, exactKeys } from "../bounded-json-body";
 
 const CHALLENGE_PATH = "/v1/parent-auth/challenges";
+// Piner routes are NOT connected to the public Core router or default member transport.
+// Only a future guarded member-service binding can supply pinerOtpEnabled + scoped auth.
+const PINER_CHALLENGE_PATH = "/v1/piner-auth/challenges";
 const PIN_LOGIN_PATH = "/v1/parent-auth/pin/login";
 const PIN_CHANGE_PATH = "/v1/parent-auth/pin/change";
 const SESSION_PATH = "/v1/member/session";
@@ -21,6 +25,17 @@ const STUDENTS_PATH = "/v1/member/students";
 const MAX_AUTH_BODY_BYTES = 4_096;
 
 type ParentMemberAuthEnv = Pick<Env, "DB" | "APP_ENV" | "PARENT_PIN_PEPPER">;
+// Optional secret-backed private Piner Staging ingress; all gates default OFF.
+type PrivatePinerEnv = ParentMemberAuthEnv & {
+  PINER_OTP_PRIVATE_STAGING_ENABLED?: string;
+  PINER_AUTH_CORE_SERVICE_KEY?: string;
+  PINER_ZBS_AUTH_G4_SEND_ENABLED?: string;
+  PINER_ZBS_AUTH_TEST_PHONE?: string;
+  ZALO_APP_ID?: string;
+  ZALO_APP_SECRET?: string;
+  ZALO_TOKEN_ENCRYPTION_KEY?: string;
+  ZALO_PARENT_OTP_TEMPLATE_ID?: string;
+};
 
 export interface ParentMemberAuthDependencies {
   auth: ParentAuthService;
@@ -28,6 +43,8 @@ export interface ParentMemberAuthDependencies {
   parents: ParentUserService;
   students: ParentStudentAccessService;
   clock: () => Date;
+  /** Explicit internal member-boundary opt-in; never set on the public Core router. */
+  pinerOtpEnabled?: true;
 }
 
 export async function parentMemberAuth(
@@ -38,18 +55,26 @@ export async function parentMemberAuth(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const verifyMatch = /^\/v1\/parent-auth\/challenges\/([0-9a-f-]{36})\/verify$/.exec(url.pathname);
+  const pinerVerifyMatch = new RegExp("^/v1/piner-auth/challenges/([0-9a-f-]{36})/verify$").exec(url.pathname);
+  const isPinerOtp = url.pathname === PINER_CHALLENGE_PATH || Boolean(pinerVerifyMatch);
   const studentMatch = /^\/v1\/member\/students\/([0-9a-f-]{36})$/.exec(url.pathname);
-  const matched = url.pathname === CHALLENGE_PATH || Boolean(verifyMatch)
+  const matched = url.pathname === CHALLENGE_PATH || Boolean(verifyMatch) || isPinerOtp
     || url.pathname === PIN_LOGIN_PATH || url.pathname === PIN_CHANGE_PATH
     || url.pathname === SESSION_PATH || url.pathname === LOGOUT_PATH
     || url.pathname === STUDENTS_PATH || Boolean(studentMatch);
   if (!matched) return null;
+  // Default public/member route stays 404 until trusted secret-backed Staging opt-in.
+  const privateDependencies = isPinerOtp && !dependencies
+    ? await privatePinerStagingDependencies(request, env, context)
+    : null;
+  const pinerServices = dependencies ?? privateDependencies;
+  if (isPinerOtp && (pinerServices?.pinerOtpEnabled !== true || !pinerServices.auth.usesPinerOtpPolicy())) return null;
 
   if (!dependencies && (url.pathname === CHALLENGE_PATH || verifyMatch)) {
     return json({ error: { code: ErrorCode.ParentOtpLoginRetired, message: "Parent OTP login is no longer available" } }, 410);
   }
 
-  const services = dependencies ?? defaultDependencies(env);
+  const services = dependencies ?? privateDependencies ?? defaultDependencies(env);
   const effectiveAt = services.clock().toISOString();
 
   if (url.pathname === PIN_LOGIN_PATH && request.method === "POST") {
@@ -73,7 +98,7 @@ export async function parentMemberAuth(
     return json({ data: { authState: "AUTHENTICATED", token: result.token, tokenType: "Bearer", expiresAt: result.expiresAt } });
   }
 
-  if (url.pathname === CHALLENGE_PATH && request.method === "POST") {
+  if ((url.pathname === CHALLENGE_PATH || url.pathname === PINER_CHALLENGE_PATH) && request.method === "POST") {
     if (env.APP_ENV !== "development" && services.auth.usesDevelopmentOnlyDelivery()) deliveryUnavailable();
     const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
     exactKeys(body, ["identifierType", "identifierValue"]);
@@ -93,10 +118,10 @@ export async function parentMemberAuth(
     }
   }
 
-  if (verifyMatch && request.method === "POST") {
+  if ((verifyMatch || pinerVerifyMatch) && request.method === "POST") {
     const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
     exactKeys(body, ["otp"]);
-    const challengeId = canonicalId<"parent_auth_challenge">(verifyMatch[1]!);
+    const challengeId = canonicalId<"parent_auth_challenge">((verifyMatch ?? pinerVerifyMatch)![1]!);
     try {
       const result = await services.auth.verifyParentAuthChallenge(context, {
         challengeId,
@@ -152,6 +177,65 @@ export async function parentMemberAuth(
   }
 
   methodNotAllowed();
+}
+
+/** Only a trusted private Piner Staging service binding may pass this gate. */
+export async function pinerPrivateIngressAllowed(
+  request: Request,
+  env: Pick<PrivatePinerEnv, "APP_ENV" | "PINER_OTP_PRIVATE_STAGING_ENABLED" | "PINER_AUTH_CORE_SERVICE_KEY">,
+): Promise<boolean> {
+  if (env.APP_ENV !== "staging" || env.PINER_OTP_PRIVATE_STAGING_ENABLED !== "true") return false;
+  const expected = env.PINER_AUTH_CORE_SERVICE_KEY;
+  const supplied = request.headers.get("x-piner-core-service-key");
+  if (!expected || !supplied || expected.length < 32 || expected.length > 512
+    || supplied.length !== expected.length) return false;
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+    crypto.subtle.digest("SHA-256", encoder.encode(supplied)),
+  ]);
+  let difference = 0;
+  const left = new Uint8Array(a), right = new Uint8Array(b);
+  for (let i = 0; i < left.length; i += 1) difference |= left[i]! ^ right[i]!;
+  return difference === 0;
+}
+
+async function privatePinerStagingDependencies(
+  request: Request,
+  env: PrivatePinerEnv,
+  context: RequestContext,
+): Promise<ParentMemberAuthDependencies | null> {
+  if (!await pinerPrivateIngressAllowed(request, env)) return null;
+  // Do not alter or bypass the global shared-Staging SpeedSMS/Zalo egress guard.
+  // Independent Piner G4 send gate accepts only the exact configured test recipient.
+  const clock = () => new Date();
+  const delivery: ParentOtpDeliveryPort = {
+    async deliver(input) {
+      const allowedPhone = env.PINER_ZBS_AUTH_TEST_PHONE;
+      if (env.PINER_ZBS_AUTH_G4_SEND_ENABLED !== "true"
+        || typeof allowedPhone !== "string"
+        || !/^\+84[35789]\d{8}$/.test(allowedPhone)
+        || input.destination !== allowedPhone) deliveryUnavailable();
+      await createZaloParentOtpDeliveryAdapter({
+        db: env.DB,
+        context,
+        config: {
+          appId: env.ZALO_APP_ID,
+          appSecret: env.ZALO_APP_SECRET,
+          tokenEncryptionKey: env.ZALO_TOKEN_ENCRYPTION_KEY,
+          templateId: env.ZALO_PARENT_OTP_TEMPLATE_ID,
+        },
+        clock,
+      }).deliver(input);
+    },
+  };
+  return {
+    auth: new ParentAuthService(env.DB, delivery, clock, "PINER_OTP"),
+    parents: new ParentUserService(env.DB, clock),
+    students: new ParentStudentAccessService(env.DB),
+    clock,
+    pinerOtpEnabled: true,
+  };
 }
 
 function defaultDependencies(env: ParentMemberAuthEnv): ParentMemberAuthDependencies {

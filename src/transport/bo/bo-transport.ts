@@ -19,6 +19,7 @@ import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport
 import { dispatchLearningMissionTransport } from "./learning-mission-transport";
 import { dispatchBoPathDiaryRead } from "./path-diary-read-transport";
 import { dispatchStudentMissionAssignmentTransport } from "./student-mission-assignment-transport";
+import { dispatchBoMissionCompletion } from "./student-mission-completion-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchStaffCenterRegistrationReadTransport } from "./staff-center-registration-read-transport";
 import { dispatchStaffCompensationTransport } from "./staff-compensation-transport";
@@ -52,6 +53,7 @@ import { dispatchPinoriaSelfItemCommandTransport } from "./pinoria-self-item-com
 import { dispatchPinoriaSelfLoadoutTransport } from "./pinoria-self-loadout-transport";
 import { dispatchBoOpenStudioWalkin } from "./open-studio-walkin-transport";
 import { dispatchStagingCenterAffiliationFixture } from "./staging-center-affiliation-fixture-transport";
+import { dispatchSubscriptionSpecialtyGrantTransport } from "./subscription-specialty-grant-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -107,6 +109,7 @@ async function executeBoWithPrincipal(
       // The legacy unscoped permissionKeys projection remains unchanged for other BO consumers.
       const scopedStudentEditAllowed = request.resource?.centerId
         ? (await access.evaluateAnyFeatureResources(principal, "BO", ["student.profile.edit"], [boResourceContext(request.resource)]))[0] === true
+          || await access.hasFounderCenterAuthority(principal, boResourceContext(request.resource).centerId!)
         : null;
       return {
         status: 200,
@@ -184,6 +187,8 @@ async function executeBoWithPrincipal(
       else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
       return {status,body:{data},requestId:context.requestId};
     }
+    const subscriptionSpecialty=await dispatchSubscriptionSpecialtyGrantTransport(env,actorContext,access,principal,request);
+    if(subscriptionSpecialty)return{status:subscriptionSpecialty.status,body:subscriptionSpecialty.body,requestId:context.requestId};
     const stagingFixture=await dispatchStagingCenterAffiliationFixture(env,actorContext,access,principal,request);
     if(stagingFixture)return{status:stagingFixture.status,body:stagingFixture.body,requestId:context.requestId};
     const walkin=await dispatchBoOpenStudioWalkin(env,access,principal,request);
@@ -196,7 +201,7 @@ async function executeBoWithPrincipal(
     if(selfLoadout)return{status:selfLoadout.status,body:selfLoadout.body,requestId:context.requestId};
     const selfItems=await dispatchPinoriaSelfItemReadTransport(env,access,principal,request);
     if(selfItems)return{status:selfItems.status,body:selfItems.body,requestId:context.requestId};
-    const avatars=await dispatchPinoriaAvatarDirectoryTransport(env,access,principal,request);
+    const avatars=await dispatchPinoriaAvatarDirectoryTransport(env,context,access,principal,request);
     if(avatars)return{status:avatars.status,body:avatars.body,requestId:context.requestId};
     const subjectAudit=await dispatchSubjectAudit(env,access,principal,request);
     if(subjectAudit)return{status:subjectAudit.status,body:subjectAudit.body,requestId:context.requestId};
@@ -218,6 +223,8 @@ async function executeBoWithPrincipal(
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
     const mission=await dispatchLearningMissionTransport(env,actorContext,access,principal,request);
     if(mission)return{status:mission.status,body:mission.body,requestId:context.requestId};
+    const missionCompletion=await dispatchBoMissionCompletion(env,actorContext,access,principal,request);
+    if(missionCompletion)return{status:missionCompletion.status,body:missionCompletion.body,requestId:context.requestId};
     const missionAssignment=await dispatchStudentMissionAssignmentTransport(env,actorContext,access,principal,request);
     if(missionAssignment)return{status:missionAssignment.status,body:missionAssignment.body,requestId:context.requestId};
     const syllabus=await dispatchLearningSyllabusTransport(env,actorContext,access,principal,request);
@@ -269,9 +276,21 @@ async function executeBoWithPrincipal(
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
     return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {
+    // PAP-1752 / Epic PAP-1384 SCH-PARENTS-GUARDIANS:
+    // Canonical ID parse rejects invalid UUIDv7 input with this exact TypeError.
+    // Other unexpected TypeErrors remain internal (500); ACL/CAS are unchanged.
+    const invalidCanonicalId = error instanceof TypeError
+      && error.message === "Canonical IDs must be lowercase UUIDv7 strings";
     const failure = error instanceof DomainError
       ? error
-      : new DomainError({
+      : invalidCanonicalId
+        ? new DomainError({
+            code: ErrorCode.InvalidInput,
+            message: "Invalid canonical identifier",
+            category: "validation",
+            httpStatus: 400,
+          })
+        : new DomainError({
         code: ErrorCode.Internal,
         message: "BO entitlement lookup failed",
         category: "internal",

@@ -66,6 +66,19 @@ export class AccessService {
     }
   }
 
+  /**
+   * PAP-1807 / PAP-1808: verified Founder superpower for an explicit BO Center.
+   * Each feature opts in explicitly; entity affiliation, CAS and audit remain enforced.
+   */
+  async hasFounderCenterAuthority(principal: AccessPrincipal, centerId: CanonicalId<"center">): Promise<boolean> {
+    await this.validatePrincipal(principal);
+    if (!(await this.isFounder(principal))) return false;
+    const center = await this.db.prepare(
+      "SELECT 1 AS present FROM centers WHERE id=? AND status='active' LIMIT 1",
+    ).bind(centerId).first<{ present: number }>();
+    return Boolean(center?.present);
+  }
+
   async authorizeSurface(
     principal: AccessPrincipal,
     surface: TeamSurface,

@@ -31,6 +31,7 @@ const students=new StudentProfileService(db,clock);
 const paths=new PathProgramService(db,clock);
 
 let actorId:CanonicalId<"access_user">;
+let centerId:CanonicalId<"center">; // PAP-1350 authorized Sale Center fixture
 let parentId:CanonicalId<"parent_user">;
 let otherParentId:CanonicalId<"parent_user">;
 let studentId:CanonicalId<"student_profile">;
@@ -48,6 +49,11 @@ beforeAll(async()=>{
   ]);
   studentId=(await students.create(context(),{displayName:"Billing Student",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
   pathId=(await paths.create(context(),{code:"billing-path",displayName:"Billing Path"})).id;
+  centerId=createCanonicalId<"center">();
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+    .bind(centerId,"pap1350-billing-center","PAP-1350 Billing Test Center",at,at).run();
+  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+    .bind(studentId,centerId,"PAP-1350-Billing-Test",at,actorId).run();
   const guardianId=createCanonicalId<"guardian_relationship">();
   await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
     .bind(guardianId,studentId,parentId,at,at,at).run();
@@ -96,6 +102,11 @@ describe("PLT-BILLING atomic sale",()=>{
     expect(sale).toMatchObject({purchasedUnits:24,contractualStartsOn:"2026-10-01",contractualEndsOn:"2026-12-24"});
     expect(sale.bill).toMatchObject({grossAmountMinor:3900000,itemDiscountMinor:100000,netAmountMinor:3700000,collectedAmountMinor:0,balanceMinor:3700000,paymentState:"OPEN"});
     const subscription=await subscriptions.get(sale.subscriptionId);
+    expect(subscription?.centerId).toBe(centerId); // PAP-1350 immutable Center projection
+    await expect(db.prepare("UPDATE subscriptions SET center_id=? WHERE id=?").bind(createCanonicalId<"center">(),sale.subscriptionId).run())
+      .rejects.toThrow(/SUBSCRIPTION_CENTER_IMMUTABLE/);
+    const running=await db.prepare("SELECT COUNT(*) n FROM running_classes WHERE center_id=? AND path_program_id=?").bind(centerId,pathId).first<{n:number}>();
+    expect(Number(running?.n??0)).toBe(0); // PAP-1350 Sale independent of RunningClass/Enrollment
     expect(subscription).toMatchObject({
       lifecycle:"ACTIVE",serviceStartsOn:"2026-10-01",contractualStartsOn:"2026-10-01",contractualEndsOn:"2026-12-24",
       weeklyCommitment:2,productPlanId:plan.id,termWeeks:12,
@@ -109,6 +120,34 @@ describe("PLT-BILLING atomic sale",()=>{
     expect(lifecycle.subscriptions.find((entry)=>entry.subscription.id===sale.subscriptionId)?.subscription).toMatchObject({
       productPlanId:plan.id,termWeeks:12,contractualStartsOn:"2026-10-01",contractualEndsOn:"2026-12-24",weeklyCommitment:2,
     });
+  });
+
+  it("PAP-1350 denies sale for unrelated active Center with no Student affiliation and no writes",async()=>{
+    const unrelated=createCanonicalId<"center">(),at="2026-01-01T00:00:00.000Z";
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(unrelated,"pap1350-unrelated-"+unrelated.slice(0,8),"Unrelated Center",at,at).run();
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const sale={...saleInput("pap1350-wrong-center",plan.id),centerId:unrelated};
+    await expect(billing.createSale(context(),sale)).rejects.toMatchObject({code:ErrorCode.AccessPermissionDenied});
+    expect(await countWhere("bills","campaign_reference",sale.campaignReference)).toBe(0);
+  });
+
+  it("PAP-1350 fails atomically when Student Center affiliation is removed after preflight",async()=>{
+    const at="2026-01-01T00:00:00.000Z",payer=createCanonicalId<"parent_user">();
+    await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Race Center Parent','ACTIVE',?,?,1)")
+      .bind(payer,at,at).run();
+    const learner=(await students.create(context(),{displayName:"Race Center Learner",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+    await db.batch([
+      db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+        .bind(createCanonicalId<"guardian_relationship">(),learner,payer,at,at,at),
+      db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+        .bind(learner,centerId,"PAP1350-TOCTOU",at,actorId),
+    ]);
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const sale={...saleInput("pap1350-affiliation-race",plan.id,0,0),payerParentUserId:payer,studentProfileId:learner};
+    const guarded=billingWithPreCommitMutation(()=>db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").bind(learner).run());
+    await expect(guarded.createSale(context(),sale)).rejects.toMatchObject({code:ErrorCode.AccessPermissionDenied});
+    expect(await countWhere("bills","campaign_reference",sale.campaignReference)).toBe(0);
   });
 
   it("does not reprice historical sale snapshots after Product Plan changes",async()=>{
@@ -156,6 +195,9 @@ describe("PLT-BILLING atomic sale",()=>{
     await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Race Parent','ACTIVE',?,?,1)")
       .bind(payer,at,at).run();
     const learner=(await students.create(context(),{displayName:"Race Student",birthYear:2019,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+    // PAP-1350: independent Sale may race Guardian changes but requires a real Center affiliation.
+    await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+      .bind(learner,centerId,"PAP1350-race-student",at,actorId).run();
     await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
       .bind(guardianId,learner,payer,at,at,at).run();
     const plan=(await billing.listProductPlans()).find(p=>p.cadence===6&&p.termWeeks===24)!;
@@ -420,6 +462,61 @@ describe("PLT-BILLING payments, refunds and voids",()=>{
   });
 });
 
+describe("PAP-1868 / PAP-1350 — Center-scoped Sale payer options",()=>{
+  it("returns only active linked guardians without contacts, and denies unowned Center",async()=>{
+    const choices=await billing.eligibleSalePayers(centerId,studentId);
+    expect(choices).toEqual([{id:parentId,displayName:"Billing Parent"}]);
+    expect(Object.keys(choices[0]!)).toEqual(["id","displayName"]);
+    const otherCenter=createCanonicalId<"center">(),at="2026-01-01T00:00:00.000Z";
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(otherCenter,"pap1868-unowned-"+otherCenter.slice(-8),"Unowned Payer Center",at,at).run();
+    await expect(billing.eligibleSalePayers(otherCenter,studentId))
+      .rejects.toMatchObject({code:ErrorCode.AccessPermissionDenied});
+    const emptyStudent=(await students.create(context(),{displayName:"PAP1868 no guardian",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+    await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+      .bind(emptyStudent,centerId,"PAP1868-NO-GUARDIAN",at,actorId).run();
+    expect(await billing.eligibleSalePayers(centerId,emptyStudent)).toEqual([]);
+  });
+
+  it("authorizes own Center and Founder but rejects wrong role, Center and unscoped bypass",async()=>{
+    const bootstrap=await ensureFounderBootstrap(db,context(),"pap1868-founder@pino.invalid");
+    await ensurePermissionRegistry(db,context());
+    const access=new AccessService(db);
+    const founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password" as const,
+      externalSubject:`local-password:${bootstrap.founderUserId}`,email:bootstrap.normalizedEmail};
+    const at=clock().toISOString();
+    const makeActor=async(suffix:string,keys:string[])=>{
+      const uid=createCanonicalId<"access_user">();
+      await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(uid,at,at).run();
+      const role=await access.createRole(context(),founder,{roleKey:`pap1868-${suffix}-${uid.slice(-8)}`,displayName:suffix,permissionKeys:keys});
+      await access.assignRole(context(),founder,{userId:uid,roleId:role,scopeType:"CENTER",scopeId:centerId});
+      return {userId:uid,staffMemberId:null,externalProvider:"local_password" as const,
+        externalSubject:`local-password:${uid}`,email:`pap1868-${uid.slice(-8)}@pino.invalid`};
+    };
+    const manager=await makeActor("manager",["team.bo.access","billing.manage","student.profile.view"]);
+    const noManage=await makeActor("reader",["team.bo.access","student.profile.view"]);
+    const path="billing/sales/eligible-payers",body={centerId,studentProfileId:studentId};
+    const request={method:"GET" as const,path,body,resource:{centerId}};
+    expect(await executeBoAccessAsPrincipal(env,request,manager))
+      .toMatchObject({status:200,body:{data:[{id:parentId,displayName:"Billing Parent"}]}});
+    expect((await executeBoAccessAsPrincipal(env,request,founder)).status).toBe(200);
+    // Real HTTP GET carries parameters in request.path, never relies on GET body.
+    const queryPath=`${path}?centerId=${centerId}&studentProfileId=${studentId}`;
+    const getQuery={method:"GET" as const,path:queryPath,resource:{centerId}};
+    expect(await executeBoAccessAsPrincipal(env,getQuery,manager))
+      .toMatchObject({status:200,body:{data:[{id:parentId,displayName:"Billing Parent"}]}});
+    expect((await executeBoAccessAsPrincipal(env,{...getQuery,path:queryPath+`&centerId=${centerId}`},manager)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(env,{...getQuery,path:queryPath+"&secret=1"},manager)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(env,{...getQuery,body:{centerId}},manager)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(env,request,noManage)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,{...request,body:{studentProfileId:studentId}},manager)).status).toBe(400);
+    const otherCenter=createCanonicalId<"center">();
+    expect((await executeBoAccessAsPrincipal(env,{...request,body:{...body,centerId:otherCenter},
+      resource:{centerId:otherCenter}},manager)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,{...request,resource:{centerId:otherCenter}},manager)).status).toBe(400);
+  });
+});
+
 describe("PAP-1424 / PLT-BILL-HO — HO-only Subscription Bill void",()=>{
   it("rejects BO Manager and Founder without mutating the Bill or audit",async()=>{
     const bootstrap=await ensureFounderBootstrap(db,context(),"pap1424-founder@pino.invalid");
@@ -454,7 +551,7 @@ describe("PAP-1424 / PLT-BILL-HO — HO-only Subscription Bill void",()=>{
 
 function saleInput(seed:string,productPlanId:CanonicalId<"product_plan">,itemDiscountMinor=100000,billDiscountMinor=100000){
   return {
-    payerParentUserId:parentId,
+    centerId,payerParentUserId:parentId,
     studentProfileId:studentId,
     pathProgramId:pathId,
     productPlanId,

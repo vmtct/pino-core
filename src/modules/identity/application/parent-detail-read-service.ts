@@ -36,8 +36,16 @@ export class ParentDetailReadService {
       "WHERE gr.parent_user_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)" +
       scoped + " ORDER BY lower(s.display_name),s.id LIMIT 101"
     ).bind(parentId,now,now,...binds).all<{link_id:string;student_id:string;student_name:string;relationship_type:string;created_at:string}>()).results;
-    // A Center-bound Parent is never visible solely because a link outside its scope exists.
-    if (centerIds !== null && linkRows.length === 0) return null;
+    // An unlinked standalone Parent is visible only through its explicit
+    // ACTIVE administrative affiliation to the authorized Center, never by
+    // consulting unscoped Parent identity or a link in another Center.
+    if (centerIds !== null && linkRows.length === 0) {
+      const affiliation=await this.db.prepare(
+        "SELECT 1 eligible FROM parent_center_affiliations pa JOIN centers c ON c.id=pa.center_id AND c.status='active' " +
+        "WHERE pa.parent_user_id=? AND pa.status='ACTIVE' AND pa.center_id IN ("+centerIds.map(()=>"?").join(",")+") LIMIT 1"
+      ).bind(parentId,...centerIds).first<{eligible:number}>();
+      if(!affiliation)return null;
+    }
     if (linkRows.length > 100) throw new Error("Parent detail exceeds safe student bounds");
     const contactRows=(await this.db.prepare(
       "SELECT id,identifier_type,normalized_value,is_primary,verified_at FROM parent_contact_identifiers " +

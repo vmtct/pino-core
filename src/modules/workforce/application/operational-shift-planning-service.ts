@@ -11,6 +11,7 @@ import type { CenterId } from "../../center/domain/center";
 import type { OperationalResponsibilitySessionProvider, OperationalSessionRootContext } from "../../delivery/application/operational-session-context-provider";
 import { validateIsoDate, type TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import { SessionLearningOwnerService } from "../../participation/application/session-learning-owner-service";
+import { OccurrenceResolver } from "../../delivery/application/occurrence-resolver";
 import type { SessionLearningOwner } from "../../participation/domain/session-learning-owner";
 import type { ActiveStaffProvider, WorkforceCommandReplay, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
@@ -22,6 +23,11 @@ interface TemplateRow { id:string; center_id:string; start_local_time:string; en
 interface SessionRow {
   id:string; center_id:string; path_program_id:string; running_class_id:string|null; operational_name:string|null;
   local_date:string; scheduled_starts_local:string; scheduled_ends_local:string; status:string;
+}
+/** PAP-1744: a verified recurring occurrence is NOT a persisted Session. */
+interface ClassroomWorkRow {
+  id:string|null; running_class_id:string|null; scheduled_starts_local:string; scheduled_ends_local:string;
+  occurrenceKey?:string;
 }
 interface RoleRow {
   id:string; shift_assignment_id:string; role_type:"FRONT_DESK"|"SHIFT_LEADER"|"TEACHER"; target_type:"CENTER"|"SESSION"; target_id:string;
@@ -74,6 +80,7 @@ export interface OperationalShiftPlanResult {
 
 export class WorkforceOperationalShiftPlanningService {
   private readonly owners: SessionLearningOwnerService;
+  private readonly occurrences: OccurrenceResolver;
 
   constructor(
     private readonly db: D1Database,
@@ -85,6 +92,7 @@ export class WorkforceOperationalShiftPlanningService {
     private readonly clock: () => Date = () => new Date(),
   ) {
     this.owners = new SessionLearningOwnerService(db, clock);
+    this.occurrences = new OccurrenceResolver(db);
   }
 
   async listRoles(centerId: CenterId, startDate: string, endDate: string): Promise<ShiftRoleAssignment[]> {
@@ -380,9 +388,13 @@ export class WorkforceOperationalShiftPlanningService {
       return{coverageMode:mode,effectiveStartLocal:fullStart,effectiveEndLocal:fullEnd,coverageSource:{sourceType:"SHIFT_TEMPLATE",shiftTemplateId:input.shiftTemplateId},timeBasis:"SHIFT_TEMPLATE"};
     }
     if(mode==="CLASSROOM_TIME"){
+      // Existing D1 salary/coverage contract requires persisted Session IDs.
+      // A projected occurrence cannot masquerade as a Session; use MANAGER_CUSTOM
+      // for precise classroom hours or FULL_SHIFT, both with existing DB guards.
+      if(classroomSessions.some(row=>row.occurrenceKey)) conflict("Session-free CLASSROOM_TIME requires a persisted Session; use CUSTOM_RANGE or FULL_SHIFT");
       // Front Desk may coexist with classroom-based coverage when an eligible classroom obligation exists.
       if(!classroomSessions.length) invalid("Classroom time requires at least one Teacher/Teaching Assistant classroom obligation");
-      return{coverageMode:mode,effectiveStartLocal:classroomSessions[0]!.scheduled_starts_local,effectiveEndLocal:classroomSessions.reduce((latest,row)=>row.scheduled_ends_local>latest?row.scheduled_ends_local:latest,classroomSessions[0]!.scheduled_ends_local),coverageSource:{sourceType:"SESSION_SET",sessionIds:classroomSessions.map(row=>row.id),runningClassIds:[...new Set(classroomSessions.flatMap(row=>row.running_class_id?[row.running_class_id]:[]))]},timeBasis:"SHIFT_TEMPLATE"};
+      return{coverageMode:mode,effectiveStartLocal:classroomSessions[0]!.scheduled_starts_local,effectiveEndLocal:classroomSessions.reduce((latest,row)=>row.scheduled_ends_local>latest?row.scheduled_ends_local:latest,classroomSessions[0]!.scheduled_ends_local),coverageSource:{sourceType:"SESSION_SET",sessionIds:classroomSessions.flatMap(row=>row.id?[row.id]:[]),runningClassIds:[...new Set(classroomSessions.flatMap(row=>row.running_class_id?[row.running_class_id]:[]))]},timeBasis:"SHIFT_TEMPLATE"};
     }
     const startTime=localTime(input.customStartLocal,"customStartLocal"),endTime=localTime(input.customEndLocal,"customEndLocal");
     if(endTime<=startTime) invalid("Custom time range end must be after start");
@@ -390,21 +402,55 @@ export class WorkforceOperationalShiftPlanningService {
     const start=`${input.workDate}T${startTime}`,end=`${input.workDate}T${endTime}`;
     const clipped=classroomSessions.find(row=>row.scheduled_starts_local<start||row.scheduled_ends_local>end);
     if(clipped) conflict("Custom time range must cover every assigned classroom obligation");
-    return{coverageMode:mode,effectiveStartLocal:start,effectiveEndLocal:end,coverageSource:{sourceType:"MANAGER_CUSTOM",sessionIds:classroomSessions.map(row=>row.id),runningClassIds:[...new Set(classroomSessions.flatMap(row=>row.running_class_id?[row.running_class_id]:[]))]},timeBasis:"SHIFT_TEMPLATE"};
+    return{coverageMode:mode,effectiveStartLocal:start,effectiveEndLocal:end,coverageSource:{sourceType:"MANAGER_CUSTOM",sessionIds:classroomSessions.flatMap(row=>row.id?[row.id]:[]),occurrenceKeys:classroomSessions.flatMap(row=>row.occurrenceKey?[row.occurrenceKey]:[]),runningClassIds:[...new Set(classroomSessions.flatMap(row=>row.running_class_id?[row.running_class_id]:[]))]},timeBasis:"SHIFT_TEMPLATE"};
   }
 
-  private async classroomSessions(input:OperationalShiftPlanInput,template:TemplateRow,runningClassRoles:RunningClassOperationalRolePlan[],legacySessions:Map<string,SessionRow>):Promise<SessionRow[]>{
-    const byId=new Map(legacySessions);
+  /** Keep persisted Session lineage unchanged; admit a projected occurrence only
+   * when NO Session exists for that RunningClass/date (cancelled Sessions fail closed).
+   */
+  private async classroomSessions(
+    input:OperationalShiftPlanInput,template:TemplateRow,
+    runningClassRoles:RunningClassOperationalRolePlan[],legacySessions:Map<string,SessionRow>,
+  ):Promise<ClassroomWorkRow[]>{
+    const byId=new Map<string,ClassroomWorkRow>(legacySessions);
     for(const runningClassId of new Set(runningClassRoles.map(role=>role.runningClassId))){
       const rows=(await this.db.prepare(`SELECT s.id,s.center_id,s.path_program_id,s.running_class_id,rc.operational_name,s.local_date,s.scheduled_starts_local,s.scheduled_ends_local,s.status
         FROM sessions s LEFT JOIN running_classes rc ON rc.id=s.running_class_id
         WHERE s.running_class_id=? AND s.center_id=? AND s.local_date=? AND s.status<>'CANCELLED'
           AND substr(s.scheduled_starts_local,12,5)>=? AND substr(s.scheduled_ends_local,12,5)<=?
         ORDER BY s.scheduled_starts_local,s.scheduled_ends_local,s.id`).bind(runningClassId,input.centerId,input.workDate,template.start_local_time,template.end_local_time).all<SessionRow>()).results;
-      if(!rows.length) conflict("RunningClass has no eligible Session inside the Shift context");
-      for(const row of rows)byId.set(row.id,row);
+      if(rows.length){for(const row of rows)byId.set(row.id,row);continue;}
+      await this.assertNoPersistedClassSession(runningClassId,input.workDate);
+      const occurrence=await this.projectedClassroom(input,template,runningClassId);
+      byId.set("occurrence:"+occurrence.occurrenceKey,occurrence);
     }
-    return [...byId.values()].sort((a,b)=>a.scheduled_starts_local.localeCompare(b.scheduled_starts_local)||a.scheduled_ends_local.localeCompare(b.scheduled_ends_local)||a.id.localeCompare(b.id));
+    return [...byId.values()].sort((a,b)=>a.scheduled_starts_local.localeCompare(b.scheduled_starts_local)||a.scheduled_ends_local.localeCompare(b.scheduled_ends_local)||String(a.id??a.occurrenceKey).localeCompare(String(b.id??b.occurrenceKey)));
+  }
+
+  private async assertNoPersistedClassSession(runningClassId:string,localDate:string):Promise<void>{
+    // A cancelled or out-of-shift materialized Session cannot be bypassed.
+    const prior=await this.db.prepare("SELECT id FROM sessions WHERE running_class_id=? AND local_date=? LIMIT 1")
+      .bind(runningClassId,localDate).first<{id:string}>();
+    if(prior)conflict("Materialized RunningClass Session is not eligible for the selected Shift");
+  }
+
+  private async projectedClassroom(
+    input:OperationalShiftPlanInput,template:TemplateRow,runningClassId:CanonicalId<"running_class">,
+  ):Promise<ClassroomWorkRow & {occurrenceKey:string}>{
+    // Shared canonical resolver enforces active class/space, weekday and
+    // HOUSE/PATH/RUNNING_CLASS calendar exclusions without inventing a Session.
+    const occurrence=await this.occurrences.resolve({
+      runningClassId,localDate:input.workDate,asOfEffectiveInstant:this.clock().toISOString(),
+    });
+    const interval=occurrence.localInterval;
+    if(occurrence.status!=="PROJECTED"||occurrence.centerId!==input.centerId||
+       occurrence.runningClassId!==runningClassId||occurrence.localDate!==input.workDate||
+       occurrence.occurrenceKey!==runningClassId+":"+input.workDate||!interval||
+       interval.startsAt.slice(11,16)<template.start_local_time||
+       interval.endsAt.slice(11,16)>template.end_local_time)
+      conflict("RunningClass has no eligible Session or PROJECTED occurrence inside the Shift context");
+    return {id:null,running_class_id:runningClassId,occurrenceKey:occurrence.occurrenceKey,
+      scheduled_starts_local:interval.startsAt,scheduled_ends_local:interval.endsAt};
   }
 
   private async validateTeacherSessions(principal:AccessPrincipal,input:OperationalShiftPlanInput,template:TemplateRow,roles:Array<{roleType:"FRONT_DESK"|"SHIFT_LEADER"}|LegacyTeacherSessionRolePlan>):Promise<Map<string,SessionRow>>{
@@ -433,7 +479,9 @@ export class WorkforceOperationalShiftPlanningService {
           AND substr(s.scheduled_starts_local,12,5)>=? AND substr(s.scheduled_ends_local,12,5)<=?
         GROUP BY s.running_class_id`).bind(role.runningClassId,input.centerId,input.workDate,template.start_local_time,template.end_local_time)
         .first<{running_class_id:string;eligible_count:number}>();
-      if(!row||Number(row.eligible_count)<1) conflict("RunningClass must have an eligible Session inside the Shift context");
+      if(row&&Number(row.eligible_count)>=1)continue;
+      await this.assertNoPersistedClassSession(role.runningClassId,input.workDate);
+      await this.projectedClassroom(input,template,role.runningClassId);
     }
   }
 

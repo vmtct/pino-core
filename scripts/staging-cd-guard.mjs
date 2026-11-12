@@ -91,6 +91,64 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "f8f7179229d2f4e3831d98ab3f4cfac506dfeccd50c148981a025a4e374bda9e",
     previousHead: "0169_pinoria_self_active_set_overlay.sql",
   }),
+  // PAP-1660 / PAP-1662 / PAP-1097 PNR-WARD: MIG-0171 Self-owned nullable nickname.
+  // Explicit exact-byte admission for PRAGMA foreign_keys=ON, not a general
+  // relaxation. Must follow actual D1 0170 and its independent data/FK check;
+  // only the immutable SQL hash below is admitted on Staging.
+  "0171_pinoria_self_nickname.sql": Object.freeze({
+    sha256: "8b99f55e41b4244ca77f061be633368da52dd2c0f3829d37a2e905d70861d07a",
+    previousHead: "0170_specialty_unlock_v2_catalog.sql",
+  }),
+  // PAP-1719 / PAP-1676 MISSION-ASSIGNMENT: exact-byte MIG-0172 admission.
+  // Core PR #2045 merged as 69f338c8; current-main CI c75275a2 SUCCESS.
+  // Official isolated Wrangler chain through 0172 and readback PASS (two
+  // completion tables, zero FK violations); actual Staging D1 remains 0171.
+  // Admit only this immutable SQL after real ledger 0171. Do not permit
+  // arbitrary CREATE TRIGGER or infer deployment/Founder acceptance.
+  "0172_student_mission_completion_events.sql": Object.freeze({
+    sha256: "7b60fec579c6547c0753b4a86295e48aa06deb1eb10cdcddb3870f8a92e53317",
+    previousHead: "0171_pinoria_self_nickname.sql",
+  }),
+  // PAP-1702 / Epic PAP-1665 PLT-ATTR: exact-byte structural 0174 admission.
+  // Founder-approved FSG0, JIT ordinal + epoch 116, full Wrangler LOCAL chain
+  // 0001..0174 PASS (3 sidecar tables, 11 triggers, replay unique index);
+  // official Staging D1 independently read back at applied predecessor 0173.
+  // PAP-1053 greenfield-only policy does not require a populated legacy clone.
+  // This never relaxes generic CREATE TRIGGER or grants Production release.
+  "0174_attribute_engine_v1.sql": Object.freeze({
+    sha256: "005be76072d83f89cf0f58c6709978cd626f5b1aa67e5a407a7c4e283bd672b7",
+    previousHead: "0173_parent_center_affiliations.sql",
+  }),
+  // PAP-1744 / Epic PAP-1676 MISSION-ASSIGNMENT: immutable 0175
+  // Session-free Teacher responsibility trigger replacement. Follow the
+  // PAP-1702 0174 schema exactly; no SQL source rewrite or generic PRAGMA/
+  // DROP TRIGGER exception. The pending pair requires a narrow explicit
+  // before-mode admission, with 0175-only recovery after a real 0174 ledger.
+  "0175_workforce_session_free_teacher_responsibility.sql": Object.freeze({
+    sha256: "b3a269291f8bb3a41bab02ff5342dbdbaa31be4f0b5eba25d12e41a3a294d4e1",
+    previousHead: "0174_attribute_engine_v1.sql",
+  }),
+  // PAP-1804 / PAP-1350 (Epic PAP-1100; consumer PAP-1491 SPEC-UNLOCK):
+  // Exact, preflight-validated 0176 Subscription Center ownership only after
+  // the actual Staging D1 ledger confirms applied 0175. PRAGMA/trigger remain
+  // disallowed globally; changed/renamed SQL is never admitted.
+  "0176_subscription_center_owner.sql": Object.freeze({
+    sha256: "39fbb635c901272d8ae4ce2ba7cdab5c84c7035a1d70bac6560d74feff74883d",
+    previousHead: "0175_workforce_session_free_teacher_responsibility.sql",
+  }),
+  // PAP-1522 / PAP-1518+1519, Epic PAP-1491 SPEC-UNLOCK:
+  // Durable Subscription-owned Grant + manual Completion schema, exact SQL
+  // hash ONLY after official Staging D1 ledger has actually applied 0176.
+  "0177_subscription_specialty_grant_completion.sql": Object.freeze({
+    sha256: "b9a0953f4e9e61d1f005c22e4dd349eee95668fa1b31ff24899144e70f04fb6a",
+    previousHead: "0176_subscription_center_owner.sql",
+  }),
+  // PAP-1815 / PAP-1751, Epic PAP-650 PNR-TV: exact durable logical TV
+  // metadata schema only after applied MIG-0177; no generic trigger admission.
+  "0178_pinoria_tv_logical_visibility.sql": Object.freeze({
+    sha256: "7e80fd43da27ada8801a624bbce0fa02cd861245a115d75ba935f4092444a19e",
+    previousHead: "0177_subscription_specialty_grant_completion.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -254,6 +312,21 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
       [...appliedNames,billFirst],pending.slice(1));
   const billSecondRecovery=appliedNames.at(-1)===billFirst && pending[0]===billSecond &&
     isAdmittedStructuralMigration(billSecond,String(migrationSources[billSecond]),appliedNames,pending);
+  // PAP-1744: current Core main has both 0174 and 0175 pending while the
+  // official Staging D1 ledger is at 0173. Admit ONLY this exact contiguous
+  // pair after verified actual 0173; never treat a virtual predecessor as a
+  // general-purpose structural migration admission.
+  const workforceFirst="0174_attribute_engine_v1.sql";
+  const workforceSecond="0175_workforce_session_free_teacher_responsibility.sql";
+  const workforcePairAdmitted=
+    appliedNames.at(-1)==="0173_parent_center_affiliations.sql" &&
+    pending[0]===workforceFirst && pending[1]===workforceSecond &&
+    isAdmittedStructuralMigration(workforceFirst,String(migrationSources[workforceFirst]),appliedNames,pending) &&
+    isAdmittedStructuralMigration(workforceSecond,String(migrationSources[workforceSecond]),
+      [...appliedNames,workforceFirst],pending.slice(1));
+  const workforceSecondRecovery=
+    appliedNames.at(-1)===workforceFirst && pending[0]===workforceSecond &&
+    isAdmittedStructuralMigration(workforceSecond,String(migrationSources[workforceSecond]),appliedNames,pending);
   const allowed=[
     /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
     /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[a-z_]/i,
@@ -290,6 +363,32 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0168_workforce_staff_center_registration.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact Staff Center 0168 admission: "+file);
+    }
+    // PAP-1702: 0174 has mandatory immutable hash even if SQL was stripped
+    // down to generically allowed CREATE TABLE/INDEX statements.
+    if(file==="0174_attribute_engine_v1.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PLT-ATTR 0174 admission: "+file);
+    }
+    if(file===workforceSecond) {
+      if(workforcePairAdmitted || workforceSecondRecovery) continue;
+      fail("requires exact Workforce 0174/0175 pair/recovery admission: "+file);
+    }
+    // PAP-1804: 0176 cannot fall through generic additive-DDL admission even
+    // if modified to only contain allowed statements. Exact hash is mandatory.
+    if(file==="0176_subscription_center_owner.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PAP-1350 0176 admission: "+file);
+    }
+    // PAP-1522: never silently admit a downgraded or edited 0177 via
+    // the generic additive-DDL allowlist: byte + ordered-ledger pin required.
+    if(file==="0177_subscription_specialty_grant_completion.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PAP-1522 0177 admission: "+file);
+    }
+    if(file==="0178_pinoria_tv_logical_visibility.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
+      fail("requires exact PAP-1815 0178 admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {

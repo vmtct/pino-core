@@ -9,6 +9,9 @@ import {
   PARENT_OTP_MAX_ATTEMPTS,
   PARENT_OTP_PBKDF2_ITERATIONS,
   PARENT_SESSION_LIFETIME_MS,
+  PINER_OTP_LIFETIME_MS,
+  PINER_OTP_SESSION_LIFETIME_MS,
+  type ParentAuthPolicy,
   type ParentAuthChallengeHandle,
   type ParentAuthChallengeId,
   type ParentAuthSessionId,
@@ -70,6 +73,7 @@ export class ParentAuthService {
     private readonly db: D1Database,
     private readonly delivery: ParentOtpDeliveryPort,
     private readonly clock: () => Date = () => new Date(),
+    private readonly policy: ParentAuthPolicy = "LEGACY",
   ) {}
 
   async startParentAuthChallenge(
@@ -77,7 +81,7 @@ export class ParentAuthService {
     input: { identifierType: ParentContactIdentifierType; contactValue: string; effectiveAt?: string },
   ): Promise<ParentAuthChallengeHandle> {
     const issuedAt = instant(input.effectiveAt ?? this.clock().toISOString());
-    const expiresAt = new Date(Date.parse(issuedAt) + PARENT_OTP_LIFETIME_MS).toISOString();
+    const expiresAt = new Date(Date.parse(issuedAt) + (this.policy === "PINER_OTP" ? PINER_OTP_LIFETIME_MS : PARENT_OTP_LIFETIME_MS)).toISOString();
     const challengeId = createCanonicalId<"parent_auth_challenge">(Date.parse(issuedAt));
     const normalized = normalizeParentContact(input.identifierType, input.contactValue);
     const contacts = await this.db.prepare(`SELECT c.id,c.parent_user_id,c.identifier_type,c.normalized_value,c.verified_at
@@ -124,6 +128,8 @@ export class ParentAuthService {
     return { challengeId, expiresAt };
   }
 
+  usesPinerOtpPolicy(): boolean { return this.policy === "PINER_OTP"; }
+
   usesDevelopmentOnlyDelivery(): boolean {
     return this.delivery.developmentOnly === true;
   }
@@ -140,6 +146,9 @@ export class ParentAuthService {
     if (!/^\d{6}$/.test(input.otpCode)) challengeInvalid();
     const challenge = await this.challenge(input.challengeId);
     assertChallengeUsable(challenge, at);
+    // An OTP issued for one auth policy cannot mint a session under another policy.
+    const lifetime = this.policy === "PINER_OTP" ? PINER_OTP_LIFETIME_MS : PARENT_OTP_LIFETIME_MS;
+    if (Date.parse(challenge.expires_at) - Date.parse(challenge.issued_at) !== lifetime) retryRequiresNewChallenge();
     if (challenge.verifier_iterations !== PARENT_OTP_PBKDF2_ITERATIONS) retryRequiresNewChallenge();
     const candidate = await deriveParentOtpVerifier(input.otpCode, decodeBase64Url(challenge.otp_salt), challenge.verifier_iterations);
     if (!constantTimeEqual(candidate, decodeBase64Url(challenge.otp_verifier))) {
@@ -151,7 +160,7 @@ export class ParentAuthService {
     const sessionId = createCanonicalId<"parent_auth_session">(Date.parse(at));
     const rawToken = randomToken();
     const tokenHash = await sha256(rawToken);
-    const expiresAt = new Date(Date.parse(at) + PARENT_SESSION_LIFETIME_MS).toISOString();
+    const expiresAt = new Date(Date.parse(at) + (this.policy === "PINER_OTP" ? PINER_OTP_SESSION_LIFETIME_MS : PARENT_SESSION_LIFETIME_MS)).toISOString();
     const contactWasUnverified = challenge.contact_verified_at === null;
     const statements: D1PreparedStatement[] = [
       this.db.prepare(`UPDATE parent_auth_challenges SET consumed_at=?,version=version+1

@@ -4,6 +4,8 @@ import { executeFounderRequest, type FounderRequest, type FounderResponse } from
 import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
 import { dispatchFounderPathDirectoryRead } from "./transport/founder/founder-path-directory-read";
 import { dispatchFounderTvConfigRead } from "./transport/founder/founder-tv-config-read";
+import { dispatchFounderTvPolicyDirectoryRead } from "./transport/founder/founder-tv-policy-directory-read";
+import { dispatchFounderTvLogicalVisibility } from "./transport/founder/founder-tv-logical-visibility";
 import { dispatchFounderTvHealthRead } from "./transport/founder/founder-tv-health-read";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
@@ -78,6 +80,10 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
     // Keep HO read errors on the typed FounderResponse contract; never leak a raw
     // service exception or partially disclose private evidence to HO callers.
     try {
+      const logicalVisibility = await dispatchFounderTvLogicalVisibility(this.env, request, principal, new AccessService(this.env.DB));
+      if (logicalVisibility) return logicalVisibility;
+      const policyDirectory = await dispatchFounderTvPolicyDirectoryRead(this.env, request, principal, new AccessService(this.env.DB));
+      if (policyDirectory) return policyDirectory;
       const tvConfig = await dispatchFounderTvConfigRead(this.env, request, principal, new AccessService(this.env.DB));
       if (tvConfig) return tvConfig;
       const tvHealth = await dispatchFounderTvHealthRead(this.env, request, principal, new AccessService(this.env.DB));

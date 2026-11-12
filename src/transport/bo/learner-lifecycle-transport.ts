@@ -11,6 +11,7 @@ import {GuardianRelationshipService} from "../../modules/identity/application/gu
 import {ParentUserService} from "../../modules/identity/application/parent-user-service";
 import {ParentDirectoryReadService} from "../../modules/identity/application/parent-directory-read-service";
 import {ParentDetailReadService} from "../../modules/identity/application/parent-detail-read-service";
+import {dispatchParentCenterMembershipTransport} from "./parent-center-membership-transport";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
@@ -48,6 +49,9 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  // PAP-1768: distinct Center-only authenticated mutation; no name-only edit reuse.
+  const parentCenterMembership=await dispatchParentCenterMembershipTransport(env,context,access,principal,request);
+  if(parentCenterMembership)return parentCenterMembership;
   const parentDetail=/^identity\/parents\/([0-9a-f-]{36})\/detail$/.exec(path);
   if(method==="GET"&&parentDetail){
     const parentId=id<"parent_user">(parentDetail[1]!);
@@ -63,6 +67,19 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // Only Core, after all three Center permissions and the actual scoped D1 query,
     // can attest the selected Center. No Team/BO client-generated scope receipt.
     return ok({...detail,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
+  }
+  // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: scoped, name-only CAS edit.
+  const parentNameEdit=/^identity\/parents\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="PATCH"&&parentNameEdit){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required for Parent Edit");
+    const centerId=id<"center">(request.resource.centerId);
+    if(Object.keys(body).length!==2||Object.keys(body).some(key=>key!=="displayName"&&key!=="expectedVersion"))
+      invalid("Only Parent displayName and expectedVersion may be edited");
+    await authorize(access,principal,"identity.parent.edit",{centerId});
+    await authorize(access,principal,"identity.parent_directory.view",{centerId});
+    return ok(await parents.updateNameInCenter(context,id<"parent_user">(parentNameEdit[1]!),{
+      centerId,displayName:string(body.displayName),expectedVersion:integer(body.expectedVersion,1),
+    }));
   }
   if(method==="GET"&&path.split("?")[0]==="identity/parents/directory"){
     // Core BO requests carry the URL query string in request.path, not request.body.
@@ -95,6 +112,17 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // after verifying the effective Center and applying it to the directory SQL.
     return ok({...page,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
   }
+  // PAP-1844: independent Center-scoped Parent picker. The legacy unscoped
+  // identity/parents route is reserved for GLOBAL Founder Student Intake.
+  if(method==="GET"&&path==="identity/parents/center-search"){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required");
+    const centerId=id<"center">(request.resource.centerId);
+    await authorize(access,principal,"student.intake.create_center",{centerId});
+    await authorize(access,principal,"identity.parent_directory.view",{centerId});
+    const query=typeof body.query==="string"?body.query:"";
+    const limit=body.limit===undefined?20:integerRange(body.limit,1,25);
+    return ok(await parents.searchActiveInCenter(query,centerId,new Date().toISOString(),limit));
+  }
   if(method==="GET"&&path==="identity/parents"){await authorize(access,principal,"student.profile.manage",{});return ok(await parents.searchActive(typeof body.query==="string"?body.query:"",body.limit===undefined?20:integerRange(body.limit,1,25)));}
   // PAP-1304: standalone Parent creation is separate from Student Intake; no synthetic Center ownership.
   if(method==="POST"&&path==="identity/parents"){
@@ -112,6 +140,26 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // Include the authorized selected Center in the replay fingerprint, never in Parent ownership.
     const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
     return created(await parents.createStandalone(context,{...replay,displayName:string(body.displayName),contacts,initiatedForCenterId:centerId}));
+  }
+  // PAP-1844: new Center-only command; never share the GLOBAL neutralization grant.
+  if(method==="POST"&&path==="student-intakes/center"){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required for Student Intake");
+    const centerId=id<"center">(request.resource.centerId);
+    const scope=await access.getAuthorizedBoFeatureCenterScope(principal,"student.intake.create_center");
+    if(!scope.global&&!scope.centerIds.includes(centerId))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Center is outside Manager grant",category:"forbidden",httpStatus:403});
+    await authorize(access,principal,"student.intake.create_center",{centerId});
+    const allowed=["displayName","birthYear","birthMonth","birthDay","birthPrecision","relationshipType","effectiveFrom","existingParentUserId","guardianDisplayName","contactType","contactValue"];
+    if(Object.keys(body).some(key=>!allowed.includes(key)))invalid("Unexpected Student Intake field");
+    const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
+    const existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);
+    if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");
+    const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};
+    return created(await new StudentIntakeService(db).createInCenter(context,{
+      ...replay,...parentInput,displayName:string(body.displayName),
+      birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),
+      birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),
+      relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom),
+    },centerId,principal.userId));
   }
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
@@ -166,11 +214,40 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(!request.resource?.centerId)invalid("Selected Center is required to edit a Student");
     const centerId=id<"center">(request.resource.centerId);
     if(Object.keys(body).length!==2||Object.keys(body).some(key=>key!=="displayName"&&key!=="expectedVersion"))invalid("Only Student displayName and expectedVersion may be edited");
-    await authorize(access,principal,"student.profile.edit",{centerId});
+    // PAP-1807: active Founder may use a real selected Center without a
+    // Manager Center grant; the Student write still checks affiliation/CAS/audit.
+    if(!(await access.hasFounderCenterAuthority(principal,centerId)))
+      await authorize(access,principal,"student.profile.edit",{centerId});
     return ok(await students.updateNameInCenter(context,studentId,{centerId,displayName:string(body.displayName),expectedVersion:integer(body.expectedVersion,1)}));
   }
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
+  // PAP-1334 / PAP-1491: an exclusive immutable owning-Center Directory.
+  // Unlike legacy Student affiliation/Enrollment projections, a Subscription
+  // with NULL or a different persisted center_id must never appear here.
+  if(method==="GET"&&path==="subscriptions/center-directory"){
+    if(!request.resource?.centerId)invalid("Selected Center is required for owned Subscription directory");
+    const selectedCenterId=id<"center">(request.resource.centerId);
+    if(body.centerId!==undefined&&id<"center">(body.centerId)!==selectedCenterId)
+      invalid("Selected Center does not match requested directory");
+    if(Object.keys(body).some(key=>!["centerId","query","lifecycle","pathProgramId","limit","beforeCreatedAt","beforeSubscriptionId"].includes(key)))
+      invalid("Unsupported Subscription Center directory filter");
+    if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
+      await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId});
+    const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
+    if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))
+      invalid("Subscription lifecycle filter is invalid");
+    const page=await lifecycleReads.subscriptionsDirectory({
+      owningCenterId:selectedCenterId,
+      ...(typeof body.query==="string"?{query:body.query}:{}),
+      ...(lifecycle?{lifecycle}:{}),
+      ...(body.pathProgramId===undefined?{}:{pathProgramId:id<"path_program">(body.pathProgramId)}),
+      ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
+      ...(body.beforeCreatedAt===undefined?{}:{beforeCreatedAt:string(body.beforeCreatedAt)}),
+      ...(body.beforeSubscriptionId===undefined?{}:{beforeSubscriptionId:id<"subscription">(body.beforeSubscriptionId)}),
+    });
+    return ok({...page,items:page.items.map(item=>({...item,centerId:selectedCenterId}))});
+  }
   if(method==="GET"&&path==="subscriptions"){
     // PAP-1451: a Center-only BO Manager must be checked against the requested
     // Center, not an empty/global surface context. Core independently verifies
@@ -191,6 +268,27 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     }));
   }
   if(method==="POST"&&path==="subscriptions"){const studentProfileId=id<"student_profile">(body.studentProfileId),pathProgramId=id<"path_program">(body.pathProgramId);await required(await students.get(studentProfileId),"Student Profile");await authorize(access,principal,"membership.subscription.manage",{pathId:pathProgramId});const replay=await replayEvidence(request,body);return created(await subscriptions.createAndActivate(context,{...replay,studentProfileId,pathProgramId,serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
+  // PAP-1334 / PAP-1491 SPEC-UNLOCK: the explicit selected-Center BO
+  // Subscription detail transport is separate from legacy by-ID semantics.
+  // Core derives owning Center from the immutable Subscription, then applies
+  // active Center entitlement; non-owned/legacy-null identities fail closed.
+  const scopedSubscriptionDetail=/^subscriptions\/([0-9a-f-]{36})\/center-detail$/.exec(path);
+  if(method==="GET"&&scopedSubscriptionDetail){
+    if(!request.resource?.centerId)invalid("Selected Center is required for Subscription Detail");
+    const selectedCenterId=id<"center">(request.resource.centerId);
+    const subscriptionId=id<"subscription">(scopedSubscriptionDetail[1]!);
+    const subscription=await subscriptions.get(subscriptionId);
+    if(!subscription||subscription.centerId!==selectedCenterId)
+      throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
+    if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
+      await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId,pathId:subscription.pathProgramId});
+    const projection=await lifecycleReads.centerSubscriptionDetailProjection(subscriptionId,selectedCenterId);
+    if(projection.pathProgramId!==subscription.pathProgramId)
+      throw new DomainError({code:ErrorCode.Conflict,message:"Subscription changed while reading detail",
+        category:"conflict",httpStatus:409});
+    return ok({...subscription,pathDisplayName:projection.pathDisplayName,
+      effectiveAvailableUnits:projection.effectiveAvailableUnits});
+  }
   const subscriptionMatch=/^subscriptions\/([0-9a-f-]{36})(?:\/(summary|activate|renew|supersede|cancel|neutralize|service-grants|pauses|enrollments|placement|projected-completion|renewal-grace))?$/.exec(path);
   if(subscriptionMatch){const subscriptionId=id<"subscription">(subscriptionMatch[1]!),subscription=await required(await subscriptions.get(subscriptionId),"Subscription"),action=subscriptionMatch[2]??"";await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
     if(method==="GET"&&(action===""||action==="summary"))return ok(action==="summary"?await subscriptions.summary(subscriptionId,string(body.localDate)):subscription);

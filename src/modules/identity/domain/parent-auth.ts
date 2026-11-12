@@ -6,6 +6,10 @@ export const PARENT_OTP_LIFETIME_MS = 15 * 60 * 1000;
 export const PARENT_OTP_MAX_ATTEMPTS = 5;
 export const PARENT_OTP_PBKDF2_ITERATIONS = 100_000;
 export const PARENT_SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
+// PAP-1835: Piner OTP sessions are independent from legacy PIN / Piner handoff.
+export const PINER_OTP_LIFETIME_MS = 5 * 60 * 1000;
+export const PINER_OTP_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+export type ParentAuthPolicy = "LEGACY" | "PINER_OTP";
 
 export type ParentAuthChallengeId = CanonicalId<"parent_auth_challenge">;
 export type ParentAuthSessionId = CanonicalId<"parent_auth_session">;

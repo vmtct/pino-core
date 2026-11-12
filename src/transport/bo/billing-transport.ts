@@ -36,6 +36,28 @@ export async function dispatchBillingTransport(
     await access.authorizeFeatureEntry(principal,"billing.view");
     return ok(await service.listProductPlans());
   }
+  // PAP-1868 / PAP-1350: narrow source-backed Parent chooser, not broad identity search.
+  if(method==="GET"&&path.split("?")[0]==="billing/sales/eligible-payers"){
+    // PAP-1868: actual Core BO GET forwards query in request.path, not request.body.
+    const query=new URLSearchParams(path.includes("?")?path.slice(path.indexOf("?")+1):"");
+    const allowed=["centerId","studentProfileId"];
+    if([...query.keys()].some(key=>!allowed.includes(key))
+      ||Object.keys(body).some(key=>!allowed.includes(key)))
+      invalid("Unexpected eligible-payer field");
+    const field=(key:"centerId"|"studentProfileId"):string=>{
+      const values=query.getAll(key);
+      if(values.length>1||(values.length===1&&body[key]!==undefined))
+        invalid("Ambiguous eligible-payer field");
+      return requiredString(values.length?values[0]:body[key]);
+    };
+    const centerId=id<"center">(field("centerId"));
+    const studentId=id<"student_profile">(field("studentProfileId"));
+    if(request.resource?.centerId&&request.resource.centerId!==centerId)
+      invalid("Sale eligible-payer selected Center mismatch");
+    await access.authorize(principal,"billing.manage",{centerId});
+    await access.authorize(principal,"student.profile.view",{centerId});
+    return ok(await service.eligibleSalePayers(centerId,studentId));
+  }
 
   const planMatch=/^billing\/product-plans\/([0-9a-f-]{36})$/.exec(path);
   if(method==="PATCH"&&planMatch){
@@ -51,19 +73,18 @@ export async function dispatchBillingTransport(
 
   if(method==="POST"&&path==="billing/sales"){
     const pathProgramId=id<"path_program">(requiredString(body.pathProgramId)),centerId=id<"center">(requiredString(body.centerId));
-    const centerPath=await env.DB.prepare("SELECT 1 ok FROM running_classes WHERE center_id=? AND path_program_id=? AND status='ACTIVE' LIMIT 1").bind(centerId,pathProgramId).first<{ok:number}>();
-    if(!centerPath)invalid("Billing sale Center must actively deliver the selected Path");
+    // PAP-1350: independent Sale does NOT require RunningClass/Enrollment.
     await access.authorize(principal,"billing.manage",{centerId,pathId:pathProgramId});
     const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
     return created(await service.createSale(context,{
       ...replay,
       payerParentUserId:id<"parent_user">(requiredString(body.payerParentUserId)),
       studentProfileId:id<"student_profile">(requiredString(body.studentProfileId)),
-      pathProgramId,
+      centerId,pathProgramId,
       productPlanId:id<"product_plan">(requiredString(body.productPlanId)),
       contractualStartsOn:requiredString(body.contractualStartsOn),
       ...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),
-      deferActivation:true,
+      deferActivation:false, // PAP-1350: immediate usable Sale; no placement gate.
       itemDiscountMinor:body.itemDiscountMinor===undefined?0:integer(body.itemDiscountMinor,0),
       billDiscountMinor:body.billDiscountMinor===undefined?0:integer(body.billDiscountMinor,0),
       dueOn:nullableString(body.dueOn),

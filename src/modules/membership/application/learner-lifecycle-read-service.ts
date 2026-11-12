@@ -151,9 +151,35 @@ export class LearnerLifecycleReadService {
     return rows.map((row) => this.directoryItem(row, houses.has(row.id), paths.get(row.id) ?? []));
   }
 
+  /** PAP-1858 / SPEC-UNLOCK: authoritative Center-bound by-ID presentation truth.
+   * Use the same source-backed Path and service-unit calculation as Directory;
+   * never infer these fields from a cached FE row.
+   */
+  async centerSubscriptionDetailProjection(
+    subscriptionId:CanonicalId<"subscription">,centerId:CanonicalId<"center">,
+  ):Promise<{pathProgramId:CanonicalId<"path_program">;pathDisplayName:string;effectiveAvailableUnits:number}>{
+    const row=await this.db.prepare(`SELECT s.path_program_id,p.display_name path_display_name,s.lifecycle,
+      COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) unit_balance
+      FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id
+      WHERE s.id=? AND s.center_id=?`)
+      .bind(subscriptionId,centerId)
+      .first<{path_program_id:string;path_display_name:string;lifecycle:string;unit_balance:number}>();
+    if(!row)throw new DomainError({code:ErrorCode.NotFound,
+      message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
+    const balance=Number(row.unit_balance??0);
+    if(!row.path_display_name.trim()||!Number.isSafeInteger(balance))
+      throw new Error("Invalid Center Subscription projection");
+    return {pathProgramId:parseCanonicalId<"path_program">(row.path_program_id),
+      pathDisplayName:row.path_display_name,
+      effectiveAvailableUnits:row.lifecycle==="ACTIVE"?balance:0};
+  }
+
   async subscriptionsDirectory(input:{
     query?:string;lifecycle?:string;pathProgramId?:CanonicalId<"path_program">;limit?:number;
     beforeCreatedAt?:string;beforeSubscriptionId?:CanonicalId<"subscription">;centerIds?:readonly CanonicalId<"center">[]|null;
+    // PAP-1334: strict immutable subscription owner, distinct from legacy
+    // student-affiliation/Enrollment Center projection used by old readers.
+    owningCenterId?:CanonicalId<"center">;
   }={}):Promise<SubscriptionDirectoryPage>{
     const query=(input.query??"").trim().toLowerCase(),lifecycle=input.lifecycle??"",limit=Math.min(Math.max(input.limit??50,1),100),
       pathProgramId=input.pathProgramId??null,beforeCreatedAt=input.beforeCreatedAt??null,beforeSubscriptionId=input.beforeSubscriptionId??null;
@@ -166,6 +192,12 @@ export class LearnerLifecycleReadService {
     const centerClause=centerScope.sql;
     filters.push(centerClause);
     filterParams.push(...centerScope.bindings);
+    // PAP-1334: AND persisted ownership, never infer that a legacy NULL
+    // subscription is owned just because its Student is affiliated/placed.
+    if(input.owningCenterId){
+      filters.push("s.center_id=?");
+      filterParams.push(input.owningCenterId);
+    }
     const filterWhere=filters.join(" AND "),cursorClause="(? IS NULL OR s.created_at<? OR (s.created_at=? AND s.id<?))";
     const totalRow=await this.db.prepare(`SELECT count(*) total FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id WHERE ${filterWhere}`)
       .bind(...filterParams).first<{total:number}>();

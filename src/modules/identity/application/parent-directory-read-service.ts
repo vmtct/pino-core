@@ -1,12 +1,20 @@
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 
 export interface ParentDirectoryItem {
   id: CanonicalId<"parent_user">;
   displayName: string | null;
+  /** Core owned CAS version, never a browser-inferred timestamp. */
+  version: number;
   maskedContact: string | null;
   linkedStudentCount: number;
   centers: string[];
+  /** Canonical database timestamps; formatted in Vietnam time only by the BO renderer. */
+  createdAt: string;
+  createdBy: null;
   updatedAt: string;
+  updatedBy: null;
   attention: null;
 }
 export interface ParentDirectoryPage {
@@ -19,6 +27,8 @@ export interface ParentDirectoryPage {
 interface ParentListRow {
   id: string;
   display_name: string | null;
+  version: number;
+  created_at: string;
   updated_at: string;
   linked_student_count: number;
   primary_contact: string | null;
@@ -46,6 +56,21 @@ export class ParentDirectoryReadService {
       throw new Error("Invalid bounded Parent Directory page");
     }
     const centerIds = input.centerIds ?? null;
+    // PAP-1752 / Epic PAP-1384 SCH-PARENTS-GUARDIANS:
+    // A globally entitled Founder may query any real Center, but an unknown
+    // single selected Center must not receive a falsely attested scope receipt.
+    // Authorization is checked by the BO transport before this data read.
+    if (centerIds?.length === 1) {
+      const activeCenter = await this.db.prepare(
+        "SELECT id FROM centers WHERE id=? AND status='active' LIMIT 1"
+      ).bind(centerIds[0]).first<{ id: string }>();
+      if (!activeCenter) throw new DomainError({
+        code: ErrorCode.NotFound,
+        message: "Selected active Center was not found",
+        category: "not_found",
+        httpStatus: 404,
+      });
+    }
     const now = input.now ?? new Date().toISOString();
     const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
     // Mirror the canonical Learner visibility rule: administrative Center affiliation
@@ -56,10 +81,14 @@ export class ParentDirectoryReadService {
       " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id IN (" + centerIds.map(() => "?").join(",") + "))" +
       " OR EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
     const currentRelationship = "gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR ?<gr.effective_until_exclusive)";
-    const parentScope = centerIds === null ? "" :
-      " AND EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")";
+    // PAP-1725: an authorized Center sees a Parent through either a current
+    // eligible Guardian link OR its explicit administrative affiliation. The
+    // latter does not create a fake student/Guardian relation.
+    const parentScope = centerIds === null ? "" : centerIds.length === 0 ? " AND 1=0" :
+      " AND (EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")" +
+      " OR EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers ac ON ac.id=pa.center_id AND ac.status='active' WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
     const centerBindings = centerIds === null || centerIds.length === 0 ? [] : [...centerIds, localDate, localDate, ...centerIds];
-    const scopeBindings = centerIds === null ? [] : [now, now, ...centerBindings];
+    const scopeBindings = centerIds === null || centerIds.length === 0 ? [] : [now, now, ...centerBindings, ...centerIds];
     const totalRow = await this.db.prepare(
       "SELECT COUNT(*) total FROM parent_users p WHERE p.status='ACTIVE'" + parentScope
     ).bind(...scopeBindings).first<{ total: number }>();
@@ -67,7 +96,7 @@ export class ParentDirectoryReadService {
     const contact = "(SELECT i.normalized_value FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
     const contactType = "(SELECT i.identifier_type FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
     const pageRows = (await this.db.prepare(
-      "SELECT p.id,p.display_name,p.updated_at," + currentCount + " linked_student_count," +
+      "SELECT p.id,p.display_name,p.version,p.created_at,p.updated_at," + currentCount + " linked_student_count," +
       contact + " primary_contact," + contactType + " contact_type FROM parent_users p " +
       "WHERE p.status='ACTIVE'" + parentScope + " ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ? OFFSET ?"
     ).bind(now, now, ...centerBindings, ...scopeBindings, limit, offset).all<ParentListRow>()).results;
@@ -87,17 +116,38 @@ export class ParentDirectoryReadService {
         "AND (e.effective_until_exclusive_local_date IS NULL OR e.effective_until_exclusive_local_date>?) AND rc.center_id=c.id))" +
         allowed + " ORDER BY gr.parent_user_id,c.display_name"
       ).bind(...ids, now, now, localDate, localDate, ...(centerIds ?? [])).all<CenterRow>()).results;
-      for (const row of rows) centers.set(row.parent_user_id, [...(centers.get(row.parent_user_id) ?? []), row.center_name]);
+      const addCenter=(parentId:string,name:string)=> {
+        const values=centers.get(parentId)??[];
+        if(!values.includes(name))centers.set(parentId,[...values,name]);
+      };
+      for (const row of rows) addCenter(row.parent_user_id,row.center_name);
+      // Merge direct administrative affiliations without exposing other
+      // Centers to a scoped Manager and without duplicating Parent rows.
+      const directScope=centerIds===null?"":centerIds.length===0?" AND 1=0":
+        " AND c.id IN ("+centerIds.map(()=>"?").join(",")+")";
+      const directRows=(await this.db.prepare(
+        "SELECT pa.parent_user_id,c.display_name center_name FROM parent_center_affiliations pa " +
+        "JOIN centers c ON c.id=pa.center_id AND c.status='active' " +
+        "WHERE pa.status='ACTIVE' AND pa.parent_user_id IN ("+ids.map(()=>"?").join(",")+")" +
+        directScope+" ORDER BY pa.parent_user_id,c.display_name"
+      ).bind(...ids,...(centerIds??[])).all<CenterRow>()).results;
+      for(const row of directRows)addCenter(row.parent_user_id,row.center_name);
     }
     return {
       total: Number(totalRow?.total ?? 0), limit, offset,
       items: pageRows.map(row => ({
         id: parseCanonicalId<"parent_user">(row.id),
         displayName: row.display_name,
+        version: row.version,
         maskedContact: maskParentContact(row.primary_contact, row.contact_type),
         linkedStudentCount: Number(row.linked_student_count),
         centers: centers.get(row.id) ?? [],
+        createdAt: row.created_at,
+        // PAP-1740: No CCCD-verified actor name is available in Parent Directory.
+        // Do not infer an actor name from audit IDs, email, or staff display labels.
+        createdBy: null,
         updatedAt: row.updated_at,
+        updatedBy: null,
         attention: null,
       })),
     };

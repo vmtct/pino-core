@@ -41,6 +41,78 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     await expect(access.authorize(founder,"membership.subscription.view",{})).resolves.toBeUndefined();
   });
 
+  it("PAP-1334 / PAP-1491: BO Subscription Center Detail checks immutable owner, selected Center, role and Founder",async()=>{
+    const managerA=await user("pap1334-center-a",["team.bo.access","membership.subscription.view"],"CENTER",centerA);
+    const managerB=await user("pap1334-center-b",["team.bo.access","membership.subscription.view"],"CENTER",centerB);
+    const noPermission=await user("pap1334-no-view",["team.bo.access"],"CENTER",centerA);
+    const studentId=await seedStudent("PAP1334 scoped Subscription");
+    const pathId=await seedPath("pap1334-scoped-subscription");
+    const subscriptionId=createCanonicalId<"subscription">();
+    const legacyId=createCanonicalId<"subscription">();
+    await db.batch([
+      db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,center_id,created_at,updated_at,version)
+        VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,?,1)`).bind(subscriptionId,studentId,pathId,centerA,at,at),
+      db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,created_at,updated_at,version)
+        VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,1)`).bind(legacyId,studentId,pathId,at,at)
+    ]);
+    const path=`subscriptions/${subscriptionId}/center-detail`;
+    const own=await call(managerA,{method:"GET",path,resource:{centerId:centerA}});
+    expect(own).toMatchObject({status:200,body:{data:{id:subscriptionId,centerId:centerA,pathProgramId:pathId,
+      pathDisplayName:"pap1334-scoped-subscription",effectiveAvailableUnits:0}}});
+    // PAP-1858: live detail must reflect the same source-backed unit balance as Directory.
+    await db.batch([
+      db.prepare(`INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,created_at)
+        VALUES(?,?,'PURCHASED',4,?)`).bind(createCanonicalId<"service_unit_movement">(),subscriptionId,at),
+      db.prepare(`UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=2 WHERE id=?`)
+        .bind(at,at,subscriptionId),
+    ]);
+    const active=await call(managerA,{method:"GET",path,resource:{centerId:centerA}});
+    expect(active).toMatchObject({status:200,body:{data:{
+      pathDisplayName:"pap1334-scoped-subscription",effectiveAvailableUnits:4,lifecycle:"ACTIVE",
+    }}});
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:centerA}},founder)).status).toBe(200);
+    expect((await call(managerA,{method:"GET",path})).status).toBe(400);
+    expect((await call(managerB,{method:"GET",path,resource:{centerId:centerB}})).status).toBe(404);
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:centerB}},founder)).status).toBe(404);
+    expect((await call(noPermission,{method:"GET",path,resource:{centerId:centerA}})).status).toBe(403);
+    expect((await call(managerA,{method:"GET",path:`subscriptions/${legacyId}/center-detail`,resource:{centerId:centerA}})).status).toBe(404);
+  });
+
+  it("PAP-1334 / PAP-1491: owned Directory excludes affiliated legacy-null and other Center subscriptions",async()=>{
+    const managerA=await user("pap1334-owner-directory-a",["team.bo.access","student.profile.view","membership.subscription.view"],"CENTER",centerA);
+    const managerB=await user("pap1334-owner-directory-b",["team.bo.access","membership.subscription.view"],"CENTER",centerB);
+    const denied=await user("pap1334-owner-directory-denied",["team.bo.access"],"CENTER",centerA);
+    const studentId=await seedStudent("PAP1334 same student legacy Center affiliation");
+    const pathId=await seedPath("pap1334-owner-directory");
+    const ownedA=createCanonicalId<"subscription">(),ownedB=createCanonicalId<"subscription">(),
+      legacy=createCanonicalId<"subscription">();
+    await db.batch([
+      db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id)
+        VALUES(?,?,'FOUNDER_LEGACY','PAP-1334-contract',?,NULL)`).bind(studentId,centerA,at),
+      ...[[ownedA,centerA],[ownedB,centerB],[legacy,null]].map(([id,center])=>
+        db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,center_id,created_at,updated_at,version)
+          VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,?,1)`).bind(id,studentId,pathId,center,at,at))
+    ]);
+    const path="subscriptions/center-directory";
+    const response=await call(managerA,{method:"GET",path,resource:{centerId:centerA},body:{centerId:centerA,limit:100}});
+    expect(response.status).toBe(200);
+    const data=(response.body as {data?:{items?:Array<{id:string;centerId:string}>}}).data;
+    const ids=(data?.items??[]).map(item=>item.id);
+    expect(ids).toContain(ownedA);expect(ids).not.toContain(ownedB);expect(ids).not.toContain(legacy);
+    expect(data?.items?.every(item=>item.centerId===centerA)).toBe(true);
+    const old=await call(managerA,{method:"GET",path:"subscriptions",body:{centerId:centerA,limit:100}});
+    expect((old.body as {data?:{items?:Array<{id:string}>}}).data?.items?.some(item=>item.id===legacy)).toBe(true);
+    expect((await call(managerA,{method:"GET",path,body:{centerId:centerA}})).status).toBe(400);
+    expect((await call(managerA,{method:"GET",path,resource:{centerId:centerA},body:{centerId:centerB}})).status).toBe(400);
+    expect((await call(managerB,{method:"GET",path,resource:{centerId:centerA}})).status).toBe(403);
+    expect((await call(denied,{method:"GET",path,resource:{centerId:centerA}})).status).toBe(403);
+    const fromB=await call(managerB,{method:"GET",path,resource:{centerId:centerB}});
+    expect((fromB.body as {data?:{items?:Array<{id:string}>}}).data?.items?.some(item=>item.id===ownedB)).toBe(true);
+    const fromFounder=await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:centerA}},founder);
+    expect(fromFounder.status).toBe(200);
+    expect((fromFounder.body as {data?:{items?:Array<{id:string}>}}).data?.items?.some(item=>item.id===ownedA)).toBe(true);
+  });
+
   it("keeps Center reference data read-only and permission bounded",async()=>{const reader=await user("center-reader",["team.bo.access","bo.operations.view"]),entryOnly=await user("center-entry",["team.bo.access"]),listed=await call(reader,{method:"GET",path:"centers"});expect(listed.status).toBe(200);expect(data<Array<{id:string}>>(listed).some(center=>center.id===centerA)).toBe(true);expect(await call(reader,{method:"GET",path:`centers/${centerA}`})).toMatchObject({status:200,body:{data:{id:centerA}}});expect((await call(entryOnly,{method:"GET",path:"centers"})).status).toBe(403);expect((await call(reader,{method:"POST",path:"centers",body:{centerKey:"forbidden"}})).status).toBe(404);});
 
   it("allows a CENTER-scoped BO Manager to list only assigned Centers without granting global BO operations",async()=>{

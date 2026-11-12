@@ -9,6 +9,9 @@ const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 const CENTER_ONLY = ["CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
+  // PAP-1846 / PAP-1705: narrow nickname-only edit; never alias Create or Loadout grant.
+  permission("pinoria.self.nickname.manage", "pinoria", "Edit Pinoria Avatar nickname", "Change only a Center-visible active Avatar nickname with CAS and audit.", "mutation", "BO", CENTER_SCOPES),
+  permission("pinoria.self.create", "pinoria", "Create canonical Pinoria Self", "Create one Self for an existing eligible Person in the selected BO Center; no automatic Starter or ownership.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.self.item.manage", "pinoria", "Manage canonical Self Item ownership", "Grant or revoke canonical published Item ownership to active Self under explicit Center, with CAS, idempotent command receipts and provenance audit.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.self.item.view", "pinoria", "View Self Item ownership", "Read canonical SelfId + ItemId ownership and published catalog under a selected Center, without legacy Variant access.", "read", "BO", CENTER_SCOPES),
   permission("pinoria.self.loadout.manage", "pinoria", "Manage canonical Self Loadout", "Save or clear the eight canonical Self Item slots with ownership, eligibility, CAS, idempotency and provenance audit under Center scope.", "mutation", "BO", CENTER_SCOPES),
@@ -41,6 +44,10 @@ export const PERMISSION_REGISTRY = [
   permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
   // PAP-1304: creating an unlinked canonical Parent is not Student Intake and does not grant Center visibility.
   permission("identity.parent.create", "identity", "Create Parent", "Create a canonical unlinked Parent identity with audited, replay-safe contacts from an explicitly authorized BO Center; does not establish Center ownership or a Guardian link.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: separate narrow name-only writer; never reuse Create grant.
+  permission("identity.parent.edit", "identity", "Edit Parent name", "Rename an existing Center-visible Parent with CAS and atomic audit; no status, contacts, Center, or Guardian writes.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-1768 / SCH-PARENTS-GUARDIANS: separate Center-only grant; no Manager GLOBAL shortcut or implicit role assignment.
+  permission("identity.parent.center_membership.edit", "identity", "Edit Parent Center affiliations", "Differential direct Parent Center affiliation edit with effective per-Center write grants, CAS and redacted atomic audit; inherited Student/Guardian affiliations are immutable.", "mutation", "BO", CENTER_ONLY),
   permission("identity.staging_affiliation_fixture.manage", "identity", "Staging QA Center affiliation fixture", "Create a single synthetic intake-owned Student Center affiliation in Staging only with explicit Center grant; never mutate real Student history or subscriptions.", "mutation", "BO", CENTER_ONLY),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
@@ -109,6 +116,9 @@ export const PERMISSION_REGISTRY = [
   permission("tv.manage", "tv", "Manage TV devices", "Register and manage physical display devices and their default TV within authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.tv.config.view", "pinoria", "View Pinoria TV configuration", "Inspect private TV spatial configuration revisions and active version in authorized scope.", "read", "BO", CENTER_SCOPES),
   permission("pinoria.tv.config.manage", "pinoria", "Edit Pinoria TV configuration", "Save private drafts of spatial TV configuration without publishing.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-1751 / PNR-TV: separate metadata actions; neither grants physical Display or published Viewer.
+  permission("pinoria.tv.visibility.manage", "pinoria", "Manage logical TV visibility", "Founder HO-only CAS edit of TV name, visibility scope and active Center assignments.", "mutation", "BO", CENTER_SCOPES),
+  permission("pinoria.tv.visibility.list", "pinoria", "List visible logical TVs", "Authenticated Staff TOS Center-scoped metadata only, without Policy config, Player or Display.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.tv.config.publish", "pinoria", "Publish Pinoria TV configuration", "Publish or revert validated TV configuration by optimistic revision in authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
@@ -154,6 +164,8 @@ export const PERMISSION_REGISTRY = [
   permission("student.mission_assignment.view", "student", "View student Mission assignments", "Read canonical Student Mission Assignments within an authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("student.mission_assignment.manage", "student", "Manage student Mission assignments", "Create, edit and cancel Student Mission Assignments for an eligible Student in an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("student.profile.edit", "student", "Edit Student name in current Center", "Rename a Student only in their verified current Center with an explicit Center-scoped BO grant. No status or archival writes.", "mutation", "BO", CENTER_ONLY),
+  // PAP-1844 (SCH-STUDENT-MGMT): create-only authority; never grants global search or intake void.
+  permission("student.intake.create_center", "student", "Create Student Intake in one Center", "Create one Student, Parent/Guardian relationship and authoritative Student administrative affiliation in the selected authorized active Center. Cannot void globally owned Intake or browse other Centers.", "mutation", "BO", CENTER_ONLY),
   permission("student.profile.manage", "student", "Manage student intake identity", "Create a canonical BO Student Intake and neutralize that exact intake lifecycle by archiving its Student, ending its intake Guardian, and conditionally retiring only the exact intake-created Parent contact when dependency guards prove it safe.", "mutation", "BO", GLOBAL_ONLY),
   permission("membership.subscription.view", "membership", "View subscriptions", "View subscription, service-unit, pause, grace, and specialty entitlement state.", "read", "BO", ALL_SCOPES),
   permission("membership.subscription.manage", "membership", "Manage subscriptions", "Manage subscription commercial state, service units, pauses, grace, and specialty entitlements.", "mutation", "BO", ALL_SCOPES),

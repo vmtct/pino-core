@@ -3,14 +3,15 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 119,
+      "epoch": 120,
       "domains": [
         "PLATFORM",
         "TOPPI",
         "PINER_SPACE",
         "PINORIA",
         "WORKFORCE",
-        "AFTERWORK"
+        "AFTERWORK",
+        "SCHOOL"
       ],
       "paths": [
         {
@@ -145,7 +146,7 @@
     },
     {
       "id": "schema",
-      "epoch": 112,
+      "epoch": 120,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -163,7 +164,7 @@
     },
     {
       "id": "auth",
-      "epoch": 73,
+      "epoch": 81,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -212,7 +213,7 @@
     },
     {
       "id": "workforce",
-      "epoch": 68,
+      "epoch": 69,
       "domains": [
         "WORKFORCE"
       ],
@@ -306,7 +307,7 @@
     },
     {
       "id": "pinoria",
-      "epoch": 4,
+      "epoch": 5,
       "domains": [
         "PINORIA"
       ],

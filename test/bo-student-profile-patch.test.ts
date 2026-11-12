@@ -44,6 +44,29 @@ async function boUser(prefix:string,permissions:string[],scopeType:AccessScopeTy
 }
 async function call(actor:AccessPrincipal,request:BoAccessRequest){return executeBoAccessAsPrincipal(env,request,actor);}
 describe("PAP-1404 explicit Center Student name-only PATCH",()=>{
+  it("PAP-1807: Founder edits affiliated Students in both real Centers without Manager grants",async()=>{
+    const a=await student(centerA),b=await student(centerB);
+    const ctx=(centerId?:CanonicalId<"center">)=>call(founder,{method:"GET",path:"context",...(centerId?{resource:{centerId}}:{})});
+    expect(await ctx(centerA)).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:true}}});
+    expect(await ctx(centerB)).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:true}}});
+    const fake=createCanonicalId<"center">();
+    expect((await ctx(fake)).body).toMatchObject({data:{studentProfileEditAllowed:false}});
+    expect((await call(founder,request(a,centerA))).status).toBe(200);
+    expect((await call(founder,request(b,centerB))).status).toBe(200);
+    expect(await current(a)).toMatchObject({version:2,display_name:"Renamed Student"});
+    expect(await current(b)).toMatchObject({version:2,display_name:"Renamed Student"});
+    expect(await countAudit(a)).toBe(1);
+    expect(await countAudit(b)).toBe(1);
+    // Founder power never substitutes for canonical affiliation or fresh CAS.
+    expect((await call(founder,request(a,centerB,{displayName:"Wrong Center",expectedVersion:2}))).status).toBe(403);
+    expect((await call(founder,request(a,centerA,{displayName:"Stale",expectedVersion:1}))).status).toBe(409);
+    const orphan=await student();
+    expect((await call(founder,request(orphan,centerA))).status).toBe(403);
+    expect((await call(founder,request(a))).status).toBe(400);
+    expect(await current(a)).toMatchObject({version:2,display_name:"Renamed Student"});
+    expect(await countAudit(a)).toBe(1);
+    expect(await countAudit(orphan)).toBe(0);
+  });
   it("permits only an explicitly granted Center editor, preserves status, CAS and one audit",async()=>{
     const id=await student(centerA),editor=await boUser("pap1404-editor",["team.bo.access","student.profile.edit"],"CENTER",centerA);
     const updated=await call(editor,request(id,centerA));
