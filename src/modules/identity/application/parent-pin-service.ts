@@ -65,6 +65,17 @@ export class ParentPinService {
     return this.writeTemporaryCredential(context, parentUserId, "ISSUE", effectiveAt);
   }
 
+  /**
+   * PAP-1885 F1/F2 internal primitive. The future BO transport MUST first enforce
+   * effective selected-Center/Parent ownership and role ACL; this method is not
+   * an independent permission grant and is not exposed on any HTTP route.
+   * Unlike the legacy ISSUE command it never reactivates a REVOKED credential.
+   */
+  async issueAfterschoolInitialParentPin(context: RequestContext, parentUserId: ParentUserId, effectiveAt?: string): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
+    requireStaffActor(context);
+    return this.writeTemporaryCredential(context, parentUserId, "STRICT_ISSUE", effectiveAt);
+  }
+
   async resetParentPin(context: RequestContext, parentUserId: ParentUserId, effectiveAt?: string): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
     requireStaffActor(context);
     return this.writeTemporaryCredential(context, parentUserId, "RESET", effectiveAt);
@@ -134,21 +145,27 @@ export class ParentPinService {
     return { token: rawSessionToken, expiresAt, principal: { principalType: "PARENT_USER", parentUserId: parseCanonicalId(session.parent_user_id), sessionId } };
   }
 
-  private async writeTemporaryCredential(context: RequestContext, parentUserId: ParentUserId, mode: "ISSUE" | "RESET", effectiveAt?: string) {
+  private async writeTemporaryCredential(context: RequestContext, parentUserId: ParentUserId, mode: "ISSUE" | "STRICT_ISSUE" | "RESET", effectiveAt?: string) {
     const at = instant(effectiveAt ?? this.clock().toISOString());
     const expiresAt = new Date(Date.parse(at) + PARENT_PIN_TEMPORARY_LIFETIME_MS).toISOString();
     const pin = generatePin();
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const verifier = await deriveParentPinVerifier(parentUserId, pin, this.pepper, salt);
     const prior = await this.db.prepare("SELECT credential_version,status FROM parent_pin_credentials WHERE parent_user_id=?").bind(parentUserId).first<{ credential_version: number; status: string }>();
+    if (mode === "STRICT_ISSUE" && prior) conflict("Afterschool Parent User already exists");
     if (mode === "ISSUE" && prior?.status === "ACTIVE") conflict("An active Parent PIN credential already exists");
     const nextVersion = (prior?.credential_version ?? 0) + 1;
-    const action = mode === "ISSUE" ? "identity.parent_pin_issued" : "identity.parent_pin_reset";
+    const action = mode !== "RESET" ? "identity.parent_pin_issued" : "identity.parent_pin_reset";
     const event = createAuditEvent(context, action, "parent_pin_credential", parentUserId, { credentialVersion: nextVersion, expiresAt });
-    const credentialWrite = mode === "ISSUE"
+    // Database uniqueness is the final race guard: even REVOKED must conflict
+    // for Afterschool create. Preserve legacy ISSUE/RESET behavior separately.
+    const initialConflict = mode === "STRICT_ISSUE"
+      ? "ON CONFLICT(parent_user_id) DO NOTHING"
+      : "ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.status='REVOKED'";
+    const credentialWrite = mode !== "RESET"
       ? this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
-          ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.status='REVOKED'`)
+          ${initialConflict}`)
         .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId)
       : this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
@@ -162,6 +179,14 @@ export class ParentPinService {
     statements.push(conditionalIdentityAudit(this.db, event, "EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND pin_hash=? AND issued_at=?)", [parentUserId, encodeBase64Url(verifier), at]));
     const results = await new D1AtomicWriter(this.db).commit(statements);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+      if (mode === "STRICT_ISSUE") {
+        // Differentiate inactive/nonexistent Parent from a concurrent INSERT;
+        // never reissue an existing credential, regardless of its status.
+        const existing = await this.db.prepare("SELECT 1 present FROM parent_pin_credentials WHERE parent_user_id=?")
+          .bind(parentUserId).first<{ present: number }>();
+        if (existing) conflict("Afterschool Parent User already exists");
+        parentUnavailable();
+      }
       if (mode === "ISSUE") conflict("An active Parent PIN credential already exists");
       parentUnavailable();
     }
