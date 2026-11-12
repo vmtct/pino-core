@@ -4,6 +4,7 @@ import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {ParentCenterMembershipCommandService} from "../../modules/identity/application/parent-center-membership-command-service";
+import {ParentCenterMembershipReadService} from "../../modules/identity/application/parent-center-membership-read-service";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
@@ -20,6 +21,78 @@ function denied():never{
     message:"Parent Center change is outside the actor's effective BO Center access",
     category:"forbidden",httpStatus:403});
 }
+/**
+ * PAP-1768 — Parent Center multi-select F2 read, Epic PAP-1384.
+ * A selected Center alone is not an entitlement to enumerate all Centers.
+ * Intersect live BO+feature Center grants, never browser-supplied Center IDs.
+ * The read exposes NO new write permission, raw contact or Student identity.
+ */
+function readCanonicalId<T extends "center"|"parent_user">(raw:string):CanonicalId<T>{
+  try{return parseCanonicalId<T>(raw);}
+  catch{inputError("Malformed Parent or Center ID");}
+}
+
+async function authorizedParentReadCenters(
+  env:Env,access:AccessService,principal:AccessPrincipal,selected:CenterId,
+):Promise<CenterId[]>{
+  const keys=["identity.parent_directory.view","student.profile.view","membership.subscription.view"] as const;
+  await access.authorizeSurface(principal,"BO",{centerId:selected});
+  for(const key of keys)await access.authorize(principal,key,{centerId:selected});
+  const scopes=await Promise.all(keys.map(key=>access.getAuthorizedBoFeatureCenterScope(principal,key)));
+  const finite=scopes.filter(scope=>!scope.global);
+  let candidates:CenterId[];
+  if(finite.length){
+    const smallest=finite.reduce((best,scope)=>scope.centerIds.length<best.centerIds.length?scope:best);
+    candidates=[...new Set(smallest.centerIds)].map(id=>parseCanonicalId<"center">(id));
+    for(const scope of finite){
+      const scopeSet=new Set(scope.centerIds);
+      candidates=candidates.filter(id=>scopeSet.has(id));
+    }
+  }else{
+    const rows=(await env.DB.prepare(
+      "SELECT id FROM centers WHERE status='active' ORDER BY id LIMIT 51"
+    ).all<{id:string}>()).results;
+    candidates=rows.map(row=>parseCanonicalId<"center">(row.id));
+  }
+  if(!candidates.length||candidates.length>50){
+    throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+      message:"Parent Center read requires finite bounded BO Center scope",
+      category:"forbidden",httpStatus:403});
+  }
+  if(!candidates.includes(selected))denied();
+  for(const centerId of candidates){
+    await access.authorizeSurface(principal,"BO",{centerId});
+    for(const key of keys)await access.authorize(principal,key,{centerId});
+  }
+  return candidates;
+}
+
+async function readParentCenterMembershipTransport(
+  env:Env,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,
+  parentIdRaw:string,
+):Promise<BoDispatchResult>{
+  const selectedRaw=request.resource?.centerId;
+  if(typeof selectedRaw!=="string")inputError("Explicit selected Center required");
+  const selected=readCanonicalId<"center">(selectedRaw);
+  const q=request.path.includes("?")?request.path.slice(request.path.indexOf("?")+1):"";
+  const query=new URLSearchParams(q);
+  const keys=[...query.keys()];
+  if(keys.some(key=>key!=="centerId")||query.getAll("centerId").length>1||
+     (query.has("centerId")&&query.get("centerId")!==selectedRaw)){
+    inputError("Unexpected or ambiguous Parent Center read query");
+  }
+  const body=request.body;
+  if(body!==undefined&&(!body||typeof body!=="object"||Array.isArray(body)||
+    Object.keys(body).length>0))inputError("Parent Center GET must not contain request body");
+  const parentId=readCanonicalId<"parent_user">(parentIdRaw);
+  const allowed=await authorizedParentReadCenters(env,access,principal,selected);
+  const result=await new ParentCenterMembershipReadService(env.DB).read({
+    parentId,selectedCenterId:selected,authorizedCenterIds:allowed
+  });
+  if(!result)throw new DomainError({code:ErrorCode.NotFound,
+    message:"Parent not found in selected authorized Center",category:"not_found",httpStatus:404});
+  return{status:200,body:{data:result}};
+}
 const sha256=async(value:string)=>{
   const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,"0")).join("");
@@ -32,14 +105,16 @@ export async function dispatchParentCenterMembershipTransport(
   env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,
   request:BoAccessRequest
 ):Promise<BoDispatchResult|null>{
-  const path=request.path.replace(/^\/+|\/+$/g,"");
+  const path=request.path.replace(/^\/+|\/+$/g,"").split("?")[0]!;
   const match=/^identity\/parents\/([0-9a-f-]{36})\/centers$/.exec(path);
   if(!match)return null;
+  if(request.method.toUpperCase()==="GET")
+    return readParentCenterMembershipTransport(env,access,principal,request,match[1]!);
   if(request.method.toUpperCase()!=="PATCH")return null;
   const parentId=parseCanonicalId<"parent_user">(match[1]!);
   const selectedRaw=request.resource?.centerId;
   if(typeof selectedRaw!=="string")inputError("Explicit selected Center is required");
-  const selected=parseCanonicalId<"center">(selectedRaw);
+  const selected=readCanonicalId<"center">(selectedRaw);
   const body=request.body;
   if(!body||typeof body!=="object"||Array.isArray(body))inputError("Parent Center patch body must be an object");
   const fields=Object.keys(body);
