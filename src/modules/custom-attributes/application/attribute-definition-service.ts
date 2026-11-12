@@ -1,5 +1,5 @@
 /** PAP-1668 / Epic PAP-1665 PLT-ATTR — Founder Draft definitions via PAP-1702 D1 0174. */
-import { parseAttributeDefinitionDraft, AttributeContractError } from "../domain/attribute-definition-contract";
+import { parseAttributeDefinitionDraft, parseDefinitionMetadataPatch, AttributeContractError } from "../domain/attribute-definition-contract";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -178,4 +178,57 @@ export class AttributeDefinitionService {
     }
     return {definition:await this.get(id),replayed:false};
   }
-}
+  /** PAP-1904 / PAP-1665 PLT-ATTR FSG5-A: only DRAFT metadata, no lifecycle or Value CRUD. */
+  async updateMetadata(id:string,body:unknown,actorId:string):Promise<DefinitionRead> {
+    let patch:ReturnType<typeof parseDefinitionMetadataPatch>;
+    try { patch=parseDefinitionMetadataPatch(body); }
+    catch(error){
+      if(error instanceof AttributeContractError)fail(error.code,error.status);
+      throw error;
+    }
+    const current=await this.get(id);
+    const activeCenter=await this.db.prepare(
+      "SELECT id FROM centers WHERE id=? AND status='active'"
+    ).bind(patch.selectedCenterId).first<{id:string}>();
+    if(!activeCenter)fail("ATTRIBUTE_SELECTED_CENTER_INACTIVE",404);
+    if(current.scope==="CENTER"&&current.centerId!==patch.selectedCenterId)
+      fail("ATTRIBUTE_CENTER_SCOPE_DENIED",403);
+    if(current.revision!==patch.expectedRevision)fail("ATTRIBUTE_REVISION_CONFLICT",409);
+    // A distinct Founder lifecycle gate must authorize any non-DRAFT metadata changes.
+    if(current.status!=="DRAFT")fail("ATTRIBUTE_METADATA_DRAFT_ONLY",409);
+    let validated:ReturnType<typeof parseAttributeDefinitionDraft>;
+    try {
+      validated=parseAttributeDefinitionDraft({
+        displayName:current.displayName,attributeKey:current.attributeKey,
+        entityType:current.entityType,valueType:current.valueType,
+        scope:current.scope,centerId:current.centerId,
+        required:current.required,visibility:current.visibility,options:current.options,
+        [patch.field]:patch.value
+      });
+    }catch(error){
+      if(error instanceof AttributeContractError)fail(error.code,error.status);
+      throw error;
+    }
+    const at=new Date().toISOString();
+    const eventId=createCanonicalId<"attribute_audit_event">();
+    const change=this.db.prepare(
+      "UPDATE attribute_definitions SET display_name=?,required=?,visibility_json=?,options_json=?,updated_at=?,updated_by_user_id=?,version=version+1 "+
+      "WHERE id=? AND version=? AND status='DRAFT' AND (scope='GLOBAL' OR center_id=?)"
+    ).bind(validated.displayName,validated.required?1:0,JSON.stringify(validated.visibility),
+      JSON.stringify(validated.options),at,actorId,id,patch.expectedRevision,patch.selectedCenterId);
+    // D1.batch uses one SQLite connection/transaction. changes() is the immediately
+    // previous guarded UPDATE's affected-row count: a lost-CAS update writes no audit.
+    const audit=this.db.prepare(
+      "INSERT INTO attribute_audit_events (id,definition_id,action,resulting_version,actor_user_id,center_id,payload_json,occurred_at) "+
+      "SELECT ?,id,'DEFINITION_UPDATED',version,?,?,?,? FROM attribute_definitions "+
+      "WHERE id=? AND version=? AND updated_by_user_id=? AND updated_at=? AND changes()=1"
+    ).bind(eventId,actorId,current.centerId,JSON.stringify({
+      changedField:patch.field,previousRevision:patch.expectedRevision
+    }),at,id,patch.expectedRevision+1,actorId,at);
+    const results=await new D1AtomicWriter(this.db).commit([change,audit]);
+    const changed=Number(results[0]?.meta?.changes??(results[0] as unknown as {changes?:number})?.changes??0);
+    const audited=Number(results[1]?.meta?.changes??(results[1] as unknown as {changes?:number})?.changes??0);
+    if(changed!==1)fail("ATTRIBUTE_REVISION_CONFLICT",409);
+    if(audited!==1)fail("ATTRIBUTE_AUDIT_COMMIT_INCOMPLETE",409);
+    return this.get(id);
+  }}

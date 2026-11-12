@@ -99,6 +99,11 @@ export async function dispatchFounderAttributeDefinitions(
   const history=detail.endsWith("/history");
   const id=history?detail.slice(0,-"/history".length):detail;
   if(!isCanonicalId(id))reject("ATTRIBUTE_DEFINITION_NOT_FOUND",404);
+  if(method==="PATCH"&&!history){
+    if(url.search)reject("ATTRIBUTE_PATCH_QUERY_FORBIDDEN",400);
+    return {status:200,body:{data:await service.updateMetadata(id,request.body,actor.subject)},
+      requestId:context.requestId};
+  }
   if(method!=="GET")reject("ATTRIBUTE_METHOD_NOT_ALLOWED",405);
   if(history){
     // PAP-1873: exact bounded GET-only history; fail closed on every unknown or duplicate key.
