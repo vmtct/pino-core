@@ -1,0 +1,38 @@
+// PAP-1885 — Parent-linked Afterschool User & PIN, Epic PAP-1832 PNR-IDENTITY.
+// Security-integral F2 command. Internal ONLY: no HTTP transport, no new grant.
+// A future BO route must supply a server-authenticated principal and selected
+// Center. Preflight checks effective permissions; the D1 INSERT separately
+// checks current Center/Parent/confirmed PHONE state and uniqueness atomically.
+import type { RequestContext } from "../../../app/request-context";
+import type { AccessService } from "../../access-control/application/access-service";
+import type { AccessPrincipal } from "../../access-control/domain/types";
+import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import { AfterschoolPinIssueAuthorizer } from "./afterschool-pin-issue-authorizer";
+import { ParentPinService } from "./parent-pin-service";
+
+export class AfterschoolPinIssueCommand {
+  constructor(
+    private readonly db: D1Database,
+    private readonly access: AccessService,
+    private readonly pinPepper: string,
+  ) {}
+
+  async issue(input: {
+    context: RequestContext;
+    principal: AccessPrincipal;
+    parentId: CanonicalId<"parent_user">;
+    selectedCenterId: CanonicalId<"center">;
+    confirmedPhone: string;
+    effectiveAt?: string;
+  }): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
+    // Use one effective time in the read authorization and atomic write.
+    const at = input.effectiveAt ?? new Date().toISOString();
+    const authorized = await new AfterschoolPinIssueAuthorizer(this.db, this.access).preflight({
+      ...input,
+      effectiveAt: at,
+    });
+    return new ParentPinService(this.db, this.pinPepper).issueAfterschoolInitialParentPinForCenter(
+      input.context, authorized.parentId, authorized.selectedCenterId, input.confirmedPhone, at,
+    );
+  }
+}
