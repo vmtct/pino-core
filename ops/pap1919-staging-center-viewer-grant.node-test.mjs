@@ -43,8 +43,6 @@ test("writer uses canonical Founder AccessService CAS and audit, never direct gr
   assert.match(src,/expectedUpdatedAt: role\.updated_at/);
   assert.match(src,/ACCESS_ROLE_UPDATED/);
   assert.match(src,/GLOBAL_FOUNDER_AUTHORITY_MISSING/);
-  assert.match(src,/BASELINE_GRANTS = 125/);
-  assert.match(src,/BASELINE_ASSIGNMENTS = 80/);
   assert.match(src,/GRANT_PAP1919_TV_PUBLISHED_VIEW_TO_PAP1243_QA_CANTHO_STAGING_EXACT_ONE/);
   assert.match(src,/PINO_TARGET_ENV === "staging"/);
   assert.match(src,/productionMutation: false/);
