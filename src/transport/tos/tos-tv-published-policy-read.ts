@@ -2,6 +2,7 @@
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import type { StaffMemberAccessProof } from "../../modules/workforce/domain/staff-member";
+import { PinoriaPresenceService } from "../../modules/pinoria/application/pinoria-presence-service";
 import { PinoriaTvProjectionPolicyService } from "../../modules/pinoria/application/pinoria-tv-projection-policy-service";
 import { PinoriaTvLogicalVisibilityService } from "../../modules/pinoria/application/pinoria-tv-logical-visibility-service";
 import { parseHouseAmbientInstanceRef } from "../../modules/pinoria/domain/house-ambient-instance-ref";
@@ -25,15 +26,23 @@ export async function dispatchTosTvPublishedPolicyRead(
   proof: StaffMemberAccessProof | null,
   injected?: { reader: PublishedPolicyReader; activeCenter: (centerId: CanonicalId<"center">) => Promise<boolean> },
 ): Promise<{ status: number; body: unknown } | null> {
-  if (request.path.replace(/^\/+|\/+$/g, "") !== "pinoria/tv-policies/published") return null;
+  const path = request.path.replace(/^\/+|\/+$/g, "");
+  const snapshot = path === "pinoria/tv-policies/house-ambient/snapshot";
+  const events = path === "pinoria/tv-policies/house-ambient/events";
+  if (!snapshot && !events && path !== "pinoria/tv-policies/published") return null;
   if (request.method.toUpperCase() !== "GET") throw new DomainError({
     code: ErrorCode.MethodNotAllowed, message: "Published TV Policy is read only", category: "validation", httpStatus: 405,
   });
   const body = request.body;
   if (!body || typeof body !== "object" || Array.isArray(body)) return invalid("Selected Center and Policy ref required");
   const query = body as Record<string, unknown>;
-  if (Object.keys(query).length !== 2 || typeof query.centerId !== "string" || typeof query.policyRef !== "string")
+  if (Object.keys(query).length !== (events ? 3 : 2) || typeof query.centerId !== "string" || typeof query.policyRef !== "string")
     return invalid("Only selected Center and Policy ref are accepted");
+  const after = query.after;
+  if (events && (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0))
+    return invalid("A nonnegative event cursor is required");
+  if ((snapshot || events) && !parseHouseAmbientInstanceRef(query.policyRef))
+    return invalid("House Ambient instance ref required");
   const centerId = parseCanonicalId<"center">(query.centerId);
   if (!principal.staffMemberId || !proof?.active || proof.staffMemberId !== principal.staffMemberId) return forbidden();
   await access.authorizeSurface(principal, "TOS", { centerId }, proof);
@@ -45,5 +54,10 @@ export async function dispatchTosTvPublishedPolicyRead(
   const policy = parseHouseAmbientInstanceRef(query.policyRef)
     ? await readHouseAmbientInstance(reader, new PinoriaTvLogicalVisibilityService(env.DB), query.policyRef, centerId)
     : await readPublishedTvPolicy(reader, query.policyRef, centerId, false);
+  if (snapshot || events) {
+    const presence = new PinoriaPresenceService(env.DB);
+    const data = snapshot ? await presence.snapshot(centerId) : await presence.events(centerId, after as number, 100);
+    return { status: 200, body: { data } };
+  }
   return { status: 200, body: { data: policy } };
 }
