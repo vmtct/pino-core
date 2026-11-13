@@ -79,6 +79,21 @@ describe("PAP-1751 Founder logical TV visibility persistence (real D1)",()=>{
   expect((await service().listForCenter(a)).some(x=>x.id==="tvp1-default")).toBe(true);
   expect((await service().listForCenter(b)).some(x=>x.id==="tvp1-default")).toBe(true);
  });
+  it("lists a distinct House Ambient instance for each explicitly assigned Center",async()=>{
+    const save=(ids:string[],revision:number)=>cmd("PATCH","tvp1-default",{
+      selectedCenterId:a,name:"House Ambient",scope:"CENTER",assignedCenterIds:ids,expectedRevision:revision,
+    });
+    expect((await save([a,b],2)).status).toBe(200);
+    expect(await service().listForCenter(a)).toContainEqual({
+      id:"tvp2-house-ambient-"+a,name:"House Ambient",scope:"CENTER",
+    });
+    expect(await service().listForCenter(b)).toContainEqual({
+      id:"tvp2-house-ambient-"+b,name:"House Ambient",scope:"CENTER",
+    });
+    expect((await save([b],3)).status).toBe(200);
+    expect((await service().listForCenter(a)).some(row=>row.id.startsWith("tvp2-house-ambient-"))).toBe(false);
+  });
+
  it("rejects wrong Center, duplicates, bad names, wrong scope, unsupported methods and fields",async()=>{
   for(const change of [
    {name:"bad",scope:"CENTER",assignedCenterIds:[a,a],expectedRevision:2},
