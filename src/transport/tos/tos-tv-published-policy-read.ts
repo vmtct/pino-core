@@ -3,7 +3,9 @@ import type { AccessService } from "../../modules/access-control/application/acc
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import type { StaffMemberAccessProof } from "../../modules/workforce/domain/staff-member";
 import { PinoriaTvProjectionPolicyService } from "../../modules/pinoria/application/pinoria-tv-projection-policy-service";
-import { readPublishedTvPolicy, type PublishedPolicyReader } from "../../modules/pinoria/application/pinoria-tv-published-policy-read";
+import { PinoriaTvLogicalVisibilityService } from "../../modules/pinoria/application/pinoria-tv-logical-visibility-service";
+import { parseHouseAmbientInstanceRef } from "../../modules/pinoria/domain/house-ambient-instance-ref";
+import { readHouseAmbientInstance, readPublishedTvPolicy, type PublishedPolicyReader } from "../../modules/pinoria/application/pinoria-tv-published-policy-read";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../platform/ids/canonical-id";
@@ -40,6 +42,8 @@ export async function dispatchTosTvPublishedPolicyRead(
     !!(await env.DB.prepare("SELECT 1 AS present FROM centers WHERE id=? AND status='active' LIMIT 1").bind(id).first()));
   if (!(await activeCenter(centerId))) return forbidden();
   const reader = injected?.reader ?? new PinoriaTvProjectionPolicyService(env.DB);
-  const policy = await readPublishedTvPolicy(reader, query.policyRef, centerId, false);
+  const policy = parseHouseAmbientInstanceRef(query.policyRef)
+    ? await readHouseAmbientInstance(reader, new PinoriaTvLogicalVisibilityService(env.DB), query.policyRef, centerId)
+    : await readPublishedTvPolicy(reader, query.policyRef, centerId, false);
   return { status: 200, body: { data: policy } };
 }
