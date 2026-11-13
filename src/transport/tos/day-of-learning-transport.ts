@@ -10,6 +10,7 @@ import {OpenStudioClaimSettlementService} from "../../modules/open-studio/applic
 import {OpenStudioOperationsReadService} from "../../modules/open-studio/application/open-studio-operations-read-service";
 import {ClassroomDiaryService} from "../../modules/participation/application/classroom-diary-service";
 import {ExpectedRosterService} from "../../modules/participation/application/expected-roster-service";
+import {DayStudentHeadcountService} from "../../modules/participation/application/day-student-headcount-service";
 import {SessionFreeClassroomTodayService} from "../../modules/participation/application/session-free-classroom-today-service";
 import {ClassroomRosterInclusionService} from "../../modules/participation/application/classroom-roster-inclusion-service";
 import {SessionFreeBookingRequestService,type SessionFreeBookingBasis} from "../../modules/participation/application/session-free-booking-request-service";
@@ -68,6 +69,35 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
       occurrences:day.occurrences.filter((_,index)=>permissions[index]),
       suppressed:day.suppressed.filter((_,index)=>permissions[day.occurrences.length+index]),
     });
+  }
+
+  // PAP-1938 / PAP-1934: BO-only scoped planned roster by Center + selected local date.
+  // Never convert projected Enrollment/Grace/Manual counts to actual Attendance.
+  if(method==="GET"&&path==="classroom/day-headcounts"&&surface==="BO"){
+    const centerId=id<"center">(body.centerId),localDate=localDateValue(body.localDate);
+    // BO/Center permission checked before any occurrence/student roster is read.
+    await permit(access,principal,surface,"session.roster.view",{centerId});
+    await permit(access,principal,surface,"student.profile.view",{centerId});
+    const day=await new SessionFreeClassroomTodayService(db).projectDay({
+      centerId,localDate,asOfEffectiveInstant:new Date().toISOString(),
+    });
+    const flags=await Promise.all(day.occurrences.map(async item=>{
+      const resource={centerId,pathId:item.occurrence.pathProgramId,runningClassId:item.runningClassId};
+      try{
+        await permit(access,principal,surface,"session.roster.view",resource);
+        await permit(access,principal,surface,"student.profile.view",resource);
+        return true;
+      }catch(error){
+        if(error instanceof DomainError&&error.httpStatus===403)return false;
+        throw error;
+      }
+    }));
+    const permitted=day.occurrences.filter((_,index)=>flags[index]);
+    if(day.occurrences.length&&!permitted.length)
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied,
+        message:"No authorized classroom headcounts in the selected Center",
+        category:"forbidden",httpStatus:403});
+    return ok(await new DayStudentHeadcountService(db).project(day,permitted));
   }
 
   // PAP-1930: search PINO learners across Centers for the authorized class Add flow.
