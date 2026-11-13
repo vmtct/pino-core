@@ -1,0 +1,114 @@
+// PAP-1885 — Afterschool BO Center-only first PIN (Epic PAP-1832 PNR-IDENTITY).
+// Disposable local Cloudflare D1 fixtures. No Staging role or PIN writes.
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { executeBoAccessAsPrincipal, type BoAccessRequest } from "../src/transport/bo/bo-transport";
+
+const db = env.DB;
+type CenterId = CanonicalId<"center">;
+type ParentId = CanonicalId<"parent_user">;
+const at = "2026-11-13T01:00:00.000Z";
+const pathFor = (id: ParentId) => `identity/afterschool-users/${id}/pin/issue-initial`;
+let access: AccessService, founder: AccessPrincipal, manager: AccessPrincipal, viewer: AccessPrincipal;
+let a: CenterId, b: CenterId, seq = 40_000_000;
+const context = () => createRequestContext("development");
+async function center(label: string): Promise<CenterId> {
+  const id = createCanonicalId<"center">();
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+    .bind(id, "pap1885-s1d-" + id, label, at, at).run();
+  return id;
+}
+async function parent(centerId: CenterId, verified = true) {
+  const phone = `+849${seq++}`;
+  const record = await new ParentUserService(db).create(context(), {
+    displayName: "PAP1885 BO transport", contacts: [{ identifierType: "PHONE", value: phone, isPrimary: true }],
+  });
+  await db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?)")
+    .bind(record.id, centerId, "pap1885-s1d", at).run();
+  if (verified) await db.prepare("UPDATE parent_contact_identifiers SET verified_at=created_at WHERE parent_user_id=? AND identifier_type='PHONE'")
+    .bind(record.id).run();
+  return { id: record.id, phone };
+}
+async function user(label: string, issued: boolean): Promise<AccessPrincipal> {
+  const userId = createCanonicalId<"access_user">();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId, at, at).run();
+  const roleId = await access.createRole(context(), founder, {
+    roleKey: label + "-" + userId.slice(-8), displayName: label,
+    permissionKeys: ["team.bo.access", "identity.parent_directory.view", ...(issued ? ["identity.afterschool_pin.issue"] : [])],
+  });
+  await access.assignRole(context(), founder, { userId, roleId, scopeType: "CENTER", scopeId: a });
+  return { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: label, email: label + "@pino.invalid" };
+}
+function request(id: ParentId, centerId: CenterId, phone: string, overrides: Partial<BoAccessRequest> = {}): BoAccessRequest {
+  return { method: "POST", path: pathFor(id), resource: { centerId }, body: { confirmedPhone: phone }, ...overrides };
+}
+// The worker secret is injected by deployment in Staging; local test uses a disposable fixture only.
+const localEnv: Env = { ...env, PARENT_PIN_PEPPER: "pap1885-s1d-local-only-pepper-never-staging-2026" };
+const call = (p: AccessPrincipal, r: BoAccessRequest) => executeBoAccessAsPrincipal(localEnv, r, p);
+const count = async (id: ParentId) => (await db.prepare("SELECT count(*) n FROM parent_pin_credentials WHERE parent_user_id=?")
+  .bind(id).first<{ n: number }>())?.n ?? 0;
+const audits = async (id: ParentId) => (await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='identity.parent_pin_issued'")
+  .bind(id).first<{ n: number }>())?.n ?? 0;
+
+beforeAll(async () => {
+  const boot = await ensureFounderBootstrap(db, context(), "pap1885-s1d-founder@pino.invalid");
+  await ensurePermissionRegistry(db, context());
+  access = new AccessService(db);
+  founder = { userId: boot.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: "pap1885-s1d-founder", email: boot.normalizedEmail };
+  a = await center("Afterschool A");
+  b = await center("Afterschool B");
+  manager = await user("pap1885-s1d-manager", true);
+  viewer = await user("pap1885-s1d-viewer", false);
+});
+
+describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
+  it("Center-granted Manager first-issues once and replay is 409 without secret in audit", async () => {
+    const p = await parent(a);
+    const one = await call(manager, request(p.id, a, p.phone));
+    expect(one.status).toBe(201);
+    const data = (one.body as { data: { temporaryPin: string; parentId: string; centerId: string } }).data;
+    expect(data).toMatchObject({ parentId: p.id, centerId: a });
+    expect(data.temporaryPin).toMatch(/^\d{6}$/);
+    expect(await count(p.id)).toBe(1);
+    expect(await audits(p.id)).toBe(1);
+    expect((await call(manager, request(p.id, a, p.phone))).status).toBe(409);
+    expect(await count(p.id)).toBe(1);
+    expect(await audits(p.id)).toBe(1);
+  });
+  it("Founder can issue within an active Center without a synthetic Manager role", async () => {
+    const p = await parent(b);
+    expect((await call(founder, request(p.id, b, p.phone))).status).toBe(201);
+    expect(await count(p.id)).toBe(1);
+  });
+  it("ungranted BO Viewer, wrong Center and Center mismatch are denied without PIN", async () => {
+    const p = await parent(a), foreign = await parent(b);
+    expect((await call(viewer, request(p.id, a, p.phone))).status).toBe(403);
+    expect((await call(manager, request(p.id, b, p.phone))).status).toBe(403);
+    expect((await call(manager, request(foreign.id, a, foreign.phone))).status).toBe(404);
+    expect(await count(p.id)).toBe(0);
+    expect(await count(foreign.id)).toBe(0);
+  });
+  it("unverified PHONE and mismatched confirmation fail closed with zero credential or audit", async () => {
+    const p = await parent(a, false);
+    expect((await call(manager, request(p.id, a, p.phone))).status).toBe(409);
+    expect(await count(p.id)).toBe(0);
+    const other = await parent(a);
+    expect((await call(manager, request(other.id, a, "+84999999999"))).status).toBe(409);
+    expect(await count(other.id)).toBe(0);
+    expect(await audits(other.id)).toBe(0);
+  });
+  it("absent Center, extra body fields and invalid HTTP method are rejected before writes", async () => {
+    const p = await parent(a);
+    expect((await call(manager, request(p.id, a, p.phone, { resource: {} }))).status).toBe(400);
+    expect((await call(manager, request(p.id, a, p.phone, { body: { confirmedPhone: p.phone, reset: true } }))).status).toBe(400);
+    expect((await call(manager, request(p.id, a, p.phone, { method: "GET" }))).status).toBe(400);
+    expect(await count(p.id)).toBe(0);
+  });
+});

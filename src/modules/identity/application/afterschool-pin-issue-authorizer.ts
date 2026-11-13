@@ -1,5 +1,5 @@
 // PAP-1885 — Parent-linked Afterschool User & PIN, Epic PAP-1832 PNR-IDENTITY.
-// S1-C1 security-integral read/authorization gate ONLY; no public BO route.
+// S1-D security-integral read/authorization gate; authenticated BO RPC only.
 import type { RequestContext } from "../../../app/request-context";
 import type { AccessService } from "../../access-control/application/access-service";
 import type { AccessPrincipal } from "../../access-control/domain/types";
@@ -12,14 +12,6 @@ import { AfterschoolAccountEligibilityService } from "./afterschool-account-elig
 type ParentId = CanonicalId<"parent_user">;
 type CenterId = CanonicalId<"center">;
 
-function denied(): never {
-  throw new DomainError({
-    code: ErrorCode.AccessPermissionDenied,
-    message: "Afterschool PIN issue cannot be authorized",
-    category: "forbidden",
-    httpStatus: 403,
-  });
-}
 function unauthorized(): never {
   throw new DomainError({
     code: ErrorCode.Unauthorized,
@@ -52,9 +44,9 @@ function conflict(): never {
  * role entitlement. S1-C2 must recheck Center/contact within the atomic
  * credential INSERT to eliminate the time-of-check/time-of-use window.
  *
- * Until dedicated Center-scoped manager PIN policy is approved in PAP-9 F3,
- * require active Founder authority plus the existing GLOBAL_ONLY PIN manage
- * permission. A selected Center or browser-provided list cannot grant access.
+ * The dedicated issue-only CENTER right is checked against live BO grants;
+ * Manager requires a bounded Center assignment and Founder has effective
+ * superpower. Legacy GLOBAL PIN management remains a separate operation.
  */
 export class AfterschoolPinIssueAuthorizer {
   constructor(private readonly db: D1Database, private readonly access: AccessService) {}
@@ -74,8 +66,11 @@ export class AfterschoolPinIssueAuthorizer {
 
     await this.access.authorizeSurface(principal, "BO", { centerId: selectedCenterId });
     await this.access.authorize(principal, "identity.parent_directory.view", { centerId: selectedCenterId });
-    await this.access.authorize(principal, "identity.parent_pin.manage", {});
-    if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) denied();
+    // PAP-1885 S1-D: only a dedicated effective Center-scoped issue entitlement;
+    // Founder superpower is evaluated by AccessService. This is not legacy PIN reset.
+    if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) {
+      await this.access.authorize(principal, "identity.afterschool_pin.issue", { centerId: selectedCenterId });
+    }
 
     // Only a server-authorized single Center can be supplied to the internal
     // PAP-1768 read service; never accept client-controlled authorizedCenterIds.

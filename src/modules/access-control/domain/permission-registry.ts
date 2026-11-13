@@ -50,6 +50,8 @@ export const PERMISSION_REGISTRY = [
   permission("identity.parent.center_membership.edit", "identity", "Edit Parent Center affiliations", "Differential direct Parent Center affiliation edit with effective per-Center write grants, CAS and redacted atomic audit; inherited Student/Guardian affiliations are immutable.", "mutation", "BO", CENTER_ONLY),
   permission("identity.staging_affiliation_fixture.manage", "identity", "Staging QA Center affiliation fixture", "Create a single synthetic intake-owned Student Center affiliation in Staging only with explicit Center grant; never mutate real Student history or subscriptions.", "mutation", "BO", CENTER_ONLY),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
+  // PAP-1885 / Epic PAP-1832: distinct first-issue only Center right, never legacy reset or global write.
+  permission("identity.afterschool_pin.issue", "identity", "Issue Afterschool Parent PIN", "Create one Parent-linked Afterschool credential only for an independently authorized selected BO Center.", "mutation", "BO", CENTER_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
   permission("payroll.extra_time.review.view", "payroll", "View extra-time reviews", "Read authorized Center staff extra-time requests, decision reasons and amounts in BO.", "read", "BO", CENTER_SCOPES),
