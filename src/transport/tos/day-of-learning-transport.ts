@@ -10,6 +10,7 @@ import {OpenStudioClaimSettlementService} from "../../modules/open-studio/applic
 import {OpenStudioOperationsReadService} from "../../modules/open-studio/application/open-studio-operations-read-service";
 import {ClassroomDiaryService} from "../../modules/participation/application/classroom-diary-service";
 import {ExpectedRosterService} from "../../modules/participation/application/expected-roster-service";
+import {DayStudentHeadcountService} from "../../modules/participation/application/day-student-headcount-service";
 import {SessionFreeClassroomTodayService} from "../../modules/participation/application/session-free-classroom-today-service";
 import {ClassroomRosterInclusionService} from "../../modules/participation/application/classroom-roster-inclusion-service";
 import {SessionFreeBookingRequestService,type SessionFreeBookingBasis} from "../../modules/participation/application/session-free-booking-request-service";
@@ -68,6 +69,16 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
       occurrences:day.occurrences.filter((_,index)=>permissions[index]),
       suppressed:day.suppressed.filter((_,index)=>permissions[day.occurrences.length+index]),
     });
+  }
+
+  // PAP-1938 / PAP-1934: BO-only scoped planned roster by Center + selected local date.
+  // Never convert projected Enrollment/Grace/Manual counts to actual Attendance.
+  if(method==="GET"&&path==="classroom/day-headcounts"&&surface==="BO"){
+    const centerId=id<"center">(body.centerId),localDate=localDateValue(body.localDate);
+    await permit(access,principal,surface,"session.roster.view",{centerId});
+    // Gender comes from Student identity: require its independent read permission too.
+    await permit(access,principal,surface,"student.profile.view",{centerId});
+    return ok(await new DayStudentHeadcountService(db).project(centerId,localDate));
   }
 
   // PAP-1930: search PINO learners across Centers for the authorized class Add flow.
