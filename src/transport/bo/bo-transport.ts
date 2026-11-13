@@ -13,6 +13,7 @@ import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { dispatchBoAccessAdminControlPlane } from "./access-admin-control-plane";
 import { dispatchAcquisitionTransport } from "./acquisition-transport";
+import { dispatchAfterschoolPinIssueTransport } from "./afterschool-pin-issue-transport";
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
@@ -200,6 +201,8 @@ async function executeBoWithPrincipal(
       else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
       return {status,body:{data},requestId:context.requestId};
     }
+    const afterschoolPin = await dispatchAfterschoolPinIssueTransport(env,actorContext,access,principal,request);
+    if (afterschoolPin) return { status: afterschoolPin.status, body: afterschoolPin.body, requestId: context.requestId };
     const subscriptionSpecialty=await dispatchSubscriptionSpecialtyGrantTransport(env,actorContext,access,principal,request);
     if(subscriptionSpecialty)return{status:subscriptionSpecialty.status,body:subscriptionSpecialty.body,requestId:context.requestId};
     const stagingFixture=await dispatchStagingCenterAffiliationFixture(env,actorContext,access,principal,request);

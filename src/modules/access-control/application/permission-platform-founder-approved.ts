@@ -50,6 +50,7 @@ export const FOUNDER_APPROVED_PLATFORMS: Readonly<Record<string, readonly UiPlat
   "toppi.enrollment.view": ["BO"],
   "toppi.enrollment.manage": ["BO"],
   "identity.parent_pin.manage": ["BO"],
+  "identity.afterschool_pin.issue": ["BO"],
   "payroll.extra_time.review.view": ["BO"],
   "payroll.extra_time.review.manage": ["BO"],
   "payroll.daily.view": ["BO"],

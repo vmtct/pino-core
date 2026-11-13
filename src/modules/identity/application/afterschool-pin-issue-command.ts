@@ -1,5 +1,5 @@
 // PAP-1885 — Parent-linked Afterschool User & PIN, Epic PAP-1832 PNR-IDENTITY.
-// Security-integral F2 command. Internal ONLY: no HTTP transport, no new grant.
+// Security-integral F2 command. Callable only from authenticated BO transport.
 // A future BO route must supply a server-authenticated principal and selected
 // Center. Preflight checks effective permissions; the D1 INSERT separately
 // checks current Center/Parent/confirmed PHONE state and uniqueness atomically.
