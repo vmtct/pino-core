@@ -209,6 +209,16 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const companionFeedMatch=/^students\/([0-9a-f-]{36})\/pinoria\/companions\/([0-9a-f-]{36})\/feed$/.exec(path);
   if(method==="POST"&&companionFeedMatch){const studentId=id<"student_profile">(companionFeedMatch[1]!),companionId=id<"pinoria_companion">(companionFeedMatch[2]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const actions=new StudentPinoriaActionService(db),feedContext=await actions.feedContext(studentId);await authorize(access,principal,"pinoria.companion.feed",{centerId:feedContext.centerId});const replay=await replayEvidence(request,body);return created(await actions.feed(context,{...replay,studentProfileId:studentId,companionId,centerId:feedContext.centerId}));}
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
+  const studentGenderMatch=/^students\/([0-9a-f-]{36})\/gender$/.exec(path);
+  if(method==="PATCH"&&studentGenderMatch){
+    const studentId=id<"student_profile">(studentGenderMatch[1]!);
+    if(!request.resource?.centerId)invalid("Selected Center is required to edit a Student");
+    const centerId=id<"center">(request.resource.centerId);
+    if(Object.keys(body).length!==2||!Object.hasOwn(body,"expectedVersion")||(body.gender!=="MALE"&&body.gender!=="FEMALE"))invalid("Student gender must be MALE or FEMALE");
+    if(!(await access.hasFounderCenterAuthority(principal,centerId)))
+      await authorize(access,principal,"student.profile.edit",{centerId});
+    return ok(await students.updateGenderInCenter(context,studentId,{centerId,gender:body.gender,expectedVersion:integer(body.expectedVersion,1)}));
+  }
   if(method==="PATCH"&&studentMatch){
     const studentId=id<"student_profile">(studentMatch[1]!);
     if(!request.resource?.centerId)invalid("Selected Center is required to edit a Student");
