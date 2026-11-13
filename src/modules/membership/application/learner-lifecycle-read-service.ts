@@ -3,7 +3,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 
 interface StudentRow {
-  id: string; display_name: string; birth_year: number | null; birth_month: number | null;
+  id: string; gender?: "MALE" | "FEMALE" | null; display_name: string; birth_year: number | null; birth_month: number | null;
   birth_day: number | null; birth_precision: string; status: string; version: number;
 }
 interface HouseRow { id: string; student_id: string; joined_at: string; }
@@ -56,7 +56,7 @@ export interface LearnerDirectoryItem {
 }
 
 export interface LearnerLifecycleProjection {
-  student: LearnerDirectoryItem & { birthMonth: number | null; birthDay: number | null; version: number };
+  student: LearnerDirectoryItem & { birthMonth: number | null; birthDay: number | null; gender?: "MALE" | "FEMALE" | null; version: number };
   houseMembership: null | { id: CanonicalId<"house_membership">; joinedAt: string };
   guardians: Array<{ relationshipId: CanonicalId<"guardian_relationship">; relationshipType: string; parent: { id: CanonicalId<"parent_user">; displayName: string | null; status: string; contacts: Array<{ id: CanonicalId<"parent_contact_identifier">; type: string; value: string; primary: boolean; verifiedAt: string | null }> } }>;
   subscriptions: Array<{ subscription: ReturnType<typeof mapSubscription>; enrollments: ReturnType<typeof mapEnrollment>[] }>;
@@ -231,7 +231,7 @@ export class LearnerLifecycleReadService {
     const centerIds = normalizeCenterIds(Array.isArray(centerScope) ? centerScope : centerScope ? [centerScope] : null);
     const studentScope = learnerCenterScope("student_profiles.id",null,centerIds);
     const studentCenterFilter = centerIds === null ? "" : " AND "+studentScope.sql;
-    const student = await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version FROM student_profiles WHERE id=?${studentCenterFilter}`)
+    const student = await this.db.prepare(`SELECT * FROM student_profiles WHERE id=?${studentCenterFilter}`)
       .bind(studentId,...studentScope.bindings).first<StudentRow>();
     if (!student) notFound("Student Profile");
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
@@ -252,7 +252,7 @@ export class LearnerLifecycleReadService {
     const guardians = await this.guardians(studentId, effectiveAt);
     const activePaths = subscriptions.filter((row) => row.lifecycle === "ACTIVE").map((row) => ({ id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.path_display_name }));
     return {
-      student: { ...this.directoryItem(student, Boolean(house), uniquePaths(activePaths)), birthMonth: student.birth_month, birthDay: student.birth_day, version: student.version },
+      student: { ...this.directoryItem(student, Boolean(house), uniquePaths(activePaths)), birthMonth: student.birth_month, birthDay: student.birth_day, gender: student.gender ?? null, version: student.version },
       houseMembership: house ? { id: parseCanonicalId<"house_membership">(house.id), joinedAt: house.joined_at } : null,
       guardians,
       subscriptions: subscriptions.map((row) => ({ subscription: mapSubscription(row), enrollments: (enrollmentMap.get(row.id) ?? []).map(mapEnrollment) })),
