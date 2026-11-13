@@ -67,7 +67,8 @@ test("workflow manual Founder actor, exact Main CI/CD recheck, shared lock, Stag
   assert.match(workflow, /api\.cloudflare\.com\/client\/v4\/accounts/);
   assert.match(workflow, /CLOUDFLARE_API_TOKEN/);
   assert.match(workflow, /Verify live Cloudflare Staging deployment SHA and unchanged Worker security settings/);
-  assert.match(workflow, /\.result\[0\]\.versions\[0\]\.percentage == 100/);
+  assert.match(workflow, /if type == "object" then \.deployments else \. end/);
+  assert.match(workflow, /\(\.versions \| length\) == 1 and \.versions\[0\]\.percentage == 100/);
   assert.match(workflow, /\/settings/);
   assert.match(workflow, /PINO_TARGET_ENV: staging/);
   assert.doesNotMatch(workflow, /wrangler deploy|--env production|CLOUDFLARE_D1_PRODUCTION/);
