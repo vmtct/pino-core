@@ -1,5 +1,4 @@
-import type { CanonicalId } from "../../../platform/ids/canonical-id";
-import { SessionFreeClassroomTodayService } from "./session-free-classroom-today-service";
+import type { ClassroomTodayProjection } from "./session-free-classroom-today-service";
 
 // PAP-1938 / PAP-1934 / Epic PAP-1064: read-only projected, NOT actual attendance.
 // Every student is counted only once in a Path on the selected Center/date.
@@ -62,15 +61,14 @@ async function lookup<T extends { id: string }>(
 }
 
 export class DayStudentHeadcountService {
-  constructor(
-    private readonly db: D1Database,
-    private readonly classrooms = new SessionFreeClassroomTodayService(db),
-  ) {}
+  constructor(private readonly db: D1Database) {}
 
-  async project(centerId: CanonicalId<"center">, localDate: string) {
-    const day = await this.classrooms.projectDay({ centerId, localDate, asOfEffectiveInstant: new Date().toISOString() });
-    const studentIds = [...new Set(day.occurrences.flatMap(item => item.roster.map(member => member.studentProfileId)))];
-    const pathIds = [...new Set(day.occurrences.map(item => item.occurrence.pathProgramId))];
+  // Transport prefilters each Path/RunningClass with canonical ACL BEFORE
+  // any Student gender read; never resolve protected data for filtered classes.
+  async project(day: ClassroomTodayProjection, authorizedOccurrences: ClassroomTodayProjection["occurrences"]) {
+    const centerId = day.centerId;
+    const studentIds = [...new Set(authorizedOccurrences.flatMap(item => item.roster.map(member => member.studentProfileId)))];
+    const pathIds = [...new Set(authorizedOccurrences.map(item => item.occurrence.pathProgramId))];
     const [students, paths] = await Promise.all([
       lookup<{ id: string; gender: string | null }>(this.db, studentIds, "student_profiles", "id,gender"),
       lookup<{ id: string; display_name: string }>(this.db, pathIds, "path_programs", "id,display_name"),
@@ -80,9 +78,9 @@ export class DayStudentHeadcountService {
     return {
       centerId,
       localDate: day.localDate,
-      rows: summarizeDayHeadcounts(day.occurrences, genders, names),
+      rows: summarizeDayHeadcounts(authorizedOccurrences, genders, names),
       coverage: "PROJECTED_ENROLLMENTS_GRACE_AND_MANUAL_ONLY" as const,
-      diagnostics: day.diagnostics,
+      diagnostics: [...day.diagnostics, ...(day.occurrences.length !== authorizedOccurrences.length ? ["SCOPE_FILTERED_OCCURRENCES"] : [])],
     };
   }
 }
