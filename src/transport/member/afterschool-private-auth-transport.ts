@@ -1,0 +1,118 @@
+// PAP-1887 — Afterschool Secure PIN Session (Epic PAP-1832 PNR-IDENTITY).
+// Service-binding RPC only; the public Core HTTP router must NEVER dispatch here.
+import { createRequestContext } from "../../app/request-context";
+import { ParentAuthService } from "../../modules/identity/application/parent-auth-service";
+import { ParentPinService } from "../../modules/identity/application/parent-pin-service";
+import { ParentStudentAccessService } from "../../modules/identity/application/parent-student-access-service";
+import { ParentUserService } from "../../modules/identity/application/parent-user-service";
+import { AFTERSCHOOL_PIN_SESSION_LIFETIME_MS } from "../../modules/identity/domain/parent-auth";
+import { DomainError } from "../../platform/errors/domain-error";
+import { ErrorCode } from "../../platform/errors/error-codes";
+import { toErrorResponse } from "../../platform/errors/error-response";
+import { parentMemberAuth } from "../http/routes/parent-member-auth";
+
+type AfterschoolPrivateEnv = Env & {
+  AFTERSCHOOL_PIN_BFF_ENABLED?: string;
+  AFTERSCHOOL_PIN_BFF_SERVICE_KEY?: string;
+};
+
+const PATHS: Record<string, { path: string; method: string }> = {
+  "/private/afterschool/pin/login": { path: "/v1/parent-auth/pin/login", method: "POST" },
+  "/private/afterschool/pin/change": { path: "/v1/parent-auth/pin/change", method: "POST" },
+  "/private/afterschool/session": { path: "/v1/member/session", method: "GET" },
+  "/private/afterschool/session/logout": { path: "/v1/member/session/logout", method: "POST" },
+};
+const noStore = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+
+function denied(code: ErrorCode, message: string, status: number): never {
+  throw new DomainError({
+    code, message,
+    category: status === 503 ? "infrastructure" : "unauthorized",
+    httpStatus: status,
+  });
+}
+
+async function equalSecret(expected: string, supplied: string): Promise<boolean> {
+  if (expected.length < 32 || expected.length > 256 || supplied.length !== expected.length) return false;
+  const enc = new TextEncoder();
+  const [left, right] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+    crypto.subtle.digest("SHA-256", enc.encode(supplied)),
+  ]);
+  const a = new Uint8Array(left), b = new Uint8Array(right);
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= a[i]! ^ b[i]!;
+  return difference === 0;
+}
+
+/**
+ * Private trusted Piner BFF RPC (NOT public fetch).
+ * A caller must possess both a configured Core Worker service binding to this
+ * entrypoint AND the separate server-held staging capability. No browser input
+ * may choose the session policy or use this entrypoint through HTTP routing.
+ *
+ * The caller's future BFF must store the bearer in a Secure, HttpOnly cookie;
+ * check Origin/CSRF/rate and live Guardian+Center before returning child data.
+ */
+export async function executeAfterschoolPrivateAuthRequest(
+  env: AfterschoolPrivateEnv,
+  request: Request,
+  capability: string,
+  clock: () => Date = () => new Date(),
+): Promise<Response> {
+  const context = createRequestContext(env.APP_ENV);
+  try {
+    // Neither deployed Staging nor Production gains an active route until the
+    // separate BFF service secret, exact binding and gate are provisioned.
+    if ((env.APP_ENV !== "staging" && env.APP_ENV !== "development")
+      || env.AFTERSCHOOL_PIN_BFF_ENABLED !== "true"
+      || !env.AFTERSCHOOL_PIN_BFF_SERVICE_KEY
+      || !env.PARENT_PIN_PEPPER) {
+      denied(ErrorCode.DatabaseUnavailable, "Afterschool BFF is unavailable", 503);
+    }
+    if (typeof capability !== "string" || !await equalSecret(env.AFTERSCHOOL_PIN_BFF_SERVICE_KEY, capability)) {
+      denied(ErrorCode.ParentAuthSessionInvalid, "Afterschool BFF request not authorized", 401);
+    }
+
+    const url = new URL(request.url);
+    const target = PATHS[url.pathname];
+    if (!target || request.method !== target.method || url.search) {
+      return Response.json({ error: { code: ErrorCode.NotFound, message: "Not found" } },
+        { status: 404, headers: noStore });
+    }
+
+    const auth = new ParentAuthService(env.DB, {
+      deliver: () => Promise.reject(new Error("Afterschool OTP delivery is not permitted")),
+    }, clock);
+    const pin = new ParentPinService(env.DB, env.PARENT_PIN_PEPPER, clock, "AFTERSCHOOL");
+
+    // Block a 90-day legacy PIN bearer or any misclassified long-lived session
+    // even if it was minted by another Core surface. Expiry is enforced in D1.
+    if (target.path === "/v1/member/session" || target.path === "/v1/member/session/logout") {
+      const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
+      if (!match) denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
+      const principal = await auth.validateParentSession(match[1]!, clock().toISOString());
+      const summary = await auth.getParentSessionSummary(principal);
+      const issued = Date.parse(summary.issuedAt), expires = Date.parse(summary.expiresAt);
+      if (!Number.isFinite(issued) || !Number.isFinite(expires)
+        || expires > issued + AFTERSCHOOL_PIN_SESSION_LIFETIME_MS) {
+        denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
+      }
+    }
+
+    const mapped = new Request(new URL(target.path, url.origin), request);
+    const response = await parentMemberAuth(mapped, env, context, {
+      auth, pin,
+      parents: new ParentUserService(env.DB, clock),
+      students: new ParentStudentAccessService(env.DB),
+      clock,
+    });
+    if (!response) return new Response(null, { status: 404, headers: noStore });
+    const headers = new Headers(response.headers);
+    headers.set("cache-control", "no-store");
+    headers.set("x-content-type-options", "nosniff");
+    return new Response(response.body, { status: response.status, headers });
+  } catch (cause) {
+    return toErrorResponse(cause, context.requestId);
+  }
+}

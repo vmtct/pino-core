@@ -30,6 +30,7 @@ import { DomainError } from "./platform/errors/domain-error";
 import { ErrorCode } from "./platform/errors/error-codes";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
+import { executeAfterschoolPrivateAuthRequest } from "./transport/member/afterschool-private-auth-transport";
 import { executeFamilyProgramSummaryRead, type FamilyProgramSummaryReadRequest } from "./transport/integrations/family-program-summary-transport";
 import type { FamilyProgramSummaryProjection } from "./modules/family-program-summary/domain/family-program-summary";
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
@@ -123,6 +124,14 @@ export class AiDataProposalControlPlane extends WorkerEntrypoint<Env> {
 
 export class WorkforceNetworkPresenceControlPlane extends WorkerEntrypoint<Env> {
   async heartbeat(request: CenterNetworkHeartbeatRequest): Promise<CenterNetworkHeartbeatResponse> { return executeCenterNetworkHeartbeat(this.env, request); }
+}
+
+/** PAP-1887 / Epic PAP-1832: private service-binding-only BFF PIN boundary.
+ * Not dispatched by the default public Worker fetch or Core HTTP router. */
+export class AfterschoolPinBffControlPlane extends WorkerEntrypoint<Env> {
+  async executePrivate(request: Request, capability: string): Promise<Response> {
+    return executeAfterschoolPrivateAuthRequest(this.env, request, capability);
+  }
 }
 
 export class PublicOpenStudioControlPlane extends WorkerEntrypoint<Env> {
