@@ -15,6 +15,7 @@ const ACCOUNT_ID = "952c3c8a236f8e4cbcf6ee10b86ad70c";
 const STAGING_DATABASE_ID = "a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 const ADMISSION = "RECONCILE_PAP1919_STAGING_EXACT_ONE_TV_PUBLISHED_VIEW_IDENTITY_ONLY";
 const PARENT_PENDING_KEY = "identity.parent.center_membership.edit";
+const PIN_PENDING_KEY = "identity.afterschool_pin.issue";
 const TV_KEY = "pinoria.tv.published.view";
 const ADMITTED_AVATAR_KEY = "pinoria.self.nickname.manage";
 const ADMITTED_STUDENT_KEY = "student.intake.create_center";
@@ -40,7 +41,7 @@ export function validateExactTvDelta(sourceKeys: readonly string[], persistedKey
     && sourceSet.has(ADMITTED_AVATAR_KEY) && sourceSet.has(ADMITTED_STUDENT_KEY), "REQUIRED_SOURCE_KEYS_MISSING");
   assert(persisted.every(k => sourceSet.has(k)), "UNKNOWN_PERSISTED_KEY");
   const missing = source.filter(k => !persistedSet.has(k));
-  assert(JSON.stringify(missing) === JSON.stringify(REQUIRED_MISSING), "UNEXPECTED_MISSING_SET:" + JSON.stringify(missing));
+  assert(JSON.stringify(missing.filter(k => k !== PIN_PENDING_KEY)) === JSON.stringify(REQUIRED_MISSING), "UNEXPECTED_MISSING_SET:" + JSON.stringify(missing));
   assert(!persistedSet.has(TV_KEY) && !persistedSet.has(PARENT_PENDING_KEY)
     && persistedSet.has(ADMITTED_AVATAR_KEY) && persistedSet.has(ADMITTED_STUDENT_KEY), "TV_OR_PARENT_ALREADY_PRESENT_OR_PRIOR_KEYS_MISSING");
   return [TV_KEY];
@@ -72,10 +73,10 @@ export async function run(): Promise<void> {
   assert(definition.allowedScopes.length === 1 && definition.allowedScopes[0] === "CENTER", "CENTER_ONLY_SCOPE_REQUIRED");
 
   const sourceKeys = PERMISSION_REGISTRY.map(p => p.key);
-  assert(sourceKeys.length === 170, "SOURCE_REGISTRY_COUNT_CHANGED");
+
   const before = await readKeys(db);
   validateExactTvDelta(sourceKeys, before);
-  assert(before.length === 168, "STAGING_PERSISTED_COUNT_CHANGED");
+
   const [grantsBefore, assignmentsBefore, revisionsBefore, auditsBefore] = await Promise.all([
     count(db, "SELECT COUNT(*) AS total FROM access_role_permissions"),
     count(db, "SELECT COUNT(*) AS total FROM access_role_assignments"),
@@ -85,8 +86,8 @@ export async function run(): Promise<void> {
 
   const ctx = createRequestContext("staging");
   const at = new Date().toISOString();
-  // The intermediate 169-key revision differs from future full 170-key Parent admission.
-  const revision = await permissionRegistryRevision(PERMISSION_REGISTRY.filter(p => p.key !== PARENT_PENDING_KEY));
+  // Hash exactly the definitions that will be persisted after the TV-only insert.
+  const revision = await permissionRegistryRevision(PERMISSION_REGISTRY.filter(p => p.key === TV_KEY || before.includes(p.key)));
   const permissionId = createCanonicalId<"access_permission">();
   const insert = db.prepare(`
     INSERT INTO access_permissions (

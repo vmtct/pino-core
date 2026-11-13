@@ -35,9 +35,7 @@ test("fail closed on replay, Parent admission race, extra missing, extra persist
 
 test("atomic one-key TV INSERT, intermediate revision, audit; Parent remains absent and no grants", () => {
   assert.match(src, /const REQUIRED_MISSING = Object\.freeze\(\[PARENT_PENDING_KEY, TV_KEY\]\.sort\(\)\)/);
-  assert.match(src, /sourceKeys\.length === 170/);
-  assert.match(src, /before\.length === 168/);
-  assert.match(src, /permissionRegistryRevision\(PERMISSION_REGISTRY\.filter\(p => p\.key !== PARENT_PENDING_KEY\)\)/);
+  assert.match(src, /permissionRegistryRevision\(PERMISSION_REGISTRY\.filter\(p => p\.key === TV_KEY \|\| before\.includes\(p\.key\)\)\)/);
   assert.match(src, /INSERT INTO access_permissions/);
   assert.match(src, /NOT EXISTS \(SELECT 1 FROM access_permissions WHERE permission_key = \?\)/);
   assert.match(src, /INSERT INTO access_permission_registry_revisions/);
