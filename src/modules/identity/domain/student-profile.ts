@@ -3,11 +3,12 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 
 export type StudentProfileId=CanonicalId<"student_profile">;
+export type StudentGender="MALE"|"FEMALE";
 export type StudentStatus="ACTIVE"|"INACTIVE"|"ARCHIVED";
 export type BirthPrecision="YEAR_ONLY"|"YEAR_MONTH"|"FULL_DATE";
 export type StudentBirthPrecision="UNKNOWN"|BirthPrecision;
 export interface StudentBirthProfile{birthYear:number|null;birthMonth:number|null;birthDay:number|null;birthPrecision:StudentBirthPrecision}
-export interface StudentProfile extends StudentBirthProfile{id:StudentProfileId;displayName:string;status:StudentStatus;sourceRegistrationId:CanonicalId<"registration">|null;createdAt:string;updatedAt:string;version:number}
+export interface StudentProfile extends StudentBirthProfile{id:StudentProfileId;displayName:string;gender?:StudentGender|null;status:StudentStatus;sourceRegistrationId:CanonicalId<"registration">|null;createdAt:string;updatedAt:string;version:number}
 
 export function validateBirthProfile(input:StudentBirthProfile,currentYear:number):StudentBirthProfile{if(input.birthPrecision==="UNKNOWN"){if(input.birthYear!==null||input.birthMonth!==null||input.birthDay!==null)precisionInvalid();return{...input,birthYear:null,birthMonth:null,birthDay:null};}if(!Number.isInteger(input.birthYear)||input.birthYear===null||input.birthYear<1900||input.birthYear>currentYear)invalidBirth();if(input.birthPrecision==="YEAR_ONLY"){if(input.birthMonth!==null||input.birthDay!==null)precisionInvalid();return{...input,birthMonth:null,birthDay:null};}if(!Number.isInteger(input.birthMonth)||input.birthMonth===null||input.birthMonth<1||input.birthMonth>12)invalidBirth();if(input.birthPrecision==="YEAR_MONTH"){if(input.birthDay!==null)precisionInvalid();return{...input,birthDay:null};}if(input.birthPrecision!=="FULL_DATE"||!Number.isInteger(input.birthDay)||input.birthDay===null||input.birthDay<1||input.birthDay>daysInMonth(input.birthYear,input.birthMonth))invalidBirth();return{...input};}
 export function enrichBirthProfile(current:StudentBirthProfile,input:{birthYear:number;birthMonth:number;birthDay:number},currentYear:number):StudentBirthProfile{if(current.birthPrecision==="FULL_DATE"||(current.birthYear!==null&&current.birthYear!==input.birthYear)||(current.birthPrecision==="YEAR_MONTH"&&current.birthMonth!==input.birthMonth))precisionInvalid();return validateBirthProfile({...input,birthPrecision:"FULL_DATE"},currentYear);}
