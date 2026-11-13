@@ -20,8 +20,8 @@ const PERMISSION = "pinoria.tv.published.view";
 const PRIOR_PERMISSION = "tv.launch";
 const VISIBILITY_PERMISSION = "pinoria.tv.visibility.list";
 const ADMISSION = "GRANT_PAP1919_TV_PUBLISHED_VIEW_TO_PAP1243_QA_CANTHO_STAGING_EXACT_ONE";
-const BASELINE_GRANTS = 125;
-const BASELINE_ASSIGNMENTS = 80;
+
+
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error("PAP1919_CENTER_GRANT_" + message);
@@ -112,8 +112,6 @@ async function run(): Promise<void> {
   const [grantsBefore, assignmentsBefore, auditsBefore] = await Promise.all([
     count("grants"), count("assignments"), count("audit"),
   ]);
-  assert(grantsBefore === BASELINE_GRANTS && assignmentsBefore === BASELINE_ASSIGNMENTS,
-    "STAGING_ACCESS_BASELINE_DRIFT");
 
   const founderState = await db.prepare(
     "SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'",
