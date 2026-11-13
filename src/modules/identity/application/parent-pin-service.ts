@@ -16,7 +16,7 @@ import {
   isParentPin,
   type ParentPinLoginResult,
 } from "../domain/parent-pin";
-import { PARENT_SESSION_LIFETIME_MS, type ParentAuthSessionIssuance } from "../domain/parent-auth";
+import { AFTERSCHOOL_PIN_SESSION_LIFETIME_MS, PARENT_SESSION_LIFETIME_MS, type ParentAuthSessionIssuance, type ParentPinSessionPolicy } from "../domain/parent-auth";
 import { normalizeParentContact, type ParentUserId } from "../domain/parent-user";
 
 interface CredentialRow {
@@ -57,6 +57,8 @@ export class ParentPinService {
     private readonly db: D1Database,
     private readonly pepper: string,
     private readonly clock: () => Date = () => new Date(),
+    // Trusted Core/BFF service composition only. Public headers/body cannot choose this.
+    private readonly sessionPolicy: ParentPinSessionPolicy = "LEGACY",
   ) {
     if (!pepper || pepper.length < 32 || pepper.length > 256) configurationUnavailable();
   }
@@ -148,7 +150,7 @@ export class ParentPinService {
     const sessionId = createCanonicalId<"parent_auth_session">(Date.parse(at));
     const rawSessionToken = randomToken();
     const fullTokenHash = await sha256(rawSessionToken);
-    const expiresAt = new Date(Date.parse(at) + PARENT_SESSION_LIFETIME_MS).toISOString();
+    const expiresAt = new Date(Date.parse(at) + this.fullSessionLifetimeMs()).toISOString();
     const changed = createAuditEvent(context, "identity.parent_pin_changed", "parent_pin_credential", parseCanonicalId(session.parent_user_id), { credentialVersion: nextVersion }, { type: "parent_user", id: parseCanonicalId(session.parent_user_id) }, at);
     const issued = createAuditEvent(context, "identity.parent_session_issued", "parent_auth_session", sessionId, { parentUserId: session.parent_user_id, authMethod: "PIN", credentialVersion: nextVersion, expiresAt }, { type: "parent_user", id: parseCanonicalId(session.parent_user_id) }, at);
     const results = await new D1AtomicWriter(this.db).commit([
@@ -289,6 +291,10 @@ export class ParentPinService {
     return { temporaryPin: pin, expiresAt, credentialVersion: persisted.credential_version };
   }
 
+  private fullSessionLifetimeMs(): number {
+    return this.sessionPolicy === "AFTERSCHOOL" ? AFTERSCHOOL_PIN_SESSION_LIFETIME_MS : PARENT_SESSION_LIFETIME_MS;
+  }
+
   private async issueRestrictedSession(row: CredentialRow, at: string): Promise<ParentPinLoginResult> {
     const id = createCanonicalId<"parent_pin_change_session">(Date.parse(at));
     const token = randomToken();
@@ -310,7 +316,7 @@ export class ParentPinService {
     const sessionId = createCanonicalId<"parent_auth_session">(Date.parse(at));
     const token = randomToken();
     const tokenHash = await sha256(token);
-    const expiresAt = new Date(Date.parse(at) + PARENT_SESSION_LIFETIME_MS).toISOString();
+    const expiresAt = new Date(Date.parse(at) + this.fullSessionLifetimeMs()).toISOString();
     const event = createAuditEvent(context, "identity.parent_session_issued", "parent_auth_session", sessionId, { parentUserId: row.parent_user_id, authMethod: "PIN", credentialVersion: row.credential_version, expiresAt }, { type: "parent_user", id: parseCanonicalId(row.parent_user_id) }, at);
     const results = await new D1AtomicWriter(this.db).commit([
       this.db.prepare(`UPDATE parent_pin_credentials SET failed_attempt_count=0,locked_until=NULL,updated_at=? WHERE parent_user_id=? AND credential_version=? AND pin_hash=? AND status='ACTIVE' AND must_change=0 AND (locked_until IS NULL OR locked_until<=?)`).bind(at, row.parent_user_id, row.credential_version, row.pin_hash, at),

@@ -193,6 +193,69 @@ describe("Parent PIN issuance, authentication, and change", () => {
   });
 });
 
+describe("PAP-1887 / Epic PAP-1832 — trusted Afterschool absolute session policy", () => {
+  it("caps first-change full session in Core D1 at 30 days and rejects at the exact deadline", async () => {
+    const f = await fixture("afterschool-30day-change");
+    const scoped = new ParentPinService(db, PEPPER, f.dependencies.clock, "AFTERSCHOOL");
+    f.dependencies.pin = scoped;
+    const issued = await scoped.issueInitialParentPin(staffContext(), f.parentId, BASE_AT);
+    const login = await data<{ authState: string; token: string; expiresAt: string }>(
+      await f.request("/v1/parent-auth/pin/login", post({ identifierType: "PHONE", identifierValue: f.phone, pin: issued.temporaryPin })),
+    );
+    expect(login).toMatchObject({ authState: "PIN_CHANGE_REQUIRED", expiresAt: "2026-08-25T00:15:00.000Z" });
+    const changed = await data<{ authState: string; token: string; expiresAt: string }>(
+      await f.request("/v1/parent-auth/pin/change", {
+        method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + login.token },
+        body: JSON.stringify({ newPin: "357951" }),
+      }),
+    );
+    expect(changed).toMatchObject({ authState: "AUTHENTICATED", expiresAt: "2026-09-24T00:00:00.000Z" });
+    const persisted = await db.prepare("SELECT expires_at FROM parent_auth_sessions WHERE parent_user_id=? ORDER BY issued_at DESC LIMIT 1")
+      .bind(f.parentId).first<{ expires_at: string }>();
+    expect(persisted?.expires_at).toBe(changed.expiresAt);
+    f.setAt("2026-09-23T23:59:59.999Z");
+    expect((await f.request("/v1/member/session", bearer(changed.token))).status).toBe(200);
+    f.setAt("2026-09-24T00:00:00.000Z");
+    expect((await f.request("/v1/member/session", bearer(changed.token))).status).toBe(401);
+  });
+
+  it("caps returning Afterschool PIN login to 30d while legacy is 90d and client cannot select policy", async () => {
+    const f = await fixture("afterschool-30day-returning");
+    const scoped = new ParentPinService(db, PEPPER, f.dependencies.clock, "AFTERSCHOOL");
+    f.dependencies.pin = scoped;
+    const issued = await scoped.issueInitialParentPin(staffContext(), f.parentId, BASE_AT);
+    const restricted = await data<{ token: string }>(
+      await f.request("/v1/parent-auth/pin/login", post({ identifierType: "PHONE", identifierValue: f.phone, pin: issued.temporaryPin })),
+    );
+    await f.request("/v1/parent-auth/pin/change", {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + restricted.token },
+      body: JSON.stringify({ newPin: "975311" }),
+    });
+    const returning = await data<{ authState: string; expiresAt: string }>(
+      await f.request("/v1/parent-auth/pin/login", post({ identifierType: "PHONE", identifierValue: f.phone, pin: "975311" })),
+    );
+    expect(returning).toMatchObject({ authState: "AUTHENTICATED", expiresAt: "2026-09-24T00:00:00.000Z" });
+
+    const legacy = await fixture("afterschool-legacy-unaffected");
+    const first = await legacy.pin.issueInitialParentPin(staffContext(), legacy.parentId, BASE_AT);
+    const legacyRestricted = await data<{ token: string }>(
+      await legacy.request("/v1/parent-auth/pin/login", post({ identifierType: "PHONE", identifierValue: legacy.phone, pin: first.temporaryPin })),
+    );
+    const legacyChanged = await data<{ expiresAt: string }>(await legacy.request("/v1/parent-auth/pin/change", {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + legacyRestricted.token },
+      body: JSON.stringify({ newPin: "175943" }),
+    }));
+    expect(legacyChanged.expiresAt).toBe("2026-11-23T00:00:00.000Z");
+    const forgedClientHeader = await data<{ expiresAt: string }>(await legacy.request("/v1/parent-auth/pin/login", {
+      method: "POST", headers: { "content-type": "application/json", "x-afterschool-session": "true" },
+      body: JSON.stringify({ identifierType: "PHONE", identifierValue: legacy.phone, pin: "175943" }),
+    }));
+    expect(forgedClientHeader.expiresAt).toBe("2026-11-23T00:00:00.000Z");
+    expect((await legacy.request("/v1/parent-auth/pin/login", post({
+      identifierType: "PHONE", identifierValue: legacy.phone, pin: "175943", sessionPolicy: "AFTERSCHOOL",
+    }))).status).toBe(400);
+  });
+});
 interface Fixture {
   parentId: CanonicalId<"parent_user">;
   phone: string;
