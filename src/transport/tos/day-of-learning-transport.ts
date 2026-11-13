@@ -70,7 +70,7 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
     });
   }
 
-  // PAP-1930: search Center-affiliated learners for the authorized class Add flow.
+  // PAP-1930: search PINO learners across Centers for the authorized class Add flow.
   if(method==="GET"&&path==="classroom/roster-candidates"&&surface==="TOS"){
     const centerId=id<"center">(body.centerId),runningClassId=id<"running_class">(body.runningClassId);
     const actual=await db.prepare("SELECT center_id,path_program_id FROM running_classes WHERE id=?")
@@ -86,9 +86,8 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
     const pageSize=50;
     const rows=(await db.prepare(
       "SELECT s.id,s.display_name,s.status FROM student_profiles s "+
-      "WHERE EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.id AND a.center_id=?) "+
-      "AND instr(lower(s.display_name),lower(?))>0 ORDER BY s.display_name COLLATE NOCASE,s.id LIMIT ? OFFSET ?",
-    ).bind(centerId,query,pageSize+1,offset).all<{id:string;display_name:string;status:string}>()).results;
+      "WHERE instr(lower(s.display_name),lower(?))>0 ORDER BY s.display_name COLLATE NOCASE,s.id LIMIT ? OFFSET ?",
+    ).bind(query,pageSize+1,offset).all<{id:string;display_name:string;status:string}>()).results;
     return ok({centerId,runningClassId,items:rows.slice(0,pageSize).map(row=>({
       id:row.id,name:row.display_name,canAdd:row.status==="ACTIVE",
     })),hasMore:rows.length>pageSize});
