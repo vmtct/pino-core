@@ -10,10 +10,13 @@ import { FOUNDER_APPROVED_PLATFORMS } from "../src/modules/access-control/applic
 describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
   it("preserves 86 PAP-1506 decisions plus 2 Founder-approved PAP-1751 TV keys, without source-provenance overlap", () => {
     const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS);
-    expect(approved).toHaveLength(88);
+    expect(approved).toHaveLength(89); // PAP-1885 adds one BO Center-only PIN issue key.
     // PAP-1506 immutable 86 decisions + PAP-1751 BE-FSG0-A / BE-SEC approved additions.
     const pap1751Keys = ["pinoria.tv.visibility.manage", "pinoria.tv.visibility.list"];
-    expect(approved.filter(([key]) => !pap1751Keys.includes(key))).toHaveLength(86);
+    const priorApproved = approved.filter(([key]) => key !== "identity.afterschool_pin.issue");
+    expect(priorApproved).toHaveLength(88);
+    expect(priorApproved.filter(([key]) => !pap1751Keys.includes(key))).toHaveLength(86);
+    expect(FOUNDER_APPROVED_PLATFORMS["identity.afterschool_pin.issue"]).toEqual(["BO"]);
     expect(FOUNDER_APPROVED_PLATFORMS["pinoria.tv.visibility.manage"]).toEqual(["HO"]);
     expect(FOUNDER_APPROVED_PLATFORMS["pinoria.tv.visibility.list"]).toEqual(["TOS"]);
     const known = new Set(PERMISSION_REGISTRY.map((definition) => definition.key));
@@ -25,14 +28,15 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
       expect(platforms.every((p) => p === "HO" || p === "BO" || p === "TOS")).toBe(true);
     }
     expect(approved.filter(([, p]) => p.join("+") === "HO")).toHaveLength(35);
-    expect(approved.filter(([, p]) => p.join("+") === "BO")).toHaveLength(41);
+    expect(approved.filter(([, p]) => p.join("+") === "BO")).toHaveLength(42);
     expect(approved.filter(([, p]) => p.join("+") === "HO+BO")).toHaveLength(5);
     expect(approved.filter(([, p]) => p.join("+") === "TOS")).toHaveLength(5);
     expect(approved.filter(([, p]) => p.join("+") === "BO+TOS")).toHaveLength(1);
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(170);
+    expect(catalog).toHaveLength(171);
+    expect(catalog.find((p) => p.key === "identity.afterschool_pin.issue")?.applicablePlatforms).toEqual(["BO"]);
     expect(catalog.find((p) => p.key === "pinoria.tv.published.view")?.applicablePlatforms).toBeNull();
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.manage")?.applicablePlatforms).toEqual(["HO"]);
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.list")?.applicablePlatforms).toEqual(["TOS"]);
