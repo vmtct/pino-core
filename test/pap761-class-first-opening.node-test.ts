@@ -15,6 +15,9 @@ const day="2026-11-14",at="2026-11-14T01:00:00.000Z";
 const projected={status:"PROJECTED",occurrenceKey:klass+":"+day,runningClassId:klass,centerId:center,localDate:day,
   pathProgramId:path,timeZone:"Asia/Ho_Chi_Minh",runningClassVersion:1,
   utcInterval:{startsAt:at,endsAt:"2026-11-14T03:00:00.000Z"},localInterval:{startsAt:day+"T08:00",endsAt:day+"T10:00"}} as ProjectedOccurrence;
+const upload={mimeType:"image/jpeg" as const,bytes:Uint8Array.of(255,216,255,224)};
+const input={centerId:center,runningClassId:klass,localDate:day};
+const principal={staffMemberId:staff} as AccessPrincipal;
 function fixture(){
   const sql=new DatabaseSync(":memory:");
   sql.exec(`
@@ -28,7 +31,8 @@ function fixture(){
     CREATE TABLE calendar_exclusions(center_id TEXT,status TEXT,starts_on_local_date TEXT,ends_before_local_date TEXT,scope_type TEXT,path_program_id TEXT,running_class_id TEXT);
     PRAGMA foreign_keys=ON;
   `);
-  sql.exec(readFileSync(new URL("../test/fixtures/pap761-class-opening-schema.sql",import.meta.url),"utf8"));
+  for(const p of ["../migrations/0180_workforce_reception_ready_receipts.sql","../test/fixtures/pap761-class-opening-schema.sql","../test/fixtures/pap765-opening-evidence-events-schema.sql"])
+    sql.exec(readFileSync(new URL(p,import.meta.url),"utf8"));
   const run=(statement:string,...args:SQLInputValue[])=>sql.prepare(statement).run(...args);
   for(const c of [center,other])run("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')",c);
   run("INSERT INTO learning_spaces VALUES(?,?,'ACTIVE')",space,center);
@@ -41,7 +45,7 @@ function fixture(){
   }
   type Stmt={statement:string,args:SQLInputValue[]};
   const db={
-    prepare(statement:string){return{bind(...args:SQLInputValue[]){return{statement,args};}};},
+    prepare(statement:string){return{bind(...args:SQLInputValue[]){return{statement,args,first:()=>Promise.resolve(sql.prepare(statement).get(...args)??null)};}};},
     batch(stmts:Stmt[]){
       sql.exec("BEGIN IMMEDIATE");
       try{
@@ -54,53 +58,76 @@ function fixture(){
       }catch(e){sql.exec("ROLLBACK");return Promise.reject(e instanceof Error?e:new Error(String(e)));}
     }
   } as unknown as D1Database;
-  return {sql,run,store:new ClassFirstOpeningStore(db),count:()=>sql.prepare("SELECT COUNT(*) n FROM delivery_class_opening_receipts").get()?.n};
+  const objects=new Map<string,unknown>();let puts=0;
+  const bucket={
+    put:(key:string,bytes:Uint8Array,options:R2PutOptions)=>{
+      puts++;
+      if(objects.has(key))return Promise.resolve(null);
+      const object={size:bytes.length,etag:"etag",version:"v1",httpMetadata:options.httpMetadata,customMetadata:options.customMetadata};
+      objects.set(key,object);return Promise.resolve(object);
+    },
+    head:(key:string)=>Promise.resolve(objects.get(key)??null),
+  } as unknown as Pick<R2Bucket,"put"|"head">;
+  const store=new ClassFirstOpeningStore(db,bucket,"private");
+  const resolver={resolve:()=>Promise.resolve(projected)};
+  const build=(auth:(p:AccessPrincipal,o:ProjectedOccurrence)=>Promise<void>=()=>Promise.resolve())=>
+    new ClassFirstOpeningCommand(auth,resolver,store,()=>new Date(at),bucket,"private");
+  return {sql,run,store,build,puts:()=>puts,count:()=>sql.prepare("SELECT COUNT(*) n FROM delivery_class_opening_receipts").get()?.n,
+    events:()=>sql.prepare("SELECT COUNT(*) n FROM delivery_opening_evidence_events").get()?.n};
 }
-void test("PAP-761 first OPEN is one immutable occurrence receipt; co-staff replay retains original actor",async()=>{
-  const {sql,store,count}=fixture();
+void test("PAP-761 first OPEN and initial photo commit together; no-photo bypass and co-staff replay never PUT",async()=>{
+  const {sql,store,build,count,events,puts}=fixture();
   try{
-    assert.equal(count(),0);
-    const first=await store.persistAdmitted(projected,staff,at);
+    assert.equal(await build().confirm(principal,input),null);
+    assert.equal(await store.persistAdmitted(projected,staff,at),null);
+    assert.equal(count(),0);assert.equal(events(),0);assert.equal(puts(),0);
+    const first=await build().confirm(principal,{...input,photo:upload});
     assert.equal(first?.outcome,"CREATED");
     assert.equal(first?.receipt.source,"DELIVERY_COMMITTED_OPEN");
-    const replay=await store.persistAdmitted(projected,coworker,"2026-11-14T02:00:00.000Z");
+    const replay=await build().confirm({staffMemberId:coworker} as AccessPrincipal,{...input,photo:upload});
     assert.equal(replay?.outcome,"REPLAYED");
     assert.deepEqual(replay?.receipt,first?.receipt);
-    assert.equal(count(),1);
+    assert.equal(count(),1);assert.equal(events(),1);assert.equal(puts(),1);
+    assert.equal(sql.prepare("SELECT actor_staff_id FROM delivery_opening_evidence_events").get()?.actor_staff_id,staff);
     assert.throws(()=>sql.exec("UPDATE delivery_class_opening_receipts SET opened_at=opened_at"),/CLASS_OPENING_IMMUTABLE/);
     assert.throws(()=>sql.exec("DELETE FROM delivery_class_opening_receipts"),/CLASS_OPENING_IMMUTABLE/);
   }finally{sql.close();}
 });
-void test("PAP-761 stale roster projection, cancelled responsibility or wrong work date cannot create or replay",async()=>{
-  const {sql,run,store,count}=fixture();
+void test("PAP-761 stale projection, cancellation, wrong Center or date cannot create or replay",async()=>{
+  const {sql,run,store,build,count,puts}=fixture();
   try{
-    assert.equal(await store.persistAdmitted({...projected,status:"EXCLUDED"},staff,at),null);
-    assert.equal(await store.persistAdmitted({...projected,centerId:other},staff,at),null);
-    assert.equal(await store.persistAdmitted(projected,staff,"2026-11-13T01:00:00.000Z"),null);
+    assert.equal(await store.canPersistAdmitted({...projected,status:"EXCLUDED"},staff,at),false);
+    assert.equal(await store.canPersistAdmitted({...projected,centerId:other},staff,at),false);
+    assert.equal(await store.canPersistAdmitted(projected,staff,"2026-11-13T01:00:00.000Z"),false);
     run("UPDATE running_classes SET version=2");
-    assert.equal(await store.persistAdmitted(projected,staff,at),null);
+    assert.equal(await build().confirm(principal,{...input,photo:upload}),null);
     run("UPDATE running_classes SET version=1");
     run("INSERT INTO calendar_exclusions VALUES(?,'ACTIVE',?,'2026-11-15','HOUSE',NULL,NULL)",center,day);
-    assert.equal(await store.persistAdmitted(projected,staff,at),null);
+    assert.equal(await build().confirm(principal,{...input,photo:upload}),null);
+    assert.equal(puts(),0);
     run("DELETE FROM calendar_exclusions");
-    assert.equal((await store.persistAdmitted(projected,staff,at))?.outcome,"CREATED");
+    assert.equal((await build().confirm(principal,{...input,photo:upload}))?.outcome,"CREATED");
     run("UPDATE workforce_running_class_responsibilities SET status='CANCELLED'");
-    assert.equal(await store.persistAdmitted(projected,staff,at),null);
+    assert.equal(await build().confirm(principal,input),null);
     assert.equal(count(),1);
   }finally{sql.close();}
 });
-void test("PAP-761 independent write authorization required; cross-center command never writes",async()=>{
-  const {sql,store,count}=fixture();
+void test("PAP-761 rejected permission and assignment revoked during upload cannot OPEN",async()=>{
+  const {sql,run,build,count,events,puts}=fixture();
   try{
-    const principal={staffMemberId:staff} as AccessPrincipal;
-    const resolver={resolve:()=>Promise.resolve(projected)};
-    const request={centerId:center,runningClassId:klass,localDate:day};
-    const denied=new ClassFirstOpeningCommand(()=>Promise.reject(new Error("WRITE_DENIED")),resolver,store,()=>new Date(at));
-    await assert.rejects(denied.confirm(principal,request),/WRITE_DENIED/);
-    const allowed=new ClassFirstOpeningCommand(()=>Promise.resolve(),resolver,store,()=>new Date(at));
-    assert.equal(await allowed.confirm(principal,{...request,centerId:other}),null);
-    assert.equal(count(),0);
-    assert.equal((await allowed.confirm(principal,request))?.outcome,"CREATED");
-    assert.equal(count(),1);
+    await assert.rejects(build(()=>Promise.reject(new Error("WRITE_DENIED"))).confirm(principal,{...input,photo:upload}),/WRITE_DENIED/);
+    assert.equal(await build().confirm(principal,{...input,centerId:other,photo:upload}),null);
+    assert.equal(puts(),0);
+    const command=build(()=>{if(puts())run("UPDATE workforce_running_class_responsibilities SET status='CANCELLED'");return Promise.resolve();});
+    assert.equal(await command.confirm(principal,{...input,photo:upload}),null);
+    assert.equal(puts(),1);assert.equal(count(),0);assert.equal(events(),0);
+  }finally{sql.close();}
+});
+void test("PAP-761 failure of initial evidence insert rolls back OPEN itself",async()=>{
+  const {sql,build,count,events,puts}=fixture();
+  try{
+    sql.exec("CREATE TRIGGER fail_initial_photo BEFORE INSERT ON delivery_opening_evidence_events BEGIN SELECT RAISE(ABORT,'TEST_EVIDENCE_FAILURE'); END;");
+    await assert.rejects(build().confirm(principal,{...input,photo:upload}),/TEST_EVIDENCE_FAILURE/);
+    assert.equal(count(),0);assert.equal(events(),0);assert.equal(puts(),1);
   }finally{sql.close();}
 });

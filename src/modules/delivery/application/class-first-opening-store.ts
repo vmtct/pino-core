@@ -1,13 +1,13 @@
-import { createCanonicalId,isCanonicalId } from "../../../platform/ids/canonical-id";
-import { canonicalLocalDate } from "../domain/calendar-exclusion";
-import { canonicalInstant,type ProjectedOccurrence } from "../domain/occurrence";
-import type { ClassFirstOpeningReceipt } from "../domain/opening-evidence-contract";
+import {createCanonicalId,isCanonicalId} from "../../../platform/ids/canonical-id";
+import {canonicalLocalDate} from "../domain/calendar-exclusion";
+import {canonicalInstant,type ProjectedOccurrence} from "../domain/occurrence";
+import type {ClassFirstOpeningReceipt} from "../domain/opening-evidence-contract";
+import {verifyPrivateOpeningPhoto,type OpeningPhotoStorageRecord} from "./private-opening-photo";
 
 type Row={receipt_id:string;center_id:string;running_class_id:string;local_date:string;opened_by_staff_id:string;opened_at:string};
 export type ClassOpeningResult=Readonly<{outcome:"CREATED"|"REPLAYED";receipt:ClassFirstOpeningReceipt}>;
 
-// Current responsibility, canonical class and active scope are rechecked inside
-// the write and readback transaction. Neither roster nor Session implies OPEN.
+// Recheck current responsibility and canonical class scope in the same D1 transaction.
 const eligible=`
  SELECT rc.id,rc.center_id,a.work_date,a.staff_member_id,rc.version
  FROM running_classes rc
@@ -32,10 +32,23 @@ const eligible=`
         OR (e.scope_type='RUNNING_CLASS' AND e.running_class_id=rc.id)))
  LIMIT 1
 `;
+const readSql=`
+ SELECT o.receipt_id,o.center_id,o.running_class_id,o.local_date,o.opened_by_staff_id,o.opened_at
+ FROM delivery_class_opening_receipts o JOIN (${eligible}) v
+ ON o.running_class_id=v.id AND o.center_id=v.center_id AND o.local_date=v.work_date
+ JOIN delivery_opening_evidence_events e ON e.subject_type='CLASS' AND e.opening_receipt_id=o.receipt_id
+   AND e.center_id=o.center_id AND e.version=1 AND e.kind='SUBMISSION' AND e.actor_staff_id=o.opened_by_staff_id
+`;
+function result(row:Row,outcome:ClassOpeningResult["outcome"]):ClassOpeningResult {
+  return Object.freeze({outcome,receipt:Object.freeze({kind:"CLASS_FIRST_OPENED",source:"DELIVERY_COMMITTED_OPEN",
+    receiptId:row.receipt_id,centerId:row.center_id,runningClassId:row.running_class_id,
+    localDate:row.local_date,occurrenceKey:row.running_class_id+":"+row.local_date,
+    openedByStaffId:row.opened_by_staff_id,openedAt:row.opened_at})});
+}
 export class ClassFirstOpeningStore{
-  constructor(private readonly db:D1Database){}
-  /** Internal persistence after independent write admission. */
-  async persistAdmitted(occurrence:ProjectedOccurrence,staffId:string,openedAt:string):Promise<ClassOpeningResult|null>{
+  constructor(private readonly db:D1Database,private readonly bucket:Pick<R2Bucket,"head">|null=null,
+    private readonly bucketIdentity:string|null=null){}
+  private args(occurrence:ProjectedOccurrence,staffId:string,openedAt:string):(string|number)[]|null{
     const {runningClassId,centerId,localDate,pathProgramId,timeZone,runningClassVersion}=occurrence;
     canonicalLocalDate(localDate);canonicalInstant(openedAt);
     if(![runningClassId,centerId,pathProgramId,staffId].every(isCanonicalId)||
@@ -47,29 +60,56 @@ export class ClassFirstOpeningStore{
       const part=(kind:Intl.DateTimeFormatPartTypes)=>parts.find(p=>p.type===kind)?.value;
       today=part("year")+"-"+part("month")+"-"+part("day");
     }catch{return null;}
-    if(today!==localDate)return null;
-    const args=[runningClassId,centerId,runningClassVersion,pathProgramId,timeZone,localDate,staffId];
-    const id=createCanonicalId<"class_opening_receipt">();
+    return today===localDate?[runningClassId,centerId,runningClassVersion,pathProgramId,timeZone,localDate,staffId]:null;
+  }
+  async canPersistAdmitted(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<boolean>{
+    const args=this.args(occurrence,staffId,at);
+    return Boolean(args&&await this.db.prepare("SELECT 1 eligible FROM ("+eligible+")").bind(...args).first());
+  }
+  async readAdmitted(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<ClassOpeningResult|null>{
+    const args=this.args(occurrence,staffId,at);
+    if(!args)return null;
+    const row=await this.db.prepare(readSql).bind(...args).first<Row>();
+    return row?result(row,"REPLAYED"):null;
+  }
+  /** New OPEN requires a verified photo. D1 batch creates both facts or neither.
+   * A race losing the unique occurrence returns the original receipt and leaves
+   * an unreferenced private object for later reference-aware reconciliation.
+   */
+  async persistAdmitted(occurrence:ProjectedOccurrence,staffId:string,openedAt:string,
+    firstPhoto?:OpeningPhotoStorageRecord):Promise<ClassOpeningResult|null>{
+    const args=this.args(occurrence,staffId,openedAt);
+    if(!args)return null;
+    if(!firstPhoto)return this.readAdmitted(occurrence,staffId,openedAt);
+    const p=firstPhoto,r=p.receipt,id=r.firstOpeningReceiptId;
+    if(!isCanonicalId(id)||!isCanonicalId(r.receiptId)||!isCanonicalId(r.privateAssetId)||
+      Date.parse(r.submittedAt)>Date.parse(openedAt)||
+      !await verifyPrivateOpeningPhoto(p,{centerId:occurrence.centerId,openingReceiptId:id,staffId},this.bucket,this.bucketIdentity))return null;
+    const roundId=createCanonicalId();
+    const requestKey=createCanonicalId();
     const insert=this.db.prepare(`
      INSERT INTO delivery_class_opening_receipts(receipt_id,center_id,running_class_id,local_date,opened_by_staff_id,opened_at,running_class_version)
      SELECT ?,v.center_id,v.id,v.work_date,v.staff_member_id,?,v.version FROM (${eligible}) v WHERE 1
      ON CONFLICT(running_class_id,local_date) DO NOTHING
     `).bind(id,openedAt,...args);
-    const select=this.db.prepare(`
-      SELECT o.receipt_id,o.center_id,o.running_class_id,o.local_date,o.opened_by_staff_id,o.opened_at
-      FROM delivery_class_opening_receipts o JOIN (${eligible}) v
-      ON o.running_class_id=v.id AND o.center_id=v.center_id AND o.local_date=v.work_date
-    `).bind(...args);
-    const [write,read]=await this.db.batch<Row>([insert,select]);
-    if(!write?.success||!read?.success||![0,1].includes(write.meta.changes))throw new Error("CLASS_OPEN_PERSISTENCE_FAILED");
+    const evidence=this.db.prepare(`
+     INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,reception_receipt_id,
+      center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,
+      photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256,verdict,reason)
+     SELECT ?,'CLASS',p.receipt_id,p.receipt_id,NULL,p.center_id,1,?,'SUBMISSION',?,p.opened_by_staff_id,p.opened_at,
+      ?,?,?,?,?,?,?,?,?,NULL,NULL FROM delivery_class_opening_receipts p
+      WHERE p.receipt_id=? AND p.center_id=? AND p.running_class_id=? AND p.local_date=?
+       AND NOT EXISTS(SELECT 1 FROM delivery_opening_evidence_events e WHERE e.class_receipt_id=p.receipt_id)
+    `).bind(roundId,requestKey,roundId,r.receiptId,r.privateAssetId,p.bucketIdentity,p.objectKey,p.mimeType,p.byteSize,p.etag,
+      p.version,p.checksumSha256,id,occurrence.centerId,occurrence.runningClassId,occurrence.localDate);
+    const select=this.db.prepare(readSql).bind(...args);
+    const [write,proof,read]=await this.db.batch<Row>([insert,evidence,select]);
+    if(!write?.success||!proof?.success||!read?.success||![0,1].includes(write.meta.changes)||
+      proof.meta.changes!==write.meta.changes)throw new Error("CLASS_OPEN_PERSISTENCE_FAILED");
     if(write.meta.changes===0&&read.results.length===0)return null;
     if(read.results.length!==1)throw new Error("CLASS_OPEN_RECEIPT_INVARIANT");
     const row=read.results[0]!;
     if(write.meta.changes===1&&row.receipt_id!==id)throw new Error("CLASS_OPEN_RECEIPT_MISMATCH");
-    return Object.freeze({outcome:write.meta.changes===1?"CREATED":"REPLAYED",
-      receipt:Object.freeze({kind:"CLASS_FIRST_OPENED",source:"DELIVERY_COMMITTED_OPEN",
-      receiptId:row.receipt_id,centerId:row.center_id,runningClassId:row.running_class_id,
-      localDate:row.local_date,occurrenceKey:row.running_class_id+":"+row.local_date,
-      openedByStaffId:row.opened_by_staff_id,openedAt:row.opened_at})});
+    return result(row,write.meta.changes===1?"CREATED":"REPLAYED");
   }
 }
