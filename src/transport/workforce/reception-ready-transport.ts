@@ -8,6 +8,9 @@ import { ReceptionScheduledSlotReader } from "../../modules/workforce/applicatio
 import { ReceptionReadyReceiptStore } from "../../modules/workforce/infrastructure/reception-ready-receipt-store";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import type { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
+import {OpeningEvidenceCommand} from "../../modules/delivery/application/opening-evidence-command";
+import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
+import {resolvePayrollVerifiedNames} from "../../modules/workforce/application/payroll-verified-name";
 import type { OpeningPhotoUpload } from "../../modules/delivery/application/private-opening-photo-producer";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -44,10 +47,10 @@ export async function dispatchReceptionReady(
   shifts:Pick<WorkforceShiftOperationsService,"listOwnAssignments">,
   method:string,path:string,input:Record<string,unknown>,
 ):Promise<{data:unknown}|null> {
-  if(path!=="reception/ready") return null;
-  if(method!=="GET"&&method!=="POST")
+  if(!["reception/ready","reception/ready/append","reception/ready/photo"].includes(path)) return null;
+  if(!(path==="reception/ready"&&(method==="GET"||method==="POST"))&&!(path==="reception/ready/append"&&method==="POST")&&!(path==="reception/ready/photo"&&method==="GET"))
     throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported READY method",category:"validation",httpStatus:405});
-  if(Object.keys(input).some(k=>!["centerId","workDate","shiftTemplateId",...(method==="POST"?["photo"]:[])].includes(k))) invalid("Unexpected READY field");
+  if(Object.keys(input).some(k=>!["centerId","workDate","shiftTemplateId",...(path==="reception/ready/append"?["openingReceiptId","expectedVersion","requestKey","photos","note"]:path==="reception/ready/photo"?["openingReceiptId","assetId"]:method==="POST"?["photo"]:[])].includes(k))) invalid("Unexpected READY field");
   const {centerId:rawCenter,workDate,shiftTemplateId:rawTemplate}=input;
   if(typeof rawCenter!=="string"||!isCanonicalId(rawCenter)||typeof rawTemplate!=="string"||!isCanonicalId(rawTemplate)||
       typeof workDate!=="string") invalid("Invalid READY scope");
@@ -66,7 +69,23 @@ export async function dispatchReceptionReady(
   };
   const reader=new ReceptionScheduledSlotReader(env.DB,shifts);
   const store=new ReceptionReadyReceiptStore(env.DB,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null);
-  if(method==="GET"){
+  const bucket=env.MEMBER_MEDIA??null,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY??null;
+  const events=new OpeningEvidenceEventStore(env.DB,bucket,identity);
+  const scopedRead=async(actor:AccessPrincipal,permission:string,scope?:EvidenceScope)=>{
+    await authorize(actor,centerId,permission);
+    const resolved=await reader.resolveOwnFrontDeskAssignment(actor,centerId,workDate,shiftTemplateId);
+    const staffId=actor.staffMemberId;
+    if(!resolved||!staffId)denied();
+    const receipt=await store.readAdmitted(resolved.slot,resolved.assignmentId,staffId);
+    if(scope&&(scope.subjectType!=="RECEPTION"||scope.centerId!==centerId||scope.openingReceiptId!==receipt?.receipt_id))denied();
+    return {resolved,staffId,receipt};
+  };
+  const evidence=new OpeningEvidenceCommand(async(actor,scope,operation)=>{
+    if(operation==="REVIEW")denied();
+    const a=await scopedRead(actor,operation==="APPEND"?"workforce.reception.ready.append_self":"workforce.reception.ready.view_self",scope);
+    return {staffId:a.staffId,effectiveCenterId:centerId};
+  },events,bucket,identity);
+  const getSnapshot=async()=>{
     await authorize(principal,centerId,"workforce.reception.ready.view_self");
     const resolved=await reader.resolveOwnFrontDeskAssignment(principal,centerId,workDate,shiftTemplateId);
     const staffId=principal.staffMemberId;
@@ -82,7 +101,42 @@ export async function dispatchReceptionReady(
         if(!(error instanceof DomainError) || error.httpStatus!==403)throw error;
       }
     }
-    return {data:{state:receipt?"READY":"NOT_READY",receipt,canConfirm}};
+    const scope:EvidenceScope|null=receipt?{subjectType:"RECEPTION",openingReceiptId:receipt.receipt_id,centerId}:null;
+    const history=scope?await evidence.history(principal,scope):[];
+    if(!history)conflict();
+    let canAppend=false;
+    if(scope&&bucket&&identity?.trim()){
+      try{await scopedRead(principal,"workforce.reception.ready.append_self",scope);canAppend=true;}
+      catch(error){if(!(error instanceof DomainError)||error.httpStatus!==403)throw error;}
+    }
+    const names=await resolvePayrollVerifiedNames(env.DB,[...new Set(history.map(e=>e.actor_staff_id))],[]);
+    return {centerId,workDate,shiftTemplateId,state:receipt?"READY":"NOT_READY",receipt,canConfirm,canAppend,
+      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:names.staff.get(e.actor_staff_id)??null,
+        occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_ids,note:e.submission_note,verdict:e.verdict,reason:e.reason}))};
+  };
+  if(path==="reception/ready"&&method==="GET")return {data:await getSnapshot()};
+  if(path!=="reception/ready"){
+    if(typeof input.openingReceiptId!=="string"||!isCanonicalId(input.openingReceiptId))invalid("Invalid READY receipt");
+    const scope:EvidenceScope={subjectType:"RECEPTION",openingReceiptId:input.openingReceiptId,centerId};
+    await scopedRead(principal,"workforce.reception.ready.view_self",scope);
+    if(path==="reception/ready/photo"){
+      if(typeof input.assetId!=="string"||!isCanonicalId(input.assetId))invalid("Invalid asset");
+      const photo=await evidence.privatePhoto(principal,scope,input.assetId);
+      if(!photo)throw new DomainError({code:ErrorCode.NotFound,message:"Private setup photo unavailable",category:"not_found",httpStatus:404});
+      const bytes=new Uint8Array(photo.bytes);let binary="";
+      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      return {data:{mimeType:photo.mimeType,base64:btoa(binary)}};
+    }
+    await scopedRead(principal,"workforce.reception.ready.append_self",scope);
+    if(typeof input.expectedVersion!=="number"||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1||
+       typeof input.requestKey!=="string"||!isCanonicalId(input.requestKey)||!Array.isArray(input.photos)||input.photos.length<1||input.photos.length>10||
+       (input.note!==undefined&&(typeof input.note!=="string"||input.note.trim().length>1000)))invalid("Invalid READY correction");
+    const photos=input.photos.map(decodeReceptionPhoto);
+    try{
+      if(!await evidence.append(principal,scope,{expectedVersion:input.expectedVersion,requestKey:input.requestKey,photo:photos[0]!,
+        additionalPhotos:photos.slice(1),...(typeof input.note==="string"?{note:input.note}:{})}))conflict();
+    }catch(error){if(error instanceof Error&&["EVIDENCE_IDEMPOTENCY_CONFLICT","EVIDENCE_VERSION_CONFLICT"].includes(error.message))conflict();throw error;}
+    return {data:await getSnapshot()};
   }
   // Authorize before decoding untrusted media. Command rechecks before and after I/O.
   await authorize(principal,centerId,"workforce.reception.ready.confirm_self");
