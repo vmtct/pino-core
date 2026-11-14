@@ -48,11 +48,11 @@ describe("PAP-1226 / PNR-ITEM S2 SET HO transport",()=>{
   };
   const ids=[await make("HAIR"),await make("FACE"),await make("OUTFIT")];
   const shape={type:"SET",key:`pap1226-set-${unique}`,displayName:"S2 Starter",
-    starterEligible:true,memberItemIds:ids};
+    starterEligible:true,memberItemIds:ids,description:"Starter description"};
   const create={method:"POST",path:"pinoria/items",idempotencyKey:`pap1226-set-create-${unique}`,body:shape};
   const created=await call(create);expect(created.status).toBe(201);
   const set=(created.body as {data:{id:string;revision:number;type:string;members:unknown[]}}).data;
-  expect(set).toMatchObject({revision:1,type:"SET",status:"DRAFT"});
+  expect(set).toMatchObject({revision:1,type:"SET",status:"DRAFT",description:"Starter description",memberCount:3,createdByUserId:founder.userId,updatedByUserId:founder.userId,history:[{revision:1,action:"CREATED",actorUserId:founder.userId}]});
   expect(set.members).toHaveLength(3);
   const replay=await call(create);expect(replay.status).toBe(201);
   expect(replay.body).toMatchObject({data:{id:set.id}});
@@ -62,11 +62,11 @@ describe("PAP-1226 / PNR-ITEM S2 SET HO transport",()=>{
   const first=(pub.body as {data:{members:{id:string}[]}}).data;
   expect(first.members.map(x=>x.id)).toEqual(ids);
   const listed=await call({method:"GET",path:"pinoria/items"});
-  expect((listed.body as {data:{id:string;type:string}[]}).data.find(i=>i.id===set.id)).toMatchObject({type:"SET"});
+  expect((listed.body as {data:{id:string;type:string}[]}).data.find(i=>i.id===set.id)).toMatchObject({type:"SET",starterEligible:true,memberCount:3,createdByUserId:founder.userId,updatedByUserId:founder.userId});
 
   const invalid=await call({method:"PATCH",path:`pinoria/items/${set.id}`,
-    idempotencyKey:`pap1226-set-stage-short-${unique}`,body:{...shape,memberItemIds:ids.slice(0,2),expectedRevision:2}});
-  expect(invalid).toMatchObject({status:200,body:{data:{status:"PUBLISHED",revision:3,pendingDraft:{revision:3}}}});
+    idempotencyKey:`pap1226-set-stage-short-${unique}`,body:{...shape,description:"Pending description",memberItemIds:ids.slice(0,2),expectedRevision:2}});
+  expect(invalid).toMatchObject({status:200,body:{data:{status:"PUBLISHED",revision:3,description:"Starter description",pendingDraft:{revision:3,description:"Pending description"}}}});
   const unchanged=await call({method:"GET",path:`pinoria/items/${set.id}`});
   expect((unchanged.body as {data:{members:{id:string}[]}}).data.members.map(x=>x.id)).toEqual(ids);
   const denied=await call({method:"POST",path:`pinoria/items/${set.id}/publish`,
@@ -74,11 +74,11 @@ describe("PAP-1226 / PNR-ITEM S2 SET HO transport",()=>{
   expect(denied.status).toBe(400);
   expect((await db.prepare("SELECT revision,published_membership_revision FROM pinoria_items WHERE id=?").bind(set.id).first<{revision:number;published_membership_revision:number}>())).toMatchObject({revision:3,published_membership_revision:1});
   const stage=await call({method:"PATCH",path:`pinoria/items/${set.id}`,
-    idempotencyKey:`pap1226-set-stage-restored-${unique}`,body:{...shape,expectedRevision:3}});
+    idempotencyKey:`pap1226-set-stage-restored-${unique}`,body:{...shape,description:"Final description",expectedRevision:3}});
   expect(stage.status).toBe(200);
   const repub=await call({method:"POST",path:`pinoria/items/${set.id}/publish`,
     idempotencyKey:`pap1226-set-republish-${unique}`,body:{expectedRevision:4}});
-  expect(repub).toMatchObject({status:200,body:{data:{revision:5,status:"PUBLISHED"}}});
+  expect(repub).toMatchObject({status:200,body:{data:{revision:5,status:"PUBLISHED",description:"Final description",history:[{revision:5,action:"PUBLISHED"},{revision:4,action:"UPDATED"},{revision:3,action:"UPDATED"},{revision:2,action:"PUBLISHED"},{revision:1,action:"CREATED"}]}}});
   const current=(repub.body as {data:{members:{id:string}[];pendingDraft?:unknown}}).data;
   expect(current.members.map(x=>x.id)).toEqual(ids);
   expect(current.pendingDraft).toBeUndefined();

@@ -14,7 +14,13 @@ type Receipt={request_fingerprint:string;result_json:string};
 
 export class PinoriaItemService {
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()) {}
-  async list(){const rows=await this.db.prepare(`SELECT * FROM pinoria_items ORDER BY display_name,id`).all<Row>();return rows.results.map(project);}
+  async list(){
+    const rows=await this.db.prepare(`SELECT i.*,
+      CASE WHEN i.item_type='SET' THEN (SELECT count(*) FROM pinoria_item_set_members m WHERE m.set_item_id=i.id AND m.set_revision=CASE WHEN i.status='PUBLISHED' THEN i.published_membership_revision ELSE i.revision END) END member_count,
+      (SELECT actor_user_id FROM pinoria_item_revisions r WHERE r.item_id=i.id ORDER BY revision DESC LIMIT 1) updated_by_user_id
+      FROM pinoria_items i ORDER BY display_name,id`).all<Row&{starter_eligible:number;member_count:number|null;created_by_user_id:string;updated_by_user_id:string|null}>();
+    return rows.results.map(row=>({...project(row),...(row.item_type==="SET"?{starterEligible:row.starter_eligible===1,memberCount:row.member_count,createdByUserId:row.created_by_user_id,updatedByUserId:row.updated_by_user_id}:{})}));
+  }
   async get(id:CanonicalId<"pinoria_item">):Promise<ReturnType<typeof project>&{pendingDraft?:PinoriaItemInput&{revision:number}}>{
     const row=await this.db.prepare(`SELECT * FROM pinoria_items WHERE id=?`).bind(id).first<Row>();
     if(!row)notFound();

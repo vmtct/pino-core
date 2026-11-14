@@ -78,7 +78,13 @@ function setInput(body:Record<string,unknown>):PinoriaSetInput{
   if(body.type!=="SET"||typeof body.starterEligible!=="boolean"||!Array.isArray(body.memberItemIds))invalid("Invalid SET input");
   return {type:"SET",key:string(body.key),displayName:string(body.displayName),starterEligible:body.starterEligible,
     memberItemIds:body.memberItemIds.map((v:unknown)=>canonical<"pinoria_item">(string(v))),
+    ...(body.description===undefined?{}:{description:setDescription(body.description)}),
     ...(body.variantOfItemId===undefined?{}:{variantOfItemId:body.variantOfItemId===null?null:canonical<"pinoria_item">(string(body.variantOfItemId))})};
+}
+function setDescription(value:unknown):string|null{
+  if(value===null)return null;
+  if(typeof value!=="string"||value.length>1000)invalid("SET Description must be at most 1000 characters");
+  return value.trim()||null;
 }
 async function evidence(request:BoAccessRequest,scope:string,body:unknown,actorUserId:string):Promise<CommandEvidence>{const key=requiredKey(request);return{idempotencyKeyHash:await sha256(`${actorUserId}\n${key}`),requestFingerprint:await sha256(JSON.stringify({scope,method:request.method.toUpperCase(),path:request.path,body}))};}
 function requiredKey(request:BoAccessRequest){const key=request.idempotencyKey?.trim();if(!key||key.length>160)invalid("Idempotency-Key is required");return key;}
