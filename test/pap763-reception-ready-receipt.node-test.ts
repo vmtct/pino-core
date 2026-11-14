@@ -1,5 +1,6 @@
 /** PAP-763 / Epic PAP-759: actual store SQL, local SQLite transaction fixture only. */
 import {test} from "node:test";
+import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 import {DatabaseSync,type SQLInputValue} from "node:sqlite";
 import {parseCanonicalId} from "../src/platform/ids/canonical-id";
@@ -27,12 +28,10 @@ function fixture() {
     CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT);
     CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
     CREATE TABLE workforce_shift_role_assignments(shift_assignment_id TEXT,status TEXT,role_type TEXT,target_type TEXT,target_id TEXT);
-    CREATE TABLE workforce_reception_ready_receipts(
-      receipt_id TEXT PRIMARY KEY NOT NULL,center_id TEXT NOT NULL,work_date TEXT NOT NULL,
-      shift_template_id TEXT NOT NULL,opened_by_staff_id TEXT NOT NULL,opened_at TEXT NOT NULL,
-      start_local_time TEXT NOT NULL,end_local_time TEXT NOT NULL,
-      UNIQUE(center_id,work_date,shift_template_id));
+
   `);
+  sql.exec("PRAGMA foreign_keys=ON");
+  sql.exec(readFileSync(new URL("./fixtures/pap763-ready-receipt-schema.sql",import.meta.url),"utf8"));
   const run=(s:string,...args:SQLInputValue[])=>sql.prepare(s).run(...args);
   for(const c of [center,other]) run("INSERT INTO centers VALUES(?,'active')",c);
   for(const s of [staff,coworker]) run("INSERT INTO workforce_staff_members VALUES(?,'active')",s);
@@ -134,5 +133,25 @@ void test("PAP-763 invalid canonical actor or clock rejected before persistence"
     await assert.rejects(store.persistAdmitted({...input(),staffId:"client-name"}),/Invalid trusted/);
     await assert.rejects(store.persistAdmitted({...input(),confirmedAt:"2026-02-30T01:00:00.000Z"}),/Invalid trusted/);
     assert.equal(count(),0);
+  }finally{sql.close();}
+});
+
+void test("PAP-1982 rehearsal SQL preserves first receipt and prevents orphan or invalid historical facts",async()=>{
+  const {sql,store,run,count}=fixture();
+  try{
+    assert.equal((await store.persistAdmitted(input()))?.outcome,"CREATED");
+    assert.throws(()=>run("UPDATE workforce_reception_ready_receipts SET opened_by_staff_id=?",coworker),/IMMUTABLE/);
+    assert.throws(()=>run("DELETE FROM workforce_reception_ready_receipts"),/IMMUTABLE/);
+    assert.throws(()=>run("DELETE FROM workforce_staff_members WHERE id=?",staff),/FOREIGN KEY/);
+    const append=(c:string,t:string,s:string,date:string,time:string,start:string,end:string)=>
+      run("INSERT INTO workforce_reception_ready_receipts VALUES(?,?,?,?,?,?,?,?)",id<"receipt">(99),c,date,t,s,time,start,end);
+    assert.throws(()=>append(id<"center">(97),template,staff,day,at,"08:00","12:00"),/FOREIGN KEY/);
+    assert.throws(()=>append(center,id<"shift_template">(97),staff,day,at,"08:00","12:00"),/FOREIGN KEY/);
+    assert.throws(()=>append(center,second,id<"staff_member">(97),day,at,"08:00","12:00"),/FOREIGN KEY/);
+    assert.throws(()=>append(center,second,staff,"2026-02-30",at,"08:00","12:00"),/CHECK/);
+    assert.throws(()=>append(center,second,staff,day,"2026-02-30T01:00:00.000Z","08:00","12:00"),/CHECK/);
+    assert.throws(()=>append(center,second,staff,day,at,"12:00","08:00"),/CHECK/);
+    assert.equal(count(),1);
+    assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{sql.close();}
 });
