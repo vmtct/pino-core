@@ -122,7 +122,10 @@ void test("PAP-763 no assignment, user/staff mismatch, inactive role or wrong ta
   try {
     assert.equal(await reader.readOwnFrontDeskSlot(actor(),center,"2026-11-16",template),null);
     assert.equal(reads(),0);
-    assert.equal(await reader.readOwnFrontDeskSlot(actor(staff,coworkerUser),center,date,template),null);
+    await assert.rejects(reader.readOwnFrontDeskSlot(actor(staff,coworkerUser),center,date,template));
+    sql.prepare("UPDATE access_users SET status='inactive' WHERE id=?").run(user);
+    await assert.rejects(reader.readOwnFrontDeskSlot(actor(),center,date,template));
+    sql.prepare("UPDATE access_users SET status='active' WHERE id=?").run(user);
     sql.prepare("UPDATE workforce_shift_role_assignments SET status='CANCELLED' WHERE shift_assignment_id=?").run(id<"shift_assignment">(11));
     assert.equal(await reader.readOwnFrontDeskSlot(actor(),center,date,template),null);
     sql.prepare("UPDATE workforce_shift_role_assignments SET status='ACTIVE',target_id=? WHERE shift_assignment_id=?").run(other,id<"shift_assignment">(11));

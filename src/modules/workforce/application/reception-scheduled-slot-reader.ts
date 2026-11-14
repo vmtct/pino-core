@@ -5,6 +5,7 @@
  * (center_id, shift_template_id, work_date). Migration 0165 protects referenced
  * template time bounds and immutable scope/identity.
  */
+import { AccessService } from "../../access-control/application/access-service";
 import type { AccessPrincipal } from "../../access-control/domain/types";
 import type { CenterId } from "../../center/domain/center";
 import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
@@ -71,13 +72,15 @@ export class ReceptionScheduledSlotReader {
     const assignment = candidates[0];
     if (!assignment) return null;
 
+    // Identity belongs to Access Control; never query its persistence here.
+    await new AccessService(this.db).validatePrincipal(principal);
+
     const row = await this.db.prepare(`
       SELECT a.id assignment_id,a.center_id,a.work_date,a.shift_template_id,
         t.scope_type,t.start_local_time,t.end_local_time
       FROM workforce_shift_assignments a
       JOIN workforce_shift_templates t ON t.id=a.shift_template_id
       JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
-      JOIN access_users u ON u.id=? AND u.staff_member_id=s.id AND u.status='active'
       JOIN centers c ON c.id=a.center_id AND c.status='active'
       WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?
         AND a.shift_template_id=? AND a.status='ACTIVE'
@@ -90,7 +93,7 @@ export class ReceptionScheduledSlotReader {
             AND r.target_id=a.center_id
         )
       LIMIT 1
-    `).bind(principal.userId,assignment.id,staffId,centerId,workDate,shiftTemplateId).first<SlotRow>();
+    `).bind(assignment.id,staffId,centerId,workDate,shiftTemplateId).first<SlotRow>();
 
     if (!row || row.assignment_id !== assignment.id ||
       row.center_id !== centerId || row.work_date !== workDate ||
