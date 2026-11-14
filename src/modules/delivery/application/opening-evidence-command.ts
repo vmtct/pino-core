@@ -41,22 +41,32 @@ export class OpeningEvidenceCommand{
     if(!await this.store.subjectExistsAdmitted(scope,actor))return null;
     return this.store.historyAdmitted(scope,actor);
   }
-  async append(principal:AccessPrincipal,scope:EvidenceScope,req:Request&Readonly<{photo:OpeningPhotoUpload}>){
+  async append(principal:AccessPrincipal,scope:EvidenceScope,req:Request&Readonly<{photo:OpeningPhotoUpload;additionalPhotos?:readonly OpeningPhotoUpload[];note?:string}>){
     const actor=await this.admit(principal,scope,"APPEND");
     this.valid(req);
     if(!await this.store.subjectExistsAdmitted(scope,actor)||!this.bucket||!this.bucketIdentity?.trim()||
-      !(req.photo.bytes instanceof Uint8Array)||req.photo.bytes.length<1||req.photo.bytes.length>maxBytes)return null;
-    const photo={mimeType:req.photo.mimeType,bytes:Uint8Array.from(req.photo.bytes)};
-    const content={mimeType:photo.mimeType,byteSize:photo.bytes.length,sha256:await sha256(photo.bytes)};
+            !(req.photo.bytes instanceof Uint8Array)||req.photo.bytes.length<1||req.photo.bytes.length>maxBytes)return null;
+    const uploads=[req.photo,...(req.additionalPhotos??[])],note=(req.note??"").trim();
+    if(uploads.length>10||note.length>1000||uploads.some(p=>!(p.bytes instanceof Uint8Array)||p.bytes.length<1||p.bytes.length>maxBytes)||uploads.reduce((n,p)=>n+p.bytes.length,0)>10*1024*1024)return null;
+    const copies=uploads.map(p=>({mimeType:p.mimeType,bytes:Uint8Array.from(p.bytes)}));
+    const extra=copies.slice(1);
+    const extraContents=await Promise.all(extra.map(async p=>({mimeType:p.mimeType,byteSize:p.bytes.length,sha256:await sha256(p.bytes)})));
+    const photo=copies[0]!;
+    const content={mimeType:photo.mimeType,byteSize:photo.bytes.length,sha256:await sha256(photo.bytes),additional:extraContents,note};
     const prior=await this.store.replaySubmissionAdmitted(scope,actor,{...req,occurredAt:this.clock().toISOString()},content);
     if(prior){await this.admit(principal,scope,"APPEND");return prior;}
     const history=await this.store.historyAdmitted(scope,actor);
     if((history.at(-1)?.version??0)!==req.expectedVersion)return null;
-    const proof=await putAdmittedOpeningPhoto({centerId:scope.centerId,openingReceiptId:scope.openingReceiptId,staffId:actor.staffId,
-      photoReceiptId:createCanonicalId(),privateAssetId:createCanonicalId()},photo,this.bucket,this.bucketIdentity,this.clock);
-    if(!proof)return null;
+        const occurredAt=this.clock().toISOString();
+    const proofs=[];
+    for(const upload of copies){
+      const proof=await putAdmittedOpeningPhoto({centerId:scope.centerId,openingReceiptId:scope.openingReceiptId,staffId:actor.staffId,
+        photoReceiptId:createCanonicalId(),privateAssetId:createCanonicalId()},upload,this.bucket,this.bucketIdentity,()=>new Date(occurredAt));
+      if(!proof)return null;
+      proofs.push(proof);
+    }
     const current=await this.admit(principal,scope,"APPEND");
-    return this.store.appendAdmitted(scope,current,{...req,photo:proof,occurredAt:proof.receipt.submittedAt});
+    return this.store.appendAdmitted(scope,current,{expectedVersion:req.expectedVersion,requestKey:req.requestKey,photo:proofs[0]!,additionalPhotos:proofs.slice(1),note,occurredAt});
   }
   async review(principal:AccessPrincipal,scope:EvidenceScope,req:Request&Readonly<{
     roundId:string;verdict:"APPROVED"|"REJECTED";reason?:string;

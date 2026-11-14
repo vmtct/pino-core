@@ -214,3 +214,25 @@ void test("PAP-765 BO projection unifies committed subjects, filters Center, lat
     assert.equal(after?.row.status,"REJECTED");assert.equal(after?.row.canReview,false);assert.equal(after?.history.length,2);
   }finally{sql.close();}
 });
+
+void test("PAP-765 multi-photo round is one CAS version, exact replay and private attachment read",async()=>{
+ const {sql,store,bucket,puts}=fixture();
+ try{
+  const p={staffMemberId:staff} as AccessPrincipal;
+  const command=new OpeningEvidenceCommand(()=>Promise.resolve(submitter),store,bucket,"private",()=>new Date(later));
+  const photo={mimeType:"image/jpeg" as const,bytes:Uint8Array.of(255,216,255,224)};
+  const second={mimeType:"image/jpeg" as const,bytes:Uint8Array.of(255,216,255,225)};
+  const req={expectedVersion:0,requestKey:id(90),photo,additionalPhotos:[second],note:"Bổ sung góc bàn"};
+  const result=await command.append(p,cls,req);assert.ok(result);
+  assert.equal(result.event.version,1);assert.equal(result.event.private_asset_ids.length,2);assert.equal(puts(),2);
+  assert.equal(result.event.submission_note,req.note);
+  assert.equal((await command.append(p,cls,req))?.outcome,"REPLAYED");assert.equal(puts(),2);
+  await assert.rejects(command.append(p,cls,{...req,note:"changed"}),/IDEMPOTENCY/);
+  await assert.rejects(command.append(p,cls,{...req,additionalPhotos:[]}),/IDEMPOTENCY/);
+  const bytes=await command.privatePhoto(p,cls,result.event.private_asset_ids[1]!);
+  assert.deepEqual(new Uint8Array(bytes!.bytes),second.bytes);
+  assert.equal(await command.privatePhoto(p,reception,result.event.private_asset_ids[1]!),null);
+  const history=await command.history(p,cls);assert.equal(history?.length,1);assert.deepEqual(history?.[0]?.private_asset_ids,result.event.private_asset_ids);
+  assert.equal((await store.reviewAdmitted(cls,manager,{expectedVersion:1,requestKey:id(91),occurredAt:decisionAt,roundId:result.event.round_id,verdict:"APPROVED"}))?.event.version,2);
+ }finally{sql.close();}
+});

@@ -4,22 +4,27 @@ import {verifyPrivateOpeningPhoto,type OpeningPhotoStorageRecord} from "./privat
 
 export type EvidenceScope=Readonly<{subjectType:"CLASS"|"RECEPTION";openingReceiptId:string;centerId:string}>;
 type AdmittedActor=Readonly<{staffId:string;effectiveCenterId:string}>;
+type Attachment={photo_receipt_id:string;private_asset_id:string;bucket_identity:string;object_key:string;mime_type:string;byte_size:number;etag:string;object_version:string;sha256:string};
+type Content={sha256:string;mimeType:string;byteSize:number};
+const attachment=(p:OpeningPhotoStorageRecord):Attachment=>({photo_receipt_id:p.receipt.receiptId,private_asset_id:p.receipt.privateAssetId,bucket_identity:p.bucketIdentity,object_key:p.objectKey,mime_type:p.mimeType,byte_size:p.byteSize,etag:p.etag,object_version:p.version,sha256:p.checksumSha256});
+const attachments=(r:EventRow)=>JSON.parse(r.additional_photos_json) as Attachment[];
+const contentMatch=(a:Attachment,c:Content)=>a.sha256===c.sha256&&a.mime_type===c.mimeType&&a.byte_size===c.byteSize;
 type EventRow={
   event_id:string;version:number;request_key:string|null;kind:"SUBMISSION"|"REVIEW";round_id:string;
-  actor_staff_id:string;occurred_at:string;photo_receipt_id:string|null;private_asset_id:string|null;
+  actor_staff_id:string;occurred_at:string;additional_photos_json:string;submission_note:string;photo_receipt_id:string|null;private_asset_id:string|null;
   bucket_identity:string|null;object_key:string|null;mime_type:string|null;byte_size:number|null;
   etag:string|null;object_version:string|null;sha256:string|null;verdict:"APPROVED"|"REJECTED"|null;reason:string|null;
 };
-export type EvidenceHistoryItem=Readonly<Pick<EventRow,"event_id"|"version"|"kind"|"round_id"|"actor_staff_id"|"occurred_at"|"private_asset_id"|"verdict"|"reason">>;
+export type EvidenceHistoryItem=Readonly<Pick<EventRow,"event_id"|"version"|"kind"|"round_id"|"actor_staff_id"|"occurred_at"|"private_asset_id"|"verdict"|"reason"> & {private_asset_ids:readonly string[];submission_note:string}>;
 type WriteRequest=Readonly<{expectedVersion:number;requestKey:string;occurredAt:string}>;
-type AppendRequest=WriteRequest & Readonly<{photo:OpeningPhotoStorageRecord}>;
+type AppendRequest=WriteRequest & Readonly<{photo:OpeningPhotoStorageRecord;additionalPhotos?:readonly OpeningPhotoStorageRecord[];note?:string}>;
 type ReviewRequest=WriteRequest & Readonly<{roundId:string;verdict:"APPROVED"|"REJECTED";reason?:string}>;
 export type EvidenceSaveResult=Readonly<{outcome:"CREATED"|"REPLAYED";event:EvidenceHistoryItem}>;
 const scopeSql="subject_type=? AND opening_receipt_id=? AND center_id=?";
 const safeVersion=(version:number)=>Number.isSafeInteger(version)&&version>=0&&version<Number.MAX_SAFE_INTEGER;
 const project=(r:EventRow):EvidenceHistoryItem=>Object.freeze({
   event_id:r.event_id,version:r.version,kind:r.kind,round_id:r.round_id,actor_staff_id:r.actor_staff_id,
-  occurred_at:r.occurred_at,private_asset_id:r.private_asset_id,verdict:r.verdict,reason:r.reason,
+  occurred_at:r.occurred_at,private_asset_id:r.private_asset_id,verdict:r.verdict,reason:r.reason,private_asset_ids:Object.freeze(r.private_asset_id?[r.private_asset_id,...attachments(r).map(a=>a.private_asset_id)]:[]),submission_note:r.submission_note,
 });
 
 /** Server-only persistence. Caller must resolve an authenticated actor and
@@ -52,11 +57,11 @@ export class OpeningEvidenceEventStore {
     return Boolean(await this.db.prepare("SELECT 1 present FROM "+table+" WHERE receipt_id=? AND center_id=?").bind(scope.openingReceiptId,scope.centerId).first());
   }
   async replaySubmissionAdmitted(scope:EvidenceScope,actor:AdmittedActor,req:WriteRequest,
-    content:Readonly<{sha256:string;mimeType:string;byteSize:number}>):Promise<EvidenceSaveResult|null>{
+    content:Readonly<Content & {additional?:readonly Content[];note?:string}>):Promise<EvidenceSaveResult|null>{
     const args=this.args(scope,actor);
     this.validate(req);
     return this.replay(args,actor,req,row=>row.kind==="SUBMISSION"&&row.sha256===content.sha256&&
-      row.mime_type===content.mimeType&&row.byte_size===content.byteSize);
+      row.mime_type===content.mimeType&&row.byte_size===content.byteSize&&row.submission_note===(content.note??"")&&attachments(row).length===(content.additional?.length??0)&&attachments(row).every((a,i)=>contentMatch(a,content.additional![i]!)));
   }
   async photoRecordAdmitted(scope:EvidenceScope,actor:AdmittedActor,assetId:string):Promise<OpeningPhotoStorageRecord|null>{
     this.args(scope,actor);
@@ -68,8 +73,8 @@ export class OpeningEvidenceEventStore {
     if(!["CLASS","RECEPTION"].includes(scope.subjectType)||![scope.centerId,scope.openingReceiptId].every(isCanonicalId))return null;
     const args=[scope.subjectType,scope.openingReceiptId,scope.centerId];
     if(!isCanonicalId(assetId))return null;
-    const row=await this.db.prepare("SELECT * FROM delivery_opening_evidence_timeline WHERE "+scopeSql+
-      " AND kind='SUBMISSION' AND private_asset_id=?").bind(...args,assetId).first<EventRow>();
+    const row=await this.db.prepare("SELECT * FROM delivery_opening_evidence_photos WHERE "+scopeSql+
+      " AND private_asset_id=?").bind(...args,assetId).first<EventRow>();
     if(!row?.photo_receipt_id||!row.private_asset_id||!row.bucket_identity||!row.object_key||
       !row.mime_type||!row.byte_size||!row.etag||!row.object_version||!row.sha256)return null;
     return Object.freeze({
@@ -90,17 +95,20 @@ export class OpeningEvidenceEventStore {
   async appendAdmitted(scope:EvidenceScope,actor:AdmittedActor,req:AppendRequest):Promise<EvidenceSaveResult|null>{
     const args=this.args(scope,actor);
     this.validate(req);
-    const p=req.photo,r=p.receipt;
+        const p=req.photo,r=p.receipt,extra=req.additionalPhotos??[],note=(req.note??"").trim();
+    if(extra.length>9||note.length>1000||[p,...extra].reduce((sum,v)=>sum+v.byteSize,0)>10485760)throw new TypeError("INVALID_EVIDENCE_ATTACHMENTS");
+    const manifest=JSON.stringify(extra.map(attachment));
     const match=(row:EventRow)=>row.kind==="SUBMISSION"&&row.photo_receipt_id===r.receiptId&&
       row.private_asset_id===r.privateAssetId&&row.bucket_identity===p.bucketIdentity&&row.object_key===p.objectKey&&
-      row.mime_type===p.mimeType&&row.byte_size===p.byteSize&&row.etag===p.etag&&row.object_version===p.version&&row.sha256===p.checksumSha256;
+      row.mime_type===p.mimeType&&row.byte_size===p.byteSize&&row.etag===p.etag&&row.object_version===p.version&&row.sha256===p.checksumSha256&&row.additional_photos_json===manifest&&row.submission_note===note;
     if(r.submittedAt!==req.occurredAt)return null;
-    const proof=await verifyPrivateOpeningPhoto(p,{centerId:scope.centerId,openingReceiptId:scope.openingReceiptId,staffId:actor.staffId},this.bucket,this.bucketIdentity);
-    if(!proof)return null;
+        for(const item of [p,...extra]){
+      if(item.receipt.submittedAt!==req.occurredAt||!await verifyPrivateOpeningPhoto(item,{centerId:scope.centerId,openingReceiptId:scope.openingReceiptId,staffId:actor.staffId},this.bucket,this.bucketIdentity))return null;
+    }
     const prior=await this.replay(args,actor,req,match);
     if(prior)return prior;
     const id=createCanonicalId();
-    return this.write(scope,actor,req,id,id,"SUBMISSION",[r.receiptId,r.privateAssetId,p.bucketIdentity,p.objectKey,p.mimeType,p.byteSize,p.etag,p.version,p.checksumSha256,null,null],match);
+    return this.write(scope,actor,req,id,id,"SUBMISSION",[r.receiptId,r.privateAssetId,p.bucketIdentity,p.objectKey,p.mimeType,p.byteSize,p.etag,p.version,p.checksumSha256,null,null,manifest,note],match);
   }
   async reviewAdmitted(scope:EvidenceScope,actor:AdmittedActor,req:ReviewRequest):Promise<EvidenceSaveResult|null>{
     const args=this.args(scope,actor);
@@ -111,7 +119,7 @@ export class OpeningEvidenceEventStore {
     const match=(row:EventRow)=>row.kind==="REVIEW"&&row.round_id===req.roundId&&row.verdict===req.verdict&&row.reason===reason;
     const prior=await this.replay(args,actor,req,match);
     if(prior)return prior;
-    return this.write(scope,actor,req,createCanonicalId(),req.roundId,"REVIEW",[null,null,null,null,null,null,null,null,null,req.verdict,reason],match);
+    return this.write(scope,actor,req,createCanonicalId(),req.roundId,"REVIEW",[null,null,null,null,null,null,null,null,null,req.verdict,reason,"[]",""],match);
   }
   private async write(scope:EvidenceScope,actor:AdmittedActor,req:WriteRequest,id:string,roundId:string,
     kind:"SUBMISSION"|"REVIEW",payload:readonly (string|number|null)[],match:(r:EventRow)=>boolean):Promise<EvidenceSaveResult|null>{
@@ -120,8 +128,8 @@ export class OpeningEvidenceEventStore {
     const statement=this.db.prepare(`
       INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,reception_receipt_id,
         center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,
-        photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256,verdict,reason)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+        photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256,verdict,reason,additional_photos_json,submission_note)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
       WHERE EXISTS(SELECT 1 FROM ${parent} p WHERE p.receipt_id=? AND p.center_id=? AND p.opened_at<=?)
         AND COALESCE((SELECT MAX(version) FROM delivery_opening_evidence_timeline WHERE ${scopeSql}),0)=?
         AND NOT EXISTS(SELECT 1 FROM delivery_opening_evidence_timeline WHERE ${scopeSql} AND request_key=?)

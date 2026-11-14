@@ -9,7 +9,7 @@ type Row={
  latest_round_id:string;version:number;review_status:Status;modified_at:string;
 };
 type HistoryRow={event_id:string;round_id:string;version:number;kind:"SUBMISSION"|"REVIEW";
- actor_staff_id:string;occurred_at:string;private_asset_id:string|null;verdict:"APPROVED"|"REJECTED"|null;reason:string|null};
+ actor_staff_id:string;occurred_at:string;private_asset_id:string|null;additional_photos_json:string;submission_note:string;verdict:"APPROVED"|"REJECTED"|null;reason:string|null};
 export type OpeningEvidenceList=Readonly<{centerId:string;offset:number;limit:number;status?:Status;
  subjectType?:"CLASS"|"RECEPTION";search?:string;startDate?:string;endDate?:string}>;
 /** Only an already authorized BO Center can enter this projection. Runtime
@@ -91,7 +91,7 @@ export class OpeningEvidenceReadService{
   const args=[scope.centerId,scope.centerId,scope.subjectType,scope.openingReceiptId];
   const [head,events]=await this.db.batch([
     this.db.prepare(this.base(scope.centerId)+" SELECT * FROM scoped WHERE subject_type=? AND opening_receipt_id=?").bind(...args),
-    this.db.prepare("SELECT event_id,round_id,version,kind,actor_staff_id,occurred_at,private_asset_id,verdict,reason FROM delivery_opening_evidence_timeline WHERE subject_type=? AND opening_receipt_id=? AND center_id=? ORDER BY version").bind(scope.subjectType,scope.openingReceiptId,scope.centerId),
+    this.db.prepare("SELECT event_id,round_id,version,kind,actor_staff_id,occurred_at,private_asset_id,additional_photos_json,submission_note,verdict,reason FROM delivery_opening_evidence_timeline WHERE subject_type=? AND opening_receipt_id=? AND center_id=? ORDER BY version").bind(scope.subjectType,scope.openingReceiptId,scope.centerId),
   ]);
   if(!head?.success||!events?.success)throw new Error("EVIDENCE_READ_FAILED");
   if(head.results.length===0)return null;
@@ -101,7 +101,7 @@ export class OpeningEvidenceReadService{
   const names=await resolvePayrollVerifiedNames(this.db,[...new Set(history.map(e=>e.actor_staff_id))],[]);
   return {row:this.project(r,reviewerStaffId),history:history.map(e=>({
     eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:names.staff.get(e.actor_staff_id)??null,
-    occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,verdict:e.verdict,reason:e.reason,
+    occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_id?[e.private_asset_id,...(JSON.parse(e.additional_photos_json) as {private_asset_id:string}[]).map(a=>a.private_asset_id)]:[],note:e.submission_note,verdict:e.verdict,reason:e.reason,
   }))};
  }
 }

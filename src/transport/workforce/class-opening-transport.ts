@@ -30,7 +30,7 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     !(path==="class-opening/append"&&method==="POST")&&!(path==="class-opening/photo"&&method==="GET"))
     throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported class opening method",category:"validation",httpStatus:405});
   const base=["centerId","runningClassId","localDate"];
-  const extra=path==="class-opening/append"?["openingReceiptId","expectedVersion","requestKey","photo"]:
+  const extra=path==="class-opening/append"?["openingReceiptId","expectedVersion","requestKey","photo","photos","note"]:
     path==="class-opening/photo"?["openingReceiptId","assetId"]:method==="POST"?["photo"]:[];
   if(Object.keys(input).some(k=>![...base,...extra].includes(k)))bad("Unexpected opening field");
   const centerId=parseCanonicalId<"center">(key(input.centerId)),runningClassId=parseCanonicalId<"running_class">(key(input.runningClassId));
@@ -80,7 +80,7 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     return {centerId,runningClassId,localDate,state:receipt?"OPENED":"NOT_OPENED",receipt,
       openedByLegalFullName:receipt?names.staff.get(receipt.openedByStaffId)??null:null,
       history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:names.staff.get(e.actor_staff_id)??null,
-        occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,verdict:e.verdict,reason:e.reason})),
+        occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_ids,note:e.submission_note,verdict:e.verdict,reason:e.reason})),
       canConfirm:!receipt&&await permitted(confirm),canAppend:Boolean(receipt)&&await permitted(append)};
   };
   await authorize(principal,view);
@@ -106,7 +106,10 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
   if(typeof input.expectedVersion!=="number"||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)bad("Invalid opening version");
   await readScope(principal,append,scope);
   try{
-    const result=await evidence.append(principal,scope,{expectedVersion:input.expectedVersion,requestKey:key(input.requestKey),photo:decodeReceptionPhoto(input.photo)});
+        if(input.photos!==undefined&&(!Array.isArray(input.photos)||input.photos.length<1||input.photos.length>10||input.photo!==undefined))bad("Invalid correction photos");
+    if(input.note!==undefined&&(typeof input.note!=="string"||input.note.trim().length>1000))bad("Invalid correction note");
+    const photos=Array.isArray(input.photos)?input.photos.map(decodeReceptionPhoto):[decodeReceptionPhoto(input.photo)];
+    const result=await evidence.append(principal,scope,{expectedVersion:input.expectedVersion,requestKey:key(input.requestKey),photo:photos[0]!,additionalPhotos:photos.slice(1),...(typeof input.note==="string"?{note:input.note}:{})});
     if(!result)conflict();
   }catch(error){
     if(error instanceof Error&&(error.message==="EVIDENCE_IDEMPOTENCY_CONFLICT"||error.message==="EVIDENCE_VERSION_CONFLICT"))conflict();
