@@ -76,7 +76,7 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     expect(row).not.toHaveProperty("createdBy");
     expect(row).not.toHaveProperty("updatedBy");
     initialId=row.id;
-    expect(row).toMatchObject({status:"ACTIVE",version:1,dateLocked:false,startDate:input.startDate});
+    expect(row).toMatchObject({status:"ACTIVE",version:1,dateLocked:false,startDate:input.startDate,name:"Lương tháng 10 - Cần Thơ"});
     expect((await call(reader,"GET",route+"?centerId="+centerId)).status).toBe(200);
     const page=data<{total:number;data:Array<{id:string}>}>(await call(founder,"GET",route+"?centerId="+centerId));
     expect(page.total).toBe(1);expect(page.data[0]?.id).toBe(initialId);
@@ -90,7 +90,8 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     const retry=await call(founder,"POST",route,{centerId,...input},"create-period-01");
     expect(retry.status).toBe(201);
     expect(data<{id:string}>(retry).id).toBe(initialId);
-    expect((await call(founder,"POST",route,{centerId,...input,name:"Other"},"create-period-01")).status).toBe(409);
+    expect((await call(founder,"POST",route,{centerId,...input,name:"Other"},"create-period-01")).status).toBe(201);
+    expect((await call(founder,"POST",route,{centerId,...input,endDate:"2026-10-16"},"create-period-01")).status).toBe(409);
     const count=await db.prepare("SELECT count(*) total FROM payroll_periods WHERE center_id=?")
       .bind(centerId).first<{total:number}>();
     expect(count?.total).toBe(1);
@@ -111,14 +112,14 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     const readback=data<{createdBy:string|null;updatedBy:string|null;updatedAt:string|null}>(await call(reader,"GET",route+"/"+initialId+"?centerId="+centerId));
     expect(readback).toMatchObject({createdBy:null,updatedBy:null});
     expect(typeof readback.updatedAt).toBe("string");
-    expect(data<{version:number;endDate:string}>(edit)).toMatchObject({version:2,endDate:"2026-10-18"});
+    expect(data<{version:number;endDate:string}>(edit)).toMatchObject({version:2,endDate:"2026-10-18",name:"Lương tháng 10 - Cần Thơ"});
     expect((await call(founder,"PATCH",route+"/"+initialId,{centerId,...input,expectedVersion:1})).status).toBe(409);
     const audit=await db.prepare("SELECT count(*) total FROM audit_events WHERE subject_id=? AND action='PAYROLL_PERIOD_UPDATED'")
       .bind(initialId).first<{total:number}>();
     expect(audit?.total).toBe(1);
   });
   it("creates adjacent new period, lists period definitions sorted and reads detail",async()=>{
-    const r=await call(founder,"POST",route,{centerId,name:"Kỳ 19–31",startDate:"2026-10-19",endDate:"2026-10-31"},"adjacent-new-01");
+    const r=await call(founder,"POST",route,{centerId,startDate:"2026-10-19",endDate:"2026-10-31"},"adjacent-new-01");
     expect(r.status).toBe(201);
     const row=data<{id:string}>(r);
     expect((await call(reader,"GET",route+"/"+row.id+"?centerId="+centerId)).status).toBe(200);
@@ -138,7 +139,7 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
       .bind(centerId).first<{total:number}>();
     expect(persisted?.total).toBe(1);
   });
-  it("locks dates at DB boundary after first settlement proof, but permits renaming",async()=>{
+  it("locks dates and command writes after first settlement proof",async()=>{
     const staffId=createCanonicalId<"staff_member">(),settlementId=createCanonicalId<"payroll_settlement">();
     const at="2026-10-20T00:00:00Z";
     await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)"+
@@ -156,11 +157,10 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     expect((await call(founder,"PATCH",route+"/"+initialId,{centerId,name:"Cannot",startDate:"2026-10-02",endDate:"2026-10-18",expectedVersion:2})).status).toBe(409);
     await expect(db.prepare("UPDATE payroll_periods SET end_date=? WHERE id=?").bind("2026-10-17",initialId).run()).rejects.toThrow();
     const rename=await call(founder,"PATCH",route+"/"+initialId,{centerId,name:"Locked but renamed",startDate:"2026-10-01",endDate:"2026-10-18",expectedVersion:2});
-    expect(rename.status).toBe(200);
-    expect(data<{version:number;dateLocked:boolean}>(rename)).toMatchObject({version:3,dateLocked:true});
+    expect(rename.status).toBe(409);
     const replayAfterEdit=await call(founder,"POST",route,{centerId,...input},"create-period-01");
     expect(replayAfterEdit.status).toBe(201);
-    expect(data<{id:string;version:number}>(replayAfterEdit)).toMatchObject({id:initialId,version:3});
+    expect(data<{id:string;version:number}>(replayAfterEdit)).toMatchObject({id:initialId,version:2});
     await expect(db.prepare("DELETE FROM payroll_periods WHERE id=?").bind(initialId).run()).rejects.toThrow();
   });
 });

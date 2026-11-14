@@ -12,6 +12,7 @@ import { validatePayrollPeriod, type PayrollPeriodInput } from "../domain/payrol
 import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 
 type PeriodId = CanonicalId<"payroll_period">;
+type PeriodDates = Pick<PayrollPeriodInput,"startDate"|"endDate">;
 type Row = {
   id: string; center_id: string; name: string; start_date: string; end_date: string;
   status: "ACTIVE" | "ARCHIVED"; version: number;
@@ -70,11 +71,10 @@ export class PayrollPeriodService {
     return project(row);
   }
   async create(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
-    raw:PayrollPeriodInput,idempotencyKey:string):Promise<PayPeriod> {
+    raw:PeriodDates,idempotencyKey:string):Promise<PayPeriod> {
     await this.authorize(principal,centerId,true);
-    const input=checkedInput(raw);
+    const input=checkedInput(raw,await this.requireActiveCenter(centerId));
     if(typeof idempotencyKey!=="string" || !/^[a-zA-Z0-9._:-]{8,160}$/.test(idempotencyKey)) invalid();
-    await this.requireActiveCenter(centerId);
     const existing=await this.byKey(centerId,idempotencyKey);
     if(existing) return samePayload(existing,input);
     const id=createCanonicalId<"payroll_period">(),now=this.clock().toISOString();
@@ -97,29 +97,22 @@ export class PayrollPeriodService {
     return this.get(principal,centerId,id);
   }
   async edit(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,id:PeriodId,
-    raw:PayrollPeriodInput,expectedVersion:number):Promise<PayPeriod> {
+    raw:PeriodDates,expectedVersion:number):Promise<PayPeriod> {
     await this.authorize(principal,centerId,true);
-    const input=checkedInput(raw);
+    const input=checkedInput(raw,await this.requireActiveCenter(centerId));
     if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1) invalid();
-    await this.requireActiveCenter(centerId);
     const previous=await this.get(principal,centerId,id);
     if(previous.status!=="ACTIVE" || previous.version!==expectedVersion) conflict();
-    if(previous.dateLocked &&
-      (previous.startDate!==input.startDate || previous.endDate!==input.endDate)) conflict("PAYROLL_PERIOD_DATES_LOCKED");
-    const renameOnly=previous.startDate===input.startDate && previous.endDate===input.endDate;
+    if(previous.dateLocked) conflict("PAYROLL_PERIOD_DATES_LOCKED");
     const mutationId=createCanonicalId<"payroll_period_mutation">(),now=this.clock().toISOString();
     const event=createAuditEvent(context,"PAYROLL_PERIOD_UPDATED","payroll_period",id,
       {centerId,oldVersion:expectedVersion,newVersion:expectedVersion+1,name:input.name,
        startDate:input.startDate,endDate:input.endDate},
       {type:"user",id:principal.userId},now);
-    const update=renameOnly
-      ? this.db.prepare("UPDATE payroll_periods SET name=?,version=version+1,"+
+    const update=this.db.prepare("UPDATE payroll_periods SET name=?,start_date=?,end_date=?,version=version+1,"+
           "updated_by_user_id=?,updated_at=?,last_edit_mutation_id=? "+
-          "WHERE id=? AND center_id=? AND status='ACTIVE' AND version=?")
-          .bind(input.name,principal.userId,now,mutationId,id,centerId,expectedVersion)
-      : this.db.prepare("UPDATE payroll_periods SET name=?,start_date=?,end_date=?,version=version+1,"+
-          "updated_by_user_id=?,updated_at=?,last_edit_mutation_id=? "+
-          "WHERE id=? AND center_id=? AND status='ACTIVE' AND version=?")
+          "WHERE id=? AND center_id=? AND status='ACTIVE' AND version=? "+
+          "AND NOT EXISTS (SELECT 1 FROM payroll_period_date_locks WHERE period_id=payroll_periods.id)")
           .bind(input.name,input.startDate,input.endDate,principal.userId,now,mutationId,id,centerId,expectedVersion);
     try {
       const result=await new D1AtomicWriter(this.db).commit([
@@ -147,9 +140,10 @@ export class PayrollPeriodService {
     if(mutate) await this.access.authorize(principal,"payroll.period.manage",scope);
   }
   private async requireActiveCenter(centerId:CenterId) {
-    const center=await this.db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'")
-      .bind(centerId).first<{ok:number}>();
+    const center=await this.db.prepare("SELECT display_name FROM centers WHERE id=? AND status='active'")
+      .bind(centerId).first<{display_name:string}>();
     if(!center) notFound();
+    return center.display_name;
   }
   private async byKey(centerId:CenterId,key:string):Promise<{period:PayPeriod;initialPayload:string}|null> {
     const row=await this.db.prepare("SELECT "+selectFields+",p.created_input_json"+
@@ -163,12 +157,13 @@ function project(row:Row):PayPeriod {
     name:row.name,startDate:row.start_date,endDate:row.end_date,status:row.status,
     version:row.version,dateLocked:!!row.date_locked,createdAt:row.created_at,updatedAt:row.updated_at};
 }
-function checkedInput(input:PayrollPeriodInput):PayrollPeriodInput {
-  if(!input || typeof input.name!=="string"||typeof input.startDate!=="string"||typeof input.endDate!=="string") invalid();
-  try {return validatePayrollPeriod(input);} catch {invalid();}
+function checkedInput(input:PeriodDates,centerName:string):PayrollPeriodInput {
+  if(!input || typeof input.startDate!=="string"||typeof input.endDate!=="string") invalid();
+  try {return validatePayrollPeriod({...input,name:"Lương tháng "+Number(input.startDate.slice(5,7))+" - "+centerName});} catch {invalid();}
 }
 function samePayload(existing:{period:PayPeriod;initialPayload:string},input:PayrollPeriodInput):PayPeriod {
-  if(existing.initialPayload!==JSON.stringify(input)) conflict("PAYROLL_PERIOD_IDEMPOTENCY_MISMATCH");
+  const initial=JSON.parse(existing.initialPayload) as PeriodDates;
+  if(initial.startDate!==input.startDate||initial.endDate!==input.endDate) conflict("PAYROLL_PERIOD_IDEMPOTENCY_MISMATCH");
   return existing.period;
 }
 function invalid():never {

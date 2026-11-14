@@ -52,7 +52,7 @@ function required(value:unknown):string {
   return value.trim();
 }
 function fields(body:Record<string,unknown>) {
-  return {name:required(body.name),startDate:required(body.startDate),endDate:required(body.endDate)};
+  return {startDate:required(body.startDate),endDate:required(body.endDate)};
 }
 function numberParam(value:unknown,fallback:number):number {
   if(value===undefined||value===null) return fallback;
