@@ -39,7 +39,7 @@ const currentSlot = `
   SELECT a.center_id,a.work_date,a.shift_template_id,a.staff_member_id,
     t.start_local_time,t.end_local_time
   FROM workforce_shift_assignments a
-  JOIN workforce_shift_templates t ON t.id=a.shift_template_id
+  JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
   JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
   JOIN centers c ON c.id=a.center_id AND c.status='active'
   WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?
@@ -66,13 +66,23 @@ export class ReceptionReadyReceiptStore {
     private readonly bucketIdentity: string | null) {}
 
   /** Only after the separate read permission and current own slot resolution. */
-  async readAdmitted(slot: ReceptionScheduledSlot): Promise<ReceptionReadyRow|null> {
+  async readAdmitted(slot: ReceptionScheduledSlot,assignmentId:string,staffId:string): Promise<ReceptionReadyRow|null> {
     const {centerId,workDate,shiftTemplateId}=slot.key;
     const row=await this.db.prepare(`
       SELECT receipt_id,center_id,work_date,shift_template_id,opened_by_staff_id,
         opened_at,start_local_time,end_local_time,first_photo_receipt_id,first_photo_asset_id
-      FROM workforce_reception_ready_receipts WHERE center_id=? AND work_date=? AND shift_template_id=?
-    `).bind(centerId,workDate,shiftTemplateId).first<ReceptionReadyRow>();
+      FROM workforce_reception_ready_receipts rr
+      WHERE rr.center_id=? AND rr.work_date=? AND rr.shift_template_id=?
+        AND EXISTS (SELECT 1 FROM workforce_shift_assignments a
+          JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
+          JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
+          JOIN centers c ON c.id=a.center_id AND c.status='active'
+          JOIN workforce_shift_role_assignments r ON r.shift_assignment_id=a.id AND r.status='ACTIVE'
+          WHERE a.id=? AND a.staff_member_id=? AND a.status='ACTIVE' AND a.center_id=rr.center_id
+            AND a.work_date=rr.work_date AND a.shift_template_id=rr.shift_template_id
+            AND r.role_type='FRONT_DESK' AND r.target_type='CENTER' AND r.target_id=a.center_id
+            AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=a.center_id)))
+    `).bind(centerId,workDate,shiftTemplateId,assignmentId,staffId).first<ReceptionReadyRow>();
     return row?Object.freeze(row):null;
   }
 

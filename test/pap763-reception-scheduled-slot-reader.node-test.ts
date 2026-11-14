@@ -38,7 +38,7 @@ function assignment(n: number, staffMemberId = staff, centerId = center,
 function fixture() {
   const sql = new DatabaseSync(":memory:");
   sql.exec(`
-    CREATE TABLE workforce_shift_templates(id TEXT,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT);
+    CREATE TABLE workforce_shift_templates(id TEXT,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT,status TEXT DEFAULT 'ACTIVE');
     CREATE TABLE workforce_shift_assignments(id TEXT,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT);
     CREATE TABLE workforce_staff_members(id TEXT,status TEXT);
     CREATE TABLE access_users(id TEXT,staff_member_id TEXT,status TEXT);
@@ -55,8 +55,8 @@ function fixture() {
   for (const s of [staff,coworker]) insert("INSERT INTO workforce_staff_members VALUES(?,'active')",[s]);
   insert("INSERT INTO access_users VALUES(?,?,'active')",[user,staff]);
   insert("INSERT INTO access_users VALUES(?,?,'active')",[coworkerUser,coworker]);
-  insert("INSERT INTO workforce_shift_templates VALUES(?,'GLOBAL',NULL,'08:00','12:00')",[template]);
-  insert("INSERT INTO workforce_shift_templates VALUES(?,'CENTER',?,'13:00','17:00')",[nextTemplate,center]);
+  insert("INSERT INTO workforce_shift_templates(id,scope_type,center_id,start_local_time,end_local_time) VALUES(?,'GLOBAL',NULL,'08:00','12:00')",[template]);
+  insert("INSERT INTO workforce_shift_templates(id,scope_type,center_id,start_local_time,end_local_time) VALUES(?,'CENTER',?,'13:00','17:00')",[nextTemplate,center]);
   for (const a of rows) {
     insert("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",
       [a.id,a.staffMemberId,a.centerId,a.workDate,a.shiftTemplateId]);

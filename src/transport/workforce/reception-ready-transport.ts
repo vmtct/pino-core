@@ -11,7 +11,7 @@ import type { WorkforceShiftOperationsService } from "../../modules/workforce/ap
 import type { OpeningPhotoUpload } from "../../modules/delivery/application/private-opening-photo-producer";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
-import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
+import { createCanonicalId,isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 
 function invalid(message:string):never {
   throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});
@@ -68,10 +68,21 @@ export async function dispatchReceptionReady(
   const store=new ReceptionReadyReceiptStore(env.DB,env.MEMBER_MEDIA??null,env.MEMBER_MEDIA_BUCKET_IDENTITY??null);
   if(method==="GET"){
     await authorize(principal,centerId,"workforce.reception.ready.view_self");
-    const slot=await reader.readOwnFrontDeskSlot(principal,centerId,workDate,shiftTemplateId);
-    if(!slot) denied();
-    const receipt=await store.readAdmitted(slot);
-    return {data:{state:receipt?"READY":"NOT_READY",receipt}};
+    const resolved=await reader.resolveOwnFrontDeskAssignment(principal,centerId,workDate,shiftTemplateId);
+    const staffId=principal.staffMemberId;
+    if(!resolved||!staffId) denied();
+    const receipt=await store.readAdmitted(resolved.slot,resolved.assignmentId,staffId);
+    let canConfirm=false;
+    if(!receipt && env.MEMBER_MEDIA && env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()){
+      try{
+        await authorize(principal,centerId,"workforce.reception.ready.confirm_self");
+        canConfirm=await store.canPersistAdmitted({slot:resolved.slot,assignmentId:resolved.assignmentId,staffId,
+          receiptId:createCanonicalId(),confirmedAt:new Date().toISOString()});
+      }catch(error){
+        if(!(error instanceof DomainError) || error.httpStatus!==403)throw error;
+      }
+    }
+    return {data:{state:receipt?"READY":"NOT_READY",receipt,canConfirm}};
   }
   // Authorize before decoding untrusted media. Command rechecks before and after I/O.
   await authorize(principal,centerId,"workforce.reception.ready.confirm_self");

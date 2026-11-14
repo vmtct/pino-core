@@ -86,7 +86,7 @@ export class ReceptionScheduledSlotReader {
       SELECT a.id assignment_id,a.center_id,a.work_date,a.shift_template_id,
         t.scope_type,t.start_local_time,t.end_local_time
       FROM workforce_shift_assignments a
-      JOIN workforce_shift_templates t ON t.id=a.shift_template_id
+      JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
       JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
       JOIN centers c ON c.id=a.center_id AND c.status='active'
       WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?
