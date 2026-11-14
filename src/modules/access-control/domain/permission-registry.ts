@@ -105,6 +105,8 @@ export const PERMISSION_REGISTRY = [
   permission("delivery.class_opening.view_self", "delivery", "View own class opening", "Read verified opening and evidence for an assigned own class occurrence.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.confirm_self", "delivery", "Confirm own class opening", "Commit one assigned class opening with private initial photo.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.append_self", "delivery", "Append own class opening photo", "Append a private correction round to an existing assigned class opening.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("delivery.opening_evidence.view", "delivery", "View opening evidence", "Read verified opening evidence within authorized Center.", "read", "BO", CENTER_SCOPES),
+  permission("delivery.opening_evidence.review", "delivery", "Review opening evidence", "Approve or reject latest pending evidence in authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("staff.schedule.view_self", "staff", "View own schedule", "View the authenticated staff member's current compatibility schedule.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.view_self", "staff", "View own profile", "View the authenticated staff member's operational profile.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.update_self", "staff", "Update own profile", "Update allowed fields on the authenticated staff member's operational profile.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),

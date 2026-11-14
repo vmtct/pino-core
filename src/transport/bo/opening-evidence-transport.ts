@@ -1,0 +1,95 @@
+import type {AccessService} from "../../modules/access-control/application/access-service";
+import type {AccessPrincipal} from "../../modules/access-control/domain/types";
+import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
+import {OpeningEvidenceReadService,type OpeningEvidenceList} from "../../modules/delivery/application/opening-evidence-read-service";
+import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
+import {readVerifiedOpeningPhoto} from "../../modules/delivery/application/read-verified-opening-photo";
+import {DomainError} from "../../platform/errors/domain-error";
+import {ErrorCode} from "../../platform/errors/error-codes";
+import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
+import {validateIsoDate} from "../../modules/operating-cycle/domain/operating-cycle";
+import type {BoAccessRequest} from "./bo-transport";
+const view="delivery.opening_evidence.view",review="delivery.opening_evidence.review";
+function bad():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid opening evidence request",category:"validation",httpStatus:400});}
+function deny():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Opening evidence review denied",category:"forbidden",httpStatus:403});}
+function missing():never{throw new DomainError({code:ErrorCode.NotFound,message:"Opening evidence unavailable",category:"not_found",httpStatus:404});}
+function conflict():never{throw new DomainError({code:ErrorCode.Conflict,message:"EVIDENCE_VERSION_OR_REVIEW_CONFLICT",category:"conflict",httpStatus:409});}
+const id=(x:unknown)=>{if(typeof x!=="string"||!isCanonicalId(x))bad();return x;};
+const ok=(data:unknown)=>({status:200,body:{data}});
+export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,principal:AccessPrincipal,req:BoAccessRequest){
+ const url=new URL(req.path.replace(/^\/+/,""),"https://internal.invalid/");
+ const parts=url.pathname.replace(/^\/+|\/+$/g,"").split("/");
+ if(parts[0]!=="opening-evidence")return null;
+ const method=req.method.toUpperCase();
+ const list=parts.length===1&&method==="GET", detail=parts.length===3&&method==="GET",
+   photo=parts.length===5&&parts[3]==="photo"&&method==="GET", decide=parts.length===4&&parts[3]==="review"&&method==="POST";
+ if(!list&&!detail&&!photo&&!decide)missing();
+ const centerId=parseCanonicalId<"center">(id(req.resource?.centerId));
+ const input=url.searchParams;
+ const allowed=list?["offset","limit","status","subjectType","search","startDate","endDate"]:[];
+ for(const k of input.keys())if(!allowed.includes(k)||input.getAll(k).length!==1)bad();
+ if(!decide&&req.body!==undefined)bad();
+ const authorize=async(permission:string)=>{
+   const current=await access.validatePrincipal(principal);
+   await access.authorizeSurface(current,"BO",{centerId});
+   await access.authorize(current,permission,{centerId});
+   if(!await env.DB.prepare("SELECT 1 present FROM centers WHERE id=? AND status='active'").bind(centerId).first())missing();
+   return current;
+ };
+ const reviewer=async()=>{
+   const current=await authorize(review);
+   if(!current.staffMemberId)deny();
+   const proof=await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(current.staffMemberId);
+   if(!proof?.active||proof.staffMemberId!==current.staffMemberId)deny();
+   return current.staffMemberId;
+ };
+ await authorize(view);
+ const reads=new OpeningEvidenceReadService(env.DB);
+ const bucket=env.MEMBER_MEDIA??null,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY??null;
+ const events=new OpeningEvidenceEventStore(env.DB,bucket,identity);
+ if(list||detail){
+   let reviewerId:string|null=null;
+   try{reviewerId=await reviewer();}catch(e){if(!(e instanceof DomainError&&e.httpStatus===403))throw e;}
+   if(list){
+     const numeric=(k:string,d:number)=>{const val=input.get(k);if(val===null)return d;if(!/^\d+$/.test(val))bad();return Number(val);};
+     const status=input.get("status"),subjectType=input.get("subjectType"),search=input.get("search"),
+       start=input.get("startDate"),end=input.get("endDate");
+     if(status!==null&&status!=="PENDING"&&status!=="APPROVED"&&status!=="REJECTED")bad();
+     if(subjectType!==null&&subjectType!=="CLASS"&&subjectType!=="RECEPTION")bad();
+     if(start)validateIsoDate(start,"startDate");if(end)validateIsoDate(end,"endDate");if(start&&end&&start>end)bad();
+     const offset=numeric("offset",0),limit=numeric("limit",25);
+     if(!Number.isSafeInteger(offset)||offset>100000||!Number.isSafeInteger(limit)||limit<1||limit>50||(search?.length??0)>120)bad();
+     const query:OpeningEvidenceList={centerId,offset,limit,...(status?{status}:{}),...(subjectType?{subjectType}:{}),
+       ...(search?{search}:{}),...(start?{startDate:start}:{}),...(end?{endDate:end}:{})};
+     return ok(await reads.list(query,reviewerId));
+   }
+   if(parts[1]!=="CLASS"&&parts[1]!=="RECEPTION")bad();
+   const result=await reads.detail({subjectType:parts[1],openingReceiptId:id(parts[2]),centerId},reviewerId);
+   if(!result)missing();return ok(result);
+ }
+ if(parts[1]!=="CLASS"&&parts[1]!=="RECEPTION")bad();
+ const scope:EvidenceScope={subjectType:parts[1],openingReceiptId:id(parts[2]),centerId};
+ if(photo){
+   const record=await events.photoRecordForAuthorizedCenter(scope,id(parts[4]));
+   if(!record)missing();
+   const bytes=await readVerifiedOpeningPhoto(record,bucket,identity);if(!bytes)missing();
+   await authorize(view);
+   const raw=new Uint8Array(bytes.bytes);let binary="";
+   for(let i=0;i<raw.length;i+=8192)binary+=String.fromCharCode(...raw.subarray(i,i+8192));
+   return ok({mimeType:bytes.mimeType,base64:btoa(binary)});
+ }
+ const staffId=await reviewer();
+ if(!req.body||typeof req.body!=="object"||Array.isArray(req.body))bad();
+ const body=req.body as Record<string,unknown>;
+ if(Object.keys(body).some(k=>!["expectedVersion","roundId","verdict","reason","requestKey"].includes(k)))bad();
+ const {expectedVersion,verdict,reason}=body;
+ if(typeof expectedVersion!=="number"||!Number.isSafeInteger(expectedVersion)||expectedVersion<1||
+   (verdict!=="APPROVED"&&verdict!=="REJECTED")||(reason!==undefined&&typeof reason!=="string")||
+   (typeof reason==="string"&&reason.trim().length>1000)||(verdict==="REJECTED"&&(typeof reason!=="string"||reason.trim().length<8)))bad();
+ try{
+   const saved=await events.reviewAdmitted(scope,{staffId,effectiveCenterId:centerId},{expectedVersion,roundId:id(body.roundId),
+     requestKey:id(body.requestKey),verdict,...(typeof reason==="string"?{reason}:{}),occurredAt:new Date().toISOString()});
+   if(!saved)conflict();
+   return ok({outcome:saved.outcome,event:{version:saved.event.version,round_id:saved.event.round_id,verdict:saved.event.verdict}});
+ }catch(e){if(e instanceof Error&&(e.message==="EVIDENCE_IDEMPOTENCY_CONFLICT"||e.message==="EVIDENCE_VERSION_CONFLICT"))conflict();throw e;}
+}

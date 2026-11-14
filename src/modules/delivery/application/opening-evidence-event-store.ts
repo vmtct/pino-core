@@ -59,7 +59,14 @@ export class OpeningEvidenceEventStore {
       row.mime_type===content.mimeType&&row.byte_size===content.byteSize);
   }
   async photoRecordAdmitted(scope:EvidenceScope,actor:AdmittedActor,assetId:string):Promise<OpeningPhotoStorageRecord|null>{
-    const args=this.args(scope,actor);
+    this.args(scope,actor);
+    return this.photoRecordForAuthorizedCenter(scope,assetId);
+  }
+  /** Internal BO read after actual selected-Center permission admission; no
+   * invented Staff ID for a Founder with no Staff linkage. */
+  async photoRecordForAuthorizedCenter(scope:EvidenceScope,assetId:string):Promise<OpeningPhotoStorageRecord|null>{
+    if(!["CLASS","RECEPTION"].includes(scope.subjectType)||![scope.centerId,scope.openingReceiptId].every(isCanonicalId))return null;
+    const args=[scope.subjectType,scope.openingReceiptId,scope.centerId];
     if(!isCanonicalId(assetId))return null;
     const row=await this.db.prepare("SELECT * FROM delivery_opening_evidence_timeline WHERE "+scopeSql+
       " AND kind='SUBMISSION' AND private_asset_id=?").bind(...args,assetId).first<EventRow>();

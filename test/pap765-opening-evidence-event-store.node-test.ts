@@ -1,3 +1,4 @@
+import {OpeningEvidenceReadService} from "../src/modules/delivery/application/opening-evidence-read-service";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -85,7 +86,7 @@ function fixture(){
   function upload(scope:EvidenceScope,n:number,who=staff,submittedAt=later){
     const p=photo(scope,n,who,submittedAt);objects.set(p.objectKey,p);return p;
   }
-  return {sql,store,upload,run,bucket,puts:()=>putCount};
+  return {sql,db,store,upload,run,bucket,puts:()=>putCount};
 }
 void test("PAP-765 class append, reject, correction, approve and immutable history with exact stale replay",async()=>{
   const {sql,store,upload}=fixture();
@@ -181,5 +182,35 @@ void test("PAP-765 loss of append admission during upload leaves no ledger mutat
       photo:{mimeType:"image/jpeg",bytes:Uint8Array.of(255,216,255,224)}}),/REVOKED/);
     assert.equal(puts(),1);
     assert.deepEqual(await store.historyAdmitted(cls,submitter),[]);
+  }finally{sql.close();}
+});
+
+void test("PAP-765 BO projection unifies committed subjects, filters Center, latest status and self review",async()=>{
+  const {sql,db,store,upload,run}=fixture();
+  try{
+    sql.exec("ALTER TABLE running_classes ADD COLUMN center_id TEXT; ALTER TABLE running_classes ADD COLUMN operational_name TEXT; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT; ALTER TABLE workforce_staff_members ADD COLUMN status TEXT; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT;");
+    run("UPDATE running_classes SET center_id=?, operational_name='Art class'",center);
+    run("UPDATE workforce_shift_templates SET display_label='Morning'");
+    run("UPDATE workforce_staff_members SET status='active',display_label='Unverified alias'");
+    sql.exec("CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT); CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
+    const reads=new OpeningEvidenceReadService(db);
+    const filter={centerId:center,offset:0,limit:25};
+    assert.equal((await reads.list(filter,reviewer)).total,1);
+    const first=await store.appendAdmitted(cls,submitter,{expectedVersion:0,requestKey:id(60),occurredAt:later,photo:upload(cls,61)});
+    assert.ok(first);
+    const all=await reads.list(filter,reviewer);
+    assert.equal(all.total,2);
+    assert.ok(all.rows.every(r=>r.canReview&&r.submittedByLegalFullName===null&&r.status==="PENDING"));
+    assert.ok((await reads.list(filter,staff)).rows.every(r=>!r.canReview));
+    assert.equal((await reads.list({...filter,centerId:other},reviewer)).total,0);
+    assert.equal((await reads.list({...filter,search:"Art",subjectType:"CLASS"},reviewer)).total,1);
+    assert.equal(await reads.detail({...cls,centerId:other},reviewer),null);
+    const detail=await reads.detail(cls,reviewer);
+    assert.equal(detail?.history.length,1);
+    assert.equal(detail?.row.latestRoundId,first.event.round_id);
+    assert.ok(await store.reviewAdmitted(cls,manager,{expectedVersion:1,requestKey:id(62),occurredAt:decisionAt,roundId:first.event.round_id,verdict:"REJECTED",reason:"Ảnh chưa đủ sáng"}));
+    assert.equal((await reads.list({...filter,status:"REJECTED"},reviewer)).total,1);
+    const after=await reads.detail(cls,reviewer);
+    assert.equal(after?.row.status,"REJECTED");assert.equal(after?.row.canReview,false);assert.equal(after?.history.length,2);
   }finally{sql.close();}
 });
