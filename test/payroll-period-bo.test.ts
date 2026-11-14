@@ -80,6 +80,10 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     expect((await call(reader,"GET",route+"?centerId="+centerId)).status).toBe(200);
     const page=data<{total:number;data:Array<{id:string}>}>(await call(founder,"GET",route+"?centerId="+centerId));
     expect(page.total).toBe(1);expect(page.data[0]?.id).toBe(initialId);
+    expect(page).toMatchObject({centerId,canCreate:true});
+    expect(page.data[0]).toMatchObject({canEdit:true});
+    expect(data(await call(reader,"GET",route+"?centerId="+centerId))).toMatchObject({centerId,canCreate:false});
+    expect(data(await call(reader,"GET",route+"/"+initialId+"?centerId="+centerId))).toMatchObject({canEdit:false});
     expect(page.data[0]).toMatchObject({createdBy:null,updatedBy:null,updatedAt:null});
     expect(data(await call(reader,"GET",route+"/"+initialId+"?centerId="+centerId))).toMatchObject({createdBy:null,updatedBy:null,updatedAt:null});
     const audit=await db.prepare("SELECT count(*) total FROM audit_events WHERE subject_id=? AND action='PAYROLL_PERIOD_CREATED'")

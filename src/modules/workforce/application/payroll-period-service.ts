@@ -24,8 +24,8 @@ export interface PayPeriod {
   status: "ACTIVE" | "ARCHIVED"; version: number;
   dateLocked: boolean; createdAt: string; updatedAt: string | null;
 }
-export type BoPayPeriodRead=PayPeriod & {createdBy:string|null;updatedBy:string|null};
-export interface PayrollPeriodPage { data: BoPayPeriodRead[]; total: number; nextOffset: number | null }
+export type BoPayPeriodRead=PayPeriod & {createdBy:string|null;updatedBy:string|null;canEdit:boolean};
+export interface PayrollPeriodPage { data: BoPayPeriodRead[]; total: number; nextOffset: number | null; centerId:CenterId; canCreate:boolean }
 
 const selectFields = "p.id,p.center_id,p.name,p.start_date,p.end_date,p.status,p.version," +
   "p.created_at,p.updated_at,p.created_by_user_id,p.updated_by_user_id,EXISTS(SELECT 1 FROM payroll_period_date_locks l WHERE l.period_id=p.id) date_locked";
@@ -48,7 +48,8 @@ export class PayrollPeriodService {
         .bind(centerId).first<{total:number}>(),
     ]);
     const total=count?.total??0;
-    return {data:await this.enrichRead(rows.results),total,nextOffset:offset+limit<total?offset+limit:null};
+    const canCreate=await this.canManage(principal,centerId);
+    return {data:await this.enrichRead(rows.results,canCreate),total,nextOffset:offset+limit<total?offset+limit:null,centerId,canCreate};
   }
   /** PAP-1959: enrich the external authorized GET, not internal settlement or command reads. */
   async getForBoRead(principal:AccessPrincipal,centerId:CenterId,id:PeriodId):Promise<BoPayPeriodRead> {
@@ -56,12 +57,12 @@ export class PayrollPeriodService {
     const row=await this.db.prepare("SELECT "+selectFields+
       " FROM payroll_periods p WHERE p.center_id=? AND p.id=?").bind(centerId,id).first<Row>();
     if(!row) notFound();
-    return (await this.enrichRead([row]))[0]!;
+    return (await this.enrichRead([row],await this.canManage(principal,centerId)))[0]!;
   }
-  private async enrichRead(rows:readonly Row[]):Promise<BoPayPeriodRead[]> {
+  private async enrichRead(rows:readonly Row[],canManage:boolean):Promise<BoPayPeriodRead[]> {
     const {actors}=await resolvePayrollVerifiedNames(this.db,[],rows.flatMap(row=>[row.created_by_user_id,...(row.updated_by_user_id?[row.updated_by_user_id]:[])]));
     return rows.map(row=>({...project(row),createdBy:actors.get(row.created_by_user_id)??null,
-      updatedBy:row.updated_by_user_id?actors.get(row.updated_by_user_id)??null:null}));
+      updatedBy:row.updated_by_user_id?actors.get(row.updated_by_user_id)??null:null,canEdit:canManage&&row.status==="ACTIVE"&&!row.date_locked}));
   }
   async get(principal:AccessPrincipal,centerId:CenterId,id:PeriodId):Promise<PayPeriod> {
     await this.authorize(principal,centerId,false);
@@ -138,6 +139,18 @@ export class PayrollPeriodService {
     await this.access.authorizeSurface(principal,"BO",scope);
     await this.access.authorize(principal,"payroll.period.view",scope);
     if(mutate) await this.access.authorize(principal,"payroll.period.manage",scope);
+  }
+  /** PAP-1956: exact selected-Center authorization, never a browser role hint.
+   * Only an explicit permission denial is converted to false; all other errors propagate. */
+  private async canManage(principal:AccessPrincipal,centerId:CenterId):Promise<boolean> {
+    try { await this.authorize(principal,centerId,true); }
+    catch(cause) {
+      if(cause instanceof DomainError&&cause.code===ErrorCode.AccessPermissionDenied&&cause.httpStatus===403)return false;
+      throw cause;
+    }
+    const active=await this.db.prepare("SELECT 1 AS active FROM centers WHERE id=? AND status='active'")
+      .bind(centerId).first<{active:number}>();
+    return active?.active===1;
   }
   private async requireActiveCenter(centerId:CenterId) {
     const center=await this.db.prepare("SELECT display_name FROM centers WHERE id=? AND status='active'")
