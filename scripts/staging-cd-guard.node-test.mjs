@@ -1250,3 +1250,21 @@ test("PAP-1815 does not admit any arbitrary destructive 0179 successor",()=>{
     assert.throws(()=>run(sources,[...tv0177Ledger,tv0178Name]),/requires explicit migration admission/);
   }
 });
+
+const ready0180Name="0180_workforce_reception_ready_receipts.sql";
+const ready0179Name="0179_student_profile_gender.sql";
+const ready0180Sql=readFileSync(new URL("../migrations/"+ready0180Name,import.meta.url),"utf8");
+const ready0179Sql=readFileSync(new URL("../migrations/"+ready0179Name,import.meta.url),"utf8");
+const ready0179Ledger=[...tv0177Ledger,tv0178Name,ready0179Name];
+const ready0180Sources={...tv0178Sources,[ready0179Name]:ready0179Sql,[ready0180Name]:ready0180Sql};
+test("PAP-1982 exact MIG-0180 and applied exact MIG-0179 predecessor",()=>{
+  assert.equal(createHash("sha256").update(ready0180Sql).digest("hex"),"513a3989c228dbccb444785fadf4459547f8749acd3a0521488e858797b13a6a");
+  assert.deepEqual(run(ready0180Sources,ready0179Ledger).pending,[ready0180Name]);
+  assert.equal(run(ready0180Sources,[...ready0179Ledger,ready0180Name],"after").result,"PASS");
+  assert.throws(()=>run(ready0180Sources,ready0179Ledger.slice(0,-1)),/requires exact PAP-1982 0180 admission/);
+  assert.throws(()=>run({...ready0180Sources,[ready0179Name]:ready0179Sql+" -- drift"},ready0179Ledger),/requires exact PAP-1982 0180 admission/);
+  for(const bad of [ready0180Sql+" -- drift","CREATE TABLE fake_ready(id TEXT PRIMARY KEY);"])
+    assert.throws(()=>run({...ready0180Sources,[ready0180Name]:bad},ready0179Ledger),/requires exact PAP-1982 0180 admission/);
+  const renamed={...tv0178Sources,[ready0179Name]:ready0179Sql,"0180_rogue.sql":ready0180Sql};
+  assert.throws(()=>run(renamed,ready0179Ledger),/requires explicit migration admission/);
+});

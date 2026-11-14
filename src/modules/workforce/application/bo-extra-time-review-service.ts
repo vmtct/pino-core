@@ -9,6 +9,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { WorkforceDailySalaryResolver } from "./daily-salary-resolver";
+import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 
 export type ExtraTimeDecisionType = "APPROVED" | "REJECTED";
 export interface ExtraTimeReviewInput {
@@ -18,7 +19,7 @@ export interface ExtraTimeReviewInput {
 interface RequestRow {
   id:string;center_id:string;staff_member_id:string;assignment_id:string;work_date:string;
   requested_start_at:string;requested_end_at:string;reason:string;status:"PENDING"|"WITHDRAWN";
-  created_at:string;
+  created_at:string;created_by_user_id:string;
 }
 interface DecisionRow {
   id:string;request_id:string;center_id:string;staff_member_id:string;work_date:string;
@@ -39,7 +40,11 @@ export interface ExtraTimeDecision {
   rateVersion:number|null;amountMinor:number|null;sourceFingerprint:string|null;
   reason:string;reviewerId:string;reviewedAt:string;
 }
-export interface ExtraTimeReviewPage {data:ExtraTimeReviewRow[];total:number;nextOffset:number|null}
+export type BoExtraTimeReadRow=Omit<ExtraTimeReviewRow,"decision"> & {
+  staffLegalFullName:string|null;createdAt:string;createdBy:string|null;submittedBy:string|null;
+  updatedAt:null;updatedBy:null;decision:(ExtraTimeDecision & {reviewerLegalFullName:string|null})|null;
+};
+export interface ExtraTimeReviewPage {data:BoExtraTimeReadRow[];total:number;nextOffset:number|null}
 const MAX_AMOUNT=1_000_000_000_000;
 export class BoExtraTimeReviewService {
   constructor(private readonly db:D1Database,
@@ -68,19 +73,30 @@ export class BoExtraTimeReviewService {
         .bind(...params,limit,offset).all<RequestRow & DecisionJoined>(),
       this.db.prepare("SELECT count(*) total"+base).bind(...params).first<{total:number}>(),
     ]);
-    const data=rows.results.map(projectJoined);
+    const data=await this.enrichBoRead(rows.results);
     await this.auditRead(context,principal,centerId,data.length);
     const total=count?.total??0;
     return {data,total,nextOffset:offset+limit<total?offset+limit:null};
   }
 
   async get(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,requestId:string)
-  :Promise<ExtraTimeReviewRow>{
+  :Promise<BoExtraTimeReadRow>{
     await this.authorize(principal,centerId,false);
-    const row=await this.row(centerId,requestId);
+    const row=await this.rawRow(centerId,requestId);
     if(!row)notFound();
     await this.auditRead(context,principal,centerId,1);
-    return row;
+    return (await this.enrichBoRead([row]))[0]!;
+  }
+
+  private async enrichBoRead(rows:readonly (RequestRow&DecisionJoined)[]):Promise<BoExtraTimeReadRow[]>{
+    const names=await resolvePayrollVerifiedNames(this.db,rows.map(row=>row.staff_member_id),
+      rows.flatMap(row=>[row.created_by_user_id,...(row.reviewed_by_user_id?[row.reviewed_by_user_id]:[])]));
+    return rows.map(row=>{
+      const plain=projectJoined(row),createdBy=names.actors.get(row.created_by_user_id)??null;
+      return {...plain,staffLegalFullName:names.staff.get(row.staff_member_id)??null,
+        createdAt:row.created_at,createdBy,submittedBy:createdBy,updatedAt:null,updatedBy:null,
+        decision:plain.decision?{...plain.decision,reviewerLegalFullName:names.actors.get(plain.decision.reviewerId)??null}:null};
+    });
   }
 
   async decide(context:RequestContext,principal:AccessPrincipal,
@@ -178,13 +194,16 @@ export class BoExtraTimeReviewService {
     return updated;
   }
   private async row(centerId:CenterId,requestId:string):Promise<ExtraTimeReviewRow|null>{
-    const row=await this.db.prepare(
+    const row=await this.rawRow(centerId,requestId);
+    return row?projectJoined(row):null;
+  }
+  private async rawRow(centerId:CenterId,requestId:string):Promise<(RequestRow&DecisionJoined)|null>{
+    return this.db.prepare(
       "SELECT r.*,d.id decision_id,d.decision,d.approved_start_at,d.approved_end_at,"+
       "d.approved_minutes,d.hourly_rate_minor,d.rate_entry_id,d.rate_version,d.amount_minor,"+
       "d.source_fingerprint,d.reason decision_reason,d.reviewed_by_user_id,d.reviewed_at "+
       "FROM payroll_extra_time_requests r LEFT JOIN payroll_extra_time_decisions d ON d.request_id=r.id "+
       "WHERE r.id=? AND r.center_id=?").bind(requestId,centerId).first<RequestRow & DecisionJoined>();
-    return row?projectJoined(row):null;
   }
   private async authorize(principal:AccessPrincipal,centerId:CenterId,write:boolean){
     await this.access.authorizeSurface(principal,"BO",{centerId});
