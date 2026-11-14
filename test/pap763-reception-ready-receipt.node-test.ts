@@ -17,34 +17,34 @@ function input(n=11,c=center,date=day,t=template,s=staff,receipt=21):ReceptionRe
     slot:{kind:"WFM_SCHEDULED_RECEPTION_SLOT",key:{centerId:c,workDate:date,shiftTemplateId:t},
       templateScope:"GLOBAL",startLocalTime:"08:00",endLocalTime:"12:00",
       readyState:"NOT_READ",readyWriteAuthorization:"NOT_EVALUATED"},
-    assignmentId:id<"shift_assignment">(n),staffId:s,receiptId:id<"receipt">(receipt),confirmedAt:at,
+    assignmentId:id<"shift_assignment">(n),staffId:s,receiptId:id<"receipt">(receipt),confirmedAt:date+"T01:00:00.000Z",
   };
 }
 function fixture() {
   const sql=new DatabaseSync(":memory:");
   sql.exec(`
     CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT);
-    CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT);
+    CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT,coverage_mode TEXT,effective_start_local TEXT,effective_end_local TEXT);
     CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT);
-    CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT,time_zone TEXT);
     CREATE TABLE workforce_shift_role_assignments(shift_assignment_id TEXT,status TEXT,role_type TEXT,target_type TEXT,target_id TEXT);
 
   `);
   sql.exec("PRAGMA foreign_keys=ON");
   sql.exec(readFileSync(new URL("./fixtures/pap763-ready-receipt-schema.sql",import.meta.url),"utf8"));
   const run=(s:string,...args:SQLInputValue[])=>sql.prepare(s).run(...args);
-  for(const c of [center,other]) run("INSERT INTO centers VALUES(?,'active')",c);
+  for(const c of [center,other]) run("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')",c);
   for(const s of [staff,coworker]) run("INSERT INTO workforce_staff_members VALUES(?,'active')",s);
   for(const t of [template,second]) run("INSERT INTO workforce_shift_templates VALUES(?,'GLOBAL',NULL,'08:00','12:00')",t);
   for(const a of [input(),input(12,center,day,template,coworker),input(13,other),
     input(14,center,"2026-11-15"),input(15,center,day,second)]) {
     const k=a.slot.key;
-    run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",a.assignmentId,a.staffId,k.centerId,k.workDate,k.shiftTemplateId);
+    run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE','FULL_SHIFT',?,?)",a.assignmentId,a.staffId,k.centerId,k.workDate,k.shiftTemplateId,k.workDate+"T08:00",k.workDate+"T12:00");
     run("INSERT INTO workforce_shift_role_assignments VALUES(?,'ACTIVE','FRONT_DESK','CENTER',?)",a.assignmentId,k.centerId);
   }
   type Statement={statement:string,args:SQLInputValue[]};
   const db={
-    prepare(statement:string){return {bind(...args:SQLInputValue[]){return {statement,args};}};},
+    prepare(statement:string){return {bind(...args:SQLInputValue[]){return {statement,args,first:()=>Promise.resolve(sql.prepare(statement).get(...args)??null)};}};},
     batch(stmts:Statement[]){
       sql.exec("BEGIN IMMEDIATE");
       try{
@@ -153,5 +153,29 @@ void test("PAP-1982 rehearsal SQL preserves first receipt and prevents orphan or
     assert.throws(()=>append(center,second,staff,day,at,"12:00","08:00"),/CHECK/);
     assert.equal(count(),1);
     assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{sql.close();}
+});
+void test("PAP-763 approved shift window is Center-local, start inclusive and end exclusive",async()=>{
+  const {sql,store,count}=fixture();
+  try{
+    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T00:59:59.999Z"}),null);
+    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T05:00:00.000Z"}),null);
+    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-13T01:00:00.000Z"}),null);
+    assert.equal(count(),0);
+    assert.equal((await store.persistAdmitted(input()))?.outcome,"CREATED");
+    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T05:00:00.000Z"}),null);
+  }finally{sql.close();}
+});
+void test("PAP-763 actual staff coverage and Center time zone are required",async()=>{
+  const {sql,store,run,count}=fixture();
+  try{
+    run("UPDATE workforce_shift_assignments SET coverage_mode='CUSTOM_RANGE',effective_start_local=?,effective_end_local=? WHERE id=?",day+"T09:00",day+"T10:00",input().assignmentId);
+    assert.equal(await store.persistAdmitted(input()),null);
+    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T03:00:00.000Z"}),null);
+    run("UPDATE centers SET time_zone='Invalid/Zone' WHERE id=?",center);
+    assert.equal(await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T02:00:00.000Z"}),null);
+    run("UPDATE centers SET time_zone='Asia/Ho_Chi_Minh' WHERE id=?",center);
+    assert.equal((await store.persistAdmitted({...input(),confirmedAt:"2026-11-14T02:00:00.000Z"}))?.outcome,"CREATED");
+    assert.equal(count(),1);
   }finally{sql.close();}
 });

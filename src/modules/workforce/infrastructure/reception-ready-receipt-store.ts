@@ -2,7 +2,7 @@
  * PAP-763 · Reception Operational Ready / Epic PAP-759 · Class Opening Evidence.
  * Internal persistence primitive; NOT an API, authorization service or migration.
  * A future Core command must independently authorize READY (not schedule read),
- * validate Access principal, Center-local time policy and required private media.
+ * validate Access principal and required private media. Time eligibility is rechecked here.
  * The store atomically rechecks Workforce facts; it never grants those rights.
  * No runtime caller until the schema and the write-policy contract are admitted.
  */
@@ -41,6 +41,12 @@ const currentSlot = `
   WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?
     AND a.shift_template_id=? AND a.status='ACTIVE'
     AND t.start_local_time=? AND t.end_local_time=? AND t.scope_type=?
+    AND c.time_zone=?
+    AND ? >= a.work_date||'T'||t.start_local_time
+    AND ? < a.work_date||'T'||t.end_local_time
+    AND a.coverage_mode IN ('FULL_SHIFT','CUSTOM_RANGE')
+    AND a.effective_start_local IS NOT NULL AND a.effective_end_local IS NOT NULL
+    AND ? >= a.effective_start_local AND ? < a.effective_end_local
     AND ((t.scope_type='GLOBAL' AND t.center_id IS NULL)
       OR (t.scope_type='CENTER' AND t.center_id=a.center_id))
     AND EXISTS (
@@ -69,8 +75,27 @@ export class ReceptionReadyReceiptStore {
       new Date(confirmedAt).toISOString() !== confirmedAt) {
       throw new TypeError("Invalid trusted Reception READY persistence input");
     }
+    // Convert the trusted instant using the authoritative Center time zone; bind
+    // that same zone into the transactional query so a stale zone fails closed.
+    const center = await this.db.prepare(
+      "SELECT time_zone FROM centers WHERE id=? AND status='active'",
+    ).bind(centerId).first<{time_zone:string}>();
+    if (!center?.time_zone) return null;
+    let local: string;
+    try {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: center.time_zone, year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(new Date(confirmedAt));
+      const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === type)?.value ?? "";
+      local = part("year")+"-"+part("month")+"-"+part("day")+"T"+part("hour")+":"+part("minute");
+    } catch {
+      return null;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local) || local.slice(0,10) !== workDate) return null;
     const args = [assignmentId,staffId,centerId,workDate,shiftTemplateId,
-      slot.startLocalTime,slot.endLocalTime,slot.templateScope];
+      slot.startLocalTime,slot.endLocalTime,slot.templateScope,center.time_zone,
+      local,local,local,local];
     // D1 batch is transactional. A stale assignment/role cannot create OR replay.
     // Conflict handling targets ONLY the logical slot constraint; receipt-ID
     // collisions for a different slot must fail rather than be ignored.
