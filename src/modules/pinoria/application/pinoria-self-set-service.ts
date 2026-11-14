@@ -71,8 +71,8 @@ export class PinoriaSelfSetService {
         .bind(input.mode, input.evidence.idempotencyKeyHash).first<Receipt>();
       if (!r) return null;
       if (r.self_id !== input.selfId || r.actor_user_id !== input.actorId || r.request_fingerprint !== input.evidence.requestFingerprint || (input.mode === "STARTER_SET" && r.center_id !== input.centerId)) fail(409, "Idempotency key reused with different actor or request");
-      const result = JSON.parse(r.result_json) as SetCommandResult & { equipMode?: string; starterMembershipRevision?: number; loadoutVersion?: number };
-      if (personal && (result.equipMode !== "PERSONAL_SLOTS" || result.starterMembershipRevision !== personal.expectedMembershipRevision || result.loadoutVersion !== personal.expectedLoadoutVersion + 1)) fail(409, "Starter replay version or mode differs");
+      const result = JSON.parse(r.result_json) as SetCommandResult & { equipMode?: string; starterOrigin?: string; starterMembershipRevision?: number; loadoutVersion?: number };
+      if (personal && (result.equipMode !== "PERSONAL_SLOTS" || result.starterOrigin === "CREATE_AVATAR" || result.starterMembershipRevision !== personal.expectedMembershipRevision || result.loadoutVersion !== personal.expectedLoadoutVersion + 1)) fail(409, "Starter replay version or mode differs");
       if (!personal && result.equipMode === "PERSONAL_SLOTS") fail(409, "Starter replay mode differs");
       return result;
     };

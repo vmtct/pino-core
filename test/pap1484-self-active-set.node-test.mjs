@@ -737,3 +737,39 @@ describe("PAP-1977 personal Starter service admission rehearsal",()=>{
   }finally{db.close();}
  });
 });
+
+describe("PAP-1977 atomic new Avatar with Starter rehearsal",()=>{
+ const forward=readFileSync(new URL("../ops/pap1977-starter-personal-slots-forward-candidate.sql",import.meta.url),"utf8");
+ function fresh(){
+  const f=setup();f.db.exec(forward);
+  f.db.exec("ALTER TABLE pinoria_selfs ADD COLUMN nickname TEXT; ALTER TABLE pinoria_selfs ADD COLUMN created_at TEXT; CREATE UNIQUE INDEX unique_person_self ON pinoria_selfs(person_id); CREATE TABLE persons(id TEXT PRIMARY KEY); CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);");
+  f.db.prepare("INSERT INTO persons VALUES(?)").run(id(42));f.db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").run(id(43));f.db.prepare("INSERT INTO person_student_profile_links VALUES(?,?)").run(id(43),id(42));f.db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(id(43),id(10));
+  return f;
+ }
+ const input={context,actorId:id(1),centerId:id(10),personId:id(42),nickname:"New Avatar",setItemId:id(30),expectedMembershipRevision:1,reason:"Create Starter",evidence:evidence("93")};
+ it("creates Self, ownership, lifetime claim and ready slots in ONE batch and replays",async()=>{
+  const {createSelfWithStarter}=await import("../src/modules/pinoria/application/pinoria-self-create-with-starter.ts");
+  const {db,wrapper,loadout}=fresh();try{
+   const create=(arg=input)=>createSelfWithStarter(wrapper,arg,()=>new Date(now));
+   await assert.rejects(create({...input,centerId:id(99)}),e=>e.httpStatus===404);
+   await assert.rejects(create({...input,expectedMembershipRevision:2}),e=>e.httpStatus===409);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_selfs WHERE person_id=?").get(id(42)).n,0);
+   const result=await create();assert.equal(result.equipMode,"PERSONAL_SLOTS");assert.equal(result.selfVersion,2);assert.equal(result.starterMembers.length,3);assert.equal(result.starterOrigin,"CREATE_AVATAR");
+   const self=db.prepare("SELECT * FROM pinoria_selfs WHERE person_id=?").get(id(42));assert.equal(self.id,result.selfId);assert.equal(self.nickname,"New Avatar");assert.equal(self.version,2);
+   const saved=await loadout.read(result.selfId,id(10));assert.equal(saved.ready,true);assert.equal(saved.slots.HAIR.itemId,id(4));
+   assert.equal(db.prepare("SELECT set_item_id FROM pinoria_self_active_sets WHERE self_id=?").get(result.selfId).set_item_id,null);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims WHERE self_id=?").get(result.selfId).n,1);
+   const after=digest(db);assert.deepEqual(await create(),result);assert.deepEqual(digest(db),after);
+   await assert.rejects(create({...input,evidence:evidence("94")}),e=>e.httpStatus===409);
+  }finally{db.close();}
+ });
+ it("rolls back new Self, grants and audit when final slot insert fails",async()=>{
+  const {createSelfWithStarter}=await import("../src/modules/pinoria/application/pinoria-self-create-with-starter.ts");
+  const {db,wrapper}=fresh();try{
+   const before=digest(db);
+   db.exec("CREATE TRIGGER pap1977_create_slot_failure BEFORE INSERT ON pinoria_self_loadout_slots BEGIN SELECT RAISE(ABORT,'PINORIA_SELF_LOADOUT_INJECTED'); END;");
+   await assert.rejects(createSelfWithStarter(wrapper,input,()=>new Date(now)),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),before);assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,0);
+  }finally{db.close();}
+ });
+});

@@ -6,7 +6,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { SelfSetInput } from "./pinoria-self-set-service";
 import { PinoriaSelfLoadoutService, prepareSelfLoadoutWrite, PINORIA_SELF_LOADOUT_SLOTS, type SelfLoadoutResult, type SaveSelfLoadoutInput } from "./pinoria-self-loadout-service";
-import { assertBaseReady } from "../domain/pinoria-self-loadout-rules";
+import { assertBaseReady, SELF_COMPOSITE_LAYER_ORDER } from "../domain/pinoria-self-loadout-rules";
 
 type GrantEvidence = { itemId: string; revision: number; receiptId: string; eventId: string; auditId: string; keyHash: string; fingerprint: string };
 
@@ -47,7 +47,8 @@ type CatalogMember = NonNullable<SelfLoadoutResult["slots"][keyof SelfLoadoutRes
 function starterConflict(message: string): never { throw new DomainError({ code: ErrorCode.Conflict, category: "conflict", httpStatus: 409, message }); }
 /** PAP-1977: compose the legacy canonical lifetime claim with personal Loadout, not an overlay.
  * Requires forward storage guard admission before exposing as a transport. */
-export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at: string, personal?: PersonalStarterVersion) {
+export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at: string, personal?: PersonalStarterVersion, creatingSelf = false) {
+  if (creatingSelf && !personal) starterConflict("New Avatar requires personal Starter");
   const catalog = await db.prepare("SELECT membership_revision,catalog_json FROM pinoria_starter_set_catalog_snapshots WHERE set_item_id=?")
     .bind(input.setItemId).first<{membership_revision: number; catalog_json: string}>();
   if (!catalog) throw new DomainError({ code: ErrorCode.Conflict, category: "conflict", httpStatus: 409, message: "Published complete Starter Set required" });
@@ -55,7 +56,12 @@ export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at:
   if (personal) {
     if (input.mode !== "STARTER_SET" || !Number.isSafeInteger(personal.expectedMembershipRevision) || personal.expectedMembershipRevision !== catalog.membership_revision || !Number.isSafeInteger(personal.expectedLoadoutVersion) || personal.expectedLoadoutVersion < 0) starterConflict("Stale Starter or Loadout revision");
     if (await db.prepare("SELECT 1 FROM pinoria_self_starter_claims WHERE self_id=?").bind(input.selfId).first()) starterConflict("Starter already claimed");
-    const current = await new PinoriaSelfLoadoutService(db).read(input.selfId, input.centerId);
+    if (creatingSelf && (input.expectedSelfVersion !== 1 || input.expectedVersion !== 0 || personal.expectedLoadoutVersion !== 0 || await db.prepare("SELECT 1 FROM pinoria_selfs WHERE id=?").bind(input.selfId).first())) starterConflict("New Avatar must start at initial revisions");
+    const current: SelfLoadoutResult = creatingSelf ? {
+      selfId: input.selfId, version: 0, ready: false,
+      slots: { HAIR:null, FACE:null, HEADWEAR:null, OUTFIT:null, BACK:null, AURA_BACK:null, AURA_GROUND:null, PATH_MARK:null },
+      renderStack: SELF_COMPOSITE_LAYER_ORDER, updatedAt: null,
+    } : await new PinoriaSelfLoadoutService(db).read(input.selfId, input.centerId);
     if (current.version !== personal.expectedLoadoutVersion) starterConflict("Stale Self Loadout version");
     const members = JSON.parse(catalog.catalog_json) as CatalogMember[];
     const slots = { ...current.slots };
@@ -70,7 +76,7 @@ export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at:
     const loadoutEvidence = await commandReplayEvidence({ method: "POST", path: "pinoria/internal/starter-personal-slots", idempotencyKey: "STARTER_SLOTS:" + input.evidence.idempotencyKeyHash + ":" + input.selfId, body: { fingerprint: input.evidence.requestFingerprint, selfId: input.selfId, setItemId: input.setItemId, membershipRevision: catalog.membership_revision, loadoutVersion: current.version } });
     const next: SelfLoadoutResult = { ...current, version: current.version + 1, slots, ready, updatedAt: at };
     personalWrite = prepareSelfLoadoutWrite(db, { ...input, expectedVersion: current.version, itemIdsBySlot, evidence: loadoutEvidence }, current, next);
-    personalResult = JSON.stringify({ selfId: input.selfId, version: input.expectedVersion + 1, selfVersion: input.expectedSelfVersion + 1, setItemId: null, membershipRevision: null, members: [], equipMode: "PERSONAL_SLOTS", starterSetItemId: input.setItemId, starterMembershipRevision: catalog.membership_revision, loadoutVersion: next.version, loadoutKeyHash: loadoutEvidence.idempotencyKeyHash });
+    personalResult = JSON.stringify({ selfId: input.selfId, version: input.expectedVersion + 1, selfVersion: input.expectedSelfVersion + 1, setItemId: null, membershipRevision: null, members: [], equipMode: "PERSONAL_SLOTS", starterOrigin: creatingSelf ? "CREATE_AVATAR" : "LATE_CLAIM", starterSetItemId: input.setItemId, starterMembershipRevision: catalog.membership_revision, loadoutVersion: next.version, starterMembers: members.map(m => ({itemId:m.itemId,slot:m.slot})), loadoutKeyHash: loadoutEvidence.idempotencyKeyHash });
   }
   const receiptId = createCanonicalId<"pinoria_self_set_receipt">();
   const audit = createAuditEvent(input.context, "PINORIA_SELF_STARTER_SET", "pinoria_self", input.selfId,
