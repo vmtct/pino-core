@@ -1,0 +1,138 @@
+/** PAP-763 / Epic PAP-759: actual store SQL, local SQLite transaction fixture only. */
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync,type SQLInputValue} from "node:sqlite";
+import {parseCanonicalId} from "../src/platform/ids/canonical-id";
+import {ReceptionReadyReceiptStore,type ReceptionReadyPersistenceInput} from "../src/modules/workforce/infrastructure/reception-ready-receipt-store";
+
+const id = <T extends string>(n:number) => parseCanonicalId<T>(
+  `00000000-0000-7000-8000-${String(n).padStart(12,"0")}`);
+const center=id<"center">(1), other=id<"center">(2);
+const template=id<"shift_template">(3), second=id<"shift_template">(4);
+const staff=id<"staff_member">(5), coworker=id<"staff_member">(6);
+const day="2026-11-14", at="2026-11-14T01:00:00.000Z";
+function input(n=11,c=center,date=day,t=template,s=staff,receipt=21):ReceptionReadyPersistenceInput {
+  return {
+    slot:{kind:"WFM_SCHEDULED_RECEPTION_SLOT",key:{centerId:c,workDate:date,shiftTemplateId:t},
+      templateScope:"GLOBAL",startLocalTime:"08:00",endLocalTime:"12:00",
+      readyState:"NOT_READ",readyWriteAuthorization:"NOT_EVALUATED"},
+    assignmentId:id<"shift_assignment">(n),staffId:s,receiptId:id<"receipt">(receipt),confirmedAt:at,
+  };
+}
+function fixture() {
+  const sql=new DatabaseSync(":memory:");
+  sql.exec(`
+    CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT);
+    CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT);
+    CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE workforce_shift_role_assignments(shift_assignment_id TEXT,status TEXT,role_type TEXT,target_type TEXT,target_id TEXT);
+    CREATE TABLE workforce_reception_ready_receipts(
+      receipt_id TEXT PRIMARY KEY NOT NULL,center_id TEXT NOT NULL,work_date TEXT NOT NULL,
+      shift_template_id TEXT NOT NULL,opened_by_staff_id TEXT NOT NULL,opened_at TEXT NOT NULL,
+      start_local_time TEXT NOT NULL,end_local_time TEXT NOT NULL,
+      UNIQUE(center_id,work_date,shift_template_id));
+  `);
+  const run=(s:string,...args:SQLInputValue[])=>sql.prepare(s).run(...args);
+  for(const c of [center,other]) run("INSERT INTO centers VALUES(?,'active')",c);
+  for(const s of [staff,coworker]) run("INSERT INTO workforce_staff_members VALUES(?,'active')",s);
+  for(const t of [template,second]) run("INSERT INTO workforce_shift_templates VALUES(?,'GLOBAL',NULL,'08:00','12:00')",t);
+  for(const a of [input(),input(12,center,day,template,coworker),input(13,other),
+    input(14,center,"2026-11-15"),input(15,center,day,second)]) {
+    const k=a.slot.key;
+    run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE')",a.assignmentId,a.staffId,k.centerId,k.workDate,k.shiftTemplateId);
+    run("INSERT INTO workforce_shift_role_assignments VALUES(?,'ACTIVE','FRONT_DESK','CENTER',?)",a.assignmentId,k.centerId);
+  }
+  type Statement={statement:string,args:SQLInputValue[]};
+  const db={
+    prepare(statement:string){return {bind(...args:SQLInputValue[]){return {statement,args};}};},
+    batch(stmts:Statement[]){
+      sql.exec("BEGIN IMMEDIATE");
+      try{
+        const results=stmts.map(({statement,args})=>{
+          const query=sql.prepare(statement);
+          if(statement.trimStart().startsWith("INSERT")){
+            return {success:true,meta:{changes:Number(query.run(...args).changes)},results:[]};
+          }
+          return {success:true,meta:{changes:0},results:query.all(...args)};
+        });
+        sql.exec("COMMIT");
+        return Promise.resolve(results);
+      }catch(error){sql.exec("ROLLBACK");return Promise.reject(error instanceof Error ? error : new Error(String(error)));}
+    },
+  } as unknown as D1Database;
+  return {sql,run,store:new ReceptionReadyReceiptStore(db),count:()=>sql.prepare(
+    "SELECT COUNT(*) n FROM workforce_reception_ready_receipts").get()?.n};
+}
+
+void test("PAP-763 same operation tuple replays original receipt across co-staff with original actor/time",async()=>{
+  const {sql,store,count}=fixture();
+  try{
+    const first=await store.persistAdmitted(input());
+    assert.equal(first?.outcome,"CREATED");
+    const again=await store.persistAdmitted({...input(12,center,day,template,coworker,22),
+      confirmedAt:"2026-11-14T02:00:00.000Z"});
+    assert.equal(again?.outcome,"REPLAYED");
+    assert.deepEqual(again?.receipt,first?.receipt);
+    assert.equal(first?.receipt.opened_by_staff_id,staff);
+    assert.equal(first?.receipt.opened_at,at);
+    assert.equal(count(),1);
+  }finally{sql.close();}
+});
+void test("PAP-763 reused global template is separate by Center/date and other templates",async()=>{
+  const {sql,store,count}=fixture();
+  try{
+    for(const a of [input(),input(13,other,day,template,staff,22),
+      input(14,center,"2026-11-15",template,staff,23),
+      input(15,center,day,second,staff,24)]) {
+      assert.equal((await store.persistAdmitted(a))?.outcome,"CREATED");
+    }
+    assert.equal(count(),4);
+  }finally{sql.close();}
+});
+void test("PAP-763 revoked role or cancelled assignment cannot create or replay even if receipt exists",async()=>{
+  const {sql,store,run,count}=fixture();
+  try{
+    assert.equal((await store.persistAdmitted(input()))?.outcome,"CREATED");
+    run("UPDATE workforce_shift_role_assignments SET status='CANCELLED' WHERE shift_assignment_id=?",input().assignmentId);
+    assert.equal(await store.persistAdmitted(input()),null);
+    run("UPDATE workforce_shift_assignments SET status='CANCELLED' WHERE id=?",input(12).assignmentId);
+    assert.equal(await store.persistAdmitted(input(12,center,day,template,coworker,22)),null);
+    assert.equal(count(),1);
+  }finally{sql.close();}
+});
+void test("PAP-763 active role target, staff, Center and historical template bounds rechecked",async()=>{
+  const {sql,store,run,count}=fixture();
+  try{
+    assert.equal(await store.persistAdmitted(input(11,other)),null);
+    run("UPDATE workforce_shift_role_assignments SET target_id=? WHERE shift_assignment_id=?",other,input().assignmentId);
+    assert.equal(await store.persistAdmitted(input()),null);
+    run("UPDATE workforce_shift_role_assignments SET target_id=? WHERE shift_assignment_id=?",center,input().assignmentId);
+    run("UPDATE workforce_staff_members SET status='inactive' WHERE id=?",staff);
+    assert.equal(await store.persistAdmitted(input()),null);
+    run("UPDATE workforce_staff_members SET status='active' WHERE id=?",staff);
+    run("UPDATE centers SET status='inactive' WHERE id=?",center);
+    assert.equal(await store.persistAdmitted(input()),null);
+    run("UPDATE centers SET status='active' WHERE id=?",center);
+    run("UPDATE workforce_shift_templates SET end_local_time='13:00' WHERE id=?",template);
+    assert.equal(await store.persistAdmitted(input()),null);
+    assert.equal(count(),0);
+  }finally{sql.close();}
+});
+void test("PAP-763 different-slot receipt ID collision fails instead of suppressing error",async()=>{
+  const {sql,store,count}=fixture();
+  try{
+    await store.persistAdmitted(input());
+    await assert.rejects(store.persistAdmitted(input(13,other)),/UNIQUE/);
+    assert.equal(count(),1);
+    assert.equal((await store.persistAdmitted(input(13,other,day,template,staff,22)))?.outcome,"CREATED");
+  }finally{sql.close();}
+});
+void test("PAP-763 invalid canonical actor or clock rejected before persistence",async()=>{
+  const {sql,store,count}=fixture();
+  try{
+    await assert.rejects(store.persistAdmitted({...input(),staffId:"client-name"}),/Invalid trusted/);
+    await assert.rejects(store.persistAdmitted({...input(),confirmedAt:"2026-02-30T01:00:00.000Z"}),/Invalid trusted/);
+    assert.equal(count(),0);
+  }finally{sql.close();}
+});
