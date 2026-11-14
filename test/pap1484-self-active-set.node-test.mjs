@@ -616,21 +616,24 @@ describe('PAP-1484 real Set commands and BO transport', () => {
   });
   it('BO Starter transport atomically grants once, authenticates Center and replays without duplicate writes', async()=>{
     const f=setup({owned:false});
+    f.db.exec(readFileSync(new URL('../ops/pap1977-starter-personal-slots-forward-candidate.sql',import.meta.url),'utf8'));
     const calls=[];
     const access={validatePrincipal:async()=>{},authorizeSurface:async(...args)=>calls.push(args[1]),authorize:async(...args)=>calls.push(args[1])};
     const principal={userId:id(1)};
     const request={path:'pinoria/selfs/'+id(2)+'/set/starter',method:'POST',resource:{centerId:id(10)},
-      idempotencyKey:'pap1484-starter-http-001',body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:'first starter'}};
+      idempotencyKey:'pap1484-starter-http-001',body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,expectedMembershipRevision:1,expectedLoadoutVersion:0,reason:'first starter'}};
     const dispatch=(r=request,a=access)=>dispatchPinoriaSelfSetTransport({DB:f.wrapper},context,a,principal,r);
     try {
       await assert.rejects(dispatch(request,{...access,authorize:async()=>{throw Object.assign(new Error('denied'),{httpStatus:403});}}),e=>e.httpStatus===403);
       await assert.rejects(dispatch({...request,resource:{centerId:id(99)}}),e=>e.httpStatus===403);
       const before=digest(f.db);
       await assert.rejects(dispatch({...request,body:{...request.body,setItemId:'forged'}}),e=>e.httpStatus===400);
+      await assert.rejects(dispatch({...request,body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:'legacy overlay request'}}),e=>e.httpStatus===400);
       assert.deepEqual(digest(f.db),before);
       const first=await dispatch();
       assert.equal(first.status,200);
-      assert.equal(first.body.data.setItemId,id(30));
+      assert.equal(first.body.data.setItemId,null);
+      assert.equal(first.body.data.equipMode,'PERSONAL_SLOTS');
       assert.ok(calls.includes('pinoria.self.loadout.manage'));
       assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_starter_claims').get().n,1);
       assert.equal(f.db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership WHERE self_id=? AND item_id IN (?,?,?) AND status='ACTIVE'").get(id(2),id(4),id(5),id(6)).n,3);
@@ -761,6 +764,33 @@ describe("PAP-1977 atomic new Avatar with Starter rehearsal",()=>{
    assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims WHERE self_id=?").get(result.selfId).n,1);
    const after=digest(db);assert.deepEqual(await create(),result);assert.deepEqual(digest(db),after);
    await assert.rejects(create({...input,evidence:evidence("94")}),e=>e.httpStatus===409);
+  }finally{db.close();}
+ });
+ it("BO transport exposes only published Starter choices and creates personal slots with exact revision and replay",async()=>{
+  const {dispatchPinoriaAvatarDirectoryTransport}=await import("../src/transport/bo/pinoria-avatar-directory-transport.ts");
+  const {db,wrapper}=fresh();try{
+   const calls=[],access={validatePrincipal:async()=>{},authorizeSurface:async()=>{},authorize:async(...args)=>calls.push(args[1])};
+   const principal={userId:id(1)}, env={DB:wrapper}, root={path:"pinoria/avatars",resource:{centerId:id(10)}};
+   const dispatch=(request,a=access)=>dispatchPinoriaAvatarDirectoryTransport(env,context,a,principal,request);
+   const catalog={...root,path:root.path+"/starter-sets",method:"GET"};
+   const before=digest(db);
+   assert.deepEqual((await dispatch(catalog)).body.data,[{setItemId:id(30),displayName:"Set fixture",membershipRevision:1,memberCount:3}]);
+   assert.deepEqual(digest(db),before);
+   db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+   assert.deepEqual((await dispatch(catalog)).body.data,[]);
+   db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,unpublished_at=NULL WHERE id=?").run(now,id(30));
+   const request={...root,method:"POST",idempotencyKey:"pap1977-create-starter-transport",body:{personId:id(42),nickname:"Starter",starter:{setItemId:id(30),expectedMembershipRevision:1}}};
+   const deny={...access,authorize:async(...args)=>{if(args[1]==="pinoria.self.loadout.manage")throw Object.assign(new Error("denied"),{httpStatus:403});}};
+   await assert.rejects(dispatch(catalog,deny),e=>e.httpStatus===403);
+   await assert.rejects(dispatch(request,deny),e=>e.httpStatus===403);
+   await assert.rejects(dispatch({...request,idempotencyKey:undefined}),e=>e.httpStatus===400);
+   await assert.rejects(dispatch({...request,resource:{centerId:id(99)}}),e=>e.httpStatus===404);
+   await assert.rejects(dispatch({...request,body:{...request.body,starter:{setItemId:id(30),expectedMembershipRevision:2}}}),e=>e.httpStatus===409);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_selfs WHERE person_id=?").get(id(42)).n,0);
+   const first=await dispatch(request);assert.equal(first.status,201);assert.equal(first.body.data.equipMode,"PERSONAL_SLOTS");
+   const after=digest(db);assert.deepEqual(await dispatch(request),first);assert.deepEqual(digest(db),after);
+   await assert.rejects(dispatch({...request,idempotencyKey:"pap1977-new-key"}),e=>e.httpStatus===409);
+   assert.ok(calls.includes("pinoria.self.create"));assert.ok(calls.includes("pinoria.self.loadout.manage"));
   }finally{db.close();}
  });
  it("rolls back new Self, grants and audit when final slot insert fails",async()=>{

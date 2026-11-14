@@ -11,7 +11,7 @@ import type { SelfSetInput } from "./pinoria-self-set-service";
 type Input=Omit<SelfSetInput,"selfId"|"mode"|"expectedVersion"|"expectedSelfVersion"|"setItemId"> & {
  personId:CanonicalId<"person">; nickname?:string; setItemId:string; expectedMembershipRevision:number;
 };
-const scope="SELECT p.id FROM persons p WHERE p.id=? AND (EXISTS(SELECT 1 FROM person_staff_member_links l JOIN workforce_staff_members s ON s.id=l.staff_member_id JOIN access_users u ON u.staff_member_id=s.id JOIN access_role_assignments a ON a.user_id=u.id JOIN access_roles r ON r.id=a.role_id JOIN centers c ON c.id=a.scope_id WHERE l.person_id=p.id AND upper(s.status)='ACTIVE' AND u.status='active' AND a.scope_type='CENTER' AND a.scope_id=? AND a.status='active' AND r.status='active' AND c.status='active' AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)) OR EXISTS(SELECT 1 FROM person_student_profile_links l JOIN student_profiles s ON s.id=l.student_profile_id JOIN student_center_affiliations a ON a.student_profile_id=s.id JOIN centers c ON c.id=a.center_id WHERE l.person_id=p.id AND s.status='ACTIVE' AND a.center_id=? AND c.status='active'))";
+import { eligiblePersonForSelfCreateSql as scope } from "./pinoria-self-create-eligibility";
 function conflict(message:string):never { throw new DomainError({code:ErrorCode.Conflict,category:"conflict",httpStatus:409,message}); }
 function invalid():never { throw new DomainError({code:ErrorCode.InvalidInput,category:"validation",httpStatus:400,message:"Invalid Avatar Starter command"}); }
 /** Caller must authorize BO surface, self.create and loadout.manage before invoking. */

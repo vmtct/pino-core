@@ -117,3 +117,9 @@ export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at:
     .bind(receiptId, receiptId, receiptId, receiptId, at, input.actorId, input.selfId));
   return { statements };
 }
+
+/** Published canonical catalog only; no asset keys or unclaimed person data. */
+export async function listPublishedStarterSets(db:D1Database){
+ const rows=(await db.prepare("SELECT c.set_item_id,s.display_name,c.membership_revision,c.catalog_json FROM pinoria_starter_set_catalog_snapshots c JOIN pinoria_items s ON s.id=c.set_item_id ORDER BY s.display_name,s.id").all<{set_item_id:string;display_name:string;membership_revision:number;catalog_json:string}>()).results;
+ return rows.map(row=>({setItemId:row.set_item_id,displayName:row.display_name,membershipRevision:row.membership_revision,memberCount:(JSON.parse(row.catalog_json) as CatalogMember[]).length}));
+}
