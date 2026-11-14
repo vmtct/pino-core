@@ -48,7 +48,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     // Keep UI applicability null until PAP-1847 consumer evidence is verified.
     // PAP-1844: Core intake is implemented, but the BO Team consumer has not shipped;
     // preserve null until verified runtime source/consumer evidence is available.
-    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "pinoria.tv.published.view", "student.intake.create_center", "identity.afterschool_pin.reset"]);
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "pinoria.tv.published.view", "student.intake.create_center"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
