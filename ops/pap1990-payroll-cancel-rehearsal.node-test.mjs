@@ -138,3 +138,35 @@ test("receipt cannot be silently replaced by another period using the same key",
  assert.equal(receipts(db),1);assert.equal(row(db,"new").status,"ACTIVE");
  db.close();
 });
+
+import {cancellationMetadata,enrichCancellationPage} from "../src/modules/workforce/application/payroll-period-cancellation-projection.ts";
+import {dispatchPayrollPeriodCancelCandidate} from "../src/transport/bo/payroll-period-cancel-candidate.ts";
+const projection=(id="p",centerId="A",status="ACTIVE",version=1,canEdit=true)=>({id,centerId,status,version,canEdit,dateLocked:false});
+function queryDb(sql){return {prepare(statement){return {bind(...values){return {first:async()=>sql.prepare(statement).get(...values)??null};}};}};}
+test("read projection is Center/version scoped, explicit permission and financial evidence controls cancel",async()=>{
+ const sql=fixture(),db=queryDb(sql);
+ assert.equal((await cancellationMetadata(db,projection())).canCancel,true);
+ assert.equal((await cancellationMetadata(db,projection("p","A","ACTIVE",1,false))).canCancel,false);
+ await assert.rejects(cancellationMetadata(db,projection("p","B")),/READ_STALE/);
+ await assert.rejects(enrichCancellationPage(db,{centerId:"B",data:[projection()]}),/SCOPE_MISMATCH/);
+ adjustment(sql);
+ assert.equal((await cancellationMetadata(db,projection())).canCancel,false);
+ assert.deepEqual((await cancellationMetadata(db,projection("old","A","ARCHIVED",1))).canceledAt,null);
+ sql.close();
+});
+test("read projection identifies exact canceled receipt; stale pre-cancel read denied",async()=>{
+ const sql=fixture(),db=queryDb(sql);cancel(sql);
+ await assert.rejects(cancellationMetadata(db,projection()),/READ_STALE/);
+ const read=await cancellationMetadata(db,projection("p","A","ARCHIVED",2));
+ assert.equal(read.canceledAt,later);assert.equal(read.canCancel,false);
+ sql.close();
+});
+test("cancel transport denies method/scope/invalid CAS before touching service",async()=>{
+ const id="0199f001-0000-7000-8000-000000000001",center="0199f001-0000-7000-8000-000000000002";
+ const base={method:"POST",path:"workforce/payroll/periods/"+id+"/cancel?centerId="+center,resource:{centerId:center},body:{centerId:center,expectedVersion:1},idempotencyKey:"test-key-01"};
+ const invoke=r=>dispatchPayrollPeriodCancelCandidate({},createRequestContext("development"),{},{},r);
+ assert.equal(await invoke({...base,path:"workforce/payroll/periods/all/cancel"}),null);
+ await assert.rejects(invoke({...base,method:"DELETE"}),/POST required/);
+ for(const r of [{...base,resource:{centerId:id}},{...base,path:base.path+"&centerId="+center},{...base,body:{centerId:center,expectedVersion:0}},{...base,body:{centerId:center,expectedVersion:1,force:true}},{...base,idempotencyKey:"bad"}])
+  await assert.rejects(invoke(r),/Invalid payroll period cancellation/);
+});
