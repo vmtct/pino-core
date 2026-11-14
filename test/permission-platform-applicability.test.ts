@@ -35,7 +35,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(171);
+    expect(catalog).toHaveLength(172);
     expect(catalog.find((p) => p.key === "identity.afterschool_pin.issue")?.applicablePlatforms).toEqual(["BO"]);
     expect(catalog.find((p) => p.key === "pinoria.tv.published.view")?.applicablePlatforms).toBeNull();
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.manage")?.applicablePlatforms).toEqual(["HO"]);
@@ -48,7 +48,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     // Keep UI applicability null until PAP-1847 consumer evidence is verified.
     // PAP-1844: Core intake is implemented, but the BO Team consumer has not shipped;
     // preserve null until verified runtime source/consumer evidence is available.
-    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "pinoria.tv.published.view", "student.intake.create_center"]);
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "pinoria.tv.published.view", "student.intake.create_center", "identity.afterschool_pin.reset"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
