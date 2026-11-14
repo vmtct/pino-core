@@ -97,8 +97,14 @@ export async function dispatchFounderAttributeDefinitions(
   }
   const detail=path.slice("custom-attributes/definitions/".length);
   const history=detail.endsWith("/history");
-  const id=history?detail.slice(0,-"/history".length):detail;
+  const lifecycle=detail.endsWith("/lifecycle");
+  const id=history?detail.slice(0,-"/history".length):lifecycle?detail.slice(0,-"/lifecycle".length):detail;
   if(!isCanonicalId(id))reject("ATTRIBUTE_DEFINITION_NOT_FOUND",404);
+  if(lifecycle){
+    if(method!=="POST")reject("ATTRIBUTE_METHOD_NOT_ALLOWED",405);
+    if(url.search)reject("ATTRIBUTE_LIFECYCLE_QUERY_FORBIDDEN",400);
+    return {status:200,body:{data:await service.transitionLifecycle(id,request.body,actor.subject)},requestId:context.requestId};
+  }
   if(method==="PATCH"&&!history){
     if(url.search)reject("ATTRIBUTE_PATCH_QUERY_FORBIDDEN",400);
     return {status:200,body:{data:await service.updateMetadata(id,request.body,actor.subject)},
