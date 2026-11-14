@@ -1,6 +1,5 @@
 -- PAP-1982 / PAP-763 / PAP-759 (SCH-OPENING-EVIDENCE).
--- Unnumbered rehearsal only. Not discovered by Wrangler migrations.
--- Revisit before JIT allocation; this does not admit READY writes or media.
+-- JIT MIG-0180 allocated PAP-1387 #28791. Additive schema; no runtime activation.
 CREATE TABLE workforce_reception_ready_receipts (
   receipt_id TEXT PRIMARY KEY NOT NULL CHECK(length(receipt_id)=36 AND lower(receipt_id)=receipt_id AND substr(receipt_id,15,1)='7'),
   center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,

@@ -37,7 +37,7 @@ function fixture() {
 
   `);
   sql.exec("PRAGMA foreign_keys=ON");
-  sql.exec(readFileSync(new URL("./fixtures/pap763-ready-receipt-schema.sql",import.meta.url),"utf8"));
+  sql.exec(readFileSync(new URL("../migrations/0180_workforce_reception_ready_receipts.sql",import.meta.url),"utf8"));
   const run=(s:string,...args:SQLInputValue[])=>sql.prepare(s).run(...args);
   for(const c of [center,other]) run("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')",c);
   for(const s of [staff,coworker]) run("INSERT INTO workforce_staff_members VALUES(?,'active')",s);

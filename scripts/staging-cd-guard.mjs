@@ -149,6 +149,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "7e80fd43da27ada8801a624bbce0fa02cd861245a115d75ba935f4092444a19e",
     previousHead: "0177_subscription_specialty_grant_completion.sql",
   }),
+  // PAP-1982 / PAP-763 / PAP-759: exact opening receipt schema after applied 0179.
+  "0180_workforce_reception_ready_receipts.sql": Object.freeze({
+    sha256: "513a3989c228dbccb444785fadf4459547f8749acd3a0521488e858797b13a6a",
+    previousHead: "0179_student_profile_gender.sql",
+  }),
   // PAP-1175: exact 0148 Pinoria Item migration, independently rehearsed on
   // a disposable copy of Staging D1 at ledger head 0147 (no live mutation).
   // Verify trigger rejects stale revisions while retaining protected counts.
@@ -389,6 +394,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    if(file==="0180_workforce_reception_ready_receipts.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0179_student_profile_gender.sql"])).digest("hex") ===
+          "3de9cf32ed37736d4d751e9f1513465c064dbcdfbff210999939beddcc902e5e") continue;
+      fail("requires exact PAP-1982 0180 admission: "+file);
     }
     if (isAdmittedStructuralMigration(file, contents, appliedNames, pending)) continue;
     for(const statement of statements) {
