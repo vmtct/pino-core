@@ -1,0 +1,185 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync,type SQLInputValue} from "node:sqlite";
+import {parseCanonicalId} from "../src/platform/ids/canonical-id";
+import {OpeningEvidenceCommand} from "../src/modules/delivery/application/opening-evidence-command";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {OpeningEvidenceEventStore,type EvidenceScope} from "../src/modules/delivery/application/opening-evidence-event-store";
+import type {OpeningPhotoStorageRecord} from "../src/modules/delivery/application/private-opening-photo";
+
+const id=<T extends string>(n:number)=>parseCanonicalId<T>("00000000-0000-7000-8000-"+String(n).padStart(12,"0"));
+const center=id(1),other=id(2),staff=id(3),reviewer=id(4),klass=id(5),template=id(6),classReceipt=id(7),readyReceipt=id(8);
+const day="2026-11-14",at=day+"T01:00:00.000Z",later=day+"T01:01:00.000Z",decisionAt=day+"T01:02:00.000Z";
+const cls:EvidenceScope={subjectType:"CLASS",openingReceiptId:classReceipt,centerId:center};
+const reception:EvidenceScope={subjectType:"RECEPTION",openingReceiptId:readyReceipt,centerId:center};
+const submitter={staffId:staff,effectiveCenterId:center},manager={staffId:reviewer,effectiveCenterId:center};
+const photo=(scope:EvidenceScope,n:number,who=staff,submittedAt=later):OpeningPhotoStorageRecord=>({
+  receipt:{kind:"OPENING_PHOTO_CONFIRMED",source:"PRIVATE_MEDIA_REPOSITORY",receiptId:id(n),privateAssetId:id(n+100),
+    firstOpeningReceiptId:scope.openingReceiptId,centerId:scope.centerId,submittedByStaffId:who,submittedAt},
+  bucketIdentity:"private",objectKey:"delivery/opening-evidence/"+scope.centerId+"/"+scope.openingReceiptId+"/"+id(n+100),
+  mimeType:"image/jpeg",byteSize:4,etag:"etag",version:"v1",checksumSha256:"a".repeat(64),
+});
+function fixture(){
+  const sql=new DatabaseSync(":memory:");
+  sql.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE centers(id TEXT PRIMARY KEY);
+    CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY);
+    CREATE TABLE running_classes(id TEXT PRIMARY KEY);
+    CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY);`);
+  const read=(p:string)=>readFileSync(new URL(p,import.meta.url),"utf8");
+  sql.exec(read("../migrations/0180_workforce_reception_ready_receipts.sql"));
+  sql.exec(read("../test/fixtures/pap761-class-opening-schema.sql"));
+  sql.exec(read("../test/fixtures/pap765-opening-evidence-events-schema.sql"));
+  const run=(statement:string,...args:SQLInputValue[])=>sql.prepare(statement).run(...args);
+  for(const c of [center,other])run("INSERT INTO centers VALUES(?)",c);
+  for(const s of [staff,reviewer])run("INSERT INTO workforce_staff_members VALUES(?)",s);
+  run("INSERT INTO running_classes VALUES(?)",klass);
+  run("INSERT INTO workforce_shift_templates VALUES(?)",template);
+  run("INSERT INTO delivery_class_opening_receipts VALUES(?,?,?,?,?,?,1)",classReceipt,center,klass,day,staff,at);
+  const p=photo(reception,20,staff,at);
+  run("INSERT INTO workforce_reception_ready_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",readyReceipt,center,day,template,staff,at,"08:00","12:00",
+    p.receipt.receiptId,p.receipt.privateAssetId,p.bucketIdentity,p.objectKey,p.mimeType,p.byteSize,p.etag,p.version,p.checksumSha256,p.receipt.submittedAt);
+  type Stmt={statement:string;args:SQLInputValue[]};
+  const db={
+    prepare(statement:string){return{bind(...args:SQLInputValue[]){return{statement,args,
+      first:()=>Promise.resolve(sql.prepare(statement).get(...args)??null),all:()=>Promise.resolve({success:true,results:sql.prepare(statement).all(...args)})};}};},
+    batch(stmts:Stmt[]){
+      sql.exec("BEGIN IMMEDIATE");
+      try{
+        const results=stmts.map(({statement,args})=>{
+          const q=sql.prepare(statement);
+          return statement.trimStart().startsWith("INSERT")?{success:true,meta:{changes:Number(q.run(...args).changes)},results:[]}:
+            {success:true,meta:{changes:0},results:q.all(...args)};
+        });
+        sql.exec("COMMIT");return Promise.resolve(results);
+      }catch(e){sql.exec("ROLLBACK");return Promise.reject(e instanceof Error?e:new Error(String(e)));}
+    }
+  } as unknown as D1Database;
+  const objects=new Map<string,OpeningPhotoStorageRecord>();
+  let putCount=0;
+  type Stored={size:number;etag:string;version:string;httpMetadata:unknown;customMetadata:unknown;bytes:Uint8Array<ArrayBuffer>};
+  const stored=new Map<string,Stored>();
+  const bucket={
+    put:(key:string,bytes:Uint8Array,options:R2PutOptions)=>{
+      putCount++;
+      if(stored.has(key))return Promise.resolve(null);
+      const item={size:bytes.length,etag:"new-etag",version:"new-v1",httpMetadata:options.httpMetadata,
+        customMetadata:options.customMetadata,bytes:Uint8Array.from(bytes)};
+      stored.set(key,item);
+      return Promise.resolve(item);
+    },
+    get:(key:string)=>{
+      const item=stored.get(key);
+      return Promise.resolve(item?{...item,arrayBuffer:()=>Promise.resolve(item.bytes.buffer)}:null);
+    },
+    head:(key:string)=>{
+    if(stored.has(key))return Promise.resolve(stored.get(key));
+    const o=objects.get(key);
+    if(!o)return Promise.resolve(null);
+    return Promise.resolve({size:o.byteSize,etag:o.etag,version:o.version,httpMetadata:{contentType:o.mimeType},customMetadata:{
+      source:"PAP-761/OPENING-EVIDENCE-V1",centerId:o.receipt.centerId,openingReceiptId:o.receipt.firstOpeningReceiptId,
+      staffId:o.receipt.submittedByStaffId,receiptId:o.receipt.receiptId,privateAssetId:o.receipt.privateAssetId,contentSha256:o.checksumSha256}});
+  }} as unknown as Pick<R2Bucket,"head"|"put"|"get">;
+  const store=new OpeningEvidenceEventStore(db,bucket,"private");
+  function upload(scope:EvidenceScope,n:number,who=staff,submittedAt=later){
+    const p=photo(scope,n,who,submittedAt);objects.set(p.objectKey,p);return p;
+  }
+  return {sql,store,upload,run,bucket,puts:()=>putCount};
+}
+void test("PAP-765 class append, reject, correction, approve and immutable history with exact stale replay",async()=>{
+  const {sql,store,upload}=fixture();
+  try{
+    assert.deepEqual(await store.historyAdmitted(cls,submitter),[]);
+    const a={expectedVersion:0,requestKey:id(30),occurredAt:later,photo:upload(cls,31)};
+    const opened=await store.appendAdmitted(cls,submitter,a);
+    assert.equal(opened?.outcome,"CREATED");
+    assert.equal(opened?.event.version,1);
+    const reject={expectedVersion:1,requestKey:id(32),occurredAt:decisionAt,roundId:opened.event.round_id,verdict:"REJECTED" as const,reason:"Ảnh chưa đủ sáng"};
+    assert.equal(await store.reviewAdmitted(cls,submitter,reject),null);
+    assert.equal((await store.reviewAdmitted(cls,manager,reject))?.event.verdict,"REJECTED");
+    const correction=await store.appendAdmitted(cls,submitter,{expectedVersion:2,requestKey:id(33),occurredAt:decisionAt,photo:upload(cls,34,staff,decisionAt)});
+    assert.equal(correction?.event.version,3);
+    assert.equal(await store.reviewAdmitted(cls,manager,{...reject,expectedVersion:3,requestKey:id(35)}),null);
+    const approved=await store.reviewAdmitted(cls,manager,{expectedVersion:3,requestKey:id(36),occurredAt:decisionAt,
+      roundId:correction.event.round_id,verdict:"APPROVED"});
+    assert.equal(approved?.event.version,4);
+    assert.equal((await store.reviewAdmitted(cls,manager,{...reject,occurredAt:day+"T01:03:00.000Z"}))?.outcome,"REPLAYED");
+    assert.equal((await store.appendAdmitted(cls,submitter,a))?.outcome,"REPLAYED");
+    await assert.rejects(store.reviewAdmitted(cls,manager,{...reject,reason:"Lý do khác hợp lệ"}),/IDEMPOTENCY/);
+    const events=await store.historyAdmitted(cls,manager);
+    assert.deepEqual(events.map(e=>[e.version,e.kind,e.verdict]),[[1,"SUBMISSION",null],[2,"REVIEW","REJECTED"],[3,"SUBMISSION",null],[4,"REVIEW","APPROVED"]]);
+    assert.equal(events[0]?.private_asset_id,a.photo.receipt.privateAssetId);
+    assert.ok(!JSON.stringify(events).includes("delivery/opening-evidence/"));
+    assert.throws(()=>sql.exec("UPDATE delivery_opening_evidence_events SET verdict='REJECTED'"),/IMMUTABLE/);
+    assert.throws(()=>sql.exec("DELETE FROM delivery_opening_evidence_events"),/IMMUTABLE/);
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM delivery_class_opening_receipts").get()?.n,1);
+  }finally{sql.close();}
+});
+void test("PAP-765 reception first photo is existing READY baseline, not duplicate event",async()=>{
+  const {sql,store,upload}=fixture();
+  try{
+    const initial=await store.historyAdmitted(reception,manager);
+    assert.equal(initial.length,1);assert.equal(initial[0]?.version,1);assert.equal(initial[0]?.private_asset_id,id(120));
+    assert.equal(await store.appendAdmitted(reception,submitter,{expectedVersion:0,requestKey:id(41),occurredAt:later,photo:upload(reception,42)}),null);
+    const review=await store.reviewAdmitted(reception,manager,{expectedVersion:1,requestKey:id(43),occurredAt:later,
+      roundId:initial[0].round_id,verdict:"APPROVED"});
+    assert.equal(review?.event.version,2);
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM delivery_opening_evidence_events").get()?.n,1);
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM workforce_reception_ready_receipts").get()?.n,1);
+  }finally{sql.close();}
+});
+void test("PAP-765 fail closed on forged proof, scope, stale version and cross-center actor",async()=>{
+  const {sql,store,upload}=fixture();
+  try{
+    const p=upload(cls,50);
+    await assert.rejects(store.historyAdmitted(cls,{...manager,effectiveCenterId:other}),/SCOPE_DENIED/);
+    assert.equal(await store.appendAdmitted({...cls,centerId:other},{...submitter,effectiveCenterId:other},{expectedVersion:0,requestKey:id(51),occurredAt:later,photo:p}),null);
+    assert.equal(await store.appendAdmitted(cls,submitter,{expectedVersion:0,requestKey:id(52),occurredAt:later,photo:{...p,etag:"wrong"}}),null);
+    const res=await store.appendAdmitted(cls,submitter,{expectedVersion:0,requestKey:id(53),occurredAt:later,photo:p});
+    assert.equal(res?.outcome,"CREATED");
+    assert.equal(await store.appendAdmitted(cls,submitter,{expectedVersion:0,requestKey:id(54),occurredAt:later,photo:upload(cls,55)}),null);
+    await assert.rejects(store.reviewAdmitted(cls,manager,{expectedVersion:1,requestKey:id(56),roundId:res.event.round_id,occurredAt:decisionAt,verdict:"REJECTED",reason:"bad"}),/INVALID_EVIDENCE_REVIEW/);
+    assert.equal((await store.historyAdmitted(cls,manager)).length,1);
+  }finally{sql.close();}
+});
+
+void test("PAP-765 command replays content without second R2 PUT and serves only authorized verified bytes",async()=>{
+  const {sql,store,bucket,puts}=fixture();
+  try{
+    const principal={staffMemberId:staff} as AccessPrincipal;
+    const managerPrincipal={staffMemberId:reviewer} as AccessPrincipal;
+    const auth=(p:AccessPrincipal,scope:EvidenceScope,op: "READ"|"APPEND"|"REVIEW")=>{
+      if(scope.centerId!==center||!p.staffMemberId||(op==="REVIEW"&&p.staffMemberId!==reviewer))return Promise.reject(new Error("DENIED"));
+      return Promise.resolve({staffId:p.staffMemberId,effectiveCenterId:center});
+    };
+    const command=new OpeningEvidenceCommand(auth,store,bucket,"private",()=>new Date(later));
+    const request={expectedVersion:0,requestKey:id(60),photo:{mimeType:"image/jpeg" as const,bytes:Uint8Array.of(255,216,255,224)}};
+    const saved=await command.append(principal,cls,request);
+    assert.equal(saved?.outcome,"CREATED");
+    assert.equal(puts(),1);
+    assert.equal((await command.append(principal,cls,request))?.outcome,"REPLAYED");
+    assert.equal(puts(),1);
+    await assert.rejects(command.append(principal,cls,{...request,photo:{...request.photo,bytes:Uint8Array.of(255,216,255,225)}}),/IDEMPOTENCY/);
+    assert.equal(puts(),1);
+    const asset=saved.event.private_asset_id!;
+    const preview=await command.privatePhoto(managerPrincipal,cls,asset);
+    assert.equal(preview?.mimeType,"image/jpeg");
+    assert.deepEqual(new Uint8Array(preview.bytes),request.photo.bytes);
+    assert.equal(await command.privatePhoto(managerPrincipal,reception,asset),null);
+    await assert.rejects(command.privatePhoto(managerPrincipal,{...cls,centerId:other},asset),/DENIED/);
+    await assert.rejects(command.review(principal,cls,{expectedVersion:1,requestKey:id(61),roundId:saved.event.round_id,verdict:"APPROVED"}),/DENIED/);
+    assert.equal((await command.review(managerPrincipal,cls,{expectedVersion:1,requestKey:id(61),roundId:saved.event.round_id,verdict:"APPROVED"}))?.event.verdict,"APPROVED");
+  }finally{sql.close();}
+});
+void test("PAP-765 loss of append admission during upload leaves no ledger mutation",async()=>{
+  const {sql,store,bucket,puts}=fixture();
+  try{
+    const principal={staffMemberId:staff} as AccessPrincipal;
+    const command=new OpeningEvidenceCommand(()=>puts()?Promise.reject(new Error("REVOKED")):Promise.resolve(submitter),store,bucket,"private",()=>new Date(later));
+    await assert.rejects(command.append(principal,cls,{expectedVersion:0,requestKey:id(70),
+      photo:{mimeType:"image/jpeg",bytes:Uint8Array.of(255,216,255,224)}}),/REVOKED/);
+    assert.equal(puts(),1);
+    assert.deepEqual(await store.historyAdmitted(cls,submitter),[]);
+  }finally{sql.close();}
+});
