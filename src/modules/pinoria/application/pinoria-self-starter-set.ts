@@ -1,10 +1,12 @@
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
-import { createCanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
 import { commandReplayEvidence } from "../../../transport/command-replay-evidence";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { SelfSetInput } from "./pinoria-self-set-service";
+import { PinoriaSelfLoadoutService, prepareSelfLoadoutWrite, PINORIA_SELF_LOADOUT_SLOTS, type SelfLoadoutResult, type SaveSelfLoadoutInput } from "./pinoria-self-loadout-service";
+import { assertBaseReady } from "../domain/pinoria-self-loadout-rules";
 
 type GrantEvidence = { itemId: string; revision: number; receiptId: string; eventId: string; auditId: string; keyHash: string; fingerprint: string };
 
@@ -40,10 +42,36 @@ async function prepareGrant(db: D1Database, input: SelfSetInput, itemId: string,
     keyHash: evidence.idempotencyKeyHash, fingerprint: evidence.requestFingerprint }, statements };
 }
 
-export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at: string) {
+export type PersonalStarterVersion = { expectedMembershipRevision: number; expectedLoadoutVersion: number };
+type CatalogMember = NonNullable<SelfLoadoutResult["slots"][keyof SelfLoadoutResult["slots"]]>;
+function starterConflict(message: string): never { throw new DomainError({ code: ErrorCode.Conflict, category: "conflict", httpStatus: 409, message }); }
+/** PAP-1977: compose the legacy canonical lifetime claim with personal Loadout, not an overlay.
+ * Requires forward storage guard admission before exposing as a transport. */
+export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at: string, personal?: PersonalStarterVersion) {
   const catalog = await db.prepare("SELECT membership_revision,catalog_json FROM pinoria_starter_set_catalog_snapshots WHERE set_item_id=?")
     .bind(input.setItemId).first<{membership_revision: number; catalog_json: string}>();
   if (!catalog) throw new DomainError({ code: ErrorCode.Conflict, category: "conflict", httpStatus: 409, message: "Published complete Starter Set required" });
+  let personalWrite: D1PreparedStatement[] = [], personalResult: string | null = null;
+  if (personal) {
+    if (input.mode !== "STARTER_SET" || !Number.isSafeInteger(personal.expectedMembershipRevision) || personal.expectedMembershipRevision !== catalog.membership_revision || !Number.isSafeInteger(personal.expectedLoadoutVersion) || personal.expectedLoadoutVersion < 0) starterConflict("Stale Starter or Loadout revision");
+    if (await db.prepare("SELECT 1 FROM pinoria_self_starter_claims WHERE self_id=?").bind(input.selfId).first()) starterConflict("Starter already claimed");
+    const current = await new PinoriaSelfLoadoutService(db).read(input.selfId, input.centerId);
+    if (current.version !== personal.expectedLoadoutVersion) starterConflict("Stale Self Loadout version");
+    const members = JSON.parse(catalog.catalog_json) as CatalogMember[];
+    const slots = { ...current.slots };
+    for (const member of members) {
+      if (!PINORIA_SELF_LOADOUT_SLOTS.includes(member.slot)) starterConflict("Invalid Starter slot");
+      // The catalog is the canonical published snapshot; unrelated slots remain frozen.
+      slots[member.slot] = { ...member, itemId: parseCanonicalId<"pinoria_item">(member.itemId) };
+    }
+    const itemIdsBySlot = Object.fromEntries(PINORIA_SELF_LOADOUT_SLOTS.map(slot => [slot, slots[slot]?.itemId ?? null])) as SaveSelfLoadoutInput["itemIdsBySlot"];
+    const ready = assertBaseReady(itemIdsBySlot);
+    if (!ready) starterConflict("Starter must initialize READY");
+    const loadoutEvidence = await commandReplayEvidence({ method: "POST", path: "pinoria/internal/starter-personal-slots", idempotencyKey: "STARTER_SLOTS:" + input.evidence.idempotencyKeyHash + ":" + input.selfId, body: { fingerprint: input.evidence.requestFingerprint, selfId: input.selfId, setItemId: input.setItemId, membershipRevision: catalog.membership_revision, loadoutVersion: current.version } });
+    const next: SelfLoadoutResult = { ...current, version: current.version + 1, slots, ready, updatedAt: at };
+    personalWrite = prepareSelfLoadoutWrite(db, { ...input, expectedVersion: current.version, itemIdsBySlot, evidence: loadoutEvidence }, current, next);
+    personalResult = JSON.stringify({ selfId: input.selfId, version: input.expectedVersion + 1, selfVersion: input.expectedSelfVersion + 1, setItemId: null, membershipRevision: null, members: [], equipMode: "PERSONAL_SLOTS", starterSetItemId: input.setItemId, starterMembershipRevision: catalog.membership_revision, loadoutVersion: next.version, loadoutKeyHash: loadoutEvidence.idempotencyKeyHash });
+  }
   const receiptId = createCanonicalId<"pinoria_self_set_receipt">();
   const audit = createAuditEvent(input.context, "PINORIA_SELF_STARTER_SET", "pinoria_self", input.selfId,
     { centerId: input.centerId, setItemId: input.setItemId, expectedVersion: input.expectedVersion,
@@ -62,18 +90,20 @@ export async function prepareStarterSet(db: D1Database, input: SelfSetInput, at:
     (id,self_id,command_scope,idempotency_key_hash,request_fingerprint,expected_version,expected_self_version,
      set_item_id,membership_revision,members_json,result_json,actor_user_id,reason,request_id,audit_event_id,created_at,center_id)
     SELECT ?,?,'STARTER_SET',?,?,?,?,?,?,snapshot,
-     json_object('selfId',?,'version',?,'selfVersion',?,'setItemId',?,'membershipRevision',?,'members',json(snapshot)),?,?,?,?,?,?
+     COALESCE(?,json_object('selfId',?,'version',?,'selfVersion',?,'setItemId',?,'membershipRevision',?,'members',json(snapshot))),?,?,?,?,?,?
     FROM (SELECT (SELECT e.members_json FROM pinoria_self_eligible_set_snapshots e
      JOIN pinoria_starter_set_catalog_snapshots c ON c.set_item_id=e.set_item_id AND c.membership_revision=e.membership_revision
      WHERE e.self_id=? AND e.set_item_id=? AND c.membership_revision=? AND c.catalog_json=?) snapshot)`)
     .bind(receiptId, input.selfId, input.evidence.idempotencyKeyHash, input.evidence.requestFingerprint,
       input.expectedVersion, input.expectedSelfVersion, input.setItemId, catalog.membership_revision,
-      input.selfId, input.expectedVersion + 1, input.expectedSelfVersion + 1, input.setItemId, catalog.membership_revision,
+      personalResult, input.selfId, input.expectedVersion + 1, input.expectedSelfVersion + 1, input.setItemId, catalog.membership_revision,
       input.actorId, input.reason.trim(), input.context.requestId, audit.id, at, input.centerId,
       input.selfId, input.setItemId, catalog.membership_revision, catalog.catalog_json));
   statements.push(db.prepare("INSERT INTO pinoria_self_starter_claims(self_id,receipt_id,catalog_json,grants_json) VALUES(?,?,?,?)")
     .bind(input.selfId, receiptId, catalog.catalog_json, JSON.stringify(grants)));
-  statements.push(db.prepare(`UPDATE pinoria_self_active_sets SET version=version+1,
+  if (personal) {
+    statements.push(...personalWrite, db.prepare("UPDATE pinoria_self_active_sets SET version=version+1,set_item_id=NULL,membership_revision=NULL,members_json='[]',last_receipt_id=?,updated_at=?,updated_by_user_id=? WHERE self_id=?").bind(receiptId, at, input.actorId, input.selfId));
+  } else statements.push(db.prepare(`UPDATE pinoria_self_active_sets SET version=version+1,
     set_item_id=(SELECT set_item_id FROM pinoria_self_set_command_receipts WHERE id=?),
     membership_revision=(SELECT membership_revision FROM pinoria_self_set_command_receipts WHERE id=?),
     members_json=(SELECT members_json FROM pinoria_self_set_command_receipts WHERE id=?),

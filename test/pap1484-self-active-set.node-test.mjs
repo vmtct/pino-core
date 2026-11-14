@@ -1,5 +1,6 @@
 // PAP-1484 / PAP-1499 / PAP-1097: S6 commands and persistence, native SQLite.
 // Synthetic populated local database; NOT an actual Staging clone or API E2E.
+import { prepareStarterSet } from "../src/modules/pinoria/application/pinoria-self-starter-set.ts";
 import { PinoriaSelfSetService } from "../src/modules/pinoria/application/pinoria-self-set-service.ts";
 import { dispatchPinoriaSelfSetTransport } from "../src/transport/bo/pinoria-self-set-transport.ts";
 import { readAuthorizedSelfSetMemberMedia } from "../src/transport/bo/pinoria-self-loadout-media.ts";
@@ -675,4 +676,33 @@ describe('PAP-1484 real Set commands and BO transport', () => {
       assert.equal(await dispatch({...request,path:'unrelated'}),null);
     }finally{f.db.close();}
   });
+});
+
+describe("PAP-1977 Starter personal-slot forward storage rehearsal",()=>{
+ const forward=readFileSync(new URL("../ops/pap1977-starter-personal-slots-forward-candidate.sql",import.meta.url),"utf8");
+ const input={context,actorId:id(1),centerId:id(10),selfId:id(2),mode:"STARTER_SET",setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:"Starter personal slots",evidence:evidence("71")};
+ it("grants missing members and equips all required slots with no overlay, once",async()=>{
+  const {db,wrapper,loadout}=setup({missing:[4,5,6]});try{
+   db.exec(forward);const p=await prepareStarterSet(wrapper,input,now,{expectedMembershipRevision:1,expectedLoadoutVersion:0});
+   await wrapper.batch(p.statements);const saved=await loadout.read(id(2),id(10));
+   assert.equal(saved.ready,true);assert.equal(saved.version,1);assert.equal(saved.slots.HAIR.itemId,id(4));assert.equal(saved.slots.FACE.itemId,id(5));assert.equal(saved.slots.OUTFIT.itemId,id(6));
+   assert.equal(readState(db).set_item_id,null);assert.equal(readState(db).version,1);
+   assert.equal(db.prepare("SELECT version FROM pinoria_selfs WHERE id=?").get(id(2)).version,2);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,1);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership WHERE item_id=?").get(id(30)).n,0);
+   const result=JSON.parse(db.prepare("SELECT result_json FROM pinoria_self_set_command_receipts").get().result_json);assert.equal(result.setItemId,null);assert.equal(result.equipMode,"PERSONAL_SLOTS");
+   await assert.rejects(prepareStarterSet(wrapper,{...input,expectedVersion:1,expectedSelfVersion:2,evidence:evidence("72")},now,{expectedMembershipRevision:1,expectedLoadoutVersion:1}),/already claimed/);
+  }finally{db.close();}
+ });
+ it("rejects stale membership before writes and rolls back if slot evidence fails",async()=>{
+  const {db,wrapper}=setup({missing:[4]});try{db.exec(forward);const before=digest(db);
+   await assert.rejects(prepareStarterSet(wrapper,input,now,{expectedMembershipRevision:2,expectedLoadoutVersion:0}),/Stale/);
+   const p=await prepareStarterSet(wrapper,input,now,{expectedMembershipRevision:1,expectedLoadoutVersion:0});
+   db.exec("CREATE TRIGGER inject_fail BEFORE INSERT ON pinoria_self_loadout_slots BEGIN SELECT RAISE(ABORT,'test failure'); END;");
+   await assert.rejects(wrapper.batch(p.statements));assert.deepEqual(digest(db),before);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,0);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_set_command_receipts").get().n,0);
+  }finally{db.close();}
+ });
+ it("legacy normal Apply remains overlay under forward guard",async()=>{const {db}=setup();try{db.exec(forward);assert.equal(command(db,82).set_item_id,id(30));}finally{db.close();}});
 });
