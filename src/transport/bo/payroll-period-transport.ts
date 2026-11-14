@@ -34,7 +34,7 @@ export async function dispatchPayrollPeriodTransport(
   }
   if(detail&&method==="GET") {
     const id=parseCanonicalId<"payroll_period">(detail[1]!);
-    return {status:200,body:{data:await service.get(principal,centerId,id)}};
+    return {status:200,body:{data:await service.getForBoRead(principal,centerId,id)}};
   }
   if(detail&&method==="PATCH") {
     const id=parseCanonicalId<"payroll_period">(detail[1]!);

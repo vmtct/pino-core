@@ -73,11 +73,15 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     const created=await call(founder,"POST",route,{centerId,...input},"create-period-01");
     expect(created.status).toBe(201);
     const row=data<{id:string;status:string;version:number;dateLocked:boolean;startDate:string}>(created);
+    expect(row).not.toHaveProperty("createdBy");
+    expect(row).not.toHaveProperty("updatedBy");
     initialId=row.id;
     expect(row).toMatchObject({status:"ACTIVE",version:1,dateLocked:false,startDate:input.startDate});
     expect((await call(reader,"GET",route+"?centerId="+centerId)).status).toBe(200);
     const page=data<{total:number;data:Array<{id:string}>}>(await call(founder,"GET",route+"?centerId="+centerId));
     expect(page.total).toBe(1);expect(page.data[0]?.id).toBe(initialId);
+    expect(page.data[0]).toMatchObject({createdBy:null,updatedBy:null,updatedAt:null});
+    expect(data(await call(reader,"GET",route+"/"+initialId+"?centerId="+centerId))).toMatchObject({createdBy:null,updatedBy:null,updatedAt:null});
     const audit=await db.prepare("SELECT count(*) total FROM audit_events WHERE subject_id=? AND action='PAYROLL_PERIOD_CREATED'")
       .bind(initialId).first<{total:number}>();
     expect(audit?.total).toBe(1);
@@ -103,6 +107,10 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
   it("edits by expected version, rechecks overlap, audit, and stale CAS",async()=>{
     const edit=await call(founder,"PATCH",route+"/"+initialId,{centerId,name:"Kỳ chỉnh",startDate:"2026-10-01",endDate:"2026-10-18",expectedVersion:1});
     expect(edit.status).toBe(200);
+    expect(data(edit)).not.toHaveProperty("updatedBy");
+    const readback=data<{createdBy:string|null;updatedBy:string|null;updatedAt:string|null}>(await call(reader,"GET",route+"/"+initialId+"?centerId="+centerId));
+    expect(readback).toMatchObject({createdBy:null,updatedBy:null});
+    expect(typeof readback.updatedAt).toBe("string");
     expect(data<{version:number;endDate:string}>(edit)).toMatchObject({version:2,endDate:"2026-10-18"});
     expect((await call(founder,"PATCH",route+"/"+initialId,{centerId,...input,expectedVersion:1})).status).toBe(409);
     const audit=await db.prepare("SELECT count(*) total FROM audit_events WHERE subject_id=? AND action='PAYROLL_PERIOD_UPDATED'")
