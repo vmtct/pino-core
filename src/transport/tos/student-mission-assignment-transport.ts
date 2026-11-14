@@ -76,7 +76,9 @@ export async function dispatchTosStudentMissionAssignments(
   if(actor!==principal.userId||center!==scope.centerId)throw new StudentMissionAssignmentError('MISSION_ASSIGNMENT_ACTOR_REQUIRED');
   await authority.authorize(ctx,scope,permission==='MANAGE'?mutationAuthorization:{operation:'READ'});
  },authorizeNewAssignment:async(newMissionId)=>{
-  await authority.authorize(ctx,scope,{operation:'CREATE',missionId:newMissionId});
+  const guard=await authority.authorize(ctx,scope,{operation:'CREATE',missionId:newMissionId});
+  if(!guard)throw new StudentMissionAssignmentError('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
+  return guard;
  }});
  const ok=(data:StudentMissionAssignmentRecord|StudentMissionAssignmentRecord[],status=200):TosAssignmentResponse=>({status,body:{data}});
  try{

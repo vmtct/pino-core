@@ -8,7 +8,7 @@ import type {DiaryAccess,DiaryScope} from './path-diary-service';
 import {PathDiaryError} from '../domain/path-diary';
 import type {TosPathDiaryAuthority} from './tos-path-diary-authority';
 import {missionAssignmentDefinitionReadiness,type MissionAssignmentDefinitionEvidence} from './tos-mission-assignment-authority';
-import {readSubscriptionSpecialtyMissionGates} from './subscription-specialty-mission-eligibility';
+import {prepareSubscriptionSpecialtyMissionWriteGuard} from './subscription-specialty-mission-eligibility';
 
 interface ParentRow {
  id:string;center_id:string;student_id:string;teaching_context_key:string;
@@ -106,12 +106,11 @@ export class PathDiaryMissionLinkService {
    .bind(input.missionId).first<MissionAssignmentDefinitionEvidence>();
   if(!missionAssignmentDefinitionReadiness(mission,occurrence.pathProgramId).allowed)
    throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
-  const [gate]=await readSubscriptionSpecialtyMissionGates(this.db,{
+  const guard=await prepareSubscriptionSpecialtyMissionWriteGuard(this.db,{
    centerId:diary.center_id,studentId:diary.student_id,
    pathProgramId:occurrence.pathProgramId,localDate:occurrence.localDate,
-  },[input.missionId]);
-  if(gate?.missionId!==input.missionId||!gate.specialtyAvailable||gate.lockReasons.length)
-   throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
+  },input.missionId);
+  if(!guard)throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
   let assignmentId:string|null=input.assignmentId??null;
   if(assignmentId){
    const assignment=await this.db.prepare("SELECT id FROM student_mission_assignments WHERE id=? AND status='ASSIGNED' "+
@@ -131,6 +130,7 @@ export class PathDiaryMissionLinkService {
   const at=this.clock().toISOString();
   try{
    await new D1AtomicWriter(this.db).commit([
+    guard,
     this.db.prepare('INSERT INTO learning_path_diary_mission_links(id,diary_id,center_id,student_profile_id,mission_id,assignment_id,linked_at,linked_by_user_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?)')
      .bind(id,diary.id,diary.center_id,diary.student_id,input.missionId,assignmentId,at,by,input.idempotencyKeyHash),
     new AuditRepository(this.db).prepareAppend(participationAudit(ctx,'learning.path_diary_mission_linked',
@@ -147,6 +147,7 @@ export class PathDiaryMissionLinkService {
    }
    const duplicate=await this.byMission(diaryId,input.missionId);
    if(duplicate&&(!input.assignmentId||duplicate.assignment_id===input.assignmentId))return project(duplicate);
+   if(/integer overflow/i.test(String(error)))throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
    if(/DIARY_LINK_|UNIQUE constraint|FOREIGN KEY constraint/.test(String(error)))
     throw new PathDiaryError('DIARY_LINK_CONCURRENT_CONFLICT');
    throw error;

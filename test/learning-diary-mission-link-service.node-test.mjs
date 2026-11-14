@@ -56,7 +56,9 @@ function setup(){
   all(){return Promise.resolve({results:sqlite.prepare(this.sql).all(...this.args)});}
   run(){return Promise.resolve(sqlite.prepare(this.sql).run(...this.args));}
  }
+ let beforeBatch;
  const db={prepare:sql=>new Statement(sql),batch:async statements=>{
+  const hook=beforeBatch;beforeBatch=undefined;hook?.();
   sqlite.exec('BEGIN');
   try{for(const st of statements)await st.run();sqlite.exec('COMMIT');return [];}
   catch(e){sqlite.exec('ROLLBACK');throw e;}
@@ -74,7 +76,7 @@ function setup(){
   actor:{actorType:'user',actorId:actor,subject:'synthetic'}};
  const key=n=>String(n).padStart(64,'a');
  const count=table=>sqlite.prepare('SELECT COUNT(*) n FROM '+table).get().n;
- return {sqlite,service,ctx,key,count,deny:value=>{denied=value}};
+ return {sqlite,service,ctx,key,count,deny:value=>{denied=value},beforeBatch:hook=>{beforeBatch=hook}};
 }
 test('PAP-1254 link is explicit, durable, audited and idempotent; multi-Mission; no Result/child writes',async()=>{
  const x=setup();try{
@@ -139,4 +141,17 @@ test('SPEC-UNLOCK denies new Diary links without effective grant even with expli
   assert.equal(x.count('learning_path_diary_mission_links'),1);
   assert.equal(x.count('audit_events'),1);
  }finally{x.sqlite.close()}
+});
+
+test('SPEC-UNLOCK atomically rejects Diary link if grant or definition changes before commit',async()=>{
+ for(const change of ["DELETE FROM subscription_specialty_grants",
+  "UPDATE subscriptions SET lifecycle='CANCELLED'",
+  "UPDATE learning_missions SET prerequisite_code_snapshot='NEW'"]){
+  const x=setup();try{
+   x.beforeBatch(()=>x.sqlite.exec(change));
+   await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m1,assignmentId:assignment,idempotencyKeyHash:x.key(42)}),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+   assert.equal(x.count('learning_path_diary_mission_links'),0);
+   assert.equal(x.count('audit_events'),0);
+  }finally{x.sqlite.close()}
+ }
 });

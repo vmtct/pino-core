@@ -62,7 +62,9 @@ function setup(){
   all(){return Promise.resolve({results:sql.prepare(this.query).all(...this.args as [])});}
   run(){return Promise.resolve(sql.prepare(this.query).run(...this.args as []));}
  }
+ let beforeBatch:(()=>void)|undefined;
  const db={prepare:(q:string)=>new Stmt(q),batch:async(items:Stmt[])=>{
+  const hook=beforeBatch;beforeBatch=undefined;hook?.();
   sql.exec('BEGIN');try{for(const item of items)await item.run();sql.exec('COMMIT');return [];}
   catch(e){sql.exec('ROLLBACK');throw e;}
  }} as unknown as D1Database;
@@ -90,7 +92,7 @@ function setup(){
    body:{...scope,...body},idempotencyKey:key},proof,projector);
  const create=(body:Record<string,unknown>={},key='create')=>request('POST','',{missionId:mission,expectedVersion:0,...body},key);
  const row=async()=>((await create())!.body.data as StudentMissionAssignmentRecord);
- return {sql,db,access,request,create,row,get projectCalls(){return projectCalls},
+ return {sql,db,access,request,create,row,beforeBatch:(hook:()=>void)=>{beforeBatch=hook},get projectCalls(){return projectCalls},
   grants:(g:EffectiveGrant[])=>{grants=g},proof:(p:StaffMemberAccessProof|null)=>{proof=p},
   inactive:()=>{active=false},noOccurrence:()=>{present=false},conflict:()=>{rosterStatus='CONFLICT'}};
 }
@@ -306,4 +308,17 @@ void it('SPEC-UNLOCK guards new Assignment and preserves same-fingerprint replay
   const cancelled=await x.request('POST','/'+row.id+'/cancel',{expectedVersion:1,reason:'Historical'},'cancel-history');
   assert.equal((cancelled?.body.data as StudentMissionAssignmentRecord).status,'CANCELLED');
  }finally{x.sql.close()}
+});
+
+void it('SPEC-UNLOCK atomically rejects changed evidence between projection and Assignment commit',async()=>{
+ for(const change of ["DELETE FROM subscription_specialty_grants",
+  "UPDATE subscriptions SET lifecycle='CANCELLED'",
+  "UPDATE learning_missions SET prerequisite_code_snapshot='NEW'"]){
+  const x=setup();try{
+   x.beforeBatch(()=>x.sql.exec(change));
+   await assert.rejects(x.create(),status(409));
+   for(const table of ['student_mission_assignments','audit_events','command_receipts'])
+    assert.equal(x.sql.prepare('SELECT count(*) n FROM '+table).get()?.n,0,table);
+  }finally{x.sql.close()}
+ }
 });
