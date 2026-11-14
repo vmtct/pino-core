@@ -1,0 +1,116 @@
+import type {AccessService} from "../../modules/access-control/application/access-service";
+import type {AccessPrincipal} from "../../modules/access-control/domain/types";
+import {StaffCenterAssignmentReader} from "../../modules/access-control/application/staff-center-assignment";
+import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
+import {resolvePayrollVerifiedNames} from "../../modules/workforce/application/payroll-verified-name";
+import {OccurrenceResolver} from "../../modules/delivery/application/occurrence-resolver";
+import {ClassFirstOpeningStore} from "../../modules/delivery/application/class-first-opening-store";
+import {ClassFirstOpeningCommand} from "../../modules/delivery/application/class-first-opening-command";
+import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
+import {OpeningEvidenceCommand} from "../../modules/delivery/application/opening-evidence-command";
+import {validateIsoDate} from "../../modules/operating-cycle/domain/operating-cycle";
+import {DomainError} from "../../platform/errors/domain-error";
+import {ErrorCode} from "../../platform/errors/error-codes";
+import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
+import {decodeReceptionPhoto} from "./reception-ready-transport";
+
+function bad(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
+function deny():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Class opening scope denied",category:"forbidden",httpStatus:403});}
+function conflict():never{throw new DomainError({code:ErrorCode.Conflict,message:"CLASS_OPENING_CONFLICT",category:"conflict",httpStatus:409});}
+function key(value:unknown):string{if(typeof value!=="string"||!isCanonicalId(value))bad("Invalid opening identifier");return value;}
+const view="delivery.class_opening.view_self",confirm="delivery.class_opening.confirm_self",append="delivery.class_opening.append_self";
+
+/** TOS only. Existing Workforce RPC authenticates TOS; Delivery owns the OPEN fact.
+ * No schedule read or Diary permission grants opening, append or photo access.
+ */
+export async function dispatchClassOpening(env:Env,access:AccessService,principal:AccessPrincipal,
+  method:string,path:string,input:Record<string,unknown>):Promise<{data:unknown}|null>{
+  if(!["class-opening","class-opening/append","class-opening/photo"].includes(path))return null;
+  if(!(path==="class-opening"&&(method==="GET"||method==="POST"))&&
+    !(path==="class-opening/append"&&method==="POST")&&!(path==="class-opening/photo"&&method==="GET"))
+    throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported class opening method",category:"validation",httpStatus:405});
+  const base=["centerId","runningClassId","localDate"];
+  const extra=path==="class-opening/append"?["openingReceiptId","expectedVersion","requestKey","photo"]:
+    path==="class-opening/photo"?["openingReceiptId","assetId"]:method==="POST"?["photo"]:[];
+  if(Object.keys(input).some(k=>![...base,...extra].includes(k)))bad("Unexpected opening field");
+  const centerId=parseCanonicalId<"center">(key(input.centerId)),runningClassId=parseCanonicalId<"running_class">(key(input.runningClassId));
+  if(typeof input.localDate!=="string")bad("Invalid date");
+  const localDate=input.localDate;
+  try{validateIsoDate(localDate,"localDate");}catch{return bad("Invalid date");}
+  const resolve=()=>new OccurrenceResolver(env.DB).resolve({runningClassId,localDate,asOfEffectiveInstant:new Date().toISOString()});
+  const bucket=env.MEMBER_MEDIA??null,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY??null;
+  const store=new ClassFirstOpeningStore(env.DB,bucket,identity),events=new OpeningEvidenceEventStore(env.DB,bucket,identity);
+  const authorize=async(actor:AccessPrincipal,permission:string)=>{
+    const current=await access.validatePrincipal(actor),staffId=current.staffMemberId;
+    if(!staffId||staffId!==actor.staffMemberId)deny();
+    const proof=await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(staffId);
+    if(!proof?.active)deny();
+    await new StaffCenterAssignmentReader(env.DB).require(staffId,centerId,new Date().toISOString());
+    const resource={centerId,targetStaffMemberId:staffId};
+    await access.authorizeSurface(current,"TOS",resource,proof);
+    await access.authorize(current,permission,resource);
+    const occurrence=await resolve();
+    if(occurrence.centerId!==centerId||occurrence.runningClassId!==runningClassId||occurrence.localDate!==localDate||
+      !await store.canPersistAdmitted(occurrence,staffId,new Date().toISOString()))deny();
+    return {staffId,occurrence};
+  };
+  const readScope=async(actor:AccessPrincipal,permission:string,scope?:EvidenceScope)=>{
+    const a=await authorize(actor,permission);
+    const opening=await store.readAdmitted(a.occurrence,a.staffId,new Date().toISOString());
+    if(scope&&(scope.subjectType!=="CLASS"||scope.centerId!==centerId||opening?.receipt.receiptId!==scope.openingReceiptId))deny();
+    return {...a,opening};
+  };
+  const evidence=new OpeningEvidenceCommand(async(actor,scope,operation)=>{
+    if(operation==="REVIEW")deny();
+    const a=await readScope(actor,operation==="APPEND"?append:view,scope);
+    return {staffId:a.staffId,effectiveCenterId:centerId};
+  },events,bucket,identity);
+  const permitted=async(permission:string)=>{
+    if(!bucket||!identity?.trim())return false;
+    try{await authorize(principal,permission);return true;}catch(error){
+      if(error instanceof DomainError&&error.httpStatus===403)return false;throw error;
+    }
+  };
+  const snapshot=async()=>{
+    const a=await readScope(principal,view);
+    const receipt=a.opening?.receipt??null;
+    const history=receipt?await evidence.history(principal,{subjectType:"CLASS",openingReceiptId:receipt.receiptId,centerId}):[];
+    if(!history)conflict();
+    const names=await resolvePayrollVerifiedNames(env.DB,[...new Set(history.map(e=>e.actor_staff_id).concat(receipt?[receipt.openedByStaffId]:[]))],[]);
+    return {centerId,runningClassId,localDate,state:receipt?"OPENED":"NOT_OPENED",receipt,
+      openedByLegalFullName:receipt?names.staff.get(receipt.openedByStaffId)??null:null,
+      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:names.staff.get(e.actor_staff_id)??null,
+        occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,verdict:e.verdict,reason:e.reason})),
+      canConfirm:!receipt&&await permitted(confirm),canAppend:Boolean(receipt)&&await permitted(append)};
+  };
+  await authorize(principal,view);
+  if(path==="class-opening"&&method==="GET")return {data:await snapshot()};
+  if(path==="class-opening"){
+    await authorize(principal,confirm);
+    const photo=input.photo===undefined?undefined:decodeReceptionPhoto(input.photo);
+    const command=new ClassFirstOpeningCommand(async(actor,occurrence)=>{
+      const a=await authorize(actor,confirm);
+      if(a.occurrence.runningClassVersion!==occurrence.runningClassVersion)conflict();
+    },new OccurrenceResolver(env.DB),store,()=>new Date(),bucket,identity);
+    if(!await command.confirm(principal,{centerId,runningClassId,localDate,...(photo?{photo}:{})}))conflict();
+    return {data:await snapshot()};
+  }
+  const scope:EvidenceScope={subjectType:"CLASS",centerId,openingReceiptId:key(input.openingReceiptId)};
+  if(path==="class-opening/photo"){
+    const photo=await evidence.privatePhoto(principal,scope,key(input.assetId));
+    if(!photo)throw new DomainError({code:ErrorCode.NotFound,message:"Private setup photo unavailable",category:"not_found",httpStatus:404});
+    const bytes=new Uint8Array(photo.bytes);
+    let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return {data:{mimeType:photo.mimeType,base64:btoa(binary)}};
+  }
+  if(typeof input.expectedVersion!=="number"||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)bad("Invalid opening version");
+  await readScope(principal,append,scope);
+  try{
+    const result=await evidence.append(principal,scope,{expectedVersion:input.expectedVersion,requestKey:key(input.requestKey),photo:decodeReceptionPhoto(input.photo)});
+    if(!result)conflict();
+  }catch(error){
+    if(error instanceof Error&&(error.message==="EVIDENCE_IDEMPOTENCY_CONFLICT"||error.message==="EVIDENCE_VERSION_CONFLICT"))conflict();
+    throw error;
+  }
+  return {data:await snapshot()};
+}

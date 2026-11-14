@@ -33,6 +33,7 @@ import { DeliveryStaffDutyBoardContextProvider } from "../../modules/delivery/ap
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { dispatchClassOpening } from "./class-opening-transport";
 import { dispatchReceptionReady } from "./reception-ready-transport";
 import { staffPinService } from "../tos/staff-pin-transport";
 
@@ -91,6 +92,8 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const timekeeping = timekeepingService(env, access);
   const receptionReady=await dispatchReceptionReady(env,access,principal,shifts,method,path,input);
   if(receptionReady) return receptionReady;
+  const classOpening=await dispatchClassOpening(env,access,principal,method,path,input);
+  if(classOpening)return classOpening;
   const training = new WorkforceInternalTrainingService(env.DB, access);
   const duty = staffDutyService(env, access);
   const checkInExceptions = unscheduledCheckInService(env, access);
