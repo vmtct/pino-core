@@ -142,7 +142,7 @@ test("receipt cannot be silently replaced by another period using the same key",
 import {cancellationMetadata,enrichCancellationPage} from "../src/modules/workforce/application/payroll-period-cancellation-projection.ts";
 import {dispatchPayrollPeriodCancelCandidate} from "../src/transport/bo/payroll-period-cancel-candidate.ts";
 const projection=(id="p",centerId="A",status="ACTIVE",version=1,canEdit=true)=>({id,centerId,status,version,canEdit,dateLocked:false});
-function queryDb(sql){return {prepare(statement){return {bind(...values){return {first:async()=>sql.prepare(statement).get(...values)??null};}};}};}
+function queryDb(sql,onQuery=()=>{}){return {prepare(statement){onQuery();return {bind(...values){return {first:async()=>sql.prepare(statement).get(...values)??null,all:async()=>({success:true,results:sql.prepare(statement).all(...values)})};}};}};}
 test("read projection is Center/version scoped, explicit permission and financial evidence controls cancel",async()=>{
  const sql=fixture(),db=queryDb(sql);
  assert.equal((await cancellationMetadata(db,projection())).canCancel,true);
@@ -169,4 +169,34 @@ test("cancel transport denies method/scope/invalid CAS before touching service",
  await assert.rejects(invoke({...base,method:"DELETE"}),/POST required/);
  for(const r of [{...base,resource:{centerId:id}},{...base,path:base.path+"&centerId="+center},{...base,body:{centerId:center,expectedVersion:0}},{...base,body:{centerId:center,expectedVersion:1,force:true}},{...base,idempotencyKey:"bad"}])
   await assert.rejects(invoke(r),/Invalid payroll period cancellation/);
+});
+
+test("page projection uses one query, preserves input order and rejects missing/stale/duplicate rows",async()=>{
+ const sql=fixture();let calls=0;const db=queryDb(sql,()=>calls++);
+ const rows=[projection("old","A","ARCHIVED",1),projection()];
+ const page=await enrichCancellationPage(db,{centerId:"A",data:rows});
+ assert.equal(calls,1);
+ assert.deepEqual(page.data.map(r=>[r.id,r.canCancel]),[["old",false],["p",true]]);
+ await assert.rejects(enrichCancellationPage(db,{centerId:"A",data:[projection(),projection()]}),/PAGE_INVALID/);
+ await assert.rejects(enrichCancellationPage(db,{centerId:"A",data:[projection("missing")]}),/READ_STALE/);
+ await assert.rejects(enrichCancellationPage(db,{centerId:"A",data:[projection("p","A","ACTIVE",2)]}),/READ_STALE/);
+ const before=calls;
+ assert.deepEqual((await enrichCancellationPage(db,{centerId:"A",data:[]})).data,[]);
+ assert.equal(calls,before);
+ sql.close();
+});
+
+test("full 100-row page stays within bind budget and does not include foreign Center data",async()=>{
+ const sql=fixture();let calls=0;const db=queryDb(sql,()=>calls++);const data=[projection()];
+ for(let i=0;i<99;i++){
+  const day=new Date(Date.UTC(2027,0,i+1)).toISOString().slice(0,10),id="page-"+i;
+  insert(sql,id,"A",day,day);data.unshift(projection(id));
+ }
+ const page=await enrichCancellationPage(db,{centerId:"A",data});
+ assert.equal(calls,1);assert.equal(page.data.length,100);
+ assert.deepEqual(page.data.map(r=>r.id),data.map(r=>r.id));
+ assert.ok(page.data.every(r=>r.canCancel));
+ await assert.rejects(enrichCancellationPage(db,{centerId:"A",data:[...data,projection("old","A","ARCHIVED")]}),/PAGE_INVALID/);
+ await assert.rejects(enrichCancellationPage(db,{centerId:"A",data:[projection("b")]}),/READ_STALE/);
+ sql.close();
 });
