@@ -60,6 +60,12 @@ const run = (
 ) => decideOpeningEvidenceRound(source, actor, decision);
 const fails = (fn: () => unknown, code: string) => assert.throws(fn,
   (error: unknown) => error instanceof Error && error.message === code);
+// PAP-765: noUncheckedIndexedAccess under protected Core typecheck.
+const requiredRound = (value: OpeningReviewRecord, index: number) => {
+  const round = value.rounds[index];
+  assert.ok(round, `Missing review round at index ${index}`);
+  return round;
+};
 
 void test("PAP-765 approve only latest PENDING round, keep prior rejected photo and OPEN intact", () => {
   const next = run();
@@ -67,18 +73,18 @@ void test("PAP-765 approve only latest PENDING round, keep prior rejected photo 
   assert.equal(next.version, 8);
   assert.equal(next.rounds.length, 2);
   assert.strictEqual(next.rounds[0], historyRound);
-  assert.deepEqual(next.rounds[1].privateAssetIds, ["private_2", "private_3"]);
-  assert.equal(next.rounds[1].status, "APPROVED");
-  assert.equal(next.rounds[1].reviewedByStaffId, "staff_manager");
-  assert.equal(record.rounds[1].status, "PENDING");
+  assert.deepEqual(requiredRound(next, 1).privateAssetIds, ["private_2", "private_3"]);
+  assert.equal(requiredRound(next, 1).status, "APPROVED");
+  assert.equal(requiredRound(next, 1).reviewedByStaffId, "staff_manager");
+  assert.equal(requiredRound(record, 1).status, "PENDING");
   assert.ok(Object.isFrozen(next));
   assert.ok(Object.isFrozen(next.rounds));
 });
 
 void test("PAP-765 reject only with actionable reason; retain immutable history", () => {
   const next = run(record, reviewer, rejected);
-  assert.equal(next.rounds[1].status, "REJECTED");
-  assert.equal(next.rounds[1].reason, "Bổ sung ảnh khu vực cửa chính");
+  assert.equal(requiredRound(next, 1).status, "REJECTED");
+  assert.equal(requiredRound(next, 1).reason, "Bổ sung ảnh khu vực cửa chính");
   assert.strictEqual(next.rounds[0], historyRound);
   assert.equal(next.openingState, "OPENED");
   fails(() => run(record, reviewer, {...rejected, reason: "ngắn"}), "ACTIONABLE_REJECTION_REASON_REQUIRED");
@@ -130,5 +136,5 @@ void test("PAP-765 review state contains no class closure or timekeeping side ef
   assert.ok(!("timekeepingStatus" in after));
   assert.ok(!("diaryStatus" in after));
   assert.ok(!("classClosedAt" in after));
-  assert.equal(after.rounds[0].reviewedByStaffId, historyRound.reviewedByStaffId);
+  assert.equal(requiredRound(after, 0).reviewedByStaffId, historyRound.reviewedByStaffId);
 });
