@@ -91,7 +91,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     });
     const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
     expect(classifiedNone?.applicablePlatforms).toEqual([]);
-    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "pinoria.tv.published.view", "student.intake.create_center"]);
+    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "pinoria.tv.published.view", "student.intake.create_center"]);
     expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],
