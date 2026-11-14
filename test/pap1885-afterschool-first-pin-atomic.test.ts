@@ -116,7 +116,14 @@ describe("PAP-1885 Center-scoped PIN reset persistence", () => {
     ).bind(centerId, centerId, "Reset test Center", now, now).run();
     await expect(service.resetAfterschoolParentPinForCenter(staffContext(), id, centerId, phone, now))
       .rejects.toMatchObject({ httpStatus: 404 });
-    await service.issueAfterschoolInitialParentPin(staffContext(), id, now);
+    const initial = await service.issueAfterschoolInitialParentPin(staffContext(), id, now);
+    await service.login(createRequestContext("development"), {
+      identifierType: "PHONE", identifierValue: phone, pin: initial.temporaryPin, effectiveAt: now,
+    });
+    const session = () => db.prepare(
+      "SELECT revoked_at, revocation_reason FROM parent_pin_change_sessions WHERE parent_user_id=?",
+    ).bind(id).first();
+    expect(await session()).toEqual({ revoked_at: null, revocation_reason: null });
     const original = await credential(id);
     await expect(service.resetAfterschoolParentPinForCenter(staffContext(), id, centerId, phone, now))
       .rejects.toMatchObject({ httpStatus: 404 });
@@ -126,8 +133,10 @@ describe("PAP-1885 Center-scoped PIN reset persistence", () => {
     await expect(service.resetAfterschoolParentPinForCenter(staffContext(), id, centerId, "+84900000000", now))
       .rejects.toMatchObject({ httpStatus: 404 });
     expect(await credential(id)).toEqual(original);
+    expect(await session()).toEqual({ revoked_at: null, revocation_reason: null });
     const reset = await service.resetAfterschoolParentPinForCenter(staffContext(), id, centerId, phone, now);
     expect(reset.credentialVersion).toBe(2);
+    expect(await session()).toEqual({ revoked_at: now, revocation_reason: "PARENT_PIN_RESET" });
     expect(await credential(id)).toMatchObject({ credential_version: 2, must_change: 1 });
   });
 });
