@@ -9,22 +9,25 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { validatePayrollPeriod, type PayrollPeriodInput } from "../domain/payroll-period";
+import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 
 type PeriodId = CanonicalId<"payroll_period">;
 type Row = {
   id: string; center_id: string; name: string; start_date: string; end_date: string;
   status: "ACTIVE" | "ARCHIVED"; version: number;
   created_at: string; updated_at: string | null; date_locked: number;
+  created_by_user_id: string; updated_by_user_id: string | null;
 };
 export interface PayPeriod {
   id: PeriodId; centerId: CenterId; name: string; startDate: string; endDate: string;
   status: "ACTIVE" | "ARCHIVED"; version: number;
   dateLocked: boolean; createdAt: string; updatedAt: string | null;
 }
-export interface PayrollPeriodPage { data: PayPeriod[]; total: number; nextOffset: number | null }
+export type BoPayPeriodRead=PayPeriod & {createdBy:string|null;updatedBy:string|null};
+export interface PayrollPeriodPage { data: BoPayPeriodRead[]; total: number; nextOffset: number | null }
 
 const selectFields = "p.id,p.center_id,p.name,p.start_date,p.end_date,p.status,p.version," +
-  "p.created_at,p.updated_at,EXISTS(SELECT 1 FROM payroll_period_date_locks l WHERE l.period_id=p.id) date_locked";
+  "p.created_at,p.updated_at,p.created_by_user_id,p.updated_by_user_id,EXISTS(SELECT 1 FROM payroll_period_date_locks l WHERE l.period_id=p.id) date_locked";
 
 export class PayrollPeriodService {
   constructor(
@@ -44,7 +47,20 @@ export class PayrollPeriodService {
         .bind(centerId).first<{total:number}>(),
     ]);
     const total=count?.total??0;
-    return {data:rows.results.map(project),total,nextOffset:offset+limit<total?offset+limit:null};
+    return {data:await this.enrichRead(rows.results),total,nextOffset:offset+limit<total?offset+limit:null};
+  }
+  /** PAP-1959: enrich the external authorized GET, not internal settlement or command reads. */
+  async getForBoRead(principal:AccessPrincipal,centerId:CenterId,id:PeriodId):Promise<BoPayPeriodRead> {
+    await this.authorize(principal,centerId,false);
+    const row=await this.db.prepare("SELECT "+selectFields+
+      " FROM payroll_periods p WHERE p.center_id=? AND p.id=?").bind(centerId,id).first<Row>();
+    if(!row) notFound();
+    return (await this.enrichRead([row]))[0]!;
+  }
+  private async enrichRead(rows:readonly Row[]):Promise<BoPayPeriodRead[]> {
+    const {actors}=await resolvePayrollVerifiedNames(this.db,[],rows.flatMap(row=>[row.created_by_user_id,...(row.updated_by_user_id?[row.updated_by_user_id]:[])]));
+    return rows.map(row=>({...project(row),createdBy:actors.get(row.created_by_user_id)??null,
+      updatedBy:row.updated_by_user_id?actors.get(row.updated_by_user_id)??null:null}));
   }
   async get(principal:AccessPrincipal,centerId:CenterId,id:PeriodId):Promise<PayPeriod> {
     await this.authorize(principal,centerId,false);

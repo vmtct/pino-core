@@ -31,6 +31,7 @@ export interface ScheduledClassroomOccurrence {
   teachingContextKey: string;
   runningClassId: RunningClassId;
   operationalName: string;
+  pathDisplayName: string | null;
   occurrence: ProjectedOccurrence;
   expectedRoster: PlannedRosterLearner[];
   manualRosterInclusions: ClassroomRosterInclusion[];
@@ -63,7 +64,7 @@ export interface ClassroomTodayProjection {
   suppressed: SuppressedClassroomOccurrence[];
   diagnostics: readonly ["BOOKINGS_AND_SWAPS_REQUIRE_SESSION_RETIREMENT"];
 }
-interface ClassRow { id: string; operational_name: string }
+interface ClassRow { id: string; operational_name: string; path_program_id: string; path_display_name: string | null }
 interface CenterRow { time_zone: string }
 interface CandidateRow {
   student_profile_id: string;
@@ -96,7 +97,8 @@ export class SessionFreeClassroomTodayService {
     }
 
     const classes = (await this.db.prepare([
-      "SELECT rc.id, rc.operational_name FROM running_classes rc",
+      "SELECT rc.id, rc.operational_name, rc.path_program_id, path.display_name AS path_display_name FROM running_classes rc",
+      "LEFT JOIN path_programs path ON path.id=rc.path_program_id",
       "JOIN learning_spaces space ON space.id=rc.learning_space_id",
       "WHERE rc.center_id=? AND rc.status='ACTIVE' AND space.status='ACTIVE'",
       "AND rc.weekday_iso=?",
@@ -155,6 +157,7 @@ export class SessionFreeClassroomTodayService {
       }
       occurrences.push({
         teachingContextKey, runningClassId, operationalName: row.operational_name,
+        pathDisplayName: row.path_program_id === occurrence.pathProgramId ? row.path_display_name : null,
         occurrence, expectedRoster, manualRosterInclusions,
         roster: [...members.values()].sort((a,b) =>
           a.studentDisplayName.localeCompare(b.studentDisplayName, "vi")
