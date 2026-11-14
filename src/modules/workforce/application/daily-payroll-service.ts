@@ -10,6 +10,7 @@ import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canon
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { WorkforceDailySalaryResolver } from "./daily-salary-resolver";
 import type { SalaryDay, DailySalaryStatus } from "../domain/daily-salary";
+import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 
 type StaffId=CanonicalId<"staff_member">;
 interface OverrideRow {
@@ -34,7 +35,8 @@ export interface DailyPayrollRow {
   override:DayOverride|null;overrideStale:boolean;overrideVersion:number;
   sourceFingerprint:string;
 }
-export interface DailyPayrollPage {data:DailyPayrollRow[];total:number;nextOffset:number|null}
+export type BoDailyPayrollReadRow=DailyPayrollRow & {staffLegalFullName:string|null};
+export interface DailyPayrollPage {data:BoDailyPayrollReadRow[];total:number;nextOffset:number|null}
 export interface DailyPayrollRange {
   centerId:CenterId;startDate:string;endDate:string;
   staffMemberId?:StaffId;limit?:number;offset?:number;
@@ -75,17 +77,22 @@ export class DailyPayrollService {
       data.push(await this.project(range.centerId,key.staff_member_id as StaffId,key.work_date));
     await this.auditRead(context,principal,range.centerId,range.startDate,range.endDate,data.length);
     const total=count?.total??0;
-    return {data,total,nextOffset:offset+limit<total?offset+limit:null};
+    return {data:await this.enrichBoRead(data),total,nextOffset:offset+limit<total?offset+limit:null};
   }
 
   async get(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
-    staffId:StaffId,workDate:string):Promise<DailyPayrollRow>{
+    staffId:StaffId,workDate:string):Promise<BoDailyPayrollReadRow>{
     await this.authorize(principal,centerId,false);
     if(!isDate(workDate))invalid();
     await this.requireSource(centerId,staffId,workDate);
     const row=await this.project(centerId,staffId,workDate);
     await this.auditRead(context,principal,centerId,workDate,workDate,1);
-    return row;
+    return (await this.enrichBoRead([row]))[0]!;
+  }
+
+  private async enrichBoRead(rows:readonly DailyPayrollRow[]):Promise<BoDailyPayrollReadRow[]>{
+    const names=await resolvePayrollVerifiedNames(this.db,rows.map(row=>row.base.staffMemberId),[]);
+    return rows.map(row=>({...row,staffLegalFullName:names.staff.get(row.base.staffMemberId)??null}));
   }
 
   /** PAP-809: narrow canonical daily projection for the linked StaffMember only. */

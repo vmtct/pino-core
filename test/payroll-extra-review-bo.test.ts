@@ -146,6 +146,13 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     const created=await review(manager,f,action(f),"pay803-partial-001");
     expect(created.status).toBe(201);
     const row=data<ExtraTimeReviewRow>(created);
+    expect(row).not.toHaveProperty("staffLegalFullName");
+    const readback=await call(reader,"GET",path+"/"+f.request+"?centerId="+centerId);
+    expect(readback.status).toBe(200);
+    expect(data<ExtraTimeReviewRow>(readback)).toMatchObject({
+      staffLegalFullName:null,createdAt:now,createdBy:null,submittedBy:null,updatedAt:null,updatedBy:null,
+      decision:{reviewerLegalFullName:null,amountMinor:2500,minutes:6},
+    });
     expect(row).toMatchObject({id:f.request,status:"APPROVED",decision:{
       type:"APPROVED",minutes:6,amountMinor:2500,hourlyRateMinor:25000,reviewerId:manager.userId,
     }});
@@ -182,7 +189,7 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
       "&endDate="+day+"&status=REJECTED");
     expect(page.status).toBe(200);
     const rows=data<ExtraTimeReviewPage>(page);
-    expect(rows.data.some(x=>x.id===f.request)).toBe(true);
+    expect(rows.data.find(x=>x.id===f.request)).toMatchObject({createdAt:now,createdBy:null,submittedBy:null,staffLegalFullName:null,updatedAt:null,updatedBy:null});
   });
   it("fails closed on standard paid time, outside request, withdrawn and finalized staff day",async()=>{
     const paid=await fixture({from:"18:05",to:"18:30"});
