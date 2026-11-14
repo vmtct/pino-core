@@ -5,6 +5,8 @@ import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
 
+import {formatHouseAmbientInstanceRef} from "../domain/house-ambient-instance-ref";
+
 export type VisibilityScope="DEFAULT"|"CENTER";
 export type LogicalVisibility={
   id:string;originCenterId:CanonicalId<"center">|null;name:string;
@@ -122,7 +124,11 @@ export class PinoriaTvLogicalVisibilityService {
     OR EXISTS(SELECT 1 FROM json_each(pinoria_tv_logical_visibility.assigned_center_ids_json) j WHERE j.value=?)
    ORDER BY policy_ref`).bind(centerId)
    .all<{policy_ref:string;display_name:string;visibility_scope:VisibilityScope}>();
-  const visible=rows.results.map(row=>({id:row.policy_ref,name:row.display_name,scope:row.visibility_scope}));
+  const visible=rows.results.map(row=>({
+   id:row.policy_ref==="tvp1-default"&&row.visibility_scope==="CENTER"
+    ?formatHouseAmbientInstanceRef(centerId):row.policy_ref,
+   name:row.display_name,scope:row.visibility_scope,
+  }));
   if(!rows.results.some(row=>row.policy_ref==="tvp1-default")) {
    // A persisted DEFAULT slot switched to CENTER [] must stay hidden everywhere.
    const existing=await this.db.prepare("SELECT 1 AS present FROM pinoria_tv_logical_visibility WHERE policy_ref='tvp1-default' LIMIT 1")
