@@ -29,7 +29,7 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
     const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);
     return created(await service.create(context,principal.userId,await evidence(request,"CREATE",body,principal.userId),input));
   }
-  const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish|media|draft-media))?$/.exec(path);if(!match)return null;
+  const match=/^pinoria\/items\/([0-9a-f-]{36})(?:\/(publish|unpublish|delete-draft|media|draft-media))?$/.exec(path);if(!match)return null;
   const id=canonical<"pinoria_item">(match[1]!);
   if(method==="GET"&&!match[2]){await authorize(access,principal,"pinoria.item.view");const item=await service.get(id);return ok(item.type==="SET"?await sets.get(id):item);}
   if(method==="GET"&&(match[2]==="media"||match[2]==="draft-media")){
@@ -52,6 +52,12 @@ export async function dispatchPinoriaItemTransport(env:Env,context:RequestContex
     if(current.type==="SET")return ok(await sets.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),setInput(body)));
     const input=itemInput(body);await requireOwnedUpload(env.MEDIA,input.asset);
     return ok(await service.update(context,principal.userId,id,positive(body.expectedRevision),await evidence(request,"UPDATE",body,principal.userId),input));
+  }
+  if(method==="POST"&&match[2]==="delete-draft"){
+    await authorize(access,principal,"pinoria.item.manage");
+    if(Object.keys(body).length!==1||!("expectedRevision" in body))invalid("Only expectedRevision is accepted");
+    return ok(await sets.deleteDraft(context,principal.userId,id,positive(body.expectedRevision),
+      await evidence(request,"DELETE_DRAFT",body,principal.userId)));
   }
   if(method==="POST"&&(match[2]==="publish"||match[2]==="unpublish")){
     await authorize(access,principal,"pinoria.item.manage");const current=await service.get(id);
