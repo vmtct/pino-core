@@ -1,5 +1,5 @@
--- PAP-1977 forward trigger replacement candidate: NOT a numbered/admitted migration.
--- Rehearsal only until ordinal and release admission. No historical data rewrite.
+-- PAP-1989 / PAP-1977 / PAP-1974 PNR-STARTER-SET.
+-- JIT allocation PAP-1387 #28995. No historical data rewrite.
 DROP TRIGGER pinoria_self_active_set_update_guard;
 CREATE TRIGGER pinoria_self_active_set_update_guard BEFORE UPDATE ON pinoria_self_active_sets BEGIN
  SELECT RAISE(ABORT,'PINORIA_SELF_SET_VERSION_CONFLICT') WHERE NEW.self_id<>OLD.self_id

@@ -616,7 +616,7 @@ describe('PAP-1484 real Set commands and BO transport', () => {
   });
   it('BO Starter transport atomically grants once, authenticates Center and replays without duplicate writes', async()=>{
     const f=setup({owned:false});
-    f.db.exec(readFileSync(new URL('../ops/pap1977-starter-personal-slots-forward-candidate.sql',import.meta.url),'utf8'));
+    f.db.exec(readFileSync(new URL('../migrations/0181_pinoria_starter_personal_slots.sql',import.meta.url),'utf8'));
     const calls=[];
     const access={validatePrincipal:async()=>{},authorizeSurface:async(...args)=>calls.push(args[1]),authorize:async(...args)=>calls.push(args[1])};
     const principal={userId:id(1)};
@@ -682,7 +682,7 @@ describe('PAP-1484 real Set commands and BO transport', () => {
 });
 
 describe("PAP-1977 Starter personal-slot forward storage rehearsal",()=>{
- const forward=readFileSync(new URL("../ops/pap1977-starter-personal-slots-forward-candidate.sql",import.meta.url),"utf8");
+ const forward=readFileSync(new URL("../migrations/0181_pinoria_starter_personal_slots.sql",import.meta.url),"utf8");
  const input={context,actorId:id(1),centerId:id(10),selfId:id(2),mode:"STARTER_SET",setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:"Starter personal slots",evidence:evidence("71")};
  it("grants missing members and equips all required slots with no overlay, once",async()=>{
   const {db,wrapper,loadout}=setup({missing:[4,5,6]});try{
@@ -711,7 +711,7 @@ describe("PAP-1977 Starter personal-slot forward storage rehearsal",()=>{
 });
 
 describe("PAP-1977 personal Starter service admission rehearsal",()=>{
- const forward=readFileSync(new URL("../ops/pap1977-starter-personal-slots-forward-candidate.sql",import.meta.url),"utf8");
+ const forward=readFileSync(new URL("../migrations/0181_pinoria_starter_personal_slots.sql",import.meta.url),"utf8");
  const input={context,actorId:id(1),centerId:id(10),selfId:id(2),mode:"STARTER_SET",setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:"personal service",evidence:evidence("91")};
  const versions={expectedMembershipRevision:1,expectedLoadoutVersion:0};
  it("service commits personal claim and replays exact command, rejects stale/reused versions",async()=>{
@@ -742,7 +742,7 @@ describe("PAP-1977 personal Starter service admission rehearsal",()=>{
 });
 
 describe("PAP-1977 atomic new Avatar with Starter rehearsal",()=>{
- const forward=readFileSync(new URL("../ops/pap1977-starter-personal-slots-forward-candidate.sql",import.meta.url),"utf8");
+ const forward=readFileSync(new URL("../migrations/0181_pinoria_starter_personal_slots.sql",import.meta.url),"utf8");
  function fresh(){
   const f=setup();f.db.exec(forward);
   f.db.exec("ALTER TABLE pinoria_selfs ADD COLUMN nickname TEXT; ALTER TABLE pinoria_selfs ADD COLUMN created_at TEXT; CREATE UNIQUE INDEX unique_person_self ON pinoria_selfs(person_id); CREATE TABLE persons(id TEXT PRIMARY KEY); CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);");
