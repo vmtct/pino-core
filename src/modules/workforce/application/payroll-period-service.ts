@@ -134,6 +134,21 @@ export class PayrollPeriodService {
     }
     return this.get(principal,centerId,id);
   }
+  /** PAP-1956: exact authorized subject timeline, never arbitrary audit JSON or directory access. */
+  async history(principal:AccessPrincipal,centerId:CenterId,id:PeriodId,limit=50,offset=0){
+    await this.get(principal,centerId,id);
+    if(!Number.isSafeInteger(limit)||limit<1||limit>50||!Number.isSafeInteger(offset)||offset<0||offset>10000) invalid();
+    const result=await this.db.prepare("SELECT id,occurred_at,action,actor_id FROM audit_events"+
+      " WHERE subject_type='payroll_period' AND subject_id=? AND outcome='succeeded'"+
+      " AND json_extract(payload_json,'$.centerId')=?"+
+      " AND action IN ('PAYROLL_PERIOD_CREATED','PAYROLL_PERIOD_UPDATED','PAYROLL_PERIOD_CANCELLED')"+
+      " ORDER BY occurred_at DESC,id DESC LIMIT ? OFFSET ?").bind(id,centerId,limit+1,offset)
+      .all<{id:string;occurred_at:string;action:string;actor_id:string|null}>();
+    const page=result.results.slice(0,limit);
+    const {actors}=await resolvePayrollVerifiedNames(this.db,[],page.flatMap(r=>r.actor_id?[r.actor_id]:[]));
+    return {centerId,periodId:id,offset,nextOffset:result.results.length>limit?offset+limit:null,
+      events:page.map(r=>({id:r.id,occurredAt:r.occurred_at,action:r.action,actorName:r.actor_id?actors.get(r.actor_id)??null:null}))};
+  }
   private async authorize(principal:AccessPrincipal,centerId:CenterId,mutate:boolean) {
     const scope={centerId};
     await this.access.authorizeSurface(principal,"BO",scope);

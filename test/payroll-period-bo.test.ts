@@ -122,6 +122,20 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
       .bind(initialId).first<{total:number}>();
     expect(audit?.total).toBe(1);
   });
+  it("PAP-1956 scoped history contains only real successful subject events",async()=>{
+    const path=route+"/"+initialId+"/history?centerId="+centerId;
+    expect((await call(outsider,"GET",path)).status).toBe(403);
+    const result=await call(reader,"GET",path);
+    expect(result.status).toBe(200);
+    const history=data<{centerId:string;periodId:string;events:{action:string;actorName:string|null}[];nextOffset:number|null}>(result);
+    expect(history).toMatchObject({centerId,periodId:initialId,nextOffset:null});
+    expect(history.events.map(e=>e.action)).toEqual(["PAYROLL_PERIOD_UPDATED","PAYROLL_PERIOD_CREATED"]);
+    expect(history.events[0]).not.toHaveProperty("payload_json");
+    expect(history.events[0]).not.toHaveProperty("actor_id");
+    expect(data<{nextOffset:number}>(await call(reader,"GET",path+"&limit=1")).nextOffset).toBe(1);
+    expect((await call(reader,"GET",path+"&limit=0")).status).toBe(400);
+    expect((await call(reader,"GET",path+"&centerId="+centerId)).status).toBe(400);
+  });
   it("creates adjacent new period, lists period definitions sorted and reads detail",async()=>{
     const r=await call(founder,"POST",route,{centerId,startDate:"2026-10-19",endDate:"2026-10-31"},"adjacent-new-01");
     expect(r.status).toBe(201);

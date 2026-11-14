@@ -16,13 +16,21 @@ export async function dispatchPayrollPeriodTransport(
   const [name,queryString] = path.split("?",2);
   const collection=name==="workforce/payroll/periods";
   const detail=/^workforce\/payroll\/periods\/([0-9a-f-]{36})$/.exec(name??"");
-  if(!collection&&!detail) return null;
+  const history=/^workforce\/payroll\/periods\/([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/history$/.exec(name??"");
+  if(!collection&&!detail&&!history) return null;
   const method=request.method.toUpperCase();
   const query=new URLSearchParams(queryString??"");
   const body=request.body===undefined?{}:objectBody(request.body);
   const centerId=parseCanonicalId<"center">(required(body.centerId??query.get("centerId")??request.resource?.centerId));
   if(request.resource?.centerId && request.resource.centerId!==centerId) invalid();
   const service=new PayrollPeriodService(env.DB,access);
+  if(history){
+    if(method!=="GET"||request.body!==undefined||query.getAll("centerId").length!==1||
+      query.get("centerId")!==centerId||[...query.keys()].some(k=>!["centerId","limit","offset"].includes(k))||
+      query.getAll("limit").length>1||query.getAll("offset").length>1) invalid();
+    return {status:200,body:{data:await service.history(principal,centerId,parseCanonicalId<"payroll_period">(history[1]!),
+      numberParam(query.get("limit"),50),numberParam(query.get("offset"),0))}};
+  }
   if(collection&&method==="GET") {
     const limit=numberParam(body.limit??query.get("limit"),50);
     const offset=numberParam(body.offset??query.get("offset"),0);
