@@ -706,3 +706,34 @@ describe("PAP-1977 Starter personal-slot forward storage rehearsal",()=>{
  });
  it("legacy normal Apply remains overlay under forward guard",async()=>{const {db}=setup();try{db.exec(forward);assert.equal(command(db,82).set_item_id,id(30));}finally{db.close();}});
 });
+
+describe("PAP-1977 personal Starter service admission rehearsal",()=>{
+ const forward=readFileSync(new URL("../ops/pap1977-starter-personal-slots-forward-candidate.sql",import.meta.url),"utf8");
+ const input={context,actorId:id(1),centerId:id(10),selfId:id(2),mode:"STARTER_SET",setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:"personal service",evidence:evidence("91")};
+ const versions={expectedMembershipRevision:1,expectedLoadoutVersion:0};
+ it("service commits personal claim and replays exact command, rejects stale/reused versions",async()=>{
+  const {db,wrapper}=setup({missing:[4,5,6]});try{
+   db.exec(forward);const service=new PinoriaSelfSetService(wrapper,()=>new Date(now));
+   const before=digest(db);
+   await assert.rejects(service.execute({...input,centerId:id(99)},versions),e=>e.httpStatus===403);
+   await assert.rejects(service.execute(input,{...versions,expectedMembershipRevision:2}),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),before);
+   const receipt=await service.execute(input,versions);assert.equal(receipt.equipMode,"PERSONAL_SLOTS");
+   const read=await service.read(id(2),id(10));assert.equal(read.setItemId,null);assert.equal(read.ready,true);assert.equal(read.base.version,1);assert.equal(read.starterAvailable,false);
+   const after=digest(db);
+   assert.deepEqual(await service.execute(input,versions),receipt);
+   await assert.rejects(service.execute(input,{...versions,expectedLoadoutVersion:1}),e=>e.httpStatus===409);
+   await assert.rejects(service.execute(input),e=>e.httpStatus===409);
+   await assert.rejects(service.execute({...input,evidence:evidence("92"),expectedVersion:1,expectedSelfVersion:2},{...versions,expectedLoadoutVersion:1}),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),after);
+  }finally{db.close();}
+ });
+ it("service maps loadout storage conflict and rolls back all Starter writes",async()=>{
+  const {db,wrapper}=setup({missing:[4,5,6]});try{
+   db.exec(forward);const service=new PinoriaSelfSetService(wrapper,()=>new Date(now)),before=digest(db);
+   db.exec("CREATE TRIGGER pap1977_injected_conflict BEFORE INSERT ON pinoria_self_loadout_slots BEGIN SELECT RAISE(ABORT,'PINORIA_SELF_LOADOUT_INJECTED'); END;");
+   await assert.rejects(service.execute(input,versions),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),before);assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,0);
+  }finally{db.close();}
+ });
+});
