@@ -10,6 +10,16 @@ CREATE TABLE workforce_reception_ready_receipts (
   opened_at TEXT NOT NULL CHECK(length(opened_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',opened_at,'+0 seconds') IS opened_at),
   start_local_time TEXT NOT NULL CHECK(start_local_time GLOB '[0-2][0-9]:[0-5][0-9]' AND start_local_time <= '23:59'),
   end_local_time TEXT NOT NULL CHECK(end_local_time GLOB '[0-2][0-9]:[0-5][0-9]' AND end_local_time <= '23:59' AND end_local_time > start_local_time),
+  first_photo_receipt_id TEXT NOT NULL UNIQUE CHECK(length(first_photo_receipt_id)>0),
+  first_photo_asset_id TEXT NOT NULL UNIQUE CHECK(length(first_photo_asset_id)>0),
+  first_photo_bucket TEXT NOT NULL CHECK(length(first_photo_bucket)>0),
+  first_photo_key TEXT NOT NULL UNIQUE CHECK(first_photo_key='delivery/opening-evidence/'||center_id||'/'||receipt_id||'/'||first_photo_asset_id),
+  first_photo_mime TEXT NOT NULL CHECK(first_photo_mime IN ('image/jpeg','image/png','image/webp')),
+  first_photo_bytes INTEGER NOT NULL CHECK(first_photo_bytes>0),
+  first_photo_etag TEXT NOT NULL CHECK(length(first_photo_etag)>0),
+  first_photo_version TEXT NOT NULL CHECK(length(first_photo_version)>0),
+  first_photo_sha256 TEXT NOT NULL CHECK(length(first_photo_sha256)=64 AND first_photo_sha256 NOT GLOB '*[^0-9a-f]*'),
+  first_photo_submitted_at TEXT NOT NULL CHECK(julianday(first_photo_submitted_at) IS NOT NULL AND julianday(first_photo_submitted_at)<=julianday(opened_at)),
   UNIQUE(center_id,work_date,shift_template_id)
 );
 CREATE TRIGGER workforce_reception_ready_receipt_immutable_update

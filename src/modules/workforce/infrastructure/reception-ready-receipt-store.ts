@@ -6,6 +6,7 @@
  * The store atomically rechecks Workforce facts; it never grants those rights.
  * No runtime caller until the schema and the write-policy contract are admitted.
  */
+import { verifyPrivateOpeningPhoto, type OpeningPhotoStorageRecord } from "../../delivery/application/private-opening-photo";
 import { isCanonicalId } from "../../../platform/ids/canonical-id";
 import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { ReceptionScheduledSlot } from "../application/reception-scheduled-slot-reader";
@@ -16,6 +17,7 @@ export interface ReceptionReadyPersistenceInput {
   readonly staffId: string;
   readonly assignmentId: string;
   readonly confirmedAt: string; // trusted Core clock, not request input
+  readonly firstPhoto?: OpeningPhotoStorageRecord | undefined; // trusted repository record, not request body
 }
 
 export interface ReceptionReadyRow {
@@ -27,6 +29,8 @@ export interface ReceptionReadyRow {
   readonly opened_at: string;
   readonly start_local_time: string;
   readonly end_local_time: string;
+  readonly first_photo_receipt_id: string;
+  readonly first_photo_asset_id: string;
 }
 
 // This proposed table holds only the operational fact; media/review belongs to
@@ -58,7 +62,8 @@ const currentSlot = `
 `;
 
 export class ReceptionReadyReceiptStore {
-  constructor(private readonly db: D1Database) {}
+  constructor(private readonly db: D1Database, private readonly bucket: Pick<R2Bucket,"head"> | null,
+    private readonly bucketIdentity: string | null) {}
 
   /** Called only after separate server-side READY write admission. */
   async persistAdmitted(input: ReceptionReadyPersistenceInput): Promise<Readonly<{
@@ -96,21 +101,33 @@ export class ReceptionReadyReceiptStore {
     const args = [assignmentId,staffId,centerId,workDate,shiftTemplateId,
       slot.startLocalTime,slot.endLocalTime,slot.templateScope,center.time_zone,
       local,local,local,local];
+    const photo = input.firstPhoto;
+    const verified = photo && Date.parse(photo.receipt.submittedAt) <= Date.parse(confirmedAt)
+      ? await verifyPrivateOpeningPhoto(photo, {centerId, openingReceiptId: receiptId, staffId},
+        this.bucket, this.bucketIdentity) : null;
+    // A retry may read the existing receipt without uploading again. New READY
+    // requires verified first evidence; persist its immutable storage binding
+    // in the same SQL row so no READY can commit without that evidence.
+    const evidence = verified && photo ? [verified.receiptId, verified.privateAssetId,
+      photo.bucketIdentity, photo.objectKey, photo.mimeType, photo.byteSize,
+      photo.etag, photo.version, photo.checksumSha256, verified.submittedAt] : Array<null>(10).fill(null);
     // D1 batch is transactional. A stale assignment/role cannot create OR replay.
     // Conflict handling targets ONLY the logical slot constraint; receipt-ID
     // collisions for a different slot must fail rather than be ignored.
     const write = this.db.prepare(`
       INSERT INTO workforce_reception_ready_receipts
         (receipt_id,center_id,work_date,shift_template_id,opened_by_staff_id,
-         opened_at,start_local_time,end_local_time)
+         opened_at,start_local_time,end_local_time,first_photo_receipt_id,first_photo_asset_id,
+         first_photo_bucket,first_photo_key,first_photo_mime,first_photo_bytes,first_photo_etag,
+         first_photo_version,first_photo_sha256,first_photo_submitted_at)
       SELECT ?,a.center_id,a.work_date,a.shift_template_id,a.staff_member_id,
-        ?,a.start_local_time,a.end_local_time
-      FROM (${currentSlot}) a WHERE 1
+        ?,a.start_local_time,a.end_local_time,?,?,?,?,?,?,?,?,?,?
+      FROM (${currentSlot}) a WHERE ?=1
       ON CONFLICT(center_id,work_date,shift_template_id) DO NOTHING
-    `).bind(receiptId,confirmedAt,...args);
+    `).bind(receiptId,confirmedAt,...evidence,...args,verified ? 1 : 0);
     const read = this.db.prepare(`
       SELECT rr.receipt_id,rr.center_id,rr.work_date,rr.shift_template_id,
-        rr.opened_by_staff_id,rr.opened_at,rr.start_local_time,rr.end_local_time
+        rr.opened_by_staff_id,rr.opened_at,rr.start_local_time,rr.end_local_time,rr.first_photo_receipt_id,rr.first_photo_asset_id
       FROM workforce_reception_ready_receipts rr
       JOIN (${currentSlot}) a ON a.center_id=rr.center_id
         AND a.work_date=rr.work_date AND a.shift_template_id=rr.shift_template_id
