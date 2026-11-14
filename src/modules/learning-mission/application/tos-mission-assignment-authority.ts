@@ -5,6 +5,7 @@ import {SessionFreeClassroomTodayService} from '../../participation/application/
 import {DomainError} from '../../../platform/errors/domain-error';
 import {ErrorCode} from '../../../platform/errors/error-codes';
 import {parseCanonicalId} from '../../../platform/ids/canonical-id';
+import {readSubscriptionSpecialtyMissionGates} from './subscription-specialty-mission-eligibility';
 
 export interface TosAssignmentScope {
  centerId:string;studentId:string;runningClassId:string;localDate:string;teachingContextKey:string;
@@ -82,5 +83,10 @@ export class TosMissionAssignmentAuthority {
   if(readiness.reason==='MISSION_INELIGIBLE')return deny('MISSION_ASSIGNMENT_MISSION_INELIGIBLE');
   if(readiness.reason==='PREREQUISITE_PROOF_UNAVAILABLE')
    deny('MISSION_ASSIGNMENT_PREREQUISITE_PROOF_UNAVAILABLE');
+  const [gate]=await readSubscriptionSpecialtyMissionGates(this.db,{
+   centerId,studentId:scope.studentId,pathProgramId:pathId,localDate:scope.localDate,
+  },[options.missionId]);
+  if(gate?.missionId!==options.missionId||!gate.specialtyAvailable||gate.lockReasons.length)
+   deny('MISSION_ASSIGNMENT_SPECIALTY_LOCKED');
  }
 }

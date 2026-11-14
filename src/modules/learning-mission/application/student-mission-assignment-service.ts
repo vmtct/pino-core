@@ -21,6 +21,8 @@ const map=(r:Row):StudentMissionAssignmentRecord=>({
 const fail=(code:string):never=>{throw new StudentMissionAssignmentError(code);};
 export interface StudentMissionAssignmentAccess {
  authorize(permission:'READ'|'MANAGE',actorUserId:string,centerId:string):Promise<void>;
+ /** Source transport can enforce new-selection policy after a verified replay. */
+ authorizeNewAssignment?(missionId:string):Promise<void>;
 }
 export interface AssignmentCommand {idempotencyKeyHash:string;requestFingerprint:string}
 function guardedAssignmentAudit(db:D1Database,event:ReturnType<typeof participationAudit>,id:string,version:number,updatedAt:string):D1PreparedStatement{
@@ -70,6 +72,7 @@ export class StudentMissionAssignmentService {
   validateReplay(input);const scope='learning.student_mission.assign';
   const previous=await replay<{id:string}>(this.db,scope,input);
   if(previous){const row=await this.raw(data.centerId,previous.id);if(!row)return fail('MISSION_ASSIGNMENT_REPLAY_NOT_FOUND');return map(row);}
+  await this.access.authorizeNewAssignment?.(data.missionId);
   const id=createCanonicalId<'student_mission_assignment'>(),at=this.clock().toISOString();
   // Hard local invariant: Center affiliation and active Mission are checked by D1 triggers
   // in the SAME atomic write as audit and idempotency receipt.

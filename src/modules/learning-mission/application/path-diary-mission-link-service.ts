@@ -6,6 +6,9 @@ import {AuditRepository} from '../../../platform/audit/audit-repository';
 import {participationAudit} from '../../participation/application/participation-support';
 import type {DiaryAccess,DiaryScope} from './path-diary-service';
 import {PathDiaryError} from '../domain/path-diary';
+import type {TosPathDiaryAuthority} from './tos-path-diary-authority';
+import {missionAssignmentDefinitionReadiness,type MissionAssignmentDefinitionEvidence} from './tos-mission-assignment-authority';
+import {readSubscriptionSpecialtyMissionGates} from './subscription-specialty-mission-eligibility';
 
 interface ParentRow {
  id:string;center_id:string;student_id:string;teaching_context_key:string;
@@ -38,7 +41,7 @@ function project(r:LinkRow):DiaryMissionLink {
   linkedAt:r.linked_at,linkedByUserId:r.linked_by_user_id};
 }
 export class PathDiaryMissionLinkService {
- constructor(private readonly db:D1Database,private readonly auth:Pick<DiaryAccess,'authorize'>,
+ constructor(private readonly db:D1Database,private readonly auth:Pick<DiaryAccess,'authorize'>&Partial<Pick<TosPathDiaryAuthority,'authorizeOccurrence'>>,
   private readonly clock:()=>Date=()=>new Date()){}
  private async parent(ctx:RequestContext,diaryId:string,centerId:string,verb:'READ'|'WRITE'):Promise<ParentRow>{
   user(ctx);
@@ -86,10 +89,29 @@ export class PathDiaryMissionLinkService {
     throw new PathDiaryError('DIARY_LINK_ASSIGNMENT_CONFLICT');
    return project(already);
   }
-  const mission=await this.db.prepare("SELECT id FROM learning_missions WHERE id=? AND status='ACTIVE' "+
-   "AND reconciliation_status='READY' AND (path_program_id=? OR path_key_snapshot=?)")
-   .bind(input.missionId,diary.path_key,diary.path_key).first<{id:string}>();
-  if(!mission)throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
+  // PAP-945 / PAP-1491: new links, including optional assignmentId, need
+  // fresh server-projected occurrence scope and the same gate as Mission choices.
+  // Existing receipts/links above remain independent of current eligibility.
+  if(!this.auth.authorizeOccurrence)throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
+  const item=await this.auth.authorizeOccurrence(ctx,'WRITE',scope(diary));
+  const occurrence=item.occurrence;
+  if(!diary.running_class_id||item.runningClassId!==diary.running_class_id||
+   item.teachingContextKey!==diary.teaching_context_key||occurrence.status!=='PROJECTED'||
+   occurrence.centerId!==diary.center_id||occurrence.runningClassId!==diary.running_class_id||
+   occurrence.pathProgramId!==diary.path_key||
+   diary.teaching_context_key!==diary.running_class_id+':'+occurrence.localDate||
+   !item.roster.some(s=>s.studentProfileId===diary.student_id&&s.status==='CANDIDATE'))
+   throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
+  const mission=await this.db.prepare('SELECT status,reconciliation_status,path_program_id,prerequisite_mission_id,prerequisite_code_snapshot FROM learning_missions WHERE id=?')
+   .bind(input.missionId).first<MissionAssignmentDefinitionEvidence>();
+  if(!missionAssignmentDefinitionReadiness(mission,occurrence.pathProgramId).allowed)
+   throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
+  const [gate]=await readSubscriptionSpecialtyMissionGates(this.db,{
+   centerId:diary.center_id,studentId:diary.student_id,
+   pathProgramId:occurrence.pathProgramId,localDate:occurrence.localDate,
+  },[input.missionId]);
+  if(gate?.missionId!==input.missionId||!gate.specialtyAvailable||gate.lockReasons.length)
+   throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
   let assignmentId:string|null=input.assignmentId??null;
   if(assignmentId){
    const assignment=await this.db.prepare("SELECT id FROM student_mission_assignments WHERE id=? AND status='ASSIGNED' "+

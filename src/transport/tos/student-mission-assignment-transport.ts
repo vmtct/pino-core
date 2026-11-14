@@ -71,10 +71,12 @@ export async function dispatchTosStudentMissionAssignments(
  const authority=new TosMissionAssignmentAuthority(env.DB,access,principal,proof,projector);
  await authority.authorize(ctx,scope);
  const missionId=create?id(body.missionId):undefined;
- const mutationAuthorization=create?{operation:'CREATE' as const,missionId:missionId!}:{operation:'MUTATE' as const};
+ const mutationAuthorization={operation:'MUTATE' as const};
  const service=new StudentMissionAssignmentService(env.DB,{authorize:async(permission,actor,center)=>{
   if(actor!==principal.userId||center!==scope.centerId)throw new StudentMissionAssignmentError('MISSION_ASSIGNMENT_ACTOR_REQUIRED');
   await authority.authorize(ctx,scope,permission==='MANAGE'?mutationAuthorization:{operation:'READ'});
+ },authorizeNewAssignment:async(newMissionId)=>{
+  await authority.authorize(ctx,scope,{operation:'CREATE',missionId:newMissionId});
  }});
  const ok=(data:StudentMissionAssignmentRecord|StudentMissionAssignmentRecord[],status=200):TosAssignmentResponse=>({status,body:{data}});
  try{
