@@ -100,6 +100,8 @@ export const PERMISSION_REGISTRY = [
   permission("payroll.extra_time.request", "payroll", "Request extra paid time", "Create a reasoned extra-time request for one authenticated Staff shift; no salary is added automatically.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.support.request", "workforce", "Request workforce support", "Request support for own workforce context.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
 
+  permission("workforce.reception.ready.view_self", "workforce", "View own reception readiness", "Read the opening receipt for an authorized own Front Desk slot.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.confirm_self", "workforce", "Confirm reception readiness", "Confirm the assigned own Front Desk slot with private setup evidence, not timekeeping.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.schedule.view_self", "staff", "View own schedule", "View the authenticated staff member's current compatibility schedule.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.view_self", "staff", "View own profile", "View the authenticated staff member's operational profile.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.update_self", "staff", "Update own profile", "Update allowed fields on the authenticated staff member's operational profile.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),

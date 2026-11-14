@@ -65,6 +65,17 @@ export class ReceptionReadyReceiptStore {
   constructor(private readonly db: D1Database, private readonly bucket: Pick<R2Bucket,"head"> | null,
     private readonly bucketIdentity: string | null) {}
 
+  /** Only after the separate read permission and current own slot resolution. */
+  async readAdmitted(slot: ReceptionScheduledSlot): Promise<ReceptionReadyRow|null> {
+    const {centerId,workDate,shiftTemplateId}=slot.key;
+    const row=await this.db.prepare(`
+      SELECT receipt_id,center_id,work_date,shift_template_id,opened_by_staff_id,
+        opened_at,start_local_time,end_local_time,first_photo_receipt_id,first_photo_asset_id
+      FROM workforce_reception_ready_receipts WHERE center_id=? AND work_date=? AND shift_template_id=?
+    `).bind(centerId,workDate,shiftTemplateId).first<ReceptionReadyRow>();
+    return row?Object.freeze(row):null;
+  }
+
   /** Read-only eligibility before media upload; repeat the same predicates at commit. */
   async canPersistAdmitted(input: ReceptionReadyPersistenceInput): Promise<boolean> {
     const args = await this.admittedSlotArgs(input);
