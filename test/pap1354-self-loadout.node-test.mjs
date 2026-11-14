@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { PinoriaSelfLoadoutService } from "../src/modules/pinoria/application/pinoria-self-loadout-service.ts";
+import { PinoriaSelfLoadoutService, prepareSelfLoadoutWrite } from "../src/modules/pinoria/application/pinoria-self-loadout-service.ts";
 import { PinoriaSelfItemOwnershipCommandService } from "../src/modules/pinoria/application/pinoria-self-item-ownership-command-service.ts";
 
 const migration162 = readFileSync(new URL("../migrations/0162_pinoria_self_item_ownership.sql", import.meta.url), "utf8");
@@ -81,7 +81,7 @@ function fixture() {
     context, actorId: id(1), centerId: id(10), selfId: id(2), itemId: id(item),
     mode: "REVOKE", expectedSelfVersion, reason: "PAP-1354 atomic equipped revoke", evidence: ev,
   });
-  return { db, loadout, save, revokeItem };
+  return { db, wrapper, loadout, save, revokeItem };
 }
 
 describe("PAP-1354 canonical Self Loadout", () => {
@@ -207,6 +207,27 @@ describe("PAP-1354 canonical Self Loadout", () => {
       assert.equal(db.prepare("SELECT version FROM pinoria_self_loadouts WHERE self_id=?").get(id(2)).version, 1);
       assert.equal(db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_command_receipts").get().n, 0);
       assert.equal(db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_ownership_events").get().n, 0);
+    } finally { db.close(); }
+  });
+});
+
+describe("PAP-1977 canonical loadout preparation within a caller transaction", () => {
+  it("does not commit until caller batch and rolls back on later failure", async () => {
+    const { db, wrapper, loadout, save } = fixture();
+    try {
+      const saved=await save(slots({HAIR:id(4),FACE:id(5),OUTFIT:id(6)}));
+      const input={context,actorId:id(1),centerId:id(10),selfId:id(2),expectedVersion:1,itemIdsBySlot:slots({HAIR:id(4),FACE:id(5),OUTFIT:id(6)}),reason:"PAP-1977 composition",evidence:evidence("22")};
+      const next={...saved,version:2,updatedAt:now};
+      const statements=prepareSelfLoadoutWrite(wrapper,input,saved,next);
+      assert.equal((await loadout.read(id(2),id(10))).version,1);
+      await assert.rejects(wrapper.batch([...statements,wrapper.prepare("INSERT INTO nonexistent_table VALUES(1)")]));
+      assert.equal((await loadout.read(id(2),id(10))).version,1);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM pinoria_self_loadout_command_receipts").get().n,1);
+      await wrapper.batch(statements);
+      assert.equal((await loadout.read(id(2),id(10))).version,2);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM pinoria_self_loadout_events").get().n,2);
+      assert.throws(()=>prepareSelfLoadoutWrite(wrapper,input,saved,{...next,ready:false}),/differs from requested/);
+      assert.throws(()=>prepareSelfLoadoutWrite(wrapper,input,saved,{...next,version:3}),/identity or version/);
     } finally { db.close(); }
   });
 });
