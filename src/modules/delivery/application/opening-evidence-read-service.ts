@@ -9,7 +9,7 @@ type Row={
  latest_round_id:string;version:number;review_status:Status;modified_at:string;
 };
 type HistoryRow={event_id:string;round_id:string;version:number;kind:"SUBMISSION"|"REVIEW";
- actor_staff_id:string;occurred_at:string;private_asset_id:string|null;additional_photos_json:string;submission_note:string;verdict:"APPROVED"|"REJECTED"|null;reason:string|null};
+ actor_staff_id:string|null;occurred_at:string;private_asset_id:string|null;additional_photos_json:string;submission_note:string;verdict:"APPROVED"|"REJECTED"|null;reason:string|null};
 export type OpeningEvidenceList=Readonly<{centerId:string;offset:number;limit:number;status?:Status;
  subjectType?:"CLASS"|"RECEPTION";search?:string;startDate?:string;endDate?:string}>;
 /** Only an already authorized BO Center can enter this projection. Runtime
@@ -57,14 +57,14 @@ export class OpeningEvidenceReadService{
    )
   `;
  }
- private project(r:Row,reviewerStaffId:string|null){
+ private project(r:Row,reviewerStaffId:string|null,founderWithoutStaff=false){
   return {subjectType:r.subject_type,openingReceiptId:r.opening_receipt_id,centerId:r.center_id,workDate:r.work_date,
     subjectLabel:r.subject_label,openedAt:r.opened_at,submittedByLegalFullName:r.submitter_name,status:r.review_status,
     latestRoundId:r.latest_round_id,version:r.version,lastModifiedAt:r.version===1?r.opened_at:r.modified_at,
     lastModifiedByLegalFullName:r.version===1?null:r.latest_actor_name,
-    canReview:Boolean(reviewerStaffId&&r.review_status==="PENDING"&&reviewerStaffId!==r.latest_actor_staff_id)};
+    canReview:Boolean((reviewerStaffId||founderWithoutStaff)&&r.review_status==="PENDING"&&reviewerStaffId!==r.latest_actor_staff_id)};
  }
- async list(input:OpeningEvidenceList,reviewerStaffId:string|null){
+ async list(input:OpeningEvidenceList,reviewerStaffId:string|null,founderWithoutStaff=false){
   const {centerId,offset,limit}=input;
   if(!Number.isSafeInteger(offset)||offset<0||offset>100000||!Number.isSafeInteger(limit)||limit<1||limit>50||
     (input.status&&!["PENDING","APPROVED","REJECTED"].includes(input.status))||
@@ -84,9 +84,9 @@ export class OpeningEvidenceReadService{
   if(!count?.success||!rows?.success)throw new Error("EVIDENCE_READ_FAILED");
   const total=(count.results[0] as {total:number}|undefined)?.total;
   if(typeof total!=="number")throw new Error("EVIDENCE_COUNT_FAILED");
-  return {rows:(rows.results as unknown as Row[]).map(r=>this.project(r,reviewerStaffId)),total};
+  return {rows:(rows.results as unknown as Row[]).map(r=>this.project(r,reviewerStaffId,founderWithoutStaff)),total};
  }
- async detail(scope:EvidenceScope,reviewerStaffId:string|null){
+ async detail(scope:EvidenceScope,reviewerStaffId:string|null,founderWithoutStaff=false){
   if(!isCanonicalId(scope.openingReceiptId))throw new TypeError("INVALID_EVIDENCE_SUBJECT");
   const args=[scope.centerId,scope.centerId,scope.subjectType,scope.openingReceiptId];
   const [head,events]=await this.db.batch([
@@ -98,9 +98,9 @@ export class OpeningEvidenceReadService{
   const r=head.results[0] as Row,history=events.results as unknown as HistoryRow[];
   if(head.results.length!==1||history.length!==r.version||history.at(-1)?.round_id!==r.latest_round_id)
     throw new Error("EVIDENCE_HISTORY_CONFLICT");
-  const names=await resolvePayrollVerifiedNames(this.db,[...new Set(history.map(e=>e.actor_staff_id))],[]);
-  return {row:this.project(r,reviewerStaffId),history:history.map(e=>({
-    eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:names.staff.get(e.actor_staff_id)??null,
+  const names=await resolvePayrollVerifiedNames(this.db,[...new Set(history.flatMap(e=>e.actor_staff_id?[e.actor_staff_id]:[]))],[]);
+  return {row:this.project(r,reviewerStaffId,founderWithoutStaff),history:history.map(e=>({
+    eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,
     occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_id?[e.private_asset_id,...(JSON.parse(e.additional_photos_json) as {private_asset_id:string}[]).map(a=>a.private_asset_id)]:[],note:e.submission_note,verdict:e.verdict,reason:e.reason,
   }))};
  }

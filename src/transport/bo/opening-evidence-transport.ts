@@ -38,18 +38,21 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
  };
  const reviewer=async()=>{
    const current=await authorize(review);
-   if(!current.staffMemberId)deny();
+   if(!current.staffMemberId){
+     if(!await access.hasFounderCenterAuthority(current,centerId))deny();
+     return {staffId:null,userId:current.userId};
+   }
    const proof=await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(current.staffMemberId);
    if(!proof?.active||proof.staffMemberId!==current.staffMemberId)deny();
-   return current.staffMemberId;
+   return {staffId:current.staffMemberId,userId:current.userId};
  };
  await authorize(view);
  const reads=new OpeningEvidenceReadService(env.DB);
  const bucket=env.MEMBER_MEDIA??null,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY??null;
  const events=new OpeningEvidenceEventStore(env.DB,bucket,identity);
  if(list||detail){
-   let reviewerId:string|null=null;
-   try{reviewerId=await reviewer();}catch(e){if(!(e instanceof DomainError&&e.httpStatus===403))throw e;}
+   let admittedReviewer:Awaited<ReturnType<typeof reviewer>>|null=null;
+   try{admittedReviewer=await reviewer();}catch(e){if(!(e instanceof DomainError&&e.httpStatus===403))throw e;}
    if(list){
      const numeric=(k:string,d:number)=>{const val=input.get(k);if(val===null)return d;if(!/^\d+$/.test(val))bad();return Number(val);};
      const status=input.get("status"),subjectType=input.get("subjectType"),search=input.get("search"),
@@ -61,10 +64,10 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
      if(!Number.isSafeInteger(offset)||offset>100000||!Number.isSafeInteger(limit)||limit<1||limit>50||(search?.length??0)>120)bad();
      const query:OpeningEvidenceList={centerId,offset,limit,...(status?{status}:{}),...(subjectType?{subjectType}:{}),
        ...(search?{search}:{}),...(start?{startDate:start}:{}),...(end?{endDate:end}:{})};
-     return ok(await reads.list(query,reviewerId));
+     return ok(await reads.list(query,admittedReviewer?.staffId??null,Boolean(admittedReviewer&&admittedReviewer.staffId===null)));
    }
    if(parts[1]!=="CLASS"&&parts[1]!=="RECEPTION")bad();
-   const result=await reads.detail({subjectType:parts[1],openingReceiptId:id(parts[2]),centerId},reviewerId);
+   const result=await reads.detail({subjectType:parts[1],openingReceiptId:id(parts[2]),centerId},admittedReviewer?.staffId??null,Boolean(admittedReviewer&&admittedReviewer.staffId===null));
    if(!result)missing();return ok(result);
  }
  if(parts[1]!=="CLASS"&&parts[1]!=="RECEPTION")bad();
@@ -78,7 +81,7 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
    for(let i=0;i<raw.length;i+=8192)binary+=String.fromCharCode(...raw.subarray(i,i+8192));
    return ok({mimeType:bytes.mimeType,base64:btoa(binary)});
  }
- const staffId=await reviewer();
+ const actor=await reviewer();
  if(!req.body||typeof req.body!=="object"||Array.isArray(req.body))bad();
  const body=req.body as Record<string,unknown>;
  if(Object.keys(body).some(k=>!["expectedVersion","roundId","verdict","reason","requestKey"].includes(k)))bad();
@@ -87,7 +90,7 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
    (verdict!=="APPROVED"&&verdict!=="REJECTED")||(reason!==undefined&&typeof reason!=="string")||
    (typeof reason==="string"&&reason.trim().length>1000)||(verdict==="REJECTED"&&(typeof reason!=="string"||reason.trim().length<8)))bad();
  try{
-   const saved=await events.reviewAdmitted(scope,{staffId,effectiveCenterId:centerId},{expectedVersion,roundId:id(body.roundId),
+   const saved=await events.reviewAdmitted(scope,{...actor,effectiveCenterId:centerId},{expectedVersion,roundId:id(body.roundId),
      requestKey:id(body.requestKey),verdict,...(typeof reason==="string"?{reason}:{}),occurredAt:new Date().toISOString()});
    if(!saved)conflict();
    return ok({outcome:saved.outcome,event:{version:saved.event.version,round_id:saved.event.round_id,verdict:saved.event.verdict}});

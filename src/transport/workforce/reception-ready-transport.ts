@@ -109,9 +109,9 @@ export async function dispatchReceptionReady(
       try{await scopedRead(principal,"workforce.reception.ready.append_self",scope);canAppend=true;}
       catch(error){if(!(error instanceof DomainError)||error.httpStatus!==403)throw error;}
     }
-    const names=await resolvePayrollVerifiedNames(env.DB,[...new Set(history.map(e=>e.actor_staff_id))],[]);
+    const names=await resolvePayrollVerifiedNames(env.DB,[...new Set(history.flatMap(e=>e.actor_staff_id?[e.actor_staff_id]:[]))],[]);
     return {centerId,workDate,shiftTemplateId,state:receipt?"READY":"NOT_READY",receipt,canConfirm,canAppend,
-      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:names.staff.get(e.actor_staff_id)??null,
+      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,
         occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_ids,note:e.submission_note,verdict:e.verdict,reason:e.reason}))};
   };
   if(path==="reception/ready"&&method==="GET")return {data:await getSnapshot()};

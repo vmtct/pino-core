@@ -26,6 +26,7 @@ function fixture(){
   sql.exec(`PRAGMA foreign_keys=ON;
     CREATE TABLE centers(id TEXT PRIMARY KEY);
     CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY);
+    CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT);
     CREATE TABLE running_classes(id TEXT PRIMARY KEY);
     CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY);`);
   const read=(p:string)=>readFileSync(new URL(p,import.meta.url),"utf8");
@@ -192,7 +193,7 @@ void test("PAP-765 BO projection unifies committed subjects, filters Center, lat
     run("UPDATE running_classes SET center_id=?, operational_name='Art class'",center);
     run("UPDATE workforce_shift_templates SET display_label='Morning'");
     run("UPDATE workforce_staff_members SET status='active',display_label='Unverified alias'");
-    sql.exec("CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT); CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
+    sql.exec("CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
     const reads=new OpeningEvidenceReadService(db);
     const filter={centerId:center,offset:0,limit:25};
     assert.equal((await reads.list(filter,reviewer)).total,1);
@@ -234,5 +235,31 @@ void test("PAP-765 multi-photo round is one CAS version, exact replay and privat
   assert.equal(await command.privatePhoto(p,reception,result.event.private_asset_ids[1]!),null);
   const history=await command.history(p,cls);assert.equal(history?.length,1);assert.deepEqual(history?.[0]?.private_asset_ids,result.event.private_asset_ids);
   assert.equal((await store.reviewAdmitted(cls,manager,{expectedVersion:1,requestKey:id(91),occurredAt:decisionAt,roundId:result.event.round_id,verdict:"APPROVED"}))?.event.version,2);
+ }finally{sql.close();}
+});
+
+void test("PAP-765 unlinked Founder review records canonical Access User without synthetic Staff",async()=>{
+ const {sql,store,upload,run}=fixture();
+ try{
+  const user=id(92),otherUser=id(93);
+  run("INSERT INTO access_users VALUES(?,NULL,'active')",user);
+  run("INSERT INTO access_users VALUES(?,NULL,'active')",otherUser);
+  const first=await store.appendAdmitted(cls,submitter,{expectedVersion:0,requestKey:id(94),occurredAt:later,photo:upload(cls,95)});
+  assert.ok(first);
+  const request={expectedVersion:1,requestKey:id(96),occurredAt:decisionAt,roundId:first.event.round_id,verdict:"APPROVED" as const};
+  const found={staffId:null,userId:user,effectiveCenterId:center};
+  await assert.rejects(store.reviewAdmitted(cls,{staffId:null,effectiveCenterId:center},request),/SCOPE_DENIED/);
+  // A formerly unlinked user must not bypass self-review after linking to the submitter.
+  run("UPDATE access_users SET staff_member_id=? WHERE id=?",staff,user);
+  assert.equal(await store.reviewAdmitted(cls,found,request),null);
+  assert.equal(await store.reviewAdmitted(cls,{...found,staffId:staff},request),null);
+  run("UPDATE access_users SET staff_member_id=NULL,status='suspended' WHERE id=?",user);
+  assert.equal(await store.reviewAdmitted(cls,found,request),null);
+  run("UPDATE access_users SET status='active' WHERE id=?",user);
+  const result=await store.reviewAdmitted(cls,found,request);
+  assert.equal(result?.event.actor_staff_id,null);assert.equal(result?.event.actor_user_id,user);assert.equal(result?.event.verdict,"APPROVED");
+  assert.equal((await store.reviewAdmitted(cls,found,request))?.outcome,"REPLAYED");
+  await assert.rejects(store.reviewAdmitted(cls,{...found,userId:otherUser},request),/IDEMPOTENCY/);
+  assert.equal((await store.historyAdmitted(cls,submitter)).length,2);
  }finally{sql.close();}
 });

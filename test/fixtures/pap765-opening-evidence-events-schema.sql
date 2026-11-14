@@ -11,7 +11,8 @@ CREATE TABLE delivery_opening_evidence_events (
   request_key TEXT NOT NULL,
   kind TEXT NOT NULL CHECK(kind IN ('SUBMISSION','REVIEW')),
   round_id TEXT NOT NULL,
-  actor_staff_id TEXT NOT NULL REFERENCES workforce_staff_members(id) ON DELETE RESTRICT,
+  actor_staff_id TEXT REFERENCES workforce_staff_members(id) ON DELETE RESTRICT,
+  actor_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT,
   occurred_at TEXT NOT NULL CHECK(length(occurred_at)=24 AND strftime('%Y-%m-%dT%H:%M:%fZ',occurred_at,'+0 seconds') IS occurred_at),
   photo_receipt_id TEXT UNIQUE,
   private_asset_id TEXT UNIQUE,
@@ -28,7 +29,7 @@ CREATE TABLE delivery_opening_evidence_events (
   reason TEXT,
   CHECK((subject_type='CLASS' AND class_receipt_id IS NOT NULL AND class_receipt_id=opening_receipt_id AND reception_receipt_id IS NULL)
     OR (subject_type='RECEPTION' AND reception_receipt_id IS NOT NULL AND reception_receipt_id=opening_receipt_id AND class_receipt_id IS NULL)),
-  CHECK((kind='SUBMISSION' AND round_id=event_id AND photo_receipt_id IS NOT NULL AND private_asset_id IS NOT NULL
+  CHECK((kind='SUBMISSION' AND actor_staff_id IS NOT NULL AND actor_user_id IS NULL AND round_id=event_id AND photo_receipt_id IS NOT NULL AND private_asset_id IS NOT NULL
     AND bucket_identity IS NOT NULL AND length(bucket_identity)>0 AND object_key IS NOT NULL
     AND object_key='delivery/opening-evidence/'||center_id||'/'||opening_receipt_id||'/'||private_asset_id
     AND mime_type IS NOT NULL AND mime_type IN ('image/jpeg','image/png','image/webp')
@@ -36,7 +37,7 @@ CREATE TABLE delivery_opening_evidence_events (
     AND etag IS NOT NULL AND length(etag)>0 AND object_version IS NOT NULL AND length(object_version)>0
     AND sha256 IS NOT NULL AND length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'
     AND verdict IS NULL AND reason IS NULL)
-    OR (kind='REVIEW' AND photo_receipt_id IS NULL AND private_asset_id IS NULL
+    OR (kind='REVIEW' AND (actor_staff_id IS NOT NULL OR actor_user_id IS NOT NULL) AND photo_receipt_id IS NULL AND private_asset_id IS NULL
     AND bucket_identity IS NULL AND object_key IS NULL AND mime_type IS NULL AND byte_size IS NULL
     AND etag IS NULL AND object_version IS NULL AND sha256 IS NULL
     AND additional_photos_json='[]' AND submission_note='' AND verdict IS NOT NULL AND verdict IN ('APPROVED','REJECTED') AND reason IS NOT NULL
@@ -47,13 +48,13 @@ CREATE TABLE delivery_opening_evidence_events (
 CREATE VIEW delivery_opening_evidence_timeline AS
  SELECT 'RECEPTION' subject_type,receipt_id opening_receipt_id,center_id,1 version,
    first_photo_receipt_id event_id,first_photo_receipt_id round_id,NULL request_key,'SUBMISSION' kind,
-   opened_by_staff_id actor_staff_id,first_photo_submitted_at occurred_at,
+   opened_by_staff_id actor_staff_id,first_photo_submitted_at occurred_at,NULL actor_user_id,
    first_photo_receipt_id photo_receipt_id,first_photo_asset_id private_asset_id,first_photo_bucket bucket_identity,
    first_photo_key object_key,first_photo_mime mime_type,first_photo_bytes byte_size,first_photo_etag etag,
    first_photo_version object_version,first_photo_sha256 sha256,NULL verdict,NULL reason,'[]' additional_photos_json,'' submission_note
  FROM workforce_reception_ready_receipts
  UNION ALL
- SELECT subject_type,opening_receipt_id,center_id,version,event_id,round_id,request_key,kind,actor_staff_id,occurred_at,
+ SELECT subject_type,opening_receipt_id,center_id,version,event_id,round_id,request_key,kind,actor_staff_id,occurred_at,actor_user_id,
    photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256,verdict,reason,additional_photos_json,submission_note
  FROM delivery_opening_evidence_events;
 CREATE VIEW delivery_opening_evidence_photos AS
@@ -109,10 +110,12 @@ BEGIN
       OR json_extract(a.value,'$.object_key')=json_extract(b.value,'$.object_key')));
   SELECT RAISE(ABORT,'EVIDENCE_ATTACHMENT_BYTES') WHERE NEW.kind='SUBMISSION' AND NEW.byte_size+
     COALESCE((SELECT SUM(json_extract(value,'$.byte_size')) FROM json_each(NEW.additional_photos_json)),0)>10485760;
+  SELECT RAISE(ABORT,'EVIDENCE_REVIEW_ACTOR_LINK_INVALID') WHERE NEW.kind='REVIEW' AND NEW.actor_user_id IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM access_users u WHERE u.id=NEW.actor_user_id AND u.status='active' AND u.staff_member_id IS NEW.actor_staff_id);
   SELECT RAISE(ABORT,'EVIDENCE_REVIEW_NOT_LATEST_PENDING_OR_SELF') WHERE NEW.kind='REVIEW' AND NOT EXISTS(
     SELECT 1 FROM delivery_opening_evidence_timeline t WHERE t.subject_type=NEW.subject_type
       AND t.opening_receipt_id=NEW.opening_receipt_id AND t.version=NEW.version-1
-      AND t.kind='SUBMISSION' AND t.round_id=NEW.round_id AND t.actor_staff_id<>NEW.actor_staff_id);
+      AND t.kind='SUBMISSION' AND t.round_id=NEW.round_id AND t.actor_staff_id IS NOT NEW.actor_staff_id);
 END;
 CREATE TRIGGER delivery_opening_evidence_immutable_update BEFORE UPDATE ON delivery_opening_evidence_events
 BEGIN SELECT RAISE(ABORT,'EVIDENCE_HISTORY_IMMUTABLE'); END;
