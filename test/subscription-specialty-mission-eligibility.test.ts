@@ -1,0 +1,50 @@
+/** PAP-1494 / SPEC-UNLOCK: run actual D1 query in protected Vitest suite.
+ * Dedicated ephemeral rehearsal binding; never touches the application DB. */
+import {env} from "cloudflare:test";
+import {describe,it,expect} from "vitest";
+import {readSubscriptionSpecialtyMissionGates} from "../src/modules/learning-mission/application/subscription-specialty-mission-eligibility";
+
+const id=(n:number)=>"019a0f22-1111-7111-8111-"+String(n).padStart(12,"0");
+describe("PAP-1494 Subscription Specialty D1 projection",()=>{
+ it("reads only one authorized effective Subscription and never unions prerequisites",async()=>{
+  const db=(env as unknown as {MIGRATION_REHEARSAL_DB:D1Database}).MIGRATION_REHEARSAL_DB;
+  const schema=[
+   "CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT)",
+   "CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT)",
+   "CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT)",
+   "CREATE TABLE subscriptions(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,path_program_id TEXT,lifecycle TEXT,service_starts_on TEXT,contractual_ends_on TEXT)",
+   "CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,level INTEGER,path_program_id TEXT,status TEXT,reconciliation_status TEXT)",
+   "CREATE TABLE learning_specialties_v2(id TEXT PRIMARY KEY,path_program_id TEXT,status TEXT)",
+   "CREATE TABLE learning_specialty_v2_mission_links(specialty_id TEXT,mission_id TEXT)",
+   "CREATE TABLE learning_specialty_v2_prerequisites(specialty_id TEXT,prerequisite_specialty_id TEXT)",
+   "CREATE TABLE subscription_specialty_grants(subscription_id TEXT,specialty_id TEXT,effective_from_local_date TEXT,completed INTEGER,completed_at TEXT,PRIMARY KEY(subscription_id,specialty_id))"
+  ];
+  await db.batch(schema.map(sql=>db.prepare(sql)));
+  const center=id(1),student=id(2),path=id(3),sub=id(4),second=id(5),mission=id(6),a=id(7),b=id(8),foreign=id(9);
+  const scope={centerId:center,studentId:student,pathProgramId:path,localDate:"2026-11-14"};
+  const subSql="INSERT INTO subscriptions VALUES(?,?,?,?,'ACTIVE','2026-11-01',NULL)";
+  const insertGrant="INSERT INTO subscription_specialty_grants VALUES(?,?,'2026-11-01',?,?)";
+  await db.batch([
+   db.prepare("INSERT INTO centers VALUES(?,'active')").bind(center),
+   db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").bind(student),
+   db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").bind(student,center),
+   db.prepare(subSql).bind(sub,center,student,path),
+   db.prepare(subSql).bind(foreign,center,student,id(10)),
+   db.prepare("INSERT INTO learning_missions VALUES(?,'ART-01','QA Mission',1,?,'ACTIVE','READY')").bind(mission,path),
+   db.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,'ACTIVE')").bind(a,path),
+   db.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,'ACTIVE')").bind(b,path),
+   db.prepare("INSERT INTO learning_specialty_v2_mission_links VALUES(?,?)").bind(b,mission),
+   db.prepare("INSERT INTO learning_specialty_v2_prerequisites VALUES(?,?)").bind(b,a),
+   db.prepare(insertGrant).bind(sub,b,0,null),
+   db.prepare(insertGrant).bind(foreign,a,1,"2026-11-13T00:00:00Z")
+  ]);
+  const read=async()=>(await readSubscriptionSpecialtyMissionGates(db,scope,[mission]))[0];
+  expect(await read()).toEqual({missionId:mission,subscriptionResolution:"UNIQUE",specialtyAvailable:false,
+   lockReasons:[{code:"PREREQUISITE_SPECIALTY_INCOMPLETE",relatedId:b}]});
+  await db.prepare(insertGrant).bind(sub,a,1,"2026-11-14T00:00:00Z").run();
+  expect((await read())?.specialtyAvailable).toBe(true);
+  await db.prepare(subSql).bind(second,center,student,path).run();
+  expect(await read()).toEqual({missionId:mission,subscriptionResolution:"AMBIGUOUS",specialtyAvailable:false,
+   lockReasons:[{code:"NO_EFFECTIVE_SPECIALTY_GRANT"}]});
+ });
+});
