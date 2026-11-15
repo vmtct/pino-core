@@ -10,7 +10,7 @@ import type { CommandEvidence } from "./pinoria-item-service";
 import { R2MediaStorage } from "../../media/infrastructure/r2/r2-media-storage";
 
 export interface PinoriaSetInput {
-  key:string; displayName:string; type:"SET"; starterEligible:boolean;
+  key:string; displayName:string; type:"SET"; starterEligible:boolean; description?:string|null;
   memberItemIds:CanonicalId<"pinoria_item">[];
   variantOfItemId?:CanonicalId<"pinoria_item">|null;
 }
@@ -27,12 +27,16 @@ export class PinoriaSetService {
   constructor(private readonly db:D1Database,private readonly media:R2Bucket,private readonly clock:()=>Date=()=>new Date()){}
   async get(id:CanonicalId<"pinoria_item">){
     const row=await this.row(id),published=row.status==="PUBLISHED";
-    const revision=published?row.published_membership_revision:row.revision;
+    const revision=row.status==="DRAFT"?row.revision:row.published_membership_revision;
     const members=revision===null?[]:await this.members(id,revision);
+    const revisions=(await this.db.prepare("SELECT revision,action,snapshot_json,actor_user_id,request_id,created_at FROM pinoria_item_revisions WHERE item_id=? ORDER BY revision DESC").bind(id).all<{revision:number;action:string;snapshot_json:string;actor_user_id:string;request_id:string;created_at:string}>()).results;
+    const effective=published?revisions.find(r=>r.action==="PUBLISHED"):revisions[0];
+    const description=effective?((JSON.parse(effective.snapshot_json) as {description?:string|null}).description??null):null;
+    const history=revisions.map(r=>({revision:r.revision,action:r.action,actorUserId:r.actor_user_id,requestId:r.request_id,createdAt:r.created_at}));
     const projection={id:row.id,key:row.item_key,displayName:row.display_name,type:"SET" as const,status:row.status,
       slot:null,asset:null,positionX:0,positionY:0,scale:1,rotationDegrees:null,revision:row.revision,
       starterEligible:row.starter_eligible===1,variantOfItemId:row.variant_of_item_id,
-      members,createdAt:row.created_at,updatedAt:row.updated_at,publishedAt:row.published_at,unpublishedAt:row.unpublished_at,
+      description,memberCount:members.length,createdByUserId:revisions.at(-1)?.actor_user_id??null,updatedByUserId:revisions[0]?.actor_user_id??null,history,members,createdAt:row.created_at,updatedAt:row.updated_at,publishedAt:row.published_at,unpublishedAt:row.unpublished_at,
       pendingDraft:undefined as (PinoriaSetInput&{revision:number})|undefined};
     if(!published)return projection;
     const pending=await this.db.prepare("SELECT action,snapshot_json FROM pinoria_item_revisions WHERE item_id=? AND revision=?")
@@ -52,7 +56,7 @@ export class PinoriaSetService {
       published_at,unpublished_at,variant_of_item_id,starter_eligible,published_membership_revision)
       VALUES(?,?,?,'SET',NULL,'DRAFT',NULL,NULL,NULL,NULL,0,0,1,NULL,1,?,?,?,NULL,NULL,?,?,NULL)`)
       .bind(id,input.key,input.displayName,actor,at,at,input.variantOfItemId??null,input.starterEligible?1:0);
-    await this.commit(context,actor,"CREATED",id,1,"CREATE",evidence,{...input,status:"DRAFT"},write,input.memberItemIds,at);
+    await this.commit(context,actor,"CREATED",id,1,"CREATE",evidence,{...input,description:input.description??null,status:"DRAFT"},write,input.memberItemIds,at);
     return this.get(id);
   }
   async update(context:RequestContext,actor:CanonicalId<"access_user">,id:CanonicalId<"pinoria_item">,
@@ -63,7 +67,7 @@ export class PinoriaSetService {
       ? (current.pendingDraft?.variantOfItemId===undefined?row.variant_of_item_id:current.pendingDraft.variantOfItemId)
       : input.variantOfItemId;
     await this.checkVariant(id,target??null);
-    const effective={...input,variantOfItemId:target??null},at=this.clock().toISOString(),next=expectedRevision+1;
+    const effective={...input,description:input.description===undefined?(current.pendingDraft?.description===undefined?current.description:current.pendingDraft.description):input.description,variantOfItemId:target??null},at=this.clock().toISOString(),next=expectedRevision+1;
     const published=row.status==="PUBLISHED";
     const write=published
       ? this.db.prepare("UPDATE pinoria_items SET revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='PUBLISHED'")
@@ -86,12 +90,12 @@ export class PinoriaSetService {
       const write=this.db.prepare(`UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,
         unpublished_at=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='PUBLISHED'`)
         .bind(at,at,id,expectedRevision);
-      await this.commit(context,actor,"UNPUBLISHED",id,next,"UNPUBLISH",evidence,{...current,status:"UNPUBLISHED"},write,[],at,false);
+      await this.commit(context,actor,"UNPUBLISHED",id,next,"UNPUBLISH",evidence,{type:"SET",key:current.key,displayName:current.displayName,description:current.description,starterEligible:current.starterEligible,memberItemIds:current.members.map(m=>m.id),variantOfItemId:current.variantOfItemId,status:"UNPUBLISHED"},write,[],at,false);
       return this.get(id);
     }
     if(row.status!=="DRAFT"&&!(row.status==="PUBLISHED"&&current.pendingDraft))conflict("No publishable SET draft");
     const shape:PinoriaSetInput=current.pendingDraft??{
-      type:"SET",key:row.item_key,displayName:row.display_name,starterEligible:row.starter_eligible===1,
+      type:"SET",key:row.item_key,displayName:row.display_name,description:current.description,starterEligible:row.starter_eligible===1,
       memberItemIds:current.members.map(m=>m.id as CanonicalId<"pinoria_item">),
       variantOfItemId:row.variant_of_item_id as CanonicalId<"pinoria_item">|null};
     const members=await this.members(id,expectedRevision);
@@ -118,8 +122,44 @@ export class PinoriaSetService {
     await this.commit(context,actor,"PUBLISHED",id,next,"PUBLISH",evidence,{...shape,status:"PUBLISHED"},write,[],at,false);
     return this.get(id);
   }
+  /** Logical deletion only: the canonical Item and immutable membership history remain. */
+  async deleteDraft(context:RequestContext,actor:CanonicalId<"access_user">,id:CanonicalId<"pinoria_item">,
+    expectedRevision:number,evidence:CommandEvidence){
+    // Reuse the existing retirement receipt scope; the precise path + body is fingerprinted.
+    const replay=await this.receipt("UNPUBLISH",evidence);
+    if(replay){
+      if(replay!==id)conflict("Starter Draft deletion receipt mismatch");
+      const marker=await this.db.prepare(`SELECT i.revision FROM pinoria_items i JOIN pinoria_item_revisions r
+        ON r.item_id=i.id AND r.revision=i.revision WHERE i.id=? AND json_extract(r.snapshot_json,'$.deletedDraft')=1`)
+        .bind(id).first<{revision:number}>();
+      if(!marker||marker.revision!==expectedRevision+1)conflict("Starter Draft deletion receipt mismatch");
+      return {id,revision:marker.revision,deleted:true};
+    }
+    const row=await this.row(id);
+    if(row.status!=="DRAFT"||row.starter_eligible!==1||row.published_membership_revision!==null||row.revision!==expectedRevision)
+      conflict("Only a never-published Starter Draft at the exact revision can be deleted");
+    const at=this.clock().toISOString(),next=expectedRevision+1;
+    const write=this.db.prepare(`UPDATE pinoria_items SET status='UNPUBLISHED',starter_eligible=0,
+      unpublished_at=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='DRAFT'
+      AND starter_eligible=1 AND published_membership_revision IS NULL
+      AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions r WHERE r.item_id=pinoria_items.id AND r.action='PUBLISHED')
+      AND NOT EXISTS(SELECT 1 FROM pinoria_items i WHERE i.variant_of_item_id=pinoria_items.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions r WHERE r.item_id<>pinoria_items.id AND json_extract(r.snapshot_json,'$.variantOfItemId')=pinoria_items.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_item_set_members m WHERE m.member_item_id=pinoria_items.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_self_set_command_receipts r WHERE r.set_item_id=pinoria_items.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_self_active_sets a WHERE a.set_item_id=pinoria_items.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_self_set_events e WHERE e.before_set_item_id=pinoria_items.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_self_item_ownership o WHERE o.item_id=pinoria_items.id)`)
+      .bind(at,at,id,expectedRevision);
+    const current=await this.get(id);
+    await this.commit(context,actor,"UNPUBLISHED",id,next,"UNPUBLISH",evidence,
+      {type:"SET",key:row.item_key,displayName:row.display_name,description:current.description,
+       starterEligible:false,memberItemIds:current.members.map(m=>m.id),status:"UNPUBLISHED",deletedDraft:true},
+      write,[],at,false,"PINORIA_ITEM_DRAFT_DELETED");
+    return {id,revision:next,deleted:true};
+  }
   private async row(id:CanonicalId<"pinoria_item">):Promise<SetRow>{
-    const row=await this.db.prepare("SELECT * FROM pinoria_items WHERE id=? AND item_type='SET'")
+    const row=await this.db.prepare("SELECT * FROM pinoria_items WHERE id=? AND item_type='SET' AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=pinoria_items.id AND tomb.revision=pinoria_items.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1)")
       .bind(id).first<SetRow>();
     if(!row)throw new DomainError({code:ErrorCode.NotFound,message:"SET Item not found",category:"not_found",httpStatus:404});
     return row;
@@ -133,7 +173,7 @@ export class PinoriaSetService {
   }
   private async checkVariant(id:string,target:string|null){
     try{await assertAcyclicVariantLink(id,target,async(key):Promise<ItemRelation|null>=>{
-      const row=await this.db.prepare("SELECT id,item_type,status,slot,asset_key,variant_of_item_id FROM pinoria_items WHERE id=?")
+      const row=await this.db.prepare("SELECT id,item_type,status,slot,asset_key,variant_of_item_id FROM pinoria_items WHERE id=? AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=pinoria_items.id AND tomb.revision=pinoria_items.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1)")
         .bind(key).first<{id:string;item_type:"WEARABLE"|"ACCESSORY"|"SET";status:Status;slot:ItemSlot|null;asset_key:string|null;variant_of_item_id:string|null}>();
       return row?{id:row.id,type:row.item_type,status:row.status,slot:row.slot,assetKey:row.asset_key,variantOfItemId:row.variant_of_item_id}:null;});}
     catch(e){if(e instanceof ItemRelationError){if(e.kind==="CONFLICT")conflict(e.message);invalid(e.message);}throw e;}
@@ -149,20 +189,20 @@ export class PinoriaSetService {
   private async commit(context:RequestContext,actor:CanonicalId<"access_user">,
     action:"CREATED"|"UPDATED"|"PUBLISHED"|"UNPUBLISHED",id:CanonicalId<"pinoria_item">,
     revision:number,scope:string,evidence:CommandEvidence,snapshot:unknown,write:D1PreparedStatement,
-    members:CanonicalId<"pinoria_item">[],at:string,appendMembers=true){
+    members:CanonicalId<"pinoria_item">[],at:string,appendMembers=true,auditAction="PINORIA_ITEM_"+action){
     const revisionWrite=this.db.prepare(`INSERT INTO pinoria_item_revisions(id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at)
-      VALUES(?,?,?,?,?,?,?,?)`).bind(createCanonicalId<"pinoria_item_revision">(),id,revision,action,JSON.stringify(snapshot),actor,context.requestId,at);
+      VALUES(?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM pinoria_items target JOIN pinoria_item_revisions tomb ON tomb.item_id=target.id AND tomb.revision=target.revision WHERE target.id=json_extract(?,'$.variantOfItemId') AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1) THEN NULL ELSE ? END,?,?,?)`).bind(createCanonicalId<"pinoria_item_revision">(),id,revision,action,JSON.stringify(snapshot),JSON.stringify(snapshot),actor,context.requestId,at);
     const memberWrites=appendMembers?members.map((member,index)=>this.db.prepare(`INSERT INTO pinoria_item_set_members
       (set_item_id,set_revision,ordinal,member_item_id) VALUES(?,?,?,?)`).bind(id,revision,index+1,member)):[];
     const receipt=this.db.prepare(`INSERT INTO pinoria_item_command_receipts
       (id,command_scope,idempotency_key_hash,request_fingerprint,result_json,actor_user_id,request_id,created_at)
       VALUES(?,?,?,?,?,?,?,?)`).bind(createCanonicalId<"pinoria_item_command_receipt">(),scope,evidence.idempotencyKeyHash,
       evidence.requestFingerprint,JSON.stringify({id,revision,status:action}),actor,context.requestId,at);
-    const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,`PINORIA_ITEM_${action}`,"pinoria_item",id,
+    const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,auditAction,"pinoria_item",id,
       {revision,commandScope:scope,itemType:"SET"},{type:"user",id:actor},at));
     try{await this.db.batch([write,revisionWrite,...memberWrites,receipt,audit]);}
     catch(error){const e=String(error);
-      if(/PINORIA_ITEM_STALE_REVISION|UNIQUE constraint failed|PINORIA_ITEM_VARIANT_CYCLE/.test(e))conflict("SET revision, relation or receipt conflict");
+      if(/PINORIA_ITEM_STALE_REVISION|UNIQUE constraint failed|PINORIA_ITEM_VARIANT_CYCLE|NOT NULL constraint failed: pinoria_item_revisions.snapshot_json/.test(e))conflict("SET revision, relation or receipt conflict");
       if(/FOREIGN KEY constraint failed|PINORIA_SET_|CHECK constraint failed/.test(e))invalid("SET membership or publication invalid");
       throw error;
     }
@@ -171,6 +211,7 @@ export class PinoriaSetService {
 function validate(input:PinoriaSetInput){
   if(input.type!=="SET"||!/^[a-z0-9][a-z0-9._-]{0,119}$/.test(input.key)
     ||!input.displayName.trim()||input.displayName.length>160||typeof input.starterEligible!=="boolean"
+    ||(input.description!==undefined&&input.description!==null&&(typeof input.description!=="string"||input.description.length>1000))
     ||!Array.isArray(input.memberItemIds)||input.memberItemIds.length>8
     ||new Set(input.memberItemIds).size!==input.memberItemIds.length)invalid("Invalid SET input");
 }

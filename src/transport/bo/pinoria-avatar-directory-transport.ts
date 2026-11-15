@@ -1,5 +1,9 @@
 import { avatarDirectoryInput, PinoriaAvatarDirectoryReadService } from "../../app/pinoria-avatar-directory-read-service";
 import { PinoriaSelfService } from "../../modules/pinoria/application/pinoria-self-service";
+import { isEligiblePersonForSelfCreate } from "../../modules/pinoria/application/pinoria-self-create-eligibility";
+import { createSelfWithStarter } from "../../modules/pinoria/application/pinoria-self-create-with-starter";
+import { listPublishedStarterSets } from "../../modules/pinoria/application/pinoria-self-starter-set";
+import { commandReplayEvidence } from "../command-replay-evidence";
 import { normalizePinoriaSelfNickname } from "../../modules/pinoria/application/pinoria-self-nickname";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
@@ -21,12 +25,22 @@ export async function dispatchPinoriaAvatarDirectoryTransport(env: Env, context:
     await access.authorize(principal, "pinoria.avatar.directory.view", scope);
   };
   await authorize();
+  if (path === "pinoria/avatars/starter-sets" && request.method.toUpperCase() === "GET") {
+    if (!centerId) invalid("Selected Center is required");
+    await access.authorize(principal,"pinoria.self.create",{centerId});
+    await access.authorize(principal,"pinoria.self.loadout.manage",{centerId});
+    const data=await listPublishedStarterSets(env.DB);
+    await authorize();
+    await access.authorize(principal,"pinoria.self.create",{centerId});
+    await access.authorize(principal,"pinoria.self.loadout.manage",{centerId});
+    return {status:200,body:{data}};
+  }
   if (path === "pinoria/avatars" && request.method.toUpperCase() === "POST") {
     if (!centerId) invalid("Selected Center is required");
     await access.authorize(principal,"pinoria.self.create",{centerId});
     if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) invalid("Person selection is required");
     const body=request.body as Record<string,unknown>;
-    if (Object.keys(body).some(key=>!["personId","nickname"].includes(key)) || !Object.hasOwn(body,"personId") || typeof body.personId!=="string") invalid("Only Person ID and optional Nickname are accepted");
+    if (Object.keys(body).some(key=>!["personId","nickname","starter"].includes(key)) || !Object.hasOwn(body,"personId") || typeof body.personId!=="string") invalid("Only Person ID, optional Nickname and Starter are accepted");
     const nickname=normalizePinoriaSelfNickname(body.nickname);
     let personId:ReturnType<typeof parseCanonicalId<"person">>;
     try{personId=parseCanonicalId<"person">(body.personId);}catch{invalid("Invalid Person ID");}
@@ -35,6 +49,17 @@ export async function dispatchPinoriaAvatarDirectoryTransport(env: Env, context:
     // Revalidate admission before the atomic write, never after committing.
     await authorize();
     await access.authorize(principal,"pinoria.self.create",{centerId});
+    if (Object.hasOwn(body,"starter")) {
+      if (!body.starter || typeof body.starter!=="object" || Array.isArray(body.starter)) invalid("Starter must be an object");
+      const starter=body.starter as Record<string,unknown>;
+      if (Object.keys(starter).sort().join(",")!=="expectedMembershipRevision,setItemId" || !Number.isSafeInteger(starter.expectedMembershipRevision) || Number(starter.expectedMembershipRevision)<1 || typeof starter.setItemId!=="string") invalid("Exact Starter membership revision required");
+      let setItemId:string;
+      try{setItemId=parseCanonicalId<"pinoria_item">(starter.setItemId);}catch{invalid("Invalid Starter ID");}
+      await access.authorize(principal,"pinoria.self.loadout.manage",{centerId});
+      const evidence=await commandReplayEvidence({method:"POST",path,idempotencyKey:request.idempotencyKey,body:{personId,nickname,starter:{setItemId,expectedMembershipRevision:starter.expectedMembershipRevision},centerId}});
+      const data=await createSelfWithStarter(env.DB,{context,actorId:principal.userId,centerId,personId,...(nickname===null?{}:{nickname}),setItemId,expectedMembershipRevision:Number(starter.expectedMembershipRevision),reason:"Avatar Starter selection",evidence});
+      return {status:201,body:{data}};
+    }
     const created=await new PinoriaSelfService(env.DB).createForPerson(context,personId,principal.userId,nickname);
     return {status:201,body:{data:created}};
   }
@@ -75,28 +100,4 @@ export async function dispatchPinoriaAvatarDirectoryTransport(env: Env, context:
 
 function invalid(message:string):never{
  throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});
-}
-
-// PAP-1624: strict write eligibility aligned with Directory Center subject sources.
-async function isEligiblePersonForSelfCreate(db:D1Database,personId:string,centerId:string):Promise<boolean>{
- const now=new Date().toISOString();
- const sql=[
- "SELECT p.id FROM persons p WHERE p.id=? AND (",
- " EXISTS(SELECT 1 FROM person_staff_member_links l",
- " JOIN workforce_staff_members s ON s.id=l.staff_member_id",
- " JOIN access_users u ON u.staff_member_id=s.id",
- " JOIN access_role_assignments a ON a.user_id=u.id",
- " JOIN access_roles r ON r.id=a.role_id JOIN centers c ON c.id=a.scope_id",
- " WHERE l.person_id=p.id AND upper(s.status)='ACTIVE'",
- " AND u.status='active' AND a.scope_type='CENTER' AND a.scope_id=?",
- " AND a.status='active' AND r.status='active' AND c.status='active'",
- " AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?))",
- " OR EXISTS(SELECT 1 FROM person_student_profile_links l",
- " JOIN student_profiles s ON s.id=l.student_profile_id",
- " JOIN student_center_affiliations a ON a.student_profile_id=s.id",
- " JOIN centers c ON c.id=a.center_id",
- " WHERE l.person_id=p.id AND s.status='ACTIVE' AND a.center_id=? AND c.status='active'))"
- ].join(" ");
- const row=await db.prepare(sql).bind(personId,centerId,now,now,centerId).first<{id:string}>();
- return !!row;
 }
