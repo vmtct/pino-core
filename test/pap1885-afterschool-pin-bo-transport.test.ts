@@ -132,3 +132,44 @@ describe("PAP-1885 guarded BO PIN reset service-binding", () => {
     expect(await audits(p.id)).toBe(1);
   });
 });
+
+describe("PAP-1885 S3 Afterschool directory", () => {
+  it("returns the selected Center's masked credentials only, with a stable cursor", async () => {
+    const local = await parent(a);
+    const unissued = await parent(a);
+    const foreign = await parent(b);
+    expect((await call(manager, request(local.id, a, local.phone))).status).toBe(201);
+    expect((await call(founder, request(foreign.id, b, foreign.phone))).status).toBe(201);
+
+    const result = await call(manager, { method: "GET", path: "identity/afterschool-users", resource: { centerId: a } });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ data: { scopeCenterId: a, items: expect.arrayContaining([
+      expect.objectContaining({ parentId: local.id, maskedPhone: expect.stringContaining("••••"), pinStatus: "TEMPORARY" }),
+    ]) } });
+    const serialized = JSON.stringify(result.body);
+    for (const excluded of [foreign.id, unissued.id, local.phone, "pin_hash", "pin_salt", '"temporaryPin"']) {
+      expect(serialized).not.toContain(excluded);
+    }
+
+    const first = await call(manager, { method: "GET", path: "identity/afterschool-users?limit=1", resource: { centerId: a } });
+    const firstPage = (first.body as { data: { nextParentId: string } }).data;
+    expect(first.status).toBe(200);
+    expect(firstPage.nextParentId).toBeTruthy();
+    const second = await call(manager, {
+      method: "GET", path: "identity/afterschool-users?limit=1&afterParentId=" + firstPage.nextParentId,
+      resource: { centerId: a },
+    });
+    const secondPage = (second.body as { data: { items: { parentId: string }[] } }).data;
+    expect(second.status).toBe(200);
+    expect(secondPage.items).toHaveLength(1);
+    expect(secondPage.items[0]?.parentId).not.toBe(firstPage.nextParentId);
+  });
+
+  it("rejects the BO directory-only Viewer, a foreign Center and ambiguous pagination", async () => {
+    const read = { method: "GET", path: "identity/afterschool-users", resource: { centerId: a } };
+    expect((await call(viewer, read)).status).toBe(403);
+    expect((await call(manager, { ...read, resource: { centerId: b } })).status).toBe(403);
+    expect((await call(manager, { ...read, resource: {} })).status).toBe(400);
+    expect((await call(manager, { ...read, path: read.path + "?limit=1&limit=2" })).status).toBe(400);
+  });
+});
