@@ -149,6 +149,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "7e80fd43da27ada8801a624bbce0fa02cd861245a115d75ba935f4092444a19e",
     previousHead: "0177_subscription_specialty_grant_completion.sql",
   }),
+  // PAP-1990 / PAP-1956 / PAP-1063: exact cancellation receipt and trigger replacement.
+  "0182_payroll_period_cancellations.sql": Object.freeze({
+    sha256: "31cc1144fa5470cc042560c1703fdd4f9a3210df90ba30a322eee11c444836b7",
+    previousHead: "0181_pinoria_starter_personal_slots.sql",
+  }),
   // PAP-1989 / PAP-1977 / PAP-1974: exact personal-slot forward guard after 0180.
     "0181_pinoria_starter_personal_slots.sql": Object.freeze({
       sha256: "f4ae692cfaeaf303d7af9ceec6d1a32dbb2d9eac7c35274fb2bce3fe946d3235",
@@ -399,6 +404,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    if(file==="0182_payroll_period_cancellations.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0181_pinoria_starter_personal_slots.sql"])).digest("hex") ===
+          "f4ae692cfaeaf303d7af9ceec6d1a32dbb2d9eac7c35274fb2bce3fe946d3235") continue;
+      fail("requires exact PAP-1990 0182 admission: "+file);
     }
       if(file==="0181_pinoria_starter_personal_slots.sql") {
         if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
