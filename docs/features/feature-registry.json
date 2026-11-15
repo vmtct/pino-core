@@ -3,6 +3,46 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "PLT-ATTR",
+      "featureId": "custom-attribute-engine",
+      "domain": "PLATFORM",
+      "title": "Cross-module Custom Attribute Engine",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "PAP-1665 approved architecture/prototype/S0; PAP-2024 authority reconciliation and PAP-1668 live value API pending. HO definition and initial schema partial; no implied ACL or lifecycle approval.",
+      "specPath": "docs/features/approved/custom-attribute-engine.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/custom-attribute-engine.md",
+        "docs/features/approved/tos-access-control.md",
+        "docs/features/approved/parents-guardians-canonical.md"
+      ],
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "parents-guardians-canonical",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureCode": "SCH-PARENTS-GUARDIANS",
       "featureId": "parents-guardians-canonical",
       "domain": "SCHOOL",
