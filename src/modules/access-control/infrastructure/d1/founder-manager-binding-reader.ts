@@ -1,4 +1,4 @@
-// PAP-2009 / PLT-ACCESS. Candidate read adapter; not yet connected to AccessRepository.
+// PAP-2009 / PLT-ACCESS. Bounded operational policy read adapter; requires the empty additive schema.
 // Only an explicitly admitted role policy and permission ceiling can supply inherited grants.
 import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
 import { getPermissionDefinition } from "../../domain/permission-registry";

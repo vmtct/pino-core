@@ -25,22 +25,7 @@ async function center(id:CanonicalId<"center">) {
 }
 function read(userId=founder.userId) {return readFounderManagerCenterGrants(db,userId,now());}
 beforeAll(async()=>{
-  // Candidate schema only. Numbered migration remains JIT under release coordination.
-  await db.prepare(`CREATE TABLE access_founder_manager_bindings (
-    founder_user_id TEXT PRIMARY KEY NOT NULL REFERENCES access_users(id),
-    manager_role_id TEXT NOT NULL REFERENCES access_roles(id),
-    status TEXT NOT NULL CHECK(status IN ('active','revoked')),
-    revision INTEGER NOT NULL CHECK(revision>=1),
-    last_transition_audit_id TEXT UNIQUE,
-    revoked_at TEXT
-  )`).run();
-  await db.prepare(`CREATE TABLE access_founder_manager_binding_permissions (
-    founder_user_id TEXT NOT NULL REFERENCES access_founder_manager_bindings(founder_user_id),
-    manager_role_id TEXT NOT NULL REFERENCES access_roles(id),
-    permission_id TEXT NOT NULL REFERENCES access_permissions(id),
-    binding_revision INTEGER NOT NULL CHECK(binding_revision>=1),
-    PRIMARY KEY(founder_user_id,manager_role_id,permission_id,binding_revision)
-  )`).run();
+  // The standard local migration runner now creates the empty policy tables.
   const boot=await ensureFounderBootstrap(db,ctx(),"pap2009-binding@pino.invalid");
   founder=await svc.validatePrincipal({userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:boot.normalizedEmail});
   await center(centerA);await center(centerB);
@@ -53,6 +38,7 @@ beforeAll(async()=>{
 describe("PAP-2009 guarded D1 binding reader",()=>{
   it("does not infer admission from an existing GLOBAL assignment",async()=>{
     expect(await read()).toEqual([]);
+    await expect(svc.authorize(founder,action,{centerId:centerA})).rejects.toMatchObject({httpStatus:403});
   });
   it("reads only explicitly bound role and active Center scope",async()=>{
     await db.prepare("INSERT INTO access_founder_manager_bindings(founder_user_id,manager_role_id,status,revision) VALUES(?,?,'active',1)").bind(founder.userId,roleId).run();
@@ -63,6 +49,15 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
     expect(grants.map(g=>g.scopeId).sort()).toEqual([centerA,centerB].sort());
     expect(grants.every(g=>g.roleId===roleId&&g.scopeType==="CENTER")).toBe(true);
     expect(await read(otherUser)).toEqual([]);
+    await expect(svc.authorize(founder,action,{centerId:centerA})).resolves.toBeUndefined();
+    await expect(svc.authorize(founder,action,{centerId:centerB})).resolves.toBeUndefined();
+    const unknownCenter=createCanonicalId<"center">();
+    await expect(svc.authorize(founder,action,{centerId:unknownCenter})).rejects.toMatchObject({httpStatus:403});
+    await expect(svc.authorize(founder,"identity.afterschool_pin.reset",{centerId:centerA})).rejects.toMatchObject({httpStatus:403});
+    expect(await svc.evaluateAnyFeatureResources(founder,"BO",[action],[{centerId:centerA},{centerId:centerB},{centerId:unknownCenter},{}])).toEqual([true,true,false,false]);
+    const scope=await svc.getAuthorizedCenterScope(founder,action);
+    expect(scope.global).toBe(false);
+    expect(scope.centerIds.sort()).toEqual([centerA,centerB].sort());
   });
   it("rejects a binding with mismatched role identity",async()=>{
     await db.prepare("UPDATE access_founder_manager_bindings SET manager_role_id=? WHERE founder_user_id=?").bind(otherRoleId,founder.userId).run();
@@ -97,6 +92,7 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
     expect(await revokeFounderManagerBinding(db,context,founder,1)).toEqual({revision:2,status:"revoked"});
     expect(await read()).toEqual([]);
     expect(await auditCount()).toBe(before+1);
+    await expect(svc.authorize(founder,action,{centerId:centerA})).rejects.toMatchObject({httpStatus:403});
     const receipt=await db.prepare("SELECT actor_id,subject_id FROM audit_events WHERE action='ACCESS_FOUNDER_MANAGER_BINDING_REVOKED' AND subject_id=?").bind(founder.userId).first();
     expect(receipt).toEqual({actor_id:founder.userId,subject_id:founder.userId});
     await expect(revokeFounderManagerBinding(db,context,founder,1)).rejects.toMatchObject({httpStatus:409});
