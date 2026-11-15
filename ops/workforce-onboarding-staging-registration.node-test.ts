@@ -71,7 +71,9 @@ describe("workforce onboarding staging registration transport", () => {
   it("rejects missing or noncanonical Center before calling transport",async()=>{
     let requests=0;
     const client=createTeamRegistrationClient(TEAM_URL,()=>{requests++;return Promise.resolve(Response.json({data:{status:"PENDING"}},{status:202}))});
-    await expect(client.submit({...submission,selectedCenterId:undefined})).rejects.toThrow("TEAM_REGISTRATION_CENTER_REQUIRED");
+    const missing:StaffRegistrationSubmissionInput={...submission};
+    delete missing.selectedCenterId;
+    await expect(client.submit(missing)).rejects.toThrow("TEAM_REGISTRATION_CENTER_REQUIRED");
     await expect(client.submit({...submission,selectedCenterId:"GLOBAL"})).rejects.toThrow("TEAM_REGISTRATION_CENTER_REQUIRED");
     expect(requests).toBe(0);
   });
