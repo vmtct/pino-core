@@ -5,6 +5,7 @@ import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/s
 import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
 import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-identity-command-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
+import { StaffRegistrationCenterPolicy } from "../../app/staff-registration-selected-center-policy";
 import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identity-provisioning";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
@@ -43,6 +44,12 @@ export async function dispatchStaffOnboardingTransport(
   }
   if (path === "workforce/staff-registration-requests") {
     if (method !== "GET") invalid("Staff registration review queue requires GET");
+    if (request.resource !== undefined) {
+      if (Object.keys(request.resource).some(key => key !== "centerId") || !request.resource.centerId || request.body !== undefined)
+        invalid("Explicit Staff registration Center resource is required");
+      const policy = new StaffRegistrationCenterPolicy(env.DB, access);
+      return { status: 200, body: { data: await policy.list(principal, request.resource.centerId) } };
+    }
     return { status: 200, body: { data: await registration.listPending(principal) } };
   }
   if (path === "workforce/staff-registration-upload-cleanup") {
