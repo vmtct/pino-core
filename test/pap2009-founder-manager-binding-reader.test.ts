@@ -4,6 +4,7 @@ import { beforeAll,describe,expect,it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { revokeFounderManagerBinding } from "../src/modules/access-control/infrastructure/d1/founder-manager-binding-revoke";
 import { readFounderManagerCenterGrants } from "../src/modules/access-control/infrastructure/d1/founder-manager-binding-reader";
 import { createCanonicalId,type CanonicalId } from "../src/platform/ids/canonical-id";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -30,7 +31,9 @@ beforeAll(async()=>{
     manager_role_id TEXT NOT NULL REFERENCES access_roles(id),
     manager_assignment_id TEXT UNIQUE NOT NULL REFERENCES access_role_assignments(id),
     status TEXT NOT NULL CHECK(status IN ('active','revoked')),
-    revision INTEGER NOT NULL CHECK(revision>=1)
+    revision INTEGER NOT NULL CHECK(revision>=1),
+    last_transition_audit_id TEXT UNIQUE,
+    revoked_at TEXT
   )`).run();
   const boot=await ensureFounderBootstrap(db,ctx(),"pap2009-binding@pino.invalid");
   founder=await svc.validatePrincipal({userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:boot.normalizedEmail});
@@ -46,7 +49,7 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
     expect(await read()).toEqual([]);
   });
   it("reads only explicitly bound role and active Center scope",async()=>{
-    await db.prepare("INSERT INTO access_founder_manager_bindings VALUES(?,?,?,'active',1)").bind(founder.userId,roleId,assignmentId).run();
+    await db.prepare("INSERT INTO access_founder_manager_bindings(founder_user_id,manager_role_id,manager_assignment_id,status,revision) VALUES(?,?,?,'active',1)").bind(founder.userId,roleId,assignmentId).run();
     const grants=await read();
     expect(grants.map(g=>g.permissionKey)).toEqual([action,action]);
     expect(grants.map(g=>g.scopeId).sort()).toEqual([centerA,centerB].sort());
@@ -68,7 +71,27 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
     expect(await read()).toEqual([]);
     await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key=?").bind(roleId,now(),action).run();
     expect(await read()).toHaveLength(3);
-    await db.prepare("UPDATE access_founder_manager_bindings SET status='revoked',revision=revision+1 WHERE founder_user_id=?").bind(founder.userId).run();
+    const context={...ctx(),actor:{actorType:"user" as const,actorId:founder.userId,subject:founder.externalSubject}};
+    const auditCount=async()=>Number((await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE action='ACCESS_FOUNDER_MANAGER_BINDING_REVOKED' AND subject_id=?").bind(founder.userId).first<{n:number}>())?.n ?? 0);
+    const before=await auditCount();
+    await expect(revokeFounderManagerBinding(db,context,founder,2)).rejects.toMatchObject({httpStatus:409});
+    await expect(revokeFounderManagerBinding(db,context,{...founder,externalProvider:"support"},1)).rejects.toMatchObject({httpStatus:403});
+    const other={...founder,userId:otherUser};
+    await expect(revokeFounderManagerBinding(db,{...context,actor:{...context.actor,actorId:otherUser}},other,1)).rejects.toMatchObject({httpStatus:403});
+    expect(await auditCount()).toBe(before);
+    expect(await read()).toHaveLength(3);
+    await db.prepare("CREATE TRIGGER pap2025_revoke_audit_failure BEFORE INSERT ON audit_events WHEN NEW.action='ACCESS_FOUNDER_MANAGER_BINDING_REVOKED' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END").run();
+    try {
+      await expect(revokeFounderManagerBinding(db,context,founder,1)).rejects.toThrow();
+      expect(await read()).toHaveLength(3);
+      expect(await auditCount()).toBe(before);
+    } finally { await db.prepare("DROP TRIGGER pap2025_revoke_audit_failure").run(); }
+    expect(await revokeFounderManagerBinding(db,context,founder,1)).toEqual({revision:2,status:"revoked"});
     expect(await read()).toEqual([]);
+    expect(await auditCount()).toBe(before+1);
+    const receipt=await db.prepare("SELECT actor_id,subject_id FROM audit_events WHERE action='ACCESS_FOUNDER_MANAGER_BINDING_REVOKED' AND subject_id=?").bind(founder.userId).first();
+    expect(receipt).toEqual({actor_id:founder.userId,subject_id:founder.userId});
+    await expect(revokeFounderManagerBinding(db,context,founder,1)).rejects.toMatchObject({httpStatus:409});
+    expect(await auditCount()).toBe(before+1);
   });
 });
