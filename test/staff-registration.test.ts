@@ -18,6 +18,7 @@ const TEST_REGISTRATION_PII_KEY = "test-registration-pii-key-that-is-at-least-th
 let access: AccessService;
 let founder: AccessPrincipal;
 let roleId: Awaited<ReturnType<AccessService["createRole"]>>;
+const selectedCenterId=createCanonicalId<"center">();
 
 beforeAll(async () => {
   const bootstrap = await ensureFounderBootstrap(db, actorContext(), "registration-founder@pino.invalid");
@@ -28,6 +29,8 @@ beforeAll(async () => {
     displayName: "Registration Staff",
     permissionKeys: ["workforce.availability.submit"],
   });
+  const at=new Date().toISOString();
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(selectedCenterId,"registration-qa-"+suffix(),"Registration QA",at,at).run();
   await registration().setIntakeEnabled(actorContext(), founder, true);
 });
 
@@ -48,7 +51,7 @@ describe("WFM-ONB staff self-registration", () => {
     const service = new StaffRegistrationService(db, TEST_STAFF_PASSWORD_PEPPER);
     const email = uniqueEmail("minimal");
     await expect(service.submitPublic(publicContext(), {
-      displayLabel: "Minimal Staff", email, password: "Pino-Staff-2026!",
+      selectedCenterId, displayLabel: "Minimal Staff", email, password: "Pino-Staff-2026!",
       mobile: null, dateOfBirth: null, currentAddress: null,
       governmentIdNumber: null, bankName: null, bankAccountNumber: null,
       bankAccountHolder: null, bankBranch: null,
@@ -331,7 +334,7 @@ function submission(displayLabel: string, email: string, mobile = "0900000000") 
   const front = new Uint8Array([1, 2, 3, 4]).buffer;
   const back = new Uint8Array([5, 6, 7, 8]).buffer;
   return {
-    displayLabel, email, password: "Pino-Staff-2026!", mobile, dateOfBirth: "1995-05-15", currentAddress: "Can Tho, Viet Nam",
+    selectedCenterId, displayLabel, email, password: "Pino-Staff-2026!", mobile, dateOfBirth: "1995-05-15", currentAddress: "Can Tho, Viet Nam",
     governmentIdNumber: "079123456789", bankName: "Vietcombank", bankAccountNumber: "1234567890",
     bankAccountHolder: displayLabel.toUpperCase(), bankBranch: null,
     governmentIdFront: { fileName: "cccd-front.jpg", mimeType: "image/jpeg" as const, byteSize: front.byteLength, body: front },

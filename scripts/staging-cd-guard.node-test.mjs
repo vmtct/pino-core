@@ -1313,3 +1313,18 @@ test("PAP-1994 exact MIG-0183 immutable Opening Evidence only after applied 0182
   assert.throws(()=>run({...evidence0183Sources,[evidence0183Name]:bad},evidence0182Ledger),/requires exact PAP-1994 0183 admission/);
  assert.throws(()=>run({...payroll0182Sources,"0183_rogue.sql":evidence0183Sql},evidence0182Ledger),/requires explicit migration admission/);
 });
+
+const registration0184Name="0184_staff_registration_selected_center.sql";
+const registration0184Sql=readFileSync(new URL("../migrations/"+registration0184Name,import.meta.url),"utf8");
+const registration0183Ledger=[...evidence0182Ledger,evidence0183Name];
+const registration0184Sources={...evidence0183Sources,[registration0184Name]:registration0184Sql};
+test("PAP-2007 exact MIG-0184 immutable registration Center only after applied 0183",()=>{
+ assert.equal(createHash("sha256").update(registration0184Sql).digest("hex"),"f7aa8988bcefad8cf360be7273d9cbe6fb288360f6d2c27ad3bfa39c914d614b");
+ assert.deepEqual(run(registration0184Sources,registration0183Ledger).pending,[registration0184Name]);
+ assert.equal(run(registration0184Sources,[...registration0183Ledger,registration0184Name],"after").result,"PASS");
+ assert.throws(()=>run(registration0184Sources,registration0183Ledger.slice(0,-1)),/requires exact PAP-2007 0184 admission/);
+ assert.throws(()=>run({...registration0184Sources,[evidence0183Name]:evidence0183Sql+" -- drift"},registration0183Ledger),/requires exact PAP-2007 0184 admission/);
+ for(const bad of [registration0184Sql+" -- drift","DROP TRIGGER staff_registration_center_immutable;","CREATE TABLE harmless(id TEXT);"])
+  assert.throws(()=>run({...registration0184Sources,[registration0184Name]:bad},registration0183Ledger),/requires exact PAP-2007 0184 admission/);
+ assert.throws(()=>run({...evidence0183Sources,"0184_rogue.sql":registration0184Sql},registration0183Ledger),/requires explicit migration admission/);
+});

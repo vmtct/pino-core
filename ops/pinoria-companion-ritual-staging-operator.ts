@@ -61,14 +61,15 @@ async function materializeOperator(
   const before = await registration.status();
   try {
     if (!before.enabled) await service.setIntakeEnabled(context, founder, true);
-    const submitted = await registration.submit(operatorSubmission(email, password));
+    const submitted = await registration.submit(operatorSubmission(email, password, centerId));
     assert(submitted.status === "PENDING", "STAGING_OPERATOR_REGISTRATION_SUBMIT_FAILED");
     const pending = await db.prepare(`
-      SELECT id FROM workforce_staff_registration_requests
+      SELECT id, selected_center_id FROM workforce_staff_registration_requests
       WHERE pending_email_key=? AND status='PENDING'
       ORDER BY submitted_at DESC,id DESC LIMIT 1
-    `).bind(email).first<{id:string}>();
+    `).bind(email).first<{id:string;selected_center_id:string|null}>();
     assert(pending, "STAGING_OPERATOR_REGISTRATION_PENDING_MISSING");
+    assert(pending.selected_center_id===centerId, "STAGING_OPERATOR_REGISTRATION_CENTER_MISMATCH");
     await service.approve(
       context,
       founder,
@@ -88,10 +89,11 @@ async function materializeOperator(
   }
 }
 
-function operatorSubmission(email: string, password: string): StaffRegistrationSubmissionInput {
+function operatorSubmission(email: string, password: string, centerId: CanonicalId<"center">): StaffRegistrationSubmissionInput {
   const front = new Uint8Array([11,12,13,14]).buffer;
   const back = new Uint8Array([21,22,23,24]).buffer;
   return {
+    selectedCenterId: centerId,
     displayLabel: "Pinoria Ritual Staging Operator",
     email,
     password,

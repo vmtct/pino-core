@@ -86,6 +86,9 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.training.manage", "workforce", "Manage internal training", "Author, publish and assign Staff internal training modules.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.training.signoff", "workforce", "Sign off internal training", "Confirm supervised Staff training completion and resulting qualification.", "mutation", "BO", ALL_SCOPES),
 
+  // PAP-2004 / PAP-2008. Staff registration Center-specific review; no entitlement to global Access management.
+  permission("staff.registration.view", "staff", "View Center Staff registration", "Read pending registration routing and minimal applicant projection within an explicitly authorized Center.", "read", "BO", CENTER_ONLY),
+  permission("staff.registration.review", "staff", "Review Center Staff registration", "Review an applicant routed to the selected Center; no general Access administration.", "mutation", "BO", CENTER_ONLY),
   permission("staff.record.view", "staff", "View staff records", "View an authorized staff operational record.", "read", "BO", ALL_SCOPES),
   permission("staff.record.private.view", "staff", "View private staff data", "View authorized Staff CCCD, Bank information, and protected CCCD documents.", "read", "BO", CENTER_SCOPES),
   permission("staff.record.create", "staff", "Create staff records", "Create a native canonical StaffMember record.", "mutation", "BO", ALL_SCOPES),

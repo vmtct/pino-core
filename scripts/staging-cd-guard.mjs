@@ -151,6 +151,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   }),
   // PAP-1990 / PAP-1956 / PAP-1063: exact cancellation receipt and trigger replacement.
   // PAP-1994 / PAP-761 / PAP-759: exact clone-rehearsed immutable Opening Evidence schema.
+  // PAP-2007 / PAP-2004 / PAP-220: exact selected Center routing after 0183.
+  "0184_staff_registration_selected_center.sql": Object.freeze({
+    sha256: "f7aa8988bcefad8cf360be7273d9cbe6fb288360f6d2c27ad3bfa39c914d614b",
+    previousHead: "0183_delivery_opening_evidence.sql",
+  }),
   "0183_delivery_opening_evidence.sql": Object.freeze({
     sha256: "e5c348b34309f331a5528fea5ab50c14483b29fe9f4135c7f31df0397525dc09",
     previousHead: "0182_payroll_period_cancellations.sql",
@@ -409,6 +414,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    if(file==="0184_staff_registration_selected_center.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0183_delivery_opening_evidence.sql"])).digest("hex") ===
+          "e5c348b34309f331a5528fea5ab50c14483b29fe9f4135c7f31df0397525dc09") continue;
+      fail("requires exact PAP-2007 0184 admission: "+file);
     }
     if(file==="0183_delivery_opening_evidence.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
