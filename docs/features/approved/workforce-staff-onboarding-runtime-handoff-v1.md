@@ -14,6 +14,17 @@ surfaces: pino-core, pino-team-os
 
 # Workforce Staff Onboarding Runtime Handoff v1
 
+## Center routing scope amendment — 2026-11-15 (PAP-2015 / PAP-2004)
+
+The parent spec's Founder-approved 15 November Center routing amendment (#30601) controls the new selected-Center path. Existing WFM-ONB foundation and registered feature identity are unchanged. Separate source authority from runtime evidence; no new feature code and no elevation of readiness.
+
+Implement required active Center selection and immutable request/reservation routing using planned PAP-2007 migration (MIG-TBD until legal JIT admission). Expose a minimal active Center-option read through the existing private service binding and public Team facade; retain private R2 exact intake-version finalization, cleanup, encryption and nonenumeration. Legacy requests without Center remain Founder-only.
+
+Use BO selected-Center transport with exact selector, authenticated actor, dedicated view/review keys and separate minimal role picker. Keep legacy global operations Founder-only. Manager approve/reject requires expected request version and durable idempotency. Scoped approval permits one active Center-compatible Staff role, new Staff-only Person/local-password graph, no existing-account/learner link. Core commit guard rechecks Center, request, actor/grants, version and exact eligible role composition before canonical atomic batch. Preserve exact two existing Center teaching permission exceptions described in parent; no global or administrative expansion. Audit selected Center, not raw sensitive values. Preserve rejection no-graph and live replay reauthorization. Team uses existing BO Center switcher and native PINO grid/Drawer; no broad Access directory read for Manager.
+
+F3 separate PAP-2008 ACL admission, JIT ordinal/epoch/predecessor, exact local Workerd/D1 and BFF regressions, coordinated protected Core/Team Staging CD, verified runtime and full G3/G4 before Founder acceptance. Prior safety-denied automated public fixture operation is not retried or enabled by this source document. Production excluded.
+
+
 ## Implementation checkpoint — 2026-08-26
 
 The Core coordinator, owning-module prepare helpers, migration `0041_workforce_staff_onboarding_receipts.sql`, private BO command transport, and focused integration tests are implemented. Current evidence is recorded in `docs/reviews/workforce-staff-onboarding-implementation-2026-08-26.md`. Readiness remains `IMPLEMENTING`: independent pre-main review is complete, including repair and regression coverage for the discovered commit-time TOCTOU P1, with no unresolved P0/P1 finding; the PINO Team BO consuming workflow is not yet claimed by this Core PR.
