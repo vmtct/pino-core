@@ -1,9 +1,9 @@
 /// <reference types="vite/client" />
 // PAP-1990 / PAP-1956 / Epic PAP-1063 — actual local Workers D1 full-chain rehearsal.
-// Unnumbered candidate is applied to this isolated test DB only, not registered for deployment.
+// Rehearse exact numbered 0182 on nonempty local predecessor, invoke mounted dispatcher.
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import candidate from "../ops/pap1990-payroll-cancel-rehearsal.sql?raw";
+import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -14,8 +14,9 @@ import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/cent
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { PayrollPeriodService } from "../src/modules/workforce/application/payroll-period-service";
 import { cancellationMetadata, enrichCancellationPage } from "../src/modules/workforce/application/payroll-period-cancellation-projection";
-import { dispatchPayrollPeriodCancelCandidate } from "../src/transport/bo/payroll-period-cancel-candidate";
-const db=env.DB,ctx=createRequestContext("development"),access=new AccessService(db),service=new PayrollPeriodService(db,access);
+import { dispatchPayrollPeriodTransport } from "../src/transport/bo/payroll-period-transport";
+const e=env as typeof env & {TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
+const db=e.MIGRATION_REHEARSAL_DB,ctx=createRequestContext("development"),access=new AccessService(db),service=new PayrollPeriodService(db,access);
 type PeriodId=CanonicalId<"payroll_period">;
 let founder:AccessPrincipal,reader:AccessPrincipal,centerId:CanonicalId<"center">;
 let open:PeriodId,archive:PeriodId,locked:PeriodId,adjusted:PeriodId;
@@ -24,7 +25,7 @@ async function create(startDate:string,endDate:string,key:string){
  return (await service.create(ctx,founder,centerId,{startDate,endDate},key)).id;
 }
 function cancel(id:PeriodId,key="pap1990-cancel-key",principal=founder,version=1,center=centerId){
- return dispatchPayrollPeriodCancelCandidate(db,ctx,access,principal,{
+ return dispatchPayrollPeriodTransport({...env,DB:db},ctx,access,principal,{
   method:"POST",path:"workforce/payroll/periods/"+id+"/cancel?centerId="+center,
   resource:{centerId:center},body:{centerId:center,expectedVersion:version},idempotencyKey:key,
  });
@@ -32,8 +33,9 @@ function cancel(id:PeriodId,key="pap1990-cancel-key",principal=founder,version=1
 async function read(id:PeriodId,principal=founder){
  return cancellationMetadata(db,await service.getForBoRead(principal,centerId,id));
 }
-describe("PAP-1990 full migration chain plus unnumbered candidate, local D1 only",()=>{
+describe("PAP-1990 full numbered migration chain, nonempty local predecessor D1",()=>{
  beforeAll(async()=>{
+  await applyD1Migrations(db,e.TEST_MIGRATIONS.filter(m=>m.name<"0182"));
   const boot=await ensureFounderBootstrap(db,ctx,"pap1990-founder@pino.invalid");
   founder={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,email:boot.normalizedEmail};
   await ensurePermissionRegistry(db,ctx);
@@ -54,12 +56,16 @@ describe("PAP-1990 full migration chain plus unnumbered candidate, local D1 only
    db.prepare("INSERT INTO payroll_period_date_locks(period_id,first_settlement_id,locked_by_user_id,locked_at) VALUES(?,?,?,?)").bind(locked,settle,founder.userId,at),
    db.prepare("INSERT INTO payroll_period_staff_adjustments(id,period_id,center_id,staff_member_id,amount_minor,reason,idempotency_key,created_by_user_id,created_at) VALUES(?,?,?,?,100,'Synthetic adjustment','pap1990-adjustment',?,?)").bind(createCanonicalId(),adjusted,centerId,staff,founder.userId,at),
   ]);
-  // Exact candidate statements: top-level CREATE/DROP at column 1; trigger bodies retain nested semicolons.
-  const queries=candidate.replace(/^--.*$/gm,"").split(/(?=^CREATE (?:TABLE|TRIGGER) |^DROP TRIGGER )/m).filter(s=>/^(?:CREATE |DROP )/.test(s.trim())).map(s=>s.trim());
-  expect(queries).toHaveLength(9);
-  await applyD1Migrations(db,[{name:"PAP-1990-local-rehearsal-only",queries}]);
- });
+  const next=e.TEST_MIGRATIONS.filter(m=>m.name==="0182_payroll_period_cancellations.sql");
+  expect(next).toHaveLength(1);
+  await applyD1Migrations(db,e.TEST_MIGRATIONS);
+ },120000);
  it("real Founder selected-Center capability, scoped reader denied mutation and legacy/locked/adjusted rows preserved",async()=>{
+  const request={method:"GET",path:"workforce/payroll/periods/"+open+"?centerId="+centerId,resource:{centerId}};
+  expect(await dispatchPayrollPeriodTransport({...env,DB:db},ctx,access,founder,request)).toMatchObject({status:200,body:{data:{id:open,canCancel:true,canceledAt:null}}});
+  expect(await dispatchPayrollPeriodTransport({...env,DB:db},ctx,access,reader,request)).toMatchObject({status:200,body:{data:{id:open,canCancel:false}}});
+  const list=await dispatchPayrollPeriodTransport({...env,DB:db},ctx,access,founder,{...request,path:"workforce/payroll/periods?centerId="+centerId});
+  expect(list).toMatchObject({status:200,body:{data:{data:expect.arrayContaining([expect.objectContaining({id:open,canCancel:true})])}}});
   expect(await read(open)).toMatchObject({canCancel:true,canceledAt:null,status:"ACTIVE"});
   expect(await read(open,reader)).toMatchObject({canCancel:false});
   await expect(cancel(open,"pap1990-reader-deny",reader)).rejects.toMatchObject({httpStatus:403});

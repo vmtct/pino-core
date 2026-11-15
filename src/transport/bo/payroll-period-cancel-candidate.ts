@@ -7,7 +7,7 @@ import {ErrorCode} from "../../platform/errors/error-codes";
 import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
 import type {BoAccessRequest} from "./bo-transport";
 
-/** PAP-1956: exact route candidate, deliberately unmounted until MIG admission. */
+/** PAP-1990 / PAP-1956: exact cancellation route mounted after MIG-0182 admission. */
 export async function dispatchPayrollPeriodCancelCandidate(
  db:D1Database,ctx:RequestContext,access:Pick<AccessService,"authorizeSurface"|"authorize">,
  principal:AccessPrincipal,request:BoAccessRequest){

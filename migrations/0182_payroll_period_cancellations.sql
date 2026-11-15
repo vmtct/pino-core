@@ -1,4 +1,4 @@
--- PAP-1990 / PAP-1956 / PAP-1063. UNNUMBERED local rehearsal only.
+-- PAP-1990 / PAP-1956 / PAP-1063. MIG-0182: append-only safe cancellation.
 -- Existing ARCHIVED rows retain range reservation. Only a proven canceled period frees its interval.
 CREATE TABLE payroll_period_cancellations (
  period_id TEXT PRIMARY KEY NOT NULL REFERENCES payroll_periods(id) ON DELETE RESTRICT,

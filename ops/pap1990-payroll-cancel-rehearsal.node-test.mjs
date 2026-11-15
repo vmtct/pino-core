@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 const at="2026-11-14T00:00:00Z",later="2026-11-14T01:00:00Z";
 const sql=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
-const candidate=readFileSync(new URL("./pap1990-payroll-cancel-rehearsal.sql",import.meta.url),"utf8");
+const candidate=readFileSync(new URL("../migrations/0182_payroll_period_cancellations.sql",import.meta.url),"utf8");
 function fixture(){
  const db=new DatabaseSync(":memory:");
  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE payroll_daily_edit_locks(settlement_id TEXT,center_id TEXT,staff_member_id TEXT,work_date TEXT);");

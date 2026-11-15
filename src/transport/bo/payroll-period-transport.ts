@@ -2,6 +2,8 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { PayrollPeriodService } from "../../modules/workforce/application/payroll-period-service";
+import { cancellationMetadata, enrichCancellationPage } from "../../modules/workforce/application/payroll-period-cancellation-projection";
+import { dispatchPayrollPeriodCancelCandidate } from "./payroll-period-cancel-candidate";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -12,6 +14,8 @@ export async function dispatchPayrollPeriodTransport(
   env:Env,context:RequestContext,access:AccessService,
   principal:AccessPrincipal,request:BoAccessRequest
 ):Promise<Result|null> {
+  const cancellation=await dispatchPayrollPeriodCancelCandidate(env.DB,context,access,principal,request);
+  if(cancellation)return cancellation;
   const path=request.path.replace(/^\/+|\/+$/g,"");
   const [name,queryString] = path.split("?",2);
   const collection=name==="workforce/payroll/periods";
@@ -34,7 +38,7 @@ export async function dispatchPayrollPeriodTransport(
   if(collection&&method==="GET") {
     const limit=numberParam(body.limit??query.get("limit"),50);
     const offset=numberParam(body.offset??query.get("offset"),0);
-    return {status:200,body:{data:await service.list(principal,centerId,limit,offset)}};
+    return {status:200,body:{data:await enrichCancellationPage(env.DB,await service.list(principal,centerId,limit,offset))}};
   }
   if(collection&&method==="POST") {
     const row=await service.create(context,principal,centerId,fields(body),required(request.idempotencyKey));
@@ -42,7 +46,7 @@ export async function dispatchPayrollPeriodTransport(
   }
   if(detail&&method==="GET") {
     const id=parseCanonicalId<"payroll_period">(detail[1]!);
-    return {status:200,body:{data:await service.getForBoRead(principal,centerId,id)}};
+    return {status:200,body:{data:await cancellationMetadata(env.DB,await service.getForBoRead(principal,centerId,id))}};
   }
   if(detail&&method==="PATCH") {
     const id=parseCanonicalId<"payroll_period">(detail[1]!);
