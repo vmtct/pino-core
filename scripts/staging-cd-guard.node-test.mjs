@@ -1283,3 +1283,18 @@ test("PAP-1989 exact MIG-0181 personal-slot forward guard after applied 0180",()
     assert.throws(()=>run({...starter0181Sources,[starter0181Name]:bad},starter0180Ledger),/requires exact PAP-1989 0181 admission/);
   assert.throws(()=>run({...ready0180Sources,"0181_rogue.sql":starter0181Sql},starter0180Ledger),/requires explicit migration admission/);
 });
+
+const payroll0182Name="0182_payroll_period_cancellations.sql";
+const payroll0182Sql=readFileSync(new URL("../migrations/"+payroll0182Name,import.meta.url),"utf8");
+const payroll0181Ledger=[...starter0180Ledger,starter0181Name];
+const payroll0182Sources={...starter0181Sources,[payroll0182Name]:payroll0182Sql};
+test("PAP-1990 exact MIG-0182 cancellation receipt after verified applied 0181",()=>{
+ assert.equal(createHash("sha256").update(payroll0182Sql).digest("hex"),"31cc1144fa5470cc042560c1703fdd4f9a3210df90ba30a322eee11c444836b7");
+ assert.deepEqual(run(payroll0182Sources,payroll0181Ledger).pending,[payroll0182Name]);
+ assert.equal(run(payroll0182Sources,[...payroll0181Ledger,payroll0182Name],"after").result,"PASS");
+ assert.throws(()=>run(payroll0182Sources,payroll0181Ledger.slice(0,-1)),/requires exact PAP-1990 0182 admission/);
+ assert.throws(()=>run({...payroll0182Sources,[starter0181Name]:starter0181Sql+" -- drift"},payroll0181Ledger),/requires exact PAP-1990 0182 admission/);
+ for(const bad of [payroll0182Sql+" -- drift","DROP TRIGGER payroll_period_insert_no_overlap;","CREATE TABLE harmless(id TEXT);"])
+  assert.throws(()=>run({...payroll0182Sources,[payroll0182Name]:bad},payroll0181Ledger),/requires exact PAP-1990 0182 admission/);
+ assert.throws(()=>run({...starter0181Sources,"0182_rogue.sql":payroll0182Sql},payroll0181Ledger),/requires explicit migration admission/);
+});
