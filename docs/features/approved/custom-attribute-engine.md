@@ -8,7 +8,7 @@ implementation_status: PARTIAL
 foundation_review_status: COMPLETE
 readiness_status: APPROVED_NOT_IMPLEMENTATION_READY
 canonical_repo: pino-core
-authority: Founder-approved PAP-1665 architecture 2026-11-08; PAP-1666 prototype and PAP-1667 staging plan; later gates remain distinct
+authority: Founder-approved PAP-1665 architecture 2026-11-08; PAP-1666 prototype and PAP-1667 staging plan; generic entity authorization approved 2026-11-15; later gates remain distinct
 surfaces: pino-core, pino-team-os
 code_modules: src/modules/custom-attributes
 ---
@@ -21,7 +21,7 @@ PLT-ATTR belongs to platform Epic [PAP-1665](https://vmtct97.atlassian.net/brows
 
 ## Intent and behavior
 
-Founder configures reusable typed attributes in HO, without a schema change per attribute. Approved first consumers are Student and Parent in BO. Core sidecar records use immutable attribute key, type/scope and identity, typed text/number/boolean/date/datetime/select/multiselect/bounded JSON, options, required state, revisions and audit. Global definition applicability is distinct from Center-scoped data ownership; a global definition does not authorize global record access. Visibility only controls eligible surfaces, never grants permission. No implicit defaults/backfill, native-field overrides, secret/privilege fields, arbitrary code, hard delete or generic import/export in V1. Other registered adapters and advanced search/export are later scopes.
+Founder configures reusable typed attributes in HO, without a schema change per attribute. Student and Parent in BO are the first approved pilot consumers, not the engine boundary. Recognized V1 definition types are Student, Parent, Staff, Center, Subscription and Mission; later consumer adapters are delivered under PAP-1674, with separate surface acceptance. Core sidecar records use immutable attribute key, type/scope and identity, typed text/number/boolean/date/datetime/select/multiselect/bounded JSON, options, required state, revisions and audit. Global definition applicability is distinct from Center-scoped data ownership; a global definition does not authorize global record access. Visibility only controls eligible surfaces, never grants permission. No implicit defaults/backfill, native-field overrides, secret/privilege fields, arbitrary code, hard delete or generic import/export in V1. Other registered adapters and advanced search/export are later scopes.
 
 ## UX implications
 
@@ -35,7 +35,7 @@ Core custom-attributes module owns definition/value/audit sidecar; migration 017
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-Only authenticated Founder operates HO definition administration. BO Student/Parent values must inherit original owning-entity authority AND a selected active Center grant; verify live actor, surface, target entity/affiliation, scope and lifecycle server-side. Existing student.profile.edit and identity.parent.edit descriptions are narrow rename authority, not proven custom-value permission. Dedicated effective capability mapping and role/scope/resource decisions remain a prerequisite, to be resolved in PAP-2024 with PAP-1668; no default grants, raw D1 UI access, support bypass, public/member endpoints or Staff HO login. Deny cross-Center, wrong role, hidden definition, invalid entity and arbitrary IDs without disclosing other Center values. TOS no current rollout. No authorized new value runtime endpoint is proven by this registration.
+Only authenticated Founder operates HO definition administration. Founder approved a single generic entity authorization contract on 2026-11-15 (PAP-1665, PAP-2024). All consumers inherit the appropriate owning-entity read or write authority through a registered Core adapter, AND the authorized selected active Center and surface. The server chooses the adapter from the immutable allowlisted entity type, never a client-supplied permission key or role. The adapter resolves canonical entity identity, current membership/affiliation and the native action-specific authority, with explicit denial for absent adapter, missing authority or ambiguous scope. A read grant is not a write grant; existing narrow rename permissions (student.profile.edit and identity.parent.edit) cannot be silently widened. No hardcoded role matrix per entity, arbitrary fallback, default grants, raw D1 UI access, support bypass, public/member endpoints or Staff HO login. The owning feature must establish the appropriate effective capability for the custom-value action before its consumer is mounted. Shared engine independently checks definition scope, surface visibility, lifecycle and revision; an authorized adapter cannot override those constraints. Mutations recheck live entity/Center and CAS inside the atomic write; no role or Center inference from a client payload. Deny cross-Center, wrong authority, hidden definition, invalid entity and arbitrary IDs without disclosing other Center values. Student and Parent are pilot adapters; later Staff, Center, Subscription and Mission use the same contract. No TOS consumer rollout before its own approved surface. No new live ACL grant or runtime endpoint is established by this registration.
 
 ### F3. Lifecycle and Time
 
@@ -59,6 +59,6 @@ Use canonical authorization/not-found semantics, stable validation/conflict erro
 
 ## Readiness and acceptance
 
-PARTIAL implementation: initial sidecar schema, HO definition management and shared renderer have separate delivery evidence; consumer live authorization and value API remain unfinished. Draft Core PR 2160 internal components are not exposed runtime or a merge authorization. No implementation-ready handoff until PAP-2024 reconciles effective authority and PAP-1668 integration prerequisites. PAP-1671 requires authorized positive/reload and foreign-Center/role negative tests, CAS and audit; PAP-1672 pilot and full authenticated E2E. Founder applicable gates remain explicit; manual-only Production.
+PARTIAL implementation: initial sidecar schema, HO definition management and shared renderer have separate delivery evidence; consumer live authorization and value API remain unfinished. Draft Core PR 2160 internal components are not exposed runtime or a merge authorization. Generic authorization architecture is approved; implementation-ready handoff still requires verified action-specific adapter authority mapping and PAP-1668 integration prerequisites. Unsupported adapters fail closed, not a substitute for a rollout. PAP-1671 requires authorized positive/reload and foreign-Center/role negative tests, CAS and audit; PAP-1672 pilot and full authenticated E2E. Founder applicable gates remain explicit; manual-only Production.
 
 This registration records the existing approved product boundary and outstanding readiness, not a new Founder gate decision, permission or deployment.

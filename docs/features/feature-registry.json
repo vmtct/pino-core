@@ -8,7 +8,7 @@
       "domain": "PLATFORM",
       "title": "Cross-module Custom Attribute Engine",
       "featureKind": "PRODUCT_CAPABILITY",
-      "scopeNote": "PAP-1665 approved architecture/prototype/S0; PAP-2024 authority reconciliation and PAP-1668 live value API pending. HO definition and initial schema partial; no implied ACL or lifecycle approval.",
+      "scopeNote": "PAP-1665 approved architecture/prototype/S0 and generic entity authorization 2026-11-15; PAP-2024 adapter authority handoff and PAP-1668 live value API pending. Student/Parent pilot only; PAP-1674 later adapters. No implied ACL or lifecycle approval.",
       "specPath": "docs/features/approved/custom-attribute-engine.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
