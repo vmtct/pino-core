@@ -2593,6 +2593,47 @@
       "scopeNote": "BO owner surface composes existing commercial and delivery contracts; underlying Subscription, Service Unit, Enrollment and Attendance semantics remain with their canonical owners."
     },
     {
+      "featureId": "pinoria-tv-policy-first",
+      "title": "Pinoria TV Policy-first Directory and Authenticated Viewer",
+      "specPath": "docs/features/approved/pinoria-tv-policy-first.md",
+      "supplementalPaths": [
+        "docs/features/approved/pinoria-tv-policy-first-runtime-handoff-v1.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-tv-policy-first.md",
+        "docs/platform-foundations.md"
+      ],
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "display-runtime-platform",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-TV",
+      "domain": "PINORIA",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "PAP-650 Founder-approved Option A: one logical PROJECTION_POLICY for DEFAULT or Center; Core directory/published viewer auth not yet ready. PLT-TV physical Kiosk/Device runtime remains independent."
+    },
+    {
       "featureId": "display-runtime-platform",
       "title": "Display Runtime Platform",
       "specPath": "docs/features/approved/display-runtime-platform.md",
