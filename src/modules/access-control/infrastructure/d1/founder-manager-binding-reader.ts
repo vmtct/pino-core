@@ -16,6 +16,15 @@ export async function readFounderManagerCenterGrants(
   userId: CanonicalId<"access_user">,
   at: string,
 ): Promise<EffectiveGrant[]> {
+  // Pre-0185 schema has no possible admitted binding. Preserve pre-existing
+  // grants during migration rehearsal and expand-before-deploy rollout.
+  // A partially installed schema is an error, not a silent fallback.
+  const schema = await db.prepare(`
+    SELECT name FROM sqlite_master WHERE type='table' AND name IN
+      ('access_founder_manager_bindings','access_founder_manager_binding_permissions')
+  `).all<{name:string}>();
+  if (schema.results.length === 0) return [];
+  if (schema.results.length !== 2) throw new Error("Founder Manager policy schema is incomplete");
   // One SQL snapshot: current active Founder, explicit admitted binding and ceiling,
   // current role permissions, and current active Centers. No name/email lookup.
   const rows = await db.prepare(`
