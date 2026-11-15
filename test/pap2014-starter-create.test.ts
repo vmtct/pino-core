@@ -13,7 +13,7 @@ const png=new Uint8Array([137,80,78,71,13,10,26,10]).buffer;
 let founder:ReturnType<typeof principal>;
 function principal(id:string){return{userId:id as never,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:"local-password:"+id,email:"pap2014-starter-founder@pino.invalid"};}
 beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,ctx(),"pap2014-starter-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());founder=principal(boot.founderUserId);});
-async function ho(request:BoAccessRequest){const context={...ctx(),actor:{actorType:"user" as const,actorId:founder.userId,subject:founder.externalSubject,email:founder.email}};const r=await dispatchPinoriaItemTransport(env,context,new AccessService(db),founder,request);if(!r)throw Error("HO dispatch missing");expect(r.status,JSON.stringify(r.body)).toBe(request.path.endsWith("/publish")?200:201);return (r.body).data;}
+async function ho(request:BoAccessRequest){const context={...ctx(),actor:{actorType:"user" as const,actorId:founder.userId,subject:founder.externalSubject,email:founder.email}};const r=await dispatchPinoriaItemTransport(env,context,new AccessService(db),founder,request);if(!r)throw Error("HO dispatch missing");expect(r.status,JSON.stringify(r.body)).toBe(request.path.endsWith("/publish")?200:201);return r.body.data;}
 describe("PAP-2014 full migrated local D1 Starter create",()=>{
  it("HO real published item SET -> Founder BO atomic Avatar with Starter, independent readback",async()=>{
   const at=new Date().toISOString(),center=createCanonicalId<"center">(),person=createCanonicalId<"person">(),student=createCanonicalId<"student_profile">();
