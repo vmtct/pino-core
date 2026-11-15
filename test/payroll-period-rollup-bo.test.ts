@@ -243,3 +243,19 @@ describe("PAP-805 period boundary and archived financial truth", () => {
   expect(page.rows.find(x=>x.staffMemberId===direct)).toMatchObject({hasTimekeepingEvidence:true});
  });
 });
+
+describe("PAP-2012 selected staff income history",()=>{
+ it("returns the selected immutable paid snapshot and excludes other staff",async()=>{
+  const path=base()+"/staff/"+staffA+"/income-history?centerId="+centerId;
+  const res=await call(reader,"GET",path);
+  expect(res.status).toBe(200);
+  const p=data<{centerId:string;staffMemberId:string;anchorPeriodId:string;current:{staff:{staffMemberId:string;status:string;amountMinor:number;preview:SettlementPreview}};rows:Array<{staff:{staffMemberId:string}}> }>(res);
+  expect(p).toMatchObject({centerId,staffMemberId:staffA,anchorPeriodId:periodId,current:{staff:{staffMemberId:staffA,status:"PAID",amountMinor:75000}}});
+  expect(p.current.staff.preview.staffMemberId).toBe(staffA);
+  expect(p.rows.every(r=>r.staff.staffMemberId===staffA)).toBe(true);
+  expect((await call(outsider,"GET",path)).status).toBe(403);
+  expect((await call(reader,"GET",path+"&centerId="+centerId)).status).toBe(400);
+  expect((await call(reader,"GET",path+"&limit=11")).status).toBe(400);
+  expect((await call(reader,"GET",base()+"/staff/"+createCanonicalId<"staff_member">()+"/income-history?centerId="+centerId)).status).toBe(404);
+ });
+});
