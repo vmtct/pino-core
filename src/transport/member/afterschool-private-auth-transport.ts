@@ -1,6 +1,7 @@
 // PAP-1887 — Afterschool Secure PIN Session (Epic PAP-1832 PNR-IDENTITY).
 // Service-binding RPC only; the public Core HTTP router must NEVER dispatch here.
 import { createRequestContext } from "../../app/request-context";
+import { listAfterschoolMemberStudents } from "../../modules/identity/application/afterschool-member-students";
 import { ParentAuthService } from "../../modules/identity/application/parent-auth-service";
 import { ParentPinService } from "../../modules/identity/application/parent-pin-service";
 import { ParentStudentAccessService } from "../../modules/identity/application/parent-student-access-service";
@@ -20,6 +21,7 @@ const PATHS: Record<string, { path: string; method: string }> = {
   "/private/afterschool/pin/login": { path: "/v1/parent-auth/pin/login", method: "POST" },
   "/private/afterschool/pin/change": { path: "/v1/parent-auth/pin/change", method: "POST" },
   "/private/afterschool/session": { path: "/v1/member/session", method: "GET" },
+  "/private/afterschool/students": { path: "/v1/member/students", method: "GET" },
   "/private/afterschool/session/logout": { path: "/v1/member/session/logout", method: "POST" },
 };
 const noStore = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
@@ -88,15 +90,20 @@ export async function executeAfterschoolPrivateAuthRequest(
 
     // Block a 90-day legacy PIN bearer or any misclassified long-lived session
     // even if it was minted by another Core surface. Expiry is enforced in D1.
-    if (target.path === "/v1/member/session" || target.path === "/v1/member/session/logout") {
+    if (target.path.startsWith("/v1/member/")) {
       const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
       if (!match) denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
-      const principal = await auth.validateParentSession(match[1]!, clock().toISOString());
+      const at = clock().toISOString();
+      const principal = await auth.validateParentSession(match[1]!, at);
       const summary = await auth.getParentSessionSummary(principal);
       const issued = Date.parse(summary.issuedAt), expires = Date.parse(summary.expiresAt);
       if (!Number.isFinite(issued) || !Number.isFinite(expires)
         || expires > issued + AFTERSCHOOL_PIN_SESSION_LIFETIME_MS) {
         denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
+      }
+      if (target.path === "/v1/member/students") {
+        const students = await listAfterschoolMemberStudents(env.DB, principal.parentUserId, at);
+        return Response.json({ data: students }, { headers: noStore });
       }
     }
 
