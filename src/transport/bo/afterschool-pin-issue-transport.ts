@@ -28,9 +28,9 @@ export async function dispatchAfterschoolPinIssueTransport(
   request: BoAccessRequest,
 ): Promise<{ status: number; body: { data: unknown } } | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
-  const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/issue-initial$/.exec(path);
+  const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
   if (!match) return null;
-  if (request.method.toUpperCase() !== "POST") invalid("Afterschool first PIN requires POST");
+  if (request.method.toUpperCase() !== "POST") invalid("Afterschool PIN command requires POST");
   const body = request.body;
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).length !== 1 || !Object.hasOwn(body, "confirmedPhone"))
@@ -48,12 +48,13 @@ export async function dispatchAfterschoolPinIssueTransport(
   // The BO transport upstream resolves a real authenticated Staff session.
   // Command checks effective permission and Center/Parent/PHONE; INSERT
   // separately rechecks every mutable predicate in the same D1 statement.
-  const created = await new AfterschoolPinIssueCommand(env.DB, access, pinPepper).issue({
-    context, principal, parentId, selectedCenterId, confirmedPhone: phone,
-  });
+  const command = new AfterschoolPinIssueCommand(env.DB, access, pinPepper);
+  const input = { context, principal, parentId, selectedCenterId, confirmedPhone: phone };
+  const resetting = match[2] === "reset";
+  const created = resetting ? await command.reset(input) : await command.issue(input);
   // Temporary PIN is returned ONCE to the already-authorized caller and is
   // never exposed by a subsequent GET, query string, audit or logger.
-  return { status: 201, body: { data: {
+  return { status: resetting ? 200 : 201, body: { data: {
     parentId, centerId: selectedCenterId, temporaryPin: created.temporaryPin,
     expiresAt: created.expiresAt, credentialVersion: created.credentialVersion,
   } } };

@@ -52,6 +52,7 @@ export const PERMISSION_REGISTRY = [
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
   // PAP-1885 / Epic PAP-1832: distinct first-issue only Center right, never legacy reset or global write.
   permission("identity.afterschool_pin.issue", "identity", "Issue Afterschool Parent PIN", "Create one Parent-linked Afterschool credential only for an independently authorized selected BO Center.", "mutation", "BO", CENTER_ONLY),
+  permission("identity.afterschool_pin.reset", "identity", "Reset Afterschool Parent PIN", "Replace an existing Afterschool credential in an authorized BO Center and revoke prior sessions.", "mutation", "BO", CENTER_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
   permission("payroll.extra_time.review.view", "payroll", "View extra-time reviews", "Read authorized Center staff extra-time requests, decision reasons and amounts in BO.", "read", "BO", CENTER_SCOPES),

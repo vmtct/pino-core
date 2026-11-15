@@ -36,12 +36,12 @@ async function parent(centerId: CenterId, verified = true) {
     .bind(record.id).run();
   return { id: record.id, phone };
 }
-async function user(label: string, issued: boolean): Promise<AccessPrincipal> {
+async function user(label: string, issued: boolean, reset = false): Promise<AccessPrincipal> {
   const userId = createCanonicalId<"access_user">();
   await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId, at, at).run();
   const roleId = await access.createRole(context(), founder, {
     roleKey: label + "-" + userId.slice(-8), displayName: label,
-    permissionKeys: ["team.bo.access", "identity.parent_directory.view", ...(issued ? ["identity.afterschool_pin.issue"] : [])],
+    permissionKeys: ["team.bo.access", "identity.parent_directory.view", ...(issued ? ["identity.afterschool_pin.issue"] : []), ...(reset ? ["identity.afterschool_pin.reset"] : [])],
   });
   await access.assignRole(context(), founder, { userId, roleId, scopeType: "CENTER", scopeId: a });
   return { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: label, email: label + "@pino.invalid" };
@@ -110,5 +110,25 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
     expect((await call(manager, request(p.id, a, p.phone, { body: { confirmedPhone: p.phone, reset: true } }))).status).toBe(400);
     expect((await call(manager, request(p.id, a, p.phone, { method: "GET" }))).status).toBe(400);
     expect(await count(p.id)).toBe(0);
+  });
+});
+
+describe("PAP-1885 guarded BO PIN reset service-binding", () => {
+  it("requires a separate Center reset grant and an existing account", async () => {
+    const resetter = await user("pap1885-s1d-resetter", false, true);
+    const p = await parent(a);
+    const reset = (centerId: CenterId) => request(p.id, centerId, p.phone, {
+      path: pathFor(p.id).replace(/issue-initial$/, "reset"),
+    });
+    expect((await call(resetter, reset(a))).status).toBe(409);
+    expect(await count(p.id)).toBe(0);
+    expect((await call(manager, request(p.id, a, p.phone))).status).toBe(201);
+    expect((await call(manager, reset(a))).status).toBe(403);
+    expect((await call(resetter, reset(b))).status).toBe(403);
+    const response = await call(resetter, reset(a));
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ data: { parentId: p.id, centerId: a, credentialVersion: 2 } });
+    expect(await count(p.id)).toBe(1);
+    expect(await audits(p.id)).toBe(1);
   });
 });
