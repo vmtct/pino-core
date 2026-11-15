@@ -54,6 +54,13 @@ export class ReceptionScheduledSlotReader {
     workDate: string,
     shiftTemplateId: ShiftTemplateId,
   ): Promise<ReceptionScheduledSlot | null> {
+    return (await this.resolveOwnFrontDeskAssignment(principal,centerId,workDate,shiftTemplateId))?.slot ?? null;
+  }
+
+  /** Server-only resolution; never project the assignment ID to the TOS client. */
+  async resolveOwnFrontDeskAssignment(
+    principal: AccessPrincipal, centerId: CenterId, workDate: string, shiftTemplateId: ShiftTemplateId,
+  ): Promise<Readonly<{slot: ReceptionScheduledSlot; assignmentId: string}> | null> {
     validateIsoDate(workDate, "workDate");
     if (!isCanonicalId(centerId) || !isCanonicalId(shiftTemplateId)) {
       throw new TypeError("Canonical Center and Shift Template IDs required");
@@ -79,7 +86,7 @@ export class ReceptionScheduledSlotReader {
       SELECT a.id assignment_id,a.center_id,a.work_date,a.shift_template_id,
         t.scope_type,t.start_local_time,t.end_local_time
       FROM workforce_shift_assignments a
-      JOIN workforce_shift_templates t ON t.id=a.shift_template_id
+      JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
       JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
       JOIN centers c ON c.id=a.center_id AND c.status='active'
       WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?
@@ -103,7 +110,7 @@ export class ReceptionScheduledSlotReader {
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(row.end_local_time) ||
       row.end_local_time <= row.start_local_time) return null;
 
-    return Object.freeze({
+    const slot: ReceptionScheduledSlot = Object.freeze({
       kind: "WFM_SCHEDULED_RECEPTION_SLOT",
       key: Object.freeze({
         centerId: parseCanonicalId<"center">(row.center_id),
@@ -116,5 +123,6 @@ export class ReceptionScheduledSlotReader {
       readyState: "NOT_READ",
       readyWriteAuthorization: "NOT_EVALUATED",
     });
+    return Object.freeze({slot,assignmentId:row.assignment_id});
   }
 }

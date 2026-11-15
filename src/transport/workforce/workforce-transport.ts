@@ -33,6 +33,8 @@ import { DeliveryStaffDutyBoardContextProvider } from "../../modules/delivery/ap
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { dispatchClassOpening } from "./class-opening-transport";
+import { dispatchReceptionReady } from "./reception-ready-transport";
 import { staffPinService } from "../tos/staff-pin-transport";
 
 export interface WorkforceRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
@@ -88,6 +90,10 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeSelfProfileMutation: access.authorizeSelfProfileMutation.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
+  const receptionReady=await dispatchReceptionReady(env,access,principal,shifts,method,path,input);
+  if(receptionReady) return receptionReady;
+  const classOpening=await dispatchClassOpening(env,access,principal,method,path,input);
+  if(classOpening)return classOpening;
   const training = new WorkforceInternalTrainingService(env.DB, access);
   const duty = staffDutyService(env, access);
   const checkInExceptions = unscheduledCheckInService(env, access);

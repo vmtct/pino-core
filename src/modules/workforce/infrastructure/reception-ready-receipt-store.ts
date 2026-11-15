@@ -39,7 +39,7 @@ const currentSlot = `
   SELECT a.center_id,a.work_date,a.shift_template_id,a.staff_member_id,
     t.start_local_time,t.end_local_time
   FROM workforce_shift_assignments a
-  JOIN workforce_shift_templates t ON t.id=a.shift_template_id
+  JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
   JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
   JOIN centers c ON c.id=a.center_id AND c.status='active'
   WHERE a.id=? AND a.staff_member_id=? AND a.center_id=? AND a.work_date=?
@@ -65,23 +65,43 @@ export class ReceptionReadyReceiptStore {
   constructor(private readonly db: D1Database, private readonly bucket: Pick<R2Bucket,"head"> | null,
     private readonly bucketIdentity: string | null) {}
 
-  /** Called only after separate server-side READY write admission. */
-  async persistAdmitted(input: ReceptionReadyPersistenceInput): Promise<Readonly<{
-    outcome: "CREATED" | "REPLAYED";
-    receipt: ReceptionReadyRow;
-  }> | null> {
+  /** Only after the separate read permission and current own slot resolution. */
+  async readAdmitted(slot: ReceptionScheduledSlot,assignmentId:string,staffId:string): Promise<ReceptionReadyRow|null> {
+    const {centerId,workDate,shiftTemplateId}=slot.key;
+    const row=await this.db.prepare(`
+      SELECT receipt_id,center_id,work_date,shift_template_id,opened_by_staff_id,
+        opened_at,start_local_time,end_local_time,first_photo_receipt_id,first_photo_asset_id
+      FROM workforce_reception_ready_receipts rr
+      WHERE rr.center_id=? AND rr.work_date=? AND rr.shift_template_id=?
+        AND EXISTS (SELECT 1 FROM workforce_shift_assignments a
+          JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
+          JOIN workforce_staff_members s ON s.id=a.staff_member_id AND s.status='active'
+          JOIN centers c ON c.id=a.center_id AND c.status='active'
+          JOIN workforce_shift_role_assignments r ON r.shift_assignment_id=a.id AND r.status='ACTIVE'
+          WHERE a.id=? AND a.staff_member_id=? AND a.status='ACTIVE' AND a.center_id=rr.center_id
+            AND a.work_date=rr.work_date AND a.shift_template_id=rr.shift_template_id
+            AND r.role_type='FRONT_DESK' AND r.target_type='CENTER' AND r.target_id=a.center_id
+            AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=a.center_id)))
+    `).bind(centerId,workDate,shiftTemplateId,assignmentId,staffId).first<ReceptionReadyRow>();
+    return row?Object.freeze(row):null;
+  }
+
+  /** Read-only eligibility before media upload; repeat the same predicates at commit. */
+  async canPersistAdmitted(input: ReceptionReadyPersistenceInput): Promise<boolean> {
+    const args = await this.admittedSlotArgs(input);
+    if (!args) return false;
+    return Boolean(await this.db.prepare("SELECT 1 eligible FROM ("+currentSlot+")").bind(...args).first());
+  }
+
+  private async admittedSlotArgs(input: ReceptionReadyPersistenceInput): Promise<string[] | null> {
     const {slot, receiptId, staffId, assignmentId, confirmedAt} = input;
     const {centerId, workDate, shiftTemplateId} = slot.key;
     validateIsoDate(workDate,"workDate");
     if (slot.kind !== "WFM_SCHEDULED_RECEPTION_SLOT" ||
       ![receiptId,staffId,assignmentId,centerId,shiftTemplateId].every(isCanonicalId) ||
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(confirmedAt) ||
-      !Number.isFinite(Date.parse(confirmedAt)) ||
-      new Date(confirmedAt).toISOString() !== confirmedAt) {
+      !Number.isFinite(Date.parse(confirmedAt)) || new Date(confirmedAt).toISOString() !== confirmedAt)
       throw new TypeError("Invalid trusted Reception READY persistence input");
-    }
-    // Convert the trusted instant using the authoritative Center time zone; bind
-    // that same zone into the transactional query so a stale zone fails closed.
     const center = await this.db.prepare(
       "SELECT time_zone FROM centers WHERE id=? AND status='active'",
     ).bind(centerId).first<{time_zone:string}>();
@@ -89,18 +109,26 @@ export class ReceptionReadyReceiptStore {
     let local: string;
     try {
       const parts = new Intl.DateTimeFormat("en-CA", {
-        timeZone: center.time_zone, year: "numeric", month: "2-digit", day: "2-digit",
-        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+        timeZone: center.time_zone, year:"numeric", month:"2-digit", day:"2-digit",
+        hour:"2-digit", minute:"2-digit", hourCycle:"h23",
       }).formatToParts(new Date(confirmedAt));
-      const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === type)?.value ?? "";
-      local = part("year")+"-"+part("month")+"-"+part("day")+"T"+part("hour")+":"+part("minute");
-    } catch {
-      return null;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local) || local.slice(0,10) !== workDate) return null;
-    const args = [assignmentId,staffId,centerId,workDate,shiftTemplateId,
-      slot.startLocalTime,slot.endLocalTime,slot.templateScope,center.time_zone,
-      local,local,local,local];
+      const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p=>p.type===type)?.value ?? "";
+      local=part("year")+"-"+part("month")+"-"+part("day")+"T"+part("hour")+":"+part("minute");
+    } catch { return null; }
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local) || local.slice(0,10)!==workDate) return null;
+    return [assignmentId,staffId,centerId,workDate,shiftTemplateId,slot.startLocalTime,slot.endLocalTime,
+      slot.templateScope,center.time_zone,local,local,local,local];
+  }
+
+  /** Called only after separate server-side READY write admission. */
+  async persistAdmitted(input: ReceptionReadyPersistenceInput): Promise<Readonly<{
+    outcome: "CREATED" | "REPLAYED";
+    receipt: ReceptionReadyRow;
+  }> | null> {
+    const {slot,receiptId,staffId,confirmedAt}=input;
+    const {centerId}=slot.key;
+    const args=await this.admittedSlotArgs(input);
+    if(!args) return null;
     const photo = input.firstPhoto;
     const verified = photo && Date.parse(photo.receipt.submittedAt) <= Date.parse(confirmedAt)
       ? await verifyPrivateOpeningPhoto(photo, {centerId, openingReceiptId: receiptId, staffId},
