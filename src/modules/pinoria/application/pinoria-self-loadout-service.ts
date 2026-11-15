@@ -57,7 +57,7 @@ export class PinoriaSelfLoadoutService {
   }
 
   async save(input: SaveSelfLoadoutInput): Promise<SelfLoadoutResult> {
-    const { context, actorId, centerId, selfId, evidence } = input;
+    const { actorId, centerId, selfId, evidence } = input;
     const reason = input.reason.trim();
     if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) invalid("expectedVersion must be a non-negative integer");
     if (!reason || reason.length > 1000) invalid("Reason must be 1–1000 characters");
@@ -72,7 +72,6 @@ export class PinoriaSelfLoadoutService {
     const current = await this.readPersisted(selfId);
     if (current.version !== input.expectedVersion) conflict("Stale Self Loadout version");
     const nextVersion = current.version + 1;
-    const beforeJson = JSON.stringify(slotIds(current.slots));
     // Canonical business validation from S5 phase-1: no second eligibility ruleset.
     const itemRows = new Map<string, ItemRow>();
     const candidates = new Map<string, LoadoutItem>();
@@ -119,54 +118,15 @@ export class PinoriaSelfLoadoutService {
         scale: row.scale, rotationDegrees: row.rotation_degrees,
       };
     }
-    const afterJson = JSON.stringify(slotIds(nextSlots));
     const at = this.clock().toISOString();
     const ready = assertBaseReady(slotIds(nextSlots));
     const result: SelfLoadoutResult = {
       selfId, version: nextVersion, ready, slots: nextSlots,
       renderStack: SELF_COMPOSITE_LAYER_ORDER, updatedAt: at,
     };
-    const beforeBySlot = current.slots;
-    const audit = createAuditEvent(context, "PINORIA_SELF_LOADOUT_CHANGED", "pinoria_self", selfId,
-      { before: slotIds(beforeBySlot), after: slotIds(nextSlots), beforeVersion: current.version,
-        afterVersion: nextVersion, ready, reason, idempotencyKeyHash: evidence.idempotencyKeyHash },
-      { type: "user", id: actorId }, at);
-
-    const header = this.db.prepare([
-      "INSERT OR IGNORE INTO pinoria_self_loadouts(self_id,version,last_command_key_hash,updated_at,updated_by_user_id)",
-      "VALUES(?,0,NULL,?,?)"
-    ].join(" ")).bind(selfId, at, actorId);
-    const receipt = this.db.prepare([
-      "INSERT INTO pinoria_self_loadout_command_receipts",
-      "(id,self_id,command_scope,idempotency_key_hash,request_fingerprint,expected_version,result_json,actor_user_id,request_id,created_at)",
-      "VALUES(?,?,?,?,?,?,?,?,?,?)"
-    ].join(" ")).bind(createCanonicalId<"pinoria_self_loadout_receipt">(), selfId, SCOPE,
-      evidence.idempotencyKeyHash, evidence.requestFingerprint, current.version, JSON.stringify(result), actorId, context.requestId, at);
-    const advance = this.db.prepare([
-      "UPDATE pinoria_self_loadouts SET version=version+1,last_command_key_hash=?,updated_at=?,updated_by_user_id=?",
-      "WHERE self_id=? AND version=?"
-    ].join(" ")).bind(evidence.idempotencyKeyHash, at, actorId, selfId, current.version);
-    const remove = this.db.prepare("DELETE FROM pinoria_self_loadout_slots WHERE self_id=?").bind(selfId);
-    const inserts = PINORIA_SELF_LOADOUT_SLOTS.flatMap(slot => {
-      const item = nextSlots[slot];
-      if (!item) return [];
-      return [this.db.prepare([
-        "INSERT INTO pinoria_self_loadout_slots",
-        "(self_id,slot,item_id,loadout_version,item_revision,display_name_snapshot,asset_key_snapshot,asset_mime_type_snapshot,",
-        "asset_sha256_snapshot,position_x_snapshot,position_y_snapshot,scale_snapshot,rotation_degrees_snapshot)",
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
-      ].join(" ")).bind(selfId, slot, item.itemId, nextVersion, item.itemRevision, item.displayName,
-        item.assetKey, item.assetMimeType, item.assetSha256, item.positionX, item.positionY, item.scale, item.rotationDegrees)];
-    });
-    const event = this.db.prepare([
-      "INSERT INTO pinoria_self_loadout_events",
-      "(id,self_id,version,action,before_slots_json,after_slots_json,actor_user_id,reason,request_id,created_at)",
-      "VALUES(?,?,?,'SAVE_SLOTS',?,?,?,?,?,?)"
-    ].join(" ")).bind(createCanonicalId<"pinoria_self_loadout_event">(), selfId, nextVersion,
-      beforeJson, afterJson, actorId, reason, context.requestId, at);
-    const auditInsert = new AuditRepository(this.db).prepareAppend(audit);
+    const statements = prepareSelfLoadoutWrite(this.db, input, current, result);
     try {
-      await this.db.batch([header, receipt, advance, remove, ...inserts, event, auditInsert]);
+      await this.db.batch(statements);
     } catch (error) {
       const replayed = await this.replay(selfId, actorId, evidence);
       if (replayed) return replayed;
@@ -210,6 +170,62 @@ export class PinoriaSelfLoadoutService {
     }
     return JSON.parse(row.result_json) as SelfLoadoutResult;
   }
+}
+
+/** PAP-1977: canonical loadout writer composition. Caller validates authority,
+ * item catalog/ownership and frozen snapshots; database guards recheck at commit.
+ * Deliberately returns statements, never commits or grants items. */
+export function prepareSelfLoadoutWrite(db: D1Database, input: SaveSelfLoadoutInput, current: SelfLoadoutResult, result: SelfLoadoutResult): D1PreparedStatement[] {
+  const { context, actorId, selfId, evidence } = input;
+  const reason = input.reason.trim(), at = result.updatedAt;
+  const nextSlots = result.slots, nextVersion = result.version, ready = result.ready;
+  if (current.selfId !== selfId || result.selfId !== selfId || input.expectedVersion !== current.version || nextVersion !== current.version + 1 || at === null) conflict("Invalid prepared Loadout identity or version");
+  if (!reason || reason.length > 1000 || !HASH.test(evidence.idempotencyKeyHash) || !HASH.test(evidence.requestFingerprint)) invalid("Invalid prepared Loadout evidence");
+  const requested = slotIds(nextSlots);
+  validateSlots(input.itemIdsBySlot);
+  if (PINORIA_SELF_LOADOUT_SLOTS.some(slot => requested[slot] !== input.itemIdsBySlot[slot] || (nextSlots[slot] !== null && nextSlots[slot]?.slot !== slot)) || ready !== assertBaseReady(requested)) invalid("Prepared Loadout differs from requested slots");
+  const beforeJson = JSON.stringify(slotIds(current.slots)), afterJson = JSON.stringify(requested);
+  const beforeBySlot = current.slots;
+  const audit = createAuditEvent(context, "PINORIA_SELF_LOADOUT_CHANGED", "pinoria_self", selfId,
+    { before: slotIds(beforeBySlot), after: slotIds(nextSlots), beforeVersion: current.version,
+      afterVersion: nextVersion, ready, reason, idempotencyKeyHash: evidence.idempotencyKeyHash },
+    { type: "user", id: actorId }, at);
+
+  const header = db.prepare([
+    "INSERT OR IGNORE INTO pinoria_self_loadouts(self_id,version,last_command_key_hash,updated_at,updated_by_user_id)",
+    "VALUES(?,0,NULL,?,?)"
+  ].join(" ")).bind(selfId, at, actorId);
+  const receipt = db.prepare([
+    "INSERT INTO pinoria_self_loadout_command_receipts",
+    "(id,self_id,command_scope,idempotency_key_hash,request_fingerprint,expected_version,result_json,actor_user_id,request_id,created_at)",
+    "VALUES(?,?,?,?,?,?,?,?,?,?)"
+  ].join(" ")).bind(createCanonicalId<"pinoria_self_loadout_receipt">(), selfId, SCOPE,
+    evidence.idempotencyKeyHash, evidence.requestFingerprint, current.version, JSON.stringify(result), actorId, context.requestId, at);
+  const advance = db.prepare([
+    "UPDATE pinoria_self_loadouts SET version=version+1,last_command_key_hash=?,updated_at=?,updated_by_user_id=?",
+    "WHERE self_id=? AND version=?"
+  ].join(" ")).bind(evidence.idempotencyKeyHash, at, actorId, selfId, current.version);
+  const remove = db.prepare("DELETE FROM pinoria_self_loadout_slots WHERE self_id=?").bind(selfId);
+  const inserts = PINORIA_SELF_LOADOUT_SLOTS.flatMap(slot => {
+    const item = nextSlots[slot];
+    if (!item) return [];
+    return [db.prepare([
+      "INSERT INTO pinoria_self_loadout_slots",
+      "(self_id,slot,item_id,loadout_version,item_revision,display_name_snapshot,asset_key_snapshot,asset_mime_type_snapshot,",
+      "asset_sha256_snapshot,position_x_snapshot,position_y_snapshot,scale_snapshot,rotation_degrees_snapshot)",
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ].join(" ")).bind(selfId, slot, item.itemId, nextVersion, item.itemRevision, item.displayName,
+      item.assetKey, item.assetMimeType, item.assetSha256, item.positionX, item.positionY, item.scale, item.rotationDegrees)];
+  });
+  const event = db.prepare([
+    "INSERT INTO pinoria_self_loadout_events",
+    "(id,self_id,version,action,before_slots_json,after_slots_json,actor_user_id,reason,request_id,created_at)",
+    "VALUES(?,?,?,'SAVE_SLOTS',?,?,?,?,?,?)"
+  ].join(" ")).bind(createCanonicalId<"pinoria_self_loadout_event">(), selfId, nextVersion,
+    beforeJson, afterJson, actorId, reason, context.requestId, at);
+  const auditInsert = new AuditRepository(db).prepareAppend(audit);
+
+  return [header, receipt, advance, remove, ...inserts, event, auditInsert];
 }
 
 function emptySlots(): Record<PinoriaSelfLoadoutSlot, ItemSnapshot | null> {

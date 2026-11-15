@@ -14,9 +14,15 @@ type Receipt={request_fingerprint:string;result_json:string};
 
 export class PinoriaItemService {
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()) {}
-  async list(){const rows=await this.db.prepare(`SELECT * FROM pinoria_items ORDER BY display_name,id`).all<Row>();return rows.results.map(project);}
+  async list(){
+    const rows=await this.db.prepare(`SELECT i.*,
+      CASE WHEN i.item_type='SET' THEN (SELECT count(*) FROM pinoria_item_set_members m WHERE m.set_item_id=i.id AND m.set_revision=CASE WHEN i.status='DRAFT' THEN i.revision ELSE i.published_membership_revision END) END member_count,
+      (SELECT actor_user_id FROM pinoria_item_revisions r WHERE r.item_id=i.id ORDER BY revision DESC LIMIT 1) updated_by_user_id
+      FROM pinoria_items i WHERE NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=i.id AND tomb.revision=i.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1) ORDER BY display_name,id`).all<Row&{starter_eligible:number;member_count:number|null;created_by_user_id:string;updated_by_user_id:string|null}>();
+    return rows.results.map(row=>({...project(row),...(row.item_type==="SET"?{starterEligible:row.starter_eligible===1,memberCount:row.member_count,createdByUserId:row.created_by_user_id,updatedByUserId:row.updated_by_user_id}:{})}));
+  }
   async get(id:CanonicalId<"pinoria_item">):Promise<ReturnType<typeof project>&{pendingDraft?:PinoriaItemInput&{revision:number}}>{
-    const row=await this.db.prepare(`SELECT * FROM pinoria_items WHERE id=?`).bind(id).first<Row>();
+    const row=await this.db.prepare(`SELECT * FROM pinoria_items WHERE id=? AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=pinoria_items.id AND tomb.revision=pinoria_items.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1)`).bind(id).first<Row>();
     if(!row)notFound();
     const current=project(row);
     // When Published, the latest UPDATED revision can carry a pending DRAFT.
@@ -69,17 +75,17 @@ export class PinoriaItemService {
   private async checkVariantLink(itemId:string,targetId:string|null){
     try{
       await assertAcyclicVariantLink(itemId,targetId,async(id):Promise<ItemRelation|null>=>{
-        const row=await this.db.prepare(`SELECT id,item_type,status,slot,asset_key,variant_of_item_id FROM pinoria_items WHERE id=?`).bind(id).first<Pick<Row,"id"|"item_type"|"status"|"slot"|"asset_key"|"variant_of_item_id">>();
+        const row=await this.db.prepare(`SELECT id,item_type,status,slot,asset_key,variant_of_item_id FROM pinoria_items WHERE id=? AND NOT EXISTS(SELECT 1 FROM pinoria_item_revisions tomb WHERE tomb.item_id=pinoria_items.id AND tomb.revision=pinoria_items.revision AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1)`).bind(id).first<Pick<Row,"id"|"item_type"|"status"|"slot"|"asset_key"|"variant_of_item_id">>();
         return row?{id:row.id,type:row.item_type,status:row.status,slot:row.slot as ItemRelation["slot"],assetKey:row.asset_key,variantOfItemId:row.variant_of_item_id}:null;
       });
     }catch(error){if(error instanceof ItemRelationError){if(error.kind==="INVALID")invalid();conflict(error.message);}throw error;}
   }
   private async receipt(scope:string,evidence:CommandEvidence){const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM pinoria_item_command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,evidence.idempotencyKeyHash).first<Receipt>();if(!row)return null;if(row.request_fingerprint!==evidence.requestFingerprint)conflict("Idempotency key was reused with different input");return JSON.parse(row.result_json) as {id:CanonicalId<"pinoria_item">};}
   private async commit(context:RequestContext,actor:CanonicalId<"access_user">,action:"CREATED"|"UPDATED"|"PUBLISHED"|"UNPUBLISHED",id:CanonicalId<"pinoria_item">,revision:number,scope:string,evidence:CommandEvidence,result:unknown,write:D1PreparedStatement,snapshot:unknown,at:string){
-    const revisionWrite=this.db.prepare(`INSERT INTO pinoria_item_revisions(id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(createCanonicalId<"pinoria_item_revision">(),id,revision,action,JSON.stringify(snapshot),actor,context.requestId,at);
+    const revisionWrite=this.db.prepare(`INSERT INTO pinoria_item_revisions(id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at) VALUES(?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM pinoria_items target JOIN pinoria_item_revisions tomb ON tomb.item_id=target.id AND tomb.revision=target.revision WHERE target.id=json_extract(?,'$.variantOfItemId') AND json_extract(tomb.snapshot_json,'$.deletedDraft')=1) THEN NULL ELSE ? END,?,?,?)`).bind(createCanonicalId<"pinoria_item_revision">(),id,revision,action,JSON.stringify(snapshot),JSON.stringify(snapshot),actor,context.requestId,at);
     const receipt=this.db.prepare(`INSERT INTO pinoria_item_command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,result_json,actor_user_id,request_id,created_at) VALUES(?,?,?,?,?,?,?,?)`).bind(createCanonicalId<"pinoria_item_command_receipt">(),scope,evidence.idempotencyKeyHash,evidence.requestFingerprint,JSON.stringify(result),actor,context.requestId,at);
     const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,`PINORIA_ITEM_${action}`,"pinoria_item",id,{revision,commandScope:scope}, {type:"user",id:actor},at));
-    try { await this.db.batch([write,revisionWrite,receipt,audit]); } catch(error) { if(String(error).includes("PINORIA_ITEM_STALE_REVISION")) conflict("Item revision is stale"); if(String(error).includes("PINORIA_ITEM_VARIANT_CYCLE"))conflict("Variant relations cannot contain cycles"); if(String(error).includes("PINORIA_ITEM_VARIANT_SELF"))invalid();if(String(error).includes("FOREIGN KEY constraint failed"))invalid(); if(String(error).includes("UNIQUE constraint failed")) conflict("Item key or command already exists"); throw error; }
+    try { await this.db.batch([write,revisionWrite,receipt,audit]); } catch(error) { if(String(error).includes("NOT NULL constraint failed: pinoria_item_revisions.snapshot_json")) conflict("Variant target has been deleted"); if(String(error).includes("PINORIA_ITEM_STALE_REVISION")) conflict("Item revision is stale"); if(String(error).includes("PINORIA_ITEM_VARIANT_CYCLE"))conflict("Variant relations cannot contain cycles"); if(String(error).includes("PINORIA_ITEM_VARIANT_SELF"))invalid();if(String(error).includes("FOREIGN KEY constraint failed"))invalid(); if(String(error).includes("UNIQUE constraint failed")) conflict("Item key or command already exists"); throw error; }
   }
 }
 function project(row:Row){return{id:row.id,key:row.item_key,displayName:row.display_name,type:row.item_type,slot:row.slot,status:row.status,asset:row.asset_key===null?null:{key:row.asset_key,mimeType:row.asset_mime_type!,byteSize:row.asset_byte_size!,sha256:row.asset_sha256!},positionX:row.position_x,positionY:row.position_y,scale:row.scale,rotationDegrees:row.rotation_degrees,revision:row.revision,createdAt:row.created_at,updatedAt:row.updated_at,publishedAt:row.published_at,unpublishedAt:row.unpublished_at,variantOfItemId:row.variant_of_item_id};}
