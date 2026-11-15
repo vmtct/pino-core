@@ -143,9 +143,14 @@ describe("PAP-1885 S3 Afterschool directory", () => {
 
     const result = await call(manager, { method: "GET", path: "identity/afterschool-users", resource: { centerId: a } });
     expect(result.status).toBe(200);
-    expect(result.body).toMatchObject({ data: { scopeCenterId: a, items: expect.arrayContaining([
-      expect.objectContaining({ parentId: local.id, maskedPhone: expect.stringContaining("••••"), pinStatus: "TEMPORARY" }),
-    ]) } });
+    const directory = (result.body as { data: {
+      scopeCenterId: string;
+      items: { parentId: string; maskedPhone: string | null; pinStatus: string }[];
+    } }).data;
+    expect(directory.scopeCenterId).toBe(a);
+    const account = directory.items.find(item => item.parentId === local.id);
+    expect(account?.maskedPhone).toContain("••••");
+    expect(account?.pinStatus).toBe("TEMPORARY");
     const serialized = JSON.stringify(result.body);
     for (const excluded of [foreign.id, unissued.id, local.phone, "pin_hash", "pin_salt", '"temporaryPin"']) {
       expect(serialized).not.toContain(excluded);
