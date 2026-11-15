@@ -25,7 +25,10 @@ export async function dispatchPayrollPeriodTransport(
   const method=request.method.toUpperCase();
   const query=new URLSearchParams(queryString??"");
   const body=request.body===undefined?{}:objectBody(request.body);
+  // PAP-1998: reject ambiguous explicit scope, including duplicate identical values.
+  if(query.getAll("centerId").length>1) invalid();
   const centerId=parseCanonicalId<"center">(required(body.centerId??query.get("centerId")??request.resource?.centerId));
+  if(query.has("centerId")&&query.get("centerId")!==centerId) invalid();
   if(request.resource?.centerId && request.resource.centerId!==centerId) invalid();
   const service=new PayrollPeriodService(env.DB,access);
   if(history){
