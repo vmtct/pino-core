@@ -28,10 +28,10 @@ function notFound(): never {
     httpStatus: 404,
   });
 }
-function conflict(): never {
+function conflict(operation: "issue" | "reset"): never {
   throw new DomainError({
     code: ErrorCode.Conflict,
-    message: "Afterschool Parent is not eligible for first PIN issuance",
+    message: operation === "reset" ? "Afterschool Parent is not eligible for PIN reset" : "Afterschool Parent is not eligible for first PIN issuance",
     category: "conflict",
     httpStatus: 409,
   });
@@ -58,7 +58,7 @@ export class AfterschoolPinIssueAuthorizer {
     selectedCenterId: CenterId;
     confirmedPhone: string;
     effectiveAt?: string;
-  }): Promise<{ parentId: ParentId; selectedCenterId: CenterId }> {
+  }, operation: "issue" | "reset" = "issue"): Promise<{ parentId: ParentId; selectedCenterId: CenterId }> {
     const { context, principal } = input;
     if (context.actor?.actorType !== "user" || context.actor.actorId !== principal.userId) unauthorized();
     const selectedCenterId = parseCanonicalId<"center">(input.selectedCenterId);
@@ -68,7 +68,9 @@ export class AfterschoolPinIssueAuthorizer {
     await this.access.authorize(principal, "identity.parent_directory.view", { centerId: selectedCenterId });
     // PAP-1885 S1-D: only a dedicated effective Center-scoped issue entitlement;
     // Founder superpower is evaluated by AccessService. This is not legacy PIN reset.
-    if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) {
+    if (operation === "reset") {
+      await this.access.authorize(principal, "identity.afterschool_pin.reset", { centerId: selectedCenterId });
+    } else if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) {
       await this.access.authorize(principal, "identity.afterschool_pin.issue", { centerId: selectedCenterId });
     }
 
@@ -79,11 +81,12 @@ export class AfterschoolPinIssueAuthorizer {
       ...(input.effectiveAt ? { now: input.effectiveAt } : {}),
     });
     if (!eligibility) notFound();
-    if (eligibility.state !== "READY_FOR_SEPARATELY_AUTHORIZED_CREATE") conflict();
+    const expectedState = operation === "reset" ? "ALREADY_EXISTS" : "READY_FOR_SEPARATELY_AUTHORIZED_CREATE";
+    if (eligibility.state !== expectedState) conflict(operation);
 
     let normalized: string;
     try { normalized = normalizeParentContact("PHONE", input.confirmedPhone); }
-    catch { conflict(); }
+    catch { conflict(operation); }
 
     // Full PHONE equality confirms an independently checked Parent contact.
     // No cleartext phone is returned to the caller or placed in an audit event.
@@ -96,7 +99,7 @@ export class AfterschoolPinIssueAuthorizer {
       "WHERE parent_user_id=? AND identifier_type='PHONE' AND normalized_value=? " +
       "AND is_primary=1 AND retired_at IS NULL AND verified_at IS NOT NULL LIMIT 1",
     ).bind(parentId, normalized).first<{ present: number }>();
-    if (!verified || rows.length !== 1 || rows[0]!.parent_user_id !== parentId) conflict();
+    if (!verified || rows.length !== 1 || rows[0]!.parent_user_id !== parentId) conflict(operation);
     return { parentId, selectedCenterId };
   }
 }

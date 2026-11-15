@@ -1268,3 +1268,18 @@ test("PAP-1982 exact MIG-0180 and applied exact MIG-0179 predecessor",()=>{
   const renamed={...tv0178Sources,[ready0179Name]:ready0179Sql,"0180_rogue.sql":ready0180Sql};
   assert.throws(()=>run(renamed,ready0179Ledger),/requires explicit migration admission/);
 });
+
+const starter0181Name="0181_pinoria_starter_personal_slots.sql";
+const starter0181Sql=readFileSync(new URL("../migrations/"+starter0181Name,import.meta.url),"utf8");
+const starter0180Ledger=[...ready0179Ledger,ready0180Name];
+const starter0181Sources={...ready0180Sources,[starter0181Name]:starter0181Sql};
+test("PAP-1989 exact MIG-0181 personal-slot forward guard after applied 0180",()=>{
+  assert.equal(createHash("sha256").update(starter0181Sql).digest("hex"),"f4ae692cfaeaf303d7af9ceec6d1a32dbb2d9eac7c35274fb2bce3fe946d3235");
+  assert.deepEqual(run(starter0181Sources,starter0180Ledger).pending,[starter0181Name]);
+  assert.equal(run(starter0181Sources,[...starter0180Ledger,starter0181Name],"after").result,"PASS");
+  assert.throws(()=>run(starter0181Sources,starter0180Ledger.slice(0,-1)),/requires exact PAP-1989 0181 admission/);
+  assert.throws(()=>run({...starter0181Sources,[ready0180Name]:ready0180Sql+" -- drift"},starter0180Ledger),/requires exact PAP-1989 0181 admission/);
+  for(const bad of [starter0181Sql+" -- drift","DROP TRIGGER pinoria_self_active_set_update_guard;"])
+    assert.throws(()=>run({...starter0181Sources,[starter0181Name]:bad},starter0180Ledger),/requires exact PAP-1989 0181 admission/);
+  assert.throws(()=>run({...ready0180Sources,"0181_rogue.sql":starter0181Sql},starter0180Ledger),/requires explicit migration admission/);
+});

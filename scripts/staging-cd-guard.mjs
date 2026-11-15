@@ -149,6 +149,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "7e80fd43da27ada8801a624bbce0fa02cd861245a115d75ba935f4092444a19e",
     previousHead: "0177_subscription_specialty_grant_completion.sql",
   }),
+  // PAP-1989 / PAP-1977 / PAP-1974: exact personal-slot forward guard after 0180.
+    "0181_pinoria_starter_personal_slots.sql": Object.freeze({
+      sha256: "f4ae692cfaeaf303d7af9ceec6d1a32dbb2d9eac7c35274fb2bce3fe946d3235",
+      previousHead: "0180_workforce_reception_ready_receipts.sql",
+    }),
   // PAP-1982 / PAP-763 / PAP-759: exact opening receipt schema after applied 0179.
   "0180_workforce_reception_ready_receipts.sql": Object.freeze({
     sha256: "513a3989c228dbccb444785fadf4459547f8749acd3a0521488e858797b13a6a",
@@ -395,6 +400,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
     }
+      if(file==="0181_pinoria_starter_personal_slots.sql") {
+        if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+          createHash("sha256").update(String(migrationSources["0180_workforce_reception_ready_receipts.sql"])).digest("hex") ===
+            "513a3989c228dbccb444785fadf4459547f8749acd3a0521488e858797b13a6a") continue;
+        fail("requires exact PAP-1989 0181 admission: "+file);
+      }
     if(file==="0180_workforce_reception_ready_receipts.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0179_student_profile_gender.sql"])).digest("hex") ===
