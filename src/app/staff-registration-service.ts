@@ -20,6 +20,7 @@ import { D1AtomicWriter } from "../platform/persistence/atomic-writer";
 import { commandReplayEvidence } from "../transport/command-replay-evidence";
 import { prepareStaffPinoriaIdentity, type StaffPinoriaIdentityChoice } from "./staff-pinoria-identity-provisioning";
 import { encryptStaffRegistrationPii } from "./staff-registration-pii";
+import { StaffRegistrationCenterPolicy, registrationCenter } from "./staff-registration-selected-center-policy";
 
 export interface StaffRegistrationDocumentInput {
   fileName: string;
@@ -29,6 +30,8 @@ export interface StaffRegistrationDocumentInput {
 }
 
 export interface StaffRegistrationSubmissionInput {
+  // Optional on the wire for a clear validation error from older callers; mandatory at runtime.
+  selectedCenterId?: string;
   displayLabel: string;
   email: string;
   password: string;
@@ -124,11 +127,18 @@ export class StaffRegistrationService {
     return { enabled: row.enabled === 1, updatedAt: row.updated_at, updatedByUserId: row.updated_by_user_id ? parseCanonicalId<"access_user">(row.updated_by_user_id) : null, version: row.version };
   }
 
+  async listPublicRegistrationCenters(): Promise<Array<{id:string;displayName:string}>> {
+    if (!(await this.intakeState()).enabled) return [];
+    const rows = await this.db.prepare("SELECT id,display_name FROM centers WHERE status='active' ORDER BY display_name,id").all<{id:string;display_name:string}>();
+    return rows.results.map(row => ({id:registrationCenter(row.id),displayName:row.display_name}));
+  }
+
   async publicIntakeState(): Promise<StaffRegistrationPublicIntakeState> {
     return { enabled: (await this.intakeState()).enabled };
   }
 
   async getIntakeSettings(principal: AccessPrincipal): Promise<StaffRegistrationIntakeState> {
+    await this.access.authorizeFounderHo(principal);
     await this.access.authorizeSurface(principal, "BO", {});
     await this.access.authorize(principal, "staff.record.view", {});
     return this.intakeState();
@@ -136,6 +146,7 @@ export class StaffRegistrationService {
 
   async setIntakeEnabled(context: RequestContext, principal: AccessPrincipal, enabled: boolean): Promise<StaffRegistrationIntakeState> {
     if (typeof enabled !== "boolean") fail(ErrorCode.InvalidInput, "enabled must be boolean", 400, "validation");
+    await this.access.authorizeFounderHo(principal);
     await this.access.authorizeSurface(principal, "BO", {});
     await this.access.authorize(principal, "staff.record.create", {});
     await this.access.authorize(principal, "access.user.manage", {});
@@ -153,6 +164,9 @@ export class StaffRegistrationService {
   async submitPublic(context: RequestContext, input: StaffRegistrationSubmissionInput): Promise<{ status: "PENDING" }> {
     const intake = await this.intakeState();
     if (!intake.enabled) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration is closed", 403, "forbidden");
+    const selectedCenterId = registrationCenter(input.selectedCenterId);
+    const active = await this.db.prepare("SELECT 1 present FROM centers WHERE id=? AND status='active'").bind(selectedCenterId).first<{present:number}>();
+    if (!active) fail(ErrorCode.CenterInactive, "Selected Center is unavailable", 409, "conflict");
     const displayLabel = requiredText(input.displayLabel, "displayLabel", 160);
     const email = normalizeStaffAccessEmail(input.email);
     if (!this.staffPasswordPepper) fail(ErrorCode.AccessStaffPasswordConfigurationUnavailable, "Staff password authentication is unavailable", 503, "infrastructure");
@@ -199,7 +213,7 @@ export class StaffRegistrationService {
     if (!documentsProvided) {
       await submitRegistrationWithoutDocuments(this.db, context, id, intake.version, displayLabel, email,
         mobile, passwordMaterial, piiCiphertext, governmentIdNumber?.slice(-4) ?? null,
-        bankAccountNumber?.slice(-4) ?? null, new Date().toISOString());
+        bankAccountNumber?.slice(-4) ?? null, new Date().toISOString(), selectedCenterId);
       return { status: "PENDING" };
     }
     const governmentIdFront = input.governmentIdFront!;
@@ -211,7 +225,7 @@ export class StaffRegistrationService {
     const frontObjectKey = registrationDocumentObjectKey(id, frontDocumentId, "front", governmentIdFront.mimeType);
     const backObjectKey = registrationDocumentObjectKey(id, backDocumentId, "back", governmentIdBack.mimeType);
     try {
-      await reserveRegistrationUpload(this.db, id, intake.version, frontObjectKey, backObjectKey, at);
+      await reserveRegistrationUpload(this.db, id, intake.version, frontObjectKey, backObjectKey, at, selectedCenterId);
     } catch (cause) {
       const currentIntake = await this.intakeState();
       if (!currentIntake.enabled || currentIntake.version !== intake.version) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration changed while this submission was in progress", 403, "forbidden", cause);
@@ -220,7 +234,7 @@ export class StaffRegistrationService {
     try {
       const front = await prepareRegistrationDocument(bucket, frontObjectKey, governmentIdFront);
       const back = await prepareRegistrationDocument(bucket, backObjectKey, governmentIdBack);
-      await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, passwordMaterial, piiCiphertext, governmentIdNumber?.slice(-4) ?? null, bankAccountNumber?.slice(-4) ?? null, frontDocumentId, backDocumentId, {governmentIdFront,governmentIdBack}, front, back, at);
+      await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, passwordMaterial, piiCiphertext, governmentIdNumber?.slice(-4) ?? null, bankAccountNumber?.slice(-4) ?? null, frontDocumentId, backDocumentId, {governmentIdFront,governmentIdBack}, front, back, at, selectedCenterId);
       return { status: "PENDING" };
     } catch (cause) {
       const durable = await registrationUploadState(this.db, id);
@@ -236,6 +250,7 @@ export class StaffRegistrationService {
   }
 
   async listPending(principal: AccessPrincipal): Promise<StaffRegistrationRequest[]> {
+    await this.access.authorizeFounderHo(principal);
     await this.access.authorizeSurface(principal, "BO", {});
     await this.access.authorize(principal, "staff.record.view", {});
     const rows = await this.db.prepare(`SELECT r.id,r.status,r.display_label,r.email_normalized,r.mobile,
@@ -248,6 +263,7 @@ export class StaffRegistrationService {
   }
 
   async retryUploadCleanup(principal: AccessPrincipal, limit = 20): Promise<{ examined: number; aborted: number; remaining: number }> {
+    await this.access.authorizeFounderHo(principal);
     await this.access.authorizeSurface(principal, "BO", {});
     await this.access.authorize(principal, "staff.record.create", {});
     await this.access.authorize(principal, "access.user.manage", {});
@@ -270,16 +286,27 @@ export class StaffRegistrationService {
     context: RequestContext,
     principal: AccessPrincipal,
     requestId: CanonicalId<"workforce_staff_registration_request">,
-    input: { idempotencyKey: string; assignments: StaffAccessAssignmentInput[]; pinoriaIdentity: StaffPinoriaIdentityChoice; existingStaffMemberId?: CanonicalId<"staff_member"> },
+    input: { idempotencyKey: string; assignments: StaffAccessAssignmentInput[]; pinoriaIdentity: StaffPinoriaIdentityChoice; existingStaffMemberId?: CanonicalId<"staff_member">; centerReview?: { centerId: CanonicalId<"center">; expectedVersion: number } },
   ): Promise<StaffRegistrationApprovalResult> {
     if (!Array.isArray(input.assignments) || input.assignments.length === 0) {
       fail(ErrorCode.WorkforceStaffAccessRoleRequired, "At least one explicit role is required", 400, "validation");
     }
-    await this.access.authorizeSurface(principal, "BO", {});
-    await this.access.authorize(principal, "staff.record.create", {});
-    await this.access.authorize(principal, "access.user.manage", {});
-    for (const assignment of input.assignments) {
-      await this.access.authorize(principal, "access.role.assign", staffAccessScopeResource(assignment.scopeType, assignment.scopeId));
+    const centerPolicy = new StaffRegistrationCenterPolicy(this.db, this.access);
+    const scoped = input.centerReview;
+    let scopedRoleKeys: readonly string[] = [];
+    if (scoped) {
+      await centerPolicy.requireReviewTarget(principal, scoped.centerId, requestId);
+      if (!Number.isSafeInteger(scoped.expectedVersion) || scoped.expectedVersion < 1) invalid("Expected registration version is required");
+      if (input.pinoriaIdentity.mode !== "CREATE_STAFF_ONLY_PERSON") fail(ErrorCode.AccessPermissionDenied, "Center review cannot link existing Learner identity", 403, "forbidden");
+      scopedRoleKeys = await centerPolicy.requireStaffAssignment(scoped.centerId, input.assignments, input.existingStaffMemberId);
+    } else {
+      await this.access.authorizeFounderHo(principal);
+      await this.access.authorizeSurface(principal, "BO", {});
+      await this.access.authorize(principal, "staff.record.create", {});
+      await this.access.authorize(principal, "access.user.manage", {});
+      for (const assignment of input.assignments) {
+        await this.access.authorize(principal, "access.role.assign", staffAccessScopeResource(assignment.scopeType, assignment.scopeId));
+      }
     }
 
     const evidence = await commandReplayEvidence({
@@ -291,6 +318,7 @@ export class StaffRegistrationService {
         registrationRequestId: requestId,
         assignments: input.assignments,
         pinoriaIdentity: input.pinoriaIdentity,
+        ...(scoped ? { centerReview: scoped } : {}),
         ...(input.existingStaffMemberId ? { existingStaffMemberId: input.existingStaffMemberId } : {}),
       },
     });
@@ -298,6 +326,7 @@ export class StaffRegistrationService {
     if (replay) return this.replayApproval(replay, evidence.requestFingerprint, principal.userId, requestId);
 
     const request = await this.pending(requestId);
+    if (scoped && request.version !== scoped.expectedVersion) fail(ErrorCode.Conflict, "Staff registration version changed", 409, "conflict");
     const at = new Date().toISOString();
     const assignmentIds = input.assignments.map(() => createCanonicalId<"access_role_assignment">());
     const linkingExisting = Boolean(input.existingStaffMemberId);
@@ -370,6 +399,7 @@ export class StaffRegistrationService {
     };
 
     const statements: D1PreparedStatement[] = [
+      ...(scoped ? [centerPolicy.prepareReviewCommitGuard(principal, scoped.centerId, requestId, scoped.expectedVersion, {roleId:input.assignments[0]!.roleId, permissionKeys:scopedRoleKeys})] : []),
       ...setupStatements,
       ...identity.statements,
       ...accessStatements,
@@ -385,7 +415,7 @@ export class StaffRegistrationService {
         "WORKFORCE_STAFF_REGISTRATION_APPROVED",
         "workforce_staff_registration_request",
         requestId,
-        { staffMemberId, userId, assignmentIds, linkingExisting },
+        { staffMemberId, userId, assignmentIds, linkingExisting, ...(scoped ? {centerId:scoped.centerId} : {}) },
         { type: "user", id: principal.userId },
         at,
       )),
@@ -405,6 +435,8 @@ export class StaffRegistrationService {
       return result;
     } catch (cause) {
       const raced = await this.findReceipt(evidence.idempotencyKeyHash);
+      if (scoped) await centerPolicy.requireReviewTarget(principal, scoped.centerId, requestId);
+      else await this.access.authorizeFounderHo(principal);
       if (raced) return this.replayApproval(raced, evidence.requestFingerprint, principal.userId, requestId);
       return this.throwReviewedOrPersistenceConflict(requestId, cause);
     }
@@ -414,26 +446,36 @@ export class StaffRegistrationService {
     context: RequestContext,
     principal: AccessPrincipal,
     requestId: CanonicalId<"workforce_staff_registration_request">,
-    input: { idempotencyKey: string; reason: string },
+    input: { idempotencyKey: string; reason: string; centerReview?: {centerId: CanonicalId<"center">; expectedVersion: number} },
   ): Promise<StaffRegistrationRejectionResult> {
-    await this.access.authorizeSurface(principal, "BO", {});
-    await this.access.authorize(principal, "staff.record.create", {});
-    await this.access.authorize(principal, "access.user.manage", {});
+    const centerPolicy = new StaffRegistrationCenterPolicy(this.db, this.access);
+    const scoped = input.centerReview;
+    if (scoped) {
+      await centerPolicy.requireReviewTarget(principal, scoped.centerId, requestId);
+      if (!Number.isSafeInteger(scoped.expectedVersion) || scoped.expectedVersion < 1) invalid("Expected registration version is required");
+    } else {
+      await this.access.authorizeFounderHo(principal);
+      await this.access.authorizeSurface(principal, "BO", {});
+      await this.access.authorize(principal, "staff.record.create", {});
+      await this.access.authorize(principal, "access.user.manage", {});
+    }
     const reason = requiredText(input.reason, "reason", 500);
     const evidence = await commandReplayEvidence({
       method: "POST",
       path: `workforce/staff-registration-requests/${requestId}/reject`,
       idempotencyKey: input.idempotencyKey,
-      body: { actorUserId: principal.userId, registrationRequestId: requestId, reason },
+      body: { actorUserId: principal.userId, registrationRequestId: requestId, reason, ...(scoped ? {centerReview:scoped} : {}) },
     });
     const replay = await this.findReceipt(evidence.idempotencyKeyHash);
     if (replay) return this.replayRejection(replay, evidence.requestFingerprint, principal.userId, requestId);
-    await this.pending(requestId);
+    const pending = await this.pending(requestId);
+    if (scoped && pending.version !== scoped.expectedVersion) fail(ErrorCode.Conflict, "Staff registration version changed", 409, "conflict");
 
     const at = new Date().toISOString();
     const result: StaffRegistrationRejectionResult = { registrationRequestId: requestId, status: "REJECTED" };
     try {
       await new D1AtomicWriter(this.db).commit([
+        ...(scoped ? [centerPolicy.prepareReviewCommitGuard(principal, scoped.centerId, requestId, scoped.expectedVersion)] : []),
         this.reviewReceiptGuard(requestId, "REJECT", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
         this.db.prepare(`UPDATE workforce_staff_registration_requests SET
           status='REJECTED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,rejection_reason='REJECTED_BY_AUTHORIZED_REVIEWER',password_hash=NULL,password_salt=NULL,password_kdf=NULL,password_iterations=NULL,password_pepper_version=NULL,version=version+1
@@ -443,7 +485,7 @@ export class StaffRegistrationService {
           "WORKFORCE_STAFF_REGISTRATION_REJECTED",
           "workforce_staff_registration_request",
           requestId,
-          { status: "REJECTED" },
+          { status: "REJECTED", ...(scoped ? {centerId:scoped.centerId} : {}) },
           { type: "user", id: principal.userId },
           at,
         )),
@@ -451,6 +493,8 @@ export class StaffRegistrationService {
       return result;
     } catch (cause) {
       const raced = await this.findReceipt(evidence.idempotencyKeyHash);
+      if (scoped) await centerPolicy.requireReviewTarget(principal, scoped.centerId, requestId);
+      else await this.access.authorizeFounderHo(principal);
       if (raced) return this.replayRejection(raced, evidence.requestFingerprint, principal.userId, requestId);
       return this.throwReviewedOrPersistenceConflict(requestId, cause);
     }
@@ -627,12 +671,12 @@ async function confirmPendingRetryAllowed(db: D1Database, email: string, intakeV
   ]);
 }
 
-async function reserveRegistrationUpload(db: D1Database, requestId: string, intakeVersion: number, frontObjectKey: string, backObjectKey: string, at: string): Promise<void> {
+async function reserveRegistrationUpload(db: D1Database, requestId: string, intakeVersion: number, frontObjectKey: string, backObjectKey: string, at: string, selectedCenterId: CanonicalId<"center">): Promise<void> {
   await new D1AtomicWriter(db).commit([
-    db.prepare(`INSERT INTO workforce_staff_registration_upload_reservations(registration_request_id,status,intake_settings_version,front_object_key,back_object_key,created_at,updated_at)
-      SELECT ?,'UPLOADING',?,?,?,?,? FROM workforce_staff_registration_intake_settings
+    db.prepare(`INSERT INTO workforce_staff_registration_upload_reservations(registration_request_id,status,intake_settings_version,front_object_key,back_object_key,created_at,updated_at,selected_center_id)
+      SELECT ?,'UPLOADING',?,?,?,?,?,? FROM workforce_staff_registration_intake_settings
       WHERE singleton_key='staff_registration_intake' AND enabled=1 AND version=?`)
-      .bind(requestId, intakeVersion, frontObjectKey, backObjectKey, at, at, intakeVersion),
+      .bind(requestId, intakeVersion, frontObjectKey, backObjectKey, at, at, selectedCenterId, intakeVersion),
     registrationReservationStateGuard(db, requestId, 'UPLOADING', intakeVersion),
   ]);
 }
@@ -650,7 +694,7 @@ async function finalizeRegistrationUpload(
   displayLabel: string, email: string, mobile: string | null, passwordMaterial: PreparedStaffPasswordMaterial, piiCiphertext: string | null, governmentIdLast4: string | null, bankAccountLast4: string | null,
   frontDocumentId: CanonicalId<"workforce_staff_registration_document">, backDocumentId: CanonicalId<"workforce_staff_registration_document">,
   input: {governmentIdFront:StaffRegistrationDocumentInput;governmentIdBack:StaffRegistrationDocumentInput},
-  front: { objectKey: string; sha256: string; byteSize: number; etag: string }, back: { objectKey: string; sha256: string; byteSize: number; etag: string }, at: string,
+  front: { objectKey: string; sha256: string; byteSize: number; etag: string }, back: { objectKey: string; sha256: string; byteSize: number; etag: string }, at: string, selectedCenterId: CanonicalId<"center">,
 ): Promise<void> {
   await new D1AtomicWriter(db).commit([
     db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='FINALIZED',updated_at=?,finalized_at=?
@@ -659,11 +703,11 @@ async function finalizeRegistrationUpload(
       .bind(at, at, requestId, intakeVersion, intakeVersion),
     registrationReservationStateGuard(db, requestId, 'FINALIZED', intakeVersion),
     db.prepare(`INSERT INTO workforce_staff_registration_requests(
-      id,status,display_label,email_normalized,mobile,password_hash,password_salt,password_kdf,password_iterations,password_pepper_version,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
-    ) VALUES(?,'PENDING',?,?,?,?,?,?,?,?,?,1,?,?,?,?,1)`).bind(requestId, displayLabel, email, mobile, passwordMaterial.passwordHash, passwordMaterial.passwordSalt, passwordMaterial.kdf, passwordMaterial.iterations, passwordMaterial.pepperVersion, piiCiphertext, governmentIdLast4, bankAccountLast4, email, at),
+      id,status,display_label,email_normalized,mobile,password_hash,password_salt,password_kdf,password_iterations,password_pepper_version,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,version,selected_center_id
+    ) VALUES(?,'PENDING',?,?,?,?,?,?,?,?,?,1,?,?,?,?,1,?)`).bind(requestId, displayLabel, email, mobile, passwordMaterial.passwordHash, passwordMaterial.passwordSalt, passwordMaterial.kdf, passwordMaterial.iterations, passwordMaterial.pepperVersion, piiCiphertext, governmentIdLast4, bankAccountLast4, email, at, selectedCenterId),
     registrationDocumentInsert(db, requestId, frontDocumentId, "front", input.governmentIdFront, front, at),
     registrationDocumentInsert(db, requestId, backDocumentId, "back", input.governmentIdBack, back, at),
-    new AuditRepository(db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", requestId, { status: "PENDING", governmentIdStored: true, bankingStored: bankAccountLast4 !== null }, undefined, at)),
+    new AuditRepository(db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", requestId, { status: "PENDING", centerId:selectedCenterId, governmentIdStored: true, bankingStored: bankAccountLast4 !== null }, undefined, at)),
   ]);
 }
 
@@ -671,26 +715,26 @@ async function submitRegistrationWithoutDocuments(
   db:D1Database,context:RequestContext,requestId:CanonicalId<"workforce_staff_registration_request">,
   intakeVersion:number,displayLabel:string,email:string,mobile:string|null,
   passwordMaterial:PreparedStaffPasswordMaterial,piiCiphertext:string|null,
-  governmentIdLast4:string|null,bankAccountLast4:string|null,at:string,
+  governmentIdLast4:string|null,bankAccountLast4:string|null,at:string,selectedCenterId:CanonicalId<"center">,
 ):Promise<void>{
   await new D1AtomicWriter(db).commit([
     db.prepare(`INSERT INTO workforce_staff_registration_requests(
       id,status,display_label,email_normalized,mobile,password_hash,password_salt,password_kdf,
       password_iterations,password_pepper_version,pii_ciphertext,pii_key_version,
-      government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
-    ) SELECT ?,'PENDING',?,?,?,?,?,?,?,?,?,1,?,?,?,?,1
+      government_id_last4,bank_account_last4,pending_email_key,submitted_at,version,selected_center_id
+    ) SELECT ?,'PENDING',?,?,?,?,?,?,?,?,?,1,?,?,?,?,1,?
       FROM workforce_staff_registration_intake_settings
       WHERE singleton_key='staff_registration_intake' AND enabled=1 AND version=?`).bind(
       requestId,displayLabel,email,mobile,passwordMaterial.passwordHash,passwordMaterial.passwordSalt,
       passwordMaterial.kdf,passwordMaterial.iterations,passwordMaterial.pepperVersion,piiCiphertext,
-      governmentIdLast4,bankAccountLast4,email,at,intakeVersion),
+      governmentIdLast4,bankAccountLast4,email,at,selectedCenterId,intakeVersion),
     db.prepare(`INSERT INTO workforce_staff_registration_intake_settings(singleton_key,enabled,updated_at,version)
       SELECT 'staff_registration_intake',2,'',1 WHERE NOT EXISTS (
         SELECT 1 FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING'
       )`).bind(requestId),
     new AuditRepository(db).prepareAppend(createAuditEvent(context,
       "WORKFORCE_STAFF_REGISTRATION_SUBMITTED","workforce_staff_registration_request",requestId,
-      {status:"PENDING",governmentIdStored:false,bankingStored:bankAccountLast4!==null},
+      {status:"PENDING",centerId:selectedCenterId,governmentIdStored:false,bankingStored:bankAccountLast4!==null},
       undefined,at)),
   ]);
 }

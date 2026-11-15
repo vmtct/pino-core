@@ -27,7 +27,11 @@ export function eligibleRegistrationStaffRole(role: { roleKey: string; status: s
     && role.permissionKeys.includes("staff.schedule.view_self")
     && role.permissionKeys.every(key => {
       const p = getPermissionDefinition(key);
-      return p?.surfaceApplicability === "TOS" && p.contextualPolicy === "SELF_STAFF_ONLY" && p.allowedScopes.includes("CENTER");
+      // These exact two existing canonical Staff capabilities are Center scoped by DayOfLearning transport.
+      // No generic BOTH permission, BO entitlement, arbitrary role key or global assignment is admitted.
+      const existingStaffSessionKey = key === "session.roster.view" || key === "session.evidence.submit";
+      return !!p && p.allowedScopes.includes("CENTER") &&
+        ((p.surfaceApplicability === "TOS" && p.contextualPolicy === "SELF_STAFF_ONLY") || existingStaffSessionKey);
     });
 }
 
