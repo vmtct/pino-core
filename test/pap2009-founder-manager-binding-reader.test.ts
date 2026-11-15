@@ -5,6 +5,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { revokeFounderManagerBinding } from "../src/modules/access-control/infrastructure/d1/founder-manager-binding-revoke";
+import { admitInitialFounderManagerBinding } from "../src/modules/access-control/infrastructure/d1/founder-manager-binding-admission";
 import { readFounderManagerCenterGrants } from "../src/modules/access-control/infrastructure/d1/founder-manager-binding-reader";
 import { createCanonicalId,type CanonicalId } from "../src/platform/ids/canonical-id";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -41,9 +42,21 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
     await expect(svc.authorize(founder,action,{centerId:centerA})).rejects.toMatchObject({httpStatus:403});
   });
   it("reads only explicitly bound role and active Center scope",async()=>{
-    await db.prepare("INSERT INTO access_founder_manager_bindings(founder_user_id,manager_role_id,status,revision) VALUES(?,?,'active',1)").bind(founder.userId,roleId).run();
+    const context={...ctx(),actor:{actorType:"user" as const,actorId:founder.userId,subject:founder.externalSubject}};
+    const policy={founderUserId:founder.userId,managerRoleId:roleId,permissionKeys:[action],expectedRevision:0 as const};
+    await expect(admitInitialFounderManagerBinding(db,{...context,environment:"production"},founder,policy)).rejects.toMatchObject({httpStatus:403});
+    await expect(admitInitialFounderManagerBinding(db,context,founder,{...policy,permissionKeys:["identity.afterschool_pin.reset"]})).rejects.toMatchObject({httpStatus:400});
+    await expect(admitInitialFounderManagerBinding(db,context,founder,{...policy,permissionKeys:[action,"student.intake.create_center"]})).rejects.toMatchObject({httpStatus:409});
     expect(await read()).toEqual([]);
-    await db.prepare("INSERT INTO access_founder_manager_binding_permissions(founder_user_id,manager_role_id,permission_id,binding_revision) SELECT ?,?,id,1 FROM access_permissions WHERE permission_key=?").bind(founder.userId,roleId,action).run();
+    await db.prepare("CREATE TRIGGER pap2025_admit_audit_failure BEFORE INSERT ON audit_events WHEN NEW.action='ACCESS_FOUNDER_MANAGER_BINDING_ADMITTED' BEGIN SELECT RAISE(ABORT,'synthetic admission audit failure'); END").run();
+    try {
+      await expect(admitInitialFounderManagerBinding(db,context,founder,policy)).rejects.toThrow();
+      expect(await read()).toEqual([]);
+    } finally {await db.prepare("DROP TRIGGER pap2025_admit_audit_failure").run();}
+    expect(await admitInitialFounderManagerBinding(db,context,founder,policy)).toEqual({status:"active",revision:1});
+    await expect(admitInitialFounderManagerBinding(db,context,founder,policy)).rejects.toMatchObject({httpStatus:409});
+    const admitted=await db.prepare("SELECT actor_id,subject_id FROM audit_events WHERE action='ACCESS_FOUNDER_MANAGER_BINDING_ADMITTED' AND subject_id=?").bind(founder.userId).all();
+    expect(admitted.results).toEqual([{actor_id:founder.userId,subject_id:founder.userId}]);
     const grants=await read();
     expect(grants.map(g=>g.permissionKey)).toEqual([action,action]);
     expect(grants.map(g=>g.scopeId).sort()).toEqual([centerA,centerB].sort());
