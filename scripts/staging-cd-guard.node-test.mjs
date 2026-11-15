@@ -1298,3 +1298,18 @@ test("PAP-1990 exact MIG-0182 cancellation receipt after verified applied 0181",
   assert.throws(()=>run({...payroll0182Sources,[payroll0182Name]:bad},payroll0181Ledger),/requires exact PAP-1990 0182 admission/);
  assert.throws(()=>run({...starter0181Sources,"0182_rogue.sql":payroll0182Sql},payroll0181Ledger),/requires explicit migration admission/);
 });
+
+const evidence0183Name="0183_delivery_opening_evidence.sql";
+const evidence0183Sql=readFileSync(new URL("../migrations/"+evidence0183Name,import.meta.url),"utf8");
+const evidence0182Ledger=[...payroll0181Ledger,payroll0182Name];
+const evidence0183Sources={...payroll0182Sources,[evidence0183Name]:evidence0183Sql};
+test("PAP-1994 exact MIG-0183 immutable Opening Evidence only after applied 0182",()=>{
+ assert.equal(createHash("sha256").update(evidence0183Sql).digest("hex"),"e5c348b34309f331a5528fea5ab50c14483b29fe9f4135c7f31df0397525dc09");
+ assert.deepEqual(run(evidence0183Sources,evidence0182Ledger).pending,[evidence0183Name]);
+ assert.equal(run(evidence0183Sources,[...evidence0182Ledger,evidence0183Name],"after").result,"PASS");
+ assert.throws(()=>run(evidence0183Sources,evidence0182Ledger.slice(0,-1)),/requires exact PAP-1994 0183 admission/);
+ assert.throws(()=>run({...evidence0183Sources,[payroll0182Name]:payroll0182Sql+" -- drift"},evidence0182Ledger),/requires exact PAP-1994 0183 admission/);
+ for(const bad of [evidence0183Sql+" -- drift","DROP TRIGGER delivery_class_opening_immutable_update;","CREATE TABLE harmless(id TEXT);"])
+  assert.throws(()=>run({...evidence0183Sources,[evidence0183Name]:bad},evidence0182Ledger),/requires exact PAP-1994 0183 admission/);
+ assert.throws(()=>run({...payroll0182Sources,"0183_rogue.sql":evidence0183Sql},evidence0182Ledger),/requires explicit migration admission/);
+});
