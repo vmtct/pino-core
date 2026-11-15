@@ -1,5 +1,6 @@
 /** PAP-1668 / Epic PAP-1665 PLT-ATTR — Founder Draft definitions via PAP-1702 D1 0174. */
 import { parseAttributeDefinitionDraft, parseDefinitionMetadataPatch, AttributeContractError } from "../domain/attribute-definition-contract";
+import { parseLifecycleCommand, assertLifecycleTransition, type LifecycleCommand } from "../domain/attribute-lifecycle-contract";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -231,4 +232,45 @@ export class AttributeDefinitionService {
     if(changed!==1)fail("ATTRIBUTE_REVISION_CONFLICT",409);
     if(audited!==1)fail("ATTRIBUTE_AUDIT_COMMIT_INCOMPLETE",409);
     return this.get(id);
-  }}
+  }
+  /** PAP-1906: status and immutable audit only; live Founder/Center rechecked inside CAS. */
+  async transitionLifecycle(id:string,body:unknown,actorId:string):Promise<DefinitionRead> {
+    let command:LifecycleCommand;
+    try {command=parseLifecycleCommand(body);}
+    catch(error){if(error instanceof AttributeContractError)fail(error.code,error.status);throw error;}
+    const current=await this.get(id);
+    const center=await this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'")
+      .bind(command.selectedCenterId).first<{id:string}>();
+    if(!center)fail("ATTRIBUTE_SELECTED_CENTER_INACTIVE",404);
+    if(current.scope==="CENTER"&&current.centerId!==command.selectedCenterId)fail("ATTRIBUTE_CENTER_SCOPE_DENIED",403);
+    if(current.revision!==command.expectedRevision)fail("ATTRIBUTE_REVISION_CONFLICT",409);
+    try {assertLifecycleTransition(current.scope,current.status,command);}
+    catch(error){if(error instanceof AttributeContractError)fail(error.code,error.status);throw error;}
+    const at=new Date().toISOString();
+    const eventId=createCanonicalId<"attribute_audit_event">();
+    const change=this.db.prepare(
+      "UPDATE attribute_definitions SET status=?,updated_at=?,updated_by_user_id=?,version=version+1 "+
+      "WHERE id=? AND version=? AND status=? AND scope=? AND (scope='GLOBAL' OR center_id=?) "+
+      "AND EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active') "+
+      "AND EXISTS(SELECT 1 FROM access_users u JOIN access_role_assignments a ON a.user_id=u.id "+
+      "JOIN access_roles r ON r.id=a.role_id WHERE u.id=? AND u.status='active' AND a.status='active' "+
+      "AND r.status='active' AND r.role_key='founder' AND r.role_type='system' AND a.scope_type='GLOBAL' "+
+      "AND a.scope_id IS NULL AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?))"
+    ).bind(command.targetStatus,at,actorId,id,command.expectedRevision,current.status,current.scope,
+      command.selectedCenterId,command.selectedCenterId,actorId,at,at);
+    const audit=this.db.prepare(
+      "INSERT INTO attribute_audit_events (id,definition_id,action,resulting_version,actor_user_id,center_id,payload_json,occurred_at) "+
+      "SELECT ?,id,'DEFINITION_LIFECYCLE',version,?,?,?,? FROM attribute_definitions "+
+      "WHERE id=? AND version=? AND status=? AND updated_by_user_id=? AND updated_at=? AND changes()=1"
+    ).bind(eventId,actorId,command.selectedCenterId,JSON.stringify({previousStatus:current.status,
+      targetStatus:command.targetStatus,previousRevision:command.expectedRevision,scope:current.scope,
+      ...(command.confirmGlobalActivation?{globalActivationConfirmed:true}:{})}),at,
+      id,command.expectedRevision+1,command.targetStatus,actorId,at);
+    const results=await new D1AtomicWriter(this.db).commit([change,audit]);
+    const changed=Number(results[0]?.meta?.changes??(results[0] as unknown as {changes?:number})?.changes??0);
+    const audited=Number(results[1]?.meta?.changes??(results[1] as unknown as {changes?:number})?.changes??0);
+    if(changed!==1)fail("ATTRIBUTE_LIFECYCLE_CONFLICT",409);
+    if(audited!==1)fail("ATTRIBUTE_AUDIT_COMMIT_INCOMPLETE",409);
+    return this.get(id);
+  }
+}
