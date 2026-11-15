@@ -1,0 +1,112 @@
+name: PAP-1996 PNR-STARTER-SET Two Staging QA Students Persons Without Self
+
+# Explicit QA dispatch from authorized repository actor; never runs on push, merge or Production.
+on:
+  workflow_dispatch:
+    inputs:
+      core_sha:
+        description: Exact current Core main SHA (main CI must be successful)
+        required: true
+        type: string
+      admission:
+        description: PAP-1996 exact two-person Staging QA fixture admission
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pino-core-staging-d1-mutation
+  cancel-in-progress: false
+
+jobs:
+  fixture:
+    concurrency:
+      group: pino-core-staging-worker-mutation
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_SHA: ${{ inputs.core_sha }}
+      ADMISSION_INPUT: ${{ inputs.admission }}
+      EXPECTED_ADMISSION: PAP1996_EXACT_TWO_QA_STUDENT_GUARDIAN_CENTER_PERSON_STAGING_ONLY
+    steps:
+      - name: Validate Founder actor, main ref, exact current SHA and trusted main CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .event=="push")] | sort_by(.id) | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          # PAP-1996: never write Staging data unless that exact Core main SHA has also completed guarded Staging CD.
+          cd_runs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/candidate-staging-deploy.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=25")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .status=="completed" and .conclusion=="success")] | length >= 1' <<<"$cd_runs" >/dev/null
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify protected source and PAP-1996 offline safety tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci --no-audit --no-fund
+          npm run types
+          npm run typecheck
+          node --test ops/pap1996-two-person-staging-fixture.node-test.mjs
+      - name: Recheck current main CI immediately before staging write
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .event=="push")] | sort_by(.id) | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          # PAP-1996: never write Staging data unless that exact Core main SHA has also completed guarded Staging CD.
+          cd_runs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/candidate-staging-deploy.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=25")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .status=="completed" and .conclusion=="success")] | length >= 1' <<<"$cd_runs" >/dev/null
+      - name: Create exactly two audited Student Center Persons without Self on Staging
+        shell: bash
+        env:
+          PINO_TARGET_ENV: staging
+          PAP1996_FIXTURE_ADMISSION: PAP1996_EXACT_TWO_QA_STUDENT_GUARDIAN_CENTER_PERSON_STAGING_ONLY
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          node --import tsx ops/pap1996-two-person-staging-fixture.ts | tee "$RUNNER_TEMP/pap1996-receipt.json"
+      - name: Publish verified PAP-1996 fixture receipt
+        if: success()
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/pap1996-receipt.json"
+          {
+            echo 'PAP-1996 EXACT TWO STAGING QA FIXTURE: PASS'
+            echo "Core SHA: $CORE_SHA"
+            cat "$RUNNER_TEMP/pap1996-receipt.json"
+            echo 'Starter transactional E2E remains separate. Production untouched.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: pap1996-two-person-fixture-receipt
+          path: ${{ runner.temp }}/pap1996-receipt.json
+          if-no-files-found: error
+      - name: Fail safely if D1 effect cannot be confirmed
+        if: failure()
+        shell: bash
+        run: |
+          echo 'PAP-1996 FAIL_SAFE_OR_PARTIAL_WRITE: inspect Staging business/audit readback; do not blindly retry.' >> "$GITHUB_STEP_SUMMARY"
