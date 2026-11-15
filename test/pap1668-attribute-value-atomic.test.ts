@@ -5,11 +5,11 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { D1AtomicWriter } from "../src/platform/persistence/atomic-writer";
-import { planValueMutation } from "../src/modules/custom-attributes/domain/attribute-value-command";
+import { prepareStudentValueMutation } from "../src/modules/custom-attributes/application/student-value-persistence";
 
 const db=env.DB;
 const at="2026-11-15T12:00:00.000Z";
-const snapshot={revision:1,status:"ACTIVE",valueType:"select",required:true,options:["A","B"]} as const;
+const snapshot={revision:1 as number,status:"ACTIVE",valueType:"select",required:true,options:["A","B"]} as const;
 const newId=()=>createCanonicalId<"attribute_test">();
 async function fixture(scope:"GLOBAL"|"CENTER"="GLOBAL",visible=true){
  const actor=newId(),center=newId(),other=newId(),student=newId(),definition=newId();
@@ -24,23 +24,16 @@ async function fixture(scope:"GLOBAL"|"CENTER"="GLOBAL",visible=true){
  return {actor,center,other,student,definition};
 }
 type Fixture=Awaited<ReturnType<typeof fixture>>;
-// Prototype of the persistence predicates; deliberately confined to test code.
-async function write(f:Fixture,expected:number,raw="A",eventId=newId(),selected=f.center){
- const plan=planValueMutation(snapshot,expected===0?null:expected,{expectedDefinitionRevision:1,expectedValueRevision:expected,value:raw});
- const guard="EXISTS(SELECT 1 FROM attribute_definitions d WHERE d.id=? AND d.version=1 AND d.entity_type='Student' AND d.status IN ('PILOT','ACTIVE') AND (d.scope='GLOBAL' OR d.center_id=?) AND EXISTS(SELECT 1 FROM json_each(d.visibility_json) WHERE value='BO')) "+
- "AND EXISTS(SELECT 1 FROM student_profiles s JOIN student_center_affiliations a ON a.student_profile_id=s.id JOIN centers c ON c.id=a.center_id WHERE s.id=? AND s.status='ACTIVE' AND a.center_id=? AND c.status='active') "+
- "AND EXISTS(SELECT 1 FROM access_users u WHERE u.id=? AND u.status='active')";
- const guardArgs=[f.definition,selected,f.student,selected,f.actor];
- const change=expected===0?
- db.prepare("INSERT INTO entity_attribute_values(id,definition_id,entity_type,entity_id,center_id,value_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) SELECT ?,?,'Student',?,?,?,1,?,?,?,? WHERE "+guard+" AND NOT EXISTS(SELECT 1 FROM entity_attribute_values WHERE definition_id=? AND entity_type='Student' AND entity_id=? AND center_id=?)")
- .bind(newId(),f.definition,f.student,selected,plan.valueJson,at,at,f.actor,f.actor,...guardArgs,f.definition,f.student,selected):
- db.prepare("UPDATE entity_attribute_values SET value_json=?,version=version+1,updated_at=?,updated_by_user_id=? WHERE definition_id=? AND entity_type='Student' AND entity_id=? AND center_id=? AND version=? AND "+guard)
- .bind(plan.valueJson,at,f.actor,f.definition,f.student,selected,expected,...guardArgs);
- const audit=db.prepare("INSERT INTO attribute_audit_events(id,definition_id,entity_value_id,action,resulting_version,actor_user_id,center_id,payload_json,occurred_at) SELECT ?,definition_id,id,?,version,updated_by_user_id,center_id,?,? FROM entity_attribute_values WHERE changes()=1 AND definition_id=? AND entity_type='Student' AND entity_id=? AND center_id=? AND version=? AND updated_by_user_id=? AND updated_at=?")
- .bind(eventId,plan.action,JSON.stringify({previousRevision:expected,definitionRevision:1}),at,f.definition,f.student,selected,plan.nextRevision,f.actor,at);
- const r=await new D1AtomicWriter(db).commit([change,audit]);
+// Exercise the actual internal statement builder, not a test copy of its SQL.
+async function write(f:Fixture,expected:number,raw="A",eventId=newId(),selected=f.center,definition=snapshot){
+ const statements=prepareStudentValueMutation(db,{
+  definitionId:f.definition,studentId:f.student,centerId:selected,actorUserId:f.actor,
+  newValueId:newId(),auditEventId:eventId,occurredAt:at
+ },definition,expected===0?null:expected,{expectedDefinitionRevision:definition.revision,expectedValueRevision:expected,value:raw});
+ const r=await new D1AtomicWriter(db).commit(statements);
  return r.map(x=>x.meta.changes);
 }
+
 async function state(f:Fixture){
  const values=(await db.prepare("SELECT id,center_id,value_json,version FROM entity_attribute_values WHERE definition_id=? ORDER BY id").bind(f.definition).all()).results;
  const audits=(await db.prepare("SELECT action,entity_value_id,resulting_version,actor_user_id,center_id,payload_json FROM attribute_audit_events WHERE definition_id=? ORDER BY resulting_version").bind(f.definition).all()).results;
@@ -114,6 +107,14 @@ describe("PAP-1668 atomic sidecar D1 rehearsal (local only)",()=>{
   expect(await write(g,0)).toEqual([0,0]);
   expect(await state(g)).toEqual({values:[],audits:[]});
  });
+ it("binds the current definition revision instead of assuming revision one",async()=>{
+  const f=await fixture();
+  await db.prepare("UPDATE attribute_definitions SET display_name='Revised',version=version+1 WHERE id=?").bind(f.definition).run();
+  expect(await write(f,0)).toEqual([0,0]);
+  expect(await write(f,0,"A",newId(),f.center,{...snapshot,revision:2})).toEqual([1,1]);
+  expect((await state(f)).audits[0]?.payload_json).toBe('{"previousRevision":0,"definitionRevision":2}');
+ });
+
  it("rolls back value and revision when audit insert fails",async()=>{
   const occupied=await fixture(),f=await fixture(),eventId=newId();
   expect(await write(occupied,0,"A",eventId)).toEqual([1,1]);
