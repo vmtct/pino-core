@@ -19,6 +19,16 @@ function datetimeValid(s:string):boolean {
  const m=/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.exec(s);
  return !!m && dateValid(m[1]!) && Number.isFinite(Date.parse(s));
 }
+function arrayMembers(value:unknown[],limit:number):unknown[] {
+ if(value.length>limit||Object.keys(value).length!==value.length||Object.getOwnPropertySymbols(value).length)return fail();
+ const out:unknown[]=[];
+ for(let i=0;i<value.length;i++){
+  const descriptor=Object.getOwnPropertyDescriptor(value,String(i));
+  if(!descriptor||!("value" in descriptor))return fail();
+  out.push(descriptor.value);
+ }
+ return out;
+}
 function jsonTree(value:unknown, depth:number, budget:{count:number}, seen:Set<object>):AttributeJson {
  if(++budget.count>1024 || depth>16) return fail("ATTRIBUTE_JSON_COMPLEXITY");
  if(value===null || typeof value==="string" || typeof value==="boolean") return value;
@@ -27,8 +37,7 @@ function jsonTree(value:unknown, depth:number, budget:{count:number}, seen:Set<o
  seen.add(value);
  try {
   if(Array.isArray(value)) {
-   if(value.length>1024 || Object.keys(value).length!==value.length) return fail();
-   return Array.from(value,(v:unknown)=>jsonTree(v,depth+1,budget,seen));
+   return arrayMembers(value,1024).map(v=>jsonTree(v,depth+1,budget,seen));
   }
   if(!plain(value) || Object.getOwnPropertySymbols(value).length) return fail();
   const result:Record<string,AttributeJson>={};
@@ -66,7 +75,7 @@ export function parseAttributeValue(def:ValueDefinition, raw:unknown):AttributeV
  case "multiselect": {
   if(!Array.isArray(raw)||raw.length>50||(def.required&&raw.length===0)||Object.keys(raw).length!==raw.length) return fail();
   const choices: string[]=[];
-  for(const v of raw as unknown[]) {
+  for(const v of arrayMembers(raw,50)) {
    if(typeof v!=="string"||!def.options.includes(v)||choices.includes(v)) return fail();
    choices.push(v);
   }

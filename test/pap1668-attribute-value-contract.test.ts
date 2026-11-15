@@ -35,3 +35,12 @@ test("PAP-1668 UTF8 bytes bound and absent values never create stored null",()=>
  deny("text","a".repeat(8191));deny("text","界".repeat(2731));
  for(const t of ["text","number","boolean","date","datetime","select","multiselect","json"] as const){deny(t,null);deny(t,undefined);}
 });
+
+test("PAP-1668 rejects disguised sparse, accessor and symbol array members before reading",()=>{
+ const sparse=Array(1);Object.defineProperty(sparse,"unexpected",{value:1,enumerable:true});
+ deny("json",{sparse});deny("multiselect",sparse);
+ let touched=0;const accessor=["One"];Object.defineProperty(accessor,"0",{get(){touched++;return "One";},enumerable:true});
+ deny("json",{accessor});deny("multiselect",accessor);assert.equal(touched,0);
+ const symbols=["One"];Object.defineProperty(symbols,Symbol("hidden"),{value:1});
+ deny("json",{symbols});deny("multiselect",symbols);
+});
