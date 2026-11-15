@@ -1,6 +1,7 @@
 // PAP-1885 — Parent-linked Afterschool User & PIN (Epic PAP-1832 PNR-IDENTITY).
 // S1-D: privileged BO service-binding ONLY, never a public anonymous HTTP route.
 // No global legacy PIN right, no PIN in URLs, audit or credentials readback.
+import { readAfterschoolAccountPage } from "../../modules/identity/application/afterschool-account-directory";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
@@ -28,6 +29,13 @@ export async function dispatchAfterschoolPinIssueTransport(
   request: BoAccessRequest,
 ): Promise<{ status: number; body: { data: unknown } } | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
+  const queryStart = path.indexOf("?");
+  const pathname = queryStart === -1 ? path : path.slice(0, queryStart);
+  if (pathname === "identity/afterschool-users") {
+    return readDirectory(env, context, access, principal, request, new URLSearchParams(
+      queryStart === -1 ? "" : path.slice(queryStart + 1),
+    ));
+  }
   const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
   if (!match) return null;
   if (request.method.toUpperCase() !== "POST") invalid("Afterschool PIN command requires POST");
@@ -58,4 +66,56 @@ export async function dispatchAfterschoolPinIssueTransport(
     parentId, centerId: selectedCenterId, temporaryPin: created.temporaryPin,
     expiresAt: created.expiresAt, credentialVersion: created.credentialVersion,
   } } };
+}
+
+async function readDirectory(
+  env: Env,
+  context: RequestContext,
+  access: AccessService,
+  principal: AccessPrincipal,
+  request: BoAccessRequest,
+  query: URLSearchParams,
+) {
+  if (request.method.toUpperCase() !== "GET") invalid("Afterschool accounts directory requires GET");
+  if (context.actor?.actorType !== "user" || context.actor.actorId !== principal.userId) {
+    throw new DomainError({
+      code: ErrorCode.Unauthorized, message: "Verified BO identity required",
+      category: "unauthorized", httpStatus: 401,
+    });
+  }
+  const selectedCenter = request.resource?.centerId;
+  if (typeof selectedCenter !== "string") invalid("Explicit selected BO Center required");
+  const centerId = parseCanonicalId<"center">(selectedCenter);
+  if ([...query.keys()].some(key => key !== "limit" && key !== "afterParentId") ||
+      query.getAll("limit").length > 1 || query.getAll("afterParentId").length > 1) {
+    invalid("Unexpected or repeated Afterschool pagination parameter");
+  }
+  const limit = query.get("limit");
+  if (limit !== null && !/^\d{1,2}$/.test(limit)) invalid("Invalid Afterschool page size");
+  const afterParentId = query.get("afterParentId");
+
+  await access.authorizeSurface(principal, "BO", { centerId });
+  await access.authorize(principal, "identity.parent_directory.view", { centerId });
+  const [canManageAccounts] = await access.evaluateAnyFeatureResources(
+    principal, "BO", ["identity.afterschool_pin.issue", "identity.afterschool_pin.reset"], [{ centerId }],
+  );
+  if (!canManageAccounts && !(await access.hasFounderCenterAuthority(principal, centerId))) {
+    throw new DomainError({
+      code: ErrorCode.AccessPermissionDenied, message: "Afterschool directory access is not permitted",
+      category: "forbidden", httpStatus: 403,
+    });
+  }
+  const activeCenter = await env.DB.prepare("SELECT 1 FROM centers WHERE id=? AND status='active'").bind(centerId).first();
+  if (!activeCenter) {
+    throw new DomainError({
+      code: ErrorCode.NotFound, message: "Selected active Center was not found",
+      category: "not_found", httpStatus: 404,
+    });
+  }
+  const page = await readAfterschoolAccountPage(env.DB, {
+    authorizedCenterId: centerId,
+    ...(limit === null ? {} : { limit: Number(limit) }),
+    ...(afterParentId === null ? {} : { afterParentId: parseCanonicalId<"parent_user">(afterParentId) }),
+  });
+  return { status: 200, body: { data: { ...page, scopeCenterId: centerId } } };
 }
