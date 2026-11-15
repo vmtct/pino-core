@@ -16,6 +16,7 @@ export async function dispatchPayrollPeriodRollupTransport(env: Env, ctx: Reques
  if (!match) return null;
  if (request.method.toUpperCase() !== "GET") invalid();
  const query = new URLSearchParams(search ?? "");
+ if (query.getAll("centerId").length > 1) invalid();
  const center = query.get("centerId") ?? request.resource?.centerId;
  if (!center) invalid();
  const centerId = parseCanonicalId<"center">(center);

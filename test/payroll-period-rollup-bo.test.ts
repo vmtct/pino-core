@@ -96,6 +96,8 @@ describe("PAP-805 BO period staff rollup page",()=>{
   periodTotals:{draftMinor:number;pendingCount:number;paidMinor:number;finalizedMinor:number;knownMinor:number;hasPending:boolean}};
  it("denies unauthorized read, validates pagination and handles empty period",async()=>{
   expect((await call(outsider,"GET",url())).status).toBe(403);
+  expect((await call(reader,"GET",url("&centerId="+centerId))).status).toBe(400);
+  expect((await call(reader,"GET",url("&centerId="+createCanonicalId<"center">()))).status).toBe(400);
   expect((await call(reader,"GET",url("&limit=0"))).status).toBe(400);
   expect((await call(reader,"GET",url("&limit=51"))).status).toBe(400);
   expect((await call(reader,"GET",url("&offset=-1"))).status).toBe(400);
