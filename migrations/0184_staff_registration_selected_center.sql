@@ -1,4 +1,4 @@
--- PAP-2007 / PAP-2004 / PAP-220. UNNUMBERED draft, never apply remotely.
+-- PAP-2007 / PAP-2004 / PAP-220. MIG-0184. Apply only through guarded Staging CD.
 -- Existing nullable routing preserves all historical and in-flight legacy requests.
 ALTER TABLE workforce_staff_registration_requests ADD COLUMN selected_center_id TEXT REFERENCES centers(id) ON DELETE RESTRICT;
 ALTER TABLE workforce_staff_registration_upload_reservations ADD COLUMN selected_center_id TEXT REFERENCES centers(id) ON DELETE RESTRICT;

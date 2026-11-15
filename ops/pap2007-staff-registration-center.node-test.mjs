@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 const m = new URL('../migrations/',import.meta.url);
-const sql = readFileSync(new URL('./pap2007-staff-registration-center.draft.sql',import.meta.url),'utf8');
+const sql = readFileSync(new URL('../migrations/0184_staff_registration_selected_center.sql',import.meta.url),'utf8');
 const id = n => '019d1000-0001-7000-8000-'+String(n).padStart(12,'0');
 const db = new DatabaseSync(':memory:');
 db.exec('PRAGMA foreign_keys=ON');
-for(const f of readdirSync(m).filter(f=>f.endsWith('.sql')).sort()){
+for(const f of readdirSync(m).filter(f=>f.endsWith('.sql') && f < '0184_').sort()){
  try{db.exec('BEGIN');db.exec(readFileSync(new URL(f,m),'utf8'));db.exec('COMMIT')}catch(e){throw new Error(f+': '+e.message)}
 }
 const center = (n,status)=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh',?,'2026-01-01','2026-01-01')").run(id(n),'pap2007-test-'+n,'QA '+n,status);

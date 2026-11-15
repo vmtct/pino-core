@@ -30,7 +30,7 @@ function inMemory(){
   for(const f of readdirSync(migrations).filter(f=>f.endsWith(".sql")).sort()){
     raw.exec("BEGIN");raw.exec(readFileSync(new URL(f,migrations),"utf8"));raw.exec("COMMIT");
   }
-  raw.exec(readFileSync(new URL("./pap2007-staff-registration-center.draft.sql",import.meta.url),"utf8"));
+
   const db={prepare:(q:string)=>new Statement(raw,q),batch:async (items:Statement[])=>{
     raw.exec("BEGIN");try{const results=[];for(const s of items)results.push(await s.run());raw.exec("COMMIT");return results}catch(e){raw.exec("ROLLBACK");throw e}
   }} as unknown as D1Database;
