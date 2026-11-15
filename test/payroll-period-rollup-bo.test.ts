@@ -116,6 +116,8 @@ describe("PAP-805 BO period staff rollup page",()=>{
   expect(a.status).toBe(201);
   const paged=data<Page>(await call(reader,"GET",url("&limit=1")));
   expect(paged.totalStaffCount).toBe(3);
+  expect(paged).toMatchObject({staffWithWorkEvidenceCount:2});
+  expect(paged.rows[0]).toHaveProperty("staffName",null);
   expect(paged.rows).toHaveLength(1);
   expect(paged.nextOffset).toBe(1);
   expect(paged.totalsScope).toBe("FULL_PERIOD");

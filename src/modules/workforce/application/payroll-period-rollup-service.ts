@@ -6,6 +6,7 @@ import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { PayrollPeriodService } from "./payroll-period-service";
+import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 import { PayrollSettlementService, type SettlementPreview } from "./payroll-settlement-service";
 
 type PeriodId = CanonicalId<"payroll_period">;
@@ -13,7 +14,7 @@ type StaffId = CanonicalId<"staff_member">;
 type Guard = Pick<AccessService, "authorizeSurface" | "authorize">;
 export type PeriodStaffStatus = "DRAFT" | "PENDING" | "FINALIZED" | "PAID" | "ARCHIVED_UNAVAILABLE";
 export interface PeriodStaffRow {
- staffMemberId: StaffId; status: PeriodStaffStatus; amountMinor: number | null;
+ staffMemberId: StaffId; staffName?:string|null; status: PeriodStaffStatus; amountMinor: number | null;
  /** A real Timekeeping session exists, including OPEN without checkout; shift-only is not clock evidence. */
  hasTimekeepingEvidence: boolean;
  provisionalAmountMinor: number | null; warnings: string[];
@@ -26,7 +27,7 @@ export interface PeriodAmountBuckets {
 }
 export interface PeriodStaffPage {
  period: {id: PeriodId; name: string; startDate: string; endDate: string; status: "ACTIVE" | "ARCHIVED"};
- rows: PeriodStaffRow[]; totalStaffCount: number; limit: number; offset: number; nextOffset: number | null;
+ rows: PeriodStaffRow[]; totalStaffCount: number; staffWithWorkEvidenceCount:number; limit: number; offset: number; nextOffset: number | null;
  totalsScope: "FULL_PERIOD";
  pageTotals: PeriodAmountBuckets;
  periodTotals: PeriodAmountBuckets & {knownMinor: number; hasPending: boolean; hasUnavailable: boolean};
@@ -87,7 +88,7 @@ export class PayrollPeriodRollupService {
   if (candidates.results.length > MAX_STAFF) conflict("PAYROLL_PERIOD_STAFF_LIMIT");
   const settlementService = new PayrollSettlementService(this.db, this.access, this.clock);
   const rows: PeriodStaffRow[] = [];
-  const pageTotals = buckets(), fullTotals = buckets();
+  const pageTotals = buckets(), fullTotals = buckets(); let staffWithWorkEvidenceCount=0;
   for (let i = 0; i < candidates.results.length; i++) {
    const staffId = candidates.results[i]!.staff_member_id as StaffId;
    const hasTimekeepingEvidence = candidates.results[i]!.has_timekeeping_evidence === 1;
@@ -111,12 +112,14 @@ export class PayrollPeriodRollupService {
      provisionalAmountMinor: pending ? draft.amountMinor : null,
      warnings: draft.warnings, preview: inPage ? draft : null, settlementId: null};
    }
+   if(result.hasTimekeepingEvidence||result.status==="FINALIZED"||result.status==="PAID")staffWithWorkEvidenceCount++;
    accumulate(fullTotals, result);
    if (inPage) {rows.push(result); accumulate(pageTotals, result);}
   }
   const totalStaffCount = candidates.results.length;
+  const {staff}=await resolvePayrollVerifiedNames(this.db,rows.map(r=>r.staffMemberId),[]);
   return {period: {id: period.id, name: period.name, startDate: period.startDate, endDate: period.endDate,
-   status: period.status}, rows, totalStaffCount, limit, offset,
+   status: period.status}, rows:rows.map(r=>({...r,staffName:staff.get(r.staffMemberId)??null})), totalStaffCount, staffWithWorkEvidenceCount, limit, offset,
    nextOffset: offset + limit < totalStaffCount ? offset + limit : null,
    totalsScope: "FULL_PERIOD", pageTotals,
    periodTotals: {...fullTotals, knownMinor: addSafe(addSafe(fullTotals.draftMinor, fullTotals.finalizedMinor),

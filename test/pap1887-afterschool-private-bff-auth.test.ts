@@ -18,7 +18,7 @@ let nextPhone = 60000000;
 function authorizedEnv() {
   return {
     ...env, APP_ENV: "development" as const, PARENT_PIN_PEPPER: PEPPER,
-    AFTERSCHOOL_PIN_BFF_ENABLED: "true",
+    AFTERSCHOOL_PIN_BFF_ENABLED: "true" as const,
     AFTERSCHOOL_PIN_BFF_SERVICE_KEY: KEY,
   };
 }
