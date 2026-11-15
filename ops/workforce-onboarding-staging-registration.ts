@@ -1,4 +1,5 @@
 import type { StaffRegistrationSubmissionInput } from "../src/app/staff-registration-service";
+import { isCanonicalId } from "../src/platform/ids/canonical-id";
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -44,7 +45,9 @@ export function createTeamRegistrationClient(
 }
 
 function registrationForm(input: StaffRegistrationSubmissionInput): FormData {
+  assert(typeof input.selectedCenterId==="string" && isCanonicalId(input.selectedCenterId),"TEAM_REGISTRATION_CENTER_REQUIRED");
   const form = new FormData();
+  form.set("selectedCenterId",input.selectedCenterId);
   form.set("legalName", input.displayLabel);
   form.set("email", input.email);
   form.set("password", input.password);
