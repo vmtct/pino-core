@@ -89,7 +89,7 @@ export function assertDefinitionKeyAvailable(draft:DefinitionIdentity,existing:r
 
 /** PAP-1904 / Epic PAP-1665 FSG5-A: one metadata field per CAS command; lifecycle held. */
 export function parseDefinitionMetadataPatch(raw:unknown):{
- selectedCenterId:string;expectedRevision:number;field:"displayName"|"required"|"visibility"|"options";value:unknown
+ selectedCenterId:string|null;expectedRevision:number;field:"displayName"|"required"|"visibility"|"options";value:unknown
 } {
  if(raw===null||typeof raw!=="object"||Array.isArray(raw)||
    (Object.getPrototypeOf(raw)!==Object.prototype&&Object.getPrototypeOf(raw)!==null))
@@ -101,8 +101,8 @@ export function parseDefinitionMetadataPatch(raw:unknown):{
  if(provided.length!==1||keys.length!==3||
     keys.some(k=>k!=="selectedCenterId"&&k!=="expectedRevision"&&!(mutable as readonly string[]).includes(k)))
     reject("ATTRIBUTE_PATCH_FIELD_FORBIDDEN",400);
- if(typeof o.selectedCenterId!=="string"||!UUID.test(o.selectedCenterId)||
-    o.selectedCenterId!==o.selectedCenterId.toLowerCase())
+ if(o.selectedCenterId!==null&&(typeof o.selectedCenterId!=="string"||!UUID.test(o.selectedCenterId)||
+    o.selectedCenterId!==o.selectedCenterId.toLowerCase()))
     reject("ATTRIBUTE_SELECTED_CENTER_INVALID",400);
  if(!Number.isSafeInteger(o.expectedRevision)||(o.expectedRevision as number)<1)
     reject("ATTRIBUTE_EXPECTED_REVISION_INVALID",400);
