@@ -1,5 +1,5 @@
 // PAP-2009 / PLT-ACCESS. Candidate read adapter; not yet connected to AccessRepository.
-// Only an explicitly admitted canonical role assignment can supply inherited grants.
+// Only an explicitly admitted role policy and permission ceiling can supply inherited grants.
 import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
 import { getPermissionDefinition } from "../../domain/permission-registry";
 import type { EffectiveGrant } from "../../domain/types";
@@ -16,20 +16,19 @@ export async function readFounderManagerCenterGrants(
   userId: CanonicalId<"access_user">,
   at: string,
 ): Promise<EffectiveGrant[]> {
-  // One SQL snapshot: current active Founder, explicit admitted assignment,
+  // One SQL snapshot: current active Founder, explicit admitted binding and ceiling,
   // current role permissions, and current active Centers. No name/email lookup.
   const rows = await db.prepare(`
     SELECT r.id AS role_id, r.role_key, p.permission_key, c.id AS center_id
     FROM access_founder_manager_bindings b
     JOIN access_users u ON u.id=b.founder_user_id AND u.status='active'
     JOIN access_bootstrap_state boot ON boot.founder_user_id=u.id
-    JOIN access_role_assignments a ON a.id=b.manager_assignment_id
-      AND a.user_id=u.id AND a.status='active'
-      AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
-      AND a.effective_from<=?2 AND (a.effective_until IS NULL OR a.effective_until>?2)
-    JOIN access_roles r ON r.id=a.role_id AND r.id=b.manager_role_id
+    JOIN access_roles r ON r.id=b.manager_role_id
       AND r.role_type='custom' AND r.status='active'
     JOIN access_role_permissions rp ON rp.role_id=r.id
+    JOIN access_founder_manager_binding_permissions ceiling
+      ON ceiling.founder_user_id=b.founder_user_id AND ceiling.permission_id=rp.permission_id
+      AND ceiling.binding_revision=b.revision AND ceiling.manager_role_id=b.manager_role_id
     JOIN access_permissions p ON p.id=rp.permission_id
     CROSS JOIN centers c
     WHERE b.founder_user_id=?1 AND b.status='active' AND c.status='active'
@@ -39,7 +38,7 @@ export async function readFounderManagerCenterGrants(
         WHERE f.user_id=u.id AND f.role_id=boot.founder_role_id
           AND f.status='active' AND fr.status='active' AND fr.role_type='system'
           AND fr.role_key='founder' AND f.scope_type='GLOBAL' AND f.scope_id IS NULL
-          AND f.effective_from<=?2 AND (f.effective_until IS NULL OR f.effective_until>?2)
+          AND f.effective_from<=?2 AND f.effective_until IS NULL
       )
     ORDER BY p.permission_key,c.id
   `).bind(userId,at).all<BindingRow>();

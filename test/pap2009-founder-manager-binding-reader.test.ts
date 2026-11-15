@@ -29,16 +29,22 @@ beforeAll(async()=>{
   await db.prepare(`CREATE TABLE access_founder_manager_bindings (
     founder_user_id TEXT PRIMARY KEY NOT NULL REFERENCES access_users(id),
     manager_role_id TEXT NOT NULL REFERENCES access_roles(id),
-    manager_assignment_id TEXT UNIQUE NOT NULL REFERENCES access_role_assignments(id),
     status TEXT NOT NULL CHECK(status IN ('active','revoked')),
     revision INTEGER NOT NULL CHECK(revision>=1),
     last_transition_audit_id TEXT UNIQUE,
     revoked_at TEXT
   )`).run();
+  await db.prepare(`CREATE TABLE access_founder_manager_binding_permissions (
+    founder_user_id TEXT NOT NULL REFERENCES access_founder_manager_bindings(founder_user_id),
+    manager_role_id TEXT NOT NULL REFERENCES access_roles(id),
+    permission_id TEXT NOT NULL REFERENCES access_permissions(id),
+    binding_revision INTEGER NOT NULL CHECK(binding_revision>=1),
+    PRIMARY KEY(founder_user_id,manager_role_id,permission_id,binding_revision)
+  )`).run();
   const boot=await ensureFounderBootstrap(db,ctx(),"pap2009-binding@pino.invalid");
   founder=await svc.validatePrincipal({userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:boot.normalizedEmail});
   await center(centerA);await center(centerB);
-  roleId=await svc.createRole(ctx(),founder,{roleKey:"synthetic-manager",displayName:"Synthetic Manager",permissionKeys:["team.bo.access",action,"staff.profile.view_self"]});
+  roleId=await svc.createRole(ctx(),founder,{roleKey:"synthetic-manager",displayName:"Synthetic Manager",permissionKeys:["team.bo.access",action,"staff.profile.view_self","identity.afterschool_pin.reset"]});
   otherRoleId=await svc.createRole(ctx(),founder,{roleKey:"other-role",displayName:"Other role",permissionKeys:[action]});
   const at=now();
   await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(otherUser,at,at).run();
@@ -49,7 +55,9 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
     expect(await read()).toEqual([]);
   });
   it("reads only explicitly bound role and active Center scope",async()=>{
-    await db.prepare("INSERT INTO access_founder_manager_bindings(founder_user_id,manager_role_id,manager_assignment_id,status,revision) VALUES(?,?,?,'active',1)").bind(founder.userId,roleId,assignmentId).run();
+    await db.prepare("INSERT INTO access_founder_manager_bindings(founder_user_id,manager_role_id,status,revision) VALUES(?,?,'active',1)").bind(founder.userId,roleId).run();
+    expect(await read()).toEqual([]);
+    await db.prepare("INSERT INTO access_founder_manager_binding_permissions(founder_user_id,manager_role_id,permission_id,binding_revision) SELECT ?,?,id,1 FROM access_permissions WHERE permission_key=?").bind(founder.userId,roleId,action).run();
     const grants=await read();
     expect(grants.map(g=>g.permissionKey)).toEqual([action,action]);
     expect(grants.map(g=>g.scopeId).sort()).toEqual([centerA,centerB].sort());
