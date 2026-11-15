@@ -70,6 +70,8 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     await service.submitPublic(publicCtx(),makeSubmission(b,"applicant-a@pino.invalid"));
     const legacy=createCanonicalId<"workforce_staff_registration_request">();
     raw.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,pending_email_key,submitted_at) VALUES(?,'PENDING','Legacy',?, ?,?)").run(legacy,"legacy@pino.invalid","legacy@pino.invalid",at);
+    assert.deepEqual(await policy.listEligibleRoles(manager,a),[{id:staffRole,displayName:"Local Staff"}]);
+    await assert.rejects(policy.listEligibleRoles(manager,b));
     const own=await policy.list(manager,a);
     assert.equal(own.length,1);assert.deepEqual(Object.keys(own[0]!).sort(),["centerId","displayLabel","id","submittedAt","version"]);
     const requestId=parseCanonicalId<"workforce_staff_registration_request">(own[0]!.id);

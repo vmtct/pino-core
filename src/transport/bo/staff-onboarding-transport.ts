@@ -42,6 +42,11 @@ export async function dispatchStaffOnboardingTransport(
     if (typeof body.enabled !== "boolean") invalid("enabled must be boolean");
     return { status: 200, body: { data: await registration.setIntakeEnabled(context, principal, body.enabled) } };
   }
+  if (path === "workforce/staff-registration-eligible-roles") {
+    if(method!=="GET" || !request.resource?.centerId || Object.keys(request.resource).some(key=>key!=="centerId") || request.body!==undefined)
+      invalid("Explicit Staff registration Center is required");
+    return {status:200,body:{data:await new StaffRegistrationCenterPolicy(env.DB,access).listEligibleRoles(principal,request.resource.centerId)}};
+  }
   if (path === "workforce/staff-registration-requests") {
     if (method !== "GET") invalid("Staff registration review queue requires GET");
     if (request.resource !== undefined) {

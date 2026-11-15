@@ -99,6 +99,21 @@ export class StaffRegistrationCenterPolicy {
           ...(approval?[approval.roleId,JSON.stringify(approval.permissionKeys),JSON.stringify(approval.permissionKeys)]:[]));
   }
 
+  async listEligibleRoles(principal:AccessPrincipal, centerInput:unknown):Promise<Array<{id:string;displayName:string}>> {
+    await this.authorize(principal,centerInput,true);
+    const rows=await this.db.prepare(`SELECT r.id,r.role_key,r.display_name,r.status,
+      json_group_array(p.permission_key) permission_keys
+      FROM access_roles r JOIN access_role_permissions rp ON rp.role_id=r.id
+      JOIN access_permissions p ON p.id=rp.permission_id
+      WHERE r.status='active' AND r.role_key<>'founder'
+      GROUP BY r.id,r.role_key,r.display_name,r.status ORDER BY r.display_name,r.id`).all<{id:string;role_key:string;display_name:string;status:string;permission_keys:string}>();
+    return rows.results.flatMap(row=>{
+      const keys:unknown=JSON.parse(row.permission_keys);
+      if(!isCanonicalId(row.id)||!Array.isArray(keys)||!keys.every((key:unknown):key is string=>typeof key==="string")) return [];
+      return eligibleRegistrationStaffRole({roleKey:row.role_key,status:row.status,permissionKeys:keys})?[{id:row.id,displayName:row.display_name}]:[];
+    });
+  }
+
   async requireStaffAssignment(centerId:CenterId, assignments:readonly StaffAccessAssignmentInput[], existingStaffMemberId?:string):Promise<readonly string[]> {
     // No linking/changing existing Access user, no multiple roles and no arbitrary global grants.
     if(existingStaffMemberId || assignments.length!==1) denied();
