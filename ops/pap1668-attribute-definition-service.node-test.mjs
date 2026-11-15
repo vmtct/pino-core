@@ -318,13 +318,13 @@ test('PAP-1904 DRAFT-only protection refuses ACTIVE metadata and keeps history u
  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events").get().n,1);
  sqlite.close();
 });
-test('PAP-1904 select options, GLOBAL selected Center, history write and PUT denied',async()=>{
+test('PAP-1904 select options, GLOBAL null Center, history write and PUT denied',async()=>{
  const {db,sqlite,service}=setup();
  const {definition}=await service.create(draft('global_select','GLOBAL'),actor,proof());
  const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1904',actor:identity};
  const at=method=>dispatchFounderAttributeDefinitions({DB:db},{method,
   path:'custom-attributes/definitions/'+definition.id,
-  body:{selectedCenterId:center,expectedRevision:1,options:['School','Community']}
+  body:{selectedCenterId:null,expectedRevision:1,options:['School','Community']}
  },identity,ctx);
  const response=await at('PATCH');
  assert.deepEqual(response.body.data.options,['School','Community']);
@@ -383,7 +383,7 @@ test('PAP-1906 GLOBAL requires explicit activation confirmation and denies pilot
  const identity={actorType:'founder',subject:actor};
  const ctx={requestId:'PAP1906',actor:identity};
  const send=(body,method='POST')=>dispatchFounderAttributeDefinitions({DB:db},{method,path,body},identity,ctx);
- const body={targetStatus:'ACTIVE',expectedRevision:1,selectedCenterId:center};
+ const body={targetStatus:'ACTIVE',expectedRevision:1,selectedCenterId:null};
  await assert.rejects(()=>send({...body,targetStatus:'PILOT'}),e=>e.httpStatus===409);
  await assert.rejects(()=>send(body),e=>e.httpStatus===422);
  await assert.rejects(()=>send({...body,confirmGlobalActivation:true},'PATCH'),e=>e.httpStatus===405);
@@ -406,5 +406,25 @@ test('PAP-1906 lifecycle audit failure rolls back transition',async()=>{
  await assert.rejects(()=>dispatchFounderAttributeDefinitions({DB:db},{method:'POST',path:'custom-attributes/definitions/'+definition.id+'/lifecycle',body:{targetStatus:'PILOT',selectedCenterId:center,expectedRevision:1}},identity,{requestId:'PAP1906',actor:identity}),/AUDIT_FAULT/);
  assert.equal((await service.get(definition.id)).status,'DRAFT');
  assert.equal((await service.get(definition.id)).revision,1);
+ sqlite.close();
+});
+
+test('PAP-1906 GLOBAL commands have null scope and audit, no fake Center; CENTER null denied',async()=>{
+ const {db,sqlite,service}=setup();
+ const g=(await service.create(draft('global_scope_null','GLOBAL'),actor,proof('g','h'))).definition;
+ const c=(await service.create(draft('center_scope_null'),actor,proof('i','j'))).definition;
+ const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1906',actor:identity};
+ const send=(id,method,body)=>dispatchFounderAttributeDefinitions({DB:db},{method,path:'custom-attributes/definitions/'+id+(method==='POST'?'/lifecycle':''),body},identity,ctx);
+ await assert.rejects(()=>send(c.id,'PATCH',{selectedCenterId:null,expectedRevision:1,displayName:'bad'}),e=>e.httpStatus===403);
+ await assert.rejects(()=>send(c.id,'POST',{selectedCenterId:null,expectedRevision:1,targetStatus:'PILOT'}),e=>e.httpStatus===403);
+ // Accept existing clients during Core-first rollout, but never record their selected Center as GLOBAL audit scope.
+ await send(g.id,'PATCH',{selectedCenterId:center,expectedRevision:1,displayName:'Legacy GLOBAL'});
+ await send(g.id,'PATCH',{selectedCenterId:null,expectedRevision:2,displayName:'New GLOBAL'});
+ await send(g.id,'POST',{selectedCenterId:null,expectedRevision:3,targetStatus:'ACTIVE',confirmGlobalActivation:true});
+ await send(g.id,'POST',{selectedCenterId:null,expectedRevision:4,targetStatus:'DEPRECATED'});
+ await send(g.id,'POST',{selectedCenterId:null,expectedRevision:5,targetStatus:'ARCHIVED'});
+ const rows=sqlite.prepare("SELECT center_id,actor_user_id,resulting_version FROM attribute_audit_events WHERE definition_id=? ORDER BY resulting_version").all(g.id);
+ assert.equal(rows.length,6);assert.ok(rows.every(x=>x.center_id===null&&x.actor_user_id===actor));
+ assert.equal((await service.get(c.id)).revision,1);
  sqlite.close();
 });

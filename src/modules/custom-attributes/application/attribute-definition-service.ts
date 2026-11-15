@@ -179,6 +179,16 @@ export class AttributeDefinitionService {
     }
     return {definition:await this.get(id),replayed:false};
   }
+  /** PAP-1906 GLOBAL scope correction: null is canonical; legacy active Center input
+   * remains accepted for the Core-first rollout, never changes GLOBAL identity/audit. */
+  private async assertOperationScope(current:DefinitionRead,selected:string|null):Promise<void> {
+    if(current.scope==="CENTER"&&selected===null)fail("ATTRIBUTE_CENTER_SCOPE_DENIED",403);
+    if(selected!==null) {
+      const active=await this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'").bind(selected).first<{id:string}>();
+      if(!active)fail("ATTRIBUTE_SELECTED_CENTER_INACTIVE",404);
+    }
+    if(current.scope==="CENTER"&&current.centerId!==selected)fail("ATTRIBUTE_CENTER_SCOPE_DENIED",403);
+  }
   /** PAP-1904 / PAP-1665 PLT-ATTR FSG5-A: only DRAFT metadata, no lifecycle or Value CRUD. */
   async updateMetadata(id:string,body:unknown,actorId:string):Promise<DefinitionRead> {
     let patch:ReturnType<typeof parseDefinitionMetadataPatch>;
@@ -188,12 +198,7 @@ export class AttributeDefinitionService {
       throw error;
     }
     const current=await this.get(id);
-    const activeCenter=await this.db.prepare(
-      "SELECT id FROM centers WHERE id=? AND status='active'"
-    ).bind(patch.selectedCenterId).first<{id:string}>();
-    if(!activeCenter)fail("ATTRIBUTE_SELECTED_CENTER_INACTIVE",404);
-    if(current.scope==="CENTER"&&current.centerId!==patch.selectedCenterId)
-      fail("ATTRIBUTE_CENTER_SCOPE_DENIED",403);
+    await this.assertOperationScope(current,patch.selectedCenterId);
     if(current.revision!==patch.expectedRevision)fail("ATTRIBUTE_REVISION_CONFLICT",409);
     // A distinct Founder lifecycle gate must authorize any non-DRAFT metadata changes.
     if(current.status!=="DRAFT")fail("ATTRIBUTE_METADATA_DRAFT_ONLY",409);
@@ -214,9 +219,14 @@ export class AttributeDefinitionService {
     const eventId=createCanonicalId<"attribute_audit_event">();
     const change=this.db.prepare(
       "UPDATE attribute_definitions SET display_name=?,required=?,visibility_json=?,options_json=?,updated_at=?,updated_by_user_id=?,version=version+1 "+
-      "WHERE id=? AND version=? AND status='DRAFT' AND (scope='GLOBAL' OR center_id=?)"
+      "WHERE id=? AND version=? AND status='DRAFT' AND scope=? "+
+      "AND ((scope='GLOBAL' AND center_id IS NULL) OR (scope='CENTER' AND center_id=? AND EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active'))) "+
+      "AND EXISTS(SELECT 1 FROM access_users u JOIN access_role_assignments a ON a.user_id=u.id "+
+      "JOIN access_roles r ON r.id=a.role_id WHERE u.id=? AND u.status='active' AND a.status='active' "+
+      "AND r.status='active' AND r.role_key='founder' AND r.role_type='system' AND a.scope_type='GLOBAL' "+
+      "AND a.scope_id IS NULL AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?))"
     ).bind(validated.displayName,validated.required?1:0,JSON.stringify(validated.visibility),
-      JSON.stringify(validated.options),at,actorId,id,patch.expectedRevision,patch.selectedCenterId);
+      JSON.stringify(validated.options),at,actorId,id,patch.expectedRevision,current.scope,current.centerId,current.centerId,actorId,at,at);
     // D1.batch uses one SQLite connection/transaction. changes() is the immediately
     // previous guarded UPDATE's affected-row count: a lost-CAS update writes no audit.
     const audit=this.db.prepare(
@@ -224,7 +234,7 @@ export class AttributeDefinitionService {
       "SELECT ?,id,'DEFINITION_UPDATED',version,?,?,?,? FROM attribute_definitions "+
       "WHERE id=? AND version=? AND updated_by_user_id=? AND updated_at=? AND changes()=1"
     ).bind(eventId,actorId,current.centerId,JSON.stringify({
-      changedField:patch.field,previousRevision:patch.expectedRevision
+      changedField:patch.field,previousRevision:patch.expectedRevision,scope:current.scope
     }),at,id,patch.expectedRevision+1,actorId,at);
     const results=await new D1AtomicWriter(this.db).commit([change,audit]);
     const changed=Number(results[0]?.meta?.changes??(results[0] as unknown as {changes?:number})?.changes??0);
@@ -239,10 +249,7 @@ export class AttributeDefinitionService {
     try {command=parseLifecycleCommand(body);}
     catch(error){if(error instanceof AttributeContractError)fail(error.code,error.status);throw error;}
     const current=await this.get(id);
-    const center=await this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'")
-      .bind(command.selectedCenterId).first<{id:string}>();
-    if(!center)fail("ATTRIBUTE_SELECTED_CENTER_INACTIVE",404);
-    if(current.scope==="CENTER"&&current.centerId!==command.selectedCenterId)fail("ATTRIBUTE_CENTER_SCOPE_DENIED",403);
+    await this.assertOperationScope(current,command.selectedCenterId);
     if(current.revision!==command.expectedRevision)fail("ATTRIBUTE_REVISION_CONFLICT",409);
     try {assertLifecycleTransition(current.scope,current.status,command);}
     catch(error){if(error instanceof AttributeContractError)fail(error.code,error.status);throw error;}
@@ -250,19 +257,19 @@ export class AttributeDefinitionService {
     const eventId=createCanonicalId<"attribute_audit_event">();
     const change=this.db.prepare(
       "UPDATE attribute_definitions SET status=?,updated_at=?,updated_by_user_id=?,version=version+1 "+
-      "WHERE id=? AND version=? AND status=? AND scope=? AND (scope='GLOBAL' OR center_id=?) "+
-      "AND EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active') "+
+      "WHERE id=? AND version=? AND status=? AND scope=? "+
+      "AND ((scope='GLOBAL' AND center_id IS NULL) OR (scope='CENTER' AND center_id=? AND EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active'))) "+
       "AND EXISTS(SELECT 1 FROM access_users u JOIN access_role_assignments a ON a.user_id=u.id "+
       "JOIN access_roles r ON r.id=a.role_id WHERE u.id=? AND u.status='active' AND a.status='active' "+
       "AND r.status='active' AND r.role_key='founder' AND r.role_type='system' AND a.scope_type='GLOBAL' "+
       "AND a.scope_id IS NULL AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?))"
     ).bind(command.targetStatus,at,actorId,id,command.expectedRevision,current.status,current.scope,
-      command.selectedCenterId,command.selectedCenterId,actorId,at,at);
+      current.centerId,current.centerId,actorId,at,at);
     const audit=this.db.prepare(
       "INSERT INTO attribute_audit_events (id,definition_id,action,resulting_version,actor_user_id,center_id,payload_json,occurred_at) "+
       "SELECT ?,id,'DEFINITION_LIFECYCLE',version,?,?,?,? FROM attribute_definitions "+
       "WHERE id=? AND version=? AND status=? AND updated_by_user_id=? AND updated_at=? AND changes()=1"
-    ).bind(eventId,actorId,command.selectedCenterId,JSON.stringify({previousStatus:current.status,
+    ).bind(eventId,actorId,current.centerId,JSON.stringify({previousStatus:current.status,
       targetStatus:command.targetStatus,previousRevision:command.expectedRevision,scope:current.scope,
       ...(command.confirmGlobalActivation?{globalActivationConfirmed:true}:{})}),at,
       id,command.expectedRevision+1,command.targetStatus,actorId,at);
