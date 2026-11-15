@@ -57,6 +57,20 @@ describe("PAP-804 private BO manual Pay Period CRUD",()=>{
     manageOnly={userId:managerId,staffMemberId:null,externalProvider:"local_password",
       externalSubject:"local-password:"+managerId,email:"period-manage-only@pino.invalid"};
   });
+  it("PAP-1998 rejects ambiguous explicit Center scope before any period mutation",async()=>{
+    const foreign=createCanonicalId<"center">();
+    const url=route+"?centerId="+centerId;
+    for(const duplicate of [centerId,foreign]){
+      const ambiguous=url+"&centerId="+duplicate;
+      expect((await call(founder,"GET",ambiguous)).status).toBe(400);
+      expect((await call(founder,"POST",ambiguous,{centerId,...input},"pap1998-duplicate")).status).toBe(400);
+      expect((await call(founder,"GET",route+"/"+createCanonicalId<"payroll_period">()+"?centerId="+centerId+"&centerId="+duplicate)).status).toBe(400);
+      expect((await call(founder,"PATCH",route+"/"+createCanonicalId<"payroll_period">()+"?centerId="+centerId+"&centerId="+duplicate,{centerId,...input,expectedVersion:1})).status).toBe(400);
+    }
+    expect((await call(founder,"POST",route+"?centerId="+foreign,{centerId,...input},"pap1998-mismatch")).status).toBe(400);
+    expect((await call(founder,"PATCH",route+"/"+createCanonicalId<"payroll_period">()+"?centerId="+foreign,{centerId,...input,expectedVersion:1})).status).toBe(400);
+    expect(data<{total:number}>(await call(founder,"GET",url)).total).toBe(0);
+  });
   it("denies salary period reads and mutations without explicit payroll privileges",async()=>{
     const url=route+"?centerId="+centerId;
     expect((await call(outsider,"GET",url)).status).toBe(403);
