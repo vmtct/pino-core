@@ -65,7 +65,9 @@ describe("PAP-1990 full numbered migration chain, nonempty local predecessor D1"
   expect(await dispatchPayrollPeriodTransport({...env,DB:db},ctx,access,founder,request)).toMatchObject({status:200,body:{data:{id:open,canCancel:true,canceledAt:null}}});
   expect(await dispatchPayrollPeriodTransport({...env,DB:db},ctx,access,reader,request)).toMatchObject({status:200,body:{data:{id:open,canCancel:false}}});
   const list=await dispatchPayrollPeriodTransport({...env,DB:db},ctx,access,founder,{...request,path:"workforce/payroll/periods?centerId="+centerId});
-  expect(list).toMatchObject({status:200,body:{data:{data:expect.arrayContaining([expect.objectContaining({id:open,canCancel:true})])}}});
+  expect(list?.status).toBe(200);
+  const listData=(list?.body.data as {data:{id:string;canCancel:boolean}[]}).data;
+  expect(listData.find(row=>row.id===open)).toMatchObject({id:open,canCancel:true});
   expect(await read(open)).toMatchObject({canCancel:true,canceledAt:null,status:"ACTIVE"});
   expect(await read(open,reader)).toMatchObject({canCancel:false});
   await expect(cancel(open,"pap1990-reader-deny",reader)).rejects.toMatchObject({httpStatus:403});
