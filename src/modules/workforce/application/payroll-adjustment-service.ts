@@ -22,7 +22,7 @@ export interface PayrollAdjustment {
 }
 export class PayrollAdjustmentService {
  constructor(private readonly db:D1Database,
-  private readonly access:Pick<AccessService,"authorizeSurface"|"authorize">,
+  private readonly access:Pick<AccessService,"authorizeSurface"|"authorize"|"hasFounderCenterAuthority">,
   private readonly clock:()=>Date=()=>new Date()){}
  async list(principal:AccessPrincipal,centerId:CenterId,periodId:PeriodId,staffId:StaffId){
   await this.guard(principal,centerId,false);
@@ -95,7 +95,11 @@ export class PayrollAdjustmentService {
   await this.access.authorizeSurface(principal,"BO",scope);
   await this.access.authorize(principal,"payroll.period.view",scope);
   await this.access.authorize(principal,"payroll.settlement.view",scope);
-  if(write)await this.access.authorize(principal,"payroll.settlement.manage",scope);
+  if(write){
+      await this.access.authorize(principal,"payroll.settlement.manage",scope);
+      if(!(await this.access.hasFounderCenterAuthority(principal,centerId)))
+        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Payroll financial writes require an active Founder and Center",category:"forbidden",httpStatus:403});
+    }
  }
 }
 function project(r:Row):PayrollAdjustment{

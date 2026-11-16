@@ -11,7 +11,7 @@ import { PayrollSettlementService, type SettlementPreview } from "./payroll-sett
 
 type PeriodId = CanonicalId<"payroll_period">;
 type StaffId = CanonicalId<"staff_member">;
-type Guard = Pick<AccessService, "authorizeSurface" | "authorize">;
+type Guard = Pick<AccessService, "authorizeSurface" | "authorize" | "hasFounderCenterAuthority">;
 export type PeriodStaffStatus = "DRAFT" | "PENDING" | "FINALIZED" | "PAID" | "ARCHIVED_UNAVAILABLE";
 export interface PeriodStaffRow {
  staffMemberId: StaffId; staffName?:string|null; status: PeriodStaffStatus; amountMinor: number | null;
