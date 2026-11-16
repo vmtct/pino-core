@@ -1361,3 +1361,20 @@ test("PAP-2022 exact original claim predicates preserved: only four AND groups c
  ]) {assert.equal(candidate.split(from).length,2);candidate=candidate.replace(from,to);}
  assert.equal(candidate.replace(/\s/g,""),old.replace(/\s/g,""));
 });
+
+const payroll0187Name="0187_payroll_pending_settlement_guard.sql";
+const payroll0187Sql=readFileSync(new URL("../migrations/"+payroll0187Name,import.meta.url),"utf8");
+const payroll0186Ledger=[...starter0185Ledger,starter0186Name];
+const payroll0187Sources={...starter0186Sources,[payroll0187Name]:payroll0187Sql};
+test("PAP-2075 exact MIG-0187 Payroll guard only after actual exact 0186",()=>{
+  assert.equal(createHash("sha256").update(payroll0187Sql).digest("hex"),"e06644794269d6a32b9668cab8253447d7fbaa9395313738492e0611437969d5");
+  assert.equal(createHash("sha256").update(starter0186Sql).digest("hex"),"d65a9bc2e980254a4bc472891524e5203220ea45f09c9f06813be6688fb69921");
+  assert.deepEqual(run(payroll0187Sources,payroll0186Ledger).pending,[payroll0187Name]);
+  assert.equal(run(payroll0187Sources,[...payroll0186Ledger,payroll0187Name],"after").result,"PASS");
+  assert.throws(()=>run(payroll0187Sources,payroll0186Ledger,"after"),/not all migrations applied/);
+  assert.throws(()=>run(payroll0187Sources,starter0185Ledger),/requires exact PAP-2075 0187 admission/);
+  assert.throws(()=>run({...payroll0187Sources,[starter0186Name]:starter0186Sql+" -- drift"},payroll0186Ledger),/requires exact PAP-2075 0187 admission/);
+  for(const bad of [payroll0187Sql+" -- drift","DROP TRIGGER payroll_settlement_pending_extra_guard;","CREATE TABLE harmless(id TEXT);"])
+    assert.throws(()=>run({...payroll0187Sources,[payroll0187Name]:bad},payroll0186Ledger),/requires exact PAP-2075 0187 admission/);
+  assert.throws(()=>run({...starter0186Sources,"0187_rogue.sql":payroll0187Sql},payroll0186Ledger),/requires explicit migration admission/);
+});
