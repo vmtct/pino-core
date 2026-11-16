@@ -35,6 +35,7 @@ import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {dispatchTosOpenStudioWalkin} from "./open-studio-walkin-transport";
 import {dispatchTosTvLogicalVisibility} from "./tos-tv-logical-visibility";
 import {dispatchTosTvPublishedPolicyRead} from "./tos-tv-published-policy-read";
+import {dispatchTosTvDressingRead} from "./tos-tv-dressing-read";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
@@ -74,6 +75,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     }
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
+    const dressing=await dispatchTosTvDressingRead(env,access,principal,request,proof,!!support);
+    if(dressing)return{status:dressing.status,body:dressing.body,requestId:context.requestId};
     const publishedPolicy=await dispatchTosTvPublishedPolicyRead(env,access,principal,request,proof);
     if(publishedPolicy)return{status:publishedPolicy.status,body:publishedPolicy.body,requestId:context.requestId};
     const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
