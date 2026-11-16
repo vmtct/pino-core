@@ -1,3 +1,6 @@
+-- PAP-2022 / PAP-2014 / PAP-1974: equivalent Starter claim guard within D1 expression depth limit.
+-- Regroup AND predicates only; no rows, claims, ACL or other triggers are changed.
+DROP TRIGGER pinoria_self_starter_claim_guard;
 CREATE TRIGGER pinoria_self_starter_claim_guard BEFORE INSERT ON pinoria_self_starter_claims BEGIN
  SELECT RAISE(ABORT,'PINORIA_SELF_SET_STARTER_CONFLICT') WHERE NOT EXISTS(
   SELECT 1 FROM pinoria_self_set_command_receipts r

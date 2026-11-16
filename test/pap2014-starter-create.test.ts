@@ -1,5 +1,4 @@
 import {env} from "cloudflare:test";
-import guardSql from "./fixtures/pap2014-starter-claim-depth.sql?raw";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
@@ -31,8 +30,6 @@ describe("PAP-2014 full migrated local D1 Starter create",()=>{
   const set=await ho({method:"POST",path:"pinoria/items",idempotencyKey:"pap2014-create-set",body:{type:"SET",key:"pap2014-starter",displayName:"QA Starter",description:"local",starterEligible:true,memberItemIds:ids}}) as {id:string};
   await ho({method:"POST",path:"pinoria/items/"+set.id+"/publish",idempotencyKey:"pap2014-publish-set",body:{expectedRevision:1}});
   const request:BoAccessRequest={method:"POST",path:"pinoria/avatars",resource:{centerId:center},idempotencyKey:"pap2014-create-avatar",body:{personId:person,nickname:"QA A",starter:{setItemId:set.id,expectedMembershipRevision:1}}};
-  await db.prepare("DROP TRIGGER pinoria_self_starter_claim_guard").run();
-  await db.prepare(guardSql).run();
   const call=(input:BoAccessRequest)=>executeBoAccessAsPrincipal(env,input,founder);
   const empty=()=>db.prepare("SELECT count(*) n FROM pinoria_selfs WHERE person_id=?").bind(person).first();
   expect(await call({...request,body:{personId:person,starter:{setItemId:set.id,expectedMembershipRevision:2}}})).toMatchObject({status:409});
@@ -56,6 +53,41 @@ describe("PAP-2014 full migrated local D1 Starter create",()=>{
   const plain=await call({method:"POST",path:"pinoria/avatars",resource:{centerId:center},body:{personId:personB,nickname:"QA B"}});expect(plain.status,JSON.stringify(plain.body)).toBe(201);
   const selfB=(plain.body as {data:{id:string}}).data.id;
   const late:BoAccessRequest={method:"POST",path:"pinoria/selfs/"+selfB+"/set/starter",resource:{centerId:center},idempotencyKey:"pap2014-late",body:{setItemId:set.id,expectedVersion:0,expectedSelfVersion:1,expectedMembershipRevision:1,expectedLoadoutVersion:0,reason:"QA late claim"}};
+  // Local D1 negative control: corrupt only a grant's audit evidence in the
+  // actual transport's atomic batch, and prove the storage guard rolls it back.
+  let corrupted=false,storageError="";
+  const invalidDb=new Proxy(db,{
+   get(target,property){
+    if(property==="prepare") return (sql:string)=>{
+     const statement=target.prepare(sql);
+     if(!sql.startsWith("INSERT INTO pinoria_self_starter_claims(")) return statement;
+     return new Proxy(statement,{get(prepared,key){
+      if(key==="bind") return (...values:unknown[])=>{
+       const grants=JSON.parse(String(values[3])) as {auditId:string}[];
+       if(!grants[0]) throw Error("expected a missing member grant");
+       grants[0].auditId=createCanonicalId<"audit_event">();
+       corrupted=true;
+       return prepared.bind(...values.slice(0,3),JSON.stringify(grants));
+      };
+      const value=Reflect.get(prepared,key,prepared) as unknown;
+      return typeof value==="function"?value.bind(prepared) as unknown:value;
+     }});
+    };
+    if(property==="batch") return async (statements:D1PreparedStatement[])=>{
+     try{return await target.batch(statements);}catch(error){storageError=String(error);throw error;}
+    };
+    const value=Reflect.get(target,property,target) as unknown;
+    return typeof value==="function"?value.bind(target) as unknown:value;
+   }
+  });
+  const invalid=await executeBoAccessAsPrincipal({...env,DB:invalidDb},{...late,idempotencyKey:"pap2014-late-corrupt-evidence"},founder);
+  expect(corrupted).toBe(true);
+  expect(storageError).toContain("PINORIA_SELF_SET_STARTER_EVIDENCE_REQUIRED");
+  expect(invalid.status).toBeGreaterThanOrEqual(400);
+  expect(await db.prepare("SELECT version FROM pinoria_selfs WHERE id=?").bind(selfB).first()).toEqual({version:1});
+  for(const table of ["pinoria_self_starter_claims","pinoria_self_item_ownership","pinoria_self_loadout_slots","pinoria_self_set_command_receipts"]){
+   expect(await db.prepare("SELECT count(*) n FROM "+table+" WHERE self_id=?").bind(selfB).first()).toEqual({n:0});
+  }
   const claimed=await call(late);expect(claimed.status,JSON.stringify(claimed.body)).toBe(200);
   expect(claimed.body).toMatchObject({data:{equipMode:"PERSONAL_SLOTS",starterOrigin:"LATE_CLAIM",selfVersion:2,loadoutVersion:1}});
   expect(await call(late)).toMatchObject({status:200,body:claimed.body});
