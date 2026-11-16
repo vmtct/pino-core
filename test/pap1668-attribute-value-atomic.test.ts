@@ -12,6 +12,13 @@ import { loadStudentValueMutationSnapshot } from "../src/modules/custom-attribut
 import { prepareEntityValueMutation } from "../src/modules/custom-attributes/application/entity-value-persistence";
 import { loadEntityValueMutationSnapshot } from "../src/modules/custom-attributes/application/entity-value-snapshot";
 import type { EntityValueTarget } from "../src/modules/custom-attributes/application/entity-value-scope";
+import { EntityValueService } from "../src/modules/custom-attributes/application/entity-value-service";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import { createRequestContext } from "../src/app/request-context";
+import { parseCanonicalId } from "../src/platform/ids/canonical-id";
 const db=env.DB;
 const at="2026-11-15T12:00:00.000Z";
 const snapshot={revision:1 as number,status:"ACTIVE",valueType:"select",required:true,options:["A","B"]} as const;
@@ -205,5 +212,71 @@ describe("PAP-1668 generic entity pilots (local D1 only, no ACL admission)",()=>
    await expect(loadEntityValueMutationSnapshot(db,{...target,entityType})).rejects.toThrow("ATTRIBUTE_VALUE_ADAPTER_UNAVAILABLE");
   await expect(loadEntityValueMutationSnapshot(db,{...target,surface:"TOS"})).rejects.toThrow("ATTRIBUTE_VALUE_ADAPTER_UNAVAILABLE");
   await expect(loadEntityValueMutationSnapshot(db,{...target,entityId:"invalid"})).rejects.toThrow("ATTRIBUTE_VALUE_TARGET_INVALID");
+ });
+});
+
+describe("PAP-1668 actual access admission (fully migrated local D1; no live grants)",()=>{
+ const service=new EntityValueService(db);
+ const access=new AccessService(db);
+ const read=["team.bo.access","student.profile.view","membership.subscription.view"];
+ const context=()=>createRequestContext("development");
+ async function actor(f:Fixture,keys:string[],selected=f.center):Promise<AccessPrincipal>{
+  const b=await ensureFounderBootstrap(db,context(),"pap1668-local-founder@pino.invalid");
+  await ensurePermissionRegistry(db,context());
+  const founder:AccessPrincipal={userId:b.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"pap1668-founder",email:b.normalizedEmail};
+  const userId=createCanonicalId<"access_user">();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+  const roleId=await access.createRole(context(),founder,{roleKey:"qa-attr-"+userId.slice(-12),displayName:"QA local attribute",permissionKeys:keys});
+  await access.assignRole(context(),founder,{userId,roleId,scopeType:"CENTER",scopeId:parseCanonicalId<"center">(selected)});
+  return {userId,staffMemberId:null,externalProvider:"local_password",externalSubject:"qa-attr-"+userId,email:"qa-"+userId+"@pino.invalid"};
+ }
+ const target=(f:Fixture)=>({definitionId:f.definition,entityType:"Student" as const,entityId:f.student,centerId:f.center,surface:"BO" as const});
+ const command={expectedDefinitionRevision:1,expectedValueRevision:0,value:"A"};
+ it("allows native scoped READ and explicit WRITE, returns audited revision and reload",async()=>{
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]),viewer=await actor(f,read);
+  const t=target(f);
+  expect((await service.list(viewer,t,{limit:100})).items.find(x=>x.definitionId===f.definition)).toMatchObject({writable:false,value:null,valueRevision:0});
+  await expect(service.mutate(viewer,t,command)).rejects.toMatchObject({httpStatus:403});
+  const receipt=await service.mutate(editor,t,command);
+  expect(receipt).toMatchObject({revision:1,definitionRevision:1});
+  expect((await service.list(editor,t,{limit:100})).items.find(x=>x.definitionId===f.definition)).toMatchObject({writable:true,value:"A",valueRevision:1});
+  await expect(service.mutate(editor,t,command)).rejects.toMatchObject({status:409});
+  expect((await state(f)).audits).toHaveLength(1);
+  expect((await state(f)).audits[0]).toMatchObject({actor_user_id:editor.userId,center_id:f.center});
+  await db.prepare("UPDATE attribute_definitions SET status='DEPRECATED',version=version+1 WHERE id=?").bind(f.definition).run();
+  expect((await service.list(editor,t,{limit:100})).items.find(x=>x.definitionId===f.definition)).toMatchObject({writable:false,value:"A",status:"DEPRECATED"});
+  await expect(service.mutate(editor,t,{...command,expectedDefinitionRevision:2,expectedValueRevision:1})).rejects.toMatchObject({httpStatus:404});
+ });
+ it("denies native rename, missing native READ, wrong capability, selected Center and foreign ownership",async()=>{
+  const f=await fixture(),t=target(f);
+  for(const keys of [[...read,"student.profile.edit"],["team.bo.access","student.custom_attribute.manage"],[...read,"identity.parent_custom_attribute.manage"]]){
+   const user=await actor(f,keys);
+   await expect(service.mutate(user,t,command)).rejects.toMatchObject({httpStatus:403});
+  }
+  const editor=await actor(f,[...read,"student.custom_attribute.manage"]);
+  await expect(service.list(editor,{...t,centerId:f.other},{limit:100})).rejects.toMatchObject({httpStatus:403});
+  await expect(service.mutate(editor,{...t,centerId:f.other},command)).rejects.toMatchObject({httpStatus:403});
+  const foreign=await actor(f,[...read,"student.custom_attribute.manage"],f.other);
+  await expect(service.list(foreign,{...t,centerId:f.other},{limit:100})).rejects.toMatchObject({httpStatus:404});
+  await expect(service.mutate(foreign,{...t,centerId:f.other},command)).rejects.toMatchObject({httpStatus:404});
+  await expect(service.mutate(editor,{...t,surface:"TOS"},command)).rejects.toMatchObject({httpStatus:403});
+  expect((await state(f)).values).toHaveLength(0);
+  expect((await state(f)).audits).toHaveLength(0);
+ });
+ it("requires Parent-specific native READ and WRITE while using the same service",async()=>{
+  const f=await fixture(),parent=newId(),definition=newId();
+  await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'QA Parent','ACTIVE',?,?,1)").bind(parent,at,at).run();
+  await db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at,assigned_by_user_id) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?,NULL)").bind(parent,f.center,"qa",at).run();
+  await db.prepare("INSERT INTO attribute_definitions(id,display_name,attribute_key,entity_type,value_type,scope,center_id,status,required,visibility_json,options_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,'Parent','select','CENTER',?,'ACTIVE',1,?,?,1,?,?,?,?)").bind(definition,"QA Parent Attribute","qa_"+definition.replaceAll("-",""),f.center,'["BO"]','["A","B"]',at,at,f.actor,f.actor).run();
+  const t={...target(f),entityType:"Parent" as const,entityId:parent,definitionId:definition};
+  const missing=await actor(f,[...read,"identity.parent_custom_attribute.manage"]);
+  await expect(service.list(missing,t,{limit:100})).rejects.toMatchObject({httpStatus:403});
+  await expect(service.mutate(missing,t,command)).rejects.toMatchObject({httpStatus:403});
+  const editor=await actor(f,[...read,"identity.parent_directory.view","identity.parent_custom_attribute.manage"]);
+  expect(await service.mutate(editor,t,command)).toMatchObject({revision:1});
+  expect((await service.list(editor,t,{limit:100})).items.find(x=>x.definitionId===definition)).toMatchObject({value:"A",writable:true});
+  await db.prepare("UPDATE parent_center_affiliations SET status='REVOKED',revoked_at=? WHERE parent_user_id=?").bind(new Date().toISOString(),parent).run();
+  await expect(service.list(editor,t,{limit:100})).rejects.toMatchObject({httpStatus:404});
+  await expect(service.mutate(editor,t,{...command,expectedValueRevision:1})).rejects.toMatchObject({httpStatus:404});
  });
 });

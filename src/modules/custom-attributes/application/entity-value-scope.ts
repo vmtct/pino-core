@@ -10,12 +10,13 @@ export interface EntityValueTarget {
  actorUserId:string; surface:Surface; effectiveAt:string;
 }
 
+export type EntityScopeTarget=Omit<EntityValueTarget,"definitionId">;
 type EntityScope = { sql:string; args:string[] };
-const studentScope = (t:EntityValueTarget):EntityScope => ({
+const studentScope = (t:EntityScopeTarget):EntityScope => ({
  sql:"EXISTS(SELECT 1 FROM student_profiles s JOIN student_center_affiliations a ON a.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE' AND a.center_id=?)",
  args:[t.entityId,t.centerId],
 });
-const parentScope = (t:EntityValueTarget):EntityScope => {
+const parentScope = (t:EntityScopeTarget):EntityScope => {
  // Same eligibility as ParentCenterMembershipReadService, evaluated in the
  // atomic statement rather than trusting a previously read membership.
  const localDate=new Intl.DateTimeFormat("en-CA",{
@@ -32,15 +33,15 @@ const parentScope = (t:EntityValueTarget):EntityScope => {
   args:[t.entityId,t.centerId,t.effectiveAt,t.effectiveAt,t.centerId,localDate,localDate,t.centerId],
  };
 };
-const adapters:Readonly<Partial<Record<EntityType,(target:EntityValueTarget)=>EntityScope>>>=Object.freeze({
+const adapters:Readonly<Partial<Record<EntityType,(target:EntityScopeTarget)=>EntityScope>>>=Object.freeze({
  Student:studentScope,Parent:parentScope,
 });
 
 /** Static SQL only; every input is bound. No client-provided predicate,
  * permission, role, adapter or alternate surface is accepted.
  */
-export function resolveEntityValueScope(t:EntityValueTarget):EntityScope {
- if(![t.definitionId,t.entityId,t.centerId,t.actorUserId].every(v=>typeof v==="string"&&isCanonicalId(v))||
+export function resolveEntityScope(t:EntityScopeTarget):EntityScope {
+ if(![t.entityId,t.centerId,t.actorUserId].every(v=>typeof v==="string"&&isCanonicalId(v))||
     typeof t.effectiveAt!=="string"||!Number.isFinite(Date.parse(t.effectiveAt))||
     new Date(t.effectiveAt).toISOString()!==t.effectiveAt)
   throw new AttributeContractError("ATTRIBUTE_VALUE_TARGET_INVALID",400);
@@ -54,4 +55,11 @@ export function resolveEntityValueScope(t:EntityValueTarget):EntityScope {
    "EXISTS(SELECT 1 FROM access_users u WHERE u.id=? AND u.status='active') AND "+scope.sql,
   args:[t.centerId,t.actorUserId,...scope.args],
  };
+}
+
+/** Definition identity remains mandatory for all single-value commands. */
+export function resolveEntityValueScope(t:EntityValueTarget):EntityScope {
+ if(typeof t.definitionId!=="string"||!isCanonicalId(t.definitionId))
+  throw new AttributeContractError("ATTRIBUTE_VALUE_TARGET_INVALID",400);
+ return resolveEntityScope(t);
 }
