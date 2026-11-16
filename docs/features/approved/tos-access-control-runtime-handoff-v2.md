@@ -420,3 +420,29 @@ BO Access administration must compose the approved BO/System shell placement; TO
 Before staging/production readiness, use a fresh reviewer/agent to compare approved Access specs against code/migrations/tests and report unresolved P0/P1 drift. The audit must explicitly verify TOS/BO surface gates, permission applicability, `team.bo.access` non-escalation, Team Surface placement, and the distinction between UI visibility and server authority.
 
 This handoff does not authorize production promotion.
+
+## PAP-2009 / PAP-2025 — Proposed bounded operational policy (NOT an activation approval)
+Epic PAP-9 / PLT-ACCESS / tos-access-control. Founder scope approval PAP-2009 #30984.
+This is the bounded operational policy alternative in the approved scope, not a general role hierarchy.
+The protected SYSTEM Founder remains independent. Generic self-assignment and role removal remain denied.
+The canonical existing custom Manager role is selected by stable Role ID via governed admission, not by label/email.
+No general GLOBAL RoleAssignment is created by this policy. The binding represents operational access at each
+currently active Center, not a fabricated Staff affiliation or a permission to impersonate anyone.
+The binding records an explicit reviewed operational permission ceiling, revision and audit history. Effective
+permissions are the intersection of live role membership, known CENTER-only non-contextual registry definitions,
+and the admitted ceiling. Role permission removal and binding revocation take effect on the next authorized read.
+New role permissions remain subject to registry and policy admission; there is no per-user/per-Center copy.
+Sensitive credential, fixture, self-service, HO-only and separate controlled actions must not enter the ceiling
+merely because they are part of a custom role. No override of feature affiliation, tenant, current Center, CAS
+or domain-specific checks. Unknown, inactive or missing Centers deny. Ordinary Managers remain unchanged.
+Activation must be separately admitted via a reviewed Staging-only control-plane operation with exact live
+canonical role identity, permission ceiling and current revision, atomic audit/readback and exact release evidence.
+No direct D1 role grant. No production activation. Existing real Founder G4 remains mandatory.
+Implementation candidate uses additive migration 0185 and the central AccessRepository reader. An absent
+pre-policy schema adds no grants; partial schema fails closed. The private BO access-admin control plane
+accepts only the fixed reviewed initial Student policy marker and expected revision, no caller-selected
+identity, role or permission list. The Staging-only admission and revocation commands use canonical
+Founder checks and atomic audit. The initial ceiling is student.profile.edit and student.intake.create_center;
+broader operational coverage and re-admission after revocation are not implemented by this slice.
+Migration deployment alone does not activate the policy. Actual authenticated admission, readback and
+existing G4 acceptance are outstanding. No V1 general role-inheritance rule or generic self-assignment guard is removed.
