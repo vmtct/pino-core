@@ -1328,3 +1328,36 @@ test("PAP-2007 exact MIG-0184 immutable registration Center only after applied 0
   assert.throws(()=>run({...registration0184Sources,[registration0184Name]:bad},registration0183Ledger),/requires exact PAP-2007 0184 admission/);
  assert.throws(()=>run({...evidence0183Sources,"0184_rogue.sql":registration0184Sql},registration0183Ledger),/requires explicit migration admission/);
 });
+
+const starter0185Name="0185_founder_manager_operational_policy.sql";
+const starter0185Sql=readFileSync(new URL("../migrations/"+starter0185Name,import.meta.url),"utf8");
+const starter0186Name="0186_pinoria_starter_claim_guard_depth.sql";
+const starter0186Sql=readFileSync(new URL("../migrations/"+starter0186Name,import.meta.url),"utf8");
+const starter0185Ledger=[...registration0183Ledger,registration0184Name,starter0185Name];
+const starter0186Sources={...registration0184Sources,[starter0185Name]:starter0185Sql,[starter0186Name]:starter0186Sql};
+test("PAP-2022 exact MIG-0186 Starter claim guard only after actual 0185",()=>{
+ assert.equal(createHash("sha256").update(starter0186Sql).digest("hex"),"d65a9bc2e980254a4bc472891524e5203220ea45f09c9f06813be6688fb69921");
+ assert.equal(createHash("sha256").update(starter0185Sql).digest("hex"),"e3fb1f9cc5f018d351985936cd916d109fbc13e457cd4a37f22e65a3ade39f74");
+ assert.deepEqual(run(starter0186Sources,starter0185Ledger).pending,[starter0186Name]);
+ assert.equal(run(starter0186Sources,[...starter0185Ledger,starter0186Name],"after").result,"PASS");
+ assert.throws(()=>run(starter0186Sources,starter0185Ledger.slice(0,-1)),/requires exact PAP-2022 0186 admission/);
+ assert.throws(()=>run({...starter0186Sources,[starter0185Name]:starter0185Sql+" -- drift"},starter0185Ledger),/requires exact PAP-2022 0186 admission/);
+ for(const bad of [starter0186Sql+" -- drift","DROP TRIGGER pinoria_self_starter_claim_guard;","CREATE TABLE harmless(id TEXT);"])
+  assert.throws(()=>run({...starter0186Sources,[starter0186Name]:bad},starter0185Ledger),/requires exact PAP-2022 0186 admission/);
+ assert.throws(()=>run({...registration0184Sources,[starter0185Name]:starter0185Sql,"0186_rogue.sql":starter0186Sql},starter0185Ledger),/requires explicit migration admission/);
+});
+test("PAP-2022 exact original claim predicates preserved: only four AND groups change",()=>{
+ const original=readFileSync(new URL("../migrations/0169_pinoria_self_active_set_overlay.sql",import.meta.url),"utf8");
+ const marker="CREATE TRIGGER pinoria_self_starter_claim_guard";
+ const start=original.indexOf(marker);
+ assert.ok(start>=0);
+ const old=original.slice(start,original.indexOf("END;",start)+4);
+ let candidate=starter0186Sql.slice(starter0186Sql.indexOf(marker));
+ for(const [from,to] of [
+  ["WHERE (sr.id=","WHERE sr.id="],["r.created_at=sr.created_at)","r.created_at=sr.created_at"],
+  ["AND (o.status=","AND o.status="],["sr.expected_self_version+1)","sr.expected_self_version+1"],
+  ["AND (e.self_id=","AND e.self_id="],["e.created_at=sr.created_at)","e.created_at=sr.created_at"],
+  ["AND (a.actor_type=","AND a.actor_type="],["='STARTER_SET')","='STARTER_SET'"]
+ ]) {assert.equal(candidate.split(from).length,2);candidate=candidate.replace(from,to);}
+ assert.equal(candidate.replace(/\s/g,""),old.replace(/\s/g,""));
+});
