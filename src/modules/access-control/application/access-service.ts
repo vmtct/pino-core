@@ -20,6 +20,7 @@ import type {
 import { AccessRepository } from "../infrastructure/d1/access-repository";
 import { admitInitialFounderManagerBinding } from "../infrastructure/d1/founder-manager-binding-admission";
 import { revokeFounderManagerBinding } from "../infrastructure/d1/founder-manager-binding-revoke";
+import { expandFounderManagerBinding } from "../infrastructure/d1/founder-manager-binding-expand";
 
 export class AccessService {
   private readonly repository: AccessRepository;
@@ -78,6 +79,15 @@ export class AccessService {
       founderUserId:principal.userId,managerRoleId:roleId,
       permissionKeys:["student.profile.edit","student.intake.create_center"],expectedRevision:0,
     });
+  }
+
+  /** PAP-2065: only the reviewed five-key Staging policy, CAS from revision one. */
+  async expandFounderManagerOperationalPolicy(context: RequestContext, principal: AccessPrincipal, expectedRevision: number) {
+    if (context.environment !== "staging" || principal.externalProvider === "support") {
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Staging authenticated Founder required",category:"forbidden",httpStatus:403});
+    }
+    await this.authorizeFounderHo(principal);
+    return expandFounderManagerBinding(this.db,context,principal,expectedRevision);
   }
 
   async revokeFounderManagerStudentPolicy(context: RequestContext, principal: AccessPrincipal, expectedRevision: number) {

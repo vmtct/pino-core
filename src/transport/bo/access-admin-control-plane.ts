@@ -30,6 +30,15 @@ export async function dispatchBoAccessAdminControlPlane(
 
   await access.authorizeSurface(principal, "BO", {});
   const globalAdminResource = {};
+  // PAP-2065: fixed reviewed revision-2 expansion, no caller-selected role or keys.
+  if (request.method === "POST" && path === "access/founder-manager-policy/expand") {
+    await access.authorizeFounderHo(principal);
+    const body=objectBody(request.body);
+    if(Object.keys(body).length!==2||body.policy!=="PAP-2065-OPERATIONAL-V2"||body.expectedRevision!==1) {
+      invalid("Exact revision-two policy and revision one required");
+    }
+    return {status:200,body:{data:await access.expandFounderManagerOperationalPolicy(context,principal,1)}};
+  }
   // PAP-2025: fixed, reviewed Staging policy, never generic self-role assignment.
   if (request.method === "POST" && (path === "access/founder-manager-policy/admit" || path === "access/founder-manager-policy/revoke")) {
     await access.authorizeFounderHo(principal);
