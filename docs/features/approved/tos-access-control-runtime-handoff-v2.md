@@ -438,5 +438,11 @@ or domain-specific checks. Unknown, inactive or missing Centers deny. Ordinary M
 Activation must be separately admitted via a reviewed Staging-only control-plane operation with exact live
 canonical role identity, permission ceiling and current revision, atomic audit/readback and exact release evidence.
 No direct D1 role grant. No production activation. Existing real Founder G4 remains mandatory.
-The numbered schema migration and runtime hookup are separate implementation steps; the current candidate is
-not deployable on its own. No V1 general role-inheritance rule or generic self-assignment guard is removed.
+Implementation candidate uses additive migration 0185 and the central AccessRepository reader. An absent
+pre-policy schema adds no grants; partial schema fails closed. The private BO access-admin control plane
+accepts only the fixed reviewed initial Student policy marker and expected revision, no caller-selected
+identity, role or permission list. The Staging-only admission and revocation commands use canonical
+Founder checks and atomic audit. The initial ceiling is student.profile.edit and student.intake.create_center;
+broader operational coverage and re-admission after revocation are not implemented by this slice.
+Migration deployment alone does not activate the policy. Actual authenticated admission, readback and
+existing G4 acceptance are outstanding. No V1 general role-inheritance rule or generic self-assignment guard is removed.

@@ -40,6 +40,7 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
   it("does not infer admission from an existing GLOBAL assignment",async()=>{
     expect(await read()).toEqual([]);
     await expect(svc.authorize(founder,action,{centerId:centerA})).rejects.toMatchObject({httpStatus:403});
+    await db.prepare("DELETE FROM access_role_assignments WHERE id=?").bind(assignmentId).run();
   });
   it("reads only explicitly bound role and active Center scope",async()=>{
     const context={...ctx(),actor:{actorType:"user" as const,actorId:founder.userId,subject:founder.externalSubject}};
@@ -77,6 +78,22 @@ describe("PAP-2009 guarded D1 binding reader",()=>{
     try {expect(await read()).toEqual([]);} finally {
       await db.prepare("UPDATE access_founder_manager_bindings SET manager_role_id=? WHERE founder_user_id=?").bind(roleId,founder.userId).run();
     }
+  });
+  it("denies inactive role or Center and never expands to a newly added unadmitted permission",async()=>{
+    await db.prepare("UPDATE centers SET status='inactive' WHERE id=?").bind(centerB).run();
+    try {
+      expect((await read()).map(g=>g.scopeId)).toEqual([centerA]);
+      await expect(svc.authorize(founder,action,{centerId:centerB})).rejects.toMatchObject({httpStatus:403});
+    } finally {await db.prepare("UPDATE centers SET status='active' WHERE id=?").bind(centerB).run();}
+    await db.prepare("UPDATE access_roles SET status='archived',archived_at=? WHERE id=?").bind(now(),roleId).run();
+    try {expect(await read()).toEqual([]);}
+    finally {await db.prepare("UPDATE access_roles SET status='active',archived_at=NULL WHERE id=?").bind(roleId).run();}
+    await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='student.intake.create_center'").bind(roleId,now()).run();
+    try {
+      expect((await read()).every(g=>g.permissionKey===action)).toBe(true);
+      await expect(svc.authorize(founder,"student.intake.create_center",{centerId:centerA})).rejects.toMatchObject({httpStatus:403});
+      expect((await db.prepare("SELECT COUNT(*) n FROM access_role_assignments WHERE user_id=? AND role_id=?").bind(founder.userId,roleId).first<{n:number}>())?.n).toBe(0);
+    } finally {await db.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id IN (SELECT id FROM access_permissions WHERE permission_key='student.intake.create_center')").bind(roleId).run();}
   });
   it("includes newly active Centers without precomputed assignments",async()=>{
     await center(futureCenter);
