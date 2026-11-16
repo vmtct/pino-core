@@ -97,6 +97,8 @@ describe("PAP-806 immutable payroll adjustments",()=>{
   expect((await call(outsider,"GET",path(staffA)+"?centerId="+centerId)).status).toBe(403);
   expect((await call(reader,"GET",path(staffA)+"?centerId="+centerId)).status).toBe(200);
   expect((await call(reader,"POST",path(staffA),payload(1000),"reader-806")).status).toBe(403);
+  const nonFounder=await scopedUser(["team.bo.access","payroll.period.view","payroll.settlement.view","payroll.settlement.manage"]);
+  expect((await call(nonFounder,"POST",path(staffA),payload(1000),"nonfounder-806")).status).toBe(403);
   expect((await call(founder,"POST",path(staffA),payload(0),"zero-806")).status).toBe(400);
   expect((await call(founder,"POST",path(staffA),payload(1000,"No"),"short-806")).status).toBe(400);
   expect((await call(founder,"POST",path(staffA),payload(1000.1),"float-806")).status).toBe(400);
