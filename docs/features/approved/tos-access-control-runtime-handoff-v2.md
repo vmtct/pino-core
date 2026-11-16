@@ -446,3 +446,7 @@ Founder checks and atomic audit. The initial ceiling is student.profile.edit and
 broader operational coverage and re-admission after revocation are not implemented by this slice.
 Migration deployment alone does not activate the policy. Actual authenticated admission, readback and
 existing G4 acceptance are outstanding. No V1 general role-inheritance rule or generic self-assignment guard is removed.
+
+## PAP-2065 — Founder operational policy revision 2 (approved scope 2026-11-16)
+
+Founder approval PAP-2009 #32420 admits the exact Staging-only revision-2 scope: retain student.profile.edit and student.intake.create_center; add student.custom_attribute.manage, identity.parent_custom_attribute.manage and staff.registration.view. This is not generic role inheritance or a permission grant to an ordinary Manager. The existing canonical protected User and exact Manager role binding are retained; compare-and-swap active revision 1 with exact predecessor ceiling, current role/registry proof, five revision-2 rows and one atomic actor audit event; stale, revoked, changed role or non-Founder commands fail closed. Previous ceiling rows remain historical. No arbitrary keys/role in the private command, no PIN or Staff registration review expansion, no change to feature read/affiliation/CAS constraints or HO/Staff-self boundary. The previously fixed two-key ceiling remains effective until the authenticated Staging transition succeeds. No new migration or Production activation; actual integrated G4 proof remains required.
