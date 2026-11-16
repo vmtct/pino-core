@@ -5,6 +5,7 @@ import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/s
 import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
 import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-identity-command-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
+import { StaffRegistrationCenterPolicy } from "../../app/staff-registration-selected-center-policy";
 import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identity-provisioning";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
@@ -41,8 +42,19 @@ export async function dispatchStaffOnboardingTransport(
     if (typeof body.enabled !== "boolean") invalid("enabled must be boolean");
     return { status: 200, body: { data: await registration.setIntakeEnabled(context, principal, body.enabled) } };
   }
+  if (path === "workforce/staff-registration-eligible-roles") {
+    if(method!=="GET" || !request.resource?.centerId || Object.keys(request.resource).some(key=>key!=="centerId") || request.body!==undefined)
+      invalid("Explicit Staff registration Center is required");
+    return {status:200,body:{data:await new StaffRegistrationCenterPolicy(env.DB,access).listEligibleRoles(principal,request.resource.centerId)}};
+  }
   if (path === "workforce/staff-registration-requests") {
     if (method !== "GET") invalid("Staff registration review queue requires GET");
+    if (request.resource !== undefined) {
+      if (Object.keys(request.resource).some(key => key !== "centerId") || !request.resource.centerId || request.body !== undefined)
+        invalid("Explicit Staff registration Center resource is required");
+      const policy = new StaffRegistrationCenterPolicy(env.DB, access);
+      return { status: 200, body: { data: await policy.list(principal, request.resource.centerId) } };
+    }
     return { status: 200, body: { data: await registration.listPending(principal) } };
   }
   if (path === "workforce/staff-registration-upload-cleanup") {
@@ -58,13 +70,21 @@ export async function dispatchStaffOnboardingTransport(
     if (!idempotencyKey) invalid("Idempotency-Key is required");
     const requestId = parseCanonicalId<"workforce_staff_registration_request">(registrationReviewMatch[1]!);
     const body = object(request.body);
+    const scoped = request.resource === undefined ? undefined : (() => {
+      if (Object.keys(request.resource).some(key => key !== "centerId") || !request.resource.centerId)
+        invalid("Explicit Staff registration Center resource is required");
+      if (typeof body.expectedVersion !== "number" || !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 1)
+        invalid("Expected registration version is required");
+      return {centerId:parseId<"center">(request.resource.centerId),expectedVersion:body.expectedVersion};
+    })();
+    if (!scoped && body.expectedVersion !== undefined) invalid("Expected version requires explicit Center scope");
     if (registrationReviewMatch[2] === "approve") {
       if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
-      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, assignments: assignments(body.assignments), pinoriaIdentity: registrationPinoriaIdentity(body.pinoriaIdentity), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) }) } };
+      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, ...(scoped ? {centerReview:scoped} : {}), assignments: assignments(body.assignments), pinoriaIdentity: registrationPinoriaIdentity(body.pinoriaIdentity), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) }) } };
     }
     const reason = string(body.reason).trim();
     if (!reason) invalid("A rejection reason is required");
-    return { status: 200, body: { data: await registration.reject(context, principal, requestId, { idempotencyKey, reason }) } };
+    return { status: 200, body: { data: await registration.reject(context, principal, requestId, { idempotencyKey, reason, ...(scoped ? {centerReview:scoped} : {}) }) } };
   }
   if (path === "access/users" || path === "workforce/staff-records") {
     if (method !== "GET") invalid("Staff onboarding support reads require GET");

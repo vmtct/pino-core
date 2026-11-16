@@ -194,6 +194,10 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
 }
 
 export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
+  async listCenters(): Promise<Array<{id:string;displayName:string}>> {
+    return new StaffRegistrationService(this.env.DB).listPublicRegistrationCenters();
+  }
+
   async status(): Promise<StaffRegistrationIntakeState> {
     return new StaffRegistrationService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER).intakeState();
   }

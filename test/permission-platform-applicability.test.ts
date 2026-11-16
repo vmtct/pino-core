@@ -35,7 +35,10 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(180);
+    expect(catalog).toHaveLength(184); // PAP-2043: two native sidecar write keys, no mounted UI.
+    for (const key of ["staff.registration.view","staff.registration.review","student.custom_attribute.manage","identity.parent_custom_attribute.manage"]) {
+      expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:null});
+    }
     expect(catalog.find((p) => p.key === "identity.afterschool_pin.issue")?.applicablePlatforms).toEqual(["BO"]);
     expect(catalog.find((p) => p.key === "pinoria.tv.published.view")?.applicablePlatforms).toBeNull();
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.manage")?.applicablePlatforms).toEqual(["HO"]);
@@ -48,7 +51,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     // Keep UI applicability null until PAP-1847 consumer evidence is verified.
     // PAP-1844: Core intake is implemented, but the BO Team consumer has not shipped;
     // preserve null until verified runtime source/consumer evidence is available.
-    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "student.intake.create_center"]);
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "student.custom_attribute.manage", "student.intake.create_center"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
@@ -91,7 +94,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     });
     const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
     expect(classifiedNone?.applicablePlatforms).toEqual([]);
-    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "student.intake.create_center"]);
+    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "student.custom_attribute.manage", "student.intake.create_center"]);
     expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],

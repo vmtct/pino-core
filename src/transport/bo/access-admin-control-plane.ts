@@ -30,6 +30,21 @@ export async function dispatchBoAccessAdminControlPlane(
 
   await access.authorizeSurface(principal, "BO", {});
   const globalAdminResource = {};
+  // PAP-2025: fixed, reviewed Staging policy, never generic self-role assignment.
+  if (request.method === "POST" && (path === "access/founder-manager-policy/admit" || path === "access/founder-manager-policy/revoke")) {
+    await access.authorizeFounderHo(principal);
+    const body = objectBody(request.body);
+    const admit = path.endsWith("/admit");
+    const expectedPolicy = "PAP-2025-STUDENT-OPERATIONAL-V1";
+    if (Object.keys(body).length !== 2 || body.policy !== expectedPolicy ||
+        typeof body.expectedRevision !== "number" || !Number.isSafeInteger(body.expectedRevision)) {
+      invalid("Exact policy and expected revision required");
+    }
+    const data = admit
+      ? await access.admitFounderManagerStudentPolicy(context, principal, body.expectedRevision)
+      : await access.revokeFounderManagerStudentPolicy(context, principal, body.expectedRevision);
+    return {status:admit ? 201 : 200,body:{data}};
+  }
 
   if (request.method === "GET" && path === "access/roles") {
     return { status: 200, body: { data: await access.listRoles(principal, globalAdminResource) } };
