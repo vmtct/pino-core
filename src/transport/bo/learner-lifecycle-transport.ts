@@ -12,6 +12,7 @@ import {ParentUserService} from "../../modules/identity/application/parent-user-
 import {ParentDirectoryReadService} from "../../modules/identity/application/parent-directory-read-service";
 import {ParentDetailReadService} from "../../modules/identity/application/parent-detail-read-service";
 import {dispatchParentCenterMembershipTransport} from "./parent-center-membership-transport";
+import {dispatchCustomAttributeValueTransport} from "./custom-attribute-value-transport";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
 import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
@@ -45,6 +46,9 @@ import type {BoDispatchResult} from "./learner-delivery-control-plane";
 import {authorizeRunningClassEnrollmentRead,runningClassEnrollmentReadScope} from "./running-class-enrollment-auth";
 
 export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<BoDispatchResult|null>{
+  // PAP-1668: dispatch only exact native Student/Parent custom-value routes before generic body parsing.
+  const customValue=await dispatchCustomAttributeValueTransport(env,principal,request);
+  if(customValue)return customValue;
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 

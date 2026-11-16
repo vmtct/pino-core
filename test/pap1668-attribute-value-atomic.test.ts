@@ -13,6 +13,7 @@ import { prepareEntityValueMutation } from "../src/modules/custom-attributes/app
 import { loadEntityValueMutationSnapshot } from "../src/modules/custom-attributes/application/entity-value-snapshot";
 import type { EntityValueTarget } from "../src/modules/custom-attributes/application/entity-value-scope";
 import { dispatchCustomAttributeValueTransport } from "../src/transport/bo/custom-attribute-value-transport";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { EntityValueService } from "../src/modules/custom-attributes/application/entity-value-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -292,6 +293,22 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
   await expect(call("PATCH",path+"/"+f.definition,{centerId:f.other},command)).rejects.toMatchObject({httpStatus:403});
   expect((await state(f)).values).toHaveLength(0);expect((await state(f)).audits).toHaveLength(0);
  });
+ it("mounts the Student value route through the actual authenticated BO dispatcher",async()=>{
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]),viewer=await actor(f,read);
+  const path="students/"+f.student+"/custom-attributes",resource={centerId:f.center};
+  const call=(user:AccessPrincipal,method:string,p:string,body?:unknown,ctx=resource)=>
+   executeBoAccessAsPrincipal(env,{method,path:p,resource:ctx,...(body===undefined?{}:{body})},user);
+  expect(await call(viewer,"GET",path+"?limit=100")).toMatchObject({status:200,body:{data:{scopeCenterId:f.center,items:expect.arrayContaining([expect.objectContaining({definitionId:f.definition,writable:false,valueRevision:0})]) as unknown}}});
+  expect((await call(viewer,"PATCH",path+"/"+f.definition,command)).status).toBe(403);
+  expect(await call(editor,"PATCH",path+"/"+f.definition,command)).toMatchObject({status:200,body:{data:{revision:1,definitionRevision:1}}});
+  expect(await call(editor,"GET",path)).toMatchObject({status:200,body:{data:{items:expect.arrayContaining([expect.objectContaining({definitionId:f.definition,value:"A",valueRevision:1,writable:true})]) as unknown}}});
+  expect((await call(editor,"PATCH",path+"/"+f.definition,command)).status).toBe(409);
+  expect((await call(editor,"PATCH",path+"/"+f.definition,{...command,expectedValueRevision:1,value:"bad"})).status).toBe(422);
+  expect((await call(editor,"GET",path,undefined,{centerId:f.other})).status).toBe(403);
+  expect((await call(editor,"GET",path+"?centerId="+f.other)).status).toBe(400);
+  expect((await call(editor,"DELETE",path+"/"+f.definition)).status).toBe(404);
+  expect((await state(f)).audits).toHaveLength(1);
+ });
  it("requires Parent-specific native READ and WRITE while using the same service",async()=>{
   const f=await fixture(),parent=newId(),definition=newId();
   await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'QA Parent','ACTIVE',?,?,1)").bind(parent,at,at).run();
@@ -302,7 +319,10 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
   await expect(service.list(missing,t,{limit:100})).rejects.toMatchObject({httpStatus:403});
   await expect(service.mutate(missing,t,command)).rejects.toMatchObject({httpStatus:403});
   const editor=await actor(f,[...read,"identity.parent_directory.view","identity.parent_custom_attribute.manage"]);
-  expect(await service.mutate(editor,t,command)).toMatchObject({revision:1});
+  const path="identity/parents/"+parent+"/custom-attributes",resource={centerId:f.center};
+  expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource},missing)).status).toBe(403);
+  expect(await executeBoAccessAsPrincipal(env,{method:"GET",path,resource},editor)).toMatchObject({status:200,body:{data:{scopeCenterId:f.center,items:expect.arrayContaining([expect.objectContaining({definitionId:definition,writable:true})]) as unknown}}});
+  expect(await executeBoAccessAsPrincipal(env,{method:"PATCH",path:path+"/"+definition,resource,body:command},editor)).toMatchObject({status:200,body:{data:{revision:1}}});
   expect((await service.list(editor,t,{limit:100})).items.find(x=>x.definitionId===definition)).toMatchObject({value:"A",writable:true});
   await db.prepare("UPDATE parent_center_affiliations SET status='REVOKED',revoked_at=? WHERE parent_user_id=?").bind(new Date().toISOString(),parent).run();
   await expect(service.list(editor,t,{limit:100})).rejects.toMatchObject({httpStatus:404});
