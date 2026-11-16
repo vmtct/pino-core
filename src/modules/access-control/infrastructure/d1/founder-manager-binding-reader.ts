@@ -40,14 +40,14 @@ export async function readFounderManagerCenterGrants(
       AND ceiling.binding_revision=b.revision AND ceiling.manager_role_id=b.manager_role_id
     JOIN access_permissions p ON p.id=rp.permission_id
     CROSS JOIN centers c
-    WHERE b.founder_user_id=?1 AND b.status='active' AND c.status='active'
+    WHERE b.founder_user_id=? AND b.status='active' AND c.status='active'
       AND EXISTS (
         SELECT 1 FROM access_role_assignments f
         JOIN access_roles fr ON fr.id=f.role_id
         WHERE f.user_id=u.id AND f.role_id=boot.founder_role_id
           AND f.status='active' AND fr.status='active' AND fr.role_type='system'
           AND fr.role_key='founder' AND f.scope_type='GLOBAL' AND f.scope_id IS NULL
-          AND f.effective_from<=?2 AND f.effective_until IS NULL
+          AND f.effective_from<=? AND f.effective_until IS NULL
       )
     ORDER BY p.permission_key,c.id
   `).bind(userId,at).all<BindingRow>();
