@@ -9,6 +9,8 @@ import { PayrollPeriodService } from "./payroll-period-service";
 import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 import { PayrollSettlementService, type SettlementPreview } from "./payroll-settlement-service";
 
+import { payrollFinancialCapabilities } from "./payroll-financial-capabilities";
+
 type PeriodId = CanonicalId<"payroll_period">;
 type StaffId = CanonicalId<"staff_member">;
 type Guard = Pick<AccessService, "authorizeSurface" | "authorize" | "hasFounderCenterAuthority">;
@@ -29,6 +31,7 @@ export interface PeriodStaffPage {
  period: {id: PeriodId; name: string; startDate: string; endDate: string; status: "ACTIVE" | "ARCHIVED"};
  rows: PeriodStaffRow[]; totalStaffCount: number; staffWithWorkEvidenceCount:number; limit: number; offset: number; nextOffset: number | null;
  totalsScope: "FULL_PERIOD";
+ financialCapabilities: Awaited<ReturnType<typeof payrollFinancialCapabilities>>;
  pageTotals: PeriodAmountBuckets;
  periodTotals: PeriodAmountBuckets & {knownMinor: number; hasPending: boolean; hasUnavailable: boolean};
  // Live Draft and Pending are read-time estimates, not immutable financial snapshots.
@@ -113,7 +116,8 @@ export class PayrollPeriodRollupService {
    const row=await read(period);
    if(row){row.staff.staffName=current.staff.staffName;rows.push(row);}
   }
-  return {centerId,staffMemberId:staffId,anchorPeriodId:periodId,current,rows,offset,nextOffset:page.nextOffset};
+  return {centerId,staffMemberId:staffId,anchorPeriodId:periodId,current,rows,offset,nextOffset:page.nextOffset,
+   financialCapabilities:await payrollFinancialCapabilities(this.access,principal,centerId)};
  }
 
  async page(ctx: RequestContext, principal: AccessPrincipal, centerId: CenterId, periodId: PeriodId,
@@ -174,6 +178,7 @@ export class PayrollPeriodRollupService {
    status: period.status}, rows:rows.map(r=>({...r,staffName:staff.get(r.staffMemberId)??null})), totalStaffCount, staffWithWorkEvidenceCount, limit, offset,
    nextOffset: offset + limit < totalStaffCount ? offset + limit : null,
    totalsScope: "FULL_PERIOD", pageTotals,
+   financialCapabilities:await payrollFinancialCapabilities(this.access,principal,centerId),
    periodTotals: {...fullTotals, knownMinor: addSafe(addSafe(fullTotals.draftMinor, fullTotals.finalizedMinor),
     fullTotals.paidMinor), hasPending: fullTotals.pendingCount > 0,
     hasUnavailable: fullTotals.archivedUnavailableCount > 0},
