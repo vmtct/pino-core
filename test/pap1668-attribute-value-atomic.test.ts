@@ -9,6 +9,9 @@ import { prepareStudentValueMutation } from "../src/modules/custom-attributes/ap
 
 import { loadStudentValueMutationSnapshot } from "../src/modules/custom-attributes/application/student-value-snapshot";
 
+import { prepareEntityValueMutation } from "../src/modules/custom-attributes/application/entity-value-persistence";
+import { loadEntityValueMutationSnapshot } from "../src/modules/custom-attributes/application/entity-value-snapshot";
+import type { EntityValueTarget } from "../src/modules/custom-attributes/application/entity-value-scope";
 const db=env.DB;
 const at="2026-11-15T12:00:00.000Z";
 const snapshot={revision:1 as number,status:"ACTIVE",valueType:"select",required:true,options:["A","B"]} as const;
@@ -156,5 +159,51 @@ describe("PAP-1668 atomic sidecar D1 rehearsal (local only)",()=>{
   const before=await state(f);
   await expect(write(f,1,"B",eventId)).rejects.toThrow();
   expect(await state(f)).toEqual(before);
+ });
+});
+
+describe("PAP-1668 generic entity pilots (local D1 only, no ACL admission)",()=>{
+ async function parentFixture(direct=true){
+  const f=await fixture(),parent=newId(),definition=newId();
+  await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'QA Parent','ACTIVE',?,?,1)").bind(parent,at,at).run();
+  if(direct)await db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at,assigned_by_user_id) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?,NULL)").bind(parent,f.center,"qa",at).run();
+  else await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)").bind(newId(),f.student,parent,at,at,at).run();
+  await db.prepare("INSERT INTO attribute_definitions(id,display_name,attribute_key,entity_type,value_type,scope,center_id,status,required,visibility_json,options_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,'Parent','select','GLOBAL',NULL,'ACTIVE',1,?,?,1,?,?,?,?)").bind(definition,"QA Parent Attribute","qa_"+definition.replaceAll("-",""),'["BO"]','["A","B"]',at,at,f.actor,f.actor).run();
+  const target:EntityValueTarget={definitionId:definition,entityType:"Parent",entityId:parent,centerId:f.center,actorUserId:f.actor,surface:"BO",effectiveAt:at};
+  return {f,parent,target};
+ }
+ const mutate=async(t:EntityValueTarget,revision=0,value="A")=>{
+  const statements=prepareEntityValueMutation(db,{...t,newValueId:newId(),auditEventId:newId()},snapshot,revision===0?null:revision,{expectedDefinitionRevision:1,expectedValueRevision:revision,value});
+  return (await new D1AtomicWriter(db).commit(statements)).map(x=>x.meta.changes);
+ };
+ it("uses the shared engine for Parent direct membership and same CAS/audit",async()=>{
+  const {f,target}=await parentFixture();
+  expect(await loadEntityValueMutationSnapshot(db,target)).toEqual({definition:snapshot,storedRevision:null});
+  expect(await mutate(target)).toEqual([1,1]);
+  expect(await mutate(target,1,"B")).toEqual([1,1]);
+  expect(await mutate(target,1,"A")).toEqual([0,0]);
+  expect(await loadEntityValueMutationSnapshot(db,target)).toEqual({definition:snapshot,storedRevision:2});
+  expect(await loadEntityValueMutationSnapshot(db,{...target,centerId:f.other})).toBeNull();
+  expect(await mutate({...target,centerId:f.other})).toEqual([0,0]);
+  const row=await db.prepare("SELECT entity_type,entity_id,value_json,version FROM entity_attribute_values WHERE definition_id=?").bind(target.definitionId).first();
+  expect(row).toMatchObject({entity_type:"Parent",entity_id:target.entityId,value_json:'"B"',version:2});
+  const audits=await db.prepare("SELECT COUNT(*) AS n FROM attribute_audit_events WHERE definition_id=?").bind(target.definitionId).first();
+  expect(audits).toMatchObject({n:2});
+ });
+ it("rechecks live inherited membership at persistence and blocks wrong type",async()=>{
+  const {f,target,parent}=await parentFixture(false);
+  expect(await loadEntityValueMutationSnapshot(db,target)).not.toBeNull();
+  expect(await mutate({...target,entityType:"Student",entityId:f.student})).toEqual([0,0]);
+  await db.prepare("UPDATE guardian_relationships SET effective_until_exclusive=?,updated_at=?,version=version+1 WHERE parent_user_id=?").bind("2026-11-15T12:01:00.000Z",at,parent).run();
+  const later={...target,effectiveAt:"2026-11-15T12:02:00.000Z"};
+  expect(await loadEntityValueMutationSnapshot(db,later)).toBeNull();
+  expect(await mutate(later)).toEqual([0,0]);
+ });
+ it("fails closed for unmounted recognized adapters and surfaces",async()=>{
+  const {target}=await parentFixture();
+  for(const entityType of ["Staff","Center","Subscription","Mission"] as const)
+   await expect(loadEntityValueMutationSnapshot(db,{...target,entityType})).rejects.toThrow("ATTRIBUTE_VALUE_ADAPTER_UNAVAILABLE");
+  await expect(loadEntityValueMutationSnapshot(db,{...target,surface:"TOS"})).rejects.toThrow("ATTRIBUTE_VALUE_ADAPTER_UNAVAILABLE");
+  await expect(loadEntityValueMutationSnapshot(db,{...target,entityId:"invalid"})).rejects.toThrow("ATTRIBUTE_VALUE_TARGET_INVALID");
  });
 });
