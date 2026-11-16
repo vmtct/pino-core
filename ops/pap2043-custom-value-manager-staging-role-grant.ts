@@ -30,7 +30,7 @@ const db = createD1RestDatabase({ accountId: ACCOUNT_ID, databaseId: STAGING_D1,
 const access = new AccessService(db);
 const context = createRequestContext("staging");
 interface RoleRow { id: string; role_key: string; role_type: string; status: string; updated_at: string }
-interface AssignmentRow { user_id: string; user_status: string; status: string; scope_type: string; scope_id: string | null; effective_until: string | null; effective_from: string; center_status: string | null }
+interface AssignmentRow { user_id: string; staff_member_id: string|null; user_status: string; status: string; scope_type: string; scope_id: string | null; effective_until: string | null; effective_from: string; center_status: string | null }
 interface PermissionRow { permission_key: string }
 interface FounderRow { founder_user_id: string; normalized_email: string }
 const count = async (sql: string) => {
@@ -47,7 +47,7 @@ const readRole = async (key: string) => db.prepare(
   "SELECT id, role_key, role_type, status, updated_at FROM access_roles WHERE role_key=?"
 ).bind(key).first<RoleRow>();
 const readAssignments = async (roleId: string) => (await db.prepare(
-  `SELECT a.user_id,u.status AS user_status,a.status,a.scope_type,a.scope_id,a.effective_until,a.effective_from,c.status AS center_status
+  `SELECT a.user_id,u.staff_member_id,u.status AS user_status,a.status,a.scope_type,a.scope_id,a.effective_until,a.effective_from,c.status AS center_status
    FROM access_role_assignments a JOIN access_users u ON u.id=a.user_id
    LEFT JOIN centers c ON c.id=a.scope_id
    WHERE a.role_id=? ORDER BY a.id`
@@ -85,7 +85,7 @@ await access.authorize(founder, "access.role.edit", {});
 const beforeGrants = await count("SELECT COUNT(*) AS total FROM access_role_permissions");
 const beforeAssignments = await count("SELECT COUNT(*) AS total FROM access_role_assignments");
 const beforeAudits = await count("SELECT COUNT(*) AS total FROM audit_events WHERE action='ACCESS_ROLE_UPDATED'");
-const preflight: Array<{ key: string; role: RoleRow; userId: string; keys: string[] }> = [];
+const preflight: Array<{ key: string; role: RoleRow; userId: string; staffMemberId: AccessPrincipal["staffMemberId"]; keys: string[] }> = [];
 for (const roleKey of TARGETS) {
   const role = await readRole(roleKey);
   assert(role && role.status==="active" && role.role_type==="custom", `INVALID_TARGET_ROLE:${roleKey}`);
@@ -101,12 +101,13 @@ for (const roleKey of TARGETS) {
   assert(REQUIRED_READ_KEYS.every(p=>keys.includes(p)), "NATIVE_READ_PREREQUISITES_MISSING");
   assert(PERMISSIONS.every(p=>!keys.includes(p)), `ROLE_PERMISSION_ALREADY_PRESENT:${roleKey}`);
   assert(keys.length===new Set(keys).size, `ROLE_PERMISSION_DUPLICATE:${roleKey}`);
-  const actor:AccessPrincipal={userId:parseCanonicalId<"access_user">(assignments[0]!.user_id),staffMemberId:null,
+  const staffMemberId=assignments[0]!.staff_member_id===null?null:parseCanonicalId<"staff_member">(assignments[0]!.staff_member_id);
+  const actor:AccessPrincipal={userId:parseCanonicalId<"access_user">(assignments[0]!.user_id),staffMemberId,
     externalProvider:"local_password",externalSubject:"pap-2043-staging-qa-role-readback",email:"role-auth-readback@staging.invalid"};
   await access.validatePrincipal(actor);
   await access.authorizeSurface(actor,"BO",{centerId:parseCanonicalId<"center">(CENTER_ID)});
   for(const key of REQUIRED_READ_KEYS) await access.authorize(actor,key,{centerId:parseCanonicalId<"center">(CENTER_ID)});
-  preflight.push({key:roleKey,role,userId:assignments[0]!.user_id,keys});
+  preflight.push({key:roleKey,role,userId:assignments[0]!.user_id,staffMemberId,keys});
 }
 const foreignCenter = await db.prepare("SELECT id FROM centers WHERE status='active' AND id<>? ORDER BY id LIMIT 1").bind(CENTER_ID).first<{id:string}>();
 const negativeCenterId=foreignCenter?.id??"019d1000-0001-7000-8000-000000000001";
@@ -141,12 +142,12 @@ for (const item of preflight) {
     `ROLE_PERMISSION_SET_DRIFT:${item.key}`);
   const assignments = await readAssignments(item.role.id);
   assert(assignments.length===1 && assignments[0]!.scope_type==="CENTER" &&
-    assignments[0]!.scope_id===CENTER_ID && assignments[0]!.user_id===item.userId,
+    assignments[0]!.scope_id===CENTER_ID && assignments[0]!.user_id===item.userId && assignments[0]!.staff_member_id===item.staffMemberId,
     `ROLE_ASSIGNMENT_READBACK_DRIFT:${item.key}`);
   const subjectAudit = changedAuditRows.filter(a=>a.subject_id===item.role.id);
   assert(subjectAudit.length===1, `ROLE_EDIT_AUDIT_NOT_FOUND:${item.key}`);
   const target: AccessPrincipal = {
-    userId: parseCanonicalId<"access_user">(item.userId), staffMemberId:null,
+    userId: parseCanonicalId<"access_user">(item.userId), staffMemberId:item.staffMemberId,
     externalProvider:"local_password",externalSubject:"pap-2043-staging-access-readback",
     email:"role-auth-readback@staging.invalid",
   };

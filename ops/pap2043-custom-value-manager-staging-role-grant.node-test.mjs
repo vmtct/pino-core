@@ -56,3 +56,12 @@ test("requires native Student and Parent reads before role update and verifies e
  assert.ok(script.includes('definition.domain === (permission === "identity.parent_custom_attribute.manage" ? "identity" : "student")'));
  assert.doesNotMatch(script,/INSERT INTO access_role_assignments|UPDATE access_role_assignments|DELETE FROM access_role_assignments|ensurePermissionRegistry|founder_manager_role_bindings/i);
 });
+
+test("readback principal preserves canonical linked staff identity before and after grant",()=>{
+ assert.ok(script.includes("SELECT a.user_id,u.staff_member_id,u.status AS user_status"));
+ assert.ok(script.includes('parseCanonicalId<"staff_member">(assignments[0]!.staff_member_id)'));
+ assert.ok(script.includes('staffMemberId,keys'));
+ assert.ok(script.includes('staffMemberId:item.staffMemberId'));
+ assert.ok(script.includes('assignments[0]!.staff_member_id===item.staffMemberId'));
+ assert.doesNotMatch(script,/parseCanonicalId<"access_user">\(item.userId\), staffMemberId:null/);
+});
