@@ -12,6 +12,7 @@ import { loadStudentValueMutationSnapshot } from "../src/modules/custom-attribut
 import { prepareEntityValueMutation } from "../src/modules/custom-attributes/application/entity-value-persistence";
 import { loadEntityValueMutationSnapshot } from "../src/modules/custom-attributes/application/entity-value-snapshot";
 import type { EntityValueTarget } from "../src/modules/custom-attributes/application/entity-value-scope";
+import { dispatchCustomAttributeValueTransport } from "../src/transport/bo/custom-attribute-value-transport";
 import { EntityValueService } from "../src/modules/custom-attributes/application/entity-value-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -262,6 +263,34 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
   await expect(service.mutate(editor,{...t,surface:"TOS"},command)).rejects.toMatchObject({httpStatus:403});
   expect((await state(f)).values).toHaveLength(0);
   expect((await state(f)).audits).toHaveLength(0);
+ });
+ it("unmounted private BO transport admits only canonical native read and patch, maps safe CAS errors",async()=>{
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]),viewer=await actor(f,read);
+  const path="students/"+f.student+"/custom-attributes",resource={centerId:f.center};
+  const call=(user:AccessPrincipal,method:string,p:string,body?:unknown,ctx=resource)=>
+   dispatchCustomAttributeValueTransport(env,user,{method,path:p,resource:ctx,...(body===undefined?{}:{body})});
+  expect(await call(editor,"GET","students/"+f.student)).toBeNull();
+  expect(await call(viewer,"GET",path+"?limit=1")).toMatchObject({status:200,body:{data:{scopeCenterId:f.center,items:[{writable:false}]}}});
+  await expect(call(viewer,"PATCH",path+"/"+f.definition,command)).rejects.toMatchObject({httpStatus:403});
+  expect(await call(editor,"PATCH",path+"/"+f.definition,command)).toMatchObject({status:200,body:{data:{revision:1}}});
+  await expect(call(editor,"PATCH",path+"/"+f.definition,command)).rejects.toMatchObject({httpStatus:409,message:"ATTRIBUTE_VALUE_REVISION_CONFLICT"});
+  await expect(call(editor,"PATCH",path+"/"+f.definition,{...command,expectedValueRevision:1,value:"not-an-option"})).rejects.toMatchObject({httpStatus:422});
+  expect((await state(f)).audits).toHaveLength(1);
+ });
+ it("unmounted private BO transport rejects ambiguous Center, unsupported method, bad cursor and extra write fields",async()=>{
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]);
+  const path="students/"+f.student+"/custom-attributes";
+  const call=(method:string,p:string,resource?:{centerId:string},body?:unknown)=>
+   dispatchCustomAttributeValueTransport(env,editor,{method,path:p,...(resource?{resource}:{}),...(body===undefined?{}:{body})});
+  const scope={centerId:f.center};
+  for(const q of ["?centerId="+f.other,"?limit=2&limit=2","?afterDefinitionId=bad","?limit=101","?actorUserId="+f.actor])
+   await expect(call("GET",path+q,scope)).rejects.toMatchObject({httpStatus:400});
+  await expect(call("GET",path)).rejects.toMatchObject({httpStatus:400});
+  await expect(call("GET",path,scope,{unexpected:true})).rejects.toMatchObject({httpStatus:400});
+  await expect(call("PATCH",path+"/"+f.definition,scope,{...command,actorUserId:f.actor})).rejects.toMatchObject({httpStatus:400});
+  await expect(call("DELETE",path+"/"+f.definition,scope)).rejects.toMatchObject({httpStatus:404});
+  await expect(call("PATCH",path+"/"+f.definition,{centerId:f.other},command)).rejects.toMatchObject({httpStatus:403});
+  expect((await state(f)).values).toHaveLength(0);expect((await state(f)).audits).toHaveLength(0);
  });
  it("requires Parent-specific native READ and WRITE while using the same service",async()=>{
   const f=await fixture(),parent=newId(),definition=newId();
