@@ -67,12 +67,13 @@ export async function reconcileWindow(io,context){
 const ACCOUNT="952c3c8a236f8e4cbcf6ee10b86ad70c",DB="a1eb92f1-66b8-4f03-a01b-73dfec1480f4",WORKER="pino-core-staging";
 const base="https://api.cloudflare.com/client/v4/accounts/"+ACCOUNT;
 const worker="/workers/scripts/"+WORKER;
-function command(bin,args,opts={}){
- const r=spawnSync(bin,args,{encoding:"utf8",timeout:opts.timeout??90000,maxBuffer:8*1024*1024,env:opts.env??process.env});
- must(r.status===0,opts.code??"COMMAND_FAILED");
+function checked(r,code){
+ must(r.status===0,code);
  return r.stdout;
 }
-const gh=(path,...args)=>command("gh",["api",path,...args],{timeout:20000,code:"GITHUB_READ_FAILED"});
+const gh=(path,...args)=>checked(spawnSync("gh",["api",path,...args],{encoding:"utf8",timeout:20000,maxBuffer:8*1024*1024}),"GITHUB_READ_FAILED");
+const currentHead=()=>checked(spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8",timeout:20000}),"MAIN_READ_FAILED").trim();
+const wranglerVersion=(args,env)=>checked(spawnSync("npx",["--no-install","wrangler","versions",...args],{encoding:"utf8",timeout:90000,maxBuffer:8*1024*1024,env}),"VERSION_COMMAND_FAILED");
 async function cloud(path,{sql,workerRead=false}={}){
  const token=workerRead?process.env.CLOUDFLARE_API_TOKEN:process.env.CLOUDFLARE_D1_STAGING_READ_TOKEN;
  must(token,"MISSING_PROTECTED_TOKEN");
@@ -96,7 +97,7 @@ async function main(){
  const getIssue=()=>JSON.parse(gh("repos/vmtct/pino-core/issues/"+seed));
  const plan=parseWindowAuthority(getIssue(),hash,sourceSha);
  const verifyMain=()=>{
-  must(command("git",["rev-parse","HEAD"]).trim()===sourceSha&&JSON.parse(gh("repos/vmtct/pino-core/git/ref/heads/main")).object.sha===sourceSha,"MAIN_DRIFT");
+  must(currentHead()===sourceSha&&JSON.parse(gh("repos/vmtct/pino-core/git/ref/heads/main")).object.sha===sourceSha,"MAIN_DRIFT");
  };
  const jit=()=>{
   verifyMain();
@@ -112,9 +113,9 @@ async function main(){
  const cleanTag="pap2098-clean-"+sourceSha.slice(0,12)+"-"+runId;
  const upload=async(tag,admission)=>{
   jit();const file=join(e.RUNNER_TEMP,"pap2098-upload-"+tag+".ndjson");rmSync(file,{force:true});
-  const args=["--no-install","wrangler","versions","upload","--env","staging","--tag",tag,"--message","PAP-2098 staging source="+sourceSha+" run="+runId];
+  const args=["upload","--env","staging","--tag",tag,"--message","PAP-2098 staging source="+sourceSha+" run="+runId];
   if(admission)args.push("--var","PAP2098_STAGING_CUTOVER_ADMISSION:"+admission);
-  command("npx",args,{env:{...e,WRANGLER_OUTPUT_FILE_PATH:file},timeout:90000,code:"UPLOAD_FAILED"});
+  wranglerVersion(args,{...e,WRANGLER_OUTPUT_FILE_PATH:file});
   const records=readFileSync(file,"utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse).filter(v=>v.type==="version-upload");
   must(records.length===1&&uuid(records[0].version_id),"UPLOAD_RECEIPT");const id=records[0].version_id;
   await verifyVersion(id,tag,admission);
@@ -130,7 +131,7 @@ async function main(){
   must(await active()===expected,"DEPLOYMENT_DRIFT");
   const marker=phase==="abort"?"PAP-2098 aborted; predecessor sha="+plan.previousSourceSha+" run="+runId:
    phase==="disarm"?"staging sha="+sourceSha+" run="+runId:"PAP-2098 "+phase+" sha="+sourceSha+" run="+runId;
-  command("npx",["--no-install","wrangler","versions","deploy",id+"@100%","--env","staging","--message",marker,"-y"],{timeout:90000,code:"DEPLOY_FAILED"});
+  wranglerVersion(["deploy",id+"@100%","--env","staging","--message",marker,"-y"],e);
   must(await active()===id,"DEPLOY_READBACK");
  };
  jit();await migrationPreflight();
