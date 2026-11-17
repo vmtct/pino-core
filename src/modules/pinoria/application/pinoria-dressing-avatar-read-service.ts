@@ -23,7 +23,7 @@ const SQL = `WITH eligible AS (
 SELECT e.self_id,i.id item_id,i.display_name,i.revision,i.asset_key,i.asset_mime_type,i.asset_byte_size,i.asset_sha256
 FROM eligible e CROSS JOIN pinoria_items i
 WHERE (SELECT count(*) FROM eligible)=1 AND i.status='PUBLISHED'
- AND i.item_type IN ('WEARABLE','ACCESSORY')
+ AND i.item_type IN ('WEARABLE','ACCESSORY') AND i.check_in_item=1
  AND length(trim(i.display_name))>0 AND length(trim(i.asset_key))>0
  AND i.asset_mime_type IN ('image/png','image/webp') AND i.asset_byte_size BETWEEN 1 AND 10485760
  AND length(i.asset_sha256)=64 AND i.asset_sha256 NOT GLOB '*[^0-9a-f]*'
