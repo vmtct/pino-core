@@ -7,7 +7,7 @@ import {DailyPayrollService} from "./daily-payroll-service";
 import {PayrollAdjustmentService} from "./payroll-adjustment-service";
 import type {CanonicalId} from "../../../platform/ids/canonical-id";
 
-type Guard=Pick<AccessService,"authorize"|"authorizeSurface">;
+type Guard=Pick<AccessService,"authorize"|"authorizeSurface"|"hasFounderCenterAuthority">;
 type PeriodRow={id:string;name:string;start_date:string;end_date:string;status:"ACTIVE"|"ARCHIVED"};
 type SettlementRow={id:string;amount_minor:number;snapshot_json:string;finalized_at:string;
  payment_date:string|null;paid_at:string|null};

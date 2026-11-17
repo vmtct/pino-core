@@ -104,6 +104,10 @@ describe("PAP-805 BO period staff rollup page",()=>{
   expect((await call(reader,"GET",url("&offset=1.3"))).status).toBe(400);
   const empty=await call(reader,"GET",url());
   expect(empty.status).toBe(200);
+  expect(data<Page>(empty)).toHaveProperty("financialCapabilities",{centerId,canManageSettlement:false,canReviewExtraTime:false});
+  const founderPage=await call(founder,"GET",url());
+  expect(founderPage.status).toBe(200);
+  expect(data<Page>(founderPage)).toHaveProperty("financialCapabilities",{centerId,canManageSettlement:true,canReviewExtraTime:true});
   expect(data<Page>(empty)).toMatchObject({totalStaffCount:0,rows:[],totalsScope:"FULL_PERIOD",
    pageTotals:{draftMinor:0,finalizedMinor:0,paidMinor:0,pendingCount:0}});
  });
@@ -241,5 +245,25 @@ describe("PAP-805 period boundary and archived financial truth", () => {
    await call(reader,"GET",base()+"/staff-rollup?centerId="+centerId+"&limit=20"));
   expect(page.rows.find(x=>x.staffMemberId===assigned)).toMatchObject({hasTimekeepingEvidence:false});
   expect(page.rows.find(x=>x.staffMemberId===direct)).toMatchObject({hasTimekeepingEvidence:true});
+ });
+});
+
+describe("PAP-2012 selected staff income history",()=>{
+ it("returns the selected immutable paid snapshot and excludes other staff",async()=>{
+  const path=base()+"/staff/"+staffA+"/income-history?centerId="+centerId;
+  const res=await call(reader,"GET",path);
+  expect(res.status).toBe(200);
+  const p=data<{centerId:string;staffMemberId:string;anchorPeriodId:string;current:{staff:{staffMemberId:string;status:string;amountMinor:number;preview:SettlementPreview}};rows:Array<{staff:{staffMemberId:string}}> }>(res);
+  expect(p).toMatchObject({centerId,staffMemberId:staffA,anchorPeriodId:periodId,current:{staff:{staffMemberId:staffA,status:"PAID",amountMinor:75000}}});
+  expect(p.current.staff.preview.staffMemberId).toBe(staffA);
+  expect(p).toHaveProperty("financialCapabilities",{centerId,canManageSettlement:false,canReviewExtraTime:false});
+  const founderResponse=await call(founder,"GET",path);
+  expect(founderResponse.status).toBe(200);
+  expect(data<unknown>(founderResponse)).toHaveProperty("financialCapabilities",{centerId,canManageSettlement:true,canReviewExtraTime:true});
+  expect(p.rows.every(r=>r.staff.staffMemberId===staffA)).toBe(true);
+  expect((await call(outsider,"GET",path)).status).toBe(403);
+  expect((await call(reader,"GET",path+"&centerId="+centerId)).status).toBe(400);
+  expect((await call(reader,"GET",path+"&limit=11")).status).toBe(400);
+  expect((await call(reader,"GET",base()+"/staff/"+createCanonicalId<"staff_member">()+"/income-history?centerId="+centerId)).status).toBe(404);
  });
 });

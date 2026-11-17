@@ -48,7 +48,7 @@ export interface ExtraTimeReviewPage {data:BoExtraTimeReadRow[];total:number;nex
 const MAX_AMOUNT=1_000_000_000_000;
 export class BoExtraTimeReviewService {
   constructor(private readonly db:D1Database,
-    private readonly access:Pick<AccessService,"authorize"|"authorizeSurface">,
+    private readonly access:Pick<AccessService,"authorize"|"authorizeSurface"|"hasFounderCenterAuthority">,
     private readonly clock:()=>Date=()=>new Date()) {}
 
   async list(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
@@ -208,7 +208,11 @@ export class BoExtraTimeReviewService {
   private async authorize(principal:AccessPrincipal,centerId:CenterId,write:boolean){
     await this.access.authorizeSurface(principal,"BO",{centerId});
     await this.access.authorize(principal,"payroll.extra_time.review.view",{centerId});
-    if(write)await this.access.authorize(principal,"payroll.extra_time.review.manage",{centerId});
+    if(write){
+      await this.access.authorize(principal,"payroll.extra_time.review.manage",{centerId});
+      if(!(await this.access.hasFounderCenterAuthority(principal,centerId)))
+        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Payroll financial writes require an active Founder and Center",category:"forbidden",httpStatus:403});
+    }
   }
   private async auditRead(context:RequestContext,principal:AccessPrincipal,
     centerId:CenterId,count:number){

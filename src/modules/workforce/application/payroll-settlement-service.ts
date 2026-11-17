@@ -16,7 +16,7 @@ import { isCalendarDate } from "../domain/payroll-period";
 type StaffId = CanonicalId<"staff_member">;
 type PeriodId = CanonicalId<"payroll_period">;
 type SettlementId = CanonicalId<"payroll_staff_settlement">;
-type AccessGuard = Pick<AccessService,"authorizeSurface"|"authorize">;
+type AccessGuard = Pick<AccessService,"authorizeSurface"|"authorize"|"hasFounderCenterAuthority">;
 interface SettlementRow {
   id:string; period_id:string; center_id:string; staff_member_id:string;
   period_version:number; period_start_date:string; period_end_date:string;
@@ -143,7 +143,7 @@ export class PayrollSettlementService {
         overrideStale:entry.overrideStale,source:entry.source,base:entry.base,override:entry.override});
     }
     // Only undecided PAP-802 requests remain pending after PAP-803 approval/rejection.
-    // Fingerprint unresolved requests and require explicit acknowledgement; decided
+    // Fingerprint unresolved requests for preview; they cannot be acknowledged into a settlement. Decided
     // intervals are already captured in the immutable decision ledger above.
     const pending=await this.db.prepare(
       "SELECT work_date,count(*) pending_count FROM payroll_extra_time_requests"+
@@ -186,6 +186,8 @@ export class PayrollSettlementService {
     const current=await this.findByStaff(centerId,periodId,staffId);
     if(current)conflict("PAYROLL_SETTLEMENT_ALREADY_FINALIZED");
     const preview=await this.preview(context,principal,centerId,periodId,staffId);
+    if(preview.warnings.some(w=>w.startsWith("EXTRA_TIME_PENDING:")))
+      conflict("PAYROLL_SETTLEMENT_EXTRA_TIME_PENDING");
     if(preview.sourceFingerprint!==expectedFingerprint)conflict("PAYROLL_SETTLEMENT_SOURCE_CHANGED");
     if(JSON.stringify(preview.warnings)!==JSON.stringify(agreed))
       conflict("PAYROLL_SETTLEMENT_WARNINGS_UNACKNOWLEDGED");
@@ -302,7 +304,11 @@ export class PayrollSettlementService {
     const scope={centerId};
     await this.access.authorizeSurface(principal,"BO",scope);
     await this.access.authorize(principal,"payroll.settlement.view",scope);
-    if(level==="finalize")await this.access.authorize(principal,"payroll.settlement.manage",scope);
+    if(level==="finalize"){
+      await this.access.authorize(principal,"payroll.settlement.manage",scope);
+      if(!(await this.access.hasFounderCenterAuthority(principal,centerId)))
+        throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Payroll financial writes require an active Founder and Center",category:"forbidden",httpStatus:403});
+    }
     if(level==="pay")await this.access.authorize(principal,"payroll.settlement.mark_paid",scope);
     if(level!=="pay"){
       await this.access.authorize(principal,"payroll.daily.view",scope);
@@ -351,6 +357,7 @@ function conflict(message:string):never{
 }
 function writeFailure(cause:unknown):never{
   const text=String(cause);
+  if(text.includes("PAYROLL_SETTLEMENT_EXTRA_TIME_PENDING"))conflict("PAYROLL_SETTLEMENT_EXTRA_TIME_PENDING");
   if(text.includes("PAYROLL_")||text.includes("UNIQUE constraint failed")||
     text.includes("FOREIGN KEY constraint failed"))conflict("PAYROLL_SETTLEMENT_CONFLICT");
   if(text.includes("CHECK constraint failed"))invalid();
