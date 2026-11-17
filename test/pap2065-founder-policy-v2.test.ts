@@ -1,7 +1,7 @@
 // PAP-2065 / PLT-ACCESS. Synthetic local D1, exercising the real private BO dispatcher.
 import { env } from "cloudflare:test";
 import { describe,it,expect } from "vitest";
-import { createRequestContext } from "../src/app/request-context";
+import { createRequestContext, type RequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { createCanonicalId,parseCanonicalId } from "../src/platform/ids/canonical-id";
@@ -51,19 +51,25 @@ describe("PAP-2065 fixed authenticated Staging control plane",()=>{
     expect((await call(founder,"expand",revision2,"production")).status).toBe(403);
     expect((await call(founder,"expand",{...revision2,permissionKeys:["staff.registration.review"]})).status).toBe(400);
     expect((await call(founder,"expand",{...revision2,expectedRevision:0})).status).toBe(400);
+    // Separate future policy implementation is tested on synthetic D1 via the
+    // existing service. The live transport remains deferred even with all keys.
+    const revisionCtx:RequestContext={...createRequestContext("staging"),actor:{actorType:"user",actorId:founder.userId,subject:founder.externalSubject}};
+    const expand=()=>svc.expandFounderManagerOperationalPolicy(revisionCtx,founder,1);
+    expect((await call(founder,"expand",revision2)).status).toBe(403);
+    expect(await state()).toEqual({status:"active",revision:1});
     const missing=newKeys[0]!;
     await db.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id IN (SELECT id FROM access_permissions WHERE permission_key=?)").bind(roleId,missing).run();
-    expect((await call(founder,"expand",revision2)).status).toBe(409);
+    await expect(expand()).rejects.toMatchObject({httpStatus:409});
     expect(await state()).toEqual({status:"active",revision:1});
     await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key=?").bind(roleId,at,missing).run();
     await db.prepare("CREATE TRIGGER pap2065_audit_failure BEFORE INSERT ON audit_events WHEN NEW.action='ACCESS_FOUNDER_MANAGER_BINDING_EXPANDED' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END").run();
     try {
-      expect((await call(founder,"expand",revision2)).status).toBe(500);
+      await expect(expand()).rejects.toThrow();
       expect(await state()).toEqual({status:"active",revision:1});
       expect((await db.prepare("SELECT COUNT(*) n FROM access_founder_manager_binding_permissions WHERE founder_user_id=? AND binding_revision=2").bind(founder.userId).first<{n:number}>())?.n).toBe(0);
     } finally {await db.prepare("DROP TRIGGER pap2065_audit_failure").run();}
-    expect(await call(founder,"expand",revision2)).toMatchObject({status:200,body:{data:{status:"active",revision:2}}});
-    expect((await call(founder,"expand",revision2)).status).toBe(409);
+    expect(await expand()).toEqual({status:"active",revision:2});
+    await expect(expand()).rejects.toMatchObject({httpStatus:409});
     for(const key of [...newKeys,"student.profile.edit","student.intake.create_center"]) {
       await expect(svc.authorize(founder,key,{centerId})).resolves.toBeUndefined();
       await expect(svc.authorize(founder,key,{centerId:createCanonicalId<"center">()})).rejects.toMatchObject({httpStatus:403});
@@ -74,7 +80,7 @@ describe("PAP-2065 fixed authenticated Staging control plane",()=>{
     expect((await db.prepare("SELECT COUNT(*) n FROM access_founder_manager_binding_permissions WHERE founder_user_id=? AND binding_revision=2").bind(founder.userId).first<{n:number}>())?.n).toBe(4);
     expect((await call(founder,"revoke",{policy,expectedRevision:1})).status).toBe(409);
     expect(await call(founder,"revoke",{policy,expectedRevision:2})).toMatchObject({status:200,body:{data:{status:"revoked",revision:3}}});
-    expect((await call(founder,"expand",revision2)).status).toBe(409);
+    await expect(expand()).rejects.toMatchObject({httpStatus:409});
     for(const key of newKeys) await expect(svc.authorize(founder,key,{centerId})).rejects.toMatchObject({httpStatus:403});
   });
 });

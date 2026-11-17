@@ -43,7 +43,8 @@ export async function dispatchBoAccessAdminControlPlane(
     if(Object.keys(body).length!==2||body.policy!=="PAP-2065-OPERATIONAL-V2-PLT-ATTR-2090"||body.expectedRevision!==1) {
       invalid("Exact revision-two policy and revision one required");
     }
-    return {status:200,body:{data:await access.expandFounderManagerOperationalPolicy(context,principal,1)}};
+    // PAP-2065 revision 2 remains deferred. PAP-2098 cutover must not activate it.
+    throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Revision two requires separate reviewed admission",category:"forbidden",httpStatus:403});
   }
   // PAP-2025: fixed, reviewed Staging policy, never generic self-role assignment.
   if (request.method === "POST" && (path === "access/founder-manager-policy/admit" || path === "access/founder-manager-policy/revoke")) {

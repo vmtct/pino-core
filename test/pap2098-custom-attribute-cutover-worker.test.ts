@@ -80,5 +80,7 @@ it("actual local Worker D1: Founder-only exact digest, atomic rollback, readback
  await expect(svc.authorize(manager,shared,{centerId:createCanonicalId<"center">()})).rejects.toMatchObject({httpStatus:403});
  await expect(svc.authorize(founder,shared,{centerId:center})).rejects.toMatchObject({httpStatus:403});
  await expect(executeAdmittedCutoverCandidate(db,ctx(founder),founder,preview.digest,admission)).rejects.toThrow("IDENTITY_ALREADY_PRESENT_RECONCILE");
+ const deferred=await executeBoAccessAsPrincipal(activeEnv,{method:"POST",path:"access/founder-manager-policy/expand",body:{policy:"PAP-2065-OPERATIONAL-V2-PLT-ATTR-2090",expectedRevision:1}},founder);
+ expect(deferred.status).toBe(403);
  expect(await count("SELECT COUNT(*) n FROM access_founder_manager_binding_permissions WHERE binding_revision=2")).toBe(0);
 });
