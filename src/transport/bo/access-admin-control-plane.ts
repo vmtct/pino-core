@@ -1,3 +1,4 @@
+import { dispatchCustomAttributeCutover } from "./custom-attribute-cutover-control-plane";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
@@ -24,11 +25,14 @@ export async function dispatchBoAccessAdminControlPlane(
   access: AccessService,
   principal: AccessPrincipal,
   request: BoAccessRequest,
+  db?: D1Database,
 ): Promise<BoAccessAdminDispatchResult | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
   if (!path.startsWith("access/")) return null;
 
   await access.authorizeSurface(principal, "BO", {});
+  const cutover=await dispatchCustomAttributeCutover(db,context,access,principal,request,path);
+  if(cutover)return cutover;
   const globalAdminResource = {};
   // PAP-2065: fixed reviewed revision-2 expansion, no caller-selected role or keys.
   if (request.method === "POST" && path === "access/founder-manager-policy/expand") {

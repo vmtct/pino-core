@@ -1,3 +1,4 @@
+import { CUTOVER_POLICY, currentCutoverAdmission, requireReviewedCutoverAdmission } from "../src/modules/access-control/application/custom-attribute-cutover/admission";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -8,6 +9,7 @@ import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permis
 import { planCutover, SHARED_KEY } from "./pap2098-custom-attribute-cutover-plan";
 import { prepareCutoverCandidate } from "./pap2098-custom-attribute-cutover-batch";
 import { readCutoverSnapshot } from "./pap2098-custom-attribute-cutover-snapshot";
+import { digestCutoverPlan, executeAdmittedCutoverCandidate } from "./pap2098-custom-attribute-cutover-executor";
 const now="2026-11-17T01:40:00.000Z", past="2026-11-16T00:00:00.000Z";
 const old=["identity.parent_custom_attribute.manage","student.custom_attribute.manage"];
 const rev1=["student.intake.create_center","student.profile.edit"];
@@ -39,7 +41,7 @@ function fixture(){
  const count=(table)=>sql.prepare("SELECT COUNT(*) AS n FROM "+table).get().n;
  const batch=(stmts,fault=-1)=>{sql.exec("BEGIN");try{const result=stmts.map((s,i)=>{if(i===fault)throw Error("synthetic audit failure");return s.run()});sql.exec("COMMIT");return result}catch(e){sql.exec("ROLLBACK");throw e}};
  const state=()=>JSON.stringify(["access_permissions","access_roles","access_role_permissions","access_role_assignments","access_founder_manager_bindings","access_founder_manager_binding_permissions","access_permission_registry_revisions","audit_events"].map(t=>sql.prepare("SELECT * FROM "+t+" ORDER BY 1,2").all()));
- const prepare=()=>prepareCutoverCandidate(db,context,planCutover(PERMISSION_REGISTRY,snapshot,now),snapshot,now);
+ const prepare=()=>prepareCutoverCandidate(db,context,planCutover(PERMISSION_REGISTRY,snapshot,now),snapshot,now,{approvalReceipt:"PAP-2098#1",digest:"a".repeat(64)});
  return {sql,snapshot,context,count,batch,state,prepare,role,assignment};
 }
 test("single atomic candidate preserves historic identities and unrelated grant timestamps",async()=>{
@@ -65,7 +67,7 @@ test("late audit failure rolls back identity, role, registry receipt and first a
 });
 test("nonmatching context cannot build batch",async()=>{
  const f=fixture(),proposal=planCutover(PERMISSION_REGISTRY,f.snapshot,now);
- await assert.rejects(()=>prepareCutoverCandidate({}, {...f.context,environment:"production"},proposal,f.snapshot,now),/CONTEXT_NOT_ELIGIBLE/);
+ await assert.rejects(()=>prepareCutoverCandidate({}, {...f.context,environment:"production"},proposal,f.snapshot,now,{approvalReceipt:"PAP-2098#1",digest:"a".repeat(64)}),/CONTEXT_NOT_ELIGIBLE/);
 });
 
 test("atomic CAS rejects registry, Founder binding and predecessor metadata drift",async()=>{
@@ -97,4 +99,30 @@ test("single read-only DB snapshot matches admitted synthetic plan and detects a
  f.sql.prepare("UPDATE access_role_assignments SET status='removed' WHERE id=?").run(f.assignment);
  const drifted=await readCutoverSnapshot(db,"staging");
  assert.throws(()=>planCutover(PERMISSION_REGISTRY,drifted,now),/ASSIGNMENT_DRIFT/);
+});
+
+test("executor digest stable for readback and changes with actual cohort drift",async()=>{
+ const f=fixture(),p=planCutover(PERMISSION_REGISTRY,f.snapshot,now);
+ assert.match(await digestCutoverPlan(p),/^[a-f0-9]{64}$/);
+ const altered=structuredClone(f.snapshot);altered.assignments[0].userId=createCanonicalId();
+ assert.notEqual(await digestCutoverPlan(p),await digestCutoverPlan(planCutover(PERMISSION_REGISTRY,altered,now)));
+});
+test("executor rejects nonstaging, support, mismatched actor and malformed digest before DB access",async()=>{
+ const f=fixture(),db={prepare(){throw Error("unexpected database access")}};
+ const principal={userId:f.context.actor.actorId,staffMemberId:null,externalProvider:"local_password",externalSubject:f.context.actor.subject,email:"synthetic@example.invalid"};
+ const digest="a".repeat(64);
+ for(const [context,actor] of [[{...f.context,environment:"production"},principal],[f.context,{...principal,externalProvider:"support"}],[f.context,{...principal,externalSubject:"different"}]]){
+   await assert.rejects(()=>executeAdmittedCutoverCandidate(db,context,actor,digest,null),/CONTEXT_NOT_ELIGIBLE/);
+ }
+ await assert.rejects(()=>executeAdmittedCutoverCandidate(db,f.context,principal,"bad",null),/EXACT_ADMITTED_DIGEST_REQUIRED/);
+});
+
+test("server admission remains closed by default; exact actor, digest, receipt and bounded expiry required",()=>{
+ const f=fixture(),principal={userId:f.context.actor.actorId,staffMemberId:null,externalProvider:"local_password",externalSubject:f.context.actor.subject,email:"synthetic@example.invalid"};
+ const digest="a".repeat(64),admission={policy:CUTOVER_POLICY,digest,founderUserId:principal.userId,approvalReceipt:"PAP-2098#1",approvedAt:now,expiresAt:"2026-11-17T01:55:00.000Z"};
+ assert.equal(currentCutoverAdmission(),null);
+ assert.equal(requireReviewedCutoverAdmission(f.context,principal,digest,admission,now),admission);
+ for(const current of [null,{...admission,digest:"b".repeat(64)},{...admission,founderUserId:"different"},{...admission,approvalReceipt:"caller"},{...admission,expiresAt:"2026-11-17T01:40:00.000Z"},{...admission,expiresAt:"2026-11-17T02:00:00.000Z"}]){
+   assert.throws(()=>requireReviewedCutoverAdmission(f.context,principal,digest,current,now),/admission required/);
+ }
 });
