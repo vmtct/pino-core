@@ -1,6 +1,7 @@
 import { dispatchCustomAttributeCutover } from "./custom-attribute-cutover-control-plane";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
+import type { CutoverBinding } from "../../modules/access-control/application/custom-attribute-cutover/admission";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -26,12 +27,13 @@ export async function dispatchBoAccessAdminControlPlane(
   principal: AccessPrincipal,
   request: BoAccessRequest,
   db?: D1Database,
+  bindings?: CutoverBinding,
 ): Promise<BoAccessAdminDispatchResult | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
   if (!path.startsWith("access/")) return null;
 
   await access.authorizeSurface(principal, "BO", {});
-  const cutover=await dispatchCustomAttributeCutover(db,context,access,principal,request,path);
+  const cutover=await dispatchCustomAttributeCutover(db,context,access,principal,request,path,bindings);
   if(cutover)return cutover;
   const globalAdminResource = {};
   // PAP-2065: fixed reviewed revision-2 expansion, no caller-selected role or keys.

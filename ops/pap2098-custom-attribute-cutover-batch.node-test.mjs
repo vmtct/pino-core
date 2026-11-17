@@ -126,3 +126,13 @@ test("server admission remains closed by default; exact actor, digest, receipt a
    assert.throws(()=>requireReviewedCutoverAdmission(f.context,principal,digest,current,now),/admission required/);
  }
 });
+
+test("versioned activation binding is server-only and exact-tag fail closed",()=>{
+ const sourceSha="a".repeat(40),versionTag="pap2098-cutover-"+sourceSha.slice(0,12)+"-1";
+ const admission={policy:CUTOVER_POLICY,digest:"b".repeat(64),founderUserId:"synthetic",approvalReceipt:"PAP-2098#1",approvedAt:now,expiresAt:"2026-11-17T01:55:00.000Z",sourceSha,versionTag};
+ const env={APP_ENV:"staging",CF_VERSION_METADATA:{id:"synthetic-version",tag:versionTag},PAP2098_STAGING_CUTOVER_ADMISSION:JSON.stringify(admission)};
+ assert.equal(currentCutoverAdmission(env)?.digest,admission.digest);
+ for(const denied of [{...env,APP_ENV:"production"},{...env,CF_VERSION_METADATA:{id:"synthetic-version",tag:"different"}},{...env,CF_VERSION_METADATA:{tag:versionTag}},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:undefined},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:"broken"},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:JSON.stringify({...admission,extra:true})},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:JSON.stringify({...admission,sourceSha:"c".repeat(40)})}]){
+   assert.equal(currentCutoverAdmission(denied),null);
+ }
+});

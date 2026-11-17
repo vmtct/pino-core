@@ -63,7 +63,17 @@ it("actual local Worker D1: Founder-only exact digest, atomic rollback, readback
   expect((await previewCutover(db,ctx(founder),founder)).digest).toBe(preview.digest);
   expect(await count("SELECT COUNT(*) n FROM audit_events")).toBe(auditBefore);
  }finally{await db.prepare("DROP TRIGGER pap2098_test_audit_fail").run();}
- const result=await executeAdmittedCutoverCandidate(db,ctx(founder),founder,preview.digest,admission);
+ const sourceSha="a".repeat(40),versionTag="pap2098-cutover-"+sourceSha.slice(0,12)+"-1";
+ const activeEnv={...env,APP_ENV:"staging" as const,CF_VERSION_METADATA:{id:"synthetic-version",timestamp:new Date().toISOString(),tag:versionTag},PAP2098_STAGING_CUTOVER_ADMISSION:JSON.stringify({...admission,sourceSha,versionTag})};
+ const execute=(principal:AccessPrincipal,override:Partial<typeof activeEnv>={},body:unknown=exact)=>executeBoAccessAsPrincipal({...activeEnv,...override},{method:"POST",path:"access/custom-attribute-cutover/execute",body},principal);
+ expect((await execute(manager)).status).toBe(403);
+ expect((await execute(founder,{CF_VERSION_METADATA:{id:"synthetic-version",timestamp:new Date().toISOString(),tag:"wrong"}})).status).toBe(403);
+ expect((await execute(founder,{}, {...exact,digest:"0".repeat(64)})).status).toBe(403);
+ expect((await execute(founder,{PAP2098_STAGING_CUTOVER_ADMISSION:JSON.stringify({...admission,sourceSha,versionTag,approvedAt:new Date(Date.now()-120000).toISOString(),expiresAt:new Date(Date.now()-60000).toISOString()})})).status).toBe(403);
+ expect(await count("SELECT COUNT(*) n FROM audit_events")).toBe(auditBefore);
+ const response=await execute(founder);
+ expect(response.status).toBe(200);
+ const result=(response.body as {data:unknown}).data;
  expect(result).toMatchObject({outcome:"PASS",founderRevision:1,roleId:role,digest:preview.digest,approvalReceipt:admission.approvalReceipt});
  expect(await count("SELECT COUNT(*) n FROM audit_events")).toBe(Number(auditBefore)+2);
  await expect(svc.authorize(manager,shared,{centerId:center})).resolves.toBeUndefined();
