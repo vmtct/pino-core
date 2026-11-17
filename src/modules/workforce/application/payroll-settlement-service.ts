@@ -8,7 +8,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
-import { observedAll, observedFirst, type PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
+import { observedAll, observedFirst, PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { DailyPayrollService, type DailyPayrollRow } from "./daily-payroll-service";
 import { PayrollPeriodService } from "./payroll-period-service";
 import { PayrollAdjustmentService, type PayrollAdjustment } from "./payroll-adjustment-service";
@@ -182,7 +182,9 @@ export class PayrollSettlementService {
     }
     const current=await this.findByStaff(centerId,periodId,staffId);
     if(current)conflict("PAYROLL_SETTLEMENT_ALREADY_FINALIZED");
-    const preview=await this.preview(context,principal,centerId,periodId,staffId);
+    // Capture the exact source rows used to compute the confirmed snapshot.
+    const readSet=new PayrollSourceReadSet();
+    const preview=await this.preview(context,principal,centerId,periodId,staffId,readSet);
     if(preview.warnings.some(w=>w.startsWith("EXTRA_TIME_PENDING:")))
       conflict("PAYROLL_SETTLEMENT_EXTRA_TIME_PENDING");
     if(preview.sourceFingerprint!==expectedFingerprint)conflict("PAYROLL_SETTLEMENT_SOURCE_CHANGED");
@@ -195,6 +197,8 @@ export class PayrollSettlementService {
       {type:"user",id:principal.userId},now);
     try {
       await new D1AtomicWriter(this.db).commit([
+        // Revalidate every captured source in the same atomic batch, before any settlement write.
+        ...readSet.assertions(this.db),
         this.db.prepare("INSERT INTO payroll_staff_settlements("+
           "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
           "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
@@ -219,6 +223,9 @@ export class PayrollSettlementService {
       if(after&&after.period_id===periodId&&after.staff_member_id===staffId&&
          after.source_fingerprint===expectedFingerprint&&
          after.acknowledged_warnings_json===JSON.stringify(agreed))return project(after);
+      // The source assertions deliberately fail closed on a mismatched multiset.
+      // Malformed source JSON is also a conflict, never permission to retry a stale snapshot.
+      if(/malformed JSON/i.test(String(cause)))conflict("PAYROLL_SETTLEMENT_SOURCE_CHANGED");
       writeFailure(cause);
     }
     return this.get(principal,centerId,id);

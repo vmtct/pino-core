@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { D1AtomicWriter } from "../src/platform/persistence/atomic-writer";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -256,6 +257,43 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
       .bind(event!.id).run()).rejects.toThrow(/PAYROLL_PAYMENT_IMMUTABLE/);
   });
 
+
+
+  it("PAP-1956 finalize rejects a source change between preview and atomic commit",async()=>{
+    const worker=await createStaff("Synthetic finalize race fixture");
+    await recordWork(worker,true);
+    const service=new PayrollSettlementService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const center=parseCanonicalId<"center">(centerId);
+    const period=parseCanonicalId<"payroll_period">(periodId);
+    const preview=await service.preview(context,founder,center,period,worker);
+    const count=async(table:string,where:string,key:string)=>
+      (await db.prepare("SELECT count(*) n FROM "+table+" WHERE "+where+"=?").bind(key).first<{n:number}>())?.n;
+    const audits=await count("audit_events","action","PAYROLL_STAFF_FINALIZED");
+    const commit=new D1AtomicWriter(db).commit.bind(new D1AtomicWriter(db));
+    let injected=false;
+    const spy=vi.spyOn(D1AtomicWriter.prototype,"commit").mockImplementationOnce(async (statements)=>{
+      await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+        "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
+        "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
+        " VALUES(?,?,?,30000,'VND',NULL,1,?,?,?,?,?)")
+        .bind(createCanonicalId<"staff_compensation">(),worker,day,
+          createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+      injected=true;
+      return commit(statements);
+    });
+    try{
+      await expect(service.finalize(context,founder,center,period,worker,preview.sourceFingerprint,preview.warnings,
+        "pap1956-source-race-local")).rejects.toThrow(/PAYROLL_SETTLEMENT_SOURCE_CHANGED/);
+      expect(injected).toBe(true);
+    }finally{spy.mockRestore();}
+    expect(await count("payroll_staff_settlements","staff_member_id",worker)).toBe(0);
+    expect(await count("payroll_daily_edit_locks","staff_member_id",worker)).toBe(0);
+    expect(await count("audit_events","action","PAYROLL_STAFF_FINALIZED")).toBe(audits);
+    const fresh=await service.preview(context,founder,center,period,worker);
+    expect(fresh.amountMinor).toBe(90_000);
+    expect(fresh.sourceFingerprint).not.toBe(preview.sourceFingerprint);
+  });
 
   it("PAP-1956 observed range preserves current and stale daily overrides",async()=>{
     const worker=await createStaff("Observed override local fixture");
