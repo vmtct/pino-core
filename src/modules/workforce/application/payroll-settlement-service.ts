@@ -11,7 +11,7 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { observedAll, observedFirst, PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { DailyPayrollService, type DailyPayrollRow } from "./daily-payroll-service";
 import { PayrollPeriodService } from "./payroll-period-service";
-import { PayrollAdjustmentService, type PayrollAdjustment } from "./payroll-adjustment-service";
+import { readBoAdjustmentLedger, type PayrollAdjustment } from "./payroll-adjustment-ledger";
 import { isCalendarDate } from "../domain/payroll-period";
 
 type StaffId = CanonicalId<"staff_member">;
@@ -74,6 +74,16 @@ export class PayrollSettlementService {
 
   async preview(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
     periodId:PeriodId,staffId:StaffId,readSet?:PayrollSourceReadSet):Promise<SettlementPreview>{
+    return this.projectPreview(context,principal,centerId,periodId,staffId,readSet);
+  }
+  async validateAdjustmentProjection(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
+    periodId:PeriodId,staffId:StaffId,delta:number,readSet:PayrollSourceReadSet):Promise<void>{
+    await this.authorize(principal,centerId,"finalize");
+    if(!Number.isSafeInteger(delta)||delta===0||Math.abs(delta)>MAX_AMOUNT)invalid();
+    await this.projectPreview(context,principal,centerId,periodId,staffId,readSet,delta);
+  }
+  private async projectPreview(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
+    periodId:PeriodId,staffId:StaffId,readSet?:PayrollSourceReadSet,adjustmentDelta?:number):Promise<SettlementPreview>{
     await this.authorize(principal,centerId,"read");
     const period=await new PayrollPeriodService(this.db,this.access,this.clock,readSet).get(principal,centerId,periodId);
     if(period.status!=="ACTIVE") conflict("PAYROLL_SETTLEMENT_PERIOD_INACTIVE");
@@ -89,8 +99,7 @@ export class PayrollSettlementService {
       ") ORDER BY work_date ASC",columns:["work_date"]},[centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate]);
-    const adjustmentLedger=await new PayrollAdjustmentService(this.db,this.access,this.clock,readSet)
-      .list(principal,centerId,periodId,staffId);
+    const adjustmentLedger=await readBoAdjustmentLedger(this.db,this.access,principal,centerId,periodId,staffId,readSet);
     // PAP-803 decisions are immutable and distinct from base daily payroll.
     // Include rejected decisions in the fingerprint, but not payable totals.
     const decisions=await observedAll<{
@@ -119,7 +128,7 @@ export class PayrollSettlementService {
       if(!Number.isSafeInteger(extraTimeMinor)||extraTimeMinor>MAX_AMOUNT)
         conflict("PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW");
     }
-    if(!sources.results.length&&!adjustmentLedger.adjustments.length&&!extraTimeDecisions.length)
+    if(adjustmentDelta===undefined&&!sources.results.length&&!adjustmentLedger.adjustments.length&&!extraTimeDecisions.length)
       conflict("PAYROLL_SETTLEMENT_NO_SOURCE");
     const daily=new DailyPayrollService(this.db,this.access,this.clock,readSet);
     const days:SettlementDay[]=[],warnings:string[]=[];
@@ -153,8 +162,9 @@ export class PayrollSettlementService {
     for(const request of pending.results)
       warnings.push("EXTRA_TIME_PENDING:"+request.work_date+":"+request.pending_count);
     const amountMinor=total+adjustmentLedger.totalMinor+extraTimeMinor;
-    if(!Number.isSafeInteger(amountMinor)||amountMinor<0||amountMinor>MAX_AMOUNT)
-      conflict("PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW");
+    const projected=amountMinor+(adjustmentDelta??0);
+    if(!Number.isSafeInteger(amountMinor)||!Number.isSafeInteger(projected)||projected<0||projected>MAX_AMOUNT)
+      conflict(adjustmentDelta===undefined?"PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW":"PAYROLL_ADJUSTMENT_PROJECTED_TOTAL_INVALID");
     const core={centerId,periodId,periodVersion:period.version,periodStartDate:period.startDate,
       periodEndDate:period.endDate,staffMemberId:staffId,days,
       adjustments:adjustmentLedger.adjustments,adjustmentsMinor:adjustmentLedger.totalMinor,

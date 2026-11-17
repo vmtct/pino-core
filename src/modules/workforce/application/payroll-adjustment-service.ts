@@ -7,32 +7,21 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
-import { observedAll, type PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
+import { PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
+import { readBoAdjustmentLedger, projectAdjustment as project, type AdjustmentRow as Row, type PayrollAdjustment } from "./payroll-adjustment-ledger";
+import { PayrollSettlementService } from "./payroll-settlement-service";
+export type { PayrollAdjustment } from "./payroll-adjustment-ledger";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 
 type StaffId=CanonicalId<"staff_member">;
 type PeriodId=CanonicalId<"payroll_period">;
 type AdjustmentId=CanonicalId<"payroll_adjustment">;
-interface Row {id:string;period_id:string;center_id:string;staff_member_id:string;amount_minor:number;
- reason:string;category:string|null;reverses_adjustment_id:string|null;idempotency_key:string;
- created_by_user_id:string;created_at:string;}
-export interface PayrollAdjustment {
- id:AdjustmentId;periodId:PeriodId;centerId:CenterId;staffMemberId:StaffId;
- amountMinor:number;reason:string;category:string|null;reversesAdjustmentId:string|null;
- createdByUserId:string;createdAt:string;
-}
 export class PayrollAdjustmentService {
  constructor(private readonly db:D1Database,
   private readonly access:Pick<AccessService,"authorizeSurface"|"authorize"|"hasFounderCenterAuthority">,
   private readonly clock:()=>Date=()=>new Date(),private readonly readSet?:PayrollSourceReadSet){}
  async list(principal:AccessPrincipal,centerId:CenterId,periodId:PeriodId,staffId:StaffId){
-  await this.guard(principal,centerId,false);
-  const rows=await observedAll<Row>(this.db,this.readSet,{sql:"SELECT * FROM payroll_period_staff_adjustments"+
-    " WHERE center_id=? AND period_id=? AND staff_member_id=? ORDER BY created_at,id",columns:["id","period_id","center_id","staff_member_id","amount_minor","reason","category","reverses_adjustment_id","idempotency_key","created_by_user_id","created_at"]},[centerId,periodId,staffId]);
-  const adjustments=rows.results.map(project);
-  const total=adjustments.reduce((sum,row)=>sum+row.amountMinor,0);
-  if(!Number.isSafeInteger(total))conflict("PAYROLL_ADJUSTMENT_OVERFLOW");
-  return {adjustments,totalMinor:total};
+  return readBoAdjustmentLedger(this.db,this.access,principal,centerId,periodId,staffId,this.readSet);
  }
  /** Read-only staff-self ledger. Staff identity is never caller-selected. */
  async listForOwnIncome(principal:AccessPrincipal,centerId:CenterId,periodId:PeriodId){
@@ -60,12 +49,15 @@ export class PayrollAdjustmentService {
   const normalized=reason.trim(),tag=category?.trim()??null;
   const replay=await this.byKey(centerId,idempotencyKey);
   if(replay)return same(replay,periodId,staffId,amountMinor,normalized,tag,reversesAdjustmentId);
+  const readSet=new PayrollSourceReadSet();
+  await new PayrollSettlementService(this.db,this.access,this.clock).validateAdjustmentProjection(context,principal,centerId,periodId,staffId,amountMinor,readSet);
   const id=createCanonicalId<"payroll_adjustment">(),now=this.clock().toISOString();
   const event=createAuditEvent(context,reversesAdjustmentId?"PAYROLL_ADJUSTMENT_REVERSED":"PAYROLL_ADJUSTMENT_ADDED",
    "payroll_adjustment",id,{centerId,periodId,staffMemberId:staffId,amountMinor,
     reversalOf:reversesAdjustmentId}, {type:"user",id:principal.userId},now);
   try {
    await new D1AtomicWriter(this.db).commit([
+    ...readSet.assertions(this.db),
     this.db.prepare("INSERT INTO payroll_period_staff_adjustments"+
       "(id,period_id,center_id,staff_member_id,amount_minor,reason,category,"+
       "reverses_adjustment_id,idempotency_key,created_by_user_id,created_at)"+
@@ -78,6 +70,7 @@ export class PayrollAdjustmentService {
    const after=await this.byKey(centerId,idempotencyKey);
    if(after)return same(after,periodId,staffId,amountMinor,normalized,tag,reversesAdjustmentId);
    const msg=String(cause);
+   if(/malformed JSON/i.test(msg))conflict("PAYROLL_ADJUSTMENT_SOURCE_CHANGED");
    if(msg.includes("PAYROLL_ADJUSTMENT")||msg.includes("UNIQUE constraint")||
       msg.includes("FOREIGN KEY"))conflict("PAYROLL_ADJUSTMENT_LOCKED_OR_CONFLICT");
    if(msg.includes("CHECK constraint"))invalid();
@@ -101,12 +94,6 @@ export class PayrollAdjustmentService {
         throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Payroll financial writes require an active Founder and Center",category:"forbidden",httpStatus:403});
     }
  }
-}
-function project(r:Row):PayrollAdjustment{
- return {id:r.id as AdjustmentId,periodId:r.period_id as PeriodId,centerId:r.center_id as CenterId,
-  staffMemberId:r.staff_member_id as StaffId,amountMinor:r.amount_minor,reason:r.reason,
-  category:r.category,reversesAdjustmentId:r.reverses_adjustment_id,
-  createdByUserId:r.created_by_user_id,createdAt:r.created_at};
 }
 function same(r:Row,period:PeriodId,staff:StaffId,amount:number,reason:string,
  category:string|null,reversal:AdjustmentId|null):PayrollAdjustment{

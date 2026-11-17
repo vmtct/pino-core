@@ -13,6 +13,7 @@ import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { StaffExtraTimeRequestService } from "../src/modules/workforce/application/staff-extra-time-service";
 import { PayrollSettlementService,type SettlementPreview,type Settlement } from "../src/modules/workforce/application/payroll-settlement-service";
 import { PayrollSourceReadSet } from "../src/modules/workforce/application/payroll-adjustment-source-read-set";
+import { PayrollAdjustmentService } from "../src/modules/workforce/application/payroll-adjustment-service";
 import { DailyPayrollService } from "../src/modules/workforce/application/daily-payroll-service";
 
 const db=env.DB;
@@ -293,6 +294,58 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     const fresh=await service.preview(context,founder,center,period,worker);
     expect(fresh.amountMinor).toBe(90_000);
     expect(fresh.sourceFingerprint).not.toBe(preview.sourceFingerprint);
+  });
+
+
+  it("PAP-1956 adjustment preserves empty-source creation, replay and projected bounds",async()=>{
+    const worker=await createStaff("Synthetic adjustment-only fixture");
+    const service=new PayrollAdjustmentService(db,new AccessService(db));
+    const settlement=new PayrollSettlementService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const center=parseCanonicalId<"center">(centerId);
+    const period=parseCanonicalId<"payroll_period">(periodId);
+    await expect(service.add(context,reader,center,period,worker,1000,"Fixture denied",null,"pap1956-adj-denied")).rejects.toMatchObject({httpStatus:403});
+    await expect(service.add(context,founder,center,period,worker,-1000,"Fixture negative",null,"pap1956-adj-negative")).rejects.toThrow(/PAYROLL_ADJUSTMENT_PROJECTED_TOTAL_INVALID/);
+    const first=await service.add(context,founder,center,period,worker,1000,"Fixture initial",null,"pap1956-adj-initial");
+    const replay=await service.add(context,founder,center,period,worker,1000,"Fixture initial",null,"pap1956-adj-initial");
+    expect(replay).toEqual(first);
+    await expect(service.add(context,founder,center,period,worker,2000,"Fixture initial",null,"pap1956-adj-initial")).rejects.toThrow(/PAYROLL_ADJUSTMENT_IDEMPOTENCY_MISMATCH/);
+    await expect(service.add(context,founder,center,period,worker,1_000_000_000_000,"Fixture overflow",null,"pap1956-adj-overflow")).rejects.toThrow(/PAYROLL_ADJUSTMENT_PROJECTED_TOTAL_INVALID/);
+    expect((await settlement.preview(context,founder,center,period,worker)).amountMinor).toBe(1000);
+    await service.add(context,founder,center,period,worker,-1000,"Fixture reversal",null,"pap1956-adj-reversal",first.id);
+    expect((await settlement.preview(context,founder,center,period,worker)).amountMinor).toBe(0);
+    expect((await service.list(founder,center,period,worker)).adjustments).toHaveLength(2);
+  });
+
+  it("PAP-1956 adjustment rejects a rate change before atomic commit",async()=>{
+    const worker=await createStaff("Synthetic adjustment race fixture");
+    await recordWork(worker,true);
+    const service=new PayrollAdjustmentService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const center=parseCanonicalId<"center">(centerId);
+    const period=parseCanonicalId<"payroll_period">(periodId);
+    const auditCount=async()=>(await db.prepare("SELECT count(*) n FROM audit_events WHERE action='PAYROLL_ADJUSTMENT_ADDED'").first<{n:number}>())?.n;
+    const audits=await auditCount();
+    const writer=new D1AtomicWriter(db);
+    const commit=writer.commit.bind(writer);
+    let injected=false;
+    const spy=vi.spyOn(D1AtomicWriter.prototype,"commit").mockImplementationOnce(async(statements)=>{
+      await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+        "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
+        "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
+        " VALUES(?,?,?,20000,'VND',NULL,1,?,?,?,?,?)")
+        .bind(createCanonicalId<"staff_compensation">(),worker,day,
+          createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+      injected=true;
+      return commit(statements);
+    });
+    try{
+      await expect(service.add(context,founder,center,period,worker,-70_000,"Fixture stale deduction",null,"pap1956-adj-race")).rejects.toThrow(/PAYROLL_ADJUSTMENT_SOURCE_CHANGED/);
+      expect(injected).toBe(true);
+    }finally{spy.mockRestore();}
+    expect((await service.list(founder,center,period,worker)).adjustments).toHaveLength(0);
+    expect(await auditCount()).toBe(audits);
+    await expect(service.add(context,founder,center,period,worker,-70_000,"Fixture stale deduction",null,"pap1956-adj-race")).rejects.toThrow(/PAYROLL_ADJUSTMENT_PROJECTED_TOTAL_INVALID/);
   });
 
   it("PAP-1956 observed range preserves current and stale daily overrides",async()=>{
