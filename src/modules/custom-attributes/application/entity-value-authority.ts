@@ -11,10 +11,9 @@ import type { EntityType, Surface } from "../domain/attribute-definition-contrac
 
 type Action="READ"|"WRITE";
 const nativeRead=["student.profile.view","membership.subscription.view"] as const;
-const sharedWrite="custom_attribute.manage" as const;
 const nativeAuthority={
- Student:{read:nativeRead},
- Parent:{read:[...nativeRead,"identity.parent_directory.view"]},
+ Student:{read:nativeRead,write:"student.custom_attribute.manage"},
+ Parent:{read:[...nativeRead,"identity.parent_directory.view"],write:"identity.parent_custom_attribute.manage"},
 } as const;
 
 function denied():never{
@@ -31,7 +30,7 @@ export async function authorizeEntityValueAction(
  if(!isCanonicalId(target.entityId)||!isCanonicalId(target.centerId))
   throw new DomainError({code:ErrorCode.InvalidInput,message:"Canonical entity and selected Center are required",category:"validation",httpStatus:400});
  const mapping=nativeAuthority[target.entityType as keyof typeof nativeAuthority];
- const keys=action==="WRITE"?[...mapping.read,sharedWrite]:mapping.read;
+ const keys=action==="WRITE"?[...mapping.read,mapping.write]:mapping.read;
  await access.validatePrincipal(principal);
  const resource={centerId:parseCanonicalId<"center">(target.centerId)};
  await access.authorizeSurface(principal,"BO",resource,null,at);

@@ -234,7 +234,7 @@ async function executeBoWithPrincipal(
     if(acquisition)return{status:acquisition.status,body:acquisition.body,requestId:context.requestId};
     const displayPlatform=await dispatchDisplayPlatformTransport(env,actorContext,access,principal,request);
     if(displayPlatform)return{status:displayPlatform.status,body:displayPlatform.body,requestId:context.requestId};
-    const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request,env.DB,env);
+    const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request);
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
     const pathDiary=await dispatchBoPathDiaryRead(env,actorContext,access,principal,request);
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};

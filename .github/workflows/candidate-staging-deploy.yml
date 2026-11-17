@@ -7,22 +7,10 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
-    inputs:
-      pap2098_issue:
-        description: "PAP-2098 only: separately approved Founder window issue"
-        required: false
-        type: string
-        default: ""
-      pap2098_issue_sha256:
-        description: "SHA256 of the immutable Founder window issue body"
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
   actions: read
-  issues: read
 
 # Serialized with any existing D1 staging migration admission jobs.
 concurrency:
@@ -66,8 +54,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
           TRIGGER_CI_RUN: ${{ github.event.workflow_run.id }}
-          PAP2098_ISSUE: ${{ inputs.pap2098_issue }}
-          PAP2098_ISSUE_SHA256: ${{ inputs.pap2098_issue_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -75,10 +61,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
           if [ "$EVENT" = workflow_dispatch ]; then
-            if [ -n "$PAP2098_ISSUE" ] || [ -n "$PAP2098_ISSUE_SHA256" ]; then
-              [[ "$PAP2098_ISSUE" =~ ^[0-9]+$ && "$PAP2098_ISSUE_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "HOLD: incomplete PAP-2098 authority"; exit 1; }
-              bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$PAP2098_ISSUE" "[GPT] PAP-2098 Staging custom attribute cutover" "$PAP2098_ISSUE_SHA256"
-            fi
             test "$ACTOR" = vmtct || { echo "HOLD: manual catch-up requires Founder"; exit 1; }
           fi
           ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
@@ -98,23 +80,6 @@ jobs:
           '
           npm run verify:migrations:portable
           node --test scripts/staging-cd-guard.node-test.mjs
-      - name: Fence ordinary CD across PAP-2098 permission transition
-        if: github.event_name != 'workflow_dispatch' || inputs.pap2098_issue == ''
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mode="$(npx tsx -e 'import {PERMISSION_REGISTRY} from "./src/modules/access-control/domain/permission-registry.ts"; console.log(PERMISSION_REGISTRY.some(p=>p.key==="custom_attribute.manage")?"APPLICABLE":"NOT_APPLICABLE")')"
-          case "$mode" in
-            NOT_APPLICABLE) exit 0 ;;
-            APPLICABLE) ;;
-            *) echo "PAP2098: registry applicability unknown"; exit 1 ;;
-          esac
-          test -n "$CLOUDFLARE_API_TOKEN"
-          npx wrangler d1 execute pino-core-staging --env staging --remote --json --command "SELECT (SELECT count(*) FROM access_permissions WHERE permission_key='custom_attribute.manage' AND domain='custom_attribute' AND access_kind='mutation' AND surface_applicability='BO' AND allowed_scopes_json='[\"CENTER\"]' AND contextual_policy IS NULL) AS shared_identity,(SELECT count(*) FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE p.permission_key IN ('identity.parent_custom_attribute.manage','student.custom_attribute.manage')) AS legacy_grants" > "$RUNNER_TEMP/pap2098-ordinary-release.json"
-          node --input-type=module -e 'import {readFileSync} from "node:fs"; import {ordinaryReleaseCompatible} from "./scripts/pap2098-release-window.mjs"; if(!ordinaryReleaseCompatible(JSON.parse(readFileSync(process.argv[1],"utf8")))) throw Error("PAP2098_CONTROLLED_WINDOW_REQUIRED");' "$RUNNER_TEMP/pap2098-ordinary-release.json"
       - name: Snapshot current active staging Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -133,7 +98,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
-          PAP2098_ISSUE: ${{ inputs.pap2098_issue }}
         shell: bash
         run: |
           set -euo pipefail
@@ -159,10 +123,6 @@ jobs:
               preMutationTimestamp:$point,bookmarkSha256:$bookmarkHash,productionMutation:false}' > staging-recovery.json
 
           pending="$(jq -r '.pending | length' migration-before.json)"
-          if [ -n "$PAP2098_ISSUE" ] && [ "$pending" -gt 0 ]; then
-            echo "PAP2098: pending migration; cutover not admitted" >&2
-            exit 1
-          fi
           if [ "$pending" -gt 0 ]; then
             npx wrangler d1 migrations apply pino-core-staging --env staging --remote
           fi
@@ -179,7 +139,6 @@ jobs:
             --arg after "$(jq -r '.ledgerHead' migration-after.json)" \
             '{kind:"CORE_STAGING_MIGRATION_PASS",sourceSha:$sha,runId:$run,startingHead:$before,terminalHead:$after,productionMutation:false}' > staging-migration-receipt.json
       - name: Deploy Core Staging and verify exact version
-        if: github.event_name != 'workflow_dispatch' || inputs.pap2098_issue == ''
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
@@ -225,23 +184,6 @@ jobs:
             --arg prev "$PREVIOUS_VERSION" --arg version "$deployed" \
             '{kind:"CORE_STAGING_CD_PASS",sourceSha:$sha,runId:$run,previousVersionId:$prev,
               activeVersionId:$version,trafficPercent:100,productionMutation:false}' > staging-release-receipt.json
-      - name: PAP-2098 one bounded authenticated Founder Staging transition
-        if: github.event_name == 'workflow_dispatch' && inputs.pap2098_issue != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_D1_STAGING_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
-          PAP2098_ISSUE: ${{ inputs.pap2098_issue }}
-          PAP2098_ISSUE_SHA256: ${{ inputs.pap2098_issue_sha256 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$CORE_SHA"
-          test "$GITHUB_ACTOR" = vmtct
-          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$PAP2098_ISSUE" "[GPT] PAP-2098 Staging custom attribute cutover" "$PAP2098_ISSUE_SHA256"
-          node --import tsx --test scripts/pap2098-release-controller.node-test.mjs scripts/pap2098-release-primary-observation.node-test.mjs scripts/pap2098-release-readback.node-test.mjs scripts/pap2098-release-window.node-test.mjs
-          node --import tsx scripts/pap2098-release-controller.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -250,7 +192,6 @@ jobs:
             staging-recovery.json
             staging-migration-receipt.json
             staging-release-receipt.json
-            ${{ runner.temp }}/pap2098-window-receipt.json
             migration-before.json
             migration-after.json
           if-no-files-found: ignore
