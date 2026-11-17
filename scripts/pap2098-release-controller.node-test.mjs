@@ -1,3 +1,5 @@
+import {readFileSync} from "node:fs";
+import {findCodexInvocationViolations,PROCESS_LAUNCH_POLICY} from "./lib/codex-audit-boundary.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
@@ -29,3 +31,17 @@ test("commit cleans same source, never predecessor",async()=>{const f=fixture({s
 test("abort after admission disarms, waits primary barrier, then rolls back",async()=>{const f=fixture({barrier:false});assert.equal(await reconcileWindow(f.io,f.c),"ABORTED_PRESTATE");assert.equal(f.active,previousVersionId);assert.deepEqual(f.calls,["disarm","verify-clean","deadline","verify-clean","abort"]);});
 test("unknown or changed state never rolls back",async()=>{for(const opts of [{state:"UNKNOWN"},{drift:true},{active:"other"},{active:previousVersionId}]){const f=fixture(opts);await assert.rejects(()=>reconcileWindow(f.io,f.c));assert.ok(!f.calls.includes("abort"));}});
 test("no admission abort remains bounded",async()=>{const f=fixture({attempted:false,active:cleanVersion,barrier:false});assert.equal(await reconcileWindow(f.io,f.c),"ABORTED_PRESTATE");assert.deepEqual(f.calls,["verify-clean","abort"]);});
+
+test("structural authority admits exact controller only",()=>{
+ const path="scripts/pap2098-release-controller.mjs";
+ const source=readFileSync(new URL("./pap2098-release-controller.mjs",import.meta.url),"utf8");
+ assert.deepEqual(PROCESS_LAUNCH_POLICY[path],{apis:["spawnSync"],executables:["git","gh","npx"]});
+ assert.deepEqual(findCodexInvocationViolations(path,source),[]);
+ assert.ok(findCodexInvocationViolations("scripts/unregistered-release-controller.mjs",source).length>0);
+ for(const extra of [
+ 'spawnSync("bash",["-c","true"]);',
+ 'spawnSync("codex",["exec"]);',
+ 'spawnSync(process.env.EXECUTABLE,[]);',
+ 'import {execFileSync} from "node:child_process"; execFileSync("git",[]);'
+ ])assert.ok(findCodexInvocationViolations(path,source+"\n"+extra).length>0,extra);
+});
