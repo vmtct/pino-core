@@ -1,3 +1,4 @@
+import {blocksLegacyWorldDefinitionWrite} from "./world-definition-boundary";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
@@ -17,6 +18,7 @@ type Permission=
 export async function dispatchPinoriaWorldTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const path=request.path.replace(/^\/+|\/+$/g,"");if(!path.startsWith("pinoria/worlds"))return null;
   requireLocalPasswordPrincipal(principal);
+  if(blocksLegacyWorldDefinitionWrite(path,request.method.toUpperCase()))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"World definition writes are restricted to Head Office",category:"forbidden",httpStatus:403});
   const method=request.method.toUpperCase(),body=objectBody(request.body),service=new PinoriaWorldService(env.DB);
 
   if(path==="pinoria/worlds/media"&&method==="POST"){
