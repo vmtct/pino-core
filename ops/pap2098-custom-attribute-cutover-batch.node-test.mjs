@@ -41,7 +41,7 @@ function fixture(){
  const count=(table)=>sql.prepare("SELECT COUNT(*) AS n FROM "+table).get().n;
  const batch=(stmts,fault=-1)=>{sql.exec("BEGIN");try{const result=stmts.map((s,i)=>{if(i===fault)throw Error("synthetic audit failure");return s.run()});sql.exec("COMMIT");return result}catch(e){sql.exec("ROLLBACK");throw e}};
  const state=()=>JSON.stringify(["access_permissions","access_roles","access_role_permissions","access_role_assignments","access_founder_manager_bindings","access_founder_manager_binding_permissions","access_permission_registry_revisions","audit_events"].map(t=>sql.prepare("SELECT * FROM "+t+" ORDER BY 1,2").all()));
- const prepare=()=>prepareCutoverCandidate(db,context,planCutover(PERMISSION_REGISTRY,snapshot,now),snapshot,now,{approvalReceipt:"PAP-2098#1",digest:"a".repeat(64)});
+ const prepare=(expiresAt=new Date(Date.now()+60000).toISOString())=>prepareCutoverCandidate(db,context,planCutover(PERMISSION_REGISTRY,snapshot,now),snapshot,now,{approvalReceipt:"PAP-2098#1",digest:"a".repeat(64),expiresAt});
  return {sql,snapshot,context,count,batch,state,prepare,role,assignment};
 }
 test("single atomic candidate preserves historic identities and unrelated grant timestamps",async()=>{
@@ -67,7 +67,7 @@ test("late audit failure rolls back identity, role, registry receipt and first a
 });
 test("nonmatching context cannot build batch",async()=>{
  const f=fixture(),proposal=planCutover(PERMISSION_REGISTRY,f.snapshot,now);
- await assert.rejects(()=>prepareCutoverCandidate({}, {...f.context,environment:"production"},proposal,f.snapshot,now,{approvalReceipt:"PAP-2098#1",digest:"a".repeat(64)}),/CONTEXT_NOT_ELIGIBLE/);
+ await assert.rejects(()=>prepareCutoverCandidate({}, {...f.context,environment:"production"},proposal,f.snapshot,now,{approvalReceipt:"PAP-2098#1",digest:"a".repeat(64),expiresAt:new Date(Date.now()+60000).toISOString()}),/CONTEXT_NOT_ELIGIBLE/);
 });
 
 test("atomic CAS rejects registry, Founder binding and predecessor metadata drift",async()=>{
@@ -135,4 +135,17 @@ test("versioned activation binding is server-only and exact-tag fail closed",()=
  for(const denied of [{...env,APP_ENV:"production"},{...env,CF_VERSION_METADATA:{id:"synthetic-version",tag:"different"}},{...env,CF_VERSION_METADATA:{tag:versionTag}},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:undefined},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:"broken"},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:JSON.stringify({...admission,extra:true})},{...env,PAP2098_STAGING_CUTOVER_ADMISSION:JSON.stringify({...admission,sourceSha:"c".repeat(40)})}]){
    assert.equal(currentCutoverAdmission(denied),null);
  }
+});
+test("database expiry rejects a delayed submission without any changes",async()=>{
+ const f=fixture(),before=f.state(),stmts=await f.prepare(new Date(Date.now()-1000).toISOString());
+ assert.throws(()=>f.batch(stmts)); assert.equal(f.state(),before);
+});
+test("crossing deadline during atomic batch rolls back at final audit",async()=>{
+ const f=fixture(),before=f.state(),expires=new Date(Date.now()+60000).toISOString();
+ const stmts=await f.prepare(expires);
+ // Synthetic SQLite clock only: first guard sees time before expiry, final
+ // statement sees exact expiry. Use actual transaction and schema constraints.
+ let reads=0;
+ f.sql.function("strftime",(format,value)=>{assert.equal(format,"%Y-%m-%dT%H:%M:%fZ");assert.equal(value,"now");reads++; return reads===1?new Date(Date.parse(expires)-1).toISOString():expires;});
+ assert.throws(()=>f.batch(stmts)); assert.equal(reads,2); assert.equal(f.state(),before);
 });

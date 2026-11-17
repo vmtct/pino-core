@@ -9,10 +9,13 @@ import { PERMISSION_REGISTRY } from "../../../../modules/access-control/domain/p
 import { type planCutover, requireUnchangedCutoverPlan, type CutoverSnapshot } from "./pap2098-custom-attribute-cutover-plan";
 
 export async function prepareCutoverCandidate(db: D1Database, context: RequestContext,
-  approved: ReturnType<typeof planCutover>, snapshot: CutoverSnapshot, now: string, admission: {approvalReceipt:string;digest:string}) {
+  approved: ReturnType<typeof planCutover>, snapshot: CutoverSnapshot, now: string, admission: {approvalReceipt:string;digest:string;expiresAt:string}) {
   if (context.environment !== "staging" || context.actor?.actorType !== "user" ||
     context.actor.support || context.actor.actorId !== approved.expectedFounderBinding.founderUserId) {
     throw new Error("PAP2098_CONTEXT_NOT_ELIGIBLE");
+  }
+  if (!Number.isFinite(Date.parse(admission.expiresAt)) || new Date(admission.expiresAt).toISOString() !== admission.expiresAt) {
+    throw new Error("PAP2098_INVALID_DATABASE_DEADLINE");
   }
   const plan = requireUnchangedCutoverPlan(approved, PERMISSION_REGISTRY, snapshot, now);
   const r = plan.role, a = plan.expectedAssignment, b = plan.expectedFounderBinding;
@@ -32,7 +35,8 @@ export async function prepareCutoverCandidate(db: D1Database, context: RequestCo
   const insert = db.prepare(`INSERT INTO access_permissions
     (id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy,created_at,updated_at)
     VALUES (CASE WHEN
-      (SELECT group_concat(permission_key,char(10)) FROM (SELECT permission_key FROM access_permissions ORDER BY permission_key))=?
+      strftime('%Y-%m-%dT%H:%M:%fZ','now') < ?
+      AND (SELECT group_concat(permission_key,char(10)) FROM (SELECT permission_key FROM access_permissions ORDER BY permission_key))=?
       AND EXISTS(SELECT 1 FROM access_roles WHERE id=? AND role_key='pino-center-manager-staging' AND role_type='custom' AND status='active' AND updated_at=?)
       AND (SELECT group_concat(permission_key,char(10)) FROM (SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? ORDER BY p.permission_key))=?
       AND (SELECT COUNT(*) FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE p.permission_key IN (?,?))=2
@@ -51,7 +55,7 @@ export async function prepareCutoverCandidate(db: D1Database, context: RequestCo
       AND (SELECT COUNT(*) FROM access_permissions WHERE permission_key IN (?,?) AND access_kind='mutation' AND surface_applicability='BO' AND allowed_scopes_json='["CENTER"]' AND contextual_policy IS NULL
       AND ((permission_key=? AND domain='identity') OR (permission_key=? AND domain='student')))=2
       THEN ? ELSE NULL END,?,?,?,?,?,?,?,?,?,?)`).bind(
-      prior.join("\n"),roleId,r.expectedUpdatedAt,roleId,r.previousPermissionKeys.join("\n"),...legacy,roleId,
+      admission.expiresAt,prior.join("\n"),roleId,r.expectedUpdatedAt,roleId,r.previousPermissionKeys.join("\n"),...legacy,roleId,
       a.id,roleId,a.userId,a.centerId,a.effectiveFrom,a.effectiveUntil,now,now,
       actorId,roleId,actorId,roleId,b.permissionKeys.join("\n"),actorId,now,...legacy,...legacy,
       permissionId,p.key,p.domain,p.displayLabel,p.description,p.accessKind,p.surfaceApplicability,JSON.stringify(p.allowedScopes),p.contextualPolicy,now,now);
@@ -63,6 +67,9 @@ export async function prepareCutoverCandidate(db: D1Database, context: RequestCo
     db.prepare("INSERT INTO access_permission_registry_revisions(registry_revision,source_definition_count,previous_persisted_count,new_persisted_count,added_keys_json,reconciled_at,reconciled_request_id) VALUES (?,?,?,?,?,?,?)")
       .bind(revision,PERMISSION_REGISTRY.length,prior.length,prior.length+1,JSON.stringify([p.key]),now,context.requestId),
     new AuditRepository(db).prepareAppend(registryAudit),
-    new AuditRepository(db).prepareAppend(roleAudit),
+    // The final statement fails atomically if the database clock crossed the
+    // deadline after admission. No silent zero-row audit, no extra write.
+    db.prepare("INSERT INTO audit_events (id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES (CASE WHEN strftime('%Y-%m-%dT%H:%M:%fZ','now') < ? THEN ? ELSE NULL END,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(admission.expiresAt,roleAudit.id,roleAudit.occurredAt,roleAudit.requestId,roleAudit.actorType,roleAudit.actorId,roleAudit.action,roleAudit.subjectType,roleAudit.subjectId,roleAudit.outcome,roleAudit.environment,JSON.stringify(roleAudit.payload),roleAudit.schemaVersion),
   ];
 }

@@ -2,9 +2,7 @@
 // A single statement captures the related facts consistently before plan validation.
 import type { CutoverSnapshot } from "./pap2098-custom-attribute-cutover-plan";
 
-export async function readCutoverSnapshot(db: D1Database, environment: string): Promise<CutoverSnapshot> {
-  if (environment !== "staging") throw new Error("PAP2098_STAGING_ONLY");
-  const row = await db.prepare(`SELECT json_object(
+export const CUTOVER_SNAPSHOT_SQL = `SELECT json_object(
     'environment','staging',
     'identities',json((SELECT json_group_array(json_object(
       'key',permission_key,'domain',domain,'accessKind',access_kind,
@@ -33,7 +31,10 @@ export async function readCutoverSnapshot(db: D1Database, environment: string): 
       'revision2Rows',(SELECT COUNT(*) FROM access_founder_manager_binding_permissions WHERE binding_revision=2))
   ) AS snapshot FROM access_roles r JOIN access_founder_manager_bindings b ON b.manager_role_id=r.id
   JOIN access_bootstrap_state bs ON bs.founder_user_id=b.founder_user_id AND bs.bootstrap_key='founder-v1'
-  WHERE r.role_key='pino-center-manager-staging'`).first<{snapshot:string}>();
+  WHERE r.role_key='pino-center-manager-staging'`;
+export async function readCutoverSnapshot(db: D1Database, environment: string): Promise<CutoverSnapshot> {
+  if (environment !== "staging") throw new Error("PAP2098_STAGING_ONLY");
+  const row = await db.prepare(CUTOVER_SNAPSHOT_SQL).first<{snapshot:string}>();
   if (!row?.snapshot) throw new Error("PAP2098_SNAPSHOT_MISSING");
   // The planner validates scope, role, keys, identity metadata and exact revision;
   // a missing/invalid JSON field fails closed there. Never accept this as auth evidence.
