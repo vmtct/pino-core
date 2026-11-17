@@ -34,7 +34,7 @@ export async function dispatchBoAccessAdminControlPlane(
   if (request.method === "POST" && path === "access/founder-manager-policy/expand") {
     await access.authorizeFounderHo(principal);
     const body=objectBody(request.body);
-    if(Object.keys(body).length!==2||body.policy!=="PAP-2065-OPERATIONAL-V2"||body.expectedRevision!==1) {
+    if(Object.keys(body).length!==2||body.policy!=="PAP-2065-OPERATIONAL-V2-PLT-ATTR-2090"||body.expectedRevision!==1) {
       invalid("Exact revision-two policy and revision one required");
     }
     return {status:200,body:{data:await access.expandFounderManagerOperationalPolicy(context,principal,1)}};
