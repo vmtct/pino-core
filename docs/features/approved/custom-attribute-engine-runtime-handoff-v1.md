@@ -26,7 +26,7 @@ No additional entity rollout, TOS UI, generic table access, data deletion, backf
 
 ## Dependencies and prerequisites
 
-Center identity, Access Control and canonical Parent/Guardian domain contracts are available; current source verified against Core Main fb9d5f70. Existing schema 0174 and definition lifecycle service are installed; no further schema migration required for basic values. Source declarations in PAP-2043 define the two native write capabilities. Before any live consumer activation, verify exact current registry identity, effective grants via standard Staging ACL workflow, actor/Center and actual deployed authority. PAP-1906 FSG5-C definition lifecycle acceptance and explicit FSG6 N/A remain separate serial gates; never infer either from this handoff. PAP-1671 scoped Drawer FSG4 and separate Full Detail FSG7 approvals remain required.
+Center identity, Access Control and canonical Parent/Guardian domain contracts are available; current source verified against Core Main fb9d5f70. Existing schema 0174 and definition lifecycle service are installed; no further schema migration required for basic values. PAP-2090 defines one shared custom-value write capability, superseding the PAP-2043 pilot keys in the target contract. Before any live consumer activation, verify exact current registry identity, effective grants via standard Staging ACL workflow, actor/Center and actual deployed authority. PAP-1906 FSG5-C definition lifecycle acceptance and explicit FSG6 N/A remain separate serial gates; never infer either from this handoff. PAP-1671 scoped Drawer FSG4 and separate Full Detail FSG7 approvals remain required.
 
 ## Module and ownership boundary
 
@@ -46,10 +46,10 @@ Validate canonical active AccessPrincipal and effective BO surface entry with se
 
 | Pilot | Required native READ at selected Center | Additional WRITE |
 | --- | --- | --- |
-| Student | student.profile.view AND membership.subscription.view | student.custom_attribute.manage |
-| Parent | student.profile.view AND membership.subscription.view AND identity.parent_directory.view | identity.parent_custom_attribute.manage |
+| Student | student.profile.view AND membership.subscription.view | custom_attribute.manage |
+| Parent | student.profile.view AND membership.subscription.view AND identity.parent_directory.view | custom_attribute.manage |
 
-Both WRITE keys are BO mutation, CENTER_ONLY, no default grant. Require applicable native read intersection and independently effective same-Center write grant. No use of name-only student.profile.edit / identity.parent.edit, global intake grant, Center-membership edit, protected Founder identity or client role as a substitute. Founder uses actual canonical effective authority. No widening PAP-2009/PAP-2025 fixed operational policy. Verify current active Student administrative affiliation; Parent active direct membership OR effective active Guardian and active Student current affiliation OR active subscription with currently effective enrollment in selected Center, matching canonical Parent service. Server validates definition type, applicable scope, visibility, lifecycle and revision. Unregistered adapters (including recognized definition types without rollout) fail closed. No public or TOS endpoint. Canonical source permission declaration does not provision a Staging identity or assign a role.
+The single shared WRITE key is BO mutation, CENTER_ONLY, no default grant. Require applicable native read intersection and independently effective same-Center write grant. No use of name-only student.profile.edit / identity.parent.edit, global intake grant, Center-membership edit, protected Founder identity or client role as a substitute. Founder uses actual canonical effective authority. No widening PAP-2009/PAP-2025 fixed operational policy. Verify current active Student administrative affiliation; Parent active direct membership OR effective active Guardian and active Student current affiliation OR active subscription with currently effective enrollment in selected Center, matching canonical Parent service. Server validates definition type, applicable scope, visibility, lifecycle and revision. Unregistered adapters (including recognized definition types without rollout) fail closed. No public or TOS endpoint. Canonical source permission declaration does not provision a Staging identity or assign a role.
 
 ## Lifecycle and time
 
@@ -102,7 +102,7 @@ Class C, permission-scope and PII adjacency. Guarded Staging only, exact SHA, ro
 
 ## Rollout and rollback safety
 
-Additive source declarations and existing schema; no implicit grant. Keep unsupported adapters unmounted, deny by default on missing identity/grant; rollback consumer exposure without deleting sidecar values/audit. Verify current roster/Center and release prerequisites JIT. No actual live role changes from this handoff.
+One replacement source declaration and existing schema; no implicit grant. Retire old keys only through coordinated fail-closed admission; preserve native read and Center scope. Keep unsupported adapters unmounted, deny by default on missing identity/grant; rollback consumer exposure without deleting sidecar values/audit. Verify current roster/Center and release prerequisites JIT. No actual live role changes from this handoff.
 
 ## Implementation stop conditions
 

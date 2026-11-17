@@ -1,5 +1,7 @@
+import { dispatchCustomAttributeCutover } from "./custom-attribute-cutover-control-plane";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
+import type { CutoverBinding } from "../../modules/access-control/application/custom-attribute-cutover/admission";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -24,20 +26,25 @@ export async function dispatchBoAccessAdminControlPlane(
   access: AccessService,
   principal: AccessPrincipal,
   request: BoAccessRequest,
+  db?: D1Database,
+  bindings?: CutoverBinding,
 ): Promise<BoAccessAdminDispatchResult | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
   if (!path.startsWith("access/")) return null;
 
   await access.authorizeSurface(principal, "BO", {});
+  const cutover=await dispatchCustomAttributeCutover(db,context,access,principal,request,path,bindings);
+  if(cutover)return cutover;
   const globalAdminResource = {};
   // PAP-2065: fixed reviewed revision-2 expansion, no caller-selected role or keys.
   if (request.method === "POST" && path === "access/founder-manager-policy/expand") {
     await access.authorizeFounderHo(principal);
     const body=objectBody(request.body);
-    if(Object.keys(body).length!==2||body.policy!=="PAP-2065-OPERATIONAL-V2"||body.expectedRevision!==1) {
+    if(Object.keys(body).length!==2||body.policy!=="PAP-2065-OPERATIONAL-V2-PLT-ATTR-2090"||body.expectedRevision!==1) {
       invalid("Exact revision-two policy and revision one required");
     }
-    return {status:200,body:{data:await access.expandFounderManagerOperationalPolicy(context,principal,1)}};
+    // PAP-2065 revision 2 remains deferred. PAP-2098 cutover must not activate it.
+    throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Revision two requires separate reviewed admission",category:"forbidden",httpStatus:403});
   }
   // PAP-2025: fixed, reviewed Staging policy, never generic self-role assignment.
   if (request.method === "POST" && (path === "access/founder-manager-policy/admit" || path === "access/founder-manager-policy/revoke")) {
