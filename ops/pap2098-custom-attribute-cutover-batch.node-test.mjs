@@ -7,6 +7,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry";
 import { planCutover, SHARED_KEY } from "./pap2098-custom-attribute-cutover-plan";
 import { prepareCutoverCandidate } from "./pap2098-custom-attribute-cutover-batch";
+import { readCutoverSnapshot } from "./pap2098-custom-attribute-cutover-snapshot";
 const now="2026-11-17T01:40:00.000Z", past="2026-11-16T00:00:00.000Z";
 const old=["identity.parent_custom_attribute.manage","student.custom_attribute.manage"];
 const rev1=["student.intake.create_center","student.profile.edit"];
@@ -85,4 +86,15 @@ test("every injected statement failure rolls back the complete batch",async()=>{
   assert.throws(()=>f.batch(stmts,fault),/synthetic audit failure/);
   assert.equal(f.state(),before);
  }
+});
+test("single read-only DB snapshot matches admitted synthetic plan and detects actual drift",async()=>{
+ const f=fixture(),before=f.state(),approved=planCutover(PERMISSION_REGISTRY,f.snapshot,now);
+ const db={prepare(query){assert.match(query,/^SELECT /);return {async first(){return f.sql.prepare(query).get()??null;}}}};
+ const fresh=await readCutoverSnapshot(db,"staging");
+ assert.deepEqual(planCutover(PERMISSION_REGISTRY,fresh,now),approved);
+ assert.equal(f.state(),before);
+ await assert.rejects(()=>readCutoverSnapshot(db,"production"),/STAGING_ONLY/);
+ f.sql.prepare("UPDATE access_role_assignments SET status='removed' WHERE id=?").run(f.assignment);
+ const drifted=await readCutoverSnapshot(db,"staging");
+ assert.throws(()=>planCutover(PERMISSION_REGISTRY,drifted,now),/ASSIGNMENT_DRIFT/);
 });
