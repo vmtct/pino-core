@@ -57,6 +57,14 @@ const count = async (id: ParentId) => (await db.prepare("SELECT count(*) n FROM 
 const audits = async (id: ParentId) => (await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='identity.parent_pin_issued'")
   .bind(id).first<{ n: number }>())?.n ?? 0;
 
+async function pinAudit(id: ParentId, action: "issued" | "reset") {
+  const event = await db.prepare(
+    "SELECT payload_json FROM audit_events WHERE subject_type='parent_pin_credential' AND subject_id=? AND action=?",
+  ).bind(id, "identity.parent_pin_" + action).first<{ payload_json: string }>();
+  expect(event).not.toBeNull();
+  return JSON.parse(event!.payload_json) as Record<string, unknown>;
+}
+
 beforeAll(async () => {
   const boot = await ensureFounderBootstrap(db, context(), "pap1885-s1d-founder@pino.invalid");
   await ensurePermissionRegistry(db, context());
@@ -76,6 +84,10 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
     const data = (one.body as { data: { temporaryPin: string; parentId: string; centerId: string } }).data;
     expect(data).toMatchObject({ parentId: p.id, centerId: a });
     expect(data.temporaryPin).toMatch(/^\d{6}$/);
+    const audit = await pinAudit(p.id, "issued");
+    expect(audit).toMatchObject({ afterschoolCenterId: a, credentialVersion: 1 });
+    expect(audit).not.toHaveProperty("temporaryPin");
+    expect(audit).not.toHaveProperty("confirmedPhone");
     expect(await count(p.id)).toBe(1);
     expect(await audits(p.id)).toBe(1);
     expect((await call(manager, request(p.id, a, p.phone))).status).toBe(409);
@@ -128,6 +140,10 @@ describe("PAP-1885 guarded BO PIN reset service-binding", () => {
     const response = await call(resetter, reset(a));
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ data: { parentId: p.id, centerId: a, credentialVersion: 2 } });
+    const audit = await pinAudit(p.id, "reset");
+    expect(audit).toMatchObject({ afterschoolCenterId: a, credentialVersion: 2 });
+    expect(audit).not.toHaveProperty("temporaryPin");
+    expect(audit).not.toHaveProperty("confirmedPhone");
     expect(await count(p.id)).toBe(1);
     expect(await audits(p.id)).toBe(1);
   });
