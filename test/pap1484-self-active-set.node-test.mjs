@@ -1,5 +1,6 @@
 // PAP-1484 / PAP-1499 / PAP-1097: S6 commands and persistence, native SQLite.
 // Synthetic populated local database; NOT an actual Staging clone or API E2E.
+import { prepareStarterSet } from "../src/modules/pinoria/application/pinoria-self-starter-set.ts";
 import { PinoriaSelfSetService } from "../src/modules/pinoria/application/pinoria-self-set-service.ts";
 import { dispatchPinoriaSelfSetTransport } from "../src/transport/bo/pinoria-self-set-transport.ts";
 import { readAuthorizedSelfSetMemberMedia } from "../src/transport/bo/pinoria-self-loadout-media.ts";
@@ -615,21 +616,24 @@ describe('PAP-1484 real Set commands and BO transport', () => {
   });
   it('BO Starter transport atomically grants once, authenticates Center and replays without duplicate writes', async()=>{
     const f=setup({owned:false});
+    f.db.exec(readFileSync(new URL('../migrations/0181_pinoria_starter_personal_slots.sql',import.meta.url),'utf8'));
     const calls=[];
     const access={validatePrincipal:async()=>{},authorizeSurface:async(...args)=>calls.push(args[1]),authorize:async(...args)=>calls.push(args[1])};
     const principal={userId:id(1)};
     const request={path:'pinoria/selfs/'+id(2)+'/set/starter',method:'POST',resource:{centerId:id(10)},
-      idempotencyKey:'pap1484-starter-http-001',body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:'first starter'}};
+      idempotencyKey:'pap1484-starter-http-001',body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,expectedMembershipRevision:1,expectedLoadoutVersion:0,reason:'first starter'}};
     const dispatch=(r=request,a=access)=>dispatchPinoriaSelfSetTransport({DB:f.wrapper},context,a,principal,r);
     try {
       await assert.rejects(dispatch(request,{...access,authorize:async()=>{throw Object.assign(new Error('denied'),{httpStatus:403});}}),e=>e.httpStatus===403);
       await assert.rejects(dispatch({...request,resource:{centerId:id(99)}}),e=>e.httpStatus===403);
       const before=digest(f.db);
       await assert.rejects(dispatch({...request,body:{...request.body,setItemId:'forged'}}),e=>e.httpStatus===400);
+      await assert.rejects(dispatch({...request,body:{setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:'legacy overlay request'}}),e=>e.httpStatus===400);
       assert.deepEqual(digest(f.db),before);
       const first=await dispatch();
       assert.equal(first.status,200);
-      assert.equal(first.body.data.setItemId,id(30));
+      assert.equal(first.body.data.setItemId,null);
+      assert.equal(first.body.data.equipMode,'PERSONAL_SLOTS');
       assert.ok(calls.includes('pinoria.self.loadout.manage'));
       assert.equal(f.db.prepare('SELECT count(*) n FROM pinoria_self_starter_claims').get().n,1);
       assert.equal(f.db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership WHERE self_id=? AND item_id IN (?,?,?) AND status='ACTIVE'").get(id(2),id(4),id(5),id(6)).n,3);
@@ -675,4 +679,127 @@ describe('PAP-1484 real Set commands and BO transport', () => {
       assert.equal(await dispatch({...request,path:'unrelated'}),null);
     }finally{f.db.close();}
   });
+});
+
+describe("PAP-1977 Starter personal-slot forward storage rehearsal",()=>{
+ const forward=readFileSync(new URL("../migrations/0181_pinoria_starter_personal_slots.sql",import.meta.url),"utf8");
+ const input={context,actorId:id(1),centerId:id(10),selfId:id(2),mode:"STARTER_SET",setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:"Starter personal slots",evidence:evidence("71")};
+ it("grants missing members and equips all required slots with no overlay, once",async()=>{
+  const {db,wrapper,loadout}=setup({missing:[4,5,6]});try{
+   db.exec(forward);const p=await prepareStarterSet(wrapper,input,now,{expectedMembershipRevision:1,expectedLoadoutVersion:0});
+   await wrapper.batch(p.statements);const saved=await loadout.read(id(2),id(10));
+   assert.equal(saved.ready,true);assert.equal(saved.version,1);assert.equal(saved.slots.HAIR.itemId,id(4));assert.equal(saved.slots.FACE.itemId,id(5));assert.equal(saved.slots.OUTFIT.itemId,id(6));
+   assert.equal(readState(db).set_item_id,null);assert.equal(readState(db).version,1);
+   assert.equal(db.prepare("SELECT version FROM pinoria_selfs WHERE id=?").get(id(2)).version,2);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,1);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership WHERE item_id=?").get(id(30)).n,0);
+   const result=JSON.parse(db.prepare("SELECT result_json FROM pinoria_self_set_command_receipts").get().result_json);assert.equal(result.setItemId,null);assert.equal(result.equipMode,"PERSONAL_SLOTS");
+   await assert.rejects(prepareStarterSet(wrapper,{...input,expectedVersion:1,expectedSelfVersion:2,evidence:evidence("72")},now,{expectedMembershipRevision:1,expectedLoadoutVersion:1}),/already claimed/);
+  }finally{db.close();}
+ });
+ it("rejects stale membership before writes and rolls back if slot evidence fails",async()=>{
+  const {db,wrapper}=setup({missing:[4]});try{db.exec(forward);const before=digest(db);
+   await assert.rejects(prepareStarterSet(wrapper,input,now,{expectedMembershipRevision:2,expectedLoadoutVersion:0}),/Stale/);
+   const p=await prepareStarterSet(wrapper,input,now,{expectedMembershipRevision:1,expectedLoadoutVersion:0});
+   db.exec("CREATE TRIGGER inject_fail BEFORE INSERT ON pinoria_self_loadout_slots BEGIN SELECT RAISE(ABORT,'test failure'); END;");
+   await assert.rejects(wrapper.batch(p.statements));assert.deepEqual(digest(db),before);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,0);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_set_command_receipts").get().n,0);
+  }finally{db.close();}
+ });
+ it("legacy normal Apply remains overlay under forward guard",async()=>{const {db}=setup();try{db.exec(forward);assert.equal(command(db,82).set_item_id,id(30));}finally{db.close();}});
+});
+
+describe("PAP-1977 personal Starter service admission rehearsal",()=>{
+ const forward=readFileSync(new URL("../migrations/0181_pinoria_starter_personal_slots.sql",import.meta.url),"utf8");
+ const input={context,actorId:id(1),centerId:id(10),selfId:id(2),mode:"STARTER_SET",setItemId:id(30),expectedVersion:0,expectedSelfVersion:1,reason:"personal service",evidence:evidence("91")};
+ const versions={expectedMembershipRevision:1,expectedLoadoutVersion:0};
+ it("service commits personal claim and replays exact command, rejects stale/reused versions",async()=>{
+  const {db,wrapper}=setup({missing:[4,5,6]});try{
+   db.exec(forward);const service=new PinoriaSelfSetService(wrapper,()=>new Date(now));
+   const before=digest(db);
+   await assert.rejects(service.execute({...input,centerId:id(99)},versions),e=>e.httpStatus===403);
+   await assert.rejects(service.execute(input,{...versions,expectedMembershipRevision:2}),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),before);
+   const receipt=await service.execute(input,versions);assert.equal(receipt.equipMode,"PERSONAL_SLOTS");
+   const read=await service.read(id(2),id(10));assert.equal(read.setItemId,null);assert.equal(read.ready,true);assert.equal(read.base.version,1);assert.equal(read.starterAvailable,false);
+   const after=digest(db);
+   assert.deepEqual(await service.execute(input,versions),receipt);
+   await assert.rejects(service.execute(input,{...versions,expectedLoadoutVersion:1}),e=>e.httpStatus===409);
+   await assert.rejects(service.execute(input),e=>e.httpStatus===409);
+   await assert.rejects(service.execute({...input,evidence:evidence("92"),expectedVersion:1,expectedSelfVersion:2},{...versions,expectedLoadoutVersion:1}),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),after);
+  }finally{db.close();}
+ });
+ it("service maps loadout storage conflict and rolls back all Starter writes",async()=>{
+  const {db,wrapper}=setup({missing:[4,5,6]});try{
+   db.exec(forward);const service=new PinoriaSelfSetService(wrapper,()=>new Date(now)),before=digest(db);
+   db.exec("CREATE TRIGGER pap1977_injected_conflict BEFORE INSERT ON pinoria_self_loadout_slots BEGIN SELECT RAISE(ABORT,'PINORIA_SELF_LOADOUT_INJECTED'); END;");
+   await assert.rejects(service.execute(input,versions),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),before);assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,0);
+  }finally{db.close();}
+ });
+});
+
+describe("PAP-1977 atomic new Avatar with Starter rehearsal",()=>{
+ const forward=readFileSync(new URL("../migrations/0181_pinoria_starter_personal_slots.sql",import.meta.url),"utf8");
+ function fresh(){
+  const f=setup();f.db.exec(forward);
+  f.db.exec("ALTER TABLE pinoria_selfs ADD COLUMN nickname TEXT; ALTER TABLE pinoria_selfs ADD COLUMN created_at TEXT; CREATE UNIQUE INDEX unique_person_self ON pinoria_selfs(person_id); CREATE TABLE persons(id TEXT PRIMARY KEY); CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);");
+  f.db.prepare("INSERT INTO persons VALUES(?)").run(id(42));f.db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").run(id(43));f.db.prepare("INSERT INTO person_student_profile_links VALUES(?,?)").run(id(43),id(42));f.db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(id(43),id(10));
+  return f;
+ }
+ const input={context,actorId:id(1),centerId:id(10),personId:id(42),nickname:"New Avatar",setItemId:id(30),expectedMembershipRevision:1,reason:"Create Starter",evidence:evidence("93")};
+ it("creates Self, ownership, lifetime claim and ready slots in ONE batch and replays",async()=>{
+  const {createSelfWithStarter}=await import("../src/modules/pinoria/application/pinoria-self-create-with-starter.ts");
+  const {db,wrapper,loadout}=fresh();try{
+   const create=(arg=input)=>createSelfWithStarter(wrapper,arg,()=>new Date(now));
+   await assert.rejects(create({...input,centerId:id(99)}),e=>e.httpStatus===404);
+   await assert.rejects(create({...input,expectedMembershipRevision:2}),e=>e.httpStatus===409);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_selfs WHERE person_id=?").get(id(42)).n,0);
+   const result=await create();assert.equal(result.equipMode,"PERSONAL_SLOTS");assert.equal(result.selfVersion,2);assert.equal(result.starterMembers.length,3);assert.equal(result.starterOrigin,"CREATE_AVATAR");
+   const self=db.prepare("SELECT * FROM pinoria_selfs WHERE person_id=?").get(id(42));assert.equal(self.id,result.selfId);assert.equal(self.nickname,"New Avatar");assert.equal(self.version,2);
+   const saved=await loadout.read(result.selfId,id(10));assert.equal(saved.ready,true);assert.equal(saved.slots.HAIR.itemId,id(4));
+   assert.equal(db.prepare("SELECT set_item_id FROM pinoria_self_active_sets WHERE self_id=?").get(result.selfId).set_item_id,null);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims WHERE self_id=?").get(result.selfId).n,1);
+   const after=digest(db);assert.deepEqual(await create(),result);assert.deepEqual(digest(db),after);
+   await assert.rejects(create({...input,evidence:evidence("94")}),e=>e.httpStatus===409);
+  }finally{db.close();}
+ });
+ it("BO transport exposes only published Starter choices and creates personal slots with exact revision and replay",async()=>{
+  const {dispatchPinoriaAvatarDirectoryTransport}=await import("../src/transport/bo/pinoria-avatar-directory-transport.ts");
+  const {db,wrapper}=fresh();try{
+   const calls=[],access={validatePrincipal:async()=>{},authorizeSurface:async()=>{},authorize:async(...args)=>calls.push(args[1])};
+   const principal={userId:id(1)}, env={DB:wrapper}, root={path:"pinoria/avatars",resource:{centerId:id(10)}};
+   const dispatch=(request,a=access)=>dispatchPinoriaAvatarDirectoryTransport(env,context,a,principal,request);
+   const catalog={...root,path:root.path+"/starter-sets",method:"GET"};
+   const before=digest(db);
+   assert.deepEqual((await dispatch(catalog)).body.data,[{setItemId:id(30),displayName:"Set fixture",membershipRevision:1,memberCount:3}]);
+   assert.deepEqual(digest(db),before);
+   db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?").run(now,id(30));
+   assert.deepEqual((await dispatch(catalog)).body.data,[]);
+   db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,unpublished_at=NULL WHERE id=?").run(now,id(30));
+   const request={...root,method:"POST",idempotencyKey:"pap1977-create-starter-transport",body:{personId:id(42),nickname:"Starter",starter:{setItemId:id(30),expectedMembershipRevision:1}}};
+   const deny={...access,authorize:async(...args)=>{if(args[1]==="pinoria.self.loadout.manage")throw Object.assign(new Error("denied"),{httpStatus:403});}};
+   await assert.rejects(dispatch(catalog,deny),e=>e.httpStatus===403);
+   await assert.rejects(dispatch(request,deny),e=>e.httpStatus===403);
+   await assert.rejects(dispatch({...request,idempotencyKey:undefined}),e=>e.httpStatus===400);
+   await assert.rejects(dispatch({...request,resource:{centerId:id(99)}}),e=>e.httpStatus===404);
+   await assert.rejects(dispatch({...request,body:{...request.body,starter:{setItemId:id(30),expectedMembershipRevision:2}}}),e=>e.httpStatus===409);
+   assert.equal(db.prepare("SELECT count(*) n FROM pinoria_selfs WHERE person_id=?").get(id(42)).n,0);
+   const first=await dispatch(request);assert.equal(first.status,201);assert.equal(first.body.data.equipMode,"PERSONAL_SLOTS");
+   const after=digest(db);assert.deepEqual(await dispatch(request),first);assert.deepEqual(digest(db),after);
+   await assert.rejects(dispatch({...request,idempotencyKey:"pap1977-new-key"}),e=>e.httpStatus===409);
+   assert.ok(calls.includes("pinoria.self.create"));assert.ok(calls.includes("pinoria.self.loadout.manage"));
+  }finally{db.close();}
+ });
+ it("rolls back new Self, grants and audit when final slot insert fails",async()=>{
+  const {createSelfWithStarter}=await import("../src/modules/pinoria/application/pinoria-self-create-with-starter.ts");
+  const {db,wrapper}=fresh();try{
+   const before=digest(db);
+   db.exec("CREATE TRIGGER pap1977_create_slot_failure BEFORE INSERT ON pinoria_self_loadout_slots BEGIN SELECT RAISE(ABORT,'PINORIA_SELF_LOADOUT_INJECTED'); END;");
+   await assert.rejects(createSelfWithStarter(wrapper,input,()=>new Date(now)),e=>e.httpStatus===409);
+   assert.deepEqual(digest(db),before);assert.equal(db.prepare("SELECT count(*) n FROM pinoria_self_starter_claims").get().n,0);
+  }finally{db.close();}
+ });
 });

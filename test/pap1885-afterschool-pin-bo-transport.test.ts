@@ -36,12 +36,12 @@ async function parent(centerId: CenterId, verified = true) {
     .bind(record.id).run();
   return { id: record.id, phone };
 }
-async function user(label: string, issued: boolean): Promise<AccessPrincipal> {
+async function user(label: string, issued: boolean, reset = false): Promise<AccessPrincipal> {
   const userId = createCanonicalId<"access_user">();
   await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId, at, at).run();
   const roleId = await access.createRole(context(), founder, {
     roleKey: label + "-" + userId.slice(-8), displayName: label,
-    permissionKeys: ["team.bo.access", "identity.parent_directory.view", ...(issued ? ["identity.afterschool_pin.issue"] : [])],
+    permissionKeys: ["team.bo.access", "identity.parent_directory.view", ...(issued ? ["identity.afterschool_pin.issue"] : []), ...(reset ? ["identity.afterschool_pin.reset"] : [])],
   });
   await access.assignRole(context(), founder, { userId, roleId, scopeType: "CENTER", scopeId: a });
   return { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: label, email: label + "@pino.invalid" };
@@ -56,6 +56,14 @@ const count = async (id: ParentId) => (await db.prepare("SELECT count(*) n FROM 
   .bind(id).first<{ n: number }>())?.n ?? 0;
 const audits = async (id: ParentId) => (await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='identity.parent_pin_issued'")
   .bind(id).first<{ n: number }>())?.n ?? 0;
+
+async function pinAudit(id: ParentId, action: "issued" | "reset") {
+  const event = await db.prepare(
+    "SELECT payload_json FROM audit_events WHERE subject_type='parent_pin_credential' AND subject_id=? AND action=?",
+  ).bind(id, "identity.parent_pin_" + action).first<{ payload_json: string }>();
+  expect(event).not.toBeNull();
+  return JSON.parse(event!.payload_json) as Record<string, unknown>;
+}
 
 beforeAll(async () => {
   const boot = await ensureFounderBootstrap(db, context(), "pap1885-s1d-founder@pino.invalid");
@@ -76,6 +84,10 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
     const data = (one.body as { data: { temporaryPin: string; parentId: string; centerId: string } }).data;
     expect(data).toMatchObject({ parentId: p.id, centerId: a });
     expect(data.temporaryPin).toMatch(/^\d{6}$/);
+    const audit = await pinAudit(p.id, "issued");
+    expect(audit).toMatchObject({ afterschoolCenterId: a, credentialVersion: 1 });
+    expect(audit).not.toHaveProperty("temporaryPin");
+    expect(audit).not.toHaveProperty("confirmedPhone");
     expect(await count(p.id)).toBe(1);
     expect(await audits(p.id)).toBe(1);
     expect((await call(manager, request(p.id, a, p.phone))).status).toBe(409);
@@ -110,5 +122,75 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
     expect((await call(manager, request(p.id, a, p.phone, { body: { confirmedPhone: p.phone, reset: true } }))).status).toBe(400);
     expect((await call(manager, request(p.id, a, p.phone, { method: "GET" }))).status).toBe(400);
     expect(await count(p.id)).toBe(0);
+  });
+});
+
+describe("PAP-1885 guarded BO PIN reset service-binding", () => {
+  it("requires a separate Center reset grant and an existing account", async () => {
+    const resetter = await user("pap1885-s1d-resetter", false, true);
+    const p = await parent(a);
+    const reset = (centerId: CenterId) => request(p.id, centerId, p.phone, {
+      path: pathFor(p.id).replace(/issue-initial$/, "reset"),
+    });
+    expect((await call(resetter, reset(a))).status).toBe(409);
+    expect(await count(p.id)).toBe(0);
+    expect((await call(manager, request(p.id, a, p.phone))).status).toBe(201);
+    expect((await call(manager, reset(a))).status).toBe(403);
+    expect((await call(resetter, reset(b))).status).toBe(403);
+    const response = await call(resetter, reset(a));
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ data: { parentId: p.id, centerId: a, credentialVersion: 2 } });
+    const audit = await pinAudit(p.id, "reset");
+    expect(audit).toMatchObject({ afterschoolCenterId: a, credentialVersion: 2 });
+    expect(audit).not.toHaveProperty("temporaryPin");
+    expect(audit).not.toHaveProperty("confirmedPhone");
+    expect(await count(p.id)).toBe(1);
+    expect(await audits(p.id)).toBe(1);
+  });
+});
+
+describe("PAP-1885 S3 Afterschool directory", () => {
+  it("returns the selected Center's masked credentials only, with a stable cursor", async () => {
+    const local = await parent(a);
+    const unissued = await parent(a);
+    const foreign = await parent(b);
+    expect((await call(manager, request(local.id, a, local.phone))).status).toBe(201);
+    expect((await call(founder, request(foreign.id, b, foreign.phone))).status).toBe(201);
+
+    const result = await call(manager, { method: "GET", path: "identity/afterschool-users", resource: { centerId: a } });
+    expect(result.status).toBe(200);
+    const directory = (result.body as { data: {
+      scopeCenterId: string;
+      items: { parentId: string; maskedPhone: string | null; pinStatus: string }[];
+    } }).data;
+    expect(directory.scopeCenterId).toBe(a);
+    const account = directory.items.find(item => item.parentId === local.id);
+    expect(account?.maskedPhone).toContain("••••");
+    expect(account?.pinStatus).toBe("TEMPORARY");
+    const serialized = JSON.stringify(result.body);
+    for (const excluded of [foreign.id, unissued.id, local.phone, "pin_hash", "pin_salt", '"temporaryPin"']) {
+      expect(serialized).not.toContain(excluded);
+    }
+
+    const first = await call(manager, { method: "GET", path: "identity/afterschool-users?limit=1", resource: { centerId: a } });
+    const firstPage = (first.body as { data: { nextParentId: string } }).data;
+    expect(first.status).toBe(200);
+    expect(firstPage.nextParentId).toBeTruthy();
+    const second = await call(manager, {
+      method: "GET", path: "identity/afterschool-users?limit=1&afterParentId=" + firstPage.nextParentId,
+      resource: { centerId: a },
+    });
+    const secondPage = (second.body as { data: { items: { parentId: string }[] } }).data;
+    expect(second.status).toBe(200);
+    expect(secondPage.items).toHaveLength(1);
+    expect(secondPage.items[0]?.parentId).not.toBe(firstPage.nextParentId);
+  });
+
+  it("rejects the BO directory-only Viewer, a foreign Center and ambiguous pagination", async () => {
+    const read = { method: "GET", path: "identity/afterschool-users", resource: { centerId: a } };
+    expect((await call(viewer, read)).status).toBe(403);
+    expect((await call(manager, { ...read, resource: { centerId: b } })).status).toBe(403);
+    expect((await call(manager, { ...read, resource: {} })).status).toBe(400);
+    expect((await call(manager, { ...read, path: read.path + "?limit=1&limit=2" })).status).toBe(400);
   });
 });

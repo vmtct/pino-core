@@ -35,7 +35,10 @@ export async function dispatchPinoriaSelfSetTransport(env: Env, context: Request
   if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) invalid("Body required");
   const body = request.body as Record<string, unknown>;
   const needsSetItem = match[2] === "apply" || match[2] === "starter";
-  if (Object.keys(body).some(k => !["expectedVersion", "expectedSelfVersion", "reason", ...(needsSetItem ? ["setItemId"] : [])].includes(k)) || typeof body.reason !== "string") invalid("Invalid Set command");
+  const starter = match[2] === "starter";
+  const personal = starter ? {expectedMembershipRevision:Number(body.expectedMembershipRevision),expectedLoadoutVersion:Number(body.expectedLoadoutVersion)} : undefined;
+  if (personal && (!Number.isSafeInteger(body.expectedMembershipRevision) || personal.expectedMembershipRevision<1 || !Number.isSafeInteger(body.expectedLoadoutVersion) || personal.expectedLoadoutVersion<0)) invalid("Exact Starter membership and Loadout revisions required");
+  if (Object.keys(body).some(k => !["expectedVersion", "expectedSelfVersion", "reason", ...(needsSetItem ? ["setItemId"] : []), ...(starter ? ["expectedMembershipRevision","expectedLoadoutVersion"] : [])].includes(k)) || typeof body.reason !== "string") invalid("Invalid Set command");
   let setItemId: string | undefined;
   if (needsSetItem) { try { setItemId = parseCanonicalId<"pinoria_item">(body.setItemId as string); } catch { invalid("Canonical SET ID required"); } }
   const evidence = await commandReplayEvidence({ method: "POST", path, idempotencyKey: request.idempotencyKey, body: { ...body, centerId } });
@@ -43,7 +46,7 @@ export async function dispatchPinoriaSelfSetTransport(env: Env, context: Request
   const command = match[2] === "starter" ? { mode: "STARTER_SET" as const, setItemId: setItemId! } :
     match[2] === "apply" ? { mode: "APPLY_SET" as const, setItemId: setItemId! } : { mode: "CLEAR_SET" as const };
   const data = await service.execute({ context, actorId: principal.userId, selfId, centerId, ...command,
-    expectedVersion: body.expectedVersion as number, expectedSelfVersion: body.expectedSelfVersion as number, reason: body.reason, evidence });
+    expectedVersion: body.expectedVersion as number, expectedSelfVersion: body.expectedSelfVersion as number, reason: body.reason, evidence }, personal);
   return { status: 200, body: { data } };
 }
 function invalid(message: string, httpStatus = 400): never { throw new DomainError({ code: httpStatus === 405 ? ErrorCode.MethodNotAllowed : ErrorCode.InvalidInput, category: "validation", httpStatus, message }); }

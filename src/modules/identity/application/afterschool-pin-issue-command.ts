@@ -35,4 +35,14 @@ export class AfterschoolPinIssueCommand {
       input.context, authorized.parentId, authorized.selectedCenterId, input.confirmedPhone, at,
     );
   }
+
+  async reset(input: Parameters<AfterschoolPinIssueAuthorizer["preflight"]>[0]) {
+    const at = input.effectiveAt ?? new Date().toISOString();
+    const authorized = await new AfterschoolPinIssueAuthorizer(this.db, this.access).preflight({
+      ...input, effectiveAt: at,
+    }, "reset");
+    return new ParentPinService(this.db, this.pinPepper).resetAfterschoolParentPinForCenter(
+      input.context, authorized.parentId, authorized.selectedCenterId, input.confirmedPhone, at,
+    );
+  }
 }

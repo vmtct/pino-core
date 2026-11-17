@@ -80,6 +80,8 @@ async function fixture(options?:{lock?:boolean;from?:string;to?:string}):Promise
     .bind(request,centerId,staff,assignment,day,iso(options?.from??"18:05"),iso(options?.to??"18:15"),
       "Room setup took extra time",founder.userId,now,"pay803-req-"+index).run();
   if(options?.lock){
+    // A withdrawn request permits settlement; pending requests cannot be finalized.
+    await db.prepare("UPDATE payroll_extra_time_requests SET status='WITHDRAWN' WHERE id=?").bind(request).run();
     // PAP-807 requires an actual immutable settlement before a Staff×day lock.
     // Seed all three records as one transaction; never bypass the orphan-lock guard.
     const periodId=createCanonicalId<"payroll_period">();
@@ -98,7 +100,7 @@ async function fixture(options?:{lock?:boolean;from?:string;to?:string}):Promise
         .bind(settlementId,periodId,centerId,staff,1,day,day,
           JSON.stringify({source:"PAP-803 fixture",days:[{workDate:day,status:"READY",amountMinor:62_500}],
             adjustments:[],adjustmentsMinor:0,amountMinor:62_500}),
-          62_500,"b".repeat(64),JSON.stringify(["PENDING_EXTRA_TIME_REQUEST"]),
+          62_500,"b".repeat(64),"[]",
           "pay803-lock-finalize-"+index,founder.userId,now),
       db.prepare("INSERT INTO payroll_period_date_locks("+
         "period_id,first_settlement_id,locked_by_user_id,locked_at) VALUES(?,?,?,?)")
@@ -136,6 +138,7 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     expect((await call(reader,"GET",path+"?centerId="+centerId+"&startDate="+day+"&endDate="+day)).status).toBe(200);
     expect((await review(reader,f,action(f),"test-reader-803")).status).toBe(403);
     expect((await review(managerOnly,f,action(f),"test-manageonly-803")).status).toBe(403);
+    expect((await review(manager,f,action(f),"test-nonfounder-803")).status).toBe(403);
     expect((await call(reader,"GET",path+"?centerId="+otherCenter+"&startDate="+day+"&endDate="+day)).status).toBe(403);
     expect((await call(reader,"GET",path+"/"+f.request+"?centerId="+otherCenter)).status).toBe(403);
   });
@@ -143,11 +146,18 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     const f=await fixture();
     const original=await db.prepare("SELECT check_in_at,check_out_at FROM workforce_timekeeping_sessions WHERE id=?")
       .bind(f.session).first();
-    const created=await review(manager,f,action(f),"pay803-partial-001");
+    const created=await review(founder,f,action(f),"pay803-partial-001");
     expect(created.status).toBe(201);
     const row=data<ExtraTimeReviewRow>(created);
+    expect(row).not.toHaveProperty("staffLegalFullName");
+    const readback=await call(reader,"GET",path+"/"+f.request+"?centerId="+centerId);
+    expect(readback.status).toBe(200);
+    expect(data<ExtraTimeReviewRow>(readback)).toMatchObject({
+      staffLegalFullName:null,createdAt:now,createdBy:null,submittedBy:null,updatedAt:null,updatedBy:null,
+      decision:{reviewerLegalFullName:null,amountMinor:2500,minutes:6},
+    });
     expect(row).toMatchObject({id:f.request,status:"APPROVED",decision:{
-      type:"APPROVED",minutes:6,amountMinor:2500,hourlyRateMinor:25000,reviewerId:manager.userId,
+      type:"APPROVED",minutes:6,amountMinor:2500,hourlyRateMinor:25000,reviewerId:founder.userId,
     }});
     expect(row.decision?.rateEntryId).toBeTypeOf("string");
     expect(row.decision?.sourceFingerprint).toMatch(/^[a-f0-9]{64}$/);
@@ -156,10 +166,10 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     expect(own.data.find(x=>x.id===f.request)).toMatchObject({status:"APPROVED",
       review:{type:"APPROVED",reason:"Manager verified actual setup and work",
       approvedStartAt:iso("18:06"),approvedEndAt:iso("18:12")}});
-    const replay=await review(manager,f,action(f),"pay803-partial-001");
+    const replay=await review(founder,f,action(f),"pay803-partial-001");
     expect(replay.status).toBe(201);
     expect(data<ExtraTimeReviewRow>(replay).decision?.id).toBe(row.decision?.id);
-    expect((await review(manager,f,{...action(f),reason:"Different audit reason"}, "pay803-partial-001")).status).toBe(409);
+    expect((await review(founder,f,{...action(f),reason:"Different audit reason"}, "pay803-partial-001")).status).toBe(409);
     expect(await db.prepare("SELECT check_in_at,check_out_at FROM workforce_timekeeping_sessions WHERE id=?")
       .bind(f.session).first()).toEqual(original);
     const audit=await db.prepare("SELECT payload_json FROM audit_events WHERE action='PAYROLL_EXTRA_TIME_REVIEWED'"+
@@ -173,7 +183,7 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
   });
   it("rejects with reason without rate, duration or amount; pending and rejected have no cash",async()=>{
     const f=await fixture();
-    const resp=await review(manager,f,action(f,"REJECTED"),"pay803-reject-001");
+    const resp=await review(founder,f,action(f,"REJECTED"),"pay803-reject-001");
     expect(resp.status).toBe(201);
     expect(data<ExtraTimeReviewRow>(resp)).toMatchObject({
       status:"REJECTED",decision:{type:"REJECTED",minutes:null,amountMinor:null,rateEntryId:null},
@@ -182,27 +192,27 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
       "&endDate="+day+"&status=REJECTED");
     expect(page.status).toBe(200);
     const rows=data<ExtraTimeReviewPage>(page);
-    expect(rows.data.some(x=>x.id===f.request)).toBe(true);
+    expect(rows.data.find(x=>x.id===f.request)).toMatchObject({createdAt:now,createdBy:null,submittedBy:null,staffLegalFullName:null,updatedAt:null,updatedBy:null});
   });
   it("fails closed on standard paid time, outside request, withdrawn and finalized staff day",async()=>{
     const paid=await fixture({from:"18:05",to:"18:30"});
-    expect((await review(manager,paid,action(paid,"APPROVED","18:15","18:25"),
+    expect((await review(founder,paid,action(paid,"APPROVED","18:15","18:25"),
       "pay803-already-paid")).status).toBe(409);
-    expect((await review(manager,paid,action(paid,"APPROVED","18:01","18:06"),
+    expect((await review(founder,paid,action(paid,"APPROVED","18:01","18:06"),
       "pay803-outside")).status).toBe(409);
     const withdraw=await fixture();
     await db.prepare("UPDATE payroll_extra_time_requests SET status='WITHDRAWN' WHERE id=?")
       .bind(withdraw.request).run();
-    expect((await review(manager,withdraw,action(withdraw),"pay803-withdraw")).status).toBe(409);
+    expect((await review(founder,withdraw,action(withdraw),"pay803-withdraw")).status).toBe(409);
     const locked=await fixture({lock:true});
-    expect((await review(manager,locked,action(locked),"pay803-finalized")).status).toBe(409);
+    expect((await review(founder,locked,action(locked),"pay803-finalized")).status).toBe(409);
     const separate=await fixture();
-    expect((await review(manager,separate,action(separate),"pay803-draft-other")).status).toBe(201);
+    expect((await review(founder,separate,action(separate),"pay803-draft-other")).status).toBe(201);
   });
   it("concurrent attempts to review same request can only produce one decision",async()=>{
     const f=await fixture();
-    const first=review(manager,f,action(f),"pay803-race-001");
-    const second=review(manager,f,action(f,"REJECTED"),"pay803-race-002");
+    const first=review(founder,f,action(f),"pay803-race-001");
+    const second=review(founder,f,action(f,"REJECTED"),"pay803-race-002");
     const out=await Promise.all([first,second]);
     expect(out.filter(r=>r.status===201)).toHaveLength(1);
     expect(out.filter(r=>r.status===409)).toHaveLength(1);
@@ -212,7 +222,7 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
   });
   it("PAP-805 includes approved minutes once, clears decided pending, and rejects stale finalization",async()=>{
     const f=await fixture();
-    const approved=await review(manager,f,action(f),"pay805-approved-extra-ledger");
+    const approved=await review(founder,f,action(f),"pay805-approved-extra-ledger");
     expect(approved.status).toBe(201);
     const amount=data<ExtraTimeReviewRow>(approved).decision!.amountMinor;
     expect(amount).toBe(2500);

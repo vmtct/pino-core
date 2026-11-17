@@ -1,6 +1,7 @@
 import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
 import { PERMISSION_REGISTRY, getPermissionDefinition, isPermissionApplicableToSurface } from "../../domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant } from "../../domain/types";
+import { readFounderManagerCenterGrants } from "./founder-manager-binding-reader";
 
 
 interface IdentityRow {
@@ -117,6 +118,8 @@ export class AccessRepository {
         grants.push(mapGrant(row, definition.key, definition.surfaceApplicability, definition.contextualPolicy));
       }
     }
+    // Empty policy tables leave all existing authorization unchanged.
+    if (founderScopes.size > 0) grants.push(...await readFounderManagerCenterGrants(this.db,userId,at));
     return grants;
   }
 

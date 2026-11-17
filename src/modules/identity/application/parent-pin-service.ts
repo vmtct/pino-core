@@ -100,6 +100,21 @@ export class ParentPinService {
     });
   }
 
+  /** Internal command target. The caller must authorize the actor for the selected Center. */
+  async resetAfterschoolParentPinForCenter(
+    context: RequestContext,
+    parentUserId: ParentUserId,
+    selectedCenterId: CanonicalId<"center">,
+    confirmedPhone: string,
+    effectiveAt?: string,
+  ): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
+    requireStaffActor(context);
+    return this.writeTemporaryCredential(context, parentUserId, "RESET", effectiveAt, {
+      selectedCenterId: parseCanonicalId<"center">(selectedCenterId),
+      confirmedPhone: normalizeParentContact("PHONE", confirmedPhone),
+    });
+  }
+
   async resetParentPin(context: RequestContext, parentUserId: ParentUserId, effectiveAt?: string): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
     requireStaffActor(context);
     return this.writeTemporaryCredential(context, parentUserId, "RESET", effectiveAt);
@@ -186,13 +201,17 @@ export class ParentPinService {
     if (mode === "ISSUE" && prior?.status === "ACTIVE") conflict("An active Parent PIN credential already exists");
     const nextVersion = (prior?.credential_version ?? 0) + 1;
     const action = mode !== "RESET" ? "identity.parent_pin_issued" : "identity.parent_pin_reset";
-    const event = createAuditEvent(context, action, "parent_pin_credential", parentUserId, { credentialVersion: nextVersion, expiresAt });
+    const event = createAuditEvent(context, action, "parent_pin_credential", parentUserId, {
+      credentialVersion: nextVersion,
+      expiresAt,
+      ...(scope ? { afterschoolCenterId: scope.selectedCenterId } : {}),
+    });
     // Database uniqueness is the final race guard: even REVOKED must conflict
     // for Afterschool create. Preserve legacy ISSUE/RESET behavior separately.
     // PAP-1885 S1-C: verified primary PHONE and unique active ownership
     // MUST be checked inside the same atomic INSERT, not just by a prior
     // eligibility/read preflight (contact retirement/changes can race).
-    const strictVerifiedPhoneGuard = mode === "STRICT_ISSUE"
+    const strictVerifiedPhoneGuard = mode === "STRICT_ISSUE" || scope
       ? ` AND EXISTS (SELECT 1 FROM parent_contact_identifiers phone
           WHERE phone.parent_user_id=parent_users.id AND phone.identifier_type='PHONE'
             AND phone.is_primary=1 AND phone.retired_at IS NULL AND phone.verified_at IS NOT NULL
@@ -247,8 +266,11 @@ export class ParentPinService {
         .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, ...strictScopeBindings)
       : this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
+          ${strictVerifiedPhoneGuard}
+          ${strictCenterGuard}
+          ${scope ? "AND EXISTS (SELECT 1 FROM parent_pin_credentials existing WHERE existing.parent_user_id=parent_users.id)" : ""}
           ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.credential_version=?`)
-        .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, prior?.credential_version ?? 0);
+        .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, ...strictScopeBindings, prior?.credential_version ?? 0);
     const statements: D1PreparedStatement[] = [credentialWrite];
     if (mode === "RESET") statements.push(
       this.db.prepare(`UPDATE parent_auth_sessions SET revoked_at=?,revocation_reason='Parent PIN reset',version=version+1 WHERE parent_user_id=? AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND pin_hash=? AND updated_at=?)`).bind(at, parentUserId, parentUserId, encodeBase64Url(verifier), at),

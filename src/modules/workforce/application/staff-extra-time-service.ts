@@ -68,6 +68,10 @@ export class StaffExtraTimeRequestService {
     if(end<=start||end-start>12*60*60_000)invalid();
     const previous=await this.findByKey(staffId,key);
     if(previous)return sameRequest(previous,input,staffId,start,end,reason);
+    const finalized=await this.db.prepare("SELECT 1 present FROM payroll_staff_settlements"+
+      " WHERE center_id=? AND staff_member_id=? AND ? BETWEEN period_start_date AND period_end_date LIMIT 1")
+      .bind(input.centerId,staffId,input.workDate).first<{present:number}>();
+    if(finalized)conflict("PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK");
     const projection=await new WorkforceDailySalaryResolver(this.db).resolve(staffId,input.centerId,input.workDate);
     if(projection.status==="READY" && fullyCovered(start,end,projection.payableIntervals))
       conflict("PAYROLL_EXTRA_ALREADY_PAID_STANDARD");
@@ -172,6 +176,7 @@ function unavailable():never{
 }
 function writeFailure(cause:unknown):never{
   const s=String(cause);
+  if(s.includes("PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK"))conflict("PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK");
   if(s.includes("PAYROLL_EXTRA_REQUEST_OVERLAP"))conflict("PAYROLL_EXTRA_REQUEST_OVERLAP");
   if(s.includes("PAYROLL_EXTRA_SHIFT_MISMATCH")||s.includes("PAYROLL_EXTRA_OUTSIDE_TIMEKEEPING"))
     conflict("PAYROLL_EXTRA_SOURCE_NOT_ELIGIBLE");

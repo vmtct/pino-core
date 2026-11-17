@@ -127,9 +127,8 @@ export class PinoriaPlsLedgerService {
   async balance(studentProfileId: CanonicalId<"student_profile">): Promise<PinoriaPlsBalanceProjection> {
     await this.requireActiveStudent(studentProfileId);
     const row = await this.db.prepare(`
-      SELECT COALESCE(SUM(CAST(json_extract(result_json,'$.amount') AS INTEGER)),0) - COALESCE((SELECT SUM(price_pls) FROM pinoria_shop_purchases WHERE student_profile_id=?),0) balance
-      FROM command_receipts WHERE command_scope=? AND subject_id=?
-    `).bind(studentProfileId, PLS_SCOPE, studentProfileId).first<{ balance: number }>();
+      SELECT balance FROM pinoria_pls_balances WHERE student_profile_id=?
+    `).bind(studentProfileId).first<{ balance: number }>();
     return { studentProfileId, rewardCode: "PLS", balance: Number(row?.balance ?? 0) };
   }
 

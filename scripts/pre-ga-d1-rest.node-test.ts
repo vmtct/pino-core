@@ -166,3 +166,37 @@ test("D1 REST adapter encodes required scalars into the documented string-only R
     /PRE_GA_D1_REST_TOKEN_UNAVAILABLE/,
   );
 });
+
+// PAP-2056: exercise the production reader through the canonical REST adapter,
+// with synthetic responses only. No network or staging credentials.
+test("PAP-2056 Founder reader uses REST-compatible ordered bindings without broadening grants", async () => {
+  const { readFounderManagerCenterGrants } = await import("../src/modules/access-control/infrastructure/d1/founder-manager-binding-reader.ts");
+  const { createCanonicalId } = await import("../src/platform/ids/canonical-id.ts");
+  const userId = createCanonicalId<"access_user">();
+  const roleId = createCanonicalId<"access_role">();
+  const centerId = createCanonicalId<"center">();
+  const at = "2026-11-16T00:00:00.000Z";
+  const calls: Array<{sql:string;params:string[]}> = [];
+  const db = createD1RestDatabase({
+    accountId: ACCOUNT_ID, databaseId: DATABASE_ID, token: "synthetic-only",
+    fetchImpl: async (_input, init) => {
+      const query = JSON.parse(String(init?.body)) as {sql:string;params:string[]};
+      calls.push(query);
+      const results = calls.length === 1
+        ? [{name:"access_founder_manager_bindings"},{name:"access_founder_manager_binding_permissions"}]
+        : ["student.profile.edit","staff.profile.view_self","unknown.permission"].map(permission_key =>
+          ({role_id:roleId,role_key:"synthetic-manager",permission_key,center_id:centerId}));
+      return jsonResponse({success:true,result:[{success:true,results,meta:{}}]});
+    },
+  });
+  const grants = await readFounderManagerCenterGrants(db,userId,at);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1]?.params,[userId,at]);
+  assert.match(calls[1]!.sql,/b\.founder_user_id=\? AND b\.status='active'/);
+  assert.match(calls[1]!.sql,/f\.effective_from<=\? AND f\.effective_until IS NULL/);
+  assert.equal(grants.length,1);
+  assert.equal(grants[0]?.permissionKey,"student.profile.edit");
+  assert.equal(grants[0]?.scopeType,"CENTER");
+  assert.equal(grants[0]?.scopeId,centerId);
+  assert.equal(grants[0]?.roleId,roleId);
+});

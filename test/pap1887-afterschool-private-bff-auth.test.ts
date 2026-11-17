@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ParentPinService } from "../src/modules/identity/application/parent-pin-service";
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
+import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { route } from "../src/transport/http/router";
 import { executeAfterschoolPrivateAuthRequest } from "../src/transport/member/afterschool-private-auth-transport";
@@ -18,7 +19,7 @@ let nextPhone = 60000000;
 function authorizedEnv() {
   return {
     ...env, APP_ENV: "development" as const, PARENT_PIN_PEPPER: PEPPER,
-    AFTERSCHOOL_PIN_BFF_ENABLED: "true",
+    AFTERSCHOOL_PIN_BFF_ENABLED: "true" as const,
     AFTERSCHOOL_PIN_BFF_SERVICE_KEY: KEY,
   };
 }
@@ -81,10 +82,10 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     }, r(), KEY, f.clock)).status).toBe(503);
   });
 
-  it("rejects all child reads, private path variations, wrong methods and query strings", async () => {
+  it("rejects unapproved child routes, private path variations, wrong methods and query strings", async () => {
     const f = { clock: () => new Date(AT) };
     for (const [path, method] of [
-      ["/private/afterschool/students", "GET"],
+      ["/private/afterschool/students/child", "GET"],
       ["/private/afterschool/pin/login", "GET"],
       ["/private/afterschool/session?includeStudents=true", "GET"],
       ["/private/afterschool/session/logout", "GET"],
@@ -117,6 +118,49 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     expect((await call(f, request("/private/afterschool/session", "GET", undefined, changed.token))).status).toBe(200);
     f.setNow("2026-09-24T00:00:00.000Z");
     expect((await call(f, request("/private/afterschool/session", "GET", undefined, changed.token))).status).toBe(401);
+  });
+
+  it("lists only current Guardian children in active Centers after PIN replacement", async () => {
+    const f = await fixture();
+    const path = "/private/afterschool/students";
+    const read = (token?: string) => call(f, request(path, "GET", undefined, token));
+    expect((await read()).status).toBe(401);
+    const temporary = await data<{ token: string }>(await call(f, request(
+      "/private/afterschool/pin/login", "POST",
+      { identifierType: "PHONE", identifierValue: f.phone, pin: f.issued.temporaryPin },
+    )));
+    expect((await read(temporary.token)).status).toBe(401);
+    const session = await data<{ token: string }>(await call(f, request(
+      "/private/afterschool/pin/change", "POST", { newPin: "486293" }, temporary.token,
+    )));
+    const centerId = createCanonicalId<"center">();
+    const student = await new StudentProfileService(db).create(staffContext(), {
+      displayName: "Guardian QA Student", birthYear: 2018,
+      birthMonth: null, birthDay: null, birthPrecision: "YEAR_ONLY",
+    });
+    const guardianId = createCanonicalId<"guardian_relationship">();
+    await db.batch([
+      db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+        .bind(centerId, centerId, "Guardian QA Center", AT, AT),
+      db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
+        .bind(student.id, centerId, "PAP-1887 QA", AT),
+      db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+        .bind(guardianId, student.id, f.record.id, AT, AT, AT),
+    ]);
+    expect(await data(await read(session.token))).toEqual([{
+      id: student.id,
+      displayName: "Guardian QA Student",
+      centers: [{ id: centerId, displayName: "Guardian QA Center" }],
+    }]);
+    await db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").bind(student.id).run();
+    expect(await data(await read(session.token))).toEqual([]);
+    await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
+      .bind(student.id, centerId, "PAP-1887 QA", AT).run();
+    const revokedAt = "2026-08-25T00:01:00.000Z";
+    f.setNow(revokedAt);
+    await db.prepare("UPDATE guardian_relationships SET effective_until_exclusive=? WHERE id=?")
+      .bind(revokedAt, guardianId).run();
+    expect(await data(await read(session.token))).toEqual([]);
   });
 
   it("rejects legacy 90d bearer from the private session boundary", async () => {

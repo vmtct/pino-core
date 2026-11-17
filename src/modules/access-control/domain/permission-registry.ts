@@ -46,12 +46,15 @@ export const PERMISSION_REGISTRY = [
   permission("identity.parent.create", "identity", "Create Parent", "Create a canonical unlinked Parent identity with audited, replay-safe contacts from an explicitly authorized BO Center; does not establish Center ownership or a Guardian link.", "mutation", "BO", CENTER_SCOPES),
   // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: separate narrow name-only writer; never reuse Create grant.
   permission("identity.parent.edit", "identity", "Edit Parent name", "Rename an existing Center-visible Parent with CAS and atomic audit; no status, contacts, Center, or Guardian writes.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-2043 / PLT-ATTR: owning-domain sidecar action, never a native identity or contact mutation.
+  permission("identity.parent_custom_attribute.manage", "identity", "Manage Parent custom attribute values", "Update only typed sidecar values of an eligible Parent in the explicitly authorized active selected Center, with separate native read authority, CAS and audit.", "mutation", "BO", CENTER_ONLY),
   // PAP-1768 / SCH-PARENTS-GUARDIANS: separate Center-only grant; no Manager GLOBAL shortcut or implicit role assignment.
   permission("identity.parent.center_membership.edit", "identity", "Edit Parent Center affiliations", "Differential direct Parent Center affiliation edit with effective per-Center write grants, CAS and redacted atomic audit; inherited Student/Guardian affiliations are immutable.", "mutation", "BO", CENTER_ONLY),
   permission("identity.staging_affiliation_fixture.manage", "identity", "Staging QA Center affiliation fixture", "Create a single synthetic intake-owned Student Center affiliation in Staging only with explicit Center grant; never mutate real Student history or subscriptions.", "mutation", "BO", CENTER_ONLY),
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
   // PAP-1885 / Epic PAP-1832: distinct first-issue only Center right, never legacy reset or global write.
   permission("identity.afterschool_pin.issue", "identity", "Issue Afterschool Parent PIN", "Create one Parent-linked Afterschool credential only for an independently authorized selected BO Center.", "mutation", "BO", CENTER_ONLY),
+  permission("identity.afterschool_pin.reset", "identity", "Reset Afterschool Parent PIN", "Replace an existing Afterschool credential in an authorized BO Center and revoke prior sessions.", "mutation", "BO", CENTER_ONLY),
 
   permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
   permission("payroll.extra_time.review.view", "payroll", "View extra-time reviews", "Read authorized Center staff extra-time requests, decision reasons and amounts in BO.", "read", "BO", CENTER_SCOPES),
@@ -85,6 +88,9 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.training.manage", "workforce", "Manage internal training", "Author, publish and assign Staff internal training modules.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.training.signoff", "workforce", "Sign off internal training", "Confirm supervised Staff training completion and resulting qualification.", "mutation", "BO", ALL_SCOPES),
 
+  // PAP-2004 / PAP-2008. Staff registration Center-specific review; no entitlement to global Access management.
+  permission("staff.registration.view", "staff", "View Center Staff registration", "Read pending registration routing and minimal applicant projection within an explicitly authorized Center.", "read", "BO", CENTER_ONLY),
+  permission("staff.registration.review", "staff", "Review Center Staff registration", "Review an applicant routed to the selected Center; no general Access administration.", "mutation", "BO", CENTER_ONLY),
   permission("staff.record.view", "staff", "View staff records", "View an authorized staff operational record.", "read", "BO", ALL_SCOPES),
   permission("staff.record.private.view", "staff", "View private staff data", "View authorized Staff CCCD, Bank information, and protected CCCD documents.", "read", "BO", CENTER_SCOPES),
   permission("staff.record.create", "staff", "Create staff records", "Create a native canonical StaffMember record.", "mutation", "BO", ALL_SCOPES),
@@ -100,6 +106,14 @@ export const PERMISSION_REGISTRY = [
   permission("payroll.extra_time.request", "payroll", "Request extra paid time", "Create a reasoned extra-time request for one authenticated Staff shift; no salary is added automatically.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.support.request", "workforce", "Request workforce support", "Request support for own workforce context.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
 
+  permission("workforce.reception.ready.view_self", "workforce", "View own reception readiness", "Read the opening receipt for an authorized own Front Desk slot.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.confirm_self", "workforce", "Confirm reception readiness", "Confirm the assigned own Front Desk slot with private setup evidence, not timekeeping.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.append_self", "workforce", "Append own reception setup", "Append evidence to an authorized own Front Desk READY receipt, not timekeeping.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("delivery.class_opening.view_self", "delivery", "View own class opening", "Read verified opening and evidence for an assigned own class occurrence.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("delivery.class_opening.confirm_self", "delivery", "Confirm own class opening", "Commit one assigned class opening with private initial photo.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("delivery.class_opening.append_self", "delivery", "Append own class opening photo", "Append a private correction round to an existing assigned class opening.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("delivery.opening_evidence.view", "delivery", "View opening evidence", "Read verified opening evidence within authorized Center.", "read", "BO", CENTER_SCOPES),
+  permission("delivery.opening_evidence.review", "delivery", "Review opening evidence", "Approve or reject latest pending evidence in authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("staff.schedule.view_self", "staff", "View own schedule", "View the authenticated staff member's current compatibility schedule.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.view_self", "staff", "View own profile", "View the authenticated staff member's operational profile.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.update_self", "staff", "Update own profile", "Update allowed fields on the authenticated staff member's operational profile.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
@@ -123,6 +137,8 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.tv.visibility.list", "pinoria", "List visible logical TVs", "Authenticated Staff TOS Center-scoped metadata only, without Policy config, Player or Display.", "read", "TOS", CENTER_SCOPES),
   // PAP-1650 / PNR-TV: dedicated published-only Center permission; not a physical TV, private config or role grant.
   permission("pinoria.tv.published.view", "pinoria", "View published logical TV Policy", "Read only the active published projection Policy for an explicitly authorized TOS Staff Center, without drafts, private data, Device or Viewer session.", "read", "TOS", CENTER_ONLY),
+  // PAP-2041 / PNR-TV: supplemental display-only permission, never a role grant.
+  permission("pinoria.tv.dressing.view", "pinoria", "View Dressing Avatar suggestions", "Read up to three unowned published renderable Items for the current learner Visit on an authorized logical TV Center.", "read", "TOS", CENTER_ONLY),
   permission("pinoria.tv.config.publish", "pinoria", "Publish Pinoria TV configuration", "Publish or revert validated TV configuration by optimistic revision in authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
@@ -168,6 +184,8 @@ export const PERMISSION_REGISTRY = [
   permission("student.mission_assignment.view", "student", "View student Mission assignments", "Read canonical Student Mission Assignments within an authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("student.mission_assignment.manage", "student", "Manage student Mission assignments", "Create, edit and cancel Student Mission Assignments for an eligible Student in an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("student.profile.edit", "student", "Edit Student name in current Center", "Rename a Student only in their verified current Center with an explicit Center-scoped BO grant. No status or archival writes.", "mutation", "BO", CENTER_ONLY),
+  // PAP-2043 / PLT-ATTR: sidecar action is distinct from the name-only permission.
+  permission("student.custom_attribute.manage", "student", "Manage Student custom attribute values", "Update only typed sidecar values of an active Student in their explicitly authorized current Center, with separate native read authority, CAS and audit.", "mutation", "BO", CENTER_ONLY),
   // PAP-1844 (SCH-STUDENT-MGMT): create-only authority; never grants global search or intake void.
   permission("student.intake.create_center", "student", "Create Student Intake in one Center", "Create one Student, Parent/Guardian relationship and authoritative Student administrative affiliation in the selected authorized active Center. Cannot void globally owned Intake or browse other Centers.", "mutation", "BO", CENTER_ONLY),
   permission("student.profile.manage", "student", "Manage student intake identity", "Create a canonical BO Student Intake and neutralize that exact intake lifecycle by archiving its Student, ending its intake Guardian, and conditionally retiring only the exact intake-created Parent contact when dependency guards prove it safe.", "mutation", "BO", GLOBAL_ONLY),

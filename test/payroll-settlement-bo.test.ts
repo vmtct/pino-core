@@ -9,6 +9,7 @@ import { ensureInitialCenter } from "../src/modules/center/application/bootstrap
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
+import { StaffExtraTimeRequestService } from "../src/modules/workforce/application/staff-extra-time-service";
 import type { SettlementPreview,Settlement } from "../src/modules/workforce/application/payroll-settlement-service";
 
 const db=env.DB;
@@ -60,17 +61,17 @@ async function recordWork(staffId:string,checkOut:boolean,earlyStart=false){
     .bind(createCanonicalId<"staff_compensation">(),staffId,"2026-10-01",
       createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
 }
-async function scopedUser(permissions:string[]):Promise<AccessPrincipal>{
+async function scopedUser(permissions:string[],staffMemberId:CanonicalId<"staff_member">|null=null):Promise<AccessPrincipal>{
   const id=createCanonicalId<"access_user">();
   await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)"+
-    " VALUES(?,NULL,'active',?,?)").bind(id,now,now).run();
+    " VALUES(?,?,'active',?,?)").bind(id,staffMemberId,now,now).run();
   const access=new AccessService(db),ctx=createRequestContext("development");
   const role=await access.createRole(ctx,founder,{
     roleKey:"payroll807-"+id.slice(-8),displayName:"Payroll 807 scoped",
     permissionKeys:permissions
   });
   await access.assignRole(ctx,founder,{userId:id,roleId:parseCanonicalId<"access_role">(role),scopeType:"CENTER",scopeId:centerId as CanonicalId<"center">});
-  return {userId:id,staffMemberId:null,externalProvider:"local_password",
+  return {userId:id,staffMemberId,externalProvider:"local_password",
     externalSubject:"local-password:"+id,email:"pay807-"+id.slice(-8)+"@pino.invalid"};
 }
 
@@ -104,6 +105,8 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     expect(preview.amountMinor).toBe(75_000);
     expect(preview.warnings).toEqual([]);
     expect(preview.sourceFingerprint).toMatch(/^[0-9a-f]{64}$/);
+    const nonFounder=await scopedUser(["team.bo.access","payroll.period.view","payroll.daily.view","payroll.settlement.view","payroll.settlement.manage"]);
+    expect((await call(nonFounder,"POST",finalizePath(staffA),{centerId,expectedFingerprint:preview.sourceFingerprint,acknowledgedWarnings:[]},"nonfounder-finalize-807")).status).toBe(403);
     expect((await call(reader,"POST",finalizePath(staffA),
       {centerId,expectedFingerprint:preview.sourceFingerprint,acknowledgedWarnings:[]},
       "reader-cannot-finalize")).status).toBe(403);
@@ -150,31 +153,56 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     expect(audit?.n).toBe(2);
   });
 
-  it("includes PAP-802 Pending exceptions in fingerprint and requires explicit acknowledgement",async()=>{
+  it("PAP-1956 blocks pending extra-time even with acknowledgement and guards both serialization orders",async()=>{
     const before=data<SettlementPreview>(await call(founder,"GET",previewPath(staffB)));
     const shift=await db.prepare("SELECT id FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date=?")
       .bind(staffB,day).first<{id:string}>();
     expect(shift?.id).toBeTruthy();
-    await db.prepare("INSERT INTO payroll_extra_time_requests("+
-      "id,center_id,staff_member_id,assignment_id,work_date,requested_start_at,requested_end_at,"+
-      "reason,created_by_user_id,created_at,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(createCanonicalId<"payroll_extra_time_request">(),centerId,staffB,shift!.id,day,
-        "2026-10-20T10:45:00.000Z","2026-10-20T11:00:00.000Z",
-        "Requested extra setup before scheduled shift",founder.userId,now,"pending-staff-b-807").run();
+    const staff=await scopedUser(["payroll.extra_time.view_own","payroll.extra_time.request"],staffB as CanonicalId<"staff_member">);
+    const service=new StaffExtraTimeRequestService(db,new AccessService(db));
+    const ctx=createRequestContext("development");
+    const input={centerId:centerId as CanonicalId<"center">,assignmentId:shift!.id as CanonicalId<"shift_assignment">,
+      workDate:day,startAt:"2026-10-20T10:45:00.000Z",endAt:"2026-10-20T10:55:00.000Z",
+      reason:"Requested extra setup before scheduled shift"};
+    const request=await service.create(ctx,staff,input,"pending-staff-b-807");
     const pending=data<SettlementPreview>(await call(founder,"GET",previewPath(staffB)));
     expect(pending.warnings).toContain("EXTRA_TIME_PENDING:"+day+":1");
     expect(pending.sourceFingerprint).not.toBe(before.sourceFingerprint);
-    expect(pending.amountMinor).toBe(before.amountMinor); // Pending never adds wages.
-    expect((await call(founder,"POST",finalizePath(staffB),
-      {centerId,expectedFingerprint:before.sourceFingerprint,acknowledgedWarnings:[]},"stale-preview-807")).status).toBe(409);
-    expect((await call(founder,"POST",finalizePath(staffB),
-      {centerId,expectedFingerprint:pending.sourceFingerprint,acknowledgedWarnings:[]},"unack-pending-807")).status).toBe(409);
+    expect(pending.amountMinor).toBe(before.amountMinor);
+    const count=async(table:string,where:string,key:string)=>(await db.prepare("SELECT count(*) n FROM "+table+" WHERE "+where+"=?").bind(key).first<{n:number}>())?.n;
+    const auditBefore=await count("audit_events","action","PAYROLL_STAFF_FINALIZED");
+    for(const [fingerprint,warnings,key] of [[before.sourceFingerprint,[],"stale-preview-807"],[pending.sourceFingerprint,[],"unack-pending-807"],[pending.sourceFingerprint,pending.warnings,"ack-pending-807"]] as const){
+      const denied=await call(founder,"POST",finalizePath(staffB),
+        {centerId,expectedFingerprint:fingerprint,acknowledgedWarnings:warnings},key);
+      expect(denied.status).toBe(409);
+      expect(JSON.stringify(denied.body)).toContain("PAYROLL_SETTLEMENT_EXTRA_TIME_PENDING");
+    }
+    // Simulate a stale service precheck racing a committed request: DB itself rejects.
+    await expect(db.prepare("INSERT INTO payroll_staff_settlements(id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,finalize_idempotency_key,finalized_by_user_id,finalized_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(createCanonicalId<"payroll_staff_settlement">(),periodId,centerId,staffB,before.periodVersion,before.periodStartDate,before.periodEndDate,JSON.stringify(before),before.amountMinor,before.sourceFingerprint,"[]","direct-race-807",founder.userId,now).run()).rejects.toThrow(/PAYROLL_SETTLEMENT_EXTRA_TIME_PENDING/);
+    expect(await count("payroll_staff_settlements","staff_member_id",staffB)).toBe(0);
+    expect(await count("payroll_daily_edit_locks","staff_member_id",staffB)).toBe(0);
+    expect(await count("audit_events","action","PAYROLL_STAFF_FINALIZED")).toBe(auditBefore);
+    const decision=await call(founder,"POST","workforce/payroll/extra-time/reviews/"+request.id+"/decision",
+      {centerId,decision:"REJECTED",reason:"Reviewed and rejected extra time"},"review-staff-b-807");
+    expect(decision.status).toBe(201);
+    const resolved=data<SettlementPreview>(await call(founder,"GET",previewPath(staffB)));
+    expect(resolved.warnings.some(w=>w.startsWith("EXTRA_TIME_PENDING:"))).toBe(false);
     const finalized=await call(founder,"POST",finalizePath(staffB),
-      {centerId,expectedFingerprint:pending.sourceFingerprint,acknowledgedWarnings:pending.warnings},
+      {centerId,expectedFingerprint:resolved.sourceFingerprint,acknowledgedWarnings:resolved.warnings},
       "finalize-staff-b-807");
     expect(finalized.status).toBe(201);
     const row=data<Settlement>(finalized);
-    expect(row.acknowledgedWarnings).toEqual(pending.warnings);
+    expect(row.snapshot.extraTimeDecisions).toHaveLength(1);
+    expect((await service.create(ctx,staff,input,"pending-staff-b-807")).id).toBe(request.id);
+    const late={...input,startAt:"2026-10-20T10:55:00.000Z",endAt:"2026-10-20T11:00:00.000Z"};
+    const requestAuditBefore=await count("audit_events","action","PAYROLL_EXTRA_TIME_REQUESTED");
+    await expect(service.create(ctx,staff,late,"late-staff-b-807")).rejects.toThrow(/PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK/);
+    // Reverse serialization order: finalized settlement already committed before request insert.
+    await expect(db.prepare("INSERT INTO payroll_extra_time_requests(id,center_id,staff_member_id,assignment_id,work_date,requested_start_at,requested_end_at,reason,created_by_user_id,created_at,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(createCanonicalId<"payroll_extra_time_request">(),centerId,staffB,shift!.id,day,late.startAt,late.endAt,late.reason,staff.userId,now,"direct-late-807").run()).rejects.toThrow(/PAYROLL_EXTRA_REQUEST_FINALIZED_LOCK/);
+    expect(await count("payroll_extra_time_requests","staff_member_id",staffB)).toBe(1);
+    expect(await count("audit_events","action","PAYROLL_EXTRA_TIME_REQUESTED")).toBe(requestAuditBefore);
     await expect(db.prepare("UPDATE payroll_staff_settlements SET amount_minor=1 WHERE id=?")
       .bind(row.id).run()).rejects.toThrow(/PAYROLL_SETTLEMENT_IMMUTABLE/);
   });

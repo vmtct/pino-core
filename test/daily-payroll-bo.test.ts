@@ -127,6 +127,8 @@ describe("PAP-801 private BO Daily Payroll D1 ledger",()=>{
  });
  it("returns authorized base projection and deterministic sensitive-read audit",async()=>{
   const row=await read();
+  expect(row).toHaveProperty("staffLegalFullName",null);
+  expect(row).not.toHaveProperty("createdAt");
   expect(row).toMatchObject({
    base:{status:"READY",paidMinutes:150,amountMinor:62_500},
    effective:{status:"READY",paidMinutes:150,amountMinor:62_500},
@@ -146,6 +148,7 @@ describe("PAP-801 private BO Daily Payroll D1 ledger",()=>{
   expect(result.status).toBe(200);
   const page=data<DailyPayrollPage>(result);
   expect(page.total).toBe(2);expect(page.data).toHaveLength(1);expect(page.nextOffset).toBe(1);
+  expect(page.data[0]).toHaveProperty("staffLegalFullName",null);
   expect((await call(reader,"GET",path+"?centerId="+centerId+"&startDate=2026-09-01&endDate=2026-10-20")).status).toBe(400);
   expect((await call(reader,"GET",path+"?centerId="+centerId+"&startDate=2026-02-30&endDate="+day)).status).toBe(400);
   expect((await call(reader,"GET",detail(createCanonicalId<"staff_member">())+"?centerId="+centerId)).status).toBe(404);
@@ -157,6 +160,7 @@ describe("PAP-801 private BO Daily Payroll D1 ledger",()=>{
   const result=await writeOverride(row,165,68_750,"pap801-set-a1");
   expect(result.status).toBe(201);
   const after=data<DailyPayrollRow>(result);
+  expect(after).not.toHaveProperty("staffLegalFullName");
   expect(after).toMatchObject({
    overrideVersion:1,overrideStale:false,
    effective:{status:"READY",paidMinutes:165,amountMinor:68_750},

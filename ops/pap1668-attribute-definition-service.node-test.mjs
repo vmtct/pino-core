@@ -318,13 +318,13 @@ test('PAP-1904 DRAFT-only protection refuses ACTIVE metadata and keeps history u
  assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM attribute_audit_events").get().n,1);
  sqlite.close();
 });
-test('PAP-1904 select options, GLOBAL selected Center, history write and PUT denied',async()=>{
+test('PAP-1904 select options, GLOBAL null Center, history write and PUT denied',async()=>{
  const {db,sqlite,service}=setup();
  const {definition}=await service.create(draft('global_select','GLOBAL'),actor,proof());
  const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1904',actor:identity};
  const at=method=>dispatchFounderAttributeDefinitions({DB:db},{method,
   path:'custom-attributes/definitions/'+definition.id,
-  body:{selectedCenterId:center,expectedRevision:1,options:['School','Community']}
+  body:{selectedCenterId:null,expectedRevision:1,options:['School','Community']}
  },identity,ctx);
  const response=await at('PATCH');
  assert.deepEqual(response.body.data.options,['School','Community']);
@@ -352,5 +352,79 @@ test('PAP-1911 equal-millisecond Definition events sort by authoritative revisio
  assert.deepEqual(list.items.map(e=>e.action),['DEFINITION_UPDATED','DEFINITION_CREATED']);
  assert.deepEqual((await service.history(definition.id,1,1)).items.map(e=>e.revision),[1]);
  assert.deepEqual(Object.keys(list.items[0]).sort(),['action','actorName','occurredAt','revision'].sort());
+ sqlite.close();
+});
+
+test('PAP-1906 CENTER lifecycle is ordered, scoped, auditable and preserves stored values',async()=>{
+ const {db,sqlite,service}=setup();
+ const {definition}=await service.create(draft('lifecycle_center'),actor,proof('l','m'));
+ const path='custom-attributes/definitions/'+definition.id+'/lifecycle';
+ const identity={actorType:'founder',subject:actor};
+ const ctx={requestId:'PAP1906',actor:identity};
+ const change=(targetStatus,expectedRevision,selectedCenterId=center,extra={})=>dispatchFounderAttributeDefinitions({DB:db},{method:'POST',path,body:{targetStatus,expectedRevision,selectedCenterId,...extra}},identity,ctx);
+ await assert.rejects(()=>change('ACTIVE',1),e=>e.httpStatus===409);
+ await assert.rejects(()=>change('PILOT',1,otherCenter),e=>e.httpStatus===403);
+ const pilot=await change('PILOT',1);assert.equal(pilot.body.data.status,'PILOT');
+ sqlite.prepare("INSERT INTO entity_attribute_values (id,definition_id,entity_id,entity_type,center_id,value_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES (?,?,?,?,?,?,1,?,?,?,?)").run(uuid(91),definition.id,uuid(92),'Student',center,JSON.stringify('Friend'),'2026-11-14T00:00:00Z','2026-11-14T00:00:00Z',actor,actor);
+ await assert.rejects(()=>change('ACTIVE',1),e=>e.httpStatus===409);
+ await assert.rejects(()=>change('PILOT',2),e=>e.httpStatus===409);
+ await change('ACTIVE',2); await change('DEPRECATED',3); await change('ARCHIVED',4);
+ await assert.rejects(()=>change('ACTIVE',5),e=>e.httpStatus===409);
+ assert.equal((await service.get(definition.id)).status,'ARCHIVED');
+ assert.equal(sqlite.prepare('SELECT value_json FROM entity_attribute_values WHERE id=?').get(uuid(91)).value_json,JSON.stringify('Friend'));
+ assert.deepEqual((await service.history(definition.id)).items.map(x=>x.revision),[5,4,3,2,1]);
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM attribute_audit_events WHERE action='DEFINITION_LIFECYCLE'").get().n,4);
+ sqlite.close();
+});
+test('PAP-1906 GLOBAL requires explicit activation confirmation and denies pilot; actor and CAS are enforced',async()=>{
+ const {db,sqlite,service}=setup();
+ const {definition}=await service.create(draft('lifecycle_global','GLOBAL'),actor,proof('n','o'));
+ const path='custom-attributes/definitions/'+definition.id+'/lifecycle';
+ const identity={actorType:'founder',subject:actor};
+ const ctx={requestId:'PAP1906',actor:identity};
+ const send=(body,method='POST')=>dispatchFounderAttributeDefinitions({DB:db},{method,path,body},identity,ctx);
+ const body={targetStatus:'ACTIVE',expectedRevision:1,selectedCenterId:null};
+ await assert.rejects(()=>send({...body,targetStatus:'PILOT'}),e=>e.httpStatus===409);
+ await assert.rejects(()=>send(body),e=>e.httpStatus===422);
+ await assert.rejects(()=>send({...body,confirmGlobalActivation:true},'PATCH'),e=>e.httpStatus===405);
+ const confirmed={...body,confirmGlobalActivation:true};
+ sqlite.prepare("UPDATE access_roles SET role_key='manager'").run();
+ await assert.rejects(()=>send(confirmed),e=>e.httpStatus===403);
+ sqlite.prepare("UPDATE access_roles SET role_key='founder'").run();
+ const results=await Promise.allSettled([send(confirmed),send(confirmed)]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal(results.filter(x=>x.status==='rejected'&&x.reason.httpStatus===409).length,1);
+ assert.equal((await service.get(definition.id)).revision,2);
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM attribute_audit_events WHERE action='DEFINITION_LIFECYCLE'").get().n,1);
+ sqlite.close();
+});
+test('PAP-1906 lifecycle audit failure rolls back transition',async()=>{
+ const {db,sqlite,service}=setup();
+ const {definition}=await service.create(draft('lifecycle_rollback'),actor,proof('p','q'));
+ sqlite.exec("CREATE TRIGGER deny_lifecycle_audit BEFORE INSERT ON attribute_audit_events WHEN NEW.action='DEFINITION_LIFECYCLE' BEGIN SELECT RAISE(ABORT,'AUDIT_FAULT'); END;");
+ const identity={actorType:'founder',subject:actor};
+ await assert.rejects(()=>dispatchFounderAttributeDefinitions({DB:db},{method:'POST',path:'custom-attributes/definitions/'+definition.id+'/lifecycle',body:{targetStatus:'PILOT',selectedCenterId:center,expectedRevision:1}},identity,{requestId:'PAP1906',actor:identity}),/AUDIT_FAULT/);
+ assert.equal((await service.get(definition.id)).status,'DRAFT');
+ assert.equal((await service.get(definition.id)).revision,1);
+ sqlite.close();
+});
+
+test('PAP-1906 GLOBAL commands have null scope and audit, no fake Center; CENTER null denied',async()=>{
+ const {db,sqlite,service}=setup();
+ const g=(await service.create(draft('global_scope_null','GLOBAL'),actor,proof('g','h'))).definition;
+ const c=(await service.create(draft('center_scope_null'),actor,proof('i','j'))).definition;
+ const identity={actorType:'founder',subject:actor};const ctx={requestId:'PAP1906',actor:identity};
+ const send=(id,method,body)=>dispatchFounderAttributeDefinitions({DB:db},{method,path:'custom-attributes/definitions/'+id+(method==='POST'?'/lifecycle':''),body},identity,ctx);
+ await assert.rejects(()=>send(c.id,'PATCH',{selectedCenterId:null,expectedRevision:1,displayName:'bad'}),e=>e.httpStatus===403);
+ await assert.rejects(()=>send(c.id,'POST',{selectedCenterId:null,expectedRevision:1,targetStatus:'PILOT'}),e=>e.httpStatus===403);
+ // Accept existing clients during Core-first rollout, but never record their selected Center as GLOBAL audit scope.
+ await send(g.id,'PATCH',{selectedCenterId:center,expectedRevision:1,displayName:'Legacy GLOBAL'});
+ await send(g.id,'PATCH',{selectedCenterId:null,expectedRevision:2,displayName:'New GLOBAL'});
+ await send(g.id,'POST',{selectedCenterId:null,expectedRevision:3,targetStatus:'ACTIVE',confirmGlobalActivation:true});
+ await send(g.id,'POST',{selectedCenterId:null,expectedRevision:4,targetStatus:'DEPRECATED'});
+ await send(g.id,'POST',{selectedCenterId:null,expectedRevision:5,targetStatus:'ARCHIVED'});
+ const rows=sqlite.prepare("SELECT center_id,actor_user_id,resulting_version FROM attribute_audit_events WHERE definition_id=? ORDER BY resulting_version").all(g.id);
+ assert.equal(rows.length,6);assert.ok(rows.every(x=>x.center_id===null&&x.actor_user_id===actor));
+ assert.equal((await service.get(c.id)).revision,1);
  sqlite.close();
 });

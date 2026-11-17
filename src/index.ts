@@ -15,6 +15,7 @@ import {executeWorkforceRequest,executeWorkforcePasswordRequest,executeWorkforce
 import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
 import {executeHoPinoriaItemPasswordSession} from "./transport/ho/ho-pinoria-item-control-plane";
+import {executeHoWorldPasswordSession} from "./transport/ho/ho-world-control-plane";
 import {executeTosLearningRequest,executeTosLearningPasswordRequest,executeTosLearningSupportRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
@@ -194,6 +195,10 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
 }
 
 export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
+  async listCenters(): Promise<Array<{id:string;displayName:string}>> {
+    return new StaffRegistrationService(this.env.DB).listPublicRegistrationCenters();
+  }
+
   async status(): Promise<StaffRegistrationIntakeState> {
     return new StaffRegistrationService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER).intakeState();
   }
@@ -226,6 +231,13 @@ export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
 export class HoPinoriaItemControlPlane extends WorkerEntrypoint<Env>{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoPinoriaItemPasswordSession(this.env,request,token);
+  }
+}
+
+/** PAP-2097 World Definition private HO binding, never public HTTP. */
+export class HoWorldControlPlane extends WorkerEntrypoint<Env>{
+  async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
+    return executeHoWorldPasswordSession(this.env,request,token);
   }
 }
 

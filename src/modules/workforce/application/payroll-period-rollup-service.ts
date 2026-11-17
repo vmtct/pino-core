@@ -6,14 +6,17 @@ import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { PayrollPeriodService } from "./payroll-period-service";
+import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 import { PayrollSettlementService, type SettlementPreview } from "./payroll-settlement-service";
+
+import { payrollFinancialCapabilities } from "./payroll-financial-capabilities";
 
 type PeriodId = CanonicalId<"payroll_period">;
 type StaffId = CanonicalId<"staff_member">;
-type Guard = Pick<AccessService, "authorizeSurface" | "authorize">;
+type Guard = Pick<AccessService, "authorizeSurface" | "authorize" | "hasFounderCenterAuthority">;
 export type PeriodStaffStatus = "DRAFT" | "PENDING" | "FINALIZED" | "PAID" | "ARCHIVED_UNAVAILABLE";
 export interface PeriodStaffRow {
- staffMemberId: StaffId; status: PeriodStaffStatus; amountMinor: number | null;
+ staffMemberId: StaffId; staffName?:string|null; status: PeriodStaffStatus; amountMinor: number | null;
  /** A real Timekeeping session exists, including OPEN without checkout; shift-only is not clock evidence. */
  hasTimekeepingEvidence: boolean;
  provisionalAmountMinor: number | null; warnings: string[];
@@ -26,8 +29,9 @@ export interface PeriodAmountBuckets {
 }
 export interface PeriodStaffPage {
  period: {id: PeriodId; name: string; startDate: string; endDate: string; status: "ACTIVE" | "ARCHIVED"};
- rows: PeriodStaffRow[]; totalStaffCount: number; limit: number; offset: number; nextOffset: number | null;
+ rows: PeriodStaffRow[]; totalStaffCount: number; staffWithWorkEvidenceCount:number; limit: number; offset: number; nextOffset: number | null;
  totalsScope: "FULL_PERIOD";
+ financialCapabilities: Awaited<ReturnType<typeof payrollFinancialCapabilities>>;
  pageTotals: PeriodAmountBuckets;
  periodTotals: PeriodAmountBuckets & {knownMinor: number; hasPending: boolean; hasUnavailable: boolean};
  // Live Draft and Pending are read-time estimates, not immutable financial snapshots.
@@ -63,6 +67,59 @@ function accumulate(target: PeriodAmountBuckets, row: PeriodStaffRow): void {
 export class PayrollPeriodRollupService {
  constructor(private readonly db: D1Database, private readonly access: Guard,
   private readonly clock: () => Date = () => new Date()) {}
+ /** PAP-2012: selected PTE only; BO authorization precedes candidate lookup. */
+ async incomeHistory(ctx: RequestContext, principal: AccessPrincipal, centerId: CenterId, periodId: PeriodId,
+  staffId: StaffId, limit = 10, offset = 0) {
+  const scope = {centerId};
+  await this.access.authorizeSurface(principal, "BO", scope);
+  for (const permission of ["payroll.period.view", "payroll.daily.view", "payroll.settlement.view"])
+   await this.access.authorize(principal, permission, scope);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10 ||
+   !Number.isSafeInteger(offset) || offset < 0 || offset > 10000) invalid();
+  const periods = new PayrollPeriodService(this.db, this.access, this.clock);
+  const anchor = await periods.get(principal, centerId, periodId);
+  const settlementService = new PayrollSettlementService(this.db, this.access, this.clock);
+  const read = async (period: Awaited<ReturnType<PayrollPeriodService["get"]>>) => {
+   const id=period.id;
+   const args=[centerId,period.startDate,period.endDate,centerId,period.startDate,period.endDate,
+    centerId,period.startDate,period.endDate,centerId,id,centerId,period.startDate,period.endDate,centerId,id];
+   const candidate=await this.db.prepare("SELECT EXISTS (SELECT 1 FROM workforce_timekeeping_sessions t WHERE t.center_id=? AND t.staff_member_id=? AND t.work_date BETWEEN ? AND ?) AS has_timekeeping_evidence FROM ("+union+") c WHERE c.staff_member_id=? LIMIT 1")
+    .bind(centerId,staffId,period.startDate,period.endDate,...args,staffId).first<{has_timekeeping_evidence:number}>();
+   if(!candidate)return null;
+   const hasTimekeepingEvidence=candidate.has_timekeeping_evidence===1;
+   const stored=await this.db.prepare("SELECT id FROM payroll_staff_settlements WHERE center_id=? AND period_id=? AND staff_member_id=?")
+    .bind(centerId,id,staffId).first<{id:string}>();
+   let row:PeriodStaffRow;
+   if(stored){
+    const settlement=await settlementService.get(principal,centerId,stored.id as CanonicalId<"payroll_staff_settlement">);
+    row={staffMemberId:staffId,status:settlement.status,amountMinor:settlement.amountMinor,hasTimekeepingEvidence,
+     provisionalAmountMinor:null,warnings:settlement.snapshot.warnings??[],preview:settlement.snapshot,settlementId:settlement.id};
+   }else if(period.status==="ARCHIVED"){
+    row={staffMemberId:staffId,status:"ARCHIVED_UNAVAILABLE",amountMinor:null,hasTimekeepingEvidence,
+     provisionalAmountMinor:null,warnings:[],preview:null,settlementId:null};
+   }else{
+    const draft=await settlementService.preview(ctx,principal,centerId,id,staffId);
+    const pending=draft.warnings.length>0;
+    row={staffMemberId:staffId,status:pending?"PENDING":"DRAFT",amountMinor:pending?null:draft.amountMinor,
+     hasTimekeepingEvidence,provisionalAmountMinor:pending?draft.amountMinor:null,warnings:draft.warnings,preview:draft,settlementId:null};
+   }
+   return {period:{id,name:period.name,startDate:period.startDate,endDate:period.endDate,status:period.status},staff:row};
+  };
+  const current=await read(anchor);
+  if(!current)throw new DomainError({code:ErrorCode.NotFound,message:"Payroll staff not found in period",category:"not_found",httpStatus:404});
+  const {staff}=await resolvePayrollVerifiedNames(this.db,[staffId],[]);
+  current.staff.staffName=staff.get(staffId)??null;
+  const page=await periods.list(principal,centerId,limit,offset);
+  const rows=[];
+  for(const period of page.data){
+   if(period.id===periodId)continue;
+   const row=await read(period);
+   if(row){row.staff.staffName=current.staff.staffName;rows.push(row);}
+  }
+  return {centerId,staffMemberId:staffId,anchorPeriodId:periodId,current,rows,offset,nextOffset:page.nextOffset,
+   financialCapabilities:await payrollFinancialCapabilities(this.access,principal,centerId)};
+ }
+
  async page(ctx: RequestContext, principal: AccessPrincipal, centerId: CenterId, periodId: PeriodId,
   limit = 25, offset = 0): Promise<PeriodStaffPage> {
   const scope = {centerId};
@@ -87,7 +144,7 @@ export class PayrollPeriodRollupService {
   if (candidates.results.length > MAX_STAFF) conflict("PAYROLL_PERIOD_STAFF_LIMIT");
   const settlementService = new PayrollSettlementService(this.db, this.access, this.clock);
   const rows: PeriodStaffRow[] = [];
-  const pageTotals = buckets(), fullTotals = buckets();
+  const pageTotals = buckets(), fullTotals = buckets(); let staffWithWorkEvidenceCount=0;
   for (let i = 0; i < candidates.results.length; i++) {
    const staffId = candidates.results[i]!.staff_member_id as StaffId;
    const hasTimekeepingEvidence = candidates.results[i]!.has_timekeeping_evidence === 1;
@@ -111,14 +168,17 @@ export class PayrollPeriodRollupService {
      provisionalAmountMinor: pending ? draft.amountMinor : null,
      warnings: draft.warnings, preview: inPage ? draft : null, settlementId: null};
    }
+   if(result.hasTimekeepingEvidence||result.status==="FINALIZED"||result.status==="PAID")staffWithWorkEvidenceCount++;
    accumulate(fullTotals, result);
    if (inPage) {rows.push(result); accumulate(pageTotals, result);}
   }
   const totalStaffCount = candidates.results.length;
+  const {staff}=await resolvePayrollVerifiedNames(this.db,rows.map(r=>r.staffMemberId),[]);
   return {period: {id: period.id, name: period.name, startDate: period.startDate, endDate: period.endDate,
-   status: period.status}, rows, totalStaffCount, limit, offset,
+   status: period.status}, rows:rows.map(r=>({...r,staffName:staff.get(r.staffMemberId)??null})), totalStaffCount, staffWithWorkEvidenceCount, limit, offset,
    nextOffset: offset + limit < totalStaffCount ? offset + limit : null,
    totalsScope: "FULL_PERIOD", pageTotals,
+   financialCapabilities:await payrollFinancialCapabilities(this.access,principal,centerId),
    periodTotals: {...fullTotals, knownMinor: addSafe(addSafe(fullTotals.draftMinor, fullTotals.finalizedMinor),
     fullTotals.paidMinor), hasPending: fullTotals.pendingCount > 0,
     hasUnavailable: fullTotals.archivedUnavailableCount > 0},
