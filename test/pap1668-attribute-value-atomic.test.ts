@@ -235,7 +235,7 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
  const target=(f:Fixture)=>({definitionId:f.definition,entityType:"Student" as const,entityId:f.student,centerId:f.center,surface:"BO" as const});
  const command={expectedDefinitionRevision:1,expectedValueRevision:0,value:"A"};
  it("allows native scoped READ and explicit WRITE, returns audited revision and reload",async()=>{
-  const f=await fixture(),editor=await actor(f,[...read,"custom_attribute.manage"]),viewer=await actor(f,read);
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]),viewer=await actor(f,read);
   const t=target(f);
   expect((await service.list(viewer,t,{limit:100})).items.find(x=>x.definitionId===f.definition)).toMatchObject({writable:false,value:null,valueRevision:0});
   await expect(service.mutate(viewer,t,command)).rejects.toMatchObject({httpStatus:403});
@@ -251,14 +251,14 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
  });
  it("denies native rename, missing native READ, wrong capability, selected Center and foreign ownership",async()=>{
   const f=await fixture(),t=target(f);
-  for(const keys of [[...read,"student.profile.edit"],["team.bo.access","custom_attribute.manage"],[...read]]){
+  for(const keys of [[...read,"student.profile.edit"],["team.bo.access","student.custom_attribute.manage"],[...read,"identity.parent_custom_attribute.manage"]]){
    const user=await actor(f,keys);
    await expect(service.mutate(user,t,command)).rejects.toMatchObject({httpStatus:403});
   }
-  const editor=await actor(f,[...read,"custom_attribute.manage"]);
+  const editor=await actor(f,[...read,"student.custom_attribute.manage"]);
   await expect(service.list(editor,{...t,centerId:f.other},{limit:100})).rejects.toMatchObject({httpStatus:403});
   await expect(service.mutate(editor,{...t,centerId:f.other},command)).rejects.toMatchObject({httpStatus:403});
-  const foreign=await actor(f,[...read,"custom_attribute.manage"],f.other);
+  const foreign=await actor(f,[...read,"student.custom_attribute.manage"],f.other);
   await expect(service.list(foreign,{...t,centerId:f.other},{limit:100})).rejects.toMatchObject({httpStatus:404});
   await expect(service.mutate(foreign,{...t,centerId:f.other},command)).rejects.toMatchObject({httpStatus:404});
   await expect(service.mutate(editor,{...t,surface:"TOS"},command)).rejects.toMatchObject({httpStatus:403});
@@ -266,7 +266,7 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
   expect((await state(f)).audits).toHaveLength(0);
  });
  it("unmounted private BO transport admits only canonical native read and patch, maps safe CAS errors",async()=>{
-  const f=await fixture(),editor=await actor(f,[...read,"custom_attribute.manage"]),viewer=await actor(f,read);
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]),viewer=await actor(f,read);
   const path="students/"+f.student+"/custom-attributes",resource={centerId:f.center};
   const call=(user:AccessPrincipal,method:string,p:string,body?:unknown,ctx=resource)=>
    dispatchCustomAttributeValueTransport(env,user,{method,path:p,resource:ctx,...(body===undefined?{}:{body})});
@@ -279,7 +279,7 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
   expect((await state(f)).audits).toHaveLength(1);
  });
  it("unmounted private BO transport rejects ambiguous Center, unsupported method, bad cursor and extra write fields",async()=>{
-  const f=await fixture(),editor=await actor(f,[...read,"custom_attribute.manage"]);
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]);
   const path="students/"+f.student+"/custom-attributes";
   const call=(method:string,p:string,resource?:{centerId:string},body?:unknown)=>
    dispatchCustomAttributeValueTransport(env,editor,{method,path:p,...(resource?{resource}:{}),...(body===undefined?{}:{body})});
@@ -294,7 +294,7 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
   expect((await state(f)).values).toHaveLength(0);expect((await state(f)).audits).toHaveLength(0);
  });
  it("mounts the Student value route through the actual authenticated BO dispatcher",async()=>{
-  const f=await fixture(),editor=await actor(f,[...read,"custom_attribute.manage"]),viewer=await actor(f,read);
+  const f=await fixture(),editor=await actor(f,[...read,"student.custom_attribute.manage"]),viewer=await actor(f,read);
   const path="students/"+f.student+"/custom-attributes",resource={centerId:f.center};
   const call=(user:AccessPrincipal,method:string,p:string,body?:unknown,ctx=resource)=>
    executeBoAccessAsPrincipal(env,{method,path:p,resource:ctx,...(body===undefined?{}:{body})},user);
@@ -309,16 +309,16 @@ describe("PAP-1668 actual access admission (fully migrated local D1; no live gra
   expect((await call(editor,"DELETE",path+"/"+f.definition)).status).toBe(404);
   expect((await state(f)).audits).toHaveLength(1);
  });
- it("requires Parent-specific native READ with the shared WRITE capability",async()=>{
+ it("requires Parent-specific native READ and WRITE while using the same service",async()=>{
   const f=await fixture(),parent=newId(),definition=newId();
   await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'QA Parent','ACTIVE',?,?,1)").bind(parent,at,at).run();
   await db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at,assigned_by_user_id) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?,NULL)").bind(parent,f.center,"qa",at).run();
   await db.prepare("INSERT INTO attribute_definitions(id,display_name,attribute_key,entity_type,value_type,scope,center_id,status,required,visibility_json,options_json,version,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,'Parent','select','CENTER',?,'ACTIVE',1,?,?,1,?,?,?,?)").bind(definition,"QA Parent Attribute","qa_"+definition.replaceAll("-",""),f.center,'["BO"]','["A","B"]',at,at,f.actor,f.actor).run();
   const t={...target(f),entityType:"Parent" as const,entityId:parent,definitionId:definition};
-  const missing=await actor(f,[...read,"custom_attribute.manage"]);
+  const missing=await actor(f,[...read,"identity.parent_custom_attribute.manage"]);
   await expect(service.list(missing,t,{limit:100})).rejects.toMatchObject({httpStatus:403});
   await expect(service.mutate(missing,t,command)).rejects.toMatchObject({httpStatus:403});
-  const editor=await actor(f,[...read,"identity.parent_directory.view","custom_attribute.manage"]);
+  const editor=await actor(f,[...read,"identity.parent_directory.view","identity.parent_custom_attribute.manage"]);
   const path="identity/parents/"+parent+"/custom-attributes",resource={centerId:f.center};
   expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource},missing)).status).toBe(403);
   expect(await executeBoAccessAsPrincipal(env,{method:"GET",path,resource},editor)).toMatchObject({status:200,body:{data:{scopeCenterId:f.center,items:expect.arrayContaining([expect.objectContaining({definitionId:definition,writable:true})]) as unknown}}});

@@ -5,7 +5,7 @@ import { evaluateFeatureAuthorization } from "../src/modules/access-control/doma
 import { getPermissionDefinition, isPermissionApplicableToSurface, PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant } from "../src/modules/access-control/domain/types";
 
-const keys=["custom_attribute.manage"] as const;
+const keys=["student.custom_attribute.manage","identity.parent_custom_attribute.manage"] as const;
 const center=createCanonicalId<"center">(),other=createCanonicalId<"center">();
 const actor:AccessPrincipal={userId:createCanonicalId<"access_user">(),staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:"synthetic@example.invalid"};
 const roleId=createCanonicalId<"access_role">();
@@ -14,7 +14,7 @@ function grant(permissionKey:string,scopeType:EffectiveGrant["scopeType"]="CENTE
 }
 
 describe("PAP-2043 pilot native action declarations",()=>{
- it("declares one shared BO Center-only mutation and retires old keys",()=>{
+ it("declares exactly one BO Center-only mutation per pilot entity",()=>{
   for(const key of keys){
    const p=getPermissionDefinition(key);
    expect(p).toMatchObject({accessKind:"mutation",surfaceApplicability:"BO",allowedScopes:["CENTER"],contextualPolicy:null});
@@ -30,10 +30,8 @@ describe("PAP-2043 pilot native action declarations",()=>{
    expect(evaluateFeatureAuthorization(actor,key,{},[grant(key)])).toMatchObject({allowed:false});
    expect(evaluateFeatureAuthorization(actor,key,{centerId:center},[grant(key,"GLOBAL")])).toMatchObject({allowed:false});
    expect(evaluateFeatureAuthorization(actor,key,{centerId:center},[grant("student.profile.edit"),grant("identity.parent.edit"),grant("student.profile.view"),grant("membership.subscription.view"),grant("identity.parent_directory.view")])).toMatchObject({allowed:false});
-   for(const otherKey of ["student.custom_attribute.manage","identity.parent_custom_attribute.manage"]){
-    expect(getPermissionDefinition(otherKey)).toBeNull();
+   const otherKey=keys.find(k=>k!==key)!;
    expect(evaluateFeatureAuthorization(actor,key,{centerId:center},[grant(otherKey)])).toMatchObject({allowed:false});
-   }
   }
  });
  it("does not widen the existing name-only actions",()=>{

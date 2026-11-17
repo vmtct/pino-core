@@ -8,7 +8,7 @@ import { getPermissionDefinition } from "../../domain/permission-registry";
 import type { AccessPrincipal } from "../../domain/types";
 
 const previousKeys=["student.profile.edit","student.intake.create_center"] as const;
-const nextKeys=[...previousKeys,"custom_attribute.manage","staff.registration.view"].sort();
+const nextKeys=[...previousKeys,"student.custom_attribute.manage","identity.parent_custom_attribute.manage","staff.registration.view"].sort();
 const roleId=parseCanonicalId<"access_role">("01a1813f-8cb2-7d42-98e8-0a6ba576af92");
 
 export async function expandFounderManagerBinding(
@@ -26,7 +26,7 @@ export async function expandFounderManagerBinding(
   }
   const now=new Date().toISOString(),userId=principal.userId;
   const event=createAuditEvent(context,"ACCESS_FOUNDER_MANAGER_BINDING_EXPANDED","access_user",userId,
-    {managerRoleId:roleId,policy:"PAP-2065-OPERATIONAL-V2-PLT-ATTR-2090",previousPermissionKeys:previousKeys,permissionKeys:nextKeys,expectedRevision:1,revision:2},
+    {managerRoleId:roleId,policy:"PAP-2065-OPERATIONAL-V2",previousPermissionKeys:previousKeys,permissionKeys:nextKeys,expectedRevision:1,revision:2},
     {type:"user",id:userId},now);
   const prev=JSON.stringify(previousKeys),next=JSON.stringify(nextKeys);
   // One atomic D1 batch: validate protected current Founder, exact active role,
@@ -49,7 +49,7 @@ export async function expandFounderManagerBinding(
         AND p.permission_key IN (SELECT value FROM json_each(?5)))=2
       AND NOT EXISTS(SELECT 1 FROM access_founder_manager_binding_permissions WHERE founder_user_id=?1 AND binding_revision=2)
       AND (SELECT COUNT(*) FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id
-        WHERE rp.role_id=?2 AND p.permission_key IN (SELECT value FROM json_each(?6)))=4`)
+        WHERE rp.role_id=?2 AND p.permission_key IN (SELECT value FROM json_each(?6)))=5`)
       .bind(userId,roleId,event.id,now,prev,next),
     db.prepare(`INSERT INTO access_founder_manager_binding_permissions
       (founder_user_id,manager_role_id,permission_id,binding_revision)
@@ -64,7 +64,7 @@ export async function expandFounderManagerBinding(
       .bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,
         event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,userId,roleId,event.id),
   ]);
-  if(Number(result[0]?.meta.changes??0)!==1||Number(result[1]?.meta.changes??0)!==4||Number(result[2]?.meta.changes??0)!==1)
+  if(Number(result[0]?.meta.changes??0)!==1||Number(result[1]?.meta.changes??0)!==5||Number(result[2]?.meta.changes??0)!==1)
     throw new DomainError({code:ErrorCode.Conflict,message:"Binding revision, role or authority changed",category:"conflict",httpStatus:409});
   return {status:"active",revision:2};
 }

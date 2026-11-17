@@ -4,20 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { validateCustomValueDelta,reconcileCustomValueIdentities } from "./pap2043-custom-value-staging-identities.ts";
-import { PERMISSION_REGISTRY as CURRENT_REGISTRY } from "../src/modules/access-control/domain/permission-registry.ts";
-// PAP-2090: preserve historical exact-two tests on an explicit synthetic predecessor,
-// never dispatch the retired admission against the successor registry.
-const shared = CURRENT_REGISTRY.find(x=>x.key==="custom_attribute.manage");
-assert.ok(shared);
-const PERMISSION_REGISTRY = [
-  ...CURRENT_REGISTRY.filter(x=>x.key!==shared.key),
-  {...shared,key:"student.custom_attribute.manage",domain:"student"},
-  {...shared,key:"identity.parent_custom_attribute.manage",domain:"identity"},
-];
-test("PAP-2090 successor registry rejects retired admission before any mutation",()=>{
-  assert.equal(CURRENT_REGISTRY.filter(x=>x.key==="custom_attribute.manage").length,1);
-  assert.throws(()=>validateCustomValueDelta(CURRENT_REGISTRY,[]),/MISSING_SOURCE/);
-});
+import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry.ts";
 const target=PERMISSION_REGISTRY.filter(x=>x.key==="student.custom_attribute.manage"||x.key==="identity.parent_custom_attribute.manage");
 const sha="a".repeat(40);
 const baseline=PERMISSION_REGISTRY.find(x=>!target.includes(x));
