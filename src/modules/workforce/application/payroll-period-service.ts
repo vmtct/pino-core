@@ -9,6 +9,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { validatePayrollPeriod, type PayrollPeriodInput } from "../domain/payroll-period";
+import { observedFirst, type PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
 
 type PeriodId = CanonicalId<"payroll_period">;
@@ -35,6 +36,7 @@ export class PayrollPeriodService {
     private readonly db: D1Database,
     private readonly access: Pick<AccessService,"authorizeSurface"|"authorize">,
     private readonly clock: () => Date = () => new Date(),
+    private readonly readSet?:PayrollSourceReadSet,
   ) {}
 
   async list(principal:AccessPrincipal, centerId:CenterId, limit=50, offset=0):Promise<PayrollPeriodPage> {
@@ -66,8 +68,8 @@ export class PayrollPeriodService {
   }
   async get(principal:AccessPrincipal,centerId:CenterId,id:PeriodId):Promise<PayPeriod> {
     await this.authorize(principal,centerId,false);
-    const row=await this.db.prepare("SELECT "+selectFields+
-      " FROM payroll_periods p WHERE p.center_id=? AND p.id=?").bind(centerId,id).first<Row>();
+    const row=await observedFirst<Row>(this.db,this.readSet,{sql:"SELECT "+selectFields+
+      " FROM payroll_periods p WHERE p.center_id=? AND p.id=?",columns:["id","center_id","name","start_date","end_date","status","version","created_at","updated_at","created_by_user_id","updated_by_user_id","date_locked"]},[centerId,id]);
     if(!row) notFound();
     return project(row);
   }

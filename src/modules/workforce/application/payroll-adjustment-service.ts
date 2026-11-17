@@ -7,6 +7,7 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { observedAll, type PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 
 type StaffId=CanonicalId<"staff_member">;
@@ -23,12 +24,11 @@ export interface PayrollAdjustment {
 export class PayrollAdjustmentService {
  constructor(private readonly db:D1Database,
   private readonly access:Pick<AccessService,"authorizeSurface"|"authorize"|"hasFounderCenterAuthority">,
-  private readonly clock:()=>Date=()=>new Date()){}
+  private readonly clock:()=>Date=()=>new Date(),private readonly readSet?:PayrollSourceReadSet){}
  async list(principal:AccessPrincipal,centerId:CenterId,periodId:PeriodId,staffId:StaffId){
   await this.guard(principal,centerId,false);
-  const rows=await this.db.prepare("SELECT * FROM payroll_period_staff_adjustments"+
-    " WHERE center_id=? AND period_id=? AND staff_member_id=? ORDER BY created_at,id")
-    .bind(centerId,periodId,staffId).all<Row>();
+  const rows=await observedAll<Row>(this.db,this.readSet,{sql:"SELECT * FROM payroll_period_staff_adjustments"+
+    " WHERE center_id=? AND period_id=? AND staff_member_id=? ORDER BY created_at,id",columns:["id","period_id","center_id","staff_member_id","amount_minor","reason","category","reverses_adjustment_id","idempotency_key","created_by_user_id","created_at"]},[centerId,periodId,staffId]);
   const adjustments=rows.results.map(project);
   const total=adjustments.reduce((sum,row)=>sum+row.amountMinor,0);
   if(!Number.isSafeInteger(total))conflict("PAYROLL_ADJUSTMENT_OVERFLOW");

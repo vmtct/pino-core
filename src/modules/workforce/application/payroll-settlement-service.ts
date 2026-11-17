@@ -8,6 +8,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import { observedAll, observedFirst, type PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { DailyPayrollService, type DailyPayrollRow } from "./daily-payroll-service";
 import { PayrollPeriodService } from "./payroll-period-service";
 import { PayrollAdjustmentService, type PayrollAdjustment } from "./payroll-adjustment-service";
@@ -72,41 +73,37 @@ export class PayrollSettlementService {
     private readonly access:AccessGuard,private readonly clock:()=>Date=()=>new Date()){}
 
   async preview(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
-    periodId:PeriodId,staffId:StaffId):Promise<SettlementPreview>{
+    periodId:PeriodId,staffId:StaffId,readSet?:PayrollSourceReadSet):Promise<SettlementPreview>{
     await this.authorize(principal,centerId,"read");
-    const period=await new PayrollPeriodService(this.db,this.access,this.clock).get(principal,centerId,periodId);
+    const period=await new PayrollPeriodService(this.db,this.access,this.clock,readSet).get(principal,centerId,periodId);
     if(period.status!=="ACTIVE") conflict("PAYROLL_SETTLEMENT_PERIOD_INACTIVE");
     const span=Math.floor((Date.parse(period.endDate+"T00:00:00Z")-Date.parse(period.startDate+"T00:00:00Z"))/86400000)+1;
     if(span<1||span>366) conflict("PAYROLL_SETTLEMENT_PERIOD_TOO_LARGE");
-    const result=await this.db.prepare(
-      "SELECT id staff_member_id FROM workforce_staff_members WHERE id=?")
-      .bind(staffId).first<{staff_member_id:string}>();
+    const result=await observedFirst<{staff_member_id:string}>(this.db,readSet,{sql:"SELECT id staff_member_id FROM workforce_staff_members WHERE id=?",columns:["staff_member_id"]},[staffId]);
     if(!result)notFound();
-    const sources=await this.db.prepare(
+    const sources=await observedAll<{work_date:string}>(this.db,readSet,{sql:
       "SELECT work_date FROM ("+
       "SELECT work_date FROM workforce_shift_assignments WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT work_date FROM workforce_timekeeping_sessions WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT work_date FROM payroll_daily_override_events WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
-      ") ORDER BY work_date ASC"
-    ).bind(centerId,staffId,period.startDate,period.endDate,
+      ") ORDER BY work_date ASC",columns:["work_date"]},[centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate,
-      centerId,staffId,period.startDate,period.endDate).all<{work_date:string}>();
-    const adjustmentLedger=await new PayrollAdjustmentService(this.db,this.access,this.clock)
+      centerId,staffId,period.startDate,period.endDate]);
+    const adjustmentLedger=await new PayrollAdjustmentService(this.db,this.access,this.clock,readSet)
       .list(principal,centerId,periodId,staffId);
     // PAP-803 decisions are immutable and distinct from base daily payroll.
     // Include rejected decisions in the fingerprint, but not payable totals.
-    const decisions=await this.db.prepare(
-      "SELECT id,request_id,work_date,decision,approved_start_at,approved_end_at,"+
-      "approved_minutes,hourly_rate_minor,rate_entry_id,rate_version,amount_minor,"+
-      "source_fingerprint,reviewed_at FROM payroll_extra_time_decisions"+
-      " WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
-      " ORDER BY work_date,id"
-    ).bind(centerId,staffId,period.startDate,period.endDate).all<{
+    const decisions=await observedAll<{
       id:string;request_id:string;work_date:string;decision:"APPROVED"|"REJECTED";
       approved_start_at:string|null;approved_end_at:string|null;approved_minutes:number|null;
       hourly_rate_minor:number|null;rate_entry_id:string|null;rate_version:number|null;
       amount_minor:number|null;source_fingerprint:string|null;reviewed_at:string;
-    }>();
+    }>(this.db,readSet,{sql:
+      "SELECT id,request_id,work_date,decision,approved_start_at,approved_end_at,"+
+      "approved_minutes,hourly_rate_minor,rate_entry_id,rate_version,amount_minor,"+
+      "source_fingerprint,reviewed_at FROM payroll_extra_time_decisions"+
+      " WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
+      " ORDER BY work_date,id",columns:["id","request_id","work_date","decision","approved_start_at","approved_end_at","approved_minutes","hourly_rate_minor","rate_entry_id","rate_version","amount_minor","source_fingerprint","reviewed_at"]},[centerId,staffId,period.startDate,period.endDate]);
     const extraTimeDecisions:ApprovedExtraTimeSnapshot[]=decisions.results.map(d=>({
       id:d.id,requestId:d.request_id,workDate:d.work_date,decision:d.decision,
       approvedStartAt:d.approved_start_at,approvedEndAt:d.approved_end_at,
@@ -124,7 +121,7 @@ export class PayrollSettlementService {
     }
     if(!sources.results.length&&!adjustmentLedger.adjustments.length&&!extraTimeDecisions.length)
       conflict("PAYROLL_SETTLEMENT_NO_SOURCE");
-    const daily=new DailyPayrollService(this.db,this.access,this.clock);
+    const daily=new DailyPayrollService(this.db,this.access,this.clock,readSet);
     const days:SettlementDay[]=[],warnings:string[]=[];
     let total=0;
     for(const item of sources.results){
@@ -145,14 +142,12 @@ export class PayrollSettlementService {
     // Only undecided PAP-802 requests remain pending after PAP-803 approval/rejection.
     // Fingerprint unresolved requests for preview; they cannot be acknowledged into a settlement. Decided
     // intervals are already captured in the immutable decision ledger above.
-    const pending=await this.db.prepare(
+    const pending=await observedAll<{work_date:string;pending_count:number}>(this.db,readSet,{sql:
       "SELECT work_date,count(*) pending_count FROM payroll_extra_time_requests"+
       " WHERE center_id=? AND staff_member_id=? AND status='PENDING'"+
       " AND work_date BETWEEN ? AND ? AND NOT EXISTS ("+
       " SELECT 1 FROM payroll_extra_time_decisions d WHERE d.request_id=payroll_extra_time_requests.id)"+
-      " GROUP BY work_date ORDER BY work_date"
-    ).bind(centerId,staffId,period.startDate,period.endDate)
-      .all<{work_date:string;pending_count:number}>();
+      " GROUP BY work_date ORDER BY work_date",columns:["work_date","pending_count"]},[centerId,staffId,period.startDate,period.endDate]);
     for(const request of pending.results)
       warnings.push("EXTRA_TIME_PENDING:"+request.work_date+":"+request.pending_count);
     const amountMinor=total+adjustmentLedger.totalMinor+extraTimeMinor;

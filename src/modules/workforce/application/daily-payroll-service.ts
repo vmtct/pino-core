@@ -8,6 +8,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import { observedAll, observedFirst, type PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { WorkforceDailySalaryResolver } from "./daily-salary-resolver";
 import type { SalaryDay, DailySalaryStatus } from "../domain/daily-salary";
 import { resolvePayrollVerifiedNames } from "./payroll-verified-name";
@@ -52,7 +53,8 @@ export class DailyPayrollService {
     private readonly db:D1Database,
     private readonly access:Pick<AccessService,"authorizeSurface"|"authorize">,
     private readonly clock:()=>Date=()=>new Date(),
-  ){this.resolver=new WorkforceDailySalaryResolver(db);}
+    private readonly readSet?:PayrollSourceReadSet,
+  ){this.resolver=new WorkforceDailySalaryResolver(db,readSet);}
 
   async list(context:RequestContext,principal:AccessPrincipal,range:DailyPayrollRange):Promise<DailyPayrollPage>{
     await this.authorize(principal,range.centerId,false);
@@ -167,12 +169,10 @@ export class DailyPayrollService {
       this.resolver.resolve(staffId,centerId,workDate),this.sourceFacts(centerId,staffId,workDate),
     ]);
     const fingerprint=await fingerprintSource(base);
-    const event=await this.db.prepare("SELECT * FROM payroll_daily_override_events WHERE center_id=?"+
-      " AND staff_member_id=? AND work_date=? ORDER BY version DESC LIMIT 1")
-      .bind(centerId,staffId,workDate).first<OverrideRow>();
-    const locked=await this.db.prepare("SELECT 1 locked FROM payroll_daily_edit_locks"+
-      " WHERE center_id=? AND staff_member_id=? AND work_date=?")
-      .bind(centerId,staffId,workDate).first<{locked:number}>();
+    const event=await observedFirst<OverrideRow>(this.db,this.readSet,{sql:"SELECT * FROM payroll_daily_override_events WHERE center_id=?"+
+      " AND staff_member_id=? AND work_date=? ORDER BY version DESC LIMIT 1",columns:["id","center_id","staff_member_id","work_date","version","paid_minutes","amount_minor","reason","base_calculation_version","base_fingerprint","idempotency_key","created_by_user_id","created_at"]},[centerId,staffId,workDate]);
+    const locked=await observedFirst<{locked:number}>(this.db,this.readSet,{sql:"SELECT 1 locked FROM payroll_daily_edit_locks"+
+      " WHERE center_id=? AND staff_member_id=? AND work_date=?",columns:["locked"]},[centerId,staffId,workDate]);
     // Never silently reuse an override if rate, Timekeeping or coverage inputs have changed.
     const stale=!!event&&(event.base_fingerprint!==fingerprint||base.status!=="READY");
     const override:DayOverride|null=event?{
@@ -195,7 +195,7 @@ export class DailyPayrollService {
   }
   private async sourceFacts(centerId:CenterId,staffId:StaffId,workDate:string):Promise<DailyPayrollRow["source"]>{
     const [attendance,coverage]=await Promise.all([
-      this.db.prepare(
+      observedAll<DailyPayrollRow["source"]["attendance"][number]>(this.db,this.readSet,{sql:
         "SELECT t.id sessionId,t.status,t.check_in_at recordedCheckInAt,t.check_out_at recordedCheckOutAt,"+
         "coalesce(c.corrected_check_in_at,t.check_in_at) effectiveCheckInAt,"+
         "coalesce(c.corrected_check_out_at,t.check_out_at) effectiveCheckOutAt,c.id correctionId "+
@@ -203,27 +203,19 @@ export class DailyPayrollService {
         "LEFT JOIN workforce_timekeeping_corrections c ON c.timekeeping_session_id=t.id "+
         "AND NOT EXISTS (SELECT 1 FROM workforce_timekeeping_corrections n "+
         "WHERE n.supersedes_correction_id=c.id) "+
-        "WHERE t.center_id=? AND t.staff_member_id=? AND t.work_date=? ORDER BY t.id",
-      ).bind(centerId,staffId,workDate).all<{
-        sessionId:string;status:string;recordedCheckInAt:string;recordedCheckOutAt:string|null;
-        effectiveCheckInAt:string;effectiveCheckOutAt:string|null;correctionId:string|null;
-      }>(),
-      this.db.prepare(
+        "WHERE t.center_id=? AND t.staff_member_id=? AND t.work_date=? ORDER BY t.id",columns:["sessionId","status","recordedCheckInAt","recordedCheckOutAt","effectiveCheckInAt","effectiveCheckOutAt","correctionId"]},[centerId,staffId,workDate]),
+      observedAll<DailyPayrollRow["source"]["coverage"][number]>(this.db,this.readSet,{sql:
         "SELECT id assignmentId,coverage_mode coverageMode,effective_start_local startLocal,"+
         "effective_end_local endLocal FROM workforce_shift_assignments "+
-        "WHERE center_id=? AND staff_member_id=? AND work_date=? ORDER BY id",
-      ).bind(centerId,staffId,workDate).all<{
-        assignmentId:string;coverageMode:string;startLocal:string|null;endLocal:string|null;
-      }>(),
+        "WHERE center_id=? AND staff_member_id=? AND work_date=? ORDER BY id",columns:["assignmentId","coverageMode","startLocal","endLocal"]},[centerId,staffId,workDate]),
     ]);
     return {attendance:attendance.results,coverage:coverage.results};
   }
   private async requireSource(centerId:CenterId,staffId:StaffId,workDate:string):Promise<void>{
-    const found=await this.db.prepare(
+    const found=await observedFirst<{ok:number}>(this.db,this.readSet,{sql:
       "SELECT 1 ok FROM workforce_shift_assignments WHERE center_id=? AND staff_member_id=? AND work_date=?"+
       " UNION SELECT 1 ok FROM workforce_timekeeping_sessions WHERE center_id=? AND staff_member_id=? AND work_date=?"+
-      " UNION SELECT 1 ok FROM payroll_daily_override_events WHERE center_id=? AND staff_member_id=? AND work_date=? LIMIT 1")
-      .bind(centerId,staffId,workDate,centerId,staffId,workDate,centerId,staffId,workDate).first<{ok:number}>();
+      " UNION SELECT 1 ok FROM payroll_daily_override_events WHERE center_id=? AND staff_member_id=? AND work_date=? LIMIT 1",columns:["ok"]},[centerId,staffId,workDate,centerId,staffId,workDate,centerId,staffId,workDate]);
     if(!found)notFound();
   }
   private async authorize(principal:AccessPrincipal,centerId:CenterId,write:boolean):Promise<void>{

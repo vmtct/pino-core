@@ -5,6 +5,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensureInitialCenter} from "../src/modules/center/application/bootstrap";
 import {D1CenterRepository} from "../src/modules/center/infrastructure/d1/center-repository";
 import {WorkforceDailySalaryResolver} from "../src/modules/workforce/application/daily-salary-resolver";
+import {PayrollSourceReadSet} from "../src/modules/workforce/application/payroll-adjustment-source-read-set";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
@@ -132,5 +133,23 @@ describe("PAP-800 D1 daily salary projection from Workforce sources",()=>{
   await attendance(orphan,null,workDate,"18:00","19:00");
   expect(await resolver.resolve(orphan,centerId,workDate))
    .toMatchObject({status:"NO_ASSIGNMENT",amountMinor:null});
+ });
+ it("PAP-1956 observed calculator uses identical results and rejects changed effective rate",async()=>{
+  const worker=await addStaff("PAP1956 Observed");
+  await rate(worker,"2026-01-01",25_000);
+  const assignment=await shift(worker,workDate,"18:00","19:00");
+  await attendance(worker,assignment,workDate,"18:00","19:00");
+  const readSet=new PayrollSourceReadSet();
+  const observed=await new WorkforceDailySalaryResolver(db,readSet).resolve(worker,centerId,workDate);
+  expect(observed).toEqual(await resolver.resolve(worker,centerId,workDate));
+  expect(observed.amountMinor).toBe(25_000);
+  const fresh=await db.batch(readSet.assertions(db));
+  expect(fresh).toHaveLength(5);
+  for(const result of fresh)expect(result.results).toEqual([{guard_ok:1}]);
+  await rate(worker,"2026-11-01",40_000);
+  await expect(db.batch(readSet.assertions(db))).resolves.toHaveLength(5);
+  await rate(worker,workDate,30_000);
+  await expect(db.batch(readSet.assertions(db))).rejects.toThrow(/malformed JSON/i);
+  expect((await resolver.resolve(worker,centerId,workDate)).amountMinor).toBe(30_000);
  });
 });

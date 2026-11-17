@@ -10,7 +10,8 @@ import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/cent
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { StaffExtraTimeRequestService } from "../src/modules/workforce/application/staff-extra-time-service";
-import type { SettlementPreview,Settlement } from "../src/modules/workforce/application/payroll-settlement-service";
+import { PayrollSettlementService,type SettlementPreview,type Settlement } from "../src/modules/workforce/application/payroll-settlement-service";
+import { PayrollSourceReadSet } from "../src/modules/workforce/application/payroll-adjustment-source-read-set";
 
 const db=env.DB;
 const now="2026-10-20T00:00:00.000Z",day="2026-10-20";
@@ -30,7 +31,7 @@ async function createStaff(label:string){
     " VALUES(?,?,'active',?,?)").bind(id,label,now,now).run();
   return id;
 }
-async function recordWork(staffId:string,checkOut:boolean,earlyStart=false){
+async function recordWork(staffId:string,checkOut:boolean,earlyStart=false,workDate=day,includeRate=true){
   const shift=createCanonicalId<"shift_template">(),assignment=createCanonicalId<"shift_assignment">();
   await db.prepare("INSERT INTO workforce_shift_templates("+
     "id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at)"+
@@ -42,19 +43,19 @@ async function recordWork(staffId:string,checkOut:boolean,earlyStart=false){
     "coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,"+
     "cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at)"+
     " VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)")
-    .bind(assignment,staffId,centerId,day,shift,day+"T18:00",day+"T21:00",
+    .bind(assignment,staffId,centerId,workDate,shift,workDate+"T18:00",workDate+"T21:00",
       JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:shift}),
       founder.userId,now,founder.userId,now,now,now).run();
   const session=createCanonicalId<"timekeeping_session">();
   await db.prepare("INSERT INTO workforce_timekeeping_sessions("+
     "id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,"+
     "created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)")
-    .bind(session,staffId,centerId,assignment,day,day+(earlyStart?"T17:45:00+07:00":"T18:00:00+07:00"),now,now).run();
+    .bind(session,staffId,centerId,assignment,workDate,workDate+(earlyStart?"T17:45:00+07:00":"T18:00:00+07:00"),now,now).run();
   if(checkOut)
     await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,"+
       "close_mutation_id=?,updated_at=? WHERE id=?")
-      .bind(day+"T21:00:00+07:00",createCanonicalId<"payroll_test_mutation">(),now,session).run();
-  await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+      .bind(workDate+"T21:00:00+07:00",createCanonicalId<"payroll_test_mutation">(),now,session).run();
+  if(includeRate)await db.prepare("INSERT INTO workforce_staff_compensation_history("+
     "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
     "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
     " VALUES(?,?,?,25000,'VND',NULL,1,?,?,?,?,?)")
@@ -93,6 +94,33 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
       {centerId,name:"Kỳ ngày 20",startDate:day,endDate:day},"period-807-create");
     expect(p.status).toBe(201);
     periodId=data<{id:string}>(p).id;
+  });
+
+  it("PAP-1956 observed preview matches canonical output and detects changed source without a command",async()=>{
+    const worker=await createStaff("Observed preview fixture");
+    await recordWork(worker,true);
+    const service=new PayrollSettlementService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const center=parseCanonicalId<"center">(centerId);
+    const period=parseCanonicalId<"payroll_period">(periodId);
+    const readSet=new PayrollSourceReadSet();
+    const observed=await service.preview(context,founder,center,period,worker,readSet);
+    const plain=await service.preview(context,founder,center,period,worker);
+    expect(observed).toEqual(plain);
+    expect(observed.amountMinor).toBe(75_000);
+    const assertions=readSet.assertions(db);
+    expect(assertions.length).toBeGreaterThanOrEqual(15);
+    for(const result of await db.batch(assertions))expect(result.results).toEqual([{guard_ok:1}]);
+    await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+      "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
+      "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
+      " VALUES(?,?,?,30000,'VND',NULL,1,?,?,?,?,?)")
+      .bind(createCanonicalId<"staff_compensation">(),worker,day,
+      createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+    await expect(db.batch(readSet.assertions(db))).rejects.toThrow(/malformed JSON/i);
+    const fresh=await service.preview(context,founder,center,period,worker);
+    expect(fresh.amountMinor).toBe(90_000);
+    expect(fresh.sourceFingerprint).not.toBe(observed.sourceFingerprint);
   });
 
   it("blocks unauthorized preview/finalize and permits read-only scoped preview",async()=>{
@@ -226,4 +254,31 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     await expect(db.prepare("DELETE FROM payroll_staff_payment_events WHERE id=?")
       .bind(event!.id).run()).rejects.toThrow(/PAYROLL_PAYMENT_IMMUTABLE/);
   });
+
+  it("PAP-1956 observed 31-day preview stays within candidate statement budget",async()=>{
+    const worker=await createStaff("Observed monthly fixture");
+    const periodResponse=await call(founder,"POST","workforce/payroll/periods",
+      {centerId,name:"QA monthly read set",startDate:"2026-11-01",endDate:"2026-12-01"},"period-1956-monthly-source");
+    expect(periodResponse.status,JSON.stringify(periodResponse.body)).toBe(201);
+    const period=parseCanonicalId<"payroll_period">(data<{id:string}>(periodResponse).id);
+    const center=parseCanonicalId<"center">(centerId);
+    for(let i=1;i<=31;i++){
+      const date=new Date(Date.UTC(2026,10,i)).toISOString().slice(0,10);
+      await recordWork(worker,true,false,date,i===1);
+    }
+    const service=new PayrollSettlementService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const readSet=new PayrollSourceReadSet();
+    const started=Date.now();
+    const observed=await service.preview(context,founder,center,period,worker,readSet);
+    expect(observed.days).toHaveLength(31);
+    expect(observed.amountMinor).toBe(31*75_000);
+    expect(observed.warnings).toEqual([]);
+    const assertions=readSet.assertions(db);
+    expect(assertions.length).toBeLessThanOrEqual(400);
+    expect(assertions.length).toBeGreaterThan(250);
+    for(const result of await db.batch(assertions))expect(result.results).toEqual([{guard_ok:1}]);
+    console.info("PAP1956_MONTHLY_LOCAL_OBSERVATIONS",assertions.length,"elapsed_ms",Date.now()-started);
+  },30_000);
+
 });
