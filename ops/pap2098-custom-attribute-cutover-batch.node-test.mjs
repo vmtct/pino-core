@@ -1,0 +1,88 @@
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { createRequestContext } from "../src/app/request-context";
+import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry";
+import { planCutover, SHARED_KEY } from "./pap2098-custom-attribute-cutover-plan";
+import { prepareCutoverCandidate } from "./pap2098-custom-attribute-cutover-batch";
+const now="2026-11-17T01:40:00.000Z", past="2026-11-16T00:00:00.000Z";
+const old=["identity.parent_custom_attribute.manage","student.custom_attribute.manage"];
+const rev1=["student.intake.create_center","student.profile.edit"];
+const reads=["team.bo.access","student.profile.view","membership.subscription.view","identity.parent_directory.view"];
+const shared=PERMISSION_REGISTRY.find(p=>p.key===SHARED_KEY);
+function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ for(const file of ["0001_platform_foundation.sql","0008_center_identity.sql","0009_tos_access_control.sql","0016_access_permission_registry_revisions.sql","0185_founder_manager_operational_policy.sql"]){
+   sql.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
+ }
+ const [role,founder,manager,founderRole,center,assignment,fa]=Array.from({length:7},()=>createCanonicalId());
+ for(const id of [founder,manager])sql.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES (?,'active',?,?)").run(id,past,past);
+ sql.prepare("INSERT INTO centers VALUES (?,'can-tho','QA','Asia/Ho_Chi_Minh','active',?,?)").run(center,past,past);
+ for(const [id,key,type] of [[role,"pino-center-manager-staging","custom"],[founderRole,"founder","system"]])sql.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES (?,?,?,?,'active',?,?)").run(id,key,key,type,past,past);
+ sql.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES (?,?,?,'CENTER',?,?,'active',?)").run(assignment,manager,role,center,past,past);
+ sql.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,effective_from,status,created_at) VALUES (?,?,?,'GLOBAL',?,'active',?)").run(fa,founder,founderRole,past,past);
+ sql.prepare("INSERT INTO access_bootstrap_state VALUES ('founder-v1',?,?,?,'synthetic@example.invalid')").run(past,founder,founderRole);
+ sql.prepare("INSERT INTO access_founder_manager_bindings(founder_user_id,manager_role_id,status,revision) VALUES (?,?,'active',1)").run(founder,role);
+ const identities=[...old.map((key,i)=>({...shared,key,domain:i===0?"identity":"student"})),...PERMISSION_REGISTRY.filter(p=>[...rev1,...reads].includes(p.key))];
+ for(const p of identities){
+   const id=createCanonicalId();
+   sql.prepare("INSERT INTO access_permissions VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id,p.key,p.domain,p.displayLabel,p.description,p.accessKind,p.surfaceApplicability,JSON.stringify(p.allowedScopes),p.contextualPolicy,past,past);
+   sql.prepare("INSERT INTO access_role_permissions VALUES (?,?,?)").run(role,id,past);
+   if(rev1.includes(p.key))sql.prepare("INSERT INTO access_founder_manager_binding_permissions VALUES (?,?,?,1)").run(founder,role,id);
+ }
+ const snapshot={environment:"staging",identities,legacyGrantRoleKeys:["pino-center-manager-staging"],role:{id:role,key:"pino-center-manager-staging",type:"custom",status:"active",updatedAt:past,permissionKeys:identities.map(p=>p.key)},assignments:[{id:assignment,userId:manager,centerId:center,scopeType:"CENTER",centerKey:"can-tho",status:"active",userStatus:"active",centerStatus:"active",effectiveFrom:past,effectiveUntil:null}],founderBinding:{founderUserId:founder,managerRoleId:role,revision:1,status:"active",permissionKeys:rev1,revision2Rows:0}};
+ const context={...createRequestContext("staging"),actor:{actorType:"user",actorId:founder,subject:"synthetic-only"}};
+ const db={prepare(query){return {bind(...args){return {run(){return sql.prepare(query).run(...args)}}}}}};
+ const count=(table)=>sql.prepare("SELECT COUNT(*) AS n FROM "+table).get().n;
+ const batch=(stmts,fault=-1)=>{sql.exec("BEGIN");try{const result=stmts.map((s,i)=>{if(i===fault)throw Error("synthetic audit failure");return s.run()});sql.exec("COMMIT");return result}catch(e){sql.exec("ROLLBACK");throw e}};
+ const state=()=>JSON.stringify(["access_permissions","access_roles","access_role_permissions","access_role_assignments","access_founder_manager_bindings","access_founder_manager_binding_permissions","access_permission_registry_revisions","audit_events"].map(t=>sql.prepare("SELECT * FROM "+t+" ORDER BY 1,2").all()));
+ const prepare=()=>prepareCutoverCandidate(db,context,planCutover(PERMISSION_REGISTRY,snapshot,now),snapshot,now);
+ return {sql,snapshot,context,count,batch,state,prepare,role,assignment};
+}
+test("single atomic candidate preserves historic identities and unrelated grant timestamps",async()=>{
+ const f=fixture(),before=f.count("access_permissions");
+ const stmts=await f.prepare();assert.deepEqual(f.batch(stmts).map(x=>Number(x.changes)),[1,2,1,1,1,1,1]);
+ assert.equal(f.count("access_permissions"),before+1);
+ assert.equal(f.count("audit_events"),2);
+ assert.equal(f.count("access_permission_registry_revisions"),1);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM access_role_permissions WHERE role_id=? AND granted_at=?").get(f.role,past).n,6);
+ assert.equal(f.sql.prepare("SELECT revision FROM access_founder_manager_bindings").get().revision,1);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM access_permissions WHERE permission_key IN (?,?)").get(...old).n,2);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM access_role_assignments WHERE role_id=?").get(f.role).n,1);
+ const after=f.state();assert.throws(()=>f.batch(stmts));assert.equal(f.state(),after);
+});
+test("CAS rejects actual assignment drift and role grant drift before mutation",async()=>{
+ for(const drift of [f=>f.sql.prepare("UPDATE access_role_assignments SET status='removed' WHERE id=?").run(f.assignment),f=>f.sql.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id=(SELECT id FROM access_permissions WHERE permission_key=?)").run(f.role,reads[0])]){
+  const f=fixture(),stmts=await f.prepare();drift(f);const before=f.state();assert.throws(()=>f.batch(stmts));assert.equal(f.state(),before);
+ }
+});
+test("late audit failure rolls back identity, role, registry receipt and first audit",async()=>{
+ const f=fixture(),before=f.state(),stmts=await f.prepare();
+ assert.throws(()=>f.batch(stmts,6),/synthetic audit failure/);assert.equal(f.state(),before);
+});
+test("nonmatching context cannot build batch",async()=>{
+ const f=fixture(),proposal=planCutover(PERMISSION_REGISTRY,f.snapshot,now);
+ await assert.rejects(()=>prepareCutoverCandidate({}, {...f.context,environment:"production"},proposal,f.snapshot,now),/CONTEXT_NOT_ELIGIBLE/);
+});
+
+test("atomic CAS rejects registry, Founder binding and predecessor metadata drift",async()=>{
+ for(const drift of [
+  f=>f.sql.prepare("UPDATE access_permissions SET allowed_scopes_json=? WHERE permission_key=?").run('["GLOBAL"]',old[0]),
+  f=>f.sql.prepare("UPDATE access_founder_manager_bindings SET revision=2").run(),
+  f=>f.sql.prepare("UPDATE access_roles SET updated_at=? WHERE id=?").run(now,f.role),
+  f=>f.sql.prepare("UPDATE access_role_assignments SET effective_until=? WHERE id=?").run(now,f.assignment),
+  f=>f.sql.prepare("DELETE FROM access_founder_manager_binding_permissions WHERE permission_id=(SELECT id FROM access_permissions WHERE permission_key=?)").run(rev1[0]),
+ ]){
+   const f=fixture(),stmts=await f.prepare();drift(f);const before=f.state();
+   assert.throws(()=>f.batch(stmts));assert.equal(f.state(),before);
+ }
+});
+test("every injected statement failure rolls back the complete batch",async()=>{
+ for(let fault=0;fault<7;fault++){
+  const f=fixture(),before=f.state(),stmts=await f.prepare();
+  assert.throws(()=>f.batch(stmts,fault),/synthetic audit failure/);
+  assert.equal(f.state(),before);
+ }
+});
