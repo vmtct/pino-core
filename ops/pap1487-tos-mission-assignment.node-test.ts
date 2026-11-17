@@ -25,11 +25,11 @@ function setup(){
  const sql=new DatabaseSync(':memory:');
  sql.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'active');
- CREATE TABLE student_profiles(id TEXT PRIMARY KEY);
+ CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT DEFAULT 'ACTIVE');
  CREATE TABLE access_users(id TEXT PRIMARY KEY);
  CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);
  CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,status TEXT,
- reconciliation_status TEXT,path_program_id TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT);`);
+ reconciliation_status TEXT,path_program_id TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT,level INTEGER DEFAULT 1);`);
  sql.exec(readFileSync(new URL('../migrations/0149_student_mission_assignments.sql',import.meta.url),'utf8'));
  sql.exec(`CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,
  action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);
@@ -42,10 +42,19 @@ function setup(){
  sql.prepare('INSERT INTO centers(id) VALUES (?)').run(center);
  sql.prepare('INSERT INTO access_users VALUES (?)').run(user);
  for(const s of [student,id(20)]){
-  sql.prepare('INSERT INTO student_profiles VALUES (?)').run(s);
+  sql.prepare('INSERT INTO student_profiles(id) VALUES (?)').run(s);
   sql.prepare('INSERT INTO student_center_affiliations VALUES (?,?)').run(s,center);
  }
- sql.prepare('INSERT INTO learning_missions VALUES (?,?,?,?,?,?,?,?)').run(mission,'ART-001','Mission','ACTIVE','READY',path,null,null);
+ sql.prepare('INSERT INTO learning_missions(id,code,name,status,reconciliation_status,path_program_id,prerequisite_mission_id,prerequisite_code_snapshot) VALUES (?,?,?,?,?,?,?,?)').run(mission,'ART-001','Mission','ACTIVE','READY',path,null,null);
+ sql.exec("CREATE TABLE subscriptions(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,path_program_id TEXT,lifecycle TEXT,service_starts_on TEXT,contractual_ends_on TEXT);"+
+  "CREATE TABLE learning_specialties_v2(id TEXT PRIMARY KEY,path_program_id TEXT,status TEXT);"+
+  "CREATE TABLE learning_specialty_v2_mission_links(specialty_id TEXT,mission_id TEXT);"+
+  "CREATE TABLE learning_specialty_v2_prerequisites(specialty_id TEXT,prerequisite_specialty_id TEXT);"+
+  "CREATE TABLE subscription_specialty_grants(subscription_id TEXT,specialty_id TEXT,effective_from_local_date TEXT,completed INTEGER,completed_at TEXT)");
+ sql.prepare("INSERT INTO subscriptions VALUES(?,?,?,?,'ACTIVE','2026-10-01',NULL)").run(id(71),center,student,path);
+ sql.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,'ACTIVE')").run(id(72),path);
+ sql.prepare('INSERT INTO learning_specialty_v2_mission_links VALUES(?,?)').run(id(72),mission);
+ sql.prepare("INSERT INTO subscription_specialty_grants VALUES(?,?,'2026-10-01',0,NULL)").run(id(71),id(72));
  class Stmt{
   constructor(readonly query:string,readonly args:unknown[]=[] ){}
   bind(...args:unknown[]){return new Stmt(this.query,args);}
@@ -53,7 +62,9 @@ function setup(){
   all(){return Promise.resolve({results:sql.prepare(this.query).all(...this.args as [])});}
   run(){return Promise.resolve(sql.prepare(this.query).run(...this.args as []));}
  }
+ let beforeBatch:(()=>void)|undefined;
  const db={prepare:(q:string)=>new Stmt(q),batch:async(items:Stmt[])=>{
+  const hook=beforeBatch;beforeBatch=undefined;hook?.();
   sql.exec('BEGIN');try{for(const item of items)await item.run();sql.exec('COMMIT');return [];}
   catch(e){sql.exec('ROLLBACK');throw e;}
  }} as unknown as D1Database;
@@ -81,7 +92,7 @@ function setup(){
    body:{...scope,...body},idempotencyKey:key},proof,projector);
  const create=(body:Record<string,unknown>={},key='create')=>request('POST','',{missionId:mission,expectedVersion:0,...body},key);
  const row=async()=>((await create())!.body.data as StudentMissionAssignmentRecord);
- return {sql,db,access,request,create,row,get projectCalls(){return projectCalls},
+ return {sql,db,access,request,create,row,beforeBatch:(hook:()=>void)=>{beforeBatch=hook},get projectCalls(){return projectCalls},
   grants:(g:EffectiveGrant[])=>{grants=g},proof:(p:StaffMemberAccessProof|null)=>{proof=p},
   inactive:()=>{active=false},noOccurrence:()=>{present=false},conflict:()=>{rosterStatus='CONFLICT'}};
 }
@@ -270,11 +281,44 @@ void describe('PAP-1487 / PAP-1188 TOS Assignment transport',()=>{
    await assert.rejects(x.request('GET','?studentId='+student),status(400));
   }finally{x.sql.close();}
  });
- void it('preserves the existing PAP-1278 Center-student trigger 403 without remediation',async()=>{
+ void it('preserves PAP-1278 Center-student denial before any write, without remediation',async()=>{
   const x=setup();try{
    x.sql.prepare('DELETE FROM student_center_affiliations WHERE student_profile_id=?').run(student);
-   await assert.rejects(x.create(),e=>status(403)(e)&&String(e).includes('MISSION_ASSIGNMENT_STUDENT_CENTER_MISMATCH'));
+   await assert.rejects(x.create(),e=>status(403)(e)&&String(e).includes('MISSION_ASSIGNMENT_SPECIALTY_LOCKED'));
    assert.equal(x.sql.prepare('SELECT count(*) n FROM command_receipts').get()?.n,0);
   }finally{x.sql.close();}
  });
+});
+
+void it('SPEC-UNLOCK guards new Assignment and preserves same-fingerprint replay after grant removal',async()=>{
+ const x=setup();try{
+  x.sql.exec("UPDATE subscription_specialty_grants SET effective_from_local_date='2026-11-06'");
+  await assert.rejects(x.create(),e=>status(403)(e)&&String(e).includes('MISSION_ASSIGNMENT_SPECIALTY_LOCKED'));
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM audit_events').get()?.n,0);
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM command_receipts').get()?.n,0);
+  x.sql.exec("UPDATE subscription_specialty_grants SET effective_from_local_date='2026-11-05'");
+  const row=await x.row();
+  x.sql.exec('DELETE FROM subscription_specialty_grants');
+  assert.equal((await x.row()).id,row.id);
+  await assert.rejects(x.create({},'new-key'),status(403));
+  await assert.rejects(x.create({studentId:id(20)},'other-student'),status(403));
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM student_mission_assignments').get()?.n,1);
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM audit_events').get()?.n,1);
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM command_receipts').get()?.n,1);
+  const cancelled=await x.request('POST','/'+row.id+'/cancel',{expectedVersion:1,reason:'Historical'},'cancel-history');
+  assert.equal((cancelled?.body.data as StudentMissionAssignmentRecord).status,'CANCELLED');
+ }finally{x.sql.close()}
+});
+
+void it('SPEC-UNLOCK atomically rejects changed evidence between projection and Assignment commit',async()=>{
+ for(const change of ["DELETE FROM subscription_specialty_grants",
+  "UPDATE subscriptions SET lifecycle='CANCELLED'",
+  "UPDATE learning_missions SET prerequisite_code_snapshot='NEW'"]){
+  const x=setup();try{
+   x.beforeBatch(()=>x.sql.exec(change));
+   await assert.rejects(x.create(),status(409));
+   for(const table of ['student_mission_assignments','audit_events','command_receipts'])
+    assert.equal(x.sql.prepare('SELECT count(*) n FROM '+table).get()?.n,0,table);
+  }finally{x.sql.close()}
+ }
 });
