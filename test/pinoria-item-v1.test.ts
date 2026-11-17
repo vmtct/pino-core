@@ -33,6 +33,24 @@ describe("PNR-ITEM/V1",()=>{
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? ORDER BY occurred_at,id`).bind(item.id).all<{action:string}>();expect(audits.results.map(x=>x.action)).toEqual(expect.arrayContaining(["PINORIA_ITEM_CREATED","PINORIA_ITEM_PUBLISHED","PINORIA_ITEM_UNPUBLISHED"]));
     const columns=await db.prepare(`PRAGMA table_info(pinoria_items)`).all<{name:string}>();expect(columns.results.map(x=>x.name)).not.toContain("z_index");
   });
+  it("PAP-2073 keeps Check-in Item draft and effective published flag separate",async()=>{
+    const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap2073-upload",body:{fileName:"checkin.png",mimeType:"image/png",bytes:png}});
+    expect(upload.status).toBe(201);const asset=(upload.body as {data:unknown}).data;
+    const input={key:"pap2073-checkin",displayName:"Check in QA",type:"WEARABLE",slot:"HAIR",asset,positionX:0,positionY:0,scale:1,rotationDegrees:null};
+    const created=await call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap2073-create",body:input});expect(created).toMatchObject({status:201,body:{data:{status:"DRAFT",checkInItem:false,revision:1}}});const id=(created.body as {data:{id:string}}).data.id;
+    const patch=(rev:number,key:string,delta:Record<string,unknown>)=>call(founder,{method:"PATCH",path:"pinoria/items/"+id,idempotencyKey:key,body:{...input,expectedRevision:rev,...delta}});
+    const publish=(rev:number,key:string)=>call(founder,{method:"POST",path:"pinoria/items/"+id+"/publish",idempotencyKey:key,body:{expectedRevision:rev}});
+    expect(await publish(1,"pap2073-publish1")).toMatchObject({status:200,body:{data:{checkInItem:false,revision:2}}});
+    expect(await patch(2,"pap2073-invalid",{checkInItem:null})).toMatchObject({status:400});
+    expect(await patch(2,"pap2073-on",{checkInItem:true})).toMatchObject({status:200,body:{data:{checkInItem:false,revision:3,pendingDraft:{checkInItem:true}}}});
+    expect(await patch(3,"pap2073-omit",{})).toMatchObject({status:200,body:{data:{checkInItem:false,revision:4,pendingDraft:{checkInItem:true}}}});
+    expect(await publish(3,"pap2073-stale")).toMatchObject({status:409});
+    expect(await publish(4,"pap2073-publish2")).toMatchObject({status:200,body:{data:{checkInItem:true,revision:5}}});
+    expect(await patch(5,"pap2073-off",{checkInItem:false})).toMatchObject({status:200,body:{data:{checkInItem:true,revision:6,pendingDraft:{checkInItem:false}}}});
+    expect(await publish(6,"pap2073-publish3")).toMatchObject({status:200,body:{data:{checkInItem:false,revision:7}}});
+    const row=await db.prepare("SELECT check_in_item FROM pinoria_items WHERE id=?").bind(id).first<{check_in_item:number}>();expect(row?.check_in_item).toBe(0);
+    const revisions=await db.prepare("SELECT snapshot_json FROM pinoria_item_revisions WHERE item_id=? ORDER BY revision").bind(id).all<{snapshot_json:string}>();expect(revisions.results.map(x=>(JSON.parse(x.snapshot_json) as {checkInItem?:unknown}).checkInItem)).toEqual([false,false,true,true,true,false,false]);
+  });
   it("PAP-1196 preserves published snapshot while edits stage a CAS-protected draft revision",async()=>{
     const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1196-upload",body:{fileName:"published.png",mimeType:"image/png",bytes:png}});
     expect(upload.status).toBe(201);const asset=(upload.body as {data:unknown}).data;
