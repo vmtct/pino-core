@@ -37,12 +37,16 @@ export class PinoriaWorldService {
     return { worlds: worlds.map(world=>projectWorld(world,scenes,layers)) };
   }
 
-  async createWorld(context:RequestContext, actorUserId:CanonicalId<"access_user">, input:CreateWorldInput) {
+  async createWorld(context:RequestContext, actorUserId:CanonicalId<"access_user">, input:CreateWorldInput,command?:{keyHash:string;fingerprint:string}) {
     validateKey(input.key); validateDefinitionName(input.displayName); validateWorldType(input.worldType); validateAsset(input.thumbnailAssetKey??null); json(input.metadata??{});
+    if(command){const prior=await this.createReceipt(command);if(prior)return this.world(prior);}
     const id=createCanonicalId<"pinoria_world">(),at=this.clock().toISOString();
-    await this.commit(context,"PINORIA_WORLD_CREATED","pinoria_world",id,[this.db.prepare(`INSERT INTO pinoria_worlds(id,world_key,display_name,description_text,world_type,thumbnail_asset_key,metadata_json,status,created_by_user_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'DRAFT',?,?,?,1)`).bind(id,input.key,input.displayName.trim(),(input.descriptionText??"").trim(),input.worldType,input.thumbnailAssetKey??null,JSON.stringify(input.metadata??{}),actorUserId,at,at)],{key:input.key,worldType:input.worldType},at);
+    try{await this.commit(context,"PINORIA_WORLD_CREATED","pinoria_world",id,[this.db.prepare(`INSERT INTO pinoria_worlds(id,world_key,display_name,description_text,world_type,thumbnail_asset_key,metadata_json,status,created_by_user_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'DRAFT',?,?,?,1)`).bind(id,input.key,input.displayName.trim(),(input.descriptionText??"").trim(),input.worldType,input.thumbnailAssetKey??null,JSON.stringify(input.metadata??{}),actorUserId,at,at),...(command?[this.db.prepare("INSERT INTO pinoria_world_create_receipts(key_hash,request_fingerprint,world_id,actor_user_id,created_at) VALUES(?,?,?,?,?)").bind(command.keyHash,command.fingerprint,id,actorUserId,at)]:[])],{key:input.key,worldType:input.worldType},at);}
+    catch(error){if(command){const prior=await this.createReceipt(command);if(prior)return this.world(prior);}throw error;}
     return this.world(id);
   }
+
+  private async createReceipt(command:{keyHash:string;fingerprint:string}){const row=await this.db.prepare("SELECT request_fingerprint,world_id FROM pinoria_world_create_receipts WHERE key_hash=?").bind(command.keyHash).first<{request_fingerprint:string;world_id:string}>();if(!row)return null;if(row.request_fingerprint!==command.fingerprint)conflict("World create idempotency key reused with different input");return parseCanonicalId<"pinoria_world">(row.world_id);}
 
   async updateWorld(context:RequestContext,id:CanonicalId<"pinoria_world">,input:UpdateWorldInput) {
     positiveVersion(input.expectedVersion);
