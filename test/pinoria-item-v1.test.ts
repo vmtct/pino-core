@@ -7,6 +7,7 @@ import { ensurePermissionRegistry } from "../src/modules/access-control/applicat
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { executeBoAccessAsPrincipal, type BoAccessRequest } from "../src/transport/bo/bo-transport";
 import { dispatchPinoriaItemTransport } from "../src/transport/ho/pinoria-item-transport";
+import {CanonicalPublishedItemRarity} from "../src/modules/pinoria/application/pinoria-item-rarity";
 import { DomainError } from "../src/platform/errors/domain-error";
 
 const db=env.DB,ctx=()=>createRequestContext("development");
@@ -32,6 +33,28 @@ describe("PNR-ITEM/V1",()=>{
     const revisions=await db.prepare(`SELECT action,revision FROM pinoria_item_revisions WHERE item_id=? ORDER BY revision`).bind(item.id).all<{action:string;revision:number}>();expect(revisions.results).toEqual([{action:"CREATED",revision:1},{action:"PUBLISHED",revision:2},{action:"UNPUBLISHED",revision:3}]);
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? ORDER BY occurred_at,id`).bind(item.id).all<{action:string}>();expect(audits.results.map(x=>x.action)).toEqual(expect.arrayContaining(["PINORIA_ITEM_CREATED","PINORIA_ITEM_PUBLISHED","PINORIA_ITEM_UNPUBLISHED"]));
     const columns=await db.prepare(`PRAGMA table_info(pinoria_items)`).all<{name:string}>();expect(columns.results.map(x=>x.name)).not.toContain("z_index");
+  });
+  it("PAP-2087 persists nullable rarity in the canonical revision ledger without changing effective published metadata",async()=>{
+    const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap2087-upload",body:{fileName:"rarity.png",mimeType:"image/png",bytes:png}});
+    expect(upload.status).toBe(201);const asset=(upload.body as {data:unknown}).data;
+    const input={key:"pap2087-rarity",displayName:"Rarity QA",type:"WEARABLE",slot:"HAIR",asset,positionX:0,positionY:0,scale:1,rotationDegrees:null};
+    const created=await call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap2087-create",body:input});expect(created).toMatchObject({status:201,body:{data:{rarity:null,revision:1}}});const id=(created.body as {data:{id:string}}).data.id;
+    const patch=(rev:number,key:string,delta:Record<string,unknown>)=>call(founder,{method:"PATCH",path:"pinoria/items/"+id,idempotencyKey:key,body:{...input,expectedRevision:rev,...delta}});
+    const publish=(rev:number,key:string)=>call(founder,{method:"POST",path:"pinoria/items/"+id+"/publish",idempotencyKey:key,body:{expectedRevision:rev}});
+    expect(await patch(1,"pap2087-invalid",{rarity:"5"})).toMatchObject({status:400});
+    expect(await patch(1,"pap2087-three",{rarity:3})).toMatchObject({status:200,body:{data:{rarity:3,revision:2}}});
+    expect(await publish(2,"pap2087-pub1")).toMatchObject({status:200,body:{data:{rarity:3,revision:3}}});
+    const reader=new CanonicalPublishedItemRarity(db);
+    const first=await db.prepare("SELECT id FROM pinoria_item_revisions WHERE item_id=? AND revision=3").bind(id).first<{id:string}>();
+    expect(await reader.read(id,3,first!.id)).toBe(3);
+    expect(await patch(3,"pap2087-five",{rarity:5})).toMatchObject({status:200,body:{data:{rarity:3,revision:4,pendingDraft:{rarity:5}}}});
+    expect(await reader.read(id,3,first!.id)).toBeNull();
+    expect(await patch(4,"pap2087-clear",{rarity:null})).toMatchObject({status:200,body:{data:{rarity:3,revision:5,pendingDraft:{rarity:null}}}});
+    expect(await patch(5,"pap2087-omit",{})).toMatchObject({status:200,body:{data:{rarity:3,revision:6,pendingDraft:{rarity:null}}}});
+    expect(await publish(5,"pap2087-stale")).toMatchObject({status:409});
+    expect(await publish(6,"pap2087-pub2")).toMatchObject({status:200,body:{data:{rarity:null,revision:7}}});
+    const list=await call(founder,{method:"GET",path:"pinoria/items"});expect((list.body as {data:{id:string;rarity:unknown}[]}).data.find(x=>x.id===id)?.rarity).toBeNull();
+    const revisions=await db.prepare("SELECT snapshot_json FROM pinoria_item_revisions WHERE item_id=? ORDER BY revision").bind(id).all<{snapshot_json:string}>();expect(revisions.results.map(x=>(JSON.parse(x.snapshot_json) as {rarity:unknown}).rarity)).toEqual([null,3,3,5,null,null,null]);
   });
   it("PAP-2073 keeps Check-in Item draft and effective published flag separate",async()=>{
     const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap2073-upload",body:{fileName:"checkin.png",mimeType:"image/png",bytes:png}});
