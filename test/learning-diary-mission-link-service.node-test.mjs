@@ -9,10 +9,11 @@ const c1=id(1),c2=id(2),s1=id(3),s2=id(4),actor=id(5),classId=id(6);
 const m1=id(7),m2=id(8),badPath=id(9),inactive=id(10),d1=id(11),d2=id(12);
 const assignment=id(13),otherAssignment=id(14);
 const occurrence=classId+':2026-11-01';
+const pathA=id(20),pathB=id(21),subscription=id(22),specialty=id(23);
 function setup(){
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec('PRAGMA foreign_keys=ON;');
- sqlite.exec('CREATE TABLE centers(id TEXT PRIMARY KEY);CREATE TABLE student_profiles(id TEXT PRIMARY KEY);'+
+ sqlite.exec("CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT DEFAULT 'active');CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT DEFAULT 'ACTIVE');"+
   'CREATE TABLE access_users(id TEXT PRIMARY KEY);'+
   'CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);');
  const migration=file=>readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8');
@@ -28,12 +29,21 @@ function setup(){
  const mission=(id,code,path,status='ACTIVE')=>sqlite.prepare(
   'INSERT INTO learning_missions(id,code,name,level,status,path_program_id,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
  ).run(id,code,code,1,status,path,'READY','now','now',actor,actor);
- for(const item of [[m1,'A01','path-A'],[m2,'A02','path-A'],
-  [badPath,'B01','path-B'],[inactive,'A03','path-A','INACTIVE']])mission(...item);
+ for(const item of [[m1,'A01',pathA],[m2,'A02',pathA],
+  [badPath,'B01',pathB],[inactive,'A03',pathA,'INACTIVE']])mission(...item);
  const diary=(id,center,student)=>sqlite.prepare(
-  'INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)'
- ).run(id,center,student,occurrence,'path-A','now',actor,'now','now');
+  'INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,running_class_id,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)'
+ ).run(id,center,student,occurrence,pathA,classId,'now',actor,'now','now');
  diary(d1,c1,s1);diary(d2,c2,s2);
+ sqlite.exec("CREATE TABLE subscriptions(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,path_program_id TEXT,lifecycle TEXT,service_starts_on TEXT,contractual_ends_on TEXT);"+
+  "CREATE TABLE learning_specialties_v2(id TEXT PRIMARY KEY,path_program_id TEXT,status TEXT);"+
+  "CREATE TABLE learning_specialty_v2_mission_links(specialty_id TEXT,mission_id TEXT);"+
+  "CREATE TABLE learning_specialty_v2_prerequisites(specialty_id TEXT,prerequisite_specialty_id TEXT);"+
+  "CREATE TABLE subscription_specialty_grants(subscription_id TEXT,specialty_id TEXT,effective_from_local_date TEXT,completed INTEGER,completed_at TEXT)");
+ sqlite.prepare("INSERT INTO subscriptions VALUES(?,?,?,?,'ACTIVE','2026-10-01',NULL)").run(subscription,c1,s1,pathA);
+ sqlite.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,'ACTIVE')").run(specialty,pathA);
+ for(const missionId of [m1,m2])sqlite.prepare('INSERT INTO learning_specialty_v2_mission_links VALUES(?,?)').run(specialty,missionId);
+ sqlite.prepare("INSERT INTO subscription_specialty_grants VALUES(?,?,'2026-10-01',0,NULL)").run(subscription,specialty);
  const assign=(id,center,student,missionId,code)=>sqlite.prepare(
   'INSERT INTO student_mission_assignments(id,center_id,student_profile_id,mission_id,mission_code_snapshot,mission_name_snapshot,context_key,assigned_at,assigned_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
  ).run(id,center,student,missionId,code,code,occurrence,'now',actor,'now',actor);
@@ -46,19 +56,27 @@ function setup(){
   all(){return Promise.resolve({results:sqlite.prepare(this.sql).all(...this.args)});}
   run(){return Promise.resolve(sqlite.prepare(this.sql).run(...this.args));}
  }
+ let beforeBatch;
  const db={prepare:sql=>new Statement(sql),batch:async statements=>{
+  const hook=beforeBatch;beforeBatch=undefined;hook?.();
   sqlite.exec('BEGIN');
   try{for(const st of statements)await st.run();sqlite.exec('COMMIT');return [];}
   catch(e){sqlite.exec('ROLLBACK');throw e;}
  }};
  let denied=false;
- const auth={authorize:async()=>{if(denied)throw new Error('ACCESS_DENIED')}};
+ const auth={authorize:async()=>{if(denied)throw new Error('ACCESS_DENIED')},
+  authorizeOccurrence:async(_ctx,_verb,scope)=>{
+   if(denied)throw new Error('ACCESS_DENIED');
+   return {runningClassId:classId,teachingContextKey:occurrence,
+    occurrence:{status:'PROJECTED',centerId:scope.centerId,runningClassId:classId,pathProgramId:pathA,localDate:'2026-11-01'},
+    roster:[{studentProfileId:scope.centerId===c1?s1:s2,status:'CANDIDATE'}]};
+  }};
  const service=new PathDiaryMissionLinkService(db,auth,()=>new Date('2026-11-01T03:00:00Z'));
  const ctx={requestId:'request-link-1',environment:'development',
   actor:{actorType:'user',actorId:actor,subject:'synthetic'}};
  const key=n=>String(n).padStart(64,'a');
  const count=table=>sqlite.prepare('SELECT COUNT(*) n FROM '+table).get().n;
- return {sqlite,service,ctx,key,count,deny:value=>{denied=value}};
+ return {sqlite,service,ctx,key,count,deny:value=>{denied=value},beforeBatch:hook=>{beforeBatch=hook}};
 }
 test('PAP-1254 link is explicit, durable, audited and idempotent; multi-Mission; no Result/child writes',async()=>{
  const x=setup();try{
@@ -106,4 +124,34 @@ test('PAP-1254 replay mismatch never rebinds key; historical link survives archi
   assert.equal(x.count('learning_path_diary_mission_links'),1);
   assert.equal(x.count('audit_events'),1);
  }finally{x.sqlite.close()}
+});
+
+test('SPEC-UNLOCK denies new Diary links without effective grant even with explicit Assignment; replay remains historical',async()=>{
+ const x=setup();try{
+  const req={missionId:m1,assignmentId:assignment,idempotencyKeyHash:x.key(31)};
+  x.sqlite.exec("UPDATE subscription_specialty_grants SET effective_from_local_date='2026-11-02'");
+  await assert.rejects(x.service.link(x.ctx,d1,c1,req),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+  assert.equal(x.count('learning_path_diary_mission_links'),0);
+  assert.equal(x.count('audit_events'),0);
+  x.sqlite.exec("UPDATE subscription_specialty_grants SET effective_from_local_date='2026-11-01'");
+  const first=await x.service.link(x.ctx,d1,c1,req);
+  x.sqlite.exec('DELETE FROM subscription_specialty_grants');
+  assert.equal((await x.service.link(x.ctx,d1,c1,req)).id,first.id);
+  await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m2,idempotencyKeyHash:x.key(32)}),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+  assert.equal(x.count('learning_path_diary_mission_links'),1);
+  assert.equal(x.count('audit_events'),1);
+ }finally{x.sqlite.close()}
+});
+
+test('SPEC-UNLOCK atomically rejects Diary link if grant or definition changes before commit',async()=>{
+ for(const change of ["DELETE FROM subscription_specialty_grants",
+  "UPDATE subscriptions SET lifecycle='CANCELLED'",
+  "UPDATE learning_missions SET prerequisite_code_snapshot='NEW'"]){
+  const x=setup();try{
+   x.beforeBatch(()=>x.sqlite.exec(change));
+   await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m1,assignmentId:assignment,idempotencyKeyHash:x.key(42)}),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+   assert.equal(x.count('learning_path_diary_mission_links'),0);
+   assert.equal(x.count('audit_events'),0);
+  }finally{x.sqlite.close()}
+ }
 });
