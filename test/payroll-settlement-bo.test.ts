@@ -12,6 +12,7 @@ import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { StaffExtraTimeRequestService } from "../src/modules/workforce/application/staff-extra-time-service";
 import { PayrollSettlementService,type SettlementPreview,type Settlement } from "../src/modules/workforce/application/payroll-settlement-service";
 import { PayrollSourceReadSet } from "../src/modules/workforce/application/payroll-adjustment-source-read-set";
+import { DailyPayrollService } from "../src/modules/workforce/application/daily-payroll-service";
 
 const db=env.DB;
 const now="2026-10-20T00:00:00.000Z",day="2026-10-20";
@@ -255,6 +256,61 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
       .bind(event!.id).run()).rejects.toThrow(/PAYROLL_PAYMENT_IMMUTABLE/);
   });
 
+
+  it("PAP-1956 observed range preserves current and stale daily overrides",async()=>{
+    const worker=await createStaff("Observed override local fixture");
+    await recordWork(worker,true);
+    const service=new PayrollSettlementService(db,new AccessService(db));
+    const daily=new DailyPayrollService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const center=parseCanonicalId<"center">(centerId);
+    const period=parseCanonicalId<"payroll_period">(periodId);
+    const original=await daily.get(context,founder,center,worker,day);
+    const beforeSet=new PayrollSourceReadSet();
+    const before=await service.preview(context,founder,center,period,worker,beforeSet);
+    expect(before.amountMinor).toBe(75_000);
+    const override=await daily.override(context,founder,center,worker,day,{
+      paidMinutes:165,amountMinor:68_750,reason:"Synthetic parity fixture",expectedVersion:0,expectedBaseFingerprint:original.sourceFingerprint
+    },"pap1956-range-override-fixture");
+    expect(override.overrideVersion).toBe(1);
+    await expect(db.batch(beforeSet.assertions(db))).rejects.toThrow(/malformed JSON/i);
+    const currentSet=new PayrollSourceReadSet();
+    const current=await service.preview(context,founder,center,period,worker,currentSet);
+    expect(current).toEqual(await service.preview(context,founder,center,period,worker));
+    expect(current.amountMinor).toBe(68_750);
+    expect(current.days[0]).toMatchObject({overrideVersion:1,overrideStale:false,paidMinutes:165});
+    for(const result of await db.batch(currentSet.assertions(db)))expect(result.results).toEqual([{guard_ok:1}]);
+    await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+      "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
+      "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
+      " VALUES(?,?,?,30000,'VND',NULL,1,?,?,?,?,?)")
+      .bind(createCanonicalId<"staff_compensation">(),worker,day,
+      createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+    await expect(db.batch(currentSet.assertions(db))).rejects.toThrow(/malformed JSON/i);
+    // Non-financial synthetic marker proves transaction rollback, including writes before
+    // the stale guard. No payroll command or transport receives the candidate guard.
+    const marker=await createStaff("PAP1956 atomic marker original");
+    const label=()=>db.prepare("SELECT display_label FROM workforce_staff_members WHERE id=?")
+      .bind(marker).first<{display_label:string}>();
+    const writeMarker=(value:string)=>db.prepare("UPDATE workforce_staff_members SET display_label=? WHERE id=?")
+      .bind(value,marker);
+    await expect(db.batch([
+      writeMarker("PAP1956 marker before stale guard"),
+      ...currentSet.assertions(db),
+      writeMarker("PAP1956 marker after stale guard"),
+    ])).rejects.toThrow(/malformed JSON/i);
+    expect(await label()).toEqual({display_label:"PAP1956 atomic marker original"});
+    const staleSet=new PayrollSourceReadSet();
+    const stale=await service.preview(context,founder,center,period,worker,staleSet);
+    expect(stale).toEqual(await service.preview(context,founder,center,period,worker));
+    expect(stale.days[0]).toMatchObject({overrideVersion:1,overrideStale:true,status:"RECONCILIATION_REQUIRED",amountMinor:null});
+    expect(stale.warnings).toContain("DAY_OVERRIDE_STALE:"+day);
+    for(const result of await db.batch(staleSet.assertions(db)))expect(result.results).toEqual([{guard_ok:1}]);
+    await db.batch([...staleSet.assertions(db),writeMarker("PAP1956 marker fresh source")]);
+    expect(await label()).toEqual({display_label:"PAP1956 marker fresh source"});
+    await expect(service.preview(context,outsider,center,period,worker,new PayrollSourceReadSet())).rejects.toThrow();
+  });
+
   it("PAP-1956 observed 31-day preview stays within candidate statement budget",async()=>{
     const worker=await createStaff("Observed monthly fixture");
     const periodResponse=await call(founder,"POST","workforce/payroll/periods",
@@ -282,4 +338,34 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     console.info("PAP1956_MONTHLY_LOCAL_OBSERVATIONS",assertions.length,"elapsed_ms",Date.now()-started);
   },30_000);
 
+
+  it("PAP-1956 dense 366-day settlement candidate keeps bounded exact observations",async()=>{
+    const worker=await createStaff("Observed annual local fixture");
+    const dates=Array.from({length:366},(_,i)=>new Date(Date.UTC(2027,0,1+i)).toISOString().slice(0,10));
+    const p=await call(founder,"POST","workforce/payroll/periods",
+      {centerId,name:"QA annual source observation",startDate:dates[0]!,endDate:dates.at(-1)!},"period-1956-annual-source");
+    expect(p.status,JSON.stringify(p.body)).toBe(201);
+    const period=parseCanonicalId<"payroll_period">(data<{id:string}>(p).id);
+    const center=parseCanonicalId<"center">(centerId);
+    for(const [index,date] of dates.entries())await recordWork(worker,true,false,date,index===0);
+    const service=new PayrollSettlementService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const readSet=new PayrollSourceReadSet();
+    const started=Date.now();
+    const observed=await service.preview(context,founder,center,period,worker,readSet);
+    expect(observed.days).toHaveLength(366);
+    expect(observed.days.every(d=>d.status==="READY"&&d.amountMinor===75_000&&d.paidMinutes===180)).toBe(true);
+    expect(observed.amountMinor).toBe(366*75_000);
+    expect(observed.warnings).toEqual([]);
+    const assertions=readSet.assertions(db);
+    expect(assertions).toHaveLength(16);
+    for(const result of await db.batch(assertions))expect(result.results).toEqual([{guard_ok:1}]);
+    console.info("PAP1956_ANNUAL_SETTLEMENT_LOCAL",observed.days.length,"assertions",assertions.length,"elapsed_ms",Date.now()-started);
+    // Compare boundary daily projections through the unchanged canonical reader.
+    const daily=new DailyPayrollService(db,new AccessService(db));
+    for(const i of [0,180,365]){
+      const day=await daily.get(context,founder,center,worker,dates[i]!);
+      expect(observed.days[i]).toMatchObject({base:day.base,source:day.source,sourceFingerprint:day.sourceFingerprint,override:day.override});
+    }
+  },180_000);
 });
