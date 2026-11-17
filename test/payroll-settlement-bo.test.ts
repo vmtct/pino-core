@@ -276,7 +276,8 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     expect(observed.warnings).toEqual([]);
     const assertions=readSet.assertions(db);
     expect(assertions.length).toBeLessThanOrEqual(400);
-    expect(assertions.length).toBeGreaterThan(250);
+    expect(assertions.length).toBeLessThanOrEqual(20);
+    expect(observed).toEqual(await service.preview(context,founder,center,period,worker));
     for(const result of await db.batch(assertions))expect(result.results).toEqual([{guard_ok:1}]);
     console.info("PAP1956_MONTHLY_LOCAL_OBSERVATIONS",assertions.length,"elapsed_ms",Date.now()-started);
   },30_000);

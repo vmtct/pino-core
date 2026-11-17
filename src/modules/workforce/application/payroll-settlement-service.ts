@@ -124,8 +124,10 @@ export class PayrollSettlementService {
     const daily=new DailyPayrollService(this.db,this.access,this.clock,readSet);
     const days:SettlementDay[]=[],warnings:string[]=[];
     let total=0;
-    for(const item of sources.results){
-      const entry=await daily.get(context,principal,centerId,staffId,item.work_date);
+    // Candidate observed preview only; legacy/default transport remains unchanged.
+    const rangeRows=readSet&&sources.results.length?await daily.getSettlementRange(context,principal,centerId,staffId,period.startDate,period.endDate,sources.results.map(x=>x.work_date)):null;
+    for(const [index,item] of sources.results.entries()){
+      const entry=rangeRows?rangeRows[index]!:await daily.get(context,principal,centerId,staffId,item.work_date);
       const amount=entry.effective.amountMinor;
       if(entry.effective.status!=="READY"||amount===null||!Number.isSafeInteger(amount)||amount<0){
         warnings.push("DAY_UNRESOLVED:"+item.work_date+":"+entry.effective.status);
