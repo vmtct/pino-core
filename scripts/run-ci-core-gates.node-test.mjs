@@ -33,3 +33,17 @@ test("rejects changed or duplicated npm test sentinel", () => {
   assert.throws(() => extractCoreVerificationGates("npm test && npm run lint && npm test"), /Fail-closed/);
   assert.throws(() => extractCoreVerificationGates(null), /Missing/);
 });
+
+
+test("PAP-2111 six complete partitions retain fail-closed validation", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const shard = workflow.split("  core-vitest:")[1]?.split("  validate:")[0];
+  assert.ok(shard);
+  assert.match(shard, /shard: \[1, 2, 3, 4, 5, 6\]/);
+  assert.ok(shard.includes("npm test -- --shard=${{ matrix.shard }}/6"));
+  assert.ok(shard.includes("fail-fast: false"));
+  assert.match(workflow, /needs: \[fast-feedback, core-gates, core-vitest\]/);
+  assert.match(workflow, /test "\$FAST_RESULT" = "success"/);
+  assert.match(workflow, /test "\$GATES_RESULT" = "success"/);
+  assert.match(workflow, /test "\$TESTS_RESULT" = "success"/);
+});
