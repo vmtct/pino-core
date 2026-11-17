@@ -29,6 +29,9 @@ it("PAP-2029 real local D1 ledger and presence project the same net PLS; histori
 });
 
 
+import { policyRevealMedia } from "../src/modules/wish/domain/pls-wish-reveal-media";
+import { PlsWishRevealProjection } from "../src/modules/wish/application/pls-wish-reveal-projection";
+import { R2MediaStorage } from "../src/modules/media/infrastructure/r2/r2-media-storage";
 import { PlsWishAtomicDrawRepository } from "../src/modules/wish/application/pls-wish-atomic-draw-repository";
 import { PlsWishDrawSnapshotLoader } from "../src/modules/wish/application/pls-wish-draw-snapshot-loader";
 import { PlsWishAtomicReversalRepository } from "../src/modules/wish/application/pls-wish-atomic-reversal-repository";
@@ -69,7 +72,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  // Explicit synthetic provider for this local DB; never production authority.
  const authority={read(id:string,rev:number,revisionId:string){const r=rarities.get(id);return Promise.resolve(rev===1&&r?.revisionId===revisionId?r.rarity:null);}};
  const policyRepo=new PlsWishPolicyConfigurationRepository(db,clock),bannerRepo=new PlsWishBannerConfigurationRepository(db,authority,clock);
- await policyRepo.saveDraft(context,{centerId,expectedDraftVersion:0,expectedPointerVersion:0,name:"QA policy",cost:10,definition:{rates:[0.8036,0.1764,0.02],hard4:5,hard5:16,soft5:12,curve:[{position:12,rate:0.08},{position:13,rate:0.16},{position:14,rate:0.3},{position:15,rate:0.55},{position:16,rate:1}],featuredGuarantee:false}});
+ await policyRepo.saveDraft(context,{centerId,expectedDraftVersion:0,expectedPointerVersion:0,name:"QA policy",cost:10,definition:{rates:[0.8036,0.1764,0.02],hard4:5,hard5:16,soft5:12,curve:[{position:12,rate:0.08},{position:13,rate:0.16},{position:14,rate:0.3},{position:15,rate:0.55},{position:16,rate:1}],featuredGuarantee:false,media:{"3":"https://assets.pinohouse.art/qa/wish-3.webm","4":null,"5":null}}});
  const configRead=new PlsWishConfigurationReadRepository(db);
  const ho=new PlsWishHoConfigurationAdmission(new AccessService(db),configRead,policyRepo,bannerRepo);
  const principal:AccessPrincipal={userId:actorUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+actorUserId,email:"pap2029-founder@pino.invalid"};
@@ -84,9 +87,11 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(ho.policies(context,{...principal,externalProvider:"support"})).rejects.toMatchObject({httpStatus:403});
  await expect(ho.policies({...context,environment:"production"},principal)).rejects.toMatchObject({httpStatus:403});
 
- expect(await configRead.policies()).toMatchObject([{recordId:centerId,pointerVersion:0,active:false,published:null,pendingDraft:{version:1},staleDraft:false}]);
+ expect(await configRead.policies()).toMatchObject([{recordId:centerId,pointerVersion:0,active:false,published:null,pendingDraft:{version:1},staleDraft:false,createdAt:at,updatedAt:at,createdByUserId:actorUserId,updatedByUserId:actorUserId,createdByUser:null,updatedByUser:null}]);
  const policy=await ho.publishPolicy(context,principal,{centerId,draftVersion:1,expectedPointerVersion:0});
  expect(await configRead.policies()).toMatchObject([{recordId:centerId,pointerVersion:1,active:true,published:{id:policy.revisionId},pendingDraft:null}]);
+  const publishedPolicy=(await configRead.policies())[0]?.published;
+ expect(policyRevealMedia(JSON.parse(publishedPolicy!.definition_json) as unknown)).toEqual({"3":"https://assets.pinohouse.art/qa/wish-3.webm","4":null,"5":null});
  const bannerId=createCanonicalId<"pinoria_wish_banner">();
  await bannerRepo.saveDraft(context,{bannerId,expectedDraftVersion:0,expectedPointerVersion:0,centerId:null,familyId:"default",name:"QA banner",startsAt:"2026-11-01T00:00:00.000Z",endsAt:"2026-12-01T00:00:00.000Z",pool});
  expect(await configRead.banners()).toMatchObject([{recordId:bannerId,pointerVersion:0,active:false,pendingDraft:{center_id:null,version:1}}]);
@@ -119,6 +124,19 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(admission.draw(staffContext,staffPrincipal,null,key)).rejects.toMatchObject({httpStatus:403});
  const draw=await admission.draw(staffContext,staffPrincipal,proof,key);
  expect(draw).toMatchObject({replayed:false,balanceBefore:100,balanceAfter:80,count:2});
+  const mediaKey="qa/wish-3.webm",mediaUrl="https://assets.pinohouse.art/"+mediaKey;
+ const reveal=new PlsWishRevealProjection(db,new R2MediaStorage(env.MEDIA),"pino-media");
+ const revealScope={eventId:draw.eventId,centerId,learnerId:learner};
+ expect(await reveal.forCommittedEvent(revealScope)).toMatchObject({highestRarity:3,mediaUrl:null});
+ await env.MEDIA.put(mediaKey,new Uint8Array([1,2,3]),{httpMetadata:{contentType:"video/webm"}});
+ expect(await reveal.forCommittedEvent(revealScope)).toMatchObject({mediaUrl:null});
+ const mediaId=createCanonicalId<"media_asset">();
+ await db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,status,delivery_class,created_at,updated_at) VALUES(?,'r2','pino-media',?,'video/webm',3,'ready','PUBLIC',?,?)").bind(mediaId,mediaKey,at,at).run();
+ expect(await reveal.forCommittedEvent(revealScope)).toEqual({eventId:draw.eventId,policyRevisionId:policy.revisionId,highestRarity:3,mediaUrl});
+ expect(await reveal.forCommittedEvent({...revealScope,centerId:createCanonicalId<"center">()})).toBeNull();
+ expect(await reveal.forCommittedEvent({...revealScope,learnerId:createCanonicalId<"student_profile">()})).toBeNull();
+ await env.MEDIA.delete(mediaKey);
+ expect(await reveal.forCommittedEvent(revealScope)).toMatchObject({mediaUrl:null});
  const read=new PlsWishEventReadRepository(db),event=await read.detail(centerId,draw.eventId);
  expect(event?.outcomes.map(o=>o.duplicate)).toEqual([0,1]);
  expect(event?.outcomes.map(o=>o.rarity)).toEqual([3,3]);
@@ -139,18 +157,23 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const reverseKey={eventId:parseCanonicalId<"pinoria_wish_debit">(draw.eventId),centerId,requestKeyHash:"d".repeat(64),reason:"local QA reversal"};
  const reversalLoader=new PlsWishReversalSnapshotLoader(db),reverse=new PlsWishAtomicReversalRepository(db,clock);
  expect(await reverse.reverse(context,reverseKey,()=>reversalLoader.load(draw.eventId,centerId))).toMatchObject({refund:20,replayed:false});
- expect(await reverse.reverse(context,reverseKey,()=>{throw new Error("replay must not load");})).toMatchObject({refund:20,replayed:true});
+  expect(await reverse.reverse(context,reverseKey,()=>{throw new Error("replay must not load");})).toMatchObject({refund:20,replayed:true});
+ expect(await reveal.forCommittedEvent(revealScope)).toBeNull();
  expect((await ledger.balance(learner)).balance).toBe(100);expect(await presence()).toBe(100);
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,banners:[{maxCount:10,pity:{since4:0,since5:0}}]});
  expect(await read.detail(centerId,draw.eventId)).toMatchObject({status:"INVALIDATED",outcomes:event?.outcomes});
  expect(await ledger.ingest(base,input)).toMatchObject({replayed:true,balanceAfter:100});
- await bannerRepo.saveDraft(context,{bannerId,expectedDraftVersion:1,expectedPointerVersion:1,centerId,familyId:"default",name:"QA pending Center banner",startsAt:"2026-11-01T00:00:00.000Z",endsAt:"2026-12-01T00:00:00.000Z",pool});
- expect(await configRead.banners()).toMatchObject([{pointerVersion:1,active:true,published:{id:banner.revisionId,center_id:null},pendingDraft:{version:2,center_id:centerId},staleDraft:false}]);
- await bannerRepo.retire(context,{bannerId,revisionId:banner.revisionId,expectedPointerVersion:1,reason:"local QA retirement"});
- expect(await configRead.banners()).toMatchObject([{pointerVersion:2,active:false,published:{id:banner.revisionId},pendingDraft:{version:2},staleDraft:true}]);
+ const editAt="2026-11-17T01:01:00.000Z",retireAt="2026-11-17T01:02:00.000Z";
+ // Repository fixture only: HO admission denial for this non-Founder was already asserted above.
+ const editRepo=new PlsWishBannerConfigurationRepository(db,authority,()=>new Date(editAt));
+ const retireRepo=new PlsWishBannerConfigurationRepository(db,authority,()=>new Date(retireAt));
+ await editRepo.saveDraft(otherContext,{bannerId,expectedDraftVersion:1,expectedPointerVersion:1,centerId,familyId:"default",name:"QA pending Center banner",startsAt:"2026-11-01T00:00:00.000Z",endsAt:"2026-12-01T00:00:00.000Z",pool});
+ expect(await configRead.banners()).toMatchObject([{pointerVersion:1,active:true,published:{id:banner.revisionId,center_id:null},pendingDraft:{version:2,center_id:centerId},staleDraft:false,createdAt:at,updatedAt:editAt,createdByUserId:actorUserId,updatedByUserId:otherId,updatedByUser:null}]);
+ await retireRepo.retire(context,{bannerId,revisionId:banner.revisionId,expectedPointerVersion:1,reason:"local QA retirement"});
+ expect(await configRead.banners()).toMatchObject([{pointerVersion:2,active:false,published:{id:banner.revisionId},pendingDraft:{version:2},staleDraft:true,createdAt:at,updatedAt:retireAt,createdByUserId:actorUserId,updatedByUserId:actorUserId}]);
  await policyRepo.retire(context,{centerId,revisionId:policy.revisionId,expectedPointerVersion:1,reason:"local QA retirement"});
  expect(await configRead.policies()).toMatchObject([{pointerVersion:2,active:false,published:{id:policy.revisionId},pendingDraft:null,staleDraft:false}]);
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,status:"NO_ACTIVE_CONFIGURATION",banners:[]});
  expect(await read.detail(centerId,draw.eventId)).toMatchObject({status:"INVALIDATED",outcomes:event?.outcomes});
 
-});
+},120000);

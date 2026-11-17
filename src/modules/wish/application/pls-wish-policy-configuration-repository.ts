@@ -6,7 +6,8 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { validatePlsWishPolicy, type PlsWishPolicy } from "../domain/pls-wish-plan";
 
-export type PolicyDefinition=Omit<PlsWishPolicy,"centerId"|"revisionId"|"cost">;
+import { policyRevealMedia, type WishRevealMedia } from "../domain/pls-wish-reveal-media";
+export type PolicyDefinition=Omit<PlsWishPolicy,"centerId"|"revisionId"|"cost">&{media?:WishRevealMedia};
 type DraftRow={center_id:string;version:number;base_pointer_version:number;name:string;unit_cost:number;definition_json:string};
 function check(ok:boolean,message:string): asserts ok {if(!ok)throw new Error(message);}
 const version=(x:number)=>Number.isSafeInteger(x)&&x>=0&&x<Number.MAX_SAFE_INTEGER;
@@ -20,14 +21,14 @@ export class PlsWishPolicyConfigurationRepository {
   }
   private validate(centerId:string,cost:number,definition:PolicyDefinition){
     check(Number.isSafeInteger(cost)&&cost>=1&&cost<=1000000,"WISH_INVALID_COST");
-    validatePlsWishPolicy({...definition,centerId,revisionId:"draft",cost});
+    validatePlsWishPolicy({...definition,centerId,revisionId:"draft",cost}); policyRevealMedia(definition);
   }
   async saveDraft(context:RequestContext,input:{centerId:string;expectedDraftVersion:number;expectedPointerVersion:number;name:string;cost:number;definition:PolicyDefinition}){
     const actor=this.actor(context),centerId=parseCanonicalId<"center">(input.centerId),at=this.clock().toISOString();
     check(version(input.expectedDraftVersion)&&version(input.expectedPointerVersion)&&input.name.trim().length>0&&input.name.trim().length<=160,"WISH_INVALID_DRAFT");
     this.validate(centerId,input.cost,input.definition);
     const next=input.expectedDraftVersion+1;
-    const definition=JSON.stringify({rates:input.definition.rates,hard4:input.definition.hard4,hard5:input.definition.hard5,soft5:input.definition.soft5,curve:input.definition.curve,featuredGuarantee:input.definition.featuredGuarantee});
+    const definition=JSON.stringify({rates:input.definition.rates,hard4:input.definition.hard4,hard5:input.definition.hard5,soft5:input.definition.soft5,curve:input.definition.curve,featuredGuarantee:input.definition.featuredGuarantee,media:policyRevealMedia(input.definition)});
     await new D1AtomicWriter(this.db).commit([
       this.db.prepare("INSERT INTO pinoria_pls_wish_policy_drafts VALUES(?,?,?,?,?,?,?,?)").bind(centerId,next,input.expectedPointerVersion,input.name.trim(),input.cost,definition,actor,at),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_WISH_POLICY_DRAFT","center",centerId,{draftVersion:next,basePointerVersion:input.expectedPointerVersion},undefined,at))

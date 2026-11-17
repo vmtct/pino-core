@@ -4,6 +4,7 @@ import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import type { PolicyDefinition } from "../../modules/wish/application/pls-wish-policy-configuration-repository";
 import type { BannerDraftItem } from "../../modules/wish/application/pls-wish-banner-configuration-repository";
+import { parseWishRevealMedia } from "../../modules/wish/domain/pls-wish-reveal-media";
 type Versions={expectedDraftVersion:number;expectedPointerVersion:number};
 type Publication={draftVersion:number;expectedPointerVersion:number};
 type Retirement={revisionId:string;expectedPointerVersion:number;reason:string};
@@ -31,9 +32,12 @@ function integer(v:unknown,min=0){const n=num(v);if(!Number.isSafeInteger(n)||n<
 function flag(v:unknown):boolean{if(typeof v!=="boolean")return invalid();return v;}
 function list(v:unknown):readonly unknown[]{if(!Array.isArray(v))return invalid();return v;}
 function definition(v:unknown):PolicyDefinition{
- const r=object(v,["rates","hard4","hard5","soft5","curve","featuredGuarantee"]),rates=list(r.rates);
+  const keys=["rates","hard4","hard5","soft5","curve","featuredGuarantee"];
+ const withMedia=!!v&&typeof v==="object"&&Object.hasOwn(v,"media");
+ const r=object(v,withMedia?[...keys,"media"]:keys),rates=list(r.rates);
+ let media; if(withMedia){try{media=parseWishRevealMedia(r.media);}catch{return invalid();}}
  if(rates.length!==3)return invalid();
- return {rates:[num(rates[0]),num(rates[1]),num(rates[2])],hard4:integer(r.hard4,1),hard5:integer(r.hard5,1),soft5:integer(r.soft5,1),featuredGuarantee:flag(r.featuredGuarantee),curve:list(r.curve).map(x=>{const s=object(x,["position","rate"]);return {position:integer(s.position,1),rate:num(s.rate)};})};
+ return {...(media?{media}:{}),rates:[num(rates[0]),num(rates[1]),num(rates[2])],hard4:integer(r.hard4,1),hard5:integer(r.hard5,1),soft5:integer(r.soft5,1),featuredGuarantee:flag(r.featuredGuarantee),curve:list(r.curve).map(x=>{const s=object(x,["position","rate"]);return {position:integer(s.position,1),rate:num(s.rate)};})};
 }
 function pool(v:unknown):BannerDraftItem[]{return list(v).map(x=>{const r=object(x,["itemId","revision","weight","featured"]);return {itemId:id<"pinoria_item">(r.itemId),revision:integer(r.revision,1),weight:num(r.weight),featured:flag(r.featured)};});}
 export function decodeHoWishCommand(action:unknown,body:unknown):HoWishCommand{
