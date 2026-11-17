@@ -732,7 +732,7 @@ test("PAP-1330 denies byte-drift, renamed migration or unapplied Self 0162",()=>
 });
 
 
-// PAP-1354 — exact real-clone-rehearsed 0164 admission ONLY following 0163.
+// PAP-1354 â€” exact real-clone-rehearsed 0164 admission ONLY following 0163.
 const selfLoadout0164 = "0164_pinoria_self_item_loadout.sql";
 const selfLoadout0164Sql = readFileSync(new URL("../migrations/" + selfLoadout0164, import.meta.url), "utf8");
 const selfLoadout0163Prior = {"0163_open_studio_walkin_e_pass_evidence.sql": "CREATE TABLE predecessor_0163(id TEXT);"};
@@ -777,7 +777,7 @@ test("PAP-1396 refuses 0165 without exact preceding 0164 ledger", () => {
   assert.throws(() => run(files, ["0163_open_studio_walkin_e_pass_evidence.sql"]), /requires explicit migration admission/);
 });
 
-// PAP-1477 / PAP-1362 / PLT-BILL-HO — exact Bills 0166/0167 admission.
+// PAP-1477 / PAP-1362 / PLT-BILL-HO â€” exact Bills 0166/0167 admission.
 const bill0165 = "0165_workforce_global_shift_templates.sql";
 const bill0166 = "0166_bill_draft_workspace.sql";
 const bill0167 = "0167_bill_draft_issue_price_authority.sql";
@@ -823,7 +823,7 @@ test("PAP-1477 does not admit an unrelated destructive migration after Bills pai
   assert.throws(() => run(rogue, [bill0165, bill0166, bill0167]), /requires explicit migration admission/);
 });
 
-// PAP-1499 / Epic PAP-1097 PNR-WARD — greenfield Staging MIG-0169.
+// PAP-1499 / Epic PAP-1097 PNR-WARD â€” greenfield Staging MIG-0169.
 // Fail closed by exact SQL bytes, actual ledger 0168, and no general PRAGMA
 // or trigger exception. The one-file admission is not a live D1 write.
 const pinoria0168Name = "0168_workforce_staff_center_registration.sql";
@@ -929,7 +929,7 @@ test("PAP-1660 after-mode requires applied 0171, not just safe pending",()=>{
   assert.equal(run(sources,Object.keys(sources),"after").result,"PASS");
 });
 
-// PAP-1719 / PAP-1676 MISSION-ASSIGNMENT — exact MIG-0172 release admission.
+// PAP-1719 / PAP-1676 MISSION-ASSIGNMENT â€” exact MIG-0172 release admission.
 const mission0172Name="0172_student_mission_completion_events.sql";
 const mission0172Sql=readFileSync(new URL("../migrations/"+mission0172Name,import.meta.url),"utf8");
 const mission0172Sha="7b60fec579c6547c0753b4a86295e48aa06deb1eb10cdcddb3870f8a92e53317";
@@ -976,7 +976,7 @@ test("PAP-1719 does not allow an arbitrary destructive successor to MIG-0172",()
 });
 
 
-/** PAP-1702 / Epic PAP-1665 PLT-ATTR — explicit exact-byte 0174 Staging admission.
+/** PAP-1702 / Epic PAP-1665 PLT-ATTR â€” explicit exact-byte 0174 Staging admission.
  * Greenfield-only rehearsal per PAP-1053, no production/staging D1 write here.
  */
 const attr0173Name="0173_parent_center_affiliations.sql";
@@ -1031,7 +1031,7 @@ const workforce0175Sql=readFileSync(new URL("../migrations/"+workforce0175Name,i
 const workforce0175Sha="b3a269291f8bb3a41bab02ff5342dbdbaa31be4f0b5eba25d12e41a3a294d4e1";
 const workforce0175Sources={...attr0174Source,[workforce0175Name]:workforce0175Sql};
 
-test("PAP-1744 pins original 0175 SQL bytes and admits only exact 0174→0175 pair after real 0173",()=>{
+test("PAP-1744 pins original 0175 SQL bytes and admits only exact 0174â†’0175 pair after real 0173",()=>{
   assert.equal(createHash("sha256").update(workforce0175Sql).digest("hex"),workforce0175Sha);
   const result=run(workforce0175Sources,[attr0173Name]);
   assert.equal(result.result,"PASS");
@@ -1208,7 +1208,7 @@ test("PAP-1522 never admits arbitrary destructive 0178 successor",()=>{
   }
 });
 
-/** PAP-1815 / PAP-1751 / Epic PAP-650 PNR-TV — exact MIG-0178 schema admission. */
+/** PAP-1815 / PAP-1751 / Epic PAP-650 PNR-TV â€” exact MIG-0178 schema admission. */
 const tv0178Name="0178_pinoria_tv_logical_visibility.sql";
 const tv0178Sql=readFileSync(new URL("../migrations/"+tv0178Name,import.meta.url),"utf8");
 const tv0178Sha="7e80fd43da27ada8801a624bbce0fa02cd861245a115d75ba935f4092444a19e";
@@ -1377,4 +1377,24 @@ test("PAP-2075 exact MIG-0187 Payroll guard only after actual exact 0186",()=>{
   for(const bad of [payroll0187Sql+" -- drift","DROP TRIGGER payroll_settlement_pending_extra_guard;","CREATE TABLE harmless(id TEXT);"])
     assert.throws(()=>run({...payroll0187Sources,[payroll0187Name]:bad},payroll0186Ledger),/requires exact PAP-2075 0187 admission/);
   assert.throws(()=>run({...starter0186Sources,"0187_rogue.sql":payroll0187Sql},payroll0186Ledger),/requires explicit migration admission/);
+});
+
+const world0188Name="0188_pinoria_world_create_receipts.sql";
+const world0188Sql=readFileSync(new URL("../migrations/"+world0188Name,import.meta.url),"utf8");
+const wish0189Name="0189_pinoria_pls_wish_atomic_economy.sql";
+const wish0189Sql=readFileSync(new URL("../migrations/"+wish0189Name,import.meta.url),"utf8");
+const wish0188Ledger=[...payroll0186Ledger,payroll0187Name,world0188Name];
+const wish0189Sources={...payroll0187Sources,[world0188Name]:world0188Sql,[wish0189Name]:wish0189Sql};
+test("PAP-2102 exact MIG-0189 atomic Wish only after actual exact 0188",()=>{
+  assert.equal(createHash("sha256").update(wish0189Sql).digest("hex"),"1994364eaf9d63f18e2f46e1df8ba6ea02d48c1e6cfa02cec8542066a076f70a");
+  assert.equal(createHash("sha256").update(world0188Sql).digest("hex"),"19bb5f81153e2983d2bf2dd435adf9d7db44bbacb1b97292d63a33f4df262be4");
+  assert.deepEqual(run(wish0189Sources,wish0188Ledger).pending,[wish0189Name]);
+  assert.equal(run(wish0189Sources,[...wish0188Ledger,wish0189Name],"after").result,"PASS");
+  assert.throws(()=>run(wish0189Sources,wish0188Ledger,"after"),/not all migrations applied/);
+  assert.throws(()=>run(wish0189Sources,wish0188Ledger.slice(0,-1)),/requires exact PAP-2102 0189 admission/);
+  assert.throws(()=>run({...wish0189Sources,[world0188Name]:world0188Sql+" -- drift"},wish0188Ledger),/requires exact PAP-2102 0189 admission/);
+  for(const bad of [wish0189Sql+" -- drift","DROP TABLE pinoria_self_item_ownership;","CREATE TABLE harmless(id TEXT);"])
+    assert.throws(()=>run({...wish0189Sources,[wish0189Name]:bad},wish0188Ledger),/requires exact PAP-2102 0189 admission/);
+  const {[wish0189Name]:_removed,...baseline}=wish0189Sources;
+  assert.throws(()=>run({...baseline,"0189_rogue.sql":wish0189Sql},wish0188Ledger),/requires explicit migration admission/);
 });
