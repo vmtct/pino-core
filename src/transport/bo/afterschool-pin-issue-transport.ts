@@ -2,6 +2,9 @@
 // S1-D: privileged BO service-binding ONLY, never a public anonymous HTTP route.
 // No global legacy PIN right, no PIN in URLs, audit or credentials readback.
 import { readAfterschoolAccountPage } from "../../modules/identity/application/afterschool-account-directory";
+import { readAfterschoolHistoryPage } from "../../modules/identity/application/afterschool-history-reader";
+import { ParentCenterMembershipReadService } from "../../modules/identity/application/parent-center-membership-read-service";
+import { AfterschoolHistoryCursor } from "./afterschool-history-cursor";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
@@ -36,6 +39,10 @@ export async function dispatchAfterschoolPinIssueTransport(
       queryStart === -1 ? "" : path.slice(queryStart + 1),
     ));
   }
+  const history = /^identity\/afterschool-users\/([0-9a-f-]{36})\/history$/.exec(pathname);
+  if (history) return readHistory(env, context, access, principal, request, history[1]!, new URLSearchParams(
+    queryStart === -1 ? "" : path.slice(queryStart + 1),
+  ));
   const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
   if (!match) return null;
   if (request.method.toUpperCase() !== "POST") invalid("Afterschool PIN command requires POST");
@@ -77,6 +84,24 @@ async function readDirectory(
   query: URLSearchParams,
 ) {
   if (request.method.toUpperCase() !== "GET") invalid("Afterschool accounts directory requires GET");
+  const centerId = await authorizeDirectory(env, context, access, principal, request);
+  if ([...query.keys()].some(key => key !== "limit" && key !== "afterParentId") ||
+      query.getAll("limit").length > 1 || query.getAll("afterParentId").length > 1) {
+    invalid("Unexpected or repeated Afterschool pagination parameter");
+  }
+  const limit = query.get("limit");
+  if (limit !== null && !/^\d{1,2}$/.test(limit)) invalid("Invalid Afterschool page size");
+  const afterParentId = query.get("afterParentId");
+
+  const page = await readAfterschoolAccountPage(env.DB, {
+    authorizedCenterId: centerId,
+    ...(limit === null ? {} : { limit: Number(limit) }),
+    ...(afterParentId === null ? {} : { afterParentId: parseCanonicalId<"parent_user">(afterParentId) }),
+  });
+  return { status: 200, body: { data: { ...page, scopeCenterId: centerId } } };
+}
+
+async function authorizeDirectory(env: Env, context: RequestContext, access: AccessService, principal: AccessPrincipal, request: BoAccessRequest) {
   if (context.actor?.actorType !== "user" || context.actor.actorId !== principal.userId) {
     throw new DomainError({
       code: ErrorCode.Unauthorized, message: "Verified BO identity required",
@@ -86,14 +111,6 @@ async function readDirectory(
   const selectedCenter = request.resource?.centerId;
   if (typeof selectedCenter !== "string") invalid("Explicit selected BO Center required");
   const centerId = parseCanonicalId<"center">(selectedCenter);
-  if ([...query.keys()].some(key => key !== "limit" && key !== "afterParentId") ||
-      query.getAll("limit").length > 1 || query.getAll("afterParentId").length > 1) {
-    invalid("Unexpected or repeated Afterschool pagination parameter");
-  }
-  const limit = query.get("limit");
-  if (limit !== null && !/^\d{1,2}$/.test(limit)) invalid("Invalid Afterschool page size");
-  const afterParentId = query.get("afterParentId");
-
   await access.authorizeSurface(principal, "BO", { centerId });
   await access.authorize(principal, "identity.parent_directory.view", { centerId });
   const [canManageAccounts] = await access.evaluateAnyFeatureResources(
@@ -112,10 +129,40 @@ async function readDirectory(
       category: "not_found", httpStatus: 404,
     });
   }
-  const page = await readAfterschoolAccountPage(env.DB, {
-    authorizedCenterId: centerId,
-    ...(limit === null ? {} : { limit: Number(limit) }),
-    ...(afterParentId === null ? {} : { afterParentId: parseCanonicalId<"parent_user">(afterParentId) }),
+  return centerId;
+}
+
+async function readHistory(
+  env: Env, context: RequestContext, access: AccessService, principal: AccessPrincipal,
+  request: BoAccessRequest, parentRaw: string, query: URLSearchParams,
+) {
+  if (request.method.toUpperCase() !== "GET" || request.body != null) invalid("Afterschool history requires GET without body");
+  if ([...query.keys()].some(key => key !== "limit" && key !== "cursor") ||
+      query.getAll("limit").length > 1 || query.getAll("cursor").length > 1) invalid("Unexpected or repeated history query");
+  const rawLimit = query.get("limit");
+  if (rawLimit !== null && !/^\d{1,2}$/.test(rawLimit)) invalid("Invalid history page size");
+  const limit = rawLimit === null ? 25 : Number(rawLimit);
+  if (limit < 1 || limit > 50) invalid("Invalid history page size");
+  const parentId = parseCanonicalId<"parent_user">(parentRaw);
+  const centerId = await authorizeDirectory(env, context, access, principal, request);
+  const requireVisibleAccount = async () => {
+    const membership = await new ParentCenterMembershipReadService(env.DB).read({
+      parentId, selectedCenterId: centerId, authorizedCenterIds: [centerId],
+    });
+    const exists = membership && await env.DB.prepare("SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=?").bind(parentId).first();
+    if (!exists) throw new DomainError({ code: ErrorCode.NotFound, message: "Afterschool account not found", category: "not_found", httpStatus: 404 });
+  };
+  await requireVisibleAccount();
+  const cursor = new AfterschoolHistoryCursor(env.STAFF_PASSWORD_PEPPER ?? "", JSON.stringify([env.APP_ENV, principal.userId, parentId, centerId]));
+  const token = query.get("cursor");
+  const page = await readAfterschoolHistoryPage(env.DB, {
+    parentId, authorizedCenterId: centerId, environment: env.APP_ENV, limit,
+    ...(token === null ? {} : { position: await cursor.decode(token) }),
   });
-  return { status: 200, body: { data: { ...page, scopeCenterId: centerId } } };
+  const nextCursor = page.nextPosition ? await cursor.encode(page.nextPosition) : null;
+  // No results leave the service before current access and membership are rechecked.
+  await access.validatePrincipal(principal);
+  await authorizeDirectory(env, context, access, principal, request);
+  await requireVisibleAccount();
+  return { status: 200, body: { data: { events: page.events, nextCursor } } };
 }
