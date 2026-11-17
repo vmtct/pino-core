@@ -39,11 +39,24 @@ void test("PAP-1956 source observation rejects missing columns and invalid query
 });
 
 void test("PAP-1956 bounded read-set rejects oversized observations without silently truncating",()=>{
- const spec={sql:"SELECT id FROM facts",columns:["id"]};
+ const spec={sql:"SELECT id FROM facts WHERE id=?",columns:["id"]};
  const s=new PayrollSourceReadSet();
- for(let i=0;i<400;i++)s.observe(spec,[],[{id:i}]);
- assert.throws(()=>s.observe(spec,[],[{id:400}]),/PAYROLL_ADJUSTMENT_READ_SET_BUDGET_EXCEEDED/);
+ for(let i=0;i<400;i++)s.observe(spec,[i],[{id:i}]);
+ assert.throws(()=>s.observe(spec,[400],[{id:400}]),/PAYROLL_ADJUSTMENT_READ_SET_BUDGET_EXCEEDED/);
  assert.throws(()=>new PayrollSourceReadSet().observe(spec,Array(100).fill("x"),[]),/PAYROLL_ADJUSTMENT_READ_SET_BUDGET_EXCEEDED/);
  assert.throws(()=>new PayrollSourceReadSet().observe(spec,[],[{id:"é".repeat(500_001)}]),/PAYROLL_ADJUSTMENT_READ_SET_BUDGET_EXCEEDED/);
  assert.throws(()=>new PayrollSourceReadSet().observe({sql:"SELECT id FROM facts "+ " ".repeat(90_000),columns:["id"]},[],[]),/PAYROLL_ADJUSTMENT_READ_SET_BUDGET_EXCEEDED/);
+});
+
+void test("PAP-1956 identical repeated reads share one assertion, contradictory observations reject",()=>{
+ const s=new PayrollSourceReadSet(),spec={sql:"SELECT id FROM facts WHERE scope=?",columns:["id"]};
+ const adapter={prepare:(sql:string)=>({bind:(...args:unknown[])=>({sql,args})})} as unknown as Pick<D1Database,"prepare">;
+ s.observe(spec,["a"],[{id:"x"},{id:"x"}]);
+ s.observe(spec,["a"],[{id:"x"},{id:"x"}]);
+ assert.equal(s.assertions(adapter).length,1);
+ assert.throws(()=>s.observe(spec,["a"],[{id:"x"}]),/PAYROLL_ADJUSTMENT_SOURCE_READ_INVALID/);
+ s.observe(spec,["b"],[]);
+ s.observe(spec,["b"],[]);
+ assert.equal(s.assertions(adapter).length,2);
+ assert.throws(()=>s.observe(spec,["b"],[{id:"y"}]),/PAYROLL_ADJUSTMENT_SOURCE_READ_INVALID/);
 });

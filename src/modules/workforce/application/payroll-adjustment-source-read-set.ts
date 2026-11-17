@@ -32,6 +32,7 @@ function invalid():never{
 export class PayrollSourceReadSet {
  private readonly observations:Observation[]=[];
  private observedBytes=0;
+ private readonly observedQueries=new Map<string,string>();
  observe(spec:SourceReadSpec,bindings:readonly Cell[],rows:readonly Fact[]){
   if(!/^SELECT\s/i.test(spec.sql.trim())||spec.sql.includes(";")||
    !spec.columns.length||new Set(spec.columns).size!==spec.columns.length||
@@ -39,16 +40,26 @@ export class PayrollSourceReadSet {
   const valid=(v:unknown):v is Cell=>v===null||typeof v==="string"||
    (typeof v==="number"&&Number.isSafeInteger(v));
   if(bindings.some(v=>!valid(v)))invalid();
-  if(this.observations.length>=MAX_OBSERVATIONS||bindings.length>99||bytes(spec.sql)>MAX_SQL_BYTES)budgetExceeded();
+  if(bindings.length>99||bytes(spec.sql)>MAX_SQL_BYTES)budgetExceeded();
   if(bindings.some(v=>typeof v==="string"&&bytes(v)>MAX_VALUE_BYTES))budgetExceeded();
   const normalized=rows.map(row=>spec.columns.map(c=>{
    if(!Object.prototype.hasOwnProperty.call(row,c)||!valid(row[c]))invalid();
    return row[c]!;
   }));
-  const payload=bytes(JSON.stringify(normalized));
-  const size=payload+bytes(spec.sql)+bytes(JSON.stringify(bindings));
-  if(payload>MAX_VALUE_BYTES||this.observedBytes+size>MAX_TOTAL_BYTES)budgetExceeded();
+  const serialized=JSON.stringify(normalized);
+  const key=JSON.stringify([spec.sql,spec.columns,bindings]);
+  const prior=this.observedQueries.get(key);
+  // Repeated identical reads (e.g. center timezone) need only one assertion.
+  // Contradictory observations invalidate the preview; never silently keep one.
+  if(prior!==undefined){
+   if(prior!==serialized)invalid();
+   return;
+  }
+  const payload=bytes(serialized);
+  const size=payload+bytes(key);
+  if(this.observations.length>=MAX_OBSERVATIONS||payload>MAX_VALUE_BYTES||this.observedBytes+size>MAX_TOTAL_BYTES)budgetExceeded();
   this.observedBytes+=size;
+  this.observedQueries.set(key,serialized);
   this.observations.push({spec:{sql:spec.sql,columns:[...spec.columns]},bindings:[...bindings],rows:normalized});
  }
  /** Exact multiset equality: GROUP BY all typed values and compare counts.
