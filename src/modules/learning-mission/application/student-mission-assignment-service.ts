@@ -21,6 +21,8 @@ const map=(r:Row):StudentMissionAssignmentRecord=>({
 const fail=(code:string):never=>{throw new StudentMissionAssignmentError(code);};
 export interface StudentMissionAssignmentAccess {
  authorize(permission:'READ'|'MANAGE',actorUserId:string,centerId:string):Promise<void>;
+ /** Source transport can enforce new-selection policy after a verified replay. */
+ authorizeNewAssignment?(missionId:string):Promise<D1PreparedStatement>;
 }
 export interface AssignmentCommand {idempotencyKeyHash:string;requestFingerprint:string}
 function guardedAssignmentAudit(db:D1Database,event:ReturnType<typeof participationAudit>,id:string,version:number,updatedAt:string):D1PreparedStatement{
@@ -70,6 +72,7 @@ export class StudentMissionAssignmentService {
   validateReplay(input);const scope='learning.student_mission.assign';
   const previous=await replay<{id:string}>(this.db,scope,input);
   if(previous){const row=await this.raw(data.centerId,previous.id);if(!row)return fail('MISSION_ASSIGNMENT_REPLAY_NOT_FOUND');return map(row);}
+  const guard=await this.access.authorizeNewAssignment?.(data.missionId);
   const id=createCanonicalId<'student_mission_assignment'>(),at=this.clock().toISOString();
   // Hard local invariant: Center affiliation and active Mission are checked by D1 triggers
   // in the SAME atomic write as audit and idempotency receipt.
@@ -82,6 +85,7 @@ export class StudentMissionAssignmentService {
    .bind(data.missionId,'ACTIVE').first<{code:string;name:string}>();
   if(!definition)return fail('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
   const statements=[
+   ...(guard?[guard]:[]),
    this.db.prepare(sql).bind(id,data.centerId,data.studentId,data.missionId,definition.code,definition.name,
     data.contextKey,data.contextLabel,at,actor,at,actor,data.missionId),
    guardedAssignmentAudit(this.db,participationAudit(ctx,'learning.student_mission_assigned',
@@ -94,6 +98,7 @@ export class StudentMissionAssignmentService {
    const earlier=await replay<{id:string}>(this.db,scope,input);
    if(earlier){const row=await this.raw(data.centerId,earlier.id);if(row)return map(row);}
    const msg=String(e);
+   if(guard&&/integer overflow/i.test(msg))return fail('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
    if(msg.includes('idx_student_mission_one_active')||msg.includes('UNIQUE constraint failed: student_mission_assignments'))
     return fail('MISSION_ASSIGNMENT_DUPLICATE_ACTIVE');
    if(msg.includes('MISSION_ASSIGNMENT_STUDENT_CENTER_MISMATCH'))return fail('MISSION_ASSIGNMENT_STUDENT_CENTER_MISMATCH');

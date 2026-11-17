@@ -2,7 +2,7 @@
  * Dedicated ephemeral rehearsal binding; never touches the application DB. */
 import {env} from "cloudflare:test";
 import {describe,it,expect} from "vitest";
-import {readSubscriptionSpecialtyMissionGates} from "../src/modules/learning-mission/application/subscription-specialty-mission-eligibility";
+import {readSubscriptionSpecialtyMissionGates,prepareSubscriptionSpecialtyMissionWriteGuard} from "../src/modules/learning-mission/application/subscription-specialty-mission-eligibility";
 
 const id=(n:number)=>"019a0f22-1111-7111-8111-"+String(n).padStart(12,"0");
 describe("PAP-1494 Subscription Specialty D1 projection",()=>{
@@ -13,7 +13,7 @@ describe("PAP-1494 Subscription Specialty D1 projection",()=>{
    "CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT)",
    "CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT)",
    "CREATE TABLE subscriptions(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,path_program_id TEXT,lifecycle TEXT,service_starts_on TEXT,contractual_ends_on TEXT)",
-   "CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,level INTEGER,path_program_id TEXT,status TEXT,reconciliation_status TEXT)",
+   "CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,level INTEGER,path_program_id TEXT,status TEXT,reconciliation_status TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT)",
    "CREATE TABLE learning_specialties_v2(id TEXT PRIMARY KEY,path_program_id TEXT,status TEXT)",
    "CREATE TABLE learning_specialty_v2_mission_links(specialty_id TEXT,mission_id TEXT)",
    "CREATE TABLE learning_specialty_v2_prerequisites(specialty_id TEXT,prerequisite_specialty_id TEXT)",
@@ -30,7 +30,7 @@ describe("PAP-1494 Subscription Specialty D1 projection",()=>{
    db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").bind(student,center),
    db.prepare(subSql).bind(sub,center,student,path),
    db.prepare(subSql).bind(foreign,center,student,id(10)),
-   db.prepare("INSERT INTO learning_missions VALUES(?,'ART-01','QA Mission',1,?,'ACTIVE','READY')").bind(mission,path),
+   db.prepare("INSERT INTO learning_missions(id,code,name,level,path_program_id,status,reconciliation_status) VALUES(?,'ART-01','QA Mission',1,?,'ACTIVE','READY')").bind(mission,path),
    db.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,'ACTIVE')").bind(a,path),
    db.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,'ACTIVE')").bind(b,path),
    db.prepare("INSERT INTO learning_specialty_v2_mission_links VALUES(?,?)").bind(b,mission),
@@ -43,6 +43,25 @@ describe("PAP-1494 Subscription Specialty D1 projection",()=>{
    lockReasons:[{code:"PREREQUISITE_SPECIALTY_INCOMPLETE",relatedId:b}]});
   await db.prepare(insertGrant).bind(sub,a,1,"2026-11-14T00:00:00Z").run();
   expect((await read())?.specialtyAvailable).toBe(true);
+  // Real D1 batch: stale policy must roll back preceding and following writes.
+  await db.prepare("CREATE TABLE qa_selection_receipts(id TEXT PRIMARY KEY)").run();
+  const guard=await prepareSubscriptionSpecialtyMissionWriteGuard(db,scope,mission);
+  expect(guard).not.toBeNull();
+  await db.batch([guard!,db.prepare("INSERT INTO qa_selection_receipts VALUES('valid')")]);
+  const stale=await prepareSubscriptionSpecialtyMissionWriteGuard(db,scope,mission);
+  expect(stale).not.toBeNull();
+  await db.prepare("UPDATE subscription_specialty_grants SET completed=0 WHERE subscription_id=? AND specialty_id=?").bind(sub,a).run();
+  await expect(db.batch([db.prepare("INSERT INTO qa_selection_receipts VALUES('before')"),stale!,
+   db.prepare("INSERT INTO qa_selection_receipts VALUES('after')")])).rejects.toThrow(/integer overflow/i);
+  expect((await db.prepare("SELECT id FROM qa_selection_receipts ORDER BY id").all()).results).toEqual([{id:"valid"}]);
+  expect(await prepareSubscriptionSpecialtyMissionWriteGuard(db,scope,mission)).toBeNull();
+  await db.prepare("UPDATE subscription_specialty_grants SET completed=1 WHERE subscription_id=? AND specialty_id=?").bind(sub,a).run();
+  const definitionGuard=await prepareSubscriptionSpecialtyMissionWriteGuard(db,scope,mission);
+  expect(definitionGuard).not.toBeNull();
+  await db.prepare("UPDATE learning_missions SET prerequisite_code_snapshot='NEW' WHERE id=?").bind(mission).run();
+  await expect(db.batch([definitionGuard!,db.prepare("INSERT INTO qa_selection_receipts VALUES('wrong-definition')")])).rejects.toThrow(/integer overflow/i);
+  expect((await db.prepare("SELECT id FROM qa_selection_receipts ORDER BY id").all()).results).toEqual([{id:"valid"}]);
+  await db.prepare("UPDATE learning_missions SET prerequisite_code_snapshot=NULL WHERE id=?").bind(mission).run();
   await db.prepare(subSql).bind(second,center,student,path).run();
   expect(await read()).toEqual({missionId:mission,subscriptionResolution:"AMBIGUOUS",specialtyAvailable:false,
    lockReasons:[{code:"NO_EFFECTIVE_SPECIALTY_GRANT"}]});

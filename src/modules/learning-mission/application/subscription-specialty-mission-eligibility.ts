@@ -56,17 +56,20 @@ const evidenceSql = [
  " AND m.status='ACTIVE' AND m.reconciliation_status='READY' ORDER BY m.id,v2.id,pr.prerequisite_specialty_id",
 ].join(" ");
 
-export async function readSubscriptionSpecialtyMissionGates(
+async function readEvidence(
  db:D1Database,scope:VerifiedSpecialtyOccurrenceScope,missionIds:readonly string[],
-):Promise<SubscriptionSpecialtyMissionGate[]>{
+):Promise<EvidenceRow[]>{
  if(![scope.centerId,scope.studentId,scope.pathProgramId].every(isCanonicalId)||!validDate(scope.localDate)||
     missionIds.length>100||!missionIds.every(isCanonicalId)||new Set(missionIds).size!==missionIds.length)
   throw new TypeError("PAP-1494 verified scope and unique bounded Mission IDs required");
  if(!missionIds.length)return [];
  const result=await db.prepare(evidenceSql).bind(scope.centerId,scope.studentId,scope.pathProgramId,
   scope.localDate,JSON.stringify(missionIds)).all<EvidenceRow>();
+ return result.results;
+}
+function projectGates(scope:VerifiedSpecialtyOccurrenceScope,missionIds:readonly string[],rows:readonly EvidenceRow[]):SubscriptionSpecialtyMissionGate[]{
  const byMission=new Map<string,EvidenceRow[]>();
- for(const row of result.results){
+ for(const row of rows){
   if(!byMission.has(row.mission_id))byMission.set(row.mission_id,[]);
   byMission.get(row.mission_id)!.push(row);
  }
@@ -109,4 +112,36 @@ export async function readSubscriptionSpecialtyMissionGates(
   output.push({missionId:id,subscriptionResolution:resolution,specialtyAvailable:policy.available,lockReasons:policy.lockReasons});
  }
  return output;
+}
+
+export async function readSubscriptionSpecialtyMissionGates(
+ db:D1Database,scope:VerifiedSpecialtyOccurrenceScope,missionIds:readonly string[],
+):Promise<SubscriptionSpecialtyMissionGate[]>{
+ return projectGates(scope,missionIds,await readEvidence(db,scope,missionIds));
+}
+
+/** PAP-1494: project once, then assert the exact evidence is unchanged inside
+ * the new-selection write batch. The same canonical query backs reads and
+ * the guard; no second copy of the Specialty policy or new schema.
+ * A changed snapshot (even a benign change) fails closed and may be retried.
+ * The caller supplies the already authorized occurrence and includes this
+ * statement BEFORE the mutation, audit and receipt in one atomic batch.
+ */
+export async function prepareSubscriptionSpecialtyMissionWriteGuard(
+ db:D1Database,scope:VerifiedSpecialtyOccurrenceScope,missionId:string,
+):Promise<D1PreparedStatement|null>{
+ const rows=await readEvidence(db,scope,[missionId]);
+ const [gate]=projectGates(scope,[missionId],rows);
+ if(gate?.missionId!==missionId||!gate.specialtyAvailable||gate.lockReasons.length)return null;
+ const snapshot=JSON.stringify(rows.map(r=>[r.mission_id,r.code,r.name,r.level,
+  r.subscription_count,r.specialty_id,r.grant_start,r.prerequisite_id,r.prerequisite_completed]));
+ const guardSql="SELECT CASE WHEN (SELECT json_group_array(json_array(mission_id,code,name,level,"+
+  "subscription_count,specialty_id,grant_start,prerequisite_id,prerequisite_completed)) FROM ("+evidenceSql+"))=? "+
+  "AND EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE' AND reconciliation_status='READY' "+
+  "AND path_program_id=? AND COALESCE(prerequisite_mission_id,'')='' AND COALESCE(prerequisite_code_snapshot,'')='') "+
+  "THEN 1 ELSE abs(-9223372036854775808) END AS specialty_write_guard";
+ // SQLite CASE evaluates the error branch only if the evidence is stale.
+ // A failed statement aborts the entire D1 atomic batch.
+ return db.prepare(guardSql).bind(scope.centerId,scope.studentId,scope.pathProgramId,scope.localDate,
+  JSON.stringify([missionId]),snapshot,missionId,scope.pathProgramId);
 }
