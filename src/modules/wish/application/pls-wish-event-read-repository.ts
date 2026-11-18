@@ -55,12 +55,13 @@ const labelSql=`SELECT s.debit_id eventId,st.display_name learnerName,st.gender 
 export class PlsWishEventReadRepository {
  constructor(private readonly db:D1Database){}
  // Caller must independently authorize historical event Center for every read.
- async list(centerId:string,options:{learnerId?:string;limit:number;before?:{createdAt:string;eventId:string}}):Promise<WishEventSummary[]>{
+ async list(centerId:string,options:{learnerId?:string;limit:number;before?:{createdAt:string;eventId:string};currentAffiliationOnly?:boolean}):Promise<WishEventSummary[]>{
   check(centerId.length>0&&Number.isSafeInteger(options.limit)&&options.limit>=1&&options.limit<=100,"WISH_INVALID_LIST");
   const learner=options.learnerId??null,before=options.before??null;
   const rows=(await this.db.prepare(sql+` WHERE s.center_id=? AND (? IS NULL OR s.student_profile_id=?)
+   AND (?=0 OR EXISTS(SELECT 1 FROM student_profiles st JOIN student_center_affiliations a ON a.student_profile_id=st.id AND a.center_id=s.center_id JOIN centers ce ON ce.id=a.center_id AND ce.status='active' WHERE st.id=s.student_profile_id AND st.status='ACTIVE'))
    AND (? IS NULL OR s.created_at<? OR (s.created_at=? AND s.debit_id<?))
-   ORDER BY s.created_at DESC,s.debit_id DESC LIMIT ?`).bind(centerId,learner,learner,before?.createdAt??null,before?.createdAt??null,before?.createdAt??null,before?.eventId??null,options.limit).all<EventRow>()).results;
+   ORDER BY s.created_at DESC,s.debit_id DESC LIMIT ?`).bind(centerId,learner,learner,options.currentAffiliationOnly?1:0,before?.createdAt??null,before?.createdAt??null,before?.createdAt??null,before?.eventId??null,options.limit).all<EventRow>()).results;
   return rows.map(project);
  }
  async detail(centerId:string,eventId:string){

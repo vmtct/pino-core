@@ -164,7 +164,7 @@
     },
     {
       "id": "auth",
-      "epoch": 94,
+      "epoch": 95,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -307,7 +307,7 @@
     },
     {
       "id": "pinoria",
-      "epoch": 6,
+      "epoch": 7,
       "domains": [
         "PINORIA"
       ],

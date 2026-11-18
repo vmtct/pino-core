@@ -9,7 +9,8 @@ import { FOUNDER_APPROVED_PLATFORMS } from "../src/modules/access-control/applic
 
 describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
   it("preserves 86 PAP-1506 decisions plus 2 Founder-approved PAP-1751 TV keys, without source-provenance overlap", () => {
-    const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS);
+    const wishKeys=["pinoria.wish.config.view","pinoria.wish.config.manage","pinoria.wish_event.view","pinoria.wish_event.invalidate"];
+    const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS).filter(([key])=>!wishKeys.includes(key));
     expect(approved).toHaveLength(89); // PAP-1885 adds one BO Center-only PIN issue key.
     // PAP-1506 immutable 86 decisions + PAP-1751 BE-FSG0-A / BE-SEC approved additions.
     const pap1751Keys = ["pinoria.tv.visibility.manage", "pinoria.tv.visibility.list"];
@@ -35,7 +36,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(185); // PAP-2041: supplemental dressing read, no mounted UI.
+    expect(catalog).toHaveLength(189); // PAP-2041: supplemental dressing read, no mounted UI.
     for (const key of ["staff.registration.view","staff.registration.review","student.custom_attribute.manage","identity.parent_custom_attribute.manage"]) {
       expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:null});
     }
@@ -55,6 +56,12 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
+  it("PAP-2104/PAP-2092 separate private HO and scoped BO permissions without changing TOS",()=>{
+    const catalog=projectPermissionCatalog(PERMISSION_REGISTRY);
+    for(const key of ["pinoria.wish.config.view","pinoria.wish.config.manage"])expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["GLOBAL"],applicablePlatforms:["HO"]});
+    for(const key of ["pinoria.wish_event.view","pinoria.wish_event.invalidate"])expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER"],applicablePlatforms:["BO"]});
+    for(const key of ["pinoria.wish.view","pinoria.wish.draw"])expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"TOS",allowedScopes:["GLOBAL","CENTER"],applicablePlatforms:["TOS"]});
+  });
   it("only classifies verified canonical permission keys with no duplicates", () => {
     const known = new Set(PERMISSION_REGISTRY.map((definition) => definition.key));
     for (const [platform, keys] of Object.entries(verifiedPlatformCatalogKeys())) {
