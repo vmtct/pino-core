@@ -10,7 +10,7 @@ export type PinoriaWorldStatus = "DRAFT" | "ACTIVE" | "ARCHIVED";
 export type PinoriaWorldType = "CORE" | "SUMMER" | "SPECIAL" | "OTHER";
 export type PinoriaWorldInstanceStatus = "INACTIVE" | "LIVE" | "REVOKED";
 export type PinoriaWorldLayerKind = "MEDIA" | "CHARACTER";
-export type PinoriaWorldMediaType = "PNG" | "WEBM";
+export type PinoriaWorldMediaType = "PNG" | "WEBM" | "GIF";
 
 type WorldRow = { id:string; key:string; displayName:string; descriptionText:string; worldType:PinoriaWorldType; thumbnailAssetKey:string|null; metadataJson:string; status:PinoriaWorldStatus; version:number };
 type SceneRow = { id:string; worldId:string; key:string; displayName:string; descriptionText:string; sortOrder:number; status:"ACTIVE"|"DISABLED"; canvasWidth:number; canvasHeight:number; baseAssetKey:string; metadataJson:string; version:number };
@@ -68,18 +68,21 @@ export class PinoriaWorldService {
     return { id, deleted:true, force };
   }
 
-  async createScene(context:RequestContext,worldId:CanonicalId<"pinoria_world">,input:CreateSceneInput) {
+  async createScene(context:RequestContext,worldId:CanonicalId<"pinoria_world">,input:CreateSceneInput,command?:{keyHash:string;fingerprint:string;actorUserId:CanonicalId<"access_user">}) {
     positiveVersion(input.expectedWorldVersion);validateKey(input.key);validateDefinitionName(input.displayName??"");validateSceneBaseAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata??{});
+    const replay=async()=>{if(!command)return null;const r=await this.db.prepare("SELECT request_fingerprint,scene_id FROM pinoria_world_scene_save_receipts WHERE key_hash=?").bind(command.keyHash).first<{request_fingerprint:string;scene_id:string}>();if(!r)return null;if(r.request_fingerprint!==command.fingerprint)conflict("Scene create idempotency key reused with different input");return parseCanonicalId<"pinoria_world_scene">(r.scene_id);};
+    const previous=await replay();if(previous)return this.scene(previous);
     const world=await this.requireWorld(worldId);if(world.version!==input.expectedWorldVersion)stale();
     const at=this.clock().toISOString(),id=createCanonicalId<"pinoria_world_scene">(),characterId=id,writeToken=createCanonicalId<"pinoria_world_write_token">();
     const sortOrder=input.sortOrder??Number((await this.db.prepare(`SELECT COALESCE(MAX(sort_order),-1)+1 next FROM pinoria_world_scenes WHERE world_id=?`).bind(worldId).first<{next:number}>())?.next??0);
     const character=input.character??{};
-    await this.commit(context,"PINORIA_WORLD_SCENE_CREATED","pinoria_world_scene",id,[
+    try{await this.commit(context,"PINORIA_WORLD_SCENE_CREATED","pinoria_world_scene",id,[
       this.db.prepare(`INSERT INTO pinoria_world_scenes(id,world_id,character_layer_id,scene_key,display_name,description_text,sort_order,status,canvas_width,canvas_height,base_asset_key,metadata_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'ACTIVE',?,?,?,?,?,?,1)`).bind(id,worldId,characterId,input.key,(input.displayName??"").trim(),(input.descriptionText??"").trim(),sortOrder,input.canvasWidth,input.canvasHeight,input.baseAssetKey,JSON.stringify(input.metadata??{}),at,at),
       this.db.prepare(`INSERT INTO pinoria_world_scene_layers(id,scene_id,layer_key,display_name,layer_kind,media_type,asset_key,poster_asset_key,position_x,position_y,scale,z_index,anchor,enabled,metadata_json,created_at,updated_at,version) VALUES(?,?,'character','Character','CHARACTER',NULL,NULL,NULL,?,?,?,?,'BOTTOM_CENTER',1,'{}',?,?,1)`).bind(characterId,id,character.positionX??0,character.positionY??15,character.scale??1,character.zIndex??30,at,at),
       this.db.prepare(`UPDATE pinoria_worlds SET updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(at,writeToken,worldId,input.expectedWorldVersion),
       ...this.casGuard("WORLD",worldId,input.expectedWorldVersion+1,writeToken),
-    ],{worldId,key:input.key,characterLayerId:characterId},at);
+      ...(command?[this.db.prepare("INSERT INTO pinoria_world_scene_save_receipts(key_hash,request_fingerprint,scene_id,actor_user_id,result_json,created_at) VALUES(?,?,?,?,?,?)").bind(command.keyHash,command.fingerprint,id,command.actorUserId,JSON.stringify({sceneId:id,version:1,layerIds:[id]}),at)]:[]),
+    ],{worldId,key:input.key,characterLayerId:characterId},at);}catch(error){const raced=await replay();if(raced)return this.scene(raced);throw error;}
     return this.scene(id);
   }
 
@@ -269,8 +272,9 @@ function validateWorldType(value:string){if(!["CORE","SUMMER","SPECIAL","OTHER"]
 function validateStatus(value:string){if(!["DRAFT","ACTIVE","ARCHIVED"].includes(value))invalid("World status is invalid");}
 function validateAsset(value:string|null){if(value!==null&&(!value.trim()||value.length>500))invalid("Asset key is invalid");}
 function validateSceneBaseAsset(value:string){if(!WORLD_PNG_ASSET.test(value))invalid("Scene base asset must be a governed Pinoria World PNG");}
-function validateMedia(type:string,asset:string,poster:string|null){if(!["PNG","WEBM"].includes(type))invalid("Media layer is invalid");const expected=type==="PNG"?WORLD_PNG_ASSET:WORLD_WEBM_ASSET;if(!expected.test(asset))invalid("Media layer asset must be a governed Pinoria World asset matching its media type");if(poster!==null&&!WORLD_PNG_ASSET.test(poster))invalid("Poster asset must be a governed Pinoria World PNG");}
+function validateMedia(type:string,asset:string,poster:string|null){if(!["PNG","WEBM","GIF"].includes(type))invalid("Media layer is invalid");const expected=type==="PNG"?WORLD_PNG_ASSET:type==="GIF"?WORLD_GIF_ASSET:WORLD_WEBM_ASSET;if(!expected.test(asset))invalid("Media layer asset must be a governed Pinoria World asset matching its media type");if(poster!==null&&!WORLD_PNG_ASSET.test(poster))invalid("Poster asset must be a governed Pinoria World PNG");}
 const WORLD_PNG_ASSET=/^pinoria\/world\/uploads\/[0-9a-f]{64}\.png$/;
+const WORLD_GIF_ASSET=/^pinoria\/world\/uploads\/[0-9a-f]{64}\.gif$/;
 const WORLD_WEBM_ASSET=/^pinoria\/world\/uploads\/[0-9a-f]{64}\.webm$/;
 function canvas(width:number,height:number){if(!Number.isInteger(width)||!Number.isInteger(height)||width<320||height<320||width>8192||height>8192)invalid("Scene canvas is invalid");}
 function placement(x:number,y:number,scale:number,z:number){if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(scale)||scale<=0||scale>10||!Number.isInteger(z)||z<-10000||z>10000)invalid("Layer placement is invalid");}
