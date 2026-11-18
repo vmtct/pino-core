@@ -141,6 +141,11 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.tv.dressing.view", "pinoria", "View Dressing Avatar suggestions", "Read up to three unowned published renderable Items for the current learner Visit on an authorized logical TV Center.", "read", "TOS", CENTER_ONLY),
   permission("pinoria.tv.config.publish", "pinoria", "Publish Pinoria TV configuration", "Publish or revert validated TV configuration by optimistic revision in authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
+  // PAP-2104/PAP-2092 — Founder-scoped F3 admission. HO uses the private BO transport convention, never a public BO route.
+  permission("pinoria.wish.config.view", "pinoria", "View PLS Wish configuration", "Private Founder HO read of global versioned Wish policy and banner configuration.", "read", "BO", GLOBAL_ONLY),
+  permission("pinoria.wish.config.manage", "pinoria", "Manage PLS Wish configuration", "Private Founder HO draft, publish and retire of versioned Wish policy and banner configuration with CAS and audit.", "mutation", "BO", GLOBAL_ONLY),
+  permission("pinoria.wish_event.view", "pinoria", "View PLS Wish events", "Read immutable PLS Wish events only within authorized selected Center and learner scope.", "read", "BO", CENTER_SCOPES),
+  permission("pinoria.wish_event.invalidate", "pinoria", "Invalidate PLS Wish event", "Append a safe audited PLS refund and attributable grant reversal within authorized selected Center; no hard delete.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.wish.draw", "pinoria", "Draw Pinoria Wish", "Commit an earned-currency Pinoria Wish draw for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.shop.view", "pinoria", "View Pinoria Shop offers", "View active earned-PLS shop offers for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),
