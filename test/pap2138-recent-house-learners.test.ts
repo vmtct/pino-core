@@ -1,4 +1,10 @@
 import {env} from "cloudflare:test";
+import {SELF} from "cloudflare:test";
+import {AccessService} from "../src/modules/access-control/application/access-service";
+import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
+import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 import {describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
@@ -42,5 +48,39 @@ describe("PAP-2138 distinct recent House learners",()=>{
   await record(ids[3]!,A,18,false);
   expect((await house.recentLearners(A)).map(x=>x.studentProfileId)).toEqual([ids[3],ids[1],tie[0]]);
   expect((await house.recentLearners(A))[1]?.openVisit).toBeNull();
+ });
+});
+describe("PAP-2138 private TOS recent read",()=>{
+ it("requires existing arrival capability and exact Center; invalid input and wrong method fail closed; no writes",async()=>{
+  const bootstrap=await ensureFounderBootstrap(db,ctx,"pap2138-founder@pino.invalid");
+  await ensurePermissionRegistry(db,ctx);
+  const founder:AccessPrincipal={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+bootstrap.founderUserId,email:bootstrap.normalizedEmail};
+  const access=new AccessService(db),A=createCanonicalId<"center">(),B=createCanonicalId<"center">(),learner=createCanonicalId<"student_profile">();
+  await db.batch([
+    ...[A,B].map(id=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'Recent ACL QA','Asia/Ho_Chi_Minh','active',?,?)").bind(id,"acl-recent-"+id,at,at)),
+    db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Recent ACL learner',2019,'YEAR_ONLY','ACTIVE',?,?,1)").bind(learner,at,at)
+  ]);
+  async function operator(label:string,permissionKeys:string[],centerId:Center){
+   const staffMemberId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">(),email=label+"-"+userId.slice(-8)+"@pino.invalid";
+   await db.batch([db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)").bind(staffMemberId,label,email,at,at),db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(userId,staffMemberId,at,at)]);
+   const roleId=await access.createRole(ctx,founder,{roleKey:label+"-"+userId.slice(-8),displayName:label,permissionKeys});
+   await access.assignRole(ctx,founder,{userId,roleId,scopeType:"CENTER",scopeId:centerId});
+   return {userId,staffMemberId,externalProvider:"local_password",externalSubject:"local-password:"+userId,email} satisfies AccessPrincipal;
+  }
+  const permitted=await operator("recent-arrival",["student.arrival.manage"],A),foreign=await operator("recent-other",["student.arrival.manage"],B),denied=await operator("recent-reader",["session.roster.view"],A);
+  const visit=await new StudentVisitService(db,()=>new Date(stamp(18))).checkInStudent(ctx,{studentProfileId:learner,centerId:A,checkedInAt:stamp(16),recordedByUserId:permitted.userId});
+  const counts=async()=>Promise.all(["student_visits","audit_events","command_receipts","attendance_records"].map(table=>db.prepare("SELECT COUNT(*) n FROM "+table).first<{n:number}>()));
+  const before=await counts();
+  const read=(principal:AccessPrincipal,body:Record<string,unknown>,method="GET")=>executeTosLearningAsPrincipal(env,{method,path:"pinoria/learners/recent",body},principal);
+  expect(await read(permitted,{centerId:A})).toMatchObject({status:200,body:{data:[{studentProfileId:learner,displayName:"Recent ACL learner",hasCharacter:false,openVisit:{id:visit.id,version:visit.version}}]}});
+  expect(await read(foreign,{centerId:B})).toMatchObject({status:200,body:{data:[]}});
+  expect((await read(permitted,{centerId:B})).status).toBe(403);
+  expect((await read(foreign,{centerId:A})).status).toBe(403);
+  expect((await read(denied,{centerId:A})).status).toBe(403);
+  expect((await read(permitted,{})).status).toBe(400);
+  expect((await read(permitted,{centerId:"invalid"})).status).toBe(400);
+  expect((await read(permitted,{centerId:A},"POST")).status).toBeGreaterThanOrEqual(400);
+  expect((await SELF.fetch("https://core.test/v1/tos/pinoria/learners/recent?centerId="+A)).status).toBe(404);
+  expect(await counts()).toEqual(before);
  });
 });
