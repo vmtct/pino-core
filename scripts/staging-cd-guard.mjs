@@ -154,6 +154,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   // PAP-2007 / PAP-2004 / PAP-220: exact selected Center routing after 0183.
   // PAP-2022: exact equivalent Starter claim guard, after actual 0185.
   // PAP-2075 / PAP-1956: exact 0187 Payroll guard after actual 0186.
+  // PAP-2102: exact atomic Wish economy and ownership rebuild after applied World.
+  "0189_pinoria_pls_wish_atomic_economy.sql": Object.freeze({
+    sha256: "1994364eaf9d63f18e2f46e1df8ba6ea02d48c1e6cfa02cec8542066a076f70a",
+    previousHead: "0188_pinoria_world_create_receipts.sql",
+  }),
   "0187_payroll_pending_settlement_guard.sql": Object.freeze({
     sha256: "e06644794269d6a32b9668cab8253447d7fbaa9395313738492e0611437969d5",
     previousHead: "0186_pinoria_starter_claim_guard_depth.sql",
@@ -424,6 +429,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    if(file==="0189_pinoria_pls_wish_atomic_economy.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0188_pinoria_world_create_receipts.sql"])).digest("hex") ===
+          "19bb5f81153e2983d2bf2dd435adf9d7db44bbacb1b97292d63a33f4df262be4") continue;
+      fail("requires exact PAP-2102 0189 admission: "+file);
     }
     if(file==="0187_payroll_pending_settlement_guard.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&

@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 122,
+      "epoch": 124,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -146,7 +146,7 @@
     },
     {
       "id": "schema",
-      "epoch": 130,
+      "epoch": 132,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -164,7 +164,7 @@
     },
     {
       "id": "auth",
-      "epoch": 92,
+      "epoch": 94,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -213,7 +213,7 @@
     },
     {
       "id": "workforce",
-      "epoch": 72,
+      "epoch": 73,
       "domains": [
         "WORKFORCE"
       ],
@@ -307,7 +307,7 @@
     },
     {
       "id": "pinoria",
-      "epoch": 5,
+      "epoch": 6,
       "domains": [
         "PINORIA"
       ],

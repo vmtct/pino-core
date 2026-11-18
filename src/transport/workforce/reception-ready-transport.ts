@@ -11,6 +11,7 @@ import type { WorkforceShiftOperationsService } from "../../modules/workforce/ap
 import {OpeningEvidenceCommand} from "../../modules/delivery/application/opening-evidence-command";
 import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
 import {resolvePayrollVerifiedNames} from "../../modules/workforce/application/payroll-verified-name";
+import {openingReviewAccountRecorded} from "../../modules/delivery/application/opening-review-attribution";
 import type { OpeningPhotoUpload } from "../../modules/delivery/application/private-opening-photo-producer";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -111,7 +112,7 @@ export async function dispatchReceptionReady(
     }
     const names=await resolvePayrollVerifiedNames(env.DB,[...new Set(history.flatMap(e=>e.actor_staff_id?[e.actor_staff_id]:[]))],[]);
     return {centerId,workDate,shiftTemplateId,state:receipt?"READY":"NOT_READY",receipt,canConfirm,canAppend,
-      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,
+      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,...openingReviewAccountRecorded(e),
         occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_ids,note:e.submission_note,verdict:e.verdict,reason:e.reason}))};
   };
   if(path==="reception/ready"&&method==="GET")return {data:await getSnapshot()};

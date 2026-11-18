@@ -201,7 +201,11 @@ export class ParentPinService {
     if (mode === "ISSUE" && prior?.status === "ACTIVE") conflict("An active Parent PIN credential already exists");
     const nextVersion = (prior?.credential_version ?? 0) + 1;
     const action = mode !== "RESET" ? "identity.parent_pin_issued" : "identity.parent_pin_reset";
-    const event = createAuditEvent(context, action, "parent_pin_credential", parentUserId, { credentialVersion: nextVersion, expiresAt });
+    const event = createAuditEvent(context, action, "parent_pin_credential", parentUserId, {
+      credentialVersion: nextVersion,
+      expiresAt,
+      ...(scope ? { afterschoolCenterId: scope.selectedCenterId } : {}),
+    });
     // Database uniqueness is the final race guard: even REVOKED must conflict
     // for Afterschool create. Preserve legacy ISSUE/RESET behavior separately.
     // PAP-1885 S1-C: verified primary PHONE and unique active ownership

@@ -20,9 +20,18 @@ const row={id:id(10),code:"ART-1",name:"Artist Mission",level:1,assignment_id:id
  status:"ACTIVE",reconciliation_status:"READY",path_program_id:path as string|null,
  prerequisite_mission_id:null as string|null,prerequisite_code_snapshot:null as string|null};
 const rejected=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403});
-function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean}={}){
+function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean;noGrant?:boolean;ambiguous?:boolean;missingPrerequisite?:boolean}={}){
  const calls:string[]=[];let queries=0;
  const fakeDb={prepare:(sql:string)=>{queries++;return {bind:(...params:unknown[])=>{calls.push("SQL:"+params.length);
+   if(sql.startsWith("WITH scope AS")){
+    expect(params.slice(0,4)).toEqual([center,student,path,date]);
+    const wanted=JSON.parse(String(params[4])) as string[];
+    return {all:async()=>({results:(options.missionRows??[row]).filter(m=>wanted.includes(m.id)&&m.path_program_id===path).map(m=>({
+     mission_id:m.id,code:m.code,name:m.name,level:m.level,subscription_count:options.ambiguous?2:1,
+     specialty_id:id(50),grant_start:options.noGrant||options.ambiguous?null:"2026-10-30",
+     prerequisite_id:options.missingPrerequisite?id(51):null,prerequisite_completed:0,
+    }))})};
+   }
    expect(sql).toContain("m.status='ACTIVE'");
    expect(sql).toContain("m.reconciliation_status='READY'");
    expect(sql).toContain("m.path_program_id=? OR m.path_key_snapshot=?");
@@ -60,9 +69,9 @@ describe("PAP-1319 TOS Mission eligible read: authorized Staff and scoped projec
   const s=setup();const result=await call(s);
   expect(result).toMatchObject({centerId:center,runningClassId:runningClass,studentId:student,pathProgramId:path,hasMore:false,
     items:[{missionId:row.id,code:row.code,name:row.name,assignmentId:row.assignment_id,
-      assignmentDefinitionEligible:true,assignmentDefinitionBlockReason:null}]});
+      assignmentDefinitionEligible:true,assignmentDefinitionBlockReason:null,available:true,lockReasons:[]}]});
   expect(result).not.toHaveProperty("description");
-  expect(s.calls).toEqual(["surface","project","feature","SQL:8"]);
+  expect(s.calls).toEqual(["surface","project","feature","SQL:8","SQL:5"]);
  });
  it("PAP-1529 retains Diary choices but explains canonical Assignment CREATE readiness",async()=>{
   const prereq={...row,id:id(20),prerequisite_mission_id:id(21)};
@@ -79,7 +88,38 @@ describe("PAP-1319 TOS Mission eligible read: authorized Staff and scoped projec
     {id:snapshotOnly.id,allowed:false,reason:"MISSION_INELIGIBLE"},
    ]);
   expect(choices[0]?.assignmentId).toBe(row.assignment_id); // persisted Assignment still rendered
-  expect(s.queries).toBe(1);
+  expect(s.queries).toBe(2);
+ });
+ it("PAP-1494 exposes locked and available rows without cross-Subscription inheritance",async()=>{
+  for(const options of [{noGrant:true},{ambiguous:true}]){
+   const s=setup(options);
+   const result=await call(s);
+   expect(result.items).toHaveLength(1);
+   expect(result.items[0]?.available).toBe(false);
+   expect(result.items[0]?.lockReasons[0]?.code).toBe("NO_EFFECTIVE_SPECIALTY_GRANT");
+   expect(result.items[0]?.assignmentDefinitionEligible).toBe(true); // definition only, never a write permit
+  }
+ });
+ it("PAP-1494 preserves independent Mission prerequisite and same-Subscription reasons",async()=>{
+  const prior={...row,prerequisite_mission_id:id(21)};
+  const result=await call(setup({missionRows:[prior],missingPrerequisite:true}));
+  expect(result.items[0]?.available).toBe(false);
+  expect(result.items[0]?.lockReasons).toEqual([
+   {code:"PREREQUISITE_SPECIALTY_INCOMPLETE",relatedId:id(50)},
+   {code:"MISSION_PREREQUISITE_INCOMPLETE",relatedId:id(21)},
+  ]);
+ });
+ it("PAP-1494 snapshot-only legacy rows remain visible but cannot acquire a grant",async()=>{
+  const legacy={...row,path_program_id:null};
+  const result=await call(setup({missionRows:[legacy]}));
+  expect(result.items[0]?.available).toBe(false);
+  expect(result.items[0]?.lockReasons).toEqual([{code:"NO_EFFECTIVE_SPECIALTY_GRANT"}]);
+ });
+ it("PAP-1494 preserves the bounded page and hasMore",async()=>{
+  const second={...row,id:id(25)};
+  const result=await call(setup({missionRows:[row,second]}),{...input,limit:1});
+  expect(result.hasMore).toBe(true);
+  expect(result.items.map(x=>x.missionId)).toEqual([row.id]);
  });
  it("PAP-1529 uses the same definition predicate for READ metadata and CREATE authorization",()=>{
   expect(missionAssignmentDefinitionReadiness(row,path)).toEqual({allowed:true,reason:null});

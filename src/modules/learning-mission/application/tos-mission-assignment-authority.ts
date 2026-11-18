@@ -5,6 +5,7 @@ import {SessionFreeClassroomTodayService} from '../../participation/application/
 import {DomainError} from '../../../platform/errors/domain-error';
 import {ErrorCode} from '../../../platform/errors/error-codes';
 import {parseCanonicalId} from '../../../platform/ids/canonical-id';
+import {prepareSubscriptionSpecialtyMissionWriteGuard} from './subscription-specialty-mission-eligibility';
 
 export interface TosAssignmentScope {
  centerId:string;studentId:string;runningClassId:string;localDate:string;teachingContextKey:string;
@@ -37,7 +38,7 @@ export class TosMissionAssignmentAuthority {
   private readonly principal:AccessPrincipal,private readonly proof:StaffMemberAccessProof|null,
   private readonly projector:AssignmentClassroomProjector=new SessionFreeClassroomTodayService(db)){}
 
- async authorize(ctx:RequestContext,scope:TosAssignmentScope,options:AssignmentAuthorization={operation:'READ'}):Promise<void>{
+ async authorize(ctx:RequestContext,scope:TosAssignmentScope,options:AssignmentAuthorization={operation:'READ'}):Promise<void|D1PreparedStatement>{
   const p=this.principal;
   if(ctx.actor?.actorType!=='user'||ctx.actor.actorId!==p.userId||!p.staffMemberId||
    !this.proof?.active||this.proof.staffMemberId!==p.staffMemberId)
@@ -82,5 +83,10 @@ export class TosMissionAssignmentAuthority {
   if(readiness.reason==='MISSION_INELIGIBLE')return deny('MISSION_ASSIGNMENT_MISSION_INELIGIBLE');
   if(readiness.reason==='PREREQUISITE_PROOF_UNAVAILABLE')
    deny('MISSION_ASSIGNMENT_PREREQUISITE_PROOF_UNAVAILABLE');
+  const guard=await prepareSubscriptionSpecialtyMissionWriteGuard(this.db,{
+   centerId,studentId:scope.studentId,pathProgramId:pathId,localDate:scope.localDate,
+  },options.missionId);
+  if(!guard)return deny('MISSION_ASSIGNMENT_SPECIALTY_LOCKED');
+  return guard;
  }
 }

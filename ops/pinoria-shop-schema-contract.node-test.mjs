@@ -28,10 +28,16 @@ test('immutable debit receipt identity and race-safe balance guard', () => {
  assert.match(sql,/pinoria_manual_wearable_variant_grants g/);
  assert.match(sql,/pinoria_wearable_variant_revocations r/);
 });
-test('PLS balance projection subtracts settled purchases', () => {
+test('PLS balance projection subtracts settled purchases and unreversed Wish debits through the canonical view', () => {
  const source = readFileSync(new URL('../src/modules/pinoria/application/pinoria-pls-ledger-service.ts', import.meta.url), 'utf8');
- assert.match(source,/SELECT SUM\(price_pls\) FROM pinoria_shop_purchases WHERE student_profile_id=\?/);
- assert.match(source,/\.bind\(studentProfileId, PLS_SCOPE, studentProfileId\)/);
+ const migration = readFileSync(new URL('../migrations/0189_pinoria_pls_wish_atomic_economy.sql', import.meta.url), 'utf8');
+ const view = migration.match(/CREATE VIEW pinoria_pls_balances AS[\s\S]*?FROM student_profiles s;/)?.[0];
+ assert.ok(view);
+ assert.match(source,/SELECT balance FROM pinoria_pls_balances WHERE student_profile_id=\?\s+\x60\)\.bind\(studentProfileId\)/);
+ assert.match(view,/cr\.command_scope='pinoria\.pls\.toppi_practice\.v1' AND cr\.subject_id=s\.id/);
+ assert.match(view,/- COALESCE\(\(SELECT SUM\(p\.price_pls\) FROM pinoria_shop_purchases p WHERE p\.student_profile_id=s\.id\),0\)/);
+ assert.match(view,/- COALESCE\(\(SELECT SUM\(d\.unit_cost\*d\.draw_count\) FROM pinoria_wish_pls_debits d\s+WHERE d\.student_profile_id=s\.id AND NOT EXISTS\(SELECT 1 FROM pinoria_wish_pls_refunds r WHERE r\.debit_id=d\.id\)\),0\)/);
+ assert.match(migration,/CREATE TRIGGER pinoria_shop_purchase_balance BEFORE INSERT ON pinoria_shop_purchases\s+WHEN NEW\.price_pls > COALESCE\(\(SELECT balance FROM pinoria_pls_balances WHERE student_profile_id=NEW\.student_profile_id\),0\)/);
 });
 test('canonical grant provenance requires dedicated shop ownership path', () => {
  const legacy = readFileSync(new URL('../migrations/0062_pinoria_wardrobe_loadout.sql',import.meta.url),'utf8');

@@ -255,7 +255,7 @@ export class PinoriaPresenceService {
             'learningSpace',CASE WHEN lc.context_json IS NULL THEN NULL ELSE json_extract(lc.context_json,'$.learningSpace') END,
             'companion',CASE WHEN lco.companion_json IS NULL THEN NULL ELSE json(lco.companion_json) END,
             'resources',json_object(
-              'plsBalance',COALESCE((SELECT SUM(CAST(json_extract(cr.result_json,'$.amount') AS INTEGER)) FROM command_receipts cr WHERE cr.command_scope='pinoria.pls.toppi_practice.v1' AND cr.subject_id=v.student_profile_id),0),
+              'plsBalance',COALESCE((SELECT b.balance FROM pinoria_pls_balances b WHERE b.student_profile_id=v.student_profile_id),0),
               'fruitBalance',COALESCE((SELECT rw.balance FROM pinoria_resource_wallets rw WHERE rw.student_profile_id=v.student_profile_id AND rw.resource_type='FRUIT'),0)
             )
           ) experience_json

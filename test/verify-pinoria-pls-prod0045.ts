@@ -19,8 +19,17 @@ assert.equal(migrationNames.at(-1), "0045_syllabus_delivery_window_authority.sql
 const sqlite = new DatabaseSync(":memory:");
 sqlite.exec("PRAGMA foreign_keys = ON");
 for (const name of migrationNames) sqlite.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
-// Historic migration-0045 fixture predates Shop; emulate its empty purchase projection.
+// PAP-2102: the historical 0045 horizon predates Shop and Wish. Keep the
+// original migration horizon and emulate only empty post-horizon spend sources
+// for the current service's read projection. Use the actual canonical view SQL,
+// not a second balance formula; full 0189 upgrade/settlement is tested separately.
 sqlite.exec("CREATE TABLE pinoria_shop_purchases(student_profile_id TEXT NOT NULL, price_pls INTEGER NOT NULL)");
+sqlite.exec("CREATE TABLE pinoria_wish_pls_debits(id TEXT PRIMARY KEY, student_profile_id TEXT NOT NULL, unit_cost INTEGER NOT NULL, draw_count INTEGER NOT NULL)");
+sqlite.exec("CREATE TABLE pinoria_wish_pls_refunds(debit_id TEXT PRIMARY KEY)");
+const currentMigration = readFileSync(new URL("../migrations/0189_pinoria_pls_wish_atomic_economy.sql", import.meta.url), "utf8");
+const balanceView = currentMigration.match(/CREATE VIEW pinoria_pls_balances AS[\s\S]*?FROM student_profiles s;/)?.[0];
+assert.ok(balanceView, "Canonical net PLS view must exist in migration 0189");
+sqlite.exec(balanceView);
 
 for (const absent of ["pinoria_resource_wallets", "pinoria_pls_wallets", "pinoria_pls_ledger"]) {
   assert.equal(Number((sqlite.prepare("SELECT count(*) total FROM sqlite_master WHERE type='table' AND name=?").get(absent) as {total:number}).total), 0);
@@ -114,6 +123,6 @@ assert.deepEqual(await house.snapshot(centerId),{centerId,cursor:0,learners:[]})
 assert.deepEqual(await house.events(centerId,0,100),{centerId,after:0,cursor:0,events:[]});
 
 sqlite.close();
-console.log("Verified Toppi PLS plus live Core Staff/BO/Pinoria TV compatibility against exact production D1 horizon 0001..0045.");
+console.log("Verified Toppi PLS plus Core Staff/BO/Pinoria TV on historical D1 horizon 0001..0045 with explicit empty post-horizon spend projection fixture.");
 
 function reward(sourceReceiptId:string,amount:number,earnedAt:string){return{studentProfileId,sourceReceiptId,sourceLearnerRef:"top_lrn_prod0045",rewardCode:"PLS" as const,amount,earnedAt};}
