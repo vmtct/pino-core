@@ -31,7 +31,7 @@ export async function dispatchPayrollAdjustmentTransport(env:Env,context:Request
    ?null:parseCanonicalId<"payroll_adjustment">(required(body.reversesAdjustmentId));
   return {status:201,body:{data:await service.add(context,principal,centerId,
     periodId,staffId,amount,required(body.reason),category,
-    required(request.idempotencyKey),reversal)}};
+    required(request.idempotencyKey),reversal,body.expectedFingerprint===undefined?undefined:required(body.expectedFingerprint))}};
  }
  invalid();
 }

@@ -77,10 +77,12 @@ export class PayrollSettlementService {
     return this.projectPreview(context,principal,centerId,periodId,staffId,readSet);
   }
   async validateAdjustmentProjection(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
-    periodId:PeriodId,staffId:StaffId,delta:number,readSet:PayrollSourceReadSet):Promise<void>{
+    periodId:PeriodId,staffId:StaffId,delta:number,readSet:PayrollSourceReadSet,expectedFingerprint?:string):Promise<void>{
     await this.authorize(principal,centerId,"finalize");
     if(!Number.isSafeInteger(delta)||delta===0||Math.abs(delta)>MAX_AMOUNT)invalid();
-    await this.projectPreview(context,principal,centerId,periodId,staffId,readSet,delta);
+    const preview=await this.projectPreview(context,principal,centerId,periodId,staffId,readSet,delta);
+    if(expectedFingerprint!==undefined&&(!hashPattern.test(expectedFingerprint)||preview.sourceFingerprint!==expectedFingerprint))
+      conflict("PAYROLL_ADJUSTMENT_SOURCE_CHANGED");
   }
   private async projectPreview(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
     periodId:PeriodId,staffId:StaffId,readSet?:PayrollSourceReadSet,adjustmentDelta?:number):Promise<SettlementPreview>{

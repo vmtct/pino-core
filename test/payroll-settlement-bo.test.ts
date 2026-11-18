@@ -317,6 +317,31 @@ describe("PAP-807 BO private per-staff payroll settlement and Paid receipt",()=>
     expect((await service.list(founder,center,period,worker)).adjustments).toHaveLength(2);
   });
 
+  it("PAP-1956 confirmed adjustments reject stale preview, bind replay key, and preserve exact retry",async()=>{
+    const worker=await createStaff("Synthetic confirmed adjustment");
+    await recordWork(worker,true);
+    const service=new PayrollAdjustmentService(db,new AccessService(db));
+    const settlement=new PayrollSettlementService(db,new AccessService(db));
+    const context=createRequestContext("development");
+    const center=parseCanonicalId<"center">(centerId);
+    const period=parseCanonicalId<"payroll_period">(periodId);
+    const before=await settlement.preview(context,founder,center,period,worker);
+    const stale=(before.sourceFingerprint[0]==="a"?"b":"a")+before.sourceFingerprint.slice(1);
+    const key="pay-adjust-"+before.sourceFingerprint+":synthetic-01";
+    await expect(service.add(context,reader,center,period,worker,1000,"Fixture denied",null,key,null,before.sourceFingerprint)).rejects.toMatchObject({httpStatus:403});
+    await expect(service.add(context,founder,center,period,worker,1000,"Fixture stale",null,"pay-adjust-"+stale+":synthetic-01",null,stale)).rejects.toThrow(/PAYROLL_ADJUSTMENT_SOURCE_CHANGED/);
+    await expect(service.add(context,founder,center,period,worker,1000,"Fixture missing fingerprint",null,key)).rejects.toMatchObject({httpStatus:400});
+    await expect(service.add(context,founder,center,period,worker,1000,"Fixture wrong key",null,key,null,stale)).rejects.toMatchObject({httpStatus:400});
+    expect((await service.list(founder,center,period,worker)).adjustments).toHaveLength(0);
+    const first=await service.add(context,founder,center,period,worker,-1000,"Fixture confirmed",null,key,null,before.sourceFingerprint);
+    const after=await settlement.preview(context,founder,center,period,worker);
+    expect(after.amountMinor).toBe(before.amountMinor-1000);
+    expect(after.sourceFingerprint).not.toBe(before.sourceFingerprint);
+    expect(await service.add(context,founder,center,period,worker,-1000,"Fixture confirmed",null,key,null,before.sourceFingerprint)).toEqual(first);
+    await expect(service.add(context,founder,center,period,worker,-1001,"Fixture confirmed",null,key,null,before.sourceFingerprint)).rejects.toThrow(/PAYROLL_ADJUSTMENT_IDEMPOTENCY_MISMATCH/);
+    expect((await service.list(founder,center,period,worker)).adjustments).toHaveLength(1);
+  });
+
   it("PAP-1956 adjustment rejects a rate change before atomic commit",async()=>{
     const worker=await createStaff("Synthetic adjustment race fixture");
     await recordWork(worker,true);

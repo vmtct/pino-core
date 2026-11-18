@@ -40,17 +40,24 @@ export class PayrollAdjustmentService {
  }
  async add(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,periodId:PeriodId,
   staffId:StaffId,amountMinor:number,reason:string,category:string|null,
-  idempotencyKey:string,reversesAdjustmentId:AdjustmentId|null=null):Promise<PayrollAdjustment>{
+  idempotencyKey:string,reversesAdjustmentId:AdjustmentId|null=null,expectedFingerprint?:string):Promise<PayrollAdjustment>{
   await this.guard(principal,centerId,true);
   if(!Number.isSafeInteger(amountMinor)||!amountMinor||Math.abs(amountMinor)>1_000_000_000_000||
     typeof reason!=="string"||reason.trim().length<3||reason.trim().length>500||
     (category!==null&&(typeof category!=="string"||!category.trim()||category.trim().length>80))||
     typeof idempotencyKey!=="string"||!/^[A-Za-z0-9._:-]{8,160}$/.test(idempotencyKey))invalid();
+  // PAP-1956: new confirmed UI requests bind the preview to the replay key.
+  // Existing callers retain their legacy command contract; no new privileges.
+  if(expectedFingerprint!==undefined||idempotencyKey.startsWith("pay-adjust-")){
+    if(typeof expectedFingerprint!=="string"||!/^[0-9a-f]{64}$/.test(expectedFingerprint)||
+      !idempotencyKey.startsWith("pay-adjust-"+expectedFingerprint+":")||
+      !/^[A-Za-z0-9-]{8,64}$/.test(idempotencyKey.slice(76)))invalid();
+  }
   const normalized=reason.trim(),tag=category?.trim()??null;
   const replay=await this.byKey(centerId,idempotencyKey);
   if(replay)return same(replay,periodId,staffId,amountMinor,normalized,tag,reversesAdjustmentId);
   const readSet=new PayrollSourceReadSet();
-  await new PayrollSettlementService(this.db,this.access,this.clock).validateAdjustmentProjection(context,principal,centerId,periodId,staffId,amountMinor,readSet);
+  await new PayrollSettlementService(this.db,this.access,this.clock).validateAdjustmentProjection(context,principal,centerId,periodId,staffId,amountMinor,readSet,expectedFingerprint);
   const id=createCanonicalId<"payroll_adjustment">(),now=this.clock().toISOString();
   const event=createAuditEvent(context,reversesAdjustmentId?"PAYROLL_ADJUSTMENT_REVERSED":"PAYROLL_ADJUSTMENT_ADDED",
    "payroll_adjustment",id,{centerId,periodId,staffMemberId:staffId,amountMinor,
