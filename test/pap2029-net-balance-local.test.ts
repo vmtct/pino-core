@@ -75,10 +75,13 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await ledger.ingest(base,input);
  const arrived=await new PinoriaHouseService(db,clock).checkIn(base,{studentProfileId:learner,centerId,presetId:null,checkedInAt:at,actorUserId,idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)});
  const pool=[],rarities=new Map<string,{revisionId:string;rarity:PlsWishRarity}>();
+ const rewardBytes=Uint8Array.from([137,80,78,71,13,10,26,10]),rewardHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",rewardBytes)),b=>b.toString(16).padStart(2,"0")).join("");
+ const rewardKey="pinoria/item/uploads/"+rewardHash+".png";
+ await env.MEDIA.put(rewardKey,rewardBytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:rewardHash}});
  for(const rarity of [3,4,5] as const){
    const itemId=createCanonicalId<"pinoria_item">(),revisionId=createCanonicalId<"pinoria_item_revision">();
    await db.prepare("INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,revision,created_by_user_id,created_at,updated_at,published_at) VALUES(?,?,?,'WEARABLE','HAIR','PUBLISHED',?,'image/png',1,?,0,0,1,1,?,?,?,?)").bind(itemId,"qa-"+itemId,"QA Item "+rarity,"pinoria/item/uploads/"+itemId,"a".repeat(64),actorUserId,at,at,at).run();
-   await db.prepare("INSERT INTO pinoria_item_revisions(id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at) VALUES(?,?,1,'PUBLISHED',?,?,?,?)").bind(revisionId,itemId,JSON.stringify({displayName:'QA Item '+rarity,type:"WEARABLE",status:"PUBLISHED",rarity}),actorUserId,context.requestId,at).run();
+   await db.prepare("INSERT INTO pinoria_item_revisions(id,item_id,revision,action,snapshot_json,actor_user_id,request_id,created_at) VALUES(?,?,1,'PUBLISHED',?,?,?,?)").bind(revisionId,itemId,JSON.stringify({displayName:'QA Item '+rarity,type:"WEARABLE",status:"PUBLISHED",rarity,asset:{key:rewardKey,mimeType:"image/png",byteSize:rewardBytes.length,sha256:rewardHash}}),actorUserId,context.requestId,at).run();
    rarities.set(itemId,{revisionId,rarity});pool.push({itemId,revision:1,weight:1,featured:false});
  }
  // Explicit synthetic Item snapshots in isolated D1; actual canonical rarity reader.
@@ -193,12 +196,24 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(bo.invalidate(staffContext,boPrincipal,reverseKey)).rejects.toMatchObject({httpStatus:403});
  expect(await bo.list(context,principal,centerId,{limit:10})).toMatchObject([{eventId:draw.eventId}]);
  expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/pls-wish/events",resource:{centerId},body:{limit:10}},principal)).toMatchObject({status:200,body:{data:[{eventId:draw.eventId}]}});
+ const rewardPath="pinoria/pls-wish/events/"+draw.eventId+"/reward-media/1",rewardRequest={method:"GET",path:rewardPath,resource:{centerId}};
+ const firstReward=event?.outcomes[0];expect(firstReward).toBeDefined();
+ expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).toMatchObject({status:200,body:{data:{itemId:firstReward?.item_id,revision:firstReward?.item_revision,rarity:firstReward?.rarity,sha256:rewardHash,byteSize:rewardBytes.length,bytesBase64:btoa(String.fromCharCode(...rewardBytes))}}});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...rewardRequest,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,context,access,boPrincipal,rewardRequest)).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...rewardRequest,path:rewardPath.replace(/1$/,"3")})).rejects.toMatchObject({httpStatus:404});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...rewardRequest,body:{itemId:createCanonicalId<"pinoria_item">()}})).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...rewardRequest,method:"POST"})).rejects.toMatchObject({httpStatus:405});
+ await env.MEDIA.put(rewardKey,new Uint8Array(rewardBytes.length),{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:rewardHash}});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).rejects.toMatchObject({httpStatus:404});
+ await env.MEDIA.put(rewardKey,rewardBytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:rewardHash}});
  const removeAffiliation=()=>db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=? AND center_id=?").bind(learner,centerId).run();
  const restoreAffiliation=()=>db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
  await removeAffiliation();
  try{
   expect(await bo.list(staffContext,boPrincipal,centerId,{limit:1})).toEqual([]);
   await expect(bo.detail(context,principal,centerId,draw.eventId)).rejects.toMatchObject({httpStatus:404});
+    await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).rejects.toMatchObject({httpStatus:404});
   await expect(bo.invalidate(context,principal,reverseKey)).rejects.toMatchObject({httpStatus:404});
  }finally{await restoreAffiliation();}
  class AffiliationRaceLoader extends PlsWishReversalSnapshotLoader{
@@ -226,6 +241,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect((await ledger.balance(learner)).balance).toBe(100);expect(await presence()).toBe(100);
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,banners:[{maxCount:10,pity:{since4:0,since5:0}}]});
  expect(await read.detail(centerId,draw.eventId)).toMatchObject({status:"INVALIDATED",outcomes:event?.outcomes});
+ expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).toMatchObject({status:200,body:{data:{itemId:firstReward?.item_id,revision:firstReward?.item_revision,sha256:rewardHash}}});
  expect(await ledger.ingest(base,input)).toMatchObject({replayed:true,balanceAfter:100});
  const editAt="2026-11-17T01:01:00.000Z",retireAt="2026-11-17T01:02:00.000Z";
  // Repository fixture only: HO admission denial for this non-Founder was already asserted above.
@@ -239,5 +255,8 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await configRead.policies()).toMatchObject([{pointerVersion:2,active:false,published:{id:policy.revisionId},pendingDraft:null,staleDraft:false}]);
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,status:"NO_ACTIVE_CONFIGURATION",banners:[]});
  expect(await read.detail(centerId,draw.eventId)).toMatchObject({status:"INVALIDATED",outcomes:event?.outcomes});
+ expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).toMatchObject({status:200,body:{data:{itemId:firstReward?.item_id,revision:firstReward?.item_revision,sha256:rewardHash}}});
+ await env.MEDIA.delete(rewardKey);
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).rejects.toMatchObject({httpStatus:404});
 
 },120000);
