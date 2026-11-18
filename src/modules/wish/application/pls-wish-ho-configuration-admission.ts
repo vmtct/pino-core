@@ -21,6 +21,7 @@ export class PlsWishHoConfigurationAdmission {
   await this.access.authorize(principal,"pinoria.wish.config.view",{});
   if(manage)await this.access.authorize(principal,"pinoria.wish.config.manage",{});
  }
+ async authorizeItemRead(c:RequestContext,p:AccessPrincipal){await this.admit(c,p);await this.access.authorize(p,"pinoria.item.view",{});}
  async policies(c:RequestContext,p:AccessPrincipal){await this.admit(c,p);return this.read.policies();}
  async banners(c:RequestContext,p:AccessPrincipal){await this.admit(c,p);return this.read.banners();}
  async savePolicy(c:RequestContext,p:AccessPrincipal,input:Parameters<Policy["saveDraft"]>[1]){await this.admit(c,p,true);return this.policy.saveDraft(c,input);}

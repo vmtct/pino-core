@@ -7,6 +7,7 @@ import { ensurePermissionRegistry } from "../src/modules/access-control/applicat
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { executeBoAccessAsPrincipal, type BoAccessRequest } from "../src/transport/bo/bo-transport";
 import { dispatchPinoriaItemTransport } from "../src/transport/ho/pinoria-item-transport";
+import {dispatchHoPlsWishConfig} from "../src/transport/ho/pls-wish-config-transport";
 import {CanonicalPublishedItemRarity} from "../src/modules/pinoria/application/pinoria-item-rarity";
 import { DomainError } from "../src/platform/errors/domain-error";
 
@@ -47,8 +48,15 @@ describe("PNR-ITEM/V1",()=>{
     const reader=new CanonicalPublishedItemRarity(db);
     const first=await db.prepare("SELECT id FROM pinoria_item_revisions WHERE item_id=? AND revision=3").bind(id).first<{id:string}>();
     expect(await reader.read(id,3,first!.id)).toBe(3);
+    const wish=(path:string)=>call(founder,{method:"GET",path:"pinoria/pls-wish/config/"+path});
+    const choices=await wish("items");expect(choices.status).toBe(200);expect((choices.body as {data:{itemId:string}[]}).data.find(i=>i.itemId===id)).toEqual({itemId:id,revision:3,name:"Rarity QA",itemType:"WEARABLE",status:"PUBLISHED",rarity:3});
+    expect(await wish("item-preview/"+id+"/3")).toMatchObject({status:200,body:{data:{itemId:id,revision:3,name:"Rarity QA",mimeType:"image/png",byteSize:8,bytesBase64:btoa(String.fromCharCode(...new Uint8Array(png)))}}});
+    expect(await wish("item-preview/"+id+"/2")).toMatchObject({status:404});
     expect(await patch(3,"pap2087-five",{rarity:5})).toMatchObject({status:200,body:{data:{rarity:3,revision:4,pendingDraft:{rarity:5}}}});
     expect(await reader.read(id,3,first!.id)).toBeNull();
+    const pendingChoices=await wish("items");expect(pendingChoices.status).toBe(200);expect((pendingChoices.body as {data:{itemId:string}[]}).data.some(i=>i.itemId===id)).toBe(false);
+    expect(await wish("item-preview/"+id+"/3")).toMatchObject({status:200,body:{data:{revision:3,rarity:3}}});
+    expect(await wish("item-preview/"+id+"/4")).toMatchObject({status:404});
     expect(await patch(4,"pap2087-clear",{rarity:null})).toMatchObject({status:200,body:{data:{rarity:3,revision:5,pendingDraft:{rarity:null}}}});
     expect(await patch(5,"pap2087-omit",{})).toMatchObject({status:200,body:{data:{rarity:3,revision:6,pendingDraft:{rarity:null}}}});
     expect(await publish(5,"pap2087-stale")).toMatchObject({status:409});
@@ -179,7 +187,8 @@ function principal(userId:string,email:string){return{userId:userId as never,sta
 async function call(actor:Awaited<ReturnType<typeof principal>>,request:BoAccessRequest){
   const context={...ctx(),actor:{actorType:"user" as const,actorId:actor.userId,subject:actor.externalSubject,email:actor.email}};
   try {
-    const response=await dispatchPinoriaItemTransport(env,context,new AccessService(env.DB),actor,request);
+    const access=new AccessService(env.DB);
+    const response=await dispatchHoPlsWishConfig(env,context,access,actor,request)??await dispatchPinoriaItemTransport(env,context,access,actor,request);
     return response??{status:404,body:{error:{code:"NOT_FOUND"}}};
   }catch(error){
     if(error instanceof DomainError)return {status:error.httpStatus,body:{error:{code:error.code,message:error.message}}};

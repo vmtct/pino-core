@@ -2,6 +2,8 @@
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
+import {PlsWishPublishedItemRead} from "../../modules/wish/application/pls-wish-published-item-read";
+import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {CanonicalPublishedItemRarity} from "../../modules/pinoria/application/pinoria-item-rarity";
 import {PlsWishHoConfigurationAdmission} from "../../modules/wish/application/pls-wish-ho-configuration-admission";
 import {PlsWishConfigurationReadRepository} from "../../modules/wish/application/pls-wish-configuration-read-repository";
@@ -12,16 +14,27 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import type {BoAccessRequest} from "../bo/bo-transport";
 const prefix="pinoria/pls-wish/config/";
-export async function dispatchHoPlsWishConfig(env:Pick<Env,"DB">,c:RequestContext,access:AccessService,p:AccessPrincipal,r:BoAccessRequest):Promise<{status:number;body:{data:unknown}}|null>{
+export async function dispatchHoPlsWishConfig(env:Pick<Env,"DB"|"MEDIA">,c:RequestContext,access:AccessService,p:AccessPrincipal,r:BoAccessRequest):Promise<{status:number;body:{data:unknown}}|null>{
  const path=r.path.replace(/^\/+|\/+$/g,"");
  if(!path.startsWith(prefix))return null;
  if(c.environment!=="staging"&&c.environment!=="development")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Wish configuration unavailable",category:"forbidden",httpStatus:403});
  const action=path.slice(prefix.length);
- const reading=action==="policies"||action==="banners";
+ const preview=/^item-preview\/([0-9a-f-]{36})\/([1-9][0-9]*)$/.exec(action);
+ const itemRead=action==="items"||!!preview;
+ const reading=action==="policies"||action==="banners"||itemRead;
  if(r.resource!==undefined&&Object.keys(r.resource).length)throw new DomainError({code:ErrorCode.InvalidInput,message:"Wish HO is global",category:"validation",httpStatus:400});
  if(r.method.toUpperCase()!==(reading?"GET":"POST"))throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported Wish configuration method",category:"validation",httpStatus:405});
- const cmd=decodeHoWishCommand(action,r.body),db=env.DB;
+ const db=env.DB;
  const admission=new PlsWishHoConfigurationAdmission(access,new PlsWishConfigurationReadRepository(db),new PlsWishPolicyConfigurationRepository(db),new PlsWishBannerConfigurationRepository(db,new CanonicalPublishedItemRarity(db)));
+ if(itemRead){
+  await admission.authorizeItemRead(c,p);
+  if(r.body!==undefined&&(!r.body||typeof r.body!=="object"||Array.isArray(r.body)||Object.keys(r.body).length))throw new DomainError({code:ErrorCode.InvalidInput,message:"Unexpected Item read input",category:"validation",httpStatus:400});
+  const read=new PlsWishPublishedItemRead(db,env.MEDIA);
+  if(!preview)return {status:200,body:{data:await read.choices()}};
+  let id:string;const revision=Number(preview[2]);try{id=parseCanonicalId<"pinoria_item">(preview[1]!);if(!Number.isSafeInteger(revision))throw Error("revision");}catch{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Item revision",category:"validation",httpStatus:400});}
+  return {status:200,body:{data:await read.preview(id,revision)}};
+ }
+ const cmd=decodeHoWishCommand(action,r.body);
  if(cmd.action==="policies")return {status:200,body:{data:await admission.policies(c,p)}};
  if(cmd.action==="banners")return {status:200,body:{data:await admission.banners(c,p)}};
  let receipt:unknown,recordId:string,heads:Awaited<ReturnType<typeof admission.policies>>|Awaited<ReturnType<typeof admission.banners>>;
