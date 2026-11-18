@@ -66,12 +66,12 @@ export class AfterschoolPinIssueAuthorizer {
 
     await this.access.authorizeSurface(principal, "BO", { centerId: selectedCenterId });
     await this.access.authorize(principal, "identity.parent_directory.view", { centerId: selectedCenterId });
-    // PAP-1885 S1-D: only a dedicated effective Center-scoped issue entitlement;
-    // Founder superpower is evaluated by AccessService. This is not legacy PIN reset.
-    if (operation === "reset") {
-      await this.access.authorize(principal, "identity.afterschool_pin.reset", { centerId: selectedCenterId });
-    } else if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) {
-      await this.access.authorize(principal, "identity.afterschool_pin.issue", { centerId: selectedCenterId });
+    // PAP-2185: both commands honor verified Founder authority for the active
+    // selected Center. Other principals need the distinct Center-scoped right.
+    // The membership, verified contact and atomic credential guards still apply.
+    if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) {
+      const permission = operation === "reset" ? "identity.afterschool_pin.reset" : "identity.afterschool_pin.issue";
+      await this.access.authorize(principal, permission, { centerId: selectedCenterId });
     }
 
     // Only a server-authorized single Center can be supplied to the internal
