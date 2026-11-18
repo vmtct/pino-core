@@ -5,7 +5,7 @@ import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/a
 import {resolvePayrollVerifiedNames} from "../../modules/workforce/application/payroll-verified-name";
 import {openingReviewAccountRecorded} from "../../modules/delivery/application/opening-review-attribution";
 import {OccurrenceResolver} from "../../modules/delivery/application/occurrence-resolver";
-import {ClassFirstOpeningStore} from "../../modules/delivery/application/class-first-opening-store";
+import {ClassFirstOpeningStore,type ClassOpeningDenialReason} from "../../modules/delivery/application/class-first-opening-store";
 import {ClassFirstOpeningCommand} from "../../modules/delivery/application/class-first-opening-command";
 import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
 import {OpeningEvidenceCommand} from "../../modules/delivery/application/opening-evidence-command";
@@ -16,7 +16,7 @@ import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
 import {decodeReceptionPhoto} from "./reception-ready-transport";
 
 function bad(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
-function deny():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Class opening scope denied",category:"forbidden",httpStatus:403});}
+function deny(reason?:ClassOpeningDenialReason|null):never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Class opening scope denied",category:"forbidden",httpStatus:403,...(reason?{details:{openingDenialReason:reason}}:{})});}
 function conflict():never{throw new DomainError({code:ErrorCode.Conflict,message:"CLASS_OPENING_CONFLICT",category:"conflict",httpStatus:409});}
 function key(value:unknown):string{if(typeof value!=="string"||!isCanonicalId(value))bad("Invalid opening identifier");return value;}
 const view="delivery.class_opening.view_self",confirm="delivery.class_opening.confirm_self",append="delivery.class_opening.append_self";
@@ -51,8 +51,12 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     await access.authorizeSurface(current,"TOS",resource,proof);
     await access.authorize(current,permission,resource);
     const occurrence=await resolve();
-    if(occurrence.centerId!==centerId||occurrence.runningClassId!==runningClassId||occurrence.localDate!==localDate||
-      !await store.canPersistAdmitted(occurrence,staffId,new Date().toISOString()))deny();
+    if(occurrence.centerId!==centerId||occurrence.runningClassId!==runningClassId||occurrence.localDate!==localDate)deny();
+    const at=new Date().toISOString();
+    if(!await store.canPersistAdmitted(occurrence,staffId,at)){
+      // Only after actor, surface, Center, permission and exact occurrence checks.
+      deny(path==="class-opening"?await store.denialReason(occurrence,staffId,at):null);
+    }
     return {staffId,occurrence};
   };
   const readScope=async(actor:AccessPrincipal,permission:string,scope?:EvidenceScope)=>{

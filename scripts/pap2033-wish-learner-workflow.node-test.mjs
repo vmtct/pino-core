@@ -1,0 +1,24 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const w=readFileSync(new URL("../.github/workflows/pap2033-wish-learner-staging.yml",import.meta.url),"utf8");
+const s=readFileSync(new URL("../ops/pap2033-wish-learner-staging.ts",import.meta.url),"utf8");
+test("exact staging workflow admission and canonical business writers",()=>{
+ assert.match(w,/workflow_dispatch:/);
+ assert.doesNotMatch(w,/^\s+(push|pull_request|schedule|workflow_run):/m);
+ assert.match(w,/group: pino-core-staging-worker-mutation/);
+ assert.match(w,/CLOUDFLARE_D1_STAGING_WRITE_TOKEN/);
+ assert.match(w,/versions\[0\]\.percentage == 100/);
+ assert.match(w,/PAP2033_EXACT_WISH_QA_LEARNER_SELF_100_PLS_STAGING_ONLY/);
+ assert.match(w,/PAP2033_LEARNER_STAGING_D1_ID/);
+ assert.match(w,/pap2033-wish-learner-staging\.node-test\.ts/);
+ assert.match(s,/new StudentIntakeService\(db\)\.create/);
+ assert.match(s,/new StagingCenterAffiliationFixtureService\(db\)\.create/);
+ assert.match(s,/new PersonIdentityService\(db\)\.ensureForStudent/);
+ assert.match(s,/new PinoriaSelfService\(db\)\.ensureForPerson/);
+ assert.match(s,/new PinoriaPlsLedgerService\(db\)/);
+ assert.match(s,/PLS_REPLAY/);
+ assert.match(s,/CENTER_NOT_EMPTY/);
+ assert.doesNotMatch(s,/db\.prepare\(\s*["'](?:INSERT|UPDATE|DELETE)/i);
+ assert.doesNotMatch(w,/wrangler deploy|--env production|CLOUDFLARE_D1_PRODUCTION/);
+});
