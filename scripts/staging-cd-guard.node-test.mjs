@@ -1398,3 +1398,22 @@ test("PAP-2102 exact MIG-0189 atomic Wish only after actual exact 0188",()=>{
   const {[wish0189Name]:_removed,...baseline}=wish0189Sources;
   assert.throws(()=>run({...baseline,"0189_rogue.sql":wish0189Sql},wish0188Ledger),/requires explicit migration admission/);
 });
+
+test("PAP-2141 exact MIG-0191 private Draft trigger only after exact applied 0190",()=>{
+  const n="0191_piner_private_post_drafts.sql",prev="0190_pinoria_item_check_in_eligibility.sql";
+  const prevSql=readFileSync(new URL("../migrations/"+prev,import.meta.url),"utf8");
+  const sql=readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8");
+  assert.equal(createHash("sha256").update(prevSql).digest("hex"),"1c8f4aa5a7414edfd2fce874bfc3550faa79b9cd3a2e5c6e11b6018407948384");
+  assert.equal(createHash("sha256").update(sql).digest("hex"),"9d7f9f597a6b807fac9f98d2b4cb2c9b67d3d674e9d696bd30476a69eab53c1d");
+  const ledger=[...wish0188Ledger,wish0189Name,prev];
+  const sources={...wish0189Sources,[prev]:prevSql,[n]:sql};
+  assert.deepEqual(run(sources,ledger).pending,[n]);
+  assert.equal(run(sources,[...ledger,n],"after").result,"PASS");
+  assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+  assert.throws(()=>run(sources,ledger.slice(0,-1)),/requires exact PAP-2141 0191 admission/);
+  assert.throws(()=>run({...sources,[prev]:prevSql+" -- drift"},ledger),/requires exact PAP-2141 0191 admission/);
+  for(const changed of [sql+" -- drift","CREATE TABLE harmless(id TEXT);","DROP TABLE piner_post_drafts;"])
+    assert.throws(()=>run({...sources,[n]:changed},ledger),/requires exact PAP-2141 0191 admission/);
+  const {[n]:_removed,...baseline}=sources;
+  assert.throws(()=>run({...baseline,"0191_rogue.sql":sql},ledger),/requires explicit migration admission/);
+});
