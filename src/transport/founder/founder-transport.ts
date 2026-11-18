@@ -2,6 +2,7 @@ import type { FounderActorContext } from "../../app/request-context";
 import {dispatchFounderStaffRate} from "./founder-staff-rate";
 import {dispatchFounderAttributeDefinitions} from "./founder-attribute-definitions";
 import {dispatchFounderMission} from "../ho/learning-mission-transport";
+import {dispatchFounderWorkshop} from "../ho/mytime-workshop-transport";
 import {dispatchFounderSpecialtyV2} from "../ho/specialty-v2-founder-transport";
 import {dispatchFounderBill} from "../ho/billing-transport";
 import {dispatchFounderStaffCenterRegistrationLink} from "../ho/staff-center-registration-link-transport";
@@ -41,6 +42,8 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     if(specialtyV2)return {...specialtyV2,requestId:context.requestId};
     const staffCenterLink=await dispatchFounderStaffCenterRegistrationLink(env,request,actor);
     if(staffCenterLink)return {...staffCenterLink,requestId:context.requestId};
+    const workshop=await dispatchFounderWorkshop(env,request,actor,context);
+    if(workshop)return {...workshop,requestId:context.requestId};
     const mission=await dispatchFounderMission(env,request,actor,context);
     if(mission)return {...mission,requestId:context.requestId};
     const bill=await dispatchFounderBill(env,request,actor,context);

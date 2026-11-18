@@ -3,6 +3,46 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "PLT-MYTIME-WORKSHOP",
+      "featureId": "mytime-workshop-event",
+      "domain": "PLATFORM",
+      "title": "MyTime Workshop Event Instance",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "PAP-2158 MT-WORKSHOP; PAP-2161 Founder M1 #40069; PAP-2163 Core event only, canonical Mission and Specialty catalog read contracts (PAP-1493) and Workforce StaffMember references; no Guest or unlock execution dependency.",
+      "specPath": "docs/features/approved/mytime-workshop-event.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IN_PROGRESS",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/mytime-workshop-event.md",
+        "docs/platform-foundations.md",
+        "docs/features/approved/tos-access-control.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/mytime-workshop-event-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-staff-records",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureCode": "PLT-MYTIME-GUEST",
       "featureId": "mytime-guest-profile",
       "domain": "PLATFORM",
