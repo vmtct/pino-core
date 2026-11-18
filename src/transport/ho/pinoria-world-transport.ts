@@ -2,6 +2,7 @@
 import {R2MediaStorage} from "../../modules/media/infrastructure/r2/r2-media-storage";
 import {saveHoWorldScene} from "../../modules/pinoria/application/world-scene-save-service";
 import {uploadHoWorldMedia} from "../../modules/pinoria/application/world-ho-media";
+import {readHoWorldHistory} from "../../modules/pinoria/application/world-history";
 import {projectHoWorldAudit} from "../../modules/pinoria/application/world-audit-projection";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -57,9 +58,11 @@ export async function dispatchHoWorldTransport(env:Env,context:RequestContext,ac
  const media=method==="POST"&&request.path==="pinoria/worlds/media";
  const save=method==="PUT"?/^pinoria\/worlds\/scenes\/([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/save$/.exec(request.path):null;
  const createScene=method==="POST"?/^pinoria\/worlds\/([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/scenes$/.exec(request.path):null;
- if(request.path!=="pinoria/worlds"&&!match&&!media&&!save&&!createScene)return null;
+ const history=method==="GET"?/^pinoria\/worlds\/([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/history$/.exec(request.path):null;
+ if(request.path!=="pinoria/worlds"&&!match&&!media&&!save&&!createScene&&!history)return null;
  if(principal.externalProvider!=="local_password")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"HO World requires canonical local-password session",category:"forbidden",httpStatus:403});
  await access.authorizeFounderHo(principal);
+ if(history){await access.authorize(principal,"pinoria.world.view",{});return {status:200,body:{data:await readHoWorldHistory(env.DB,parseCanonicalId<"pinoria_world">(history[1]!) )}};}
  if(media){await access.authorize(principal,"pinoria.world.manage",{});return {status:201,body:{data:await uploadHoWorldMedia(env.MEDIA,principal.userId,request.body,request.idempotencyKey)}};}
  if(save){await access.authorize(principal,"pinoria.world.manage",{});return {status:200,body:{data:await saveHoWorldScene(env.DB,env.MEDIA,context,save[1]!,request.body,request.idempotencyKey,async()=>{await access.authorize(principal,"pinoria.world.delete",{});})}};}
  const service=new PinoriaWorldService(env.DB);
