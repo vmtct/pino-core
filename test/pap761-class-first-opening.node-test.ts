@@ -132,3 +132,24 @@ void test("PAP-761 failure of initial evidence insert rolls back OPEN itself",as
     assert.equal(count(),0);assert.equal(events(),0);assert.equal(puts(),1);
   }finally{sql.close();}
 });
+
+void test("PAP-2156 diagnostic reason is self-scoped and never grants admission",async()=>{
+ const {sql,run,store,count,events,puts}=fixture();
+ try{
+  assert.equal(await store.denialReason(projected,staff,at),null);
+  run("UPDATE workforce_running_class_responsibilities SET status='CANCELLED' WHERE shift_assignment_id=?",assignment);
+  assert.equal(await store.canPersistAdmitted(projected,staff,at),false);
+  assert.equal(await store.denialReason(projected,staff,at),"CLASS_OPENING_NOT_ASSIGNED");
+  assert.equal(await store.denialReason(projected,coworker,at),null);
+  assert.equal(await store.denialReason({...projected,centerId:other},staff,at),null);
+  assert.equal(await store.denialReason({...projected,runningClassVersion:2},staff,at),null);
+  assert.equal(await store.denialReason(projected,staff,"2026-11-13T01:00:00.000Z"),null);
+  run("UPDATE workforce_running_class_responsibilities SET status='ACTIVE' WHERE shift_assignment_id=?",assignment);
+  run("UPDATE workforce_shift_assignments SET coverage_mode='CUSTOM_RANGE',effective_end_local=? WHERE id=?",day+"T09:00",assignment);
+  assert.equal(await store.canPersistAdmitted(projected,staff,at),false);
+  assert.equal(await store.denialReason(projected,staff,at),"CLASS_OPENING_SHIFT_COVERAGE");
+  run("UPDATE workforce_shift_assignments SET coverage_mode='CLASSROOM_TIME' WHERE id=?",assignment);
+  assert.equal(await store.denialReason(projected,staff,at),null);
+  assert.equal(count(),0);assert.equal(events(),0);assert.equal(puts(),0);
+ }finally{sql.close();}
+});
