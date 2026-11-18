@@ -9,7 +9,8 @@ import { FOUNDER_APPROVED_PLATFORMS } from "../src/modules/access-control/applic
 
 describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
   it("preserves 86 PAP-1506 decisions plus 2 Founder-approved PAP-1751 TV keys, without source-provenance overlap", () => {
-    const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS);
+    const wishKeys=["pinoria.wish.config.view","pinoria.wish.config.manage","pinoria.wish_event.view","pinoria.wish_event.invalidate"];
+    const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS).filter(([key])=>!wishKeys.includes(key));
     expect(approved).toHaveLength(89); // PAP-1885 adds one BO Center-only PIN issue key.
     // PAP-1506 immutable 86 decisions + PAP-1751 BE-FSG0-A / BE-SEC approved additions.
     const pap1751Keys = ["pinoria.tv.visibility.manage", "pinoria.tv.visibility.list"];
@@ -35,7 +36,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(185); // PAP-2041: supplemental dressing read, no mounted UI.
+    expect(catalog).toHaveLength(192); // PAP-2133 adds 3 draft-only authorization keys; UI consumer not yet verified.
     for (const key of ["staff.registration.view","staff.registration.review","student.custom_attribute.manage","identity.parent_custom_attribute.manage"]) {
       expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:null});
     }
@@ -51,8 +52,22 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     // Keep UI applicability null until PAP-1847 consumer evidence is verified.
     // PAP-1844: Core intake is implemented, but the BO Team consumer has not shipped;
     // preserve null until verified runtime source/consumer evidence is available.
-    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "student.custom_attribute.manage", "student.intake.create_center"]);
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "student.custom_attribute.manage", "student.intake.create_center", "piner.post.view", "piner.post.create", "piner.post.edit"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
+  });
+
+  it("PAP-2104/PAP-2092 separate private HO and scoped BO permissions without changing TOS",()=>{
+    const catalog=projectPermissionCatalog(PERMISSION_REGISTRY);
+    for(const key of ["pinoria.wish.config.view","pinoria.wish.config.manage"])expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["GLOBAL"],applicablePlatforms:["HO"]});
+    for(const key of ["pinoria.wish_event.view","pinoria.wish_event.invalidate"])expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER"],applicablePlatforms:["BO"]});
+    for(const key of ["pinoria.wish.view","pinoria.wish.draw"])expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"TOS",allowedScopes:["GLOBAL","CENTER"],applicablePlatforms:["TOS"]});
+  });
+  it("PAP-2133 registers only BO Post Draft actions, without speculative UI classification", () => {
+    const catalog=projectPermissionCatalog(PERMISSION_REGISTRY);
+    for (const key of ["piner.post.view","piner.post.create","piner.post.edit"]) {
+      expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER"],applicablePlatforms:null});
+    }
+    expect(catalog.filter(p=>p.key.startsWith("piner.post.")).map(p=>p.key)).toEqual(["piner.post.view","piner.post.create","piner.post.edit"]);
   });
 
   it("only classifies verified canonical permission keys with no duplicates", () => {
@@ -94,7 +109,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     });
     const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
     expect(classifiedNone?.applicablePlatforms).toEqual([]);
-    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "student.custom_attribute.manage", "student.intake.create_center"]);
+    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "student.custom_attribute.manage", "student.intake.create_center", "piner.post.view", "piner.post.create", "piner.post.edit"]);
     expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],

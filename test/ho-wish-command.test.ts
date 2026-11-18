@@ -17,3 +17,10 @@ it("rejects untrusted identity, rarity overrides, legacy currency, missing field
  expect(()=>decodeHoWishCommand("policies",{actorId:id})).toThrow();
  expect(()=>decodeHoWishCommand("publishBanner",{bannerId:id,draftVersion:0,expectedPointerVersion:0})).toThrow();
 });
+
+it("accepts only exact versioned public reveal references or explicit null",()=>{
+ const media={"3":"https://assets.pinohouse.art/qa/wish-3.webm","4":null,"5":"https://assets.pinohouse.art/qa/wish-5.mp4"};
+ const body={...policy,definition:{...policy.definition,media}};
+ expect(decodeHoWishCommand("savePolicy",body)).toEqual({action:"savePolicy",input:body});
+ for(const bad of [{...media,"3":"https://other.example/wish.webm"},{...media,"3":"http://assets.pinohouse.art/qa/wish.webm"},{...media,"3":"https://assets.pinohouse.art/qa/wish.webm?x=1"},{...media,"3":"https://assets.pinohouse.art/qa/wish.svg"},{...media,"3":"https://assets.pinohouse.art/qa/../wish.webm"},{...media,"6":null},{"3":null,"4":null}])expect(()=>decodeHoWishCommand("savePolicy",{...policy,definition:{...policy.definition,media:bad}})).toThrow();
+});

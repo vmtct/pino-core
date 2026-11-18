@@ -8,9 +8,10 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import { observedAll, observedFirst, PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { DailyPayrollService, type DailyPayrollRow } from "./daily-payroll-service";
 import { PayrollPeriodService } from "./payroll-period-service";
-import { PayrollAdjustmentService, type PayrollAdjustment } from "./payroll-adjustment-service";
+import { readBoAdjustmentLedger, type PayrollAdjustment } from "./payroll-adjustment-ledger";
 import { isCalendarDate } from "../domain/payroll-period";
 
 type StaffId = CanonicalId<"staff_member">;
@@ -72,41 +73,48 @@ export class PayrollSettlementService {
     private readonly access:AccessGuard,private readonly clock:()=>Date=()=>new Date()){}
 
   async preview(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
-    periodId:PeriodId,staffId:StaffId):Promise<SettlementPreview>{
+    periodId:PeriodId,staffId:StaffId,readSet?:PayrollSourceReadSet):Promise<SettlementPreview>{
+    return this.projectPreview(context,principal,centerId,periodId,staffId,readSet);
+  }
+  async validateAdjustmentProjection(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
+    periodId:PeriodId,staffId:StaffId,delta:number,readSet:PayrollSourceReadSet,expectedFingerprint?:string):Promise<void>{
+    await this.authorize(principal,centerId,"finalize");
+    if(!Number.isSafeInteger(delta)||delta===0||Math.abs(delta)>MAX_AMOUNT)invalid();
+    const preview=await this.projectPreview(context,principal,centerId,periodId,staffId,readSet,delta);
+    if(expectedFingerprint!==undefined&&(!hashPattern.test(expectedFingerprint)||preview.sourceFingerprint!==expectedFingerprint))
+      conflict("PAYROLL_ADJUSTMENT_SOURCE_CHANGED");
+  }
+  private async projectPreview(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,
+    periodId:PeriodId,staffId:StaffId,readSet?:PayrollSourceReadSet,adjustmentDelta?:number):Promise<SettlementPreview>{
     await this.authorize(principal,centerId,"read");
-    const period=await new PayrollPeriodService(this.db,this.access,this.clock).get(principal,centerId,periodId);
+    const period=await new PayrollPeriodService(this.db,this.access,this.clock,readSet).get(principal,centerId,periodId);
     if(period.status!=="ACTIVE") conflict("PAYROLL_SETTLEMENT_PERIOD_INACTIVE");
     const span=Math.floor((Date.parse(period.endDate+"T00:00:00Z")-Date.parse(period.startDate+"T00:00:00Z"))/86400000)+1;
     if(span<1||span>366) conflict("PAYROLL_SETTLEMENT_PERIOD_TOO_LARGE");
-    const result=await this.db.prepare(
-      "SELECT id staff_member_id FROM workforce_staff_members WHERE id=?")
-      .bind(staffId).first<{staff_member_id:string}>();
+    const result=await observedFirst<{staff_member_id:string}>(this.db,readSet,{sql:"SELECT id staff_member_id FROM workforce_staff_members WHERE id=?",columns:["staff_member_id"]},[staffId]);
     if(!result)notFound();
-    const sources=await this.db.prepare(
+    const sources=await observedAll<{work_date:string}>(this.db,readSet,{sql:
       "SELECT work_date FROM ("+
       "SELECT work_date FROM workforce_shift_assignments WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT work_date FROM workforce_timekeeping_sessions WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
       " UNION SELECT work_date FROM payroll_daily_override_events WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
-      ") ORDER BY work_date ASC"
-    ).bind(centerId,staffId,period.startDate,period.endDate,
+      ") ORDER BY work_date ASC",columns:["work_date"]},[centerId,staffId,period.startDate,period.endDate,
       centerId,staffId,period.startDate,period.endDate,
-      centerId,staffId,period.startDate,period.endDate).all<{work_date:string}>();
-    const adjustmentLedger=await new PayrollAdjustmentService(this.db,this.access,this.clock)
-      .list(principal,centerId,periodId,staffId);
+      centerId,staffId,period.startDate,period.endDate]);
+    const adjustmentLedger=await readBoAdjustmentLedger(this.db,this.access,principal,centerId,periodId,staffId,readSet);
     // PAP-803 decisions are immutable and distinct from base daily payroll.
     // Include rejected decisions in the fingerprint, but not payable totals.
-    const decisions=await this.db.prepare(
-      "SELECT id,request_id,work_date,decision,approved_start_at,approved_end_at,"+
-      "approved_minutes,hourly_rate_minor,rate_entry_id,rate_version,amount_minor,"+
-      "source_fingerprint,reviewed_at FROM payroll_extra_time_decisions"+
-      " WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
-      " ORDER BY work_date,id"
-    ).bind(centerId,staffId,period.startDate,period.endDate).all<{
+    const decisions=await observedAll<{
       id:string;request_id:string;work_date:string;decision:"APPROVED"|"REJECTED";
       approved_start_at:string|null;approved_end_at:string|null;approved_minutes:number|null;
       hourly_rate_minor:number|null;rate_entry_id:string|null;rate_version:number|null;
       amount_minor:number|null;source_fingerprint:string|null;reviewed_at:string;
-    }>();
+    }>(this.db,readSet,{sql:
+      "SELECT id,request_id,work_date,decision,approved_start_at,approved_end_at,"+
+      "approved_minutes,hourly_rate_minor,rate_entry_id,rate_version,amount_minor,"+
+      "source_fingerprint,reviewed_at FROM payroll_extra_time_decisions"+
+      " WHERE center_id=? AND staff_member_id=? AND work_date BETWEEN ? AND ?"+
+      " ORDER BY work_date,id",columns:["id","request_id","work_date","decision","approved_start_at","approved_end_at","approved_minutes","hourly_rate_minor","rate_entry_id","rate_version","amount_minor","source_fingerprint","reviewed_at"]},[centerId,staffId,period.startDate,period.endDate]);
     const extraTimeDecisions:ApprovedExtraTimeSnapshot[]=decisions.results.map(d=>({
       id:d.id,requestId:d.request_id,workDate:d.work_date,decision:d.decision,
       approvedStartAt:d.approved_start_at,approvedEndAt:d.approved_end_at,
@@ -122,13 +130,15 @@ export class PayrollSettlementService {
       if(!Number.isSafeInteger(extraTimeMinor)||extraTimeMinor>MAX_AMOUNT)
         conflict("PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW");
     }
-    if(!sources.results.length&&!adjustmentLedger.adjustments.length&&!extraTimeDecisions.length)
+    if(adjustmentDelta===undefined&&!sources.results.length&&!adjustmentLedger.adjustments.length&&!extraTimeDecisions.length)
       conflict("PAYROLL_SETTLEMENT_NO_SOURCE");
-    const daily=new DailyPayrollService(this.db,this.access,this.clock);
+    const daily=new DailyPayrollService(this.db,this.access,this.clock,readSet);
     const days:SettlementDay[]=[],warnings:string[]=[];
     let total=0;
-    for(const item of sources.results){
-      const entry=await daily.get(context,principal,centerId,staffId,item.work_date);
+    // Candidate observed preview only; legacy/default transport remains unchanged.
+    const rangeRows=readSet&&sources.results.length?await daily.getSettlementRange(context,principal,centerId,staffId,period.startDate,period.endDate,sources.results.map(x=>x.work_date)):null;
+    for(const [index,item] of sources.results.entries()){
+      const entry=rangeRows?rangeRows[index]!:await daily.get(context,principal,centerId,staffId,item.work_date);
       const amount=entry.effective.amountMinor;
       if(entry.effective.status!=="READY"||amount===null||!Number.isSafeInteger(amount)||amount<0){
         warnings.push("DAY_UNRESOLVED:"+item.work_date+":"+entry.effective.status);
@@ -145,19 +155,18 @@ export class PayrollSettlementService {
     // Only undecided PAP-802 requests remain pending after PAP-803 approval/rejection.
     // Fingerprint unresolved requests for preview; they cannot be acknowledged into a settlement. Decided
     // intervals are already captured in the immutable decision ledger above.
-    const pending=await this.db.prepare(
+    const pending=await observedAll<{work_date:string;pending_count:number}>(this.db,readSet,{sql:
       "SELECT work_date,count(*) pending_count FROM payroll_extra_time_requests"+
       " WHERE center_id=? AND staff_member_id=? AND status='PENDING'"+
       " AND work_date BETWEEN ? AND ? AND NOT EXISTS ("+
       " SELECT 1 FROM payroll_extra_time_decisions d WHERE d.request_id=payroll_extra_time_requests.id)"+
-      " GROUP BY work_date ORDER BY work_date"
-    ).bind(centerId,staffId,period.startDate,period.endDate)
-      .all<{work_date:string;pending_count:number}>();
+      " GROUP BY work_date ORDER BY work_date",columns:["work_date","pending_count"]},[centerId,staffId,period.startDate,period.endDate]);
     for(const request of pending.results)
       warnings.push("EXTRA_TIME_PENDING:"+request.work_date+":"+request.pending_count);
     const amountMinor=total+adjustmentLedger.totalMinor+extraTimeMinor;
-    if(!Number.isSafeInteger(amountMinor)||amountMinor<0||amountMinor>MAX_AMOUNT)
-      conflict("PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW");
+    const projected=amountMinor+(adjustmentDelta??0);
+    if(!Number.isSafeInteger(amountMinor)||!Number.isSafeInteger(projected)||projected<0||projected>MAX_AMOUNT)
+      conflict(adjustmentDelta===undefined?"PAYROLL_SETTLEMENT_AMOUNT_OVERFLOW":"PAYROLL_ADJUSTMENT_PROJECTED_TOTAL_INVALID");
     const core={centerId,periodId,periodVersion:period.version,periodStartDate:period.startDate,
       periodEndDate:period.endDate,staffMemberId:staffId,days,
       adjustments:adjustmentLedger.adjustments,adjustmentsMinor:adjustmentLedger.totalMinor,
@@ -185,7 +194,9 @@ export class PayrollSettlementService {
     }
     const current=await this.findByStaff(centerId,periodId,staffId);
     if(current)conflict("PAYROLL_SETTLEMENT_ALREADY_FINALIZED");
-    const preview=await this.preview(context,principal,centerId,periodId,staffId);
+    // Capture the exact source rows used to compute the confirmed snapshot.
+    const readSet=new PayrollSourceReadSet();
+    const preview=await this.preview(context,principal,centerId,periodId,staffId,readSet);
     if(preview.warnings.some(w=>w.startsWith("EXTRA_TIME_PENDING:")))
       conflict("PAYROLL_SETTLEMENT_EXTRA_TIME_PENDING");
     if(preview.sourceFingerprint!==expectedFingerprint)conflict("PAYROLL_SETTLEMENT_SOURCE_CHANGED");
@@ -198,6 +209,8 @@ export class PayrollSettlementService {
       {type:"user",id:principal.userId},now);
     try {
       await new D1AtomicWriter(this.db).commit([
+        // Revalidate every captured source in the same atomic batch, before any settlement write.
+        ...readSet.assertions(this.db),
         this.db.prepare("INSERT INTO payroll_staff_settlements("+
           "id,period_id,center_id,staff_member_id,period_version,period_start_date,period_end_date,"+
           "snapshot_json,amount_minor,source_fingerprint,acknowledged_warnings_json,"+
@@ -222,6 +235,9 @@ export class PayrollSettlementService {
       if(after&&after.period_id===periodId&&after.staff_member_id===staffId&&
          after.source_fingerprint===expectedFingerprint&&
          after.acknowledged_warnings_json===JSON.stringify(agreed))return project(after);
+      // The source assertions deliberately fail closed on a mismatched multiset.
+      // Malformed source JSON is also a conflict, never permission to retry a stale snapshot.
+      if(/malformed JSON/i.test(String(cause)))conflict("PAYROLL_SETTLEMENT_SOURCE_CHANGED");
       writeFailure(cause);
     }
     return this.get(principal,centerId,id);

@@ -141,6 +141,11 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.tv.dressing.view", "pinoria", "View Dressing Avatar suggestions", "Read up to three unowned published renderable Items for the current learner Visit on an authorized logical TV Center.", "read", "TOS", CENTER_ONLY),
   permission("pinoria.tv.config.publish", "pinoria", "Publish Pinoria TV configuration", "Publish or revert validated TV configuration by optimistic revision in authorized scope.", "mutation", "BO", CENTER_SCOPES),
   permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
+  // PAP-2104/PAP-2092 — Founder-scoped F3 admission. HO uses the private BO transport convention, never a public BO route.
+  permission("pinoria.wish.config.view", "pinoria", "View PLS Wish configuration", "Private Founder HO read of global versioned Wish policy and banner configuration.", "read", "BO", GLOBAL_ONLY),
+  permission("pinoria.wish.config.manage", "pinoria", "Manage PLS Wish configuration", "Private Founder HO draft, publish and retire of versioned Wish policy and banner configuration with CAS and audit.", "mutation", "BO", GLOBAL_ONLY),
+  permission("pinoria.wish_event.view", "pinoria", "View PLS Wish events", "Read immutable PLS Wish events only within authorized selected Center and learner scope.", "read", "BO", CENTER_SCOPES),
+  permission("pinoria.wish_event.invalidate", "pinoria", "Invalidate PLS Wish event", "Append a safe audited PLS refund and attributable grant reversal within authorized selected Center; no hard delete.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.wish.view", "pinoria", "View Pinoria Wish", "View active Wish banners, learner Wish state, Energy Seed availability, and bounded Wish history within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.wish.draw", "pinoria", "Draw Pinoria Wish", "Commit an earned-currency Pinoria Wish draw for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.shop.view", "pinoria", "View Pinoria Shop offers", "View active earned-PLS shop offers for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),
@@ -213,6 +218,10 @@ export const PERMISSION_REGISTRY = [
   permission("open_studio.walkin_pass.consume", "open_studio", "Consume Open Studio walk-in Pass", "Verify holder and atomically consume an assigned Pass within the authorized Center, independent of Workforce attendance.", "mutation", "TOS", CENTER_ONLY),
   permission("open_studio.walkin_pass.manage", "open_studio", "Manage manually issued Open Studio Passes", "Create bounded batches and manage Center-scoped Pass inventory, assignment and revocation; does not authorize TOS consumption.", "mutation", "BOTH", CENTER_SCOPES),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),
+  // PAP-2133 / PAP-1854 #38012: BO private Student Draft only. No default role grants, Media or Publish.
+  permission("piner.post.view", "piner", "View private Student post drafts", "Read draft posts in the authorized current selected Center. Global authority must be the canonical Founder.", "read", "BO", CENTER_SCOPES),
+  permission("piner.post.create", "piner", "Create private Student post drafts", "Create a draft for an active affiliated Student in the authorized current selected Center, fixed publisher and atomic audit.", "mutation", "BO", CENTER_SCOPES),
+  permission("piner.post.edit", "piner", "Edit private Student post caption", "Edit caption only with selected Center authorization, CAS and atomic audit. No media, publish or delete.", "mutation", "BO", CENTER_SCOPES),
   permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
 

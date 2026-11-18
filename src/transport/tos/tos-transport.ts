@@ -1,3 +1,4 @@
+import {dispatchTosPlsWishRuntime} from "./pls-wish-runtime";
 import {createRequestContext} from "../../app/request-context";
 import {AccessService} from "../../modules/access-control/application/access-service";
 import {preflightAccessRuntime} from "../../modules/access-control/application/access-runtime-preflight";
@@ -82,6 +83,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
     if(tvVisibility)return{status:tvVisibility.status,body:tvVisibility.body,requestId:context.requestId};
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const plsWish=await dispatchTosPlsWishRuntime(env,operatorContext,access,principal,proof,request);
+    if(plsWish)return{status:plsWish.status,body:plsWish.body,requestId:context.requestId};
     const pathDiary=await dispatchTosPathDiaryTransport(env,operatorContext,access,principal,request);
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
     if(support && request.path.includes("open-studio/walkin/"))

@@ -79,13 +79,24 @@ export class BoExtraTimeReviewService {
     return {data,total,nextOffset:offset+limit<total?offset+limit:null};
   }
 
+  /** PAP-1955: advisory read eligibility only. No new permission or command authority. */
   async get(context:RequestContext,principal:AccessPrincipal,centerId:CenterId,requestId:string)
-  :Promise<BoExtraTimeReadRow>{
+  :Promise<BoExtraTimeReadRow & {reviewEligibility:{centerId:CenterId;requestId:string;canReview:boolean}}>{
     await this.authorize(principal,centerId,false);
     const row=await this.rawRow(centerId,requestId);
     if(!row)notFound();
     await this.auditRead(context,principal,centerId,1);
-    return (await this.enrichBoRead([row]))[0]!;
+    let canReview=false;
+    if(row.status==="PENDING"&&!row.decision){
+      try{
+        await this.authorize(principal,centerId,true);
+        canReview=!await this.isDayLocked(centerId,row.staff_member_id,row.work_date);
+      }catch(error){
+        if(!(error instanceof DomainError)||error.httpStatus!==403)throw error;
+      }
+    }
+    return {...(await this.enrichBoRead([row]))[0]!,
+      reviewEligibility:{centerId,requestId:row.id,canReview}};
   }
 
   private async enrichBoRead(rows:readonly (RequestRow&DecisionJoined)[]):Promise<BoExtraTimeReadRow[]>{
@@ -128,9 +139,7 @@ export class BoExtraTimeReviewService {
     const previous=await this.db.prepare("SELECT 1 exists_flag FROM payroll_extra_time_decisions WHERE request_id=?")
       .bind(request.id).first();
     if(previous)conflict("PAYROLL_EXTRA_REQUEST_ALREADY_REVIEWED");
-    const locked=await this.db.prepare("SELECT 1 locked FROM payroll_daily_edit_locks "+
-      "WHERE center_id=? AND staff_member_id=? AND work_date=?")
-      .bind(input.centerId,request.staff_member_id,request.work_date).first();
+    const locked=await this.isDayLocked(input.centerId,request.staff_member_id,request.work_date);
     if(locked)conflict("PAYROLL_EXTRA_FINALIZED_LOCK");
 
     let approvedMinutes:number|null=null,amountMinor:number|null=null;
@@ -204,6 +213,10 @@ export class BoExtraTimeReviewService {
       "d.source_fingerprint,d.reason decision_reason,d.reviewed_by_user_id,d.reviewed_at "+
       "FROM payroll_extra_time_requests r LEFT JOIN payroll_extra_time_decisions d ON d.request_id=r.id "+
       "WHERE r.id=? AND r.center_id=?").bind(requestId,centerId).first<RequestRow & DecisionJoined>();
+  }
+  private async isDayLocked(centerId:CenterId,staffId:string,workDate:string):Promise<boolean>{
+    return Boolean(await this.db.prepare("SELECT 1 locked FROM payroll_daily_edit_locks "+
+      "WHERE center_id=? AND staff_member_id=? AND work_date=?").bind(centerId,staffId,workDate).first());
   }
   private async authorize(principal:AccessPrincipal,centerId:CenterId,write:boolean){
     await this.access.authorizeSurface(principal,"BO",{centerId});
