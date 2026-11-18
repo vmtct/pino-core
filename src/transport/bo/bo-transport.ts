@@ -1,3 +1,4 @@
+import {dispatchBoPlsWishEvent} from "./pls-wish-event-transport";
 import { dispatchPinoriaSelfSetTransport } from "./pinoria-self-set-transport";
 import { createRequestContext } from "../../app/request-context";
 import { PublicBoViewsService } from "../../modules/bo-shared-views/application/public-view-service";
@@ -202,6 +203,8 @@ async function executeBoWithPrincipal(
       else throw new DomainError({code:ErrorCode.NotFound,message:"Shared View operation not found",category:"not_found",httpStatus:404});
       return {status,body:{data},requestId:context.requestId};
     }
+    const plsWishEvent=await dispatchBoPlsWishEvent(env,actorContext,access,principal,request);
+    if(plsWishEvent)return{status:plsWishEvent.status,body:plsWishEvent.body,requestId:context.requestId};
     const afterschoolPin = await dispatchAfterschoolPinIssueTransport(env,actorContext,access,principal,request);
     if (afterschoolPin) return { status: afterschoolPin.status, body: afterschoolPin.body, requestId: context.requestId };
     const subscriptionSpecialty=await dispatchSubscriptionSpecialtyGrantTransport(env,actorContext,access,principal,request);

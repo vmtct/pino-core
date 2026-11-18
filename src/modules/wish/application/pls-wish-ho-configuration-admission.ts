@@ -11,20 +11,22 @@ import type { PlsWishBannerConfigurationRepository } from "./pls-wish-banner-con
 type Policy=PlsWishPolicyConfigurationRepository;
 type Banner=PlsWishBannerConfigurationRepository;
 export class PlsWishHoConfigurationAdmission {
- constructor(private readonly access:Pick<AccessService,"authorizeFounderHo">,private readonly read:PlsWishConfigurationReadRepository,private readonly policy:Policy,private readonly banner:Banner){}
- private async admit(context:RequestContext,principal:AccessPrincipal){
+ constructor(private readonly access:Pick<AccessService,"authorizeFounderHo"|"authorize">,private readonly read:PlsWishConfigurationReadRepository,private readonly policy:Policy,private readonly banner:Banner){}
+ private async admit(context:RequestContext,principal:AccessPrincipal,manage=false){
   const actor=context.actor;
-  if(context.environment==="production"||actor?.actorType!=="user"||actor.actorId!==principal.userId||actor.support||principal.externalProvider==="support"||principal.externalProvider==="staff_pin"){
+  if(context.environment==="production"||actor?.actorType!=="user"||actor.actorId!==principal.userId||actor.support||principal.externalProvider!=="local_password"){
    throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Wish HO requires verified Founder",category:"forbidden",httpStatus:403});
   }
   await this.access.authorizeFounderHo(principal);
+  await this.access.authorize(principal,"pinoria.wish.config.view",{});
+  if(manage)await this.access.authorize(principal,"pinoria.wish.config.manage",{});
  }
  async policies(c:RequestContext,p:AccessPrincipal){await this.admit(c,p);return this.read.policies();}
  async banners(c:RequestContext,p:AccessPrincipal){await this.admit(c,p);return this.read.banners();}
- async savePolicy(c:RequestContext,p:AccessPrincipal,input:Parameters<Policy["saveDraft"]>[1]){await this.admit(c,p);return this.policy.saveDraft(c,input);}
- async publishPolicy(c:RequestContext,p:AccessPrincipal,input:Parameters<Policy["publish"]>[1]){await this.admit(c,p);return this.policy.publish(c,input);}
- async retirePolicy(c:RequestContext,p:AccessPrincipal,input:Parameters<Policy["retire"]>[1]){await this.admit(c,p);return this.policy.retire(c,input);}
- async saveBanner(c:RequestContext,p:AccessPrincipal,input:Parameters<Banner["saveDraft"]>[1]){await this.admit(c,p);return this.banner.saveDraft(c,input);}
- async publishBanner(c:RequestContext,p:AccessPrincipal,input:Parameters<Banner["publish"]>[1]){await this.admit(c,p);return this.banner.publish(c,input);}
- async retireBanner(c:RequestContext,p:AccessPrincipal,input:Parameters<Banner["retire"]>[1]){await this.admit(c,p);return this.banner.retire(c,input);}
+ async savePolicy(c:RequestContext,p:AccessPrincipal,input:Parameters<Policy["saveDraft"]>[1]){await this.admit(c,p,true);return this.policy.saveDraft(c,input);}
+ async publishPolicy(c:RequestContext,p:AccessPrincipal,input:Parameters<Policy["publish"]>[1]){await this.admit(c,p,true);return this.policy.publish(c,input);}
+ async retirePolicy(c:RequestContext,p:AccessPrincipal,input:Parameters<Policy["retire"]>[1]){await this.admit(c,p,true);return this.policy.retire(c,input);}
+ async saveBanner(c:RequestContext,p:AccessPrincipal,input:Parameters<Banner["saveDraft"]>[1]){await this.admit(c,p,true);return this.banner.saveDraft(c,input);}
+ async publishBanner(c:RequestContext,p:AccessPrincipal,input:Parameters<Banner["publish"]>[1]){await this.admit(c,p,true);return this.banner.publish(c,input);}
+ async retireBanner(c:RequestContext,p:AccessPrincipal,input:Parameters<Banner["retire"]>[1]){await this.admit(c,p,true);return this.banner.retire(c,input);}
 }
