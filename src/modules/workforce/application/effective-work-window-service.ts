@@ -1,3 +1,4 @@
+import { observedAll, observedFirst, type PayrollSourceReadSet } from "./payroll-adjustment-source-read-set";
 import { parseShiftCoverageSource, type ShiftAssignmentId, type ShiftCoverageMode, type ShiftTimeBasis } from "../domain/shift-operations";
 
 export interface EffectiveWorkWindow {
@@ -15,43 +16,47 @@ export interface EffectiveWorkProjection {
   reconciliationRequired: boolean;
 }
 
-interface AssignmentTimingRow {
+export interface AssignmentTimingRow {
   id:string; work_date:string; shift_template_id:string; time_basis:ShiftTimeBasis; coverage_mode:ShiftCoverageMode;
   effective_start_local:string|null; effective_end_local:string|null; coverage_source_json:string|null;
   start_local_time:string; end_local_time:string;
 }
-interface SessionTimingRow { id:string; scheduled_starts_local:string; scheduled_ends_local:string; status:string }
+export interface SessionTimingRow { id:string; scheduled_starts_local:string; scheduled_ends_local:string; status:string }
 
 export class WorkforceEffectiveWorkWindowService {
-  constructor(private readonly db:D1Database) {}
+  constructor(private readonly db:D1Database,private readonly readSet?:PayrollSourceReadSet) {}
 
   async resolve(assignmentId:ShiftAssignmentId):Promise<EffectiveWorkProjection>{
-    const assignment=await this.db.prepare(`SELECT a.id,a.work_date,a.shift_template_id,a.time_basis,a.coverage_mode,a.effective_start_local,a.effective_end_local,a.coverage_source_json,t.start_local_time,t.end_local_time
-      FROM workforce_shift_assignments a JOIN workforce_shift_templates t ON t.id=a.shift_template_id WHERE a.id=?`)
-      .bind(assignmentId).first<AssignmentTimingRow>();
+    const assignment=await observedFirst<AssignmentTimingRow>(this.db,this.readSet,{sql:`SELECT a.id,a.work_date,a.shift_template_id,a.time_basis,a.coverage_mode,a.effective_start_local,a.effective_end_local,a.coverage_source_json,t.start_local_time,t.end_local_time
+      FROM workforce_shift_assignments a JOIN workforce_shift_templates t ON t.id=a.shift_template_id WHERE a.id=?`,columns:["id","work_date","shift_template_id","time_basis","coverage_mode","effective_start_local","effective_end_local","coverage_source_json","start_local_time","end_local_time"]},[assignmentId]);
     if(!assignment)throw new Error("ShiftAssignment not found");
-    if(assignment.effective_start_local&&assignment.effective_end_local){
-      const source=coverageSourceIds(assignment.coverage_source_json);
-      return{assignmentId,timeBasis:assignment.time_basis,coverageMode:assignment.coverage_mode,windows:[{
-        startsLocal:assignment.effective_start_local,endsLocal:assignment.effective_end_local,
-        sourceType:assignment.coverage_mode==="CUSTOM_RANGE"?"CUSTOM_RANGE":assignment.coverage_mode==="CLASSROOM_TIME"?"SESSION":"SHIFT_TEMPLATE",
-        sourceIds:source.length?source:[assignment.shift_template_id],
-      }],reconciliationRequired:false};
-    }
-    if(assignment.time_basis==="SHIFT_TEMPLATE"){
-      return{assignmentId,timeBasis:assignment.time_basis,coverageMode:assignment.coverage_mode??"FULL_SHIFT",windows:[{
-        startsLocal:`${assignment.work_date}T${assignment.start_local_time}:00`,
-        endsLocal:`${assignment.work_date}T${assignment.end_local_time}:00`,
-        sourceType:"SHIFT_TEMPLATE",sourceIds:[assignment.shift_template_id],
-      }],reconciliationRequired:false};
-    }
-    const sessions=(await this.db.prepare(`SELECT s.id,s.scheduled_starts_local,s.scheduled_ends_local,s.status
+    if((assignment.effective_start_local&&assignment.effective_end_local)||assignment.time_basis==="SHIFT_TEMPLATE")return projectEffectiveWorkWindow(assignmentId,assignment,[]);
+    const sessions=(await observedAll<SessionTimingRow>(this.db,this.readSet,{sql:`SELECT s.id,s.scheduled_starts_local,s.scheduled_ends_local,s.status
       FROM workforce_shift_role_assignments r JOIN sessions s ON s.id=r.target_id
       WHERE r.shift_assignment_id=? AND r.status='ACTIVE' AND r.role_type='TEACHER'
-      ORDER BY s.scheduled_starts_local,s.scheduled_ends_local,s.id`).bind(assignmentId).all<SessionTimingRow>()).results;
-    const projection=projectTeachingSessionWindows(sessions);
-    return{assignmentId,timeBasis:assignment.time_basis,coverageMode:assignment.coverage_mode??"CLASSROOM_TIME",...projection};
+      ORDER BY s.scheduled_starts_local,s.scheduled_ends_local,s.id`,columns:["id","scheduled_starts_local","scheduled_ends_local","status"]},[assignmentId])).results;
+    return projectEffectiveWorkWindow(assignmentId,assignment,sessions);
   }
+}
+
+/** Shared deterministic window projection for single-day and range reads. */
+export function projectEffectiveWorkWindow(assignmentId:ShiftAssignmentId,assignment:AssignmentTimingRow,sessions:readonly SessionTimingRow[]):EffectiveWorkProjection{
+  if(assignment.effective_start_local&&assignment.effective_end_local){
+    const source=coverageSourceIds(assignment.coverage_source_json);
+    return{assignmentId,timeBasis:assignment.time_basis,coverageMode:assignment.coverage_mode,windows:[{
+      startsLocal:assignment.effective_start_local,endsLocal:assignment.effective_end_local,
+      sourceType:assignment.coverage_mode==="CUSTOM_RANGE"?"CUSTOM_RANGE":assignment.coverage_mode==="CLASSROOM_TIME"?"SESSION":"SHIFT_TEMPLATE",
+      sourceIds:source.length?source:[assignment.shift_template_id],
+    }],reconciliationRequired:false};
+  }
+  if(assignment.time_basis==="SHIFT_TEMPLATE"){
+    return{assignmentId,timeBasis:assignment.time_basis,coverageMode:assignment.coverage_mode??"FULL_SHIFT",windows:[{
+      startsLocal:`${assignment.work_date}T${assignment.start_local_time}:00`,
+      endsLocal:`${assignment.work_date}T${assignment.end_local_time}:00`,
+      sourceType:"SHIFT_TEMPLATE",sourceIds:[assignment.shift_template_id],
+    }],reconciliationRequired:false};
+  }
+  return{assignmentId,timeBasis:assignment.time_basis,coverageMode:assignment.coverage_mode??"CLASSROOM_TIME",...projectTeachingSessionWindows(sessions)};
 }
 
 export function projectTeachingSessionWindows(
