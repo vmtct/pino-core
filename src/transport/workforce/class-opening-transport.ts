@@ -3,6 +3,7 @@ import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {StaffCenterAssignmentReader} from "../../modules/access-control/application/staff-center-assignment";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
 import {resolvePayrollVerifiedNames} from "../../modules/workforce/application/payroll-verified-name";
+import {openingReviewAccountRecorded} from "../../modules/delivery/application/opening-review-attribution";
 import {OccurrenceResolver} from "../../modules/delivery/application/occurrence-resolver";
 import {ClassFirstOpeningStore} from "../../modules/delivery/application/class-first-opening-store";
 import {ClassFirstOpeningCommand} from "../../modules/delivery/application/class-first-opening-command";
@@ -79,7 +80,7 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     const names=await resolvePayrollVerifiedNames(env.DB,[...new Set(history.flatMap(e=>e.actor_staff_id?[e.actor_staff_id]:[]).concat(receipt?[receipt.openedByStaffId]:[]))],[]);
     return {centerId,runningClassId,localDate,state:receipt?"OPENED":"NOT_OPENED",receipt,
       openedByLegalFullName:receipt?names.staff.get(receipt.openedByStaffId)??null:null,
-      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,
+      history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,...openingReviewAccountRecorded(e),
         occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_ids,note:e.submission_note,verdict:e.verdict,reason:e.reason})),
       canConfirm:!receipt&&await permitted(confirm),canAppend:Boolean(receipt)&&await permitted(append)};
   };
