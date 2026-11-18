@@ -157,6 +157,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   // PAP-2102: exact atomic Wish economy and ownership rebuild after applied World.
   // PAP-2141 / PAP-2133: exact populated-rehearsed private Draft schema after applied 0190.
   // PAP-2142 / PAP-2139 / PAP-8: exact populated D1 rehearsed World GIF/Scene receipt migration.
+  // PAP-2157 / PAP-2146: exact Guest Person/profile and receipt schema after applied 0192.
+  "0193_mytime_guest_profiles.sql": Object.freeze({
+    sha256: "463b2191eeac63ee0b4a0544b0631e85da711c4ed9c257a2e5ed48e7cf990647",
+    previousHead: "0192_pinoria_world_gif_scene_save.sql",
+  }),
   "0192_pinoria_world_gif_scene_save.sql": Object.freeze({
     sha256: "da9987ed9323e5c13ce17e7bde21006a1fa9dafbbe24469f1fee8613ce8f4811",
     previousHead: "0191_piner_private_post_drafts.sql",
@@ -439,6 +444,11 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    if(file==="0193_mytime_guest_profiles.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0192_pinoria_world_gif_scene_save.sql"])).digest("hex") === "da9987ed9323e5c13ce17e7bde21006a1fa9dafbbe24469f1fee8613ce8f4811") continue;
+      fail("requires exact PAP-2157 0193 admission: "+file);
     }
     if(file==="0192_pinoria_world_gif_scene_save.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
