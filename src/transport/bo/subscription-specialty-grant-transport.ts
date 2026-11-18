@@ -28,17 +28,18 @@ export async function dispatchSubscriptionSpecialtyGrantTransport(
 ):Promise<{status:number;body:{data:unknown}}|null>{
  const path=request.path.replace(/^\/+|\/+$/g,'').split('?')[0]!;
  const list=/^subscriptions\/([0-9a-f-]{36})\/specialties$/.exec(path);
+ const detail=/^subscriptions\/([0-9a-f-]{36})\/specialties\/([0-9a-f-]{36})$/.exec(path);
  const create=/^subscriptions\/([0-9a-f-]{36})\/specialty-grants$/.exec(path);
  const completion=/^subscriptions\/([0-9a-f-]{36})\/specialty-grants\/([0-9a-f-]{36})\/completion$/.exec(path);
- if(!list&&!create&&!completion)return null;
+ if(!list&&!detail&&!create&&!completion)return null;
  const method=request.method.toUpperCase();
- if((list&&method!=='GET')||(create&&method!=='POST')||(completion&&method!=='PATCH'))
+ if(((list||detail)&&method!=='GET')||(create&&method!=='POST')||(completion&&method!=='PATCH'))
    invalid('SUBSCRIPTION_SPECIALTY_METHOD_NOT_ALLOWED');
  if(!request.resource?.centerId||!isCanonicalId(request.resource.centerId))
    invalid('SUBSCRIPTION_SPECIALTY_SELECTED_CENTER_REQUIRED');
  if(request.resource.runningClassId)invalid('SUBSCRIPTION_SPECIALTY_RUNNING_CLASS_NOT_APPLICABLE');
  const centerId=parseCanonicalId<'center'>(request.resource.centerId);
- const subscriptionId=list?.[1]??create?.[1]??completion?.[1]??'';
+ const subscriptionId=list?.[1]??detail?.[1]??create?.[1]??completion?.[1]??'';
  if(!isCanonicalId(subscriptionId))invalid('SUBSCRIPTION_SPECIALTY_ID_INVALID');
  const service=new SubscriptionSpecialtyGrantService(env.DB);
  // Avoid even reading a subject belonging to another Center. Historical NULL
@@ -58,6 +59,10 @@ export async function dispatchSubscriptionSpecialtyGrantTransport(
   if(request.body!==undefined&&Object.keys(bodyObject(request.body)).length)
    invalid('SUBSCRIPTION_SPECIALTY_GET_BODY_NOT_ALLOWED');
   if(request.path.includes('?'))invalid('SUBSCRIPTION_SPECIALTY_QUERY_NOT_SUPPORTED');
+  if(detail){
+   if(!isCanonicalId(detail[2]!))invalid('SUBSCRIPTION_SPECIALTY_ID_INVALID');
+   return {status:200,body:{data:await service.readLinkedDetail(subject,detail[2])}};
+  }
   return {status:200,body:{data:await service.read(subject)}};
  }
  const body=bodyObject(request.body);

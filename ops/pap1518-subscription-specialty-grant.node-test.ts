@@ -34,7 +34,8 @@ function fixture(){
   CREATE TABLE learning_specialties_v2(id TEXT PRIMARY KEY,path_program_id TEXT NOT NULL,
      status TEXT NOT NULL,name TEXT NOT NULL,description TEXT,tags_json TEXT NOT NULL DEFAULT '[]',
      version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
-  CREATE TABLE learning_specialty_v2_mission_links(specialty_id TEXT,mission_id TEXT);
+  CREATE TABLE learning_specialty_v2_levels(id TEXT PRIMARY KEY,specialty_id TEXT,sort_order INTEGER,name TEXT);
+  CREATE TABLE learning_specialty_v2_mission_links(specialty_id TEXT,mission_id TEXT,level_id TEXT);
   CREATE TABLE learning_specialty_v2_prerequisites(specialty_id TEXT,prerequisite_specialty_id TEXT,
      PRIMARY KEY(specialty_id,prerequisite_specialty_id));
   CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT NOT NULL,
@@ -163,5 +164,44 @@ void test('PAP-1518 BO transport denies wrong Center/role and keeps Founder real
  } as unknown as AccessService;
  assert.equal((await dispatchSubscriptionSpecialtyGrantTransport(env,context,founderAccess,principal,request))?.status,200);
  assert.equal(x.count('subscription_specialty_grants'),0);
+ x.s.close();
+});
+
+void test('PAP-1496 linked canonical detail is read-only, published and Center/Path-scoped',async()=>{
+ const x=fixture(),env={DB:x.db} as unknown as Env;
+ const principal={userId:parseCanonicalId<'access_user'>(actor),staffMemberId:null,
+  externalProvider:'local_password' as const,externalSubject:'synthetic-only',email:'fixture@example.invalid'};
+ const checked:string[]=[];
+ const access={hasFounderCenterAuthority:()=>Promise.resolve(false),
+  authorizeSurface:()=>{checked.push('BO');return Promise.resolve();},
+  authorize:(_principal:unknown,permission:string)=>{checked.push(permission);return Promise.resolve();}
+ } as unknown as AccessService;
+ const deny={...access,authorize:()=>Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,
+  message:'denied',category:'forbidden',httpStatus:403}))} as unknown as AccessService;
+ const level=id(21),mission=id(22);
+ x.s.prepare('INSERT INTO learning_specialty_v2_levels VALUES(?,?,?,?)').run(level,specB,1,'Level');
+ x.s.prepare('INSERT INTO learning_specialty_v2_mission_links VALUES(?,?,?)').run(specB,mission,level);
+ x.s.prepare('INSERT INTO learning_specialty_v2_prerequisites VALUES(?,?)').run(specB,specA);
+ const req={method:'GET',path:'subscriptions/'+subA+'/specialties/'+specB,resource:{centerId:center}};
+ const call=(request=req,a=access)=>dispatchSubscriptionSpecialtyGrantTransport(env,context,a,principal,request);
+ const status=(n:number)=>(error:unknown)=>error instanceof DomainError&&error.httpStatus===n;
+ const result=await call();
+ assert.equal(result?.status,200);
+ const dto=result?.body.data as {id:string;pathProgramId:string;status:string;prerequisiteIds:string[];levels:unknown[]};
+ assert.equal(dto.id,specB);assert.equal(dto.pathProgramId,path);assert.equal(dto.status,'ACTIVE');
+ assert.deepEqual(dto.prerequisiteIds,[specA]);assert.deepEqual(dto.levels,[{id:level,order:1,name:'Level',missionIds:[mission]}]);
+ assert.deepEqual(checked,['BO','membership.subscription.view']);
+ await assert.rejects(call(req,deny),status(403));
+ await assert.rejects(call({...req,method:'POST'}),status(400));
+ await assert.rejects(call({...req,resource:{centerId:id(99)}}),status(404));
+ await assert.rejects(call({...req,path:'subscriptions/'+subA+'/specialties/'+id(99)}),status(404));
+ x.s.prepare("UPDATE learning_specialties_v2 SET status='DRAFT' WHERE id=?").run(specB);
+ await assert.rejects(call(),status(404));
+ x.s.prepare("UPDATE learning_specialties_v2 SET status='ARCHIVED' WHERE id=?").run(specB);
+ await assert.rejects(call(),status(404));
+ x.s.prepare("UPDATE learning_specialties_v2 SET status='ACTIVE',path_program_id=? WHERE id=?").run(id(99),specB);
+ await assert.rejects(call(),status(404));
+ assert.equal(x.count('subscription_specialty_grants'),0);assert.equal(x.count('audit_events'),0);
+ assert.equal(x.count('command_receipts'),0);
  x.s.close();
 });
