@@ -78,6 +78,43 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     expect((await call(managerA,{method:"GET",path:`subscriptions/${legacyId}/center-detail`,resource:{centerId:centerA}})).status).toBe(404);
   });
 
+  it("PAP-1035: Enrollment read binds immutable owner Center and existing permission",async()=>{
+    const managerA=await user("pap1035-own",["team.bo.access","membership.subscription.view"],"CENTER",centerA);
+    const managerB=await user("pap1035-foreign",["team.bo.access","membership.subscription.view"],"CENTER",centerB);
+    const denied=await user("pap1035-no-view",["team.bo.access"],"CENTER",centerA);
+    const studentId=await seedStudent("PAP1035 Enrollment owner"),pathId=await seedPath("pap1035-owner");
+    const owned=createCanonicalId<"subscription">(),legacy=createCanonicalId<"subscription">();
+    await db.batch([
+      db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,center_id,created_at,updated_at,version) VALUES(?,?,?,'DRAFT','2026-11-10',2,?,?,?,1)").bind(owned,studentId,pathId,centerA,at,at),
+      db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,created_at,updated_at,version) VALUES(?,?,?,'DRAFT','2026-11-10',2,?,?,1)").bind(legacy,studentId,pathId,at,at)
+    ]);
+    for(const action of ["enrollments","placement"]){
+      const req:BoAccessRequest={method:"GET",path:"subscriptions/"+owned+"/"+action,body:action==="placement"?{targetLocalDate:"2026-11-18"}:{}};
+      const own=await call(managerA,req);
+      expect(own.status).toBe(200);
+      if(action==="enrollments")expect(data(own)).toEqual([]);
+      else expect(data(own)).toMatchObject({subscriptionId:owned,placementState:"PENDING_PLACEMENT",effectiveEnrollmentCount:0,weeklySessionCommitment:2});
+      expect((await call(managerB,req)).status).toBe(403);
+      expect((await call(denied,req)).status).toBe(403);
+      expect((await call(managerA,{...req,resource:{centerId:centerB}})).status).toBe(404);
+      expect((await call(managerA,{...req,path:"subscriptions/"+legacy+"/"+action})).status).toBe(404);
+    }
+    const ownClass=await seedClass(centerA,pathId,await seedSpace(centerA,"pap1035-own"),"PAP1035 owned");
+    const foreignClass=await seedClass(centerB,pathId,await seedSpace(centerB,"pap1035-foreign"),"PAP1035 foreign");
+    const ownEnrollment=createCanonicalId<"enrollment">(), foreignEnrollment=createCanonicalId<"enrollment">();
+    const insert=(enrollmentId:string,runningClassId:string)=>db.prepare("INSERT INTO enrollments(id,subscription_id,running_class_id,effective_from_local_date,seat_continuity_key,created_at,updated_at,version) VALUES(?,?,?,'2026-11-18',?,?,?,1)")
+      .bind(enrollmentId,owned,runningClassId,createCanonicalId<"seat_continuity">(),at,at);
+    await insert(ownEnrollment,ownClass).run();
+    const path="subscriptions/"+owned;
+    expect(await call(managerA,{method:"GET",path:path+"/enrollments"})).toMatchObject({status:200,body:{data:[{id:ownEnrollment,runningClassId:ownClass}]}});
+    expect(await call(managerA,{method:"GET",path:path+"/placement",body:{targetLocalDate:"2026-11-18"}})).toMatchObject({status:200,body:{data:{placementState:"PARTIALLY_PLACED",effectiveEnrollmentCount:1}}});
+    expect(await call(managerA,{method:"GET",path:path+"/placement",body:{targetLocalDate:"2026-11-17"}})).toMatchObject({status:200,body:{data:{placementState:"PENDING_PLACEMENT",effectiveEnrollmentCount:0}}});
+    // Local disposable D1 simulates pre-existing historical ownership debt, never patch it.
+    await insert(foreignEnrollment,foreignClass).run();
+    expect((await call(managerA,{method:"GET",path:path+"/enrollments"})).status).toBe(409);
+    expect((await call(managerA,{method:"GET",path:path+"/placement",body:{targetLocalDate:"2026-11-18"}})).status).toBe(409);
+  });
+
   it("PAP-1334 / PAP-1491: owned Directory excludes affiliated legacy-null and other Center subscriptions",async()=>{
     const managerA=await user("pap1334-owner-directory-a",["team.bo.access","student.profile.view","membership.subscription.view"],"CENTER",centerA);
     const managerB=await user("pap1334-owner-directory-b",["team.bo.access","membership.subscription.view"],"CENTER",centerB);

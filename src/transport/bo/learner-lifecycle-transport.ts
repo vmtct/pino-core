@@ -304,10 +304,19 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
       effectiveAvailableUnits:projection.effectiveAvailableUnits});
   }
   const subscriptionMatch=/^subscriptions\/([0-9a-f-]{36})(?:\/(summary|activate|renew|supersede|cancel|neutralize|service-grants|pauses|enrollments|placement|projected-completion|renewal-grace))?$/.exec(path);
-  if(subscriptionMatch){const subscriptionId=id<"subscription">(subscriptionMatch[1]!),subscription=await required(await subscriptions.get(subscriptionId),"Subscription"),action=subscriptionMatch[2]??"";await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
+  if(subscriptionMatch){const subscriptionId=id<"subscription">(subscriptionMatch[1]!),subscription=await required(await subscriptions.get(subscriptionId),"Subscription"),action=subscriptionMatch[2]??"";
+    // PAP-1035: read Enrollment only within the durable Subscription owner.
+    if(method==="GET"&&(action==="enrollments"||action==="placement")){
+      const centerId=subscription.centerId;
+      if(!centerId||(request.resource?.centerId!==undefined&&request.resource.centerId!==centerId))
+        throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
+      await authorize(access,principal,"membership.subscription.view",{centerId,pathId:subscription.pathProgramId});
+      const owner={centerId,pathId:subscription.pathProgramId};
+      return ok(action==="enrollments"?await enrollments.listForOwnedSubscription(subscriptionId,owner):
+        await enrollments.resolveOwnedPlacementState(subscriptionId,string(body.targetLocalDate),owner));
+    }
+    await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
     if(method==="GET"&&(action===""||action==="summary"))return ok(action==="summary"?await subscriptions.summary(subscriptionId,string(body.localDate)):subscription);
-    if(method==="GET"&&action==="enrollments")return ok(await enrollments.listForSubscription(subscriptionId));
-    if(method==="GET"&&action==="placement")return ok(await enrollments.resolvePlacementState(subscriptionId,string(body.targetLocalDate)));
     if(method==="GET"&&action==="projected-completion")return ok(await completion.resolveProjectedCompletion(subscriptionId,string(body.effectiveAt)));
     if(method==="GET"&&action==="renewal-grace")return ok(await overlays.resolveRenewalGrace(subscription.studentProfileId,subscription.pathProgramId,string(body.localDate)));
     if(method==="POST"&&action==="activate")return ok(await subscriptions.activateDraft(context,subscriptionId,{serviceStartsOn:string(body.serviceStartsOn),expectedVersion:integer(body.expectedVersion,1),activatedByUserId:principal.userId}));
