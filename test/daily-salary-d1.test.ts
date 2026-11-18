@@ -5,6 +5,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensureInitialCenter} from "../src/modules/center/application/bootstrap";
 import {D1CenterRepository} from "../src/modules/center/infrastructure/d1/center-repository";
 import {WorkforceDailySalaryResolver} from "../src/modules/workforce/application/daily-salary-resolver";
+import {PayrollSourceReadSet} from "../src/modules/workforce/application/payroll-adjustment-source-read-set";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
@@ -133,4 +134,70 @@ describe("PAP-800 D1 daily salary projection from Workforce sources",()=>{
   expect(await resolver.resolve(orphan,centerId,workDate))
    .toMatchObject({status:"NO_ASSIGNMENT",amountMinor:null});
  });
+ it("PAP-1956 observed calculator uses identical results and rejects changed effective rate",async()=>{
+  const worker=await addStaff("PAP1956 Observed");
+  await rate(worker,"2026-01-01",25_000);
+  const assignment=await shift(worker,workDate,"18:00","19:00");
+  await attendance(worker,assignment,workDate,"18:00","19:00");
+  const readSet=new PayrollSourceReadSet();
+  const observed=await new WorkforceDailySalaryResolver(db,readSet).resolve(worker,centerId,workDate);
+  expect(observed).toEqual(await resolver.resolve(worker,centerId,workDate));
+  expect(observed.amountMinor).toBe(25_000);
+  const fresh=await db.batch(readSet.assertions(db));
+  expect(fresh).toHaveLength(5);
+  for(const result of fresh)expect(result.results).toEqual([{guard_ok:1}]);
+  await rate(worker,"2026-11-01",40_000);
+  await expect(db.batch(readSet.assertions(db))).resolves.toHaveLength(5);
+  await rate(worker,workDate,30_000);
+  await expect(db.batch(readSet.assertions(db))).rejects.toThrow(/malformed JSON/i);
+  expect((await resolver.resolve(worker,centerId,workDate)).amountMinor).toBe(30_000);
+ });
+
+ it("PAP-1956 range salary projection matches canonical sparse days across a 366-day span",async()=>{
+  const worker=await addStaff("PAP1956 Range salary");
+  await rate(worker,"2025-12-01",25_000);
+  await rate(worker,"2026-07-01",30_000);
+  await rate(worker,"2027-02-01",99_000);
+  const dates=["2026-01-01","2026-07-01","2027-01-01"];
+  const first=await shift(worker,dates[0]!,"18:00","19:00");
+  await attendance(worker,first,dates[0]!,"18:00","19:00");
+  const second=await shift(worker,dates[1]!,"18:00","19:00");
+  await attendance(worker,null,dates[2]!,"18:00","19:00");
+  await attendance(worker,second,dates[1]!,"18:00",null);
+  const observed=new PayrollSourceReadSet();
+  const range=await new WorkforceDailySalaryResolver(db,observed).resolveRange(worker,centerId,dates[0]!,dates[2]!,dates);
+  expect(range).toEqual(await Promise.all(dates.map(d=>resolver.resolve(worker,centerId,d))));
+  expect(range.map(d=>d.status)).toEqual(["READY","PENDING_CHECKOUT","NO_ASSIGNMENT"]);
+  expect(range[0]?.amountMinor).toBe(25_000);
+  expect(observed.assertions(db)).toHaveLength(6);
+  for(const result of await db.batch(observed.assertions(db)))expect(result.results).toEqual([{guard_ok:1}]);
+  await rate(worker,"2027-03-01",100_000);
+  await expect(db.batch(observed.assertions(db))).resolves.toHaveLength(6);
+  await rate(worker,"2026-01-01",27_000);
+  await expect(db.batch(observed.assertions(db))).rejects.toThrow(/malformed JSON/i);
+ });
+
+ it("PAP-1956 dense 366-day salary range keeps one bounded source set",async()=>{
+  const worker=await addStaff("PAP1956 Dense range");
+  await rate(worker,"2025-12-01",25_000);
+  await rate(worker,"2026-07-01",30_000);
+  const dates=Array.from({length:366},(_,i)=>new Date(Date.UTC(2026,0,1+i)).toISOString().slice(0,10));
+  // Every date has a valid assignment and completed session; no concurrent OPEN rows.
+  for(const date of dates){
+   const assignment=await shift(worker,date,"18:00","19:00");
+   await attendance(worker,assignment,date,"18:00","19:00");
+  }
+  const started=Date.now(),readSet=new PayrollSourceReadSet();
+  const range=await new WorkforceDailySalaryResolver(db,readSet).resolveRange(worker,centerId,dates[0]!,dates.at(-1)!,dates);
+  expect(range).toHaveLength(366);
+  expect(range.every(r=>r.status==="READY"&&r.paidMinutes===60)).toBe(true);
+  expect(range.every(r=>r.amountMinor===(r.workDate<"2026-07-01"?25_000:30_000))).toBe(true);
+  for(const i of [0,180,181,364,365])expect(range[i]).toEqual(await resolver.resolve(worker,centerId,dates[i]!));
+  const assertions=readSet.assertions(db);
+  expect(assertions).toHaveLength(6);
+  for(const result of await db.batch(assertions))expect(result.results).toEqual([{guard_ok:1}]);
+  console.log("PAP1956_DENSE_RANGE_LOCAL",range.length,"assertions",assertions.length,"elapsed_ms",Date.now()-started);
+  await rate(worker,"2026-10-01",32_000);
+  await expect(db.batch(assertions)).rejects.toThrow(/malformed JSON/i);
+ },120_000);
 });

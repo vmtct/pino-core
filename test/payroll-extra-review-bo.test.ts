@@ -142,6 +142,19 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     expect((await call(reader,"GET",path+"?centerId="+otherCenter+"&startDate="+day+"&endDate="+day)).status).toBe(403);
     expect((await call(reader,"GET",path+"/"+f.request+"?centerId="+otherCenter)).status).toBe(403);
   });
+  it("PAP-1955 exposes scoped advisory review eligibility only for pending unlocked Founder detail",async()=>{
+    const f=await fixture();
+    const route=path+"/"+f.request+"?centerId="+centerId;
+    expect(data(await call(founder,"GET",route))).toMatchObject({reviewEligibility:{centerId,requestId:f.request,canReview:true}});
+    for(const actor of [reader,manager])
+      expect(data(await call(actor,"GET",route))).toMatchObject({reviewEligibility:{centerId,requestId:f.request,canReview:false}});
+    expect((await call(managerOnly,"GET",route)).status).toBe(403);
+    expect((await call(reader,"GET",path+"/"+f.request+"?centerId="+otherCenter)).status).toBe(403);
+    const done=await review(founder,f,action(f,"REJECTED"),"pap1955-advisory-decision");
+    expect(done.status).toBe(201);
+    expect(data(done)).not.toHaveProperty("reviewEligibility");
+    expect(data(await call(founder,"GET",route))).toMatchObject({reviewEligibility:{centerId,requestId:f.request,canReview:false}});
+  });
   it("approves partial interval at historical hourly rate, audits and replays idempotently",async()=>{
     const f=await fixture();
     const original=await db.prepare("SELECT check_in_at,check_out_at FROM workforce_timekeeping_sessions WHERE id=?")
@@ -205,6 +218,7 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
       .bind(withdraw.request).run();
     expect((await review(founder,withdraw,action(withdraw),"pay803-withdraw")).status).toBe(409);
     const locked=await fixture({lock:true});
+    expect(data(await call(founder,"GET",path+"/"+locked.request+"?centerId="+centerId))).toMatchObject({reviewEligibility:{centerId,requestId:locked.request,canReview:false}});
     expect((await review(founder,locked,action(locked),"pay803-finalized")).status).toBe(409);
     const separate=await fixture();
     expect((await review(founder,separate,action(separate),"pay803-draft-other")).status).toBe(201);
