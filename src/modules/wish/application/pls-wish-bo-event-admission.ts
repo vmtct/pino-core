@@ -12,6 +12,15 @@ const deny=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"W
 const absent=()=>new DomainError({code:ErrorCode.NotFound,message:"Wish record unavailable in selected Center",category:"not_found",httpStatus:404});
 const invalid=()=>new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Wish BO scope",category:"validation",httpStatus:400});
 function id<K extends string>(v:string){try{return parseCanonicalId<K>(v);}catch{throw invalid();}}
+// Only known business conflicts cross the transport as 409; corruption remains 500.
+const reversalConflicts=new Set(["WISH_REVERSAL_SCOPE_CONFLICT","WISH_ALREADY_REVERSED","WISH_REVERSAL_PITY_DEPENDENCY","WISH_REVERSAL_OWNERSHIP_DEPENDENCY","WISH_REPLAY_CONFLICT","WISH_REVERSE_SCOPE","WISH_REVERSE_PITY_DEPENDENCY","WISH_REVERSE_OWNERSHIP_DEPENDENCY","WISH_REVERSE_LOADOUT_DEPENDENCY","WISH_REVERSE_LATER_OUTCOME"]);
+export function wishReversalConflict(error:unknown){
+ if(!(error instanceof Error))return false;
+ const message=error.message;
+ if(reversalConflicts.has(message))return true;
+ const sqlite=/^(?:D1_ERROR: )?(WISH_REVERSE_[A-Z_]+)(?:: SQLITE_CONSTRAINT(?:_TRIGGER| \(extended: SQLITE_CONSTRAINT_TRIGGER\))?)?$/.exec(message);
+ return !!sqlite&&reversalConflicts.has(sqlite[1]!);
+}
 type ListOptions=Omit<Parameters<PlsWishEventReadRepository["list"]>[1],"currentAffiliationOnly">;
 export class PlsWishBoEventAdmission{
  constructor(private readonly db:D1Database,private readonly access:Pick<AccessService,"authorizeSurface"|"authorize">,private readonly read:PlsWishEventReadRepository,private readonly reverse:PlsWishAtomicReversalRepository,private readonly loader:PlsWishReversalSnapshotLoader){}
@@ -51,7 +60,7 @@ export class PlsWishBoEventAdmission{
   if(!/^[0-9a-f]{64}$/.test(key.requestKeyHash)||typeof key.reason!=="string"||!key.reason.trim()||key.reason.trim().length>1000)throw invalid();
   // Recheck original immutable event Center and current affiliation before ANY replay.
   await this.eligible(centerId,eventId);
-  const receipt=await this.reverse.reverse(c,{...key,centerId,eventId,reason:key.reason.trim()},()=>this.loader.load(eventId,centerId));
+  const receipt=await this.reverse.reverse(c,{...key,centerId,eventId,reason:key.reason.trim()},()=>this.loader.load(eventId,centerId)).catch((error:unknown)=>{if(wishReversalConflict(error))throw new DomainError({code:ErrorCode.Conflict,message:"Wish Event changed or has dependent activity",category:"conflict",httpStatus:409});throw error;});
   const readback=await this.detail(c,p,centerId,eventId);
   if(readback.status!=="INVALIDATED"||readback.reversedBy!==p.userId||readback.reversalReason!==key.reason.trim()||receipt.eventId!==eventId||receipt.refund!==readback.spent)throw new Error("WISH_REVERSE_READBACK_MISMATCH");
   return {receipt,readback};

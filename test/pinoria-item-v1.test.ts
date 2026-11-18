@@ -52,15 +52,25 @@ describe("PNR-ITEM/V1",()=>{
     const choices=await wish("items");expect(choices.status).toBe(200);expect((choices.body as {data:{itemId:string}[]}).data.find(i=>i.itemId===id)).toEqual({itemId:id,revision:3,name:"Rarity QA",itemType:"WEARABLE",status:"PUBLISHED",rarity:3});
     expect(await wish("item-preview/"+id+"/3")).toMatchObject({status:200,body:{data:{itemId:id,revision:3,name:"Rarity QA",mimeType:"image/png",byteSize:8,bytesBase64:btoa(String.fromCharCode(...new Uint8Array(png)))}}});
     expect(await wish("item-preview/"+id+"/2")).toMatchObject({status:404});
-    expect(await patch(3,"pap2087-five",{rarity:5})).toMatchObject({status:200,body:{data:{rarity:3,revision:4,pendingDraft:{rarity:5}}}});
+    const publishedRecord=await wish("item-record/"+id+"/3");expect(publishedRecord).toMatchObject({status:200,body:{data:{id,key:"pap2087-rarity",displayName:"Rarity QA",type:"WEARABLE",slot:"HAIR",status:"PUBLISHED",revision:3,rarity:3,positionX:0,positionY:0,scale:1,rotationDegrees:null,checkInItem:false,asset}}});
+    expect(await wish("item-record/"+id+"/2")).toMatchObject({status:404});
+    expect(await call(founder,{method:"POST",path:"pinoria/pls-wish/config/item-record/"+id+"/3",body:{}})).toMatchObject({status:405});
+    expect(await call(founder,{method:"GET",path:"pinoria/pls-wish/config/item-record/"+id+"/3",resource:{centerId:createCanonicalId<"center">()}})).toMatchObject({status:400});
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/pls-wish/config/item-record/"+id+"/3"},founder)).status).toBe(404);
+    expect(await patch(3,"pap2087-five",{rarity:5,displayName:"Pending rename",positionX:.4})).toMatchObject({status:200,body:{data:{rarity:3,revision:4,pendingDraft:{rarity:5}}}});
     expect(await reader.read(id,3,first!.id)).toBeNull();
     const pendingChoices=await wish("items");expect(pendingChoices.status).toBe(200);expect((pendingChoices.body as {data:{itemId:string}[]}).data.some(i=>i.itemId===id)).toBe(false);
     expect(await wish("item-preview/"+id+"/3")).toMatchObject({status:200,body:{data:{revision:3,rarity:3}}});
     expect(await wish("item-preview/"+id+"/4")).toMatchObject({status:404});
+    expect(await wish("item-record/"+id+"/3")).toEqual(publishedRecord);
+    expect(await wish("item-record/"+id+"/4")).toMatchObject({status:404});
     expect(await patch(4,"pap2087-clear",{rarity:null})).toMatchObject({status:200,body:{data:{rarity:3,revision:5,pendingDraft:{rarity:null}}}});
     expect(await patch(5,"pap2087-omit",{})).toMatchObject({status:200,body:{data:{rarity:3,revision:6,pendingDraft:{rarity:null}}}});
     expect(await publish(5,"pap2087-stale")).toMatchObject({status:409});
     expect(await publish(6,"pap2087-pub2")).toMatchObject({status:200,body:{data:{rarity:null,revision:7}}});
+    expect(await wish("item-record/"+id+"/3")).toEqual(publishedRecord);
+    expect(await wish("item-record/"+id+"/7")).toMatchObject({status:200,body:{data:{id,revision:7,rarity:null,status:"PUBLISHED"}}});
+    expect(await wish("item-record/"+id+"/9007199254740992")).toMatchObject({status:400});
     const list=await call(founder,{method:"GET",path:"pinoria/items"});expect((list.body as {data:{id:string;rarity:unknown}[]}).data.find(x=>x.id===id)?.rarity).toBeNull();
     const revisions=await db.prepare("SELECT snapshot_json FROM pinoria_item_revisions WHERE item_id=? ORDER BY revision").bind(id).all<{snapshot_json:string}>();expect(revisions.results.map(x=>(JSON.parse(x.snapshot_json) as {rarity:unknown}).rarity)).toEqual([null,3,3,5,null,null,null]);
   });
@@ -164,13 +174,14 @@ describe("PNR-ITEM/V1",()=>{
     const userId=createCanonicalId<"access_user">(),email="pap1119-actor-"+userId.slice(-8)+"@pino.invalid",at=new Date().toISOString();
     await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
     const access=new AccessService(db);
-    const roleId=await access.createRole(ctx(),founder,{roleKey:"pap1119-item-"+userId.slice(-8),displayName:"Item test actor",permissionKeys:["pinoria.item.view","pinoria.item.manage"]});
+    const roleId=await access.createRole(ctx(),founder,{roleKey:"pap1119-item-"+userId.slice(-8),displayName:"Item test actor",permissionKeys:["pinoria.item.view","pinoria.item.manage","pinoria.wish.config.view"]});
     await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
     const request={method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap1119-shared-upload-key",body:{fileName:"same.png",mimeType:"image/png",bytes:png}};
     const first=await call(founder,request),second=await call(principal(userId,email),request);
     expect(first.status).toBe(201);
     expect(second.status).toBe(403);
     expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items"})).status).toBe(403);
+    expect((await call(principal(userId,email),{method:"GET",path:"pinoria/pls-wish/config/item-record/"+createCanonicalId<"pinoria_item">()+"/3"})).status).toBe(403);
     expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items/"+createCanonicalId<"pinoria_item">()})).status).toBe(403);
   });
   it("denies BO entry-only users and rejects invalid asset provenance",async()=>{
@@ -178,6 +189,7 @@ describe("PNR-ITEM/V1",()=>{
     await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId,at,at).run();
     const access=new AccessService(db),roleId=await access.createRole(ctx(),founder,{roleKey:`pap1119-entry-${userId.slice(-8)}`,displayName:"PAP 1119 entry",permissionKeys:["team.bo.access"]});await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
     expect((await call(principal(userId,email),{method:"GET",path:"pinoria/items"})).status).toBe(403);
+    expect((await call(principal(userId,email),{method:"GET",path:"pinoria/pls-wish/config/item-record/"+createCanonicalId<"pinoria_item">()+"/3"})).status).toBe(403);
     // Same Item routes MUST NOT be reachable through BO Core binding, even for Founder.
     expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/items"},founder)).status).toBe(404);
     expect((await call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap1119-bad-asset",body:{key:"bad-item",displayName:"Bad",type:"WEARABLE",slot:"HAIR",asset:{key:"pinoria/item/uploads/missing.png",mimeType:"image/png",byteSize:8,sha256:"0".repeat(64)},positionX:0,positionY:0,scale:1,rotationDegrees:null}})).status).toBe(400);

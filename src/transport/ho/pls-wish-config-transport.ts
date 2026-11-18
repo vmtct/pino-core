@@ -19,8 +19,8 @@ export async function dispatchHoPlsWishConfig(env:Pick<Env,"DB"|"MEDIA">,c:Reque
  if(!path.startsWith(prefix))return null;
  if(c.environment!=="staging"&&c.environment!=="development")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Wish configuration unavailable",category:"forbidden",httpStatus:403});
  const action=path.slice(prefix.length);
- const preview=/^item-preview\/([0-9a-f-]{36})\/([1-9][0-9]*)$/.exec(action);
- const itemRead=action==="items"||!!preview;
+ const itemRevision=/^(item-preview|item-record)\/([0-9a-f-]{36})\/([1-9][0-9]*)$/.exec(action);
+ const itemRead=action==="items"||!!itemRevision;
  const reading=action==="policies"||action==="banners"||itemRead;
  if(r.resource!==undefined&&Object.keys(r.resource).length)throw new DomainError({code:ErrorCode.InvalidInput,message:"Wish HO is global",category:"validation",httpStatus:400});
  if(r.method.toUpperCase()!==(reading?"GET":"POST"))throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported Wish configuration method",category:"validation",httpStatus:405});
@@ -30,9 +30,9 @@ export async function dispatchHoPlsWishConfig(env:Pick<Env,"DB"|"MEDIA">,c:Reque
   await admission.authorizeItemRead(c,p);
   if(r.body!==undefined&&(!r.body||typeof r.body!=="object"||Array.isArray(r.body)||Object.keys(r.body).length))throw new DomainError({code:ErrorCode.InvalidInput,message:"Unexpected Item read input",category:"validation",httpStatus:400});
   const read=new PlsWishPublishedItemRead(db,env.MEDIA);
-  if(!preview)return {status:200,body:{data:await read.choices()}};
-  let id:string;const revision=Number(preview[2]);try{id=parseCanonicalId<"pinoria_item">(preview[1]!);if(!Number.isSafeInteger(revision))throw Error("revision");}catch{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Item revision",category:"validation",httpStatus:400});}
-  return {status:200,body:{data:await read.preview(id,revision)}};
+  if(!itemRevision)return {status:200,body:{data:await read.choices()}};
+  let id:string;const revision=Number(itemRevision[3]);try{id=parseCanonicalId<"pinoria_item">(itemRevision[2]!);if(!Number.isSafeInteger(revision))throw Error("revision");}catch{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Item revision",category:"validation",httpStatus:400});}
+  return {status:200,body:{data:await (itemRevision[1]==="item-record"?read.record(id,revision):read.preview(id,revision))}};
  }
  const cmd=decodeHoWishCommand(action,r.body);
  if(cmd.action==="policies")return {status:200,body:{data:await admission.policies(c,p)}};

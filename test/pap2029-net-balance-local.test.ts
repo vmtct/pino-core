@@ -1,6 +1,12 @@
 // PAP-2029 local D1 projection regression; no live environment.
 import { env } from "cloudflare:test";
 import { expect,it } from "vitest";
+import {wishReversalConflict} from "../src/modules/wish/application/pls-wish-bo-event-admission";
+it("PAP-2092 maps only known reversal conflicts, not corruption or arbitrary messages",()=>{
+ for(const message of ["WISH_ALREADY_REVERSED","WISH_REPLAY_CONFLICT","D1_ERROR: WISH_REVERSE_SCOPE: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)","WISH_REVERSE_LATER_OUTCOME: SQLITE_CONSTRAINT_TRIGGER"])expect(wishReversalConflict(new Error(message))).toBe(true);
+ for(const message of ["WISH_RECEIPT_CORRUPT","WISH_REVERSAL_RECEIPT_INVALID","D1_ERROR: WISH_REVERSE_INCOMPLETE: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)","prefix WISH_REPLAY_CONFLICT","WISH_REVERSE_SCOPE: arbitrary failure"])expect(wishReversalConflict(new Error(message))).toBe(false);
+ expect(wishReversalConflict("WISH_REPLAY_CONFLICT")).toBe(false);
+});
 import { createRequestContext } from "../src/app/request-context";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
@@ -200,7 +206,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  }
  const racing=new PlsWishBoEventAdmission(db,access,read,reverse,new AffiliationRaceLoader(db));
  try{
-  await expect(racing.invalidate(context,principal,reverseKey)).rejects.toThrow();
+  await expect(racing.invalidate(context,principal,reverseKey)).rejects.toMatchObject({httpStatus:409});
   expect((await ledger.balance(learner)).balance).toBe(80);
   expect(await read.detail(centerId,draw.eventId)).toMatchObject({status:"COMMITTED"});
   expect(await db.prepare("SELECT debit_id FROM pinoria_pls_wish_reversals WHERE debit_id=?").bind(draw.eventId).first()).toBeNull();
@@ -211,6 +217,8 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/wish/events",resource:{centerId}})).toBeNull();
  expect(await bo.invalidate(context,principal,reverseKey)).toMatchObject({receipt:{refund:20,replayed:false},readback:{status:"INVALIDATED",reversedBy:actorUserId}});
  expect(await bo.invalidate(context,principal,reverseKey)).toMatchObject({receipt:{refund:20,replayed:true}});
+ await expect(bo.invalidate(context,principal,{...reverseKey,reason:"Different reason"})).rejects.toMatchObject({httpStatus:409});
+ await expect(bo.invalidate(context,principal,{...reverseKey,requestKeyHash:"e".repeat(64)})).rejects.toMatchObject({httpStatus:409});
  await removeAffiliation();try{await expect(bo.invalidate(context,principal,reverseKey)).rejects.toMatchObject({httpStatus:404});expect(await bo.list(context,principal,centerId,{limit:10})).toEqual([]);}finally{await restoreAffiliation();}
  await expect(bo.invalidate(staffContext,boPrincipal,reverseKey)).rejects.toMatchObject({httpStatus:403});
   expect(await reverse.reverse(context,reverseKey,()=>{throw new Error("replay must not load");})).toMatchObject({refund:20,replayed:true});
