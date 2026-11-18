@@ -115,6 +115,18 @@ export class SubscriptionSpecialtyGrantService {
     missingPrerequisiteIds:missingIds};
   })};
  }
+ /** PAP-1496: existing BO read entitlement, not HO authority. Only published same-Path records. */
+ async readLinkedDetail(subject:SubscriptionSpecialtySubject,specialtyId:string){
+  if(!isCanonicalId(specialtyId))invalid('SUBSCRIPTION_SPECIALTY_ID_INVALID');
+  const detail=await new SpecialtyV2CatalogReader(this.db).get(specialtyId);
+  if(!detail||detail.status!=='ACTIVE'||detail.pathProgramId!==subject.pathProgramId)missing();
+  // Re-attest durable ownership and publication after the multi-query catalog projection.
+  const checked=await this.subject(subject.id,subject.centerId);
+  const current=await this.db.prepare("SELECT id FROM learning_specialties_v2 WHERE id=? AND path_program_id=? AND status='ACTIVE' AND version=?")
+   .bind(specialtyId,checked.pathProgramId,detail.version).first<{id:string}>();
+  if(!current||checked.pathProgramId!==subject.pathProgramId)missing();
+  return detail;
+ }
  async grant(context:RequestContext,actorUserId:string,subject:SubscriptionSpecialtySubject,
              raw:unknown,proof:Proof):Promise<SubscriptionSpecialtyGrant>{
   if(context.actor?.actorType!=='user'||context.actor.actorId!==actorUserId||
