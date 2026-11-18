@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {parseSceneSave} from "../src/modules/pinoria/application/world-scene-save-command.ts";
+const id=n=>"019a0000-0000-7000-8000-"+String(n).padStart(12,"0");
+const [scene,media,old,foreign]=[1,2,3,4].map(id),a="pinoria/world/uploads/"+"a".repeat(64),g={positionX:0,positionY:20,scale:1,rotationDegrees:25};
+const item={kind:"MEDIA",id:media,key:"star",displayName:"Star",mediaType:"GIF",assetKey:a+".gif",posterAssetKey:null,enabled:true,...g};
+const char={kind:"CHARACTER",id:scene,...g};
+const p={expectedVersion:4,expectedLayers:[{id:scene,version:2},{id:media,version:1},{id:old,version:3}],displayName:" Scene ",descriptionText:"",baseAssetKey:a+".png",layers:[item,char]};
+test("ordered canonical scene command calculates internal Z and explicit deletions",()=>{const v=parseSceneSave(scene,p);assert.equal(v.displayName,"Scene");assert.deepEqual(v.layers.map(x=>x.zIndex),[2,1]);assert.deepEqual(v.deletedLayerIds,[old]);assert.equal(v.layers[0].rotationDegrees,25)});
+test("reject missing/duplicate/overposted Character; no synthetic Background",()=>{for(const layers of [[item],[char,char],[{...char,enabled:false},item],[{...char,kind:"BACKGROUND"},item]])assert.throws(()=>parseSceneSave(scene,{...p,layers}),/INVALID_SCENE_SAVE/)});
+test("reject unknown existing ID, duplicate IDs/key, incomplete expected character",()=>{for(const q of [{...p,layers:[{...item,id:foreign},char]},{...p,layers:[item,item,char]},{...p,layers:[item,{...item,id:null},char]},{...p,expectedLayers:[{id:media,version:1}]}])assert.throws(()=>parseSceneSave(scene,q),/INVALID_SCENE_SAVE/)});
+test("reject overposted lifecycle/z, invalid geometry and wrong asset MIME",()=>{for(const q of [{...p,status:"DISABLED"},{...p,layers:[{...item,zIndex:99},char]},{...p,layers:[{...item,rotationDegrees:361},char]},{...p,layers:[{...item,scale:0},char]},{...p,layers:[{...item,assetKey:a+".png"},char]}])assert.throws(()=>parseSceneSave(scene,q),/INVALID_SCENE_SAVE/)});
+test("allow new PNG/GIF and existing legacy WEBM; reject new WEBM",()=>{const m={...item,id:null};assert.equal(parseSceneSave(scene,{...p,layers:[m,char]}).layers[0].id,null);assert.throws(()=>parseSceneSave(scene,{...p,layers:[{...m,mediaType:"WEBM",assetKey:a+".webm"},char]}));assert.equal(parseSceneSave(scene,{...p,layers:[{...item,mediaType:"WEBM",assetKey:a+".webm"},char]}).layers[0].mediaType,"WEBM")});

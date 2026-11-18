@@ -44,3 +44,31 @@ test("PAP-2139 HO World metadata patch persists CAS and audit without changing l
  await assert.rejects(()=>dispatchHoWorldTransport(env,context,access,principal,{...request,body:{expectedVersion:2,displayName:"Rollback"}}));
  assert.equal(db.prepare("SELECT display_name FROM pinoria_worlds WHERE id=?").get(w.id).display_name,"Renamed World");
 }finally{db.close()}});
+
+import {saveHoWorldScene} from "../src/modules/pinoria/application/world-scene-save-service.ts";
+test("PAP-2139 actual SQLite scene save service order, rotation, delete gate, receipt and atomic rollback",async()=>{
+ const {db,service,executor}=fixture();try{
+ db.exec("CREATE TABLE pinoria_world_scene_save_receipts(key_hash TEXT PRIMARY KEY,request_fingerprint TEXT NOT NULL,scene_id TEXT NOT NULL,actor_user_id TEXT NOT NULL,result_json TEXT NOT NULL CHECK(json_valid(result_json)),created_at TEXT NOT NULL)");
+ const asset="pinoria/world/uploads/"+"a".repeat(64)+".png",bucket={async head(key){return key===asset?{key,size:64,uploaded:new Date(now),httpEtag:"qa",httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-WORLD/V1",contentSha256:"a".repeat(64)}}:null}};
+ const w=await service.createWorld(context,id,input,evidence);
+ const s=await service.createScene(context,w.id,{expectedWorldVersion:1,key:"scene",displayName:"Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:asset});
+ const existing=await service.createMediaLayer(context,s.id,{expectedSceneVersion:1,key:"old",displayName:"old",mediaType:"PNG",assetKey:asset});
+ const geo={positionX:20,positionY:10,scale:1.5,rotationDegrees:25},cmd={expectedVersion:2,expectedLayers:[{id:s.id,version:1},{id:existing.id,version:1}],displayName:"Updated",descriptionText:"",baseAssetKey:asset,layers:[{kind:"MEDIA",id:null,key:"new",displayName:"New",mediaType:"PNG",assetKey:asset,posterAssetKey:null,enabled:true,...geo},{kind:"CHARACTER",id:s.id,...geo}]};
+ const call=(body=cmd,key="scene-save-key",auth=async()=>{})=>saveHoWorldScene(executor,bucket,context,s.id,body,key,auth);
+ const snapshot=()=>["pinoria_world_scenes","pinoria_world_scene_layers","pinoria_world_scene_save_receipts","audit_events"].map(t=>db.prepare("SELECT * FROM "+t+" ORDER BY 1").all());
+ const before=snapshot();
+ await assert.rejects(()=>call(cmd,"scene-save-key",async()=>{throw Error("DENY_DELETE")}),/DENY_DELETE/);assert.deepEqual(snapshot(),before);
+ db.exec("CREATE TRIGGER qa_scene_audit_fail BEFORE INSERT ON audit_events WHEN NEW.action='PINORIA_WORLD_SCENE_SAVED' BEGIN SELECT RAISE(ABORT,'QA_FAIL'); END;");
+ await assert.rejects(()=>call());assert.deepEqual(snapshot(),before);db.exec("DROP TRIGGER qa_scene_audit_fail;");
+ db.prepare("UPDATE pinoria_world_scene_layers SET version=2 WHERE id=?").run(existing.id);
+ const changed=snapshot();await assert.rejects(()=>call(),e=>e.httpStatus===409);assert.deepEqual(snapshot(),changed);
+ db.prepare("UPDATE pinoria_world_scene_layers SET version=1 WHERE id=?").run(existing.id);
+ const r=await call();assert.equal(r.version,3);assert.equal(r.layerIds[1],s.id);assert.notEqual(r.layerIds[0],existing.id);
+ const rows=db.prepare("SELECT id,layer_kind,z_index,metadata_json FROM pinoria_world_scene_layers WHERE scene_id=? ORDER BY z_index DESC").all(s.id);
+ assert.deepEqual(rows.map(x=>x.id),r.layerIds);assert.deepEqual(rows.map(x=>JSON.parse(x.metadata_json).rotationDegrees),[25,25]);
+ const after=snapshot();assert.deepEqual(await call(),r);assert.deepEqual(snapshot(),after);
+ await assert.rejects(()=>call({...cmd,displayName:"different"}),e=>e.httpStatus===409);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE action='PINORIA_WORLD_SCENE_SAVED'").get().n,1);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close()}
+});
