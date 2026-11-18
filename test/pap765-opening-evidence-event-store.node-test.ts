@@ -213,6 +213,7 @@ void test("PAP-765 BO projection unifies committed subjects, filters Center, lat
     assert.equal((await reads.list({...filter,status:"REJECTED"},reviewer)).total,1);
     const after=await reads.detail(cls,reviewer);
     assert.equal(after?.row.status,"REJECTED");assert.equal(after?.row.canReview,false);assert.equal(after?.history.length,2);
+    assert.equal(after?.row.lastModifiedReviewAccountRecorded,undefined);assert.equal(after?.history[1]?.reviewAccountRecorded,undefined);
   }finally{sql.close();}
 });
 
@@ -239,8 +240,15 @@ void test("PAP-765 multi-photo round is one CAS version, exact replay and privat
 });
 
 void test("PAP-765 unlinked Founder review records canonical Access User without synthetic Staff",async()=>{
- const {sql,store,upload,run}=fixture();
+ const {sql,db,store,upload,run}=fixture();
  try{
+  sql.exec("ALTER TABLE running_classes ADD COLUMN center_id TEXT; ALTER TABLE running_classes ADD COLUMN operational_name TEXT; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT; ALTER TABLE workforce_staff_members ADD COLUMN status TEXT; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT;");
+  run("UPDATE running_classes SET center_id=?, operational_name='Art class'",center);
+  run("UPDATE workforce_shift_templates SET display_label='Morning'");
+  run("UPDATE workforce_staff_members SET status='active',display_label='Unverified alias'");
+  sql.exec("CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
+  const reads=new OpeningEvidenceReadService(db);
+  const filter={centerId:center,offset:0,limit:25};
   const user=id(92),otherUser=id(93);
   run("INSERT INTO access_users VALUES(?,NULL,'active')",user);
   run("INSERT INTO access_users VALUES(?,NULL,'active')",otherUser);
@@ -261,5 +269,16 @@ void test("PAP-765 unlinked Founder review records canonical Access User without
   assert.equal((await store.reviewAdmitted(cls,found,request))?.outcome,"REPLAYED");
   await assert.rejects(store.reviewAdmitted(cls,{...found,userId:otherUser},request),/IDEMPOTENCY/);
   assert.equal((await store.historyAdmitted(cls,submitter)).length,2);
+  const detail=await reads.detail(cls,null,true);assert.ok(detail);
+  assert.equal(detail.row.lastModifiedByLegalFullName,null);
+  assert.equal(detail.row.lastModifiedReviewAccountRecorded,true);
+  assert.equal(detail.history[0]?.reviewAccountRecorded,undefined);
+  assert.equal(detail.history[1]?.actorLegalFullName,null);
+  assert.equal(detail.history[1]?.reviewAccountRecorded,true);
+  assert.equal(JSON.stringify(detail).includes(user),false);
+  assert.equal((await reads.list(filter,null,true)).rows.find(r=>r.openingReceiptId===cls.openingReceiptId)?.lastModifiedReviewAccountRecorded,true);
+  assert.equal(await reads.detail({...cls,centerId:other},null,true),null);
+  run("UPDATE access_users SET status='suspended' WHERE id=?",user);
+  assert.equal((await reads.detail(cls,null,true))?.history[1]?.reviewAccountRecorded,true);
  }finally{sql.close();}
 });
