@@ -4,6 +4,7 @@ import { AccessService } from "../../modules/access-control/application/access-s
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
+import {dispatchHoPlsWishConfig} from "./pls-wish-config-transport";
 import { dispatchPinoriaItemTransport } from "./pinoria-item-transport";
 import type { BoAccessRequest, BoAccessResponse } from "../bo/bo-transport";
 
@@ -16,7 +17,7 @@ export async function executeHoPinoriaItemPasswordSession(env:Env,request:BoAcce
     const access=new AccessService(env.DB);
     await access.validatePrincipal(principal);
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
-    const response=await dispatchPinoriaItemTransport(env,actorContext,access,principal,request);
+    const response=await dispatchHoPlsWishConfig(env,actorContext,access,principal,request)??await dispatchPinoriaItemTransport(env,actorContext,access,principal,request);
     if(!response)throw new DomainError({code:ErrorCode.NotFound,message:"HO Item route not found",category:"not_found",httpStatus:404});
     return{status:response.status,body:response.body,requestId:context.requestId};
   }catch(error){
