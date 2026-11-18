@@ -48,7 +48,7 @@ test("PAP-2139 HO World metadata patch persists CAS and audit without changing l
 import {saveHoWorldScene} from "../src/modules/pinoria/application/world-scene-save-service.ts";
 test("PAP-2139 actual SQLite scene save service order, rotation, delete gate, receipt and atomic rollback",async()=>{
  const {db,service,executor}=fixture();try{
- db.exec("CREATE TABLE pinoria_world_scene_save_receipts(key_hash TEXT PRIMARY KEY,request_fingerprint TEXT NOT NULL,scene_id TEXT NOT NULL,actor_user_id TEXT NOT NULL,result_json TEXT NOT NULL CHECK(json_valid(result_json)),created_at TEXT NOT NULL)");
+ db.exec("BEGIN");db.exec(readFileSync(new URL("../migrations/0192_pinoria_world_gif_scene_save.sql",import.meta.url),"utf8"));db.exec("COMMIT");
  const asset="pinoria/world/uploads/"+"a".repeat(64)+".png",bucket={async head(key){return key===asset?{key,size:64,uploaded:new Date(now),httpEtag:"qa",httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-WORLD/V1",contentSha256:"a".repeat(64)}}:null}};
  const w=await service.createWorld(context,id,input,evidence);
  const s=await service.createScene(context,w.id,{expectedWorldVersion:1,key:"scene",displayName:"Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:asset});
