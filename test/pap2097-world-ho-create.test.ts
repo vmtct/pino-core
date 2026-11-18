@@ -31,3 +31,20 @@ it("real ACL non-Founder with same World keys cannot enter private HO; legacy BO
  }
  expect(await call(founder,{method:"PATCH",path:"pinoria/worlds",body:input})).toBeNull();
 });
+
+it("PAP-2139 real D1: HO metadata patch is Founder-only, versioned and audited",async()=>{
+ const created=await call(founder,{...post,idempotencyKey:"pap2139-metadata",body:{...input,key:"pap2139-meta"}});
+ const world=created?.body.data as {id:string;version:number};
+ const path="pinoria/worlds/"+world.id;
+ const request:BoAccessRequest={method:"PATCH",path,body:{expectedVersion:world.version,displayName:"World renamed",descriptionText:"A description",worldType:"SPECIAL"}};
+ await expect(call(manager,request)).rejects.toMatchObject({httpStatus:403});
+ expect((await executeBoAccessAsPrincipal(env,request,manager)).status).toBe(403);
+ const patched=await call(founder,request);
+ expect(patched?.status).toBe(200);
+ expect(patched?.body.data).toMatchObject({id:world.id,version:2,key:"pap2139-meta",status:"DRAFT",displayName:"World renamed",descriptionText:"A description",worldType:"SPECIAL"});
+ await expect(call(founder,request)).rejects.toMatchObject({httpStatus:409});
+ await expect(call(founder,{...request,body:{expectedVersion:2,status:"ACTIVE"}})).rejects.toMatchObject({httpStatus:400});
+ await expect(call(founder,{...request,body:{expectedVersion:2,displayName:" "}})).rejects.toMatchObject({httpStatus:400});
+ expect(await db.prepare("SELECT version,description_text FROM pinoria_worlds WHERE id=?").bind(world.id).first()).toMatchObject({version:2,description_text:"A description"});
+ expect((await db.prepare("SELECT actor_id,action FROM audit_events WHERE subject_id=? AND action='PINORIA_WORLD_UPDATED'").bind(world.id).all()).results).toEqual([{actor_id:founder.userId,action:"PINORIA_WORLD_UPDATED"}]);
+});
