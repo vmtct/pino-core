@@ -25,7 +25,9 @@ create assignment/result, satisfy prerequisites, grant specialty or enroll
 a Guest/Student. No copied master catalog or staff profile. No payroll,
 attendance, ticketing, pricing, publication or payment.
 
-## F1 — domain and canonical identity
+## Platform Foundations Review
+
+### F1 — domain and canonical identity
 
 Server-generated lowercase UUIDv7 WorkshopEvent ID; required title, Center ID,
 start/end time instants and at least one MissionDefinition ID. Optional
@@ -44,7 +46,7 @@ Mission eligibility PAP-1575 remains a separate downstream policy, not
 inferred from event membership. Specialty selection does not expand missions
 or implicitly enforce completion or grant rules.
 
-## F2 — actor, scope and trust
+### F2 — actor, scope and trust
 
 HO: authenticated actual Founder, globally authorized event reads and
 mutations, and global lookup of minimal StaffMember ID + approved operational
@@ -56,7 +58,7 @@ unauthenticated and unsupported role/Center denied. Need exact access
 registry keys, boundary policy and provisioning admission before runtime;
 no implied grants, no live ACL changes from this spec.
 
-## F3 — lifecycle and time
+### F3 — lifecycle and time
 
 UTC timestamps, require explicit offset, start strictly before end. Status
 SCHEDULED or CANCELLED only. Cancellation retains references and history
@@ -65,7 +67,7 @@ Center changes subject to canonical active Center and HO global scope. Four
 audit fields are actual Core provenance, not rendered estimates. No
 assumption about attendance, overlap or scheduling availability.
 
-## F4 — mutation safety
+### F4 — mutation safety
 
 Create/update/cancel use actor-bound, operation-bound idempotency and stable
 request fingerprint; mismatches conflict. Server-side validation rejects
@@ -75,9 +77,9 @@ or publishing. CAS expected version with atomic guarded state/relationships/
 receipt/audit; replay must not repeat writes, stale writes must not append
 audit. No unsafe read-check-write or client trust. Bounded list/pagination
 and explicit limits; exact API shape and field bounds follow repository
-contracts. No D1 or migration ordinal allocated yet.
+contracts. MIG-0194 is the exact branch-local additive schema candidate; live application remains gated.
 
-## F5 — audit
+### F5 — audit
 
 Actual audit actor/timestamp, before/after permitted event fields and
 relationship IDs, one logical event per successful command; scope history
@@ -86,13 +88,13 @@ projection and no credentials/secrets in logs. Failed commands have no
 success audit. Four audit fields in Table/Drawer/Detail, canonical verified
 human actor label or empty.
 
-## F6 — policy
+### F6 — policy
 
 This primitive does not create new learning, PLS, staff role or commercial
 policy. Optional fields and logical cancel confirmed in M1. No public
 release. Existing Mission/Staff/Specialty ownership and constraints apply.
 
-## F7 — failure and acceptance
+### F7 — failure and acceptance
 
 Stable validation/denied/not-found/conflict errors; no cross-Center existence
 leak. Tests for create with both leads and multiple other staff, duplicate
