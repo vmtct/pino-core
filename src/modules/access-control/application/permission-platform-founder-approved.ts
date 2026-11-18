@@ -11,6 +11,11 @@
 import type { UiPlatform } from "./permission-platform-applicability";
 
 export const FOUNDER_APPROVED_PLATFORMS: Readonly<Record<string, readonly UiPlatform[]>> = {
+  // PAP-2104/PAP-2092: scoped Founder F3 decision, 18 Nov; UI classification only.
+  "pinoria.wish.config.view": ["HO"],
+  "pinoria.wish.config.manage": ["HO"],
+  "pinoria.wish_event.view": ["BO"],
+  "pinoria.wish_event.invalidate": ["BO"],
   "content.web.view": ["HO"],
   "content.web.edit": ["HO"],
   "content.web.publish": ["HO"],
