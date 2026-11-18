@@ -48,3 +48,22 @@ it("PAP-2139 real D1: HO metadata patch is Founder-only, versioned and audited",
  expect(await db.prepare("SELECT version,description_text FROM pinoria_worlds WHERE id=?").bind(world.id).first()).toMatchObject({version:2,description_text:"A description"});
  expect((await db.prepare("SELECT actor_id,action FROM audit_events WHERE subject_id=? AND action='PINORIA_WORLD_UPDATED'").bind(world.id).all()).results).toEqual([{actor_id:founder.userId,action:"PINORIA_WORLD_UPDATED"}]);
 });
+
+it("PAP-2139 real R2: private HO PNG/GIF upload, replay fence and BO denial",async()=>{
+ const gifHex="47494638396102000200800000ff00000000ff21ff0b4e45545343415045322e30030100000021f904000a0000002c000000000200020000020284510021f904000a0000002c00000000020002000002028c51003b";
+ const bytes=Uint8Array.from(gifHex.match(/../g)!,x=>parseInt(x,16)).buffer;
+ const req:BoAccessRequest={method:"POST",path:"pinoria/worlds/media",idempotencyKey:"pap2139-gif-upload",body:{bytes,mimeType:"image/gif",fileName:"motion.gif"}};
+ await expect(call(manager,req)).rejects.toMatchObject({httpStatus:403});
+ expect((await executeBoAccessAsPrincipal(env,req,founder)).status).toBe(403);
+ const first=await call(founder,req);expect(first?.status).toBe(201);
+ const result=first?.body.data as {objectKey:string;mediaType:string;byteSize:number};expect(result.mediaType).toBe("GIF");expect(result.byteSize).toBe(bytes.byteLength);
+ const stored=await env.MEDIA.get(result.objectKey);expect(stored?.httpMetadata?.contentType).toBe("image/gif");expect(new Uint8Array(await stored!.arrayBuffer())).toEqual(new Uint8Array(bytes));
+ expect((await call(founder,req))?.body.data).toEqual(result);
+ await expect(call(founder,{...req,body:{bytes,mimeType:"image/gif",fileName:"different.gif"}})).rejects.toMatchObject({httpStatus:409});
+ await expect(call(founder,{...req,idempotencyKey:"pap2139-invalid",body:{bytes:new TextEncoder().encode("GIF89a").buffer,mimeType:"image/gif",fileName:"fake.gif"}})).rejects.toMatchObject({httpStatus:400});
+ const png=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII="),x=>x.charCodeAt(0)).buffer;
+ const pngRequest={...req,body:{bytes:png,mimeType:"image/png",fileName:"base.png"}};
+ await expect(call(founder,pngRequest)).rejects.toMatchObject({httpStatus:409});
+ const uploaded=await call(founder,{...pngRequest,idempotencyKey:"pap2139-png-upload"});expect(uploaded?.status).toBe(201);expect(uploaded?.body.data).toMatchObject({mediaType:"PNG",byteSize:png.byteLength});
+ await expect(call(founder,{...req,body:{bytes,mimeType:"image/gif",fileName:"../motion.gif"}})).rejects.toMatchObject({httpStatus:400});
+});

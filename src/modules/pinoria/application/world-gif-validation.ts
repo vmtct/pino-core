@@ -56,3 +56,5 @@ export function isWorldGif(bytes:Uint8Array):boolean{
   }
   return false;
 }
+export function isWorldPng(bytes:Uint8Array):boolean{const signature=[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a];if(bytes.length<33||signature.some((value,index)=>bytes[index]!==value))return false;let offset=8,first=true;while(offset+12<=bytes.length){const length=readU32(bytes,offset);if(length>bytes.length-offset-12)return false;const type=String.fromCharCode(bytes[offset+4]!,bytes[offset+5]!,bytes[offset+6]!,bytes[offset+7]!);if(first){if(type!=="IHDR"||length!==13||readU32(bytes,offset+8)<1||readU32(bytes,offset+12)<1||readU32(bytes,offset+8)>8192||readU32(bytes,offset+12)>8192||readU32(bytes,offset+8)*readU32(bytes,offset+12)>16777216)return false;first=false;}if(type==="IEND")return length===0&&offset+12===bytes.length;offset+=12+length;}return false;}
+function readU32(bytes:Uint8Array,offset:number):number{return (((bytes[offset]??0)*0x1000000)+((bytes[offset+1]??0)<<16)+((bytes[offset+2]??0)<<8)+(bytes[offset+3]??0))>>>0;}
