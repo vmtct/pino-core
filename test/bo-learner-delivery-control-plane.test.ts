@@ -1,6 +1,7 @@
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it,vi} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
+import {EnrollmentService} from "../src/modules/membership/application/enrollment-service";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
@@ -113,6 +114,92 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     await insert(foreignEnrollment,foreignClass).run();
     expect((await call(managerA,{method:"GET",path:path+"/enrollments"})).status).toBe(409);
     expect((await call(managerA,{method:"GET",path:path+"/placement",body:{targetLocalDate:"2026-11-18"}})).status).toBe(409);
+  });
+
+  it("PAP-1035: scoped Attach, Transfer and capacity require durable owner and existing permission",async()=>{
+    const actor=await user("pap1035-write-own",["team.bo.access","membership.subscription.view","membership.subscription.manage"],"CENTER",centerA);
+    const observer=await user("pap1035-write-view",["team.bo.access","membership.subscription.view"],"CENTER",centerA);
+    const foreign=await user("pap1035-write-foreign",["team.bo.access","membership.subscription.view","membership.subscription.manage"],"CENTER",centerB);
+    const studentId=await seedStudent("PAP1035 attach owner"),pathId=await seedPath("pap1035-attach-path"),subscriptionId=createCanonicalId<"subscription">();
+    const sourceClass=await seedClass(centerA,pathId,await seedSpace(centerA,"pap1035-src"),"PAP1035 source");
+    const targetClass=await seedClass(centerA,pathId,await seedSpace(centerA,"pap1035-dst"),"PAP1035 destination");
+    const foreignClass=await seedClass(centerB,pathId,await seedSpace(centerB,"pap1035-cross"),"PAP1035 foreign");
+    await db.batch([
+      db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,center_id,created_at,updated_at,version) VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,?,1)").bind(subscriptionId,studentId,pathId,centerA,at,at),
+      db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,created_at) VALUES(?,?,'PURCHASED',4,?)").bind(createCanonicalId<"service_unit_movement">(),subscriptionId,at),
+      db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=2 WHERE id=?").bind(at,at,subscriptionId)
+    ]);
+    const attach={subscriptionId,runningClassId:sourceClass,effectiveFromLocalDate:"2026-11-18",commandEffectiveLocalDate:"2026-11-18",policyEffectiveAt:at};
+    const req:BoAccessRequest={method:"POST",path:"enrollments",body:attach,idempotencyKey:"pap1035-attach-owned"};
+    expect((await call(observer,req)).status).toBe(403);
+    expect((await call(foreign,{...req,body:{...attach,runningClassId:foreignClass}})).status).toBe(404);
+    expect((await call(actor,{...req,resource:{centerId:centerB}})).status).toBe(404);
+    const wrongPath=await seedPath("pap1035-wrong-path"),wrongClass=await seedClass(centerA,wrongPath,await seedSpace(centerA,"pap1035-wrong"),"PAP1035 wrong Path");
+    expect((await call(actor,{...req,body:{...attach,runningClassId:wrongClass}})).status).toBe(400);
+    const legacyId=createCanonicalId<"subscription">(),legacyStudent=await seedStudent("PAP1035 legacy-null Attach");
+    await db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,created_at,updated_at,version) VALUES(?,?,?,'DRAFT','2026-11-10',1,?,?,1)").bind(legacyId,legacyStudent,pathId,at,at).run();
+    expect((await call(actor,{...req,body:{...attach,subscriptionId:legacyId}})).status).toBe(404);
+    expect((await call(actor,{method:"GET",path:"enrollments/capacity",body:{subscriptionId:legacyId,runningClassId:sourceClass,targetLocalDate:"2026-11-18"}})).status).toBe(404);
+    const count=async()=>Number((await db.prepare("SELECT count(*) count FROM enrollments WHERE subscription_id=?").bind(subscriptionId).first<{count:number}>())?.count??0);
+    expect(await count()).toBe(0);
+    expect((await call(foreign,{method:"GET",path:"enrollments/capacity",body:{subscriptionId,runningClassId:foreignClass,targetLocalDate:"2026-11-18"}})).status).toBe(404);
+    const capacity=await call(actor,{method:"GET",path:"enrollments/capacity",body:{subscriptionId,runningClassId:sourceClass,targetLocalDate:"2026-11-18"}});
+    expect(capacity.status).toBe(200);
+    const placed=await call(actor,req);expect(placed.status).toBe(201);
+    const enrollmentId=data<{enrollment:{id:CanonicalId<"enrollment">}}>(placed).enrollment.id;
+    expect(await call(actor,req)).toMatchObject({status:201,body:{data:{enrollment:{id:enrollmentId}}}});
+    expect(await count()).toBe(1);
+    const transfer={destinationRunningClassId:targetClass,transferLocalDate:"2026-11-25",commandEffectiveLocalDate:"2026-11-18",policyEffectiveAt:at,reason:"QA schedule"};
+    const move:BoAccessRequest={method:"POST",path:"enrollments/"+enrollmentId+"/transfer",body:transfer,idempotencyKey:"pap1035-transfer-owned"};
+    expect((await call(actor,{...move,body:{...transfer,destinationRunningClassId:foreignClass}})).status).toBe(404);
+    expect((await call(observer,move)).status).toBe(403);
+    expect(await count()).toBe(1);
+    // Move an empty destination to a different Center after preflight, before
+    // the real atomic batch. Source end, successor, audit and receipt must roll back.
+    const originalTarget=await db.prepare("SELECT learning_space_id FROM running_classes WHERE id=?").bind(targetClass).first<{learning_space_id:string}>();
+    const changedSpace=await seedSpace(centerB,"pap1035-race");
+    expect(originalTarget).not.toBeNull();
+    const sourceBefore=await db.prepare("SELECT version,effective_until_exclusive_local_date FROM enrollments WHERE id=?").bind(enrollmentId).first();
+    const receiptCount=async()=>Number((await db.prepare("SELECT count(*) count FROM command_receipts WHERE command_scope='membership.enrollment.transfer' AND idempotency_key_hash=?").bind("a".repeat(64)).first<{count:number}>())?.count??0);
+    const auditCount=async()=>Number((await db.prepare("SELECT count(*) count FROM audit_events").first<{count:number}>())?.count??0);
+    const auditBefore=await auditCount();
+    let intercepted=false;
+    const racedDb=new Proxy(db,{get(target,property,receiver){
+      if(property==="batch"){
+        const batch:D1Database["batch"]=async(statements)=>{
+          if(!intercepted){
+            intercepted=true;
+            await db.prepare("UPDATE running_classes SET center_id=?,learning_space_id=?,version=version+1 WHERE id=?").bind(centerB,changedSpace,targetClass).run();
+          }
+          return target.batch(statements);
+        };
+        return batch;
+      }
+      return Reflect.get(target,property,receiver) as unknown;
+    }});
+    try{
+      await expect(new EnrollmentService(racedDb).transfer(createRequestContext("development"),{
+        owner:{centerId:centerA,pathId},sourceEnrollmentId:enrollmentId,destinationRunningClassId:targetClass,
+        transferLocalDate:"2026-11-25",commandEffectiveLocalDate:"2026-11-18",policyEffectiveAt:at,
+        reason:"QA atomic ownership race",transferredByUserId:actor.userId,
+        idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)
+      })).rejects.toThrow("Enrollment requires the active owning Subscription Center and Path");
+      expect(intercepted).toBe(true);
+      expect(await count()).toBe(1);
+      expect(await db.prepare("SELECT version,effective_until_exclusive_local_date FROM enrollments WHERE id=?").bind(enrollmentId).first()).toEqual(sourceBefore);
+      expect(await receiptCount()).toBe(0);
+      expect(await auditCount()).toBe(auditBefore);
+    }finally{
+      await db.prepare("UPDATE running_classes SET center_id=?,learning_space_id=?,version=version+1 WHERE id=?").bind(centerA,originalTarget!.learning_space_id,targetClass).run();
+    }
+    const moved=await call(actor,move);expect(moved.status).toBe(201);
+    const nextId=data<{enrollment:{id:string}}>(moved).enrollment.id;
+    expect(await call(actor,move)).toMatchObject({status:201,body:{data:{enrollment:{id:nextId}}}});
+    expect(await count()).toBe(2);
+    expect(await call(actor,{method:"GET",path:"subscriptions/"+subscriptionId+"/enrollments"})).toMatchObject({status:200,body:{data:[
+      {id:enrollmentId,effectiveUntilExclusiveLocalDate:"2026-11-25"},
+      {id:nextId,effectiveFromLocalDate:"2026-11-25",effectiveUntilExclusiveLocalDate:null}
+    ]}});
   });
 
   it("PAP-1334 / PAP-1491: owned Directory excludes affiliated legacy-null and other Center subscriptions",async()=>{
