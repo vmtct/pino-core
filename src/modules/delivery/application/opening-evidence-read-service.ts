@@ -1,15 +1,16 @@
 import {isCanonicalId} from "../../../platform/ids/canonical-id";
 import {resolvePayrollVerifiedNames} from "../../workforce/application/payroll-verified-name";
 import type {EvidenceScope} from "./opening-evidence-event-store";
+import {openingReviewAccountRecorded} from "./opening-review-attribution";
 
 type Status="PENDING"|"APPROVED"|"REJECTED";
 type Row={
  subject_type:"CLASS"|"RECEPTION";opening_receipt_id:string;center_id:string;work_date:string;subject_label:string;
- opened_at:string;submitter_name:string|null;latest_actor_staff_id:string;latest_actor_name:string|null;
+ opened_at:string;submitter_name:string|null;latest_actor_staff_id:string|null;latest_actor_name:string|null;latest_actor_user_id:string|null;latest_kind:"SUBMISSION"|"REVIEW";
  latest_round_id:string;version:number;review_status:Status;modified_at:string;
 };
 type HistoryRow={event_id:string;round_id:string;version:number;kind:"SUBMISSION"|"REVIEW";
- actor_staff_id:string|null;occurred_at:string;private_asset_id:string|null;additional_photos_json:string;submission_note:string;verdict:"APPROVED"|"REJECTED"|null;reason:string|null};
+ actor_staff_id:string|null;actor_user_id:string|null;occurred_at:string;private_asset_id:string|null;additional_photos_json:string;submission_note:string;verdict:"APPROVED"|"REJECTED"|null;reason:string|null};
 export type OpeningEvidenceList=Readonly<{centerId:string;offset:number;limit:number;status?:Status;
  subjectType?:"CLASS"|"RECEPTION";search?:string;startDate?:string;endDate?:string}>;
 /** Only an already authorized BO Center can enter this projection. Runtime
@@ -41,7 +42,7 @@ export class OpeningEvidenceReadService{
      GROUP BY w.id,w.display_label
      HAVING count(DISTINCT trim(r.display_label))=1 AND min(trim(r.display_label))=trim(w.display_label)
    ), scoped AS (
-    SELECT s.*,first_name.legal_name submitter_name,latest.actor_staff_id latest_actor_staff_id,
+    SELECT s.*,first_name.legal_name submitter_name,latest.actor_staff_id latest_actor_staff_id,latest.actor_user_id latest_actor_user_id,latest.kind latest_kind,
       latest_name.legal_name latest_actor_name,latest.round_id latest_round_id,latest.version,
       CASE WHEN latest.kind='SUBMISSION' THEN 'PENDING' ELSE latest.verdict END review_status,
       latest.occurred_at modified_at
@@ -62,6 +63,7 @@ export class OpeningEvidenceReadService{
     subjectLabel:r.subject_label,openedAt:r.opened_at,submittedByLegalFullName:r.submitter_name,status:r.review_status,
     latestRoundId:r.latest_round_id,version:r.version,lastModifiedAt:r.version===1?r.opened_at:r.modified_at,
     lastModifiedByLegalFullName:r.version===1?null:r.latest_actor_name,
+    ...(r.version>1&&openingReviewAccountRecorded({kind:r.latest_kind,actor_staff_id:r.latest_actor_staff_id,actor_user_id:r.latest_actor_user_id}).reviewAccountRecorded?{lastModifiedReviewAccountRecorded:true as const}:{}),
     canReview:Boolean((reviewerStaffId||founderWithoutStaff)&&r.review_status==="PENDING"&&reviewerStaffId!==r.latest_actor_staff_id)};
  }
  async list(input:OpeningEvidenceList,reviewerStaffId:string|null,founderWithoutStaff=false){
@@ -91,7 +93,7 @@ export class OpeningEvidenceReadService{
   const args=[scope.centerId,scope.centerId,scope.subjectType,scope.openingReceiptId];
   const [head,events]=await this.db.batch([
     this.db.prepare(this.base(scope.centerId)+" SELECT * FROM scoped WHERE subject_type=? AND opening_receipt_id=?").bind(...args),
-    this.db.prepare("SELECT event_id,round_id,version,kind,actor_staff_id,occurred_at,private_asset_id,additional_photos_json,submission_note,verdict,reason FROM delivery_opening_evidence_timeline WHERE subject_type=? AND opening_receipt_id=? AND center_id=? ORDER BY version").bind(scope.subjectType,scope.openingReceiptId,scope.centerId),
+    this.db.prepare("SELECT event_id,round_id,version,kind,actor_staff_id,actor_user_id,occurred_at,private_asset_id,additional_photos_json,submission_note,verdict,reason FROM delivery_opening_evidence_timeline WHERE subject_type=? AND opening_receipt_id=? AND center_id=? ORDER BY version").bind(scope.subjectType,scope.openingReceiptId,scope.centerId),
   ]);
   if(!head?.success||!events?.success)throw new Error("EVIDENCE_READ_FAILED");
   if(head.results.length===0)return null;
@@ -100,7 +102,7 @@ export class OpeningEvidenceReadService{
     throw new Error("EVIDENCE_HISTORY_CONFLICT");
   const names=await resolvePayrollVerifiedNames(this.db,[...new Set(history.flatMap(e=>e.actor_staff_id?[e.actor_staff_id]:[]))],[]);
   return {row:this.project(r,reviewerStaffId,founderWithoutStaff),history:history.map(e=>({
-    eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,
+    eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,...openingReviewAccountRecorded(e),
     occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_id?[e.private_asset_id,...(JSON.parse(e.additional_photos_json) as {private_asset_id:string}[]).map(a=>a.private_asset_id)]:[],note:e.submission_note,verdict:e.verdict,reason:e.reason,
   }))};
  }
