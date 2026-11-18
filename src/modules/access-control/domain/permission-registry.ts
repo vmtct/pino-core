@@ -218,6 +218,10 @@ export const PERMISSION_REGISTRY = [
   permission("open_studio.walkin_pass.consume", "open_studio", "Consume Open Studio walk-in Pass", "Verify holder and atomically consume an assigned Pass within the authorized Center, independent of Workforce attendance.", "mutation", "TOS", CENTER_ONLY),
   permission("open_studio.walkin_pass.manage", "open_studio", "Manage manually issued Open Studio Passes", "Create bounded batches and manage Center-scoped Pass inventory, assignment and revocation; does not authorize TOS consumption.", "mutation", "BOTH", CENTER_SCOPES),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),
+  // PAP-2133 / PAP-1854 #38012: BO private Student Draft only. No default role grants, Media or Publish.
+  permission("piner.post.view", "piner", "View private Student post drafts", "Read draft posts in the authorized current selected Center. Global authority must be the canonical Founder.", "read", "BO", CENTER_SCOPES),
+  permission("piner.post.create", "piner", "Create private Student post drafts", "Create a draft for an active affiliated Student in the authorized current selected Center, fixed publisher and atomic audit.", "mutation", "BO", CENTER_SCOPES),
+  permission("piner.post.edit", "piner", "Edit private Student post caption", "Edit caption only with selected Center authorization, CAS and atomic audit. No media, publish or delete.", "mutation", "BO", CENTER_SCOPES),
   permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
 
