@@ -12,3 +12,11 @@ test("fixed staging fixture only, protected dispatch and shared writer concurren
  assert.ok(operator.includes("D1AtomicWriter(db).commit"));
  assert.doesNotMatch(operator,/UPDATE centers|DELETE FROM centers|DROP TABLE/);
 });
+
+test("uses established fixed-scope D1 REST adapter, not remote Worker session",()=>{
+ assert.ok(operator.includes('import { createD1RestDatabase } from "./d1-rest-database"'));
+ assert.ok(operator.includes('databaseId:STAGING_D1_ID,token'));
+ assert.ok(operator.includes('a1eb92f1-66b8-4f03-a01b-73dfec1480f4'));
+ assert.doesNotMatch(operator,/getPlatformProxy|remoteBindings/);
+ assert.ok(workflow.includes('CLOUDFLARE_D1_STAGING_WRITE_TOKEN'));
+});

@@ -4,7 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { getPlatformProxy } from "wrangler";
+import { createD1RestDatabase } from "./d1-rest-database";
 import { createRequestContext } from "../src/app/request-context";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { createAuditEvent } from "../src/platform/audit/audit-factory";
@@ -142,16 +142,10 @@ export async function provisionPap2033WishComparatorCenter(db: D1Database, execu
 
 export async function runPap2033WishStagingComparator(env: Record<string,string|undefined> = process.env) {
   const execution = assertPap2033WishExecution(env);
-  const proxy = await getPlatformProxy<{DB:D1Database}>({
-    configPath: "ops/wrangler.workforce-onboarding-staging.jsonc",
-    remoteBindings: true, persist: false, envFiles: [],
-  });
-  try {
-    if (!proxy.env.DB) throw new Error("PAP2033_CENTER_STAGING_DB_MISSING");
-    return await provisionPap2033WishComparatorCenter(proxy.env.DB, execution);
-  } finally {
-    await proxy.dispose();
-  }
+  const token = env.CLOUDFLARE_API_TOKEN?.trim();
+  if (!token) throw new Error("PAP2033_CENTER_STAGING_TOKEN_REQUIRED");
+  const db = createD1RestDatabase({accountId:"952c3c8a236f8e4cbcf6ee10b86ad70c",databaseId:STAGING_D1_ID,token});
+  return provisionPap2033WishComparatorCenter(db, execution);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
