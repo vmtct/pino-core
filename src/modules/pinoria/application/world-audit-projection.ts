@@ -15,6 +15,10 @@ export async function projectHoWorldAudit<T extends {id:string}>(db:D1Database,w
   for(const row of result.results)rows.set(row.id,row);
  }
  const actorIds=[...new Set([...rows.values()].flatMap(r=>[r.creator,r.updater]).filter((v):v is string=>Boolean(v)))];
+ const names=await verifiedWorldActorNames(db,actorIds);
+ return worlds.map(w=>{const r=rows.get(w.id);if(!r)throw Error("World audit projection missing");return {...w,createdAt:r.createdAt,updatedAt:r.updatedAt,createdByUser:names.get(r.creator)??null,updatedByUser:r.updater?names.get(r.updater)??null:null};});
+}
+export async function verifiedWorldActorNames(db:D1Database,actorIds:string[]){
  const links=await readActiveStaffIdentityLinks(db,[],actorIds);
  // Match the reviewed government-ID registration proof. No email/UUID or invented Founder label.
  const names=new Map<string,string>();
@@ -30,5 +34,5 @@ export async function projectHoWorldAudit<T extends {id:string}>(db:D1Database,w
    HAVING COUNT(DISTINCT trim(r.display_label))=1 AND MIN(trim(r.display_label))=trim(w.display_label)`).bind(...batch.map(x=>x.actorId)).all<Verified>();
   for(const row of result.results)if(expected.get(row.actorId)===row.staffId&&row.name.trim()&&row.name.length<=160)names.set(row.actorId,row.name.trim());
  }
- return worlds.map(w=>{const r=rows.get(w.id);if(!r)throw Error("World audit projection missing");return {...w,createdAt:r.createdAt,updatedAt:r.updatedAt,createdByUser:names.get(r.creator)??null,updatedByUser:r.updater?names.get(r.updater)??null:null};});
+ return names;
 }
