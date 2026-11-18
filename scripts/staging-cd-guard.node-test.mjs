@@ -1433,3 +1433,18 @@ test("PAP-2142 exact MIG-0192 GIF layer preservation and scene command receipt o
  const {[n]:_removed,...baseline}=sources;
  assert.throws(()=>run({...baseline,"0192_rogue.sql":sql},ledger),/requires explicit migration admission/);
 });
+
+test("PAP-2157 exact MIG-0193 Guest profile and receipts after applied exact 0192",()=>{
+ const n="0193_mytime_guest_profiles.sql",prev="0192_pinoria_world_gif_scene_save.sql",p1="0191_piner_private_post_drafts.sql",p0="0190_pinoria_item_check_in_eligibility.sql";
+ const read=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
+ const sql=read(n),prevSql=read(prev),ledger=[...wish0188Ledger,wish0189Name,p0,p1,prev],sources={...wish0189Sources,[p0]:read(p0),[p1]:read(p1),[prev]:prevSql,[n]:sql};
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"463b2191eeac63ee0b4a0544b0631e85da711c4ed9c257a2e5ed48e7cf990647");
+ assert.deepEqual(run(sources,ledger).pending,[n]);
+ assert.equal(run(sources,[...ledger,n],"after").result,"PASS");
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),/requires exact PAP-2157 0193 admission|requires exact PAP-2142 0192 admission/);
+ assert.throws(()=>run({...sources,[prev]:prevSql+" -- drift"},ledger),/requires exact PAP-2157 0193 admission/);
+ for(const changed of [sql+" -- drift","CREATE TABLE harmless(id TEXT);","DROP TABLE persons;"])assert.throws(()=>run({...sources,[n]:changed},ledger),/requires exact PAP-2157 0193 admission/);
+ const {[n]:_removed,...baseline}=sources;
+ assert.throws(()=>run({...baseline,"0193_rogue.sql":sql},ledger),/requires explicit migration admission/);
+});
