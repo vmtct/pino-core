@@ -9,6 +9,7 @@ type ParentId = CanonicalId<"parent_user">;
 interface AccountRow {
   parentId: string;
   parentName: string | null;
+  centerName: string;
   maskedPhone: string | null;
   pinStatus: "REVOKED" | "EXPIRED" | "LOCKED" | "TEMPORARY" | "ACTIVE";
   temporaryPinExpiresAt: string | null;
@@ -42,10 +43,10 @@ export async function readAfterschoolAccountPage(db: D1Database, input: {
   }).format(at);
   const { results } = await db.prepare(`
     WITH scope AS (
-      SELECT id AS center_id, ? AS at, ? AS local_date
+      SELECT id AS center_id, display_name AS center_name, ? AS at, ? AS local_date
       FROM centers WHERE id = ? AND status = 'active'
     )
-    SELECT parent.id AS parentId, parent.display_name AS parentName,
+    SELECT parent.id AS parentId, parent.display_name AS parentName, scope.center_name AS centerName,
       (SELECT CASE WHEN length(min(contact.normalized_value)) <= 4 THEN '••••'
         ELSE substr(min(contact.normalized_value), 1, 2) || '••••' || substr(min(contact.normalized_value), -2)
         END

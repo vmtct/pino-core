@@ -161,14 +161,16 @@ describe("PAP-1885 S3 Afterschool directory", () => {
     expect(result.status).toBe(200);
     const directory = (result.body as { data: {
       scopeCenterId: string;
-      items: { parentId: string; maskedPhone: string | null; pinStatus: string }[];
+      items: { parentId: string; maskedPhone: string | null; pinStatus: string; centerName: string }[];
     } }).data;
     expect(directory.scopeCenterId).toBe(a);
     const account = directory.items.find(item => item.parentId === local.id);
     expect(account?.maskedPhone).toContain("••••");
     expect(account?.pinStatus).toBe("TEMPORARY");
+    expect(account?.centerName).toBe("Afterschool A");
+    expect(directory.items.every(item => item.centerName === "Afterschool A")).toBe(true);
     const serialized = JSON.stringify(result.body);
-    for (const excluded of [foreign.id, unissued.id, local.phone, "pin_hash", "pin_salt", '"temporaryPin"']) {
+    for (const excluded of [foreign.id, unissued.id, local.phone, "Afterschool B", "pin_hash", "pin_salt", '"temporaryPin"']) {
       expect(serialized).not.toContain(excluded);
     }
 
