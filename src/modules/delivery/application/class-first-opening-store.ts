@@ -32,6 +32,41 @@ const eligible=`
         OR (e.scope_type='RUNNING_CLASS' AND e.running_class_id=rc.id)))
  LIMIT 1
 `;
+// PAP-2156: diagnostic only; eligible remains the sole admission gate.
+export type ClassOpeningDenialReason="CLASS_OPENING_NOT_ASSIGNED"|"CLASS_OPENING_SHIFT_COVERAGE";
+const denialSql=`WITH requested AS (SELECT ? class_id,? center_id,? version,? path_id,? zone,? day,? staff_id),
+ scoped AS (
+ SELECT rc.id,rc.center_id,rc.window_starts_local,rc.window_ends_local,q.day,q.staff_id
+ FROM requested q JOIN running_classes rc ON rc.id=q.class_id AND rc.center_id=q.center_id
+ AND rc.version=q.version AND rc.path_program_id=q.path_id
+ JOIN centers c ON c.id=rc.center_id AND c.status='active' AND c.time_zone=q.zone
+ JOIN learning_spaces ls ON ls.id=rc.learning_space_id AND ls.center_id=rc.center_id AND ls.status='ACTIVE'
+ JOIN workforce_staff_members s ON s.id=q.staff_id AND s.status='active'
+ WHERE rc.status='ACTIVE' AND rc.weekday_iso=((CAST(strftime('%w',q.day) AS INTEGER)+6)%7)+1
+ AND NOT EXISTS (SELECT 1 FROM calendar_exclusions e WHERE e.center_id=c.id
+ AND e.status='ACTIVE' AND e.starts_on_local_date<=q.day AND e.ends_before_local_date>q.day
+ AND (e.scope_type='HOUSE' OR (e.scope_type='PATH' AND e.path_program_id=rc.path_program_id)
+ OR (e.scope_type='RUNNING_CLASS' AND e.running_class_id=rc.id)))
+ ), assigned AS (
+ SELECT a.*,v.window_starts_local,v.window_ends_local FROM scoped v
+ JOIN workforce_running_class_responsibilities r ON r.running_class_id=v.id AND r.status='ACTIVE'
+ AND r.role_type IN ('TEACHER','TEACHING_ASSISTANT')
+ JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id AND a.status='ACTIVE'
+ AND a.staff_member_id=v.staff_id AND a.center_id=v.center_id AND a.work_date=v.day
+ ), checked AS (
+ SELECT a.id, CASE WHEN t.start_local_time<=a.window_starts_local AND t.end_local_time>=a.window_ends_local
+ AND (a.coverage_mode='FULL_SHIFT' OR (a.coverage_mode='CUSTOM_RANGE'
+ AND a.effective_start_local<=a.work_date||'T'||a.window_starts_local
+ AND a.effective_end_local>=a.work_date||'T'||a.window_ends_local)) THEN 1 ELSE 0 END covered
+ FROM assigned a JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
+ AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=a.center_id))
+ WHERE a.coverage_mode='FULL_SHIFT' OR (a.coverage_mode='CUSTOM_RANGE'
+ AND a.effective_start_local IS NOT NULL AND a.effective_end_local IS NOT NULL)
+ )
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM assigned) THEN 'CLASS_OPENING_NOT_ASSIGNED'
+ WHEN (SELECT COUNT(*) FROM checked)=(SELECT COUNT(*) FROM assigned)
+ AND NOT EXISTS(SELECT 1 FROM checked WHERE covered=1) THEN 'CLASS_OPENING_SHIFT_COVERAGE'
+ ELSE NULL END reason FROM scoped`;
 const readSql=`
  SELECT o.receipt_id,o.center_id,o.running_class_id,o.local_date,o.opened_by_staff_id,o.opened_at
  FROM delivery_class_opening_receipts o JOIN (${eligible}) v
@@ -65,6 +100,12 @@ export class ClassFirstOpeningStore{
   async canPersistAdmitted(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<boolean>{
     const args=this.args(occurrence,staffId,at);
     return Boolean(args&&await this.db.prepare("SELECT 1 eligible FROM ("+eligible+")").bind(...args).first());
+  }
+  async denialReason(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<ClassOpeningDenialReason|null>{
+    const args=this.args(occurrence,staffId,at);
+    if(!args)return null;
+    const row=await this.db.prepare(denialSql).bind(...args).first<{reason:string|null}>();
+    return row?.reason==="CLASS_OPENING_NOT_ASSIGNED"||row?.reason==="CLASS_OPENING_SHIFT_COVERAGE"?row.reason:null;
   }
   async readAdmitted(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<ClassOpeningResult|null>{
     const args=this.args(occurrence,staffId,at);
