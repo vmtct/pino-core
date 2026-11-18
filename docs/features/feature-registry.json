@@ -3,6 +3,42 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "PLT-MYTIME-GUEST",
+      "featureId": "mytime-guest-profile",
+      "domain": "PLATFORM",
+      "title": "MyTime Guest Profile",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "PAP-2144 MT-GUEST primitive; Core Identity profile and BO directory only; downstream projections excluded. PAP-2145 Founder M1 approved #39388; PAP-2146 owns BE.",
+      "specPath": "docs/features/approved/mytime-guest-profile.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IN_PROGRESS",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/mytime-guest-profile.md",
+        "docs/platform-foundations.md",
+        "docs/features/approved/tos-access-control.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/mytime-guest-profile-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureCode": "PLT-ATTR",
       "featureId": "custom-attribute-engine",
       "domain": "PLATFORM",

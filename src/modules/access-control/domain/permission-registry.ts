@@ -41,6 +41,10 @@ export const PERMISSION_REGISTRY = [
   permission("access.audit.view", "access", "View access audit", "View privileged access administration history.", "read", "BO", ALL_SCOPES),
   permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
+  // PAP-2146 / MT-GUEST: primitive identity profile, independently authorized under a selected Center.
+  permission("identity.mytime_guest.view", "identity", "View MyTime Guests", "Read Guest profiles in an explicitly authorized Center.", "read", "BO", CENTER_SCOPES),
+  permission("identity.mytime_guest.create", "identity", "Create MyTime Guest", "Create one canonical Person-linked Guest in the selected Center with atomic audit and replay.", "mutation", "BO", CENTER_SCOPES),
+  permission("identity.mytime_guest.edit", "identity", "Edit MyTime Guest", "Patch Guest descriptive fields in the selected Center with CAS and audit, without changing identity or Center.", "mutation", "BO", CENTER_SCOPES),
   permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
   // PAP-1304: creating an unlinked canonical Parent is not Student Intake and does not grant Center visibility.
   permission("identity.parent.create", "identity", "Create Parent", "Create a canonical unlinked Parent identity with audited, replay-safe contacts from an explicitly authorized BO Center; does not establish Center ownership or a Guardian link.", "mutation", "BO", CENTER_SCOPES),
