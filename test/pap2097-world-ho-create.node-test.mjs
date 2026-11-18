@@ -24,3 +24,51 @@ test("audit failure rolls back definition and receipt",async()=>{const {db,servi
 test("BO blocks definition writes including media and paths but preserves instance paths",()=>{for(const [m,p] of [["POST",""],["POST","/media"],["PATCH","/"+id],["DELETE","/"+id],["POST","/"+id+"/scenes"],["PATCH","/scenes/"+id],["DELETE","/scenes/"+id],["POST","/scenes/"+id+"/layers"],["PATCH","/layers/"+id],["DELETE","/layers/"+id]])assert.equal(blocksLegacyWorldDefinitionWrite("pinoria/worlds"+p,m),true);for(const [m,p] of [["GET",""],["GET","/learners"],["GET","/instances"],["POST","/learners/"+id+"/instances"],["POST","/instances/"+id+"/set-live"],["POST","/instances/"+id+"/revoke"],["POST","/instances/"+id+"/reactivate"],["PUT","/instances/"+id+"/scenes/"+id],["PUT","/instances/"+id+"/layers/"+id],["DELETE","/instances/"+id]])assert.equal(blocksLegacyWorldDefinitionWrite("pinoria/worlds"+p,m),false);});
 test("HO accepts approved fields only; rejects status, bad key and blank name",()=>{assert.deepEqual(parseHoWorldCreate({...input,key:" QA-WORLD "}),input);for(const x of [{...input,status:"ACTIVE"},{...input,descriptionText:"unapproved"},{...input,key:"."},{...input,displayName:" "},{...input,worldType:"UNKNOWN"}])assert.throws(()=>parseHoWorldCreate(x));});
 test("private HO transport calls Founder and exact global permission, blocks unauthorized before write",async()=>{const {db,executor,counts}=fixture();try{const calls=[],principal={userId:id,externalProvider:"local_password"};const access={async authorizeFounderHo(){calls.push("founder")},async authorize(_p,k,scope){calls.push(k);assert.deepEqual(scope,{})}};const denied={async authorizeFounderHo(){throw Error("QA_DENY")},async authorize(){assert.fail("permission check must not continue")}};const env={DB:executor};const post={path:"pinoria/worlds",method:"POST",body:input,idempotencyKey:"world-test-1"};await assert.rejects(()=>dispatchHoWorldTransport(env,context,denied,principal,post),/QA_DENY/);assert.deepEqual(counts(),[0,0,0]);await assert.rejects(()=>dispatchHoWorldTransport(env,context,access,principal,{...post,idempotencyKey:undefined}));assert.deepEqual(counts(),[0,0,0]);calls.length=0;const r=await dispatchHoWorldTransport(env,context,access,principal,post);assert.equal(r.status,201);const stored=db.prepare('SELECT created_at,updated_at FROM pinoria_worlds WHERE id=?').get(r.body.data.id);assert.equal(r.body.data.createdAt,stored.created_at);assert.equal(r.body.data.updatedAt,stored.updated_at);assert.equal(r.body.data.createdByUser,null);assert.equal(r.body.data.updatedByUser,null);assert.deepEqual(calls,["founder","pinoria.world.manage"]);calls.length=0;const read=await dispatchHoWorldTransport(env,context,access,principal,{path:"pinoria/worlds",method:"GET"});assert.equal(read.status,200);assert.equal(read.body.data.worlds[0].id,r.body.data.id);assert.deepEqual(calls,["founder","pinoria.world.view"]);assert.equal(await dispatchHoWorldTransport(env,context,access,principal,{...post,path:"pinoria/worlds/instances"}),null);assert.deepEqual(counts(),[1,1,1]);}finally{db.close()}});
+
+test("PAP-2139 HO World metadata patch persists CAS and audit without changing lifecycle or key",async()=>{const {db,executor,service}=fixture();try{
+ const w=await service.createWorld(context,id,input,evidence),principal={userId:id,externalProvider:"local_password"},env={DB:executor},calls=[];
+ const access={async authorizeFounderHo(){calls.push("founder")},async authorize(_p,k,scope){assert.deepEqual(scope,{});calls.push(k)}};
+ const request={method:"PATCH",path:"pinoria/worlds/"+w.id,body:{expectedVersion:1,descriptionText:"A new description",displayName:"Renamed World",worldType:"SPECIAL"}};
+ const response=await dispatchHoWorldTransport(env,context,access,principal,request);
+ assert.equal(response.status,200);assert.deepEqual(calls,["founder","pinoria.world.manage"]);assert.equal(response.body.data.version,2);assert.equal(response.body.data.descriptionText,"A new description");assert.equal(response.body.data.displayName,"Renamed World");assert.equal(response.body.data.worldType,"SPECIAL");assert.equal(response.body.data.key,input.key);assert.equal(response.body.data.status,"DRAFT");
+ const stored=db.prepare("SELECT version,world_key,status,description_text,display_name,world_type FROM pinoria_worlds WHERE id=?").get(w.id);assert.equal(stored.version,2);assert.equal(stored.description_text,"A new description");assert.equal(stored.world_key,input.key);assert.equal(stored.status,"DRAFT");
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND actor_id=? AND action='PINORIA_WORLD_UPDATED'").get(w.id,id).n,1);
+ await assert.rejects(()=>dispatchHoWorldTransport(env,context,access,principal,request),e=>e.httpStatus===409);
+ for(const body of [{expectedVersion:2,status:"ACTIVE"},{expectedVersion:2,key:"other"},{expectedVersion:2},{expectedVersion:2,displayName:" "},{expectedVersion:2,descriptionText:3},{expectedVersion:2,descriptionText:"a".repeat(2001)},{expectedVersion:2.5,displayName:"x"}])await assert.rejects(()=>dispatchHoWorldTransport(env,context,access,principal,{...request,body}),e=>e.httpStatus===400);
+ const denied={async authorizeFounderHo(){throw Error("QA_DENY")},async authorize(){assert.fail("authorization must stop")}};
+ await assert.rejects(()=>dispatchHoWorldTransport(env,context,denied,principal,{...request,body:{expectedVersion:2,displayName:"Denied"}}),/QA_DENY/);
+ assert.equal(await dispatchHoWorldTransport(env,context,access,principal,{method:"DELETE",path:request.path}),null);
+ assert.equal(blocksLegacyWorldDefinitionWrite(request.path,"PATCH"),true);
+ assert.equal(db.prepare("SELECT version FROM pinoria_worlds WHERE id=?").get(w.id).version,2);assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='PINORIA_WORLD_UPDATED'").get(w.id).n,1);
+ db.exec("CREATE TRIGGER qa_update_fail BEFORE INSERT ON audit_events WHEN NEW.action='PINORIA_WORLD_UPDATED' BEGIN SELECT RAISE(ABORT,'QA_FAIL'); END;");
+ await assert.rejects(()=>dispatchHoWorldTransport(env,context,access,principal,{...request,body:{expectedVersion:2,displayName:"Rollback"}}));
+ assert.equal(db.prepare("SELECT display_name FROM pinoria_worlds WHERE id=?").get(w.id).display_name,"Renamed World");
+}finally{db.close()}});
+
+import {saveHoWorldScene} from "../src/modules/pinoria/application/world-scene-save-service.ts";
+test("PAP-2139 actual SQLite scene save service order, rotation, delete gate, receipt and atomic rollback",async()=>{
+ const {db,service,executor}=fixture();try{
+ db.exec("BEGIN");db.exec(readFileSync(new URL("../migrations/0192_pinoria_world_gif_scene_save.sql",import.meta.url),"utf8"));db.exec("COMMIT");
+ const asset="pinoria/world/uploads/"+"a".repeat(64)+".png",bucket={async head(key){return key===asset?{key,size:64,uploaded:new Date(now),httpEtag:"qa",httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-WORLD/V1",contentSha256:"a".repeat(64)}}:null}};
+ const w=await service.createWorld(context,id,input,evidence);
+ const s=await service.createScene(context,w.id,{expectedWorldVersion:1,key:"scene",displayName:"Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:asset});
+ const existing=await service.createMediaLayer(context,s.id,{expectedSceneVersion:1,key:"old",displayName:"old",mediaType:"PNG",assetKey:asset});
+ const geo={positionX:20,positionY:10,scale:1.5,rotationDegrees:25},cmd={expectedVersion:2,expectedLayers:[{id:s.id,version:1},{id:existing.id,version:1}],displayName:"Updated",descriptionText:"",baseAssetKey:asset,layers:[{kind:"MEDIA",id:null,key:"new",displayName:"New",mediaType:"PNG",assetKey:asset,posterAssetKey:null,enabled:true,...geo},{kind:"CHARACTER",id:s.id,...geo}]};
+ const call=(body=cmd,key="scene-save-key",auth=async()=>{})=>saveHoWorldScene(executor,bucket,context,s.id,body,key,auth);
+ const snapshot=()=>["pinoria_world_scenes","pinoria_world_scene_layers","pinoria_world_scene_save_receipts","audit_events"].map(t=>db.prepare("SELECT * FROM "+t+" ORDER BY 1").all());
+ const before=snapshot();
+ await assert.rejects(()=>call(cmd,"scene-save-key",async()=>{throw Error("DENY_DELETE")}),/DENY_DELETE/);assert.deepEqual(snapshot(),before);
+ db.exec("CREATE TRIGGER qa_scene_audit_fail BEFORE INSERT ON audit_events WHEN NEW.action='PINORIA_WORLD_SCENE_SAVED' BEGIN SELECT RAISE(ABORT,'QA_FAIL'); END;");
+ await assert.rejects(()=>call());assert.deepEqual(snapshot(),before);db.exec("DROP TRIGGER qa_scene_audit_fail;");
+ db.prepare("UPDATE pinoria_world_scene_layers SET version=2 WHERE id=?").run(existing.id);
+ const changed=snapshot();await assert.rejects(()=>call(),e=>e.httpStatus===409);assert.deepEqual(snapshot(),changed);
+ db.prepare("UPDATE pinoria_world_scene_layers SET version=1 WHERE id=?").run(existing.id);
+ const r=await call();assert.equal(r.version,3);assert.equal(r.layerIds[1],s.id);assert.notEqual(r.layerIds[0],existing.id);
+ const rows=db.prepare("SELECT id,layer_kind,z_index,metadata_json FROM pinoria_world_scene_layers WHERE scene_id=? ORDER BY z_index DESC").all(s.id);
+ assert.deepEqual(rows.map(x=>x.id),r.layerIds);assert.deepEqual(rows.map(x=>JSON.parse(x.metadata_json).rotationDegrees),[25,25]);
+ const after=snapshot();assert.deepEqual(await call(),r);assert.deepEqual(snapshot(),after);
+ await assert.rejects(()=>call({...cmd,displayName:"different"}),e=>e.httpStatus===409);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE action='PINORIA_WORLD_SCENE_SAVED'").get().n,1);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close()}
+});
