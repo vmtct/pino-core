@@ -1417,3 +1417,19 @@ test("PAP-2141 exact MIG-0191 private Draft trigger only after exact applied 019
   const {[n]:_removed,...baseline}=sources;
   assert.throws(()=>run({...baseline,"0191_rogue.sql":sql},ledger),/requires explicit migration admission/);
 });
+
+test("PAP-2142 exact MIG-0192 GIF layer preservation and scene command receipt only after applied exact 0191",()=>{
+ const n="0192_pinoria_world_gif_scene_save.sql",prev="0191_piner_private_post_drafts.sql",prev2="0190_pinoria_item_check_in_eligibility.sql";
+ const prevSql=readFileSync(new URL("../migrations/"+prev,import.meta.url),"utf8"),prev2Sql=readFileSync(new URL("../migrations/"+prev2,import.meta.url),"utf8"),sql=readFileSync(new URL("../migrations/"+n,import.meta.url),"utf8");
+ assert.equal(createHash("sha256").update(prevSql).digest("hex"),"9d7f9f597a6b807fac9f98d2b4cb2c9b67d3d674e9d696bd30476a69eab53c1d");
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"da9987ed9323e5c13ce17e7bde21006a1fa9dafbbe24469f1fee8613ce8f4811");
+ const ledger=[...wish0188Ledger,wish0189Name,prev2,prev],sources={...wish0189Sources,[prev2]:prev2Sql,[prev]:prevSql,[n]:sql};
+ assert.deepEqual(run(sources,ledger).pending,[n]);
+ assert.equal(run(sources,[...ledger,n],"after").result,"PASS");
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),/requires exact PAP-2142 0192 admission/);
+ assert.throws(()=>run({...sources,[prev]:prevSql+" -- drift"},ledger),/requires exact PAP-2142 0192 admission/);
+ for(const changed of [sql+" -- drift","CREATE TABLE harmless(id TEXT);","DROP TABLE pinoria_world_scenes;"])assert.throws(()=>run({...sources,[n]:changed},ledger),/requires exact PAP-2142 0192 admission/);
+ const {[n]:_removed,...baseline}=sources;
+ assert.throws(()=>run({...baseline,"0192_rogue.sql":sql},ledger),/requires explicit migration admission/);
+});
