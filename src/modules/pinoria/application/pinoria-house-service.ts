@@ -28,6 +28,25 @@ export class PinoriaHouseService{
 
   async search(centerId:CanonicalId<"center">,query:string,limit=30){const value=query.trim();if(value.length<1||value.length>120)invalid("Search query is invalid");const bounded=Math.min(Math.max(limit,1),50),pattern=`%${value.replaceAll("\\","\\\\").replaceAll("%","\\%").replaceAll("_","\\_")}%`;const rows=(await this.db.prepare(`SELECT s.id,s.display_name,s.status,v.id visit_id,v.checked_in_at,v.version visit_version,c.id character_id FROM student_profiles s LEFT JOIN student_visits v ON v.student_profile_id=s.id AND v.center_id=? AND v.checked_out_at IS NULL LEFT JOIN pinoria_characters c ON c.student_profile_id=s.id WHERE s.status='ACTIVE' AND (EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.id AND a.center_id=?) OR EXISTS(SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=s.id AND rc.center_id=?) OR EXISTS(SELECT 1 FROM student_visits sv WHERE sv.student_profile_id=s.id AND sv.center_id=?)) AND s.display_name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY CASE WHEN lower(s.display_name)=lower(?) THEN 0 ELSE 1 END,s.display_name,s.id LIMIT ?`).bind(centerId,centerId,centerId,centerId,pattern,value,bounded).all<{id:string;display_name:string;status:string;visit_id:string|null;checked_in_at:string|null;visit_version:number|null;character_id:string|null}>()).results;return rows.map(row=>({studentProfileId:parseCanonicalId<"student_profile">(row.id),displayName:row.display_name,hasCharacter:!!row.character_id,openVisit:row.visit_id?{id:parseCanonicalId<"student_visit">(row.visit_id),checkedInAt:row.checked_in_at!,version:row.visit_version!}:null}));}
 
+  /** PAP-2138: bounded distinct physical check-in history; caller must authorize Center. */
+  async recentLearners(centerId:CanonicalId<"center">) {
+    const rows=(await this.db.prepare(`
+      WITH recent AS (
+        SELECT v.student_profile_id, MAX(v.checked_in_at) AS last_checked_in_at
+        FROM student_visits v JOIN student_profiles s ON s.id=v.student_profile_id
+        WHERE v.center_id=? AND s.status='ACTIVE'
+        GROUP BY v.student_profile_id
+        ORDER BY last_checked_in_at DESC,v.student_profile_id ASC LIMIT 3
+      )
+      SELECT s.id,s.display_name,open.id visit_id,open.checked_in_at,open.version visit_version,c.id character_id
+      FROM recent r JOIN student_profiles s ON s.id=r.student_profile_id
+      LEFT JOIN student_visits open ON open.student_profile_id=s.id AND open.center_id=? AND open.checked_out_at IS NULL
+      LEFT JOIN pinoria_characters c ON c.student_profile_id=s.id
+      ORDER BY r.last_checked_in_at DESC,s.id ASC
+    `).bind(centerId,centerId).all<{id:string;display_name:string;visit_id:string|null;checked_in_at:string|null;visit_version:number|null;character_id:string|null}>()).results;
+    return rows.map(row=>({studentProfileId:parseCanonicalId<"student_profile">(row.id),displayName:row.display_name,hasCharacter:!!row.character_id,openVisit:row.visit_id?{id:parseCanonicalId<"student_visit">(row.visit_id),checkedInAt:row.checked_in_at!,version:row.visit_version!}:null}));
+  }
+
   async listPresets(){const rows=(await this.db.prepare(`SELECT id,preset_key,display_name,config_json,sort_order FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order`).all<PresetRow>()).results;return rows.map(preset);}
 
   private async studentInCenter(studentProfileId:CanonicalId<"student_profile">,centerId:CanonicalId<"center">){const row=await this.db.prepare(`SELECT 1 eligible FROM student_profiles s WHERE s.id=? AND (EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.id AND a.center_id=?) OR EXISTS(SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=s.id AND rc.center_id=?) OR EXISTS(SELECT 1 FROM student_visits sv WHERE sv.student_profile_id=s.id AND sv.center_id=?)) LIMIT 1`).bind(studentProfileId,centerId,centerId,centerId).first<{eligible:number}>();return Boolean(row);}
