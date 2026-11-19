@@ -68,6 +68,7 @@ export class ProtectedPracticeMediaService {
     const asset = await this.mediaAssets.get(mediaAssetId);
     if (
       !asset
+      || asset.objectKey.startsWith("piner/posts/")
       || asset.status !== "ready"
       || asset.deliveryClass !== "PROTECTED_MEMBER"
       || !isAllowedMime(asset.mimeType)

@@ -27,7 +27,7 @@ export class ProtectedMemberMediaUsabilityService {
     } catch (cause) {
       storageUnavailable(cause);
     }
-    if (!asset || asset.status !== "ready" || asset.deliveryClass !== "PROTECTED_MEMBER" || !isAllowedMime(asset.mimeType)) unavailable();
+    if (!asset || asset.objectKey.startsWith("piner/posts/") || asset.status !== "ready" || asset.deliveryClass !== "PROTECTED_MEMBER" || !isAllowedMime(asset.mimeType)) unavailable();
     if (!this.protectedBucketIdentity) storageUnavailable();
     if (asset.bucket !== this.protectedBucketIdentity) unavailable();
     let object: ProtectedMemberMediaObject | null;

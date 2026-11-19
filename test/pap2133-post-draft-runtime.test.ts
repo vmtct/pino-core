@@ -8,6 +8,13 @@ import {ensurePermissionRegistry} from "../src/modules/access-control/applicatio
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {executeBoAccessAsPrincipal,type BoAccessRequest} from "../src/transport/bo/bo-transport";
+import {MediaAssetService} from "../src/modules/media/application/media-asset-service";
+import {SyllabusWorksheetMediaService} from "../src/modules/media/application/syllabus-worksheet-media-service";
+import {ProtectedMemberMediaUsabilityService} from "../src/modules/media/application/protected-member-media-usability-service";
+import {R2ProtectedMemberMediaStorage} from "../src/modules/media/infrastructure/r2/r2-protected-member-media-storage";
+import {PostAttachmentCleanupService} from "../src/modules/piner-post/application/post-attachment-cleanup-service";
+import {R2PostAttachmentStorage} from "../src/modules/piner-post/infrastructure/r2/r2-post-attachment-storage";
+import {verifyPostImage} from "../src/modules/piner-post/application/post-image-integrity";
 const db=env.DB,ctx=()=>createRequestContext("development"),at="2026-08-23T00:00:00.000Z";
 let access:AccessService,founder:AccessPrincipal,a:CanonicalId<"center">,b:CanonicalId<"center">,s:CanonicalId<"student_profile">,t:CanonicalId<"student_profile">;
 const actions=["piner.post.view","piner.post.create","piner.post.edit"];
@@ -22,4 +29,77 @@ beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,ctx(),"post-draft
 describe("PAP-2133 mounted private Draft",()=>{
  it("Center Manager create/replay/edit/readback plus actual Founder and audit",async()=>{const m=await actor("post-manager",actions,a);const first=await create(m.principal,a,s,"post-draft-create-0001");expect(first.status).toBe(201);const data=(first.body as {data:{post:{id:string;version:number};committedVersion:number}}).data;const id=data.post.id;expect(data).toMatchObject({post:{studentId:s,centerId:a,publisher:"PINO Afterschool",status:"DRAFT",caption:"",version:1},committedVersion:1,replayed:false});expect((await create(m.principal,a,s,"post-draft-create-0001")).body).toMatchObject({data:{post:{id},replayed:true}});const patch=await call(m.principal,{method:"PATCH",path:path(a,id),body:{caption:" QA caption ",expectedVersion:1},idempotencyKey:"post-draft-edit-00001"});expect(patch).toMatchObject({status:200,body:{data:{post:{id,caption:"QA caption",version:2},committedVersion:2}}});expect(await call(founder,{method:"GET",path:path(a,id)})).toMatchObject({status:200,body:{data:{id,version:2}}});expect((await call(m.principal,{method:"GET",path:path(a)})).body).toMatchObject({data:{posts:[{id}],nextBeforeId:null}});expect((await call(m.principal,{method:"PATCH",path:path(a,id),body:{caption:"stale",expectedVersion:1},idempotencyKey:"post-draft-edit-00002"})).status).toBe(409);const audits=await db.prepare("SELECT actor_id,action FROM audit_events WHERE subject_type='piner_post_draft' AND subject_id=? ORDER BY action").bind(id).all<{actor_id:string;action:string}>();expect(audits.results).toEqual([{actor_id:m.principal.userId,action:"piner.post.caption_updated"},{actor_id:m.principal.userId,action:"piner.post.draft_created"}]);await access.removeRoleAssignment(ctx(),founder,m.assignmentId);expect((await call(m.principal,{method:"GET",path:path(a,id)})).status).toBe(403);});
  it("deny foreign Center, no write, non-Founder GLOBAL, unknown keys and forged publisher",async()=>{const m=await actor("post-manager-neg",actions,a),reader=await actor("post-reader",["piner.post.view"],a),entry=await actor("post-entry",[],a),global=await actor("post-global",actions,null);expect((await create(m.principal,b,t,"foreign-command-00001")).status).toBe(403);expect((await create(m.principal,a,t,"foreign-command-00002")).status).toBe(404);expect((await create(reader.principal,a,s,"reader-command-000001")).status).toBe(403);expect((await call(entry.principal,{method:"GET",path:path(a)})).status).toBe(403);expect((await call(global.principal,{method:"GET",path:path(a)})).status).toBe(403);expect((await call(m.principal,{method:"POST",path:path(a),body:{studentId:s,publisher:"forged"},idempotencyKey:"forged-command-000001"})).status).toBe(400);expect((await call(m.principal,{method:"POST",path:base+"/publish?centerId="+a,body:{},idempotencyKey:"publish-command-00001"})).status).toBe(405);expect((await call(m.principal,{method:"GET",path:base+"/../piner-posts?centerId="+a})).status).toBe(405);expect((await call(m.principal,{method:"GET",path:path(a)+"&centerId="+b})).status).toBe(400);});
+});
+
+describe("PAP-2173 mounted private Post attachment lifecycle",()=>{
+ it("real local D1 and R2 reserve, confirm, private preview, revoke with scoped actors and replay",async()=>{
+  const r2=env.MEMBER_MEDIA,bucketIdentity=env.MEMBER_MEDIA_BUCKET_IDENTITY;
+  if(!r2||!bucketIdentity)throw new Error("Local Post media test bindings missing");
+  const manager=await actor("post-media-manager",actions,a),reader=await actor("post-media-reader",["piner.post.view"],a),foreign=await actor("post-media-foreign",actions,b);
+  const first=await create(manager.principal,a,s,"media-draft-create-0001");expect(first.status).toBe(201);
+  const post=(first.body as {data:{post:{id:string}}}).data.post.id,root=base+"/"+post+"/attachments",query="?centerId="+a;
+  const encoded="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII=";
+  const bytes=Uint8Array.from(atob(encoded),v=>v.charCodeAt(0)).buffer;
+  const reserved={method:"POST",path:root+query,body:{expectedPostVersion:1,mimeType:"image/png",bytes},idempotencyKey:"media-reserve-0000001"};
+  expect((await call(reader.principal,reserved)).status).toBe(403);
+  expect((await call(foreign.principal,reserved)).status).toBe(403);
+  const reserve=await call(manager.principal,reserved);expect(reserve.status).toBe(201);
+  const id=(reserve.body as {data:{attachment:{id:string}}}).data.attachment.id;
+  expect(await r2.head("piner/posts/"+id)).toBeNull();
+  expect(await call(manager.principal,reserved)).toMatchObject({status:200,body:{data:{attachment:{id,state:"RESERVED"},replayed:true}}});
+  const confirm={method:"POST",path:root+"/"+id+"/confirm"+query,body:{expectedPostVersion:2,expectedAttachmentVersion:1,mimeType:"image/png",bytes},idempotencyKey:"media-confirm-0000001"};
+  expect(await call(manager.principal,confirm)).toMatchObject({status:200,body:{data:{attachment:{id,state:"READY",version:2},committedPostVersion:3,replayed:false}}});
+  expect(await call(manager.principal,confirm)).toMatchObject({status:200,body:{data:{replayed:true}}});
+  const object=await r2.head("piner/posts/"+id);expect(object?.size).toBe(bytes.byteLength);
+  const preview={method:"GET",path:root+"/"+id+"/preview"+query};
+  expect(await call(reader.principal,preview)).toMatchObject({status:200,body:{data:{mimeType:"image/png",byteSize:bytes.byteLength,bytesBase64:encoded}}});
+  expect((await call(foreign.principal,preview)).status).toBe(403);
+  expect(await call(founder,{method:"GET",path:root+query})).toMatchObject({status:200,body:{data:{mediaCount:1,attachments:[{id,state:"READY"}]}}});
+  expect(await call(manager.principal,{method:"GET",path:path(a,post)})).toMatchObject({status:200,body:{data:{mediaCount:1,version:3}}});
+  const assetRow=await db.prepare("SELECT media_asset_id FROM piner_post_attachments WHERE id=?").bind(id).first<{media_asset_id:string}>();expect(assetRow?.media_asset_id).toBeTruthy();
+  const asset=assetRow!.media_asset_id as CanonicalId<"media_asset">;
+  const generic=new MediaAssetService(db),storage=new R2ProtectedMemberMediaStorage(r2),bucket=bucketIdentity;
+  expect(await generic.get(asset)).toBeNull();
+  const syllabus=new SyllabusWorksheetMediaService(db,null,storage,bucket);
+  expect((await syllabus.listSelectable()).some(v=>v.mediaAssetId===asset)).toBe(false);
+  await expect(syllabus.preview(asset)).rejects.toMatchObject({httpStatus:400});
+  await expect(new ProtectedMemberMediaUsabilityService(generic,storage,bucket).requireUsable(asset)).rejects.toMatchObject({httpStatus:404});
+  const revoke={method:"POST",path:root+"/"+id+"/revoke"+query,body:{expectedPostVersion:3,expectedAttachmentVersion:2},idempotencyKey:"media-revoke-00000001"};
+  expect((await call(reader.principal,revoke)).status).toBe(403);
+  expect(await call(manager.principal,revoke)).toMatchObject({status:200,body:{data:{attachment:{id,state:"REVOKED"},committedPostVersion:4}}});
+  expect((await call(reader.principal,preview)).status).toBe(404);
+  expect(await call(founder,{method:"GET",path:root+query})).toMatchObject({status:200,body:{data:{mediaCount:0,attachments:[]}}});
+  expect(await db.prepare("SELECT status FROM media_assets WHERE id=?").bind(asset).first()).toMatchObject({status:"archived"});
+  expect((await db.prepare("SELECT count(*) n FROM piner_post_attachment_receipts WHERE post_id=?").bind(post).first<{n:number}>())?.n).toBe(3);
+  expect((await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND subject_type='piner_post_attachment'").bind(id).first<{n:number}>())?.n).toBe(3);
+  await access.removeRoleAssignment(ctx(),founder,manager.assignmentId);await access.removeRoleAssignment(ctx(),founder,reader.assignmentId);await access.removeRoleAssignment(ctx(),founder,foreign.assignmentId);
+  expect((await call(manager.principal,{method:"GET",path:root+query})).status).toBe(403);
+ },30000);
+});
+
+describe("PAP-2173 internal cleanup on local D1/R2",()=>{
+ it("expires reservation, purges only terminal abandoned object after grace and repeats late-write sweep",async()=>{
+  const r2=env.MEMBER_MEDIA,bucket=env.MEMBER_MEDIA_BUCKET_IDENTITY;if(!r2||!bucket)throw new Error("Missing local cleanup bindings");
+  const manager=await actor("post-cleanup-manager",actions,a),first=await create(manager.principal,a,s,"cleanup-draft-create-001");
+  expect(first.status).toBe(201);const post=(first.body as {data:{post:{id:string}}}).data.post.id,root=base+"/"+post+"/attachments?centerId="+a;
+  const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII="),v=>v.charCodeAt(0)).buffer;
+  const reserve=await call(manager.principal,{method:"POST",path:root,body:{expectedPostVersion:1,mimeType:"image/png",bytes},idempotencyKey:"cleanup-reserve-0001"});
+  expect(reserve.status).toBe(201);const item=(reserve.body as {data:{attachment:{id:string;expiresAt:string}}}).data.attachment;
+  const storage=new R2PostAttachmentStorage(r2);
+  await storage.putReserved(item.id,await verifyPostImage(bytes,"image/png"),bytes);
+  let time=new Date(item.expiresAt);
+  const cleanup=new PostAttachmentCleanupService(db,storage,bucket,()=>time);
+  const system=createRequestContext("development");
+  expect(await cleanup.expire(system,item.id)).toBe(true);
+  expect(await cleanup.purgeAbandoned(system,item.id)).toBe(false);
+  time=new Date(time.getTime()+86400000);
+  expect(await cleanup.purgeAbandoned(system,item.id)).toBe(true);
+  expect(await r2.head("piner/posts/"+item.id)).toBeNull();
+  expect(await cleanup.purgeAbandoned(system,item.id)).toBe(false);
+  await storage.putReserved(item.id,await verifyPostImage(bytes,"image/png"),bytes);
+  expect(await cleanup.purgeAbandoned(system,item.id)).toBe(true);
+  expect(await r2.head("piner/posts/"+item.id)).toBeNull();
+  expect(await db.prepare("SELECT state FROM piner_post_attachments WHERE id=?").bind(item.id).first()).toMatchObject({state:"REVOKED"});
+  await access.removeRoleAssignment(ctx(),founder,manager.assignmentId);
+ },30000);
 });

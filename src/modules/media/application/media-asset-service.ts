@@ -23,7 +23,7 @@ export class MediaAssetService {
   constructor(private readonly db: D1Database) {}
 
   async get(id: MediaAssetId): Promise<MediaAsset | null> {
-    const row = await this.db.prepare("SELECT * FROM media_assets WHERE id=?").bind(id).first<MediaAssetRow>();
+    const row = await this.db.prepare("SELECT * FROM media_assets WHERE id=? AND substr(object_key,1,12)<>'piner/posts/'").bind(id).first<MediaAssetRow>();
     return row ? map(row) : null;
   }
 }
