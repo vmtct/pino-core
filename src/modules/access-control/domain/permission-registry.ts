@@ -42,6 +42,7 @@ export const PERMISSION_REGISTRY = [
   permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
   // PAP-2146 / MT-GUEST: primitive identity profile, independently authorized under a selected Center.
+  permission("identity.person.ho_view", "identity", "View HO Person Directory", "Read canonical Person identity links and Avatar status through actual Founder HO only.", "read", "BO", GLOBAL_ONLY),
   permission("identity.mytime_guest.view", "identity", "View MyTime Guests", "Read Guest profiles in an explicitly authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("identity.mytime_guest.create", "identity", "Create MyTime Guest", "Create one canonical Person-linked Guest in the selected Center with atomic audit and replay.", "mutation", "BO", CENTER_SCOPES),
   permission("identity.mytime_guest.edit", "identity", "Edit MyTime Guest", "Patch Guest descriptive fields in the selected Center with CAS and audit, without changing identity or Center.", "mutation", "BO", CENTER_SCOPES),
