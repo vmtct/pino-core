@@ -1,0 +1,129 @@
+name: PAP-2171 MyTime Workshop Staging Exact-Three Permission Identities
+
+# Manual scoped admission for PAP-2171 / PAP-2158 only; Staging identity-only. Requires authorized Founder actor and admission; no role grants.
+on:
+  workflow_dispatch:
+    inputs:
+      core_sha:
+        description: Exact current Core main SHA, successful Main CI and Staging CD
+        required: true
+        type: string
+      admission:
+        description: Exact scoped PAP-2171 scoped Staging exact-three admission
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pino-core-staging-worker-mutation
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_SHA: ${{ inputs.core_sha }}
+      ADMISSION_INPUT: ${{ inputs.admission }}
+      EXPECTED_ADMISSION: RECONCILE_PAP2171_STAGING_EXACT_THREE_MYTIME_WORKSHOP_IDENTITIES_ONLY
+    steps:
+      - name: Validate authorized GitHub Founder actor, exact current Main, successful Main CI and official Staging CD
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          cd="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/candidate-staging-deploy.yml/runs?head_sha=$CORE_SHA&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .name=="Staging CD")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$cd" >/dev/null
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Compile and verify exact-three tests and no Production writer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci --no-audit --no-fund
+          npm run types
+          npm run typecheck
+          node --import tsx --test ops/pap2171-mytime-workshop-staging-identities.node-test.mjs
+
+      - name: Recheck exact Main, successful CI+Staging CD and authorized GitHub Founder actor immediately before D1 mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          cd="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/candidate-staging-deploy.yml/runs?head_sha=$CORE_SHA&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .name=="Staging CD")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$cd" >/dev/null
+
+      - name: Verify live Cloudflare Staging deployment SHA and unchanged Worker security settings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          cd_runs="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/candidate-staging-deploy.yml/runs?head_sha=$CORE_SHA&per_page=20")"
+          cd_id="$(jq -er --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .name=="Staging CD" and .status=="completed" and .conclusion=="success")] | sort_by(.updated_at // .created_at // "") | last | .id' <<<"$cd_runs")"
+          api="https://api.cloudflare.com/client/v4/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/workers/scripts/pino-core-staging"
+          deployments="$(curl --fail-with-body --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments?per_page=1")"
+          jq -e --arg sha "$CORE_SHA" --arg run "$cd_id" '.success == true and ([.result | if type == "object" then .deployments else . end | select(type == "array") | .[0] | select(type == "object" and (.versions | type == "array") and (.versions | length) == 1 and .versions[0].percentage == 100) | .annotations["workers/message"]] | first) == ("staging sha=" + $sha + " run=" + $run)' <<<"$deployments" >/dev/null
+          settings="$(curl --fail-with-body --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/settings")"
+          jq -e '.success == true and ([.result.bindings[] | select(.name=="APP_ENV" and .type=="plain_text" and .text=="staging")] | length) == 1 and ([.result.bindings[] | select(.name=="DB" and .type=="d1" and .id=="a1eb92f1-66b8-4f03-a01b-73dfec1480f4")] | length) == 1 and ([.result.bindings[] | select(.name=="STAFF_PASSWORD_PEPPER" and .type=="secret_text")] | length) == 1 and ([.result.bindings[] | select(.name | test("G4|ONE_NUMBER|AUTH_TEST|TEST_MODE"; "i")) | select(.type=="plain_text" and .text=="true")] | length) == 0' <<<"$settings" >/dev/null
+          echo 'Verified exact 100%-served Staging Worker deployment and effective safe settings before D1 test-only admission.'
+
+      - name: Append THREE MyTime Workshop permission identities, scope revision and audit to Staging D1
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          PINO_TARGET_ENV: staging
+          PAP2171_STAGING_PERMISSION_ADMISSION: RECONCILE_PAP2171_STAGING_EXACT_THREE_MYTIME_WORKSHOP_IDENTITIES_ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          node --import tsx ops/pap2171-mytime-workshop-staging-identities.ts | tee "$RUNNER_TEMP/pap2171-receipt.json"
+
+      - name: Publish exact-three Staging D1 audit/readback receipt
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pap2171-receipt.json"
+          {
+            echo 'PAP-2171 EXACT THREE MYTIME WORKSHOP PERMISSION IDENTITIES: PASS'
+            echo "Core SHA: $CORE_SHA"
+            echo "GitHub run: $GITHUB_RUN_ID"
+            echo
+            cat "$RUNNER_TEMP/pap2171-receipt.json"
+            echo
+            echo 'All other registry identities preserved; no role grants/assignments, Production untouched. Effective scoped QA grant and authenticated G4 remain separate PAP-2171/PAP-2164 steps.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail-safe report (never assume D1 rolled back)
+        if: failure()
+        shell: bash
+        run: |
+          echo 'PAP-2171 FAIL_SAFE_OR_READBACK_UNVERIFIED. Inspect current D1 identity, revision, audit and role grants before retry.' >> "$GITHUB_STEP_SUMMARY"
