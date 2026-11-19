@@ -17,7 +17,7 @@ describe("PAP-2175 HO Person read",()=>{
    db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(center,"pap2175-qa","PAP2175 QA Center",at,at),
    db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(actor,at,at),
    db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,'user',?,'identity.person_created','person',?,'succeeded','development','{}',1)").bind(audit,at,req,actor,guestPerson),
-   db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,?,?,?,?,?)").bind(guest,guestPerson,center,"PAP2175 Guest",at,actor,at,actor,audit),
+   db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,gender,phone,category,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,'FEMALE','0900000001','ADULT',?,?,?,?,?)").bind(guest,guestPerson,center,"PAP2175 Guest",at,actor,at,actor,audit),
   ]);
   const before=await db.prepare("SELECT (SELECT count(*) FROM persons) people,(SELECT count(*) FROM pinoria_selfs) selfs,(SELECT count(*) FROM audit_events) audits").first();
   const svc=new HoPersonDirectoryReadService(db,()=>Promise.resolve(new Map([[actor,"QA Actor"]])));

@@ -1,7 +1,5 @@
 /** PAP-2146 MT-GUEST: actual mounted BO, canonical AccessService and local D1. */
-/// <reference types="vite/client" />
 import {env} from "cloudflare:test";
-import candidateSql from "../ops/pap2202-guest-intake-candidate.sql?raw";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
@@ -19,7 +17,7 @@ async function actor(prefix:string,permissions:string[],scopeId:CanonicalId<"cen
 const call=(p:AccessPrincipal,request:BoAccessRequest)=>executeBoAccessAsPrincipal(env,request,p);
 const path=(centerId:string,id?:string)=>base+(id?"/"+id:"")+"?centerId="+centerId;
 const create=(p:AccessPrincipal,centerId:string,key:string,body:unknown={category:"ADULT",name:"QA Guest",gender:"FEMALE",phone:"0900000001"})=>call(p,{method:"POST",path:path(centerId),body,idempotencyKey:key});
-beforeAll(async()=>{const statements=candidateSql.split(/;(?=\s*(?:ALTER|CREATE|$))/).map(s=>s.trim()).filter(Boolean);await db.batch(statements.map(s=>db.prepare(s)));const boot=await ensureFounderBootstrap(db,ctx(),"mytime-guest-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());access=new AccessService(db);founder={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,email:boot.normalizedEmail};a=await center("guest-a");b=await center("guest-b");});
+beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,ctx(),"mytime-guest-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());access=new AccessService(db);founder={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,email:boot.normalizedEmail};a=await center("guest-a");b=await center("guest-b");});
 describe("PAP-2146 mounted actual Guest",()=>{
  it("Manager create replay patch, Founder read, audit & actual Person link",async()=>{
   const m=await actor("guest-manager",actions,a);const first=await create(m.principal,a,"guest-mount-create-001");expect(first.status).toBe(201);

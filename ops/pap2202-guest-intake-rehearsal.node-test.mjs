@@ -23,7 +23,7 @@ const open=()=>{
  db.prepare("INSERT INTO enrollments VALUES(?,?,?,NULL)").run(id(41),id(42),"2026-11-20");
  for(let n=20;n<40;n++)db.prepare("INSERT INTO persons VALUES(?)").run(id(n+100));
  db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,?,?,?,?,?)").run(id(20),id(120),id(2),"Legacy",at,id(1),at,id(1),id(220));
- db.exec(readFileSync(new URL("./pap2202-guest-intake-candidate.sql",import.meta.url),"utf8"));
+ db.exec(readFileSync(new URL("../migrations/0196_mytime_guest_intake.sql",import.meta.url),"utf8"));
  return db;
 };
 const insert=(db,n,category="MINOR",guardian=10,relation="PARENT",phone=null,center=2)=>db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,gender,phone,category,guardian_parent_user_id,guardian_relationship,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id(n),id(n+100),id(center),"QA","FEMALE",phone,category,guardian===null?null:id(guardian),relation,at,id(1),at,id(1),id(n+200));

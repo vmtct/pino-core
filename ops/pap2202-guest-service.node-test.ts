@@ -29,7 +29,7 @@ function setup(){
  sql.prepare("INSERT INTO persons VALUES(?,?,?,1)").run(legacyPerson,legacyAt,legacyAt);
  sql.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,?,?,?,?,?)").run(legacyGuest,legacyPerson,a,"Legacy",legacyAt,actor,legacyAt,actor,createCanonicalId());
  sql.prepare("INSERT INTO mytime_guest_receipts VALUES(?,?,?,?,?,?,?)").run(actor,a,"CREATE",createHash("sha256").update("legacy-create-replay-key").digest("hex"),createHash("sha256").update(guestFingerprintInput(a,"create",null,null,{name:"Legacy"})).digest("hex"),legacyGuest,1);
- sql.exec(readFileSync(new URL("./pap2202-guest-intake-candidate.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../migrations/0196_mytime_guest_intake.sql",import.meta.url),"utf8"));
  class Stmt{constructor(readonly query:string,readonly args:unknown[]=[]){}
   bind(...args:unknown[]){return new Stmt(this.query,args);}
   first<T>():Promise<T|null>{return Promise.resolve((sql.prepare(this.query).get(...this.args as never[])??null) as T|null);}

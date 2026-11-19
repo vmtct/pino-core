@@ -20,7 +20,7 @@ function setup(){
  const extraSchema="CREATE TABLE parent_users(id TEXT PRIMARY KEY,status TEXT,display_name TEXT);CREATE TABLE parent_contact_identifiers(id TEXT PRIMARY KEY,parent_user_id TEXT,identifier_type TEXT,retired_at TEXT,normalized_value TEXT,is_primary INTEGER,verified_at TEXT);CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE guardian_relationships(parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);CREATE TABLE subscriptions(id TEXT PRIMARY KEY,student_profile_id TEXT,lifecycle TEXT);CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT);CREATE TABLE enrollments(subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);";
  sql.exec(extraSchema);
  sql.exec(readFileSync(new URL("../migrations/0173_parent_center_affiliations.sql",import.meta.url),"utf8"));
- sql.exec(readFileSync(new URL("./pap2202-guest-intake-candidate.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../migrations/0196_mytime_guest_intake.sql",import.meta.url),"utf8"));
  class Stmt{constructor(readonly query:string,readonly args:unknown[]=[]){}
   bind(...args:unknown[]){return new Stmt(this.query,args);}
   first<T>():Promise<T|null>{return Promise.resolve((sql.prepare(this.query).get(...this.args as never[])??null) as T|null);}

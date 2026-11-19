@@ -1,12 +1,10 @@
 // PAP-2202 / PLT-GUEST populated predecessor rehearsal: no live D1.
-/// <reference types="vite/client" />
 import {applyD1Migrations,env} from "cloudflare:test";
 import type {D1Migration} from "@cloudflare/vitest-pool-workers";
 import {expect,it} from "vitest";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext} from "../src/app/request-context";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
-import candidateSql from "../ops/pap2202-guest-intake-candidate.sql?raw";
 it("PAP-2202 populated actual 0195 additive upgrade preserves identity, receipt and Parent facts",async()=>{
  const e=env as Cloudflare.Env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database},db=e.MIGRATION_REHEARSAL_DB;
  const predecessor=e.TEST_MIGRATIONS.findIndex(m=>m.name==="0195_piner_post_private_attachments.sql");
@@ -27,8 +25,7 @@ it("PAP-2202 populated actual 0195 additive upgrade preserves identity, receipt 
  const tables=["persons","parent_users","parent_center_affiliations","parent_contact_identifiers","student_profiles","guardian_relationships","mytime_guest_receipts","audit_events","centers","access_users"];
  const snapshot=()=>Promise.all(tables.map(async table=>(await db.prepare("SELECT * FROM "+table+" ORDER BY 1").all()).results));
  const before=await snapshot(),legacy=await db.prepare("SELECT * FROM mytime_guest_profiles WHERE id=?").bind(guest).first();
- const statements=candidateSql.split(/;(?=\s*(?:ALTER|CREATE|$))/).map(s=>s.trim()).filter(Boolean);
- const migration={name:"pap2202-unnumbered-rehearsal.sql",queries:statements};
+ const migration=e.TEST_MIGRATIONS[predecessor+1]!;expect(migration.name).toBe("0196_mytime_guest_intake.sql");
  await applyD1Migrations(db,[migration]);
  expect(await snapshot()).toEqual(before);
  expect(await db.prepare("SELECT * FROM mytime_guest_profiles WHERE id=?").bind(guest).first()).toEqual({...legacy,category:"UNKNOWN",guardian_parent_user_id:null,guardian_relationship:null});
