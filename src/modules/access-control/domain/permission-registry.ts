@@ -179,6 +179,11 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.world.instance.set_live", "pinoria", "Set learner LIVE WorldInstance", "Atomically choose the learner WorldInstance used as the current LIVE World.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.world.instance.revoke", "pinoria", "Revoke learner WorldInstance", "Revoke or reactivate a learner WorldInstance while preserving its historical state.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.world.instance.delete", "pinoria", "Delete learner WorldInstance", "Hard-delete a learner WorldInstance through an explicit destructive control.", "mutation", "BO", GLOBAL_ONLY),
+  // PAP-2160: source identities only; selected Center, independent World actions, no default grants.
+  permission("pinoria.world.avatar.view", "pinoria", "View Avatar WorldInstances", "Read World management state for an eligible Avatar in the authorized selected Center.", "read", "BO", CENTER_ONLY),
+  permission("pinoria.world.avatar.grant", "pinoria", "Grant Avatar WorldInstance", "Grant an active World to an eligible Avatar in the authorized selected Center.", "mutation", "BO", CENTER_ONLY),
+  permission("pinoria.world.avatar.configure", "pinoria", "Configure Avatar WorldInstance", "Change Scene and Layer access for an eligible Avatar in the authorized selected Center.", "mutation", "BO", CENTER_ONLY),
+  permission("pinoria.world.avatar.set_live", "pinoria", "Set Avatar LIVE WorldInstance", "Select the LIVE WorldInstance for an eligible Avatar in the authorized selected Center.", "mutation", "BO", CENTER_ONLY),
   permission("pinoria.onboarding.manage", "pinoria", "Manage Pinoria onboarding", "Enable reusable Starter Sets and grant or revoke one-time Pinoria onboarding ceremony authority within Global or authorized Center scope.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.onboarding.run", "pinoria", "Run Pinoria onboarding", "Run one granted Pinoria onboarding ceremony for a present Pinoria Self within authorized Center scope.", "mutation", "TOS", CENTER_ONLY),
   permission("pinoria.activity.view", "pinoria", "View Pinoria activities", "View Core-projected Pinoria activities and eligibility for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),

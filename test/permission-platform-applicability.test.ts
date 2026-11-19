@@ -36,7 +36,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(199); // PAP-2178 adds one Person read key; UI consumer not yet deployed.
+    expect(catalog).toHaveLength(203); // PAP-2160 adds four Center-only World identities.
     for (const key of ["staff.registration.view","staff.registration.review","student.custom_attribute.manage","identity.parent_custom_attribute.manage"]) {
       expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:null});
     }
@@ -52,7 +52,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     // Keep UI applicability null until PAP-1847 consumer evidence is verified.
     // PAP-1844: Core intake is implemented, but the BO Team consumer has not shipped;
     // preserve null until verified runtime source/consumer evidence is available.
-    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "piner.post.view", "piner.post.create", "piner.post.edit"]);
+    expect(catalog.filter((p) => p.applicablePlatforms === null).map((p) => p.key)).toEqual(["pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "pinoria.world.avatar.view", "pinoria.world.avatar.grant", "pinoria.world.avatar.configure", "pinoria.world.avatar.set_live", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "piner.post.view", "piner.post.create", "piner.post.edit"]);
     expect(catalog.filter((p) => p.applicablePlatforms?.length === 0)).toHaveLength(1);
   });
 
@@ -82,6 +82,16 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(workshop.map(p=>p.key)).toEqual(["learning.mytime_workshop.ho_view","learning.mytime_workshop.ho_manage","learning.mytime_workshop.bo_view"]);
     for(const p of workshop)expect(p).toMatchObject({domain:"learning",surfaceApplicability:"BO",allowedScopes:p.key.endsWith(".bo_view")?["GLOBAL","CENTER"]:["GLOBAL"],applicablePlatforms:null,accessKind:p.key.endsWith(".ho_manage")?"mutation":"read"});
   });
+  it("PAP-2160 registers exactly four selected-Center Avatar World identities without changing legacy World rights",()=>{
+    const catalog=projectPermissionCatalog(PERMISSION_REGISTRY);
+    const avatar=catalog.filter(p=>p.key.startsWith("pinoria.world.avatar."));
+    expect(avatar.map(p=>p.key)).toEqual(["pinoria.world.avatar.view","pinoria.world.avatar.grant","pinoria.world.avatar.configure","pinoria.world.avatar.set_live"]);
+    for(const p of avatar)expect(p).toMatchObject({domain:"pinoria",surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:null,accessKind:p.key.endsWith(".view")?"read":"mutation"});
+    const legacy=catalog.filter(p=>p.key.startsWith("pinoria.world.instance."));
+    expect(legacy).toHaveLength(6);
+    for(const p of legacy)expect(p).toMatchObject({surfaceApplicability:"BO",allowedScopes:["GLOBAL"],applicablePlatforms:["BO"]});
+  });
+
   it("only classifies verified canonical permission keys with no duplicates", () => {
     const known = new Set(PERMISSION_REGISTRY.map((definition) => definition.key));
     for (const [platform, keys] of Object.entries(verifiedPlatformCatalogKeys())) {
@@ -121,7 +131,7 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     });
     const classifiedNone = catalog.find((row) => row.key === "identity.staging_affiliation_fixture.manage");
     expect(classifiedNone?.applicablePlatforms).toEqual([]);
-    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "piner.post.view", "piner.post.create", "piner.post.edit"]);
+    expect(catalog.filter((row) => row.applicablePlatforms === null).map((row) => row.key)).toEqual(["pinoria.self.nickname.manage", "identity.person.ho_view", "identity.mytime_guest.view", "identity.mytime_guest.create", "identity.mytime_guest.edit", "identity.parent.edit", "identity.parent_custom_attribute.manage", "identity.parent.center_membership.edit", "identity.afterschool_pin.reset", "staff.registration.view", "staff.registration.review", "workforce.reception.ready.view_self", "workforce.reception.ready.confirm_self", "workforce.reception.ready.append_self", "delivery.class_opening.view_self", "delivery.class_opening.confirm_self", "delivery.class_opening.append_self", "delivery.opening_evidence.view", "delivery.opening_evidence.review", "pinoria.tv.published.view", "pinoria.tv.dressing.view", "pinoria.world.avatar.view", "pinoria.world.avatar.grant", "pinoria.world.avatar.configure", "pinoria.world.avatar.set_live", "student.custom_attribute.manage", "student.intake.create_center", "learning.mytime_workshop.ho_view", "learning.mytime_workshop.ho_manage", "learning.mytime_workshop.bo_view", "piner.post.view", "piner.post.create", "piner.post.edit"]);
     expect(catalog.find((row) => row.key === "access.support.impersonate")).toMatchObject({
       surfaceApplicability: "BO",
       applicablePlatforms: ["HO"],
