@@ -5,6 +5,7 @@ import { StaffPasswordService } from "../../modules/access-control/application/s
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { dispatchHoWorldTransport } from "./pinoria-world-transport";
+import { dispatchHoPersonTransport } from "./person-directory-transport";
 import type { BoAccessRequest, BoAccessResponse } from "../bo/bo-transport";
 
 /** Private service binding only; BO Core API never dispatches this path. */
@@ -16,7 +17,7 @@ export async function executeHoWorldPasswordSession(env:Env,request:BoAccessRequ
     const access=new AccessService(env.DB);
     await access.validatePrincipal(principal);
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
-    const response=await dispatchHoWorldTransport(env,actorContext,access,principal,request);
+    const response=await dispatchHoPersonTransport(env,access,principal,request)??await dispatchHoWorldTransport(env,actorContext,access,principal,request);
     if(!response)throw new DomainError({code:ErrorCode.NotFound,message:"HO World route not found",category:"not_found",httpStatus:404});
     return{status:response.status,body:response.body,requestId:context.requestId};
   }catch(error){
