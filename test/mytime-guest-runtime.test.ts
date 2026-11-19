@@ -1,5 +1,7 @@
 /** PAP-2146 MT-GUEST: actual mounted BO, canonical AccessService and local D1. */
+/// <reference types="vite/client" />
 import {env} from "cloudflare:test";
+import candidateSql from "../ops/pap2202-guest-intake-candidate.sql?raw";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
@@ -16,8 +18,8 @@ async function center(name:string){const id=createCanonicalId<"center">();await 
 async function actor(prefix:string,permissions:string[],scopeId:CanonicalId<"center">|null,bo=true){const uid=createCanonicalId<"access_user">(),email=prefix+"-"+uid.slice(-8)+"@pino.invalid";await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(uid,at,at).run();const role=await access.createRole(ctx(),founder,{roleKey:prefix+"-"+uid.slice(-8),displayName:prefix,permissionKeys:[...(bo?["team.bo.access"]:[]),...permissions]});const assignmentId=await access.assignRole(ctx(),founder,{userId:uid,roleId:role,scopeType:scopeId?"CENTER":"GLOBAL",scopeId});const principal:AccessPrincipal={userId:uid,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+uid,email};return {principal,assignmentId};}
 const call=(p:AccessPrincipal,request:BoAccessRequest)=>executeBoAccessAsPrincipal(env,request,p);
 const path=(centerId:string,id?:string)=>base+(id?"/"+id:"")+"?centerId="+centerId;
-const create=(p:AccessPrincipal,centerId:string,key:string,body:unknown={name:"QA Guest",gender:"FEMALE",phone:"0900000001"})=>call(p,{method:"POST",path:path(centerId),body,idempotencyKey:key});
-beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,ctx(),"mytime-guest-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());access=new AccessService(db);founder={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,email:boot.normalizedEmail};a=await center("guest-a");b=await center("guest-b");});
+const create=(p:AccessPrincipal,centerId:string,key:string,body:unknown={category:"ADULT",name:"QA Guest",gender:"FEMALE",phone:"0900000001"})=>call(p,{method:"POST",path:path(centerId),body,idempotencyKey:key});
+beforeAll(async()=>{const statements=candidateSql.split(/;(?=\s*(?:ALTER|CREATE|$))/).map(s=>s.trim()).filter(Boolean);await db.batch(statements.map(s=>db.prepare(s)));const boot=await ensureFounderBootstrap(db,ctx(),"mytime-guest-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());access=new AccessService(db);founder={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,email:boot.normalizedEmail};a=await center("guest-a");b=await center("guest-b");});
 describe("PAP-2146 mounted actual Guest",()=>{
  it("Manager create replay patch, Founder read, audit & actual Person link",async()=>{
   const m=await actor("guest-manager",actions,a);const first=await create(m.principal,a,"guest-mount-create-001");expect(first.status).toBe(201);
@@ -42,5 +44,35 @@ describe("PAP-2146 mounted actual Guest",()=>{
   expect((await create(m.principal,a,"guest-unknown-000001",{status:"ACTIVE"})).status).toBe(400);
   expect((await call(m.principal,{method:"GET",path:path(a)+"&centerId="+b})).status).toBe(400);
   expect((await call(m.principal,{method:"POST",path:path(a,"publish"),body:{},idempotencyKey:"guest-publish-000001"})).status).toBe(405);
+ });
+
+ it("PAP-2202 canonical minor intake, scoped guardian, masked contact and no fabricated student",async()=>{
+  const grants=[...actions,"identity.parent_directory.view","student.profile.view","membership.subscription.view"];
+  const manager=await actor("guest-guardian",grants,a),reader=await actor("guest-no-parent",actions,a);
+  const parent=createCanonicalId<"parent_user">(),foreign=createCanonicalId<"parent_user">();
+  for(const [parentId,centerId,phone] of [[parent,a,"+84900000001"],[foreign,b,"+84900000002"]] as const){
+   await db.batch([
+    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'QA Guardian','ACTIVE',?,?,1)").bind(parentId,at,at),
+    db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE','qa',?)").bind(parentId,centerId,at),
+    db.prepare("INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,created_at) VALUES(?,?,'PHONE',?,1,?)").bind(createCanonicalId(),parentId,phone,at),
+   ]);
+  }
+  const body={category:"MINOR",name:"QA Child",gender:"FEMALE",guardian:{parentUserId:parent,relationship:"PARENT"}};
+  const before=await db.prepare("SELECT COUNT(*) n FROM student_profiles").first();
+  expect((await create(manager.principal,a,"guest-minor-foreign-001",{...body,guardian:{...body.guardian,parentUserId:foreign}})).status).toBe(404);
+  expect((await create(reader.principal,a,"guest-minor-denied-001",body)).status).toBe(403);
+  expect((await create(manager.principal,a,"guest-minor-absent-001",{...body,guardian:null})).status).toBe(400);
+  expect((await create(manager.principal,a,"guest-missing-type-001",{name:"QA",gender:"MALE",phone:"0900000001"})).status).toBe(400);
+  const r=await create(manager.principal,a,"guest-minor-valid-0001",body);expect(r.status).toBe(201);
+  const guest=(r.body as {data:{guest:{id:string}}}).data.guest;
+  expect(guest).toMatchObject({category:"MINOR",phone:null,guardian:{parentUserId:parent,displayName:"QA Guardian",relationship:"PARENT",phoneVerified:false}});
+  expect(JSON.stringify(r.body)).not.toContain("+84900000001");
+  expect(await call(reader.principal,{method:"GET",path:path(a,guest.id)})).toMatchObject({status:200,body:{data:{category:"MINOR",guardian:null}}});
+  expect(await call(manager.principal,{method:"GET",path:path(a,guest.id)})).toMatchObject({status:200,body:{data:{guardian:{parentUserId:parent}}}});
+  expect((await create(manager.principal,a,"guest-minor-valid-0001",body)).status).toBe(200);
+  expect(await db.prepare("SELECT COUNT(*) n FROM student_profiles").first()).toEqual(before);
+  await db.prepare("UPDATE parent_contact_identifiers SET retired_at=? WHERE parent_user_id=?").bind(at,parent).run();
+  expect(await call(manager.principal,{method:"GET",path:path(a,guest.id)})).toMatchObject({status:200,body:{data:{guardian:null}}});
+  expect((await call(manager.principal,{method:"PATCH",path:path(a,guest.id),body:{expectedVersion:1,name:"QA Failed"},idempotencyKey:"guest-minor-retired-001"})).status).toBe(404);
  });
 });
