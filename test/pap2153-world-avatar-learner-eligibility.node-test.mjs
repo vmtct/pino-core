@@ -128,9 +128,9 @@ test("PAP-2153 atomic commands: locked grant, one LIVE, scene relock cascade, st
   assert.deepEqual(readback.instances[1].unlockedLayerIds,[]);
   assert.ok(readback.instances.every(w=>!Object.hasOwn(w,"character")));
   assert.equal(readback.loadout.selfId,self);
-  assert.equal(readback.composition.activeSet,null);
-  assert.equal(readback.loadout.updatedAt,now);
-  assert.equal(Object.keys(readback.loadout.slots).length,8);
+  assert.equal(Object.hasOwn(readback,"composition"),false);
+  assert.ok(Number.isSafeInteger(readback.loadout.version));
+  assert.deepEqual(Object.keys(readback.loadout).sort(),["ready","selfId","version"]);assert.equal(typeof readback.loadout.ready,"boolean");
   await assert.rejects(()=>readAvatarWorld(executor,subject,async()=>{throw Error("ACL_DENIED")}),/ACL_DENIED/);
   let late=0;await assert.rejects(()=>readAvatarWorld(executor,subject,async()=>{if(++late===2)throw Error("LATE_ACL_DENIED")}),/LATE_ACL_DENIED/);
   const auditCount=db.prepare("SELECT count(*) n FROM audit_events").get().n;
