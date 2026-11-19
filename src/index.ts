@@ -53,7 +53,12 @@ import { AiDataSnapshotService, type AiDataSnapshotRequest } from "./modules/ai-
 import { DisplayPlatformService } from "./modules/display/application/display-platform-service";
 import { bindTvRuntimeObservation, mayPersistTvRuntimeSource } from "./modules/display/domain/tv-runtime-observation";
 
+import {runScheduledPostCleanup} from "./modules/piner-post/application/post-attachment-cleanup-scheduled";
+
 export default {
+  async scheduled(controller, env): Promise<void> {
+    await runScheduledPostCleanup(controller.cron, env);
+  },
   async fetch(request, env): Promise<Response> {
     return handleRequest(request, env);
   },

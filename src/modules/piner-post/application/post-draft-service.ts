@@ -13,13 +13,13 @@ export const POST_ACTIONS={VIEW:"piner.post.view",CREATE:"piner.post.create",EDI
 type Action=keyof typeof POST_ACTIONS;
 type WriteAction=Exclude<Action,"VIEW">;
 type Access=Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize"|"getAuthorizedBoFeatureCenterScope"|"getAuthorizedCenterScope"|"hasFounderCenterAuthority">;
-type Row={id:string;student_id:string;center_id:string;student_name:string;center_name:string;caption:string;status:"DRAFT";publisher:"PINO Afterschool";version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
+type Row={media_count:number;id:string;student_id:string;center_id:string;student_name:string;center_name:string;caption:string;status:"DRAFT";publisher:"PINO Afterschool";version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
 type Receipt={fingerprint:string;post_id:string;committed_version:number};
 type Input={centerId:string;idempotencyKey:string;caption?:unknown};
-export type DraftPost={id:string;studentId:string;studentName:string;centerId:string;centerName:string;caption:string;status:"DRAFT";publisher:"PINO Afterschool";version:number;createdAt:string;updatedAt:string;createdBy:string|null;updatedBy:string|null};
+export type DraftPost={mediaCount:number;id:string;studentId:string;studentName:string;centerId:string;centerName:string;caption:string;status:"DRAFT";publisher:"PINO Afterschool";version:number;createdAt:string;updatedAt:string;createdBy:string|null;updatedBy:string|null};
 export type DraftWriteResult={post:DraftPost;committedVersion:number;replayed:boolean};
 const JOIN=" FROM piner_post_drafts p JOIN student_profiles s ON s.id=p.student_id AND s.status='ACTIVE' JOIN student_center_affiliations a ON a.student_profile_id=p.student_id AND a.center_id=p.center_id JOIN centers c ON c.id=p.center_id AND c.status='active' ";
-const PROJECTION="SELECT p.*,s.display_name AS student_name,c.display_name AS center_name"+JOIN;
+const PROJECTION="SELECT p.*,s.display_name AS student_name,c.display_name AS center_name,(SELECT count(*) FROM piner_post_attachments x JOIN media_assets m ON m.id=x.media_asset_id AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.bucket=x.bucket AND m.object_key=x.object_key AND m.mime_type=x.mime_type AND m.byte_size=x.byte_size AND m.checksum_sha256=x.checksum_sha256 WHERE x.post_id=p.id AND x.center_id=p.center_id AND x.student_id=p.student_id AND x.state='READY') AS media_count"+JOIN;
 const AFFILIATED="SELECT 1 FROM student_center_affiliations a JOIN student_profiles s ON s.id=a.student_profile_id AND s.status='ACTIVE' JOIN centers c ON c.id=a.center_id AND c.status='active' WHERE a.student_profile_id=? AND a.center_id=?";
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function denied():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Post action denied",category:"forbidden",httpStatus:403});}
@@ -29,7 +29,7 @@ function id(value:string){if(!isCanonicalId(value))invalid("Canonical identifier
 function caption(value:unknown){if(value===undefined)return "";if(typeof value!=="string"||value.trim().length>2000)invalid("Caption must be text, at most 2000 characters");return value.trim();}
 async function hash(value:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");}
 function key(value:string){if(typeof value!=="string"||!/^[A-Za-z0-9_-]{16,128}$/.test(value))invalid("Invalid idempotency key");return value;}
-function projection(r:Row,names:ReadonlyMap<string,string>):DraftPost{return {id:r.id,studentId:r.student_id,studentName:r.student_name,centerId:r.center_id,centerName:r.center_name,caption:r.caption,status:r.status,publisher:r.publisher,version:r.version,createdAt:r.created_at,updatedAt:r.updated_at,createdBy:names.get(r.created_by_user_id)??null,updatedBy:names.get(r.updated_by_user_id)??null};}
+function projection(r:Row,names:ReadonlyMap<string,string>):DraftPost{return {mediaCount:r.media_count,id:r.id,studentId:r.student_id,studentName:r.student_name,centerId:r.center_id,centerName:r.center_name,caption:r.caption,status:r.status,publisher:r.publisher,version:r.version,createdAt:r.created_at,updatedAt:r.updated_at,createdBy:names.get(r.created_by_user_id)??null,updatedBy:names.get(r.updated_by_user_id)??null};}
 // No unverified display name, email or raw audit ID in the client read projection.
 // The optional resolver receives only actor IDs from already authorized rows.
 export class PostDraftService {
@@ -58,6 +58,10 @@ export class PostDraftService {
  }
  async detail(ctx:RequestContext,principal:AccessPrincipal,center:string,post:string){
   id(post);await this.auth(ctx,principal,"VIEW",center);await this.required(center,post);await this.auth(ctx,principal,"VIEW",center);return (await this.project(ctx,principal,center,[await this.required(center,post)]))[0]!;
+ }
+ /** Internal attachment authority; same exact BO draft rights, no new grant. */
+ async authorizeAttachment(ctx:RequestContext,principal:AccessPrincipal,center:string,post:string,write:boolean){
+  id(post);const action=write?"EDIT":"VIEW";await this.auth(ctx,principal,action,center);await this.required(center,post);await this.auth(ctx,principal,action,center);const row=await this.required(center,post);return {studentId:row.student_id,version:row.version};
  }
  private async receipt(principal:AccessPrincipal,center:string,action:WriteAction,keyHash:string){return this.db.prepare("SELECT fingerprint,post_id,committed_version FROM piner_post_draft_receipts WHERE actor_id=? AND center_id=? AND action=? AND key_hash=?").bind(principal.userId,center,action,keyHash).first<Receipt>();}
  private async replay(ctx:RequestContext,principal:AccessPrincipal,center:string,action:WriteAction,keyHash:string,fingerprint:string):Promise<DraftWriteResult|null>{
