@@ -160,6 +160,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   // PAP-2157 / PAP-2146: exact Guest Person/profile and receipt schema after applied 0192.
   // PAP-2169 / PAP-2163: exact populated-rehearsed Workshop event and receipt schema.
   // PAP-2173 exact private Post attachment schema, no generic trigger admission.
+  // PAP-2202 PLT-GUEST: exact populated-rehearsed intake after 0195.
+  "0196_mytime_guest_intake.sql": Object.freeze({
+    sha256: "61b4f3a96fb4467716152d53778a990dc084867a8b0d604280c553698a081ee4",
+    previousHead: "0195_piner_post_private_attachments.sql",
+  }),
   "0195_piner_post_private_attachments.sql": Object.freeze({
     sha256: "2c9d5a2cf2e602e3de52608a85156bde2326cd741fe6667b950969e5f7ca0731",
     previousHead: "0194_mytime_workshop_events.sql",
@@ -454,6 +459,11 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    if(file==="0196_mytime_guest_intake.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0195_piner_post_private_attachments.sql"])).digest("hex") === "2c9d5a2cf2e602e3de52608a85156bde2326cd741fe6667b950969e5f7ca0731") continue;
+      fail("requires exact PAP-2202 0196 admission: "+file);
     }
     if(file==="0195_piner_post_private_attachments.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
