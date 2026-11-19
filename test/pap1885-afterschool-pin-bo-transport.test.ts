@@ -126,6 +126,21 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
 });
 
 describe("PAP-1885 guarded BO PIN reset service-binding", () => {
+
+  it("PAP-2185: Founder resets in selected active Center without a synthetic Manager assignment, but contact and membership remain required", async () => {
+    const p = await parent(b);
+    const reset = (centerId: CenterId, phone = p.phone) => request(p.id, centerId, phone, {
+      path: pathFor(p.id).replace(/issue-initial$/, "reset"),
+    });
+    expect((await call(founder, reset(b))).status).toBe(409);
+    expect((await call(founder, request(p.id, b, p.phone))).status).toBe(201);
+    expect((await call(founder, reset(a))).status).toBe(404);
+    expect((await call(founder, reset(b, "+84999999999"))).status).toBe(409);
+    const result = await call(founder, reset(b));
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ data: { parentId: p.id, centerId: b, credentialVersion: 2 } });
+    expect(await pinAudit(p.id, "reset")).toMatchObject({ afterschoolCenterId: b, credentialVersion: 2 });
+  });
   it("requires a separate Center reset grant and an existing account", async () => {
     const resetter = await user("pap1885-s1d-resetter", false, true);
     const p = await parent(a);
