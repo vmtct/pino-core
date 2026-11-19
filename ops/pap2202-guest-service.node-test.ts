@@ -78,7 +78,7 @@ void test("CAS, partial merge, replay after update, relationship change and audi
  const m=await x.create(minor(x.parent),"minor-valid-create-001"),id=m.guest.id;
  const changed=await x.edit(id,1,{name:"QA Changed"},"partial-update-key-001");assert.equal(changed.guest.version,2);assert.equal(changed.guest.guardian?.parentUserId,x.parent);
  const adultified=await x.edit(id,2,{category:"ADULT",phone:"0900000001"},"classify-adult-key-001");assert.equal(adultified.guest.guardian,null);assert.equal(adultified.guest.version,3);
- const guardianAudit=x.sql.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action=?").all(id,"identity.mytime_guest_updated").map(row=>JSON.parse(String(row.payload_json))).find(p=>p.toVersion===3);
+ const guardianAudit=x.sql.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action=?").all(id,"identity.mytime_guest_updated").map(row=>JSON.parse(String(row.payload_json)) as {toVersion?:number;changedFields:string[]}).find(p=>p.toVersion===3);
  assert.ok(guardianAudit);assert.deepEqual([...guardianAudit.changedFields].sort(),["category","guardian","phone"]);assert.equal(JSON.stringify(guardianAudit).includes(x.parent),false);
  assert.equal((await x.edit(id,1,{name:"QA Changed"},"partial-update-key-001")).replayed,true);
  await assert.rejects(x.edit(id,1,{name:"QA Stale"},"stale-update-key-0001"),status(409));
