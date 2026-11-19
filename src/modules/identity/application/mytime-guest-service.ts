@@ -149,6 +149,7 @@ export class MyTimeGuestService {
   if(previousGuardian)await this.parentAuth(p,center);
   if(fields.guardian)await this.guardianContact(p,center,fields.guardian.parentUserId);
   const keys=Object.keys(patch);
+  if(previousGuardian&&!fields.guardian&&!keys.includes("guardian"))keys.push("guardian");
   const event=createAuditEvent(ctx,"identity.mytime_guest_updated","mytime_guest",parseCanonicalId(guest),{centerId:center,fromVersion:v,toVersion:v+1,changedFields:keys},undefined,at);
   await this.auth(ctx,p,"EDIT",center);
   if(previousGuardian||fields.guardian)await this.parentAuth(p,center);
