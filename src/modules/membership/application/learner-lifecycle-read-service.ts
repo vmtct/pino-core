@@ -16,6 +16,7 @@ interface SubscriptionRow {
 }
 interface EnrollmentRow {
   id: string; subscription_id: string; running_class_id: string; operational_name: string;
+  weekday_iso: number; schedule_starts_local: string | null; schedule_ends_local: string | null; created_at: string; updated_at: string;
   effective_from_local_date: string; effective_until_exclusive_local_date: string | null;
   planned_entry_local_time: string | null; planned_duration_minutes: number | null;
   predecessor_enrollment_id: string | null; transition_kind: string | null; version: number;
@@ -242,7 +243,9 @@ export class LearnerLifecycleReadService {
       .bind(studentId,...subscriptionScope.bindings).all<SubscriptionRow>()).results;
     const subscriptionIds = subscriptions.map((row) => row.id);
     const enrollments = subscriptionIds.length
-      ? (await this.db.prepare(`SELECT e.id,e.subscription_id,e.running_class_id,rc.operational_name,e.effective_from_local_date,e.effective_until_exclusive_local_date,e.planned_entry_local_time,e.planned_duration_minutes,e.predecessor_enrollment_id,e.transition_kind,e.version
+      ? (await this.db.prepare(`SELECT e.id,e.subscription_id,e.running_class_id,rc.operational_name,e.effective_from_local_date,e.effective_until_exclusive_local_date,e.planned_entry_local_time,e.planned_duration_minutes,e.predecessor_enrollment_id,e.transition_kind,e.version,rc.weekday_iso,e.created_at,e.updated_at,
+          CASE WHEN rc.delivery_topology='FLEXIBLE_STUDIO' THEN e.planned_entry_local_time ELSE rc.window_starts_local END schedule_starts_local,
+          CASE WHEN rc.delivery_topology='FLEXIBLE_STUDIO' THEN strftime('%H:%M',e.planned_entry_local_time,'+'||e.planned_duration_minutes||' minutes') ELSE rc.window_ends_local END schedule_ends_local
           FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id
           WHERE e.subscription_id IN (${subscriptionIds.map(() => "?").join(",")})${centerIds ? ` AND rc.center_id IN (${centerIds.map(() => "?").join(",")})` : ""}
           ORDER BY e.effective_from_local_date DESC,e.id DESC`).bind(...subscriptionIds,...(centerIds ?? [])).all<EnrollmentRow>()).results
@@ -334,6 +337,8 @@ function mapEnrollment(row: EnrollmentRow) {
     plannedEntryLocalTime: row.planned_entry_local_time, plannedDurationMinutes: row.planned_duration_minutes,
     predecessorEnrollmentId: row.predecessor_enrollment_id ? parseCanonicalId<"enrollment">(row.predecessor_enrollment_id) : null,
     transitionType: row.transition_kind, version: row.version,
+    weekdayIso: row.weekday_iso, scheduleStartsLocal: row.schedule_starts_local, scheduleEndsLocal: row.schedule_ends_local,
+    createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
