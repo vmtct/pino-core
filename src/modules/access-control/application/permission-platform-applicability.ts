@@ -49,6 +49,7 @@ const VERIFIED_CONSUMERS: Readonly<Record<UiPlatform, readonly string[]>> = {
     "session.roster.view",
     "tv.view",
     "student.profile.view",
+    "student.birth_profile.edit",
     "student.mission_assignment.view",
     "student.mission_assignment.manage",
     "membership.subscription.view",

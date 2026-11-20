@@ -213,6 +213,17 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const companionFeedMatch=/^students\/([0-9a-f-]{36})\/pinoria\/companions\/([0-9a-f-]{36})\/feed$/.exec(path);
   if(method==="POST"&&companionFeedMatch){const studentId=id<"student_profile">(companionFeedMatch[1]!),companionId=id<"pinoria_companion">(companionFeedMatch[2]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const actions=new StudentPinoriaActionService(db),feedContext=await actions.feedContext(studentId);await authorize(access,principal,"pinoria.companion.feed",{centerId:feedContext.centerId});const replay=await replayEvidence(request,body);return created(await actions.feed(context,{...replay,studentProfileId:studentId,companionId,centerId:feedContext.centerId}));}
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
+  const studentBirthProfileMatch=/^students\/([0-9a-f-]{36})\/birth-profile$/.exec(path);
+  if(method==="PATCH"&&studentBirthProfileMatch){
+    const studentId=id<"student_profile">(studentBirthProfileMatch[1]!);
+    if(!request.resource?.centerId)invalid("Selected Center is required to edit a Student");
+    const centerId=id<"center">(request.resource.centerId);
+    const expectedKeys=["birthYear","birthMonth","birthDay","birthPrecision","expectedVersion"];
+    if(Object.keys(body).length!==expectedKeys.length||expectedKeys.some(key=>!Object.hasOwn(body,key)))invalid("Student birth profile fields are invalid");
+    const birthInput={birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision)};
+    await authorize(access,principal,"student.birth_profile.edit",{centerId});
+    return ok(await students.updateBirthProfileInCenter(context,studentId,{...birthInput,centerId,expectedVersion:integer(body.expectedVersion,1)}));
+  }
   const studentGenderMatch=/^students\/([0-9a-f-]{36})\/gender$/.exec(path);
   if(method==="PATCH"&&studentGenderMatch){
     const studentId=id<"student_profile">(studentGenderMatch[1]!);

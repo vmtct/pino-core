@@ -3,6 +3,43 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "SCH-STUDENT-DOB",
+      "featureId": "school-student-birth-date",
+      "domain": "SCHOOL",
+      "title": "Student Birth Profile Editing",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "Epic PAP-1365 / SCH-STUDENT-MGMT; PAP-1791 #25621 and PAP-1787 #45716. Dedicated DOB correction only; PAP-1365 is keeping the shared permission catalog slice. No status, role grant, staging admission or D1 mutation.",
+      "specPath": "docs/features/approved/student-birth-profile-editing.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IN_PROGRESS",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/student-birth-profile-editing.md",
+        "docs/platform-foundations.md",
+        "docs/access-control-doctrine.md",
+        "docs/features/approved/tos-access-control.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/student-birth-profile-editing-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureCode": "PLT-MYTIME-WORKSHOP",
       "featureId": "mytime-workshop-event",
       "domain": "PLATFORM",
