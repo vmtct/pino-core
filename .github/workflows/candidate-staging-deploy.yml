@@ -160,12 +160,9 @@ jobs:
           test "$(active_version)" = "$PREVIOUS_VERSION"
           message="staging sha=$CORE_SHA run=$GITHUB_RUN_ID"
           short_sha="${CORE_SHA:0:12}"
-          npx wrangler deploy --env staging --tag "staging-${short_sha}" --message "$message"
-          deployed="$(fetch_deployments | jq -er --arg msg "$message" '
-            if .success != true or .result.deployments[0].annotations["workers/message"] != $msg
-              then error("Exact-SHA deployment attestation missing") else
-              [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id]
-              | if length == 1 then .[0] else error("Ambiguous traffic") end end')"
+          # PAP-2209: bounded readback of the exact newly uploaded version, never a stale receipt.
+          npx wrangler deploy --env staging --tag "staging-${short_sha}" --message "$message" | tee staging-deploy-output.log
+          deployed="$(node scripts/core-staging-deployment-attestation.mjs staging-deploy-output.log "$PREVIOUS_VERSION" "$message" "staging-${short_sha}")"
           smoke_ok=true
           if ! npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT 1 AS ok" --json > smoke.json; then
             smoke_ok=false
