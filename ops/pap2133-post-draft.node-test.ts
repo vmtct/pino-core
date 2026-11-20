@@ -356,9 +356,9 @@ void test("PAP2208 picker matches exact create eligibility, with no writes",asyn
  for(const s of [second,inactive])x.sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(s,x.a);
  const first=await x.service.studentOptions(x.ctx,x.principal,x.a,{limit:1});
  assert.equal(first.centerId,x.a);assert.equal(first.items.length,1);assert(first.nextBeforeId);
- const last=await x.service.studentOptions(x.ctx,x.principal,x.a,{limit:1,beforeId:first.nextBeforeId!});
+ const last=await x.service.studentOptions(x.ctx,x.principal,x.a,{limit:1,beforeId:first.nextBeforeId});
  assert.deepEqual(new Set([...first.items,...last.items].map(r=>r.id)),new Set([x.s,second]));assert.equal(last.nextBeforeId,null);
- const run=(method:string,p=path)=>dispatchBoPostDraft({} as Env,x.ctx,{} as AccessService,x.principal,{method,path:p} as Parameters<typeof dispatchBoPostDraft>[4],x.service);
+ const run=(method:string,p=path)=>dispatchBoPostDraft({} as Env,x.ctx,{} as AccessService,x.principal,{method,path:p},x.service);
  const result=await run("GET");assert.equal(result?.status,200);
  await assert.rejects(run("POST"),isStatus(405));
  await assert.rejects(run("GET",path+"&limit=101"),isStatus(400));
