@@ -4,6 +4,7 @@ export type PersonId = CanonicalId<"person">;
 
 export interface Person {
   id: PersonId;
+  mobile: string | null;
   createdAt: string;
   updatedAt: string;
   version: number;

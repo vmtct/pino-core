@@ -16,22 +16,23 @@ export const GUEST_ACTIONS={VIEW:"identity.mytime_guest.view",CREATE:"identity.m
 type Action=keyof typeof GUEST_ACTIONS;
 type WriteAction=Exclude<Action,"VIEW">;
 type Access=Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize"|"getAuthorizedBoFeatureCenterScope"|"getAuthorizedCenterScope"|"hasFounderCenterAuthority">;
-type Row={category:GuestCategory;guardian_parent_user_id:string|null;guardian_relationship:GuestGuardian["relationship"]|null;id:string;person_id:string;center_id:string;center_name:string;name:string|null;gender:GuestGender|null;phone:string|null;birth_date:string|null;email:string|null;note:string|null;version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
+type Row={category:GuestCategory;guardian_parent_user_id:string|null;guardian_relationship:GuestGuardian["relationship"]|null;id:string;person_id:string;person_mobile:string|null;person_version:number;center_id:string;center_name:string;name:string|null;gender:GuestGender|null;phone:string|null;birth_date:string|null;email:string|null;note:string|null;version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
 type Receipt={fingerprint:string;guest_id:string;committed_version:number};
 export type GuestProjection=GuestFields&{category:GuestCategory;guardian?:{parentUserId:string;relationship:GuestGuardian["relationship"];displayName:string|null;maskedPhone:string;phoneVerified:boolean}|null;id:string;personId:string;centerId:string;centerName:string;version:number;createdAt:string;updatedAt:string;createdBy:string|null;updatedBy:string|null};
 export type GuestWriteResult={guest:GuestProjection;committedVersion:number;replayed:boolean};
-const SELECT="SELECT g.*,c.display_name AS center_name FROM mytime_guest_profiles g JOIN centers c ON c.id=g.center_id AND c.status='active'";
+const SELECT="SELECT g.*,p.mobile AS person_mobile,p.version AS person_version,c.display_name AS center_name FROM mytime_guest_profiles g JOIN persons p ON p.id=g.person_id JOIN centers c ON c.id=g.center_id AND c.status='active'";
 const ACTIVE="SELECT 1 FROM centers WHERE id=? AND status='active'";
 
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function denied():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Guest action denied",category:"forbidden",httpStatus:403});}
 function absent():never{throw new DomainError({code:ErrorCode.NotFound,message:"Guest or Center not found",category:"not_found",httpStatus:404});}
 function conflict():never{throw new DomainError({code:ErrorCode.Conflict,message:"Guest version or idempotency conflict",category:"conflict",httpStatus:409});}
+function mobileConflict():never{throw new DomainError({code:ErrorCode.Conflict,message:"Person mobile already belongs to another Person",category:"conflict",httpStatus:409});}
 function id(value:string){if(!isCanonicalId(value))invalid("Canonical identifier required");return value;}
 function key(value:string){if(typeof value!=="string"||!/^[A-Za-z0-9_-]{16,128}$/.test(value))invalid("Invalid idempotency key");return value;}
 async function hash(value:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");}
 function project(r:Row,names:ReadonlyMap<string,string>):GuestProjection {
- return {category:readGuestCategory(r.category),id:r.id,personId:r.person_id,centerId:r.center_id,centerName:r.center_name,name:r.name,gender:r.gender,phone:r.phone,birthDate:r.birth_date,email:r.email,note:r.note,version:r.version,createdAt:r.created_at,updatedAt:r.updated_at,createdBy:names.get(r.created_by_user_id)??null,updatedBy:names.get(r.updated_by_user_id)??null};
+ return {category:readGuestCategory(r.category),id:r.id,personId:r.person_id,centerId:r.center_id,centerName:r.center_name,name:r.name,gender:r.gender,phone:r.person_mobile,birthDate:r.birth_date,email:r.email,note:r.note,version:r.version,createdAt:r.created_at,updatedAt:r.updated_at,createdBy:names.get(r.created_by_user_id)??null,updatedBy:names.get(r.updated_by_user_id)??null};
 }
 export class MyTimeGuestService {
  constructor(private readonly db:D1Database,private readonly access:Access,private readonly clock=()=>new Date(),private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>())){}
@@ -129,12 +130,12 @@ export class MyTimeGuestService {
   await this.auth(ctx,p,"CREATE",center);
   if(fields.guardian)await this.parentAuth(p,center);
   try{await new D1AtomicWriter(this.db).commit([
-   this.db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(person,at,at),
+   this.db.prepare("INSERT INTO persons(id,mobile,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(person,fields.phone,at,at),
    this.db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,gender,phone,birth_date,email,note,category,guardian_parent_user_id,guardian_relationship,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,(SELECT id FROM centers WHERE id=? AND status='active'),?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(guest,person,center,fields.name,fields.gender,fields.phone,fields.birthDate,fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,at,p.userId,event.id),
    audit.prepareAppend(personEvent),
    audit.prepareAppend(event),
    this.receipt(p,center,"CREATE",k,f,guest,1,event.id),
-  ]);}catch(error){const raced=await this.replay(ctx,p,center,"CREATE",k,f);if(raced)return raced;if(error instanceof Error&&error.message.includes("GUEST_INTAKE_INVALID"))conflict();throw error;}
+  ]);}catch(error){const raced=await this.replay(ctx,p,center,"CREATE",k,f);if(raced)return raced;if(error instanceof Error&&(error.message.includes("persons.mobile")||error.message.includes("idx_persons_mobile_unique")))mobileConflict();if(error instanceof Error&&(error.message.includes("GUEST_INTAKE_INVALID")||error.message.includes("GUEST_PERSON_MOBILE_REQUIRED")))conflict();throw error;}
   const committed=await this.replay(ctx,p,center,"CREATE",k,f);if(!committed)conflict();return {...committed,replayed:false};
  }
  async edit(ctx:RequestContext,p:AccessPrincipal,input:{centerId:string;guestId:string;idempotencyKey:string;expectedVersion:number;fields:unknown}):Promise<GuestWriteResult>{
@@ -146,19 +147,27 @@ export class MyTimeGuestService {
   const prior=project(current,new Map());
   const previousGuardian=current.guardian_parent_user_id&&current.guardian_relationship?{parentUserId:current.guardian_parent_user_id,relationship:current.guardian_relationship}:null;
   const fields=normalizeGuestIntake({name:prior.name,gender:prior.gender,phone:prior.phone,birthDate:prior.birthDate,email:prior.email,note:prior.note,category:prior.category,guardian:patch.category==="ADULT"?null:previousGuardian,...patch},at.slice(0,10));
+  if(fields.category==="ADULT"&&!fields.phone)invalid("Adult Guest must have an explicitly set Person mobile");
   if(previousGuardian)await this.parentAuth(p,center);
   if(fields.guardian)await this.guardianContact(p,center,fields.guardian.parentUserId);
   const keys=Object.keys(patch);
   if(previousGuardian&&!fields.guardian&&!keys.includes("guardian"))keys.push("guardian");
+  const mobileChanged=fields.phone!==current.person_mobile;
+  const personMobileEvent=mobileChanged?createAuditEvent(ctx,"identity.person_mobile_updated","person",parseCanonicalId<"person">(current.person_id),{sourceType:"MYTIME_GUEST",sourceId:guest,changedFields:["mobile"]},undefined,at):null;
   const event=createAuditEvent(ctx,"identity.mytime_guest_updated","mytime_guest",parseCanonicalId(guest),{centerId:center,fromVersion:v,toVersion:v+1,changedFields:keys},undefined,at);
+  const personVersionAfter=current.person_version+(mobileChanged?1:0);
   await this.auth(ctx,p,"EDIT",center);
   if(previousGuardian||fields.guardian)await this.parentAuth(p,center);
   try{await new D1AtomicWriter(this.db).commit([
-   this.db.prepare("UPDATE mytime_guest_profiles SET name=?,gender=?,phone=?,birth_date=?,email=?,note=?,category=?,guardian_parent_user_id=?,guardian_relationship=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND version=? AND EXISTS("+ACTIVE+")").bind(fields.name,fields.gender,fields.phone,fields.birthDate,fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,event.id,guest,center,v,center),
-   // Conditional audit and receipt both depend on THIS command's event id, not merely version.
+   ...(personMobileEvent?[
+    this.db.prepare("UPDATE persons SET mobile=?,updated_at=?,version=version+1 WHERE id=? AND version=?").bind(fields.phone,at,current.person_id,current.person_version),
+    this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM persons WHERE id=? AND mobile IS ? AND version=?)").bind(personMobileEvent.id,personMobileEvent.occurredAt,personMobileEvent.requestId,personMobileEvent.actorType,personMobileEvent.actorId,personMobileEvent.action,personMobileEvent.subjectType,personMobileEvent.subjectId,personMobileEvent.outcome,personMobileEvent.environment,JSON.stringify(personMobileEvent.payload),personMobileEvent.schemaVersion,current.person_id,fields.phone,personVersionAfter),
+   ]:[]),
+   this.db.prepare("UPDATE mytime_guest_profiles SET name=?,gender=?,phone=?,birth_date=?,email=?,note=?,category=?,guardian_parent_user_id=?,guardian_relationship=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND version=? AND EXISTS("+ACTIVE+") AND EXISTS(SELECT 1 FROM persons WHERE id=? AND mobile IS ? AND version=?)").bind(fields.name,fields.gender,fields.phone,fields.birthDate,fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,event.id,guest,center,v,center,current.person_id,fields.phone,personVersionAfter),
+   // Conditional Guest audit and receipt follow both the Person CAS and this Guest CAS.
    this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mytime_guest_profiles WHERE id=? AND center_id=? AND last_audit_event_id=?)").bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,guest,center,event.id),
    this.receipt(p,center,"EDIT",k,f,guest,v+1,event.id),
-  ]);}catch(error){const raced=await this.replay(ctx,p,center,"EDIT",k,f);if(raced)return raced;if(error instanceof Error&&error.message.includes("GUEST_INTAKE_INVALID"))conflict();throw error;}
+  ]);}catch(error){const raced=await this.replay(ctx,p,center,"EDIT",k,f);if(raced)return raced;if(error instanceof Error&&(error.message.includes("persons.mobile")||error.message.includes("idx_persons_mobile_unique")))mobileConflict();if(error instanceof Error&&(error.message.includes("GUEST_INTAKE_INVALID")||error.message.includes("GUEST_PERSON_MOBILE_REQUIRED")))conflict();throw error;}
   const committed=await this.replay(ctx,p,center,"EDIT",k,f);if(!committed){await this.row(center,guest);conflict();}return {...committed,replayed:false};
  }
 }
