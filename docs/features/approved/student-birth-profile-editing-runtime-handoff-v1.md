@@ -46,7 +46,7 @@ Input: {birthYear:number|null, birthMonth:number|null, birthDay:number|null, bir
 
 ## Persistence and migration
 
-No migration. Existing student_profiles columns include year/month/day/precision/updated_at/version. Write all DOB columns in one SQL UPDATE inside D1AtomicWriter. Predicate enforces expectedVersion, current Center affiliation and status != ARCHIVED. No client D1 writes.
+Founder-approved migration 0198 preserves the existing birth-fact guard for other writers. The BO writer inserts an intent bound to Student, Center, version and exact target tuple, updates the profile, writes redacted audit, and deletes the intent in one D1 batch. Existing student_profiles columns include year/month/day/precision/updated_at/version. Write all DOB columns in one SQL UPDATE inside D1AtomicWriter. Predicate enforces expectedVersion, current Center affiliation and status != ARCHIVED. No client D1 writes.
 
 ## Access and trust boundary
 
@@ -113,7 +113,7 @@ Class C: protected Student PII mutation and a new effective permission. Merge/St
 
 ## Rollout and rollback safety
 
-No schema migration. Code rollback restores FE-only DOB behavior and removes the new command/capability from code; do not modify existing DOB data. No staging ACL, role binding, D1 admission or Production release included.
+Migration 0198 must precede code deployment. Code rollback restores FE-only DOB behavior and removes the new command/capability from code; do not modify existing DOB data. No staging ACL, role binding, D1 admission or Production release included.
 
 ## Implementation stop conditions
 

@@ -44,11 +44,13 @@ export class StudentProfileService{
     let result:D1Result[];
     try{
       result=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("INSERT INTO student_birth_correction_intents(student_profile_id,center_id,expected_version,birth_year,birth_month,birth_day,birth_precision) VALUES(?,?,?,?,?,?,?)").bind(id,input.centerId,input.expectedVersion,birth.birthYear,birth.birthMonth,birth.birthDay,birth.birthPrecision),
         this.db.prepare("UPDATE student_profiles SET birth_year=?,birth_month=?,birth_day=?,birth_precision=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status!='ARCHIVED' AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=? AND a.center_id=?)").bind(birth.birthYear,birth.birthMonth,birth.birthDay,birth.birthPrecision,at,id,input.expectedVersion,id,input.centerId),
         conditionalIdentityAudit(this.db,event,"changes()=1",[]),
+        this.db.prepare("DELETE FROM student_birth_correction_intents WHERE student_profile_id=? AND expected_version=?").bind(id,input.expectedVersion),
       ]);
     }catch(error){mapIdentityError(error);}
-    if(result[0]?.meta?.changes!==1||result[1]?.meta?.changes!==1)identityStale("Student Profile");
+    if(result[1]?.meta?.changes!==1||result[2]?.meta?.changes!==1)identityStale("Student Profile");
     return this.requireUpdated(id,input.expectedVersion+1);
   }
   private async updateFieldInCenter(context:RequestContext,id:StudentProfileId,input:{expectedVersion:number;centerId:CanonicalId<"center">},change:{field:"displayName";column:"display_name";value:string}|{field:"gender";column:"gender";value:StudentGender}):Promise<StudentProfile>{
