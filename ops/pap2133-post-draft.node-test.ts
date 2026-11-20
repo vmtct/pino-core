@@ -40,6 +40,7 @@ function setup(){
  const ctx:RequestContext={requestId:createCanonicalId<"request">(),environment:"development",actor:{actorType:"user",actorId:actor,subject:"qa"}};
  let allowed=true,write=true,global=false,actualFounder=false;
  const access={validatePrincipal:()=>allowed?Promise.resolve():Promise.reject(new Error("revoked")),getAuthorizedBoFeatureCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),getAuthorizedCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),hasFounderCenterAuthority:()=>Promise.resolve(actualFounder),authorizeSurface:async()=>{},authorize:async()=>{}} as unknown as ConstructorParameters<typeof PostDraftService>[1];
+ sql.exec("ALTER TABLE student_profiles ADD COLUMN birth_year INTEGER");
  const service=new PostDraftService(db,access);
  const create=(over:Partial<{centerId:string;studentId:string;caption:string;idempotencyKey:string}>={})=>service.create(ctx,principal,{centerId:a,studentId:s,idempotencyKey:"create-command-0001",...over});
  const count=(table:string)=>Number(sql.prepare("SELECT COUNT(*) AS n FROM "+table).get()!.n);
@@ -344,4 +345,25 @@ void test("PAP2173 scheduled boundary ignores nonstaging and unrelated cron, fai
  assert.deepEqual({...x.sql.prepare("SELECT after_id,lease_token,lease_until FROM piner_post_cleanup_cursor").get()},{after_id:null,lease_token:null,lease_until:null});
  assert.equal(x.count("audit_events"),0);
  x.sql.close();
+});
+
+void test("PAP2208 picker matches exact create eligibility, with no writes",async()=>{
+ const x=setup(),path="learning/piner-posts/student-options?centerId="+x.a;
+ const legacy=createCanonicalId<"student_profile">(),inactive=createCanonicalId<"student_profile">(),second=createCanonicalId<"student_profile">();
+ x.sql.prepare("INSERT INTO student_profiles(id,display_name,status,birth_year) VALUES(?,?,'ACTIVE',?)").run(legacy,"QA Placement only",2014);
+ x.sql.prepare("INSERT INTO student_profiles(id,display_name,status,birth_year) VALUES(?,?,'ACTIVE',?)").run(second,"QA Second",2015);
+ x.sql.prepare("INSERT INTO student_profiles(id,display_name,status) VALUES(?,?,'INACTIVE')").run(inactive,"QA Inactive");
+ for(const s of [second,inactive])x.sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(s,x.a);
+ const first=await x.service.studentOptions(x.ctx,x.principal,x.a,{limit:1});
+ assert.equal(first.centerId,x.a);assert.equal(first.items.length,1);assert(first.nextBeforeId);
+ const last=await x.service.studentOptions(x.ctx,x.principal,x.a,{limit:1,beforeId:first.nextBeforeId!});
+ assert.deepEqual(new Set([...first.items,...last.items].map(r=>r.id)),new Set([x.s,second]));assert.equal(last.nextBeforeId,null);
+ const run=(method:string,p=path)=>dispatchBoPostDraft({} as Env,x.ctx,{} as AccessService,x.principal,{method,path:p} as Parameters<typeof dispatchBoPostDraft>[4],x.service);
+ const result=await run("GET");assert.equal(result?.status,200);
+ await assert.rejects(run("POST"),isStatus(405));
+ await assert.rejects(run("GET",path+"&limit=101"),isStatus(400));
+ await assert.rejects(x.create({studentId:legacy}),isStatus(404));
+ x.sql.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").run(second);
+ assert.deepEqual((await x.service.studentOptions(x.ctx,x.principal,x.a)).items.map(r=>r.id),[x.s]);
+ assert.equal(x.count("piner_post_drafts"),0);assert.equal(x.count("audit_events"),0);x.sql.close();
 });

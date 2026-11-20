@@ -23,15 +23,24 @@ export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:Acce
  if(rawPath!==base&&!rawPath.startsWith(base+"/"))return null;
  const match=/^learning\/piner-posts\/([0-9a-f-]{36})$/.exec(rawPath);
  const mediaMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/attachments(?:\/([0-9a-f-]{36})\/(confirm|preview|revoke))?$/.exec(rawPath);
- if(rawPath!==base&&!match&&!mediaMatch)unsupported();
+ const studentOptions=rawPath===base+"/student-options";
+ if(rawPath!==base&&!match&&!mediaMatch&&!studentOptions)unsupported();
  const url=new URL(raw,"https://local.invalid/");
  if(url.pathname!=="/"+rawPath||url.hash)invalid("Invalid Post draft route");
- const method=request.method.toUpperCase(), allowedQuery=method==="GET"&&rawPath===base?["centerId","limit","beforeId"]:["centerId"];
+ const method=request.method.toUpperCase(), allowedQuery=method==="GET"&&(rawPath===base||studentOptions)?["centerId","limit","beforeId"]:["centerId"];
  for(const name of url.searchParams.keys())if(!allowedQuery.includes(name)||url.searchParams.getAll(name).length!==1)invalid("Unexpected query field");
  const centerId=uid(url.searchParams.get("centerId"));
  if(request.resource&&(request.resource.centerId!==centerId||request.resource.pathId!==undefined||request.resource.runningClassId!==undefined))invalid("Resource scope mismatch");
  const service=injected??new PostDraftService(env.DB,access,undefined,async ids=>(await resolvePayrollVerifiedNames(env.DB,[],ids)).actors);
 
+ if(studentOptions){
+  if(method!=="GET")unsupported();
+  if(request.body!==undefined&&request.body!==null)invalid("GET body is not supported");
+  const opts:{limit?:number;beforeId?:string}={},limit=url.searchParams.get("limit"),before=url.searchParams.get("beforeId");
+  if(limit!==null){if(!/^[1-9][0-9]{0,2}$/.test(limit))invalid("Invalid list limit");opts.limit=Number(limit);}
+  if(before!==null)opts.beforeId=uid(before);
+  return {status:200,body:{data:await service.studentOptions(ctx,principal,centerId,opts)}};
+ }
  if(mediaMatch){
   const postId=uid(mediaMatch[1]),attachmentId=mediaMatch[2]?uid(mediaMatch[2]):null,operation=mediaMatch[3]??null;
   if(method==="GET"&&request.body!==undefined&&request.body!==null)invalid("GET body is not supported");

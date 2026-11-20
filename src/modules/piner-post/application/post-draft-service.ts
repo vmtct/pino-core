@@ -20,7 +20,8 @@ export type DraftPost={mediaCount:number;id:string;studentId:string;studentName:
 export type DraftWriteResult={post:DraftPost;committedVersion:number;replayed:boolean};
 const JOIN=" FROM piner_post_drafts p JOIN student_profiles s ON s.id=p.student_id AND s.status='ACTIVE' JOIN student_center_affiliations a ON a.student_profile_id=p.student_id AND a.center_id=p.center_id JOIN centers c ON c.id=p.center_id AND c.status='active' ";
 const PROJECTION="SELECT p.*,s.display_name AS student_name,c.display_name AS center_name,(SELECT count(*) FROM piner_post_attachments x JOIN media_assets m ON m.id=x.media_asset_id AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.bucket=x.bucket AND m.object_key=x.object_key AND m.mime_type=x.mime_type AND m.byte_size=x.byte_size AND m.checksum_sha256=x.checksum_sha256 WHERE x.post_id=p.id AND x.center_id=p.center_id AND x.student_id=p.student_id AND x.state='READY') AS media_count"+JOIN;
-const AFFILIATED="SELECT 1 FROM student_center_affiliations a JOIN student_profiles s ON s.id=a.student_profile_id AND s.status='ACTIVE' JOIN centers c ON c.id=a.center_id AND c.status='active' WHERE a.student_profile_id=? AND a.center_id=?";
+const affiliated=(student:string,center:string)=>"SELECT 1 FROM student_center_affiliations a JOIN student_profiles s ON s.id=a.student_profile_id AND s.status='ACTIVE' JOIN centers c ON c.id=a.center_id AND c.status='active' WHERE a.student_profile_id="+student+" AND a.center_id="+center;
+const AFFILIATED=affiliated("?","?");
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function denied():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Post action denied",category:"forbidden",httpStatus:403});}
 function absent():never{throw new DomainError({code:ErrorCode.NotFound,message:"Post or student not found",category:"not_found",httpStatus:404});}
@@ -55,6 +56,21 @@ export class PostDraftService {
   // Recheck scoped membership before disclosure; changed rows never released.
   const page=await Promise.all(rows.slice(0,limit).map(r=>this.required(center,r.id)));
   return {posts:await this.project(ctx,principal,center,page),nextBeforeId:rows.length>limit?page.at(-1)!.id:null};
+ }
+ async studentOptions(ctx:RequestContext,principal:AccessPrincipal,center:string,opts:{limit?:number;beforeId?:string}={}){
+  const limit=opts.limit??100;if(!Number.isInteger(limit)||limit<1||limit>100)invalid("Invalid list limit");
+  const cursor=opts.beforeId===undefined?null:id(opts.beforeId),centerId=parseCanonicalId<"center">(id(center));
+  const authorize=async()=>{
+   await this.auth(ctx,principal,"CREATE",centerId);
+   for(const permission of ["student.profile.view","membership.subscription.view"]){
+    await this.access.authorizeSurface(principal,"BO",{centerId});
+    await this.access.authorize(principal,permission,{centerId});
+   }
+  };
+  const load=()=>this.db.prepare("SELECT candidate.id,candidate.display_name,candidate.birth_year FROM student_profiles candidate WHERE EXISTS("+affiliated("candidate.id","?")+") AND (? IS NULL OR candidate.id<?) ORDER BY candidate.id DESC LIMIT ?").bind(centerId,cursor,cursor,limit+1).all<{id:string;display_name:string;birth_year:number|null}>();
+  await authorize();await load();await authorize();
+  const rows=(await load()).results,items=rows.slice(0,limit).map(r=>({id:r.id,displayName:r.display_name,birthYear:r.birth_year}));
+  return {centerId,items,nextBeforeId:rows.length>limit?items.at(-1)!.id:null};
  }
  async detail(ctx:RequestContext,principal:AccessPrincipal,center:string,post:string){
   id(post);await this.auth(ctx,principal,"VIEW",center);await this.required(center,post);await this.auth(ctx,principal,"VIEW",center);return (await this.project(ctx,principal,center,[await this.required(center,post)]))[0]!;
