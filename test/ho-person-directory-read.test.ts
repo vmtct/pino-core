@@ -30,6 +30,23 @@ describe("PAP-2175 HO Person read",()=>{
   const b=await svc.page(personDirectoryQuery({q:"PAP2175",limit:1,after:a.nextAfter}));expect(b.items).toHaveLength(1);expect(b.items[0]?.id).not.toBe(a.items[0]?.id);
   expect(await db.prepare("SELECT (SELECT count(*) FROM persons) people,(SELECT count(*) FROM pinoria_selfs) selfs,(SELECT count(*) FROM audit_events) audits").first()).toEqual(before);
  });
+ it("projects only explicit Parent links and counts legacy Parent profiles without creating Person rows",async()=>{
+  const person=createCanonicalId<"person">(),linked=createCanonicalId<"parent_user">(),legacy=createCanonicalId<"parent_user">();
+  await db.batch([
+   db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(person,at,at),
+   db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(linked,"PAP2175 Parent",at,at),
+   db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(legacy,"PAP2175 Legacy Parent",at,at),
+   db.prepare("INSERT INTO person_parent_user_links(parent_user_id,person_id,link_source,created_at) VALUES(?,?,'PARENT_PINORIA_PROVISIONING',?)").bind(linked,person,at),
+  ]);
+  const before=await db.prepare("SELECT (SELECT count(*) FROM persons) people,(SELECT count(*) FROM parent_users) parents,(SELECT count(*) FROM person_parent_user_links) links").first();
+  const svc=new HoPersonDirectoryReadService(db);
+  const byName=await svc.page(personDirectoryQuery({q:"PAP2175 Parent"}));
+  expect(byName.items).toHaveLength(1);
+  expect(byName.items[0]).toMatchObject({id:person,displayName:"PAP2175 Parent",roles:[{kind:"PARENT",id:linked,displayName:"PAP2175 Parent",status:"ACTIVE"}]});
+  expect((await svc.page(personDirectoryQuery({q:"PAP2175 Legacy Parent"}))).items).toEqual([]);
+  expect((await svc.unlinkedCounts())?.parents).toBeGreaterThanOrEqual(1);
+  expect(await db.prepare("SELECT (SELECT count(*) FROM persons) people,(SELECT count(*) FROM parent_users) parents,(SELECT count(*) FROM person_parent_user_links) links").first()).toEqual(before);
+ });
  it("rejects query and ID boundary violations",async()=>{
   for(const q of [{limit:0},{limit:101},{after:"oops"},{q:"x".repeat(121)},{centerId:"global"}])expect(()=>personDirectoryQuery(q)).toThrow();
   await expect(new HoPersonDirectoryReadService(db).detail("bad")).rejects.toMatchObject({httpStatus:400});
