@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-1787: exact Staging admission for the guarded birth correction migration.
+  "0198_student_birth_profile_corrections.sql": Object.freeze({
+    sha256: "12f980ff617d4690e41e9e013accc660705fd9778a320daa6bbcf86fb7baabfa",
+    previousHead: "0197_person_parent_user_link.sql",
+  }),
   "0143_optional_staff_registration_pii.sql": Object.freeze({
     sha256: "f147d7a8aeb68cf9a601ccfd2fd0cfc290853e987988a218b906e3e7d8fcb11e",
     previousHead: "0142_student_center_affiliations.sql",
