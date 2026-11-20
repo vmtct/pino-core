@@ -12,7 +12,14 @@ export interface Person {
 export interface StudentPersonLink {
   studentProfileId: CanonicalId<"student_profile">;
   personId: PersonId;
-  linkSource: "MIGRATION_STUDENT_COMPAT" | "STUDENT_PINORIA_PROVISIONING";
+  linkSource: "MIGRATION_STUDENT_COMPAT" | "STUDENT_PINORIA_PROVISIONING" | "EXPLICIT_PERSON_RECONCILIATION";
+  createdAt: string;
+}
+
+export interface ParentPersonLink {
+  parentUserId: CanonicalId<"parent_user">;
+  personId: PersonId;
+  linkSource: "PARENT_PINORIA_PROVISIONING" | "EXPLICIT_PERSON_RECONCILIATION";
   createdAt: string;
 }
 

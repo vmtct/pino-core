@@ -1479,6 +1479,21 @@ test("PAP-2173 exact MIG-0195 Post private attachments after applied exact 0194"
  assert.throws(()=>run({...baseline,"0195_rogue.sql":sql},ledger),/requires explicit migration admission/);
 });
 
+test("PAP-2210 exact MIG-0197 immutable Parent Person relationship after exact 0196",()=>{
+ const n="0197_person_parent_user_link.sql",prev="0196_mytime_guest_intake.sql",p5="0195_piner_post_private_attachments.sql",p4="0194_mytime_workshop_events.sql",p3="0193_mytime_guest_profiles.sql",p2="0192_pinoria_world_gif_scene_save.sql",p1="0191_piner_private_post_drafts.sql",p0="0190_pinoria_item_check_in_eligibility.sql";
+ const read=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
+ const sql=read(n),prevSql=read(prev),ledger=[...wish0188Ledger,wish0189Name,p0,p1,p2,p3,p4,p5,prev],sources={...wish0189Sources,[p0]:read(p0),[p1]:read(p1),[p2]:read(p2),[p3]:read(p3),[p4]:read(p4),[p5]:read(p5),[prev]:prevSql,[n]:sql};
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"4718989e8c328881dcd865833bcaed3fee2ec4fc2e0ca5b5b565e01853764d14");
+ assert.deepEqual(run(sources,ledger).pending,[n]);
+ assert.equal(run(sources,[...ledger,n],"after").result,"PASS");
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),/requires exact PAP-2210 0197 admission|requires exact PAP-2202 0196 admission/);
+ assert.throws(()=>run({...sources,[prev]:prevSql+" -- drift"},ledger),/requires exact PAP-2210 0197 admission/);
+ for(const changed of [sql+" -- drift","CREATE TABLE harmless(id TEXT);","DROP TABLE persons;"])assert.throws(()=>run({...sources,[n]:changed},ledger),/requires exact PAP-2210 0197 admission/);
+ const {[n]:_removed,...baseline}=sources;
+ assert.throws(()=>run({...baseline,"0197_rogue.sql":sql},ledger),/requires explicit migration admission/);
+});
+
 test("PAP-2202 exact MIG-0196 Guest intake after applied exact 0195",()=>{
  const n="0196_mytime_guest_intake.sql",prev="0195_piner_post_private_attachments.sql",p4="0194_mytime_workshop_events.sql",p3="0193_mytime_guest_profiles.sql",p2="0192_pinoria_world_gif_scene_save.sql",p1="0191_piner_private_post_drafts.sql",p0="0190_pinoria_item_check_in_eligibility.sql";
  const read=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
