@@ -173,7 +173,7 @@ describe("PAP-1787 / PAP-1365 Center Student birth profile PATCH",()=>{
     const row=await db.prepare("SELECT birth_year,birth_month,birth_day,birth_precision,version FROM student_profiles WHERE id=?").bind(id).first<Record<string,unknown>>();
     expect(row).toMatchObject({birth_year:2008,birth_month:4,birth_day:23,birth_precision:"FULL_DATE",version:2});
     const event=await db.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='identity.student_updated'").bind(id).first<{payload_json:string}>();
-    const payload=JSON.parse(event!.payload_json);
+    const payload: unknown = JSON.parse(event!.payload_json);
     expect(payload).toMatchObject({changedFields:["birthYear","birthMonth","birthDay","birthPrecision"],centerId:centerA,birthPrecision:"FULL_DATE"});
     expect(payload).not.toHaveProperty("birthYear");
     expect(payload).not.toHaveProperty("birthMonth");
