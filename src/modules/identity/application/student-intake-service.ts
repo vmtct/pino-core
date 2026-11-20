@@ -7,6 +7,7 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { normalizeParentContact, parentDisplayName, type ParentContactIdentifierType } from "../domain/parent-user";
 import { studentDisplayName, validateBirthProfile, type StudentBirthPrecision } from "../domain/student-profile";
 import { canonicalEffectiveInstant, conditionalIdentityAudit, identityAudit, mapIdentityError } from "./identity-support";
+import { preparePersonBootstrap } from "./person-actor-bootstrap";
 
 export interface StudentIntakeReplay { idempotencyKeyHash: string; requestFingerprint: string }
 export interface CreateStudentIntakeInput extends StudentIntakeReplay {
@@ -132,6 +133,8 @@ export class StudentIntakeService {
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
     const statements: D1PreparedStatement[] = [];
     const createdContactIdentifierId = existingParent ? null : createCanonicalId<"parent_contact_identifier">();
+    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at);
+    const parentPerson = existingParent ? null : preparePersonBootstrap(this.db, context, { kind: "PARENT", actorId: parentUserId }, at);
 
     if (!existingParent) {
       const contactId = createdContactIdentifierId!;
@@ -140,6 +143,7 @@ export class StudentIntakeService {
         this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, contactType, normalizedContact, at),
         new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_user_created", "parent_user", parentUserId, {}, at)),
         new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_contact_identifier_added", "parent_contact_identifier", contactId, { parentUserId, identifierType: contactType, isPrimary: true }, at)),
+        ...(parentPerson?.statements ?? []),
       );
     }
 
@@ -157,6 +161,7 @@ export class StudentIntakeService {
         .bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at);
     statements.push(
       studentInsert,
+      ...studentPerson.statements,
       ...(center ? [
         this.db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version)
           VALUES(?, ?, 'INTAKE', ?, ?, ?, 1)`).bind(studentProfileId, center.centerId, input.idempotencyKeyHash, at, center.actorUserId),

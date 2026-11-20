@@ -37,6 +37,13 @@ describe("BO Student Intake", () => {
     expect(student).toMatchObject({ display_name: "Student Intake One", birth_precision: "FULL_DATE", status: "ACTIVE" });
     const parent = await db.prepare(`SELECT display_name,status FROM parent_users WHERE id=?`).bind(result.parentUserId).first();
     expect(parent).toMatchObject({ display_name: "Parent One", status: "ACTIVE" });
+    const studentPerson = await db.prepare("SELECT person_id,link_source FROM person_student_profile_links WHERE student_profile_id=?").bind(result.studentProfileId).first<{person_id:string;link_source:string}>();
+    const parentPerson = await db.prepare("SELECT person_id,link_source FROM person_parent_user_links WHERE parent_user_id=?").bind(result.parentUserId).first<{person_id:string;link_source:string}>();
+    expect(studentPerson).toMatchObject({link_source:"STUDENT_PINORIA_PROVISIONING"});
+    expect(parentPerson).toMatchObject({link_source:"PARENT_PINORIA_PROVISIONING"});
+    expect(studentPerson?.person_id).not.toBe(parentPerson?.person_id);
+    expect(Number((await db.prepare("SELECT count(*) count FROM persons WHERE id IN (?,?)").bind(studentPerson!.person_id,parentPerson!.person_id).first<{count:number}>())?.count??0)).toBe(2);
+    expect(await db.prepare("SELECT count(*) count FROM pinoria_selfs WHERE person_id IN (?,?)").bind(studentPerson!.person_id,parentPerson!.person_id).first()).toMatchObject({count:0});
     const contact = await db.prepare(`SELECT identifier_type,normalized_value,is_primary FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(result.parentUserId).first();
     expect(contact).toMatchObject({ identifier_type: "PHONE", normalized_value: "+84901234567", is_primary: 1 });
     const guardian = await db.prepare(`SELECT student_id,parent_user_id,relationship_type,is_primary_guardian,status FROM guardian_relationships WHERE id=?`).bind(result.guardianRelationshipId).first();

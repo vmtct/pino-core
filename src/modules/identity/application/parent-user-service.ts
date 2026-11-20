@@ -7,6 +7,7 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { normalizeParentContact, parentDisplayName, type ParentContactIdentifier, type ParentContactIdentifierId, type ParentContactIdentifierType, type ParentUser, type ParentUserId, type ParentUserStatus } from "../domain/parent-user";
 import { conditionalIdentityAudit, identityAudit, identityNotFound, identityStale, mapIdentityError } from "./identity-support";
 import { ParentDetailReadService } from "./parent-detail-read-service";
+import { preparePersonBootstrap } from "./person-actor-bootstrap";
 
 interface ParentRow{id:string;display_name:string|null;status:ParentUserStatus;created_at:string;updated_at:string;version:number}
 interface ContactRow{id:string;parent_user_id:string;identifier_type:ParentContactIdentifierType;normalized_value:string;is_primary:number;verified_at:string|null;created_at:string;retired_at:string|null}
@@ -63,6 +64,7 @@ export class ParentUserService{
       new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_center_affiliation_created","parent_user",parentUserId,{centerId:input.initiatedForCenterId,source:"BO_STANDALONE_PARENT_CREATE"},at)),
       new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",parentUserId,{source:"BO_STANDALONE_PARENT_CREATE",initiatedForCenterId:input.initiatedForCenterId},at)),
       ...contactStatements.flatMap(contact=>contact.statements),
+      ...preparePersonBootstrap(this.db,context,{kind:"PARENT",actorId:parentUserId},at).statements,
       this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)")
         .bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,parentUserId,JSON.stringify(result),at),
     ];
@@ -78,7 +80,17 @@ export class ParentUserService{
     return result;
   }
   async get(id:ParentUserId):Promise<ParentUser|null>{const row=await this.db.prepare(`SELECT * FROM parent_users WHERE id=?`).bind(id).first<ParentRow>();return row?mapParent(row):null;}
-  async create(context:RequestContext,input:{displayName?:string|null;contacts?:readonly ParentContactInput[]}):Promise<ParentUser>{const id=createCanonicalId<"parent_user">(this.clock().valueOf()),at=this.clock().toISOString(),displayName=parentDisplayName(input.displayName),statements:D1PreparedStatement[]=[this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(id,displayName,at,at),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",id,{},at))];for(const contact of input.contacts??[])statements.push(...this.contactInsertStatements(context,id,contact,at).statements);try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){mapIdentityError(error);}return(await this.get(id))!;}
+  async create(context:RequestContext,input:{displayName?:string|null;contacts?:readonly ParentContactInput[]}):Promise<ParentUser>{
+    const id=createCanonicalId<"parent_user">(this.clock().valueOf()),at=this.clock().toISOString(),displayName=parentDisplayName(input.displayName);
+    const statements:D1PreparedStatement[]=[
+      this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(id,displayName,at,at),
+      new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",id,{},at)),
+      ...preparePersonBootstrap(this.db,context,{kind:"PARENT",actorId:id},at).statements,
+    ];
+    for(const contact of input.contacts??[])statements.push(...this.contactInsertStatements(context,id,contact,at).statements);
+    try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){mapIdentityError(error);}
+    return(await this.get(id))!;
+  }
   async update(context:RequestContext,id:ParentUserId,input:{displayName?:string|null;status:ParentUserStatus;expectedVersion:number}):Promise<ParentUser>{const current=await this.get(id);if(!current)identityNotFound("Parent User");if(current.version!==input.expectedVersion)identityStale("Parent User");const displayName=parentDisplayName(input.displayName),at=this.clock().toISOString(),event=identityAudit(context,"identity.parent_user_updated","parent_user",id,{beforeStatus:current.status,afterStatus:input.status},at);try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE parent_users SET display_name=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,input.status,at,id,input.expectedVersion),conditionalIdentityAudit(this.db,event,`EXISTS(SELECT 1 FROM parent_users WHERE id=? AND version=?)`,[id,input.expectedVersion+1])]);}catch(error){mapIdentityError(error);}const updated=await this.get(id);if(!updated||updated.version!==input.expectedVersion+1)identityStale("Parent User");return updated;}
   // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: name-only Center edit, never status/contact/Guardian.
   async updateNameInCenter(context:RequestContext,id:ParentUserId,input:{displayName:string;expectedVersion:number;centerId:CanonicalId<"center">}):Promise<ParentUser>{
