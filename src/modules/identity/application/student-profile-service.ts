@@ -5,7 +5,7 @@ import { createCanonicalId, parseCanonicalId } from "../../../platform/ids/canon
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import { enrichBirthProfile, studentDisplayName, validateBirthProfile, type StudentBirthPrecision, type StudentGender, type StudentProfile, type StudentProfileId, type StudentStatus } from "../domain/student-profile";
+import { enrichBirthProfile, studentDisplayName, validateBirthProfile, type StudentBirthPrecision, type StudentBirthProfile, type StudentGender, type StudentProfile, type StudentProfileId, type StudentStatus } from "../domain/student-profile";
 import { conditionalIdentityAudit, identityAudit, identityNotFound, identityStale, mapIdentityError } from "./identity-support";
 import { preparePersonBootstrap } from "./person-actor-bootstrap";
 
@@ -14,6 +14,7 @@ export interface CreateStudentProfileInput{displayName:string;birthYear:number|n
 export interface UpdateStudentProfileInput{displayName:string;status:StudentStatus;expectedVersion:number}
 export interface UpdateStudentNameInCenterInput{displayName:string;expectedVersion:number;centerId:CanonicalId<"center">}
 export interface EnrichStudentBirthProfileInput{birthYear:number;birthMonth:number;birthDay:number;expectedVersion:number}
+export interface UpdateStudentBirthProfileInCenterInput extends StudentBirthProfile{expectedVersion:number;centerId:CanonicalId<"center">}
 
 export class StudentProfileService{
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
@@ -30,6 +31,27 @@ export class StudentProfileService{
   }
   async updateGenderInCenter(context:RequestContext,id:StudentProfileId,input:{gender:StudentGender;expectedVersion:number;centerId:CanonicalId<"center">}):Promise<StudentProfile>{
     return this.updateFieldInCenter(context,id,input,{field:"gender",column:"gender",value:input.gender});
+  }
+  async updateBirthProfileInCenter(context:RequestContext,id:StudentProfileId,input:UpdateStudentBirthProfileInCenterInput):Promise<StudentProfile>{
+    const current=await this.get(id);
+    if(!current)identityNotFound("Student Profile");
+    if(current.version!==input.expectedVersion)identityStale("Student Profile");
+    const affiliation=await this.db.prepare("SELECT center_id FROM student_center_affiliations WHERE student_profile_id=?").bind(id).first<{center_id:string}>();
+    if(affiliation?.center_id!==input.centerId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Student is not affiliated with the authorized Center",category:"forbidden",httpStatus:403});
+    if(current.status==="ARCHIVED")throw new DomainError({code:ErrorCode.Conflict,message:"Archived Student cannot be edited",category:"conflict",httpStatus:409});
+    const birth=validateBirthProfile(input,this.clock().getUTCFullYear()),at=this.clock().toISOString();
+    const event=identityAudit(context,"identity.student_updated","student_profile",id,{changedFields:["birthYear","birthMonth","birthDay","birthPrecision"],centerId:input.centerId,birthPrecision:birth.birthPrecision},at);
+    let result:D1Result[];
+    try{
+      result=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("INSERT INTO student_birth_correction_intents(student_profile_id,center_id,expected_version,birth_year,birth_month,birth_day,birth_precision) VALUES(?,?,?,?,?,?,?)").bind(id,input.centerId,input.expectedVersion,birth.birthYear,birth.birthMonth,birth.birthDay,birth.birthPrecision),
+        this.db.prepare("UPDATE student_profiles SET birth_year=?,birth_month=?,birth_day=?,birth_precision=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status!='ARCHIVED' AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=? AND a.center_id=?)").bind(birth.birthYear,birth.birthMonth,birth.birthDay,birth.birthPrecision,at,id,input.expectedVersion,id,input.centerId),
+        conditionalIdentityAudit(this.db,event,"changes()=1",[]),
+        this.db.prepare("DELETE FROM student_birth_correction_intents WHERE student_profile_id=? AND expected_version=?").bind(id,input.expectedVersion),
+      ]);
+    }catch(error){mapIdentityError(error);}
+    if(result[1]?.meta?.changes!==1||result[2]?.meta?.changes!==1)identityStale("Student Profile");
+    return this.requireUpdated(id,input.expectedVersion+1);
   }
   private async updateFieldInCenter(context:RequestContext,id:StudentProfileId,input:{expectedVersion:number;centerId:CanonicalId<"center">},change:{field:"displayName";column:"display_name";value:string}|{field:"gender";column:"gender";value:StudentGender}):Promise<StudentProfile>{
     const current=await this.get(id);

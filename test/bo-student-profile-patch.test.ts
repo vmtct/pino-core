@@ -158,3 +158,42 @@ describe("PAP-1404 explicit Center Student name-only PATCH",()=>{
     expect(await context(centerA)).toMatchObject({status:200,body:{data:{studentProfileEditAllowed:false}}});
   });
 });
+
+describe("PAP-1787 / PAP-1365 Center Student birth profile PATCH",()=>{
+  const birthRequest=(studentId:string,centerId:CanonicalId<"center">|undefined,b:Record<string,unknown>):BoAccessRequest=>({
+    method:"PATCH",path:"students/"+studentId+"/birth-profile",...(centerId?{resource:{centerId}}:{}),body:b
+  });
+  const birthBody=(expectedVersion:number,values:Record<string,unknown>={})=>({
+    birthYear:2008,birthMonth:4,birthDay:23,birthPrecision:"FULL_DATE",expectedVersion,...values
+  });
+  it("updates exact nullable precision with Center grant, CAS and audit without logging DOB values",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1787-birth-editor",["team.bo.access","student.birth_profile.edit"],"CENTER",centerA);
+    await expect(db.prepare("UPDATE student_profiles SET birth_year=2008,version=version+1 WHERE id=?").bind(id).run()).rejects.toThrow("IDENTITY_BIRTH_PRECISION_INVALID");
+    const updated=await call(editor,birthRequest(id,centerA,birthBody(1)));
+    expect(updated).toMatchObject({status:200,body:{data:{birthYear:2008,birthMonth:4,birthDay:23,birthPrecision:"FULL_DATE",version:2,status:"ACTIVE"}}});
+    const row=await db.prepare("SELECT birth_year,birth_month,birth_day,birth_precision,version FROM student_profiles WHERE id=?").bind(id).first<Record<string,unknown>>();
+    expect(row).toMatchObject({birth_year:2008,birth_month:4,birth_day:23,birth_precision:"FULL_DATE",version:2});
+    const event=await db.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='identity.student_updated'").bind(id).first<{payload_json:string}>();
+    const payload: unknown = JSON.parse(event!.payload_json);
+    expect(payload).toMatchObject({changedFields:["birthYear","birthMonth","birthDay","birthPrecision"],centerId:centerA,birthPrecision:"FULL_DATE"});
+    expect(payload).not.toHaveProperty("birthYear");
+    expect(payload).not.toHaveProperty("birthMonth");
+    expect(payload).not.toHaveProperty("birthDay");
+    expect(await countAudit(id)).toBe(1);
+    const unknown=await call(editor,birthRequest(id,centerA,birthBody(2,{birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN"})));
+    expect(unknown).toMatchObject({status:200,body:{data:{birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN",version:3}}});
+    expect((await call(editor,birthRequest(id,centerA,birthBody(2)))).status).toBe(409);
+    expect(await db.prepare("SELECT student_profile_id FROM student_birth_correction_intents WHERE student_profile_id=?").bind(id).first()).toBeNull();
+  });
+  it("denies implicit Founder, wrong Center, stale version and invalid precision without extra audit",async()=>{
+    const id=await student(centerA),editor=await boUser("pap1787-birth-scope",["team.bo.access","student.birth_profile.edit"],"CENTER",centerA);
+    expect((await call(founder,birthRequest(id,centerA,birthBody(1)))).status).toBe(403);
+    expect((await call(editor,birthRequest(id,centerB,birthBody(1)))).status).toBe(403);
+    expect((await call(editor,birthRequest(id,centerA,birthBody(1,{birthYear:2008,birthMonth:null,birthDay:23,birthPrecision:"FULL_DATE"})))).status).toBe(400);
+    expect((await call(editor,birthRequest(id,centerA,birthBody(1,{birthYear:2008,birthMonth:null,birthDay:null,birthPrecision:"YEAR_MONTH"})))).status).toBe(400);
+    expect((await call(editor,birthRequest(id,centerA,birthBody(1,{birthYear:2008,birthMonth:2,birthDay:30,birthPrecision:"FULL_DATE"})))).status).toBe(400);
+    expect((await call(editor,birthRequest(id,centerA,birthBody(1,{birthYear:2008,birthMonth:4,birthDay:23,birthPrecision:"FULL_DATE",status:"ARCHIVED"})))).status).toBe(400);
+    expect(await current(id)).toMatchObject({version:1,status:"ACTIVE"});
+    expect(await countAudit(id)).toBe(0);
+  });
+});

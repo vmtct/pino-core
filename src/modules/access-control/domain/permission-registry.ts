@@ -199,6 +199,7 @@ export const PERMISSION_REGISTRY = [
   permission("student.mission_assignment.view", "student", "View student Mission assignments", "Read canonical Student Mission Assignments within an authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("student.mission_assignment.manage", "student", "Manage student Mission assignments", "Create, edit and cancel Student Mission Assignments for an eligible Student in an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("student.profile.edit", "student", "Edit Student name in current Center", "Rename a Student only in their verified current Center with an explicit Center-scoped BO grant. No status or archival writes.", "mutation", "BO", CENTER_ONLY),
+    permission("student.birth_profile.edit", "student", "Edit Student birth date in current Center", "Correct nullable Student birth date precision only in the verified current Center with an explicit Center-scoped BO grant, CAS and audit.", "mutation", "BO", CENTER_ONLY),
   // PAP-2043 / PLT-ATTR: sidecar action is distinct from the name-only permission.
   permission("student.custom_attribute.manage", "student", "Manage Student custom attribute values", "Update only typed sidecar values of an active Student in their explicitly authorized current Center, with separate native read authority, CAS and audit.", "mutation", "BO", CENTER_ONLY),
   // PAP-1844 (SCH-STUDENT-MGMT): create-only authority; never grants global search or intake void.

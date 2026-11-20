@@ -11,10 +11,10 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
   it("preserves 86 PAP-1506 decisions plus 2 Founder-approved PAP-1751 TV keys, without source-provenance overlap", () => {
     const wishKeys=["pinoria.wish.config.view","pinoria.wish.config.manage","pinoria.wish_event.view","pinoria.wish_event.invalidate"];
     const approved = Object.entries(FOUNDER_APPROVED_PLATFORMS).filter(([key])=>!wishKeys.includes(key));
-    expect(approved).toHaveLength(89); // PAP-1885 adds one BO Center-only PIN issue key.
+    expect(approved).toHaveLength(90); // Includes the PIN issue and Student DOB write decisions.
     // PAP-1506 immutable 86 decisions + PAP-1751 BE-FSG0-A / BE-SEC approved additions.
     const pap1751Keys = ["pinoria.tv.visibility.manage", "pinoria.tv.visibility.list"];
-    const priorApproved = approved.filter(([key]) => key !== "identity.afterschool_pin.issue");
+    const priorApproved = approved.filter(([key]) => key !== "identity.afterschool_pin.issue" && key !== "student.birth_profile.edit");
     expect(priorApproved).toHaveLength(88);
     expect(priorApproved.filter(([key]) => !pap1751Keys.includes(key))).toHaveLength(86);
     expect(FOUNDER_APPROVED_PLATFORMS["identity.afterschool_pin.issue"]).toEqual(["BO"]);
@@ -29,18 +29,19 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
       expect(platforms.every((p) => p === "HO" || p === "BO" || p === "TOS")).toBe(true);
     }
     expect(approved.filter(([, p]) => p.join("+") === "HO")).toHaveLength(35);
-    expect(approved.filter(([, p]) => p.join("+") === "BO")).toHaveLength(42);
+    expect(approved.filter(([, p]) => p.join("+") === "BO")).toHaveLength(43);
     expect(approved.filter(([, p]) => p.join("+") === "HO+BO")).toHaveLength(5);
     expect(approved.filter(([, p]) => p.join("+") === "TOS")).toHaveLength(5);
     expect(approved.filter(([, p]) => p.join("+") === "BO+TOS")).toHaveLength(1);
     expect(approved.filter(([, p]) => p.length === 0)).toHaveLength(1);
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
     // PAP-1768 Parent adds key #169; PAP-1650 PNR-TV adds published-only key #170, no role grant.
-    expect(catalog).toHaveLength(203); // PAP-2160 adds four Center-only World identities.
+    expect(catalog).toHaveLength(204); // Includes the PAP-1787 Center-only Student DOB writer.
     for (const key of ["staff.registration.view","staff.registration.review","student.custom_attribute.manage","identity.parent_custom_attribute.manage"]) {
       expect(catalog.find(p=>p.key===key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:null});
     }
     expect(catalog.find((p) => p.key === "identity.afterschool_pin.issue")?.applicablePlatforms).toEqual(["BO"]);
+    expect(catalog.find((p) => p.key === "student.birth_profile.edit")).toMatchObject({surfaceApplicability:"BO",allowedScopes:["CENTER"],applicablePlatforms:["BO"]});
     expect(catalog.find((p) => p.key === "pinoria.tv.published.view")?.applicablePlatforms).toBeNull();
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.manage")?.applicablePlatforms).toEqual(["HO"]);
     expect(catalog.find((p) => p.key === "pinoria.tv.visibility.list")?.applicablePlatforms).toEqual(["TOS"]);
