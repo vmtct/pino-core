@@ -16,6 +16,8 @@ code_modules: src/modules/identity, src/transport/http/routes/parent-member-auth
 
 # Member Authentication and Student Context
 
+PAP-2211 Person-linked Piner User defines the approved [Person mobile field contract](./member-authentication-person-mobile.md) for the successor slice.
+
 ## Current implementation authority — Parent PIN v2
 
 ADR 0035 and the Founder-approved Parent Auth v2 instruction supersede OTP as the canonical runtime authentication factor. Canonical login is PHONE plus a six-digit PIN bootstrapped or reset by authorized staff. A temporary PIN is one-time, expires after 72 hours, and establishes only `PIN_CHANGE_REQUIRED`; the Parent must replace it before a normal ninety-day Parent session is issued. Persistent PIN login is provider-independent. Five failures lock the credential for fifteen minutes. Public credential failures are enumeration-safe.
