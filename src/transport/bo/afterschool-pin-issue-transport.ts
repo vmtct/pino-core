@@ -49,6 +49,26 @@ export async function dispatchAfterschoolPinIssueTransport(
   if (history) return readHistory(env, context, access, principal, request, history[1]!, new URLSearchParams(
     queryStart === -1 ? "" : path.slice(queryStart + 1),
   ));
+  const personIssue = /^identity\/afterschool-users\/person\/([0-9a-f-]{36})\/pin\/issue-initial$/.exec(path);
+  if (personIssue) {
+    if (request.method.toUpperCase() !== "POST") invalid("Person account activation requires POST");
+    const body = request.body;
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0)
+      invalid("Person account activation accepts an empty body");
+    const selectedRaw = request.resource?.centerId;
+    if (typeof selectedRaw !== "string") invalid("Explicit selected BO Center required");
+    const selectedCenterId = parseCanonicalId<"center">(selectedRaw);
+    const personId = parseCanonicalId<"person">(personIssue[1]!);
+    const pinPepper = env.PARENT_PIN_PEPPER;
+    if (!pinPepper || pinPepper.length < 16) unavailable();
+
+    const command = new AfterschoolPinIssueCommand(env.DB, access, pinPepper);
+    const created = await command.issueForPerson({ context, principal, personId, selectedCenterId });
+    return { status: 201, body: { data: {
+      personId, centerId: selectedCenterId, temporaryPin: created.temporaryPin,
+      expiresAt: created.expiresAt, credentialVersion: created.credentialVersion,
+    } } };
+  }
   const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
   if (!match) return null;
   if (request.method.toUpperCase() !== "POST") invalid("Afterschool PIN command requires POST");
