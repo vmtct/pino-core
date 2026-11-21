@@ -69,9 +69,9 @@ export async function dispatchAfterschoolPinIssueTransport(
       expiresAt: created.expiresAt, credentialVersion: created.credentialVersion,
     } } };
   }
-  const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
+  const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/reset$/.exec(path);
   if (!match) return null;
-  if (request.method.toUpperCase() !== "POST") invalid("Afterschool PIN command requires POST");
+  if (request.method.toUpperCase() !== "POST") invalid("Afterschool Parent PIN reset requires POST");
   const body = request.body;
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).length !== 1 || !Object.hasOwn(body, "confirmedPhone"))
@@ -91,11 +91,10 @@ export async function dispatchAfterschoolPinIssueTransport(
   // separately rechecks every mutable predicate in the same D1 statement.
   const command = new AfterschoolPinIssueCommand(env.DB, access, pinPepper);
   const input = { context, principal, parentId, selectedCenterId, confirmedPhone: phone };
-  const resetting = match[2] === "reset";
-  const created = resetting ? await command.reset(input) : await command.issue(input);
+  const created = await command.reset(input);
   // Temporary PIN is returned ONCE to the already-authorized caller and is
   // never exposed by a subsequent GET, query string, audit or logger.
-  return { status: resetting ? 200 : 201, body: { data: {
+  return { status: 200, body: { data: {
     parentId, centerId: selectedCenterId, temporaryPin: created.temporaryPin,
     expiresAt: created.expiresAt, credentialVersion: created.credentialVersion,
   } } };
