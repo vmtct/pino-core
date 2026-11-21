@@ -93,11 +93,11 @@ function normalizeSearch(value:unknown){
 }
 function ageYears(birthDate:string|null,now:Date):number|null {
  if(!birthDate||!/^\d{4}-\d{2}-\d{2}$/.test(birthDate))return null;
- const [year,month,day]=birthDate.split("-").map(Number);
- const date=new Date(Date.UTC(year!,month!-1,day!));
+ const year=Number(birthDate.slice(0,4)),month=Number(birthDate.slice(5,7)),day=Number(birthDate.slice(8,10));
+ const date=new Date(Date.UTC(year,month-1,day));
  if(date.toISOString().slice(0,10)!==birthDate)return null;
- let age=now.getUTCFullYear()-year!;
- if(now.getUTCMonth()+1<month!||(now.getUTCMonth()+1===month!&&now.getUTCDate()<day!))age--;
+ let age=now.getUTCFullYear()-year;
+ if(now.getUTCMonth()+1<month||(now.getUTCMonth()+1===month&&now.getUTCDate()<day))age--;
  return age>=0?age:null;
 }
 function labels(value:string|null){return value?value.split(",").filter(Boolean):[];}
@@ -111,15 +111,12 @@ function project(r:Row,names:ReadonlyMap<string,string>,now:Date):DraftPost {
 async function hash(value:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");}
 function key(value:string){if(typeof value!=="string"||!/^[A-Za-z0-9_-]{16,128}$/.test(value))invalid("Invalid idempotency key");return value;}
 const LINK_ROWS="(SELECT student_profile_id,person_id FROM person_student_profile_links UNION SELECT student_profile_id,person_id FROM person_student_profile_explicit_links)";
-const ACTIVE_CENTER="EXISTS(SELECT 1 FROM centers c WHERE c.id=? AND c.status='active')";
 const READABLE_POST =
  "((p.program_key='AFTERSCHOOL' AND s.status='ACTIVE' AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=p.student_id AND a.center_id=p.center_id))" +
  " OR (p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_profiles g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id))))";
 const ACTIVE_POST =
  "((p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_profiles g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id)))" +
  " OR (p.program_key='AFTERSCHOOL' AND EXISTS(SELECT 1 FROM student_profiles s JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=p.center_id WHERE s.id=p.student_id AND s.status='ACTIVE')))";
-const AFTERSCHOOL_LINK =
- "EXISTS(SELECT 1 FROM " + LINK_ROWS + " links WHERE links.student_profile_id=? AND links.person_id=?)";
 
 export class PostDraftService {
  constructor(private readonly db:D1Database,private readonly access:Access,private readonly clock=()=>new Date(),private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>())){}
@@ -153,7 +150,9 @@ export class PostDraftService {
 
  async personOptions(ctx:RequestContext,principal:AccessPrincipal,center:string,input:{programKey:PostProgramKey;q?:unknown;after?:unknown;limit?:unknown}){
   id(center);const selectedProgram=programKey(input.programKey),q=normalizeSearch(input.q);
-  const after=input.after===undefined||input.after===null?null:id(String(input.after));
+ const cursor=input.after;
+ if(cursor!==undefined&&cursor!==null&&typeof cursor!=="string")invalid("Invalid Person cursor");
+ const after=cursor===undefined||cursor===null?null:id(cursor);
   const limit=input.limit===undefined?50:input.limit;
   if(typeof limit!=="number"||!Number.isSafeInteger(limit)||limit<1||limit>100)invalid("Invalid Person page size");
   await this.auth(ctx,principal,"CREATE",center);
@@ -208,7 +207,7 @@ export class PostDraftService {
    .bind(principal.userId,center,action,keyHash,fingerprint,post,version,post,center,eventId);
  }
  private async resolveSubject(center:string,selectedProgram:PostProgramKey,personInput:string|undefined,studentInput:string|undefined){
-  let personId=personInput===undefined?undefined:id(personInput),studentId=studentInput===undefined?undefined:id(studentInput);
+ const personId=personInput===undefined?undefined:id(personInput),studentId=studentInput===undefined?undefined:id(studentInput);
   if(selectedProgram==="MYTIME"){
    if(!personId||studentId!==undefined)invalid("MyTime Post requires Person ID");
    const person=await this.db.prepare("SELECT g.person_id AS id FROM mytime_guest_profiles g JOIN centers c ON c.id=g.center_id AND c.status='active' WHERE g.person_id=? AND g.center_id=?").bind(personId,center).first<{id:string}>();
