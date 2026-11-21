@@ -24,12 +24,16 @@ export function preparePersonBootstrap(
   context: RequestContext,
   actor: PersonActorLink,
   at: string,
+  normalizedMobile: string | null = null,
 ): PersonBootstrapPlan {
   const personId = createCanonicalId<"person">();
+  const insertPerson = normalizedMobile === null
+    ? db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId, at, at)
+    : db.prepare("INSERT INTO persons(id,mobile,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(personId, normalizedMobile, at, at);
   return {
     personId,
     statements: [
-      db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId, at, at),
+      insertPerson,
       ...preparePersonRoleLink(db, context, actor, personId, at, "PINORIA_PROVISIONING"),
     ],
   };

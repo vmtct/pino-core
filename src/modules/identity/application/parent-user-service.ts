@@ -56,6 +56,13 @@ export class ParentUserService{
     const at=this.clock().toISOString(),parentUserId=createCanonicalId<"parent_user">(this.clock().valueOf());
     const actorId=context.actor?.actorType==="user"?context.actor.actorId:null;
     const contactStatements=(input.contacts as readonly ParentContactInput[]).map(contact=>this.contactInsertStatements(context,parentUserId,{...contact,verified:false},at));
+    const primaryPhones = input.contacts.filter(contact => contact.identifierType === "PHONE" && contact.isPrimary === true);
+    if (primaryPhones.length > 1) {
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"Parent Create accepts only one primary phone",category:"validation",httpStatus:400});
+    }
+    const primaryPhone = primaryPhones[0];
+    // The primary contact remains the compatibility identifier for Parent PIN auth.
+    const mobile = primaryPhone ? normalizeParentContact("PHONE", primaryPhone.value) : null;
     const result:StandaloneParentCreateResult={parentUserId,version:1,createdContactIdentifierIds:contactStatements.map(c=>c.id),directoryVisibility:"CENTER_VISIBLE"};
     const statements:D1PreparedStatement[]=[
       this.db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(parentUserId,displayName,at,at),
@@ -64,7 +71,7 @@ export class ParentUserService{
       new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_center_affiliation_created","parent_user",parentUserId,{centerId:input.initiatedForCenterId,source:"BO_STANDALONE_PARENT_CREATE"},at)),
       new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",parentUserId,{source:"BO_STANDALONE_PARENT_CREATE",initiatedForCenterId:input.initiatedForCenterId},at)),
       ...contactStatements.flatMap(contact=>contact.statements),
-      ...preparePersonBootstrap(this.db,context,{kind:"PARENT",actorId:parentUserId},at).statements,
+      ...preparePersonBootstrap(this.db,context,{kind:"PARENT",actorId:parentUserId},at,mobile).statements,
       this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)")
         .bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,parentUserId,JSON.stringify(result),at),
     ];
