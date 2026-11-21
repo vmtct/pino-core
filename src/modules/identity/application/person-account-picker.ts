@@ -19,6 +19,7 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
   readableRoles: ReadonlySet<Role>;
   afterPersonId?: CanonicalId<"person">;
   limit: number;
+  includeInheritedParentScope: boolean;
   now?: Date;
 }) {
   const centerId = parseCanonicalId<"center">(input.centerId);
@@ -27,10 +28,14 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
     throw new RangeError("Person picker page size must be between 1 and 50");
   }
   const enabled = (role: Role) => Number(input.readableRoles.has(role));
-  const now = (input.now ?? new Date()).toISOString();
+  const instant = input.now ?? new Date();
+  const now = instant.toISOString();
+  const localDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(instant);
   const { results } = await db.prepare(`
     WITH scope AS (
-      SELECT id, ? AS instant FROM centers WHERE id = ? AND status = 'active'
+      SELECT id, ? AS instant, ? AS local_date FROM centers WHERE id = ? AND status = 'active'
     ), student_links AS (
       SELECT person_id, student_profile_id FROM person_student_profile_links
       UNION ALL
@@ -43,10 +48,32 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
       WHERE ? = 1
       UNION ALL
       SELECT link.person_id, 'Parent', parent.display_name
-      FROM scope JOIN parent_center_affiliations a ON a.center_id = scope.id AND a.status = 'ACTIVE'
-      JOIN parent_users parent ON parent.id = a.parent_user_id AND parent.status = 'ACTIVE'
+      FROM scope
+      JOIN parent_users parent ON parent.status = 'ACTIVE'
       JOIN person_parent_user_links link ON link.parent_user_id = parent.id
-      WHERE ? = 1
+      WHERE ? = 1 AND (EXISTS (
+        SELECT 1 FROM parent_center_affiliations a
+        WHERE a.center_id = scope.id AND a.parent_user_id = parent.id AND a.status = 'ACTIVE'
+      ) OR (? = 1 AND EXISTS (
+        SELECT 1 FROM guardian_relationships guardian
+        JOIN student_profiles student ON student.id = guardian.student_id AND student.status = 'ACTIVE'
+        WHERE guardian.parent_user_id = parent.id AND guardian.status = 'ACTIVE'
+          AND guardian.effective_from <= scope.instant
+          AND (guardian.effective_until_exclusive IS NULL OR guardian.effective_until_exclusive > scope.instant)
+          AND (EXISTS (
+            SELECT 1 FROM student_center_affiliations a
+            WHERE a.student_profile_id = student.id AND a.center_id = scope.id
+          ) OR EXISTS (
+            SELECT 1 FROM subscriptions subscription
+            JOIN enrollments enrollment ON enrollment.subscription_id = subscription.id
+            JOIN running_classes class ON class.id = enrollment.running_class_id
+            WHERE subscription.student_profile_id = student.id AND subscription.lifecycle = 'ACTIVE'
+              AND class.center_id = scope.id
+              AND enrollment.effective_from_local_date <= scope.local_date
+              AND (enrollment.effective_until_exclusive_local_date IS NULL
+                   OR enrollment.effective_until_exclusive_local_date > scope.local_date)
+          ))
+      )))
       UNION ALL
       SELECT guest.person_id, 'Guest', guest.name
       FROM scope JOIN mytime_guest_profiles guest ON guest.center_id = scope.id
@@ -74,7 +101,7 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
     GROUP BY p.id
     ORDER BY p.id
     LIMIT ?
-  `).bind(now, centerId, enabled("Student"), enabled("Parent"), enabled("Guest"), enabled("Staff"),
+  `).bind(now, localDate, centerId, enabled("Student"), enabled("Parent"), Number(input.includeInheritedParentScope), enabled("Guest"), enabled("Staff"),
     after, input.limit + 1).all<CandidateRow>();
   const items = results.slice(0, input.limit).map(row => ({
     personId: parseCanonicalId<"person">(row.personId),
