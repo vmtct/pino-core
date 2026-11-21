@@ -21,12 +21,13 @@ function body(value:unknown,allowed:readonly string[]){if(!value||typeof value!=
 export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,injected?:PostDraftService){
  const raw=request.path.replace(/^\/+/,""),base="learning/piner-posts",rawPath=raw.split("?")[0]!;
  if(rawPath!==base&&!rawPath.startsWith(base+"/"))return null;
- const match=/^learning\/piner-posts\/([0-9a-f-]{36})$/.exec(rawPath);
+ const match=/^learning\/piner-posts\/([0-9a-f-]{36})$/.exec(rawPath),peopleRoute=rawPath===base+"/people";
  const mediaMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/attachments(?:\/([0-9a-f-]{36})\/(confirm|preview|revoke))?$/.exec(rawPath);
- if(rawPath!==base&&!match&&!mediaMatch)unsupported();
+ if(rawPath!==base&&!peopleRoute&&!match&&!mediaMatch)unsupported();
  const url=new URL(raw,"https://local.invalid/");
  if(url.pathname!=="/"+rawPath||url.hash)invalid("Invalid Post draft route");
- const method=request.method.toUpperCase(), allowedQuery=method==="GET"&&rawPath===base?["centerId","limit","beforeId"]:["centerId"];
+ const method=request.method.toUpperCase(), allowedQuery=method==="GET"&&rawPath===base?["centerId","limit","beforeId"]:method==="GET"&&peopleRoute?["centerId","programKey","q","after","limit"]:["centerId"];
+ if(peopleRoute&&method!=="GET")unsupported();
  for(const name of url.searchParams.keys())if(!allowedQuery.includes(name)||url.searchParams.getAll(name).length!==1)invalid("Unexpected query field");
  const centerId=uid(url.searchParams.get("centerId"));
  if(request.resource&&(request.resource.centerId!==centerId||request.resource.pathId!==undefined||request.resource.runningClassId!==undefined))invalid("Resource scope mismatch");
@@ -68,6 +69,12 @@ export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:Acce
 
  if(method==="GET"){
   if(request.body!==undefined&&request.body!==null)invalid("GET body is not supported");
+  if(peopleRoute){
+   const selectedProgram=url.searchParams.get("programKey"),q=url.searchParams.get("q"),after=url.searchParams.get("after"),limit=url.searchParams.get("limit");
+   if(selectedProgram===null)invalid("Person program is required");
+   let size:number|undefined;if(limit!==null){if(!/^[1-9][0-9]{0,2}$/.test(limit))invalid("Invalid Person list limit");size=Number(limit);}
+   return {status:200,body:{data:await service.personOptions(ctx,principal,centerId,{programKey:selectedProgram as "AFTERSCHOOL"|"MYTIME",q:q??undefined,after:after??undefined,limit:size})}};
+  }
   if(match)return {status:200,body:{data:await service.detail(ctx,principal,centerId,uid(match[1]))}};
   const opts:{limit?:number;beforeId?:string}={};
   const limit=url.searchParams.get("limit"),before=url.searchParams.get("beforeId");
@@ -76,9 +83,9 @@ export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:Acce
   return {status:200,body:{data:await service.list(ctx,principal,centerId,opts)}};
  }
  if(method==="POST"&&!match){
-  const input=body(request.body,["studentId","caption"]);
+  const input=body(request.body,["personId","programKey","studentId","caption"]);
   if(typeof request.idempotencyKey!=="string")invalid("Idempotency key required");
-  const result=await service.create(ctx,principal,{centerId,studentId:uid(input.studentId),caption:input.caption,idempotencyKey:request.idempotencyKey});
+  const result=await service.create(ctx,principal,{centerId,...(input.personId===undefined?{}:{personId:uid(input.personId)}),...(input.programKey===undefined?{}:{programKey:input.programKey as "AFTERSCHOOL"|"MYTIME"}),...(input.studentId===undefined?{}:{studentId:uid(input.studentId)}),caption:input.caption,idempotencyKey:request.idempotencyKey});
   return {status:result.replayed?200:201,body:{data:result}};
  }
  if(method==="PATCH"&&match){

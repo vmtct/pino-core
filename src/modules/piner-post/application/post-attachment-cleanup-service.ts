@@ -5,7 +5,7 @@ import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {AuditRepository} from "../../../platform/audit/audit-repository";
 import {D1AtomicWriter} from "../../../platform/persistence/atomic-writer";
 
-type Row={id:string;post_id:string;student_id:string;center_id:string;bucket:string;object_key:string;state:"RESERVED"|"READY"|"REVOKED";media_asset_id:string|null;version:number;expires_at:string;updated_at:string};
+type Row={id:string;post_id:string;student_id:string|null;center_id:string;bucket:string;object_key:string;state:"RESERVED"|"READY"|"REVOKED";media_asset_id:string|null;version:number;expires_at:string;updated_at:string};
 type Parent={version:number;updated_by_user_id:string};
 type PurgeStorage={deleteAbandoned(id:string):Promise<void|boolean>};
 const GRACE_MS=24*60*60*1000;
@@ -19,12 +19,12 @@ export class PostAttachmentCleanupService {
   this.system(ctx);if(!isCanonicalId(id))return false;
   const r=await this.row(id),now=this.clock().toISOString();
   if(!this.owns(r)||r.state!=="RESERVED"||r.media_asset_id!==null||r.expires_at>now)return false;
-  const p=await this.db.prepare("SELECT version,updated_by_user_id FROM piner_post_drafts WHERE id=? AND student_id=? AND center_id=?").bind(r.post_id,r.student_id,r.center_id).first<Parent>();
+  const p=await this.db.prepare("SELECT version,updated_by_user_id FROM piner_post_drafts WHERE id=? AND student_id IS ? AND center_id=?").bind(r.post_id,r.student_id,r.center_id).first<Parent>();
   if(!p||!Number.isSafeInteger(p.version)||p.version>=Number.MAX_SAFE_INTEGER)return false;
   const event=createAuditEvent(ctx,"piner.post.attachment_expired","piner_post_attachment",parseCanonicalId(r.id),{postId:r.post_id,centerId:r.center_id,studentId:r.student_id,postVersion:p.version+1,attachmentVersion:r.version+1,retainedLastHumanActor:true},undefined,now);
   try{
    await new D1AtomicWriter(this.db).commit([
-    this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,last_audit_event_id=? WHERE id=? AND student_id=? AND center_id=? AND version=? AND EXISTS(SELECT 1 FROM piner_post_attachments WHERE id=? AND state='RESERVED' AND version=? AND expires_at<=? AND media_asset_id IS NULL)").bind(now,event.id,r.post_id,r.student_id,r.center_id,p.version,r.id,r.version,now),
+    this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,last_audit_event_id=? WHERE id=? AND student_id IS ? AND center_id=? AND version=? AND EXISTS(SELECT 1 FROM piner_post_attachments WHERE id=? AND state='RESERVED' AND version=? AND expires_at<=? AND media_asset_id IS NULL)").bind(now,event.id,r.post_id,r.student_id,r.center_id,p.version,r.id,r.version,now),
     this.db.prepare("UPDATE piner_post_attachments SET state='REVOKED',version=version+1,post_version=?,last_audit_event_id=?,updated_at=?,updated_by_user_id=? WHERE id=? AND state='RESERVED' AND version=? AND expires_at<=? AND media_asset_id IS NULL").bind(p.version+1,event.id,now,p.updated_by_user_id,r.id,r.version,now),
     // Guard audit on the exact transition; a stale/no-op batch cannot leave a false success.
     this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM piner_post_attachments WHERE id=? AND state='REVOKED' AND last_audit_event_id=?) THEN ? ELSE '!' END,?").bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,r.id,event.id,JSON.stringify(event.payload),event.schemaVersion)
