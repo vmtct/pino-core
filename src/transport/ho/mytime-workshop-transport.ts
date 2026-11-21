@@ -8,6 +8,7 @@ import {MyTimeWorkshopService,type WorkshopCaller,type WorkshopEvent} from "../.
 import {D1MyTimeWorkshopStore} from "../../modules/learning-mission/application/mytime-workshop-store";
 import {WorkshopAccessAdapter,WorkshopReferenceAdapter,workshopFounderPrincipal} from "./mytime-workshop-authority";
 import {projectWorkshopRows,readWorkshopHistory} from "./mytime-workshop-projection";
+import {dispatchBoWorkshopParticipation,dispatchFounderWorkshopParticipation} from "./mytime-workshop-participation-transport";
 import type {FounderRequest} from "../founder/founder-transport";
 import type {BoAccessRequest} from "../bo/bo-transport";
 import {DomainError} from "../../platform/errors/domain-error";
@@ -67,6 +68,7 @@ async function commandReply(env:Env,b:Built,caller:WorkshopCaller,r:{event:Works
  return {status:r.replayed?200:status,body:{data:{...r,event:await detailProjection(env,b,caller,null,r.event.id)}}};
 }
 export async function dispatchFounderWorkshop(env:Env,req:FounderRequest,actor:FounderActorContext,ctx:RequestContext){
+ const participation=await dispatchFounderWorkshopParticipation(env,req,actor,ctx);if(participation)return participation;
  const route=parse(req);if(!route)return null;
  const caller:WorkshopCaller={surface:"HO",actorId:uid(actor.subject),context:ctx},principal=await workshopFounderPrincipal(env.DB,caller),b=build(env,principal);
  const {method,url,tail}=route;
@@ -91,6 +93,7 @@ export async function dispatchFounderWorkshop(env:Env,req:FounderRequest,actor:F
  unsupported();
 }
 export async function dispatchBoWorkshop(env:Env,ctx:RequestContext,principal:AccessPrincipal,req:BoAccessRequest){
+ const participation=await dispatchBoWorkshopParticipation(env,ctx,principal,req);if(participation)return participation;
  const route=parse(req);if(!route)return null;
  const {method,url,tail}=route;if(method!=="GET"||tail.startsWith("lookup/"))unsupported();
  const center=uid(url.searchParams.get("centerId"));
