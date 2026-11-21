@@ -10,6 +10,7 @@ import { normalizeParentContact } from "../domain/parent-user";
 import { AfterschoolAccountEligibilityService } from "./afterschool-account-eligibility-service";
 
 type ParentId = CanonicalId<"parent_user">;
+type PersonId = CanonicalId<"person">;
 type CenterId = CanonicalId<"center">;
 
 function unauthorized(): never {
@@ -101,5 +102,47 @@ export class AfterschoolPinIssueAuthorizer {
     ).bind(parentId, normalized).first<{ present: number }>();
     if (!verified || rows.length !== 1 || rows[0]!.parent_user_id !== parentId) conflict(operation);
     return { parentId, selectedCenterId };
+  }
+
+  /**
+   * PAP-2211 · Person-linked Piner User. Resolve only an explicit active
+   * Parent link and require the canonical Person.mobile to be its verified
+   * primary contact before issuing a compatibility Parent PIN.
+   */
+  async preflightPerson(input: {
+    context: RequestContext;
+    principal: AccessPrincipal;
+    personId: PersonId;
+    selectedCenterId: CenterId;
+    effectiveAt?: string;
+  }): Promise<{ personId: PersonId; parentId: ParentId; selectedCenterId: CenterId; confirmedPhone: string }> {
+    const { context, principal } = input;
+    if (context.actor?.actorType !== "user" || context.actor.actorId !== principal.userId) unauthorized();
+    const personId = parseCanonicalId<"person">(input.personId);
+    const selectedCenterId = parseCanonicalId<"center">(input.selectedCenterId);
+    await this.access.authorizeSurface(principal, "BO", { centerId: selectedCenterId });
+    await this.access.authorize(principal, "identity.parent_directory.view", { centerId: selectedCenterId });
+    if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) {
+      await this.access.authorize(principal, "identity.afterschool_pin.issue", { centerId: selectedCenterId });
+    }
+
+    const person = await this.db.prepare(`SELECT parent.id AS parent_id, person.mobile
+      FROM persons person
+      JOIN person_parent_user_links link ON link.person_id=person.id
+      JOIN parent_users parent ON parent.id=link.parent_user_id AND parent.status='ACTIVE'
+      WHERE person.id=?`).bind(personId).first<{ parent_id: string; mobile: string | null }>();
+    if (!person?.mobile) conflict("issue");
+
+    let confirmedPhone: string;
+    try { confirmedPhone = normalizeParentContact("PHONE", person.mobile); }
+    catch { conflict("issue"); }
+    if (confirmedPhone !== person.mobile) conflict("issue");
+
+    const authorized = await this.preflight({
+      context, principal, parentId: parseCanonicalId<"parent_user">(person.parent_id),
+      selectedCenterId, confirmedPhone,
+      ...(input.effectiveAt ? { effectiveAt: input.effectiveAt } : {}),
+    }, "issue");
+    return { ...authorized, personId, confirmedPhone };
   }
 }

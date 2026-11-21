@@ -1,6 +1,7 @@
 // PAP-1885 — Parent-linked Afterschool User & PIN (Epic PAP-1832 PNR-IDENTITY).
 // S1-D: privileged BO service-binding ONLY, never a public anonymous HTTP route.
 // No global legacy PIN right, no PIN in URLs, audit or credentials readback.
+import { readPersonAccountPickerPage } from "../../modules/identity/application/person-account-picker";
 import { readAfterschoolAccountPage } from "../../modules/identity/application/afterschool-account-directory";
 import { readAfterschoolHistoryPage } from "../../modules/identity/application/afterschool-history-reader";
 import { ParentCenterMembershipReadService } from "../../modules/identity/application/parent-center-membership-read-service";
@@ -34,6 +35,11 @@ export async function dispatchAfterschoolPinIssueTransport(
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const queryStart = path.indexOf("?");
   const pathname = queryStart === -1 ? path : path.slice(0, queryStart);
+  if (pathname === "identity/afterschool-users/person-options") {
+    return readPersonPicker(env, context, access, principal, request, new URLSearchParams(
+      queryStart === -1 ? "" : path.slice(queryStart + 1),
+    ));
+  }
   if (pathname === "identity/afterschool-users") {
     return readDirectory(env, context, access, principal, request, new URLSearchParams(
       queryStart === -1 ? "" : path.slice(queryStart + 1),
@@ -43,9 +49,29 @@ export async function dispatchAfterschoolPinIssueTransport(
   if (history) return readHistory(env, context, access, principal, request, history[1]!, new URLSearchParams(
     queryStart === -1 ? "" : path.slice(queryStart + 1),
   ));
-  const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
+  const personIssue = /^identity\/afterschool-users\/person\/([0-9a-f-]{36})\/pin\/issue-initial$/.exec(path);
+  if (personIssue) {
+    if (request.method.toUpperCase() !== "POST") invalid("Person account activation requires POST");
+    const body = request.body;
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0)
+      invalid("Person account activation accepts an empty body");
+    const selectedRaw = request.resource?.centerId;
+    if (typeof selectedRaw !== "string") invalid("Explicit selected BO Center required");
+    const selectedCenterId = parseCanonicalId<"center">(selectedRaw);
+    const personId = parseCanonicalId<"person">(personIssue[1]!);
+    const pinPepper = env.PARENT_PIN_PEPPER;
+    if (!pinPepper || pinPepper.length < 16) unavailable();
+
+    const command = new AfterschoolPinIssueCommand(env.DB, access, pinPepper);
+    const created = await command.issueForPerson({ context, principal, personId, selectedCenterId });
+    return { status: 201, body: { data: {
+      personId, centerId: selectedCenterId, temporaryPin: created.temporaryPin,
+      expiresAt: created.expiresAt, credentialVersion: created.credentialVersion,
+    } } };
+  }
+  const match = /^identity\/afterschool-users\/([0-9a-f-]{36})\/pin\/reset$/.exec(path);
   if (!match) return null;
-  if (request.method.toUpperCase() !== "POST") invalid("Afterschool PIN command requires POST");
+  if (request.method.toUpperCase() !== "POST") invalid("Afterschool Parent PIN reset requires POST");
   const body = request.body;
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).length !== 1 || !Object.hasOwn(body, "confirmedPhone"))
@@ -65,14 +91,70 @@ export async function dispatchAfterschoolPinIssueTransport(
   // separately rechecks every mutable predicate in the same D1 statement.
   const command = new AfterschoolPinIssueCommand(env.DB, access, pinPepper);
   const input = { context, principal, parentId, selectedCenterId, confirmedPhone: phone };
-  const resetting = match[2] === "reset";
-  const created = resetting ? await command.reset(input) : await command.issue(input);
+  const created = await command.reset(input);
   // Temporary PIN is returned ONCE to the already-authorized caller and is
   // never exposed by a subsequent GET, query string, audit or logger.
-  return { status: resetting ? 200 : 201, body: { data: {
+  return { status: 200, body: { data: {
     parentId, centerId: selectedCenterId, temporaryPin: created.temporaryPin,
     expiresAt: created.expiresAt, credentialVersion: created.credentialVersion,
   } } };
+}
+
+async function readPersonPicker(
+  env: Env,
+  context: RequestContext,
+  access: AccessService,
+  principal: AccessPrincipal,
+  request: BoAccessRequest,
+  query: URLSearchParams,
+) {
+  if (request.method.toUpperCase() !== "GET" || request.body != null)
+    invalid("Person picker requires GET without a body");
+  if ([...query.keys()].some(key => key !== "limit" && key !== "afterPersonId") ||
+      query.getAll("limit").length > 1 || query.getAll("afterPersonId").length > 1)
+    invalid("Unexpected or repeated Person picker query parameter");
+  const raw = query.get("limit");
+  if (raw !== null && !/^[0-9]{1,2}$/.test(raw)) invalid("Invalid Person picker page size");
+  const limit = raw === null ? 25 : Number(raw);
+  if (limit < 1 || limit > 50) invalid("Invalid Person picker page size");
+  const cursor = query.get("afterPersonId");
+  const centerId = await authorizeDirectory(env, context, access, principal, request);
+  const rolePermissions = [
+    ["Student", "student.profile.view"],
+    ["Parent", "identity.parent_directory.view"],
+    ["Guest", "identity.mytime_guest.view"],
+    ["Staff", "staff.record.view"],
+  ] as const;
+  const readRoles = async () => {
+    const decisions = await Promise.all(rolePermissions.map(async ([role, permission]) => {
+      const [allowed] = await access.evaluateAnyFeatureResources(principal, "BO", [permission], [{ centerId }]);
+      return allowed ? role : null;
+    }));
+    return new Set(decisions.filter(role => role !== null));
+  };
+  const readableRoles = await readRoles();
+  const canReadSubscriptionScope = async () => {
+    const [allowed] = await access.evaluateAnyFeatureResources(
+      principal, "BO", ["membership.subscription.view"], [{ centerId }],
+    );
+    return allowed === true;
+  };
+  const includeInheritedParentScope = readableRoles.has("Student") && await canReadSubscriptionScope();
+  const page = await readPersonAccountPickerPage(env.DB, {
+    centerId, readableRoles, limit, includeInheritedParentScope,
+    ...(cursor === null ? {} : { afterPersonId: parseCanonicalId<"person">(cursor) }),
+  });
+  await access.validatePrincipal(principal);
+  await authorizeDirectory(env, context, access, principal, request);
+  const currentRoles = await readRoles();
+  if ([...readableRoles].some(role => !currentRoles.has(role)) ||
+      (includeInheritedParentScope && !await canReadSubscriptionScope())) {
+    throw new DomainError({
+      code: ErrorCode.AccessPermissionDenied, message: "Person picker access changed",
+      category: "forbidden", httpStatus: 403,
+    });
+  }
+  return { status: 200, body: { data: { ...page, scopeCenterId: centerId } } };
 }
 
 async function readDirectory(
