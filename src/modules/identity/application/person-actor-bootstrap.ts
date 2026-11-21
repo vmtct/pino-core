@@ -2,6 +2,12 @@ import type { RequestContext } from "../../../app/request-context";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { identityAudit } from "./identity-support";
+import { normalizeParentContact } from "../domain/parent-user";
+
+export function normalizePersonMobile(value: string | null | undefined): string | null {
+  if (value === null || value === undefined || value.trim() === "") return null;
+  return normalizeParentContact("PHONE", value);
+}
 
 export type PersonActorLink =
   | { kind: "STUDENT"; actorId: CanonicalId<"student_profile"> }
@@ -24,12 +30,16 @@ export function preparePersonBootstrap(
   context: RequestContext,
   actor: PersonActorLink,
   at: string,
+  normalizedMobile: string | null = null,
 ): PersonBootstrapPlan {
   const personId = createCanonicalId<"person">();
+  const insertPerson = normalizedMobile === null
+    ? db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId, at, at)
+    : db.prepare("INSERT INTO persons(id,mobile,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(personId, normalizedMobile, at, at);
   return {
     personId,
     statements: [
-      db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId, at, at),
+      insertPerson,
       ...preparePersonRoleLink(db, context, actor, personId, at, "PINORIA_PROVISIONING"),
     ],
   };

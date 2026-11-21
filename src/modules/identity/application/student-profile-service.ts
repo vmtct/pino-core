@@ -7,10 +7,11 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { enrichBirthProfile, studentDisplayName, validateBirthProfile, type StudentBirthPrecision, type StudentBirthProfile, type StudentGender, type StudentProfile, type StudentProfileId, type StudentStatus } from "../domain/student-profile";
 import { conditionalIdentityAudit, identityAudit, identityNotFound, identityStale, mapIdentityError } from "./identity-support";
-import { preparePersonBootstrap } from "./person-actor-bootstrap";
+import { normalizePersonMobile, preparePersonBootstrap } from "./person-actor-bootstrap";
 
 interface StudentRow{id:string;gender?:StudentGender|null;display_name:string;birth_year:number|null;birth_month:number|null;birth_day:number|null;birth_precision:StudentBirthPrecision;status:StudentStatus;source_registration_id:string|null;created_at:string;updated_at:string;version:number}
-export interface CreateStudentProfileInput{displayName:string;birthYear:number|null;birthMonth:number|null;birthDay:number|null;birthPrecision:StudentBirthPrecision;sourceRegistrationId?:CanonicalId<"registration">|null}
+interface PersonMobileRow{id:string;mobile:string|null;version:number}
+export interface CreateStudentProfileInput{displayName:string;mobile?:string|null;birthYear:number|null;birthMonth:number|null;birthDay:number|null;birthPrecision:StudentBirthPrecision;sourceRegistrationId?:CanonicalId<"registration">|null}
 export interface UpdateStudentProfileInput{displayName:string;status:StudentStatus;expectedVersion:number}
 export interface UpdateStudentNameInCenterInput{displayName:string;expectedVersion:number;centerId:CanonicalId<"center">}
 export interface EnrichStudentBirthProfileInput{birthYear:number;birthMonth:number;birthDay:number;expectedVersion:number}
@@ -19,9 +20,39 @@ export interface UpdateStudentBirthProfileInCenterInput extends StudentBirthProf
 export class StudentProfileService{
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
   async get(id:StudentProfileId):Promise<StudentProfile|null>{const row=await this.db.prepare(`SELECT * FROM student_profiles WHERE id=?`).bind(id).first<StudentRow>();return row?map(row):null;}
+  async mobileForStudent(id:StudentProfileId):Promise<string|null>{const row=await this.personMobileRow(id);return row?.mobile??null;}
+  async updateMobileInCenter(context:RequestContext,id:StudentProfileId,input:{mobile:string|null;expectedVersion:number;centerId:CanonicalId<"center">}):Promise<StudentProfile&{mobile:string|null}>{
+    const current=await this.get(id);
+    if(!current)identityNotFound("Student Profile");
+    if(current.version!==input.expectedVersion)identityStale("Student Profile");
+    if(current.status==="ARCHIVED")throw new DomainError({code:ErrorCode.Conflict,message:"Archived Student cannot be edited",category:"conflict",httpStatus:409});
+    const affiliation=await this.db.prepare("SELECT 1 AS ok FROM student_center_affiliations WHERE student_profile_id=? AND center_id=? LIMIT 1").bind(id,input.centerId).first<{ok:number}>();
+    if(!affiliation)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Student is not affiliated with the authorized Center",category:"forbidden",httpStatus:403});
+    const person=await this.personMobileRow(id);
+    if(!person)throw new DomainError({code:ErrorCode.Conflict,message:"Student does not have an explicit Person link",category:"conflict",httpStatus:409});
+    const mobile=normalizePersonMobile(input.mobile);
+    if(mobile===person.mobile)return{...current,mobile};
+    const at=this.clock().toISOString();
+    const personEvent=identityAudit(context,"identity.person_mobile_updated","person",parseCanonicalId<"person">(person.id),{sourceType:"STUDENT",sourceId:id,changedFields:["mobile"]},at);
+    const studentEvent=identityAudit(context,"identity.student_updated","student_profile",id,{changedFields:["mobile"],centerId:input.centerId},at);
+    let result:D1Result[];
+    try{
+      result=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("UPDATE persons SET mobile=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND EXISTS(SELECT 1 FROM student_profiles s WHERE s.id=? AND s.version=? AND s.status!='ARCHIVED' AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.id AND a.center_id=?))").bind(mobile,at,person.id,person.version,id,input.expectedVersion,input.centerId),
+        conditionalIdentityAudit(this.db,personEvent,"changes()=1",[]),
+        this.db.prepare("UPDATE student_profiles SET updated_at=?,version=version+1 WHERE id=? AND version=? AND status!='ARCHIVED' AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=student_profiles.id AND a.center_id=?) AND EXISTS(SELECT 1 FROM persons p WHERE p.id=? AND p.mobile IS ? AND p.version=?)").bind(at,id,input.expectedVersion,input.centerId,person.id,mobile,person.version+1),
+        conditionalIdentityAudit(this.db,studentEvent,"changes()=1",[]),
+      ]);
+    }catch(error){mapIdentityError(error);}
+    if(result[0]?.meta?.changes!==1||result[2]?.meta?.changes!==1)identityStale("Student Profile");
+    return{...await this.requireUpdated(id,input.expectedVersion+1),mobile};
+  }
+  private async personMobileRow(id:StudentProfileId):Promise<PersonMobileRow|null>{
+    return this.db.prepare("SELECT p.id,p.mobile,p.version FROM person_student_profile_links l JOIN persons p ON p.id=l.person_id WHERE l.student_profile_id=? UNION ALL SELECT p.id,p.mobile,p.version FROM person_student_profile_explicit_links l JOIN persons p ON p.id=l.person_id WHERE l.student_profile_id=? LIMIT 1").bind(id,id).first<PersonMobileRow>();
+  }
   async create(context:RequestContext,input:CreateStudentProfileInput):Promise<StudentProfile>{
     const birth=validateBirthProfile(input,this.clock().getUTCFullYear()),displayName=studentDisplayName(input.displayName),id=createCanonicalId<"student_profile">(this.clock().valueOf()),at=this.clock().toISOString(),source=input.sourceRegistrationId??null;
-    const person=preparePersonBootstrap(this.db,context,{kind:"STUDENT",actorId:id},at);
+    const person=preparePersonBootstrap(this.db,context,{kind:"STUDENT",actorId:id},at,normalizePersonMobile(input.mobile));
     try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,?,1)`).bind(id,displayName,birth.birthYear,birth.birthMonth,birth.birthDay,birth.birthPrecision,source,at,at),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.student_created","student_profile",id,{birthPrecision:birth.birthPrecision,sourceRegistrationId:source},at)),...person.statements]);}catch(error){mapIdentityError(error);}return(await this.get(id))!;
   }
   async update(context:RequestContext,id:StudentProfileId,input:UpdateStudentProfileInput):Promise<StudentProfile>{const current=await this.get(id);if(!current)identityNotFound("Student Profile");if(current.version!==input.expectedVersion)identityStale("Student Profile");const displayName=studentDisplayName(input.displayName),at=this.clock().toISOString(),event=identityAudit(context,"identity.student_updated","student_profile",id,{changedFields:["displayName","status"],beforeStatus:current.status,afterStatus:input.status},at);try{await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE student_profiles SET display_name=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,input.status,at,id,input.expectedVersion),conditionalIdentityAudit(this.db,event,`EXISTS(SELECT 1 FROM student_profiles WHERE id=? AND version=?)`,[id,input.expectedVersion+1])]);}catch(error){mapIdentityError(error);}return this.requireUpdated(id,input.expectedVersion+1);}

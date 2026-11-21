@@ -7,11 +7,12 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { normalizeParentContact, parentDisplayName, type ParentContactIdentifierType } from "../domain/parent-user";
 import { studentDisplayName, validateBirthProfile, type StudentBirthPrecision } from "../domain/student-profile";
 import { canonicalEffectiveInstant, conditionalIdentityAudit, identityAudit, mapIdentityError } from "./identity-support";
-import { preparePersonBootstrap } from "./person-actor-bootstrap";
+import { normalizePersonMobile, preparePersonBootstrap } from "./person-actor-bootstrap";
 
 export interface StudentIntakeReplay { idempotencyKeyHash: string; requestFingerprint: string }
 export interface CreateStudentIntakeInput extends StudentIntakeReplay {
   displayName: string;
+  mobile?: string | null;
   birthYear: number | null;
   birthMonth: number | null;
   birthDay: number | null;
@@ -83,6 +84,7 @@ export class StudentIntakeService {
     const contactValue = selectedParentId ? null : input.contactValue!;
     const guardianDisplayName = selectedParentId ? null : parentDisplayName(input.guardianDisplayName);
     const normalizedContact = selectedParentId ? null : normalizeParentContact(contactType!, contactValue!);
+    const studentMobile = normalizePersonMobile(input.mobile);
 
     const existingParent = selectedParentId
       ? await this.db.prepare(`SELECT id,status FROM parent_users WHERE id=? LIMIT 1`).bind(selectedParentId).first<ParentRow>()
@@ -128,13 +130,14 @@ export class StudentIntakeService {
       }
     }
 
+    const parentMobile = !existingParent && contactType === "PHONE" ? normalizedContact : null;
     const parentUserId = existingParent ? parseCanonicalId<"parent_user">(existingParent.id) : createCanonicalId<"parent_user">();
     const studentProfileId = createCanonicalId<"student_profile">();
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
     const statements: D1PreparedStatement[] = [];
     const createdContactIdentifierId = existingParent ? null : createCanonicalId<"parent_contact_identifier">();
-    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at);
-    const parentPerson = existingParent ? null : preparePersonBootstrap(this.db, context, { kind: "PARENT", actorId: parentUserId }, at);
+    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at, studentMobile);
+    const parentPerson = existingParent ? null : preparePersonBootstrap(this.db, context, { kind: "PARENT", actorId: parentUserId }, at, parentMobile);
 
     if (!existingParent) {
       const contactId = createdContactIdentifierId!;
