@@ -1,5 +1,5 @@
 // PAP-1885 — Parent-linked Afterschool User & PIN, Epic PAP-1832 PNR-IDENTITY.
-// S1-C fail-closed verified PHONE guard at the atomic credential INSERT.
+// S1-C atomic primary/non-retired PHONE guard at the credential INSERT.
 // Local disposable D1 only; no HTTP route, grants or G4.
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -43,18 +43,19 @@ async function issueAuditCount(parentId: CanonicalId<"parent_user">) {
 }
 const denied = { code: "PLATFORM_CONFLICT", httpStatus: 409 };
 
-describe("PAP-1885 S1-C atomic verified primary PHONE at credential write", () => {
-  it("rejects an unverified Parent without any credential or issue audit, then permits verified create", async () => {
+describe("PAP-1885 S1-C atomic primary PHONE eligibility at credential write", () => {
+  it("issues a first PIN for an unverified Parent without changing verification state", async () => {
     const id = await parent();
-    await expect(issue.issueAfterschoolInitialParentPin(operator(), id, at)).rejects.toMatchObject(denied);
-    expect(await credentialCount(id)).toBe(0);
-    expect(await issueAuditCount(id)).toBe(0);
-    await verify(id);
     const created = await issue.issueAfterschoolInitialParentPin(operator(), id, at);
     expect(created.temporaryPin).toMatch(/^\d{6}$/);
     expect(created.expiresAt).toBe("2026-11-15T08:00:00.000Z");
     expect(await credentialCount(id)).toBe(1);
     expect(await issueAuditCount(id)).toBe(1);
+    const primaryPhone = await db.prepare(
+      "SELECT verified_at FROM parent_contact_identifiers WHERE parent_user_id=? " +
+      "AND identifier_type='PHONE' AND is_primary=1 AND retired_at IS NULL",
+    ).bind(id).first<{ verified_at: string | null }>();
+    expect(primaryPhone?.verified_at ?? null).toBeNull();
   });
 
   it("rejects a verified phone that is no longer primary at write time, with zero audit", async () => {
