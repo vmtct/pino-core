@@ -6,6 +6,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { isCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { emptyGuest, normalizeGuestPatch, guestFingerprintInput, guestFieldKeys, type GuestFields } from "./mytime-guest";
+import { normalizeParentContact } from "./parent-user";
 
 export type GuestCategory = "ADULT" | "MINOR" | "UNKNOWN";
 export type GuestGuardian = Readonly<{ parentUserId: CanonicalId<"parent_user">; relationship: "PARENT" | "GUARDIAN" | "OTHER" }>;
@@ -42,6 +43,7 @@ export function normalizeGuestIntake(input: unknown,today:string):GuestIntake {
   if(category==="UNKNOWN") invalid("category");
   const patch=Object.fromEntries(guestFieldKeys.filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]]));
   const fields={...emptyGuest,...normalizeGuestPatch(patch,today)};
+  if(fields.phone) fields.phone=normalizeParentContact("PHONE",fields.phone);
   if(!fields.name) invalid("name");
   if(!fields.gender) invalid("gender");
   if(category==="ADULT"){
@@ -63,6 +65,7 @@ export function normalizeGuestIntakePatch(input:unknown,today:string):GuestIntak
  const data=object(input,"body");
  if(Object.keys(data).some(k=>k!=="category"&&k!=="guardian"&&!guestFieldKeys.some(f=>f===k)))invalid("unknown");
  const patch:GuestIntakePatch=normalizeGuestPatch(Object.fromEntries(guestFieldKeys.filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]])),today);
+ if(patch.phone)patch.phone=normalizeParentContact("PHONE",patch.phone);
  if(Object.hasOwn(data,"category")){const category=readGuestCategory(data.category);if(category==="UNKNOWN")invalid("category");patch.category=category;}
  if(Object.hasOwn(data,"guardian"))patch.guardian=data.guardian===null?null:guardian(data.guardian);
  return patch;

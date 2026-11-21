@@ -8,7 +8,7 @@ import type { ParentPersonLink, Person, PersonId, StaffPersonLink, StudentPerson
 import { identityAudit, identityNotFound } from "./identity-support";
 import { prepareExplicitPersonRoleLink, preparePersonBootstrap } from "./person-actor-bootstrap";
 
-interface PersonRow { id: string; created_at: string; updated_at: string; version: number }
+interface PersonRow { id: string; mobile: string | null; created_at: string; updated_at: string; version: number }
 interface StudentLinkRow { student_profile_id: string; person_id: string; link_source: StudentPersonLink["linkSource"]; created_at: string }
 interface ParentLinkRow { parent_user_id: string; person_id: string; link_source: ParentPersonLink["linkSource"]; created_at: string }
 interface StaffLinkRow { staff_member_id: string; person_id: string; link_source: StaffPersonLink["linkSource"]; created_at: string }
@@ -17,7 +17,7 @@ export class PersonIdentityService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
 
   async get(id: PersonId): Promise<Person | null> {
-    const row = await this.db.prepare(`SELECT id,created_at,updated_at,version FROM persons WHERE id=?`).bind(id).first<PersonRow>();
+    const row = await this.db.prepare(`SELECT id,mobile,created_at,updated_at,version FROM persons WHERE id=?`).bind(id).first<PersonRow>();
     return row ? mapPerson(row) : null;
   }
 
@@ -27,12 +27,12 @@ export class PersonIdentityService {
   }
 
   async personForParent(parentUserId: CanonicalId<"parent_user">): Promise<Person | null> {
-    const row = await this.db.prepare(`SELECT p.id,p.created_at,p.updated_at,p.version FROM person_parent_user_links l JOIN persons p ON p.id=l.person_id WHERE l.parent_user_id=?`).bind(parentUserId).first<PersonRow>();
+    const row = await this.db.prepare(`SELECT p.id,p.mobile,p.created_at,p.updated_at,p.version FROM person_parent_user_links l JOIN persons p ON p.id=l.person_id WHERE l.parent_user_id=?`).bind(parentUserId).first<PersonRow>();
     return row ? mapPerson(row) : null;
   }
 
   async personForStaff(staffMemberId: CanonicalId<"staff_member">): Promise<Person | null> {
-    const row = await this.db.prepare(`SELECT p.id,p.created_at,p.updated_at,p.version FROM person_staff_member_links l JOIN persons p ON p.id=l.person_id WHERE l.staff_member_id=?`).bind(staffMemberId).first<PersonRow>();
+    const row = await this.db.prepare(`SELECT p.id,p.mobile,p.created_at,p.updated_at,p.version FROM person_staff_member_links l JOIN persons p ON p.id=l.person_id WHERE l.staff_member_id=?`).bind(staffMemberId).first<PersonRow>();
     return row ? mapPerson(row) : null;
   }
 
@@ -161,7 +161,7 @@ export class PersonIdentityService {
 }
 
 function mapPerson(row: PersonRow): Person {
-  return { id: parseCanonicalId<"person">(row.id), createdAt: row.created_at, updatedAt: row.updated_at, version: row.version };
+  return { id: parseCanonicalId<"person">(row.id), mobile: row.mobile, createdAt: row.created_at, updatedAt: row.updated_at, version: row.version };
 }
 
 function mapPersonWriteError(error: unknown): Error {
