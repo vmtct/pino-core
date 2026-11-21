@@ -116,13 +116,16 @@ export class StaffRecordsService {
     const personId = typeof current.person_id === "string" ? current.person_id : null;
     const personMobile = personId ? optional(current.person_mobile) : null;
     const personVersion = typeof current.person_version === "number" ? current.person_version : null;
-    const requestedMobile = hasMobileInput ? normalizePersonMobile(input.mobile ?? null) : null;
+    let requestedMobile: string | null = null;
+    if (hasMobileInput) {
+      requestedMobile = personId ? normalizePersonMobile(input.mobile ?? null) : optional(input.mobile);
+    }
     if (personId && hasMobileInput && personVersion === null) staffConflict("Linked Person is unavailable");
     const personMobileChanged = Boolean(personId) && hasMobileInput && requestedMobile !== personMobile;
     const merged = { ...mapProfile(current), ...input, mobile: personId ? personMobile : (hasMobileInput ? requestedMobile : optional(current.mobile)) };
     const staffMobileToPersist = personId ? optional(current.mobile) : merged.mobile;
     const at = new Date().toISOString();
-    const values = normalizeProfile({ ...merged, mobile: personId ? undefined : staffMobileToPersist });
+    const values = normalizeProfile({ ...merged, mobile: personId ? null : staffMobileToPersist });
     const staffAssignments = ["display_label=?", "email=?"];
     const staffBindings: unknown[] = [required(merged.displayLabel), values[0]];
     if (!personId) {
@@ -151,7 +154,7 @@ export class StaffRecordsService {
 }
 
 function operationalProfile(profile: PrivateStaffProfile): OperationalStaffProfile { return { id: profile.id, displayLabel: profile.displayLabel, status: profile.status, department: profile.department, roleLabel: profile.roleLabel, email: profile.email, mobile: profile.mobile, employmentType: profile.employmentType, dateOfBirth: profile.dateOfBirth, gender: profile.gender, legalAddress: profile.legalAddress, startDate: profile.startDate }; }
-function normalizeProfile(input: StaffProfileInput): unknown[] { return [optional(input.email), normalizePersonMobile(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)]; }
+function normalizeProfile(input: StaffProfileInput): unknown[] { return [optional(input.email), optional(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)]; }
 function mapProfile(row: ProfileRow): PrivateStaffProfile { return { id: parseCanonicalId<"staff_member">(row.id), displayLabel: String(row.display_label), status: row.status, email: optional(row.email), mobile: typeof row.person_id === "string" ? optional(row.person_mobile) : optional(row.mobile), employmentType: optional(row.employment_type), department: optional(row.department), roleLabel: optional(row.role_label), dateOfBirth: optional(row.date_of_birth), gender: optional(row.gender), governmentId: optional(row.government_id), governmentIdIssueDate: optional(row.government_id_issue_date), governmentIdIssuePlace: optional(row.government_id_issue_place), legalAddress: optional(row.legal_address), startDate: optional(row.start_date) }; }
 function required(value: unknown): string { if (typeof value !== "string") staffInvalid(); const result = value.trim(); if (!result || result.length > 160) staffInvalid(); return result; }
 function optional(value: unknown): string | null { if (value === undefined || value === null || value === "") return null; if (typeof value !== "string") staffInvalid(); return value.trim() || null; }
