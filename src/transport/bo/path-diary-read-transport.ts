@@ -69,7 +69,7 @@ function createDiaryLabelProjector(db:D1Database){
   const {missions,...observation}=value; void missions;
   return {...observation,centerId,studentDisplayName:student?.displayName??'Học viên không còn khả dụng',
    runningClassDisplayName:runningClass?.operationalName??'Buổi học',centerDisplayName:center?.displayName??'Center',
-   registeredByDisplayName:teacher??'Nhân viên'};
+   registeredByDisplayName:teacher??'—'};
  };
 }
 export async function dispatchBoPathDiaryRead(
