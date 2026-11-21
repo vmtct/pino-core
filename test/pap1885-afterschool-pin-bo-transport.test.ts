@@ -100,8 +100,8 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
     })).status).toBe(404);
     const one = await call(manager, request(p.id, a, p.phone));
     expect(one.status).toBe(201);
-    const data = (one.body as { data: { temporaryPin: string; parentId: string; centerId: string } }).data;
-    expect(data).toMatchObject({ parentId: p.id, centerId: a });
+    const data = (one.body as { data: { temporaryPin: string; personId: string; centerId: string } }).data;
+    expect(data).toMatchObject({ personId: p.personId, centerId: a });
     expect(data.temporaryPin).toMatch(/^\d{6}$/);
     const audit = await pinAudit(p.id, "issued");
     expect(audit).toMatchObject({ afterschoolCenterId: a, credentialVersion: 1 });
