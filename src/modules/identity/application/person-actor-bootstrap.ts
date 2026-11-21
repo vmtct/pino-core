@@ -2,6 +2,12 @@ import type { RequestContext } from "../../../app/request-context";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { identityAudit } from "./identity-support";
+import { normalizeParentContact } from "../domain/parent-user";
+
+export function normalizePersonMobile(value: string | null | undefined): string | null {
+  if (value === null || value === undefined || value.trim() === "") return null;
+  return normalizeParentContact("PHONE", value);
+}
 
 export type PersonActorLink =
   | { kind: "STUDENT"; actorId: CanonicalId<"student_profile"> }

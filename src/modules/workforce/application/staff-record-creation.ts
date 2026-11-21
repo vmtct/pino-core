@@ -6,6 +6,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { AccessPrincipal } from "../../access-control/domain/types";
 import type { StaffProfileInput } from "./staff-records-service";
+import { normalizePersonMobile } from "../../identity/application/person-actor-bootstrap";
 
 export interface PreparedStaffRecordCreation {
   staffMemberId: CanonicalId<"staff_member">;
@@ -65,7 +66,7 @@ export function prepareActiveStaffMemberCommitGuard(
 }
 
 function normalizeProfile(input: StaffProfileInput): unknown[] {
-  return [optional(input.email), optional(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)];
+  return [optional(input.email), normalizePersonMobile(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)];
 }
 
 function required(value: unknown): string {

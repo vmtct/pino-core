@@ -7,7 +7,7 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { normalizeParentContact, parentDisplayName, type ParentContactIdentifier, type ParentContactIdentifierId, type ParentContactIdentifierType, type ParentUser, type ParentUserId, type ParentUserStatus } from "../domain/parent-user";
 import { conditionalIdentityAudit, identityAudit, identityNotFound, identityStale, mapIdentityError } from "./identity-support";
 import { ParentDetailReadService } from "./parent-detail-read-service";
-import { preparePersonBootstrap } from "./person-actor-bootstrap";
+import { normalizePersonMobile, preparePersonBootstrap } from "./person-actor-bootstrap";
 
 interface ParentRow{id:string;display_name:string|null;status:ParentUserStatus;created_at:string;updated_at:string;version:number}
 interface ContactRow{id:string;parent_user_id:string;identifier_type:ParentContactIdentifierType;normalized_value:string;is_primary:number;verified_at:string|null;created_at:string;retired_at:string|null}
@@ -56,7 +56,7 @@ export class ParentUserService{
     const at=this.clock().toISOString(),parentUserId=createCanonicalId<"parent_user">(this.clock().valueOf());
     const actorId=context.actor?.actorType==="user"?context.actor.actorId:null;
     const contactStatements=(input.contacts as readonly ParentContactInput[]).map(contact=>this.contactInsertStatements(context,parentUserId,{...contact,verified:false},at));
-    const primaryPhones = input.contacts.filter((contact: ParentContactInput) => contact.identifierType === "PHONE" && contact.isPrimary === true);
+    const primaryPhones = (input.contacts as readonly ParentContactInput[]).filter((contact: ParentContactInput) => contact.identifierType === "PHONE" && contact.isPrimary === true);
     if (primaryPhones.length > 1) {
       throw new DomainError({code:ErrorCode.InvalidInput,message:"Parent Create accepts only one primary phone",category:"validation",httpStatus:400});
     }
@@ -89,10 +89,13 @@ export class ParentUserService{
   async get(id:ParentUserId):Promise<ParentUser|null>{const row=await this.db.prepare(`SELECT * FROM parent_users WHERE id=?`).bind(id).first<ParentRow>();return row?mapParent(row):null;}
   async create(context:RequestContext,input:{displayName?:string|null;contacts?:readonly ParentContactInput[]}):Promise<ParentUser>{
     const id=createCanonicalId<"parent_user">(this.clock().valueOf()),at=this.clock().toISOString(),displayName=parentDisplayName(input.displayName);
+    const primaryPhones=(input.contacts??[]).filter((contact:ParentContactInput)=>contact.identifierType==="PHONE"&&contact.isPrimary===true);
+    if(primaryPhones.length>1)throw new DomainError({code:ErrorCode.InvalidInput,message:"Parent Create accepts only one primary phone",category:"validation",httpStatus:400});
+    const mobile=primaryPhones[0]?normalizeParentContact("PHONE",primaryPhones[0].value):null;
     const statements:D1PreparedStatement[]=[
       this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(id,displayName,at,at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_user_created","parent_user",id,{},at)),
-      ...preparePersonBootstrap(this.db,context,{kind:"PARENT",actorId:id},at).statements,
+      ...preparePersonBootstrap(this.db,context,{kind:"PARENT",actorId:id},at,mobile).statements,
     ];
     for(const contact of input.contacts??[])statements.push(...this.contactInsertStatements(context,id,contact,at).statements);
     try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){mapIdentityError(error);}
@@ -141,6 +144,52 @@ export class ParentUserService{
     const updated=await this.get(id);
     if(!updated||updated.version!==input.expectedVersion+1)identityStale("Parent User");
     return updated;
+  }
+  async mobileForParent(parentUserId:ParentUserId):Promise<string|null>{
+    const row=await this.db.prepare("SELECT p.mobile FROM person_parent_user_links l JOIN persons p ON p.id=l.person_id WHERE l.parent_user_id=?").bind(parentUserId).first<{mobile:string|null}>();
+    return row?.mobile??null;
+  }
+  async updateMobileInCenter(context:RequestContext,id:ParentUserId,input:{mobile:string|null;expectedVersion:number;centerId:CanonicalId<"center">}):Promise<ParentUser&{mobile:string|null}>{
+    const at=this.clock().toISOString();
+    const scoped=await new ParentDetailReadService(this.db).detail({parentId:id,centerIds:[input.centerId],auditAuthorized:false,now:at});
+    if(!scoped)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent is not visible in authorized Center",category:"forbidden",httpStatus:403});
+    const current=await this.get(id);
+    if(!current)identityNotFound("Parent User");
+    if(current.version!==input.expectedVersion)identityStale("Parent User");
+    if(current.status!=="ACTIVE")throw new DomainError({code:ErrorCode.Conflict,message:"Inactive Parent mobile cannot be edited",category:"conflict",httpStatus:409});
+    const person=await this.db.prepare("SELECT p.id,p.mobile,p.version FROM person_parent_user_links l JOIN persons p ON p.id=l.person_id WHERE l.parent_user_id=?").bind(id).first<{id:string;mobile:string|null;version:number}>();
+    if(!person)throw new DomainError({code:ErrorCode.Conflict,message:"Parent does not have an explicit Person link",category:"conflict",httpStatus:409});
+    const mobile=normalizePersonMobile(input.mobile);
+    if(mobile===person.mobile)return{...current,mobile};
+    const localDate=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(this.clock());
+    const centerScope=(parentRef:string)=>[
+      "(EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers c ON c.id=pa.center_id AND c.status='active'",
+      "WHERE pa.parent_user_id="+parentRef+".id AND pa.status='ACTIVE' AND pa.center_id=?)",
+      "OR EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'",
+      "WHERE gr.parent_user_id="+parentRef+".id AND gr.status='ACTIVE' AND gr.effective_from<=?",
+      "AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)",
+      "AND (EXISTS (SELECT 1 FROM student_center_affiliations sa WHERE sa.student_profile_id=gr.student_id AND sa.center_id=?)",
+      "OR EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id",
+      "JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE'",
+      "AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?)",
+      "AND rc.center_id=?))))",
+    ].join(" ");
+    const centerArgs=[input.centerId,at,at,input.centerId,localDate,localDate,input.centerId];
+    const personEvent=identityAudit(context,"identity.person_mobile_updated","person",parseCanonicalId<"person">(person.id),{sourceType:"PARENT",sourceId:id,changedFields:["mobile"],centerId:input.centerId},at);
+    const parentEvent=identityAudit(context,"identity.parent_mobile_updated","parent_user",id,{changedFields:["mobile"],centerId:input.centerId},at);
+    let result:D1Result[];
+    try{
+      result=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("UPDATE persons SET mobile=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND EXISTS(SELECT 1 FROM person_parent_user_links l JOIN parent_users parent ON parent.id=l.parent_user_id WHERE l.parent_user_id=? AND l.person_id=? AND parent.version=? AND parent.status='ACTIVE' AND "+centerScope("parent")+")").bind(mobile,at,person.id,person.version,id,person.id,input.expectedVersion,...centerArgs),
+        conditionalIdentityAudit(this.db,personEvent,"changes()=1",[]),
+        this.db.prepare("UPDATE parent_users SET updated_at=?,version=version+1 WHERE id=? AND version=? AND status='ACTIVE' AND "+centerScope("parent_users")+" AND EXISTS(SELECT 1 FROM person_parent_user_links l WHERE l.parent_user_id=parent_users.id AND l.person_id=?) AND EXISTS(SELECT 1 FROM persons p WHERE p.id=? AND p.mobile IS ? AND p.version=?)").bind(at,id,input.expectedVersion,...centerArgs,person.id,person.id,mobile,person.version+1),
+        conditionalIdentityAudit(this.db,parentEvent,"changes()=1",[]),
+      ]);
+    }catch(error){mapIdentityError(error);}
+    if(result[0]?.meta?.changes!==1||result[2]?.meta?.changes!==1)identityStale("Parent User");
+    const updated=await this.get(id);
+    if(!updated||updated.version!==input.expectedVersion+1)identityStale("Parent User");
+    return{...updated,mobile};
   }
   async addContact(context:RequestContext,parentUserId:ParentUserId,input:ParentContactInput):Promise<ParentContactIdentifier>{if(!await this.get(parentUserId))identityNotFound("Parent User");const at=this.clock().toISOString(),prepared=this.contactInsertStatements(context,parentUserId,input,at);try{await new D1AtomicWriter(this.db).commit(prepared.statements);}catch(error){mapIdentityError(error);}return(await this.getContact(prepared.id))!;}
   async verifyContact(context:RequestContext,id:ParentContactIdentifierId):Promise<ParentContactIdentifier>{const current=await this.getContact(id);if(!current||current.retiredAt)identityNotFound("Parent Contact Identifier");if(current.verifiedAt)return current;const at=this.clock().toISOString();await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE parent_contact_identifiers SET verified_at=? WHERE id=? AND verified_at IS NULL AND retired_at IS NULL`).bind(at,id),new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_contact_identifier_verified","parent_contact_identifier",id,{parentUserId:current.parentUserId},at))]);return(await this.getContact(id))!;}

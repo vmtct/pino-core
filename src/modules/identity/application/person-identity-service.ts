@@ -6,7 +6,7 @@ import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canoni
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { ParentPersonLink, Person, PersonId, StaffPersonLink, StudentPersonLink } from "../domain/person";
 import { identityAudit, identityNotFound } from "./identity-support";
-import { prepareExplicitPersonRoleLink, preparePersonBootstrap } from "./person-actor-bootstrap";
+import { normalizePersonMobile, prepareExplicitPersonRoleLink, preparePersonBootstrap } from "./person-actor-bootstrap";
 
 interface PersonRow { id: string; mobile: string | null; created_at: string; updated_at: string; version: number }
 interface StudentLinkRow { student_profile_id: string; person_id: string; link_source: StudentPersonLink["linkSource"]; created_at: string }
@@ -125,7 +125,10 @@ export class PersonIdentityService {
   async createAndLinkStaff(context: RequestContext, staffMemberId: CanonicalId<"staff_member">): Promise<Person> {
     const current = await this.personForStaff(staffMemberId);
     if (current) return current;
-    const plan = preparePersonBootstrap(this.db, context, { kind: "STAFF", actorId: staffMemberId }, this.clock().toISOString());
+    const staff = await this.db.prepare("SELECT mobile FROM workforce_staff_members WHERE id=?").bind(staffMemberId).first<{mobile:string|null}>();
+    if (!staff) identityNotFound("Staff Member");
+    const at = this.clock().toISOString();
+    const plan = preparePersonBootstrap(this.db, context, { kind: "STAFF", actorId: staffMemberId }, at, normalizePersonMobile(staff.mobile));
     try {
       await new D1AtomicWriter(this.db).commit(plan.statements);
       return (await this.get(plan.personId))!;

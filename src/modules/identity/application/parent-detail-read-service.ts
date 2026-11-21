@@ -5,6 +5,7 @@ export interface ParentDetailRead {
   id: CanonicalId<"parent_user">;
   students: {id: string; name: string; relationship: string; linkedAt: string}[];
   contacts: {id: string; type: "PHONE" | "EMAIL"; maskedValue: string; primary: boolean; verified: boolean}[];
+  canonicalMobileMasked: string | null;
   audit: {id: string; at: string; action: string; outcome: string; actorType: string}[];
   auditAuthorized: boolean;
 }
@@ -52,6 +53,8 @@ export class ParentDetailReadService {
       "WHERE parent_user_id=? AND retired_at IS NULL ORDER BY is_primary DESC,identifier_type,id LIMIT 101"
     ).bind(parentId).all<{id:string;identifier_type:"PHONE"|"EMAIL";normalized_value:string;is_primary:number;verified_at:string|null}>()).results;
     if (contactRows.length > 100) throw new Error("Parent detail exceeds safe contact bounds");
+    const personMobileRow=await this.db.prepare("SELECT p.mobile FROM person_parent_user_links l JOIN persons p ON p.id=l.person_id WHERE l.parent_user_id=?").bind(parentId).first<{mobile:string|null}>();
+    const canonicalMobileMasked=personMobileRow?.mobile?maskParentContact(personMobileRow.mobile,"PHONE")??null:null;
     // Restrict audit to an explicit separate permission. Never expose payload_json.
     let audit: ParentDetailRead["audit"]=[];
     if (auditAuthorized) {
@@ -68,6 +71,7 @@ export class ParentDetailReadService {
       id:parseCanonicalId<"parent_user">(parentId),
       students:linkRows.map(row=>({id:row.student_id,name:row.student_name,relationship:row.relationship_type,linkedAt:row.created_at})),
       contacts:contactRows.map(row=>({id:row.id,type:row.identifier_type,maskedValue:maskParentContact(row.normalized_value,row.identifier_type)??"••••",primary:row.is_primary===1,verified:row.verified_at!==null})),
+      canonicalMobileMasked,
       audit,
       auditAuthorized
     };
