@@ -56,7 +56,7 @@ export class ParentUserService{
     const at=this.clock().toISOString(),parentUserId=createCanonicalId<"parent_user">(this.clock().valueOf());
     const actorId=context.actor?.actorType==="user"?context.actor.actorId:null;
     const contactStatements=(input.contacts as readonly ParentContactInput[]).map(contact=>this.contactInsertStatements(context,parentUserId,{...contact,verified:false},at));
-    const primaryPhones = input.contacts.filter(contact => contact.identifierType === "PHONE" && contact.isPrimary === true);
+    const primaryPhones = input.contacts.filter((contact: ParentContactInput) => contact.identifierType === "PHONE" && contact.isPrimary === true);
     if (primaryPhones.length > 1) {
       throw new DomainError({code:ErrorCode.InvalidInput,message:"Parent Create accepts only one primary phone",category:"validation",httpStatus:400});
     }
