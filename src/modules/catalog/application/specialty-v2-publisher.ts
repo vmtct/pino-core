@@ -61,12 +61,12 @@ export class SpecialtyV2Publisher{
    if(!isCanonicalId(level.id)||level.order!==index+1||!name||levelNames.has(name))
     invalid('SPECIALTY_V2_LEVELS_INVALID');
    levelNames.add(name);
-   if(!level.missionIds.length)invalid('SPECIALTY_V2_LEVEL_MISSION_REQUIRED');
    for(const missionId of level.missionIds){
     if(!isCanonicalId(missionId)||missionIds.has(missionId))invalid('SPECIALTY_V2_DUPLICATE_MISSION');
     missionIds.add(missionId);
    }
   }
+  if(missionIds.size===0)invalid('SPECIALTY_V2_MISSION_REQUIRED');
   if(missionIds.size!==before.missionCountDistinct)conflict('SPECIALTY_V2_MISSION_COUNT_CONFLICT');
   const linkRows=await this.db.prepare(
    'SELECT l.level_id,l.mission_id,m.path_program_id,m.status,m.reconciliation_status '+
@@ -74,18 +74,20 @@ export class SpecialtyV2Publisher{
    'WHERE l.specialty_id=? ORDER BY l.level_id,l.mission_id'
   ).bind(id).all<LinkedMission>();
   if(linkRows.results.length!==missionIds.size)conflict('SPECIALTY_V2_MISSION_COUNT_CONFLICT');
+  let validMissionCount=0;
   for(const link of linkRows.results){
-   if(!missionIds.has(link.mission_id)||link.path_program_id!==before.pathProgramId||
-      link.status!=='ACTIVE'||link.reconciliation_status!=='READY')
+   if(!missionIds.has(link.mission_id)||link.path_program_id!==before.pathProgramId)
     invalid('SPECIALTY_V2_MISSION_PATH_OR_STATE');
+   if(link.status==='ACTIVE'&&link.reconciliation_status==='READY')validMissionCount++;
   }
+  if(validMissionCount===0)invalid('SPECIALTY_V2_MISSION_REQUIRED');
   if(new Set(before.prerequisiteIds).size!==before.prerequisiteIds.length)
    invalid('SPECIALTY_V2_PREREQUISITES_INVALID');
   for(const prerequisiteId of before.prerequisiteIds){
    if(!isCanonicalId(prerequisiteId)||prerequisiteId===id)invalid('SPECIALTY_V2_PREREQUISITES_INVALID');
    const prerequisite=await reader.get(prerequisiteId);
-   if(!prerequisite||prerequisite.status!=='ACTIVE'||prerequisite.pathProgramId!==before.pathProgramId)
-    invalid('SPECIALTY_V2_PREREQUISITE_NOT_ACTIVE');
+   if(!prerequisite||prerequisite.pathProgramId!==before.pathProgramId)
+    invalid('SPECIALTY_V2_PREREQUISITE_NOT_FOUND_OR_PATH_MISMATCH');
   }
   const cycle=await this.db.prepare(
    'WITH RECURSIVE chain(id) AS ('+
@@ -96,14 +98,13 @@ export class SpecialtyV2Publisher{
   if(cycle)invalid('SPECIALTY_V2_PREREQUISITE_CYCLE');
   const at=this.clock().toISOString(),version=input.expectedVersion+1;
   const after:SpecialtyV2Detail={...before,status:'ACTIVE',version,updatedAt:at};
-  const delta={before,after,source:'HO_FOUNDER_INLINE_STATUS'};
+  const delta={before,after,source:'HO_FOUNDER_PUBLISH_BUTTON'};
   // Commit-time predicates also fence concurrent changes to canonical Path, Mission and prerequisite state.
   // The immediately following audit-event sentinel raises on a failed CAS so no partial replay/audit survives.
   const guard=" AND EXISTS(SELECT 1 FROM path_programs p WHERE p.id=path_program_id AND p.status='ACTIVE' AND p.code IN (?,?,?,?))"+
    " AND EXISTS(SELECT 1 FROM learning_specialty_v2_levels l WHERE l.specialty_id=learning_specialties_v2.id)"+
-   " AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_levels l WHERE l.specialty_id=learning_specialties_v2.id AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_mission_links k WHERE k.specialty_id=l.specialty_id AND k.level_id=l.id))"+
-   " AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_mission_links k LEFT JOIN learning_missions m ON m.id=k.mission_id WHERE k.specialty_id=learning_specialties_v2.id AND (m.id IS NULL OR m.path_program_id<>learning_specialties_v2.path_program_id OR m.status<>'ACTIVE' OR m.reconciliation_status<>'READY'))"+
-   " AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_prerequisites k LEFT JOIN learning_specialties_v2 p ON p.id=k.prerequisite_specialty_id WHERE k.specialty_id=learning_specialties_v2.id AND (p.id IS NULL OR p.status<>'ACTIVE' OR p.path_program_id<>learning_specialties_v2.path_program_id))";
+   " AND EXISTS(SELECT 1 FROM learning_specialty_v2_mission_links k JOIN learning_missions m ON m.id=k.mission_id WHERE k.specialty_id=learning_specialties_v2.id AND m.path_program_id=learning_specialties_v2.path_program_id AND m.status='ACTIVE' AND m.reconciliation_status='READY')"+
+   " AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_prerequisites k LEFT JOIN learning_specialties_v2 p ON p.id=k.prerequisite_specialty_id WHERE k.specialty_id=learning_specialties_v2.id AND (p.id IS NULL OR p.path_program_id<>learning_specialties_v2.path_program_id))";
   const statements:D1PreparedStatement[]=[
    this.db.prepare("UPDATE learning_specialties_v2 SET status='ACTIVE',version=version+1,updated_at=?,updated_by_user_id=? WHERE id=? AND status='DRAFT' AND version=?"+guard)
     .bind(at,actorUserId,id,input.expectedVersion,...SPECIALTY_V2_CANONICAL_PATH_CODES),
