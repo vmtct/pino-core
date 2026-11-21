@@ -20,7 +20,16 @@ let access:AccessService,founder:AccessPrincipal,a:CanonicalId<"center">,b:Canon
 const actions=["piner.post.view","piner.post.create","piner.post.edit"];
 const base="learning/piner-posts";
 async function center(name:string){const id=createCanonicalId<"center">();await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,name+"-"+id.slice(-6),name,at,at).run();return id;}
-async function student(name:string,centerId:CanonicalId<"center">){const id=createCanonicalId<"student_profile">();await db.batch([db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,6,'YEAR_MONTH','ACTIVE',?,?,1)").bind(id,name,at,at),db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(id,centerId,id,at,founder.userId)]);return id;}
+async function student(name:string,centerId:CanonicalId<"center">){
+ const id=createCanonicalId<"student_profile">(),personId=createCanonicalId<"person">();
+ await db.batch([
+  db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,6,'YEAR_MONTH','ACTIVE',?,?,1)").bind(id,name,at,at),
+  db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId,at,at),
+  db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(id,personId,at),
+  db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(id,centerId,id,at,founder.userId)
+ ]);
+ return id;
+}
 async function actor(prefix:string,permissions:string[],scopeId:CanonicalId<"center">|null){const uid=createCanonicalId<"access_user">(),email=prefix+"-"+uid.slice(-8)+"@pino.invalid";await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(uid,at,at).run();const role=await access.createRole(ctx(),founder,{roleKey:prefix+"-"+uid.slice(-8),displayName:prefix,permissionKeys:["team.bo.access",...permissions]});const assignmentId=await access.assignRole(ctx(),founder,{userId:uid,roleId:role,scopeType:scopeId?"CENTER":"GLOBAL",scopeId});const principal:AccessPrincipal={userId:uid,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+uid,email};return {principal,assignmentId};}
 const call=(principal:AccessPrincipal,request:BoAccessRequest)=>executeBoAccessAsPrincipal(env,request,principal);
 const path=(centerId:string,id?:string)=>base+(id?"/"+id:"")+"?centerId="+centerId;
