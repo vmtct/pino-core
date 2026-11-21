@@ -50,6 +50,12 @@ CREATE UNIQUE INDEX idx_persons_mobile_unique
   WHERE mobile IS NOT NULL;
 ```
 
+## Parent-linked first PIN activation
+
+For the current Parent-compatibility flow under PAP-1832 · PNR-IDENTITY, PAP-1885 · Parent-linked Afterschool User & PIN contract, and PAP-2211 · Person-linked Piner User, authorized BO first-time PIN issuance does not require contact `verified_at`. The Parent must remain active and have exactly one primary, non-retired PHONE that is not owned by another Parent. On the Person path, Core also requires an explicit active Parent↔Person link and an exact match between the normalized primary Parent phone and canonical `Person.mobile`. Selected-Center authorization, no-existing-credential checks (including REVOKED rows), atomic issuance, idempotency, and audit remain required.
+
+Initial issuance does not set or fabricate `verified_at`. Phone verification is deferred to a later phase. Reset and recovery continue to require the existing verified-contact contract. This exception does not enable independent Student/Guest login; those accounts still require evidence that the current Person.mobile binding has been verified before credential activation.
+
 ## Independent login
 
 An authorized profile edit establishes the current mobile value. Independent Student/Guest login additionally requires evidence verifying the current binding and explicit credential activation under PAP-1884 · Person-principal Piner accounts. The verification evidence must correspond to the exact binding so it cannot survive a number replacement or a change back to an earlier value. PIN issue/reset manages credentials. Core must keep Student/Guest independent login unavailable until the authoritative verification workflow is identified and integrated.

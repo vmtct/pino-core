@@ -230,13 +230,15 @@ export class ParentPinService {
     });
     // Database uniqueness is the final race guard: even REVOKED must conflict
     // for Afterschool create. Preserve legacy ISSUE/RESET behavior separately.
-    // PAP-1885 S1-C: verified primary PHONE and unique active ownership
-    // MUST be checked inside the same atomic INSERT, not just by a prior
-    // eligibility/read preflight (contact retirement/changes can race).
-    const strictVerifiedPhoneGuard = mode === "STRICT_ISSUE" || scope
+    // PAP-1885 / PAP-2211: the atomic INSERT requires one active primary
+    // PHONE with unique active ownership. First issue deliberately omits the
+    // verified_at gate; scoped reset retains it. The preflight alone is not
+    // sufficient because contact state can race the credential write.
+    const strictPrimaryPhoneGuard = mode === "STRICT_ISSUE" || scope
       ? ` AND EXISTS (SELECT 1 FROM parent_contact_identifiers phone
           WHERE phone.parent_user_id=parent_users.id AND phone.identifier_type='PHONE'
-            AND phone.is_primary=1 AND phone.retired_at IS NULL AND phone.verified_at IS NOT NULL
+            AND phone.is_primary=1 AND phone.retired_at IS NULL
+            ${mode === "RESET" ? "AND phone.verified_at IS NOT NULL" : ""}
             ${scope ? "AND phone.normalized_value=?" : ""}
             AND NOT EXISTS (SELECT 1 FROM parent_contact_identifiers other
               WHERE other.identifier_type='PHONE' AND other.normalized_value=phone.normalized_value
@@ -291,14 +293,14 @@ export class ParentPinService {
     const credentialWrite = mode !== "RESET"
       ? this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
-          ${strictVerifiedPhoneGuard}
+          ${strictPrimaryPhoneGuard}
           ${strictPersonGuard}
           ${strictCenterGuard}
           ${initialConflict}`)
         .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, ...strictScopeBindings)
       : this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
-          ${strictVerifiedPhoneGuard}
+          ${strictPrimaryPhoneGuard}
           ${strictPersonGuard}
           ${strictCenterGuard}
           ${scope ? "AND EXISTS (SELECT 1 FROM parent_pin_credentials existing WHERE existing.parent_user_id=parent_users.id)" : ""}
@@ -335,7 +337,7 @@ export class ParentPinService {
             httpStatus: 404,
           });
         }
-        if (active) conflict("A verified primary phone owned by this Parent is required");
+        if (active) conflict("A unique primary phone owned by this Parent is required");
         parentUnavailable();
       }
       if (mode === "ISSUE") conflict("An active Parent PIN credential already exists");

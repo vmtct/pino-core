@@ -39,11 +39,12 @@ function conflict(operation: "issue" | "reset"): never {
 }
 
 /**
- * Checks a real principal and an explicit verified telephone confirmation
- * before a separately implemented atomic first-PIN write. No token, phone,
- * credential or audit is returned; it is NOT a write permit, HTTP endpoint or
- * role entitlement. S1-C2 must recheck Center/contact within the atomic
- * credential INSERT to eliminate the time-of-check/time-of-use window.
+ * Checks a real principal and Parent phone binding before a separately
+ * implemented atomic first-PIN write. First issue does not require verified_at;
+ * reset does. No token, phone, credential or audit is returned; it is NOT a
+ * write permit, HTTP endpoint or role entitlement. S1-C2 must recheck
+ * Center/contact within the atomic credential INSERT to eliminate the
+ * time-of-check/time-of-use window.
  *
  * The dedicated issue-only CENTER right is checked against live BO grants;
  * Manager requires a bounded Center assignment and Founder has effective
@@ -69,7 +70,8 @@ export class AfterschoolPinIssueAuthorizer {
     await this.access.authorize(principal, "identity.parent_directory.view", { centerId: selectedCenterId });
     // PAP-2185: both commands honor verified Founder authority for the active
     // selected Center. Other principals need the distinct Center-scoped right.
-    // The membership, verified contact and atomic credential guards still apply.
+    // Membership and atomic phone guards still apply; only reset requires
+    // contact verified_at in this phase.
     if (!(await this.access.hasFounderCenterAuthority(principal, selectedCenterId))) {
       const permission = operation === "reset" ? "identity.afterschool_pin.reset" : "identity.afterschool_pin.issue";
       await this.access.authorize(principal, permission, { centerId: selectedCenterId });
@@ -95,19 +97,21 @@ export class AfterschoolPinIssueAuthorizer {
       "SELECT parent_user_id FROM parent_contact_identifiers " +
       "WHERE identifier_type='PHONE' AND normalized_value=? AND retired_at IS NULL LIMIT 2",
     ).bind(normalized).all<{ parent_user_id: string }>()).results;
-    const verified = await this.db.prepare(
+    const verificationGate = operation === "reset" ? " AND verified_at IS NOT NULL" : "";
+    const primaryPhone = await this.db.prepare(
       "SELECT 1 present FROM parent_contact_identifiers " +
       "WHERE parent_user_id=? AND identifier_type='PHONE' AND normalized_value=? " +
-      "AND is_primary=1 AND retired_at IS NULL AND verified_at IS NOT NULL LIMIT 1",
+      "AND is_primary=1 AND retired_at IS NULL" + verificationGate + " LIMIT 1",
     ).bind(parentId, normalized).first<{ present: number }>();
-    if (!verified || rows.length !== 1 || rows[0]!.parent_user_id !== parentId) conflict(operation);
+    if (!primaryPhone || rows.length !== 1 || rows[0]!.parent_user_id !== parentId) conflict(operation);
     return { parentId, selectedCenterId };
   }
 
   /**
    * PAP-2211 · Person-linked Piner User. Resolve only an explicit active
-   * Parent link and require the canonical Person.mobile to be its verified
-   * primary contact before issuing a compatibility Parent PIN.
+   * Parent link and require canonical Person.mobile to equal its unique
+   * primary Parent phone before issuing a compatibility Parent PIN. Contact
+   * verified_at is deferred for first issue.
    */
   async preflightPerson(input: {
     context: RequestContext;
