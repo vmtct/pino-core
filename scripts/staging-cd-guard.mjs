@@ -16,6 +16,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "12f980ff617d4690e41e9e013accc660705fd9778a320daa6bbcf86fb7baabfa",
     previousHead: "0197_person_parent_user_link.sql",
   }),
+  // PAP-2234: admit the approved Person subject migration after 0199 is applied.
+  "0200_piner_post_person_subject.sql": Object.freeze({
+    sha256: "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08",
+    previousHead: "0199_person_mobile.sql",
+  }),
   // PAP-2227: exact-byte Staging admission for canonical Person.mobile and Guest mobile guards.
   "0199_person_mobile.sql": Object.freeze({
     sha256: "a7173340471d4c05a76374ba22e380a04e5e79313a42e5c5ebc03b354be6101c",
