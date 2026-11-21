@@ -16,6 +16,11 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "12f980ff617d4690e41e9e013accc660705fd9778a320daa6bbcf86fb7baabfa",
     previousHead: "0197_person_parent_user_link.sql",
   }),
+  // PAP-2227: exact-byte Staging admission for canonical Person.mobile and Guest mobile guards.
+  "0199_person_mobile.sql": Object.freeze({
+    sha256: "a7173340471d4c05a76374ba22e380a04e5e79313a42e5c5ebc03b354be6101c",
+    previousHead: "0198_student_birth_profile_corrections.sql",
+  }),
   "0143_optional_staff_registration_pii.sql": Object.freeze({
     sha256: "f147d7a8aeb68cf9a601ccfd2fd0cfc290853e987988a218b906e3e7d8fcb11e",
     previousHead: "0142_student_center_affiliations.sql",

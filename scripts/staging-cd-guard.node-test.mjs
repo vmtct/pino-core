@@ -1508,3 +1508,50 @@ test("PAP-2202 exact MIG-0196 Guest intake after applied exact 0195",()=>{
  const {[n]:_removed,...baseline}=sources;
  assert.throws(()=>run({...baseline,"0196_rogue.sql":sql},ledger),/requires explicit migration admission/);
 });
+
+
+// PAP-2227: exact-byte Person.mobile admission is limited to the real 0198 -> 0199 transition.
+test("PAP-2227 admits exact MIG-0199 Person.mobile only after exact 0198", () => {
+  const n = "0199_person_mobile.sql", prev = "0198_student_birth_profile_corrections.sql";
+  const p7 = "0197_person_parent_user_link.sql", p6 = "0196_mytime_guest_intake.sql";
+  const p5 = "0195_piner_post_private_attachments.sql", p4 = "0194_mytime_workshop_events.sql";
+  const p3 = "0193_mytime_guest_profiles.sql", p2 = "0192_pinoria_world_gif_scene_save.sql";
+  const p1 = "0191_piner_private_post_drafts.sql", p0 = "0190_pinoria_item_check_in_eligibility.sql";
+  const read = name => readFileSync(new URL("../migrations/" + name, import.meta.url), "utf8");
+  const sql = read(n), prevSql = read(prev);
+  const ledger = [...wish0188Ledger, wish0189Name, p0, p1, p2, p3, p4, p5, p6, p7, prev];
+  const sources = {
+    ...wish0189Sources,
+    [p0]: read(p0), [p1]: read(p1), [p2]: read(p2), [p3]: read(p3),
+    [p4]: read(p4), [p5]: read(p5), [p6]: read(p6), [p7]: read(p7),
+    [prev]: prevSql, [n]: sql
+  };
+
+  assert.equal(createHash("sha256").update(sql).digest("hex"),
+    "a7173340471d4c05a76374ba22e380a04e5e79313a42e5c5ebc03b354be6101c");
+  assert.equal(createHash("sha256").update(prevSql).digest("hex"),
+    "12f980ff617d4690e41e9e013accc660705fd9778a320daa6bbcf86fb7baabfa");
+  assert.deepEqual(run(sources, ledger).pending, [n]);
+  assert.equal(run(sources, [...ledger, n], "after").result, "PASS");
+  assert.throws(() => run(sources, ledger, "after"), /not all migrations applied/);
+
+  assert.throws(() => run(sources, ledger.slice(0, -1)),
+    /requires explicit migration admission/);
+  assert.throws(() => run({ ...sources, [n]: sql + "\\n-- drift" }, ledger),
+    /requires explicit migration admission/);
+  assert.throws(() => run({ ...sources, [n]: "DROP TABLE persons;" }, ledger),
+    /requires explicit migration admission/);
+
+  const { [prev]: _removedPrev, ...withoutExactPrev } = sources;
+  const wrongName = "0198_wrong_predecessor.sql";
+  const wrongSources = { ...withoutExactPrev, [wrongName]: "CREATE TABLE wrong_predecessor(id TEXT PRIMARY KEY);" };
+  const wrongLedger = [...ledger.slice(0, -1), wrongName];
+  assert.throws(() => run({ ...wrongSources, [n]: sql }, wrongLedger),
+    /requires explicit migration admission/);
+
+  const { [n]: _removedMigration, ...withoutExactName } = sources;
+  assert.throws(() => run({ ...withoutExactName, "0199_renamed_person_mobile.sql": sql }, ledger),
+    /requires explicit migration admission/);
+  assert.throws(() => run({ ...sources, "0200_unapproved.sql": "DROP TABLE parent_users;" }, ledger),
+    /requires explicit migration admission/);
+});
