@@ -9,7 +9,7 @@ type CenterId = CanonicalId<"center">;
 export type AfterschoolAccountEligibilityState =
   | "READY_FOR_SEPARATELY_AUTHORIZED_CREATE"
   | "ALREADY_EXISTS"
-  | "VERIFIED_PRIMARY_PHONE_REQUIRED";
+  | "PRIMARY_PHONE_REQUIRED";
 
 export interface AfterschoolAccountEligibility {
   parentId: ParentId;
@@ -23,8 +23,9 @@ export interface AfterschoolAccountEligibility {
  * never take them from an untrusted request. No phone, PIN, student, or audit
  * data are returned. A null result must become 404 without account existence
  * disclosure. READY is only a UI/read preflight and never authorizes a write:
- * transport must separately enforce role/Center/verified contact again, then
- * use the PAP-1885 atomic strict issuance primitive (409 on any existing row).
+ * transport must separately enforce role/Center and the phone/Person binding
+ * inside the PAP-1885 atomic issuance primitive (409 on any existing row).
+ * First issue does not require or write contact verified_at.
  */
 export class AfterschoolAccountEligibilityService {
   constructor(private readonly db: D1Database) {}
@@ -53,10 +54,10 @@ export class AfterschoolAccountEligibilityService {
     const primaryPhones = (await this.db.prepare(
       "SELECT normalized_value FROM parent_contact_identifiers " +
       "WHERE parent_user_id=? AND identifier_type='PHONE' AND is_primary=1 " +
-      "AND retired_at IS NULL AND verified_at IS NOT NULL LIMIT 2",
+      "AND retired_at IS NULL LIMIT 2",
     ).bind(scope.parentId).all<{ normalized_value: string }>()).results;
     if (primaryPhones.length !== 1) {
-      return { ...scope, state: "VERIFIED_PRIMARY_PHONE_REQUIRED" };
+      return { ...scope, state: "PRIMARY_PHONE_REQUIRED" };
     }
 
     // Fail closed if current phone ownership is ambiguous even when a future
@@ -66,7 +67,7 @@ export class AfterschoolAccountEligibilityService {
       "WHERE identifier_type='PHONE' AND normalized_value=? AND retired_at IS NULL LIMIT 2",
     ).bind(primaryPhones[0]!.normalized_value).all<{ parent_user_id: string }>()).results;
     if (ownership.length !== 1 || ownership[0]!.parent_user_id !== scope.parentId) {
-      return { ...scope, state: "VERIFIED_PRIMARY_PHONE_REQUIRED" };
+      return { ...scope, state: "PRIMARY_PHONE_REQUIRED" };
     }
     return { ...scope, state: "READY_FOR_SEPARATELY_AUTHORIZED_CREATE" };
   }

@@ -126,10 +126,25 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
     expect(await count(p.id)).toBe(0);
     expect(await count(foreign.id)).toBe(0);
   });
-  it("unverified Parent phone fails closed and client phone override is rejected without credential or audit", async () => {
+  it("first issue accepts an unverified phone without verifying it; reset and client overrides remain guarded", async () => {
     const p = await parent(a, false);
-    expect((await call(manager, request(p.id, a, p.phone))).status).toBe(409);
-    expect(await count(p.id)).toBe(0);
+    expect((await call(manager, request(p.id, a, p.phone))).status).toBe(201);
+    expect(await count(p.id)).toBe(1);
+    const contact = await db.prepare(
+      "SELECT verified_at FROM parent_contact_identifiers WHERE parent_user_id=? AND identifier_type='PHONE'",
+    ).bind(p.id).first<{ verified_at: string | null }>();
+    expect(contact?.verified_at).toBeNull();
+
+    const reset = request(p.id, a, p.phone, {
+      path: resetPathFor(p.id), body: { confirmedPhone: p.phone },
+    });
+    expect((await call(founder, reset)).status).toBe(409);
+    expect(await count(p.id)).toBe(1);
+    const resetAudits = await db.prepare(
+      "SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='identity.parent_pin_reset'",
+    ).bind(p.id).first<{ n: number }>();
+    expect(resetAudits?.n ?? 0).toBe(0);
+
     const other = await parent(a);
     expect((await call(manager, request(other.id, a, other.phone, {
       body: { confirmedPhone: "+84999999999" },
