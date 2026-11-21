@@ -100,6 +100,27 @@ export class ParentPinService {
     });
   }
 
+  /**
+   * PAP-2211 · Person-linked Piner User: activate through the explicit Person link
+   * while preserving the existing Parent-keyed credential compatibility bridge.
+   * The canonical Person mobile is rechecked inside the atomic credential INSERT.
+   */
+  async issueAfterschoolInitialParentPinForPerson(
+    context: RequestContext,
+    parentUserId: ParentUserId,
+    personId: CanonicalId<"person">,
+    selectedCenterId: CanonicalId<"center">,
+    confirmedPhone: string,
+    effectiveAt?: string,
+  ): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
+    requireStaffActor(context);
+    return this.writeTemporaryCredential(context, parentUserId, "STRICT_ISSUE", effectiveAt, {
+      selectedCenterId: parseCanonicalId<"center">(selectedCenterId),
+      confirmedPhone: normalizeParentContact("PHONE", confirmedPhone),
+      personId: parseCanonicalId<"person">(personId),
+    });
+  }
+
   /** Internal command target. The caller must authorize the actor for the selected Center. */
   async resetAfterschoolParentPinForCenter(
     context: RequestContext,
@@ -189,7 +210,7 @@ export class ParentPinService {
     parentUserId: ParentUserId,
     mode: "ISSUE" | "STRICT_ISSUE" | "RESET",
     effectiveAt?: string,
-    scope?: { selectedCenterId: CanonicalId<"center">; confirmedPhone: string },
+    scope?: { selectedCenterId: CanonicalId<"center">; confirmedPhone: string; personId?: CanonicalId<"person"> },
   ) {
     const at = instant(effectiveAt ?? this.clock().toISOString());
     const expiresAt = new Date(Date.parse(at) + PARENT_PIN_TEMPORARY_LIFETIME_MS).toISOString();
@@ -205,6 +226,7 @@ export class ParentPinService {
       credentialVersion: nextVersion,
       expiresAt,
       ...(scope ? { afterschoolCenterId: scope.selectedCenterId } : {}),
+      ...(scope?.personId ? { personId: scope.personId } : {}),
     });
     // Database uniqueness is the final race guard: even REVOKED must conflict
     // for Afterschool create. Preserve legacy ISSUE/RESET behavior separately.
@@ -219,6 +241,14 @@ export class ParentPinService {
             AND NOT EXISTS (SELECT 1 FROM parent_contact_identifiers other
               WHERE other.identifier_type='PHONE' AND other.normalized_value=phone.normalized_value
                 AND other.retired_at IS NULL AND other.parent_user_id<>parent_users.id))`
+      : "";
+    // PAP-2211: bind Person activation to the explicit immutable Parent link and
+    // current canonical mobile in the same atomic write as the Parent PIN.
+    const strictPersonGuard = scope?.personId
+      ? ` AND EXISTS (SELECT 1 FROM person_parent_user_links link
+          JOIN persons person ON person.id=link.person_id
+          WHERE link.parent_user_id=parent_users.id AND link.person_id=?
+            AND person.mobile=? AND person.mobile IS NOT NULL)`
       : "";
     // PAP-1885 S1-C3: the selected Center must STILL be active and directly
     // or inheritedly linked to the Parent at the instant of credential INSERT.
@@ -250,6 +280,7 @@ export class ParentPinService {
         )` : "";
     const strictScopeBindings = scope ? [
       scope.confirmedPhone,
+      ...(scope.personId ? [scope.personId, scope.confirmedPhone] : []),
       scope.selectedCenterId, scope.selectedCenterId,
       at, at, scope.selectedCenterId,
       at, at, localDate, localDate, scope.selectedCenterId,
@@ -261,12 +292,14 @@ export class ParentPinService {
       ? this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
           ${strictVerifiedPhoneGuard}
+          ${strictPersonGuard}
           ${strictCenterGuard}
           ${initialConflict}`)
         .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, ...strictScopeBindings)
       : this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
           SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
           ${strictVerifiedPhoneGuard}
+          ${strictPersonGuard}
           ${strictCenterGuard}
           ${scope ? "AND EXISTS (SELECT 1 FROM parent_pin_credentials existing WHERE existing.parent_user_id=parent_users.id)" : ""}
           ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.credential_version=?`)

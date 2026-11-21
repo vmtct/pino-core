@@ -14,8 +14,16 @@ import { executeBoAccessAsPrincipal, type BoAccessRequest } from "../src/transpo
 const db = env.DB;
 type CenterId = CanonicalId<"center">;
 type ParentId = CanonicalId<"parent_user">;
+type PersonId = CanonicalId<"person">;
 const at = "2026-11-13T01:00:00.000Z";
-const pathFor = (id: ParentId) => `identity/afterschool-users/${id}/pin/issue-initial`;
+const personByParent = new Map<ParentId, PersonId>();
+const legacyIssuePathFor = (id: ParentId) => `identity/afterschool-users/${id}/pin/issue-initial`;
+const pathFor = (id: ParentId) => {
+  const personId = personByParent.get(id);
+  if (!personId) throw new Error("Parent fixture has no canonical Person link");
+  return `identity/afterschool-users/person/${personId}/pin/issue-initial`;
+};
+const resetPathFor = (id: ParentId) => `identity/afterschool-users/${id}/pin/reset`;
 let access: AccessService, founder: AccessPrincipal, manager: AccessPrincipal, viewer: AccessPrincipal;
 let a: CenterId, b: CenterId, seq = 40_000_000;
 const context = () => createRequestContext("development");
@@ -32,9 +40,16 @@ async function parent(centerId: CenterId, verified = true) {
   });
   await db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?)")
     .bind(record.id, centerId, "pap1885-s1d", at).run();
+  const linkedPerson = await db.prepare("SELECT person_id FROM person_parent_user_links WHERE parent_user_id=?")
+    .bind(record.id).first<{ person_id: string }>();
+  if (!linkedPerson) throw new Error("Parent fixture did not bootstrap its canonical Person");
+  const personId = linkedPerson.person_id as PersonId;
+  personByParent.set(record.id, personId);
+  await db.prepare("UPDATE persons SET mobile=?,updated_at=?,version=version+1 WHERE id=?")
+    .bind(phone, at, personId).run();
   if (verified) await db.prepare("UPDATE parent_contact_identifiers SET verified_at=created_at WHERE parent_user_id=? AND identifier_type='PHONE'")
     .bind(record.id).run();
-  return { id: record.id, phone };
+  return { id: record.id, personId, phone };
 }
 async function user(label: string, issued: boolean, reset = false): Promise<AccessPrincipal> {
   const userId = createCanonicalId<"access_user">();
@@ -46,8 +61,8 @@ async function user(label: string, issued: boolean, reset = false): Promise<Acce
   await access.assignRole(context(), founder, { userId, roleId, scopeType: "CENTER", scopeId: a });
   return { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: label, email: label + "@pino.invalid" };
 }
-function request(id: ParentId, centerId: CenterId, phone: string, overrides: Partial<BoAccessRequest> = {}): BoAccessRequest {
-  return { method: "POST", path: pathFor(id), resource: { centerId }, body: { confirmedPhone: phone }, ...overrides };
+function request(id: ParentId, centerId: CenterId, _phone: string, overrides: Partial<BoAccessRequest> = {}): BoAccessRequest {
+  return { method: "POST", path: pathFor(id), resource: { centerId }, body: {}, ...overrides };
 }
 // The worker secret is injected by deployment in Staging; local test uses a disposable fixture only.
 const localEnv: Env = { ...env, PARENT_PIN_PEPPER: "pap1885-s1d-local-only-pepper-never-staging-2026" };
@@ -79,10 +94,14 @@ beforeAll(async () => {
 describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
   it("Center-granted Manager first-issues once and replay is 409 without secret in audit", async () => {
     const p = await parent(a);
+    expect((await call(manager, {
+      method: "POST", path: legacyIssuePathFor(p.id), resource: { centerId: a },
+      body: { confirmedPhone: p.phone },
+    })).status).toBe(404);
     const one = await call(manager, request(p.id, a, p.phone));
     expect(one.status).toBe(201);
-    const data = (one.body as { data: { temporaryPin: string; parentId: string; centerId: string } }).data;
-    expect(data).toMatchObject({ parentId: p.id, centerId: a });
+    const data = (one.body as { data: { temporaryPin: string; personId: string; centerId: string } }).data;
+    expect(data).toMatchObject({ personId: p.personId, centerId: a });
     expect(data.temporaryPin).toMatch(/^\d{6}$/);
     const audit = await pinAudit(p.id, "issued");
     expect(audit).toMatchObject({ afterschoolCenterId: a, credentialVersion: 1 });
@@ -107,12 +126,14 @@ describe("PAP-1885 S1-D guarded BO first PIN service-binding", () => {
     expect(await count(p.id)).toBe(0);
     expect(await count(foreign.id)).toBe(0);
   });
-  it("unverified PHONE and mismatched confirmation fail closed with zero credential or audit", async () => {
+  it("unverified Parent phone fails closed and client phone override is rejected without credential or audit", async () => {
     const p = await parent(a, false);
     expect((await call(manager, request(p.id, a, p.phone))).status).toBe(409);
     expect(await count(p.id)).toBe(0);
     const other = await parent(a);
-    expect((await call(manager, request(other.id, a, "+84999999999"))).status).toBe(409);
+    expect((await call(manager, request(other.id, a, other.phone, {
+      body: { confirmedPhone: "+84999999999" },
+    }))).status).toBe(400);
     expect(await count(other.id)).toBe(0);
     expect(await audits(other.id)).toBe(0);
   });
@@ -130,7 +151,7 @@ describe("PAP-1885 guarded BO PIN reset service-binding", () => {
   it("PAP-2185: Founder resets in selected active Center without a synthetic Manager assignment, but contact and membership remain required", async () => {
     const p = await parent(b);
     const reset = (centerId: CenterId, phone = p.phone) => request(p.id, centerId, phone, {
-      path: pathFor(p.id).replace(/issue-initial$/, "reset"),
+      path: resetPathFor(p.id), body: { confirmedPhone: phone },
     });
     expect((await call(founder, reset(b))).status).toBe(409);
     expect((await call(founder, request(p.id, b, p.phone))).status).toBe(201);
@@ -145,7 +166,7 @@ describe("PAP-1885 guarded BO PIN reset service-binding", () => {
     const resetter = await user("pap1885-s1d-resetter", false, true);
     const p = await parent(a);
     const reset = (centerId: CenterId) => request(p.id, centerId, p.phone, {
-      path: pathFor(p.id).replace(/issue-initial$/, "reset"),
+      path: resetPathFor(p.id), body: { confirmedPhone: p.phone },
     });
     expect((await call(resetter, reset(a))).status).toBe(409);
     expect(await count(p.id)).toBe(0);
