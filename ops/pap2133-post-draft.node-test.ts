@@ -20,15 +20,16 @@ import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import type {RequestContext} from "../src/app/request-context";
 const isStatus=(status:number)=>(e:unknown)=>{assert.equal((e as {httpStatus:number}).httpStatus,status);return true;};
 function setup(){
- const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE student_profiles(id TEXT PRIMARY KEY,display_name TEXT,status TEXT);CREATE TABLE centers(id TEXT PRIMARY KEY,display_name TEXT,status TEXT);CREATE TABLE access_users(id TEXT PRIMARY KEY);CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);");
+ const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE student_profiles(id TEXT PRIMARY KEY,display_name TEXT,status TEXT,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,birth_precision TEXT);CREATE TABLE centers(id TEXT PRIMARY KEY,display_name TEXT,status TEXT);CREATE TABLE access_users(id TEXT PRIMARY KEY);CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);CREATE TABLE persons(id TEXT PRIMARY KEY,mobile TEXT);CREATE TABLE person_student_profile_links(student_profile_id TEXT NOT NULL,person_id TEXT NOT NULL);CREATE TABLE person_student_profile_explicit_links(student_profile_id TEXT NOT NULL,person_id TEXT NOT NULL);CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,display_label TEXT,date_of_birth TEXT);CREATE TABLE person_staff_member_links(person_id TEXT,staff_member_id TEXT);CREATE TABLE parent_users(id TEXT PRIMARY KEY,display_name TEXT);CREATE TABLE person_parent_user_links(person_id TEXT,parent_user_id TEXT);CREATE TABLE mytime_guest_profiles(id TEXT PRIMARY KEY,person_id TEXT UNIQUE,center_id TEXT,name TEXT,birth_date TEXT);CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);");
  sql.exec(readFileSync(new URL("../migrations/0191_piner_private_post_drafts.sql",import.meta.url),"utf8"));
  sql.exec(readFileSync(new URL("../migrations/0005_media_foundation.sql",import.meta.url),"utf8"));
  sql.exec("ALTER TABLE media_assets ADD COLUMN delivery_class TEXT NOT NULL DEFAULT 'PUBLIC' CHECK(delivery_class IN ('PUBLIC','PROTECTED_MEMBER'));");
  sql.exec(readFileSync(new URL("../migrations/0195_piner_post_private_attachments.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../migrations/0200_piner_post_person_subject.sql",import.meta.url),"utf8"));
 
- const actor=createCanonicalId<"access_user">(),a=createCanonicalId<"center">(),b=createCanonicalId<"center">(),s=createCanonicalId<"student_profile">(),t=createCanonicalId<"student_profile">();
+ const actor=createCanonicalId<"access_user">(),a=createCanonicalId<"center">(),b=createCanonicalId<"center">(),s=createCanonicalId<"student_profile">(),t=createCanonicalId<"student_profile">(),p=createCanonicalId<"person">(),q=createCanonicalId<"person">(),g=createCanonicalId<"person">(),gp=createCanonicalId<"mytime_guest_profile">();
  sql.prepare("INSERT INTO access_users VALUES(?)").run(actor);
- for(const [center,student,name] of [[a,s,"A"],[b,t,"B"]] as const){sql.prepare("INSERT INTO centers VALUES(?,?,'active')").run(center,name);sql.prepare("INSERT INTO student_profiles VALUES(?,?,'ACTIVE')").run(student,"QA "+name);sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(student,center);}
+ for(const [center,student,person,name] of [[a,s,p,"A"],[b,t,q,"B"]] as const){sql.prepare("INSERT INTO centers VALUES(?,?,'active')").run(center,name);sql.prepare("INSERT INTO student_profiles(id,display_name,status) VALUES(?,?,'ACTIVE')").run(student,"QA "+name);sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(student,center);sql.prepare("INSERT INTO persons VALUES(?,?)").run(person,"000000"+name+"1234");sql.prepare("INSERT INTO person_student_profile_links VALUES(?,?)").run(student,person);}sql.prepare("INSERT INTO persons VALUES(?,?)").run(g,"0987654321");sql.prepare("INSERT INTO mytime_guest_profiles VALUES(?,?,?,?,?)").run(gp,g,a,"Guest A","1996-01-02");
  class Stmt{constructor(readonly query:string,readonly args:unknown[]=[]){}
  bind(...args:unknown[]){return new Stmt(this.query,args)}
  first<T>():Promise<T|null>{return Promise.resolve((sql.prepare(this.query).get(...this.args as never[])??null) as T|null)}
@@ -42,8 +43,9 @@ function setup(){
  const access={validatePrincipal:()=>allowed?Promise.resolve():Promise.reject(new Error("revoked")),getAuthorizedBoFeatureCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),getAuthorizedCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),hasFounderCenterAuthority:()=>Promise.resolve(actualFounder),authorizeSurface:async()=>{},authorize:async()=>{}} as unknown as ConstructorParameters<typeof PostDraftService>[1];
  const service=new PostDraftService(db,access);
  const create=(over:Partial<{centerId:string;studentId:string;caption:string;idempotencyKey:string}>={})=>service.create(ctx,principal,{centerId:a,studentId:s,idempotencyKey:"create-command-0001",...over});
+  const createPerson=(personId:string,programKey:"AFTERSCHOOL"|"MYTIME"="MYTIME",over:Partial<{centerId:string;caption:string;idempotencyKey:string}>={})=>service.create(ctx,principal,{centerId:a,personId,programKey,idempotencyKey:"create-person-0001",...over});
  const count=(table:string)=>Number(sql.prepare("SELECT COUNT(*) AS n FROM "+table).get()!.n);
- return {sql,db,actor,a,b,s,t,ctx,principal,service,create,count,revoke:()=>{allowed=false},readOnly:()=>{write=false},globalGrant:()=>{global=true},founder:()=>{global=true;actualFounder=true}};
+ return {sql,db,actor,a,b,s,t,p,q,g,gp,ctx,principal,service,create,createPerson,count,revoke:()=>{allowed=false},readOnly:()=>{write=false},globalGrant:()=>{global=true},founder:()=>{global=true;actualFounder=true}};
 }
 void test("create blank caption, fixed publisher, replay and immutable original actor",async()=>{
  const x=setup(),r=await x.create({caption:"   "});assert.equal(r.post.caption,"");assert.equal(r.post.publisher,"PINO Afterschool");assert.equal(r.post.status,"DRAFT");assert.equal(r.post.version,1);
@@ -95,6 +97,30 @@ void test("global feature grant cannot substitute Founder authority; valid Found
 void test("private dispatcher exact draft contract; extra fields and publication rejected",async()=>{const x=setup(),base="learning/piner-posts",query="?centerId="+x.a;const run=(request:Parameters<typeof dispatchBoPostDraft>[4])=>dispatchBoPostDraft({} as Env,x.ctx,{} as AccessService,x.principal,request,x.service);const created=await run({method:"POST",path:base+query,body:{studentId:x.s},idempotencyKey:"create-dispatch-001"});assert.equal(created?.status,201);const post=(await x.service.list(x.ctx,x.principal,x.a)).posts[0]!;assert.equal((await run({method:"GET",path:base+"/"+post.id+query}))?.status,200);assert.equal((await run({method:"PATCH",path:base+"/"+post.id+query,body:{caption:"",expectedVersion:1},idempotencyKey:"edit-dispatch-0001"}))?.status,200);await assert.rejects(run({method:"POST",path:base+query,body:{studentId:x.s,publisher:"fake"},idempotencyKey:"create-dispatch-002"}),isStatus(400));await assert.rejects(run({method:"GET",path:base+query+"&centerId="+x.b}),isStatus(400));await assert.rejects(run({method:"GET",path:base+query,resource:{centerId:x.b}}),isStatus(400));await assert.rejects(run({method:"POST",path:base+"/"+post.id+"/publish"+query}),isStatus(405));assert.equal(x.count("audit_events"),2);x.sql.close();});
 
 const image = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII=","base64")).buffer;
+void test("PAP-2228 Person directory and MyTime Post attachment keep null Student subject through READY receipt",async()=>{
+ const x=setup();
+ const directory=await x.service.personOptions(x.ctx,x.principal,x.a,{programKey:"MYTIME"});
+ assert.deepEqual(directory.people.map(p=>p.personId),[x.g]);
+ assert.equal(directory.people[0]?.actorLabels.includes("GUEST"),true);
+ assert.equal(directory.people[0]?.phoneLast4,"4321");
+ const afterschool=await x.service.personOptions(x.ctx,x.principal,x.a,{programKey:"AFTERSCHOOL"});
+ assert.deepEqual(afterschool.people.map(p=>p.personId),[x.p]);
+ const created=await x.createPerson(x.g);assert.equal(created.post.personId,x.g);assert.equal(created.post.studentId,null);assert.equal(created.post.programKey,"MYTIME");
+ const reserveService=new PostAttachmentReservationService(x.db,x.service,"private-bucket");
+ const reserved=await reserveService.reserve(x.ctx,x.principal,{centerId:x.a,postId:created.post.id,expectedPostVersion:1,idempotencyKey:"mytime-reserve-0001",mimeType:"image/png",body:image});
+ assert.equal(x.sql.prepare("SELECT student_id IS NULL AS ok FROM piner_post_attachments WHERE id=?").get(reserved.attachment.id)!.ok,1);
+ const storage={putReserved:()=>Promise.resolve({etag:"etag",version:"version"})};
+ const confirmation=new PostAttachmentConfirmationService(x.db,x.service,storage,"private-bucket");
+ const input={centerId:x.a,postId:created.post.id,attachmentId:reserved.attachment.id,expectedPostVersion:2,expectedAttachmentVersion:1,idempotencyKey:"mytime-confirm-0001",mimeType:"image/png",body:image};
+ const ready=await confirmation.confirm(x.ctx,x.principal,input);
+ assert.equal(ready.attachment.state,"READY");assert.equal(ready.committedPostVersion,3);
+ assert.equal((await confirmation.confirm(x.ctx,x.principal,input)).replayed,true);
+ assert.equal(x.sql.prepare("SELECT COUNT(*) AS n FROM piner_post_attachment_receipts WHERE action='CONFIRM' AND post_id=?").get(created.post.id)!.n,1);
+ assert.equal(x.sql.prepare("SELECT student_id IS NULL AS ok FROM piner_post_drafts WHERE id=?").get(created.post.id)!.ok,1);
+ assert.equal((await x.service.detail(x.ctx,x.principal,x.a,created.post.id)).mediaCount,1);
+ assert.equal(x.sql.prepare("PRAGMA foreign_key_check").all().length,0);
+ x.sql.close();
+});
 async function setupReservation(){
  const x=setup(),r=await x.create();
  const service=new PostAttachmentReservationService(x.db,x.service,"private-bucket");
