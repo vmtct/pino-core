@@ -98,9 +98,9 @@ CREATE TABLE piner_post_attachment_receipts (
 
 
 INSERT INTO piner_post_drafts (id, student_id, center_id, caption, status, publisher, version, created_at, created_by_user_id, updated_at, updated_by_user_id, last_audit_event_id,subject_person_id)
-SELECT id, student_id, center_id, caption, status, publisher, version, created_at, created_by_user_id, updated_at, updated_by_user_id, last_audit_event_id, (SELECT CASE WHEN COUNT(DISTINCT person_id)=1 THEN MIN(person_id) END FROM (
+SELECT id, student_id, center_id, caption, status, publisher, version, created_at, created_by_user_id, updated_at, updated_by_user_id, last_audit_event_id, (SELECT MIN(person_id) FROM (
  SELECT person_id FROM person_student_profile_links WHERE student_profile_id=p.student_id
- UNION SELECT person_id FROM person_student_profile_explicit_links WHERE student_profile_id=p.student_id))
+ UNION SELECT person_id FROM person_student_profile_explicit_links WHERE student_profile_id=p.student_id) HAVING COUNT(DISTINCT person_id)=1)
 FROM legacy_piner_post_drafts p;
 INSERT INTO piner_post_draft_receipts (actor_id, center_id, action, key_hash, fingerprint, post_id, committed_version) SELECT actor_id, center_id, action, key_hash, fingerprint, post_id, committed_version FROM legacy_piner_post_draft_receipts;
 INSERT INTO piner_post_attachments (id, post_id, student_id, center_id, bucket, object_key, mime_type, byte_size, checksum_sha256, state, media_asset_id, storage_etag, storage_version, created_at, expires_at, updated_at, created_by_user_id, updated_by_user_id, version, post_version, last_audit_event_id) SELECT id, post_id, student_id, center_id, bucket, object_key, mime_type, byte_size, checksum_sha256, state, media_asset_id, storage_etag, storage_version, created_at, expires_at, updated_at, created_by_user_id, updated_by_user_id, version, post_version, last_audit_event_id FROM legacy_piner_post_attachments;
