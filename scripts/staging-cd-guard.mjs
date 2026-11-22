@@ -21,6 +21,12 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08",
     previousHead: "0199_person_mobile.sql",
   }),
+  // PAP-2240 · [M2 CORE][EVENT][PAP-2237 keeps] Event Participation and Usage:
+  // exact-byte admission for MIG-0201 only after the actual 0200 ledger head.
+  "0201_mytime_workshop_participation_usage.sql": Object.freeze({
+    sha256: "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f",
+    previousHead: "0200_piner_post_person_subject.sql",
+  }),
   // PAP-2227: exact-byte Staging admission for canonical Person.mobile and Guest mobile guards.
   "0199_person_mobile.sql": Object.freeze({
     sha256: "a7173340471d4c05a76374ba22e380a04e5e79313a42e5c5ebc03b354be6101c",
@@ -479,6 +485,14 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    // PAP-2240 · [M2 CORE][EVENT][PAP-2237 keeps]: MIG-0201 has
+    // immutable SQL and predecessor pins; never admit it via generic DDL.
+    if(file==="0201_mytime_workshop_participation_usage.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0200_piner_post_person_subject.sql"])).digest("hex") ===
+          "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08") continue;
+      fail("requires exact PAP-2240 0201 admission: "+file);
     }
     if(file==="0197_person_parent_user_link.sql" ) {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
