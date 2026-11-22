@@ -43,7 +43,7 @@ describe("PAP-1039 Running Class learner Enrollment read",()=>{
     const sql=String(prepare.mock.calls[0]?.[0]);
     expect(sql).toContain("e.running_class_id=? AND s.path_program_id=?");
     expect(sql).toContain("JOIN subscriptions s ON s.id=e.subscription_id");
-    expect(sql).toContain("JOIN student_profiles sp ON sp.id=s.student_profile_id");
+    expect(sql).toContain("JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id");
     expect(sql).toContain("ORDER BY status_rank ASC,effective_from_local_date DESC,id DESC LIMIT ?");
     expect(bind).toHaveBeenCalledWith("2026-10-20","2026-10-20",runningClassId,pathProgramId,null,null,null,null,null,null,3);
   });

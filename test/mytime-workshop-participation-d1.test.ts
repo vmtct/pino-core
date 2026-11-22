@@ -75,9 +75,10 @@ async function createStudentPerson(parentId:string,birthYear:number,birthMonth:n
   const precision=birthDay===null?"YEAR_MONTH":"FULL_DATE";
   await db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)")
     .bind(personId,at,at).run();
+  // PAP-2273 · Core migration verification: this helper writes the canonical Person link explicitly below.
   await db.prepare(
-    "INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) "+
-    "VALUES(?,?,?,?,?,?,'ACTIVE',NULL,?,?,1)"
+    "INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version,fixture_person_linked) "+
+    "VALUES(?,?,?,?,?,?,'ACTIVE',NULL,?,?,1,0)"
   ).bind(studentId,"PAP-2240 QA Student",birthYear,birthMonth,birthDay,precision,at,at).run();
   await db.prepare(
     "INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)"
