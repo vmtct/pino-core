@@ -104,6 +104,35 @@ describe("PAP-2211 M2 Person account API", () => {
     expect(auditRows?.count).toBe(1);
   });
 
+  it("PAP-2272 serializes concurrent Create Account commands for the same Person", async () => {
+    const personId = await seedStudentPerson("PAP-2211 Concurrent QA Student");
+    const request = (idempotencyKey: string) => executeBoAccessAsPrincipal(env, {
+      method: "POST",
+      path: `identity/person-accounts/${personId}`,
+      resource: { centerId },
+      idempotencyKey,
+      body: { expectedPersonVersion: 1 },
+    }, founder);
+
+    const [left, right] = await Promise.all([
+      request(`pap2211-race-left-${personId}`),
+      request(`pap2211-race-right-${personId}`),
+    ]);
+    expect(left.status).toBe(201);
+    expect(right.status).toBe(201);
+    expect((left.body as { data: unknown }).data).toEqual((right.body as { data: unknown }).data);
+
+    const accountRows = await db.prepare("SELECT count(*) AS count FROM person_piner_accounts WHERE person_id=?")
+      .bind(personId).first<{ count: number }>();
+    const auditRows = await db.prepare("SELECT count(*) AS count FROM audit_events WHERE action='identity.person_account_created' AND subject_id=?")
+      .bind(personId).first<{ count: number }>();
+    const receiptRows = await db.prepare("SELECT count(*) AS count FROM command_receipts WHERE command_scope='identity.person_account.create' AND subject_id=?")
+      .bind(personId).first<{ count: number }>();
+    expect(accountRows?.count).toBe(1);
+    expect(auditRows?.count).toBe(1);
+    expect(receiptRows?.count).toBe(2);
+  });
+
   it("denies Create Account when the Person has no eligible Student, Parent, or Guest link", async () => {
     const personId = createCanonicalId<"person">();
     const at = new Date().toISOString();
