@@ -7,7 +7,7 @@ import {PathDiaryMissionLinkService} from '../src/modules/learning-mission/appli
 const id=n=>'018dfafb-8840-7a22-a95f-'+String(n).padStart(12,'0');
 const c1=id(1),c2=id(2),s1=id(3),s2=id(4),actor=id(5),classId=id(6);
 const m1=id(7),m2=id(8),badPath=id(9),inactive=id(10),d1=id(11),d2=id(12);
-const assignment=id(13),otherAssignment=id(14);
+const assignment=id(13),otherAssignment=id(14),legacyAssignment=id(15);
 const occurrence=classId+':2026-11-01';
 const pathA=id(20),pathB=id(21),subscription=id(22),specialty=id(23);
 function setup(){
@@ -44,11 +44,12 @@ function setup(){
  sqlite.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,'ACTIVE')").run(specialty,pathA);
  for(const missionId of [m1,m2])sqlite.prepare('INSERT INTO learning_specialty_v2_mission_links VALUES(?,?)').run(specialty,missionId);
  sqlite.prepare("INSERT INTO subscription_specialty_grants VALUES(?,?,'2026-10-01',0,NULL)").run(subscription,specialty);
- const assign=(id,center,student,missionId,code)=>sqlite.prepare(
+ const assign=(id,center,student,missionId,code,contextKey=occurrence)=>sqlite.prepare(
   'INSERT INTO student_mission_assignments(id,center_id,student_profile_id,mission_id,mission_code_snapshot,mission_name_snapshot,context_key,assigned_at,assigned_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)'
- ).run(id,center,student,missionId,code,code,occurrence,'now',actor,'now',actor);
+ ).run(id,center,student,missionId,code,code,contextKey,'now',actor,'now',actor);
  assign(assignment,c1,s1,m1,'A01');
  assign(otherAssignment,c2,s2,m2,'A02');
+ assign(legacyAssignment,c1,s1,m2,'A02','');
  class Statement{
   constructor(sql,args=[]){this.sql=sql;this.args=args;}
   bind(...args){return new Statement(this.sql,args);}
@@ -81,7 +82,7 @@ function setup(){
 test('PAP-1254 link is explicit, durable, audited and idempotent; multi-Mission; no Result/child writes',async()=>{
  const x=setup();try{
   assert.deepEqual(await x.service.list(x.ctx,d1,c1),[]);
-  const req={missionId:m1,idempotencyKeyHash:x.key(1)};
+  const req={missionId:m1,assignmentId:assignment,idempotencyKeyHash:x.key(1)};
   const first=await x.service.link(x.ctx,d1,c1,req);
   assert.equal(first.diaryId,d1);assert.equal(first.missionId,m1);
   assert.equal(first.assignmentId,assignment);
@@ -89,7 +90,7 @@ test('PAP-1254 link is explicit, durable, audited and idempotent; multi-Mission;
   assert.equal((await x.service.link(x.ctx,d1,c1,req)).id,first.id);
   assert.equal((await x.service.link(x.ctx,d1,c1,{...req,idempotencyKeyHash:x.key(2)})).id,first.id);
   const second=await x.service.link(x.ctx,d1,c1,{missionId:m2,idempotencyKeyHash:x.key(3)});
-  assert.equal(second.assignmentId,null);
+  assert.equal(second.assignmentId,legacyAssignment);
   assert.deepEqual((await x.service.list(x.ctx,d1,c1)).map(x=>x.missionId),[m1,m2]);
   assert.equal(x.count('learning_path_diary_mission_links'),2);
   assert.equal(x.count('learning_path_diary_missions'),0);
@@ -107,6 +108,18 @@ test('PAP-1254 fail-closed cross-center, wrong path, inactive Mission and Assign
   x.deny(true);
   await assert.rejects(x.service.list(x.ctx,d1,c1),/ACCESS_DENIED/);
   await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m1,idempotencyKeyHash:x.key(15)}),/ACCESS_DENIED/);
+  assert.equal(x.count('learning_path_diary_mission_links'),0);
+  assert.equal(x.count('audit_events'),0);
+ }finally{x.sqlite.close()}
+});
+test('PAP-2276 explicit TOS Assignment requires exact occurrence and is rechecked at commit',async()=>{
+ const x=setup();try{
+  await assert.rejects(x.service.link(x.ctx,d1,c1,
+   {missionId:m2,assignmentId:legacyAssignment,idempotencyKeyHash:x.key(25)}),
+   /DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH/);
+  const req={missionId:m1,assignmentId:assignment,idempotencyKeyHash:x.key(26)};
+  x.beforeBatch(()=>x.sqlite.prepare("UPDATE student_mission_assignments SET status='CANCELLED',cancelled_at='now',cancelled_reason='revoked before commit',updated_at='now',version=version+1,updated_by_user_id=? WHERE id=?").run(actor,assignment));
+  await assert.rejects(x.service.link(x.ctx,d1,c1,req),/DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH/);
   assert.equal(x.count('learning_path_diary_mission_links'),0);
   assert.equal(x.count('audit_events'),0);
  }finally{x.sqlite.close()}

@@ -21,6 +21,10 @@ interface ChildRow {
 export interface DiaryScope {
  centerId:string;studentId:string;teachingContextKey:string;pathKey:string;runningClassId?:string|null;
 }
+export interface DiaryOccurrenceQuery extends DiaryScope {runningClassId:string}
+export interface DiaryOccurrenceResolution {
+ state:'NOT_FOUND'|'REGISTERED'|'ALREADY_SUBMITTED';diary:PathDiary|null;
+}
 export interface DiaryAccess {
  authorize(ctx:RequestContext,verb:'READ'|'WRITE',scope:DiaryScope):Promise<void>;
  /** MUST count authenticated, confirmed private-R2 references; never trust the client. */
@@ -67,11 +71,28 @@ export class PathDiaryService {
  private async raw(id:string,centerId:string):Promise<DiaryRow|null> {
   return this.db.prepare('SELECT * FROM learning_path_diaries WHERE id=? AND center_id=?').bind(id,centerId).first<DiaryRow>();
  }
+ private async byOccurrence(scope:DiaryOccurrenceQuery|DiaryScope):Promise<DiaryRow|null> {
+  return this.db.prepare('SELECT * FROM learning_path_diaries WHERE student_id=? AND teaching_context_key=? AND path_key=?')
+   .bind(scope.studentId,scope.teachingContextKey,scope.pathKey.toLowerCase()).first<DiaryRow>();
+ }
+ private exactOccurrence(row:DiaryRow,scope:DiaryOccurrenceQuery|DiaryScope):boolean {
+  return row.center_id===scope.centerId&&row.running_class_id===(scope.runningClassId??null);
+ }
+ private async hydrate(row:DiaryRow):Promise<PathDiary> {
+  const m=await this.db.prepare('SELECT * FROM learning_path_diary_missions WHERE diary_id=? ORDER BY ordinal,id').bind(row.id).all<ChildRow>();
+  return mapped(row,m.results);
+ }
  async get(ctx:RequestContext,id:string,centerId:string):Promise<PathDiary|null> {
   actor(ctx);const r=await this.raw(id,centerId);if(!r)return null;
   await this.auth.authorize(ctx,'READ',scopeOf(r));
-  const m=await this.db.prepare('SELECT * FROM learning_path_diary_missions WHERE diary_id=? ORDER BY ordinal,id').bind(id).all<ChildRow>();
-  return mapped(r,m.results);
+  return this.hydrate(r);
+ }
+ async resolveByOccurrence(ctx:RequestContext,input:DiaryOccurrenceQuery):Promise<DiaryOccurrenceResolution> {
+  actor(ctx);await this.auth.authorize(ctx,'READ',input);
+  const row=await this.byOccurrence(input);
+  if(!row||!this.exactOccurrence(row,input))return {state:'NOT_FOUND',diary:null};
+  const diary=await this.hydrate(row);
+  return {state:row.status==='CLOSED'?'ALREADY_SUBMITTED':'REGISTERED',diary};
  }
 
  /** Read-only lost-ACK reconciliation for the exact original Register command.
@@ -86,7 +107,7 @@ export class PathDiaryService {
   if(!diary)return null;
   if(diary.centerId!==input.centerId||diary.studentId!==input.studentId||
     diary.runningClassId!==(input.runningClassId??null)||
-    diary.teachingContextKey!==input.teachingContextKey||diary.pathKey!==input.pathKey)
+    diary.teachingContextKey!==input.teachingContextKey||diary.pathKey.toLowerCase()!==input.pathKey.toLowerCase())
    throw new PathDiaryError('DIARY_REGISTER_RECEIPT_SCOPE_MISMATCH');
   return diary;
  }
@@ -98,6 +119,55 @@ export class PathDiaryService {
  }
  private async saved(ctx:RequestContext,id:string,centerId:string):Promise<PathDiary> {
   const d=await this.get(ctx,id,centerId);if(!d)throw new PathDiaryError('DIARY_COMMIT_MISSING');return d;
+ }
+ private async savedRegister(ctx:RequestContext,id:string,input:DiaryRegister):Promise<PathDiary> {
+  const diary=await this.saved(ctx,id,input.centerId);
+  if(diary.studentId!==input.studentId||diary.runningClassId!==(input.runningClassId??null)||
+   diary.teachingContextKey!==input.teachingContextKey||diary.pathKey.toLowerCase()!==input.pathKey.toLowerCase())
+   throw new PathDiaryError('DIARY_REGISTER_RECEIPT_SCOPE_MISMATCH');
+  return diary;
+ }
+ /** PAP-2275 · [BE] Path Diary resolve-by-occurrence + safe register reuse.
+  * Reuse does not mutate the Diary row: a guarded receipt and audit event record this command.
+  */
+ private async reuseRegistered(ctx:RequestContext,row:DiaryRow,input:DiaryRegister,key:string):Promise<PathDiary> {
+  if(!this.exactOccurrence(row,input))throw new PathDiaryError('DIARY_NOT_FOUND');
+  if(row.status==='CLOSED')throw new PathDiaryError('DIARY_ALREADY_SUBMITTED');
+  const at=this.clock().toISOString();
+  const event=participationAudit(ctx,'learning.path_diary_reused','learning_path_diary',
+   row.id as CanonicalId,{studentId:row.student_id,teachingContextKey:row.teaching_context_key,
+    pathKey:row.path_key,version:row.version},at);
+  try{
+   await new D1AtomicWriter(this.db).commit([
+    this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) "+
+     "SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM learning_path_diaries WHERE id=? AND center_id=? AND student_id=? "+
+     "AND teaching_context_key=? AND path_key=? AND running_class_id IS ? AND status='REGISTERED' AND version=?)")
+     .bind(createCanonicalId<'command_receipt'>(),'learning.path_diary.register',input.idempotencyKeyHash,
+      input.requestFingerprint,row.id,JSON.stringify({id:row.id}),at,row.id,input.centerId,input.studentId,
+      input.teachingContextKey,input.pathKey.toLowerCase(),input.runningClassId??null,row.version),
+    this.db.prepare('INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) '+
+     'SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1')
+     .bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,
+      event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion),
+   ]);
+  }catch(error){
+   const prior=await replay<{id:string}>(this.db,key,input);
+   if(prior)return this.savedRegister(ctx,prior.id,input);
+   if(/UNIQUE constraint/.test(String(error))){
+    const current=await this.byOccurrence(input);
+    if(!current)throw new PathDiaryError('DIARY_CONCURRENT_CONFLICT');
+    if(!this.exactOccurrence(current,input))throw new PathDiaryError('DIARY_NOT_FOUND');
+    if(current.status==='CLOSED')throw new PathDiaryError('DIARY_ALREADY_SUBMITTED');
+    throw new PathDiaryError('DIARY_CONCURRENT_CONFLICT');
+   }
+   throw error;
+  }
+  const prior=await replay<{id:string}>(this.db,key,input);
+  if(prior)return this.savedRegister(ctx,prior.id,input);
+  const current=await this.byOccurrence(input);
+  if(current&&!this.exactOccurrence(current,input))throw new PathDiaryError('DIARY_NOT_FOUND');
+  if(current?.status==='CLOSED')throw new PathDiaryError('DIARY_ALREADY_SUBMITTED');
+  throw new PathDiaryError('DIARY_CONCURRENT_CONFLICT');
  }
  private async write(ctx:RequestContext,id:string,centerId:string,key:string,input:DiaryCommand,statements:D1PreparedStatement[]):Promise<PathDiary> {
   try{await new D1AtomicWriter(this.db).commit(statements);}
@@ -115,7 +185,9 @@ export class PathDiaryService {
   const by=actor(ctx);validateReplay(input);
   await this.auth.authorize(ctx,'WRITE',input);
   const key='learning.path_diary.register';
-  const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.saved(ctx,prior.id,input.centerId);
+  const prior=await replay<{id:string}>(this.db,key,input);if(prior)return this.savedRegister(ctx,prior.id,input);
+  const existing=await this.byOccurrence(input);
+  if(existing)return this.reuseRegistered(ctx,existing,input,key);
   const id=createCanonicalId<'learning_path_diary'>(),childId=createCanonicalId<'learning_path_diary_mission'>();
   const verifiedMission=input.mission?await this.auth.resolveMission(ctx,input,input.mission):null;
   const item=registerPathDiary({...input,id,...(verifiedMission?{mission:{...verifiedMission,id:childId}}:{})});
@@ -133,7 +205,15 @@ export class PathDiaryService {
     id,{studentId:item.studentId,teachingContextKey:item.teachingContextKey,pathKey:item.pathKey},at)),
    receipt(this.db,key,input,id,{id},at),
   );
-  return this.write(ctx,id,input.centerId,key,input,statements);
+  try{
+   return await this.write(ctx,id,input.centerId,key,input,statements);
+  }catch(error){
+   if(!(error instanceof PathDiaryError)||error.code!=='DIARY_DUPLICATE')throw error;
+   const raced=await this.byOccurrence(input);
+   if(!raced)throw new PathDiaryError('DIARY_CONCURRENT_CONFLICT');
+   if(!this.exactOccurrence(raced,input))throw new PathDiaryError('DIARY_NOT_FOUND');
+   return this.reuseRegistered(ctx,raced,input,key);
+  }
  }
  async saveDraft(ctx:RequestContext,id:string,centerId:string,input:DiaryDraft):Promise<PathDiary> {
   actor(ctx);validateReplay(input);

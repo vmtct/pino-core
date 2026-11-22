@@ -17,7 +17,7 @@ import {commandReplayEvidence} from '../command-replay-evidence';
 import type {TosLearningRequest} from './tos-transport';
 
 type Answer={status:number;body:{data:unknown}};
-type Service=Pick<PathDiaryService,'get'|'register'|'findRegisterReceipt'|'saveDraft'|'append'|'close'>;
+type Service=Pick<PathDiaryService,'get'|'register'|'findRegisterReceipt'|'resolveByOccurrence'|'saveDraft'|'append'|'close'>;
 type LinkService=Pick<PathDiaryMissionLinkService,'list'|'link'>;
 function invalid(message:string):never{
  throw new DomainError({code:ErrorCode.InvalidInput,message,category:'validation',httpStatus:400});
@@ -64,7 +64,7 @@ function knownError(error:PathDiaryError):never {
  const forbidden=/ACTOR_REQUIRED|USER_ACTOR_REQUIRED|TOS_ACTOR_REQUIRED/.test(code);
  const missing=/NOT_FOUND|COMMIT_MISSING|MISSION_NOT_ACTIVE/.test(code);
  const unavailable=/PRIVATE_MEDIA_UNAVAILABLE/.test(code);
- const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_ELIGIBLE|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|EVIDENCE_UNAVAILABLE|EVIDENCE_R2_UNCONFIRMED|EVIDENCE_R2_WRITE_REJECTED|CLOSED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
+ const conflict=/CONFLICT|DUPLICATE|UNMET|NOT_ELIGIBLE|NOT_PROJECTED|NOT_IN_ROSTER|SAVE_ALL|NOT_SAVED|PRIVATE_EVIDENCE_REQUIRED|EVIDENCE_UNAVAILABLE|EVIDENCE_R2_UNCONFIRMED|EVIDENCE_R2_WRITE_REJECTED|CLOSED|ALREADY_SUBMITTED|VERSION|WRONG_PATH|SCOPE_MISMATCH|SNAPSHOT_STALE/.test(code);
  throw new DomainError({
   code:forbidden?ErrorCode.AccessPermissionDenied:missing?ErrorCode.NotFound:unavailable?ErrorCode.Internal:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
   message:code,
@@ -84,10 +84,11 @@ export async function dispatchTosPathDiaryTransport(
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
  const isIndex=path==='learning/path-diaries';
  const isRegisterReceipt=path==='learning/path-diaries/register-receipt';
+ const isResolve=path==='learning/path-diaries/resolve';
  const match=/^learning\/path-diaries\/([0-9a-f-]{36})(?:\/(draft|missions|mission-links|close|evidence)(?:\/([0-9a-f-]{36}))?)?$/.exec(path);
- if(!isIndex&&!isRegisterReceipt&&!match)return null;
+ if(!isIndex&&!isRegisterReceipt&&!isResolve&&!match)return null;
  const method=request.method.toUpperCase();
- if(!((isIndex&&(method==='POST'||method==='GET'))||(isRegisterReceipt&&method==='POST')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
+ if(!((isIndex&&(method==='POST'||method==='GET'))||(isRegisterReceipt&&method==='POST')||(isResolve&&method==='GET')||(match&&method==='GET'&&(!match[2]||match[2]==='evidence'||match[2]==='mission-links'))||
    (match&&method==='POST'&&match[2]&&!match[3])))
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'Unsupported Diary method',category:'validation',httpStatus:405});
  // PAP-1341: Team BFF forwards query params in request.body, whereas direct Core
@@ -113,6 +114,22 @@ export async function dispatchTosPathDiaryTransport(
    };
    const data=await svc.findRegisterReceipt(ctx,input);
    if(!data)throw new PathDiaryError('DIARY_REGISTER_RECEIPT_NOT_FOUND');
+   return {status:200,body:{data}};
+  }
+  if(isResolve&&method==='GET'){
+   const read=(name:string)=>{
+    const query=url.searchParams.get(name);
+    if(query!==null&&body[name]!==undefined&&body[name]!==query)invalid('Conflicting '+name);
+    return query??body[name];
+   };
+   const runningClassId=linkId<'running_class'>(read('runningClassId'),'runningClassId');
+   const studentId=linkId<'student_profile'>(read('studentId'),'studentId');
+   const pathKey=linkId<'path_program'>(read('pathKey'),'pathKey');
+   const localDate=required(read('localDate'),'localDate');
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(localDate)||!Number.isFinite(Date.parse(localDate+'T00:00:00Z'))||
+    new Date(localDate+'T00:00:00Z').toISOString().slice(0,10)!==localDate)invalid('Invalid localDate');
+   const teachingContextKey=runningClassId+':'+localDate;
+   const data=await svc.resolveByOccurrence(ctx,{centerId,runningClassId,studentId,pathKey,teachingContextKey});
    return {status:200,body:{data}};
   }
   if(isIndex&&method==='GET'){
@@ -180,7 +197,7 @@ export async function dispatchTosPathDiaryTransport(
   if(match![2]==='mission-links'){
    const links=testMissionLinkService??new PathDiaryMissionLinkService(env.DB,new TosPathDiaryAuthority(env.DB,access,principal));
    const missionId=linkId<'learning_mission'>(body.missionId,'missionId');
-   const assignmentId=body.assignmentId==null?null:linkId<'student_mission_assignment'>(body.assignmentId,'assignmentId');
+   const assignmentId=linkId<'student_mission_assignment'>(body.assignmentId,'assignmentId');
    const data=await links.link(ctx,diaryId,centerId,{missionId,assignmentId,idempotencyKeyHash:proof.idempotencyKeyHash});
    return {status:201,body:{data}};
   }

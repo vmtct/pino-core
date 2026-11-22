@@ -7,12 +7,14 @@ const center='018dfafb-8840-7a22-a95f-785cc68d4f02';
 const path='018dfafb-8840-7a22-a95f-785cc68d4f03';
 const student='018dfafb-8840-7a22-a95f-785cc68d4f04';
 const mission='018dfafb-8840-7a22-a95f-785cc68d4f07';
+const assignment='018dfafb-8840-7a22-a95f-785cc68d4f09';
 const entry='018dfafb-8840-7a22-a95f-785cc68d4f08';
 const source={status:'REGISTERED',id,studentId:student,teachingContextKey:id+':2026-10-20',pathKey:path,missions:[],version:1};
 function harness() {
  const requests=[];
  const svc={
   get:async(...args)=>{requests.push(['get',...args]);return source;},
+  resolveByOccurrence:async(...args)=>{requests.push(['resolve',...args]);return {state:'NOT_FOUND',diary:null};},
   findRegisterReceipt:async(...args)=>{requests.push(['receipt',...args]);return source;},
   register:async(...args)=>{requests.push(['register',...args]);return source;},
   saveDraft:async(...args)=>{requests.push(['draft',...args]);return source;},
@@ -48,6 +50,19 @@ test('GET resolves Diary scoped to Center; unrelated paths pass through',async()
  assert.equal(await x.run('GET','learning/missions'),null);
 });
 
+test('PAP-2275 resolve-by-occurrence derives the exact class/date context and delegates to Core',async()=>{
+ const x=harness();
+ const route='learning/path-diaries/resolve?centerId='+center+'&runningClassId='+id+'&studentId='+student+
+  '&pathKey='+path+'&localDate=2026-10-20';
+ const result=await x.run('GET',route);
+ assert.equal(result.status,200);assert.deepEqual(result.body.data,{state:'NOT_FOUND',diary:null});
+ assert.equal(x.requests[0][0],'resolve');assert.equal(x.requests[0][2].centerId,center);
+ assert.equal(x.requests[0][2].runningClassId,id);assert.equal(x.requests[0][2].studentId,student);
+ assert.equal(x.requests[0][2].pathKey,path);
+ assert.equal(x.requests[0][2].teachingContextKey,id+':2026-10-20');
+ await assert.rejects(x.run('GET',route.replace('2026-10-20','2026-02-30')),e=>e.httpStatus===400);
+ assert.equal(x.requests.length,1);
+});
 test('PAP-1341 GET accepts canonical BFF-forwarded Center in request body for Diary and Mission links',async()=>{
  const x=harness();
  const read=await x.run('GET','learning/path-diaries/'+id,{centerId:center});
@@ -140,9 +155,9 @@ test('missing private R2 binding is an infrastructure failure, never a successfu
 });
 
 // PAP-1254 / PAP-727: the new source-owned link endpoint is distinct from legacy /missions.
-test('PAP-1254 TOS mission-links POST and GET bind same authenticated Diary and idempotency proof',async()=>{
+test('PAP-1254 TOS mission-links POST and GET bind the verified Assignment to the authenticated Diary',async()=>{
  const calls=[];
- const link={id:entry,diaryId:id,missionId:mission,assignmentId:null};
+ const link={id:entry,diaryId:id,missionId:mission,assignmentId:assignment};
  const links={
   link:async(...args)=>{calls.push(['link',...args]);return link;},
   list:async(...args)=>{calls.push(['list',...args]);return [link];},
@@ -150,7 +165,7 @@ test('PAP-1254 TOS mission-links POST and GET bind same authenticated Diary and 
  const ctx={actor:{actorType:'user',actorId:'staff'},requestId:'req-pap1254'};
  const principal={userId:'staff',staffMemberId:'staff-member'};
  const request={method:'POST',path:'learning/path-diaries/'+id+'/mission-links',idempotencyKey:'link-12345',
-  body:{centerId:center,missionId:mission}};
+  body:{centerId:center,missionId:mission,assignmentId:assignment}};
  const created=await dispatchTosPathDiaryTransport({},ctx,{},principal,request,
   undefined,undefined,undefined,links);
  assert.equal(created.status,201);
@@ -159,6 +174,7 @@ test('PAP-1254 TOS mission-links POST and GET bind same authenticated Diary and 
  assert.equal(calls[0][2],id);
  assert.equal(calls[0][3],center);
  assert.equal(calls[0][4].missionId,mission);
+ assert.equal(calls[0][4].assignmentId,assignment);
  assert.match(calls[0][4].idempotencyKeyHash,/^[0-9a-f]{64}$/);
  const read=await dispatchTosPathDiaryTransport({},ctx,{},principal,
   {method:'GET',path:'learning/path-diaries/'+id+'/mission-links?centerId='+center},
@@ -176,6 +192,9 @@ test('PAP-1254 missing Mission link choice rejects without entering source write
  await assert.rejects(dispatchTosPathDiaryTransport({},ctx,{},principal,
   {method:'POST',path:'learning/path-diaries/'+id+'/mission-links',idempotencyKey:'link-22222',
    body:{centerId:center}},undefined,undefined,undefined,links),e=>e.httpStatus===400);
+ await assert.rejects(dispatchTosPathDiaryTransport({},ctx,{},principal,
+  {method:'POST',path:'learning/path-diaries/'+id+'/mission-links',idempotencyKey:'link-22223',
+   body:{centerId:center,missionId:mission}},undefined,undefined,undefined,links),e=>e.httpStatus===400);
  assert.equal(called,0);
  await assert.rejects(dispatchTosPathDiaryTransport({},ctx,{},principal,
   {method:'POST',path:'learning/path-diaries/'+id+'/missions',idempotencyKey:'link-33333',

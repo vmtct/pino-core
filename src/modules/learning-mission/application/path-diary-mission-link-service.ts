@@ -2,7 +2,6 @@
 import type {RequestContext} from '../../../app/request-context';
 import {createCanonicalId,parseCanonicalId} from '../../../platform/ids/canonical-id';
 import {D1AtomicWriter} from '../../../platform/persistence/atomic-writer';
-import {AuditRepository} from '../../../platform/audit/audit-repository';
 import {participationAudit} from '../../participation/application/participation-support';
 import type {DiaryAccess,DiaryScope} from './path-diary-service';
 import {PathDiaryError} from '../domain/path-diary';
@@ -111,10 +110,11 @@ export class PathDiaryMissionLinkService {
    pathProgramId:occurrence.pathProgramId,localDate:occurrence.localDate,
   },input.missionId);
   if(!guard)throw new PathDiaryError('DIARY_LINK_MISSION_NOT_ELIGIBLE');
+  const explicitAssignment=input.assignmentId!=null;
   let assignmentId:string|null=input.assignmentId??null;
   if(assignmentId){
    const assignment=await this.db.prepare("SELECT id FROM student_mission_assignments WHERE id=? AND status='ASSIGNED' "+
-    "AND center_id=? AND student_profile_id=? AND mission_id=? AND (context_key=? OR context_key='')")
+    "AND center_id=? AND student_profile_id=? AND mission_id=? AND context_key=?")
     .bind(assignmentId,diary.center_id,diary.student_id,input.missionId,diary.teaching_context_key)
     .first<{id:string}>();
    if(!assignment)throw new PathDiaryError('DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH');
@@ -128,14 +128,22 @@ export class PathDiaryMissionLinkService {
   }
   const id=createCanonicalId<'learning_path_diary_mission_link'>();
   const at=this.clock().toISOString();
+  const event=participationAudit(ctx,'learning.path_diary_mission_linked',
+   'learning_path_diary',parseCanonicalId(diary.id),{missionId:input.missionId,assignmentId,linkId:id},at);
+  const insert=explicitAssignment
+   ?this.db.prepare('INSERT INTO learning_path_diary_mission_links(id,diary_id,center_id,student_profile_id,mission_id,assignment_id,linked_at,linked_by_user_id,idempotency_key) '+
+    "SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM student_mission_assignments WHERE id=? AND status='ASSIGNED' "+
+    'AND center_id=? AND student_profile_id=? AND mission_id=? AND context_key=?)')
+     .bind(id,diary.id,diary.center_id,diary.student_id,input.missionId,assignmentId,at,by,input.idempotencyKeyHash,
+      assignmentId,diary.center_id,diary.student_id,input.missionId,diary.teaching_context_key)
+   :this.db.prepare('INSERT INTO learning_path_diary_mission_links(id,diary_id,center_id,student_profile_id,mission_id,assignment_id,linked_at,linked_by_user_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?)')
+     .bind(id,diary.id,diary.center_id,diary.student_id,input.missionId,assignmentId,at,by,input.idempotencyKeyHash);
+  const audit=this.db.prepare('INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) '+
+   'SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1')
+   .bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,
+    event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion);
   try{
-   await new D1AtomicWriter(this.db).commit([
-    guard,
-    this.db.prepare('INSERT INTO learning_path_diary_mission_links(id,diary_id,center_id,student_profile_id,mission_id,assignment_id,linked_at,linked_by_user_id,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?)')
-     .bind(id,diary.id,diary.center_id,diary.student_id,input.missionId,assignmentId,at,by,input.idempotencyKeyHash),
-    new AuditRepository(this.db).prepareAppend(participationAudit(ctx,'learning.path_diary_mission_linked',
-     'learning_path_diary',parseCanonicalId(diary.id),{missionId:input.missionId,assignmentId,linkId:id},at)),
-   ]);
+   await new D1AtomicWriter(this.db).commit([guard,insert,audit]);
   }catch(error){
    // Recheck actual persisted facts after an atomic insert race, never fabricate a receipt.
    const replay=await this.byKey(by,input.idempotencyKeyHash);
@@ -153,6 +161,7 @@ export class PathDiaryMissionLinkService {
    throw error;
   }
   const saved=await this.byMission(diaryId,input.missionId);
+  if(!saved&&explicitAssignment)throw new PathDiaryError('DIARY_LINK_ASSIGNMENT_SCOPE_MISMATCH');
   if(!saved)throw new PathDiaryError('DIARY_LINK_COMMIT_MISSING');
   return project(saved);
  }
