@@ -6,7 +6,7 @@ import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canoni
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { ParentPersonLink, Person, PersonId, StaffPersonLink, StudentPersonLink } from "../domain/person";
 import { identityAudit, identityNotFound } from "./identity-support";
-import { normalizePersonMobile, prepareExplicitPersonRoleLink, preparePersonBootstrap } from "./person-actor-bootstrap";
+import { prepareExplicitPersonRoleLink, preparePersonBootstrap } from "./person-actor-bootstrap";
 
 interface PersonRow { id: string; full_name: string | null; gender: Person["gender"]; birth_year: number | null; birth_month: number | null; birth_day: number | null; birth_precision: Person["birthPrecision"]; mobile: string | null; created_at: string; updated_at: string; version: number }
 interface StudentLinkRow { student_profile_id: string; person_id: string; link_source: StudentPersonLink["linkSource"]; created_at: string }

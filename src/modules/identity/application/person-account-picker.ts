@@ -60,7 +60,6 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
   const enabled = (role: PersonAccountRole) => Number(input.readableRoles.has(role));
   const now = input.now ?? new Date();
   const localDate = hoChiMinhDate(now);
-  const instant = now.toISOString();
   const { results } = await db.prepare(`
     WITH scope AS (
       SELECT id, ? AS instant, ? AS local_date FROM centers WHERE id = ? AND status = 'active'

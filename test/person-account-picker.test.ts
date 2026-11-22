@@ -26,7 +26,7 @@ function row(overrides: Record<string, unknown> = {}) {
 function database(results: unknown[]) {
   let sql = "";
   let bound: unknown[] = [];
-  const all = vi.fn(async () => ({ results }));
+  const all = vi.fn(() => Promise.resolve({ results }));
   const db = {
     prepare: vi.fn((statement: string) => {
       sql = statement;
