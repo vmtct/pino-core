@@ -32,7 +32,7 @@ export async function dispatchTosPlsWishCandidate(deps:Dependencies,context:Requ
  const eventId=id<"pinoria_wish_debit">(body.eventId);
  await deps.access.authorizeSurface(principal,"TOS",{targetStaffMemberId:principal.staffMemberId},proof);
  await deps.access.authorize(principal,"pinoria.wish.view",{centerId});
- const learner=await deps.db.prepare("SELECT s.id FROM student_profiles s JOIN student_center_affiliations c ON c.student_profile_id=s.id JOIN centers ce ON ce.id=c.center_id AND ce.status='active' WHERE s.id=? AND s.status='ACTIVE' AND c.center_id=?").bind(learnerId,centerId).first();
+ const learner=await deps.db.prepare("SELECT s.id FROM student_profile_identity_view s JOIN student_center_affiliations c ON c.student_profile_id=s.id JOIN centers ce ON ce.id=c.center_id AND ce.status='active' WHERE s.id=? AND s.status='ACTIVE' AND c.center_id=?").bind(learnerId,centerId).first();
  if(!learner)return absent();
  const result=await deps.reveal.forCommittedEvent({centerId,learnerId,eventId});if(!result)return absent();
  return {status:200,body:{data:result}};

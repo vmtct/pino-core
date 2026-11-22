@@ -3,6 +3,7 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { identityAudit } from "./identity-support";
 import { normalizeParentContact } from "../domain/parent-user";
+import type { PersonDemographics, PersonGender, PersonBirthPrecision } from "../domain/person";
 
 export function normalizePersonMobile(value: string | null | undefined): string | null {
   if (value === null || value === undefined || value.trim() === "") return null;
@@ -13,6 +14,15 @@ export type PersonActorLink =
   | { kind: "STUDENT"; actorId: CanonicalId<"student_profile"> }
   | { kind: "PARENT"; actorId: CanonicalId<"parent_user"> }
   | { kind: "STAFF"; actorId: CanonicalId<"staff_member"> };
+
+export interface PersonBootstrapDemographics {
+  fullName?: string | null;
+  gender?: PersonGender | null;
+  birthYear?: number | null;
+  birthMonth?: number | null;
+  birthDay?: number | null;
+  birthPrecision?: PersonBirthPrecision;
+}
 
 export interface PersonBootstrapPlan {
   personId: CanonicalId<"person">;
@@ -31,11 +41,23 @@ export function preparePersonBootstrap(
   actor: PersonActorLink,
   at: string,
   normalizedMobile: string | null = null,
+  demographics: PersonBootstrapDemographics = {},
 ): PersonBootstrapPlan {
   const personId = createCanonicalId<"person">();
-  const insertPerson = normalizedMobile === null
-    ? db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId, at, at)
-    : db.prepare("INSERT INTO persons(id,mobile,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(personId, normalizedMobile, at, at);
+  const canonical: PersonDemographics = {
+    fullName: demographics.fullName ?? null,
+    gender: demographics.gender ?? null,
+    birthYear: demographics.birthYear ?? null,
+    birthMonth: demographics.birthMonth ?? null,
+    birthDay: demographics.birthDay ?? null,
+    birthPrecision: demographics.birthPrecision ?? "UNKNOWN",
+  };
+  const insertPerson = db.prepare(
+    "INSERT INTO persons(id,full_name,gender,birth_year,birth_month,birth_day,birth_precision,mobile,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,?,?,1)",
+  ).bind(
+    personId, canonical.fullName, canonical.gender, canonical.birthYear, canonical.birthMonth,
+    canonical.birthDay, canonical.birthPrecision, normalizedMobile, at, at,
+  );
   return {
     personId,
     statements: [

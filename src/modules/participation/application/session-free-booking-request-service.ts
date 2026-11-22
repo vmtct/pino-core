@@ -140,7 +140,7 @@ export class SessionFreeBookingRequestService{
    if(sourceOccurrence.status!=="PROJECTED")error("Swap source classroom day is not available",409);
   }
   const student=await this.db.prepare(
-   "SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'",
+   "SELECT id FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'",
   ).bind(input.studentProfileId).first();
   if(!student)error("An ACTIVE Student Profile is required");
 

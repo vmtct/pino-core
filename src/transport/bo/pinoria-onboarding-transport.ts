@@ -60,7 +60,7 @@ async function requireRecipientCenter(
   centerId:CanonicalId<"center">,
 ):Promise<void>{
   const row=kind==="students"
-    ?await db.prepare(`SELECT 1 ok FROM student_profiles s
+    ?await db.prepare(`SELECT 1 ok FROM student_profile_identity_view s
       WHERE s.id=? AND s.status='ACTIVE' AND (
         EXISTS(SELECT 1 FROM student_visits v WHERE v.student_profile_id=s.id AND v.center_id=?)
         OR EXISTS(

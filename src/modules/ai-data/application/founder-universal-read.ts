@@ -15,7 +15,7 @@ const specs = {
     order: "operational_name",
   },
   students: {
-    table: "student_profiles", columns: { id: "id", displayName: "display_name", status: "status", updatedAt: "updated_at" },
+    table: "student_profile_identity_view", columns: { id: "id", displayName: "display_name", status: "status", updatedAt: "updated_at" },
     order: "display_name",
   },
   subscriptions: {

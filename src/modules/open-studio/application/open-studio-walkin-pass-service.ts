@@ -49,7 +49,7 @@ export class OpenStudioWalkinPassService {
   // Never log raw, normalized or hashed contact values.
   const rows=(await this.db.prepare(
    "SELECT p.id parent_id,p.display_name,c.id contact_id,c.normalized_value "+
-   "FROM parent_contact_identifiers c JOIN parent_users p ON p.id=c.parent_user_id "+
+   "FROM parent_contact_identifiers c JOIN parent_user_identity_view p ON p.id=c.parent_user_id "+
    "WHERE c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL "+
    "AND c.verified_at IS NOT NULL AND c.verified_at<=? AND p.status='ACTIVE' LIMIT 2"
   ).bind(input.identifierType,normalized,now).all<{
@@ -111,7 +111,7 @@ export class OpenStudioWalkinPassService {
    return previous;
   }
   const valid=await this.db.prepare(
-   "SELECT c.id FROM parent_contact_identifiers c JOIN parent_users p ON p.id=c.parent_user_id "+
+   "SELECT c.id FROM parent_contact_identifiers c JOIN parent_user_identity_view p ON p.id=c.parent_user_id "+
    "WHERE c.id=? AND c.parent_user_id=? AND p.status='ACTIVE' AND c.verified_at IS NOT NULL "+
    "AND c.verified_at<=? AND c.retired_at IS NULL")
    .bind(input.contactIdentifierId,input.parentId,now).first<{id:string}>();
@@ -142,7 +142,7 @@ export class OpenStudioWalkinPassService {
   const row=await this.db.prepare(
    "SELECT p.id FROM open_studio_parent_center_proofs p "+
    "JOIN parent_contact_identifiers c ON c.id=p.verified_contact_id "+
-   "JOIN parent_users u ON u.id=p.parent_user_id "+
+   "JOIN parent_user_identity_view u ON u.id=p.parent_user_id "+
    "WHERE p.parent_user_id=? AND p.center_id=? AND p.revoked_at IS NULL "+
    "AND p.verified_at<=? AND u.status='ACTIVE' AND c.parent_user_id=p.parent_user_id "+
    "AND c.verified_at IS NOT NULL AND c.verified_at<=? AND c.retired_at IS NULL LIMIT 1")
@@ -196,7 +196,7 @@ export class OpenStudioWalkinPassService {
  async linkedStudents(input:{parentId:string;centerId:string},now=new Date().toISOString()):Promise<WalkinStudent[]> {
   return (await this.db.prepare(
    "SELECT DISTINCT s.id,s.display_name name FROM guardian_relationships gr "+
-   "JOIN student_profiles s ON s.id=gr.student_id AND s.status='ACTIVE' "+
+   "JOIN student_profile_identity_view s ON s.id=gr.student_id AND s.status='ACTIVE' "+
    "WHERE gr.parent_user_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? "+
    "AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?) "+
    "AND (EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.id AND a.center_id=?) "+
@@ -210,7 +210,7 @@ export class OpenStudioWalkinPassService {
  }
  async assign(input:{parentId:string;centerId:string;path:WalkinPath;actorId:string},now=new Date().toISOString()) {
   if(!PATHS.has(input.path))fail("A Path (AC/LPP/LPA/PH) is required",400);
-  const eligible=await this.db.prepare("SELECT id FROM parent_users WHERE id=? AND status='ACTIVE'")
+  const eligible=await this.db.prepare("SELECT id FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'")
     .bind(input.parentId).first<{id:string}>();
   if(!eligible)fail("Parent is unavailable",404);
   const students=await this.linkedStudents(input,now);
@@ -259,7 +259,7 @@ export class OpenStudioWalkinPassService {
   const students=pass.status==="ASSIGNED"&&pass.parent_user_id
     ?await this.linkedStudents({parentId:pass.parent_user_id,centerId:input.centerId},now):[];
   const parent=pass.parent_user_id
-    ?await this.db.prepare("SELECT display_name FROM parent_users WHERE id=?").bind(pass.parent_user_id).first<{display_name:string|null}>():null;
+    ?await this.db.prepare("SELECT display_name FROM parent_user_identity_view WHERE id=?").bind(pass.parent_user_id).first<{display_name:string|null}>():null;
   return {pass,parentName:parent?.display_name??null,students};
  }
  async consume(input:{code:string;centerId:string;actorId:string;staffMemberId:string;shiftId?:string|null;confirmedHolder:boolean;studentId?:string|null;manualChildName?:string|null;evidenceReceiptId?:string|null},now=new Date().toISOString()) {

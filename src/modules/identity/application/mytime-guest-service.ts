@@ -16,11 +16,11 @@ export const GUEST_ACTIONS={VIEW:"identity.mytime_guest.view",CREATE:"identity.m
 type Action=keyof typeof GUEST_ACTIONS;
 type WriteAction=Exclude<Action,"VIEW">;
 type Access=Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize"|"getAuthorizedBoFeatureCenterScope"|"getAuthorizedCenterScope"|"hasFounderCenterAuthority">;
-type Row={category:GuestCategory;guardian_parent_user_id:string|null;guardian_relationship:GuestGuardian["relationship"]|null;id:string;person_id:string;person_mobile:string|null;person_version:number;center_id:string;center_name:string;name:string|null;gender:GuestGender|null;phone:string|null;birth_date:string|null;email:string|null;note:string|null;version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
+type Row={category:GuestCategory;guardian_parent_user_id:string|null;guardian_relationship:GuestGuardian["relationship"]|null;id:string;person_id:string;person_mobile:string|null;person_version:number;center_id:string;center_name:string;name:string|null;gender:GuestGender|null;phone:string|null;birth_date:string|null;birth_year:number|null;birth_month:number|null;birth_day:number|null;birth_precision:"UNKNOWN"|"YEAR_ONLY"|"YEAR_MONTH"|"FULL_DATE";email:string|null;note:string|null;version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
 type Receipt={fingerprint:string;guest_id:string;committed_version:number};
 export type GuestProjection=GuestFields&{category:GuestCategory;guardian?:{parentUserId:string;relationship:GuestGuardian["relationship"];displayName:string|null;maskedPhone:string;phoneVerified:boolean}|null;id:string;personId:string;centerId:string;centerName:string;version:number;createdAt:string;updatedAt:string;createdBy:string|null;updatedBy:string|null};
 export type GuestWriteResult={guest:GuestProjection;committedVersion:number;replayed:boolean};
-const SELECT="SELECT g.*,p.mobile AS person_mobile,p.version AS person_version,c.display_name AS center_name FROM mytime_guest_profiles g JOIN persons p ON p.id=g.person_id JOIN centers c ON c.id=g.center_id AND c.status='active'";
+const SELECT="SELECT g.*,p.mobile AS person_mobile,p.version AS person_version,c.display_name AS center_name FROM mytime_guest_identity_view g JOIN persons p ON p.id=g.person_id JOIN centers c ON c.id=g.center_id AND c.status='active'";
 const ACTIVE="SELECT 1 FROM centers WHERE id=? AND status='active'";
 
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
@@ -64,12 +64,12 @@ export class MyTimeGuestService {
   // Same active affiliation OR current Student/placement rule as Parent Directory.
   // One scoped SELECT for the live contact; never serialize the raw value.
   const at=this.clock().toISOString(),localDate=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(at));
-  const row=await this.db.prepare(`SELECT p.display_name,i.normalized_value,i.verified_at FROM parent_users p
+  const row=await this.db.prepare(`SELECT p.display_name,i.normalized_value,i.verified_at FROM parent_user_identity_view p
    JOIN centers c ON c.id=? AND c.status='active'
    JOIN parent_contact_identifiers i ON i.parent_user_id=p.id AND i.identifier_type='PHONE' AND i.retired_at IS NULL
    WHERE p.id=? AND p.status='ACTIVE'
    AND (EXISTS(SELECT 1 FROM parent_center_affiliations pa WHERE pa.parent_user_id=p.id AND pa.center_id=c.id AND pa.status='ACTIVE')
-   OR EXISTS(SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+   OR EXISTS(SELECT 1 FROM guardian_relationships gr JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
     WHERE gr.parent_user_id=p.id AND gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)
     AND (EXISTS(SELECT 1 FROM student_center_affiliations sa WHERE sa.student_profile_id=sp.id AND sa.center_id=c.id)
     OR EXISTS(SELECT 1 FROM subscriptions su JOIN enrollments en ON en.subscription_id=su.id JOIN running_classes rc ON rc.id=en.running_class_id
@@ -104,7 +104,7 @@ export class MyTimeGuestService {
  async history(ctx:RequestContext,p:AccessPrincipal,center:string,guest:string){
   id(guest);await this.auth(ctx,p,"VIEW",center);await this.row(center,guest);
   await this.access.authorize(p,"access.audit.view",{centerId:parseCanonicalId<"center">(center)});
-  const rows=(await this.db.prepare("SELECT a.id,a.occurred_at,a.action,a.actor_id,a.actor_type FROM audit_events a JOIN mytime_guest_profiles g ON g.id=a.subject_id WHERE a.subject_type='mytime_guest' AND g.id=? AND g.center_id=? AND a.outcome='succeeded' AND a.action IN ('identity.mytime_guest_created','identity.mytime_guest_updated') ORDER BY a.occurred_at DESC,a.id DESC LIMIT 100").bind(guest,center).all<{id:string;occurred_at:string;action:string;actor_id:string|null;actor_type:string}>()).results;
+  const rows=(await this.db.prepare("SELECT a.id,a.occurred_at,a.action,a.actor_id,a.actor_type FROM audit_events a JOIN mytime_guest_identity_view g ON g.id=a.subject_id WHERE a.subject_type='mytime_guest' AND g.id=? AND g.center_id=? AND a.outcome='succeeded' AND a.action IN ('identity.mytime_guest_created','identity.mytime_guest_updated') ORDER BY a.occurred_at DESC,a.id DESC LIMIT 100").bind(guest,center).all<{id:string;occurred_at:string;action:string;actor_id:string|null;actor_type:string}>()).results;
   const names=await this.actorNames([...new Set(rows.flatMap(row=>row.actor_id?[row.actor_id]:[]))]);
   await this.auth(ctx,p,"VIEW",center);await this.row(center,guest);
   await this.access.authorize(p,"access.audit.view",{centerId:parseCanonicalId<"center">(center)});
@@ -117,21 +117,21 @@ export class MyTimeGuestService {
   return {guest:(await this.projection(ctx,p,center,action,[await this.row(center,receipt.guest_id)],true))[0]!,committedVersion:receipt.committed_version,replayed:true};
  }
  private receipt(p:AccessPrincipal,center:string,action:WriteAction,k:string,f:string,guest:string,version:number,event:string){
-  return this.db.prepare("INSERT INTO mytime_guest_receipts(actor_id,center_id,action,key_hash,fingerprint,guest_id,committed_version) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mytime_guest_profiles WHERE id=? AND center_id=? AND last_audit_event_id=?)").bind(p.userId,center,action,k,f,guest,version,guest,center,event);
+  return this.db.prepare("INSERT INTO mytime_guest_receipts(actor_id,center_id,action,key_hash,fingerprint,guest_id,committed_version) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mytime_guest_identity_view WHERE id=? AND center_id=? AND last_audit_event_id=?)").bind(p.userId,center,action,k,f,guest,version,guest,center,event);
  }
  async create(ctx:RequestContext,p:AccessPrincipal,input:{centerId:string;idempotencyKey:string;fields:unknown}):Promise<GuestWriteResult>{
   const center=id(input.centerId),at=this.clock().toISOString(),patch=normalizeGuestIntakePatch(input.fields,at.slice(0,10));
   const k=await hash(key(input.idempotencyKey)),f=await hash(guestIntakeRequestFingerprint(center,"create",null,null,patch));
   await this.auth(ctx,p,"CREATE",center);const old=await this.replay(ctx,p,center,"CREATE",k,f);if(old)return old;
-  const fields=normalizeGuestIntake({...emptyGuest,...patch},at.slice(0,10));if(fields.guardian)await this.guardianContact(p,center,fields.guardian.parentUserId);
+  const fields=normalizeGuestIntake({...emptyGuest,...patch},at.slice(0,10));const birth=fields.birthDate?{birthYear:Number(fields.birthDate.slice(0,4)),birthMonth:Number(fields.birthDate.slice(5,7)),birthDay:Number(fields.birthDate.slice(8,10)),birthPrecision:"FULL_DATE" as const}:{birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN" as const};if(fields.guardian)await this.guardianContact(p,center,fields.guardian.parentUserId);
   const person=createCanonicalId<"person">(),guest=createCanonicalId<"mytime_guest">(),audit=new AuditRepository(this.db);
   const personEvent=createAuditEvent(ctx,"identity.person_created","person",person,{sourceType:"MYTIME_GUEST",sourceId:guest},undefined,at);
   const event=createAuditEvent(ctx,"identity.mytime_guest_created","mytime_guest",guest,{centerId:center,personId:person,version:1,changedFields:Object.keys(patch)},undefined,at);
   await this.auth(ctx,p,"CREATE",center);
   if(fields.guardian)await this.parentAuth(p,center);
   try{await new D1AtomicWriter(this.db).commit([
-   this.db.prepare("INSERT INTO persons(id,mobile,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(person,fields.phone,at,at),
-   this.db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,gender,phone,birth_date,email,note,category,guardian_parent_user_id,guardian_relationship,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,(SELECT id FROM centers WHERE id=? AND status='active'),?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(guest,person,center,fields.name,fields.gender,fields.phone,fields.birthDate,fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,at,p.userId,event.id),
+   this.db.prepare("INSERT INTO persons(id,full_name,gender,birth_year,birth_month,birth_day,birth_precision,mobile,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,?,?,?,1)").bind(person,fields.name,fields.gender,birth.birthYear,birth.birthMonth,birth.birthDay,birth.birthPrecision,fields.phone,at,at),
+   this.db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,email,note,category,guardian_parent_user_id,guardian_relationship,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,(SELECT id FROM centers WHERE id=? AND status='active'),?,?,?,?,?,?,?,?,?,?)").bind(guest,person,center,fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,at,p.userId,event.id),
    audit.prepareAppend(personEvent),
    audit.prepareAppend(event),
    this.receipt(p,center,"CREATE",k,f,guest,1,event.id),
@@ -152,20 +152,34 @@ export class MyTimeGuestService {
   if(fields.guardian)await this.guardianContact(p,center,fields.guardian.parentUserId);
   const keys=Object.keys(patch);
   if(previousGuardian&&!fields.guardian&&!keys.includes("guardian"))keys.push("guardian");
+  const nextName=Object.hasOwn(patch,"name")?fields.name:current.name;
+  const nextGender=Object.hasOwn(patch,"gender")?fields.gender:current.gender;
+  let nextBirthYear=current.birth_year,nextBirthMonth=current.birth_month,nextBirthDay=current.birth_day;
+  let nextBirthPrecision=current.birth_precision;
+  if(Object.hasOwn(patch,"birthDate")){
+   if(fields.birthDate){nextBirthYear=Number(fields.birthDate.slice(0,4));nextBirthMonth=Number(fields.birthDate.slice(5,7));nextBirthDay=Number(fields.birthDate.slice(8,10));nextBirthPrecision="FULL_DATE";}
+   else{nextBirthYear=null;nextBirthMonth=null;nextBirthDay=null;nextBirthPrecision="UNKNOWN";}
+  }
   const mobileChanged=fields.phone!==current.person_mobile;
-  const personMobileEvent=mobileChanged?createAuditEvent(ctx,"identity.person_mobile_updated","person",parseCanonicalId<"person">(current.person_id),{sourceType:"MYTIME_GUEST",sourceId:guest,changedFields:["mobile"]},undefined,at):null;
+  const nameChanged=nextName!==current.name;
+  const genderChanged=nextGender!==current.gender;
+  const birthChanged=nextBirthYear!==current.birth_year||nextBirthMonth!==current.birth_month||nextBirthDay!==current.birth_day||nextBirthPrecision!==current.birth_precision;
+  const personChanged=mobileChanged||nameChanged||genderChanged||birthChanged;
+  const personChangedFields=[...(nameChanged?["fullName"]:[]),...(genderChanged?["gender"]:[]),...(birthChanged?["birthDate"]:[]),...(mobileChanged?["mobile"]:[])];
+  const mobileOnly=mobileChanged&&!nameChanged&&!genderChanged&&!birthChanged;
+  const personEvent=personChanged?createAuditEvent(ctx,mobileOnly?"identity.person_mobile_updated":"identity.person_demographics_updated","person",parseCanonicalId<"person">(current.person_id),{sourceType:"MYTIME_GUEST",sourceId:guest,changedFields:personChangedFields},undefined,at):null;
   const event=createAuditEvent(ctx,"identity.mytime_guest_updated","mytime_guest",parseCanonicalId(guest),{centerId:center,fromVersion:v,toVersion:v+1,changedFields:keys},undefined,at);
-  const personVersionAfter=current.person_version+(mobileChanged?1:0);
+  const personVersionAfter=current.person_version+(personChanged?1:0);
   await this.auth(ctx,p,"EDIT",center);
   if(previousGuardian||fields.guardian)await this.parentAuth(p,center);
   try{await new D1AtomicWriter(this.db).commit([
-   ...(personMobileEvent?[
-    this.db.prepare("UPDATE persons SET mobile=?,updated_at=?,version=version+1 WHERE id=? AND version=?").bind(fields.phone,at,current.person_id,current.person_version),
-    this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM persons WHERE id=? AND mobile IS ? AND version=?)").bind(personMobileEvent.id,personMobileEvent.occurredAt,personMobileEvent.requestId,personMobileEvent.actorType,personMobileEvent.actorId,personMobileEvent.action,personMobileEvent.subjectType,personMobileEvent.subjectId,personMobileEvent.outcome,personMobileEvent.environment,JSON.stringify(personMobileEvent.payload),personMobileEvent.schemaVersion,current.person_id,fields.phone,personVersionAfter),
+   ...(personEvent?[
+    this.db.prepare("UPDATE persons SET full_name=?,gender=?,birth_year=?,birth_month=?,birth_day=?,birth_precision=?,mobile=?,updated_at=?,version=version+1 WHERE id=? AND version=?").bind(nextName,nextGender,nextBirthYear,nextBirthMonth,nextBirthDay,nextBirthPrecision,fields.phone,at,current.person_id,current.person_version),
+    this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM persons WHERE id=? AND full_name IS ? AND gender IS ? AND birth_year IS ? AND birth_month IS ? AND birth_day IS ? AND birth_precision=? AND mobile IS ? AND version=?)").bind(personEvent.id,personEvent.occurredAt,personEvent.requestId,personEvent.actorType,personEvent.actorId,personEvent.action,personEvent.subjectType,personEvent.subjectId,personEvent.outcome,personEvent.environment,JSON.stringify(personEvent.payload),personEvent.schemaVersion,current.person_id,nextName,nextGender,nextBirthYear,nextBirthMonth,nextBirthDay,nextBirthPrecision,fields.phone,personVersionAfter),
    ]:[]),
-   this.db.prepare("UPDATE mytime_guest_profiles SET name=?,gender=?,phone=?,birth_date=?,email=?,note=?,category=?,guardian_parent_user_id=?,guardian_relationship=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND version=? AND EXISTS("+ACTIVE+") AND EXISTS(SELECT 1 FROM persons WHERE id=? AND mobile IS ? AND version=?)").bind(fields.name,fields.gender,fields.phone,fields.birthDate,fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,event.id,guest,center,v,center,current.person_id,fields.phone,personVersionAfter),
+   this.db.prepare("UPDATE mytime_guest_profiles SET email=?,note=?,category=?,guardian_parent_user_id=?,guardian_relationship=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND version=? AND EXISTS("+ACTIVE+") AND EXISTS(SELECT 1 FROM persons WHERE id=? AND version=?)").bind(fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,event.id,guest,center,v,center,current.person_id,personVersionAfter),
    // Conditional Guest audit and receipt follow both the Person CAS and this Guest CAS.
-   this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mytime_guest_profiles WHERE id=? AND center_id=? AND last_audit_event_id=?)").bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,guest,center,event.id),
+   this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mytime_guest_identity_view WHERE id=? AND center_id=? AND last_audit_event_id=?)").bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,guest,center,event.id),
    this.receipt(p,center,"EDIT",k,f,guest,v+1,event.id),
   ]);}catch(error){const raced=await this.replay(ctx,p,center,"EDIT",k,f);if(raced)return raced;if(error instanceof Error&&(error.message.includes("persons.mobile")||error.message.includes("idx_persons_mobile_unique")))mobileConflict();if(error instanceof Error&&(error.message.includes("GUEST_INTAKE_INVALID")||error.message.includes("GUEST_PERSON_MOBILE_REQUIRED")))conflict();throw error;}
   const committed=await this.replay(ctx,p,center,"EDIT",k,f);if(!committed){await this.row(center,guest);conflict();}return {...committed,replayed:false};

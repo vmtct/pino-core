@@ -4,6 +4,7 @@ import { DomainError } from "../platform/errors/domain-error";
 import { ErrorCode } from "../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../platform/ids/canonical-id";
 import { identityAudit, identityNotFound } from "../modules/identity/application/identity-support";
+import { normalizePersonMobile } from "../modules/identity/application/person-actor-bootstrap";
 
 export type StaffPinoriaIdentityChoice =
   | { mode: "CREATE_STAFF_ONLY_PERSON" }
@@ -25,6 +26,7 @@ export async function prepareStaffPinoriaIdentity(
   staffMemberId: CanonicalId<"staff_member">,
   choice: StaffPinoriaIdentityChoice,
   at: string,
+  staffProfile?: { fullName: string; mobile: string | null },
 ): Promise<PreparedStaffPinoriaIdentity> {
   const statements: D1PreparedStatement[] = [];
   const currentStaffLink = await db.prepare(
@@ -33,7 +35,7 @@ export async function prepareStaffPinoriaIdentity(
 
   let personId: CanonicalId<"person">;
   if (choice.mode === "LINK_EXISTING_STUDENT") {
-    const studentExists = await db.prepare("SELECT 1 ok FROM student_profiles WHERE id=?")
+    const studentExists = await db.prepare("SELECT 1 ok FROM student_profile_identity_view WHERE id=?")
       .bind(choice.studentProfileId).first<{ ok: number }>();
     if (!studentExists) identityNotFound("Student Profile");
     const currentStudentLink = await db.prepare(
@@ -86,10 +88,14 @@ export async function prepareStaffPinoriaIdentity(
   } else if (currentStaffLink) {
     personId = parseCanonicalId<"person">(currentStaffLink.person_id);
   } else {
+    const staffRow = await db.prepare("SELECT display_label FROM workforce_staff_members WHERE id=?")
+      .bind(staffMemberId).first<{ display_label: string }>();
+    const fullName = staffProfile?.fullName.trim() || staffRow?.display_label;
+    if (!fullName) identityNotFound("Staff Member");
     personId = createCanonicalId<"person">();
     statements.push(
-      db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)")
-        .bind(personId, at, at),
+      db.prepare("INSERT INTO persons(id,full_name,mobile,created_at,updated_at,version) VALUES(?,?,?,?,?,1)")
+        .bind(personId, fullName, normalizePersonMobile(staffProfile?.mobile ?? null), at, at),
       db.prepare(
         "INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)",
       ).bind(staffMemberId, personId, at),

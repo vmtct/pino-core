@@ -22,7 +22,7 @@ export class ParentDetailReadService {
   }): Promise<ParentDetailRead | null> {
     const {parentId, centerIds, auditAuthorized} = input;
     if (centerIds !== null && centerIds.length === 0) return null;
-    const active = await this.db.prepare("SELECT id FROM parent_users WHERE id=? AND status='ACTIVE'")
+    const active = await this.db.prepare("SELECT id FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'")
       .bind(parentId).first<{id:string}>();
     if (!active) return null;
     const now = input.now ?? new Date().toISOString();
@@ -33,7 +33,7 @@ export class ParentDetailReadService {
     const binds = centerIds === null ? [] : [...centerIds,date,date,...centerIds];
     const linkRows=(await this.db.prepare(
       "SELECT gr.id link_id, s.id student_id,s.display_name student_name,gr.relationship_type,gr.created_at " +
-      "FROM guardian_relationships gr JOIN student_profiles s ON s.id=gr.student_id AND s.status='ACTIVE' " +
+      "FROM guardian_relationships gr JOIN student_profile_identity_view s ON s.id=gr.student_id AND s.status='ACTIVE' " +
       "WHERE gr.parent_user_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)" +
       scoped + " ORDER BY lower(s.display_name),s.id LIMIT 101"
     ).bind(parentId,now,now,...binds).all<{link_id:string;student_id:string;student_name:string;relationship_type:string;created_at:string}>()).results;

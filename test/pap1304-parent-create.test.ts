@@ -37,11 +37,11 @@ describe("PAP-1304 — BO standalone Parent Create", () => {
     const result = await parentService.createStandalone(context(), input);
     expect(result).toMatchObject({ version: 1, directoryVisibility: "CENTER_VISIBLE" });
     expect(result.createdContactIdentifierIds).toHaveLength(1);
-    expect(await db.prepare("SELECT display_name,status,version FROM parent_users WHERE id=?").bind(result.parentUserId).first())
+    expect(await db.prepare("SELECT display_name,status,version FROM parent_user_identity_view WHERE id=?").bind(result.parentUserId).first())
       .toMatchObject({ display_name: input.displayName, status: "ACTIVE", version: 1 });
     const personLink=await db.prepare("SELECT person_id,link_source FROM person_parent_user_links WHERE parent_user_id=?").bind(result.parentUserId).first<{person_id:string;link_source:string}>();
     expect(personLink).toMatchObject({link_source:"PARENT_PINORIA_PROVISIONING"});
-    expect(await db.prepare("SELECT count(*) count FROM persons WHERE id=?").bind(personLink!.person_id).first()).toMatchObject({count:1});
+    expect(await db.prepare("SELECT full_name FROM persons WHERE id=?").bind(personLink!.person_id).first()).toMatchObject({full_name:input.displayName});
     expect(await db.prepare("SELECT normalized_value,is_primary,verified_at FROM parent_contact_identifiers WHERE id=?")
       .bind(result.createdContactIdentifierIds[0]).first()).toMatchObject({
         normalized_value: "pap1304-01@example.invalid", is_primary: 1, verified_at: null,

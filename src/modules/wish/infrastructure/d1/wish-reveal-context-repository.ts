@@ -19,7 +19,7 @@ export class WishRevealContextRepository{
     const row=await this.db.prepare(`
       SELECT v.student_profile_id,s.display_name,c.id character_id,c.config_json
       FROM student_visits v
-      JOIN student_profiles s ON s.id=v.student_profile_id AND s.status='ACTIVE'
+      JOIN student_profile_identity_view s ON s.id=v.student_profile_id AND s.status='ACTIVE'
       JOIN pinoria_characters c ON c.student_profile_id=v.student_profile_id
       WHERE v.id=? AND v.student_profile_id=? AND v.center_id=? AND v.checked_out_at IS NULL
     `).bind(input.visitId,input.studentProfileId,input.centerId).first<RevealContextRow>();

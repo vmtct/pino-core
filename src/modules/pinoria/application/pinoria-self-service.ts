@@ -92,7 +92,7 @@ export class PinoriaSelfService {
       "AND a.status='active' AND r.status='active' AND c.status='active'",
       "AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?))",
       "OR EXISTS (SELECT 1 FROM person_student_profile_links l",
-      "JOIN student_profiles s ON s.id=l.student_profile_id",
+      "JOIN student_profile_identity_view s ON s.id=l.student_profile_id",
       "JOIN student_center_affiliations a ON a.student_profile_id=s.id",
       "JOIN centers c ON c.id=a.center_id",
       "WHERE l.person_id=pinoria_selfs.person_id AND s.status='ACTIVE'",

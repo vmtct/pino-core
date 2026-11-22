@@ -115,7 +115,7 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
       throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid roster search offset",category:"validation",httpStatus:400});
     const pageSize=50;
     const rows=(await db.prepare(
-      "SELECT s.id,s.display_name,s.status,s.gender,c.display_name AS home_center_name FROM student_profiles s "+
+      "SELECT s.id,s.display_name,s.status,s.gender,c.display_name AS home_center_name FROM student_profile_identity_view s "+
       "LEFT JOIN student_center_affiliations a ON a.student_profile_id=s.id LEFT JOIN centers c ON c.id=a.center_id "+
       "WHERE instr(lower(s.display_name),lower(?))>0 ORDER BY s.display_name COLLATE NOCASE,s.id LIMIT ? OFFSET ?",
     ).bind(query,pageSize+1,offset).all<{id:string;display_name:string;status:string;gender:"MALE"|"FEMALE"|null;home_center_name:string|null}>()).results;

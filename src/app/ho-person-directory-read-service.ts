@@ -31,12 +31,12 @@ const SELECT=`SELECT p.id,p.created_at,p.updated_at,p.version,
  (SELECT a.actor_id FROM audit_events a WHERE a.subject_type='person' AND a.subject_id=p.id AND a.action='identity.person_created' AND a.outcome='succeeded' AND a.actor_type='user' AND a.occurred_at=p.updated_at ORDER BY a.id LIMIT 1) updated_actor
  FROM persons p
  LEFT JOIN person_student_profile_links sl ON sl.person_id=p.id
- LEFT JOIN student_profiles s ON s.id=sl.student_profile_id
+ LEFT JOIN student_profile_identity_view s ON s.id=sl.student_profile_id
  LEFT JOIN person_staff_member_links wl ON wl.person_id=p.id
  LEFT JOIN workforce_staff_members w ON w.id=wl.staff_member_id
  LEFT JOIN person_parent_user_links pl ON pl.person_id=p.id
- LEFT JOIN parent_users pu ON pu.id=pl.parent_user_id
- LEFT JOIN mytime_guest_profiles g ON g.person_id=p.id
+ LEFT JOIN parent_user_identity_view pu ON pu.id=pl.parent_user_id
+ LEFT JOIN mytime_guest_identity_view g ON g.person_id=p.id
  LEFT JOIN pinoria_selfs ps ON ps.person_id=p.id
  LEFT JOIN pinoria_self_loadouts lo ON lo.self_id=ps.id`;
 function project(r:Row,names:ReadonlyMap<string,string>){
@@ -52,5 +52,5 @@ export class HoPersonDirectoryReadService{
   const items=await this.project(rows.slice(0,limit));return {items,nextAfter:rows.length>limit?items.at(-1)?.id??null:null};
  }
  async detail(id:string){if(!isCanonicalId(id))invalid();const r=await this.db.prepare(SELECT+" WHERE p.id=?").bind(id).first<Row>();return r?(await this.project([r]))[0]:null;}
- async unlinkedCounts(){return await this.db.prepare(`SELECT (SELECT count(*) FROM student_profiles s WHERE s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM person_student_profile_links l WHERE l.student_profile_id=s.id) AND NOT EXISTS(SELECT 1 FROM person_student_profile_explicit_links e WHERE e.student_profile_id=s.id)) AS students,(SELECT count(*) FROM workforce_staff_members w WHERE w.status='active' AND NOT EXISTS(SELECT 1 FROM person_staff_member_links l WHERE l.staff_member_id=w.id)) AS staff,(SELECT count(*) FROM parent_users p WHERE p.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM person_parent_user_links l WHERE l.parent_user_id=p.id)) AS parents`).first<{students:number;staff:number;parents:number}>();}
+ async unlinkedCounts(){return await this.db.prepare(`SELECT (SELECT count(*) FROM student_profile_identity_view s WHERE s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM person_student_profile_links l WHERE l.student_profile_id=s.id) AND NOT EXISTS(SELECT 1 FROM person_student_profile_explicit_links e WHERE e.student_profile_id=s.id)) AS students,(SELECT count(*) FROM workforce_staff_members w WHERE w.status='active' AND NOT EXISTS(SELECT 1 FROM person_staff_member_links l WHERE l.staff_member_id=w.id)) AS staff,(SELECT count(*) FROM parent_user_identity_view p WHERE p.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM person_parent_user_links l WHERE l.parent_user_id=p.id)) AS parents`).first<{students:number;staff:number;parents:number}>();}
 }

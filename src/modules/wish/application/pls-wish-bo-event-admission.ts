@@ -37,7 +37,7 @@ export class PlsWishBoEventAdmission{
  private async eligible(centerId:string,eventId:string){
   const match=await this.db.prepare(`SELECT s.debit_id FROM pinoria_pls_wish_settlements s
    JOIN pinoria_pls_wish_settlement_commits done ON done.debit_id=s.debit_id
-   JOIN student_profiles st ON st.id=s.student_profile_id AND st.status='ACTIVE'
+   JOIN student_profile_identity_view st ON st.id=s.student_profile_id AND st.status='ACTIVE'
    JOIN student_center_affiliations a ON a.student_profile_id=st.id AND a.center_id=s.center_id
    JOIN centers ce ON ce.id=a.center_id AND ce.status='active'
    WHERE s.center_id=? AND s.debit_id=?`).bind(centerId,eventId).first();

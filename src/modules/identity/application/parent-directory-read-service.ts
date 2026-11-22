@@ -85,19 +85,19 @@ export class ParentDirectoryReadService {
     // eligible Guardian link OR its explicit administrative affiliation. The
     // latter does not create a fake student/Guardian relation.
     const parentScope = centerIds === null ? "" : centerIds.length === 0 ? " AND 1=0" :
-      " AND (EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")" +
+      " AND (EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profile_identity_view active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")" +
       " OR EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers ac ON ac.id=pa.center_id AND ac.status='active' WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
     const centerBindings = centerIds === null || centerIds.length === 0 ? [] : [...centerIds, localDate, localDate, ...centerIds];
     const scopeBindings = centerIds === null || centerIds.length === 0 ? [] : [now, now, ...centerBindings, ...centerIds];
     const totalRow = await this.db.prepare(
-      "SELECT COUNT(*) total FROM parent_users p WHERE p.status='ACTIVE'" + parentScope
+      "SELECT COUNT(*) total FROM parent_user_identity_view p WHERE p.status='ACTIVE'" + parentScope
     ).bind(...scopeBindings).first<{ total: number }>();
-    const currentCount = "(SELECT COUNT(DISTINCT gr.student_id) FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")";
+    const currentCount = "(SELECT COUNT(DISTINCT gr.student_id) FROM guardian_relationships gr JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")";
     const contact = "(SELECT i.normalized_value FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
     const contactType = "(SELECT i.identifier_type FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
     const pageRows = (await this.db.prepare(
       "SELECT p.id,p.display_name,p.version,p.created_at,p.updated_at," + currentCount + " linked_student_count," +
-      contact + " primary_contact," + contactType + " contact_type FROM parent_users p " +
+      contact + " primary_contact," + contactType + " contact_type FROM parent_user_identity_view p " +
       "WHERE p.status='ACTIVE'" + parentScope + " ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ? OFFSET ?"
     ).bind(now, now, ...centerBindings, ...scopeBindings, limit, offset).all<ParentListRow>()).results;
     const ids = pageRows.map(row => row.id);
@@ -107,7 +107,7 @@ export class ParentDirectoryReadService {
         " AND c.id IN (" + centerIds.map(() => "?").join(",") + ")";
       const rows = (await this.db.prepare(
         "SELECT DISTINCT gr.parent_user_id,c.display_name center_name FROM guardian_relationships gr " +
-        "JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' " +
+        "JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' " +
         "JOIN centers c ON c.status='active' " +
         "WHERE gr.parent_user_id IN (" + ids.map(() => "?").join(",") + ") AND " + currentRelationship +
         " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id=c.id)" +

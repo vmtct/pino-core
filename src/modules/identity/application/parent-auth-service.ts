@@ -85,7 +85,7 @@ export class ParentAuthService {
     const challengeId = createCanonicalId<"parent_auth_challenge">(Date.parse(issuedAt));
     const normalized = normalizeParentContact(input.identifierType, input.contactValue);
     const contacts = await this.db.prepare(`SELECT c.id,c.parent_user_id,c.identifier_type,c.normalized_value,c.verified_at
-      FROM parent_contact_identifiers c JOIN parent_users p ON p.id=c.parent_user_id
+      FROM parent_contact_identifiers c JOIN parent_user_identity_view p ON p.id=c.parent_user_id
       WHERE c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL AND p.status='ACTIVE'
       ORDER BY c.id LIMIT 2`).bind(input.identifierType, normalized).all<ContactRow>();
     const contact = contacts.results.length === 1 ? contacts.results[0]! : null;
@@ -166,7 +166,7 @@ export class ParentAuthService {
       this.db.prepare(`UPDATE parent_auth_challenges SET consumed_at=?,version=version+1
         WHERE id=? AND version=? AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>?
           AND attempt_count<max_attempts
-          AND EXISTS(SELECT 1 FROM parent_users p WHERE p.id=parent_auth_challenges.parent_user_id AND p.status='ACTIVE')
+          AND EXISTS(SELECT 1 FROM parent_user_identity_view p WHERE p.id=parent_auth_challenges.parent_user_id AND p.status='ACTIVE')
           AND EXISTS(SELECT 1 FROM parent_contact_identifiers c WHERE c.id=parent_auth_challenges.parent_contact_identifier_id AND c.parent_user_id=parent_auth_challenges.parent_user_id AND c.retired_at IS NULL)`)
         .bind(at, challenge.id, challenge.version, at),
       this.db.prepare(`UPDATE parent_contact_identifiers SET verified_at=COALESCE(verified_at,?)
@@ -217,7 +217,7 @@ export class ParentAuthService {
     if (!rawToken || rawToken.length < 40) sessionInvalid();
     const tokenHash = await sha256(rawToken);
     const row = await this.db.prepare(`SELECT s.*,p.status parent_status FROM parent_auth_sessions s
-      JOIN parent_users p ON p.id=s.parent_user_id WHERE s.token_hash=?`).bind(tokenHash).first<SessionRow>();
+      JOIN parent_user_identity_view p ON p.id=s.parent_user_id WHERE s.token_hash=?`).bind(tokenHash).first<SessionRow>();
     if (!row) sessionInvalid();
     if (row.revoked_at) sessionRevoked();
     if (at >= row.expires_at) sessionExpired();
@@ -276,7 +276,7 @@ export class ParentAuthService {
         cancellation_reason=CASE WHEN ?>=max_attempts THEN 'ATTEMPTS_EXCEEDED' ELSE NULL END,
         version=version+1
         WHERE id=? AND version=? AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>?
-          AND EXISTS(SELECT 1 FROM parent_users p WHERE p.id=parent_auth_challenges.parent_user_id AND p.status='ACTIVE')
+          AND EXISTS(SELECT 1 FROM parent_user_identity_view p WHERE p.id=parent_auth_challenges.parent_user_id AND p.status='ACTIVE')
           AND EXISTS(SELECT 1 FROM parent_contact_identifiers c WHERE c.id=parent_auth_challenges.parent_contact_identifier_id AND c.parent_user_id=parent_auth_challenges.parent_user_id AND c.retired_at IS NULL)`)
         .bind(next, next, at, next, id, current.version, at).run();
       if (Number(result.meta.changes ?? 0) === 1) return next;
@@ -287,12 +287,12 @@ export class ParentAuthService {
 
   private challenge(id: ParentAuthChallengeId): Promise<ChallengeRow | null> {
     return this.db.prepare(`SELECT c.*,p.status parent_status,i.parent_user_id contact_parent_user_id,i.retired_at contact_retired_at,i.verified_at contact_verified_at
-      FROM parent_auth_challenges c JOIN parent_users p ON p.id=c.parent_user_id
+      FROM parent_auth_challenges c JOIN parent_user_identity_view p ON p.id=c.parent_user_id
       JOIN parent_contact_identifiers i ON i.id=c.parent_contact_identifier_id WHERE c.id=?`).bind(id).first<ChallengeRow>();
   }
 
   private session(id: ParentAuthSessionId): Promise<SessionRow | null> {
-    return this.db.prepare(`SELECT s.*,p.status parent_status,h.student_profile_id selected_student_id FROM parent_auth_sessions s JOIN parent_users p ON p.id=s.parent_user_id LEFT JOIN piner_handoffs h ON h.id=s.source_piner_handoff_id WHERE s.id=?`)
+    return this.db.prepare(`SELECT s.*,p.status parent_status,h.student_profile_id selected_student_id FROM parent_auth_sessions s JOIN parent_user_identity_view p ON p.id=s.parent_user_id LEFT JOIN piner_handoffs h ON h.id=s.source_piner_handoff_id WHERE s.id=?`)
       .bind(id).first<SessionRow>();
   }
 }

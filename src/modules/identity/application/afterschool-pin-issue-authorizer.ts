@@ -133,7 +133,7 @@ export class AfterschoolPinIssueAuthorizer {
     const person = await this.db.prepare(`SELECT parent.id AS parent_id, person.mobile
       FROM persons person
       JOIN person_parent_user_links link ON link.person_id=person.id
-      JOIN parent_users parent ON parent.id=link.parent_user_id AND parent.status='ACTIVE'
+      JOIN parent_user_identity_view parent ON parent.id=link.parent_user_id AND parent.status='ACTIVE'
       WHERE person.id=?`).bind(personId).first<{ parent_id: string; mobile: string | null }>();
     if (!person?.mobile) conflict("issue");
 

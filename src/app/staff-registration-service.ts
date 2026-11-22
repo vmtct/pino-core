@@ -360,6 +360,7 @@ export class StaffRegistrationService {
         displayLabel: request.displayLabel,
         email: request.email,
         ...(request.mobile ? { mobile: request.mobile } : {}),
+        personBootstrap: false,
       }, staffMemberId, at);
       const access = await prepareStaffAccessProvisioning(this.db, context, principal, {
         staffMemberId,
@@ -387,7 +388,10 @@ export class StaffRegistrationService {
       authenticationMethod = "LOCAL_PASSWORD";
       accessState = "PROVISIONED_PASSWORD_READY";
     }
-    const identity = await prepareStaffPinoriaIdentity(this.db, context, staffMemberId, input.pinoriaIdentity, at);
+    const identity = await prepareStaffPinoriaIdentity(this.db, context, staffMemberId, input.pinoriaIdentity, at, {
+      fullName: request.displayLabel,
+      mobile: request.mobile,
+    });
     const result: StaffRegistrationApprovalResult = {
       registrationRequestId: requestId,
       status: "APPROVED",

@@ -6,7 +6,7 @@ import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canoni
 export const eligibleAvatarWorldLearnerSql = [
   "SELECT sp.id AS student_profile_id, ps.person_id, ps.version AS self_version, a.version AS affiliation_version",
   "FROM pinoria_selfs ps JOIN person_student_profile_links link ON link.person_id=ps.person_id",
-  "JOIN student_profiles sp ON sp.id=link.student_profile_id",
+  "JOIN student_profile_identity_view sp ON sp.id=link.student_profile_id",
   "JOIN student_center_affiliations a ON a.student_profile_id=sp.id",
   "JOIN centers c ON c.id=a.center_id",
   "WHERE ps.id=? AND a.center_id=? AND ps.status='ACTIVE' AND sp.status='ACTIVE' AND c.status='active'"

@@ -32,7 +32,7 @@ const evidenceSql = [
  "WITH scope AS (SELECT ? center_id, ? student_id, ? path_id, ? local_date),",
  "eligible_subs AS (SELECT s.id FROM subscriptions s CROSS JOIN scope q",
  " JOIN centers c ON c.id=s.center_id AND c.status='active'",
- " JOIN student_profiles sp ON sp.id=s.student_profile_id AND sp.status='ACTIVE'",
+ " JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id AND sp.status='ACTIVE'",
  " WHERE s.center_id=q.center_id AND s.student_profile_id=q.student_id AND s.path_program_id=q.path_id",
  " AND s.lifecycle='ACTIVE' AND s.service_starts_on<=q.local_date",
  " AND (s.contractual_ends_on IS NULL OR s.contractual_ends_on>=q.local_date)",
