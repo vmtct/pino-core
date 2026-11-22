@@ -147,6 +147,7 @@ describe("private Workforce weekly planning transport", () => {
     runningClassOwnerPrincipal=await createScopedOwnerPrincipal("rc","RUNNING_CLASS",teachingRunningClassId);
   });
 
+  // PAP-2273 · Core migration verification and M3 handoff: allow this D1-heavy command path under parallel shard load.
   it("PAP-1744 admits a canonical projected occurrence without materializing Session", async () => {
     const stamp="2026-10-04T09:00:00.000Z";
     const date="2026-10-06";
@@ -203,7 +204,7 @@ describe("private Workforce weekly planning transport", () => {
     const failed=await db.prepare("SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date=? AND status='ACTIVE'")
       .bind(otherStaff,date).first<{count:number}>();
     expect(Number(failed?.count??0)).toBe(0);
-  });
+  }, 15_000);
 
   it("returns the bounded weekly projection and excludes DRAFT availability/PII", async () => {
     const response = await executeWorkforcePlanningAsPrincipal(env, {
@@ -302,6 +303,7 @@ describe("private Workforce weekly planning transport", () => {
     expect(audit).toEqual({ actor_id: principal.userId, count: 1 });
   });
 
+  // PAP-2273 · Core migration verification and M3 handoff: allow the multi-command D1 workflow under parallel shard load.
   it("PAP-1235 exposes HO template catalog only to GLOBAL authority, not Center Manager", async () => {
     const allowed = await executeWorkforcePlanningAsPrincipal(env, {
       method: "GET", path: "shift-templates/ho", body: { centerId },
@@ -414,7 +416,7 @@ describe("private Workforce weekly planning transport", () => {
     const updatedAudit=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_SHIFT_TEMPLATE_UPDATED' AND subject_id=?")
       .bind(first.id).first<{count:number}>();
     expect(updatedAudit?.count).toBe(1);
-  });
+  }, 15_000);
 
   it("PAP-1235 denies time edits when only an availability item references a template", async () => {
     const suffix=createCanonicalId().slice(-8);

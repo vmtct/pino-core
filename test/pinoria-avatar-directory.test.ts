@@ -26,9 +26,11 @@ function data(response: Awaited<ReturnType<typeof call>>): AvatarDirectoryPage {
   expect(response.status, JSON.stringify(response.body)).toBe(200);
   return (response.body as { data: AvatarDirectoryPage }).data;
 }
-async function person() {
+async function person(fullName?: string) {
   const id = createCanonicalId();
-  await db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(id, at, at).run(); return id;
+  await db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(id, at, at).run();
+  if (fullName) await db.prepare("UPDATE persons SET full_name=? WHERE id=?").bind(fullName, id).run();
+  return id;
 }
 async function self(personId: string, status = "ACTIVE") {
   const id = createCanonicalId();
@@ -40,10 +42,11 @@ async function staff(name: string, personId: string | null = null, status = "act
   if (personId) await db.prepare("INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)").bind(id, personId, at).run();
   return id;
 }
-async function learner(name: string, personId: string | null = null, status = "ACTIVE") {
-  const id = createCanonicalId();
-  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,?,'UNKNOWN',?,?,?,1)").bind(id, name, status, at, at).run();
-  if (personId) await db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(id, personId, at).run();
+async function learner(name: string, personId: string | null = null, status = "ACTIVE", fixturePersonLinked = personId === null) {
+  const id = createCanonicalId<"student_profile">();
+  await db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(id, status, at, at).run();
+  const canonicalPersonId = personId ?? (fixturePersonLinked ? await person(name) : null);
+  if (canonicalPersonId) await db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(id, canonicalPersonId, at).run();
   return id;
 }
 async function user(keys = ["team.bo.access", permission], scopeType: AccessScopeType = "GLOBAL", scopeId: CanonicalId | null = null) {
@@ -55,30 +58,34 @@ async function user(keys = ["team.bo.access", permission], scopeType: AccessScop
 }
 
 describe("PAP-984 canonical directory on real LOCAL D1 schema", () => {
-  it("includes unlinked Staff and Learners, with truthful null identity/count fields", async () => {
-    const name = "Unlinked " + createCanonicalId(), staffId = await staff(name), studentId = await learner(name);
-    const page = data(await call(founder, { q: name }));
-    expect(page.items).toHaveLength(2);
-    expect(new Set(page.items.map(item => item.rowKey))).toEqual(new Set([`STAFF:${staffId}`, `LEARNER:${studentId}`]));
-    for (const item of page.items) expect(item).toMatchObject({ personId: null, pinoriaSelfId: null, selfStatus: null, avatarStatus: "IDENTITY_UNLINKED", loadoutVersion: null, equippedCount: null });
-    expect(page.nextCursor).toBeNull();
+  it("keeps unlinked Staff visible and excludes unlinked Students from the canonical Person directory", async () => {
+    const name = "Unlinked " + createCanonicalId(), staffId = await staff(name), studentId = await learner(name, null, "ACTIVE", false);
+    expect(await db.prepare("SELECT id,status FROM student_profiles WHERE id=?").bind(studentId).first()).toEqual({ id: studentId, status: "ACTIVE" });
+    expect(await db.prepare("SELECT 1 FROM person_student_profile_links WHERE student_profile_id=?").bind(studentId).first()).toBeNull();
+    expect(await db.prepare("SELECT 1 FROM student_profile_identity_view WHERE id=?").bind(studentId).first()).toBeNull();
+    const page = data(await call(founder, { limit: 100 }));
+    const items = page.items.filter(item => item.rowKey === `STAFF:${staffId}` || item.rowKey === `LEARNER:${studentId}`);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ rowKey: `STAFF:${staffId}`, staffMemberId: staffId, studentProfileId: null,
+      personId: null, pinoriaSelfId: null, selfStatus: null, avatarStatus: "IDENTITY_UNLINKED", loadoutVersion: null, equippedCount: null });
+    expect(items.map(item => item.rowKey)).not.toContain(`LEARNER:${studentId}`);
   });
   it("deduplicates only exact shared Person, retains both badges under role filters", async () => {
-    const name = "Dual " + createCanonicalId(), p = await person();
+    const name = "Dual " + createCanonicalId(), p = await person(name);
     const staffId = await staff(name, p, "inactive"), learnerId = await learner(name, p);
     for (const subjectType of ["ALL", "STAFF", "LEARNER"]) {
       const page = data(await call(founder, { q: name, subjectType }));
       expect(page.items).toHaveLength(1);
       expect(page.items[0]).toMatchObject({ rowKey: `PERSON:${p}`, personId: p, staffMemberId: staffId, studentProfileId: learnerId, subjectTypes: ["STAFF", "LEARNER"], subjectStatus: "MIXED", subjectStatuses: { staff: "INACTIVE", learner: "ACTIVE" }, avatarStatus: "SELF_MISSING" });
     }
-    await staff(name, await person());
+    await staff(name, await person(name));
     expect(data(await call(founder, { q: name })).items).toHaveLength(2);
   });
 it("derives missing, archived and unconfigured Self without trusting legacy Character", async () => {
     const name = "States " + createCanonicalId();
-    const missing = await person(); await staff(name, missing);
-    const archived = await person(); await staff(name, archived); await self(archived, "ARCHIVED");
-    const active = await person(); await learner(name, active); const activeSelf = await self(active);
+    const missing = await person(name); await staff(name, missing);
+    const archived = await person(name); await staff(name, archived); await self(archived, "ARCHIVED");
+    const active = await person(name); await learner(name, active); const activeSelf = await self(active);
     const legacyId = createCanonicalId();
     await db.prepare("INSERT INTO pinoria_characters(id,student_profile_id,pinoria_self_id,config_json,created_at,updated_at,version) VALUES(?,NULL,?,'{}',?,?,1)")
       .bind(legacyId, activeSelf, at, at).run();
@@ -99,7 +106,7 @@ it("derives missing, archived and unconfigured Self without trusting legacy Char
     expect(data(await call(founder, { q: name, avatarStatus: "READY" })).items).toEqual([]);
   });
   it("PAP-1467 projects canonical saved Loadout slots, version and READY state without row multiplication", async () => {
-    const name = "S5 Projection " + createCanonicalId(), p = await person();
+    const name = "S5 Projection " + createCanonicalId(), p = await person(name);
     await staff(name, p);
     const sid = await self(p);
     const read = async () => data(await call(founder, { q:name })).items.find(x=>x.pinoriaSelfId===sid)!;
@@ -234,7 +241,7 @@ describe("PAP-984 BO authorization, scope and opaque cursors", () => {
     const centerA = createCanonicalId<"center">(), centerB = createCanonicalId<"center">();
     for (const c of [centerA, centerB]) await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
       .bind(c,"avatar-" + c.slice(-12),"Avatar Center",at,at).run();
-    const name = "Center Scope " + createCanonicalId(), p = await person();
+    const name = "Center Scope " + createCanonicalId(), p = await person(name);
     const staffId = await staff(name, p), learnerId = await learner(name, p);
     const staffUser = await user(["team.bo.access"], "CENTER", centerA);
     await db.prepare("UPDATE access_users SET staff_member_id=? WHERE id=?").bind(staffId, staffUser.userId).run();
@@ -312,8 +319,8 @@ describe("PAP-984 bounded request schema", () => {
 
 describe("PAP-1660 BO Create Self Nickname on actual D1", () => {
   it("persists normalized Nickname on canonical Self, with selected-Center ACL and idempotent 409", async () => {
-    const centerId=createCanonicalId<"center">(), personId=await person();
-    const studentId=await learner("Nickname scoped " + centerId,personId);
+    const centerId=createCanonicalId<"center">(), name="Nickname scoped " + centerId, personId=await person(name);
+    const studentId=await learner(name,personId);
     await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
       .bind(centerId,"nickname-"+centerId.slice(-12),"Nickname test Center",at,at).run();
     await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
@@ -325,7 +332,7 @@ describe("PAP-1660 BO Create Self Nickname on actual D1", () => {
     expect(self).toMatchObject({personId,nickname:"Mây Hồng"});
     const read=await db.prepare("SELECT nickname FROM pinoria_selfs WHERE id=?").bind(self.id).first<{nickname:string|null}>();
     expect(read?.nickname).toBe("Mây Hồng");
-    const directory=data(await call(founder,{q:"Nickname scoped",limit:100}));
+    const directory=data(await call(founder,{q:name,limit:100}));
     expect(directory.items.find(x=>x.personId===personId)?.nickname).toBe("Mây Hồng");
     expect((await create({personId,nickname:"Another name"})).status).toBe(409);
     for(const nickname of ["  ", "x".repeat(41), "bad\nname", 12, null]){

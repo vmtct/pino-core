@@ -1,4 +1,5 @@
 import {env} from "cloudflare:test";
+import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
@@ -22,10 +23,8 @@ beforeAll(async()=>{
    .bind(center,"pap1424-draft-a-"+center.slice(0,8),"Bill Draft A",stamp,stamp),
   db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
    .bind(otherCenter,"pap1424-draft-b-"+otherCenter.slice(0,8),"Bill Draft B",stamp,stamp),
-  db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Payer','ACTIVE',?,?,1)")
-   .bind(payer,stamp,stamp),
-  db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Other','ACTIVE',?,?,1)")
-   .bind(otherParent,stamp,stamp),
+  ...canonicalParentFixtureStatements(db,{parentUserId:payer,fullName:"Payer",createdAt:stamp}).statements,
+  ...canonicalParentFixtureStatements(db,{parentUserId:otherParent,fullName:"Other",createdAt:stamp}).statements,
  ]);
 });
 const input=()=>({centerId:center,payerParentUserId:payer,billDiscountMinor:0,dueOn:"2026-11-20",

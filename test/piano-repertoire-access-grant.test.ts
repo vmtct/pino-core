@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { canonicalStudentFixtureStatements } from "./helpers/canonical-person-actor-fixtures";
 import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
@@ -91,7 +92,8 @@ async function fixture(prefix:string){
   const paths=new PathProgramService(db),catalog=new PianoCatalogService(db),path=(await paths.create(context(),{code:unique(prefix),displayName:prefix})).id;
   const user=createCanonicalId<"access_user">(),student=createCanonicalId<"student_profile">(),center=createCanonicalId<"center">(),session=createCanonicalId<"session">(),participation=createCanonicalId<"session_participation">(),attendance=createCanonicalId<"attendance">();
   await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(user,at,at).run();
-  await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?, ?,2018,6,'YEAR_MONTH','ACTIVE',?,?,1)`).bind(student,`${prefix} Student`,at,at).run();  await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(center,unique("center"),prefix,at,at).run();
+  await db.batch(canonicalStudentFixtureStatements(db,{studentProfileId:student,fullName:`${prefix} Student`,birthYear:2018,birthMonth:6,birthPrecision:"YEAR_MONTH",createdAt:at}).statements);
+  await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(center,unique("center"),prefix,at,at).run();
   await db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,calendar_provenance_json,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,'2026-09-01','2026-09-01T15:00','2026-09-01T16:00','2026-09-01T08:00:00.000Z','2026-09-01T09:00:00.000Z','Asia/Ho_Chi_Minh','[]','SCHEDULED',1,?,?,?)`).bind(session,center,path,user,at,at).run();
   await db.prepare(`INSERT INTO session_participations(id,student_profile_id,session_id,participation_basis,commercial_consequence,authorized_by_user_id,authorization_reason,settled_at,created_at) VALUES(?,?,?,'AUTHORIZED_EXCEPTION','NO_SERVICE_UNIT',?,'F1 access fixture','2026-09-01T09:00:00.000Z',?)`).bind(participation,student,session,user,at).run();
   await db.prepare(`INSERT INTO attendance_records(id,session_participation_id,status,recorded_at,recorded_by_user_id,created_at,updated_at,version) VALUES(?,?,'PRESENT','2026-09-01T09:00:00.000Z',?,?,?,1)`).bind(attendance,participation,user,at,at).run();

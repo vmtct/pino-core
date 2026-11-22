@@ -1,12 +1,10 @@
 /**
- * PAP-2273 · Core migration verification — test-only Person fixture bridge.
+ * PAP-2273 · Core migration verification and M3 handoff packet — test-only Person fixture bridge.
  *
- * Older D1 feature fixtures seed Student/Parent demographics through actor-shaped
- * INSERTs. Keep those fixtures usable without restoring demographic columns to
- * the persisted actor tables: these views route new fixture writes to Person and
- * the immutable role-link tables. Set fixture_person_linked=0 when a test needs
- * an intentionally unlinked legacy actor. Raw migration contract tests use their
- * own database and do not install this adapter.
+ * Import only from explicitly opted-in legacy fixture suites. Actor-shaped INSERTs
+ * are routed to Person and immutable role-link tables without restoring demographic
+ * columns to persisted actors. Set fixture_person_linked=0 for intentional orphans.
+ * Migration and canonical actor-write tests use their own unadapted database.
  */
 export async function installPersonActorFixtureViews(db: D1Database): Promise<void> {
   const student = await db.prepare("SELECT type FROM sqlite_master WHERE name='student_profiles'")

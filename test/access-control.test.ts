@@ -208,7 +208,8 @@ describe("TOS Access Control runtime", () => {
 
     const updated = await executeWorkforceAsPrincipal(env, { method: "PATCH", path: "profile", body: { mobile: "0901234567" } }, staff.principal);
     expect(updated.status).toBe(200);
-    expect(updated.body).toMatchObject({ data: { id: staff.staffMemberId, mobile: "0901234567" } });
+    // PAP-2273 · Core migration verification and M3 handoff: actor mobile is returned in canonical international form.
+    expect(updated.body).toMatchObject({ data: { id: staff.staffMemberId, mobile: "+84901234567" } });
   });
 
   it("enforces exact scopes and GLOBAL-only permission constraints", () => {

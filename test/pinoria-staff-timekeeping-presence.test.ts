@@ -17,6 +17,7 @@ import { StaffMemberService } from "../src/modules/workforce/application/staff-m
 import { WorkforceTimekeepingService, type TimekeepingPresenceBridge } from "../src/modules/workforce/application/timekeeping-service";
 import type { ShiftAssignmentId } from "../src/modules/workforce/domain/shift-operations";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { installPersonActorFixtureViews } from "./helpers/person-actor-fixture-views";
 
 const db = env.DB;
 const context = () => createRequestContext("development");
@@ -39,6 +40,17 @@ beforeAll(async () => {
   centerId = (await ensureInitialCenter(centerRepository)).id;
 });
 
+// PAP-2273 · Core migration verification and M3 handoff: seed a canonical linked Person/Student pair for service tests.
+async function insertLinkedLearner(studentId: CanonicalId<"student_profile">, fullName: string, birthYear: number, at: string) {
+  const personId = createCanonicalId<"person">();
+  await db.batch([
+    db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(studentId, at, at),
+    db.prepare("INSERT INTO persons(id,full_name,birth_year,birth_precision,created_at,updated_at,version) VALUES(?,?,?,'YEAR_ONLY',?,?,1)").bind(personId, fullName, birthYear, at, at),
+    db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(studentId, personId, at),
+  ]);
+  return personId;
+}
+
 beforeEach(async () => {
   now = new Date("2026-09-07T01:00:00.000Z");
   staffId = await insertStaff(`Presence Staff ${createCanonicalId().slice(-6)}`);
@@ -54,10 +66,11 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const unlinkedUserId = createCanonicalId<"access_user">();
     const at = now.toISOString();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(unlinkedUserId, unlinkedStaffId, at, at).run();
-    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Former Learner Unresolved',2010,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId, at, at).run();
+    const expectedPersonId = await insertLinkedLearner(learnerId, "Former Learner Unresolved", 2010, at);
     await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     const people = new PersonIdentityService(db, () => now);
     const learnerPerson = await people.ensureForStudent(context(), learnerId);
+    expect(learnerPerson.id).toBe(expectedPersonId);
     const learnerSelf = await new PinoriaSelfService(db, () => now).ensureForPerson(context(), learnerPerson.id);
     const unresolvedPrincipal: AccessPrincipal = {
       userId: unlinkedUserId,
@@ -160,10 +173,11 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
   it("keeps one actor across former-learner + Staff dual sources and emits no second hero", async () => {
     const learnerId = createCanonicalId<"student_profile">();
     const at = now.toISOString();
-    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Former Learner',2010,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId, at, at).run();
+    const expectedPersonId = await insertLinkedLearner(learnerId, "Former Learner", 2010, at);
     await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     const people = new PersonIdentityService(db, () => now);
     const learnerPerson = await people.ensureForStudent(context(), learnerId);
+    expect(learnerPerson.id).toBe(expectedPersonId);
     await people.linkStaffToPerson(context(), staffId, learnerPerson.id);
     const house = new PinoriaHouseService(db, () => now);
     const preset = (await house.listPresets())[0]!;
@@ -214,7 +228,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
 
   it("legacy learner departure reconciles instead of removing a Self with an open Staff source", async () => {
     const learnerId=createCanonicalId<"student_profile">(),at=now.toISOString();
-    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Legacy Overlap Learner',2011,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId,at,at).run();
+    const expectedPersonId=await insertLinkedLearner(learnerId,"Legacy Overlap Learner",2011,at);
     await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     const house=new PinoriaHouseService(db,()=>now),preset=(await house.listPresets())[0]!;
     const legacyCharacterId=createCanonicalId<"pinoria_character">(),presetRow=await db.prepare(`SELECT config_json FROM pinoria_character_presets WHERE id=?`).bind(preset.id).first<{config_json:string}>();
@@ -223,6 +237,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const learner=await house.checkIn(context(),{studentProfileId:learnerId,centerId,presetId:null,checkedInAt:at,actorUserId:userId,...replay("b","c")});
     const people=new PersonIdentityService(db,()=>now),person=await people.personForStudent(learnerId);
     expect(person).not.toBeNull();
+    expect(person!.id).toBe(expectedPersonId);
     await people.linkStaffToPerson(context(),staffId,person!.id);
     const staffSession=createCanonicalId<"timekeeping_session">();
     await db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,NULL,'2026-09-07','OPEN',?,NULL,NULL,?,?)`).bind(staffSession,staffId,centerId,at,at,at).run();
@@ -246,7 +261,9 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
 
   it("provisions identity and mirrors a post-migration legacy House-only learner write", async () => {
     const learnerId=createCanonicalId<"student_profile">(),characterId=createCanonicalId<"pinoria_character">(),visitId=createCanonicalId<"student_visit">(),eventId=createCanonicalId<"pinoria_house_event">(),at=now.toISOString();
-    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Legacy Bridge Learner',2012,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId,at,at).run();
+    // PAP-2273 · Core migration verification and M3 handoff: isolate the runtime legacy-write compatibility contract after real-table service/CAS tests.
+    await installPersonActorFixtureViews(db);
+    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version,fixture_person_linked) VALUES(?,'Legacy Bridge Learner',2012,'YEAR_ONLY','ACTIVE',?,?,1,0)`).bind(learnerId,at,at).run();
     await db.prepare(`INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE','PAP-1249-staff-presence-fixture',?,?,1)`).bind(learnerId,centerId,at,userId).run();
     expect(await db.prepare(`SELECT person_id FROM person_student_profile_links WHERE student_profile_id=?`).bind(learnerId).first()).toBeNull();
     const preset=await db.prepare(`SELECT id,config_json FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order,id LIMIT 1`).first<{id:string;config_json:string}>();

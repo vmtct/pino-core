@@ -39,7 +39,7 @@ describe("PNR-ONB BO recipient Center isolation",()=>{
   it("rejects a cross-Center Student before Person/PinoriaSelf provisioning",async()=>{
     const studentId=createCanonicalId<"student_profile">(),visitId=createCanonicalId<"student_visit">();
     await db.batch([
-      db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Cross Center Student',2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(studentId,at,at),
+      db.prepare(`INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)`).bind(studentId,at,at),
       db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,source_registration_id,recorded_by_user_id,check_in_reason,created_at,updated_at,version) VALUES(?,?,?,?,NULL,?,NULL,?,?,1)`).bind(visitId,studentId,centerB,at,actorUserId,at,at),
     ]);
     await expectDenied("students",studentId);
@@ -59,7 +59,7 @@ describe("PNR-ONB BO recipient Center isolation",()=>{
 
   it("uses forbidden domain errors for target-Center mismatch",async()=>{
     const studentId=createCanonicalId<"student_profile">();
-    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'No Center Student',2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(studentId,at,at).run();
+    await db.prepare(`INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)`).bind(studentId,at,at).run();
     try{await dispatchPinoriaOnboardingTransport(env,context,access,principal,{method:"GET",path:`pinoria/onboarding/students/${studentId}`,body:{centerId:centerA}});throw new Error("expected denial");}
     catch(error){expect(error).toBeInstanceOf(DomainError);expect((error as DomainError).httpStatus).toBe(403);}
   });

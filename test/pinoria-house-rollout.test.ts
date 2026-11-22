@@ -1,4 +1,5 @@
 import {env} from "cloudflare:test";
+import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
@@ -19,7 +20,7 @@ beforeAll(async()=>{
   centerId=createCanonicalId<"center">();studentId=createCanonicalId<"student_profile">();staffId=createCanonicalId<"staff_member">();userId=createCanonicalId<"access_user">();
   await db.batch([
     db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'pinoria-house','Pinoria House','Asia/Ho_Chi_Minh','active',?,?)`).bind(centerId,at,at),
-    db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'An Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(studentId,at,at),
+    ...canonicalStudentFixtureStatements(db,{studentProfileId:studentId,fullName:"An Learner",birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at}).statements,
     db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffId,"Front Desk","frontdesk@pino.invalid",at,at),
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId,staffId,at,at),
   ]);
@@ -53,7 +54,7 @@ describe("PINO House rollout",()=>{
   it("reconciles a 45-character House snapshot without truncation",async()=>{
     const preset=await db.prepare(`SELECT id,config_json FROM pinoria_character_presets WHERE sort_order=1`).first<{id:string;config_json:string}>();expect(preset).not.toBeNull();
     for(let index=0;index<45;index++){const learner=createCanonicalId<"student_profile">(),character=createCanonicalId<"pinoria_character">(),visit=createCanonicalId<"student_visit">();await db.batch([
-      db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learner,`House Learner ${String(index+1).padStart(2,"0")}`,at,at),
+      ...canonicalStudentFixtureStatements(db,{studentProfileId:learner,fullName:`House Learner ${String(index+1).padStart(2,"0")}`,birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at}).statements,
       db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(character,learner,preset!.id,preset!.config_json,at,at),
       db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,recorded_by_user_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1)`).bind(visit,learner,centerId,at,userId,at,at),
     ]);}

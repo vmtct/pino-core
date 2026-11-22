@@ -1,5 +1,6 @@
 import {env} from "cloudflare:test";
 import {describe,expect,it} from "vitest";
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {createRequestContext} from "../src/app/request-context";
 import {ParticipationSettlementService} from "../src/modules/participation/application/participation-settlement-service";
 import {SessionLearningOwnerService} from "../src/modules/participation/application/session-learning-owner-service";
