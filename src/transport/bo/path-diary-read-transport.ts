@@ -69,12 +69,13 @@ function createDiaryLabelProjector(db:D1Database){
   const {missions,...observation}=value; void missions;
   return {...observation,centerId,studentDisplayName:student?.displayName??'Học viên không còn khả dụng',
    runningClassDisplayName:runningClass?.operationalName??'Buổi học',centerDisplayName:center?.displayName??'Center',
-   registeredByDisplayName:teacher??'Nhân viên'};
+   registeredByDisplayName:teacher??'—'};
  };
 }
 export async function dispatchBoPathDiaryRead(
  env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,
  injected?:{service:Pick<PathDiaryService,'get'>;list:(centerId:string,day:string,limit:number,offset:number)=>Promise<Array<{id:string}>>;
+  listStudent?:(centerId:string,studentId:string,limit:number,offset:number)=>Promise<Array<{id:string}>>;
   reader?:Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>;
   linkReader?:Pick<PathDiaryMissionLinkService,'list'>},
 ):Promise<Result|null>{
@@ -83,7 +84,8 @@ export async function dispatchBoPathDiaryRead(
  const detail=/^learning\/path-diaries\/([0-9a-f-]{36})$/.exec(path);
  const evidence=/^learning\/path-diaries\/([0-9a-f-]{36})\/evidence(?:\/([0-9a-f-]{36}))?$/.exec(path);
  const links=/^learning\/path-diaries\/([0-9a-f-]{36})\/mission-links$/.exec(path);
- if(path!=='learning/path-diaries'&&!detail&&!evidence&&!links)return null;
+ const studentList=/^learning\/students\/([0-9a-f-]{36})\/path-diaries$/i.exec(path);
+ if(path!=='learning/path-diaries'&&!detail&&!evidence&&!links&&!studentList)return null;
  if(request.method.toUpperCase()!=='GET')
   throw new DomainError({code:ErrorCode.MethodNotAllowed,message:'BO Path Diary is read only',category:'validation',httpStatus:405});
  const centerId=parseCanonicalId<'center'>(required(url.searchParams.get('centerId'),'centerId'));
@@ -124,6 +126,51 @@ export async function dispatchBoPathDiaryRead(
   const value=await service.get(ctx,diaryId,centerId);
   if(!value)throw new DomainError({code:ErrorCode.NotFound,message:'Path Diary not found',category:'not_found',httpStatus:404});
   return {status:200,body:{data:await projectDiary(value,centerId)}};
+ }
+ if(studentList){
+  const studentId=parseCanonicalId<'student_profile'>(studentList[1]!);
+  for(const key of url.searchParams.keys())
+   if(!['centerId','limit','offset'].includes(key)||url.searchParams.getAll(key).length!==1)
+    return invalid('Invalid student Diary query');
+  const requestedLimit=url.searchParams.get('limit')??'50',requestedOffset=url.searchParams.get('offset')??'0';
+  const limit=Number(requestedLimit),offset=Number(requestedOffset);
+  if(!/^[1-9][0-9]*$/.test(requestedLimit)||!Number.isSafeInteger(limit)||limit<1||limit>100||
+   !/^(0|[1-9][0-9]*)$/.test(requestedOffset)||!Number.isSafeInteger(offset)||offset<0||offset>10000)
+   return invalid('Invalid student Diary pagination');
+  await access.authorizeSurfaceEntry(principal,'BO');
+  const linkReader=injected?.linkReader??new PathDiaryMissionLinkService(env.DB,auth);
+  const BATCH_SIZE=100,MAX_SCAN=20000;
+  const visible:unknown[]=[];
+  let rawOffset=0,skipAuthorized=offset,exhausted=false;
+  while(rawOffset<MAX_SCAN&&visible.length<=limit){
+   const fetchSize=Math.min(BATCH_SIZE,MAX_SCAN-rawOffset);
+   const rows=injected?.listStudent?await injected.listStudent(centerId,String(studentId),fetchSize,rawOffset):
+    (await env.DB.prepare('SELECT id FROM learning_path_diaries WHERE center_id=? AND student_id=? ORDER BY registered_at DESC,id DESC LIMIT ? OFFSET ?')
+     .bind(centerId,String(studentId),fetchSize,rawOffset).all<{id:string}>()).results;
+   rawOffset+=rows.length;
+   for(const row of rows){
+    try{
+     const data=await service.get(ctx,row.id,centerId);
+     if(!data||String(data.studentId)!==String(studentId))continue;
+     if(skipAuthorized>0){skipAuthorized--;continue;}
+     const diaryId=parseCanonicalId<'learning_path_diary'>(row.id);
+     const [projected,missionLinks]=await Promise.all([
+      projectDiary(data,centerId),linkReader.list(ctx,diaryId,centerId),
+     ]);
+     visible.push({...projected,missionLinks});
+     if(visible.length>limit)break;
+    }catch(error){
+     if(error instanceof DomainError&&error.httpStatus===403)continue;
+     throw error;
+    }
+   }
+   if(rows.length<fetchSize){exhausted=true;break;}
+  }
+  if(!exhausted&&visible.length<=limit)
+   throw new DomainError({code:ErrorCode.Conflict,message:'Student Diary pagination scan limit reached; narrow the query',
+    category:'conflict',httpStatus:409});
+  return {status:200,body:{data:{centerId,studentProfileId:String(studentId),diaries:visible.slice(0,limit),limit,offset,
+   hasMore:visible.length>limit}}};
  }
  const day=localDate(required(url.searchParams.get('localDate'),'localDate'));
  const requestedLimit=url.searchParams.get('limit')??'50',requestedOffset=url.searchParams.get('offset')??'0';
