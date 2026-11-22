@@ -1555,3 +1555,57 @@ test("PAP-2227 admits exact MIG-0199 Person.mobile only after exact 0198", () =>
   assert.throws(() => run({ ...sources, "0200_unapproved.sql": "DROP TABLE parent_users;" }, ledger),
     /requires explicit migration admission/);
 });
+
+
+// PAP-2240 · [M2 CORE][EVENT][PAP-2237 keeps]: MIG-0201 is admitted
+// only with exact SQL bytes, the real 0200 predecessor and its pinned bytes.
+const workshopUsageName = "0201_mytime_workshop_participation_usage.sql";
+const workshopUsagePreviousName = "0200_piner_post_person_subject.sql";
+const workshopUsageSql = readFileSync(new URL("../migrations/" + workshopUsageName, import.meta.url), "utf8");
+const workshopUsagePreviousSql = readFileSync(new URL("../migrations/" + workshopUsagePreviousName, import.meta.url), "utf8");
+const workshopUsageBefore = {...files, [workshopUsagePreviousName]: workshopUsagePreviousSql};
+const workshopUsageLedger = Object.keys(workshopUsageBefore);
+
+test("PAP-2240 admits exact MIG-0201 only after exact 0200", () => {
+  assert.equal(createHash("sha256").update(workshopUsageSql).digest("hex"),
+    "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f");
+  assert.equal(createHash("sha256").update(workshopUsagePreviousSql).digest("hex"),
+    "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08");
+  const before = run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql}, workshopUsageLedger);
+  assert.deepEqual(before.pending, [workshopUsageName]);
+  assert.equal(before.result, "PASS");
+  assert.equal(run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql},
+    [...workshopUsageLedger, workshopUsageName], "after").result, "PASS");
+  assert.throws(() => run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql},
+    workshopUsageLedger, "after"), /not all migrations applied/);
+});
+
+test("PAP-2240 MIG-0201 admission fails closed on drift, wrong predecessor or unrelated DDL", () => {
+  assert.throws(() => run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql + "\\n-- drift"},
+    workshopUsageLedger), /requires exact PAP-2240 0201 admission/);
+
+  const changedPrevious = {...workshopUsageBefore,
+    [workshopUsagePreviousName]: workshopUsagePreviousSql + "\\n-- drift"};
+  assert.throws(() => run({...changedPrevious, [workshopUsageName]: workshopUsageSql},
+    workshopUsageLedger), /requires exact PAP-2240 0201 admission/);
+
+  const wrongPredecessor = {
+    ...files,
+    "0200_wrong_predecessor.sql": "CREATE TABLE prior(id TEXT);",
+    [workshopUsageName]: workshopUsageSql,
+  };
+  assert.throws(() => run(wrongPredecessor, Object.keys(wrongPredecessor).filter(name => name !== workshopUsageName)),
+    /requires exact PAP-2240 0201 admission/);
+
+  assert.throws(() => run({...workshopUsageBefore,
+    [workshopUsageName]: workshopUsageSql,
+    "0202_unapproved.sql": "DROP TABLE access_users;",
+  }, workshopUsageLedger), /requires explicit migration admission/);
+
+  const {[workshopUsageName]: _removed, ...withoutExactName} = {
+    ...workshopUsageBefore,
+    [workshopUsageName]: workshopUsageSql,
+  };
+  assert.throws(() => run({...withoutExactName, "0201_renamed_workshop_usage.sql": workshopUsageSql},
+    workshopUsageLedger), /requires explicit migration admission/);
+});
