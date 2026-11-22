@@ -292,14 +292,14 @@ export class ParentPinService {
       : "ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.status='REVOKED'";
     const credentialWrite = mode !== "RESET"
       ? this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
-          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'
+          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_user_identity_view AS parent_users WHERE parent_users.id=? AND parent_users.status='ACTIVE'
           ${strictPrimaryPhoneGuard}
           ${strictPersonGuard}
           ${strictCenterGuard}
           ${initialConflict}`)
         .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, ...strictScopeBindings)
       : this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
-          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'
+          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_user_identity_view AS parent_users WHERE parent_users.id=? AND parent_users.status='ACTIVE'
           ${strictPrimaryPhoneGuard}
           ${strictPersonGuard}
           ${strictCenterGuard}
@@ -321,7 +321,7 @@ export class ParentPinService {
           .bind(parentUserId).first<{ present: number }>();
         if (existing) conflict("Afterschool Parent User already exists");
         const active = await this.db.prepare(
-          "SELECT 1 present FROM parent_user_identity_view WHERE id=? AND status='ACTIVE' LIMIT 1",
+          "SELECT 1 present FROM parent_user_identity_view AS parent_users WHERE parent_users.id=? AND parent_users.status='ACTIVE' LIMIT 1",
         ).bind(parentUserId).first<{ present: number }>();
         if (active && scope) {
           const stillVisible = await new ParentCenterMembershipReadService(this.db).read({

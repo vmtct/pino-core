@@ -139,7 +139,7 @@ export class LearnerLifecycleReadService {
     const centerScope = learnerCenterScope("student_profiles.id",null,centerIds);
     const centerFilter = centerIds === null ? "" : " AND "+centerScope.sql;
     const rows = (await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version
-      FROM student_profile_identity_view
+      FROM student_profile_identity_view AS student_profiles
       WHERE status='ACTIVE'${centerFilter}
         AND (?='' OR lower(display_name) LIKE '%'||?||'%')
         AND (? IS NULL OR id < ?)
@@ -232,7 +232,7 @@ export class LearnerLifecycleReadService {
     const centerIds = normalizeCenterIds(Array.isArray(centerScope) ? centerScope : centerScope ? [centerScope] : null);
     const studentScope = learnerCenterScope("student_profiles.id",null,centerIds);
     const studentCenterFilter = centerIds === null ? "" : " AND "+studentScope.sql;
-    const student = await this.db.prepare(`SELECT * FROM student_profile_identity_view WHERE id=?${studentCenterFilter}`)
+    const student = await this.db.prepare(`SELECT * FROM student_profile_identity_view AS student_profiles WHERE student_profiles.id=?${studentCenterFilter}`)
       .bind(studentId,...studentScope.bindings).first<StudentRow>();
     if (!student) notFound("Student Profile");
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
