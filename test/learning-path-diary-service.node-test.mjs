@@ -52,6 +52,73 @@ test('register, readback, idempotency, scoped center, audited receipt',async()=>
  assert.equal(x.count('learning_path_diaries'),1);assert.equal(x.count('command_receipts'),1);
  assert.equal(x.count('audit_events'),1);x.sqlite.close();
 });
+test('PAP-2275 re-register reuses the same open Diary without changing its version or identity',async()=>{
+ const x=setup(),firstRequest={...x.registration(),runningClassId:'class-01',teachingContextKey:'class-01:2026-10-20'};
+ const first=await x.svc.register(x.ctx,firstRequest);
+ const second=await x.svc.register(x.ctx,{...x.registration(),runningClassId:'class-01',teachingContextKey:'class-01:2026-10-20'});
+ assert.equal(second.id,first.id);assert.equal(second.version,1);assert.equal(second.registeredAt,first.registeredAt);
+ assert.equal(second.registeredByUserId,first.registeredByUserId);
+ assert.equal(x.count('learning_path_diaries'),1);assert.equal(x.count('command_receipts'),2);
+ assert.equal(x.count('audit_events'),2);
+ assert.equal(x.sqlite.prepare("SELECT count(*) n FROM audit_events WHERE action='learning.path_diary_reused'").get().n,1);
+ x.sqlite.close();
+});
+test('PAP-2275 resolve returns exact occurrence state and hides Center mismatch',async()=>{
+ const x=setup(),scope={centerId:'center-01',studentId:'student-01',runningClassId:'class-01',
+  teachingContextKey:'class-01:2026-10-20',pathKey:'ART'};
+ const created=await x.svc.register(x.ctx,{...x.registration(),...scope});
+ const open=await x.svc.resolveByOccurrence(x.ctx,scope);
+ assert.equal(open.state,'REGISTERED');assert.equal(open.diary.id,created.id);
+ const closed=await x.svc.close(x.ctx,created.id,'center-01',
+  {...x.key(),expectedVersion:1,interest:3,notes:'Submitted'});
+ assert.equal(closed.status,'CLOSED');
+ const submitted=await x.svc.resolveByOccurrence(x.ctx,scope);
+ assert.equal(submitted.state,'ALREADY_SUBMITTED');assert.equal(submitted.diary.id,created.id);
+ assert.deepEqual(await x.svc.resolveByOccurrence(x.ctx,{...scope,centerId:'center-02'}),
+  {state:'NOT_FOUND',diary:null});
+ x.sqlite.close();
+});
+test('PAP-2275 separate teaching dates and Paths remain separate Diary identities',async()=>{
+ const x=setup(),base={centerId:'center-01',studentId:'student-01',runningClassId:'class-01',pathKey:'ART',
+  teachingContextKey:'class-01:2026-10-20'};
+ const first=await x.svc.register(x.ctx,{...x.registration(),...base});
+ const nextDate=await x.svc.register(x.ctx,{...x.registration(),...base,teachingContextKey:'class-01:2026-10-21'});
+ const nextPath=await x.svc.register(x.ctx,{...x.registration(),...base,pathKey:'MUSIC'});
+ assert.notEqual(nextDate.id,first.id);assert.notEqual(nextPath.id,first.id);
+ assert.notEqual(nextDate.id,nextPath.id);assert.equal(x.count('learning_path_diaries'),3);
+ const resolved=await x.svc.resolveByOccurrence(x.ctx,{...base,teachingContextKey:'class-01:2026-10-21'});
+ assert.equal(resolved.diary.id,nextDate.id);x.sqlite.close();
+});
+test('PAP-2275 a different Center cannot learn the Diary identity through register reuse',async()=>{
+ const x=setup(),scope={runningClassId:'class-01',teachingContextKey:'class-01:2026-10-20'};
+ const first=await x.svc.register(x.ctx,{...x.registration(),...scope});
+ await assert.rejects(x.svc.register(x.ctx,{...x.registration(),...scope,centerId:'center-02'}),
+  error=>error.code==='DIARY_NOT_FOUND');
+ assert.equal(x.count('learning_path_diaries'),1);assert.equal(x.count('command_receipts'),1);
+ assert.equal((await x.svc.get(x.ctx,first.id,'center-02')),null);
+ x.sqlite.close();
+});
+test('PAP-2275 race loser rereads and reuses the committed occurrence instead of duplicating it',async()=>{
+ const x=setup(),req={...x.registration(),runningClassId:'class-01',teachingContextKey:'class-01:2026-10-20'};
+ const winner='winner-diary-001';
+ x.beforeNextBatch(db=>db.prepare('INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,running_class_id,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+  .run(winner,req.centerId,req.studentId,req.teachingContextKey,req.pathKey.toLowerCase(),req.runningClassId,
+   '2026-10-20T05:00:00.000Z','other-teacher','2026-10-20T05:00:00.000Z','2026-10-20T05:00:00.000Z'));
+ const reused=await x.svc.register(x.ctx,req);
+ assert.equal(reused.id,winner);assert.equal(reused.version,1);
+ assert.equal(x.count('learning_path_diaries'),1);assert.equal(x.count('command_receipts'),1);
+ assert.equal(x.count('audit_events'),1);
+ x.sqlite.close();
+});
+test('PAP-2275 CLOSED occurrence blocks a new Register command with explicit submitted state',async()=>{
+ const x=setup(),scope={runningClassId:'class-01',teachingContextKey:'class-01:2026-10-20'};
+ const created=await x.svc.register(x.ctx,{...x.registration(),...scope});
+ await x.svc.close(x.ctx,created.id,'center-01',{...x.key(),expectedVersion:1,interest:3,notes:'Submitted'});
+ await assert.rejects(x.svc.register(x.ctx,{...x.registration(),...scope}),
+  error=>error.code==='DIARY_ALREADY_SUBMITTED');
+ assert.equal(x.count('learning_path_diaries'),1);assert.equal(x.count('command_receipts'),2);
+ x.sqlite.close();
+});
 test('PAP-1219 observation-only Diary can register, save and close without Mission or photo',async()=>{
  const x=setup(),req=x.registration();
  delete req.mission;
@@ -142,7 +209,7 @@ test('PAP-1359 unknown receipt returns null and performs no write',async()=>{
 test('PAP-1359 same key with altered Register scope conflicts, never reveals Diary',async()=>{
  const x=setup(),req=x.registration();const created=await x.svc.register(x.ctx,req);
  await assert.rejects(x.svc.findRegisterReceipt(x.ctx,{...req,studentId:'student-other'}),
-  /IDEMPOTENCY|different request|CONFLICT/i);
+  /IDEMPOTENCY|different request|CONFLICT|SCOPE_MISMATCH/i);
  assert.equal(x.count('learning_path_diaries'),1);
  assert.notEqual((await x.svc.get(x.ctx,created.id,'wrong-center')),created);
  x.sqlite.close();
