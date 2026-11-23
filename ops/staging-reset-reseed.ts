@@ -8,7 +8,7 @@ import { createD1RestDatabase } from "./d1-rest-database";
 const STAGING_DATABASE_NAME = "pino-core-staging";
 const STAGING_DATABASE_ID = "a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 const SYSTEM_PREFIXES = ["sqlite_", "_cf_"] as const;
-const BATCH_SIZE = 50;
+const MAX_BATCH_STATEMENTS = 2_000;
 
 export interface StagingResetSchemaRow {
   type: string;
@@ -27,7 +27,7 @@ export interface StagingResetForeignKeyRow {
 }
 
 export interface StagingResetPlan {
-  contract: "PAP2273_STAGING_SCHEMA_RESET_PLAN_V1";
+  contract: "PAP2273_STAGING_SCHEMA_RESET_PLAN_V2";
   databaseName: typeof STAGING_DATABASE_NAME;
   databaseId: typeof STAGING_DATABASE_ID;
   schemaObjectCount: number;
@@ -52,13 +52,13 @@ function compareName(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-function childFirstDropOrder(
+// Collapse cycles into strongly connected groups while preserving child-first order between groups.
+function childFirstDropGroups(
   tableNames: string[],
   foreignKeysByChild: Record<string, StagingResetForeignKeyRow[]>,
-): string[] {
+): string[][] {
   const canonical = new Map(tableNames.map((name) => [name.toLowerCase(), name]));
   const parentsByChild = new Map(tableNames.map((name) => [name, new Set<string>()]));
-  const incomingChildCount = new Map(tableNames.map((name) => [name, 0]));
 
   for (const child of tableNames) {
     const rows = foreignKeysByChild[child];
@@ -69,33 +69,93 @@ function childFirstDropOrder(
         if (isSystemName(String(fk.table))) continue;
         throw new Error(`STAGING_RESET_FOREIGN_KEY_TARGET_MISSING:${child}:${fk.table}`);
       }
-      const edges = parentsByChild.get(child)!;
-      if (!edges.has(parent)) {
-        edges.add(parent);
-        incomingChildCount.set(parent, incomingChildCount.get(parent)! + 1);
+      parentsByChild.get(child)!.add(parent);
+    }
+  }
+
+  let nextIndex = 0;
+  const indexByTable = new Map<string, number>();
+  const lowLinkByTable = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const components: string[][] = [];
+
+  const visit = (table: string): void => {
+    const index = nextIndex++;
+    indexByTable.set(table, index);
+    lowLinkByTable.set(table, index);
+    stack.push(table);
+    onStack.add(table);
+
+    for (const parent of [...parentsByChild.get(table)!].sort(compareName)) {
+      if (!indexByTable.has(parent)) {
+        visit(parent);
+        lowLinkByTable.set(table, Math.min(lowLinkByTable.get(table)!, lowLinkByTable.get(parent)!));
+      } else if (onStack.has(parent)) {
+        lowLinkByTable.set(table, Math.min(lowLinkByTable.get(table)!, indexByTable.get(parent)!));
+      }
+    }
+
+    if (lowLinkByTable.get(table) === indexByTable.get(table)) {
+      const component: string[] = [];
+      let member: string;
+      do {
+        member = stack.pop()!;
+        onStack.delete(member);
+        component.push(member);
+      } while (member !== table);
+      components.push(component.sort(compareName));
+    }
+  };
+
+  for (const table of [...tableNames].sort(compareName)) {
+    if (!indexByTable.has(table)) visit(table);
+  }
+
+  const componentByTable = new Map<string, number>();
+  components.forEach((component, componentIndex) => {
+    for (const table of component) componentByTable.set(table, componentIndex);
+  });
+
+  const parentsByComponent = new Map(components.map((_, index) => [index, new Set<number>()]));
+  const incomingChildCount = new Map(components.map((_, index) => [index, 0]));
+  for (const [child, parents] of parentsByChild) {
+    const childComponent = componentByTable.get(child)!;
+    for (const parent of parents) {
+      const parentComponent = componentByTable.get(parent)!;
+      if (childComponent === parentComponent) continue;
+      const edges = parentsByComponent.get(childComponent)!;
+      if (!edges.has(parentComponent)) {
+        edges.add(parentComponent);
+        incomingChildCount.set(parentComponent, incomingChildCount.get(parentComponent)! + 1);
       }
     }
   }
 
-  const ready = tableNames.filter((name) => incomingChildCount.get(name) === 0).sort(compareName);
-  const order: string[] = [];
+  const compareComponents = (a: number, b: number): number =>
+    compareName(components[a]![0]!, components[b]![0]!);
+  const ready = components
+    .map((_, index) => index)
+    .filter((index) => incomingChildCount.get(index) === 0)
+    .sort(compareComponents);
+  const ordered: string[][] = [];
   while (ready.length > 0) {
-    const child = ready.shift()!;
-    order.push(child);
-    for (const parent of [...parentsByChild.get(child)!].sort(compareName)) {
-      const remaining = incomingChildCount.get(parent)! - 1;
-      incomingChildCount.set(parent, remaining);
+    const childComponent = ready.shift()!;
+    ordered.push(components[childComponent]!);
+    for (const parentComponent of [...parentsByComponent.get(childComponent)!].sort(compareComponents)) {
+      const remaining = incomingChildCount.get(parentComponent)! - 1;
+      incomingChildCount.set(parentComponent, remaining);
       if (remaining === 0) {
-        ready.push(parent);
-        ready.sort(compareName);
+        ready.push(parentComponent);
+        ready.sort(compareComponents);
       }
     }
   }
-  if (order.length !== tableNames.length) {
-    const cycle = tableNames.filter((name) => incomingChildCount.get(name)! > 0).sort(compareName);
-    throw new Error(`STAGING_RESET_FOREIGN_KEY_CYCLE:${cycle.join(",")}`);
+
+  if (ordered.length !== components.length) {
+    throw new Error("STAGING_RESET_COMPONENT_ORDER_FAILED");
   }
-  return order;
+  return ordered;
 }
 
 export function buildStagingSchemaResetPlan(
@@ -118,14 +178,19 @@ export function buildStagingSchemaResetPlan(
       virtualTables.map((row) => row.name).sort().join(","));
   }
 
-  const tableDropOrder = childFirstDropOrder(tables.map((row) => row.name), foreignKeysByChild);
+  const tableDropGroups = childFirstDropGroups(tables.map((row) => row.name), foreignKeysByChild);
+  const tableDropOrder = tableDropGroups.flat();
   const views = userRows.filter((row) => row.type === "view").sort((a, b) => compareName(a.name, b.name));
   const triggers = userRows.filter((row) => row.type === "trigger").sort((a, b) => compareName(a.name, b.name));
   const statements = [
+    "PRAGMA defer_foreign_keys = ON",
     ...views.map((row) => `DROP VIEW IF EXISTS ${quoteStagingResetIdentifier(row.name)}`),
     ...triggers.map((row) => `DROP TRIGGER IF EXISTS ${quoteStagingResetIdentifier(row.name)}`),
     ...tableDropOrder.map((name) => `DROP TABLE IF EXISTS ${quoteStagingResetIdentifier(name)}`),
   ];
+  if (statements.length > MAX_BATCH_STATEMENTS) {
+    throw new Error(`STAGING_RESET_BATCH_TOO_LARGE:${statements.length}:${MAX_BATCH_STATEMENTS}`);
+  }
   const manifest = JSON.stringify({
     schema: userRows.map(({ type, name, tbl_name, sql }) => ({ type, name, tbl_name, sql })).sort((a, b) =>
       a.type.localeCompare(b.type) || a.name.localeCompare(b.name)),
@@ -133,7 +198,7 @@ export function buildStagingSchemaResetPlan(
     statements,
   });
   const plan: StagingResetPlan = {
-    contract: "PAP2273_STAGING_SCHEMA_RESET_PLAN_V1",
+    contract: "PAP2273_STAGING_SCHEMA_RESET_PLAN_V2",
     databaseName: STAGING_DATABASE_NAME,
     databaseId: STAGING_DATABASE_ID,
     schemaObjectCount: userRows.length,
@@ -206,10 +271,8 @@ export async function resetStagingSchema(
     throw new Error("STAGING_RESET_PLAN_CHANGED_BEFORE_MUTATION");
   }
 
-  for (let offset = 0; offset < statements.length; offset += BATCH_SIZE) {
-    const chunk = statements.slice(offset, offset + BATCH_SIZE);
-    await db.batch(chunk.map((statement) => db.prepare(statement)));
-  }
+  // D1 batch is one transaction; keeping defer_foreign_keys and every DROP together makes failure atomic.
+  await db.batch(statements.map((statement) => db.prepare(statement)));
 
   const remaining = await db.prepare(
     "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name",
