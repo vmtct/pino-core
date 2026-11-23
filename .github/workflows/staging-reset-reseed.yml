@@ -1,0 +1,317 @@
+name: "[PAP-2273] Current Staging reset and reseed (PAP-2211 keeps)"
+run-name: "PAP-2273 Staging reset/reseed @ ${{ github.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_reset:
+        description: "Explicitly authorize disposal of current Staging mock data and replay of the current migration chain."
+        required: true
+        type: choice
+        options:
+          - CANCEL
+          - RESET_STAGING_ONLY
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+# PAP-2273 · Core migration verification and M3 handoff packet.
+# Epic PAP-1832 · PNR-IDENTITY; PAP-2211 · Person-linked Piner User keeps this shared task.
+# This is a Staging-only recovery path. Production has no binding or mutation step.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && github.actor == 'vmtct' && inputs.confirm_reset == 'RESET_STAGING_ONLY' && 'pino-core-staging-d1-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+  CORE_STAGING_WORKER: pino-core-staging
+  D1_DATABASE_NAME: pino-core-staging
+  D1_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+  CORE_RESET_ENVIRONMENT: staging
+  CORE_SHA: ${{ github.sha }}
+
+jobs:
+  reset-and-redeploy:
+    if: >-
+      github.repository == 'vmtct/pino-core' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'vmtct' &&
+      inputs.confirm_reset == 'RESET_STAGING_ONLY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: pino-core-staging-worker-mutation
+      cancel-in-progress: false
+    steps:
+      - name: Check out exact current main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CORE_SHA }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+
+      - name: Install locked tooling
+        run: npm ci
+
+      - name: Verify Founder dispatch, immutable main, merged provenance, exact CI, and Staging-only binding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "vmtct/pino-core"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "${{ github.actor }}" = "vmtct"
+          test "${{ inputs.confirm_reset }}" = "RESET_STAGING_ONLY"
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "repos/$GITHUB_REPOSITORY/commits/$CORE_SHA/pulls")"
+          jq -e --arg sha "$CORE_SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prs" >/dev/null
+
+          ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=50")"
+          latest="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .event == "push" and .head_branch == "main")] | sort_by(.id) | last // empty' <<<"$ci")"
+          jq -e '.status == "completed" and .conclusion == "success"' <<<"$latest" >/dev/null
+
+          node -e '
+            const c = JSON.parse(require("node:fs").readFileSync("./wrangler.jsonc", "utf8"));
+            const s = c.env.staging, p = c.env.production;
+            const db = s.d1_databases.find(x => x.binding === "DB");
+            if (s.name !== "pino-core-staging" ||
+                db?.database_name !== "pino-core-staging" ||
+                db?.database_id !== "a1eb92f1-66b8-4f03-a01b-73dfec1480f4" ||
+                p.d1_databases.some(x => x.database_id === db.database_id) ||
+                p.name === s.name) throw new Error("STAGING_BINDING_FENCE_FAILED");
+          '
+          npm run types
+          npm run verify:migrations:portable
+          node --test scripts/staging-cd-guard.node-test.mjs scripts/core-staging-deployment-attestation.node-test.mjs
+
+      - name: Preflight exact 0201 ledger, clean foreign keys, and calculate the reset plan
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          db() { npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "$1" --json; }
+          db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > "$RUNNER_TEMP/ledger-before.json"
+          node scripts/staging-cd-guard.mjs before "$RUNNER_TEMP/ledger-before.json" migrations "$RUNNER_TEMP/migration-before.json"
+          jq -e '.pending == ["0202_person_canonical_demographics.sql"] and .ledgerCount == 199 and .ledgerHead == "0201_mytime_workshop_participation_usage.sql"' "$RUNNER_TEMP/migration-before.json" >/dev/null
+
+          db "PRAGMA foreign_key_check" > "$RUNNER_TEMP/fk-before.json"
+          jq -e 'all(.[]; ((.results // []) | length) == 0)' "$RUNNER_TEMP/fk-before.json" >/dev/null
+
+          npx tsx ops/staging-reset-reseed.ts plan > "$RUNNER_TEMP/staging-reset-plan.json"
+          plan_sha="$(jq -er '.planSha256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/staging-reset-plan.json")"
+          echo "plan_sha=$plan_sha" >> "$GITHUB_OUTPUT"
+          echo "EXPECTED_STAGING_RESET_PLAN_SHA256=$plan_sha" >> "$GITHUB_ENV"
+          jq -e '.databaseName == "pino-core-staging" and .databaseId == "a1eb92f1-66b8-4f03-a01b-73dfec1480f4" and .productionMutation == false' "$RUNNER_TEMP/staging-reset-plan.json" >/dev/null
+
+      - name: Snapshot current Worker and verify retained Founder bootstrap bindings
+        id: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          api="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID"
+          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          settings="$(curl --fail --silent --show-error --retry 3 "${api}/workers/scripts/$CORE_STAGING_WORKER/settings" "${auth[@]}")"
+          jq -e --arg id "$D1_DATABASE_ID" '[.result.bindings[] | select(.name == "DB" and .type == "d1" and .id == $id)] | length == 1' <<<"$settings" >/dev/null
+          deployments="$(curl --fail --silent --show-error --retry 3 "${api}/workers/scripts/$CORE_STAGING_WORKER/deployments?per_page=5" "${auth[@]}")"
+          previous="$(jq -er 'if .success != true then error("Cloudflare returned failure") else [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id] | if length == 1 then .[0] else error("No single 100-percent version") end end' <<<"$deployments")"
+
+          version="$(npx wrangler versions view "$previous" --env staging --json)"
+          for binding in STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD; do
+            jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$version" >/dev/null
+          done
+          echo "previous_version=$previous" >> "$GITHUB_OUTPUT"
+          echo "PREVIOUS_STAGING_VERSION=$previous" >> "$GITHUB_ENV"
+
+      - name: Capture D1 Time Travel recovery bookmark
+        id: snapshot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/d1/database/$D1_DATABASE_ID/time_travel/bookmark"
+          bookmark_json="$(curl --fail --silent --show-error --retry 3 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api")"
+          jq -e '.success == true' <<<"$bookmark_json" >/dev/null
+          bookmark="$(jq -er '.result.bookmark | select(type == "string" and length > 0)' <<<"$bookmark_json" | tr -d '\n')"
+          echo "::add-mask::$bookmark"
+          bookmark_hash="$(printf '%s' "$bookmark" | sha256sum | cut -d' ' -f1)"
+          echo "bookmark_sha256=$bookmark_hash" >> "$GITHUB_OUTPUT"
+          echo "STAGING_D1_BOOKMARK=$bookmark" >> "$GITHUB_ENV"
+          jq -n --arg sha "$CORE_SHA" --arg run "$GITHUB_RUN_ID" --arg prev "$PREVIOUS_STAGING_VERSION" --arg hash "$bookmark_hash" \
+            '{kind:"PAP2273_STAGING_RECOVERY_ARMED",sourceSha:$sha,runId:$run,previousWorkerVersion:$prev,bookmarkSha256:$hash,productionMutation:false}' > "$RUNNER_TEMP/staging-recovery-armed.json"
+
+      - name: Reset Staging schema, replay all current migrations, and bootstrap Center
+        id: reseed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          D1_DATABASE_NAME: ${{ env.D1_DATABASE_NAME }}
+          GH_TOKEN: ${{ github.token }}
+          D1_DATABASE_ID: ${{ env.D1_DATABASE_ID }}
+          CORE_RESET_ENVIRONMENT: staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          test "$(jq -r '.planSha256' "$RUNNER_TEMP/staging-reset-plan.json")" = "$EXPECTED_STAGING_RESET_PLAN_SHA256"
+          echo "mutation_attempted=true" >> "$GITHUB_OUTPUT"
+
+          npx tsx ops/staging-reset-reseed.ts reset > "$RUNNER_TEMP/schema-reset.json"
+          jq -e --arg sha "$EXPECTED_STAGING_RESET_PLAN_SHA256" '.planSha256 == $sha and .productionMutation == false' "$RUNNER_TEMP/schema-reset.json" >/dev/null
+          npx wrangler d1 migrations apply "$D1_DATABASE_NAME" --env staging --remote
+
+          db() { npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "$1" --json; }
+          db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > "$RUNNER_TEMP/ledger-after.json"
+          node scripts/staging-cd-guard.mjs after "$RUNNER_TEMP/ledger-after.json" migrations "$RUNNER_TEMP/migration-after.json"
+          jq -e '.pending == [] and .ledgerCount == 200 and .ledgerHead == "0202_person_canonical_demographics.sql"' "$RUNNER_TEMP/migration-after.json" >/dev/null
+          db "PRAGMA foreign_key_check" > "$RUNNER_TEMP/fk-after.json"
+          jq -e 'all(.[]; ((.results // []) | length) == 0)' "$RUNNER_TEMP/fk-after.json" >/dev/null
+
+          npx tsx ops/pre-ga-reset.ts bootstrap-center staging > "$RUNNER_TEMP/center-bootstrap.json"
+          db "SELECT center_key,display_name,time_zone,status FROM centers ORDER BY center_key" > "$RUNNER_TEMP/center-after.json"
+          jq -e '[.[] | (.results // .result[0].results // [])[]] as $rows | ($rows | length) == 1 and $rows[0].center_key == "can-tho" and $rows[0].display_name == "Cần Thơ" and $rows[0].time_zone == "Asia/Ho_Chi_Minh" and $rows[0].status == "active"' "$RUNNER_TEMP/center-after.json" >/dev/null
+
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          echo "d1_reseeded=true" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy exact Core Worker and verify D1 plus 100-percent version readback
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          api="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID"
+          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          fetch_deployments() { curl --fail --silent --show-error --retry 3 "${api}/workers/scripts/$CORE_STAGING_WORKER/deployments?per_page=5" "${auth[@]}"; }
+          active_version() {
+            fetch_deployments | jq -er 'if .success != true then error("Cloudflare returned failure") else [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id] | if length == 1 then .[0] else error("No single 100-percent version") end end'
+          }
+          test "$(active_version)" = "$PREVIOUS_STAGING_VERSION"
+
+          message="PAP-2273 staging reseed source sha=$CORE_SHA run=$GITHUB_RUN_ID"
+          short_sha="${CORE_SHA:0:12}"
+          npx wrangler deploy --env staging --tag "staging-${short_sha}" --message "$message" | tee "$RUNNER_TEMP/staging-deploy-output.log"
+          deployed="$(node scripts/core-staging-deployment-attestation.mjs "$RUNNER_TEMP/staging-deploy-output.log" "$PREVIOUS_STAGING_VERSION" "$message" "staging-${short_sha}")"
+          echo "DEPLOYED_STAGING_VERSION=$deployed" >> "$GITHUB_ENV"
+
+          db() { npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "$1" --json; }
+          db "SELECT 1 AS ok" > "$RUNNER_TEMP/staging-smoke.json"
+          jq -e '.[0].success == true and .[0].results[0].ok == 1' "$RUNNER_TEMP/staging-smoke.json" >/dev/null
+          db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > "$RUNNER_TEMP/ledger-release.json"
+          node scripts/staging-cd-guard.mjs after "$RUNNER_TEMP/ledger-release.json" migrations "$RUNNER_TEMP/migration-release.json"
+          db "PRAGMA foreign_key_check" > "$RUNNER_TEMP/fk-release.json"
+          jq -e 'all(.[]; ((.results // []) | length) == 0)' "$RUNNER_TEMP/fk-release.json" >/dev/null
+
+          version="$(npx wrangler versions view "$deployed" --env staging --json)"
+          jq -e --arg id "$D1_DATABASE_ID" '[.resources.bindings[]? | select(.name == "DB" and .type == "d1" and .id == $id)] | length == 1' <<<"$version" >/dev/null
+          for binding in STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD; do
+            jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$version" >/dev/null
+          done
+          test "$(active_version)" = "$deployed"
+
+          jq -n --arg sha "$CORE_SHA" --arg run "$GITHUB_RUN_ID" --arg previous "$PREVIOUS_STAGING_VERSION" \
+            --arg version "$deployed" --arg bookmarkHash "${{ steps.snapshot.outputs.bookmark_sha256 }}" \
+            '{kind:"PAP2273_STAGING_RESET_RESEED_PASS",sourceSha:$sha,runId:$run,previousWorkerVersion:$previous,activeWorkerVersion:$version,trafficPercent:100,d1LedgerHead:"0202_person_canonical_demographics.sql",d1LedgerRows:200,foreignKeyCheck:"ZERO_ROWS",canonicalCenter:"can-tho",bookmarkSha256:$bookmarkHash,productionMutation:false}' > "$RUNNER_TEMP/staging-reset-reseed-receipt.json"
+          echo "release_completed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Staging D1 after incomplete reset, then recover Worker if needed
+        id: recovery
+        if: always() && steps.reseed.outputs.mutation_attempted == 'true' && steps.deploy.outputs.release_completed != 'true' && steps.snapshot.outputs.bookmark_sha256 != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_D1_STAGING_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID"
+          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          fetch_deployments() { curl --fail --silent --show-error --retry 3 "${api}/workers/scripts/$CORE_STAGING_WORKER/deployments?per_page=5" "${auth[@]}"; }
+          active_version() {
+            fetch_deployments | jq -er 'if .success != true then error("Cloudflare returned failure") else [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id] | if length == 1 then .[0] else error("No single 100-percent version") end end'
+          }
+          db() { npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "$1" --json; }
+          d1_restored=false
+          encoded="$(jq -rn --arg bookmark "$STAGING_D1_BOOKMARK" '$bookmark | @uri')"
+          if restore="$(curl --fail --silent --show-error --request POST -H "Authorization: Bearer $CLOUDFLARE_D1_STAGING_WRITE_TOKEN" "${api}/d1/database/$D1_DATABASE_ID/time_travel/restore?bookmark=$encoded")" &&
+             jq -e '.success == true' <<<"$restore" >/dev/null; then
+            for attempt in $(seq 1 60); do
+              if db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > "$RUNNER_TEMP/ledger-restored.json" 2>/dev/null &&
+                 node scripts/staging-cd-guard.mjs before "$RUNNER_TEMP/ledger-restored.json" migrations "$RUNNER_TEMP/migration-restored.json" >/dev/null 2>&1 &&
+                 db "PRAGMA foreign_key_check" > "$RUNNER_TEMP/fk-restored.json" &&
+                 jq -e 'all(.[]; ((.results // []) | length) == 0)' "$RUNNER_TEMP/fk-restored.json" >/dev/null; then
+                d1_restored=true
+                break
+              fi
+              sleep 2
+            done
+          fi
+
+          worker_restored=false
+          if [ "$d1_restored" = true ]; then
+            if current="$(active_version)"; then
+              if [ "$current" = "$PREVIOUS_STAGING_VERSION" ]; then
+                worker_restored=true
+              elif npx wrangler rollback "$PREVIOUS_STAGING_VERSION" --env staging --message "PAP-2273 recovery rollback source sha=$CORE_SHA run=$GITHUB_RUN_ID"; then
+                if active="$(active_version)" && [ "$active" = "$PREVIOUS_STAGING_VERSION" ]; then
+                  worker_restored=true
+                fi
+              fi
+            fi
+          fi
+
+          jq -n --arg sha "$CORE_SHA" --arg run "$GITHUB_RUN_ID" --arg previous "$PREVIOUS_STAGING_VERSION" \
+            --arg d1 "$d1_restored" --arg worker "$worker_restored" \
+            --arg bookmarkHash "${{ steps.snapshot.outputs.bookmark_sha256 }}" \
+            '{kind:"PAP2273_STAGING_RESET_RECOVERY",sourceSha:$sha,runId:$run,workerPreviousVersion:$previous,d1Restored:($d1=="true"),workerRestored:($worker=="true"),d1RestoredTo:(if $d1=="true" then "0201_mytime_workshop_participation_usage.sql" else null end),foreignKeyCheck:(if $d1=="true" then "ZERO_ROWS" else "UNVERIFIED" end),bookmarkSha256:$bookmarkHash,productionMutation:false}' > "$RUNNER_TEMP/staging-reset-recovery-receipt.json"
+          echo "d1_restored=$d1_restored" >> "$GITHUB_OUTPUT"
+          echo "worker_restored=$worker_restored" >> "$GITHUB_OUTPUT"
+          if [ "$d1_restored" != true ] || [ "$worker_restored" != true ]; then
+            echo "::error::PAP-2273 recovery is incomplete; inspect the recovery receipt and restore Staging D1/Worker before any follow-on write."
+            exit 1
+          fi
+          echo "recovery_completed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload reset, migration, deployment, and recovery receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pap-2273-staging-reset-reseed-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/ledger-before.json
+            ${{ runner.temp }}/migration-before.json
+            ${{ runner.temp }}/fk-before.json
+            ${{ runner.temp }}/staging-reset-plan.json
+            ${{ runner.temp }}/staging-recovery-armed.json
+            ${{ runner.temp }}/schema-reset.json
+            ${{ runner.temp }}/ledger-after.json
+            ${{ runner.temp }}/migration-after.json
+            ${{ runner.temp }}/fk-after.json
+            ${{ runner.temp }}/center-bootstrap.json
+            ${{ runner.temp }}/center-after.json
+            ${{ runner.temp }}/staging-reset-reseed-receipt.json
+            ${{ runner.temp }}/staging-reset-recovery-receipt.json
+          if-no-files-found: ignore
+          retention-days: 14
