@@ -84,7 +84,7 @@ test("runbook records non-leaking Center-agent handoff and no implicit rotation"
   assert.match(text, /Requests that target only unrelated allowlisted secrets do not require Center-agent custody/);
 });
 
-test("repo-native pino-core-staging Worker mutators only join the shared lock for their own issue request", async () => {
+test("PAP-2273 one-shot and repo-native Staging Worker mutators use scoped shared locks", async () => {
   const workflowDir = ".github/workflows";
   const names = (await readdir(workflowDir)).filter((name) => name.endsWith(".yml"));
   const mutatorPattern = /(?:npm run deploy:staging|(?:npx\s+)?wrangler\s+deploy[^\n]*--env\s+staging|(?:npx\s+)?wrangler\s+versions\s+(?:deploy|secret\s+(?:put|bulk|delete))[^\n]*--env\s+staging)/;
@@ -96,6 +96,7 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     ["staging-runtime-secret-bootstrap.yml", "[GPT] Staging runtime secret bootstrap"],
     ["staging-staff-password-secret-bootstrap.yml", "[GPT] Staging staff password secret bootstrap"],
     ["staging-staff-pin-secret-bootstrap.yml", "[GPT] Staging staff PIN secret bootstrap"],
+    ["staging-reset-reseed.yml", null],
     ["workforce-onboarding-staging-verify.yml", "[GPT] Workforce onboarding staging verify"],
     ["candidate-staging-deploy.yml", null],
     ["pap719-core-staging-one-shot.yml", null],
@@ -150,6 +151,16 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
       assert.match(text, /wrangler rollback/);
       assert.match(text, /PRAGMA foreign_key_check/);
       assert.match(text, /0140_global_terms_center_shift_plans.sql/);
+      continue;
+    }
+    if (name === "staging-reset-reseed.yml") {
+      assert.match(text, /workflow_dispatch:/);
+      assert.match(text, /confirm_reset:[\s\S]*RESET_STAGING_ONLY/);
+      assert.match(text, /github\.actor == 'vmtct'/);
+      assert.match(text, /group: pino-core-staging-worker-mutation/);
+      const expectedResetGroup = "group: ${{ github.event_name == 'workflow_dispatch' && github.actor == 'vmtct' && inputs.confirm_reset == 'RESET_STAGING_ONLY' && 'pino-core-staging-d1-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}";
+      assert.ok(text.includes(expectedResetGroup), "PAP-2273 exact Founder reset dispatch must be the only run joining the D1 lock");
+      assert.match(text, /cancel-in-progress: false/);
       continue;
     }
     assert.ok(title, `${name} must have a declared issue request title`);

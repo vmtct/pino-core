@@ -71,7 +71,7 @@ void test("PAP-2273 reset workflow is Founder-dispatched, serialized, Staging-on
   assert.match(workflow, /confirm_reset:[\s\S]*RESET_STAGING_ONLY/);
   assert.match(workflow, /github\.actor == 'vmtct'/);
   assert.match(workflow, /inputs\.confirm_reset == 'RESET_STAGING_ONLY'/);
-  assert.match(workflow, /group: pino-core-staging-d1-mutation/);
+  assert.match(workflow, /group: \$\{\{[^}]*pino-core-staging-d1-mutation/);
   assert.match(workflow, /group: pino-core-staging-worker-mutation/);
   assert.match(workflow, /a1eb92f1-66b8-4f03-a01b-73dfec1480f4/);
   assert.doesNotMatch(workflow, /--env production/);

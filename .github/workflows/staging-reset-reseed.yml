@@ -21,7 +21,7 @@ permissions:
 # Epic PAP-1832 · PNR-IDENTITY; PAP-2211 · Person-linked Piner User keeps this shared task.
 # This is a Staging-only recovery path. Production has no binding or mutation step.
 concurrency:
-  group: pino-core-staging-d1-mutation
+  group: ${{ github.event_name == 'workflow_dispatch' && github.actor == 'vmtct' && inputs.confirm_reset == 'RESET_STAGING_ONLY' && 'pino-core-staging-d1-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: false
 
 env:
