@@ -46,6 +46,10 @@ test('HO Global Diary returns same Core row IDs across Centers, with server Cent
   const detail=await h.run('GET','learning/path-diaries/'+diaryB);
   assert.equal(detail.body.data.centerId,centerB);
   assert.equal(detail.body.data.studentId,'studentB');
+  assert.equal(detail.body.data.studentDisplayName,null);
+  assert.equal(detail.body.data.runningClassDisplayName,null);
+  assert.equal(detail.body.data.centerDisplayName,null);
+  assert.equal(detail.body.data.registeredByDisplayName,null);
   assert.equal(Object.hasOwn(detail.body.data,'missions'),false,'HO does not project legacy Mission child outcomes');
   assert(h.called.every(([key,scope])=>key==='learning.diary.global.view'&&Object.keys(scope).length===0));
  }finally{h.close();}
@@ -92,4 +96,33 @@ test('PAP-1254 HO GLOBAL Mission links route verifies live Founder permission an
   await assert.rejects(h.run('GET',path,{}, {linkReader:read}),e=>e.httpStatus===403);
   await assert.rejects(h.run('PATCH',path,{}, {linkReader:read}),e=>e.httpStatus===405);
  }finally {h.close()}
+});
+
+test('HO GLOBAL Diary list and detail project related labels while preserving canonical IDs',async()=>{
+ const h=fixture(),calls=[];
+ const labelProjector=async(source,centerId)=>{
+  calls.push({source,centerId});
+  return {
+   studentDisplayName:source.studentId==='studentB'?'Test Student B':'Test Student A',
+   runningClassDisplayName:source.runningClassId?'Piano · Độc tấu':null,
+   centerDisplayName:centerId===centerB?'Cần Thơ':'Center A',
+   registeredByDisplayName:'Nguyễn Thị Trang',
+  };
+ };
+ try{
+  const list=await h.run('GET','learning/path-diaries',{limit:2},{labelProjector});
+  const [a,b]=list.body.data.diaries;
+  assert.equal(a.id,diaryA);assert.equal(a.studentId,'studentA');
+  assert.equal(a.studentDisplayName,'Test Student A');assert.equal(a.centerDisplayName,'Center A');
+  assert.equal(a.runningClassDisplayName,null);assert.equal(a.registeredByDisplayName,'Nguyễn Thị Trang');
+  assert.equal(b.id,diaryB);assert.equal(b.studentId,'studentB');
+  assert.equal(b.studentDisplayName,'Test Student B');assert.equal(b.centerDisplayName,'Cần Thơ');
+  const detail=await h.run('GET','learning/path-diaries/'+diaryB,{}, {labelProjector});
+  assert.equal(detail.body.data.id,diaryB);assert.equal(detail.body.data.studentId,'studentB');
+  assert.equal(detail.body.data.studentDisplayName,'Test Student B');
+  assert.equal(detail.body.data.centerDisplayName,'Cần Thơ');
+  assert.equal(calls.length,3);
+  assert(calls.every(({centerId})=>centerId===centerA||centerId===centerB));
+  assert(h.called.every(([key,scope])=>key==='learning.diary.global.view'&&Object.keys(scope).length===0));
+ }finally{h.close();}
 });
