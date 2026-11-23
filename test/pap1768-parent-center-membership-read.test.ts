@@ -1,5 +1,6 @@
 // PAP-1768 — Parent Center multi-select / Epic PAP-1384 SCH-PARENTS-GUARDIANS.
 // Read-projection foundation only; no transport, permissions, affiliation writes or audit.
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";

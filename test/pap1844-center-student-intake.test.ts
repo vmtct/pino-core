@@ -77,7 +77,7 @@ describe("PAP-1844 / SCH-STUDENT-MGMT Center-only Student Intake", () => {
     try {
       await expect(svc.createInCenter(context(),existing,centerOne,actor)).rejects.toMatchObject({httpStatus:409});
     } finally { spy.mockRestore(); }
-    expect(await db.prepare("SELECT count(*) count FROM student_profiles WHERE display_name=?")
+    expect(await db.prepare("SELECT count(*) count FROM student_profile_identity_view WHERE display_name=?")
       .bind("PAP1844 race-child-10").first()).toMatchObject({count:0});
     expect(await db.prepare("SELECT count(*) count FROM command_receipts WHERE idempotency_key_hash=?")
       .bind(existing.idempotencyKeyHash).first()).toMatchObject({count:0});

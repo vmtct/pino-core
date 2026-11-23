@@ -1,3 +1,4 @@
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env,SELF} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";

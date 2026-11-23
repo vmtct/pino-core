@@ -1,3 +1,4 @@
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {SELF} from "cloudflare:test";
 import {AccessService} from "../src/modules/access-control/application/access-service";

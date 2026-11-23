@@ -1,3 +1,4 @@
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {beforeAll,describe,it,expect} from "vitest";
 import {createCanonicalId,parseCanonicalId} from "../src/platform/ids/canonical-id";

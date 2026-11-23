@@ -1,4 +1,5 @@
 // PAP-1527 / PAP-1362: native BO/HO control planes and live Access kernel.
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {beforeAll,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";

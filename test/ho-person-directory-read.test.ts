@@ -1,4 +1,5 @@
 /** PAP-2175: actual migrated local D1 projection; transport authorization tested separately. */
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {describe,it,expect} from "vitest";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";

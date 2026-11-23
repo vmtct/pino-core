@@ -1,3 +1,4 @@
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {describe,expect,it} from "vitest";
 import {ArrivalDeskService} from "../src/modules/participation/application/arrival-desk-service";
