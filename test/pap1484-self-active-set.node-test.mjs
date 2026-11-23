@@ -745,8 +745,35 @@ describe("PAP-1977 atomic new Avatar with Starter rehearsal",()=>{
  const forward=readFileSync(new URL("../migrations/0181_pinoria_starter_personal_slots.sql",import.meta.url),"utf8");
  function fresh(){
   const f=setup();f.db.exec(forward);
-  f.db.exec("ALTER TABLE pinoria_selfs ADD COLUMN nickname TEXT; ALTER TABLE pinoria_selfs ADD COLUMN created_at TEXT; CREATE UNIQUE INDEX unique_person_self ON pinoria_selfs(person_id); CREATE TABLE persons(id TEXT PRIMARY KEY); CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);");
-  f.db.prepare("INSERT INTO persons VALUES(?)").run(id(42));f.db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").run(id(43));f.db.prepare("INSERT INTO person_student_profile_links VALUES(?,?)").run(id(43),id(42));f.db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(id(43),id(10));
+  f.db.exec(`
+   ALTER TABLE pinoria_selfs ADD COLUMN nickname TEXT;
+   ALTER TABLE pinoria_selfs ADD COLUMN created_at TEXT;
+   CREATE UNIQUE INDEX unique_person_self ON pinoria_selfs(person_id);
+   CREATE TABLE persons(
+    id TEXT PRIMARY KEY,full_name TEXT,gender TEXT,mobile TEXT,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,
+    birth_precision TEXT NOT NULL DEFAULT 'UNKNOWN',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1
+   );
+   CREATE TABLE student_profiles(
+    id TEXT PRIMARY KEY,status TEXT NOT NULL,source_registration_id TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1
+   );
+   CREATE TABLE person_student_profile_explicit_links(student_profile_id TEXT PRIMARY KEY,person_id TEXT NOT NULL UNIQUE,link_source TEXT NOT NULL,created_at TEXT NOT NULL);
+   CREATE VIEW student_profile_identity_view AS
+    SELECT s.id,p.id AS person_id,p.version AS person_version,p.full_name AS display_name,p.gender,p.mobile,
+     p.birth_year,p.birth_month,p.birth_day,p.birth_precision,s.status,s.source_registration_id,s.created_at,s.updated_at,s.version
+    FROM student_profiles s
+    JOIN person_student_profile_links link ON link.student_profile_id=s.id
+    JOIN persons p ON p.id=link.person_id
+    UNION ALL
+    SELECT s.id,p.id AS person_id,p.version AS person_version,p.full_name AS display_name,p.gender,p.mobile,
+     p.birth_year,p.birth_month,p.birth_day,p.birth_precision,s.status,s.source_registration_id,s.created_at,s.updated_at,s.version
+    FROM student_profiles s
+    JOIN person_student_profile_explicit_links link ON link.student_profile_id=s.id
+    JOIN persons p ON p.id=link.person_id;
+  `);
+  f.db.prepare("INSERT INTO persons(id,full_name,created_at,updated_at) VALUES(?,?,?,?)").run(id(42),"Starter Learner",now,now);
+  f.db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)").run(id(43),now,now);
+  f.db.prepare("INSERT INTO person_student_profile_links VALUES(?,?)").run(id(43),id(42));
+  f.db.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(id(43),id(10));
   return f;
  }
  const input={context,actorId:id(1),centerId:id(10),personId:id(42),nickname:"New Avatar",setItemId:id(30),expectedMembershipRevision:1,reason:"Create Starter",evidence:evidence("93")};
