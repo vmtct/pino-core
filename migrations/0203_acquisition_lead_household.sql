@@ -1,0 +1,67 @@
+-- PAP-2287 · PLT-LEAD M2 additive household foundation.
+-- Acquisition candidates are NOT canonical Persons or Guardians.
+ALTER TABLE acquisition_leads ADD COLUMN contact_display_name TEXT CHECK (contact_display_name IS NULL OR length(trim(contact_display_name)) BETWEEN 1 AND 160);
+ALTER TABLE acquisition_leads ADD COLUMN primary_contact_member_id TEXT;
+ALTER TABLE acquisition_leads ADD COLUMN created_by TEXT;
+ALTER TABLE acquisition_leads ADD COLUMN updated_by TEXT;
+
+CREATE TABLE acquisition_lead_members (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
+  lead_id TEXT NOT NULL REFERENCES acquisition_leads(id) ON DELETE RESTRICT,
+  display_name TEXT NOT NULL CHECK(length(trim(display_name)) BETWEEN 1 AND 160),
+  intended_roles_json TEXT NOT NULL CHECK(json_valid(intended_roles_json) AND json_type(intended_roles_json)='array' AND json_array_length(intended_roles_json) BETWEEN 1 AND 3),
+  gender TEXT CHECK(gender IS NULL OR gender IN ('MALE','FEMALE','OTHER','UNSPECIFIED')),
+  birth_precision TEXT NOT NULL DEFAULT 'UNKNOWN' CHECK(birth_precision IN ('UNKNOWN','YEAR','MONTH','FULL')),
+  birth_year INTEGER CHECK(birth_year IS NULL OR birth_year BETWEEN 1900 AND 2200),
+  birth_month INTEGER CHECK(birth_month IS NULL OR birth_month BETWEEN 1 AND 12),
+  birth_day INTEGER CHECK(birth_day IS NULL OR birth_day BETWEEN 1 AND 31),
+  reported_age INTEGER CHECK(reported_age IS NULL OR reported_age BETWEEN 0 AND 120),
+  age_observed_at TEXT,
+  interest_program TEXT CHECK(interest_program IS NULL OR interest_program IN ('AFTERSCHOOL','MYTIME')),
+  interest_path TEXT CHECK(interest_path IS NULL OR interest_path IN ('ART','PIANO')),
+  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','RETIRED')),
+  retired_at TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT,
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version>=1),
+  UNIQUE(lead_id,id),
+  CHECK((birth_precision='UNKNOWN' AND birth_year IS NULL AND birth_month IS NULL AND birth_day IS NULL)
+     OR (birth_precision='YEAR' AND birth_year IS NOT NULL AND birth_month IS NULL AND birth_day IS NULL)
+     OR (birth_precision='MONTH' AND birth_year IS NOT NULL AND birth_month IS NOT NULL AND birth_day IS NULL)
+     OR (birth_precision='FULL' AND birth_year IS NOT NULL AND birth_month IS NOT NULL AND birth_day IS NOT NULL)),
+  CHECK((reported_age IS NULL AND age_observed_at IS NULL) OR (reported_age IS NOT NULL AND age_observed_at IS NOT NULL)),
+  CHECK((status='ACTIVE' AND retired_at IS NULL) OR (status='RETIRED' AND retired_at IS NOT NULL))
+);
+CREATE INDEX idx_acquisition_lead_members_lead ON acquisition_lead_members(lead_id,status,created_at);
+CREATE TRIGGER acquisition_lead_members_no_delete BEFORE DELETE ON acquisition_lead_members BEGIN SELECT RAISE(ABORT,'ACQUISITION_LEAD_MEMBER_DELETE_FORBIDDEN'); END;
+CREATE TRIGGER acquisition_leads_primary_member_guard BEFORE UPDATE OF primary_contact_member_id ON acquisition_leads
+WHEN NEW.primary_contact_member_id IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM acquisition_lead_members m WHERE m.id=NEW.primary_contact_member_id AND m.lead_id=NEW.id AND m.status='ACTIVE'
+) BEGIN SELECT RAISE(ABORT,'ACQUISITION_PRIMARY_MEMBER_INVALID'); END;
+
+CREATE TABLE acquisition_lead_relationship_intents (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
+ lead_id TEXT NOT NULL REFERENCES acquisition_leads(id) ON DELETE RESTRICT,
+ from_member_id TEXT NOT NULL,
+ to_member_id TEXT NOT NULL,
+ relation_label TEXT NOT NULL CHECK(length(trim(relation_label)) BETWEEN 1 AND 120),
+ status TEXT NOT NULL CHECK(status IN ('DECLARED','CONFIRMED','RETIRED')),
+ confirmed_at TEXT,
+ confirmed_by TEXT,
+ retired_at TEXT,
+ created_at TEXT NOT NULL,
+ created_by TEXT,
+ updated_at TEXT NOT NULL,
+ updated_by TEXT,
+ version INTEGER NOT NULL DEFAULT 1 CHECK(version>=1),
+ FOREIGN KEY(lead_id,from_member_id) REFERENCES acquisition_lead_members(lead_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY(lead_id,to_member_id) REFERENCES acquisition_lead_members(lead_id,id) ON DELETE RESTRICT,
+ CHECK(from_member_id<>to_member_id),
+ CHECK((status='CONFIRMED' AND confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL AND retired_at IS NULL)
+ OR (status='DECLARED' AND confirmed_at IS NULL AND confirmed_by IS NULL AND retired_at IS NULL)
+ OR (status='RETIRED' AND retired_at IS NOT NULL))
+);
+CREATE INDEX idx_acquisition_lead_relationships_lead ON acquisition_lead_relationship_intents(lead_id,status);
+CREATE TRIGGER acquisition_lead_relationships_no_delete BEFORE DELETE ON acquisition_lead_relationship_intents BEGIN SELECT RAISE(ABORT,'ACQUISITION_LEAD_RELATION_DELETE_FORBIDDEN'); END;
