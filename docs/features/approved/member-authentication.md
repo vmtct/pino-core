@@ -16,7 +16,7 @@ code_modules: src/modules/identity, src/transport/http/routes/parent-member-auth
 
 # Member Authentication and Student Context
 
-PAP-2211 Person-linked Piner User defines the approved [Person mobile field contract](./member-authentication-person-mobile.md) for the successor slice.
+PAP-2211 · Person-linked Piner User defines the approved [Person mobile field contract](./member-authentication-person-mobile.md) and [Person-linked member Student context](./member-authentication-person-student-context.md) for its successor slices.
 
 ## Current implementation authority — Parent PIN v2
 

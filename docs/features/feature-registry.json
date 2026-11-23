@@ -1115,7 +1115,8 @@
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md",
         "docs/features/approved/member-authentication-runtime-handoff-v1.md",
-        "docs/features/approved/member-authentication-person-mobile.md"
+        "docs/features/approved/member-authentication-person-mobile.md",
+        "docs/features/approved/member-authentication-person-student-context.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
