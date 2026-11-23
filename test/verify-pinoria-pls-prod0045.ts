@@ -65,6 +65,12 @@ const db = new SqliteD1(sqlite) as unknown as D1Database;
 const studentProfileId = createCanonicalId<"student_profile">();
 const at = "2026-08-30T10:00:00.000Z";
 sqlite.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).run(studentProfileId,"Prod 0045 PLS learner",at,at);
+// PAP-2273 · Core migration verification and M3 handoff packet:
+// This 0001..0045 historical fixture predates migration 0202, while current
+// PLS and Pinoria House reads use this Student identity projection.
+// Model only their id/display_name/status fields; no Person or legacy
+// demographic data is synthesized for this historical migration horizon.
+sqlite.exec("CREATE VIEW student_profile_identity_view AS SELECT id,display_name,status FROM student_profiles");
 
 const service = new PinoriaPlsLedgerService(db, () => new Date(at));
 const context = createRequestContext("production");
