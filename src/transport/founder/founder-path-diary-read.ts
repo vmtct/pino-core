@@ -12,6 +12,7 @@ import {PathDiaryError} from '../../modules/learning-mission/domain/path-diary';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
 import {parseCanonicalId} from '../../platform/ids/canonical-id';
+import {createPathDiaryLabelProjector,type PathDiaryLabelProjector} from '../path-diary-label-projection';
 import type {FounderRequest,FounderResponse} from './founder-transport';
 
 const permission='learning.diary.global.view';
@@ -39,7 +40,7 @@ interface ParentRow{ id:string;center_id:string;student_id:string;teaching_conte
 type Reader=Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>;
 export async function dispatchFounderPathDiaryRead(
  env:Env,request:FounderRequest,principal:AccessPrincipal,access:Pick<AccessService,'authorize'|'validatePrincipal'>,
- injected?:{reader?:Reader;linkReader?:Pick<PathDiaryMissionLinkService,'list'>},
+ injected?:{reader?:Reader;linkReader?:Pick<PathDiaryMissionLinkService,'list'>;labelProjector?:PathDiaryLabelProjector},
 ):Promise<FounderResponse|null>{
  const path=request.path.replace(/^\/+|\/+$/g,'');
  const detail=/^learning\/path-diaries\/([0-9a-f-]{36})$/.exec(path);
@@ -61,6 +62,7 @@ export async function dispatchFounderPathDiaryRead(
   resolveMission(){return Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:'HO Diary writer disabled',category:'forbidden',httpStatus:403}));},
  };
  const service=new PathDiaryService(env.DB,auth);
+ const labelProjector=injected?.labelProjector??createPathDiaryLabelProjector(env.DB);
  const body=request.body===undefined?{}:request.body;
  if(typeof body!=='object'||body===null||Array.isArray(body))return invalid('Read filters invalid');
  const query=body as Record<string,unknown>;
@@ -78,7 +80,7 @@ export async function dispatchFounderPathDiaryRead(
   const where=predicates.length?' WHERE '+predicates.join(' AND '):'';
   const rows=await env.DB.prepare('SELECT * FROM learning_path_diaries'+where+' ORDER BY registered_at DESC,id DESC LIMIT ? OFFSET ?')
    .bind(...args,limit+1,offset).all<ParentRow>();
-  data={diaries:rows.results.slice(0,limit).map(project),centerId:center??null,localDate:localDate??null,
+  data={diaries:await Promise.all(rows.results.slice(0,limit).map(row=>project(row,labelProjector))),centerId:center??null,localDate:localDate??null,
    limit,offset,hasMore:rows.results.length>limit};
  }else{
   const diaryId=canonical((detail??evidence??links)![1],'diaryId');
@@ -104,15 +106,21 @@ export async function dispatchFounderPathDiaryRead(
   }else{
    // Same Core parent/ID, no legacy child Mission outcome projection.
    const value=await service.get(ctx,diaryId,row.center_id);
-   data=value?{...project(row),draftSavedVersion:value.draftSavedVersion}:null;
+   data=value?{...await project(row,labelProjector),draftSavedVersion:value.draftSavedVersion}:null;
   }
  }
  return {status:200,body:{data},requestId:ctx.requestId};
 }
-function project(row:ParentRow){
+async function project(row:ParentRow,labelProjector:PathDiaryLabelProjector){
+ const labels=await labelProjector({
+  studentId:row.student_id,
+  runningClassId:row.running_class_id,
+  registeredByUserId:row.registered_by_user_id,
+ },row.center_id);
  return {id:row.id,centerId:row.center_id,studentId:row.student_id,
   teachingContextKey:row.teaching_context_key,pathKey:row.path_key,runningClassId:row.running_class_id,
   status:row.status,interest:row.interest,notes:row.notes,difficulty:row.difficulty,
   registeredAt:row.registered_at,registeredByUserId:row.registered_by_user_id,
-  closedAt:row.closed_at,closedByUserId:row.closed_by_user_id,version:row.version,updatedAt:row.updated_at};
+  closedAt:row.closed_at,closedByUserId:row.closed_by_user_id,version:row.version,updatedAt:row.updated_at,
+  ...labels};
 }
