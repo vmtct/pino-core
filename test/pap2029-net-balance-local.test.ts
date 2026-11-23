@@ -1,4 +1,5 @@
 // PAP-2029 local D1 projection regression; no live environment.
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import { env } from "cloudflare:test";
 import { expect,it } from "vitest";
 import {wishReversalConflict} from "../src/modules/wish/application/pls-wish-bo-event-admission";

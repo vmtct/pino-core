@@ -23,10 +23,13 @@ const request=(studentId:string,centerId?:CanonicalId<"center">,b:Record<string,
   method:"PATCH",path:`students/${studentId}`,...(centerId?{resource:{centerId}}:{}),body:b
 });
 async function countAudit(id:string){return Number((await db.prepare("SELECT count(*) AS count FROM audit_events WHERE subject_id=? AND action='identity.student_updated'").bind(id).first<{count:number}>())?.count??0);}
-async function current(id:string){return await db.prepare("SELECT display_name,status,version FROM student_profiles WHERE id=?").bind(id).first<{display_name:string;status:string;version:number}>();}
+async function current(id:string){return await db.prepare("SELECT display_name,status,version FROM student_profile_identity_view WHERE id=?").bind(id).first<{display_name:string;status:string;version:number}>();}
 async function student(affiliation?:CanonicalId<"center">){
   const id=createCanonicalId<"student_profile">();
-  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(id,"Before Student",at,at).run();
+  const personId=createCanonicalId<"person">();
+  await db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(? ,'ACTIVE',NULL,?,?,1)").bind(id,at,at).run();
+  await db.prepare("INSERT INTO persons(id,full_name,gender,birth_year,birth_month,birth_day,birth_precision,mobile,created_at,updated_at,version) VALUES(?,? ,NULL,2018,NULL,NULL,'YEAR_ONLY',NULL,?,?,1)").bind(personId,"Before Student",at,at).run();
+  await db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,? ,'STUDENT_PINORIA_PROVISIONING',?)").bind(id,personId,at).run();
   if(affiliation) await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'FOUNDER_LEGACY','pap1404-test',?,NULL,1)").bind(id,affiliation,at).run();
   return id;
 }
@@ -168,10 +171,10 @@ describe("PAP-1787 / PAP-1365 Center Student birth profile PATCH",()=>{
   });
   it("updates exact nullable precision with Center grant, CAS and audit without logging DOB values",async()=>{
     const id=await student(centerA),editor=await boUser("pap1787-birth-editor",["team.bo.access","student.birth_profile.edit"],"CENTER",centerA);
-    await expect(db.prepare("UPDATE student_profiles SET birth_year=2008,version=version+1 WHERE id=?").bind(id).run()).rejects.toThrow("IDENTITY_BIRTH_PRECISION_INVALID");
+    await expect(db.prepare("UPDATE persons SET birth_year=2008,version=version+1 WHERE id=(SELECT person_id FROM person_student_profile_links WHERE student_profile_id=?)").bind(id).run()).rejects.toThrow("IDENTITY_BIRTH_PRECISION_INVALID");
     const updated=await call(editor,birthRequest(id,centerA,birthBody(1)));
     expect(updated).toMatchObject({status:200,body:{data:{birthYear:2008,birthMonth:4,birthDay:23,birthPrecision:"FULL_DATE",version:2,status:"ACTIVE"}}});
-    const row=await db.prepare("SELECT birth_year,birth_month,birth_day,birth_precision,version FROM student_profiles WHERE id=?").bind(id).first<Record<string,unknown>>();
+    const row=await db.prepare("SELECT birth_year,birth_month,birth_day,birth_precision,version FROM student_profile_identity_view WHERE id=?").bind(id).first<Record<string,unknown>>();
     expect(row).toMatchObject({birth_year:2008,birth_month:4,birth_day:23,birth_precision:"FULL_DATE",version:2});
     const event=await db.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='identity.student_updated'").bind(id).first<{payload_json:string}>();
     const payload: unknown = JSON.parse(event!.payload_json);
@@ -183,7 +186,7 @@ describe("PAP-1787 / PAP-1365 Center Student birth profile PATCH",()=>{
     const unknown=await call(editor,birthRequest(id,centerA,birthBody(2,{birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN"})));
     expect(unknown).toMatchObject({status:200,body:{data:{birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN",version:3}}});
     expect((await call(editor,birthRequest(id,centerA,birthBody(2)))).status).toBe(409);
-    expect(await db.prepare("SELECT student_profile_id FROM student_birth_correction_intents WHERE student_profile_id=?").bind(id).first()).toBeNull();
+    expect(await db.prepare("SELECT student_profile_id FROM person_birth_correction_intents WHERE student_profile_id=?").bind(id).first()).toBeNull();
   });
   it("denies implicit Founder, wrong Center, stale version and invalid precision without extra audit",async()=>{
     const id=await student(centerA),editor=await boUser("pap1787-birth-scope",["team.bo.access","student.birth_profile.edit"],"CENTER",centerA);

@@ -39,7 +39,7 @@ export class PlsWishDrawSnapshotLoader {
     check(this.rarity!==undefined,"WISH_CANONICAL_RARITY_UNAVAILABLE");
     const at=this.clock().toISOString();
     const scope=await this.db.prepare(`SELECT a.id self_id,a.version self_version,b.balance
-      FROM student_profiles s JOIN person_student_profile_links l ON l.student_profile_id=s.id
+      FROM student_profile_identity_view s JOIN person_student_profile_links l ON l.student_profile_id=s.id
       JOIN pinoria_selfs a ON a.person_id=l.person_id AND a.status='ACTIVE'
       JOIN student_center_affiliations c ON c.student_profile_id=s.id
       JOIN centers ce ON ce.id=c.center_id AND ce.status='active'

@@ -29,7 +29,8 @@ describe("BO Staff Management v1", () => {
 
     const detail = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffMemberId}` }, founder);
     expect(detail.status).toBe(200);
-    expect((detail.body as { data: Record<string, unknown> }).data).toMatchObject({ displayLabel: "Minh Mentor", email: "minh@pino.invalid", mobile: "0901000000", department: "Piano", roleLabel: "Mentor", status: "active" });
+    // PAP-2273 · Core migration verification and M3 handoff: staff detail exposes the canonical Person mobile.
+    expect((detail.body as { data: Record<string, unknown> }).data).toMatchObject({ displayLabel: "Minh Mentor", email: "minh@pino.invalid", mobile: "+84901000000", department: "Piano", roleLabel: "Mentor", status: "active" });
     const operational = (detail.body as { data: Record<string, unknown> }).data;
     expect(operational).toMatchObject({ legalAddress: "PRIVATE" });
     expect(operational).not.toHaveProperty("governmentId");
@@ -38,12 +39,13 @@ describe("BO Staff Management v1", () => {
 
     const updated = await executeBoAccessAsPrincipal(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}`, body: { displayLabel: "Minh Piano", mobile: "0902000000", department: "Music" } }, founder);
     expect(updated.status).toBe(200);
-    expect((updated.body as { data: Record<string, unknown> }).data).toMatchObject({ displayLabel: "Minh Piano", mobile: "0902000000", department: "Music" });
+    // PAP-2273 · Core migration verification and M3 handoff: the write/read and table assertion share the canonical mobile.
+    expect((updated.body as { data: Record<string, unknown> }).data).toMatchObject({ displayLabel: "Minh Piano", mobile: "+84902000000", department: "Music" });
 
     const deactivated = await executeBoAccessAsPrincipal(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}/status`, body: { status: "inactive" } }, founder);
     expect(deactivated.status).toBe(200);
-    const row = await db.prepare(`SELECT status,display_label displayLabel,mobile,department FROM workforce_staff_members WHERE id=?`).bind(staffMemberId).first<{ status: string; displayLabel: string; mobile: string; department: string }>();
-    expect(row).toEqual({ status: "inactive", displayLabel: "Minh Piano", mobile: "0902000000", department: "Music" });
+    const row = await db.prepare(`SELECT w.status,w.display_label displayLabel,p.mobile,w.department FROM workforce_staff_members w JOIN person_staff_member_links l ON l.staff_member_id=w.id JOIN persons p ON p.id=l.person_id WHERE w.id=?`).bind(staffMemberId).first<{ status: string; displayLabel: string; mobile: string; department: string }>();
+    expect(row).toEqual({ status: "inactive", displayLabel: "Minh Piano", mobile: "+84902000000", department: "Music" });
   });
 
   it("manages Access role assignments and explicit user suspension separately from Staff status", async () => {

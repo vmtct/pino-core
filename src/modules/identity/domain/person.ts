@@ -1,8 +1,19 @@
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 
 export type PersonId = CanonicalId<"person">;
+export type PersonGender = "MALE" | "FEMALE";
+export type PersonBirthPrecision = "UNKNOWN" | "YEAR_ONLY" | "YEAR_MONTH" | "FULL_DATE";
 
-export interface Person {
+export interface PersonDemographics {
+  fullName: string | null;
+  gender: PersonGender | null;
+  birthYear: number | null;
+  birthMonth: number | null;
+  birthDay: number | null;
+  birthPrecision: PersonBirthPrecision;
+}
+
+export interface Person extends PersonDemographics {
   id: PersonId;
   mobile: string | null;
   createdAt: string;

@@ -148,7 +148,7 @@ export class ParentPinService {
     try { normalized = normalizeParentContact("PHONE", input.identifierValue); }
     catch { await this.dummyVerify(input.pin); invalidCredentials(); }
     const credential = await this.db.prepare(`SELECT pc.* FROM parent_contact_identifiers c
-      JOIN parent_users p ON p.id=c.parent_user_id
+      JOIN parent_user_identity_view p ON p.id=c.parent_user_id
       JOIN parent_pin_credentials pc ON pc.parent_user_id=p.id
       WHERE c.identifier_type='PHONE' AND c.normalized_value=? AND c.retired_at IS NULL AND p.status='ACTIVE'
       ORDER BY c.id LIMIT 2`).bind(normalized).all<CredentialRow>();
@@ -173,7 +173,7 @@ export class ParentPinService {
     const tokenHash = await sha256(rawToken);
     const session = await this.db.prepare(`SELECT s.*,p.status parent_status,c.pin_hash,c.pin_salt,c.pepper_version,c.must_change,
       c.status credential_status,c.expires_at credential_expires_at,c.temporary_authenticated_at
-      FROM parent_pin_change_sessions s JOIN parent_users p ON p.id=s.parent_user_id
+      FROM parent_pin_change_sessions s JOIN parent_user_identity_view p ON p.id=s.parent_user_id
       JOIN parent_pin_credentials c ON c.parent_user_id=s.parent_user_id AND c.credential_version=s.credential_version
       WHERE s.token_hash=?`).bind(tokenHash).first<ChangeSessionRow>();
     assertRestrictedUsable(session, at);
@@ -264,13 +264,13 @@ export class ParentPinService {
           EXISTS (SELECT 1 FROM parent_center_affiliations pca
             WHERE pca.parent_user_id=parent_users.id AND pca.center_id=? AND pca.status='ACTIVE')
           OR EXISTS (SELECT 1 FROM guardian_relationships gr
-            JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+            JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
             JOIN student_center_affiliations sa ON sa.student_profile_id=sp.id
             WHERE gr.parent_user_id=parent_users.id AND gr.status='ACTIVE' AND gr.effective_from<=?
               AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)
               AND sa.center_id=?)
           OR EXISTS (SELECT 1 FROM guardian_relationships gr
-            JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+            JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
             JOIN subscriptions sb ON sb.student_profile_id=sp.id AND sb.lifecycle='ACTIVE'
             JOIN enrollments en ON en.subscription_id=sb.id
             JOIN running_classes rc ON rc.id=en.running_class_id
@@ -292,14 +292,14 @@ export class ParentPinService {
       : "ON CONFLICT(parent_user_id) DO UPDATE SET credential_version=excluded.credential_version,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,must_change=1,status='ACTIVE',issued_at=excluded.issued_at,expires_at=excluded.expires_at,changed_at=NULL,temporary_authenticated_at=NULL,failed_attempt_count=0,locked_until=NULL,updated_at=excluded.updated_at WHERE parent_pin_credentials.status='REVOKED'";
     const credentialWrite = mode !== "RESET"
       ? this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
-          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
+          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_user_identity_view AS parent_users WHERE parent_users.id=? AND parent_users.status='ACTIVE'
           ${strictPrimaryPhoneGuard}
           ${strictPersonGuard}
           ${strictCenterGuard}
           ${initialConflict}`)
         .bind(parentUserId, nextVersion, encodeBase64Url(verifier), encodeBase64Url(salt), PARENT_PIN_PEPPER_VERSION, at, expiresAt, at, parentUserId, ...strictScopeBindings)
       : this.db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
-          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_users WHERE id=? AND status='ACTIVE'
+          SELECT ?,?,?,?,?,1,'ACTIVE',?,?,NULL,NULL,0,NULL,? FROM parent_user_identity_view AS parent_users WHERE parent_users.id=? AND parent_users.status='ACTIVE'
           ${strictPrimaryPhoneGuard}
           ${strictPersonGuard}
           ${strictCenterGuard}
@@ -321,7 +321,7 @@ export class ParentPinService {
           .bind(parentUserId).first<{ present: number }>();
         if (existing) conflict("Afterschool Parent User already exists");
         const active = await this.db.prepare(
-          "SELECT 1 present FROM parent_users WHERE id=? AND status='ACTIVE' LIMIT 1",
+          "SELECT 1 present FROM parent_user_identity_view AS parent_users WHERE parent_users.id=? AND parent_users.status='ACTIVE' LIMIT 1",
         ).bind(parentUserId).first<{ present: number }>();
         if (active && scope) {
           const stillVisible = await new ParentCenterMembershipReadService(this.db).read({

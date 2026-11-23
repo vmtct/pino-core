@@ -198,7 +198,7 @@ describe("WFM-ONB staff self-registration", () => {
       db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at),
       db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), userId, `cf-${suffix()}`, email, at, at),
     ]);
-    await service.submitPublic(publicContext(), submission("Existing Access Staff", email));
+    await service.submitPublic(publicContext(), submission("Existing Access Staff", email, "0909876543"));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();
     const approved = await service.approve(actorContext(), founder, request.id, {

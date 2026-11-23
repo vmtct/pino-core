@@ -33,10 +33,10 @@ const SUMMARY=
   "SELECT p.id,p.event_id,p.center_id,p.person_id,p.status,p.version,p.created_at,p.updated_at,"+
   "e.name AS workshop_name,e.event_type,c.display_name AS center_name,"+
   "COALESCE("+
-  "(SELECT s.display_name FROM person_student_profile_links l JOIN student_profiles s ON s.id=l.student_profile_id WHERE l.person_id=p.person_id LIMIT 1),"+
-  "(SELECT s.display_name FROM person_student_profile_explicit_links l JOIN student_profiles s ON s.id=l.student_profile_id WHERE l.person_id=p.person_id LIMIT 1),"+
-  "(SELECT parent.display_name FROM person_parent_user_links l JOIN parent_users parent ON parent.id=l.parent_user_id WHERE l.person_id=p.person_id LIMIT 1),"+
-  "(SELECT guest.name FROM mytime_guest_profiles guest WHERE guest.person_id=p.person_id ORDER BY guest.created_at DESC LIMIT 1),"+
+  "(SELECT s.display_name FROM person_student_profile_links l JOIN student_profile_identity_view s ON s.id=l.student_profile_id WHERE l.person_id=p.person_id LIMIT 1),"+
+  "(SELECT s.display_name FROM person_student_profile_explicit_links l JOIN student_profile_identity_view s ON s.id=l.student_profile_id WHERE l.person_id=p.person_id LIMIT 1),"+
+  "(SELECT parent.display_name FROM person_parent_user_links l JOIN parent_user_identity_view parent ON parent.id=l.parent_user_id WHERE l.person_id=p.person_id LIMIT 1),"+
+  "(SELECT guest.name FROM mytime_guest_identity_view guest WHERE guest.person_id=p.person_id ORDER BY guest.created_at DESC LIMIT 1),"+
   "(SELECT staff.display_label FROM person_staff_member_links l JOIN workforce_staff_members staff ON staff.id=l.staff_member_id WHERE l.person_id=p.person_id LIMIT 1),"+
   "'Person '||substr(p.person_id,-4)) AS person_label,"+
   "(SELECT u.group_key FROM mytime_workshop_usage_instances u WHERE u.participation_id=p.id ORDER BY u.occurred_at DESC,u.id DESC LIMIT 1) AS group_key,"+
@@ -122,10 +122,10 @@ export class D1MyTimeWorkshopParticipationStore implements ParticipationStore {
       "SELECT s.id,s.birth_year,s.birth_month,s.birth_day FROM ("+
       "SELECT student_profile_id FROM person_student_profile_links WHERE person_id=? UNION ALL "+
       "SELECT student_profile_id FROM person_student_profile_explicit_links WHERE person_id=?) link "+
-      "JOIN student_profiles s ON s.id=link.student_profile_id"
+      "JOIN student_profile_identity_view s ON s.id=link.student_profile_id"
     ).bind(personId,personId).all<StudentMinorRow>();
     const guests=await this.db.prepare(
-      "SELECT guest.category,CASE WHEN parent.status='ACTIVE' THEN guest.guardian_parent_user_id ELSE NULL END AS guardian_parent_user_id,guest.birth_date FROM mytime_guest_profiles guest "+"\n"+      "LEFT JOIN parent_users parent ON parent.id=guest.guardian_parent_user_id WHERE guest.person_id=? AND guest.center_id=?"
+      "SELECT guest.category,CASE WHEN parent.status='ACTIVE' THEN guest.guardian_parent_user_id ELSE NULL END AS guardian_parent_user_id,guest.birth_date FROM mytime_guest_identity_view guest "+"\n"+      "LEFT JOIN parent_user_identity_view parent ON parent.id=guest.guardian_parent_user_id WHERE guest.person_id=? AND guest.center_id=?"
     ).bind(personId,centerId).all<GuestRow>();
     const eventDate=await this.localDate(eventStartAt,centerId);
     const requiresStudentConsent=students.results.some((student:StudentMinorRow)=>this.isMinor(student.birth_year,student.birth_month,student.birth_day,eventDate));
@@ -136,7 +136,7 @@ export class D1MyTimeWorkshopParticipationStore implements ParticipationStore {
     if(requiresStudentConsent){
       const ids=await this.db.prepare(
         "SELECT DISTINCT guardian.parent_user_id FROM guardian_relationships guardian "+
-        "JOIN parent_users parent ON parent.id=guardian.parent_user_id AND parent.status='ACTIVE' "+
+        "JOIN parent_user_identity_view parent ON parent.id=guardian.parent_user_id AND parent.status='ACTIVE' "+
         "WHERE guardian.status='ACTIVE' AND guardian.effective_from<=? "+
         "AND (guardian.effective_until_exclusive IS NULL OR ?<guardian.effective_until_exclusive) "+
         "AND guardian.student_id IN ("+

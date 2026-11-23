@@ -70,7 +70,7 @@ export async function readAfterschoolAccountPage(db: D1Database, input: {
         ELSE 'ACTIVE' END AS pinStatus,
       credential.expires_at AS temporaryPinExpiresAt, credential.updated_at AS updatedAt
     FROM scope
-    JOIN parent_users parent ON parent.status = 'ACTIVE'
+    JOIN parent_user_identity_view parent ON parent.status = 'ACTIVE'
     JOIN parent_pin_credentials credential ON credential.parent_user_id = parent.id
     WHERE parent.id > ?
       AND (EXISTS (
@@ -79,7 +79,7 @@ export async function readAfterschoolAccountPage(db: D1Database, input: {
           AND affiliation.status = 'ACTIVE'
       ) OR EXISTS (
         SELECT 1 FROM guardian_relationships guardian
-        JOIN student_profiles student ON student.id = guardian.student_id AND student.status = 'ACTIVE'
+        JOIN student_profile_identity_view student ON student.id = guardian.student_id AND student.status = 'ACTIVE'
         WHERE guardian.parent_user_id = parent.id AND guardian.status = 'ACTIVE'
           AND guardian.effective_from <= scope.at
           AND (guardian.effective_until_exclusive IS NULL OR guardian.effective_until_exclusive > scope.at)

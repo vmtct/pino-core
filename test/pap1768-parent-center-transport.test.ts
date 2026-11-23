@@ -1,5 +1,6 @@
 // PAP-1768 S3 — Core BO transport & per-Center ACL test, Epic PAP-1384 SCH-PARENTS-GUARDIANS
 // All fixtures are disposable local D1, never Staging or Production role grants.
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";

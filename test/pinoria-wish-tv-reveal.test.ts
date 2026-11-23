@@ -1,5 +1,6 @@
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {createRequestContext} from "../src/app/request-context";
 import {EnergySeedLedgerService} from "../src/modules/wish/application/energy-seed-ledger-service";
 import {FounderWishBannerService} from "../src/modules/wish/application/founder-wish-banner-service";

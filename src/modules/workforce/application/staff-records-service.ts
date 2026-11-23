@@ -7,7 +7,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
 import { staffDocumentObjectKey, type PrivateStaffDocumentStorage } from "./private-staff-document-storage";
-import { normalizePersonMobile } from "../../identity/application/person-actor-bootstrap";
+import { normalizePersonMobile, preparePersonBootstrap } from "../../identity/application/person-actor-bootstrap";
 import { prepareStaffRecordCreation } from "./staff-record-creation";
 
 export interface StaffRecordAuthorizer {
@@ -116,26 +116,28 @@ export class StaffRecordsService {
     const personId = typeof current.person_id === "string" ? current.person_id : null;
     const personMobile = personId ? optional(current.person_mobile) : null;
     const personVersion = typeof current.person_version === "number" ? current.person_version : null;
-    let requestedMobile: string | null = null;
-    if (hasMobileInput) {
-      requestedMobile = personId ? normalizePersonMobile(input.mobile ?? null) : optional(input.mobile);
-    }
+    const requestedMobile = hasMobileInput ? normalizePersonMobile(input.mobile ?? null) : null;
     if (personId && hasMobileInput && personVersion === null) staffConflict("Linked Person is unavailable");
     const personMobileChanged = Boolean(personId) && hasMobileInput && requestedMobile !== personMobile;
-    const merged = { ...mapProfile(current), ...input, mobile: personId ? personMobile : (hasMobileInput ? requestedMobile : optional(current.mobile)) };
-    const staffMobileToPersist = personId ? optional(current.mobile) : merged.mobile;
+    const merged = { ...mapProfile(current), ...input, mobile: hasMobileInput ? requestedMobile : personMobile };
     const at = new Date().toISOString();
-    const values = normalizeProfile({ ...merged, mobile: personId ? null : staffMobileToPersist });
+    const values = normalizeProfile(merged);
     const staffAssignments = ["display_label=?", "email=?"];
     const staffBindings: unknown[] = [required(merged.displayLabel), values[0]];
-    if (!personId) {
-      staffAssignments.push("mobile=?");
-      staffBindings.push(values[1]);
-    }
     staffAssignments.push("employment_type=?", "department=?", "role_label=?", "date_of_birth=?", "gender=?", "government_id=?", "government_id_issue_date=?", "government_id_issue_place=?", "legal_address=?", "start_date=?", "updated_at=?");
     staffBindings.push(...values.slice(2), at, id);
     const personMobileStatements: D1PreparedStatement[] = [];
-    if (personMobileChanged && personId && personVersion !== null) {
+    if (hasMobileInput && !personId) {
+      const person = preparePersonBootstrap(
+        this.db,
+        context,
+        { kind: "STAFF", actorId: id },
+        at,
+        requestedMobile,
+        { fullName: required(merged.displayLabel) },
+      );
+      personMobileStatements.push(...person.statements);
+    } else if (personMobileChanged && personId && personVersion !== null) {
       const personEvent = createAuditEvent(context, "identity.person_mobile_updated", "person", parseCanonicalId<"person">(personId), { sourceType: "STAFF", sourceId: id, changedFields: ["mobile"] }, { type: "user", id: principal.userId }, at);
       personMobileStatements.push(
         this.db.prepare("UPDATE persons SET mobile=?,updated_at=?,version=version+1 WHERE id=? AND version=?").bind(requestedMobile, at, personId, personVersion),
@@ -155,7 +157,7 @@ export class StaffRecordsService {
 
 function operationalProfile(profile: PrivateStaffProfile): OperationalStaffProfile { return { id: profile.id, displayLabel: profile.displayLabel, status: profile.status, department: profile.department, roleLabel: profile.roleLabel, email: profile.email, mobile: profile.mobile, employmentType: profile.employmentType, dateOfBirth: profile.dateOfBirth, gender: profile.gender, legalAddress: profile.legalAddress, startDate: profile.startDate }; }
 function normalizeProfile(input: StaffProfileInput): unknown[] { return [optional(input.email), optional(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)]; }
-function mapProfile(row: ProfileRow): PrivateStaffProfile { return { id: parseCanonicalId<"staff_member">(row.id), displayLabel: String(row.display_label), status: row.status, email: optional(row.email), mobile: typeof row.person_id === "string" ? optional(row.person_mobile) : optional(row.mobile), employmentType: optional(row.employment_type), department: optional(row.department), roleLabel: optional(row.role_label), dateOfBirth: optional(row.date_of_birth), gender: optional(row.gender), governmentId: optional(row.government_id), governmentIdIssueDate: optional(row.government_id_issue_date), governmentIdIssuePlace: optional(row.government_id_issue_place), legalAddress: optional(row.legal_address), startDate: optional(row.start_date) }; }
+function mapProfile(row: ProfileRow): PrivateStaffProfile { return { id: parseCanonicalId<"staff_member">(row.id), displayLabel: String(row.display_label), status: row.status, email: optional(row.email), mobile: optional(row.person_mobile), employmentType: optional(row.employment_type), department: optional(row.department), roleLabel: optional(row.role_label), dateOfBirth: optional(row.date_of_birth), gender: optional(row.gender), governmentId: optional(row.government_id), governmentIdIssueDate: optional(row.government_id_issue_date), governmentIdIssuePlace: optional(row.government_id_issue_place), legalAddress: optional(row.legal_address), startDate: optional(row.start_date) }; }
 function required(value: unknown): string { if (typeof value !== "string") staffInvalid(); const result = value.trim(); if (!result || result.length > 160) staffInvalid(); return result; }
 function optional(value: unknown): string | null { if (value === undefined || value === null || value === "") return null; if (typeof value !== "string") staffInvalid(); return value.trim() || null; }
 function requireLinkedStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "A linked StaffMember is required", category: "forbidden", httpStatus: 403 }); return principal.staffMemberId; }

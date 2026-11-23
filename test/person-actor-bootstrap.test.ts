@@ -13,11 +13,11 @@ describe("PAP-2210 canonical Person actor bootstrap", () => {
   it("atomically creates Person and role links for new Student and Parent without credentials or Self", async () => {
     const studentId = createCanonicalId<"student_profile">();
     const parentId = createCanonicalId<"parent_user">();
-    const student = preparePersonBootstrap(db, context(), { kind: "STUDENT", actorId: studentId }, at);
-    const parent = preparePersonBootstrap(db, context(), { kind: "PARENT", actorId: parentId }, at);
+    const student = preparePersonBootstrap(db, context(), { kind: "STUDENT", actorId: studentId }, at, null, { fullName: "PAP2210 Student", birthYear: 2018, birthMonth: 1, birthPrecision: "YEAR_MONTH" });
+    const parent = preparePersonBootstrap(db, context(), { kind: "PARENT", actorId: parentId }, at, null, { fullName: "PAP2210 Parent" });
     await new D1AtomicWriter(db).commit([
-      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,1,'YEAR_MONTH','ACTIVE',?,?,1)").bind(studentId, "PAP2210 Student", at, at),
-      db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(parentId, "PAP2210 Parent", at, at),
+      db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(studentId, at, at),
+      db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(parentId, at, at),
       ...student.statements,
       ...parent.statements,
     ]);
@@ -42,8 +42,8 @@ describe("PAP-2210 canonical Person actor bootstrap", () => {
     const parentId = createCanonicalId<"parent_user">();
     await new D1AtomicWriter(db).commit([
       db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId, at, at),
-      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,1,'YEAR_MONTH','ACTIVE',?,?,1)").bind(studentId, "PAP2210 Multi Student", at, at),
-      db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(parentId, "PAP2210 Multi Parent", at, at),
+      db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(studentId, at, at),
+      db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(parentId, at, at),
       ...prepareExplicitPersonRoleLink(db, context(), { kind: "STUDENT", actorId: studentId }, personId, at),
       ...prepareExplicitPersonRoleLink(db, context(), { kind: "PARENT", actorId: parentId }, personId, at),
     ]);
@@ -73,8 +73,8 @@ describe("PAP-2210 canonical Person actor bootstrap", () => {
     const parentId = createCanonicalId<"parent_user">();
     await new D1AtomicWriter(db).commit([
       db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personId, at, at),
-      db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,1,'YEAR_MONTH','ACTIVE',?,?,1)").bind(studentId, "PAP2210 Immutable Student", at, at),
-      db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)").bind(parentId, "PAP2210 Immutable Parent", at, at),
+      db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(studentId, at, at),
+      db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(parentId, at, at),
       ...prepareExplicitPersonRoleLink(db, context(), { kind: "STUDENT", actorId: studentId }, personId, at),
       ...prepareExplicitPersonRoleLink(db, context(), { kind: "PARENT", actorId: parentId }, personId, at),
     ]);

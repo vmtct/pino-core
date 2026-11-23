@@ -104,7 +104,7 @@ describe("PNR-SELF F1 BO Staff Pinoria read", () => {
     const characterId = createCanonicalId<"pinoria_character">();
     await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,pinoria_self_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1)`).bind(characterId, studentProfileId, self.id, preset!.id, preset!.config_json, at, at).run();
 
-    const staffMemberId = await seedStaff("Former learner Staff", "secret-contact", "secret-mobile");
+    const staffMemberId = await seedStaff("Former learner Staff", "secret-contact");
     await new StaffPinoriaIdentityService(db, () => new Date(at)).linkToStudentPerson(createRequestContext("development"), staffMemberId, studentProfileId);
     const wearableId = createCanonicalId<"pinoria_wearable">();
     const variantId = createCanonicalId<"pinoria_wearable_variant">();
@@ -155,14 +155,19 @@ describe("PNR-SELF F1 BO Staff Pinoria read", () => {
   });
 });
 
-async function seedStaff(label: string, email: string | null = null, mobile: string | null = null): Promise<CanonicalId<"staff_member">> {
+async function seedStaff(label: string, email: string | null = null): Promise<CanonicalId<"staff_member">> {
   const id = createCanonicalId<"staff_member">();
-  await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,created_at,updated_at) VALUES(?,?,'active',?,?,?,?)`).bind(id, label, email, mobile, at, at).run();
+  await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(id, label, email, at, at).run();
   return id;
 }
 async function seedStudent(name: string): Promise<CanonicalId<"student_profile">> {
   const id = createCanonicalId<"student_profile">();
-  await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id, name, at, at).run();
+  const personId = createCanonicalId<"person">();
+  await db.batch([
+    db.prepare(`INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)`).bind(id, at, at),
+    db.prepare(`INSERT INTO persons(id,full_name,created_at,updated_at,version) VALUES(?,?,?, ?,1)`).bind(personId, name, at, at),
+    db.prepare(`INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)`).bind(id, personId, at),
+  ]);
   return id;
 }
 async function provisionBo(permissionKeys: string[]): Promise<AccessPrincipal> {

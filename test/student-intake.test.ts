@@ -33,9 +33,9 @@ describe("BO Student Intake", () => {
     const result = await intake();
     expect(result.parentReused).toBe(false);
     expect(result.createdContactIdentifierId).not.toBeNull();
-    const student = await db.prepare(`SELECT display_name,birth_precision,status FROM student_profiles WHERE id=?`).bind(result.studentProfileId).first();
+    const student = await db.prepare(`SELECT display_name,birth_precision,status FROM student_profile_identity_view WHERE id=?`).bind(result.studentProfileId).first();
     expect(student).toMatchObject({ display_name: "Student Intake One", birth_precision: "FULL_DATE", status: "ACTIVE" });
-    const parent = await db.prepare(`SELECT display_name,status FROM parent_users WHERE id=?`).bind(result.parentUserId).first();
+    const parent = await db.prepare(`SELECT display_name,status FROM parent_user_identity_view WHERE id=?`).bind(result.parentUserId).first();
     expect(parent).toMatchObject({ display_name: "Parent One", status: "ACTIVE" });
     const studentPerson = await db.prepare("SELECT person_id,link_source FROM person_student_profile_links WHERE student_profile_id=?").bind(result.studentProfileId).first<{person_id:string;link_source:string}>();
     const parentPerson = await db.prepare("SELECT person_id,link_source FROM person_parent_user_links WHERE parent_user_id=?").bind(result.parentUserId).first<{person_id:string;link_source:string}>();
@@ -282,7 +282,10 @@ describe("BO Student Intake", () => {
   it("rejects void for a Student that did not originate from BO Student Intake", async () => {
     const studentId = createCanonicalId<"student_profile">();
     const at = clock().toISOString();
-    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Non Intake','UNKNOWN','ACTIVE',?,?,1)`).bind(studentId, at, at).run();
+    const personId = createCanonicalId<"person">();
+    await db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(? ,'ACTIVE',NULL,?,?,1)").bind(studentId, at, at).run();
+    await db.prepare("INSERT INTO persons(id,full_name,birth_precision,created_at,updated_at,version) VALUES(?,'Non Intake','UNKNOWN',?,?,1)").bind(personId, at, at).run();
+    await db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(studentId, personId, at).run();
     await expect(service.voidIntake(context(), {
       idempotencyKeyHash: "44".repeat(32),
       requestFingerprint: "55".repeat(32),
@@ -315,7 +318,7 @@ describe("BO Student Intake", () => {
       effectiveFrom: "2026-09-22T12:30:00.000Z",
     })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
     batchSpy.mockRestore();
-    expect(await db.prepare(`SELECT id FROM student_profiles WHERE display_name='Race Contact Student'`).first()).toBeNull();
+    expect(await db.prepare(`SELECT id FROM student_profile_identity_view WHERE display_name='Race Contact Student'`).first()).toBeNull();
   });
 
   it("fails closed if a reused Parent becomes inactive before the atomic batch", async () => {
@@ -340,6 +343,6 @@ describe("BO Student Intake", () => {
       effectiveFrom: "2026-09-22T12:30:00.000Z",
     })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
     batchSpy.mockRestore();
-    expect(await db.prepare(`SELECT id FROM student_profiles WHERE display_name='Race Status Student'`).first()).toBeNull();
+    expect(await db.prepare(`SELECT id FROM student_profile_identity_view WHERE display_name='Race Status Student'`).first()).toBeNull();
   });
 });

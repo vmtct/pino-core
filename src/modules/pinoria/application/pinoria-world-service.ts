@@ -132,7 +132,7 @@ export class PinoriaWorldService {
   }
 
   async learners() {
-    const rows=(await this.db.prepare(`SELECT s.id,s.display_name displayName,s.status,COUNT(wi.id) instanceCount,MAX(CASE WHEN wi.status='LIVE' THEN wi.id END) liveInstanceId FROM student_profiles s LEFT JOIN pinoria_world_instances wi ON wi.student_profile_id=s.id WHERE s.status='ACTIVE' GROUP BY s.id,s.display_name,s.status ORDER BY s.display_name,s.id`).all<StudentRow>()).results;
+    const rows=(await this.db.prepare(`SELECT s.id,s.display_name displayName,s.status,COUNT(wi.id) instanceCount,MAX(CASE WHEN wi.status='LIVE' THEN wi.id END) liveInstanceId FROM student_profile_identity_view s LEFT JOIN pinoria_world_instances wi ON wi.student_profile_id=s.id WHERE s.status='ACTIVE' GROUP BY s.id,s.display_name,s.status ORDER BY s.display_name,s.id`).all<StudentRow>()).results;
     return { learners:rows.map(row=>({id:parseCanonicalId<"student_profile">(row.id),displayName:row.displayName,status:row.status,instanceCount:Number(row.instanceCount),liveInstanceId:row.liveInstanceId?parseCanonicalId<"pinoria_world_instance">(row.liveInstanceId):null})) };
   }
 
@@ -151,7 +151,7 @@ export class PinoriaWorldService {
     }
     if(filter.worldId){clauses.push("wi.world_id=?");values.push(filter.worldId);}
     if(filter.status){clauses.push("wi.status=?");values.push(filter.status);}
-    const from=" FROM pinoria_world_instances wi JOIN student_profiles s ON s.id=wi.student_profile_id JOIN pinoria_worlds w ON w.id=wi.world_id";
+    const from=" FROM pinoria_world_instances wi JOIN student_profile_identity_view s ON s.id=wi.student_profile_id JOIN pinoria_worlds w ON w.id=wi.world_id";
     const where=clauses.length?" WHERE "+clauses.join(" AND "):"";
     const count=await this.db.prepare("SELECT COUNT(*) total"+from+where).bind(...values).first<{total:number}>();
     const direction=filter.sortDirection??"DESC";
@@ -221,7 +221,7 @@ export class PinoriaWorldService {
   }
 
   private async characterProjection(studentProfileId:CanonicalId<"student_profile">) {
-    const row=await this.db.prepare(`SELECT c.id characterId,c.config_json configJson FROM student_profiles s LEFT JOIN pinoria_characters c ON c.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE'`).bind(studentProfileId).first<CharacterRow>();
+    const row=await this.db.prepare(`SELECT c.id characterId,c.config_json configJson FROM student_profile_identity_view s LEFT JOIN pinoria_characters c ON c.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE'`).bind(studentProfileId).first<CharacterRow>();
     if(!row?.characterId||!row.configJson)return null;
     const render=await new PinoriaWardrobeService(this.db,this.clock).renderProjection(studentProfileId);
     const variants=(await this.db.prepare(`SELECT ls.slot,v.id variantId,v.render_mode renderMode,v.asset_key assetKey,v.poster_asset_key posterAssetKey,v.render_metadata_json renderMetadataJson FROM pinoria_character_loadout_slots ls JOIN pinoria_wearable_variants v ON v.id=ls.variant_id WHERE ls.character_id=? ORDER BY ls.slot`).bind(row.characterId).all<WardVariantRow>()).results;
@@ -235,7 +235,7 @@ export class PinoriaWorldService {
   private async requireScene(id:CanonicalId<"pinoria_world_scene">){const row=await this.db.prepare(`SELECT id,world_id worldId,scene_key key,display_name displayName,description_text descriptionText,sort_order sortOrder,status,canvas_width canvasWidth,canvas_height canvasHeight,base_asset_key baseAssetKey,metadata_json metadataJson,version FROM pinoria_world_scenes WHERE id=?`).bind(id).first<SceneRow>();if(!row)notFound("Scene");return row;}
   private async requireLayer(id:CanonicalId<"pinoria_world_scene_layer">){const row=await this.db.prepare(`SELECT id,scene_id sceneId,layer_key key,display_name displayName,layer_kind layerKind,media_type mediaType,asset_key assetKey,poster_asset_key posterAssetKey,position_x positionX,position_y positionY,scale,z_index zIndex,anchor,enabled,metadata_json metadataJson,version FROM pinoria_world_scene_layers WHERE id=?`).bind(id).first<LayerRow>();if(!row)notFound("Layer");return row;}
   private async requireInstance(id:CanonicalId<"pinoria_world_instance">){const row=await this.db.prepare(`SELECT id,student_profile_id studentProfileId,world_id worldId,display_label displayLabel,status,metadata_json metadataJson,granted_at grantedAt,revoked_at revokedAt,version FROM pinoria_world_instances WHERE id=?`).bind(id).first<InstanceRow>();if(!row)notFound("WorldInstance");return row;}
-  private async requireStudent(id:CanonicalId<"student_profile">){const row=await this.db.prepare(`SELECT id,display_name,status FROM student_profiles WHERE id=? AND status='ACTIVE'`).bind(id).first<{id:string;display_name:string;status:string}>();if(!row)notFound("Student");return row;}
+  private async requireStudent(id:CanonicalId<"student_profile">){const row=await this.db.prepare(`SELECT id,display_name,status FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'`).bind(id).first<{id:string;display_name:string;status:string}>();if(!row)notFound("Student");return row;}
   private async worldRows(){return(await this.db.prepare(`SELECT id,world_key key,display_name displayName,description_text descriptionText,world_type worldType,thumbnail_asset_key thumbnailAssetKey,metadata_json metadataJson,status,version FROM pinoria_worlds ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'DRAFT' THEN 1 ELSE 2 END,display_name,id`).all<WorldRow>()).results;}
   private async sceneRows(id?:CanonicalId<"pinoria_world_scene">,worldId?:CanonicalId<"pinoria_world">){const where=id?" WHERE id=?":worldId?" WHERE world_id=?":"";const value=id??worldId;const sql=`SELECT id,world_id worldId,scene_key key,display_name displayName,description_text descriptionText,sort_order sortOrder,status,canvas_width canvasWidth,canvas_height canvasHeight,base_asset_key baseAssetKey,metadata_json metadataJson,version FROM pinoria_world_scenes${where} ORDER BY world_id,sort_order,id`;return value?(await this.db.prepare(sql).bind(value).all<SceneRow>()).results:(await this.db.prepare(sql).all<SceneRow>()).results;}
   private async layerRows(id?:CanonicalId<"pinoria_world_scene_layer">,worldId?:CanonicalId<"pinoria_world">,sceneId?:CanonicalId<"pinoria_world_scene">){let sql=`SELECT l.id,l.scene_id sceneId,l.layer_key key,l.display_name displayName,l.layer_kind layerKind,l.media_type mediaType,l.asset_key assetKey,l.poster_asset_key posterAssetKey,l.position_x positionX,l.position_y positionY,l.scale,l.z_index zIndex,l.anchor,l.enabled,l.metadata_json metadataJson,l.version FROM pinoria_world_scene_layers l`;let value:string|undefined;if(id){sql+=` WHERE l.id=?`;value=id;}else if(worldId){sql+=` JOIN pinoria_world_scenes s ON s.id=l.scene_id WHERE s.world_id=?`;value=worldId;}else if(sceneId){sql+=` WHERE l.scene_id=?`;value=sceneId;}sql+=` ORDER BY l.scene_id,l.z_index,l.id`;return value?(await this.db.prepare(sql).bind(value).all<LayerRow>()).results:(await this.db.prepare(sql).all<LayerRow>()).results;}

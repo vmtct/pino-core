@@ -44,7 +44,7 @@ const labelSql=`SELECT s.debit_id eventId,st.display_name learnerName,st.gender 
  w.display_label actorName,rw.display_label reversedByName,p.name policyName,b.name bannerName
  FROM pinoria_pls_wish_settlements s JOIN pinoria_pls_wish_settlement_commits done ON done.debit_id=s.debit_id
  JOIN pinoria_wish_pls_debits d ON d.id=s.debit_id
- JOIN student_profiles st ON st.id=s.student_profile_id JOIN centers c ON c.id=s.center_id
+ JOIN student_profile_identity_view st ON st.id=s.student_profile_id JOIN centers c ON c.id=s.center_id
  JOIN pinoria_pls_wish_policy_revisions p ON p.id=s.policy_revision_id
  JOIN pinoria_pls_wish_banner_revisions b ON b.id=s.banner_revision_id
  LEFT JOIN access_users u ON u.id=d.actor_user_id LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
@@ -59,7 +59,7 @@ export class PlsWishEventReadRepository {
   check(centerId.length>0&&Number.isSafeInteger(options.limit)&&options.limit>=1&&options.limit<=100,"WISH_INVALID_LIST");
   const learner=options.learnerId??null,before=options.before??null;
   const rows=(await this.db.prepare(sql+` WHERE s.center_id=? AND (? IS NULL OR s.student_profile_id=?)
-   AND (?=0 OR EXISTS(SELECT 1 FROM student_profiles st JOIN student_center_affiliations a ON a.student_profile_id=st.id AND a.center_id=s.center_id JOIN centers ce ON ce.id=a.center_id AND ce.status='active' WHERE st.id=s.student_profile_id AND st.status='ACTIVE'))
+   AND (?=0 OR EXISTS(SELECT 1 FROM student_profile_identity_view st JOIN student_center_affiliations a ON a.student_profile_id=st.id AND a.center_id=s.center_id JOIN centers ce ON ce.id=a.center_id AND ce.status='active' WHERE st.id=s.student_profile_id AND st.status='ACTIVE'))
    AND (? IS NULL OR s.created_at<? OR (s.created_at=? AND s.debit_id<?))
    ORDER BY s.created_at DESC,s.debit_id DESC LIMIT ?`).bind(centerId,learner,learner,options.currentAffiliationOnly?1:0,before?.createdAt??null,before?.createdAt??null,before?.createdAt??null,before?.eventId??null,options.limit).all<EventRow>()).results;
   return rows.map(project);

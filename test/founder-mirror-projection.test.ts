@@ -15,9 +15,7 @@ describe("Founder Mirror projection", () => {
     const learnerId = createCanonicalId<"student_profile">();
     const staffId = createCanonicalId<"staff_member">();
     const at = "2026-09-04T12:00:00.000Z";
-    await env.DB.prepare(`INSERT INTO student_profiles
-      (id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version)
-      VALUES(?1,'Mirror Learner',NULL,NULL,NULL,'UNKNOWN','ACTIVE',NULL,?2,?2,1)`).bind(learnerId, at).run();
+    await seedPersonBackedStudent(learnerId, "Mirror Learner", at);
     await env.DB.prepare(`INSERT INTO workforce_staff_members
       (id,display_label,status,created_at,updated_at)
       VALUES(?1,'Mirror Staff','active',?2,?2)`).bind(staffId, at).run();
@@ -39,9 +37,7 @@ describe("Founder Mirror projection", () => {
   it("hydrates learner operational aggregates without exposing PII", async () => {
     const learnerId = createCanonicalId<"student_profile">();
     const at = "2026-09-04T12:30:00.000Z";
-    await env.DB.prepare(`INSERT INTO student_profiles
-      (id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version)
-      VALUES(?1,'Snapshot Learner',NULL,NULL,NULL,'UNKNOWN','ACTIVE',NULL,?2,?2,1)`).bind(learnerId, at).run();
+    await seedPersonBackedStudent(learnerId, "Snapshot Learner", at);
     const response = await executeFounderRequest(env, {
       method: "GET", path: `mirror/personas/learner/${learnerId}`,
     }, actor);
@@ -67,11 +63,9 @@ describe("Founder Mirror projection", () => {
     const percentId = createCanonicalId<"student_profile">();
     const underscoreId = createCanonicalId<"student_profile">();
     const ordinaryId = createCanonicalId<"student_profile">();
-    await env.DB.batch([
-      env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Literal % Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(percentId, at, at),
-      env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Literal _ Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(underscoreId, at, at),
-      env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Literal X Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(ordinaryId, at, at),
-    ]);
+    await seedPersonBackedStudent(percentId, "Literal % Mirror", at);
+    await seedPersonBackedStudent(underscoreId, "Literal _ Mirror", at);
+    await seedPersonBackedStudent(ordinaryId, "Literal X Mirror", at);
 
     const percent = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "learner", query: "%" } }, actor);
     const underscore = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "learner", query: "_" } }, actor);
@@ -85,7 +79,9 @@ describe("Founder Mirror projection", () => {
   it("caps search at 100 rows with canonical-ID tie breaking", async () => {
     const at = "2026-09-04T13:10:00.000Z";
     const ids = Array.from({ length: 105 }, () => createCanonicalId<"student_profile">());
-    await env.DB.batch(ids.map((id) => env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Cap Tie Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(id, at, at)));
+    for (let index = 0; index < ids.length; index += 30) {
+      await env.DB.batch(ids.slice(index, index + 30).flatMap((id) => personBackedStudentStatements(id, "Cap Tie Mirror", at)));
+    }
     const response = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "learner", query: "Cap Tie Mirror", limit: 1000 } }, actor);
     expect(response.status).toBe(200);
     const rows = (response.body as { data: Array<{ id: string }> }).data;
@@ -105,15 +101,33 @@ describe("Founder Mirror projection", () => {
 
   it("hydrates staff snapshots without exposing staff PII", async () => {
     const staffId = createCanonicalId<"staff_member">();
+    const personId = createCanonicalId<"person">();
     const at = "2026-09-04T13:20:00.000Z";
-    await env.DB.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,government_id,legal_address,created_at,updated_at)
-      VALUES(?,'Snapshot Mirror Staff','active','mirror-secret@pino.invalid','0900000000','012345678901','Private address',?,?)`).bind(staffId, at, at).run();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,government_id,legal_address,created_at,updated_at)
+        VALUES(?,'Snapshot Mirror Staff','active','mirror-secret@pino.invalid','012345678901','Private address',?,?)`).bind(staffId, at, at),
+      env.DB.prepare(`INSERT INTO persons(id,full_name,mobile,created_at,updated_at,version) VALUES(?,?,?, ?,?,1)`).bind(personId, "Snapshot Mirror Staff", "+84900000000", at, at),
+      env.DB.prepare(`INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)`).bind(staffId, personId, at),
+    ]);
     const response = await executeFounderRequest(env, { method: "GET", path: `mirror/personas/staff/${staffId}` }, actor);
     expect(response).toMatchObject({ status: 200, body: { data: { id: staffId, kind: "staff", displayName: "Snapshot Mirror Staff", aggregates: { activeAssignments: 0 } } } });
     const serialized = JSON.stringify(response.body);
-    for (const sensitive of ["mirror-secret@pino.invalid", "0900000000", "012345678901", "Private address", "government_id", "mobile", "email"]) {
+    for (const sensitive of ["mirror-secret@pino.invalid", "+84900000000", "012345678901", "Private address", "government_id", "mobile", "email"]) {
       expect(serialized).not.toContain(sensitive);
     }
   });
 
 });
+
+function personBackedStudentStatements(studentProfileId: string, fullName: string, at: string) {
+  const personId = createCanonicalId<"person">();
+  return [
+    env.DB.prepare(`INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)`).bind(studentProfileId, at, at),
+    env.DB.prepare(`INSERT INTO persons(id,full_name,created_at,updated_at,version) VALUES(?,?,?, ?,1)`).bind(personId, fullName, at, at),
+    env.DB.prepare(`INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)`).bind(studentProfileId, personId, at),
+  ];
+}
+
+async function seedPersonBackedStudent(studentProfileId: string, fullName: string, at: string): Promise<void> {
+  await env.DB.batch(personBackedStudentStatements(studentProfileId, fullName, at));
+}

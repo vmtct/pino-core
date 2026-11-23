@@ -27,9 +27,14 @@ async function center(label:string){
   return id;
 }
 async function parent(affiliation:CanonicalId<"center">|null=centerA){
-  const id=createCanonicalId<"parent_user">();
-  await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)")
-    .bind(id,"Old Parent",at,at).run();
+  // PAP-2273 · Core migration verification and M3 handoff: this write-path fixture uses the canonical actor table and explicit Person link.
+  const id=createCanonicalId<"parent_user">(),personId=createCanonicalId<"person">();
+  await db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)")
+    .bind(id,at,at).run();
+  await db.prepare("INSERT INTO persons(id,full_name,birth_precision,created_at,updated_at,version) VALUES(?,?,'UNKNOWN',?,?,1)")
+    .bind(personId,"Old Parent",at,at).run();
+  await db.prepare("INSERT INTO person_parent_user_links(parent_user_id,person_id,link_source,created_at) VALUES(?,?,'PARENT_PINORIA_PROVISIONING',?)")
+    .bind(id,personId,at).run();
   if(affiliation)await db.prepare(
     "INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at,assigned_by_user_id) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?,NULL)")
     .bind(id,affiliation,"pap1763-center-proof",at).run();
@@ -51,7 +56,7 @@ const req=(id:string,centerId:CanonicalId<"center">|null=centerA,payload:Record<
 });
 const call=(user:AccessPrincipal,r:BoAccessRequest)=>executeBoAccessAsPrincipal(env,r,user);
 async function state(id:string){
-  return db.prepare("SELECT display_name,status,version FROM parent_users WHERE id=?").bind(id)
+  return db.prepare("SELECT display_name,status,version FROM parent_user_identity_view WHERE id=?").bind(id)
     .first<{display_name:string;status:string;version:number}>();
 }
 async function audit(id:string){
@@ -104,9 +109,14 @@ describe("PAP-1763 FSG5 bounded Parent name-only Edit",()=>{
   });
   it("edits a current linked Parent in the authorized Student Center without fabricating a direct affiliation",async()=>{
     const id=await parent(null);
-    const studentId=createCanonicalId<"student_profile">();
-    await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)")
-      .bind(studentId,"PAP1763 Linked Student",at,at).run();
+    // PAP-2273 · Core migration verification and M3 handoff: the linked Student fixture uses canonical actor and Person rows.
+    const studentId=createCanonicalId<"student_profile">(),studentPersonId=createCanonicalId<"person">();
+    await db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)")
+      .bind(studentId,at,at).run();
+    await db.prepare("INSERT INTO persons(id,full_name,birth_year,birth_precision,created_at,updated_at,version) VALUES(?, ?,2018,'YEAR_ONLY',?,?,1)")
+      .bind(studentPersonId,"PAP1763 Linked Student",at,at).run();
+    await db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)")
+      .bind(studentId,studentPersonId,at).run();
     await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'FOUNDER_LEGACY',?,?)")
       .bind(studentId,centerA,"pap1763-linked",at).run();
     await new GuardianRelationshipService(db).create(createRequestContext("development"),{

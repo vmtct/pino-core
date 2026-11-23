@@ -36,19 +36,19 @@ const PERSON_DIRECTORY = [
  "WITH actor_rows AS (",
  " SELECT l.person_id,'STUDENT' actor_kind,s.display_name,",
  " CASE WHEN s.birth_precision='FULL_DATE' THEN printf('%04d-%02d-%02d',s.birth_year,s.birth_month,s.birth_day) END birth_date",
- " FROM person_student_profile_links l JOIN student_profiles s ON s.id=l.student_profile_id",
+ " FROM person_student_profile_links l JOIN student_profile_identity_view s ON s.id=l.student_profile_id",
  " UNION ALL",
  " SELECT l.person_id,'STUDENT',s.display_name,",
  " CASE WHEN s.birth_precision='FULL_DATE' THEN printf('%04d-%02d-%02d',s.birth_year,s.birth_month,s.birth_day) END",
- " FROM person_student_profile_explicit_links l JOIN student_profiles s ON s.id=l.student_profile_id",
+ " FROM person_student_profile_explicit_links l JOIN student_profile_identity_view s ON s.id=l.student_profile_id",
  " UNION ALL",
  " SELECT l.person_id,'STAFF',s.display_label,s.date_of_birth",
  " FROM person_staff_member_links l JOIN workforce_staff_members s ON s.id=l.staff_member_id",
  " UNION ALL",
  " SELECT l.person_id,'PARENT',p.display_name,NULL",
- " FROM person_parent_user_links l JOIN parent_users p ON p.id=l.parent_user_id",
+ " FROM person_parent_user_links l JOIN parent_user_identity_view p ON p.id=l.parent_user_id",
  " UNION ALL",
- " SELECT g.person_id,'GUEST',g.name,g.birth_date FROM mytime_guest_profiles g",
+ " SELECT g.person_id,'GUEST',g.name,g.birth_date FROM mytime_guest_identity_view g",
  "), person_directory AS (",
  " SELECT p.id,",
  "  COALESCE(MIN(CASE WHEN a.actor_kind='STUDENT' THEN a.display_name END),",
@@ -65,16 +65,16 @@ const PERSON_DIRECTORY = [
 
 const POST_PROJECTION =
  "WITH actor_rows AS (" +
- " SELECT l.person_id,'STUDENT' actor_kind,s.display_name,CASE WHEN s.birth_precision='FULL_DATE' THEN printf('%04d-%02d-%02d',s.birth_year,s.birth_month,s.birth_day) END birth_date FROM person_student_profile_links l JOIN student_profiles s ON s.id=l.student_profile_id" +
- " UNION ALL SELECT l.person_id,'STUDENT',s.display_name,CASE WHEN s.birth_precision='FULL_DATE' THEN printf('%04d-%02d-%02d',s.birth_year,s.birth_month,s.birth_day) END FROM person_student_profile_explicit_links l JOIN student_profiles s ON s.id=l.student_profile_id" +
+ " SELECT l.person_id,'STUDENT' actor_kind,s.display_name,CASE WHEN s.birth_precision='FULL_DATE' THEN printf('%04d-%02d-%02d',s.birth_year,s.birth_month,s.birth_day) END birth_date FROM person_student_profile_links l JOIN student_profile_identity_view s ON s.id=l.student_profile_id" +
+ " UNION ALL SELECT l.person_id,'STUDENT',s.display_name,CASE WHEN s.birth_precision='FULL_DATE' THEN printf('%04d-%02d-%02d',s.birth_year,s.birth_month,s.birth_day) END FROM person_student_profile_explicit_links l JOIN student_profile_identity_view s ON s.id=l.student_profile_id" +
  " UNION ALL SELECT l.person_id,'STAFF',s.display_label,s.date_of_birth FROM person_staff_member_links l JOIN workforce_staff_members s ON s.id=l.staff_member_id" +
- " UNION ALL SELECT l.person_id,'PARENT',p.display_name,NULL FROM person_parent_user_links l JOIN parent_users p ON p.id=l.parent_user_id" +
- " UNION ALL SELECT g.person_id,'GUEST',g.name,g.birth_date FROM mytime_guest_profiles g" +
+ " UNION ALL SELECT l.person_id,'PARENT',p.display_name,NULL FROM person_parent_user_links l JOIN parent_user_identity_view p ON p.id=l.parent_user_id" +
+ " UNION ALL SELECT g.person_id,'GUEST',g.name,g.birth_date FROM mytime_guest_identity_view g" +
  "), person_directory AS (" +
  " SELECT p.id,COALESCE(MIN(CASE WHEN a.actor_kind='STUDENT' THEN a.display_name END),MIN(CASE WHEN a.actor_kind='STAFF' THEN a.display_name END),MIN(CASE WHEN a.actor_kind='PARENT' THEN a.display_name END),MIN(CASE WHEN a.actor_kind='GUEST' THEN a.display_name END)) display_name,group_concat(DISTINCT a.actor_kind) roles,CASE WHEN count(DISTINCT a.birth_date)=1 THEN MIN(a.birth_date) END birth_date,CASE WHEN p.mobile IS NULL OR length(p.mobile)<4 THEN NULL ELSE substr(p.mobile,-4) END mobile_last4 FROM persons p LEFT JOIN actor_rows a ON a.person_id=p.id GROUP BY p.id,p.mobile" +
  ") SELECT p.*,s.display_name AS student_name,d.display_name AS person_name,d.roles AS person_roles,d.birth_date AS person_birth_date,d.mobile_last4 AS person_mobile_last4,c.display_name AS center_name," +
  " (SELECT count(*) FROM piner_post_attachments x JOIN media_assets m ON m.id=x.media_asset_id AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.bucket=x.bucket AND m.object_key=x.object_key AND m.mime_type=x.mime_type AND m.byte_size=x.byte_size AND m.checksum_sha256=x.checksum_sha256 WHERE x.post_id=p.id AND x.center_id=p.center_id AND x.student_id IS p.student_id AND x.state='READY') AS media_count" +
- " FROM piner_post_drafts p LEFT JOIN student_profiles s ON s.id=p.student_id LEFT JOIN person_directory d ON d.id=p.subject_person_id JOIN centers c ON c.id=p.center_id AND c.status='active'";
+ " FROM piner_post_drafts p LEFT JOIN student_profile_identity_view s ON s.id=p.student_id LEFT JOIN person_directory d ON d.id=p.subject_person_id JOIN centers c ON c.id=p.center_id AND c.status='active'";
 
 function invalid(message:string):never { throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400}); }
 function denied():never { throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Post action denied",category:"forbidden",httpStatus:403}); }
@@ -113,10 +113,10 @@ function key(value:string){if(typeof value!=="string"||!/^[A-Za-z0-9_-]{16,128}$
 const LINK_ROWS="(SELECT student_profile_id,person_id FROM person_student_profile_links UNION SELECT student_profile_id,person_id FROM person_student_profile_explicit_links)";
 const READABLE_POST =
  "((p.program_key='AFTERSCHOOL' AND s.status='ACTIVE' AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=p.student_id AND a.center_id=p.center_id))" +
- " OR (p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_profiles g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id))))";
+ " OR (p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_identity_view g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id))))";
 const ACTIVE_POST =
- "((p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_profiles g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id)))" +
- " OR (p.program_key='AFTERSCHOOL' AND EXISTS(SELECT 1 FROM student_profiles s JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=p.center_id WHERE s.id=p.student_id AND s.status='ACTIVE')))";
+ "((p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_identity_view g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id)))" +
+ " OR (p.program_key='AFTERSCHOOL' AND EXISTS(SELECT 1 FROM student_profile_identity_view s JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=p.center_id WHERE s.id=p.student_id AND s.status='ACTIVE')))";
 
 export class PostDraftService {
  constructor(private readonly db:D1Database,private readonly access:Access,private readonly clock=()=>new Date(),private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>())){}
@@ -157,8 +157,8 @@ export class PostDraftService {
   if(typeof limit!=="number"||!Number.isSafeInteger(limit)||limit<1||limit>100)invalid("Invalid Person page size");
   await this.auth(ctx,principal,"CREATE",center);
   const scope=selectedProgram==="MYTIME"
-   ?"EXISTS(SELECT 1 FROM mytime_guest_profiles g JOIN centers c ON c.id=g.center_id AND c.status='active' WHERE g.person_id=d.id AND g.center_id=?)"
-   :"EXISTS(SELECT 1 FROM "+LINK_ROWS+" links JOIN student_profiles s ON s.id=links.student_profile_id AND s.status='ACTIVE' JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=? JOIN centers c ON c.id=a.center_id AND c.status='active' WHERE links.person_id=d.id)";
+   ?"EXISTS(SELECT 1 FROM mytime_guest_identity_view g JOIN centers c ON c.id=g.center_id AND c.status='active' WHERE g.person_id=d.id AND g.center_id=?)"
+   :"EXISTS(SELECT 1 FROM "+LINK_ROWS+" links JOIN student_profile_identity_view s ON s.id=links.student_profile_id AND s.status='ACTIVE' JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=? JOIN centers c ON c.id=a.center_id AND c.status='active' WHERE links.person_id=d.id)";
   const query=PERSON_DIRECTORY+" SELECT d.id,d.display_name,d.roles,d.birth_date,d.mobile_last4 FROM person_directory d WHERE "+scope+
    " AND (? IS NULL OR d.id>?) AND (?='' OR instr(lower(coalesce(d.display_name,'')),?)>0 OR instr(d.id,?)>0 OR instr(coalesce(d.mobile_last4,''),?)>0) ORDER BY d.id COLLATE BINARY LIMIT ?";
   const binds=[center,after,after,q,q,q,q,limit+1];
@@ -210,14 +210,14 @@ export class PostDraftService {
  const personId=personInput===undefined?undefined:id(personInput),studentId=studentInput===undefined?undefined:id(studentInput);
   if(selectedProgram==="MYTIME"){
    if(!personId||studentId!==undefined)invalid("MyTime Post requires Person ID");
-   const person=await this.db.prepare("SELECT g.person_id AS id FROM mytime_guest_profiles g JOIN centers c ON c.id=g.center_id AND c.status='active' WHERE g.person_id=? AND g.center_id=?").bind(personId,center).first<{id:string}>();
+   const person=await this.db.prepare("SELECT g.person_id AS id FROM mytime_guest_identity_view g JOIN centers c ON c.id=g.center_id AND c.status='active' WHERE g.person_id=? AND g.center_id=?").bind(personId,center).first<{id:string}>();
    if(!person)absent();
    return {personId,studentId:null};
   }
   if(!personId&&!studentId)invalid("Afterschool Post requires an eligible Person");
   const row=await this.db.prepare(
    "SELECT links.person_id,links.student_profile_id FROM "+LINK_ROWS+" links"+
-   " JOIN student_profiles s ON s.id=links.student_profile_id AND s.status='ACTIVE'"+
+   " JOIN student_profile_identity_view s ON s.id=links.student_profile_id AND s.status='ACTIVE'"+
    " JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=?"+
    " JOIN centers c ON c.id=a.center_id AND c.status='active'"+
    " WHERE (? IS NULL OR links.person_id=?) AND (? IS NULL OR links.student_profile_id=?) LIMIT 2"
@@ -239,8 +239,8 @@ export class PostDraftService {
   const event=createAuditEvent(ctx,"piner.post.draft_created","piner_post_draft",post,{centerId:center,personId:subject.personId,studentId:subject.studentId,programKey:selectedProgram,version:1},undefined,now);
   await this.auth(ctx,principal,"CREATE",center);
   const eligible=selectedProgram==="MYTIME"
-   ?"EXISTS(SELECT 1 FROM mytime_guest_profiles g WHERE g.person_id=? AND g.center_id=?)"
-   :"EXISTS(SELECT 1 FROM "+LINK_ROWS+" l JOIN student_profiles s ON s.id=l.student_profile_id AND s.status='ACTIVE' JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=? JOIN centers c ON c.id=a.center_id AND c.status='active' WHERE l.person_id=? AND l.student_profile_id=?)";
+   ?"EXISTS(SELECT 1 FROM mytime_guest_identity_view g WHERE g.person_id=? AND g.center_id=?)"
+   :"EXISTS(SELECT 1 FROM "+LINK_ROWS+" l JOIN student_profile_identity_view s ON s.id=l.student_profile_id AND s.status='ACTIVE' JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=? JOIN centers c ON c.id=a.center_id AND c.status='active' WHERE l.person_id=? AND l.student_profile_id=?)";
   const insertSql="INSERT INTO piner_post_drafts(id,student_id,center_id,caption,publisher,subject_person_id,program_key,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id)"+
    " SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE "+(selectedProgram==="MYTIME"?"EXISTS(SELECT 1 FROM centers c WHERE c.id=? AND c.status='active') AND ":"")+"("+eligible+")";
   const insertBinds=selectedProgram==="MYTIME"

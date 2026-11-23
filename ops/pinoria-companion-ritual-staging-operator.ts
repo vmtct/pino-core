@@ -89,6 +89,16 @@ async function materializeOperator(
   }
 }
 
+// PAP-2273 · Core migration verification and M3 handoff: keep synthetic operator Persons unique under the canonical mobile constraint.
+function mobileForOperatorEmail(email: string): string {
+  let hash = 2166136261;
+  for (const character of email.trim().toLowerCase()) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `09${String((hash >>> 0) % 100_000_000).padStart(8, "0")}`;
+}
+
 function operatorSubmission(email: string, password: string, centerId: CanonicalId<"center">): StaffRegistrationSubmissionInput {
   const front = new Uint8Array([11,12,13,14]).buffer;
   const back = new Uint8Array([21,22,23,24]).buffer;
@@ -97,7 +107,7 @@ function operatorSubmission(email: string, password: string, centerId: Canonical
     displayLabel: "Pinoria Ritual Staging Operator",
     email,
     password,
-    mobile: "0900000001",
+    mobile: mobileForOperatorEmail(email),
     dateOfBirth: "1995-05-15",
     currentAddress: "Can Tho, Viet Nam",
     governmentIdNumber: "079876543210",

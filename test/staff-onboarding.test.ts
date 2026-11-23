@@ -42,7 +42,7 @@ describe("greenfield Workforce Staff Onboarding", () => {
     const result = await service().execute(createRequestContext("development"), founder, {
       commandType: "ONBOARD_STAFF_RECORD_ONLY",
       idempotencyKey: key(),
-      staff: { displayLabel: "Record Only", department: "Music" },
+      staff: { displayLabel: "Record Only", department: "Music", mobile: "0901234567" },
     });
     const after = await counts();
 
@@ -54,6 +54,10 @@ describe("greenfield Workforce Staff Onboarding", () => {
     expect(after.staff).toBe(before.staff + 1);
     expect(after.users).toBe(before.users);
     expect(after.passwordCredentials).toBe(before.passwordCredentials);
+    const person = await db.prepare(`SELECT p.full_name,p.mobile FROM person_staff_member_links l JOIN persons p ON p.id=l.person_id WHERE l.staff_member_id=?`).bind(result.staffMemberId).first<{ full_name:string|null; mobile:string|null }>();
+    expect(person).toEqual({ full_name: "Record Only", mobile: "+84901234567" });
+    const staffColumns = await db.prepare("PRAGMA table_info(workforce_staff_members)").all<{name:string}>();
+    expect(staffColumns.results.some(column => column.name === "mobile")).toBe(false);
   });
 
   it("retires direct Staff-plus-Access onboarding without mutation", async () => {

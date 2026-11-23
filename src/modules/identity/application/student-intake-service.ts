@@ -46,7 +46,7 @@ export interface VoidStudentIntakeResult {
   retiredContactCount: number;
 }
 
-interface ParentRow { id: string; status: string }
+interface ParentRow { id: string; status: string; person_id: string | null }
 interface ReceiptRow { request_fingerprint: string; result_json: string }
 interface StudentStateRow { status: string; version: number }
 interface GuardianStateRow { student_id: string; parent_user_id: string; status: string; effective_from: string; version: number }
@@ -87,9 +87,9 @@ export class StudentIntakeService {
     const studentMobile = normalizePersonMobile(input.mobile);
 
     const existingParent = selectedParentId
-      ? await this.db.prepare(`SELECT id,status FROM parent_users WHERE id=? LIMIT 1`).bind(selectedParentId).first<ParentRow>()
+      ? await this.db.prepare(`SELECT id,status,person_id FROM parent_user_identity_view WHERE id=? LIMIT 1`).bind(selectedParentId).first<ParentRow>()
       : await this.db.prepare(`
-          SELECT p.id,p.status FROM parent_users p
+          SELECT p.id,p.status,p.person_id FROM parent_user_identity_view p
           JOIN parent_contact_identifiers c ON c.parent_user_id=p.id
           WHERE c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL
           LIMIT 1
@@ -97,6 +97,7 @@ export class StudentIntakeService {
     if (selectedParentId && !existingParent) {
       throw new DomainError({ code: ErrorCode.NotFound, message: "Selected Parent was not found", category: "not_found", httpStatus: 404 });
     }
+    if (existingParent && !existingParent.person_id) throw new DomainError({ code: ErrorCode.Conflict, message: "Selected Parent must have a canonical Person link before reuse", category: "conflict", httpStatus: 409 });
     if (existingParent && existingParent.status !== "ACTIVE") {
       throw new DomainError({ code: ErrorCode.Conflict, message: selectedParentId ? "Selected Parent is inactive" : "Parent contact belongs to an inactive Parent", category: "conflict", httpStatus: 409 });
     }
@@ -108,7 +109,7 @@ export class StudentIntakeService {
     const parentCenterPredicate = center ? ` AND (
       EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers c ON c.id=pa.center_id AND c.status='active'
         WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id=?)
-      OR EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
+      OR EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
         WHERE gr.parent_user_id=p.id AND gr.status='ACTIVE' AND gr.effective_from<=?
           AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)
           AND (EXISTS (SELECT 1 FROM student_center_affiliations sa WHERE sa.student_profile_id=sp.id AND sa.center_id=?)
@@ -123,7 +124,7 @@ export class StudentIntakeService {
       if (!active) throw new DomainError({ code: ErrorCode.NotFound, message: "Selected Center is not active", category: "not_found", httpStatus: 404 });
       if (effectiveFrom > at) throw new DomainError({ code: ErrorCode.InvalidInput, message: "Center Intake Guardian must be effective now", category: "validation", httpStatus: 400 });
       if (existingParent) {
-        const permitted = await this.db.prepare(`SELECT 1 AS ok FROM parent_users p WHERE p.id=? AND p.status='ACTIVE' ${parentCenterPredicate} LIMIT 1`)
+        const permitted = await this.db.prepare(`SELECT 1 AS ok FROM parent_user_identity_view p WHERE p.id=? AND p.status='ACTIVE' ${parentCenterPredicate} LIMIT 1`)
           .bind(existingParent.id, ...parentCenterArgs).first();
         if (!permitted) throw new DomainError({ code: selectedParentId ? ErrorCode.NotFound : ErrorCode.Conflict,
           message: "Parent is not eligible in selected Center", category: selectedParentId ? "not_found" : "conflict", httpStatus: selectedParentId ? 404 : 409 });
@@ -136,13 +137,13 @@ export class StudentIntakeService {
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
     const statements: D1PreparedStatement[] = [];
     const createdContactIdentifierId = existingParent ? null : createCanonicalId<"parent_contact_identifier">();
-    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at, studentMobile);
-    const parentPerson = existingParent ? null : preparePersonBootstrap(this.db, context, { kind: "PARENT", actorId: parentUserId }, at, parentMobile);
+    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at, studentMobile, { fullName: displayName, gender: null, ...birth });
+    const parentPerson = existingParent ? null : preparePersonBootstrap(this.db, context, { kind: "PARENT", actorId: parentUserId }, at, parentMobile, { fullName: guardianDisplayName });
 
     if (!existingParent) {
       const contactId = createdContactIdentifierId!;
       statements.push(
-        this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(parentUserId, guardianDisplayName, at, at),
+        this.db.prepare(`INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)`).bind(parentUserId, at, at),
         this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, contactType, normalizedContact, at),
         new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_user_created", "parent_user", parentUserId, {}, at)),
         new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_contact_identifier_added", "parent_contact_identifier", contactId, { parentUserId, identifierType: contactType, isPrimary: true }, at)),
@@ -152,16 +153,15 @@ export class StudentIntakeService {
 
     const parentGuard = existingParent && center ? parentCenterPredicate : "";
     const parentReferenceSql = selectedParentId
-      ? `(SELECT p.id FROM parent_users p WHERE p.id=? AND p.status='ACTIVE' ${parentGuard} LIMIT 1)`
-      : `(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL ${parentGuard} LIMIT 1)`;
+      ? `(SELECT p.id FROM parent_user_identity_view p WHERE p.id=? AND p.status='ACTIVE' ${parentGuard} LIMIT 1)`
+      : `(SELECT p.id FROM parent_user_identity_view p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL ${parentGuard} LIMIT 1)`;
     const parentReferenceArgs = [...(selectedParentId ? [parentUserId] : [parentUserId, contactType, normalizedContact]), ...(existingParent && center ? parentCenterArgs : [])];
 
     const studentInsert = center
-      ? this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version)
-          SELECT ?,?,?,?,?,?,'ACTIVE',NULL,?,?,1 FROM centers WHERE id=? AND status='active'`)
-        .bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at, center.centerId)
-      : this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',NULL,?,?,1)`)
-        .bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at);
+      ? this.db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) SELECT ?,'ACTIVE',NULL,?,?,1 FROM centers WHERE id=? AND status='active'")
+        .bind(studentProfileId, at, at, center.centerId)
+      : this.db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)")
+        .bind(studentProfileId, at, at);
     statements.push(
       studentInsert,
       ...studentPerson.statements,
@@ -197,13 +197,13 @@ export class StudentIntakeService {
 
     const intake = await this.createdIntake(input.studentProfileId);
     if (!intake) intakeVoidConflict("Student was not created by BO Student Intake");
-    const student = await this.db.prepare("SELECT status,version FROM student_profiles WHERE id=?").bind(input.studentProfileId).first<StudentStateRow>();
+    const student = await this.db.prepare("SELECT status,version FROM student_profile_identity_view WHERE id=?").bind(input.studentProfileId).first<StudentStateRow>();
     if (!student || student.status !== "ACTIVE" || student.version !== input.expectedStudentVersion) intakeVoidConflict("Student intake is no longer voidable");
 
     const guardian = await this.db.prepare("SELECT student_id,parent_user_id,status,effective_from,version FROM guardian_relationships WHERE id=?").bind(intake.guardianRelationshipId).first<GuardianStateRow>();
     if (!guardian || guardian.student_id !== input.studentProfileId || guardian.parent_user_id !== intake.parentUserId || guardian.status !== "ACTIVE") intakeVoidConflict("Student intake Guardian relationship is no longer voidable");
 
-    const parent = await this.db.prepare("SELECT status,version FROM parent_users WHERE id=?").bind(intake.parentUserId).first<ParentStateRow>();
+    const parent = await this.db.prepare("SELECT status,version FROM parent_user_identity_view WHERE id=?").bind(intake.parentUserId).first<ParentStateRow>();
     if (!parent || parent.status !== "ACTIVE") intakeVoidConflict("Student intake Parent is no longer active");
 
     const at = this.clock().toISOString();
@@ -242,13 +242,13 @@ export class StudentIntakeService {
 
     const guardianUntil = new Date(Math.max(Date.parse(at), Date.parse(guardian.effective_from) + 1)).toISOString();
     const guardPredicates = [
-      "EXISTS(SELECT 1 FROM student_profiles WHERE id=? AND status='ACTIVE' AND version=?)",
+      "EXISTS(SELECT 1 FROM student_profile_identity_view WHERE id=? AND status='ACTIVE' AND version=?)",
       "EXISTS(SELECT 1 FROM guardian_relationships WHERE id=? AND student_id=? AND parent_user_id=? AND status='ACTIVE' AND version=?)",
       "NOT EXISTS(SELECT 1 FROM subscriptions WHERE student_profile_id=? AND lifecycle IN ('DRAFT','ACTIVE'))",
       "NOT EXISTS(SELECT 1 FROM student_visits WHERE student_profile_id=? AND checked_out_at IS NULL)",
       "NOT EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=g.student_profile_id AND r.variant_id=g.variant_id))",
       ...(archiveParent ? [
-        "EXISTS(SELECT 1 FROM parent_users WHERE id=? AND status='ACTIVE' AND version=?)",
+        "EXISTS(SELECT 1 FROM parent_user_identity_view WHERE id=? AND status='ACTIVE' AND version=?)",
         "NOT EXISTS(SELECT 1 FROM guardian_relationships WHERE parent_user_id=? AND status='ACTIVE' AND id<>?)",
         "NOT EXISTS(SELECT 1 FROM parent_auth_challenges WHERE parent_user_id=? AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>?)",
         "NOT EXISTS(SELECT 1 FROM parent_auth_sessions WHERE parent_user_id=? AND revoked_at IS NULL AND expires_at>?)",

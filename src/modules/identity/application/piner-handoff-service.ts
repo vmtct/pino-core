@@ -105,8 +105,8 @@ export class PinerHandoffService {
 }
 
 function authorizedStudentExistsSql(): string {
-  return `EXISTS(SELECT 1 FROM parent_users p JOIN guardian_relationships g ON g.parent_user_id=p.id
-    JOIN student_profiles s ON s.id=g.student_id WHERE p.id=? AND p.status='ACTIVE' AND s.status='ACTIVE'
+  return `EXISTS(SELECT 1 FROM parent_user_identity_view p JOIN guardian_relationships g ON g.parent_user_id=p.id
+    JOIN student_profile_identity_view s ON s.id=g.student_id WHERE p.id=? AND p.status='ACTIVE' AND s.status='ACTIVE'
       AND g.effective_from<=? AND (g.effective_until_exclusive IS NULL OR ?<g.effective_until_exclusive) AND s.id=?)`;
 }
 

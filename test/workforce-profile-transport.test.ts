@@ -15,10 +15,13 @@ it("normalizes blank optional self-profile strings to null", async () => {
   const founder: AccessPrincipal = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail };
   const userId = createCanonicalId<"access_user">();
   const staffMemberId = createCanonicalId<"staff_member">();
+  const personId = createCanonicalId<"person">();
   const email = "profile-transport-staff@pino.invalid";
   const at = new Date().toISOString();
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,legal_address,department,role_label,employment_type,created_at,updated_at) VALUES(?,?,'active',?,'old-mobile','old-address','Operations','Manager','FULL_TIME',?,?)`).bind(staffMemberId, "Profile Transport Staff", email, at, at),
+    env.DB.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,legal_address,department,role_label,employment_type,created_at,updated_at) VALUES(?,?,'active',?,'old-address','Operations','Manager','FULL_TIME',?,?)`).bind(staffMemberId, "Profile Transport Staff", email, at, at),
+    env.DB.prepare(`INSERT INTO persons(id,full_name,mobile,created_at,updated_at,version) VALUES(?,?,?,?,?,1)`).bind(personId, "Profile Transport Staff", "+84900000000", at, at),
+    env.DB.prepare(`INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)`).bind(staffMemberId, personId, at),
     env.DB.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
   ]);
   const roleId = await access.createRole(context, founder, {

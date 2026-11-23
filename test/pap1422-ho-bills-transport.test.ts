@@ -1,4 +1,5 @@
 // PAP-1422 / PAP-1362 PLT-BILL-HO — Founder Bills HO read/void transport.
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";

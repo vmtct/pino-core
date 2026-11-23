@@ -25,7 +25,7 @@ interface VisitRow {
 }
 const SELECT = `SELECT v.*, s.display_name student_name, c.display_name center_name,
   c.time_zone center_timezone FROM student_visits v
-  JOIN student_profiles s ON s.id=v.student_profile_id
+  JOIN student_profile_identity_view s ON s.id=v.student_profile_id
   JOIN centers c ON c.id=v.center_id`;
 const ORDER_BY = { checkIn: "v.checked_in_at", checkOut: "v.checked_out_at", student: "s.display_name COLLATE NOCASE", status: "v.checked_out_at" } as const;
 export function normalizedVisitQuery(query: VisitQuery): Required<Pick<VisitQuery, "limit" | "offset" | "sort" | "order">> {
@@ -62,7 +62,7 @@ export class BoStudentVisitReadService {
       }
     }
     const predicate = where.join(" AND ");
-    const count = await this.db.prepare(`SELECT COUNT(*) total FROM student_visits v JOIN student_profiles s ON s.id=v.student_profile_id WHERE ${predicate}`).bind(...values).first<{ total: number }>();
+    const count = await this.db.prepare(`SELECT COUNT(*) total FROM student_visits v JOIN student_profile_identity_view s ON s.id=v.student_profile_id WHERE ${predicate}`).bind(...values).first<{ total: number }>();
     const records = await this.db.prepare(`${SELECT} WHERE ${predicate} ORDER BY ${ORDER_BY[sort]} ${order.toUpperCase()}, v.id ${order.toUpperCase()} LIMIT ? OFFSET ?`)
       .bind(...values, limit, offset).all<VisitRow>();
     const summary = await this.db.prepare(`SELECT COUNT(*) totalVisits,

@@ -18,7 +18,7 @@ describe("PAP-2014 full migrated local D1 Starter create",()=>{
   const at=new Date().toISOString(),center=createCanonicalId<"center">(),person=createCanonicalId<"person">(),student=createCanonicalId<"student_profile">();
   await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(center,"pap2014-"+center.slice(-12),"QA Starter Center",at,at).run();
   await db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(person,at,at).run();
-  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,?,'UNKNOWN','ACTIVE',?,?,1)").bind(student,"QA Starter learner",at,at).run();
+  await db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(student,at,at).run();
   await db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(student,person,at).run();
   await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE','pap2014-local',?)").bind(student,center,at).run();
   const ids:string[]=[];
@@ -47,7 +47,7 @@ describe("PAP-2014 full migrated local D1 Starter create",()=>{
   expect(await db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership WHERE self_id=? AND status='ACTIVE'").bind(receipt.selfId).first()).toEqual({n:3});
   const personB=createCanonicalId<"person">(),studentB=createCanonicalId<"student_profile">();
   await db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(personB,at,at).run();
-  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,?,'UNKNOWN','ACTIVE',?,?,1)").bind(studentB,"QA Starter learner B",at,at).run();
+  await db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(studentB,at,at).run();
   await db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(studentB,personB,at).run();
   await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE','pap2014-local-b',?)").bind(studentB,center,at).run();
   const plain=await call({method:"POST",path:"pinoria/avatars",resource:{centerId:center},body:{personId:personB,nickname:"QA B"}});expect(plain.status,JSON.stringify(plain.body)).toBe(201);

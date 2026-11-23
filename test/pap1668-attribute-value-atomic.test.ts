@@ -1,6 +1,7 @@
 /** PAP-1668 / PAP-1665: local fully migrated D1 rehearsal, NOT runtime write admission.
  * Actor/Center/entity IDs here are synthetic test fixtures. Live ACL integration is separate.
  */
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";

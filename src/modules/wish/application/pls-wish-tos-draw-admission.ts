@@ -20,7 +20,7 @@ export class PlsWishTosDrawAdmission {
     const centerId=parseCanonicalId<"center">(key.centerId),learnerId=parseCanonicalId<"student_profile">(key.learnerId);
     await this.access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
     await this.access.authorize(principal,"pinoria.wish.draw",{centerId});
-    const eligible=await this.db.prepare(`SELECT s.id FROM student_profiles s
+    const eligible=await this.db.prepare(`SELECT s.id FROM student_profile_identity_view s
       JOIN student_center_affiliations c ON c.student_profile_id=s.id
       JOIN centers ce ON ce.id=c.center_id AND ce.status='active'
       WHERE s.id=? AND s.status='ACTIVE' AND c.center_id=?`).bind(learnerId,centerId).first<{id:string}>();

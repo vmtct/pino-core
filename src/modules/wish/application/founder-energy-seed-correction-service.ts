@@ -43,7 +43,7 @@ export class FounderEnergySeedCorrectionService{
           WHERE c.action=? AND c.subject_type='pinoria_resource_ledger'
             AND c.subject_id=l.id AND c.outcome='succeeded'
         ) THEN 1 ELSE 0 END) uncorrected_attendance_earns
-      FROM student_profiles s
+      FROM student_profile_identity_view s
       JOIN pinoria_resource_ledger l ON l.student_profile_id=s.id
         AND l.resource_type='ENERGY_SEED' AND l.reason='ATTENDANCE'
         AND l.reference_type='ATTENDANCE' AND l.delta>0
@@ -65,7 +65,7 @@ export class FounderEnergySeedCorrectionService{
   }
 
   async history(studentProfileId:CanonicalId<"student_profile">):Promise<EnergySeedResourceHistory>{
-    const student=await this.db.prepare(`SELECT display_name,status FROM student_profiles WHERE id=?`)
+    const student=await this.db.prepare(`SELECT display_name,status FROM student_profile_identity_view WHERE id=?`)
       .bind(studentProfileId).first<{display_name:string;status:string}>();
     if(!student)notFound("Learner not found");
     const wallet=await this.db.prepare(`

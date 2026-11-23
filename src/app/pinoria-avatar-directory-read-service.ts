@@ -80,7 +80,7 @@ export class PinoriaAvatarDirectoryReadService {
  UNION ALL
  SELECT CASE WHEN l.person_id IS NULL THEN 'LEARNER:'||s.id ELSE 'PERSON:'||l.person_id END,
  l.person_id, NULL, s.id, NULL, s.display_name, NULL, s.status
- FROM student_profiles s LEFT JOIN person_student_profile_links l ON l.student_profile_id=s.id
+ FROM student_profile_identity_view s LEFT JOIN person_student_profile_links l ON l.student_profile_id=s.id
  WHERE (? IS NULL OR EXISTS (
  SELECT 1 FROM student_center_affiliations a JOIN centers c ON c.id=a.center_id
  WHERE a.student_profile_id=s.id AND a.center_id=? AND c.status='active'

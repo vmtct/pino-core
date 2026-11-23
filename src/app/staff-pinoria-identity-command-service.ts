@@ -53,7 +53,7 @@ export class StaffPinoriaIdentityCommandService {
       if (existingStudentPerson) {
         personId = existingStudentPerson.id;
       } else {
-        const exists = await this.db.prepare("SELECT 1 ok FROM student_profiles WHERE id=?")
+        const exists = await this.db.prepare("SELECT 1 ok FROM student_profile_identity_view WHERE id=?")
           .bind(studentProfileId).first<{ ok: number }>();
         if (!exists) identityNotFound("Student Profile");
         personId = createCanonicalId<"person">(this.clock().valueOf());

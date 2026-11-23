@@ -47,10 +47,13 @@ describe("PAP-2146 mounted actual Guest",()=>{
  it("PAP-2202 canonical minor intake, scoped guardian, masked contact and no fabricated student",async()=>{
   const grants=[...actions,"identity.parent_directory.view","student.profile.view","membership.subscription.view"];
   const manager=await actor("guest-guardian",grants,a),reader=await actor("guest-no-parent",actions,a);
-  const parent=createCanonicalId<"parent_user">(),foreign=createCanonicalId<"parent_user">();
-  for(const [parentId,centerId,phone] of [[parent,a,"+84900000001"],[foreign,b,"+84900000002"]] as const){
+  const parent=createCanonicalId<"parent_user">(),foreign=createCanonicalId<"parent_user">(),parentPerson=createCanonicalId<"person">(),foreignPerson=createCanonicalId<"person">();
+  // PAP-2270 � Canonical Person.mobile: each distinct Person fixture must use a unique phone.
+  for(const [parentId,personId,centerId,phone] of [[parent,parentPerson,a,"+84965577921"],[foreign,foreignPerson,b,"+84965577922"]] as const){
    await db.batch([
-    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'QA Guardian','ACTIVE',?,?,1)").bind(parentId,at,at),
+    db.prepare("INSERT INTO persons(id,full_name,mobile,birth_precision,created_at,updated_at,version) VALUES(?,'QA Guardian',?,'UNKNOWN',?,?,1)").bind(personId,phone,at,at),
+    db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(parentId,at,at),
+    db.prepare("INSERT INTO person_parent_user_links(parent_user_id,person_id,link_source,created_at) VALUES(?,?,'PARENT_PINORIA_PROVISIONING',?)").bind(parentId,personId,at),
     db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE','qa',?)").bind(parentId,centerId,at),
     db.prepare("INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,created_at) VALUES(?,?,'PHONE',?,1,?)").bind(createCanonicalId(),parentId,phone,at),
    ]);

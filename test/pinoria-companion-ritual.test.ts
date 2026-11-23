@@ -1,4 +1,5 @@
 import {env} from "cloudflare:test";
+import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext,type FounderActorContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
@@ -76,7 +77,7 @@ async function founderCall(request:FounderRequest){return executeFounderRequest(
 async function tosCall(staff:Awaited<ReturnType<typeof staffUser>>,request:TosLearningRequest){return executeTosLearningAsPrincipal(env,request,staff.principal);}
 function data<T>(response:{body:unknown}):T{return(response.body as{data:T}).data;}
 async function seedCenter(prefix:string){const id=createCanonicalId<"center">();await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id,`${prefix}-${id.slice(-6)}`,prefix,at,at).run();return id;}
-async function seedLearner(name:string){const id=createCanonicalId<"student_profile">();await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();return id;}
+async function seedLearner(name:string){const id=createCanonicalId<"student_profile">();await db.batch(canonicalStudentFixtureStatements(db,{studentProfileId:id,fullName:name,birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at}).statements);return id;}
 async function seedVisit(studentProfileId:CanonicalId<"student_profile">,centerId:CanonicalId<"center">){const id=createCanonicalId<"student_visit">();await db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(id,studentProfileId,centerId,at,at,at).run();return id;}
 async function seedCharacter(studentProfileId:CanonicalId<"student_profile">){const id=createCanonicalId<"pinoria_character">();await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,'019c0000-0001-7000-8000-000000000001',?,?,?,1)`).bind(id,studentProfileId,JSON.stringify({hair:"mori-hair",face:"mori-face",outfit:"mori-outfit"}),at,at).run();return id;}
 async function seedReadyCompanion(studentProfileId:CanonicalId<"student_profile">,species:CanonicalId<"pinoria_companion_species">,visit:CanonicalId<"student_visit">){

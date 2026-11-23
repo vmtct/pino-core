@@ -104,7 +104,7 @@ export class LearnerLifecycleReadService {
                WHEN e.effective_until_exclusive_local_date IS NOT NULL AND e.effective_until_exclusive_local_date<=? THEN 2
                ELSE 0 END status_rank
         FROM enrollments e JOIN subscriptions s ON s.id=e.subscription_id
-          JOIN student_profiles sp ON sp.id=s.student_profile_id
+          JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id
         WHERE e.running_class_id=? AND s.path_program_id=?
       )
       SELECT * FROM ranked
@@ -139,7 +139,7 @@ export class LearnerLifecycleReadService {
     const centerScope = learnerCenterScope("student_profiles.id",null,centerIds);
     const centerFilter = centerIds === null ? "" : " AND "+centerScope.sql;
     const rows = (await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version
-      FROM student_profiles
+      FROM student_profile_identity_view AS student_profiles
       WHERE status='ACTIVE'${centerFilter}
         AND (?='' OR lower(display_name) LIKE '%'||?||'%')
         AND (? IS NULL OR id < ?)
@@ -200,7 +200,7 @@ export class LearnerLifecycleReadService {
       filterParams.push(input.owningCenterId);
     }
     const filterWhere=filters.join(" AND "),cursorClause="(? IS NULL OR s.created_at<? OR (s.created_at=? AND s.id<?))";
-    const totalRow=await this.db.prepare(`SELECT count(*) total FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id WHERE ${filterWhere}`)
+    const totalRow=await this.db.prepare(`SELECT count(*) total FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id WHERE ${filterWhere}`)
       .bind(...filterParams).first<{total:number}>();
     const pageParams:(string|number|null)[]=[...filterParams,beforeCreatedAt,beforeCreatedAt,beforeCreatedAt,beforeSubscriptionId,limit+1];
     const rows=(await this.db.prepare(`SELECT s.id,s.student_profile_id,sp.display_name student_display_name,s.path_program_id,p.display_name path_display_name,
@@ -211,7 +211,7 @@ export class LearnerLifecycleReadService {
       COALESCE((SELECT bi.discount_amount_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) item_discount_minor,
       COALESCE((SELECT b.bill_discount_minor FROM bill_items bi JOIN bills b ON b.id=bi.bill_id WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) bill_discount_minor,
       COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) unit_balance
-      FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id
+      FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id
       WHERE ${filterWhere} AND ${cursorClause} ORDER BY s.created_at DESC,s.id DESC LIMIT ?`)
       .bind(...pageParams).all<SubscriptionDirectoryRow>()).results;
     const hasMore=rows.length>limit,selected=rows.slice(0,limit);
@@ -232,7 +232,7 @@ export class LearnerLifecycleReadService {
     const centerIds = normalizeCenterIds(Array.isArray(centerScope) ? centerScope : centerScope ? [centerScope] : null);
     const studentScope = learnerCenterScope("student_profiles.id",null,centerIds);
     const studentCenterFilter = centerIds === null ? "" : " AND "+studentScope.sql;
-    const student = await this.db.prepare(`SELECT * FROM student_profiles WHERE id=?${studentCenterFilter}`)
+    const student = await this.db.prepare(`SELECT * FROM student_profile_identity_view AS student_profiles WHERE student_profiles.id=?${studentCenterFilter}`)
       .bind(studentId,...studentScope.bindings).first<StudentRow>();
     if (!student) notFound("Student Profile");
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
@@ -292,7 +292,7 @@ export class LearnerLifecycleReadService {
   }
 
   private async guardians(studentId: CanonicalId<"student_profile">, effectiveAt: string): Promise<LearnerLifecycleProjection["guardians"]> {
-    const rows = (await this.db.prepare(`SELECT gr.id relationship_id,gr.relationship_type,gr.parent_user_id,pu.display_name parent_display_name,pu.status parent_status FROM guardian_relationships gr JOIN parent_users pu ON pu.id=gr.parent_user_id WHERE gr.student_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?) ORDER BY gr.is_primary_guardian DESC,gr.effective_from,gr.id`).bind(studentId,effectiveAt,effectiveAt).all<GuardianRow>()).results;
+    const rows = (await this.db.prepare(`SELECT gr.id relationship_id,gr.relationship_type,gr.parent_user_id,pu.display_name parent_display_name,pu.status parent_status FROM guardian_relationships gr JOIN parent_user_identity_view pu ON pu.id=gr.parent_user_id WHERE gr.student_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?) ORDER BY gr.is_primary_guardian DESC,gr.effective_from,gr.id`).bind(studentId,effectiveAt,effectiveAt).all<GuardianRow>()).results;
     const parentIds = [...new Set(rows.map((row) => row.parent_user_id))];
     const contacts = parentIds.length ? (await this.db.prepare(`SELECT parent_user_id,id,identifier_type,normalized_value,is_primary,verified_at,retired_at FROM parent_contact_identifiers WHERE parent_user_id IN (${parentIds.map(() => "?").join(",")}) ORDER BY is_primary DESC,created_at,id`).bind(...parentIds).all<ContactRow>()).results : [];
     return rows.map((row) => ({ relationshipId: parseCanonicalId<"guardian_relationship">(row.relationship_id), relationshipType: row.relationship_type, parent: { id: parseCanonicalId<"parent_user">(row.parent_user_id), displayName: row.parent_display_name, status: row.parent_status, contacts: contacts.filter((contact) => contact.parent_user_id === row.parent_user_id && contact.retired_at === null).map((contact) => ({ id: parseCanonicalId<"parent_contact_identifier">(contact.id), type: contact.identifier_type, value: contact.normalized_value, primary: contact.is_primary === 1, verifiedAt: contact.verified_at })) } }));

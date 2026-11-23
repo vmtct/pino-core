@@ -6,6 +6,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { AccessPrincipal } from "../../access-control/domain/types";
 import type { StaffProfileInput } from "./staff-records-service";
+import { normalizePersonMobile, preparePersonBootstrap } from "../../identity/application/person-actor-bootstrap";
 
 export interface PreparedStaffRecordCreation {
   staffMemberId: CanonicalId<"staff_member">;
@@ -17,22 +18,32 @@ export function prepareStaffRecordCreation(
   db: D1Database,
   context: RequestContext,
   principal: AccessPrincipal,
-  input: { displayLabel: string } & StaffProfileInput,
+  input: { displayLabel: string; personBootstrap?: boolean } & StaffProfileInput,
   staffMemberId: CanonicalId<"staff_member">,
   at: string,
 ): PreparedStaffRecordCreation {
   const values = normalizeProfile(input);
+  const displayLabel = required(input.displayLabel);
+  const person = input.personBootstrap === false ? null : preparePersonBootstrap(
+    db,
+    context,
+    { kind: "STAFF", actorId: staffMemberId },
+    at,
+    normalizePersonMobile(input.mobile),
+    { fullName: displayLabel },
+  );
   return {
     staffMemberId,
     statements: [
-      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .bind(staffMemberId, required(input.displayLabel), ...values, at, at),
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(staffMemberId, displayLabel, values[0], ...values.slice(2), at, at),
+      ...(person?.statements ?? []),
       new AuditRepository(db).prepareAppend(createAuditEvent(
         context,
         "WORKFORCE_STAFF_CREATED",
         "staff_member",
         staffMemberId,
-        {},
+        person ? { personId: person.personId } : {},
         { type: "user", id: principal.userId },
         at,
       )),
