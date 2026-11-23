@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildStagingSchemaResetPlan,
+  inspectStagingResetPlan,
   quoteStagingResetIdentifier,
+  resetStagingSchema,
 } from "./staging-reset-reseed";
 
 function table(name: string, sql = `CREATE TABLE ${name}(id TEXT PRIMARY KEY)`) {
@@ -28,23 +30,98 @@ void test("PAP-2273 reset drops children before parents and schema views first",
     d1_migrations: [],
   };
   const { plan, statements } = buildStagingSchemaResetPlan(rows, keys);
+  assert.equal(plan.contract, "PAP2273_STAGING_SCHEMA_RESET_PLAN_V2");
   assert.deepEqual(plan.tableDropOrder, ["d1_migrations", "grandchild", "child", "parent"]);
-  assert.match(statements[0]!, /^DROP VIEW/);
-  assert.match(statements[1]!, /^DROP TRIGGER/);
+  assert.equal(statements[0], "PRAGMA defer_foreign_keys = ON");
+  assert.match(statements[1]!, /^DROP VIEW/);
+  assert.match(statements[2]!, /^DROP TRIGGER/);
   assert.equal(statements.at(-1), 'DROP TABLE IF EXISTS "parent"');
   assert.equal(plan.productionMutation, false);
   assert.equal(plan.tableCount, 4);
   assert.match(plan.planSha256, /^[0-9a-f]{64}$/);
 });
 
-void test("PAP-2273 reset rejects foreign-key cycles before making a plan", () => {
+void test("PAP-2273 reset deterministically orders foreign-key cycles", () => {
+  const rows = [table("parent"), table("left"), table("right"), table("child"), table("d1_migrations")];
+  const keys = {
+    parent: [],
+    left: [
+      { id: 0, seq: 0, table: "right", from: "right_id", to: "id", on_delete: "RESTRICT" },
+      { id: 1, seq: 0, table: "parent", from: "parent_id", to: "id", on_delete: "RESTRICT" },
+    ],
+    right: [{ id: 0, seq: 0, table: "left", from: "left_id", to: "id", on_delete: "RESTRICT" }],
+    child: [{ id: 0, seq: 0, table: "left", from: "left_id", to: "id", on_delete: "RESTRICT" }],
+    d1_migrations: [],
+  };
+  const { plan, statements } = buildStagingSchemaResetPlan(rows, keys);
+  assert.deepEqual(plan.tableDropOrder, ["child", "d1_migrations", "left", "right", "parent"]);
+  assert.equal(statements[0], "PRAGMA defer_foreign_keys = ON");
+  assert.equal(statements.filter((statement) => statement.startsWith("DROP TABLE")).length, rows.length);
+});
+
+function memoryDatabase(
+  schemaRows: Array<{ type: string; name: string; tbl_name: string; sql?: string }>,
+  foreignKeysByChild: Record<string, Array<{
+    id: number;
+    seq: number;
+    table: string;
+    from: string;
+    to: string | null;
+    on_delete: string;
+  }>>,
+) {
+  const batches: string[][] = [];
+  const database = {
+    prepare(sql: string) {
+      return {
+        sql,
+        all: <T,>() => Promise.resolve().then(() => {
+          if (sql === "PRAGMA foreign_key_check") return { results: [] as T[] };
+          if (sql.startsWith("SELECT type,name,tbl_name,sql FROM sqlite_schema")) {
+            return { results: schemaRows as T[] };
+          }
+          if (sql.startsWith("SELECT type,name,tbl_name FROM sqlite_schema")) {
+            return { results: [] as T[] };
+          }
+          if (sql.startsWith("PRAGMA foreign_key_list(")) {
+            const prefix = 'PRAGMA foreign_key_list("';
+            const tableName = sql.slice(prefix.length, -2).replaceAll('""', '"');
+            return { results: (foreignKeysByChild[tableName] ?? []) as T[] };
+          }
+          throw new Error(`UNEXPECTED_TEST_QUERY:${sql}`);
+        }),
+      };
+    },
+    batch(statements: Array<{ sql: string }>) {
+      batches.push(statements.map((statement) => statement.sql));
+      return Promise.resolve([]);
+    },
+  } as unknown as D1Database;
+  return { database, batches };
+}
+
+void test("PAP-2273 · Core migration verification and M3 handoff packet resets cyclic schema in one D1 transaction", async () => {
   const rows = [table("left"), table("right"), table("d1_migrations")];
   const keys = {
     left: [{ id: 0, seq: 0, table: "right", from: "right_id", to: "id", on_delete: "RESTRICT" }],
     right: [{ id: 0, seq: 0, table: "left", from: "left_id", to: "id", on_delete: "RESTRICT" }],
     d1_migrations: [],
   };
-  assert.throws(() => buildStagingSchemaResetPlan(rows, keys), /STAGING_RESET_FOREIGN_KEY_CYCLE:left,right/);
+  const { database, batches } = memoryDatabase(rows, keys);
+  const plan = await inspectStagingResetPlan({ database });
+
+  await assert.rejects(
+    resetStagingSchema({ database, expectedPlanSha256: "0".repeat(64) }),
+    /STAGING_RESET_PLAN_CHANGED_BEFORE_MUTATION/,
+  );
+  assert.equal(batches.length, 0);
+
+  const reset = await resetStagingSchema({ database, expectedPlanSha256: plan.planSha256 });
+  assert.equal(reset.planSha256, plan.planSha256);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0]?.[0], "PRAGMA defer_foreign_keys = ON");
+  assert.equal(batches[0]?.length, plan.statementCount);
+  assert.ok(plan.statementCount <= 2_000);
 });
 
 void test("PAP-2273 reset fails closed on unsupported schema and missing migration ledger", () => {
