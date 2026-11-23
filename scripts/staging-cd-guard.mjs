@@ -27,6 +27,13 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
     sha256: "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f",
     previousHead: "0200_piner_post_person_subject.sql",
   }),
+  // PAP-2273 · Core migration verification and M3 handoff packet
+  // (PAP-2211 · Person-linked Piner User keeps this shared guard edit).
+  // Admit only the exact approved 0202 bytes after the actual 0201 ledger head.
+  "0202_person_canonical_demographics.sql": Object.freeze({
+    sha256: "c2c3a82cd6cf1f7f302f3558e5d50b3dd566b2c364745dec041355eb872b1eab",
+    previousHead: "0201_mytime_workshop_participation_usage.sql",
+  }),
   // PAP-2227: exact-byte Staging admission for canonical Person.mobile and Guest mobile guards.
   "0199_person_mobile.sql": Object.freeze({
     sha256: "a7173340471d4c05a76374ba22e380a04e5e79313a42e5c5ebc03b354be6101c",
@@ -493,6 +500,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
         createHash("sha256").update(String(migrationSources["0200_piner_post_person_subject.sql"])).digest("hex") ===
           "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08") continue;
       fail("requires exact PAP-2240 0201 admission: "+file);
+    }
+    if(file==="0202_person_canonical_demographics.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0201_mytime_workshop_participation_usage.sql"])).digest("hex") ===
+          "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f") continue;
+      fail("requires exact PAP-2273 0202 Person demographics admission: "+file);
     }
     if(file==="0197_person_parent_user_link.sql" ) {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
