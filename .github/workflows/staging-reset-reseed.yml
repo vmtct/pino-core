@@ -210,10 +210,12 @@ jobs:
           }
           test "$(active_version)" = "$PREVIOUS_STAGING_VERSION"
 
-          message="PAP-2273 staging reseed source sha=$CORE_SHA run=$GITHUB_RUN_ID"
+          # PAP-2273 · Core migration verification and M3 handoff packet follows PAP-2209 · Core Staging CD — bounded exact-version deployment attestation convergence.
+          message="staging sha=$CORE_SHA run=$GITHUB_RUN_ID"
           short_sha="${CORE_SHA:0:12}"
-          npx wrangler deploy --env staging --tag "staging-${short_sha}" --message "$message" | tee "$RUNNER_TEMP/staging-deploy-output.log"
-          deployed="$(node scripts/core-staging-deployment-attestation.mjs "$RUNNER_TEMP/staging-deploy-output.log" "$PREVIOUS_STAGING_VERSION" "$message" "staging-${short_sha}")"
+          tag="staging-${short_sha}"
+          npx wrangler deploy --env staging --tag "$tag" --message "$message" | tee "$RUNNER_TEMP/staging-deploy-output.log"
+          deployed="$(node scripts/core-staging-deployment-attestation.mjs "$RUNNER_TEMP/staging-deploy-output.log" "$PREVIOUS_STAGING_VERSION" "$message" "$tag")"
           echo "DEPLOYED_STAGING_VERSION=$deployed" >> "$GITHUB_ENV"
 
           db() { npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "$1" --json; }
