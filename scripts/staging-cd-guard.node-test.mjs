@@ -1478,3 +1478,185 @@ test("PAP-2173 exact MIG-0195 Post private attachments after applied exact 0194"
  const {[n]:_removed,...baseline}=sources;
  assert.throws(()=>run({...baseline,"0195_rogue.sql":sql},ledger),/requires explicit migration admission/);
 });
+
+test("PAP-2210 exact MIG-0197 immutable Parent Person relationship after exact 0196",()=>{
+ const n="0197_person_parent_user_link.sql",prev="0196_mytime_guest_intake.sql",p5="0195_piner_post_private_attachments.sql",p4="0194_mytime_workshop_events.sql",p3="0193_mytime_guest_profiles.sql",p2="0192_pinoria_world_gif_scene_save.sql",p1="0191_piner_private_post_drafts.sql",p0="0190_pinoria_item_check_in_eligibility.sql";
+ const read=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
+ const sql=read(n),prevSql=read(prev),ledger=[...wish0188Ledger,wish0189Name,p0,p1,p2,p3,p4,p5,prev],sources={...wish0189Sources,[p0]:read(p0),[p1]:read(p1),[p2]:read(p2),[p3]:read(p3),[p4]:read(p4),[p5]:read(p5),[prev]:prevSql,[n]:sql};
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"4718989e8c328881dcd865833bcaed3fee2ec4fc2e0ca5b5b565e01853764d14");
+ assert.deepEqual(run(sources,ledger).pending,[n]);
+ assert.equal(run(sources,[...ledger,n],"after").result,"PASS");
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),/requires exact PAP-2210 0197 admission|requires exact PAP-2202 0196 admission/);
+ assert.throws(()=>run({...sources,[prev]:prevSql+" -- drift"},ledger),/requires exact PAP-2210 0197 admission/);
+ for(const changed of [sql+" -- drift","CREATE TABLE harmless(id TEXT);","DROP TABLE persons;"])assert.throws(()=>run({...sources,[n]:changed},ledger),/requires exact PAP-2210 0197 admission/);
+ const {[n]:_removed,...baseline}=sources;
+ assert.throws(()=>run({...baseline,"0197_rogue.sql":sql},ledger),/requires explicit migration admission/);
+});
+
+test("PAP-2202 exact MIG-0196 Guest intake after applied exact 0195",()=>{
+ const n="0196_mytime_guest_intake.sql",prev="0195_piner_post_private_attachments.sql",p4="0194_mytime_workshop_events.sql",p3="0193_mytime_guest_profiles.sql",p2="0192_pinoria_world_gif_scene_save.sql",p1="0191_piner_private_post_drafts.sql",p0="0190_pinoria_item_check_in_eligibility.sql";
+ const read=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
+ const sql=read(n),prevSql=read(prev),ledger=[...wish0188Ledger,wish0189Name,p0,p1,p2,p3,p4,prev],sources={...wish0189Sources,[p0]:read(p0),[p1]:read(p1),[p2]:read(p2),[p3]:read(p3),[p4]:read(p4),[prev]:prevSql,[n]:sql};
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"61b4f3a96fb4467716152d53778a990dc084867a8b0d604280c553698a081ee4");
+ assert.deepEqual(run(sources,ledger).pending,[n]);
+ assert.equal(run(sources,[...ledger,n],"after").result,"PASS");
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),/requires exact PAP-2202 0196 admission|requires exact PAP-2173 0195 admission/);
+ assert.throws(()=>run({...sources,[prev]:prevSql+" -- drift"},ledger),/requires exact PAP-2202 0196 admission/);
+ for(const changed of [sql+" -- drift","CREATE TABLE harmless(id TEXT);","DROP TABLE persons;"])assert.throws(()=>run({...sources,[n]:changed},ledger),/requires exact PAP-2202 0196 admission/);
+ const {[n]:_removed,...baseline}=sources;
+ assert.throws(()=>run({...baseline,"0196_rogue.sql":sql},ledger),/requires explicit migration admission/);
+});
+
+
+// PAP-2227: exact-byte Person.mobile admission is limited to the real 0198 -> 0199 transition.
+test("PAP-2227 admits exact MIG-0199 Person.mobile only after exact 0198", () => {
+  const n = "0199_person_mobile.sql", prev = "0198_student_birth_profile_corrections.sql";
+  const p7 = "0197_person_parent_user_link.sql", p6 = "0196_mytime_guest_intake.sql";
+  const p5 = "0195_piner_post_private_attachments.sql", p4 = "0194_mytime_workshop_events.sql";
+  const p3 = "0193_mytime_guest_profiles.sql", p2 = "0192_pinoria_world_gif_scene_save.sql";
+  const p1 = "0191_piner_private_post_drafts.sql", p0 = "0190_pinoria_item_check_in_eligibility.sql";
+  const read = name => readFileSync(new URL("../migrations/" + name, import.meta.url), "utf8");
+  const sql = read(n), prevSql = read(prev);
+  const ledger = [...wish0188Ledger, wish0189Name, p0, p1, p2, p3, p4, p5, p6, p7, prev];
+  const sources = {
+    ...wish0189Sources,
+    [p0]: read(p0), [p1]: read(p1), [p2]: read(p2), [p3]: read(p3),
+    [p4]: read(p4), [p5]: read(p5), [p6]: read(p6), [p7]: read(p7),
+    [prev]: prevSql, [n]: sql
+  };
+
+  assert.equal(createHash("sha256").update(sql).digest("hex"),
+    "a7173340471d4c05a76374ba22e380a04e5e79313a42e5c5ebc03b354be6101c");
+  assert.equal(createHash("sha256").update(prevSql).digest("hex"),
+    "12f980ff617d4690e41e9e013accc660705fd9778a320daa6bbcf86fb7baabfa");
+  assert.deepEqual(run(sources, ledger).pending, [n]);
+  assert.equal(run(sources, [...ledger, n], "after").result, "PASS");
+  assert.throws(() => run(sources, ledger, "after"), /not all migrations applied/);
+
+  assert.throws(() => run(sources, ledger.slice(0, -1)),
+    /requires explicit migration admission/);
+  assert.throws(() => run({ ...sources, [n]: sql + "\\n-- drift" }, ledger),
+    /requires explicit migration admission/);
+  assert.throws(() => run({ ...sources, [n]: "DROP TABLE persons;" }, ledger),
+    /requires explicit migration admission/);
+
+  const { [prev]: _removedPrev, ...withoutExactPrev } = sources;
+  const wrongName = "0198_wrong_predecessor.sql";
+  const wrongSources = { ...withoutExactPrev, [wrongName]: "CREATE TABLE wrong_predecessor(id TEXT PRIMARY KEY);" };
+  const wrongLedger = [...ledger.slice(0, -1), wrongName];
+  assert.throws(() => run({ ...wrongSources, [n]: sql }, wrongLedger),
+    /requires explicit migration admission/);
+
+  const { [n]: _removedMigration, ...withoutExactName } = sources;
+  assert.throws(() => run({ ...withoutExactName, "0199_renamed_person_mobile.sql": sql }, ledger),
+    /requires explicit migration admission/);
+  assert.throws(() => run({ ...sources, "0200_unapproved.sql": "DROP TABLE parent_users;" }, ledger),
+    /requires explicit migration admission/);
+});
+
+
+// PAP-2240 · [M2 CORE][EVENT][PAP-2237 keeps]: MIG-0201 is admitted
+// only with exact SQL bytes, the real 0200 predecessor and its pinned bytes.
+const workshopUsageName = "0201_mytime_workshop_participation_usage.sql";
+const workshopUsagePreviousName = "0200_piner_post_person_subject.sql";
+const workshopUsageSql = readFileSync(new URL("../migrations/" + workshopUsageName, import.meta.url), "utf8");
+const workshopUsagePreviousSql = readFileSync(new URL("../migrations/" + workshopUsagePreviousName, import.meta.url), "utf8");
+const workshopUsageBefore = {...files, [workshopUsagePreviousName]: workshopUsagePreviousSql};
+const workshopUsageLedger = Object.keys(workshopUsageBefore);
+
+test("PAP-2240 admits exact MIG-0201 only after exact 0200", () => {
+  assert.equal(createHash("sha256").update(workshopUsageSql).digest("hex"),
+    "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f");
+  assert.equal(createHash("sha256").update(workshopUsagePreviousSql).digest("hex"),
+    "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08");
+  const before = run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql}, workshopUsageLedger);
+  assert.deepEqual(before.pending, [workshopUsageName]);
+  assert.equal(before.result, "PASS");
+  assert.equal(run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql},
+    [...workshopUsageLedger, workshopUsageName], "after").result, "PASS");
+  assert.throws(() => run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql},
+    workshopUsageLedger, "after"), /not all migrations applied/);
+});
+
+test("PAP-2240 MIG-0201 admission fails closed on drift, wrong predecessor or unrelated DDL", () => {
+  assert.throws(() => run({...workshopUsageBefore, [workshopUsageName]: workshopUsageSql + "\\n-- drift"},
+    workshopUsageLedger), /requires exact PAP-2240 0201 admission/);
+
+  const changedPrevious = {...workshopUsageBefore,
+    [workshopUsagePreviousName]: workshopUsagePreviousSql + "\\n-- drift"};
+  assert.throws(() => run({...changedPrevious, [workshopUsageName]: workshopUsageSql},
+    workshopUsageLedger), /requires exact PAP-2240 0201 admission/);
+
+  const wrongPredecessor = {
+    ...files,
+    "0200_wrong_predecessor.sql": "CREATE TABLE prior(id TEXT);",
+    [workshopUsageName]: workshopUsageSql,
+  };
+  assert.throws(() => run(wrongPredecessor, Object.keys(wrongPredecessor).filter(name => name !== workshopUsageName)),
+    /requires exact PAP-2240 0201 admission/);
+
+  assert.throws(() => run({...workshopUsageBefore,
+    [workshopUsageName]: workshopUsageSql,
+    "0202_unapproved.sql": "DROP TABLE access_users;",
+  }, workshopUsageLedger), /requires explicit migration admission/);
+
+  const {[workshopUsageName]: _removed, ...withoutExactName} = {
+    ...workshopUsageBefore,
+    [workshopUsageName]: workshopUsageSql,
+  };
+  assert.throws(() => run({...withoutExactName, "0201_renamed_workshop_usage.sql": workshopUsageSql},
+    workshopUsageLedger), /requires explicit migration admission/);
+});
+
+
+// PAP-2273 · Core migration verification and M3 handoff packet
+// PAP-2211 · Person-linked Piner User keeps this shared admission update.
+const personDemographicsName = "0202_person_canonical_demographics.sql";
+const personDemographicsSql = readFileSync(new URL("../migrations/" + personDemographicsName, import.meta.url), "utf8");
+const personDemographicsBefore = {...workshopUsageBefore, [workshopUsageName]: workshopUsageSql};
+const personDemographicsLedger = Object.keys(personDemographicsBefore);
+
+test("PAP-2273 admits exact MIG-0202 only after actual 0201", () => {
+  assert.equal(createHash("sha256").update(personDemographicsSql).digest("hex"),
+    "c2c3a82cd6cf1f7f302f3558e5d50b3dd566b2c364745dec041355eb872b1eab");
+  assert.equal(createHash("sha256").update(workshopUsageSql).digest("hex"),
+    "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f");
+
+  const sources = {...personDemographicsBefore, [personDemographicsName]: personDemographicsSql};
+  const before = run(sources, personDemographicsLedger);
+  assert.deepEqual(before.pending, [personDemographicsName]);
+  assert.equal(before.result, "PASS");
+  assert.equal(run(sources, [...personDemographicsLedger, personDemographicsName], "after").result, "PASS");
+  assert.throws(() => run(sources, personDemographicsLedger, "after"), /not all migrations applied/);
+});
+
+test("PAP-2273 MIG-0202 admission fails closed on byte drift, predecessor drift, wrong head, or later pending", () => {
+  const sources = {...personDemographicsBefore, [personDemographicsName]: personDemographicsSql};
+  assert.throws(() => run({...sources, [personDemographicsName]: personDemographicsSql + "\n-- drift"},
+    personDemographicsLedger), /requires exact PAP-2273 0202 Person demographics admission/);
+
+  assert.throws(() => run({...sources,
+    [workshopUsageName]: workshopUsageSql + "\n-- drift",
+  }, personDemographicsLedger), /requires exact PAP-2273 0202 Person demographics admission/);
+
+  const {[workshopUsageName]: _removedPrevious, ...withoutExactPrevious} = personDemographicsBefore;
+  const wrongPreviousName = "0201_wrong_workshop_usage.sql";
+  const wrongPreviousSources = {
+    ...withoutExactPrevious,
+    [wrongPreviousName]: workshopUsageSql,
+    [personDemographicsName]: personDemographicsSql,
+  };
+  const wrongPreviousLedger = Object.keys(wrongPreviousSources).filter(name => name !== personDemographicsName);
+  assert.throws(() => run(wrongPreviousSources, wrongPreviousLedger),
+    /requires exact PAP-2273 0202 Person demographics admission/);
+
+  assert.throws(() => run({...sources,
+    "0202_a_safe_additive.sql": "CREATE TABLE safe_migration(id TEXT PRIMARY KEY);",
+  }, personDemographicsLedger), /requires exact PAP-2273 0202 Person demographics admission/);
+
+  const {[personDemographicsName]: _removedMigration, ...withoutExactName} = sources;
+  assert.throws(() => run({...withoutExactName, "0202_renamed_person_demographics.sql": personDemographicsSql},
+    personDemographicsLedger), /requires explicit migration admission/);
+});

@@ -1,0 +1,33 @@
+// PAP-2202 isolated SQLite rehearsal; no live D1.
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {test} from "node:test";
+import assert from "node:assert/strict";
+const id=n=>"019d2202-0000-7000-8000-"+String(n).padStart(12,"0");
+const at="2026-11-19T17:30:00.000Z";
+const open=()=>{
+ const db=new DatabaseSync(":memory:");
+ db.exec("PRAGMA foreign_keys=ON;CREATE TABLE persons(id TEXT PRIMARY KEY);CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE access_users(id TEXT PRIMARY KEY);CREATE TABLE parent_users(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE parent_contact_identifiers(parent_user_id TEXT,identifier_type TEXT,retired_at TEXT);CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE guardian_relationships(parent_user_id TEXT,student_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);CREATE TABLE subscriptions(id TEXT PRIMARY KEY,student_profile_id TEXT,lifecycle TEXT);CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT);CREATE TABLE enrollments(subscription_id TEXT,running_class_id TEXT,effective_from_local_date TEXT,effective_until_exclusive_local_date TEXT);");
+ db.exec(readFileSync(new URL("../migrations/0193_mytime_guest_profiles.sql",import.meta.url),"utf8"));
+ db.exec(readFileSync(new URL("../migrations/0173_parent_center_affiliations.sql",import.meta.url),"utf8"));
+ db.prepare("INSERT INTO access_users VALUES(?)").run(id(1));
+ for(const n of [2,3])db.prepare("INSERT INTO centers VALUES(?,'active')").run(id(n));
+ for(const n of [10,11,12,13])db.prepare("INSERT INTO parent_users VALUES(?,'ACTIVE')").run(id(n));
+ const affiliate=(parent,center)=>db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE','qa',?)").run(id(parent),id(center),at);
+ affiliate(10,2); affiliate(11,3); affiliate(12,2);
+ for(const n of [10,11,13])db.prepare("INSERT INTO parent_contact_identifiers VALUES(?,'PHONE',NULL)").run(id(n));
+ db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").run(id(40));
+ db.prepare("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE',?,NULL)").run(id(13),id(40),"2026-01-01T00:00:00.000Z");
+ db.prepare("INSERT INTO subscriptions VALUES(?,?,'ACTIVE')").run(id(41),id(40));
+ db.prepare("INSERT INTO running_classes VALUES(?,?)").run(id(42),id(2));
+ db.prepare("INSERT INTO enrollments VALUES(?,?,?,NULL)").run(id(41),id(42),"2026-11-20");
+ for(let n=20;n<40;n++)db.prepare("INSERT INTO persons VALUES(?)").run(id(n+100));
+ db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,?,?,?,?,?)").run(id(20),id(120),id(2),"Legacy",at,id(1),at,id(1),id(220));
+ db.exec(readFileSync(new URL("../migrations/0196_mytime_guest_intake.sql",import.meta.url),"utf8"));
+ return db;
+};
+const insert=(db,n,category="MINOR",guardian=10,relation="PARENT",phone=null,center=2)=>db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,name,gender,phone,category,guardian_parent_user_id,guardian_relationship,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id(n),id(n+100),id(center),"QA","FEMALE",phone,category,guardian===null?null:id(guardian),relation,at,id(1),at,id(1),id(n+200));
+test("legacy row and identity remain unchanged; new adult and minor",()=>{const db=open();try{assert.deepEqual({...db.prepare("SELECT category,person_id,version FROM mytime_guest_profiles WHERE id=?").get(id(20))},{category:"UNKNOWN",person_id:id(120),version:1});insert(db,21,"ADULT",null,null,"0900000001");insert(db,22);assert.equal(db.prepare("SELECT phone FROM mytime_guest_profiles WHERE id=?").get(id(22)).phone,null);assert.equal(db.prepare("SELECT COUNT(*) n FROM parent_users").get().n,4);assert.equal(db.prepare("SELECT COUNT(*) n FROM student_profiles").get().n,1);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);}finally{db.close();}});
+test("deny missing category/phone/guardian/relation, foreign center, missing phone, inactive parent",()=>{const db=open();try{for(const args of [[21,"UNKNOWN",null,null,null],[22,"ADULT",null,null,null],[23,"MINOR",null,null,null],[24,"MINOR",10,null,null],[25,"MINOR",11,"PARENT",null],[26,"MINOR",12,"PARENT",null],[27,"ADULT",10,"PARENT","0900000001"]])assert.throws(()=>insert(db,...args),/GUEST_INTAKE_INVALID/);db.prepare("UPDATE parent_users SET status='INACTIVE' WHERE id=?").run(id(10));assert.throws(()=>insert(db,28),/GUEST_INTAKE_INVALID/);assert.equal(db.prepare("SELECT COUNT(*) n FROM mytime_guest_profiles").get().n,1);}finally{db.close();}});
+test("active Student enrollment gives same Center eligibility, Vietnam local date",()=>{const db=open();try{insert(db,21,"MINOR",13);db.prepare("UPDATE enrollments SET effective_until_exclusive_local_date='2026-11-20'").run();assert.throws(()=>insert(db,22,"MINOR",13),/GUEST_INTAKE_INVALID/);}finally{db.close();}});
+test("retired contact rechecked at write; CAS/immutable identity retained; classification of legacy",()=>{const db=open();try{insert(db,21);db.prepare("UPDATE parent_contact_identifiers SET retired_at=? WHERE parent_user_id=?").run(at,id(10));assert.throws(()=>db.prepare("UPDATE mytime_guest_profiles SET name='Edited',version=2,last_audit_event_id=? WHERE id=?").run(id(500),id(21)),/GUEST_INTAKE_INVALID/);assert.equal(db.prepare("SELECT version FROM mytime_guest_profiles WHERE id=?").get(id(21)).version,1);assert.throws(()=>db.prepare("UPDATE mytime_guest_profiles SET name='New',version=2,last_audit_event_id=? WHERE id=?").run(id(501),id(20)),/GUEST_INTAKE_INVALID/);db.prepare("UPDATE mytime_guest_profiles SET category='ADULT',gender='FEMALE',phone='0900000001',version=2,last_audit_event_id=? WHERE id=?").run(id(502),id(20));assert.throws(()=>db.prepare("UPDATE mytime_guest_profiles SET center_id=?,version=3,last_audit_event_id=? WHERE id=?").run(id(3),id(503),id(20)),/MYTIME_GUEST_IMMUTABLE_SCOPE/);}finally{db.close();}});

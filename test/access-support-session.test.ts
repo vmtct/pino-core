@@ -62,7 +62,7 @@ describe("governed Staff support impersonation", () => {
       status: 403,
       body: { error: { code: "ACCESS_SUPPORT_SESSION_READ_ONLY" } },
     });
-    expect(await db.prepare(`SELECT mobile FROM workforce_staff_members WHERE id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: null });
+    expect(await db.prepare(`SELECT p.mobile FROM workforce_staff_members s LEFT JOIN person_staff_member_links l ON l.staff_member_id=s.id LEFT JOIN persons p ON p.id=l.person_id WHERE s.id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: null });
 
     const [payload] = issued.token.split(".");
     const support = new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db));
@@ -87,7 +87,7 @@ describe("governed Staff support impersonation", () => {
       body: { mobile: "0912345678" },
     }, issued.token);
     expect(write.status).toBe(200);
-    expect(await db.prepare(`SELECT mobile FROM workforce_staff_members WHERE id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: "0912345678" });
+    expect(await db.prepare(`SELECT p.mobile FROM workforce_staff_members s LEFT JOIN person_staff_member_links l ON l.staff_member_id=s.id LEFT JOIN persons p ON p.id=l.person_id WHERE s.id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: "+84912345678" });
 
     const audit = await db.prepare(`SELECT actor_id,payload_json FROM audit_events WHERE action='WORKFORCE_STAFF_SELF_PROFILE_UPDATED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1`)
       .bind(target.staffMemberId).first<{ actor_id: string | null; payload_json: string }>();

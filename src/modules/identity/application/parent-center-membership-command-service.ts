@@ -99,7 +99,7 @@ export class ParentCenterMembershipCommandService {
     }
 
     const parent=await this.db.prepare(
-      "SELECT version FROM parent_users WHERE id=? AND status='ACTIVE'"
+      "SELECT version FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'"
     ).bind(parentId).first<{version:number}>();
     if(!parent)throw denied();
     const direct=bounded((await this.db.prepare(
@@ -142,7 +142,7 @@ export class ParentCenterMembershipCommandService {
     if(direct.length>0)directArgs.push(parentId,...direct);
     const changing=[...new Set([...delta.addCenterIds,...delta.removeCenterIds])];
     const changedActive="(SELECT count(*) FROM centers WHERE status='active' AND id IN ("+placeholders(changing.length)+"))=?";
-    const guard="EXISTS(SELECT 1 FROM parent_users WHERE id=? AND status='ACTIVE' AND version=?)"+
+    const guard="EXISTS(SELECT 1 FROM parent_user_identity_view WHERE id=? AND status='ACTIVE' AND version=?)"+
       " AND "+exactDirect+noForeignDirect+" AND "+changedActive+
       " AND EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active')";
     const statements:D1PreparedStatement[]=[
@@ -178,7 +178,7 @@ export class ParentCenterMembershipCommandService {
       placeholders(next.length)+"))"
     );
     const noUnexpectedArgs:unknown[]=next.length===0?[]:[parentId,...next];
-    const post="EXISTS(SELECT 1 FROM parent_users WHERE id=? AND version=?)"+
+    const post="EXISTS(SELECT 1 FROM parent_user_identity_view WHERE id=? AND version=?)"+
       " AND (SELECT count(*) FROM parent_center_affiliations WHERE parent_user_id=? AND status='ACTIVE')=?"+
       noUnexpected+" AND "+receiptExists;
     const event=createAuditEvent(context,"identity.parent_center_membership_updated","parent_user",
@@ -213,7 +213,7 @@ export class ParentCenterMembershipCommandService {
     }).format(new Date(now));
     const student=(await this.db.prepare(
       "SELECT DISTINCT sa.center_id FROM guardian_relationships gr "+
-      "JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
+      "JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
       "JOIN student_center_affiliations sa ON sa.student_profile_id=sp.id "+
       "JOIN centers c ON c.id=sa.center_id AND c.status='active' "+
       "WHERE gr.parent_user_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? "+
@@ -221,7 +221,7 @@ export class ParentCenterMembershipCommandService {
     ).bind(parentId,now,now).all<{center_id:string}>()).results;
     const enrollment=(await this.db.prepare(
       "SELECT DISTINCT rc.center_id FROM guardian_relationships gr "+
-      "JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
+      "JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
       "JOIN subscriptions sb ON sb.student_profile_id=sp.id AND sb.lifecycle='ACTIVE' "+
       "JOIN enrollments en ON en.subscription_id=sb.id "+
       "JOIN running_classes rc ON rc.id=en.running_class_id "+

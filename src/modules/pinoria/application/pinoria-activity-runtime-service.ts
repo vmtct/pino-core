@@ -61,7 +61,7 @@ export class PinoriaActivityRuntimeService{
   }
   private async activeBanners(snapshot:PinoriaActivitySnapshot){const familyKey=snapshot.config.familyKey;if(!familyKey)return[];return new PinoriaWishQueryService(this.db,this.clock).listActiveBanners(familyKey);}
   private runtimeRow(activityId:CanonicalId<"pinoria_activity_definition">,centerId:CanonicalId<"center">){const at=this.clock().toISOString();return this.db.prepare(`SELECT id,definition_snapshot_json,definition_hash FROM pinoria_activity_definitions WHERE id=? AND status='ACTIVE' AND starts_at<=? AND ?<ends_at AND (center_id IS NULL OR center_id=?)`).bind(activityId,at,at,centerId).first<RuntimeRow>().then(row=>row??activityUnavailable());}
-  private async requireStudent(id:CanonicalId<"student_profile">){const row=await this.db.prepare(`SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'`).bind(id).first<{id:string}>();if(!row)throw new DomainError({code:ErrorCode.NotFound,message:"Active learner not found",category:"not_found",httpStatus:404});}
+  private async requireStudent(id:CanonicalId<"student_profile">){const row=await this.db.prepare(`SELECT id FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'`).bind(id).first<{id:string}>();if(!row)throw new DomainError({code:ErrorCode.NotFound,message:"Active learner not found",category:"not_found",httpStatus:404});}
   private async openVisit(studentProfileId:CanonicalId<"student_profile">,centerId:CanonicalId<"center">){const row=await this.db.prepare(`SELECT id FROM student_visits WHERE student_profile_id=? AND center_id=? AND checked_out_at IS NULL ORDER BY checked_in_at DESC,id DESC LIMIT 1`).bind(studentProfileId,centerId).first<{id:string}>();return row?parseCanonicalId<"student_visit">(row.id):null;}
 }
 

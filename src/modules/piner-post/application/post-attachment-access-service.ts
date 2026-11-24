@@ -14,7 +14,7 @@ type Scope={centerId:string;postId:string;attachmentId:string};
 type Input=Scope&{expectedPostVersion:number;expectedAttachmentVersion:number;idempotencyKey:string};
 type Pin={etag:string;version:string};
 type Storage={readPinned(id:string,expected:VerifiedPostImage,pin:Pin):Promise<ArrayBuffer>};
-type Row={id:string;student_id:string;bucket:string;object_key:string;state:"RESERVED"|"READY"|"REVOKED";media_asset_id:string|null;mime_type:PostImageMime;byte_size:number;checksum_sha256:string;storage_etag:string|null;storage_version:string|null;version:number;post_version:number;expires_at:string};
+type Row={id:string;student_id:string|null;bucket:string;object_key:string;state:"RESERVED"|"READY"|"REVOKED";media_asset_id:string|null;mime_type:PostImageMime;byte_size:number;checksum_sha256:string;storage_etag:string|null;storage_version:string|null;version:number;post_version:number;expires_at:string};
 type Receipt={fingerprint:string;attachment_id:string;committed_post_version:number;committed_attachment_version:number};
 function invalid():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid attachment request",category:"validation",httpStatus:400});}
 function missing():never{throw new DomainError({code:ErrorCode.NotFound,message:"Post attachment not found",category:"not_found",httpStatus:404});}
@@ -22,7 +22,7 @@ function conflict():never{throw new DomainError({code:ErrorCode.Conflict,message
 function validate(scope:Scope){if(![scope.centerId,scope.postId,scope.attachmentId].every(isCanonicalId))invalid();}
 function projection(r:Row){return {id:r.id,state:r.state,mimeType:r.mime_type,byteSize:r.byte_size,version:r.version,postVersion:r.post_version,expiresAt:r.expires_at};}
 async function hash(value:string){return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");}
-const ACTIVE="EXISTS(SELECT 1 FROM student_profiles s JOIN student_center_affiliations f ON f.student_profile_id=s.id JOIN centers c ON c.id=f.center_id WHERE s.id=piner_post_attachments.student_id AND f.center_id=piner_post_attachments.center_id AND s.status='ACTIVE' AND c.status='active')";
+const ACTIVE="EXISTS(SELECT 1 FROM piner_post_drafts p JOIN centers c ON c.id=p.center_id AND c.status='active' LEFT JOIN student_profile_identity_view s ON s.id=p.student_id AND s.status='ACTIVE' LEFT JOIN student_center_affiliations f ON f.student_profile_id=p.student_id AND f.center_id=p.center_id WHERE p.id=piner_post_attachments.post_id AND p.center_id=piner_post_attachments.center_id AND p.student_id IS piner_post_attachments.student_id AND ((p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_identity_view g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id))) OR (p.program_key='AFTERSCHOOL' AND s.id IS NOT NULL AND f.student_profile_id IS NOT NULL)))";
 const ASSET_MATCH="m.id=a.media_asset_id AND m.provider='r2' AND m.delivery_class='PROTECTED_MEMBER' AND m.bucket=a.bucket AND m.object_key=a.object_key AND m.mime_type=a.mime_type AND m.byte_size=a.byte_size AND m.checksum_sha256=a.checksum_sha256";
 
 export class PostAttachmentAccessService {
@@ -38,9 +38,9 @@ export class PostAttachmentAccessService {
  async list(ctx:RequestContext,principal:AccessPrincipal,centerId:string,postId:string){
   if(![centerId,postId].every(isCanonicalId))invalid();
   const before=await this.drafts.authorizeAttachment(ctx,principal,centerId,postId,false);
-  const load=async()=>(await this.db.prepare("SELECT a.* FROM piner_post_attachments a JOIN media_assets m ON "+ASSET_MATCH+" AND m.status='ready' WHERE a.post_id=? AND a.center_id=? AND a.student_id=? AND a.bucket=? AND a.state='READY' ORDER BY a.id").bind(postId,centerId,before.studentId,this.bucketIdentity).all<Row>()).results;
+  const load=async()=>(await this.db.prepare("SELECT a.* FROM piner_post_attachments a JOIN media_assets m ON "+ASSET_MATCH+" AND m.status='ready' WHERE a.post_id=? AND a.center_id=? AND a.student_id IS ? AND a.bucket=? AND a.state='READY' ORDER BY a.id").bind(postId,centerId,before.studentId,this.bucketIdentity).all<Row>()).results;
   const rows=await load(),after=await this.drafts.authorizeAttachment(ctx,principal,centerId,postId,false);
-  if(after.studentId!==before.studentId||after.version!==before.version)conflict();
+  if(after.studentId!==before.studentId||after.personId!==before.personId||after.programKey!==before.programKey||after.version!==before.version)conflict();
   const fresh=await load();
   if(rows.length!==fresh.length||rows.some((r,i)=>r.id!==fresh[i]?.id||r.version!==fresh[i]?.version))conflict();
   return {attachments:fresh.map(projection),mediaCount:fresh.length,postVersion:after.version};
@@ -54,7 +54,7 @@ export class PostAttachmentAccessService {
   const bytes=await this.storage.readPinned(r.id,{mimeType:r.mime_type,byteSize:r.byte_size,checksumSha256:r.checksum_sha256},{etag:r.storage_etag,version:r.storage_version});
   const latest=await this.drafts.authorizeAttachment(ctx,principal,scope.centerId,scope.postId,false);
   const fresh=await this.row(scope,true);
-  if(latest.studentId!==r.student_id||fresh.version!==r.version||fresh.media_asset_id!==r.media_asset_id||fresh.storage_etag!==r.storage_etag||fresh.storage_version!==r.storage_version||fresh.checksum_sha256!==r.checksum_sha256)missing();
+  if(latest.studentId!==r.student_id||latest.personId!==auth.personId||latest.programKey!==auth.programKey||fresh.version!==r.version||fresh.media_asset_id!==r.media_asset_id||fresh.storage_etag!==r.storage_etag||fresh.storage_version!==r.storage_version||fresh.checksum_sha256!==r.checksum_sha256)missing();
   return {bytes,mimeType:r.mime_type,byteSize:r.byte_size};
  }
  private async replay(ctx:RequestContext,principal:AccessPrincipal,input:Input,keyHash:string,fingerprint:string){
@@ -74,11 +74,11 @@ export class PostAttachmentAccessService {
   const r=await this.row(input);
   if(r.student_id!==auth.studentId||r.state==="REVOKED"||r.version!==input.expectedAttachmentVersion||auth.version!==input.expectedPostVersion)conflict();
   const latest=await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);
-  if(latest.studentId!==r.student_id||latest.version!==input.expectedPostVersion)conflict();
+  if(latest.studentId!==r.student_id||latest.personId!==auth.personId||latest.programKey!==auth.programKey||latest.version!==input.expectedPostVersion)conflict();
   const now=this.clock().toISOString(),next=input.expectedPostVersion+1,attachmentNext=r.version+1;
-  const event=createAuditEvent(ctx,"piner.post.attachment_revoked","piner_post_attachment",parseCanonicalId(r.id),{postId:input.postId,studentId:r.student_id,centerId:input.centerId,postVersion:next,attachmentVersion:attachmentNext},undefined,now);
+  const event=createAuditEvent(ctx,"piner.post.attachment_revoked","piner_post_attachment",parseCanonicalId(r.id),{postId:input.postId,studentId:r.student_id,personId:auth.personId,programKey:auth.programKey,centerId:input.centerId,postVersion:next,attachmentVersion:attachmentNext},undefined,now);
   const statements=[
-   this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND student_id=? AND version=?").bind(now,principal.userId,event.id,input.postId,input.centerId,r.student_id,input.expectedPostVersion)
+   this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND student_id IS ? AND subject_person_id IS ? AND program_key=? AND version=?").bind(now,principal.userId,event.id,input.postId,input.centerId,r.student_id,auth.personId,auth.programKey,input.expectedPostVersion)
   ];
   if(r.media_asset_id)statements.push(this.db.prepare("UPDATE media_assets SET status='archived',archived_at=?,updated_at=? WHERE id=? AND status='ready' AND EXISTS(SELECT 1 FROM piner_post_attachments a JOIN media_assets m ON "+ASSET_MATCH+" JOIN piner_post_drafts p ON p.id=a.post_id WHERE m.id=media_assets.id AND a.id=? AND a.state='READY' AND a.version=? AND p.last_audit_event_id=?)").bind(now,now,r.media_asset_id,r.id,r.version,event.id));
   statements.push(

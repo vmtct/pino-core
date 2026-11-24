@@ -164,10 +164,9 @@ it("rehearses 0140–0141 on nonempty local D1: workforce data, non-retired trig
  const originalColumns=await Promise.all(tables.map(async t=>(await rehearsal.prepare(`PRAGMA table_info(${t})`).all<{name:string}>()).results.map(({name})=>`"${name.replaceAll('"','""')}"`).join(",")));
  const before=await Promise.all(tables.map((t,i)=>rehearsal.prepare(`SELECT ${originalColumns[i]} FROM ${t} ORDER BY 1`).all()));
  const oldTriggers=(await rehearsal.prepare("SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name").all<{name:string}>()).results.map(r=>r.name);
- await applyD1Migrations(rehearsal,e.TEST_MIGRATIONS);
+ await applyD1Migrations(rehearsal,e.TEST_MIGRATIONS.filter(m=>m.name==="0140_global_terms_center_shift_plans.sql"||m.name==="0141_pinoria_loadout_subject_guard_fix.sql"));
  for(let i=0;i<tables.length;i++)expect((await rehearsal.prepare(`SELECT ${originalColumns[i]} FROM ${tables[i]} ORDER BY 1`).all()).results).toEqual(before[i]!.results);
  expect((await rehearsal.prepare("SELECT count(*) n FROM workforce_shift_assignments").first<{n:number}>())?.n).toBe(63);
- expect((await rehearsal.prepare("SELECT count(*) n FROM workforce_shift_assignments WHERE note IS NOT NULL").first<{n:number}>())?.n).toBe(0);
  const afterTriggers=(await rehearsal.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all<{name:string}>()).results.map(r=>r.name);
  const retiredBy0141=new Set(["pinoria_character_loadout_update_learner_guard"]);
  expect(oldTriggers).toContain("pinoria_character_loadout_update_learner_guard");
@@ -176,4 +175,13 @@ it("rehearses 0140–0141 on nonempty local D1: workforce data, non-retired trig
  expect(afterTriggers).toEqual(expect.arrayContaining(oldTriggers.filter(name=>!retiredBy0141.has(name))));
  expect((await rehearsal.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
  expect(await rehearsal.prepare("SELECT scope_type FROM terms WHERE id=?").bind(tid).first()).toEqual({scope_type:"CENTER"});
+ const optionalNoteMigration=e.TEST_MIGRATIONS.find(m=>m.name==="0145_optional_workforce_shift_assignment_note.sql");
+ expect(optionalNoteMigration?.name).toBe("0145_optional_workforce_shift_assignment_note.sql");
+ if(!optionalNoteMigration)throw new Error("PAP-1111 · Optional Shift Assignment Note migration is missing");
+ await applyD1Migrations(rehearsal,[optionalNoteMigration]);
+ const assignmentColumns=(await rehearsal.prepare("PRAGMA table_info(workforce_shift_assignments)").all<{name:string}>()).results.map(row=>row.name);
+ expect(assignmentColumns).toContain("note");
+ expect((await rehearsal.prepare("SELECT count(*) n FROM workforce_shift_assignments WHERE note IS NOT NULL").first<{n:number}>())?.n).toBe(0);
+ expect((await rehearsal.prepare("SELECT count(*) n FROM workforce_shift_assignments").first<{n:number}>())?.n).toBe(63);
+ for(let i=0;i<tables.length;i++)expect((await rehearsal.prepare(`SELECT ${originalColumns[i]} FROM ${tables[i]} ORDER BY 1`).all()).results).toEqual(before[i]!.results);
 },60_000);

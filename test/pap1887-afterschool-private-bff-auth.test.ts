@@ -120,7 +120,7 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     expect((await call(f, request("/private/afterschool/session", "GET", undefined, changed.token))).status).toBe(401);
   });
 
-  it("lists only current Guardian children in active Centers after PIN replacement", async () => {
+  it("lists current Guardian and same-Person Students in active Centers after PIN replacement", async () => {
     const f = await fixture();
     const path = "/private/afterschool/students";
     const read = (token?: string) => call(f, request(path, "GET", undefined, token));
@@ -138,7 +138,12 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
       displayName: "Guardian QA Student", birthYear: 2018,
       birthMonth: null, birthDay: null, birthPrecision: "YEAR_ONLY",
     });
+    const parentPerson = await db.prepare("SELECT person_id FROM parent_user_identity_view WHERE id=?")
+      .bind(f.record.id).first<{ person_id: string | null }>();
+    expect(parentPerson?.person_id).toBeTruthy();
+    const personStudentId = createCanonicalId<"student_profile">();
     const guardianId = createCanonicalId<"guardian_relationship">();
+    const personStudentGuardianId = createCanonicalId<"guardian_relationship">();
     await db.batch([
       db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
         .bind(centerId, centerId, "Guardian QA Center", AT, AT),
@@ -146,21 +151,45 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
         .bind(student.id, centerId, "PAP-1887 QA", AT),
       db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
         .bind(guardianId, student.id, f.record.id, AT, AT, AT),
+      db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)")
+        .bind(personStudentId, AT, AT),
+      db.prepare("INSERT INTO person_student_profile_explicit_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)")
+        .bind(personStudentId, parentPerson!.person_id, AT),
+      db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
+        .bind(personStudentId, centerId, "PAP-1887 same-Person QA", AT),
+      db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+        .bind(personStudentGuardianId, personStudentId, f.record.id, AT, AT, AT),
     ]);
+    const personStudent = { id: personStudentId, displayName: "PAP1887 S2 QA" };
+    expect(await data(await read(session.token))).toEqual([
+      {
+        id: student.id,
+        displayName: "Guardian QA Student",
+        centers: [{ id: centerId, displayName: "Guardian QA Center" }],
+      },
+      {
+        id: personStudent.id,
+        displayName: personStudent.displayName,
+        centers: [{ id: centerId, displayName: "Guardian QA Center" }],
+      },
+    ]);
+    await db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").bind(student.id).run();
     expect(await data(await read(session.token))).toEqual([{
-      id: student.id,
-      displayName: "Guardian QA Student",
+      id: personStudentId,
+      displayName: personStudent.displayName,
       centers: [{ id: centerId, displayName: "Guardian QA Center" }],
     }]);
-    await db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").bind(student.id).run();
-    expect(await data(await read(session.token))).toEqual([]);
     await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
       .bind(student.id, centerId, "PAP-1887 QA", AT).run();
     const revokedAt = "2026-08-25T00:01:00.000Z";
     f.setNow(revokedAt);
-    await db.prepare("UPDATE guardian_relationships SET effective_until_exclusive=? WHERE id=?")
-      .bind(revokedAt, guardianId).run();
-    expect(await data(await read(session.token))).toEqual([]);
+    await db.prepare("UPDATE guardian_relationships SET effective_until_exclusive=? WHERE id IN (?,?)")
+      .bind(revokedAt, guardianId, personStudentGuardianId).run();
+    expect(await data(await read(session.token))).toEqual([{
+      id: personStudentId,
+      displayName: personStudent.displayName,
+      centers: [{ id: centerId, displayName: "Guardian QA Center" }],
+    }]);
   });
 
   it("rejects legacy 90d bearer from the private session boundary", async () => {

@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { canonicalStudentFixtureStatements } from "./helpers/canonical-person-actor-fixtures";
 import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { PinoriaPlsLedgerService } from "../src/modules/pinoria/application/pinoria-pls-ledger-service";
@@ -10,8 +11,9 @@ const context = createRequestContext("development");
 
 async function student(label: string): Promise<CanonicalId<"student_profile">> {
   const id = createCanonicalId<"student_profile">();
-  await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version)
-    VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,label,at,at).run();
+  await db.batch(canonicalStudentFixtureStatements(db,{
+    studentProfileId:id, fullName:label, birthYear:2018, birthPrecision:"YEAR_ONLY", createdAt:at,
+  }).statements);
   return id;
 }
 

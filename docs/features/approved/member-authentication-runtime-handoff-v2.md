@@ -20,6 +20,14 @@ This handoff materializes the Founder-approved replacement of OTP as the canonic
 
 Implement Parent PIN credentials, lockout, temporary and persistent lifecycle, restricted change authorization, public PIN login/change routes, private staff issue/reset commands, hash-only session lineage, staging secret/configuration, tests, and staging-only E2E.
 
+## PAP-2211 M3 — Person-root Student context
+
+On an existing authenticated Parent PIN session, return the deduplicated union of active Student actors explicitly linked to the same canonical Person as the active Parent and active Students in that Parent's current effective Guardian relationships. Resolve Person IDs only through the canonical Parent/Student identity views. Never match by phone/mobile, name, DOB, email, or client-supplied ID.
+
+Use the same union in GET /v1/member/students and ParentStudentAccessService.requireParentCanAccessStudent so every protected read revalidates the Parent, Student, Person link, or Guardian interval. Apply the same candidate union to the private Afterschool Student projection while preserving its active Center and enrollment filters.
+
+Keep Parent PIN, Parent principal, parent_user_id session lineage, expiry/revocation, cookies, and existing authorization semantics. Do not add independent Student/Guest authentication, credential issuance, Staff access, or a new session.
+
 ## Non-goals
 
 No production migration, secret, deploy, or enablement; no Parent frontend; no self-service forgot-PIN flow; no generic credential framework; no OTP/Zalo/SpeedSMS deletion or new provider send; no contact-verification mutation.

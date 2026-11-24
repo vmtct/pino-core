@@ -25,7 +25,26 @@ function setup(){
  const sql=new DatabaseSync(':memory:');
  sql.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'active');
- CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT DEFAULT 'ACTIVE');
+ CREATE TABLE persons(
+ id TEXT PRIMARY KEY,full_name TEXT,gender TEXT,mobile TEXT,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,
+ birth_precision TEXT NOT NULL DEFAULT 'UNKNOWN',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
+ CREATE TABLE student_profiles(
+ id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'ACTIVE',source_registration_id TEXT,
+ created_at TEXT NOT NULL DEFAULT '2026-11-05T00:00:00.000Z',updated_at TEXT NOT NULL DEFAULT '2026-11-05T00:00:00.000Z',version INTEGER NOT NULL DEFAULT 1);
+ CREATE TABLE person_student_profile_links(
+ student_profile_id TEXT PRIMARY KEY REFERENCES student_profiles(id),person_id TEXT NOT NULL UNIQUE REFERENCES persons(id),
+ link_source TEXT NOT NULL CHECK(link_source IN ('MIGRATION_STUDENT_COMPAT','STUDENT_PINORIA_PROVISIONING')),created_at TEXT NOT NULL);
+ CREATE TABLE person_student_profile_explicit_links(
+ student_profile_id TEXT PRIMARY KEY REFERENCES student_profiles(id),person_id TEXT NOT NULL UNIQUE REFERENCES persons(id),
+ link_source TEXT NOT NULL CHECK(link_source='EXPLICIT_PERSON_RECONCILIATION'),created_at TEXT NOT NULL);
+ CREATE VIEW student_profile_identity_view AS
+ SELECT s.id,p.id AS person_id,p.version AS person_version,p.full_name AS display_name,p.gender,p.mobile,
+  p.birth_year,p.birth_month,p.birth_day,p.birth_precision,s.status,s.source_registration_id,s.created_at,s.updated_at,s.version
+ FROM student_profiles s JOIN person_student_profile_links link ON link.student_profile_id=s.id JOIN persons p ON p.id=link.person_id
+ UNION ALL
+ SELECT s.id,p.id AS person_id,p.version AS person_version,p.full_name AS display_name,p.gender,p.mobile,
+  p.birth_year,p.birth_month,p.birth_day,p.birth_precision,s.status,s.source_registration_id,s.created_at,s.updated_at,s.version
+ FROM student_profiles s JOIN person_student_profile_explicit_links link ON link.student_profile_id=s.id JOIN persons p ON p.id=link.person_id;
  CREATE TABLE access_users(id TEXT PRIMARY KEY);
  CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);
  CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,status TEXT,
@@ -41,9 +60,15 @@ function setup(){
  sql.prepare('INSERT INTO workforce_running_class_responsibilities VALUES (?,?,?,?,?)').run(id(92),id(91),'TEACHER',runningClass,'ACTIVE');
  sql.prepare('INSERT INTO centers(id) VALUES (?)').run(center);
  sql.prepare('INSERT INTO access_users VALUES (?)').run(user);
- for(const s of [student,id(20)]){
-  sql.prepare('INSERT INTO student_profiles(id) VALUES (?)').run(s);
-  sql.prepare('INSERT INTO student_center_affiliations VALUES (?,?)').run(s,center);
+ const fixtureTimestamp='2026-11-05T00:00:00.000Z';
+ for(const [studentId,personId] of [[student,id(30)],[id(20),id(31)]] as const){
+  sql.prepare('INSERT INTO persons(id,full_name,created_at,updated_at,version) VALUES(?,?,?,?,1)')
+   .run(personId,`Assignment fixture ${studentId}`,fixtureTimestamp,fixtureTimestamp);
+  sql.prepare('INSERT INTO student_profiles(id,status) VALUES (?,?)')
+   .run(studentId,'ACTIVE');
+  sql.prepare('INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,?,?)')
+   .run(studentId,personId,'STUDENT_PINORIA_PROVISIONING',fixtureTimestamp);
+  sql.prepare('INSERT INTO student_center_affiliations VALUES (?,?)').run(studentId,center);
  }
  sql.prepare('INSERT INTO learning_missions(id,code,name,status,reconciliation_status,path_program_id,prerequisite_mission_id,prerequisite_code_snapshot) VALUES (?,?,?,?,?,?,?,?)').run(mission,'ART-001','Mission','ACTIVE','READY',path,null,null);
  sql.exec("CREATE TABLE subscriptions(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,path_program_id TEXT,lifecycle TEXT,service_starts_on TEXT,contractual_ends_on TEXT);"+

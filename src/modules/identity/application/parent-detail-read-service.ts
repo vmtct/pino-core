@@ -5,6 +5,7 @@ export interface ParentDetailRead {
   id: CanonicalId<"parent_user">;
   students: {id: string; name: string; relationship: string; linkedAt: string}[];
   contacts: {id: string; type: "PHONE" | "EMAIL"; maskedValue: string; primary: boolean; verified: boolean}[];
+  canonicalMobileMasked: string | null;
   audit: {id: string; at: string; action: string; outcome: string; actorType: string}[];
   auditAuthorized: boolean;
 }
@@ -21,7 +22,7 @@ export class ParentDetailReadService {
   }): Promise<ParentDetailRead | null> {
     const {parentId, centerIds, auditAuthorized} = input;
     if (centerIds !== null && centerIds.length === 0) return null;
-    const active = await this.db.prepare("SELECT id FROM parent_users WHERE id=? AND status='ACTIVE'")
+    const active = await this.db.prepare("SELECT id FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'")
       .bind(parentId).first<{id:string}>();
     if (!active) return null;
     const now = input.now ?? new Date().toISOString();
@@ -32,7 +33,7 @@ export class ParentDetailReadService {
     const binds = centerIds === null ? [] : [...centerIds,date,date,...centerIds];
     const linkRows=(await this.db.prepare(
       "SELECT gr.id link_id, s.id student_id,s.display_name student_name,gr.relationship_type,gr.created_at " +
-      "FROM guardian_relationships gr JOIN student_profiles s ON s.id=gr.student_id AND s.status='ACTIVE' " +
+      "FROM guardian_relationships gr JOIN student_profile_identity_view s ON s.id=gr.student_id AND s.status='ACTIVE' " +
       "WHERE gr.parent_user_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?)" +
       scoped + " ORDER BY lower(s.display_name),s.id LIMIT 101"
     ).bind(parentId,now,now,...binds).all<{link_id:string;student_id:string;student_name:string;relationship_type:string;created_at:string}>()).results;
@@ -52,6 +53,8 @@ export class ParentDetailReadService {
       "WHERE parent_user_id=? AND retired_at IS NULL ORDER BY is_primary DESC,identifier_type,id LIMIT 101"
     ).bind(parentId).all<{id:string;identifier_type:"PHONE"|"EMAIL";normalized_value:string;is_primary:number;verified_at:string|null}>()).results;
     if (contactRows.length > 100) throw new Error("Parent detail exceeds safe contact bounds");
+    const personMobileRow=await this.db.prepare("SELECT p.mobile FROM person_parent_user_links l JOIN persons p ON p.id=l.person_id WHERE l.parent_user_id=?").bind(parentId).first<{mobile:string|null}>();
+    const canonicalMobileMasked=personMobileRow?.mobile?maskParentContact(personMobileRow.mobile,"PHONE")??null:null;
     // Restrict audit to an explicit separate permission. Never expose payload_json.
     let audit: ParentDetailRead["audit"]=[];
     if (auditAuthorized) {
@@ -68,6 +71,7 @@ export class ParentDetailReadService {
       id:parseCanonicalId<"parent_user">(parentId),
       students:linkRows.map(row=>({id:row.student_id,name:row.student_name,relationship:row.relationship_type,linkedAt:row.created_at})),
       contacts:contactRows.map(row=>({id:row.id,type:row.identifier_type,maskedValue:maskParentContact(row.normalized_value,row.identifier_type)??"••••",primary:row.is_primary===1,verified:row.verified_at!==null})),
+      canonicalMobileMasked,
       audit,
       auditAuthorized
     };

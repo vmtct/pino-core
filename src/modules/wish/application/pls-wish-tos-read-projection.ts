@@ -21,7 +21,7 @@ export class PlsWishTosReadProjection {
   const row=await this.db.prepare(`SELECT b.balance,
     (SELECT a.id FROM person_student_profile_links l JOIN pinoria_selfs a ON a.person_id=l.person_id AND a.status='ACTIVE' WHERE l.student_profile_id=s.id) self_id,
     (SELECT id FROM student_visits v WHERE v.student_profile_id=s.id AND v.center_id=c.center_id AND v.checked_out_at IS NULL ORDER BY v.checked_in_at DESC,v.id DESC LIMIT 1) visit_id
-    FROM student_profiles s JOIN student_center_affiliations c ON c.student_profile_id=s.id
+    FROM student_profile_identity_view s JOIN student_center_affiliations c ON c.student_profile_id=s.id
     JOIN centers ce ON ce.id=c.center_id AND ce.status='active'
     JOIN pinoria_pls_balances b ON b.student_profile_id=s.id
     WHERE s.id=? AND s.status='ACTIVE' AND c.center_id=?`).bind(learnerId,centerId).first<ScopeRow>();

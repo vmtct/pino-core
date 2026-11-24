@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { canonicalStudentFixtureStatements } from "./helpers/canonical-person-actor-fixtures";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
@@ -95,9 +96,9 @@ function renderVariant(id:string,wearableId:string,key:string,name:string) {
 
 async function student(label:string): Promise<CanonicalId<"student_profile">> {
   const id=createCanonicalId<"student_profile">();
-  await db.prepare(`INSERT INTO student_profiles(
-    id,display_name,birth_year,birth_precision,status,created_at,updated_at,version
-  ) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,label,at,at).run();
+  await db.batch(canonicalStudentFixtureStatements(db,{
+    studentProfileId:id, fullName:label, birthYear:2018, birthPrecision:"YEAR_ONLY", createdAt:at,
+  }).statements);
   const characterId=createCanonicalId<"pinoria_character">(),visitId=createCanonicalId<"student_visit">();
   await db.batch([
     db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(characterId,id,presetId,JSON.stringify({hair:"hair",face:"face",outfit:"outfit"}),at,at),

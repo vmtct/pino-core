@@ -61,7 +61,7 @@ export class ParentCenterMembershipReadService {
       timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit",
     }).format(parsed);
     const active=await this.db.prepare(
-      "SELECT id FROM parent_users WHERE id=? AND status='ACTIVE' LIMIT 1"
+      "SELECT id FROM parent_user_identity_view WHERE id=? AND status='ACTIVE' LIMIT 1"
     ).bind(parentId).first<{id:string}>();
     if(!active)return null;
     const inList=placeholders(allowed.length);
@@ -77,7 +77,7 @@ export class ParentCenterMembershipReadService {
 
     const studentRows=(await this.db.prepare(
       "SELECT DISTINCT sa.center_id FROM guardian_relationships gr "+
-      "JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
+      "JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
       "JOIN student_center_affiliations sa ON sa.student_profile_id=sp.id "+
       "WHERE gr.parent_user_id=? AND gr.status='ACTIVE' AND gr.effective_from<=? "+
       "AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?) "+
@@ -85,7 +85,7 @@ export class ParentCenterMembershipReadService {
     ).bind(parentId,now,now,...allowed).all<{center_id:string}>()).results;
     const enrollmentRows=(await this.db.prepare(
       "SELECT DISTINCT rc.center_id FROM guardian_relationships gr "+
-      "JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
+      "JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
       "JOIN subscriptions sb ON sb.student_profile_id=sp.id AND sb.lifecycle='ACTIVE' "+
       "JOIN enrollments en ON en.subscription_id=sb.id "+
       "JOIN running_classes rc ON rc.id=en.running_class_id "+

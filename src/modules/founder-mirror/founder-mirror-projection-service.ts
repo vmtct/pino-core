@@ -38,7 +38,7 @@ export class FounderMirrorProjectionService {
       SELECT s.id, s.display_name AS displayName, s.status,
         COALESCE((SELECT c.display_name FROM student_visits v JOIN centers c ON c.id=v.center_id
           WHERE v.student_profile_id=s.id ORDER BY v.checked_in_at DESC LIMIT 1), 'No center context') AS subtitle
-      FROM student_profiles s
+      FROM student_profile_identity_view s
       WHERE s.display_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE
       ORDER BY CASE s.status WHEN 'ACTIVE' THEN 0 ELSE 1 END, s.display_name, s.id
       LIMIT ?2
@@ -68,7 +68,7 @@ export class FounderMirrorProjectionService {
         (SELECT COUNT(*) FROM pinoria_companions c WHERE c.student_profile_id=s.id) AS companions,
         COALESCE((SELECT balance FROM pinoria_resource_wallets w WHERE w.student_profile_id=s.id AND w.resource_type='ENERGY_SEED'),0) AS energySeeds,
         COALESCE((SELECT version FROM pinoria_wardrobe_state w WHERE w.student_profile_id=s.id),0) AS wardrobeVersion
-      FROM student_profiles s WHERE s.id=?1
+      FROM student_profile_identity_view s WHERE s.id=?1
     `).bind(id).first<Record<string, unknown>>();
     if (!row) return null;
     return {

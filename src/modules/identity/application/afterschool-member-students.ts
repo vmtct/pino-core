@@ -18,13 +18,18 @@ export async function listAfterschoolMemberStudents(
 
   const rows = (await db.prepare(`
     WITH linked_students AS (
-      SELECT DISTINCT s.id, s.display_name
-      FROM parent_users p
+      SELECT s.id, s.display_name
+      FROM parent_user_identity_view p
       JOIN guardian_relationships g ON g.parent_user_id=p.id
-      JOIN student_profiles s ON s.id=g.student_id
+      JOIN student_profile_identity_view s ON s.id=g.student_id
       WHERE p.id=? AND p.status='ACTIVE' AND s.status='ACTIVE' AND g.status='ACTIVE'
         AND g.effective_from<=?
         AND (g.effective_until_exclusive IS NULL OR ?<g.effective_until_exclusive)
+      UNION
+      SELECT s.id, s.display_name
+      FROM parent_user_identity_view p
+      JOIN student_profile_identity_view s ON s.person_id=p.person_id
+      WHERE p.id=? AND p.status='ACTIVE' AND p.person_id IS NOT NULL AND s.status='ACTIVE'
     ),
     student_centers AS (
       SELECT student.id AS student_id, affiliation.center_id
@@ -46,7 +51,7 @@ export async function listAfterschoolMemberStudents(
     JOIN student_centers membership ON membership.student_id=student.id
     JOIN centers center ON center.id=membership.center_id AND center.status='active'
     ORDER BY student.display_name, student.id, center.display_name, center.id
-  `).bind(parentId, at, at, localDate, localDate).all<{
+  `).bind(parentId, at, at, parentId, localDate, localDate).all<{
     student_id: string;
     student_name: string;
     center_id: string;

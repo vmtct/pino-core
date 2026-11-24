@@ -9,7 +9,7 @@ import { ParentUserService } from "../src/modules/identity/application/parent-us
 import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
 import { LocalParentOtpDeliveryAdapter } from "../src/modules/identity/infrastructure/otp/local-parent-otp-delivery-adapter";
 import { toErrorResponse } from "../src/platform/errors/error-response";
-import type { CanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { parentMemberAuth, type ParentMemberAuthDependencies } from "../src/transport/http/routes/parent-member-auth";
 
 const db = env.DB;
@@ -237,7 +237,7 @@ describe("F1C2B protected MEMBER transport", () => {
     expect(new Set(bodies.map(({ error }) => `${error.code}:${error.message}`)).size).toBe(1);
   });
 
-  it("lists only current authorized Students and rechecks one requested Student for every operation", async () => {
+  it("lists current authorized and same-Person Students and rechecks each requested Student", async () => {
     const f = await fixture("students");
     const otherParent = await f.parents.create(f.context(), { displayName: "Other Guardian" });
     const first = await f.studentsService.create(f.context(), student("First Student", 2018));
@@ -248,23 +248,39 @@ describe("F1C2B protected MEMBER transport", () => {
     await f.guardians.create(f.context(), { studentId: first.id, parentUserId: otherParent.id, relationshipType: "GUARDIAN", isPrimaryGuardian: false, effectiveFrom: "2026-01-01T00:00:00.000Z" });
     await f.guardians.create(f.context(), { studentId: second.id, parentUserId: f.parent.id, relationshipType: "OTHER", isPrimaryGuardian: false, effectiveFrom: "2026-01-01T00:00:00.000Z", effectiveUntilExclusive: "2026-08-25T00:00:00.000Z" });
     await f.guardians.create(f.context(), { studentId: future.id, parentUserId: f.parent.id, relationshipType: "PARENT", isPrimaryGuardian: false, effectiveFrom: "2027-01-01T00:00:00.000Z" });
+    const parentPerson = await db.prepare("SELECT person_id FROM parent_user_identity_view WHERE id=?")
+      .bind(f.parent.id).first<{ person_id: string | null }>();
+    expect(parentPerson?.person_id).toBeTruthy();
+    const personStudentId = createCanonicalId<"student_profile">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)")
+        .bind(personStudentId, baseAt, baseAt),
+      db.prepare("INSERT INTO person_student_profile_explicit_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)")
+        .bind(personStudentId, parentPerson!.person_id, baseAt),
+    ]);
+    await f.guardians.create(f.context(), { studentId: personStudentId, parentUserId: f.parent.id, relationshipType: "PARENT", isPrimaryGuardian: false, effectiveFrom: "2026-01-01T00:00:00.000Z" });
+
     const token = await login(f);
     const selector = await f.request("/v1/member/students", bearer(token));
     const selected = await data<Array<{ id: string; displayName: string }>>(selector);
-    expect(selected).toEqual([
+    expect(selected).toHaveLength(3);
+    expect(selected).toEqual(expect.arrayContaining([
       { id: first.id, displayName: "First Student" },
       { id: second.id, displayName: "Second Student" },
-    ]);
+      { id: personStudentId, displayName: f.parent.displayName },
+    ]));
     expect((await f.request(`/v1/member/students/${first.id}`, bearer(token))).status).toBe(200);
+    expect((await f.request(`/v1/member/students/${personStudentId}`, bearer(token))).status).toBe(200);
     expect((await f.request(`/v1/member/students/${unrelated.id}`, bearer(token))).status).toBe(403);
     expect((await f.request(`/v1/member/students/${first.id}`)).status).toBe(401);
 
     const otherFixture = await fixtureForParent(f, otherParent.id);
     const otherToken = await login(otherFixture);
     expect((await otherFixture.request(`/v1/member/students/${first.id}`, bearer(otherToken))).status).toBe(200);
+    expect((await otherFixture.request(`/v1/member/students/${personStudentId}`, bearer(otherToken))).status).toBe(403);
     f.setAt("2026-08-25T00:00:00.000Z");
     const afterEnd = await data<Array<{ id: string }>>(await f.request("/v1/member/students", bearer(token)));
-    expect(afterEnd.map(({ id }) => id)).toEqual([first.id]);
+    expect(afterEnd.map(({ id }) => id)).toEqual([first.id, personStudentId]);
   });
 
   it("keeps PUBLIC, MEMBER, BO, and TOS trust zones isolated with no Staff fallback or content routes", async () => {

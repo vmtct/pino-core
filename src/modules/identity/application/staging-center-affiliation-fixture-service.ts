@@ -71,14 +71,14 @@ export class StagingCenterAffiliationFixtureService {
       INSERT INTO student_center_affiliations
         (student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version)
       SELECT s.id,?,'INTAKE',?,?,?,1
-        FROM student_profiles s JOIN centers c ON c.id=?
+        FROM student_profile_identity_view s JOIN centers c ON c.id=?
        WHERE s.id=? AND s.version=? AND s.status='ACTIVE' AND c.status='active'
          AND s.display_name LIKE '[QA PAP-1232]%'
          AND EXISTS (SELECT 1 FROM command_receipts cr
                      WHERE cr.command_scope='identity.student_intake.create' AND cr.subject_id=s.id)
          AND EXISTS (
            SELECT 1 FROM guardian_relationships g
-           JOIN parent_users p ON p.id=g.parent_user_id AND p.status='ACTIVE'
+           JOIN parent_user_identity_view p ON p.id=g.parent_user_id AND p.status='ACTIVE'
            JOIN parent_contact_identifiers ci ON ci.parent_user_id=p.id
            WHERE g.student_id=s.id AND g.status='ACTIVE'
              AND g.effective_from<=? AND (g.effective_until_exclusive IS NULL OR g.effective_until_exclusive>?)

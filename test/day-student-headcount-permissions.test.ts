@@ -11,7 +11,7 @@ describe("PAP-1938 / PAP-1064 protected per-Classroom headcount lookup", () => {
     const db = {
       prepare(sql:string) {
         return { bind(...ids:string[]) { queried.push(...ids); return { all() {
-          return Promise.resolve({ results: sql.includes("FROM student_profiles")
+          return Promise.resolve({ results: sql.includes("FROM student_profile_identity_view")
             ? [{id:"allowed",gender:"MALE"}]
             : [{id:"art",display_name:"Little Piner Art"}] });
         } }; } };

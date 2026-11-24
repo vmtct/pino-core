@@ -7,11 +7,14 @@ import {PinoriaShopService} from '../src/modules/pinoria/application/pinoria-sho
 
 test('purchase + equip commits, replay stays single-debit, Ward failure rolls back all writes',async()=>{
  const sql=new DatabaseSync(':memory:');
- const variant='019a0000-0000-7000-8000-000000000001',character='019a0000-0000-7000-8000-000000000002',user='019a0000-0000-7000-8000-000000000003',student='019a0000-0000-7000-8000-000000000004';
+ const variant='019a0000-0000-7000-8000-000000000001',character='019a0000-0000-7000-8000-000000000002',user='019a0000-0000-7000-8000-000000000003',student='019a0000-0000-7000-8000-000000000004',person='019a0000-0000-7000-8000-000000000005';
  sql.exec(`CREATE TABLE pinoria_wearable_items(id TEXT PRIMARY KEY,status TEXT,slot TEXT,rarity TEXT);
  CREATE TABLE pinoria_wearable_variants(id TEXT PRIMARY KEY,wearable_id TEXT,status TEXT,metadata_json TEXT);
  CREATE TABLE access_users(id TEXT PRIMARY KEY);
- CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);
+ CREATE TABLE persons(id TEXT PRIMARY KEY,full_name TEXT,gender TEXT,mobile TEXT,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,birth_precision TEXT,created_at TEXT,updated_at TEXT,version INTEGER);
+ CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT,source_registration_id TEXT,created_at TEXT,updated_at TEXT,version INTEGER);
+ CREATE TABLE person_student_profile_links(student_profile_id TEXT,person_id TEXT,link_source TEXT,created_at TEXT);
+ CREATE VIEW student_profile_identity_view AS SELECT s.id,p.id AS person_id,p.version AS person_version,p.full_name AS display_name,p.gender,p.mobile,p.birth_year,p.birth_month,p.birth_day,p.birth_precision,s.status,s.source_registration_id,s.created_at,s.updated_at,s.version FROM student_profiles s JOIN person_student_profile_links link ON link.student_profile_id=s.id JOIN persons p ON p.id=link.person_id;
  CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,checked_out_at TEXT);
  CREATE TABLE pinoria_characters(id TEXT PRIMARY KEY,student_profile_id TEXT,pinoria_self_id TEXT);
  CREATE TABLE pinoria_character_loadouts(character_id TEXT PRIMARY KEY,student_profile_id TEXT,pinoria_self_id TEXT,last_command_key_hash TEXT,version INTEGER,created_at TEXT,updated_at TEXT);
@@ -26,7 +29,9 @@ test('purchase + equip commits, replay stays single-debit, Ward failure rolls ba
  sql.prepare("INSERT INTO pinoria_wearable_items VALUES(?,'ACTIVE','FACE','COMMON')").run('wearable');
  sql.prepare("INSERT INTO pinoria_wearable_variants VALUES(?,'wearable','ACTIVE','{}')").run(variant);
  sql.prepare('INSERT INTO access_users VALUES(?)').run(user);
- sql.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").run(student);
+ sql.prepare("INSERT INTO persons(id,full_name,birth_precision,created_at,updated_at,version) VALUES(?,'Shop Test Learner','UNKNOWN','now','now',1)").run(person);
+ sql.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,'now','now',1)").run(student);
+ sql.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING','now')").run(student,person);
  sql.prepare('INSERT INTO student_visits VALUES(?,?,?,NULL)').run('visit',student,'center');
  sql.prepare('INSERT INTO pinoria_characters VALUES(?,?,NULL)').run(character,student);
  sql.prepare('INSERT INTO command_receipts VALUES(?,?,?,?,?,?,?)').run('toppi','pinoria.pls.toppi_practice.v1','t','f',student,'{"amount":100}','now');

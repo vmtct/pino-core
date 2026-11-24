@@ -47,6 +47,9 @@ export const PERMISSION_REGISTRY = [
   permission("identity.mytime_guest.create", "identity", "Create MyTime Guest", "Create one canonical Person-linked Guest in the selected Center with atomic audit and replay.", "mutation", "BO", CENTER_SCOPES),
   permission("identity.mytime_guest.edit", "identity", "Edit MyTime Guest", "Patch Guest descriptive fields in the selected Center with CAS and audit, without changing identity or Center.", "mutation", "BO", CENTER_SCOPES),
   permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
+  // PAP-2211: account lifecycle is separate from PIN issue/reset and credential provisioning.
+  permission("identity.person_account.view", "identity", "View Person Accounts", "Read Person-linked Piner account lifecycle, actor roles and login-readiness flags in an authorized Center.", "read", "BO", CENTER_SCOPES),
+  permission("identity.person_account.create", "identity", "Create Person Account", "Create an ACTIVE Piner account for an explicitly Person-linked eligible Student, Parent or Guest in the selected Center; does not issue credentials or sessions.", "mutation", "BO", CENTER_SCOPES),
   // PAP-1304: creating an unlinked canonical Parent is not Student Intake and does not grant Center visibility.
   permission("identity.parent.create", "identity", "Create Parent", "Create a canonical unlinked Parent identity with audited, replay-safe contacts from an explicitly authorized BO Center; does not establish Center ownership or a Guardian link.", "mutation", "BO", CENTER_SCOPES),
   // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: separate narrow name-only writer; never reuse Create grant.
@@ -199,6 +202,7 @@ export const PERMISSION_REGISTRY = [
   permission("student.mission_assignment.view", "student", "View student Mission assignments", "Read canonical Student Mission Assignments within an authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("student.mission_assignment.manage", "student", "Manage student Mission assignments", "Create, edit and cancel Student Mission Assignments for an eligible Student in an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("student.profile.edit", "student", "Edit Student name in current Center", "Rename a Student only in their verified current Center with an explicit Center-scoped BO grant. No status or archival writes.", "mutation", "BO", CENTER_ONLY),
+    permission("student.birth_profile.edit", "student", "Edit Student birth date in current Center", "Correct nullable Student birth date precision only in the verified current Center with an explicit Center-scoped BO grant, CAS and audit.", "mutation", "BO", CENTER_ONLY),
   // PAP-2043 / PLT-ATTR: sidecar action is distinct from the name-only permission.
   permission("student.custom_attribute.manage", "student", "Manage Student custom attribute values", "Update only typed sidecar values of an active Student in their explicitly authorized current Center, with separate native read authority, CAS and audit.", "mutation", "BO", CENTER_ONLY),
   // PAP-1844 (SCH-STUDENT-MGMT): create-only authority; never grants global search or intake void.
@@ -215,6 +219,7 @@ export const PERMISSION_REGISTRY = [
   permission("learning.mytime_workshop.ho_view", "learning", "View MyTime Workshop in HO", "Read Workshop events and bounded canonical lookup through actual Founder HO only.", "read", "BO", GLOBAL_ONLY),
   permission("learning.mytime_workshop.ho_manage", "learning", "Manage MyTime Workshop in HO", "Create, edit and logically cancel Workshop events through actual Founder HO with CAS, audit and replay.", "mutation", "BO", GLOBAL_ONLY),
   permission("learning.mytime_workshop.bo_view", "learning", "View MyTime Workshop in BO", "Read Workshop events in the selected authorized Center; GLOBAL is usable only by verified actual Founder, never a Manager global shortcut.", "read", "BO", CENTER_SCOPES),
+  permission("learning.mytime_workshop_participation.bo_manage", "learning", "Manage Workshop Participation in BO", "Create Workshop Participation and record per-instance Usage within one explicitly authorized Center; requires audit and idempotency.", "mutation", "BO", CENTER_ONLY),
   permission("learning.mission.manage", "learning", "Manage Mission definitions", "Create, update and archive global Mission definitions through the Founder HO control plane only.", "mutation", "BO", GLOBAL_ONLY),
   permission("catalog.learning.publish", "catalog", "Publish learning catalog", "Publish immutable shared Learning Syllabus versions within canonical curriculum-owner scope.", "mutation", "BO", LEARNING_CATALOG_SCOPES),
   permission("practice.resource.view", "practice", "View Practice resources", "View canonical Piano Practice resources and version history within Path or global scope.", "read", "BO", PRACTICE_SCOPES),

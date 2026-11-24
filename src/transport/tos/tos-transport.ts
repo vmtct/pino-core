@@ -484,7 +484,7 @@ async function requirePinoriaLearnerCenterContext(
 ):Promise<ReturnType<typeof parseCanonicalId<"student_visit">>>{
   const row=await db.prepare(`
     SELECT v.id FROM student_visits v
-    JOIN student_profiles s ON s.id=v.student_profile_id
+    JOIN student_profile_identity_view s ON s.id=v.student_profile_id
     WHERE v.student_profile_id=? AND v.center_id=? AND s.status='ACTIVE'
       AND (?=0 OR v.checked_out_at IS NULL)
     ORDER BY v.checked_in_at DESC,v.id DESC LIMIT 1

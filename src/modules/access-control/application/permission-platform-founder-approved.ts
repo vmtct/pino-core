@@ -11,6 +11,8 @@
 import type { UiPlatform } from "./permission-platform-applicability";
 
 export const FOUNDER_APPROVED_PLATFORMS: Readonly<Record<string, readonly UiPlatform[]>> = {
+  // PAP-1787 / PAP-1365: dedicated Center birth-profile editor catalog surface.
+  "student.birth_profile.edit": ["BO"],
   // PAP-2104/PAP-2092: scoped Founder F3 decision, 18 Nov; UI classification only.
   "pinoria.wish.config.view": ["HO"],
   "pinoria.wish.config.manage": ["HO"],

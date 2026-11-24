@@ -52,10 +52,10 @@ function selectEligibility():string{return `
   SELECT s.id,s.display_name,s.birth_year,s.birth_month,s.birth_precision,s.status,
     (SELECT count(*) FROM guardian_relationships g WHERE g.student_id=s.id AND g.status='ACTIVE'
       AND g.effective_from<=? AND (g.effective_until_exclusive IS NULL OR ?<g.effective_until_exclusive)) active_guardian_count,
-    (SELECT p.display_name FROM guardian_relationships g JOIN parent_users p ON p.id=g.parent_user_id
+    (SELECT p.display_name FROM guardian_relationships g JOIN parent_user_identity_view p ON p.id=g.parent_user_id
       WHERE g.student_id=s.id AND g.status='ACTIVE' AND p.status='ACTIVE'
         AND g.effective_from<=? AND (g.effective_until_exclusive IS NULL OR ?<g.effective_until_exclusive)
       ORDER BY g.is_primary_guardian DESC,g.effective_from,g.id LIMIT 1) primary_guardian_display_name
-  FROM student_profiles s`;}
+  FROM student_profile_identity_view s`;}
 function escapeLike(value:string):string{return value.replace(/[\\%_]/g,match=>`\\${match}`);}
 function map(row:EligibilityRow):ToppiLearnerEligibility{return{student:{id:parseCanonicalId<"student_profile">(row.id),displayName:row.display_name,birthYear:row.birth_year,birthMonth:row.birth_month,birthPrecision:row.birth_precision,status:row.status},activeGuardianCount:Number(row.active_guardian_count),primaryGuardianDisplayName:row.primary_guardian_display_name,eligible:row.status==="ACTIVE"&&Number(row.active_guardian_count)>0};}

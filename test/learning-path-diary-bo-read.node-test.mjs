@@ -125,11 +125,19 @@ test('BO observation detail/list never projects legacy Diary-owned Mission outco
  assert.equal(detail.body.data.id,diary);
  assert.equal(detail.body.data.centerId,center);
  assert.equal(detail.body.data.notes,'Teacher observation');
+ assert.equal(detail.body.data.studentDisplayName,null);
+ assert.equal(detail.body.data.runningClassDisplayName,null);
+ assert.equal(detail.body.data.centerDisplayName,null);
+ assert.equal(detail.body.data.registeredByDisplayName,null);
  assert.equal(Object.hasOwn(detail.body.data,'missions'),false,'legacy Mission child is not StudentMissionResult');
  const list=await h.run('GET','learning/path-diaries?centerId='+center+'&localDate=2026-10-20',injected);
  assert.equal(list.body.data.diaries.length,1);
  assert.equal(list.body.data.diaries[0].id,diary);
  assert.equal(list.body.data.diaries[0].centerId,center);
+ assert.equal(list.body.data.diaries[0].studentDisplayName,null);
+ assert.equal(list.body.data.diaries[0].runningClassDisplayName,null);
+ assert.equal(list.body.data.diaries[0].centerDisplayName,null);
+ assert.equal(list.body.data.diaries[0].registeredByDisplayName,null);
  assert.equal(Object.hasOwn(list.body.data.diaries[0],'missions'),false);
 });
 
@@ -142,4 +150,35 @@ test('PAP-1254 BO source Mission links are read-only',async()=>{
  assert.equal(response.status,200);
  assert.deepEqual(response.body.data,[link]);
  await assert.rejects(h.run('POST',url,injected),e=>e.httpStatus===405);
+});
+
+test('PAP-2222 · Core Diary read projections preserve IDs and return authorized labels on BO relation, list and detail',async()=>{
+ const h=setup(),studentProfile='33333333-3333-7333-8333-333333333333';
+ const value={id:diary,centerId:center,studentId:studentProfile,runningClassId:cls,
+  registeredByUserId:actor,notes:'Teacher observation',version:3,status:'REGISTERED',
+  missions:[{id:other,missionId:other,completed:true}]};
+ const labels={studentDisplayName:'Test Student',runningClassDisplayName:'Piano · Độc tấu',
+  centerDisplayName:'Cần Thơ',registeredByDisplayName:'Nguyễn Thị Trang'};
+ const calls=[];
+ const injected={
+  service:{get:async()=>value},
+  list:async()=>[{id:diary}],
+  listStudent:async()=>[{id:diary}],
+  linkReader:{list:async()=>[]},
+  labelProjector:async(source,scopeCenterId)=>{calls.push({source,scopeCenterId});return labels;},
+ };
+ const detail=await h.run('GET','learning/path-diaries/'+diary+'?centerId='+center,injected);
+ const list=await h.run('GET','learning/path-diaries?centerId='+center+'&localDate=2026-10-20',injected);
+ const relation=await h.run('GET','learning/students/'+studentProfile+'/path-diaries?centerId='+center,injected);
+ for(const item of [detail.body.data,list.body.data.diaries[0],relation.body.data.diaries[0]]){
+  assert.equal(item.id,diary);assert.equal(item.studentId,studentProfile);
+  assert.equal(item.studentDisplayName,'Test Student');
+  assert.equal(item.runningClassDisplayName,'Piano · Độc tấu');
+  assert.equal(item.centerDisplayName,'Cần Thơ');
+  assert.equal(item.registeredByDisplayName,'Nguyễn Thị Trang');
+  assert.equal(Object.hasOwn(item,'missions'),false);
+ }
+ assert.equal(calls.length,3);
+ assert(calls.every(({scopeCenterId})=>scopeCenterId===center));
+ assert.deepEqual(calls[0].source,{studentId:studentProfile,runningClassId:cls,registeredByUserId:actor});
 });

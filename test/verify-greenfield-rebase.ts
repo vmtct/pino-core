@@ -1041,7 +1041,9 @@ function assertF1C3B1Boundary(db: DatabaseSync, expectedLegacyPublic = 0) {
 }
 
 function assertStudentYearOnlyBoundary(db: DatabaseSync) {
-  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='student_profiles' AND sql LIKE '%YEAR_ONLY%'"), 1);
+  const legacyStudentPrecision = scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='student_profiles' AND sql LIKE '%YEAR_ONLY%'");
+  const canonicalPersonPrecision = scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='persons' AND sql LIKE '%YEAR_ONLY%'");
+  assert.equal(legacyStudentPrecision + canonicalPersonPrecision, 1, "YEAR_ONLY precision must have exactly one schema owner");
 }
 
 function assertAcquisitionLeadBoundary(db: DatabaseSync) {

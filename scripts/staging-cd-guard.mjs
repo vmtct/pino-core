@@ -11,6 +11,34 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-1787: exact Staging admission for the guarded birth correction migration.
+  "0198_student_birth_profile_corrections.sql": Object.freeze({
+    sha256: "12f980ff617d4690e41e9e013accc660705fd9778a320daa6bbcf86fb7baabfa",
+    previousHead: "0197_person_parent_user_link.sql",
+  }),
+  // PAP-2234: admit the approved Person subject migration after 0199 is applied.
+  "0200_piner_post_person_subject.sql": Object.freeze({
+    sha256: "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08",
+    previousHead: "0199_person_mobile.sql",
+  }),
+  // PAP-2240 · [M2 CORE][EVENT][PAP-2237 keeps] Event Participation and Usage:
+  // exact-byte admission for MIG-0201 only after the actual 0200 ledger head.
+  "0201_mytime_workshop_participation_usage.sql": Object.freeze({
+    sha256: "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f",
+    previousHead: "0200_piner_post_person_subject.sql",
+  }),
+  // PAP-2273 · Core migration verification and M3 handoff packet
+  // (PAP-2211 · Person-linked Piner User keeps this shared guard edit).
+  // Admit only the exact approved 0202 bytes after the actual 0201 ledger head.
+  "0202_person_canonical_demographics.sql": Object.freeze({
+    sha256: "c2c3a82cd6cf1f7f302f3558e5d50b3dd566b2c364745dec041355eb872b1eab",
+    previousHead: "0201_mytime_workshop_participation_usage.sql",
+  }),
+  // PAP-2227: exact-byte Staging admission for canonical Person.mobile and Guest mobile guards.
+  "0199_person_mobile.sql": Object.freeze({
+    sha256: "a7173340471d4c05a76374ba22e380a04e5e79313a42e5c5ebc03b354be6101c",
+    previousHead: "0198_student_birth_profile_corrections.sql",
+  }),
   "0143_optional_staff_registration_pii.sql": Object.freeze({
     sha256: "f147d7a8aeb68cf9a601ccfd2fd0cfc290853e987988a218b906e3e7d8fcb11e",
     previousHead: "0142_student_center_affiliations.sql",
@@ -160,6 +188,16 @@ const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
   // PAP-2157 / PAP-2146: exact Guest Person/profile and receipt schema after applied 0192.
   // PAP-2169 / PAP-2163: exact populated-rehearsed Workshop event and receipt schema.
   // PAP-2173 exact private Post attachment schema, no generic trigger admission.
+  // PAP-2202 PLT-GUEST: exact populated-rehearsed intake after 0195.
+  // PAP-2210: exact immutable Parent↔Person actor relation and Student explicit-link source after Guest 0196.
+  "0197_person_parent_user_link.sql": Object.freeze({
+    sha256: "4718989e8c328881dcd865833bcaed3fee2ec4fc2e0ca5b5b565e01853764d14",
+    previousHead: "0196_mytime_guest_intake.sql",
+  }),
+  "0196_mytime_guest_intake.sql": Object.freeze({
+    sha256: "61b4f3a96fb4467716152d53778a990dc084867a8b0d604280c553698a081ee4",
+    previousHead: "0195_piner_post_private_attachments.sql",
+  }),
   "0195_piner_post_private_attachments.sql": Object.freeze({
     sha256: "2c9d5a2cf2e602e3de52608a85156bde2326cd741fe6667b950969e5f7ca0731",
     previousHead: "0194_mytime_workshop_events.sql",
@@ -454,6 +492,30 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     if(file==="0178_pinoria_tv_logical_visibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending)) continue;
       fail("requires exact PAP-1815 0178 admission: "+file);
+    }
+    // PAP-2240 · [M2 CORE][EVENT][PAP-2237 keeps]: MIG-0201 has
+    // immutable SQL and predecessor pins; never admit it via generic DDL.
+    if(file==="0201_mytime_workshop_participation_usage.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0200_piner_post_person_subject.sql"])).digest("hex") ===
+          "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08") continue;
+      fail("requires exact PAP-2240 0201 admission: "+file);
+    }
+    if(file==="0202_person_canonical_demographics.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0201_mytime_workshop_participation_usage.sql"])).digest("hex") ===
+          "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f") continue;
+      fail("requires exact PAP-2273 0202 Person demographics admission: "+file);
+    }
+    if(file==="0197_person_parent_user_link.sql" ) {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0196_mytime_guest_intake.sql"])).digest("hex") === "61b4f3a96fb4467716152d53778a990dc084867a8b0d604280c553698a081ee4") continue;
+      fail("requires exact PAP-2210 0197 admission: "+file);
+    }
+    if(file==="0196_mytime_guest_intake.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0195_piner_post_private_attachments.sql"])).digest("hex") === "2c9d5a2cf2e602e3de52608a85156bde2326cd741fe6667b950969e5f7ca0731") continue;
+      fail("requires exact PAP-2202 0196 admission: "+file);
     }
     if(file==="0195_piner_post_private_attachments.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&

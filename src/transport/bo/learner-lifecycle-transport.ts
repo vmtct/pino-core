@@ -72,6 +72,21 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     // can attest the selected Center. No Team/BO client-generated scope receipt.
     return ok({...detail,...(explicitCenterId?{scopeCenterId:explicitCenterId}:{})});
   }
+  const parentMobileRoute=/^identity\/parents\/([0-9a-f-]{36})\/mobile$/.exec(path);
+  if(parentMobileRoute&&(method==="GET"||method==="PATCH")){
+    if(!request.resource?.centerId)invalid("Explicit selected Center is required for Parent mobile");
+    const centerId=id<"center">(request.resource.centerId),parentId=id<"parent_user">(parentMobileRoute[1]!);
+    await authorize(access,principal,"identity.parent.edit",{centerId});
+    await authorize(access,principal,"identity.parent_directory.view",{centerId});
+    const scoped=await new ParentDetailReadService(db).detail({parentId,centerIds:[centerId],auditAuthorized:false});
+    if(!scoped)throw new DomainError({code:ErrorCode.NotFound,message:"Parent was not found in authorized Center",category:"not_found",httpStatus:404});
+    if(method==="GET"){
+      if(Object.keys(body).length!==0)invalid("Parent mobile read does not accept a body");
+      return ok({parentUserId:parentId,mobile:await parents.mobileForParent(parentId)});
+    }
+    if(Object.keys(body).length!==2||!Object.hasOwn(body,"mobile")||!Object.hasOwn(body,"expectedVersion"))invalid("Parent mobile fields are invalid");
+    return ok(await parents.updateMobileInCenter(context,parentId,{centerId,mobile:nullableString(body.mobile),expectedVersion:integer(body.expectedVersion,1)}));
+  }
   // PAP-1763 / SCH-PARENTS-GUARDIANS FSG5: scoped, name-only CAS edit.
   const parentNameEdit=/^identity\/parents\/([0-9a-f-]{36})$/.exec(path);
   if(method==="PATCH"&&parentNameEdit){
@@ -152,20 +167,20 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const scope=await access.getAuthorizedBoFeatureCenterScope(principal,"student.intake.create_center");
     if(!scope.global&&!scope.centerIds.includes(centerId))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Center is outside Manager grant",category:"forbidden",httpStatus:403});
     await authorize(access,principal,"student.intake.create_center",{centerId});
-    const allowed=["displayName","birthYear","birthMonth","birthDay","birthPrecision","relationshipType","effectiveFrom","existingParentUserId","guardianDisplayName","contactType","contactValue"];
+    const allowed=["displayName","mobile","birthYear","birthMonth","birthDay","birthPrecision","relationshipType","effectiveFrom","existingParentUserId","guardianDisplayName","contactType","contactValue"];
     if(Object.keys(body).some(key=>!allowed.includes(key)))invalid("Unexpected Student Intake field");
     const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
     const existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);
     if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");
     const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};
     return created(await new StudentIntakeService(db).createInCenter(context,{
-      ...replay,...parentInput,displayName:string(body.displayName),
+      ...replay,...parentInput,displayName:string(body.displayName),mobile:body.mobile===undefined?null:nullableString(body.mobile),
       birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),
       birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),
       relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom),
     },centerId,principal.userId));
   }
-  if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
+  if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body),existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};return created(await new StudentIntakeService(db).create(context,{...replay,...parentInput,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom),mobile:body.mobile===undefined?null:nullableString(body.mobile)}));}
   const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
   if(method==="POST"&&intakeVoid){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body);return ok(await new StudentIntakeService(db).voidIntake(context,{...replay,studentProfileId:id<"student_profile">(intakeVoid[1]!),expectedStudentVersion:integer(body.expectedStudentVersion,1),reason:string(body.reason)}));}
   const openStudioDirectory=path==="open-studio/learners";
@@ -213,6 +228,26 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const companionFeedMatch=/^students\/([0-9a-f-]{36})\/pinoria\/companions\/([0-9a-f-]{36})\/feed$/.exec(path);
   if(method==="POST"&&companionFeedMatch){const studentId=id<"student_profile">(companionFeedMatch[1]!),companionId=id<"pinoria_companion">(companionFeedMatch[2]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const actions=new StudentPinoriaActionService(db),feedContext=await actions.feedContext(studentId);await authorize(access,principal,"pinoria.companion.feed",{centerId:feedContext.centerId});const replay=await replayEvidence(request,body);return created(await actions.feed(context,{...replay,studentProfileId:studentId,companionId,centerId:feedContext.centerId}));}
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
+  const studentMobileMatch=/^students\/([0-9a-f-]{36})\/mobile$/.exec(path);
+  if(method==="PATCH"&&studentMobileMatch){
+    const studentId=id<"student_profile">(studentMobileMatch[1]!);
+    if(!request.resource?.centerId)invalid("Selected Center is required to edit a Student");
+    const centerId=id<"center">(request.resource.centerId);
+    if(Object.keys(body).length!==2||!Object.hasOwn(body,"mobile")||!Object.hasOwn(body,"expectedVersion"))invalid("Student mobile fields are invalid");
+    if(!(await access.hasFounderCenterAuthority(principal,centerId)))await authorize(access,principal,"student.profile.edit",{centerId});
+    return ok(await students.updateMobileInCenter(context,studentId,{centerId,mobile:nullableString(body.mobile),expectedVersion:integer(body.expectedVersion,1)}));
+  }
+  const studentBirthProfileMatch=/^students\/([0-9a-f-]{36})\/birth-profile$/.exec(path);
+  if(method==="PATCH"&&studentBirthProfileMatch){
+    const studentId=id<"student_profile">(studentBirthProfileMatch[1]!);
+    if(!request.resource?.centerId)invalid("Selected Center is required to edit a Student");
+    const centerId=id<"center">(request.resource.centerId);
+    const expectedKeys=["birthYear","birthMonth","birthDay","birthPrecision","expectedVersion"];
+    if(Object.keys(body).length!==expectedKeys.length||expectedKeys.some(key=>!Object.hasOwn(body,key)))invalid("Student birth profile fields are invalid");
+    const birthInput={birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision)};
+    await authorize(access,principal,"student.birth_profile.edit",{centerId});
+    return ok(await students.updateBirthProfileInCenter(context,studentId,{...birthInput,centerId,expectedVersion:integer(body.expectedVersion,1)}));
+  }
   const studentGenderMatch=/^students\/([0-9a-f-]{36})\/gender$/.exec(path);
   if(method==="PATCH"&&studentGenderMatch){
     const studentId=id<"student_profile">(studentGenderMatch[1]!);
@@ -234,7 +269,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
       await authorize(access,principal,"student.profile.edit",{centerId});
     return ok(await students.updateNameInCenter(context,studentId,{centerId,displayName:string(body.displayName),expectedVersion:integer(body.expectedVersion,1)}));
   }
-  if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
+  if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student:{...student,mobile:await students.mobileForStudent(studentId)},guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
   // PAP-1334 / PAP-1491: an exclusive immutable owning-Center Directory.
   // Unlike legacy Student affiliation/Enrollment projections, a Subscription

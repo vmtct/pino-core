@@ -13,7 +13,7 @@ export interface EntityValueTarget {
 export type EntityScopeTarget=Omit<EntityValueTarget,"definitionId">;
 type EntityScope = { sql:string; args:string[] };
 const studentScope = (t:EntityScopeTarget):EntityScope => ({
- sql:"EXISTS(SELECT 1 FROM student_profiles s JOIN student_center_affiliations a ON a.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE' AND a.center_id=?)",
+ sql:"EXISTS(SELECT 1 FROM student_profile_identity_view s JOIN student_center_affiliations a ON a.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE' AND a.center_id=?)",
  args:[t.entityId,t.centerId],
 });
 const parentScope = (t:EntityScopeTarget):EntityScope => {
@@ -23,9 +23,9 @@ const parentScope = (t:EntityScopeTarget):EntityScope => {
   timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit",
  }).format(new Date(t.effectiveAt));
  return {
-  sql:"EXISTS(SELECT 1 FROM parent_users p WHERE p.id=? AND p.status='ACTIVE' AND ("+
+  sql:"EXISTS(SELECT 1 FROM parent_user_identity_view p WHERE p.id=? AND p.status='ACTIVE' AND ("+
    "EXISTS(SELECT 1 FROM parent_center_affiliations pa WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id=?) "+
-   "OR EXISTS(SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
+   "OR EXISTS(SELECT 1 FROM guardian_relationships gr JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' "+
    "WHERE gr.parent_user_id=p.id AND gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR gr.effective_until_exclusive>?) AND ("+
    "EXISTS(SELECT 1 FROM student_center_affiliations sa WHERE sa.student_profile_id=sp.id AND sa.center_id=?) "+
    "OR EXISTS(SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id "+

@@ -10,12 +10,38 @@ const image=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const sha=createHash("sha256").update(image).digest("hex");
 function fixture() {
  const db=new DatabaseSync(":memory:");
- db.exec("CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,checked_out_at TEXT);CREATE TABLE person_student_profile_links(student_profile_id TEXT,person_id TEXT);CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);CREATE TABLE pinoria_selfs(id TEXT PRIMARY KEY,person_id TEXT,status TEXT);CREATE TABLE pinoria_items(id TEXT PRIMARY KEY,display_name TEXT,revision INTEGER,asset_key TEXT,asset_mime_type TEXT,asset_byte_size INTEGER,asset_sha256 TEXT,status TEXT,item_type TEXT,check_in_item INTEGER);CREATE TABLE pinoria_self_item_ownership(self_id TEXT,item_id TEXT,status TEXT,PRIMARY KEY(self_id,item_id));");
+ const fixtureAt="2026-11-16T03:00:00.000Z";
+ db.exec(`
+ CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
+ CREATE TABLE persons(id TEXT PRIMARY KEY,full_name TEXT,gender TEXT,mobile TEXT,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,
+  birth_precision TEXT NOT NULL DEFAULT 'UNKNOWN',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
+ CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT,source_registration_id TEXT,created_at TEXT,updated_at TEXT,version INTEGER);
+ CREATE TABLE person_student_profile_links(student_profile_id TEXT PRIMARY KEY,person_id TEXT NOT NULL UNIQUE,
+  link_source TEXT NOT NULL,created_at TEXT NOT NULL);
+ CREATE TABLE person_student_profile_explicit_links(student_profile_id TEXT PRIMARY KEY,person_id TEXT NOT NULL UNIQUE,
+  link_source TEXT NOT NULL,created_at TEXT NOT NULL);
+ CREATE VIEW student_profile_identity_view AS
+  SELECT s.id,p.id AS person_id,p.version AS person_version,p.full_name AS display_name,p.gender,p.mobile,
+   p.birth_year,p.birth_month,p.birth_day,p.birth_precision,s.status,s.source_registration_id,s.created_at,s.updated_at,s.version
+  FROM student_profiles s JOIN person_student_profile_links link ON link.student_profile_id=s.id JOIN persons p ON p.id=link.person_id
+  UNION ALL
+  SELECT s.id,p.id AS person_id,p.version AS person_version,p.full_name AS display_name,p.gender,p.mobile,
+   p.birth_year,p.birth_month,p.birth_day,p.birth_precision,s.status,s.source_registration_id,s.created_at,s.updated_at,s.version
+  FROM student_profiles s JOIN person_student_profile_explicit_links link ON link.student_profile_id=s.id JOIN persons p ON p.id=link.person_id;
+ CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,checked_out_at TEXT);
+ CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);
+ CREATE TABLE pinoria_selfs(id TEXT PRIMARY KEY,person_id TEXT,status TEXT);
+ CREATE TABLE pinoria_items(id TEXT PRIMARY KEY,display_name TEXT,revision INTEGER,asset_key TEXT,asset_mime_type TEXT,asset_byte_size INTEGER,asset_sha256 TEXT,status TEXT,item_type TEXT,check_in_item INTEGER);
+ CREATE TABLE pinoria_self_item_ownership(self_id TEXT,item_id TEXT,status TEXT,PRIMARY KEY(self_id,item_id));
+ `);
  db.prepare("INSERT INTO centers VALUES (?,?)").run(id(1),"active");
  db.prepare("INSERT INTO centers VALUES (?,?)").run(id(2),"active");
- db.prepare("INSERT INTO student_profiles VALUES (?,?)").run(id(4),"ACTIVE");
+ db.prepare("INSERT INTO persons(id,full_name,created_at,updated_at) VALUES (?,?,?,?)").run(id(5),"QA Learner",fixtureAt,fixtureAt);
+ db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES (?,? ,NULL,?,?,1)")
+  .run(id(4),"ACTIVE",fixtureAt,fixtureAt);
  db.prepare("INSERT INTO student_visits VALUES (?,?,?,NULL)").run(id(3),id(4),id(1));
- db.prepare("INSERT INTO person_student_profile_links VALUES (?,?)").run(id(4),id(5));
+ db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES (?,?,?,?)")
+  .run(id(4),id(5),"STUDENT_PINORIA_PROVISIONING",fixtureAt);
  db.prepare("INSERT INTO student_center_affiliations VALUES (?,?)").run(id(4),id(1));
  db.prepare("INSERT INTO pinoria_selfs VALUES (?,?,?)").run(id(6),id(5),"ACTIVE");
  const item=(n,name,status="PUBLISHED",type="WEARABLE",key="item/"+n,hash=sha,check=1)=>db.prepare("INSERT INTO pinoria_items VALUES (?,?,1,?,'image/png',?,?,?,?,?)").run(id(n),name,key,image.length,hash,status,type,check);
@@ -47,7 +73,7 @@ test("effective published flag revoked during media read suppresses stale candid
 test("unmarked catalog stays empty, with no fallback or media reads",()=>withF(async f=>{f.db.exec("UPDATE pinoria_items SET check_in_item=0");assert.deepEqual(await f.read(),[]);assert.equal(f.counts.media,0)}));
 test("Visit closes during media read, no projection escapes",()=>withF(async f=>{f.onMedia=()=>{f.onMedia=null;f.db.exec("UPDATE student_visits SET checked_out_at='now'")};assert.deepEqual(await f.read(),[])}));
 test("authorization rechecked after media read",()=>withF(async f=>{f.onMedia=()=>{f.denied=true};await assert.rejects(f.read(),/denied/)}));
-test("read-only leaves canonical tables unchanged",()=>withF(async f=>{const snap=()=>JSON.stringify(["student_visits","pinoria_items","pinoria_selfs","pinoria_self_item_ownership"].map(t=>f.db.prepare("SELECT * FROM "+t).all()));const before=snap();await f.read();assert.equal(snap(),before)}));
+test("read-only leaves canonical tables unchanged",()=>withF(async f=>{const snap=()=>JSON.stringify(["persons","student_profiles","person_student_profile_links","student_visits","pinoria_items","pinoria_selfs","pinoria_self_item_ownership"].map(t=>f.db.prepare("SELECT * FROM "+t).all()));const before=snap();await f.read();assert.equal(snap(),before)}));
 
 test("actual full migrated SQLite schema, canonical fixture and immutable projection",async()=>{
  const {readdirSync,readFileSync}=await import("node:fs");
@@ -59,8 +85,8 @@ test("actual full migrated SQLite schema, canonical fixture and immutable projec
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   run("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)",id(90),at,at);
   run("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'pap2041-local','QA Center','Asia/Ho_Chi_Minh','active',?,?)",id(1),at,at);
-  run("INSERT INTO persons(id,created_at,updated_at) VALUES(?,?,?)",id(5),at,at);
-  run("INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'QA Learner','UNKNOWN','ACTIVE',?,?,1)",id(4),at,at);
+  run("INSERT INTO persons(id,full_name,birth_precision,created_at,updated_at) VALUES(?,'QA Learner','UNKNOWN',?,?)",id(5),at,at);
+  run("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)",id(4),at,at);
   run("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)",id(4),id(5),at);
   run("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE','pap2041-local',?)",id(4),id(1),at);
   run("INSERT INTO pinoria_selfs(id,person_id,created_at,updated_at) VALUES(?,?,?,?)",id(6),id(5),at,at);

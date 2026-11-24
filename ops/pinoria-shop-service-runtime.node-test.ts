@@ -162,7 +162,7 @@ test('shop service composes purchase and canonical Ward equip in one ordered D1 
  const db={prepare(sql:string){return {bind(...args:unknown[]){return {sql,args,first:async()=>{
   if(sql.includes('FROM pinoria_shop_purchases p JOIN'))return null;
   if(sql.includes('FROM pinoria_shop_offers'))return {variant_id:variant,price_pls:80,version:1};
-  if(sql.includes('FROM student_profiles'))return {id:'learner'};
+  if(sql.includes('FROM student_profile_identity_view'))return {id:'learner'};
   if(sql.includes('FROM pinoria_characters'))return {id:character,pinoria_self_id:null};
   if(sql.includes('FROM pinoria_character_loadouts'))return null;
   if(sql.includes('FROM pinoria_wearable_variants'))return {id:variant,slot:'FACE',rarity:'COMMON',variant_status:'ACTIVE',wearable_status:'ACTIVE',variant_metadata_json:'{}'};
@@ -198,7 +198,7 @@ test('shop equip rejects catalog slot mismatch before any purchase batch',async(
  const character='019a0000-0000-7000-8000-000000000002';
  const db={prepare(sql:string){return {bind(){return {first:async()=>{
   if(sql.includes('FROM pinoria_shop_offers'))return {variant_id:variant,price_pls:80,version:1};
-  if(sql.includes('FROM student_profiles'))return {id:'learner'};
+  if(sql.includes('FROM student_profile_identity_view'))return {id:'learner'};
   if(sql.includes('FROM pinoria_characters'))return {id:character,pinoria_self_id:null};
   if(sql.includes('FROM pinoria_character_loadouts'))return null;
   if(sql.includes('FROM pinoria_wearable_variants'))return {id:variant,slot:'OUTFIT',rarity:'COMMON',variant_status:'ACTIVE',wearable_status:'ACTIVE',variant_metadata_json:'{}'};
@@ -215,7 +215,7 @@ test('failed equip atomic D1 batch cannot report a settled shop purchase',async(
  let batches=0;
  const db={prepare(sql:string){return {bind(){return {first:async()=>{
   if(sql.includes('FROM pinoria_shop_offers'))return {variant_id:variant,price_pls:80,version:1};
-  if(sql.includes('FROM student_profiles'))return {id:'learner'};
+  if(sql.includes('FROM student_profile_identity_view'))return {id:'learner'};
   if(sql.includes('FROM pinoria_characters'))return {id:character,pinoria_self_id:null};
   if(sql.includes('FROM pinoria_character_loadouts'))return null;
   if(sql.includes('FROM pinoria_wearable_variants'))return {id:variant,slot:'FACE',rarity:'COMMON',variant_status:'ACTIVE',wearable_status:'ACTIVE',variant_metadata_json:'{}'};

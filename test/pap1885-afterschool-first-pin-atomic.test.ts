@@ -23,13 +23,13 @@ async function parent(): Promise<CanonicalId<"parent_user">> {
       { identifierType: "PHONE", value: `+849${nextPhone++}`, isPrimary: true },
     ] },
   );
-  // Existing S1-A regression must now create a genuinely verified primary
-  // contact, because S1-C atomically rejects unverified phone at INSERT time.
-  await db.prepare(
-    "UPDATE parent_contact_identifiers SET verified_at=created_at " +
-    "WHERE parent_user_id=? AND identifier_type='PHONE' AND is_primary=1 AND retired_at IS NULL",
-  ).bind(account.id).run();
   return account.id;
+}
+
+async function verifyPhone(id: string) {
+  await db.prepare(
+    "UPDATE parent_contact_identifiers SET verified_at=created_at WHERE parent_user_id=? AND identifier_type='PHONE' AND is_primary=1 AND retired_at IS NULL",
+  ).bind(id).run();
 }
 
 async function credential(id: string) {
@@ -105,6 +105,7 @@ describe("PAP-1885 Afterschool first PIN strict one-User contract (not a BO rout
 describe("PAP-1885 Center-scoped PIN reset persistence", () => {
   it("requires an existing credential, matching verified phone and active Center membership", async () => {
     const id = await parent();
+    await verifyPhone(id);
     const centerId = createCanonicalId<"center">();
     const service = new ParentPinService(db, pepper);
     const contact = await db.prepare(

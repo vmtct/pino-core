@@ -1,4 +1,5 @@
 import {env} from "cloudflare:test";
+import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
@@ -44,8 +45,8 @@ beforeAll(async()=>{
   otherParentId=createCanonicalId<"parent_user">();
   await db.batch([
     db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(actorId,at,at),
-    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Billing Parent','ACTIVE',?,?,1)").bind(parentId,at,at),
-    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Other Parent','ACTIVE',?,?,1)").bind(otherParentId,at,at),
+    ...canonicalParentFixtureStatements(db,{parentUserId:parentId,fullName:"Billing Parent",createdAt:at}).statements,
+    ...canonicalParentFixtureStatements(db,{parentUserId:otherParentId,fullName:"Other Parent",createdAt:at}).statements,
   ]);
   studentId=(await students.create(context(),{displayName:"Billing Student",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
   pathId=(await paths.create(context(),{code:"billing-path",displayName:"Billing Path"})).id;
@@ -134,8 +135,7 @@ describe("PLT-BILLING atomic sale",()=>{
 
   it("PAP-1350 fails atomically when Student Center affiliation is removed after preflight",async()=>{
     const at="2026-01-01T00:00:00.000Z",payer=createCanonicalId<"parent_user">();
-    await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Race Center Parent','ACTIVE',?,?,1)")
-      .bind(payer,at,at).run();
+    await db.batch(canonicalParentFixtureStatements(db,{parentUserId:payer,fullName:"Race Center Parent",createdAt:at}).statements);
     const learner=(await students.create(context(),{displayName:"Race Center Learner",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
     await db.batch([
       db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
@@ -192,8 +192,7 @@ describe("PLT-BILLING atomic sale",()=>{
   it("fails closed when Guardian authority is revoked after sale preflight",async()=>{
     const at="2026-01-01T00:00:00.000Z",commitAt=clock().toISOString();
     const payer=createCanonicalId<"parent_user">(),guardianId=createCanonicalId<"guardian_relationship">();
-    await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Race Parent','ACTIVE',?,?,1)")
-      .bind(payer,at,at).run();
+    await db.batch(canonicalParentFixtureStatements(db,{parentUserId:payer,fullName:"Race Parent",createdAt:at}).statements);
     const learner=(await students.create(context(),{displayName:"Race Student",birthYear:2019,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
     // PAP-1350: independent Sale may race Guardian changes but requires a real Center affiliation.
     await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")

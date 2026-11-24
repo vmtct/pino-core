@@ -199,7 +199,7 @@ export class BillingService {
     const at=this.clock().toISOString();
     const proof=await this.db.prepare(
       "SELECT p.id FROM open_studio_parent_center_proofs p "+
-      "JOIN parent_users pu ON pu.id=p.parent_user_id AND pu.status='ACTIVE' "+
+      "JOIN parent_user_identity_view pu ON pu.id=p.parent_user_id AND pu.status='ACTIVE' "+
       "JOIN parent_contact_identifiers c ON c.id=p.verified_contact_id "+
       "WHERE p.parent_user_id=? AND p.center_id=? AND p.revoked_at IS NULL "+
       "AND p.verified_at<=? AND c.retired_at IS NULL AND c.verified_at IS NOT NULL "+
@@ -327,14 +327,14 @@ export class BillingService {
     centerId:CanonicalId<"center">,studentId:CanonicalId<"student_profile">,
   ):Promise<Array<{id:CanonicalId<"parent_user">;displayName:string}>> {
     await this.requireSaleCenterProof(centerId,studentId);
-    const active=await this.db.prepare("SELECT 1 ok FROM student_profiles WHERE id=? AND status='ACTIVE'")
+    const active=await this.db.prepare("SELECT 1 ok FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'")
       .bind(studentId).first<{ok:number}>();
     if(!active)throw new DomainError({code:ErrorCode.NotFound,message:"Active Student not found in selected Center",
       category:"not_found",httpStatus:404});
     const at=this.clock().toISOString();
     const rows=(await this.db.prepare(`SELECT DISTINCT p.id,p.display_name
       FROM guardian_relationships g
-      JOIN parent_users p ON p.id=g.parent_user_id AND p.status='ACTIVE'
+      JOIN parent_user_identity_view p ON p.id=g.parent_user_id AND p.status='ACTIVE'
       JOIN student_center_affiliations a ON a.student_profile_id=g.student_id AND a.center_id=?
       JOIN centers c ON c.id=a.center_id AND c.status='active'
       WHERE g.student_id=? AND g.status='ACTIVE' AND g.effective_from<=?
@@ -357,9 +357,9 @@ export class BillingService {
     studentId:CanonicalId<"student_profile">,
     pathId:CanonicalId<"path_program">,
   ):Promise<void> {
-    const parent=await this.db.prepare("SELECT id FROM parent_users WHERE id=? AND status='ACTIVE'").bind(parentId).first();
+    const parent=await this.db.prepare("SELECT id FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'").bind(parentId).first();
     if(!parent)authority("Payer Parent is not active");
-    const student=await this.db.prepare("SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'").bind(studentId).first();
+    const student=await this.db.prepare("SELECT id FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'").bind(studentId).first();
     if(!student)authority("Student is not active");
     const path=await this.db.prepare("SELECT id FROM path_programs WHERE id=? AND status='ACTIVE'").bind(pathId).first();
     if(!path)unavailable("Path Program is not active");

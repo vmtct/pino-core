@@ -10,17 +10,19 @@ readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved future member authentication and Student-context contract
 surfaces: piner, pino-core, pino-web
-related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0031-parent-authentication-and-session-foundation.md, docs/adr/0034-zalo-zbs-parent-otp-delivery.md, docs/adr/0035-parent-pin-authentication.md
+related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0031-parent-authentication-and-session-foundation.md, docs/adr/0034-zalo-zbs-parent-otp-delivery.md, docs/adr/0035-parent-pin-authentication.md, docs/adr/0043-first-parent-pin-issue-defers-phone-verification.md
 code_modules: src/modules/identity, src/transport/http/routes/parent-member-auth.ts, src/integrations/zalo-oa
 ---
 
 # Member Authentication and Student Context
 
+PAP-2211 · Person-linked Piner User defines the approved [Person mobile field contract](./member-authentication-person-mobile.md) and [Person-linked member Student context](./member-authentication-person-student-context.md) for its successor slices.
+
 ## Current implementation authority — Parent PIN v2
 
 ADR 0035 and the Founder-approved Parent Auth v2 instruction supersede OTP as the canonical runtime authentication factor. Canonical login is PHONE plus a six-digit PIN bootstrapped or reset by authorized staff. A temporary PIN is one-time, expires after 72 hours, and establishes only `PIN_CHANGE_REQUIRED`; the Parent must replace it before a normal ninety-day Parent session is issued. Persistent PIN login is provider-independent. Five failures lock the credential for fifteen minutes. Public credential failures are enumeration-safe.
 
-Zalo, SpeedSMS, OA state, and OTP challenge persistence/source remain historical and operational evidence but are not Parent PIN login dependencies. Contact verification state is not silently changed by staff PIN issuance. The exact runtime authority is materialized in `member-authentication-runtime-handoff-v2.md` and ADR 0035.
+Zalo, SpeedSMS, OA state, and OTP challenge persistence/source remain historical and operational evidence but are not Parent PIN login dependencies. Staff PIN issuance never changes contact verification state. Under ADR 0043, authorized first-time Parent PIN issuance does not require `verified_at` in this phase; reset and recovery retain their verified-contact requirements. The exact runtime authority is materialized in `member-authentication-runtime-handoff-v2.md`, ADR 0035, and ADR 0043.
 
 The OTP-focused material below documents the superseded v1 flow and remains relevant only for historical compatibility, preserved data/source, and unaffected Parent session/Guardian invariants. Where it conflicts with the v2 section, ADR 0035 and the v2 handoff control.
 

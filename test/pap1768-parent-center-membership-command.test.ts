@@ -1,4 +1,5 @@
 // PAP-1768 S2 transactional command tests · Epic PAP-1384 SCH-PARENTS-GUARDIANS.
+// PAP-2273 · Core migration verification and M3 handoff packet: seed canonical Person/Parent links before CAS/audit assertions.
 // Local D1 only. No live auth, Staging, permissions or API route.
 import {env} from "cloudflare:test";
 import {describe,expect,it} from "vitest";
@@ -24,9 +25,15 @@ async function center(label:string):Promise<CenterId>{
   return id;
 }
 async function parent(initialCenters:CenterId[]):Promise<ParentId>{
-  const id=createCanonicalId<"parent_user">();
-  await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)")
-    .bind(id,"PAP1768 Atomic Local",at,at).run();
+  const id=createCanonicalId<"parent_user">(),personId=createCanonicalId<"person">();
+  await db.batch([
+    db.prepare("INSERT INTO persons(id,full_name,birth_precision,created_at,updated_at,version) VALUES(?,?,'UNKNOWN',?,?,1)")
+      .bind(personId,"PAP1768 Atomic Local",at,at),
+    db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)")
+      .bind(id,at,at),
+    db.prepare("INSERT INTO person_parent_user_links(parent_user_id,person_id,link_source,created_at) VALUES(?,?,'PARENT_PINORIA_PROVISIONING',?)")
+      .bind(id,personId,at),
+  ]);
   for(const c of initialCenters){
     await db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at,assigned_by_user_id) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE',?,?,NULL)")
       .bind(id,c,"local-command-fixture",at).run();
@@ -34,9 +41,15 @@ async function parent(initialCenters:CenterId[]):Promise<ParentId>{
   return id;
 }
 async function inherited(parentId:ParentId,centerId:CenterId){
-  const studentId=createCanonicalId<"student_profile">();
-  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)")
-    .bind(studentId,"PAP1768 Local Student",at,at).run();
+  const studentId=createCanonicalId<"student_profile">(),personId=createCanonicalId<"person">();
+  await db.batch([
+    db.prepare("INSERT INTO persons(id,full_name,birth_year,birth_precision,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY',?,?,1)")
+      .bind(personId,"PAP1768 Local Student",at,at),
+    db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)")
+      .bind(studentId,at,at),
+    db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)")
+      .bind(studentId,personId,at),
+  ]);
   await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'FOUNDER_LEGACY',?,?)")
     .bind(studentId,centerId,"local-inherited-fixture",at).run();
   await new GuardianRelationshipService(db).create(ctx(),{

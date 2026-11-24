@@ -255,6 +255,43 @@ describe("F1C2A Parent to Student authorization", () => {
     await expect(access.requireParentCanAccessStudent(unrelated.id, second.id, at)).rejects.toMatchObject({ code: "PARENT_STUDENT_ACCESS_DENIED" });
     expect((await access.listStudentsAccessibleToParent(primary.id, at)).map(({ id }) => id)).toEqual([first.id, second.id]);
   });
+
+  it("unions only the same-Person active Student with current Guardian access and revalidates protected requests", async () => {
+    const students = new StudentProfileService(db, () => new Date(at));
+    const parents = new ParentUserService(db, () => new Date(at));
+    const guardians = new GuardianRelationshipService(db, () => new Date(at));
+    const access = new ParentStudentAccessService(db);
+    const parent = await parents.create(context(), { displayName: "Person Student" });
+    const person = await db.prepare("SELECT person_id FROM parent_user_identity_view WHERE id=?")
+      .bind(parent.id).first<{ person_id: string | null }>();
+    expect(person?.person_id).toBeTruthy();
+
+    const personStudentId = createCanonicalId<"student_profile">();
+    await db.batch([
+      db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) VALUES(?,'ACTIVE',NULL,?,?,1)")
+        .bind(personStudentId, at, at),
+      db.prepare("INSERT INTO person_student_profile_explicit_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)")
+        .bind(personStudentId, person!.person_id, at),
+    ]);
+    const sameNameOtherPerson = await students.create(context(), { displayName: "Person Student", birthYear: 2018, birthMonth: 1, birthDay: null, birthPrecision: "YEAR_MONTH" });
+    const guardianOnly = await students.create(context(), { displayName: "Guardian Student", birthYear: 2019, birthMonth: 2, birthDay: null, birthPrecision: "YEAR_MONTH" });
+    const inactiveGuardianStudent = await students.create(context(), { displayName: "Inactive Guardian Student", birthYear: 2020, birthMonth: 3, birthDay: null, birthPrecision: "YEAR_MONTH" });
+
+    await guardians.create(context(), { studentId: personStudentId, parentUserId: parent.id, relationshipType: "PARENT", isPrimaryGuardian: false, effectiveFrom: "2026-01-01T00:00:00.000Z" });
+    await guardians.create(context(), { studentId: guardianOnly.id, parentUserId: parent.id, relationshipType: "GUARDIAN", isPrimaryGuardian: false, effectiveFrom: "2026-01-01T00:00:00.000Z" });
+    const inactiveRelationship = await guardians.create(context(), { studentId: inactiveGuardianStudent.id, parentUserId: parent.id, relationshipType: "GUARDIAN", isPrimaryGuardian: false, effectiveFrom: "2026-01-01T00:00:00.000Z" });
+    await db.prepare("UPDATE guardian_relationships SET status='ENDED',effective_until_exclusive='2027-01-01T00:00:00.000Z' WHERE id=?").bind(inactiveRelationship.id).run();
+
+    expect((await access.requireParentCanAccessStudent(parent.id, personStudentId, at)).id).toBe(personStudentId);
+    expect((await access.requireParentCanAccessStudent(parent.id, guardianOnly.id, at)).id).toBe(guardianOnly.id);
+    await expect(access.requireParentCanAccessStudent(parent.id, sameNameOtherPerson.id, at)).rejects.toMatchObject({ code: "PARENT_STUDENT_ACCESS_DENIED" });
+    await expect(access.requireParentCanAccessStudent(parent.id, inactiveGuardianStudent.id, at)).rejects.toMatchObject({ code: "PARENT_STUDENT_ACCESS_DENIED" });
+    expect((await access.listStudentsAccessibleToParent(parent.id, at)).map(({ id }) => id)).toEqual([guardianOnly.id, personStudentId]);
+
+    await db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").bind(personStudentId).run();
+    await expect(access.requireParentCanAccessStudent(parent.id, personStudentId, at)).rejects.toMatchObject({ code: "PARENT_STUDENT_ACCESS_DENIED" });
+    expect((await access.listStudentsAccessibleToParent(parent.id, at)).map(({ id }) => id)).toEqual([guardianOnly.id]);
+  });
 });
 
 describe("F1C2A persistence guards", () => {

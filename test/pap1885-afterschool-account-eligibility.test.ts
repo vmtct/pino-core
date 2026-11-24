@@ -60,17 +60,15 @@ describe("PAP-1885 Afterschool Account S1-B scope/contact preflight (read-only)"
     expect(JSON.stringify(inScope)).not.toContain("+849");
   });
 
-  it("does not mark unverified, retired or nonprimary PHONE as ready", async () => {
+  it("allows an unverified primary PHONE but rejects nonprimary and retired contacts", async () => {
     const a = await center("PAP1885 Contact"), id = await parent();
     await direct(id, a);
     const read = () => service.read({ parentId: id, selectedCenterId: a, authorizedCenterIds: [a], now: at });
-    expect((await read())?.state).toBe("VERIFIED_PRIMARY_PHONE_REQUIRED");
-    await verifyPhone(id);
     expect((await read())?.state).toBe("READY_FOR_SEPARATELY_AUTHORIZED_CREATE");
     await db.prepare("UPDATE parent_contact_identifiers SET is_primary=0 WHERE parent_user_id=? AND identifier_type='PHONE'").bind(id).run();
-    expect((await read())?.state).toBe("VERIFIED_PRIMARY_PHONE_REQUIRED");
+    expect((await read())?.state).toBe("PRIMARY_PHONE_REQUIRED");
     await db.prepare("UPDATE parent_contact_identifiers SET is_primary=1,retired_at=created_at WHERE parent_user_id=? AND identifier_type='PHONE'").bind(id).run();
-    expect((await read())?.state).toBe("VERIFIED_PRIMARY_PHONE_REQUIRED");
+    expect((await read())?.state).toBe("PRIMARY_PHONE_REQUIRED");
   });
 
   it("reports existing ACTIVE and REVOKED credential as ALREADY_EXISTS without reissue", async () => {

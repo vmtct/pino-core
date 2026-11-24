@@ -1,5 +1,6 @@
 // PAP-1424 / PAP-1362 / PLT-BILL-HO — atomic exact-list-price Issue only.
 import {env} from "cloudflare:test";
+import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
@@ -27,8 +28,7 @@ beforeAll(async()=>{
      .bind(actor,stamp,stamp),
    db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
      .bind(center,"pap1424-issue-"+center.slice(0,8),"Bill Issue Test Center",stamp,stamp),
-   db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Bill Issue Parent','ACTIVE',?,?,1)")
-     .bind(payer,stamp,stamp),
+   ...canonicalParentFixtureStatements(db,{parentUserId:payer,fullName:"Bill Issue Parent",createdAt:stamp}).statements,
  ]);
  pathId=(await new PathProgramService(db,clock).create(context(),{
    code:"bill-issue-"+center.slice(0,8),displayName:"Bill Issue Path",

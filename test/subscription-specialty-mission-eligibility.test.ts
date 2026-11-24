@@ -11,6 +11,7 @@ describe("PAP-1494 Subscription Specialty D1 projection",()=>{
   const schema=[
    "CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT)",
    "CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT)",
+   "CREATE VIEW student_profile_identity_view AS SELECT id,status FROM student_profiles",
    "CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT)",
    "CREATE TABLE subscriptions(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,path_program_id TEXT,lifecycle TEXT,service_starts_on TEXT,contractual_ends_on TEXT)",
    "CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,level INTEGER,path_program_id TEXT,status TEXT,reconciliation_status TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT)",

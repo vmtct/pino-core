@@ -88,7 +88,7 @@ export class PinoriaPresenceService {
             'slots',json(COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}'))
           ) END
         ) FROM student_visits v
-          JOIN student_profiles s ON s.id=v.student_profile_id
+          JOIN student_profile_identity_view s ON s.id=v.student_profile_id
           JOIN person_student_profile_links pl ON pl.student_profile_id=s.id
           JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.id=?
           LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
@@ -262,7 +262,7 @@ export class PinoriaPresenceService {
         FROM student_visits v
         JOIN person_student_profile_links pl ON pl.student_profile_id=v.student_profile_id
         JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
-        JOIN student_profiles s ON s.id=v.student_profile_id
+        JOIN student_profile_identity_view s ON s.id=v.student_profile_id
         LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
         LEFT JOIN pinoria_character_loadouts l ON l.character_id=c.id
         LEFT JOIN learner_path_context lp ON lp.visit_id=v.id

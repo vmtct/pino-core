@@ -53,8 +53,8 @@ describe("BO staff onboarding support reads", () => {
     const user = await provisionUser("bo-onboarding-staff", "active", ["team.bo.access", "staff.record.view"]);
     const staffMemberId = createCanonicalId<"staff_member">();
     const at = new Date().toISOString();
-    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,department,role_label,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?)`)
-      .bind(staffMemberId, "Onboarding Staff", "private@pino.invalid", "0900000000", "Ops", "Mentor", at, at).run();
+    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,department,role_label,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?)`)
+      .bind(staffMemberId, "Onboarding Staff", "private@pino.invalid", "Ops", "Mentor", at, at).run();
     const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/staff-records" }, user.principal);
     expect(response.status).toBe(200);
     const records = (response.body as { data: Array<Record<string, unknown>> }).data;
@@ -81,9 +81,14 @@ describe("BO staff onboarding support reads", () => {
   it("serves and updates the full authorized Staff profile while broad listing stays narrow", async () => {
     const user = await provisionUser("bo-staff-full-profile", "active", ["team.bo.access", "staff.record.view", "staff.record.update", "staff.record.status.manage"]);
     const staffMemberId = createCanonicalId<"staff_member">();
+    const personId = createCanonicalId<"person">();
     const at = new Date().toISOString();
-    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(staffMemberId, "Full Profile Staff", "full-profile@pino.invalid", "0911111111", "Employee", "Studio", "Mentor", "1993-04-05", "Female", "OLD-ID", "2020-01-01", "Can Tho", "Old address", "2026-01-01", at, at).run();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(staffMemberId, "Full Profile Staff", "full-profile@pino.invalid", "Employee", "Studio", "Mentor", "1993-04-05", "Female", "OLD-ID", "2020-01-01", "Can Tho", "Old address", "2026-01-01", at, at),
+      db.prepare(`INSERT INTO persons(id,full_name,mobile,created_at,updated_at,version) VALUES(?,?,?,?,?,1)`).bind(personId, "Full Profile Staff", "+84911111111", at, at),
+      db.prepare(`INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)`).bind(staffMemberId, personId, at),
+    ]);
 
     const read = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffMemberId}` }, user.principal);
     expect(read.status).toBe(200);

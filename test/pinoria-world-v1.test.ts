@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { canonicalStudentFixtureStatements } from "./helpers/canonical-person-actor-fixtures";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { PinoriaWorldService } from "../src/modules/pinoria/application/pinoria-world-service";
@@ -11,7 +12,9 @@ function key(prefix:string){seq+=1;return `${prefix}-${seq}`;}
 function worldAsset(label:string,ext:"png"|"webm"="png"){const hex=Array.from(new TextEncoder().encode(label),byte=>byte.toString(16).padStart(2,"0")).join("").padEnd(64,"0").slice(0,64);return `pinoria/world/uploads/${hex}.${ext}`;}
 async function learner(name:string){
   const id=createCanonicalId<"student_profile">();
-  await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,2018,NULL,NULL,'YEAR_ONLY','ACTIVE',NULL,?,?,1)`).bind(id,name,now,now).run();
+  await db.batch(canonicalStudentFixtureStatements(db,{
+    studentProfileId:id, fullName:name, birthYear:2018, birthPrecision:"YEAR_ONLY", createdAt:now,
+  }).statements);
   const characterId=createCanonicalId<"pinoria_character">();
   await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version,pinoria_self_id) VALUES(?,?,NULL,?,?,?,1,NULL)`).bind(characterId,id,JSON.stringify({hair:"pinoria/test/hair.png",face:"pinoria/test/face.png",outfit:"pinoria/test/outfit.png"}),now,now).run();
   return id;

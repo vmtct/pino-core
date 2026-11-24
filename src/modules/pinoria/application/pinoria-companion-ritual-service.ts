@@ -84,7 +84,7 @@ export class PinoriaCompanionRitualService{
     return this.db.prepare(`SELECT c.id companion_id,c.student_profile_id,c.species_id,c.status companion_status,p.materialization_level,p.state progression_state,p.stage_feed_count,p.readiness_rule_key,p.readiness_rule_snapshot_json,p.version progression_version,s.species_key,s.display_name,s.companion_asset_key,s.sigil_asset_key,s.metadata_json species_metadata_json FROM pinoria_companions c JOIN pinoria_companion_progression p ON p.companion_id=c.id JOIN pinoria_companion_species s ON s.id=c.species_id AND s.status='ACTIVE' WHERE c.student_profile_id=? AND c.species_id=? AND c.status='ACTIVE'`).bind(studentProfileId,speciesId).first<CompanionRow>();
   }
   private subject(studentProfileId:CanonicalId<"student_profile">){
-    return this.db.prepare(`SELECT s.display_name,c.id character_id,c.config_json FROM student_profiles s JOIN pinoria_characters c ON c.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE'`).bind(studentProfileId).first<SubjectRow>();
+    return this.db.prepare(`SELECT s.display_name,c.id character_id,c.config_json FROM student_profile_identity_view s JOIN pinoria_characters c ON c.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE'`).bind(studentProfileId).first<SubjectRow>();
   }
 }
 

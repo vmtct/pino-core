@@ -13,12 +13,12 @@ export class StaffMemberRepository {
   }
 
   async findProfileById(id: CanonicalId<"staff_member">): Promise<(StaffMember & StaffOperationalProfile) | null> {
-    const row = await this.db.prepare(`SELECT * FROM workforce_staff_members WHERE id=?`).bind(id).first<Record<string, unknown>>();
+    const row = await this.db.prepare(`SELECT w.*,p.mobile AS person_mobile FROM workforce_staff_members w LEFT JOIN person_staff_member_links l ON l.staff_member_id=w.id LEFT JOIN persons p ON p.id=l.person_id WHERE w.id=?`).bind(id).first<Record<string, unknown>>();
     if (!row) return null;
     return {
       id: parseCanonicalId<"staff_member">(String(row.id)), displayLabel: String(row.display_label), status: row.status as StaffMemberStatus,
       createdAt: String(row.created_at), updatedAt: String(row.updated_at), staffMemberId: parseCanonicalId<"staff_member">(String(row.id)),
-      email: nullable(row.email), mobile: nullable(row.mobile), employmentType: nullable(row.employment_type), department: nullable(row.department),
+      email: nullable(row.email), mobile: nullable(row.person_mobile), employmentType: nullable(row.employment_type), department: nullable(row.department),
       roleLabel: nullable(row.role_label), dateOfBirth: nullable(row.date_of_birth), gender: nullable(row.gender), governmentId: nullable(row.government_id),
       governmentIdIssueDate: nullable(row.government_id_issue_date), governmentIdIssuePlace: nullable(row.government_id_issue_place),
       legalAddress: nullable(row.legal_address), startDate: nullable(row.start_date),

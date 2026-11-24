@@ -82,9 +82,8 @@ const check = (principal: AccessPrincipal, parentId: CanonicalId<"parent_user">,
   authorizer.preflight({ context: ctx(principal), principal, parentId, selectedCenterId, confirmedPhone });
 
 describe("PAP-1885 S1-C1 integral guarded PIN issue preflight", () => {
-  it("accepts Founder on active selected Center with independently confirmed verified primary PHONE", async () => {
+  it("accepts Founder on active selected Center with an unverified unique primary PHONE", async () => {
     const p = await parent(a);
-    await verify(p.id);
     expect(await check(founder, p.id, a, p.phone)).toEqual({ parentId: p.id, selectedCenterId: a });
     expect(await db.prepare("SELECT 1 present FROM parent_pin_credentials WHERE parent_user_id=?")
       .bind(p.id).first()).toBeNull();
@@ -104,10 +103,9 @@ describe("PAP-1885 S1-C1 integral guarded PIN issue preflight", () => {
     await expect(check(founder, p.id, b, p.phone)).rejects.toMatchObject({ httpStatus: 404 });
   });
 
-  it("denies unverified phone, mismatched phone and an actor/principal mismatch", async () => {
+  it("allows an unverified primary phone but rejects mismatch and actor/principal mismatch", async () => {
     const p = await parent(a);
-    await expect(check(founder, p.id, a, p.phone)).rejects.toMatchObject({ httpStatus: 409 });
-    await verify(p.id);
+    expect(await check(founder, p.id, a, p.phone)).toEqual({ parentId: p.id, selectedCenterId: a });
     await expect(check(founder, p.id, a, "+84999999999")).rejects.toMatchObject({ httpStatus: 409 });
     const wrongContext = { ...createRequestContext("development"), actor: {
       actorType: "user" as const, actorId: manager.userId, subject: "other",

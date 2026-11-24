@@ -85,7 +85,7 @@ export class PinoriaPlsLedgerService {
         'sourceLearnerRef',?,
         'earnedAt',?
       ),?
-      WHERE EXISTS(SELECT 1 FROM student_profiles WHERE id=? AND status='ACTIVE')
+      WHERE EXISTS(SELECT 1 FROM student_profile_identity_view WHERE id=? AND status='ACTIVE')
     `).bind(
       ledgerId, PLS_SCOPE, replayEvidence.idempotencyKeyHash, replayEvidence.requestFingerprint, input.studentProfileId,
       ledgerId, input.studentProfileId, input.amount, input.amount, PLS_SCOPE, input.studentProfileId,
@@ -133,7 +133,7 @@ export class PinoriaPlsLedgerService {
   }
 
   private async requireActiveStudent(studentProfileId: CanonicalId<"student_profile">): Promise<void> {
-    const row = await this.db.prepare(`SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'`)
+    const row = await this.db.prepare(`SELECT id FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'`)
       .bind(studentProfileId).first<{ id: string }>();
     if (!row) throw new DomainError({ code: ErrorCode.NotFound, message: "Active StudentProfile not found", category: "not_found", httpStatus: 404 });
   }

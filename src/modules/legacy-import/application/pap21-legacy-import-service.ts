@@ -46,6 +46,7 @@ type ExpectedMapping = { id: string; scope: string; legacyId: string; entityKind
 type Prepared = {
   envelope: Pap21ImportEnvelope;
   parentIds: Map<string,string>; studentIds: Map<string,string>; guardianIds: Map<string,string>; subscriptionIds: Map<string,string>;
+  parentPersonIds: Map<string,string>; studentPersonIds: Map<string,string>;
   contactIds: Map<string,string>; movementIds: Map<string,string>; mappings: ExpectedMapping[];
 };
 
@@ -89,9 +90,14 @@ export class Pap21LegacyImportService {
     const subscriptions = envelope.payload.subscriptions;
     const contacts = parents.filter((row) => row.normalizedPhone);
 
-    statements.push(...multi(this.db, "parent_users", ["id","display_name","status","created_at","updated_at","version"], parents.map((row) => [prepared.parentIds.get(row.legacyId)!,row.displayName,row.status,at,at,1])));
+    // PAP-2291 · PAP-21 canonical Person importer compatibility: deterministic Person rows and immutable role links share this atomic import batch.
+    statements.push(...multi(this.db, "persons", ["id","full_name","gender","birth_year","birth_month","birth_day","birth_precision","mobile","created_at","updated_at","version"], parents.map((row) => [prepared.parentPersonIds.get(row.legacyId)!,row.displayName,null,null,null,null,"UNKNOWN",row.normalizedPhone,at,at,1])));
+    statements.push(...multi(this.db, "parent_users", ["id","status","created_at","updated_at","version"], parents.map((row) => [prepared.parentIds.get(row.legacyId)!,row.status,at,at,1])));
     if (contacts.length) statements.push(...multi(this.db, "parent_contact_identifiers", ["id","parent_user_id","identifier_type","normalized_value","is_primary","verified_at","created_at","retired_at"], contacts.map((row) => [prepared.contactIds.get(row.legacyId)!,prepared.parentIds.get(row.legacyId)!,"PHONE",row.normalizedPhone,1,null,at,null])));
-    statements.push(...multi(this.db, "student_profiles", ["id","display_name","birth_year","birth_month","birth_day","birth_precision","status","source_registration_id","created_at","updated_at","version"], students.map((row) => [prepared.studentIds.get(row.legacyId)!,row.displayName,row.birthYear,null,null,row.birthPrecision,row.status,null,at,at,1])));
+    statements.push(...multi(this.db, "person_parent_user_links", ["parent_user_id","person_id","link_source","created_at"], parents.map((row) => [prepared.parentIds.get(row.legacyId)!,prepared.parentPersonIds.get(row.legacyId)!,"PARENT_PINORIA_PROVISIONING",at])));
+    statements.push(...multi(this.db, "persons", ["id","full_name","gender","birth_year","birth_month","birth_day","birth_precision","mobile","created_at","updated_at","version"], students.map((row) => [prepared.studentPersonIds.get(row.legacyId)!,row.displayName,null,row.birthYear,null,null,row.birthPrecision,null,at,at,1])));
+    statements.push(...multi(this.db, "student_profiles", ["id","status","source_registration_id","created_at","updated_at","version"], students.map((row) => [prepared.studentIds.get(row.legacyId)!,row.status,null,at,at,1])));
+    statements.push(...multi(this.db, "person_student_profile_links", ["student_profile_id","person_id","link_source","created_at"], students.map((row) => [prepared.studentIds.get(row.legacyId)!,prepared.studentPersonIds.get(row.legacyId)!,"STUDENT_PINORIA_PROVISIONING",at])));
     statements.push(...multi(this.db, "guardian_relationships", ["id","student_id","parent_user_id","relationship_type","is_primary_guardian","status","effective_from","effective_until_exclusive","source_registration_id","created_at","updated_at","version"], guardians.map((row) => [prepared.guardianIds.get(row.legacyKey)!,prepared.studentIds.get(row.studentLegacyId)!,prepared.parentIds.get(row.parentLegacyId)!,row.relationshipType,row.isPrimary,"ACTIVE",`${PAP21_AS_OF}T00:00:00.000Z`,null,null,at,at,1])));
     statements.push(...multi(this.db, "subscriptions", ["id","student_profile_id","path_program_id","lifecycle","service_starts_on","weekly_session_commitment","predecessor_subscription_id","transition_kind","commercial_reference","activated_at","completed_at","superseded_at","cancelled_by_user_id","cancelled_at","cancellation_reason","created_at","updated_at","version"], subscriptions.map((row) => [prepared.subscriptionIds.get(row.legacyKey)!,prepared.studentIds.get(row.studentLegacyId)!,PATH_IDS[row.pathCode],"DRAFT",row.serviceStartsOn,row.weeklySessionCommitment,null,null,`PAP21:${row.sourcePageId}`,null,null,null,null,null,null,at,at,1])));
     statements.push(...multi(this.db, "service_unit_movements", ["id","subscription_id","movement_type","quantity_delta","source_subscription_id","session_id","reason_code","reason_detail","actor_user_id","created_at"], subscriptions.map((row) => [prepared.movementIds.get(row.legacyKey)!,prepared.subscriptionIds.get(row.legacyKey)!,"PURCHASED",row.openingServiceUnits,null,null,null,null,principal.userId,at])));
@@ -125,13 +131,17 @@ export class Pap21LegacyImportService {
   private async assertFreshTargetSafe(prepared: Prepared): Promise<void> {
     const collisions: string[] = [];
     const checks: Array<[string,string[]]> = [
+      ["persons", [...prepared.parentPersonIds.values(), ...prepared.studentPersonIds.values()]],
       ["parent_users", [...prepared.parentIds.values()]], ["student_profiles", [...prepared.studentIds.values()]], ["guardian_relationships", [...prepared.guardianIds.values()]], ["subscriptions", [...prepared.subscriptionIds.values()]], ["service_unit_movements", [...prepared.movementIds.values()]], ["parent_contact_identifiers", [...prepared.contactIds.values()]],
     ];
     for (const [table, ids] of checks) if (ids.length && await countIds(this.db, table, ids) !== 0) collisions.push(`CANONICAL_ID_COLLISION:${table}`);
     const phones = prepared.envelope.payload.parents.map((row) => row.normalizedPhone).filter((value): value is string => Boolean(value));
+    if (new Set(phones).size !== phones.length) collisions.push("DUPLICATE_PHONE_IN_BUNDLE");
     if (phones.length) {
-      const row = await this.db.prepare(`SELECT normalized_value FROM parent_contact_identifiers WHERE identifier_type='PHONE' AND retired_at IS NULL AND normalized_value IN (${phones.map(() => "?").join(",")}) LIMIT 1`).bind(...phones).first<{normalized_value:string}>();
-      if (row) collisions.push("ACTIVE_PHONE_OWNERSHIP_CONFLICT");
+      const contact = await this.db.prepare(`SELECT normalized_value FROM parent_contact_identifiers WHERE identifier_type='PHONE' AND retired_at IS NULL AND normalized_value IN (${phones.map(() => "?").join(",")}) LIMIT 1`).bind(...phones).first<{normalized_value:string}>();
+      if (contact) collisions.push("ACTIVE_PHONE_OWNERSHIP_CONFLICT");
+      const person = await this.db.prepare(`SELECT mobile FROM persons WHERE mobile IN (${phones.map(() => "?").join(",")}) LIMIT 1`).bind(...phones).first<{mobile:string}>();
+      if (person) collisions.push("PERSON_MOBILE_OWNERSHIP_CONFLICT");
     }
     const paths = await this.db.prepare(`SELECT code,id,status FROM path_programs WHERE code IN ('artchitect','little-piner-art','little-piner-piano','pianohouse') ORDER BY code`).all<{code:string;id:string;status:string}>();
     if (paths.results.length !== 4 || paths.results.some((row: {code:string;id:string;status:string}) => PATH_IDS[row.code as PathCode] !== row.id || row.status !== "ACTIVE")) collisions.push("CANONICAL_PATH_TARGET_DRIFT");
@@ -152,6 +162,66 @@ export class Pap21LegacyImportService {
     const subscriptionIds = [...prepared.subscriptionIds.values()];
     const movement = await this.db.prepare(`SELECT COUNT(*) count,COALESCE(SUM(quantity_delta),0) units FROM service_unit_movements WHERE movement_type='PURCHASED' AND subscription_id IN (${subscriptionIds.map(() => "?").join(",")})`).bind(...subscriptionIds).first<{count:number;units:number}>();
     if (Number(movement?.count) !== 20 || Number(movement?.units) !== 111) conflict("PAP21_REPLAY_TARGET_DRIFT:service_unit_movements");
+    await assertImportedIdentityExact(this.db, prepared);
+  }
+}
+
+type ImportedPersonFact = {
+  id: string; full_name: string; gender: string | null; birth_year: number | null; birth_month: number | null;
+  birth_day: number | null; birth_precision: string; mobile: string | null;
+};
+
+async function assertImportedIdentityExact(db: Pap21Database, prepared: Prepared): Promise<void> {
+  const payload = prepared.envelope.payload;
+  const personFacts: ImportedPersonFact[] = [
+    ...payload.parents.map((row) => ({
+      id: prepared.parentPersonIds.get(row.legacyId)!, full_name: row.displayName, gender: null,
+      birth_year: null, birth_month: null, birth_day: null, birth_precision: "UNKNOWN", mobile: row.normalizedPhone,
+    })),
+    ...payload.students.map((row) => ({
+      id: prepared.studentPersonIds.get(row.legacyId)!, full_name: row.displayName, gender: null,
+      birth_year: row.birthYear, birth_month: null, birth_day: null, birth_precision: row.birthPrecision, mobile: null,
+    })),
+  ];
+  for (let i = 0; i < personFacts.length; i += 48) {
+    const expected = personFacts.slice(i, i + 48);
+    const rows = await db.prepare(
+      `SELECT id,full_name,gender,birth_year,birth_month,birth_day,birth_precision,mobile FROM persons WHERE id IN (${expected.map(() => "?").join(",")})`,
+    ).bind(...expected.map((row) => row.id)).all<ImportedPersonFact>();
+    const actual = new Map(rows.results.map((row) => [row.id, row]));
+    if (rows.results.length !== expected.length) conflict("PAP21_REPLAY_TARGET_DRIFT:persons");
+    for (const row of expected) {
+      const found = actual.get(row.id);
+      if (!found || found.full_name !== row.full_name || found.gender !== row.gender || found.birth_year !== row.birth_year
+        || found.birth_month !== row.birth_month || found.birth_day !== row.birth_day
+        || found.birth_precision !== row.birth_precision || found.mobile !== row.mobile) {
+        conflict(`PAP21_REPLAY_PERSON_DRIFT:${row.id}`);
+      }
+    }
+  }
+
+  const roleLinks = [
+    { table: "person_parent_user_links", actorColumn: "parent_user_id", actorIds: prepared.parentIds, personIds: prepared.parentPersonIds, source: "PARENT_PINORIA_PROVISIONING" },
+    { table: "person_student_profile_links", actorColumn: "student_profile_id", actorIds: prepared.studentIds, personIds: prepared.studentPersonIds, source: "STUDENT_PINORIA_PROVISIONING" },
+  ];
+  for (const role of roleLinks) {
+    const expected = [...role.actorIds.entries()].map(([legacyId, actorId]) => ({
+      actorId, personId: role.personIds.get(legacyId)!,
+    }));
+    for (let i = 0; i < expected.length; i += 48) {
+      const group = expected.slice(i, i + 48);
+      const rows = await db.prepare(
+        `SELECT ${role.actorColumn} AS actor_id,person_id,link_source FROM ${role.table} WHERE ${role.actorColumn} IN (${group.map(() => "?").join(",")})`,
+      ).bind(...group.map((row) => row.actorId)).all<{actor_id:string;person_id:string;link_source:string}>();
+      const actual = new Map(rows.results.map((row) => [row.actor_id, row]));
+      if (rows.results.length !== group.length) conflict(`PAP21_REPLAY_TARGET_DRIFT:${role.table}`);
+      for (const row of group) {
+        const found = actual.get(row.actorId);
+        if (!found || found.person_id !== row.personId || found.link_source !== role.source) {
+          conflict(`PAP21_REPLAY_ROLE_LINK_DRIFT:${role.table}:${row.actorId}`);
+        }
+      }
+    }
   }
 }
 
@@ -189,6 +259,8 @@ async function prepare(envelope: Pap21ImportEnvelope, expectedDigest: string): P
 
   const parentIds = new Map(await Promise.all(payload.parents.map(async (row) => [row.legacyId, await deterministicId("parent",row.legacyId)] as const)));
   const studentIds = new Map(await Promise.all(payload.students.map(async (row) => [row.legacyId, await deterministicId("student",row.legacyId)] as const)));
+  const parentPersonIds = new Map(await Promise.all(payload.parents.map(async (row) => [row.legacyId, await deterministicId("person-parent",row.legacyId)] as const)));
+  const studentPersonIds = new Map(await Promise.all(payload.students.map(async (row) => [row.legacyId, await deterministicId("person-student",row.legacyId)] as const)));
   const guardianIds = new Map(await Promise.all(payload.guardians.map(async (row) => [row.legacyKey, await deterministicId("guardian",row.legacyKey)] as const)));
   const subscriptionIds = new Map(await Promise.all(payload.subscriptions.map(async (row) => [row.legacyKey, await deterministicId("subscription",row.legacyKey)] as const)));
   const contactIds = new Map(await Promise.all(payload.parents.filter((row) => row.normalizedPhone).map(async (row) => [row.legacyId, await deterministicId("parent-contact",row.legacyId)] as const)));
@@ -202,7 +274,7 @@ async function prepare(envelope: Pap21ImportEnvelope, expectedDigest: string): P
   ];
   const mappings = await Promise.all(mappingSpecs.map(async (row) => ({ ...row, id: await deterministicId("legacy-mapping",`${row.scope}|${row.legacyId}`) })));
   if (mappings.length !== 351) invalid("PAP21_MAPPING_COUNT_DRIFT");
-  return { envelope,parentIds,studentIds,guardianIds,subscriptionIds,contactIds,movementIds,mappings };
+  return { envelope,parentIds,studentIds,guardianIds,subscriptionIds,parentPersonIds,studentPersonIds,contactIds,movementIds,mappings };
 }
 
 function result(prepared: Prepared, existingMappings: number, status: Pap21DryRunResult["status"]): Pap21DryRunResult {

@@ -16,7 +16,7 @@ export class PlsWishReversalSnapshotLoader {
       EXISTS(SELECT 1 FROM pinoria_pls_wish_reversal_commits rc WHERE rc.debit_id=s.debit_id) reversed
       FROM pinoria_pls_wish_settlements s JOIN pinoria_pls_wish_settlement_commits done ON done.debit_id=s.debit_id
       JOIN pinoria_wish_pls_debits d ON d.id=s.debit_id
-      JOIN student_profiles st ON st.id=s.student_profile_id AND st.status='ACTIVE'
+      JOIN student_profile_identity_view st ON st.id=s.student_profile_id AND st.status='ACTIVE'
       JOIN person_student_profile_links l ON l.student_profile_id=st.id
       JOIN pinoria_selfs a ON a.id=s.self_id AND a.person_id=l.person_id AND a.status='ACTIVE'
       JOIN student_center_affiliations c ON c.student_profile_id=st.id AND c.center_id=s.center_id

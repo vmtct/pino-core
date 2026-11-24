@@ -56,7 +56,7 @@ const columns = [
 ].join(" ");
 const tableJoin = [
   "FROM classroom_roster_inclusions i",
-  "JOIN student_profiles student ON student.id=i.student_profile_id",
+  "JOIN student_profile_identity_view student ON student.id=i.student_profile_id",
 ].join(" ");
 
 function invalid(message: string, httpStatus = 400): never {
@@ -135,7 +135,7 @@ export class ClassroomRosterInclusionService {
       invalid("The recurring classroom occurrence is not available", 409);
     }
     const existingStudent = await this.db.prepare(
-      "SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'",
+      "SELECT id FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'",
     ).bind(input.studentProfileId).first();
     if (!existingStudent) invalid("Active Student Profile is required");
 

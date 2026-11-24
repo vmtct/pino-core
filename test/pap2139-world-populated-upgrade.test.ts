@@ -8,6 +8,7 @@ it("PAP-2139 populated actual D1 predecessor upgrade preserves World layers, anc
  const e=env as Cloudflare.Env & {TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database},db=e.MIGRATION_REHEARSAL_DB;
  const i=e.TEST_MIGRATIONS.findIndex(m=>m.name==="0192_pinoria_world_gif_scene_save.sql");expect(i).toBeGreaterThan(0);
  await applyD1Migrations(db,e.TEST_MIGRATIONS.slice(0,i));
+ await db.exec("CREATE VIEW student_profile_identity_view AS SELECT id,display_name,gender,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version FROM student_profiles");
  const at="2026-11-18T05:00:00.000Z",actor=createCanonicalId<"access_user">(),student=createCanonicalId<"student_profile">();
  const ctx={...createRequestContext("development"),actor:{actorType:"user" as const,actorId:actor,subject:"pap2139-migration",email:"pap2139-migration@pino.invalid"}};
  await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)").bind(actor,at,at).run();

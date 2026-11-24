@@ -94,7 +94,7 @@ export class BillDraftService {
    const [center,parent]=await Promise.all([
      this.db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'")
        .bind(centerId).first<{ok:number}>(),
-     this.db.prepare("SELECT 1 ok FROM parent_users WHERE id=? AND status='ACTIVE'")
+     this.db.prepare("SELECT 1 ok FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'")
        .bind(draft.payerParentUserId).first<{ok:number}>(),
    ]);
    if(!center)add("CENTER_INACTIVE");
@@ -113,7 +113,7 @@ export class BillDraftService {
        "EXISTS(SELECT 1 FROM student_center_affiliations sca "+
        "WHERE sca.student_profile_id=s.student_profile_id AND sca.center_id=?) AS center_ok,"+
        "EXISTS(SELECT 1 FROM bill_items bi WHERE bi.subscription_id=s.id) AS already_billed "+
-       "FROM subscriptions s JOIN student_profiles sp ON sp.id=s.student_profile_id "+
+       "FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id "+
        "JOIN product_plans p ON p.id=s.product_plan_id "+
        "JOIN path_programs pp ON pp.id=s.path_program_id WHERE s.id=?"
      ).bind(draft.payerParentUserId,now,now,centerId,line.subscriptionId).first<IssueLineAuthority>();
@@ -145,7 +145,7 @@ export class BillDraftService {
    const due=localDateOrNull(input.dueOn),note=validNote(input.note),discount=money(input.billDiscountMinor);
    const [center,parent]=await Promise.all([
      this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'").bind(input.centerId).first(),
-     this.db.prepare("SELECT id FROM parent_users WHERE id=? AND status='ACTIVE'").bind(input.payerParentUserId).first(),
+     this.db.prepare("SELECT id FROM parent_user_identity_view WHERE id=? AND status='ACTIVE'").bind(input.payerParentUserId).first(),
    ]);
    if(!center||!parent)fail(ErrorCode.BillingPayerStudentMismatch,"Active Center and Payer Parent are required",403);
    const id=createCanonicalId<"bill_draft">(),at=this.clock().toISOString();
@@ -204,7 +204,7 @@ export class BillDraftService {
    const sub=await this.db.prepare(
      "SELECT s.student_profile_id,s.product_plan_id,p.enabled,p.currency,sp.status AS student_status "+
      "FROM subscriptions s JOIN product_plans p ON p.id=s.product_plan_id "+
-     "JOIN student_profiles sp ON sp.id=s.student_profile_id WHERE s.id=?"
+     "JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id WHERE s.id=?"
    ).bind(input.subscriptionId).first<{
      student_profile_id:string;product_plan_id:string;enabled:number;currency:string;student_status:string;
    }>();

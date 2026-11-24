@@ -17,7 +17,7 @@ export class PinoriaShopService {
       JOIN pinoria_wearable_variants v ON v.id=o.variant_id AND v.status='ACTIVE'
       JOIN pinoria_wearable_items w ON w.id=v.wearable_id AND w.status='ACTIVE'
       WHERE o.status='ACTIVE'
-        AND EXISTS(SELECT 1 FROM student_profiles s WHERE s.id=? AND s.status='ACTIVE')
+        AND EXISTS(SELECT 1 FROM student_profile_identity_view s WHERE s.id=? AND s.status='ACTIVE')
         AND NOT EXISTS(SELECT 1 FROM pinoria_student_wearable_variants x WHERE x.student_profile_id=? AND x.variant_id=o.variant_id)
         AND NOT EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants x WHERE x.student_profile_id=? AND x.variant_id=o.variant_id)
         AND NOT EXISTS(SELECT 1 FROM pinoria_shop_purchases x WHERE x.student_profile_id=? AND x.variant_id=o.variant_id)

@@ -48,7 +48,7 @@ export function summarizeDayHeadcounts(
 async function lookup<T extends { id: string }>(
   db: D1Database,
   ids: readonly string[],
-  table: "student_profiles" | "path_programs",
+  table: "student_profile_identity_view" | "path_programs",
   columns: "id,gender" | "id,display_name",
 ): Promise<T[]> {
   const rows: T[] = [];
@@ -70,7 +70,7 @@ export class DayStudentHeadcountService {
     const studentIds = [...new Set(authorizedOccurrences.flatMap(item => item.roster.map(member => member.studentProfileId)))];
     const pathIds = [...new Set(authorizedOccurrences.map(item => item.occurrence.pathProgramId))];
     const [students, paths] = await Promise.all([
-      lookup<{ id: string; gender: string | null }>(this.db, studentIds, "student_profiles", "id,gender"),
+      lookup<{ id: string; gender: string | null }>(this.db, studentIds, "student_profile_identity_view", "id,gender"),
       lookup<{ id: string; display_name: string }>(this.db, pathIds, "path_programs", "id,display_name"),
     ]);
     const genders = new Map(students.map(student => [student.id, student.gender]));

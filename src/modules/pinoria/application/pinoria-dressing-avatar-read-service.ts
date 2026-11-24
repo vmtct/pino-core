@@ -13,7 +13,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const SQL = `WITH eligible AS (
  SELECT DISTINCT ps.id self_id FROM student_visits v
  JOIN centers c ON c.id=v.center_id AND c.status='active'
- JOIN student_profiles sp ON sp.id=v.student_profile_id AND sp.status='ACTIVE'
+ JOIN student_profile_identity_view sp ON sp.id=v.student_profile_id AND sp.status='ACTIVE'
  JOIN person_student_profile_links pl ON pl.student_profile_id=v.student_profile_id
  JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
  WHERE v.id=? AND v.center_id=? AND v.checked_out_at IS NULL

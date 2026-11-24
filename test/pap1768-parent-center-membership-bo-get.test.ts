@@ -1,5 +1,6 @@
 // PAP-1768 — Parent Center multi-select F2 GET transport (Epic PAP-1384).
 // Cloudflare local D1: no Staging registry/grant/Production mutations.
+import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";

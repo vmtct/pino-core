@@ -86,7 +86,7 @@ export class SubscriptionSpecialtyCompletionService {
    'WHERE id=? AND subscription_id=? AND version=? AND completed=? '+
    'AND EXISTS ('+
    'SELECT 1 FROM subscriptions s JOIN centers c ON c.id=s.center_id AND c.status=\'active\' '+
-   'JOIN student_profiles sp ON sp.id=s.student_profile_id AND sp.status=\'ACTIVE\' '+
+   'JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id AND sp.status=\'ACTIVE\' '+
    'JOIN student_center_affiliations a ON a.center_id=s.center_id AND a.student_profile_id=s.student_profile_id '+
    'JOIN learning_specialties_v2 v ON v.id=subscription_specialty_grants.specialty_id '+
    'AND v.path_program_id=s.path_program_id AND v.status=\'ACTIVE\' '+

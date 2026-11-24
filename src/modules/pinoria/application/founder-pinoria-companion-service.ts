@@ -32,7 +32,7 @@ export class FounderPinoriaCompanionService{
   }
   async grantEgg(context:RequestContext,input:{studentProfileId:CanonicalId<"student_profile">;speciesId:CanonicalId<"pinoria_companion_species">;readyAt:string;sourceKey:string}){
     if(!input.sourceKey.trim()||input.sourceKey.trim().length>120)invalid("Egg source key is invalid");const readyMs=Date.parse(input.readyAt);if(!Number.isFinite(readyMs)||new Date(readyMs).toISOString()!==input.readyAt)invalid("Egg readyAt must be canonical UTC");
-    const student=await this.db.prepare(`SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'`).bind(input.studentProfileId).first<{id:string}>();if(!student)notFound("Active learner not found");
+    const student=await this.db.prepare(`SELECT id FROM student_profile_identity_view WHERE id=? AND status='ACTIVE'`).bind(input.studentProfileId).first<{id:string}>();if(!student)notFound("Active learner not found");
     const species=await this.db.prepare(`${selectSpecies()} WHERE id=? AND status='ACTIVE'`).bind(input.speciesId).first<SpeciesRow>();if(!species)invalid("Companion species is not active");
     const owned=await this.db.prepare(`SELECT id FROM pinoria_companions WHERE student_profile_id=? AND species_id=? AND status='ACTIVE'`).bind(input.studentProfileId,input.speciesId).first<{id:string}>();if(owned)conflict("Learner already owns this Companion species");
     const id=createCanonicalId<"pinoria_companion_egg">(),at=this.clock().toISOString(),status=readyMs<=this.clock().getTime()?"READY":"INCUBATING";

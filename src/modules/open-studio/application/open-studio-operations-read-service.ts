@@ -51,7 +51,7 @@ export class OpenStudioOperationsReadService {
       JOIN open_studio_passes p ON p.id=c.open_studio_pass_id
       JOIN open_studio_listings l ON l.id=c.open_studio_listing_id
       JOIN sessions s ON s.id=l.session_id
-      LEFT JOIN student_profiles sp ON sp.id=c.student_profile_id
+      LEFT JOIN student_profile_identity_view sp ON sp.id=c.student_profile_id
       LEFT JOIN bookings b ON b.id=c.booking_id
       LEFT JOIN registrations r ON r.id=c.registration_id
       LEFT JOIN session_participations part ON (part.booking_id=c.booking_id AND c.booking_id IS NOT NULL) OR (part.registration_id=c.registration_id AND c.registration_id IS NOT NULL)
