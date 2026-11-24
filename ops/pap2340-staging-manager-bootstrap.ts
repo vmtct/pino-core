@@ -11,7 +11,7 @@ import { createAuditEvent } from "../src/platform/audit/audit-factory";
 import { getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
 import { prepareStaffPasswordMaterial, prepareNewStaffPasswordCredential } from "../src/modules/access-control/application/staff-password-service";
 
-export function validateManagerBootstrapConfig(env: NodeJS.ProcessEnv) {
+export function validateManagerBootstrapConfig(env: Record<string, string | undefined>) {
   if (env.PINO_TARGET_ENV !== "staging" || env.D1_DATABASE_ID !== "a1eb92f1-66b8-4f03-a01b-73dfec1480f4")
     throw new Error("PAP2340_STAGING_ONLY");
   if (env.PAP2340_ADMISSION !== "RESTORE_STAGING_MANAGER_CENTER_ONLY")
