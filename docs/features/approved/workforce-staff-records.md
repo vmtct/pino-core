@@ -51,3 +51,11 @@ Stable validation/conflict/not-found/inactive/forbidden/storage/integrity outcom
 
 ## Acceptance and non-goals
 Fresh migrations, native CRUD/lifecycle/self projections/private storage and boundary tests pass. Payroll, leave, scheduling, public files, Notion, data import, replacement/delete and production resources are excluded.
+
+## 2026-11-24 — PAP-1537 Staff–Center affiliation (PAP-220 Staff)
+
+Workforce owns the additive versioned current/ended membership relation between canonical Staff and Center. A Staff member may belong to multiple Centers without an Access account. Each pair has at most one active episode; new episodes after ending retain historical rows. A new membership requires active Staff and Center at commit, immutable provenance, an audited actor and an initial version of one. Ending is a versioned terminal transition; no hard delete, replacement or reopening. The application command must use canonical authorization, an idempotency receipt and CAS; the schema does not grant permissions.
+
+The membership relation is not a RoleAssignment, login credential, Person identity, private-data entitlement or staffing inference from shifts/payroll. Existing Access and BO private data rules remain unchanged; no automatic grants, legacy backfill or registration writer changes. PAP-2358 owns composition of the existing Staff/Person and optional Access creation services; PAP-1536 owns separate directory authorization/projection.
+
+Migration 0203 is additive; schema epoch 145. Local synthetic SQLite lifecycle and FK tests are registered in migration portability verification. Official local D1 replay and guarded CI/CD remain required before staging acceptance.
