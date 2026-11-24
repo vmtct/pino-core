@@ -469,6 +469,28 @@ export class AccessService {
     if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Role is already archived");
   }
 
+  /** PAP-2192 Native HO lifecycle: deliberately stricter than legacy archive.
+   * Not exposed by the legacy route; callers still require canonical authorization. */
+  async archiveUnassignedRole(context: RequestContext, principal: AccessPrincipal, roleId: CanonicalId<"access_role">, expectedUpdatedAt: string): Promise<void> {
+    await this.authorize(principal, "access.role.archive", {});
+    const expected = canonicalInstant(expectedUpdatedAt, "expectedUpdatedAt");
+    const role = await this.repository.getRole(roleId);
+    if (!role) notFound("Role not found");
+    if (role.roleType !== "custom" || role.roleKey === "founder") protectedFounder();
+    if (role.status !== "active" || role.updatedAt !== expected) conflict("Role was changed by another request");
+    const at = new Date(Math.max(Date.now(), Date.parse(expected) + 1)).toISOString();
+    const event = createAuditEvent(context, "ACCESS_ROLE_ARCHIVED", "access_role", roleId, { roleKey: role.roleKey }, { type: "user", id: principal.userId }, at);
+    const statements = [
+      this.db.prepare(`UPDATE access_roles SET status = 'archived', archived_at = ?, updated_at = ?
+        WHERE id = ? AND role_type = 'custom' AND role_key <> 'founder' AND status = 'active' AND updated_at = ?
+          AND NOT EXISTS (SELECT 1 FROM access_role_assignments WHERE role_id = ? AND status = 'active')`).bind(at, at, roleId, expected, roleId),
+      prepareConditionalAudit(this.db, event, "changes() = 1 AND EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND status = 'archived' AND archived_at = ?)", [roleId, at]),
+    ];
+    const results = await new D1AtomicWriter(this.db).commit(statements);
+    if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Role changed or still has an active assignment");
+  }
+
+
   async assignRole(
     context: RequestContext,
     principal: AccessPrincipal,
@@ -503,7 +525,7 @@ export class AccessService {
         INSERT INTO access_role_assignments (
           id, user_id, role_id, scope_type, scope_id, effective_from, effective_until,
           status, created_at, created_by_user_id, removed_at, removed_by_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL, NULL)
+        ) VALUES (?, ?, (SELECT id FROM access_roles WHERE id = ? AND status = 'active'), ?, ?, ?, ?, 'active', ?, ?, NULL, NULL)
       `).bind(id, input.userId, input.roleId, input.scopeType, input.scopeId, effectiveFrom, effectiveUntil, at, principal.userId),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_ROLE_ASSIGNED", "access_role_assignment", id, { userId: input.userId, roleId: input.roleId, scopeType: input.scopeType, scopeId: input.scopeId }, { type: "user", id: principal.userId }, at)),
     ];

@@ -211,8 +211,14 @@ export class AccessRepository {
     `).bind(roleId).first<AccessRoleRecord>();
   }
 
-  async getRoleDetail(roleId: CanonicalId<"access_role">): Promise<(AccessRoleRecord & { permissionKeys: string[] }) | null> {
-    const role = await this.getRole(roleId);
+  async getRoleDetail(roleId: CanonicalId<"access_role">): Promise<(AccessRoleRecord & { permissionCount: number; assignmentCount: number; permissionKeys: string[] }) | null> {
+    const role = await this.db.prepare(`
+      SELECT r.id, r.role_key roleKey, r.display_name displayName, r.role_type roleType,
+             r.status, r.description, r.created_at createdAt, r.updated_at updatedAt,
+             (SELECT COUNT(*) FROM access_role_permissions rp WHERE rp.role_id = r.id) permissionCount,
+             (SELECT COUNT(*) FROM access_role_assignments ra WHERE ra.role_id = r.id AND ra.status = 'active') assignmentCount
+      FROM access_roles r WHERE r.id = ?
+    `).bind(roleId).first<AccessRoleRecord & { permissionCount: number; assignmentCount: number }>();
     if (!role) return null;
     const permissionKeys = role.roleType === "system" && role.roleKey === "founder"
       ? PERMISSION_REGISTRY.map((definition) => definition.key)
