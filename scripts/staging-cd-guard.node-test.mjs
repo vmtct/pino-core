@@ -1660,3 +1660,26 @@ test("PAP-2273 MIG-0202 admission fails closed on byte drift, predecessor drift,
   assert.throws(() => run({...withoutExactName, "0202_renamed_person_demographics.sql": personDemographicsSql},
     personDemographicsLedger), /requires explicit migration admission/);
 });
+
+const staffMembershipName="0203_workforce_staff_center_memberships.sql";
+const staffMembershipSql=readFileSync(new URL("../migrations/"+staffMembershipName,import.meta.url),"utf8");
+const staffMembershipBefore={...personDemographicsBefore,[personDemographicsName]:personDemographicsSql};
+const staffMembershipLedger=Object.keys(staffMembershipBefore);
+test("PAP-1537 admits exact membership migration only after 0202",()=>{
+  assert.equal(createHash("sha256").update(staffMembershipSql).digest("hex"),"4e3e6271f01857b5fe4c8494766cd54ce95e30b323ea1e38a3231f47cf61c1a3");
+  const sources={...staffMembershipBefore,[staffMembershipName]:staffMembershipSql};
+  assert.deepEqual(run(sources,staffMembershipLedger).pending,[staffMembershipName]);
+  assert.equal(run(sources,[...staffMembershipLedger,staffMembershipName],"after").result,"PASS");
+  assert.throws(()=>run(sources,staffMembershipLedger,"after"),/not all migrations applied/);
+});
+test("PAP-1537 admission rejects byte drift, predecessor drift, wrong predecessor and renamed trigger SQL",()=>{
+  const sources={...staffMembershipBefore,[staffMembershipName]:staffMembershipSql};
+  const rejected=/requires exact PAP-1537 0203 Staff Center membership admission/;
+  assert.throws(()=>run({...sources,[staffMembershipName]:staffMembershipSql+"\n-- drift"},staffMembershipLedger),rejected);
+  assert.throws(()=>run({...sources,[staffMembershipName]:"CREATE TABLE fake(id TEXT);"},staffMembershipLedger),rejected);
+  assert.throws(()=>run({...sources,[personDemographicsName]:personDemographicsSql+"\n-- drift"},staffMembershipLedger),rejected);
+  const {[personDemographicsName]:_prior,...rest}=staffMembershipBefore;
+  const wrong={...rest,"0202_wrong.sql":personDemographicsSql};
+  assert.throws(()=>run({...wrong,[staffMembershipName]:staffMembershipSql},Object.keys(wrong)),rejected);
+  assert.throws(()=>run({...staffMembershipBefore,"0203_renamed.sql":staffMembershipSql},staffMembershipLedger),/requires explicit migration admission/);
+});
