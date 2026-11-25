@@ -1,11 +1,16 @@
 /** PAP-2287 PLT-LEAD: aggregate read boundary; scope comes from BO authorization. */
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
+import type { LeadMemberDeclaration } from "../domain/lead-household";
+import type { AcquisitionIntentKind, AcquisitionIntentStatus, AcquisitionSourceBrand, AcquisitionSourceSurface } from "../domain/acquisition";
 import { isCanonicalId } from "../../../platform/ids/canonical-id";
 
 export interface LeadReadScope { global: boolean; centerIds: readonly string[] }
-export interface LeadListInput { q?: string; status?: "ACTIVE" | "ARCHIVED"; limit?: number; cursor?: string }
-interface LeadRow {
+export interface LeadListInput { q?: string; status?: "ACTIVE" | "ARCHIVED"; program?: "AFTERSCHOOL" | "MYTIME"; path?: "ART" | "PIANO"; sort?: "UPDATED_DESC" | "CREATED_DESC"; limit?: number; cursor?: string }
+export interface LeadMemberRead extends LeadMemberDeclaration { id: string; status: "ACTIVE"; version: number }
+export interface LeadRelationshipRead { id: string; fromMemberId: string; toMemberId: string; relationLabel: string; status: "DECLARED" | "CONFIRMED"; version: number }
+export interface LeadIntentRead { id: string; kind: AcquisitionIntentKind; sourceBrand: AcquisitionSourceBrand; sourceSurface: AcquisitionSourceSurface; status: AcquisitionIntentStatus; createdAt: string; version: number }
+export interface LeadRow {
   id: string; phone: string; contactDisplayName: string | null; status: "ACTIVE" | "ARCHIVED";
   primaryContactMemberId: string | null; version: number; createdAt: string; updatedAt: string;
   createdBy: string | null; updatedBy: string | null; centerId: string | null;
@@ -33,26 +38,31 @@ const fields = `l.id,l.normalized_contact_value phone,l.contact_display_name con
  (SELECT CASE WHEN count(*)=count(${center}) AND count(DISTINCT ${center})=1 THEN min(${center}) ELSE NULL END FROM acquisition_intents i WHERE i.lead_id=l.id) centerId,
  (SELECT count(*) FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.status='ACTIVE') memberCount,
  (SELECT count(*) FROM acquisition_intents i WHERE i.lead_id=l.id) intentCount`;
-async function queryKey(scope: LeadReadScope, q: string, status: string | null): Promise<string> {
-  const data = new TextEncoder().encode(JSON.stringify([scope.global, [...new Set(scope.centerIds)].sort(), q, status]));
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), b => b.toString(16).padStart(2,"0")).join("");
+async function cursorTag(secret:string,context:unknown[],at:string,id:string):Promise<string>{
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const data=new TextEncoder().encode(JSON.stringify(["pino.lead.cursor.v1",context,at,id]));
+  return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,data)),b=>b.toString(16).padStart(2,"0")).join("");
 }
-function decodeCursor(raw: string, key: string): { at: string; id: string } {
-  if (raw.length > 512) invalid();
-  try {
-    const v = JSON.parse(atob(raw)) as { key?: unknown; at?: unknown; id?: unknown };
-    if (v.key !== key || typeof v.at !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(v.at) || typeof v.id !== "string" || !isCanonicalId(v.id)) invalid();
-    return { at: v.at, id: v.id };
-  } catch { return invalid(); }
+async function decodeCursor(raw:string,secret:string,context:unknown[]):Promise<{at:string;id:string}>{
+  if(raw.length>512)invalid();
+  try{const v=JSON.parse(atob(raw)) as {tag?:unknown;at?:unknown;id?:unknown};
+    if(typeof v.at!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(v.at)||typeof v.id!=="string"||!isCanonicalId(v.id)||typeof v.tag!=="string"||!/^([0-9a-f]{64})$/.test(v.tag))invalid();
+    const expected=await cursorTag(secret,context,v.at,v.id);let mismatch=0;for(let i=0;i<64;i++)mismatch|=expected.charCodeAt(i)^v.tag.charCodeAt(i);if(mismatch)invalid();return {at:v.at,id:v.id};
+  }catch{return invalid();}
 }
+async function encodeCursor(secret:string,context:unknown[],at:string,id:string):Promise<string>{return btoa(JSON.stringify({at,id,tag:await cursorTag(secret,context,at,id)}));}
 export class LeadHouseholdReadService {
-  constructor(private readonly db: D1Database) {}
+  constructor(private readonly db: D1Database, private readonly cursorSecret: string) {
+    if(new TextEncoder().encode(cursorSecret).length<32)throw new Error("Lead cursor key unavailable");
+  }
   async list(scope: LeadReadScope, input: LeadListInput = {}) {
     const limit = input.limit ?? 30;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (input.status !== undefined && !["ACTIVE","ARCHIVED"].includes(input.status)) || (input.q !== undefined && typeof input.q !== "string")) invalid();
     const q = input.q?.trim() ?? "";
     if (q.length > 160) invalid();
-    const key = await queryKey(scope,q,input.status ?? null);
+    if((input.program!==undefined&&!["AFTERSCHOOL","MYTIME"].includes(input.program))||(input.path!==undefined&&!["ART","PIANO"].includes(input.path))||(input.sort!==undefined&&!["UPDATED_DESC","CREATED_DESC"].includes(input.sort)))invalid();
+    const sort=input.sort??"UPDATED_DESC";const column=sort==="CREATED_DESC"?"l.created_at":"l.updated_at";
+    const context=["list",scope.global,[...new Set(scope.centerIds)].sort(),q,input.status??null,input.program??null,input.path??null,sort];
     const access = leadAggregateScopeSql(scope);
     const where = [access.sql]; const args: unknown[] = [...access.args];
     if (input.status) { where.push("l.status=?"); args.push(input.status); }
@@ -61,16 +71,17 @@ export class LeadHouseholdReadService {
       where.push("(l.normalized_contact_value LIKE ? ESCAPE '!' OR l.contact_display_name LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.status='ACTIVE' AND m.display_name LIKE ? ESCAPE '!'))");
       args.push(pattern,pattern,pattern);
     }
+    if(input.program||input.path){const filters=["m.lead_id=l.id","m.status='ACTIVE'"];if(input.program){filters.push("m.interest_program=?");args.push(input.program);}if(input.path){filters.push("m.interest_path=?");args.push(input.path);}where.push("EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE "+filters.join(" AND ")+")");}
     if (input.cursor !== undefined) {
       if (typeof input.cursor !== "string") invalid();
-      const cursor = decodeCursor(input.cursor,key);
-      where.push("(l.updated_at<? OR (l.updated_at=? AND l.id<?))"); args.push(cursor.at,cursor.at,cursor.id);
+      const cursor = await decodeCursor(input.cursor,this.cursorSecret,context);
+      where.push("("+column+"<? OR ("+column+"=? AND l.id<?))"); args.push(cursor.at,cursor.at,cursor.id);
     }
-    const rows = (await this.db.prepare(`SELECT ${fields} FROM acquisition_leads l WHERE ${where.join(" AND ")} ORDER BY l.updated_at DESC,l.id DESC LIMIT ?`).bind(...args,limit+1).all<LeadRow>()).results;
+    const rows = (await this.db.prepare(`SELECT ${fields} FROM acquisition_leads l WHERE ${where.join(" AND ")} ORDER BY ${column} DESC,l.id DESC LIMIT ?`).bind(...args,limit+1).all<LeadRow>()).results;
     const hasMore = rows.length > limit;
     const items = rows.slice(0,limit);
     const last = items.at(-1);
-    return { items, hasMore, nextCursor: hasMore && last ? btoa(JSON.stringify({ key, at:last.updatedAt,id:last.id })) : null };
+    return { items, hasMore, nextCursor: hasMore && last ? await encodeCursor(this.cursorSecret,context,sort==="CREATED_DESC"?last.createdAt:last.updatedAt,last.id) : null };
   }
   async get(scope: LeadReadScope, id: string) {
     if (!isCanonicalId(id)) invalid();
@@ -82,6 +93,29 @@ export class LeadHouseholdReadService {
       FROM acquisition_leads l WHERE l.id=? AND ${access.sql}`).bind(id,...access.args).first<DetailRow>();
     if (!row) return missing();
     const { membersJson, relationshipsJson, intentsJson, ...lead } = row;
-    return { ...lead, members: JSON.parse(membersJson) as unknown[], relationships: JSON.parse(relationshipsJson) as unknown[], intents: JSON.parse(intentsJson) as unknown[], intentHistoryHasMore: lead.intentCount > 50 };
+    return { ...lead, members: JSON.parse(membersJson) as LeadMemberRead[], relationships: JSON.parse(relationshipsJson) as LeadRelationshipRead[], intents: JSON.parse(intentsJson) as LeadIntentRead[], intentHistoryHasMore: lead.intentCount > 50 };
   }
+  async history(scope: LeadReadScope, id: string, input: {limit?: number; cursor?: string} = {}) {
+    if (!isCanonicalId(id)) invalid();
+    const limit=input.limit??50;
+    if (!Number.isSafeInteger(limit)||limit<1||limit>100) invalid();
+    const context=["history",scope.global,[...new Set(scope.centerIds)].sort(),id];
+    const access=leadAggregateScopeSql(scope);
+    const args:unknown[]=[];
+    let predicate="";
+    if(input.cursor!==undefined){
+      if(typeof input.cursor!=="string")invalid();
+      const c=await decodeCursor(input.cursor,this.cursorSecret,context);
+      predicate=" AND (created_at<? OR (created_at=? AND id<?))";
+      args.push(c.at,c.at,c.id);
+    }
+    const row=await this.db.prepare(`SELECT (SELECT json_group_array(json_object('id',i.id,'kind',i.intent_kind,'sourceBrand',i.source_brand,'sourceSurface',i.source_surface,'status',i.status,'createdAt',i.created_at,'version',i.version)) FROM (SELECT * FROM acquisition_intents WHERE lead_id=l.id${predicate} ORDER BY created_at DESC,id DESC LIMIT ?) i) itemsJson FROM acquisition_leads l WHERE l.id=? AND ${access.sql}`).bind(...args,limit+1,id,...access.args).first<{itemsJson:string}>();
+    if(!row)return missing();
+    const rows=JSON.parse(row.itemsJson) as LeadIntentRead[];
+    const hasMore=rows.length>limit;
+    const items=rows.slice(0,limit);
+    const last=items.at(-1);
+    return {items,hasMore,nextCursor:hasMore&&last?await encodeCursor(this.cursorSecret,context,last.createdAt,last.id):null};
+  }
+
 }

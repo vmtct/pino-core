@@ -4,7 +4,7 @@ import draft from "./fixtures/pap2287/lead-household-MIG-TBD.sql?raw";
 import { LeadHouseholdReadService } from "../src/modules/acquisition/application/lead-household-read-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 const db=env.DB;
-const service=new LeadHouseholdReadService(db);
+const service=new LeadHouseholdReadService(db,"synthetic-cursor-test-key-not-for-deployment");
 const A=createCanonicalId<"center">(), B=createCanonicalId<"center">();
 const global={global:true,centerIds:[]}, scoped={global:false,centerIds:[A,B]};
 const at="2026-11-25T00:00:00.000Z";
@@ -18,7 +18,7 @@ beforeAll(async()=>{
   for(const [lead,centers] of [[one,[A,A]],[two,[B]],[mixed,[A,B]],[unassigned,[A,null]]] as const){
     for(const c of centers) await db.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,provenance_json,status,created_at,updated_at,version) VALUES(?,?,'PINO_HOUSE','STAFF','GENERAL_INQUIRY',?,'SUBMITTED',?,?,1)").bind(createCanonicalId(),lead,JSON.stringify(c?{centerId:c}:{}),at,at).run();
   }
-  await db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,created_at,updated_at) VALUES(?,?,?,?,?,?)").bind(createCanonicalId(),one,"Unique member",'["STUDENT"]',at,at).run();
+  await db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,created_at,updated_at,interest_program,interest_path) VALUES(?,?,?,?,?,?,'MYTIME','PIANO')").bind(createCanonicalId(),one,"Unique member",'["STUDENT"]',at,at).run();
 });
 describe("PAP-2287 aggregate read isolation",()=>{
   it("single center only even with multiple Center grants",async()=>{
@@ -44,4 +44,26 @@ describe("PAP-2287 aggregate read isolation",()=>{
     expect((await service.list({global:false,centerIds:[A]})).items.map(i=>i.id)).toEqual([one]);
     await expect(service.get({global:false,centerIds:[A]},two)).rejects.toMatchObject({httpStatus:404});
   });
+  it("filters declared interests and rejects tampered or wrong-sort cursor",async()=>{
+    expect((await service.list(scoped,{program:"MYTIME",path:"PIANO",sort:"CREATED_DESC"})).items.map(x=>x.id)).toEqual([one]);
+    expect((await service.list(scoped,{program:"AFTERSCHOOL"})).items).toEqual([]);
+    const page=await service.list(scoped,{limit:1});const token=JSON.parse(atob(page.nextCursor!)) as {id:string;at:string;tag:string};token.id=empty;
+    await expect(service.list(scoped,{cursor:btoa(JSON.stringify(token))})).rejects.toMatchObject({httpStatus:400});
+    await expect(service.list(scoped,{sort:"CREATED_DESC",cursor:page.nextCursor!})).rejects.toMatchObject({httpStatus:400});
+  });
+  it("pages actual history under the same aggregate scope and rejects cross-context cursors",async()=>{
+    const first=await service.history(scoped,one,{limit:1});
+    expect(first.hasMore).toBe(true);
+    const next=await service.history(scoped,one,{cursor:first.nextCursor!,limit:1});
+    expect(next.items).toHaveLength(1);
+    expect(next.items[0]?.id).not.toBe(first.items[0]?.id);
+    expect(next.hasMore).toBe(false);
+    await expect(service.history(scoped,mixed)).rejects.toMatchObject({httpStatus:404});
+    await expect(service.history(scoped,two,{cursor:first.nextCursor!})).rejects.toMatchObject({httpStatus:400});
+    await expect(service.history({global:false,centerIds:[A]},one,{cursor:first.nextCursor!})).rejects.toMatchObject({httpStatus:400});
+    expect((await service.history(global,empty)).items).toEqual([]);
+    const list=await service.list(scoped,{limit:1});
+    await expect(service.history(scoped,one,{cursor:list.nextCursor!})).rejects.toMatchObject({httpStatus:400});
+  });
+
 });
