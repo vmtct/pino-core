@@ -12,12 +12,13 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 export const POST_ACTIONS = { VIEW: "piner.post.view", CREATE: "piner.post.create", EDIT: "piner.post.edit" } as const;
 export type PostProgramKey = "AFTERSCHOOL" | "MYTIME";
 type Action = keyof typeof POST_ACTIONS;
-type WriteAction = Exclude<Action, "VIEW">;
+type WriteAction = Exclude<Action, "VIEW"> | "SUBMIT";
+export type PostStatus = "DRAFT" | "PENDING_APPROVAL";
 type Access = Pick<AccessService, "validatePrincipal" | "authorizeSurface" | "authorize" | "getAuthorizedBoFeatureCenterScope" | "getAuthorizedCenterScope" | "hasFounderCenterAuthority">;
 type Row = {
  media_count:number; id:string; student_id:string|null; subject_person_id:string|null; program_key:PostProgramKey;
  center_id:string; student_name:string|null; person_name:string|null; person_roles:string|null; person_birth_date:string|null;
- person_mobile_last4:string|null; center_name:string; caption:string; status:"DRAFT"; publisher:"PINO Afterschool"|"MyTime by PINO";
+ person_mobile_last4:string|null; center_name:string; caption:string; status:PostStatus; publisher:"PINO Afterschool"|"MyTime by PINO";
  version:number; created_at:string; updated_at:string; created_by_user_id:string; updated_by_user_id:string;
 };
 type Receipt = { fingerprint:string; post_id:string; committed_version:number };
@@ -27,7 +28,7 @@ export type PersonOption = { personId:string; displayName:string|null; ageYears:
 export type DraftPost = {
  mediaCount:number; id:string; studentId:string|null; studentName:string|null; personId:string|null; personName:string|null;
  personAgeYears:number|null; personPhoneLast4:string|null; actorLabels:string[]; programKey:PostProgramKey;
- centerId:string; centerName:string; caption:string; status:"DRAFT"; publisher:"PINO Afterschool"|"MyTime by PINO";
+ centerId:string; centerName:string; caption:string; status:PostStatus; publisher:"PINO Afterschool"|"MyTime by PINO";
  version:number; createdAt:string; updatedAt:string; createdBy:string|null; updatedBy:string|null;
 };
 export type DraftWriteResult = { post:DraftPost; committedVersion:number; replayed:boolean };
@@ -118,8 +119,9 @@ const ACTIVE_POST =
  "((p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_identity_view g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id)))" +
  " OR (p.program_key='AFTERSCHOOL' AND EXISTS(SELECT 1 FROM student_profile_identity_view s JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=p.center_id WHERE s.id=p.student_id AND s.status='ACTIVE')))";
 
+export interface PostSubmitAuthority {authorizeSubmit(ctx:RequestContext,principal:AccessPrincipal,scope:{centerId:string;postId:string}):Promise<void>;}
 export class PostDraftService {
- constructor(private readonly db:D1Database,private readonly access:Access,private readonly clock=()=>new Date(),private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>())){}
+ constructor(private readonly db:D1Database,private readonly access:Access,private readonly clock=()=>new Date(),private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>()),private readonly submitAuthority?:PostSubmitAuthority){}
 
  private async auth(ctx:RequestContext,principal:AccessPrincipal,action:Action,center:string){
   if(ctx.actor?.actorType!=="user"||ctx.actor.actorId!==principal.userId||ctx.actor.subject!==principal.externalSubject||ctx.actor.support||principal.externalProvider==="support")denied();
@@ -135,6 +137,11 @@ export class PostDraftService {
   await check(POST_ACTIONS.VIEW);
   if(action!=="VIEW")await check(POST_ACTIONS[action]);
   if(!await this.db.prepare("SELECT 1 FROM centers WHERE id=? AND status='active'").bind(centerId).first())absent();
+ }
+ private async authorizeSubmit(ctx:RequestContext,principal:AccessPrincipal,center:string,post:string){
+  await this.auth(ctx,principal,"VIEW",center);
+  if(!this.submitAuthority)denied();
+  await this.submitAuthority.authorizeSubmit(ctx,principal,{centerId:center,postId:post});
  }
  private async project(ctx:RequestContext,principal:AccessPrincipal,center:string,rows:readonly Row[],action:Action="VIEW"){
   const names=await this.actorNames([...new Set(rows.flatMap(r=>[r.created_by_user_id,r.updated_by_user_id]))]);
@@ -186,7 +193,7 @@ export class PostDraftService {
  async authorizeAttachment(ctx:RequestContext,principal:AccessPrincipal,center:string,post:string,write:boolean){
   id(post);const action=write?"EDIT":"VIEW";await this.auth(ctx,principal,action,center);await this.required(center,post);
   await this.auth(ctx,principal,action,center);const row=await this.required(center,post);
-  return {studentId:row.student_id,personId:row.subject_person_id,programKey:row.program_key,version:row.version};
+  return {studentId:row.student_id,personId:row.subject_person_id,programKey:row.program_key,version:row.version,status:row.status};
  }
  private async receipt(principal:AccessPrincipal,center:string,action:WriteAction,keyHash:string){
   return this.db.prepare("SELECT fingerprint,post_id,committed_version FROM piner_post_draft_receipts WHERE actor_id=? AND center_id=? AND action=? AND key_hash=?")
@@ -195,8 +202,12 @@ export class PostDraftService {
  private async replay(ctx:RequestContext,principal:AccessPrincipal,center:string,action:WriteAction,keyHash:string,fingerprint:string):Promise<DraftWriteResult|null>{
   const prior=await this.receipt(principal,center,action,keyHash);
   if(!prior)return null;if(prior.fingerprint!==fingerprint)conflict();
-  await this.auth(ctx,principal,action,center);
-  return {post:(await this.project(ctx,principal,center,[await this.required(center,prior.post_id)],action))[0]!,committedVersion:prior.committed_version,replayed:true};
+  const permission=action==="SUBMIT"?"VIEW":action;
+  if(action==="SUBMIT")await this.authorizeSubmit(ctx,principal,center,prior.post_id);
+  else await this.auth(ctx,principal,permission,center);
+  const post=(await this.project(ctx,principal,center,[await this.required(center,prior.post_id)],permission))[0]!;
+  if(action==="SUBMIT")await this.authorizeSubmit(ctx,principal,center,prior.post_id);
+  return {post,committedVersion:prior.committed_version,replayed:true};
  }
  private writeAudit(event:AuditEvent,center:string,post:string){
   return this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM piner_post_drafts WHERE id=? AND center_id=? AND last_audit_event_id=?)")
@@ -262,13 +273,13 @@ export class PostDraftService {
   const keyHash=await hash(key(input.idempotencyKey)),fingerprint=await hash(JSON.stringify([post,version,text]));
   await this.auth(ctx,principal,"EDIT",center);
   const old=await this.replay(ctx,principal,center,"EDIT",keyHash,fingerprint);if(old)return old;
-  const current=await this.required(center,post);if(current.version!==version)conflict();
+  const current=await this.required(center,post);if(current.status!=="DRAFT"||current.version!==version)conflict();
   const now=this.clock().toISOString(),event=createAuditEvent(ctx,"piner.post.caption_updated","piner_post_draft",parseCanonicalId(post),{centerId:center,personId:current.subject_person_id,studentId:current.student_id,programKey:current.program_key,fromVersion:version,toVersion:version+1},undefined,now);
   await this.auth(ctx,principal,"EDIT",center);
   const scope=ACTIVE_POST.replaceAll("piner_post_drafts.","p.");
   try{
    await new D1AtomicWriter(this.db).commit([
-    this.db.prepare("UPDATE piner_post_drafts AS p SET caption=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE p.id=? AND p.center_id=? AND p.student_id IS ? AND p.subject_person_id IS ? AND p.program_key=? AND p.version=? AND "+scope)
+    this.db.prepare("UPDATE piner_post_drafts AS p SET caption=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE p.id=? AND p.center_id=? AND p.student_id IS ? AND p.subject_person_id IS ? AND p.program_key=? AND p.status='DRAFT' AND p.version=? AND "+scope)
      .bind(text,now,principal.userId,event.id,post,center,current.student_id,current.subject_person_id,current.program_key,version),
     this.writeAudit(event,center,post),
     this.writeReceipt(principal,center,"EDIT",keyHash,fingerprint,post,version+1,event.id)
@@ -276,6 +287,37 @@ export class PostDraftService {
   }catch(e){const raced=await this.replay(ctx,principal,center,"EDIT",keyHash,fingerprint);if(raced)return raced;throw e;}
   const committed=await this.replay(ctx,principal,center,"EDIT",keyHash,fingerprint);
   if(!committed){await this.required(center,post);conflict();}
+  return {...committed,replayed:false};
+ }
+
+ /** PAP-2380: unmounted until migration and transport admission. Order is an exact READY permutation. */
+ async submit(ctx:RequestContext,principal:AccessPrincipal,input:{centerId:string;postId:string;expectedVersion:number;attachmentIds:unknown;idempotencyKey:string}):Promise<DraftWriteResult>{
+  const center=id(input.centerId),post=id(input.postId),version=input.expectedVersion;
+  if(!Number.isSafeInteger(version)||version<1||version>=Number.MAX_SAFE_INTEGER)invalid("Expected version required");
+  const ids=input.attachmentIds;
+  if(!Array.isArray(ids)||ids.length<1||ids.length>5)invalid("One to five ordered attachments required");
+  const order=ids.map((v:unknown)=>{if(typeof v!=="string")invalid("Invalid attachment identifier");return id(v);});
+  if(new Set(order).size!==order.length)invalid("Duplicate attachment identifier");
+  const orderJson=JSON.stringify(order),keyHash=await hash(key(input.idempotencyKey)),fingerprint=await hash(JSON.stringify([post,version,order]));
+  await this.authorizeSubmit(ctx,principal,center,post);
+  const prior=await this.replay(ctx,principal,center,"SUBMIT",keyHash,fingerprint);if(prior)return prior;
+  const row=await this.required(center,post);
+  if(row.status!=="DRAFT"||row.version!==version||!row.caption.trim()||!row.subject_person_id)conflict();
+  const now=this.clock().toISOString(),event=createAuditEvent(ctx,"piner.post.submitted","piner_post_draft",parseCanonicalId(post),{centerId:center,personId:row.subject_person_id,programKey:row.program_key,fromVersion:version,toVersion:version+1,attachmentIds:order},undefined,now);
+  await this.authorizeSubmit(ctx,principal,center,post);
+  try{
+   await new D1AtomicWriter(this.db).commit([
+    this.db.prepare("UPDATE piner_post_drafts AS p SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE p.id=? AND p.center_id=? AND p.status='DRAFT' AND p.version=? AND p.subject_person_id=? AND p.program_key=? AND "+ACTIVE_POST).bind(orderJson,now,principal.userId,event.id,post,center,version,row.subject_person_id,row.program_key),
+    this.writeAudit(event,center,post),
+    this.writeReceipt(principal,center,"SUBMIT",keyHash,fingerprint,post,version+1,event.id)
+   ]);
+  }catch(e){
+   const raced=await this.replay(ctx,principal,center,"SUBMIT",keyHash,fingerprint);if(raced)return raced;
+   if(String(e).includes("PINER_POST_SUBMISSION_"))conflict();
+   throw e;
+  }
+  const committed=await this.replay(ctx,principal,center,"SUBMIT",keyHash,fingerprint);
+  if(!committed)conflict();
   return {...committed,replayed:false};
  }
 }
