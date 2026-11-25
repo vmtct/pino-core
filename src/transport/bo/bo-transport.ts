@@ -16,6 +16,7 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { dispatchBoAccessAdminControlPlane } from "./access-admin-control-plane";
+import { dispatchNativeHoRoleLifecycle } from "./native-ho-role-lifecycle-transport";
 import { dispatchAcquisitionTransport } from "./acquisition-transport";
 import { dispatchAfterschoolPinIssueTransport } from "./afterschool-pin-issue-transport";
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
@@ -87,11 +88,12 @@ export async function executeBoAccessAsPrincipal(env: Env, request: BoAccessRequ
 }
 
 export async function executeBoAccessPasswordSession(env: Env, request: BoAccessRequest, token: string): Promise<BoAccessResponse> {
-  return executeBoWithPrincipal(env, request, async () => new StaffPasswordService(env.DB, env.STAFF_PASSWORD_PEPPER ?? "").resolve(token));
+  return executeBoWithPrincipal(env, request, async () => new StaffPasswordService(env.DB, env.STAFF_PASSWORD_PEPPER ?? "").resolve(token), true);
 }
 
 async function executeBoWithPrincipal(
   env: Env, request: BoAccessRequest, resolve: (access: AccessService) => Promise<AccessPrincipal>,
+  passwordSession = false,
 ): Promise<BoAccessResponse> {
   const context = createRequestContext(env.APP_ENV);
   try {
@@ -161,6 +163,8 @@ async function executeBoWithPrincipal(
     }
 
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const nativeHoRole = await dispatchNativeHoRoleLifecycle(actorContext, access, principal, request, passwordSession);
+    if (nativeHoRole) return { ...nativeHoRole, requestId: context.requestId };
     if(path==="access/support-sessions"&&request.method.toUpperCase()==="POST"){
       await access.authorizeSurfaceEntry(principal,"BO");
       const input=request.body&&typeof request.body==="object"&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
