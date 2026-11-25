@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canReadLeadAggregate, expectedLeadVersion, leadContactDeclaration, leadMemberDeclaration, leadRelationshipDeclaration } from "../src/modules/acquisition/domain/lead-household";
+import { eligibleRelationshipTarget, canReadLeadAggregate, expectedLeadVersion, leadContactDeclaration, leadMemberDeclaration, leadRelationshipDeclaration } from "../src/modules/acquisition/domain/lead-household";
 const at = new Date("2026-11-25T00:00:00Z");
 const seed = { displayName: "Candidate", intendedRoles: ["STUDENT"] };
 const id = (n: number) => "019abf00-1111-7000-8000-" + String(n).padStart(12, "0");
@@ -50,6 +50,15 @@ describe("PAP-2287 Lead household declarations", () => {
     expect(() => leadRelationshipDeclaration({ ...r, status: "CONFIRMED" }, id(1), members)).toThrow();
     for(const extra of [{reportedAge:18},{},{birthPrecision:"YEAR",birthYear:2008}]){const guest=leadMemberDeclaration({...seed,intendedRoles:["GUEST"],...extra},at);expect(()=>leadRelationshipDeclaration(r,id(1),[members[0]!,{...members[1]!,...guest}],at)).toThrow();}
     const minor=leadMemberDeclaration({...seed,intendedRoles:["GUEST"],reportedAge:8},at);expect(leadRelationshipDeclaration(r,id(1),[members[0]!,{...members[1]!,...minor}],at).status).toBe("DECLARED");
+  });
+  it("uses conservative calendar bounds for full and partial Guest DOB and observed age",()=>{
+    const guest=(extra:Record<string,unknown>)=>leadMemberDeclaration({...seed,intendedRoles:["GUEST"],...extra},at);
+    expect(eligibleRelationshipTarget(guest({birthPrecision:"FULL",birthYear:2008,birthMonth:11,birthDay:25}),at)).toBe(false);
+    expect(eligibleRelationshipTarget(guest({birthPrecision:"FULL",birthYear:2008,birthMonth:11,birthDay:26}),at)).toBe(true);
+    expect(eligibleRelationshipTarget(guest({birthPrecision:"MONTH",birthYear:2008,birthMonth:11}),at)).toBe(false);
+    expect(eligibleRelationshipTarget(guest({birthPrecision:"YEAR",birthYear:2009}),at)).toBe(true);
+    expect(eligibleRelationshipTarget(guest({reportedAge:17}),new Date("2026-11-26T00:00:00Z"))).toBe(false);
+    expect(eligibleRelationshipTarget(guest({birthPrecision:"FULL",birthYear:2012,birthMonth:2,birthDay:29}),new Date("2030-02-28T00:00:00Z"))).toBe(false);
   });
   it("fails closed for unassigned, mixed and unauthorized Center aggregates", () => {
     const scope = { global: false, centerIds: [id(1)] };

@@ -147,9 +147,9 @@ describe("PAP-2287 atomic relationship declarations",()=>{
     const relation=await service.addRelationship(context,scope,a.id,{...input(6,"minor"),relationship:a.relationship});expect(relation.version).toBe(7);
     await expect(service.updateMember(context,scope,a.id,a.to,{...input(7,"adult"),member:{displayName:"Guest fixture",intendedRoles:["GUEST"],reportedAge:18}})).rejects.toMatchObject({httpStatus:409});
     await expect(service.updateMember(context,scope,a.id,a.from,{...input(7,"remove-parent"),member})).rejects.toMatchObject({httpStatus:409});
-    await db.prepare("UPDATE acquisition_lead_members SET age_observed_at=? WHERE id=?").bind("2000-01-01T00:00:00.000Z",a.to).run();
-    await expect(service.confirmRelationship(context,scope,a.id,relation.relationshipId,input(7,"stale"))).rejects.toMatchObject({httpStatus:409});
-    expect((await service.retireRelationship(context,scope,a.id,relation.relationshipId,input(7,"retire-stale"))).version).toBe(8);
+    const future=new LeadHouseholdCommandService(db,"synthetic-command-test-key-not-for-deployment",()=>new Date("2050-01-01T00:00:00.000Z"));
+    await expect(future.confirmRelationship(context,scope,a.id,relation.relationshipId,input(7,"stale"))).rejects.toMatchObject({httpStatus:409});
+    expect((await future.retireRelationship(context,scope,a.id,relation.relationshipId,input(7,"retire-stale"))).version).toBe(8);
   });
   it("rolls back a failed declaration audit without changing aggregate version",async()=>{
     const a=await household();
