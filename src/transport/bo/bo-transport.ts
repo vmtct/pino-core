@@ -19,6 +19,7 @@ import { dispatchBoAccessAdminControlPlane } from "./access-admin-control-plane"
 import { dispatchNativeHoRoleLifecycle } from "./native-ho-role-lifecycle-transport";
 import { dispatchHoManualStaffCreate, createHoManualStaffCommand } from "./ho-manual-staff-create-transport";
 import { dispatchHoManualStaffReceipt, createHoManualStaffReceiptReader } from "./ho-manual-staff-receipt-transport";
+import { dispatchHoManualStaffDirectory, createHoManualStaffDirectoryReader } from "./ho-manual-staff-directory-transport";
 import { dispatchAcquisitionTransport } from "./acquisition-transport";
 import { dispatchAfterschoolPinIssueTransport } from "./afterschool-pin-issue-transport";
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
@@ -168,6 +169,10 @@ async function executeBoWithPrincipal(
     const nativeHoRole = await dispatchNativeHoRoleLifecycle(actorContext, access, principal, request, passwordSession);
     if (nativeHoRole) return { ...nativeHoRole, requestId: context.requestId };
     // PAP-2358: record-only admission; optional account policy must be explicitly configured before activation.
+    if (path === "ho/workforce/manual-staff/directory" || path.startsWith("ho/workforce/manual-staff/directory/")) {
+      const directory = await dispatchHoManualStaffDirectory(actorContext, access, principal, request, passwordSession, createHoManualStaffDirectoryReader(env.DB));
+      if (directory) return { ...directory, requestId: context.requestId };
+    }
     if (path === "ho/workforce/manual-staff/create/receipt") {
       const receipt = await dispatchHoManualStaffReceipt(actorContext, access, principal, request, passwordSession, createHoManualStaffReceiptReader(env.DB));
       if (receipt) return { ...receipt, requestId: context.requestId };

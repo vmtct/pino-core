@@ -43,6 +43,20 @@ it("PAP-2358 mounted record-only command requires real Founder session and never
   expect(await counts()).toEqual(before);
   const created=await call();
   expect(created).toMatchObject({status:201,body:{data:{centerId,accessState:"NOT_PROVISIONED"}}});
+  const directory={method:"GET",path:"ho/workforce/manual-staff/directory"};
+  const staffId=(created.body as {data:{staffMemberId:string}}).data.staffMemberId;
+  const detail={method:"GET",path:directory.path+"/"+staffId};
+  const listed=await call(directory);
+  expect(listed.status).toBe(200);
+  const rows=(listed.body as {data: {id:string;displayLabel:string;status:string}[]}).data;
+  expect(Array.isArray(rows)).toBe(true);
+  expect(rows.find(row=>row.id===staffId)).toMatchObject({id:staffId,displayLabel:body.name,status:"active"});
+  expect(await call(detail)).toMatchObject({status:200,body:{data:{id:staffId,email:body.email,loginEmail:null,centers:[{id:centerId,label:"Synthetic RPC Center"}]}}});
+  expect((await call(directory,ordinary.token)).status).toBe(403);
+  expect((await executeBoAccessAsPrincipal(staging,directory,founder.principal)).status).toBe(404);
+  expect((await executeBoAccessPasswordSession({...staging,APP_ENV:"production"},directory,founder.token)).status).toBe(404);
+  expect((await call({...directory,method:"POST"})).status).toBe(405);
+  expect((await call({...directory,path:directory.path+"/STAFF-MOCK-001"})).status).toBe(404);
   const after=await counts();
   expect(after).toMatchObject({staff:before!.staff!+1,persons:before!.persons!+1,memberships:before!.memberships!+1,receipts:before!.receipts!+1,users:before!.users,assignments:before!.assignments,credentials:before!.credentials});
   expect((await call()).body).toEqual(created.body);
@@ -53,4 +67,5 @@ it("PAP-2358 mounted record-only command requires real Founder session and never
   await auth.revoke(founder.token);
   expect((await call()).status).toBe(401);
   expect((await call(readRequest)).status).toBe(401);
+  expect((await call(directory)).status).toBe(401);
 },30000);
