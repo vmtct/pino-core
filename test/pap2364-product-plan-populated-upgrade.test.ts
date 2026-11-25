@@ -10,6 +10,7 @@ import {PathProgramService} from "../src/modules/catalog/application/path-progra
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {ProductPlanRelatedRead} from "../src/modules/billing/application/product-plan-related-read";
 import {ErrorCode} from "../src/platform/errors/error-codes";
+import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
@@ -58,7 +59,15 @@ it("preserves populated plan foreign keys and purchased economics while enabling
     productPlanId:plan.id,contractualStartsOn:"2026-10-01",createdByUserId:actorId,
     idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)};
   const sale=await billing.createSale(context(),input);
-  const tables=["subscriptions","bills","bill_items","service_unit_movements","bill_draft_items","audit_events","command_receipts"];
+  // An actual unissued Draft line must keep its commercial snapshot across the upgrade.
+  const draftSubscription=createCanonicalId<"subscription">(),draftAt=clock().toISOString();
+  await db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,center_id,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,?,1)")
+    .bind(draftSubscription,studentId,pathId,"2026-10-01","2026-10-01","2026-12-24",2,"qa-draft:"+draftSubscription,plan.id,12,1,centerId,draftAt,draftAt).run();
+  const drafts=new BillDraftService(db,clock);
+  const draft=await drafts.create(context(),{centerId,payerParentUserId:parentId,billDiscountMinor:10000,dueOn:"2026-10-01",note:"QA populated upgrade",actorUserId:actorId,idempotencyKeyHash:"1".repeat(64),requestFingerprint:"2".repeat(64)});
+  await drafts.addLine(context(),draft.id,centerId,{subscriptionId:draftSubscription,expectedVersion:draft.version,unitPriceMinor:plan.listPriceMinor,discountAmountMinor:100000,descriptionSnapshot:"Original 12-week contract",actorUserId:actorId,idempotencyKeyHash:"3".repeat(64),requestFingerprint:"4".repeat(64)});
+  const tables=["subscriptions","bills","bill_items","service_unit_movements","bill_drafts","bill_draft_items","audit_events","command_receipts"];
+  expect((await db.prepare("SELECT COUNT(*) AS n FROM bill_draft_items").first<{n:number}>())?.n).toBe(1);
   const snapshot=()=>Promise.all(tables.map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
   const before=await snapshot();
   await applyD1Migrations(db,[candidate]);
@@ -117,12 +126,12 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   expect(await snapshot()).toEqual(beforeInvalid);
   expect(await billing.getProductPlan(plan.id)).toEqual(next);
   const read=new ProductPlanRelatedRead(db);
-  const related=await read.subscriptions(plan.id,{after:null,limit:1});
-  expect(related?.items).toHaveLength(1);
+  const related=await read.subscriptions(plan.id,{after:null,limit:2});
+  expect(related?.items).toHaveLength(2);
   expect(related?.nextAfter).not.toBeNull();
   const second=await read.subscriptions(plan.id,{after:related?.nextAfter??null,limit:1});
   const items=[...(related?.items??[]),...(second?.items??[])];
-  expect(items.map(x=>x.id).sort()).toEqual([sale.subscriptionId,newSale.subscriptionId].sort());
+  expect(items.map(x=>x.id).sort()).toEqual([sale.subscriptionId,newSale.subscriptionId,draftSubscription].sort());
   expect(items.find(x=>x.id===sale.subscriptionId)).toMatchObject({centerId,studentProfileId:studentId,contractualEndsOn:"2026-12-24",updatedByUserId:null});
   expect(items.find(x=>x.id===newSale.subscriptionId)?.contractualEndsOn).toBe("2027-03-18");
   const unrelated=original.find(x=>x.id!==plan.id)!;
@@ -135,6 +144,21 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   expect(history?.nextAfter).not.toBeNull();
   expect((await read.history(plan.id,{after:history?.nextAfter??null,limit:1}))?.items).toHaveLength(1);
   expect(await snapshot()).toEqual(beforeInvalid);
+  // Another CAS writer wins after preflight but before the original atomic batch.
+  let pendingUpdate=true;
+  const racedDb={prepare:db.prepare.bind(db),batch:async(statements:D1PreparedStatement[])=>{
+    if(pendingUpdate){pendingUpdate=false;await billing.updateProductPlanCatalog(actorContext,plan.id,next.version,{displayName:"Concurrent winner"});}
+    return db.batch(statements);
+  }} as unknown as D1Database;
+  const racedCatalog=new BillingService(racedDb,clock);
+  await expect(racedCatalog.updateProductPlanCatalog(actorContext,plan.id,next.version,{displayName:"Stale loser"})).rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+  expect(await billing.getProductPlan(plan.id)).toMatchObject({displayName:"Concurrent winner",version:next.version+1});
+  const lastHistory=await read.history(plan.id,{after:null,limit:100});
+  expect(lastHistory?.items).toHaveLength(3);
+  expect(lastHistory?.items[0]).toMatchObject({next:{displayName:"Concurrent winner",version:next.version+1}});
+  expect(lastHistory?.items.some(x=>x.next?.displayName==="Stale loser")).toBe(false);
+  const final=await snapshot();
+  for(let i=0;i<tables.length;i++)if(tables[i]!=="audit_events")expect(final[i]).toEqual(beforeInvalid[i]);
   expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
 
