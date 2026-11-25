@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import draft from "./fixtures/pap2358/manual-staff-receipt-MIG-TBD.sql?raw";
 import { createRequestContext } from "../src/app/request-context";
 import { ManualStaffRecordService } from "../src/app/manual-staff-record-service";
+import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -111,5 +112,81 @@ describe("PAP-2358 actual local D1 record-only transaction", () => {
     const [one,two] = await Promise.all([service().execute(context(),founder,input,k),service().execute(context(),founder,input,k)]);
     expect(one).toEqual(two);
     expect(await counts()).toMatchObject({staff:before!.staff!+1,persons:before!.persons!+1,receipts:before!.receipts!+1});
+  });
+});
+
+describe("PAP-2358 optional account transaction with explicit synthetic role policy",()=>{
+  const pepper="synthetic-only-manual-staff-pepper-123456789";
+  const password="synthetic-only-password-123";
+  async function role(){
+    const roleId=createCanonicalId<"access_role">();
+    await db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,?,'custom','active',?,?)").bind(roleId,"synthetic-"+roleId,"Synthetic Staff Role",at,at).run();
+    await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='staff.schedule.view_self'").bind(roleId,at).run();
+    return {roleId,pepper};
+  }
+  it("creates one Center-scoped account and canonical password credential; exact replay creates nothing",async()=>{
+    const policy=await role(),svc=new ManualStaffRecordService(db,undefined,policy),input={...profile(),login:{password}},k=key();
+    const before=await counts(),result=await svc.execute(context(),founder,input,k);
+    expect(result.accessState).toBe("PROVISIONED");
+    const actual=await db.prepare(`SELECT u.staff_member_id,a.role_id,a.scope_type,a.scope_id,c.login_identifier,c.kdf
+      FROM access_users u JOIN access_role_assignments a ON a.user_id=u.id JOIN access_staff_password_credentials c ON c.user_id=u.id WHERE u.id=? AND a.id=?`).bind(result.accessUserId,result.assignmentId).first();
+    expect(actual).toMatchObject({staff_member_id:result.staffMemberId,role_id:policy.roleId,scope_type:"CENTER",scope_id:centerId,login_identifier:input.email,kdf:"PBKDF2_SHA256"});
+    const after=await counts();
+    expect(after).toMatchObject({staff:before!.staff!+1,persons:before!.persons!+1,users:before!.users!+1,assignments:before!.assignments!+1,credentials:before!.credentials!+1,receipts:before!.receipts!+1});
+    expect(await svc.execute(context(),founder,input,k)).toEqual(result);
+    await expect(svc.execute(context(),founder,{...input,login:{password:"different-synthetic-password"}},k)).rejects.toMatchObject({httpStatus:409});
+    await expect(svc.execute(context(),founder,{...input,login:null},k)).rejects.toMatchObject({httpStatus:409});
+    expect(await counts()).toEqual(after);
+    const audit=await db.prepare("SELECT payload_json FROM audit_events WHERE subject_id IN (?,?,?)").bind(result.staffMemberId,result.accessUserId,result.assignmentId).all();
+    expect(JSON.stringify(audit.results)).not.toContain(password);
+    const session=await new StaffPasswordService(db,pepper).login(context(),{loginIdentifier:input.email,password});
+    expect(session.principal.staffMemberId).toBe(result.staffMemberId);
+  });
+  it("fails closed without a mapped role and for a Founder or non-eligible role",async()=>{
+    const input={...profile(),login:{password}},before=await counts();
+    await expect(service().execute(context(),founder,input,key())).rejects.toMatchObject({httpStatus:403});
+    const founderRole=await db.prepare("SELECT id FROM access_roles WHERE role_key='founder'").first<{id:CanonicalId<"access_role">}>();
+    await expect(new ManualStaffRecordService(db,undefined,{roleId:founderRole!.id,pepper}).execute(context(),founder,input,key())).rejects.toMatchObject({httpStatus:403});
+    expect(await counts()).toEqual(before);
+  });
+  it("rolls back all rows on role drift during commit",async()=>{
+    const policy=await role(),before=await counts();
+    const svc=new ManualStaffRecordService(db,{commit:async statements=>{
+      await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(policy.roleId).run();
+      return db.batch(statements);
+    }},policy);
+    await expect(svc.execute(context(),founder,{...profile(),login:{password}},key())).rejects.toMatchObject({httpStatus:409});
+    expect(await counts()).toEqual(before);
+  });
+  it("rejects an email already bound to a canonical external identity",async()=>{
+    const policy=await role(),input={...profile(),login:{password}};
+    await db.prepare("INSERT INTO access_user_external_identities(id,user_id,provider,normalized_email,created_at) VALUES(?,?,'cloudflare_access',?,?)").bind(createCanonicalId(),founder.userId,input.email,at).run();
+    const before=await counts();
+    await expect(new ManualStaffRecordService(db,undefined,policy).execute(context(),founder,input,key())).rejects.toMatchObject({httpStatus:409});
+    expect(await counts()).toEqual(before);
+  });
+  it("rolls back the new aggregate when an external login email is claimed after preflight",async()=>{
+    const policy=await role(),input={...profile(),login:{password}},other=createCanonicalId<"access_user">();
+    await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(other,at,at).run();
+    const before=await counts(),externalId=createCanonicalId<"access_external_identity">();
+    const svc=new ManualStaffRecordService(db,{commit:async statements=>{
+      await db.prepare("INSERT INTO access_user_external_identities(id,user_id,provider,normalized_email,created_at) VALUES(?,?,'cloudflare_access',?,?)").bind(externalId,other,input.email,at).run();
+      return db.batch(statements);
+    }},policy);
+    await expect(svc.execute(context(),founder,input,key())).rejects.toMatchObject({httpStatus:409});
+    expect(await counts()).toEqual(before);
+    expect(await db.prepare("SELECT user_id FROM access_user_external_identities WHERE id=?").bind(externalId).first()).toEqual({user_id:other});
+  });
+  it("rolls back optional account, membership, receipt and audits on final failure",async()=>{
+    const policy=await role(),before=await counts();
+    const svc=new ManualStaffRecordService(db,{commit:statements=>db.batch([...statements,db.prepare("SELECT abs(-9223372036854775808)")])},policy);
+    await expect(svc.execute(context(),founder,{...profile(),login:{password}},key())).rejects.toMatchObject({httpStatus:409});
+    expect(await counts()).toEqual(before);
+  });
+  it("concurrent login replay creates one aggregate",async()=>{
+    const policy=await role(),svc=new ManualStaffRecordService(db,undefined,policy),input={...profile(),login:{password}},k=key(),before=await counts();
+    const [a,b]=await Promise.all([svc.execute(context(),founder,input,k),svc.execute(context(),founder,input,k)]);
+    expect(a).toEqual(b);
+    expect(await counts()).toMatchObject({staff:before!.staff!+1,users:before!.users!+1,credentials:before!.credentials!+1,receipts:before!.receipts!+1});
   });
 });
