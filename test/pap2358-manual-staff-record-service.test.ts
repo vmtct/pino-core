@@ -3,6 +3,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ManualStaffRecordService } from "../src/app/manual-staff-record-service";
+import { ManualStaffReceiptReadService } from "../src/app/manual-staff-receipt-read-service";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -186,4 +187,24 @@ describe("PAP-2358 optional account transaction with explicit synthetic role pol
     expect(a).toEqual(b);
     expect(await counts()).toMatchObject({staff:before!.staff!+1,users:before!.users!+1,credentials:before!.credentials!+1,receipts:before!.receipts!+1});
   });
+});
+
+it("PAP-2358 read-only historical receipt is exact actor/Center/key scoped, missing is not proof of failure",async()=>{
+  const reader=new ManualStaffReceiptReadService(db);
+  const input=profile(), k=key();
+  expect(await reader.read(founder,centerId,k)).toEqual({state:"NOT_OBSERVED"});
+  const receipt=await service().execute(context(),founder,input,k), after=await counts();
+  expect(await reader.read(founder,centerId,k)).toEqual({state:"COMMITTED",receipt});
+  expect(await reader.read(founder,centerId,key())).toEqual({state:"NOT_OBSERVED"});
+  const otherCenter=createCanonicalId<"center">();
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(otherCenter,otherCenter,"Synthetic Other Center",at,at).run();
+  expect(await reader.read(founder,otherCenter,k)).toEqual({state:"NOT_OBSERVED"});
+  await expect(reader.read({...founder,externalProvider:"support"},centerId,k)).rejects.toMatchObject({httpStatus:403});
+  const nonFounder=createCanonicalId<"access_user">();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(nonFounder,at,at).run();
+  await expect(reader.read({...founder,userId:nonFounder},centerId,k)).rejects.toMatchObject({httpStatus:403});
+  await expect(reader.read(founder,centerId,"")).rejects.toMatchObject({httpStatus:400});
+  const revoked=new ManualStaffReceiptReadService(db,{authorizeFounderHo:()=>Promise.resolve(),hasFounderCenterAuthority:()=>Promise.resolve(false)});
+  await expect(revoked.read(founder,centerId,k)).rejects.toMatchObject({httpStatus:403});
+  expect(await counts()).toMatchObject({...after,users:after!.users!+1});
 });

@@ -1,6 +1,7 @@
 // PAP-2358 · WFM-STAFF. Synthetic transport authority boundary.
 import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
+import { dispatchHoManualStaffReceipt } from "../src/transport/bo/ho-manual-staff-receipt-transport";
 import { dispatchHoManualStaffCreate } from "../src/transport/bo/ho-manual-staff-create-transport";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { parseCanonicalId } from "../src/platform/ids/canonical-id";
@@ -44,5 +45,27 @@ describe("PAP-2358 private HO Staff command admission",()=>{
   for(const [r,status] of [[{...request,method:"GET"},405],[{...request,resource:{centerId:body.centerId}},400],[{...request,idempotencyKey:" "},400],[{method:request.method,path:request.path,body:request.body},400]] as const)
    await expect(dispatchHoManualStaffCreate(ctx,x.access,founder,r,true,x.service)).rejects.toMatchObject({httpStatus:status});
   expect(x.service.execute).not.toHaveBeenCalled();
+ });
+});
+
+describe("PAP-2358 private readback admission",()=>{
+ const r={...request,path:"ho/workforce/manual-staff/create/receipt",body:{centerId:body.centerId}};
+ it("delegates only exact Center and key after BO and Founder checks",async()=>{
+  const x=fixture(),reader={read:vi.fn().mockResolvedValue({state:"COMMITTED",receipt:x.result})};
+  expect(await dispatchHoManualStaffReceipt(ctx,x.access,founder,r,true,reader)).toEqual({status:200,body:{data:{state:"COMMITTED",receipt:x.result}}});
+  expect(reader.read).toHaveBeenCalledWith(founder,body.centerId,r.idempotencyKey);
+  expect(x.access.authorizeFounderHo).toHaveBeenCalledWith(founder);
+  expect(await dispatchHoManualStaffReceipt(ctx,x.access,founder,request,true,reader)).toBeNull();
+ });
+ it("rejects wrong session, environment, method, extra body and resource before read",async()=>{
+  const x=fixture(),reader={read:vi.fn()};
+  await expect(dispatchHoManualStaffReceipt(ctx,x.access,founder,r,false,reader)).rejects.toMatchObject({httpStatus:404});
+  await expect(dispatchHoManualStaffReceipt(createRequestContext("production"),x.access,founder,r,true,reader)).rejects.toMatchObject({httpStatus:404});
+  await expect(dispatchHoManualStaffReceipt(ctx,x.access,founder,{...r,method:"GET"},true,reader)).rejects.toMatchObject({httpStatus:405});
+  await expect(dispatchHoManualStaffReceipt(ctx,x.access,founder,{...r,body:{...r.body,password:"synthetic"}},true,reader)).rejects.toMatchObject({httpStatus:400});
+  await expect(dispatchHoManualStaffReceipt(ctx,x.access,founder,{...r,resource:{centerId:body.centerId}},true,reader)).rejects.toMatchObject({httpStatus:400});
+  x.access.authorizeFounderHo.mockRejectedValueOnce(new Error("denied"));
+  await expect(dispatchHoManualStaffReceipt(ctx,x.access,founder,r,true,reader)).rejects.toThrow("denied");
+  expect(reader.read).not.toHaveBeenCalled();
  });
 });
