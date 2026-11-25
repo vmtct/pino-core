@@ -67,6 +67,12 @@ it("mounts exact catalog with real isolated Founder session, CAS, audit and BO s
   expect(await ho({method:"GET",path:path+"/subscriptions"})).toMatchObject({status:200,body:{data:{items:[],nextAfter:null}}});
   expect(await ho({method:"GET",path:path+"/history"})).toMatchObject({status:200,body:{data:{items:[{actorId:founder.principal.userId,previous:{cadence:2,termWeeks:12},next:{cadence:3,termWeeks:24,enabled:false}}]}}});
   expect(await ho({method:"PATCH",path,body:{expectedVersion:item.version+1,enabled:true}})).toMatchObject({status:200,body:{data:{enabled:true,displayName:"QA independent label",version:item.version+2}}});
+  const legacyFounder={...legacyPatch,body:{...legacyPatch.body,expectedVersion:item.version+2,listPriceMinor:4000000}};
+  expect(await executeBoAccessPasswordSession(e,legacyFounder,founder.token)).toMatchObject({status:200,body:{data:{id:item.id,version:item.version+3,displayName:"QA independent label",cadence:3,termWeeks:24,listPriceMinor:4000000,updatedByUserId:founder.principal.userId}}});
+  expect((await executeBoAccessPasswordSession(e,legacyFounder,founder.token)).status).toBe(409);
+  expect((await executeBoAccessPasswordSession(e,{...legacyFounder,body:{...legacyFounder.body,expectedVersion:item.version+3,cadence:1}},founder.token)).status).toBe(400);
+  const audit=await ho({method:"GET",path:path+"/history?limit=1"});
+  expect(audit).toMatchObject({status:200,body:{data:{items:[{actorId:founder.principal.userId,previous:{version:item.version+2,displayName:"QA independent label"},next:{version:item.version+3,listPriceMinor:4000000,cadence:3,termWeeks:24}}]}}});
   expect((await executeHoWorldPasswordSession({...e,APP_ENV:"production"},list,founder.token)).status).not.toBe(200);
   await auth.revoke(founder.token);
   expect((await ho(list)).status).toBe(401);

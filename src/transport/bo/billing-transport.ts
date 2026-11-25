@@ -64,12 +64,13 @@ export async function dispatchBillingTransport(
     // PAP-2364: transitional legacy Founder writer only; BO sale lookup stays read-only for all other roles.
     await access.authorizeFounderHo(principal);
     await access.authorize(principal,"billing.manage",{});
-    return ok(await service.updateProductPlan(context,id<"product_plan">(planMatch[1]!),{
+    if(context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Canonical Founder actor required",category:"forbidden",httpStatus:403});
+    if(Object.keys(body).length!==4||Object.keys(body).some(k=>!["listPriceMinor","enabled","badge","expectedVersion"].includes(k)))invalid("Invalid legacy Product Plan patch");
+    return ok(await service.updateProductPlanCatalog(context,id<"product_plan">(planMatch[1]!),integer(body.expectedVersion,1),{
       listPriceMinor:integer(body.listPriceMinor,0),
       enabled:boolean(body.enabled),
       badge:badge(body.badge),
-      expectedVersion:integer(body.expectedVersion,1),
-      actorUserId:principal.userId,
     }));
   }
 
