@@ -61,6 +61,8 @@ export async function dispatchBillingTransport(
 
   const planMatch=/^billing\/product-plans\/([0-9a-f-]{36})$/.exec(path);
   if(method==="PATCH"&&planMatch){
+    // PAP-2364: transitional legacy Founder writer only; BO sale lookup stays read-only for all other roles.
+    await access.authorizeFounderHo(principal);
     await access.authorize(principal,"billing.manage",{});
     return ok(await service.updateProductPlan(context,id<"product_plan">(planMatch[1]!),{
       listPriceMinor:integer(body.listPriceMinor,0),
