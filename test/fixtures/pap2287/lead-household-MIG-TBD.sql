@@ -65,3 +65,18 @@ CREATE TABLE acquisition_lead_relationship_intents (
 );
 CREATE INDEX idx_acquisition_lead_relationships_lead ON acquisition_lead_relationship_intents(lead_id,status);
 CREATE TRIGGER acquisition_lead_relationships_no_delete BEFORE DELETE ON acquisition_lead_relationship_intents BEGIN SELECT RAISE(ABORT,'ACQUISITION_LEAD_RELATION_DELETE_FORBIDDEN'); END;
+
+-- PAP-2376: repeatable household commands, isolated receipt scope, no PII payload.
+CREATE TABLE acquisition_lead_command_receipts (
+ id TEXT PRIMARY KEY NOT NULL,
+ lead_id TEXT NOT NULL REFERENCES acquisition_leads(id) ON DELETE RESTRICT,
+ actor_id TEXT NOT NULL,
+ operation TEXT NOT NULL,
+ key_hash TEXT NOT NULL CHECK(length(key_hash)=64),
+ fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
+ result_json TEXT NOT NULL CHECK(json_valid(result_json)),
+ completed_at TEXT NOT NULL,
+ UNIQUE(lead_id,actor_id,operation,key_hash)
+);
+CREATE TRIGGER acquisition_lead_command_receipts_no_update BEFORE UPDATE ON acquisition_lead_command_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_RECEIPT_IMMUTABLE'); END;
+CREATE TRIGGER acquisition_lead_command_receipts_no_delete BEFORE DELETE ON acquisition_lead_command_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_RECEIPT_IMMUTABLE'); END;
