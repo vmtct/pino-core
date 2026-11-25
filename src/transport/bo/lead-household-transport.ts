@@ -2,7 +2,7 @@
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
-import { LeadHouseholdCommandService } from "../../modules/acquisition/application/lead-household-command-service";
+import { LeadHouseholdCommandService, leadReceiptKeyHash } from "../../modules/acquisition/application/lead-household-command-service";
 import { LeadHouseholdReadService, type LeadListInput } from "../../modules/acquisition/application/lead-household-read-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -74,7 +74,7 @@ export async function dispatchLeadHouseholdTransport(env:Env,context:RequestCont
     const b=exact(request.body,["expectedVersion","reason"]),version=expectedLeadVersion(b.expectedVersion),reason=str(b.reason).trim(),key=str(request.idempotencyKey).trim();
     if(!reason||reason.length>240||!key||key.length>256)invalid();
     const read=await reader();const lead=await read.get(scope,id);
-    const idempotencyKeyHash=await derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"archive-key",JSON.stringify([principal.userId,id,key]));
+    const idempotencyKeyHash=await leadReceiptKeyHash(env.APP_ENV,principal.userId,"ARCHIVE:"+id,key);
     const requestFingerprint=await derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"archive-payload",JSON.stringify([principal.userId,id,version,reason]));
     const center=lead.centerId;
     if(!scope.global&&!center)missing();

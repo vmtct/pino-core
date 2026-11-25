@@ -21,6 +21,12 @@ function actorId(context:RequestContext):string {
   if(context.actor?.actorType!=="user"||context.actor.support||!isCanonicalId(context.actor.actorId)) throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Authenticated acquisition operator required",category:"forbidden",httpStatus:403});
   return context.actor.actorId;
 }
+// Stable identity for opaque client-generated idempotency keys; never hash business payload here.
+// A rotated payload HMAC cannot match old receipts, so retries fail closed rather than repeat writes.
+export async function leadReceiptKeyHash(environment:string,actor:string,operation:string,key:string):Promise<string>{
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(["pino.lead.receipt-key.v1",environment,actor,operation,key.trim()])));
+  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+}
 export class LeadHouseholdCommandService {
   constructor(private readonly db:D1Database,private readonly fingerprintSecret:string,private readonly clock:()=>Date=()=>new Date()) {
     if(new TextEncoder().encode(fingerprintSecret).length<32)throw new Error("Lead command key unavailable");
@@ -48,7 +54,7 @@ export class LeadHouseholdCommandService {
     if(!isCanonicalId(id)||typeof input.idempotencyKey!=="string"||!input.idempotencyKey.trim()||input.idempotencyKey.length>256)invalid();
     const version=expectedLeadVersion(input.expectedVersion);
     const contact=leadContactDeclaration(input.contact);
-    const key=await this.hmac(["key",input.idempotencyKey.trim()]);
+    const key=await leadReceiptKeyHash(context.environment,actor,"CONTACT_UPDATE",input.idempotencyKey);
     const fingerprint=await this.hmac(["contact",id,version,contact]);
     const prior=await this.receipt(scope,id,actor,key,fingerprint);
     if(prior)return prior;
@@ -79,7 +85,7 @@ export class LeadHouseholdCommandService {
     const actor=actorId(context);
     if(!isCanonicalId(id)||typeof input.idempotencyKey!=="string"||!input.idempotencyKey.trim()||input.idempotencyKey.length>256)invalid();
     const version=expectedLeadVersion(input.expectedVersion);
-    const key=await this.hmac(["key",input.idempotencyKey.trim()]);
+    const key=await leadReceiptKeyHash(context.environment,actor,operation,input.idempotencyKey);
     const fingerprint=await this.hmac([operation,id,version,payload]);
     const prior=await this.receipt<ContactResult&T>(scope,id,actor,key,fingerprint,operation);
     if(prior)return prior;
@@ -173,7 +179,7 @@ export class LeadHouseholdCommandService {
     const members=(input.members??[]).map(m=>leadMemberDeclaration(m,now));
     const primary=input.primaryMemberIndex??null;
     if(primary!==null&&(!Number.isSafeInteger(primary)||primary<0||primary>=members.length))invalid();
-    const key=await this.hmac(["create-key",input.idempotencyKey.trim()]);
+    const key=await leadReceiptKeyHash(context.environment,actor,"CREATE",input.idempotencyKey);
     const fingerprint=await this.hmac(["create",contact,members.map(m=>({...m,ageObservedAt:null})),primary]);
     const access=leadAggregateScopeSql(scope);
     const replay=async():Promise<CreateResult|null>=>{

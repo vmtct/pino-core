@@ -209,3 +209,26 @@ describe("PAP-2287 primary and multi-interest consistency",()=>{
     expect(await db.prepare("SELECT interest_kinds_json FROM acquisition_lead_members WHERE id=?").bind(m).first<string>("interest_kinds_json")).toBe(JSON.stringify(base.interestKinds));
   });
 });
+
+
+describe("PAP-2287 secret rotation safety",()=>{
+  const rotated=new LeadHouseholdCommandService(db,"synthetic-rotated-secret-not-for-deployment");
+  it("does not turn an old create key into a new Lead after rotation",async()=>{
+    const first={idempotencyKey:crypto.randomUUID(),contact:{phone:"0900999781"}};
+    const original=await service.createOrReuse(context,global,first);
+    await expect(rotated.createOrReuse(context,global,first)).rejects.toMatchObject({httpStatus:409});
+    await expect(rotated.createOrReuse(context,global,{...first,contact:{phone:"0900999782"}})).rejects.toMatchObject({httpStatus:409});
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_leads WHERE normalized_contact_value=?").bind("0900999782").first<number>("n")).toBe(0);
+    expect((await rotated.createOrReuse(context,global,{idempotencyKey:crypto.randomUUID(),contact:{phone:"0900999783"}})).leadId).not.toBe(original.leadId);
+  });
+  it("rejects old member and contact keys even with updated aggregate version",async()=>{
+    const a=await seed();const key=crypto.randomUUID();const member={displayName:"Synthetic candidate",intendedRoles:["STUDENT"]};
+    await service.addMember(context,global,a.id,{expectedVersion:1,idempotencyKey:key,member});
+    await expect(rotated.addMember(context,global,a.id,{expectedVersion:2,idempotencyKey:key,member})).rejects.toMatchObject({httpStatus:409});
+    const k=crypto.randomUUID();await service.updateContact(context,global,a.id,command(a.phone,2,k));
+    await expect(rotated.updateContact(context,global,a.id,command(a.phone,3,k))).rejects.toMatchObject({httpStatus:409});
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_lead_members WHERE lead_id=?").bind(a.id).first<number>("n")).toBe(1);
+    expect(await db.prepare("SELECT version FROM acquisition_leads WHERE id=?").bind(a.id).first<number>("version")).toBe(3);
+    expect((await rotated.updateContact(context,global,a.id,command(a.phone,3,crypto.randomUUID()))).version).toBe(4);
+  });
+});

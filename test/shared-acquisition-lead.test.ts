@@ -507,6 +507,8 @@ describe("PAP-2287 private BO household dispatcher",()=>{
     const archiveKey="household-archive-"+crypto.randomUUID();const archiveBody={expectedVersion:2,reason:"Synthetic dormant"};
     const archived=await bo("POST","acquisition/households/"+id+"/archive",archiveBody,archiveKey);expect(archived.status).toBe(200);expect(data(archived)).toMatchObject({status:"ARCHIVED",version:3});
     expect(await bo("POST","acquisition/households/"+id+"/archive",archiveBody,archiveKey)).toMatchObject({status:200,body:archived.body});
+    const rotatedArchive=await executeBoAccessAsPrincipal({...env,STAFF_PASSWORD_PEPPER:"synthetic-rotated-household-key-for-tests"},{method:"POST",path:"acquisition/households/"+id+"/archive",body:archiveBody,idempotencyKey:archiveKey},founderIdentity);
+    expect(rotatedArchive.status).toBe(409);
   });
   it("real scoped Manager sees only single Center, cannot create unassigned or access foreign/mixed",async()=>{
     const manager=await centerManager(centerA);
