@@ -60,6 +60,18 @@ export class PostDiaryReadbackService{
   if(photos.some(v=>v.diaryId!==diaryId||!isCanonicalId(v.id)))fail(409);
   return {postId:parent.id,centerId:parent.center_id,version:parent.version,diaryId,claimState:source.claim_state,photos:photos.map(v=>({id:v.id,diaryId:v.diaryId,mimeType:v.mimeType,byteSize:v.byteSize,confirmedAt:v.confirmedAt}))};
  }
+ async photo(ctx:RequestContext,p:AccessPrincipal,s:Scope,diaryId:string,evidenceId:string,reader:Pick<PathDiaryPrivateEvidenceReader,"read">){
+  const parent=await this.parent(ctx,p,s);
+  if(!isCanonicalId(diaryId)||!isCanonicalId(evidenceId))fail(400);
+  const source=await this.db.prepare(this.discoveryQuery+" AND d.id=?").bind(parent.id,parent.center_id,parent.student_id,diaryId).first<DiscoverySource>();
+  if(!source)fail(404);
+  await this.authorizeSource(ctx,p,source);
+  const photo=await reader.read(ctx,diaryId,parent.center_id,evidenceId);
+  await this.freshSource(ctx,p,parent,source);
+  if(JSON.stringify(await this.parent(ctx,p,s))!==JSON.stringify(parent))fail(409);
+  if(photo.id!==evidenceId||photo.diaryId!==diaryId||!Number.isSafeInteger(photo.byteSize)||photo.byteSize<1||photo.byteSize>2*1024*1024||photo.base64.length!==4*Math.ceil(photo.byteSize/3))fail(409);
+  return {id:photo.id,diaryId:photo.diaryId,mimeType:photo.mimeType,byteSize:photo.byteSize,confirmedAt:photo.confirmedAt,base64:photo.base64};
+ }
  async read(ctx:RequestContext,p:AccessPrincipal,s:Scope){
   const parent=await this.parent(ctx,p,s);
   const active=(await this.db.prepare("SELECT d.id,d.center_id,d.student_id,d.teaching_context_key,d.path_key,d.running_class_id,d.registered_at FROM piner_post_diary_claims c JOIN learning_path_diaries d ON d.id=c.diary_id AND d.center_id=c.center_id AND d.student_id=c.student_id WHERE c.post_id=? AND c.state='ACTIVE' AND c.center_id=? AND c.student_id=? AND c.person_id=? ORDER BY d.id LIMIT 21").bind(parent.id,parent.center_id,parent.student_id,parent.subject_person_id).all<Source>()).results;
