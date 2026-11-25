@@ -25,6 +25,10 @@ it("PAP-2385 populated predecessor and fresh installation: canonical seed, prote
     assignments:(await db.prepare("SELECT * FROM access_role_assignments ORDER BY id").all()).results,
     users:(await db.prepare("SELECT * FROM access_users ORDER BY id").all()).results
   });
+  // Historical metadata is not authoritative. Simulate an older persisted snapshot
+  // while keeping the canonical identity and current source definition unchanged.
+  await db.prepare("UPDATE access_permissions SET surface_applicability='BOTH',allowed_scopes_json='[\"GLOBAL\"]',contextual_policy=NULL WHERE permission_key='staff.schedule.view_self'").run();
+  const historical=await db.prepare("SELECT * FROM access_permissions WHERE permission_key='staff.schedule.view_self'").first();
   const before=await snapshot();
   await applyD1Migrations(db,[e.STAFF_FOUNDATION_DRAFT]);
   expect(await snapshot()).toEqual(before);
@@ -32,6 +36,7 @@ it("PAP-2385 populated predecessor and fresh installation: canonical seed, prote
   expect(seeded.created).toBe(true);
   expect(await ensureStaffFoundationRole(db,ctx)).toEqual({roleId:seeded.roleId,created:false});
   expect(await snapshot()).toEqual(before);
+  expect(await db.prepare("SELECT * FROM access_permissions WHERE permission_key='staff.schedule.view_self'").first()).toEqual(historical);
   const id=seeded.roleId;
   await expect(db.prepare("UPDATE access_roles SET status='archived' WHERE id=?").bind(id).run()).rejects.toThrow("STAFF_FOUNDATION_IMMUTABLE");
   await expect(db.prepare("DELETE FROM access_roles WHERE id=?").bind(id).run()).rejects.toThrow("STAFF_FOUNDATION_IMMUTABLE");

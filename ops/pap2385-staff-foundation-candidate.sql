@@ -1,5 +1,6 @@
 -- PAP-2385 candidate only. Not a numbered migration or deployment artifact.
 -- Reject legacy collisions; never silently promote a custom role.
+-- Canonical source registry owns permission semantics; D1 enforces exact persisted identities.
 CREATE TABLE pap2385_staff_collision_guard (valid INTEGER NOT NULL CHECK(valid=1));
 INSERT INTO pap2385_staff_collision_guard
 SELECT 0 FROM access_roles WHERE lower(trim(role_key))='staff';
@@ -32,8 +33,7 @@ BEFORE INSERT ON access_role_permissions
 WHEN EXISTS(SELECT 1 FROM access_roles WHERE id=NEW.role_id AND role_key='staff')
  AND (NOT EXISTS(SELECT 1 FROM access_permissions WHERE id=NEW.permission_id
  AND permission_key IN ('staff.profile.view_self','staff.schedule.view_self')
- AND access_kind='read' AND surface_applicability='TOS' AND contextual_policy='SELF_STAFF_ONLY'
- AND EXISTS(SELECT 1 FROM json_each(allowed_scopes_json) WHERE value='CENTER'))
+)
  OR EXISTS(SELECT 1 FROM access_role_permissions WHERE role_id=NEW.role_id AND permission_id=NEW.permission_id))
 BEGIN
  SELECT RAISE(ABORT,'STAFF_FOUNDATION_GRANTS');
@@ -57,8 +57,7 @@ WHEN EXISTS(SELECT 1 FROM access_roles WHERE id=NEW.role_id AND role_key='staff'
  OR NOT EXISTS(SELECT 1 FROM centers WHERE id=NEW.scope_id AND status='active')
  OR (SELECT COUNT(*) FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id
  WHERE rp.role_id=NEW.role_id AND p.permission_key IN ('staff.profile.view_self','staff.schedule.view_self')
- AND p.access_kind='read' AND p.surface_applicability='TOS' AND p.contextual_policy='SELF_STAFF_ONLY'
- AND EXISTS(SELECT 1 FROM json_each(p.allowed_scopes_json) WHERE value='CENTER'))<>2)
+)<>2)
 BEGIN
  SELECT RAISE(ABORT,'STAFF_FOUNDATION_CENTER_SCOPE');
 END;

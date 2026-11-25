@@ -8,7 +8,7 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { STAFF_FOUNDATION_ROLE, matchesStaffFoundationRole, staffFoundationRegistryMatches } from "../domain/staff-foundation-role";
 
 interface RoleRow { id:string; role_key:string; display_name:string; role_type:string; status:string; archived_at:string|null }
-interface PermissionRow { id:string; permission_key:string; access_kind:string; surface_applicability:string; contextual_policy:string|null; allowed_scopes_json:string }
+interface PermissionRow { id:string; permission_key:string }
 function fail(message:string):never { throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409}); }
 async function readExisting(db:D1Database):Promise<CanonicalId<"access_role">|null>{
   const rows=(await db.prepare("SELECT id,role_key,display_name,role_type,status,archived_at FROM access_roles WHERE lower(trim(role_key))='staff'").all<RoleRow>()).results;
@@ -21,14 +21,10 @@ async function readExisting(db:D1Database):Promise<CanonicalId<"access_role">|nu
 }
 async function readRegistry(db:D1Database):Promise<readonly PermissionRow[]>{
   if(!staffFoundationRegistryMatches())fail("Staff foundation source registry mismatch");
-  const rows=(await db.prepare("SELECT id,permission_key,access_kind,surface_applicability,contextual_policy,allowed_scopes_json FROM access_permissions WHERE permission_key IN (?,?) ORDER BY permission_key").bind(...STAFF_FOUNDATION_ROLE.permissionKeys).all<PermissionRow>()).results;
+  const rows=(await db.prepare("SELECT id,permission_key FROM access_permissions WHERE permission_key IN (?,?) ORDER BY permission_key").bind(...STAFF_FOUNDATION_ROLE.permissionKeys).all<PermissionRow>()).results;
   if(rows.length!==2||!STAFF_FOUNDATION_ROLE.permissionKeys.every(key=>rows.some(row=>row.permission_key===key)))fail("Staff foundation permission identities missing");
-  for(const row of rows){
-    let scopes:unknown;
-    try{scopes=JSON.parse(row.allowed_scopes_json);}catch{fail("Staff foundation permission scope mismatch");}
-    if(row.access_kind!=="read"||row.surface_applicability!=="TOS"||row.contextual_policy!=="SELF_STAFF_ONLY"||!Array.isArray(scopes)||!scopes.includes("CENTER"))fail("Staff foundation permission identity mismatch");
-    parseCanonicalId<"access_permission">(row.id);
-  }
+  // Source owns semantics; stored rows are append-only permission identities.
+  for(const row of rows)parseCanonicalId<"access_permission">(row.id);
   return rows;
 }
 /** Unmounted system provisioning candidate for the approved foundation only.
