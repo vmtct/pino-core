@@ -38,14 +38,15 @@ export class PostAttachmentConfirmationService{
   const fingerprint=await hash(JSON.stringify([input.attachmentId,input.expectedPostVersion,input.expectedAttachmentVersion,verified.mimeType,verified.byteSize,verified.checksumSha256]));
   const replay=await this.replay(ctx,principal,input,keyHash,fingerprint);if(replay)return replay;
   const row=await this.row(input);
-  if(row.student_id!==current.studentId||row.bucket!==this.bucketIdentity||row.object_key!=="piner/posts/"+row.id||row.state!=="RESERVED"||row.version!==input.expectedAttachmentVersion||current.version!==input.expectedPostVersion||row.expires_at<=this.clock().toISOString()||row.mime_type!==verified.mimeType||row.byte_size!==verified.byteSize||row.checksum_sha256!==verified.checksumSha256)conflict();
-  await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);
+  if(current.status!=="DRAFT"||row.student_id!==current.studentId||row.bucket!==this.bucketIdentity||row.object_key!=="piner/posts/"+row.id||row.state!=="RESERVED"||row.version!==input.expectedAttachmentVersion||current.version!==input.expectedPostVersion||row.expires_at<=this.clock().toISOString()||row.mime_type!==verified.mimeType||row.byte_size!==verified.byteSize||row.checksum_sha256!==verified.checksumSha256)conflict();
+  const preStorage=await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);
+  if(preStorage.status!=="DRAFT"||preStorage.version!==input.expectedPostVersion)conflict();
   const pin=await this.storage.putReserved(row.id,verified,snapshot);
   if(!pin.etag||!pin.version)conflict();
   const latest=await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);
   const prior=await this.replay(ctx,principal,input,keyHash,fingerprint);if(prior)return prior;
   const fresh=await this.row(input),now=this.clock().toISOString();
-  if(latest.version!==input.expectedPostVersion||latest.studentId!==row.student_id||latest.personId!==current.personId||latest.programKey!==current.programKey||fresh.state!=="RESERVED"||fresh.version!==row.version||fresh.expires_at<=now)conflict();
+  if(latest.status!=="DRAFT"||latest.version!==input.expectedPostVersion||latest.studentId!==row.student_id||latest.personId!==current.personId||latest.programKey!==current.programKey||fresh.state!=="RESERVED"||fresh.version!==row.version||fresh.expires_at<=now)conflict();
   const next=input.expectedPostVersion+1,attachmentNext=row.version+1,asset=createCanonicalId<"media_asset">();
   const event=createAuditEvent(ctx,"piner.post.attachment_confirmed","piner_post_attachment",parseCanonicalId(row.id),{postId:input.postId,studentId:row.student_id,personId:current.personId,programKey:current.programKey,centerId:input.centerId,postVersion:next,attachmentVersion:attachmentNext,mimeType:verified.mimeType,byteSize:verified.byteSize},undefined,now);
   try{

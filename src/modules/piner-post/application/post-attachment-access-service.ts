@@ -72,9 +72,9 @@ export class PostAttachmentAccessService {
   const keyHash=await hash(input.idempotencyKey),fingerprint=await hash(JSON.stringify([input.attachmentId,input.expectedPostVersion,input.expectedAttachmentVersion]));
   const prior=await this.replay(ctx,principal,input,keyHash,fingerprint);if(prior)return prior;
   const r=await this.row(input);
-  if(r.student_id!==auth.studentId||r.state==="REVOKED"||r.version!==input.expectedAttachmentVersion||auth.version!==input.expectedPostVersion)conflict();
+  if(auth.status!=="DRAFT"||r.student_id!==auth.studentId||r.state==="REVOKED"||r.version!==input.expectedAttachmentVersion||auth.version!==input.expectedPostVersion)conflict();
   const latest=await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);
-  if(latest.studentId!==r.student_id||latest.personId!==auth.personId||latest.programKey!==auth.programKey||latest.version!==input.expectedPostVersion)conflict();
+  if(latest.status!=="DRAFT"||latest.studentId!==r.student_id||latest.personId!==auth.personId||latest.programKey!==auth.programKey||latest.version!==input.expectedPostVersion)conflict();
   const now=this.clock().toISOString(),next=input.expectedPostVersion+1,attachmentNext=r.version+1;
   const event=createAuditEvent(ctx,"piner.post.attachment_revoked","piner_post_attachment",parseCanonicalId(r.id),{postId:input.postId,studentId:r.student_id,personId:auth.personId,programKey:auth.programKey,centerId:input.centerId,postVersion:next,attachmentVersion:attachmentNext},undefined,now);
   const statements=[

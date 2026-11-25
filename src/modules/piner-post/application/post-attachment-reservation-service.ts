@@ -35,7 +35,7 @@ export class PostAttachmentReservationService {
   const verified=await verifyPostImage(input.body,input.mimeType),keyHash=await hash(input.idempotencyKey);
   const fingerprint=await hash(JSON.stringify([input.expectedPostVersion,verified.mimeType,verified.byteSize,verified.checksumSha256]));
   const prior=await this.replay(ctx,principal,input,keyHash,fingerprint);if(prior)return prior;
-  if(current.version!==input.expectedPostVersion)conflict();
+  if(current.status!=="DRAFT"||current.version!==input.expectedPostVersion)conflict();
   const at=this.clock(),now=at.toISOString(),expires=new Date(at.getTime()+15*60_000).toISOString(),id=createCanonicalId<"piner_post_attachment">(),next=input.expectedPostVersion+1;
   const event=createAuditEvent(ctx,"piner.post.attachment_reserved","piner_post_attachment",id,{postId:input.postId,studentId:current.studentId,personId:current.personId,programKey:current.programKey,centerId:input.centerId,postVersion:next,attachmentVersion:1,mimeType:verified.mimeType,byteSize:verified.byteSize},undefined,now);
   await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);

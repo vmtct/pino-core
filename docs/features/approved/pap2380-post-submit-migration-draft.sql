@@ -31,6 +31,9 @@ CREATE TABLE piner_post_drafts (
  updated_at TEXT NOT NULL,
  updated_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
  last_audit_event_id TEXT NOT NULL UNIQUE,
+ submission_order_json TEXT,
+ CHECK((status='DRAFT' AND submission_order_json IS NULL) OR
+       (status='PENDING_APPROVAL' AND submission_order_json IS NOT NULL AND json_valid(submission_order_json))),
  CHECK((program_key='AFTERSCHOOL' AND student_id IS NOT NULL AND publisher='PINO Afterschool') OR
        (program_key='MYTIME' AND student_id IS NULL AND subject_person_id IS NOT NULL AND publisher='MyTime by PINO'))
 );
@@ -38,7 +41,7 @@ CREATE INDEX idx_piner_post_drafts_center_id ON piner_post_drafts(center_id,id D
 CREATE TABLE piner_post_draft_receipts (
  actor_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
  center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,
- action TEXT NOT NULL CHECK(action IN ('CREATE','EDIT')),
+ action TEXT NOT NULL CHECK(action IN ('CREATE','EDIT','SUBMIT')),
  key_hash TEXT NOT NULL CHECK(length(key_hash)=64),
  fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
  post_id TEXT NOT NULL REFERENCES piner_post_drafts(id) ON DELETE RESTRICT,
@@ -99,7 +102,7 @@ CREATE TABLE piner_post_attachment_receipts (
 
 
 
-INSERT INTO piner_post_drafts SELECT * FROM legacy_piner_post_drafts;
+INSERT INTO piner_post_drafts SELECT *,NULL FROM legacy_piner_post_drafts;
 INSERT INTO piner_post_draft_receipts (actor_id, center_id, action, key_hash, fingerprint, post_id, committed_version) SELECT actor_id, center_id, action, key_hash, fingerprint, post_id, committed_version FROM legacy_piner_post_draft_receipts;
 INSERT INTO piner_post_attachments (id, post_id, student_id, center_id, bucket, object_key, mime_type, byte_size, checksum_sha256, state, media_asset_id, storage_etag, storage_version, created_at, expires_at, updated_at, created_by_user_id, updated_by_user_id, version, post_version, last_audit_event_id) SELECT id, post_id, student_id, center_id, bucket, object_key, mime_type, byte_size, checksum_sha256, state, media_asset_id, storage_etag, storage_version, created_at, expires_at, updated_at, created_by_user_id, updated_by_user_id, version, post_version, last_audit_event_id FROM legacy_piner_post_attachments;
 INSERT INTO piner_post_attachment_receipts (actor_id, center_id, post_id, action, key_hash, fingerprint, attachment_id, committed_post_version, committed_attachment_version) SELECT actor_id, center_id, post_id, action, key_hash, fingerprint, attachment_id, committed_post_version, committed_attachment_version FROM legacy_piner_post_attachment_receipts;
@@ -210,6 +213,13 @@ WHEN NEW.status='PENDING_APPROVAL' AND (
    OR EXISTS(SELECT 1 FROM person_student_profile_explicit_links l WHERE l.student_profile_id=s.id AND l.person_id=OLD.subject_person_id))))
  OR (OLD.program_key='MYTIME' AND NOT EXISTS(SELECT 1 FROM mytime_guest_profiles g WHERE g.person_id=OLD.subject_person_id AND g.center_id=OLD.center_id))
  OR length(trim(OLD.caption))=0
+ OR NEW.submission_order_json IS NULL
+ OR json_type(NEW.submission_order_json)<>'array'
+ OR json_array_length(NEW.submission_order_json) NOT BETWEEN 1 AND 5
+ OR json_array_length(NEW.submission_order_json)<>(SELECT count(*) FROM piner_post_attachments a WHERE a.post_id=OLD.id AND a.state='READY')
+ OR (SELECT count(DISTINCT value) FROM json_each(NEW.submission_order_json))<>json_array_length(NEW.submission_order_json)
+ OR EXISTS(SELECT 1 FROM json_each(NEW.submission_order_json) j WHERE j.type<>'text'
+  OR NOT EXISTS(SELECT 1 FROM piner_post_attachments a WHERE a.id=j.value AND a.post_id=OLD.id AND a.state='READY'))
  OR EXISTS(SELECT 1 FROM piner_post_attachments a WHERE a.post_id=OLD.id AND a.state='RESERVED')
  OR NOT EXISTS(SELECT 1 FROM piner_post_attachments a WHERE a.post_id=OLD.id AND a.state='READY')
  OR EXISTS(SELECT 1 FROM piner_post_attachments a LEFT JOIN media_assets m ON m.id=a.media_asset_id
@@ -218,15 +228,15 @@ WHEN NEW.status='PENDING_APPROVAL' AND (
    OR m.mime_type IS NOT a.mime_type OR m.byte_size IS NOT a.byte_size OR m.checksum_sha256 IS NOT a.checksum_sha256))
 )
 BEGIN SELECT RAISE(ABORT,'PINER_POST_SUBMISSION_INVALID'); END;
--- Provisional stable ordering for rehearsal only. Explicit author ordering must replace this
--- before submission command admission. No member reader or HO route is enabled here.
+-- Exact author-supplied complete READY attachment order; no HO/member route admission.
 CREATE TRIGGER piner_post_submit_snapshot AFTER UPDATE OF status ON piner_post_drafts
 WHEN OLD.status='DRAFT' AND NEW.status='PENDING_APPROVAL'
 BEGIN
  INSERT INTO piner_post_submissions VALUES(NEW.id,NEW.version,NEW.caption,NEW.updated_at,NEW.updated_by_user_id,NEW.last_audit_event_id);
  INSERT INTO piner_post_submission_media
- SELECT NEW.id,row_number() OVER(ORDER BY a.id),a.id,a.version,a.media_asset_id
- FROM piner_post_attachments a WHERE a.post_id=NEW.id AND a.state='READY';
+ SELECT NEW.id,CAST(j.key AS INTEGER)+1,a.id,a.version,a.media_asset_id
+ FROM json_each(NEW.submission_order_json) j JOIN piner_post_attachments a ON a.id=j.value
+ WHERE a.post_id=NEW.id AND a.state='READY';
 END;
 CREATE TRIGGER piner_post_submission_no_update BEFORE UPDATE ON piner_post_submissions
 BEGIN SELECT RAISE(ABORT,'PINER_POST_SUBMISSION_IMMUTABLE'); END;
@@ -245,5 +255,6 @@ CREATE TRIGGER piner_post_submission_media_insert_guard BEFORE INSERT ON piner_p
 WHEN NOT EXISTS(SELECT 1 FROM piner_post_submissions s JOIN piner_post_attachments a ON a.post_id=s.post_id
  WHERE s.post_id=NEW.post_id AND a.id=NEW.attachment_id AND a.state='READY'
  AND a.version=NEW.attachment_version AND a.media_asset_id=NEW.media_asset_id
- AND NEW.position=(SELECT count(*) FROM piner_post_attachments b WHERE b.post_id=a.post_id AND b.state='READY' AND b.id<=a.id))
+ AND EXISTS(SELECT 1 FROM piner_post_drafts p JOIN json_each(p.submission_order_json) j
+  WHERE p.id=s.post_id AND j.value=a.id AND CAST(j.key AS INTEGER)+1=NEW.position))
 BEGIN SELECT RAISE(ABORT,'PINER_POST_SUBMISSION_MEDIA_INVALID'); END;
