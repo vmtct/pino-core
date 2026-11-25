@@ -7,10 +7,11 @@ DROP TABLE pap2385_staff_collision_guard;
 
 CREATE TRIGGER access_staff_foundation_role_insert
 BEFORE INSERT ON access_roles
-WHEN lower(trim(NEW.role_key))='staff'
+WHEN EXISTS (SELECT 1 FROM access_roles WHERE id=NEW.id AND lower(trim(role_key))='staff')
+ OR (lower(trim(NEW.role_key))='staff'
  AND (NEW.role_key<>'staff' OR NEW.role_type<>'system' OR NEW.status<>'active'
  OR NEW.display_name<>'Staff' OR NEW.archived_at IS NOT NULL
- OR EXISTS (SELECT 1 FROM access_roles WHERE lower(trim(role_key))='staff'))
+ OR EXISTS (SELECT 1 FROM access_roles WHERE lower(trim(role_key))='staff')))
 BEGIN
  SELECT RAISE(ABORT,'STAFF_FOUNDATION_RESERVED');
 END;
@@ -66,6 +67,13 @@ BEFORE UPDATE OF user_id,role_id,scope_type,scope_id ON access_role_assignments
 WHEN EXISTS(SELECT 1 FROM access_roles WHERE id IN (OLD.role_id,NEW.role_id) AND role_key='staff')
  AND (NEW.user_id<>OLD.user_id OR NEW.role_id<>OLD.role_id OR NEW.scope_type<>OLD.scope_type
  OR NEW.scope_id IS NOT OLD.scope_id)
+BEGIN
+ SELECT RAISE(ABORT,'STAFF_FOUNDATION_CENTER_SCOPE');
+END;
+CREATE TRIGGER access_staff_foundation_assignment_reactivation
+BEFORE UPDATE OF status ON access_role_assignments
+WHEN OLD.status='removed' AND NEW.status='active'
+ AND EXISTS(SELECT 1 FROM access_roles WHERE id=OLD.role_id AND role_key='staff')
 BEGIN
  SELECT RAISE(ABORT,'STAFF_FOUNDATION_CENTER_SCOPE');
 END;

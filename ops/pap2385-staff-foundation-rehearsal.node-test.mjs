@@ -8,7 +8,7 @@ const id=n=>"00000000-0000-7000-8000-"+String(n).padStart(12,"0");
 const migrations=new URL("../migrations/",import.meta.url);
 function fixture(){
  const db=new DatabaseSync(":memory:");
- for(const name of readdirSync(migrations).filter(n=>/^\d{4}_.+\.sql$/.test(n)&&n.slice(0,4)<="0205").sort())db.exec(readFileSync(new URL(name,migrations),"utf8"));
+ for(const name of readdirSync(migrations).filter(n=>/^\d{4}_.+\.sql$/.test(n)&&n.slice(0,4)<="0206").sort())db.exec(readFileSync(new URL(name,migrations),"utf8"));
  db.exec("PRAGMA foreign_keys=ON");
  return db;
 }
@@ -37,6 +37,7 @@ scenario("reserved key, nondeletion and no replace or rename",db=>{
  assert.throws(()=>db.exec("DELETE FROM access_roles WHERE role_key='staff'"),/STAFF_FOUNDATION_IMMUTABLE/);
  assert.throws(()=>db.exec("UPDATE access_roles SET status='archived' WHERE role_key='staff'"),/STAFF_FOUNDATION_IMMUTABLE/);
  assert.throws(()=>db.exec("INSERT OR REPLACE INTO access_roles SELECT * FROM access_roles WHERE role_key='staff'"),/STAFF_FOUNDATION_RESERVED/);
+ assert.throws(()=>db.prepare("INSERT OR REPLACE INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").run(id(1),"replacement","Replacement","custom","active",at,at),/STAFF_FOUNDATION_RESERVED/);
  role(db,5,"other");assert.throws(()=>db.exec("UPDATE access_roles SET role_key='staff' WHERE role_key='other'"),/STAFF_FOUNDATION_IMMUTABLE/);
  db.exec("UPDATE access_roles SET display_name='Other' WHERE role_key='other'");assert.equal(db.prepare("SELECT display_name FROM access_roles WHERE role_key='other'").get().display_name,"Other");
 });
@@ -51,6 +52,7 @@ scenario("exact two permissions; incomplete composition and non-Center scope den
  assert.throws(()=>assign(db,10,"CENTER",id(99)),/STAFF_FOUNDATION_CENTER_SCOPE/);
  assign(db,10,"CENTER",id(21));assert.throws(()=>db.exec("UPDATE access_role_assignments SET scope_type='GLOBAL',scope_id=NULL"),/STAFF_FOUNDATION_CENTER_SCOPE/);
  db.exec("UPDATE access_role_assignments SET status='removed'");assert.equal(db.prepare("SELECT status FROM access_role_assignments").get().status,"removed");
+ assert.throws(()=>db.exec("UPDATE access_role_assignments SET status='active' WHERE status='removed'"),/STAFF_FOUNDATION_CENTER_SCOPE/);
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 });
 scenario("populated unrelated roles and grants preserved byte-for-byte",db=>{
