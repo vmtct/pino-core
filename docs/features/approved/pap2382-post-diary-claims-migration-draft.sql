@@ -125,3 +125,62 @@ CREATE TRIGGER piner_post_diary_provenance_receipt_no_update BEFORE UPDATE ON pi
 BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_RECEIPT_IMMUTABLE'); END;
 CREATE TRIGGER piner_post_diary_provenance_receipt_no_delete BEFORE DELETE ON piner_post_diary_provenance_receipts
 BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_RECEIPT_IMMUTABLE'); END;
+
+-- Freeze Diary provenance at the existing ordered submission boundary.
+CREATE TABLE piner_post_submission_diaries (
+ post_id TEXT NOT NULL REFERENCES piner_post_submissions(post_id) ON DELETE RESTRICT,
+ claim_id TEXT NOT NULL REFERENCES piner_post_diary_claims(id) ON DELETE RESTRICT,
+ diary_id TEXT NOT NULL REFERENCES learning_path_diaries(id) ON DELETE RESTRICT,
+ PRIMARY KEY(post_id,claim_id), UNIQUE(post_id,diary_id)
+);
+CREATE TABLE piner_post_submission_diary_media (
+ post_id TEXT NOT NULL,
+ position INTEGER NOT NULL,
+ attachment_id TEXT NOT NULL REFERENCES piner_post_attachment_diary_provenance(attachment_id) ON DELETE RESTRICT,
+ claim_id TEXT NOT NULL,
+ evidence_id TEXT NOT NULL REFERENCES learning_path_diary_private_evidence(id) ON DELETE RESTRICT,
+ transform TEXT NOT NULL CHECK(transform IN ('RAW','RETOUCHED')),
+ source_checksum_sha256 TEXT NOT NULL CHECK(length(source_checksum_sha256)=64),
+ PRIMARY KEY(post_id,position),
+ FOREIGN KEY(post_id,position) REFERENCES piner_post_submission_media(post_id,position) ON DELETE RESTRICT,
+ FOREIGN KEY(post_id,claim_id) REFERENCES piner_post_submission_diaries(post_id,claim_id) ON DELETE RESTRICT
+);
+CREATE TRIGGER piner_post_submit_diary_guard BEFORE UPDATE OF status ON piner_post_drafts
+WHEN NEW.status='PENDING_APPROVAL' AND EXISTS(
+ SELECT 1 FROM piner_post_attachments a JOIN piner_post_attachment_diary_provenance l ON l.attachment_id=a.id
+ JOIN piner_post_diary_claims c ON c.id=l.claim_id
+ WHERE a.post_id=OLD.id AND a.state='READY' AND (c.post_id<>OLD.id OR c.state<>'ACTIVE'))
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SUBMISSION_INVALID'); END;
+CREATE TRIGGER piner_post_submit_diary_claim_snapshot AFTER INSERT ON piner_post_submissions
+BEGIN
+ INSERT INTO piner_post_submission_diaries SELECT NEW.post_id,c.id,c.diary_id
+ FROM piner_post_diary_claims c WHERE c.post_id=NEW.post_id AND c.state='ACTIVE';
+END;
+CREATE TRIGGER piner_post_submit_diary_media_snapshot AFTER INSERT ON piner_post_submission_media
+BEGIN
+ INSERT INTO piner_post_submission_diary_media SELECT NEW.post_id,NEW.position,l.attachment_id,l.claim_id,l.evidence_id,l.transform,l.source_checksum_sha256
+ FROM piner_post_attachment_diary_provenance l WHERE l.attachment_id=NEW.attachment_id;
+END;
+CREATE TRIGGER piner_post_submission_diaries_insert_guard BEFORE INSERT ON piner_post_submission_diaries
+WHEN NOT EXISTS(SELECT 1 FROM piner_post_submissions s JOIN piner_post_drafts p ON p.id=s.post_id
+ JOIN piner_post_diary_claims c ON c.post_id=p.id AND c.id=NEW.claim_id
+ WHERE p.id=NEW.post_id AND p.status='PENDING_APPROVAL' AND p.version=s.submitted_version AND c.state='ACTIVE' AND c.diary_id=NEW.diary_id)
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SUBMISSION_INVALID'); END;
+CREATE TRIGGER piner_post_submission_diary_media_insert_guard BEFORE INSERT ON piner_post_submission_diary_media
+WHEN NOT EXISTS(SELECT 1 FROM piner_post_submission_media m
+ JOIN piner_post_attachment_diary_provenance l ON l.attachment_id=m.attachment_id
+ WHERE m.post_id=NEW.post_id AND m.position=NEW.position AND m.attachment_id=NEW.attachment_id
+ AND l.claim_id=NEW.claim_id AND l.evidence_id=NEW.evidence_id AND l.transform=NEW.transform AND l.source_checksum_sha256=NEW.source_checksum_sha256)
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SUBMISSION_INVALID'); END;
+CREATE TRIGGER piner_post_submission_diaries_no_update BEFORE UPDATE ON piner_post_submission_diaries
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SUBMISSION_IMMUTABLE'); END;
+CREATE TRIGGER piner_post_submission_diaries_no_delete BEFORE DELETE ON piner_post_submission_diaries
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SUBMISSION_IMMUTABLE'); END;
+CREATE TRIGGER piner_post_submission_diary_media_no_update BEFORE UPDATE ON piner_post_submission_diary_media
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SUBMISSION_IMMUTABLE'); END;
+CREATE TRIGGER piner_post_submission_diary_media_no_delete BEFORE DELETE ON piner_post_submission_diary_media
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SUBMISSION_IMMUTABLE'); END;
+CREATE TRIGGER piner_post_pending_media_no_archive BEFORE UPDATE OF status ON media_assets
+WHEN NEW.status<>'ready' AND EXISTS(SELECT 1 FROM piner_post_submission_media m
+ JOIN piner_post_drafts p ON p.id=m.post_id WHERE m.media_asset_id=OLD.id AND p.status='PENDING_APPROVAL')
+BEGIN SELECT RAISE(ABORT,'PINER_POST_PENDING_MEDIA_IMMUTABLE'); END;

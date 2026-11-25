@@ -73,6 +73,14 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='piner.post.diary_provenance_linked'").bind(post).first()).toEqual({n:1});
  await expect(selection.save(ctx(),founder,{...input,expectedVersion:5,diaryIds:[],idempotencyKey:"pap2382-unlink-0001"})).rejects.toMatchObject({httpStatus:409});
  expect(await db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").bind(post).first()).toEqual({version:5});
+ const submitted=await service.submit(ctx(),founder,{centerId:center,postId:post,expectedVersion:5,attachmentIds:[a],idempotencyKey:"pap2382-submit-0001"});
+ expect(submitted).toMatchObject({committedVersion:6,post:{status:"PENDING_APPROVAL"}});
+ expect((await db.prepare("SELECT diary_id FROM piner_post_submission_diaries WHERE post_id=?").bind(post).all()).results).toEqual([{diary_id:diary}]);
+ expect((await db.prepare("SELECT position,attachment_id,evidence_id,transform,source_checksum_sha256 FROM piner_post_submission_diary_media WHERE post_id=?").bind(post).all()).results).toEqual([{position:1,attachment_id:a,evidence_id:evidence,transform:"RAW",source_checksum_sha256:digest}]);
+ await expect(db.prepare("DELETE FROM piner_post_submission_diaries WHERE post_id=?").bind(post).run()).rejects.toThrow("PINER_POST_DIARY_SUBMISSION_IMMUTABLE");
+ await expect(db.prepare("UPDATE piner_post_submission_diary_media SET transform='RETOUCHED' WHERE post_id=?").bind(post).run()).rejects.toThrow("PINER_POST_DIARY_SUBMISSION_IMMUTABLE");
+ await expect(db.prepare("UPDATE media_assets SET status='archived' WHERE id=(SELECT media_asset_id FROM piner_post_submission_media WHERE post_id=?)").bind(post).run()).rejects.toThrow("PINER_POST_PENDING_MEDIA_IMMUTABLE");
+
  await r2.put(key,bytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PAP-724/DIARY-V1",diaryId:diary,centerId:center,contentSha256:digest}});
  await expect(reader.read(ctx(),diary,center,evidence)).rejects.toThrow("DIARY_EVIDENCE_UNAVAILABLE");
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
