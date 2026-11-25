@@ -81,5 +81,27 @@ it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create 
  expect(await db.prepare("SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='delivery.running_class_created'").bind(a.id).first()).toEqual({count:1});
  expect(await db.prepare("SELECT count(*) count FROM command_receipts WHERE subject_id=? AND command_scope='delivery.running_class.create'").bind(a.id).first()).toEqual({count:1});
  expect(await db.prepare("SELECT * FROM sessions WHERE id=?").bind(made.session.id).first()).toEqual(snapshot);
+ const materialize={runningClassId:original.id,localDate:"2026-09-09",requestedResolverVersion:REVISION_OCCURRENCE_RESOLVER_VERSION,asOfEffectiveInstant:effective,createdByUserId:userId,idempotencyKeyHash:"f".repeat(64),requestFingerprint:"1".repeat(64)};
+ await expect(sessions.materializeRecurring(ctx,materialize)).rejects.toMatchObject({code:"SESSION_MATERIALIZATION_CONFLICT"});
+ await expect(sessions.materializeRecurring(ctx,{...materialize,localDate:"2026-09-08",idempotencyKeyHash:"2".repeat(64)})).rejects.toMatchObject({code:"SESSION_MATERIALIZATION_CONFLICT"});
+ expect(await db.prepare("SELECT count(*) count FROM command_receipts WHERE idempotency_key_hash IN (?,?)").bind(materialize.idempotencyKeyHash,"2".repeat(64)).first()).toEqual({count:0});
+ const newSession=await sessions.materializeRecurring(ctx,{...materialize,asOfEffectiveInstant:currentSelection.effectiveAt});
+ expect(newSession).toMatchObject({outcome:"MATERIALIZED",session:{runningClassVersion:2,resolverVersion:REVISION_OCCURRENCE_RESOLVER_VERSION,runningClassCapacity:{optimal:9}}});
+ expect(await sessions.materializeRecurring(ctx,{...materialize,localDate:"2026-09-02",idempotencyKeyHash:"3".repeat(64)})).toMatchObject({outcome:"EXISTING",session:{id:made.session.id,runningClassVersion:1}});
+ const newPath=await new PathProgramService(db).create(ctx,{code:"rc-path-2",displayName:"Other Path"});
+ const newSpace=await new LearningSpaceService(db).create(ctx,{centerId,code:"rc-room-2",displayName:"Other Room",optimalConcurrentCapacity:10});
+ const independent=await classes.create(ctx,{...input,operationalName:"Schedule history"});
+ const initial=await reader.select(independent.id,"2099-01-01T00:00:00.000Z");
+ for(let i=0;i<100;i++){const row=await db.prepare(stamp).first<{at:string}>();if(row&&row.at>initial.effectiveAt)break;await new Promise(resolve=>setTimeout(resolve,2));}
+ const revised=await classes.updateInline(ctx,independent.id,{expectedVersion:1,weekdayIso:4,windowStartsLocal:"16:00",windowEndsLocal:"17:00",pathProgramId:newPath.id,learningSpaceId:newSpace.id});
+ const latest=await reader.select(independent.id,"2099-01-01T00:00:00.000Z");
+ expect(latest.effectiveAt>initial.effectiveAt).toBe(true);
+ const project=(localDate:string,asOfEffectiveInstant:string)=>resolver.resolve({runningClassId:independent.id,localDate,asOfEffectiveInstant,requestedResolverVersion:REVISION_OCCURRENCE_RESOLVER_VERSION});
+ expect(await project("2026-09-09",initial.effectiveAt)).toMatchObject({status:"PROJECTED",pathProgramId:path.id,learningSpaceId:space.id,localInterval:{startsAt:"2026-09-09T18:00",endsAt:"2026-09-09T19:30"}});
+ expect(await project("2026-09-09",latest.effectiveAt)).toMatchObject({status:"NO_OCCURRENCE",runningClassVersion:2});
+ expect(await project("2026-09-10",latest.effectiveAt)).toMatchObject({status:"PROJECTED",pathProgramId:newPath.id,learningSpaceId:newSpace.id,localInterval:{startsAt:"2026-09-10T16:00",endsAt:"2026-09-10T17:00"}});
+ await classes.updateInline(ctx,independent.id,{expectedVersion:revised.version,status:"INACTIVE"});
+ expect(await project("2026-09-10","2099-01-01T00:00:00.000Z")).toMatchObject({status:"NO_OCCURRENCE",runningClassVersion:3});
+ expect(await db.prepare("SELECT * FROM sessions WHERE id=?").bind(made.session.id).first()).toEqual(snapshot);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120000);
