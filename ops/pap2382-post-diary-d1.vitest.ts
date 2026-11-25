@@ -9,6 +9,7 @@ import {ensurePermissionRegistry} from "../src/modules/access-control/applicatio
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {PostDraftService} from "../src/modules/piner-post/application/post-draft-service";
+import {PostDiaryProvenanceService} from "../src/modules/piner-post/application/post-diary-provenance-service";
 import {PostDiarySelectionService} from "../src/modules/piner-post/application/post-diary-selection-service";
 import {PathDiaryPrivateEvidenceReader} from "../src/modules/learning-mission/application/path-diary-private-evidence-reader";
 import {PostAttachmentReservationService} from "../src/modules/piner-post/application/post-attachment-reservation-service";
@@ -62,10 +63,14 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  await confirm.confirm(ctx(),founder,{centerId:center,postId:post,attachmentId:a,expectedPostVersion:3,expectedAttachmentVersion:1,idempotencyKey:"pap2382-confirm-0001",mimeType:"image/png",body:buffer});
  expect((await r2.head("piner/posts/"+a))?.size).toBe(bytes.byteLength);
  expect((await r2.head(key))?.version).toBe(object.version);
- const claim=await db.prepare("SELECT id FROM piner_post_diary_claims WHERE post_id=? AND diary_id=? AND state='ACTIVE'").bind(post,diary).first<{id:string}>();
- if(!claim)throw Error("missing claim");
- const event=createCanonicalId();
- await db.batch([db.prepare("UPDATE piner_post_drafts SET version=version+1,last_audit_event_id=? WHERE id=? AND version=4").bind(event,post),db.prepare("INSERT INTO piner_post_attachment_diary_provenance VALUES(?,?,?,?,?,?,?,?,?)").bind(a,claim.id,evidence,"RAW",digest,at,founder.userId,5,event)]);
+ const provenance=new PostDiaryProvenanceService(db,{authorizePost:(_ctx,p,s)=>p.userId===founder.userId&&s.centerId===center?Promise.resolve():Promise.reject(new Error("test action denied")),authorizeDiary:(_ctx,_p,s)=>verifyScope(s)},reader,new R2PostAttachmentStorage(r2));
+ const link={centerId:center,postId:post,attachmentId:a,diaryId:diary,evidenceId:evidence,transform:"RAW" as const,expectedVersion:4,expectedAttachmentVersion:2,idempotencyKey:"pap2382-link-0001"};
+ await expect(provenance.link(ctx(),founder,{...link,expectedVersion:3})).rejects.toMatchObject({httpStatus:409});
+ expect(await provenance.link(ctx(),founder,link)).toMatchObject({committedVersion:5,replayed:false});
+ expect(await provenance.link(ctx(),founder,link)).toMatchObject({committedVersion:5,replayed:true});
+ await expect(provenance.link(ctx(),founder,{...link,transform:"RETOUCHED"})).rejects.toMatchObject({httpStatus:409});
+ allow=false;await expect(provenance.link(ctx(),founder,link)).rejects.toThrow("source denied");allow=true;
+ expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='piner.post.diary_provenance_linked'").bind(post).first()).toEqual({n:1});
  await expect(selection.save(ctx(),founder,{...input,expectedVersion:5,diaryIds:[],idempotencyKey:"pap2382-unlink-0001"})).rejects.toMatchObject({httpStatus:409});
  expect(await db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").bind(post).first()).toEqual({version:5});
  await r2.put(key,bytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PAP-724/DIARY-V1",diaryId:diary,centerId:center,contentSha256:digest}});

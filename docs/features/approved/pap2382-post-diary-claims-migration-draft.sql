@@ -101,3 +101,27 @@ CREATE TRIGGER piner_post_diary_selection_receipt_no_update BEFORE UPDATE ON pin
 BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SELECTION_RECEIPT_IMMUTABLE'); END;
 CREATE TRIGGER piner_post_diary_selection_receipt_no_delete BEFORE DELETE ON piner_post_diary_selection_receipts
 BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_SELECTION_RECEIPT_IMMUTABLE'); END;
+
+CREATE TABLE piner_post_diary_provenance_receipts(
+ actor_id TEXT NOT NULL REFERENCES access_users(id),
+ center_id TEXT NOT NULL REFERENCES centers(id),
+ key_hash TEXT NOT NULL CHECK(length(key_hash)=64),
+ fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
+ attachment_id TEXT NOT NULL REFERENCES piner_post_attachment_diary_provenance(attachment_id),
+ committed_version INTEGER NOT NULL CHECK(committed_version>=2),
+ audit_event_id TEXT NOT NULL UNIQUE REFERENCES audit_events(id),
+ PRIMARY KEY(actor_id,center_id,key_hash)
+);
+CREATE TRIGGER piner_post_diary_provenance_receipt_guard BEFORE INSERT ON piner_post_diary_provenance_receipts
+WHEN NOT EXISTS(SELECT 1 FROM piner_post_attachment_diary_provenance l
+ JOIN piner_post_diary_claims c ON c.id=l.claim_id
+ JOIN piner_post_drafts p ON p.id=c.post_id JOIN audit_events e ON e.id=NEW.audit_event_id
+ WHERE l.attachment_id=NEW.attachment_id AND p.center_id=NEW.center_id AND p.status='DRAFT'
+ AND p.version=NEW.committed_version AND p.last_audit_event_id=e.id AND p.updated_by_user_id=NEW.actor_id
+ AND l.linked_post_version=p.version AND l.linked_event_id=e.id AND l.linked_by_user_id=NEW.actor_id
+ AND e.actor_id=NEW.actor_id AND e.subject_id=p.id AND e.action='piner.post.diary_provenance_linked')
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_RECEIPT_INVALID'); END;
+CREATE TRIGGER piner_post_diary_provenance_receipt_no_update BEFORE UPDATE ON piner_post_diary_provenance_receipts
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_RECEIPT_IMMUTABLE'); END;
+CREATE TRIGGER piner_post_diary_provenance_receipt_no_delete BEFORE DELETE ON piner_post_diary_provenance_receipts
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_RECEIPT_IMMUTABLE'); END;
