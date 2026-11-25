@@ -13,6 +13,10 @@ import {PostAttachmentAccessService} from "../../modules/piner-post/application/
 import {R2PostAttachmentStorage} from "../../modules/piner-post/infrastructure/r2/r2-post-attachment-storage";
 import {POST_MEDIA_MAX_BYTES} from "../../modules/piner-post/application/post-image-integrity";
 
+import {PostWorkflowAuthority} from "../../modules/piner-post/application/post-workflow-authority";
+import {PostDiarySelectionService} from "../../modules/piner-post/application/post-diary-selection-service";
+import {PostDiaryProvenanceService} from "../../modules/piner-post/application/post-diary-provenance-service";
+import {PathDiaryPrivateEvidenceReader} from "../../modules/learning-mission/application/path-diary-private-evidence-reader";
 import type {BoAccessRequest} from "./bo-transport";
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function unsupported():never{throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Post draft operation not allowed",category:"validation",httpStatus:405});}
@@ -23,7 +27,9 @@ export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:Acce
  if(rawPath!==base&&!rawPath.startsWith(base+"/"))return null;
  const match=/^learning\/piner-posts\/([0-9a-f-]{36})$/.exec(rawPath),peopleRoute=rawPath===base+"/people";
  const mediaMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/attachments(?:\/([0-9a-f-]{36})\/(confirm|preview|revoke))?$/.exec(rawPath);
- if(rawPath!==base&&!peopleRoute&&!match&&!mediaMatch)unsupported();
+ const workflowMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/(submit|diary-selection)$/.exec(rawPath);
+ const provenanceMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/attachments\/([0-9a-f-]{36})\/diary-provenance$/.exec(rawPath);
+ if(rawPath!==base&&!peopleRoute&&!match&&!mediaMatch&&!workflowMatch&&!provenanceMatch)unsupported();
  const url=new URL(raw,"https://local.invalid/");
  if(url.pathname!=="/"+rawPath||url.hash)invalid("Invalid Post draft route");
  const method=request.method.toUpperCase(), allowedQuery=method==="GET"&&rawPath===base?["centerId","limit","beforeId"]:method==="GET"&&peopleRoute?["centerId","programKey","q","after","limit"]:["centerId"];
@@ -31,7 +37,32 @@ export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:Acce
  for(const name of url.searchParams.keys())if(!allowedQuery.includes(name)||url.searchParams.getAll(name).length!==1)invalid("Unexpected query field");
  const centerId=uid(url.searchParams.get("centerId"));
  if(request.resource&&(request.resource.centerId!==centerId||request.resource.pathId!==undefined||request.resource.runningClassId!==undefined))invalid("Resource scope mismatch");
- const service=injected??new PostDraftService(env.DB,access,undefined,async ids=>(await resolvePayrollVerifiedNames(env.DB,[],ids)).actors);
+ const authority=new PostWorkflowAuthority(env.DB,access);
+ const service=injected??new PostDraftService(env.DB,access,undefined,async ids=>(await resolvePayrollVerifiedNames(env.DB,[],ids)).actors,authority);
+ if(workflowMatch||provenanceMatch){
+  if(ctx.environment!=="staging"&&ctx.environment!=="development")unsupported();
+  if(method!=="POST")unsupported();
+  if(typeof request.idempotencyKey!=="string")invalid("Idempotency key required");
+  const postId=uid((workflowMatch??provenanceMatch)![1]),idempotencyKey=request.idempotencyKey;
+  const version=(v:unknown)=>{if(typeof v!=="number"||!Number.isSafeInteger(v)||v<1||v>=Number.MAX_SAFE_INTEGER)invalid("Invalid version");return v;};
+  const ids=(v:unknown,max:number)=>{if(!Array.isArray(v)||v.length>max)invalid("Invalid identifier list");return v.map(uid);};
+  if(workflowMatch?.[2]==="submit"){
+   const input=body(request.body,["expectedVersion","attachmentIds"]);
+   return {status:200,body:{data:await service.submit(ctx,principal,{centerId,postId,expectedVersion:version(input.expectedVersion),attachmentIds:ids(input.attachmentIds,5),idempotencyKey})}};
+  }
+  if(workflowMatch?.[2]==="diary-selection"){
+   const input=body(request.body,["expectedVersion","diaryIds"]);
+   return {status:200,body:{data:await new PostDiarySelectionService(env.DB,authority).save(ctx,principal,{centerId,postId,expectedVersion:version(input.expectedVersion),diaryIds:ids(input.diaryIds,20),idempotencyKey})}};
+  }
+  const input=body(request.body,["expectedVersion","expectedAttachmentVersion","diaryId","evidenceId","transform"]);
+  const diaryId=uid(input.diaryId),evidenceId=uid(input.evidenceId),attachmentId=uid(provenanceMatch![2]);
+  if(input.transform!=="RAW"&&input.transform!=="RETOUCHED")invalid("Invalid transformation");
+  await authority.authorizePost(ctx,principal,{centerId,postId});
+  const bucket=env.MEMBER_MEDIA,identity=env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim();
+  if(!bucket||!identity)throw new DomainError({code:ErrorCode.MemberContentMediaStorageUnavailable,message:"Post media storage is unavailable",category:"infrastructure",httpStatus:503,retryable:true});
+  const reader=new PathDiaryPrivateEvidenceReader(env.DB,{authorize:(c,verb,scope)=>verb==="READ"?authority.authorizeDiary(c,principal,{...scope,diaryId,runningClassId:scope.runningClassId??null}):Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Diary source is read only",category:"forbidden",httpStatus:403})),countConfirmedEvidence:()=>Promise.resolve(0),resolveMission:()=>Promise.reject(new Error("Diary source is read only"))},bucket,identity);
+  return {status:200,body:{data:await new PostDiaryProvenanceService(env.DB,authority,reader,new R2PostAttachmentStorage(bucket)).link(ctx,principal,{centerId,postId,attachmentId,diaryId,evidenceId,transform:input.transform,expectedVersion:version(input.expectedVersion),expectedAttachmentVersion:version(input.expectedAttachmentVersion),idempotencyKey})}};
+ }
 
  if(mediaMatch){
   const postId=uid(mediaMatch[1]),attachmentId=mediaMatch[2]?uid(mediaMatch[2]):null,operation=mediaMatch[3]??null;

@@ -241,6 +241,9 @@ export const PERMISSION_REGISTRY = [
   permission("piner.post.view", "piner", "View private Student post drafts", "Read draft posts in the authorized current selected Center. Global authority must be the canonical Founder.", "read", "BO", CENTER_SCOPES),
   permission("piner.post.create", "piner", "Create private Student post drafts", "Create a draft for an active affiliated Student in the authorized current selected Center, fixed publisher and atomic audit.", "mutation", "BO", CENTER_SCOPES),
   permission("piner.post.edit", "piner", "Edit private Student post caption", "Edit caption only with selected Center authorization, CAS and atomic audit. No media, publish or delete.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-2381: distinct BO workflow actions; no implicit role assignment.
+  permission("piner.post.submit", "piner", "Submit private Post for approval", "Submit an authorized current Center Post with CAS, immutable media snapshot and atomic audit. No publish or member visibility.", "mutation", "BO", CENTER_SCOPES),
+  permission("piner.post.diary.compose", "piner", "Compose Post from Diary media", "Claim, unlink and link scoped Afterschool Diary provenance in a private draft; requires separate source Diary read authority. No publish or member visibility.", "mutation", "BO", CENTER_SCOPES),
   permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
 

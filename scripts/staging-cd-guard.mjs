@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2384: exact combined Post workflow schema after 0205.
+  "0206_piner_post_workflow.sql": Object.freeze({
+    sha256: "fd05a91d6c07237290f913850e4c57feaa17d655b2e583928cb55e002b6ca56c",
+    previousHead: "0205_lead_household_acquisition.sql",
+  }),
   // PAP-2376 / PLT-LEAD: exact household schema after 0204.
   "0205_lead_household_acquisition.sql": Object.freeze({
     sha256: "d6d65e0e0915e77adcd63acd97df9387acf6bd0c9d9b2242952f6a02237a9d27",
@@ -516,6 +521,13 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
         createHash("sha256").update(String(migrationSources["0200_piner_post_person_subject.sql"])).digest("hex") ===
           "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08") continue;
       fail("requires exact PAP-2240 0201 admission: "+file);
+    }
+    // PAP-2384: exact Post workflow SQL and predecessor, never generic admission.
+    if(file==="0206_piner_post_workflow.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0205_lead_household_acquisition.sql"])).digest("hex") ===
+          "d6d65e0e0915e77adcd63acd97df9387acf6bd0c9d9b2242952f6a02237a9d27") continue;
+      fail("requires exact PAP-2384 0206 Post workflow admission: "+file);
     }
     // PAP-2376: exact household SQL and predecessor; no generic admission.
     if(file==="0205_lead_household_acquisition.sql") {
