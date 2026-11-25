@@ -25,7 +25,7 @@ async function hash(s:string){return Array.from(new Uint8Array(await crypto.subt
 export class PostDiarySelectionService {
  constructor(private readonly db:D1Database,private readonly authority:PostDiarySelectionAuthority,private readonly clock:()=>Date=()=>new Date()){}
  private async parent(ctx:RequestContext,principal:AccessPrincipal,scope:Scope){
-  if(ctx.actor?.actorType!=="user"||ctx.actor.actorId!==principal.userId)fail(403);
+  if(ctx.actor?.actorType!=="user"||ctx.actor.actorId!==principal.userId||ctx.actor.subject!==principal.externalSubject||ctx.actor.support||principal.externalProvider==="support")fail(403);
   await this.authority.authorizePost(ctx,principal,scope);
   const p=await this.db.prepare("SELECT p.id,p.center_id,p.student_id,p.subject_person_id,p.status,p.version FROM piner_post_drafts p JOIN centers c ON c.id=p.center_id AND c.status='active' JOIN student_profile_identity_view s ON s.id=p.student_id AND s.person_id=p.subject_person_id AND s.status='ACTIVE' JOIN student_center_affiliations a ON a.student_profile_id=p.student_id AND a.center_id=p.center_id WHERE p.id=? AND p.center_id=? AND p.program_key='AFTERSCHOOL'").bind(scope.postId,scope.centerId).first<Parent>();
   if(!p)fail(404);return p;
