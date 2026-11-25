@@ -3,6 +3,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ManualStaffRecordService } from "../src/app/manual-staff-record-service";
+import { HoManualStaffDirectoryReadService } from "../src/app/ho-manual-staff-directory-read-service";
 import { ManualStaffReceiptReadService } from "../src/app/manual-staff-receipt-read-service";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -207,4 +208,19 @@ it("PAP-2358 read-only historical receipt is exact actor/Center/key scoped, miss
   const revoked=new ManualStaffReceiptReadService(db,{authorizeFounderHo:()=>Promise.resolve(),hasFounderCenterAuthority:()=>Promise.resolve(false)});
   await expect(revoked.read(founder,centerId,k)).rejects.toMatchObject({httpStatus:403});
   expect(await counts()).toMatchObject({...after,users:after!.users!+1});
+});
+
+it("PAP-2358 HO native projection keeps list broad and detail canonical without invented Access state",async()=>{
+  const input=profile(),created=await service().execute(context(),founder,input,key()),after=await counts();
+  const reader=new HoManualStaffDirectoryReadService(db);
+  const rows=await reader.list(founder),row=rows.find(r=>r.id===created.staffMemberId);
+  expect(row).toMatchObject({id:created.staffMemberId,displayLabel:input.name,status:"active",roleLabel:null,createdByUserId:founder.userId,updatedByUserId:founder.userId});
+  expect(row).not.toHaveProperty("email");expect(row).not.toHaveProperty("mobile");expect(row).not.toHaveProperty("loginEmail");
+  const detail=await reader.detail(founder,created.staffMemberId);
+  expect(detail).toMatchObject({...row,mobile:"+84"+input.phone.slice(1),email:input.email,gender:input.gender,birthDate:input.birthDate,loginEmail:null,centers:[{id:centerId,label:"Synthetic Center"}]});
+  expect(await reader.detail(founder,createCanonicalId())).toBeNull();
+  await expect(reader.detail(founder,"fake")).rejects.toMatchObject({httpStatus:400});
+  await expect(reader.list({...founder,externalProvider:"support"})).rejects.toMatchObject({httpStatus:403});
+  await expect(reader.detail({...founder,externalProvider:"support"},created.staffMemberId)).rejects.toMatchObject({httpStatus:403});
+  expect(await counts()).toEqual(after);
 });
