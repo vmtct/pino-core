@@ -1,0 +1,75 @@
+-- PAP-2382 / PNR-APP-HUB. UNNUMBERED rehearsal after PAP-2380; not deployable.
+-- Claim lifecycle: explicit reserve/release on DRAFT. Future HO consumption is separately gated.
+CREATE TABLE piner_post_diary_claims (
+ id TEXT PRIMARY KEY,
+ diary_id TEXT NOT NULL REFERENCES learning_path_diaries(id) ON DELETE RESTRICT,
+ post_id TEXT NOT NULL REFERENCES piner_post_drafts(id) ON DELETE RESTRICT,
+ center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,
+ student_id TEXT NOT NULL REFERENCES student_profiles(id) ON DELETE RESTRICT,
+ person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE RESTRICT,
+ state TEXT NOT NULL CHECK(state IN ('ACTIVE','RELEASED')),
+ claimed_at TEXT NOT NULL,
+ claimed_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+ claimed_post_version INTEGER NOT NULL CHECK(claimed_post_version>=2),
+ claimed_event_id TEXT NOT NULL,
+ released_at TEXT,
+ released_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT,
+ released_post_version INTEGER,
+ released_event_id TEXT,
+ CHECK((state='ACTIVE' AND released_at IS NULL AND released_by_user_id IS NULL AND released_post_version IS NULL AND released_event_id IS NULL)
+ OR (state='RELEASED' AND released_at IS NOT NULL AND released_by_user_id IS NOT NULL AND released_post_version>claimed_post_version AND released_event_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX idx_piner_post_diary_active_claim ON piner_post_diary_claims(diary_id) WHERE state='ACTIVE';
+CREATE INDEX idx_piner_post_diary_post ON piner_post_diary_claims(post_id,state);
+CREATE TRIGGER piner_post_diary_claim_insert BEFORE INSERT ON piner_post_diary_claims
+WHEN NEW.state<>'ACTIVE' OR NOT EXISTS(
+ SELECT 1 FROM piner_post_drafts p JOIN learning_path_diaries d ON d.id=NEW.diary_id
+ JOIN centers c ON c.id=p.center_id AND c.status='active'
+ JOIN student_profile_identity_view s ON s.id=p.student_id AND s.status='ACTIVE' AND s.person_id=p.subject_person_id
+ JOIN student_center_affiliations a ON a.student_profile_id=p.student_id AND a.center_id=p.center_id
+ WHERE p.id=NEW.post_id AND p.status='DRAFT' AND p.program_key='AFTERSCHOOL'
+ AND p.center_id=NEW.center_id AND p.student_id=NEW.student_id AND p.subject_person_id=NEW.person_id
+ AND d.center_id=p.center_id AND d.student_id=p.student_id
+ AND p.version=NEW.claimed_post_version AND p.updated_by_user_id=NEW.claimed_by_user_id
+ AND p.last_audit_event_id=NEW.claimed_event_id
+ AND EXISTS(SELECT 1 FROM learning_path_diary_private_evidence e WHERE e.diary_id=d.id AND e.center_id=d.center_id))
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_CLAIM_SCOPE'); END;
+CREATE TABLE piner_post_attachment_diary_provenance (
+ attachment_id TEXT PRIMARY KEY REFERENCES piner_post_attachments(id) ON DELETE RESTRICT,
+ claim_id TEXT NOT NULL REFERENCES piner_post_diary_claims(id) ON DELETE RESTRICT,
+ evidence_id TEXT NOT NULL REFERENCES learning_path_diary_private_evidence(id) ON DELETE RESTRICT,
+ transform TEXT NOT NULL CHECK(transform IN ('RAW','RETOUCHED')),
+ source_checksum_sha256 TEXT NOT NULL CHECK(length(source_checksum_sha256)=64),
+ linked_at TEXT NOT NULL,
+ linked_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+ linked_post_version INTEGER NOT NULL CHECK(linked_post_version>=2),
+ linked_event_id TEXT NOT NULL
+);
+CREATE INDEX idx_piner_post_attachment_provenance_claim ON piner_post_attachment_diary_provenance(claim_id);
+CREATE TRIGGER piner_post_diary_provenance_insert BEFORE INSERT ON piner_post_attachment_diary_provenance
+WHEN NOT EXISTS(
+ SELECT 1 FROM piner_post_diary_claims c JOIN piner_post_drafts p ON p.id=c.post_id
+ JOIN piner_post_attachments a ON a.id=NEW.attachment_id AND a.post_id=p.id
+ JOIN learning_path_diary_private_evidence e ON e.id=NEW.evidence_id AND e.diary_id=c.diary_id AND e.center_id=c.center_id
+ WHERE c.id=NEW.claim_id AND c.state='ACTIVE' AND p.status='DRAFT' AND a.state='READY'
+ AND a.center_id=c.center_id AND a.student_id=c.student_id AND p.subject_person_id=c.person_id AND p.program_key='AFTERSCHOOL' AND p.center_id=c.center_id AND p.student_id=c.student_id
+ AND p.version=NEW.linked_post_version AND p.updated_by_user_id=NEW.linked_by_user_id AND p.last_audit_event_id=NEW.linked_event_id
+ AND NEW.source_checksum_sha256=e.checksum_sha256 AND (NEW.transform='RETOUCHED' OR a.checksum_sha256=e.checksum_sha256))
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_SCOPE'); END;
+CREATE TRIGGER piner_post_diary_claim_release BEFORE UPDATE ON piner_post_diary_claims
+WHEN OLD.state<>'ACTIVE' OR NEW.state<>'RELEASED'
+ OR NEW.id<>OLD.id OR NEW.diary_id<>OLD.diary_id OR NEW.post_id<>OLD.post_id
+ OR NEW.center_id<>OLD.center_id OR NEW.student_id<>OLD.student_id OR NEW.person_id<>OLD.person_id
+ OR NEW.claimed_at<>OLD.claimed_at OR NEW.claimed_by_user_id<>OLD.claimed_by_user_id
+ OR NEW.claimed_post_version<>OLD.claimed_post_version OR NEW.claimed_event_id<>OLD.claimed_event_id
+ OR NOT EXISTS(SELECT 1 FROM piner_post_drafts p WHERE p.id=OLD.post_id AND p.status='DRAFT'
+  AND p.version=NEW.released_post_version AND p.updated_by_user_id=NEW.released_by_user_id AND p.last_audit_event_id=NEW.released_event_id)
+ OR EXISTS(SELECT 1 FROM piner_post_attachment_diary_provenance l JOIN piner_post_attachments a ON a.id=l.attachment_id
+  WHERE l.claim_id=OLD.id AND a.state<>'REVOKED')
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_RELEASE_DENIED'); END;
+CREATE TRIGGER piner_post_diary_claim_no_delete BEFORE DELETE ON piner_post_diary_claims
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_CLAIM_IMMUTABLE'); END;
+CREATE TRIGGER piner_post_diary_provenance_no_update BEFORE UPDATE ON piner_post_attachment_diary_provenance
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_IMMUTABLE'); END;
+CREATE TRIGGER piner_post_diary_provenance_no_delete BEFORE DELETE ON piner_post_attachment_diary_provenance
+BEGIN SELECT RAISE(ABORT,'PINER_POST_DIARY_PROVENANCE_IMMUTABLE'); END;

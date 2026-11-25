@@ -58,3 +58,41 @@ void test("author ordering is exact, missing/duplicate/foreign attachment IDs re
  assert.equal(x.db.prepare("SELECT count(*) n FROM piner_post_submissions").get()!.n,0);
  x.submit([b,a]);assert.deepEqual(x.db.prepare("SELECT attachment_id FROM piner_post_submission_media ORDER BY position").all().map(r=>r.attachment_id),[b,a]);x.db.close();
 });
+
+const diaryDraft=readFileSync(new URL("../docs/features/approved/pap2382-post-diary-claims-migration-draft.sql",import.meta.url),"utf8");
+void test("PAP-2382 exclusive claim, scoped provenance and draft-only release",()=>{
+ const x=setup(),db=x.db;db.exec(draft);db.exec(diaryDraft);
+ const diary=createCanonicalId(),evidence=createCanonicalId(),other=createCanonicalId(),claim=createCanonicalId(),otherClaim=createCanonicalId();
+ db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,'qa-context','qa-path',?,?,?,?)").run(diary,x.center,x.student,at,x.actor,at,at);
+ db.prepare("INSERT INTO learning_path_diary_private_evidence(id,diary_id,center_id,object_key,bucket_identity,mime_type,byte_size,object_etag,object_version,checksum_sha256,confirmed_at,confirmed_by_user_id,created_at) VALUES(?,?,?,?,?,'image/png',10,'etag','ver',?,?,?,?)").run(evidence,diary,x.center,"learning/path-diaries/"+diary+"/evidence","private-bucket",sha,at,x.actor,at);
+ db.prepare("INSERT INTO piner_post_drafts(id,student_id,center_id,subject_person_id,caption,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,'Other',?,?,?,?,?)").run(other,x.student,x.center,x.person,at,x.actor,at,x.actor,createCanonicalId());
+ const original=db.prepare("SELECT * FROM learning_path_diaries WHERE id=?").get(diary);
+ function claimFor(id:string,post:string,diaryId:string=diary){
+  const event=createCanonicalId();
+  db.exec("BEGIN");
+  try{db.prepare("UPDATE piner_post_drafts SET version=version+1,last_audit_event_id=? WHERE id=?").run(event,post);
+  const version=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(post)!.version);
+  db.prepare("INSERT INTO piner_post_diary_claims(id,diary_id,post_id,center_id,student_id,person_id,state,claimed_at,claimed_by_user_id,claimed_post_version,claimed_event_id) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,?,?)").run(id,diaryId,post,x.center,x.student,x.person,at,x.actor,version,event);db.exec("COMMIT");}
+  catch(e){db.exec("ROLLBACK");throw e;}
+ }
+ claimFor(claim,x.post);
+ assert.throws(()=>claimFor(otherClaim,other),/UNIQUE/);
+ assert.equal(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(other)!.version,1);
+ assert.throws(()=>claimFor(otherClaim,other,createCanonicalId()),/PINER_POST_DIARY_CLAIM_SCOPE/);
+ const attachment=x.reserve();x.confirm(attachment);const p=x.bump();
+ const link=db.prepare("INSERT INTO piner_post_attachment_diary_provenance VALUES(?,?,?,?,?,?,?,?,?)");
+ assert.throws(()=>link.run(attachment,claim,evidence,"RAW","b".repeat(64),at,x.actor,p.version,p.event),/PINER_POST_DIARY_PROVENANCE_SCOPE/);
+ link.run(attachment,claim,evidence,"RAW",sha,at,x.actor,p.version,p.event);
+ assert.throws(()=>db.prepare("DELETE FROM piner_post_attachment_diary_provenance").run(),/IMMUTABLE/);
+ function release(){
+  db.exec("BEGIN");
+  try{const p=x.bump();db.prepare("UPDATE piner_post_diary_claims SET state='RELEASED',released_at=?,released_by_user_id=?,released_post_version=?,released_event_id=? WHERE id=?").run(at,x.actor,p.version,p.event,claim);db.exec("COMMIT");}
+  catch(e){db.exec("ROLLBACK");throw e;}
+ }
+ assert.throws(release,/PINER_POST_DIARY_RELEASE_DENIED/);
+ db.exec("BEGIN");const rev=x.bump();db.prepare("UPDATE piner_post_attachments SET state='REVOKED',version=version+1,post_version=?,last_audit_event_id=? WHERE id=?").run(rev.version,rev.event,attachment);db.exec("COMMIT");
+ release();claimFor(otherClaim,other);
+ assert.deepEqual(db.prepare("SELECT state FROM piner_post_diary_claims WHERE diary_id=? ORDER BY claimed_post_version").all(diary).map(r=>r.state).sort(),["ACTIVE","RELEASED"]);
+ assert.deepEqual(db.prepare("SELECT * FROM learning_path_diaries WHERE id=?").get(diary),original);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
