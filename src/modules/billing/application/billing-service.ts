@@ -151,8 +151,11 @@ export class BillingService {
         .bind(subscriptionId,input.centerId,input.studentProfileId,input.pathProgramId,starts,starts,ends,plan.cadence,commercialReference,plan.id,plan.termWeeks,activateImmediately?0:1,at,at),
       this.db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES(?,?,'PURCHASED',?,?,?)")
         .bind(movementId,subscriptionId,plan.purchasedUnits,input.createdByUserId,at),
-      this.db.prepare("INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) VALUES(?,?,?,?,?,1,?,?,?,?)")
-        .bind(itemId,billId,plan.id,input.studentProfileId,subscriptionId,plan.listPriceMinor,itemDiscount,description,at),
+      // PAP-2364: recheck the exact catalog snapshot inside the same atomic sale batch.
+      // NULL deliberately fails the existing sale authority trigger and NOT NULL constraint;
+      // a fresh direct Sale has no Bill Draft pricing authorization.
+      this.db.prepare("INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) VALUES(?,?,?,?,?,1,CASE WHEN EXISTS (SELECT 1 FROM product_plans WHERE id=? AND version=? AND cadence=? AND term_weeks=? AND list_price_minor=? AND currency=? AND enabled=1) THEN ? ELSE NULL END,?,?,?)")
+        .bind(itemId,billId,plan.id,input.studentProfileId,subscriptionId,plan.id,plan.version,plan.cadence,plan.termWeeks,plan.listPriceMinor,plan.currency,plan.listPriceMinor,itemDiscount,description,at),
       ...(activateImmediately?[this.db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'")
         .bind(at,at,subscriptionId)]:[]),
       audit(this.db,context,"billing.sale_created","bill",billId,{

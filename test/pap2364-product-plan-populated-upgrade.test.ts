@@ -4,6 +4,7 @@ import {beforeAll,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {ErrorCode} from "../src/platform/errors/error-codes";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
@@ -86,5 +87,22 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   expect(await snapshot()).toEqual(before);
   const newSale=await billing.createSale(context(),{...input,idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)});
   expect(newSale).toMatchObject({purchasedUnits:72,contractualEndsOn:"2027-03-18"});
+  // Race after sale preflight, with unchanged price: neither version-only nor terms
+  // changes may commit any bill, subscription, movement, audit or receipt.
+  const beforeRace=await snapshot();
+  for(const [sql,key] of [
+    ["UPDATE product_plans SET version=version+1 WHERE id=?","e"],
+    ["UPDATE product_plans SET cadence=4,term_weeks=48,version=version+1 WHERE id=?","f"]
+  ] as const){
+    let pending=true;
+    const intercepted={prepare:db.prepare.bind(db),batch:async(statements:D1PreparedStatement[])=>{
+      if(pending){pending=false;await db.prepare(sql).bind(plan.id).run();}
+      return db.batch(statements);
+    }} as unknown as D1Database;
+    const raced=new BillingService(intercepted,clock);
+    await expect(raced.createSale(context(),{...input,idempotencyKeyHash:key.repeat(64),requestFingerprint:key.repeat(64)}))
+      .rejects.toMatchObject({code:ErrorCode.BillingProductPlanUnavailable});
+    expect(await snapshot()).toEqual(beforeRace);
+  }
   expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
