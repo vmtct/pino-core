@@ -8,6 +8,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {PostWorkflowAuthority} from "../src/modules/piner-post/application/post-workflow-authority";
 import {PostDraftService} from "../src/modules/piner-post/application/post-draft-service";
 import {PostDiaryProvenanceService} from "../src/modules/piner-post/application/post-diary-provenance-service";
 import {PostDiarySelectionService} from "../src/modules/piner-post/application/post-diary-selection-service";
@@ -42,6 +43,27 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  const object=await r2.put(key,bytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PAP-724/DIARY-V1",diaryId:diary,centerId:center,contentSha256:digest}});
  if(!object)throw Error("source fixture failed");
  await db.prepare("INSERT INTO learning_path_diary_private_evidence(id,diary_id,center_id,object_key,bucket_identity,mime_type,byte_size,object_etag,object_version,checksum_sha256,confirmed_at,confirmed_by_user_id,created_at) VALUES(?,?,?,?,?,'image/png',?,?,?,?,?,?,?)").bind(evidence,diary,center,key,bucket,bytes.byteLength,object.etag,object.version,digest,at,founder.userId,at).run();
+ const managerId=createCanonicalId<"access_user">();
+ await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(managerId,at,at).run();
+ const manager:AccessPrincipal={userId:managerId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+managerId,email:"pap2382-manager@pino.invalid"};
+ const managerCtx=()=>({...base(),actor:{actorType:"user" as const,actorId:managerId,subject:manager.externalSubject}});
+ const composeRole=await access.createRole(base(),founder,{roleKey:"pap2382-compose",displayName:"Compose QA",permissionKeys:["team.bo.access","piner.post.view","piner.post.diary.compose"]});
+ const composeAssignment=await access.assignRole(base(),founder,{userId:managerId,roleId:composeRole,scopeType:"CENTER",scopeId:center});
+ const realAuthority=new PostWorkflowAuthority(db,access),realSelection=new PostDiarySelectionService(db,realAuthority);
+ const realInput={centerId:center,postId:other,expectedVersion:1,diaryIds:[diary],idempotencyKey:"pap2382-real-select-0001"};
+ await expect(realSelection.save(managerCtx(),manager,realInput)).rejects.toMatchObject({httpStatus:403});
+ const sourceRole=await access.createRole(base(),founder,{roleKey:"pap2382-source",displayName:"Diary source QA",permissionKeys:["session.roster.view"]});
+ const sourceAssignment=await access.assignRole(base(),founder,{userId:managerId,roleId:sourceRole,scopeType:"CENTER",scopeId:center});
+ expect(await realSelection.save(managerCtx(),manager,realInput)).toMatchObject({committedVersion:2,replayed:false});
+ expect(await realSelection.save(managerCtx(),manager,realInput)).toMatchObject({committedVersion:2,replayed:true});
+ await expect(realAuthority.authorizeSubmit(managerCtx(),manager,{centerId:center,postId:other})).rejects.toMatchObject({httpStatus:403});
+ await access.removeRoleAssignment(base(),founder,sourceAssignment);
+ await expect(realSelection.save(managerCtx(),manager,realInput)).rejects.toMatchObject({httpStatus:403});
+ await access.assignRole(base(),founder,{userId:managerId,roleId:sourceRole,scopeType:"CENTER",scopeId:center});
+ expect(await realSelection.save(managerCtx(),manager,{...realInput,expectedVersion:2,diaryIds:[],idempotencyKey:"pap2382-real-release-0001"})).toMatchObject({committedVersion:3});
+ await access.removeRoleAssignment(base(),founder,composeAssignment);
+ await expect(realSelection.save(managerCtx(),manager,realInput)).rejects.toMatchObject({httpStatus:403});
+
  let allow=true;
  const verifyScope=(scope:{centerId:string;studentId:string})=>allow&&scope.centerId===center&&scope.studentId===student?Promise.resolve():Promise.reject(new Error("source denied"));
  const reader=new PathDiaryPrivateEvidenceReader(db,{authorize:(_ctx,verb,scope)=>verb==="READ"?verifyScope(scope):Promise.reject(new Error("read only")),countConfirmedEvidence:()=>Promise.resolve(0),resolveMission:()=>Promise.reject(new Error("read only"))},r2,bucket);
@@ -49,8 +71,8 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  const input={centerId:center,postId:post,expectedVersion:1,diaryIds:[diary],idempotencyKey:"pap2382-select-0001"};
  expect(await selection.save(ctx(),founder,input)).toMatchObject({committedVersion:2,replayed:false});
  expect(await selection.save(ctx(),founder,input)).toMatchObject({committedVersion:2,replayed:true});
- await expect(selection.save(ctx(),founder,{...input,postId:other,idempotencyKey:"pap2382-select-0002"})).rejects.toMatchObject({httpStatus:409});
- expect(await db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").bind(other).first()).toEqual({version:1});
+ await expect(selection.save(ctx(),founder,{...input,postId:other,expectedVersion:3,idempotencyKey:"pap2382-select-0002"})).rejects.toMatchObject({httpStatus:409});
+ expect(await db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").bind(other).first()).toEqual({version:3});
  allow=false;
  await expect(selection.save(ctx(),founder,input)).rejects.toThrow("source denied");
  await expect(reader.read(ctx(),diary,center,evidence)).rejects.toThrow("source denied");
