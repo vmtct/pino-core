@@ -1729,3 +1729,26 @@ test("PAP-2376 rejects schema drift, predecessor drift, wrong predecessor and re
   assert.throws(()=>run({...wrong,[householdName]:householdSql},Object.keys(wrong)),rejected);
   assert.throws(()=>run({...householdBefore,"0205_renamed.sql":householdSql},householdLedger),/requires explicit migration admission/);
 });
+
+const postWorkflowName="0206_piner_post_workflow.sql";
+const postWorkflowSql=readFileSync(new URL("../migrations/"+postWorkflowName,import.meta.url),"utf8");
+const postWorkflowBefore={...householdBefore,[householdName]:householdSql};
+const postWorkflowLedger=Object.keys(postWorkflowBefore);
+test("PAP-2384 admits exact Post workflow schema only after 0205",()=>{
+  const sources={...postWorkflowBefore,[postWorkflowName]:postWorkflowSql};
+  assert.equal(createHash("sha256").update(postWorkflowSql).digest("hex"),"fd05a91d6c07237290f913850e4c57feaa17d655b2e583928cb55e002b6ca56c");
+  assert.deepEqual(run(sources,postWorkflowLedger).pending,[postWorkflowName]);
+  assert.equal(run(sources,[...postWorkflowLedger,postWorkflowName],"after").result,"PASS");
+  assert.throws(()=>run(sources,postWorkflowLedger,"after"),/not all migrations applied/);
+});
+test("PAP-2384 rejects Post SQL drift, predecessor drift, wrong predecessor and renamed SQL",()=>{
+  const sources={...postWorkflowBefore,[postWorkflowName]:postWorkflowSql};
+  const rejected=/requires exact PAP-2384 0206 Post workflow admission/;
+  assert.throws(()=>run({...sources,[postWorkflowName]:postWorkflowSql+"\n-- drift"},postWorkflowLedger),rejected);
+  assert.throws(()=>run({...sources,[postWorkflowName]:"CREATE TABLE fake(id TEXT);"},postWorkflowLedger),rejected);
+  assert.throws(()=>run({...sources,[householdName]:householdSql+"\n-- drift"},postWorkflowLedger),rejected);
+  const {[householdName]:_prior,...rest}=postWorkflowBefore;
+  const wrong={...rest,"0205_wrong.sql":householdSql};
+  assert.throws(()=>run({...wrong,[postWorkflowName]:postWorkflowSql},Object.keys(wrong)),rejected);
+  assert.throws(()=>run({...postWorkflowBefore,"0206_renamed.sql":postWorkflowSql},postWorkflowLedger),/requires explicit migration admission/);
+});
