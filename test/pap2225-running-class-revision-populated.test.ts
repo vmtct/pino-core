@@ -10,6 +10,7 @@ import {RunningClassService,type RunningClassInput} from "../src/modules/deliver
 import {SessionService} from "../src/modules/delivery/application/session-service";
 import {RunningClassRevisionReader} from "../src/modules/delivery/application/running-class-revision-reader";
 import {OccurrenceResolver} from "../src/modules/delivery/application/occurrence-resolver";
+import {ProjectedCompletionScheduleReader} from "../src/modules/delivery/application/projected-completion-schedule-reader";
 import {OCCURRENCE_RESOLVER_VERSION,REVISION_OCCURRENCE_RESOLVER_VERSION} from "../src/modules/delivery/domain/occurrence";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 
@@ -97,6 +98,9 @@ it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create 
  const revised=await classes.updateInline(ctx,independent.id,{expectedVersion:1,weekdayIso:4,windowStartsLocal:"16:00",windowEndsLocal:"17:00",pathProgramId:newPath.id,learningSpaceId:newSpace.id});
  const latest=await reader.select(independent.id,"2099-01-01T00:00:00.000Z");
  expect(latest.effectiveAt>initial.effectiveAt).toBe(true);
+ const scheduleReader=new ProjectedCompletionScheduleReader(db);
+ expect(await scheduleReader.getSchedule(independent.id,initial.effectiveAt)).toMatchObject({weekdayIso:3});
+ expect(await scheduleReader.getSchedule(independent.id,latest.effectiveAt)).toMatchObject({weekdayIso:4});
  const project=(localDate:string,asOfEffectiveInstant:string)=>resolver.resolve({runningClassId:independent.id,localDate,asOfEffectiveInstant,requestedResolverVersion:REVISION_OCCURRENCE_RESOLVER_VERSION});
  expect(await project("2026-09-09",initial.effectiveAt)).toMatchObject({status:"PROJECTED",pathProgramId:path.id,learningSpaceId:space.id,localInterval:{startsAt:"2026-09-09T18:00",endsAt:"2026-09-09T19:30"}});
  expect(await project("2026-09-09",latest.effectiveAt)).toMatchObject({status:"NO_OCCURRENCE",runningClassVersion:2});
