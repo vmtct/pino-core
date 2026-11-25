@@ -1,6 +1,7 @@
 // PAP-2358 · WFM-STAFF. Synthetic transport authority boundary.
 import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
+import { dispatchHoManualStaffDirectory } from "../src/transport/bo/ho-manual-staff-directory-transport";
 import { dispatchHoManualStaffReceipt } from "../src/transport/bo/ho-manual-staff-receipt-transport";
 import { dispatchHoManualStaffCreate } from "../src/transport/bo/ho-manual-staff-create-transport";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -67,5 +68,28 @@ describe("PAP-2358 private readback admission",()=>{
   x.access.authorizeFounderHo.mockRejectedValueOnce(new Error("denied"));
   await expect(dispatchHoManualStaffReceipt(ctx,x.access,founder,r,true,reader)).rejects.toThrow("denied");
   expect(reader.read).not.toHaveBeenCalled();
+ });
+});
+
+describe("PAP-2358 private native directory read",()=>{
+ const r={method:"GET",path:"ho/workforce/manual-staff/directory"};
+ it("admits exact list and detail only after Founder BO proof",async()=>{
+  const x=fixture(),reader={list:vi.fn().mockResolvedValue([]),detail:vi.fn().mockResolvedValue(null)};
+  expect(await dispatchHoManualStaffDirectory(ctx,x.access,founder,r,true,reader)).toEqual({status:200,body:{data:[]}});
+  expect(await dispatchHoManualStaffDirectory(ctx,x.access,founder,{...r,path:r.path+"/"+body.centerId},true,reader)).toEqual({status:200,body:{data:null}});
+  expect(reader.list).toHaveBeenCalledWith(founder);
+  expect(reader.detail).toHaveBeenCalledWith(founder,body.centerId);
+  expect(x.access.authorizeFounderHo).toHaveBeenCalledTimes(2);
+  expect(await dispatchHoManualStaffDirectory(ctx,x.access,founder,request,true,reader)).toBeNull();
+ });
+ it("denies wrong provenance, resource, method and noncanonical IDs before projection",async()=>{
+  const x=fixture(),reader={list:vi.fn(),detail:vi.fn()};
+  await expect(dispatchHoManualStaffDirectory(ctx,x.access,founder,r,false,reader)).rejects.toMatchObject({httpStatus:404});
+  await expect(dispatchHoManualStaffDirectory(createRequestContext("production"),x.access,founder,r,true,reader)).rejects.toMatchObject({httpStatus:404});
+  for(const [req,status] of [[{...r,method:"POST"},405],[{...r,body:{}},400],[{...r,resource:{centerId:body.centerId}},400],[{...r,idempotencyKey:"extra"},400],[{...r,path:r.path+"/STAFF-MOCK-001"},404]] as const)
+   await expect(dispatchHoManualStaffDirectory(ctx,x.access,founder,req,true,reader)).rejects.toMatchObject({httpStatus:status});
+  x.access.authorizeFounderHo.mockRejectedValueOnce(new Error("denied"));
+  await expect(dispatchHoManualStaffDirectory(ctx,x.access,founder,r,true,reader)).rejects.toThrow("denied");
+  expect(reader.list).not.toHaveBeenCalled();expect(reader.detail).not.toHaveBeenCalled();
  });
 });
