@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2375 / WFM-STAFF: exact receipt SQL only, after canonical membership.
+  "0204_workforce_manual_staff_creation_receipts.sql": Object.freeze({
+    sha256: "7f8b607c1a8cbc54e2d19056c77a101edfb8e6818eae21a6774ce4e4dd12cb93",
+    previousHead: "0203_workforce_staff_center_memberships.sql",
+  }),
   // PAP-1537 · Staff–Center membership (PAP-220 Staff is keeping).
   // Full local D1 replay and populated synthetic upgrade passed; exact bytes only.
   "0203_workforce_staff_center_memberships.sql": Object.freeze({
@@ -506,6 +511,13 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
         createHash("sha256").update(String(migrationSources["0200_piner_post_person_subject.sql"])).digest("hex") ===
           "1bfdd970cedadd30ff1d71dcf42f6710d4a1eb1c9e3a3854e22f04d9ccb82d08") continue;
       fail("requires exact PAP-2240 0201 admission: "+file);
+    }
+    // PAP-2375: exact receipt bytes and exact 0203 predecessor, no generic admission.
+    if(file==="0204_workforce_manual_staff_creation_receipts.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0203_workforce_staff_center_memberships.sql"])).digest("hex") ===
+          "4e3e6271f01857b5fe4c8494766cd54ce95e30b323ea1e38a3231f47cf61c1a3") continue;
+      fail("requires exact PAP-2375 0204 manual Staff receipt admission: "+file);
     }
     // PAP-1537: preserve exact SQL and predecessor pins, not generic trigger admission.
     if(file==="0203_workforce_staff_center_memberships.sql") {
