@@ -72,13 +72,13 @@ export class PostAttachmentAccessService {
   const keyHash=await hash(input.idempotencyKey),fingerprint=await hash(JSON.stringify([input.attachmentId,input.expectedPostVersion,input.expectedAttachmentVersion]));
   const prior=await this.replay(ctx,principal,input,keyHash,fingerprint);if(prior)return prior;
   const r=await this.row(input);
-  if(r.student_id!==auth.studentId||r.state==="REVOKED"||r.version!==input.expectedAttachmentVersion||auth.version!==input.expectedPostVersion)conflict();
+  if(auth.status!=="DRAFT"||r.student_id!==auth.studentId||r.state==="REVOKED"||r.version!==input.expectedAttachmentVersion||auth.version!==input.expectedPostVersion)conflict();
   const latest=await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);
-  if(latest.studentId!==r.student_id||latest.personId!==auth.personId||latest.programKey!==auth.programKey||latest.version!==input.expectedPostVersion)conflict();
+  if(latest.status!=="DRAFT"||latest.studentId!==r.student_id||latest.personId!==auth.personId||latest.programKey!==auth.programKey||latest.version!==input.expectedPostVersion)conflict();
   const now=this.clock().toISOString(),next=input.expectedPostVersion+1,attachmentNext=r.version+1;
   const event=createAuditEvent(ctx,"piner.post.attachment_revoked","piner_post_attachment",parseCanonicalId(r.id),{postId:input.postId,studentId:r.student_id,personId:auth.personId,programKey:auth.programKey,centerId:input.centerId,postVersion:next,attachmentVersion:attachmentNext},undefined,now);
   const statements=[
-   this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND student_id IS ? AND subject_person_id IS ? AND program_key=? AND version=?").bind(now,principal.userId,event.id,input.postId,input.centerId,r.student_id,auth.personId,auth.programKey,input.expectedPostVersion)
+   this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND student_id IS ? AND subject_person_id IS ? AND program_key=? AND status='DRAFT' AND version=?").bind(now,principal.userId,event.id,input.postId,input.centerId,r.student_id,auth.personId,auth.programKey,input.expectedPostVersion)
   ];
   if(r.media_asset_id)statements.push(this.db.prepare("UPDATE media_assets SET status='archived',archived_at=?,updated_at=? WHERE id=? AND status='ready' AND EXISTS(SELECT 1 FROM piner_post_attachments a JOIN media_assets m ON "+ASSET_MATCH+" JOIN piner_post_drafts p ON p.id=a.post_id WHERE m.id=media_assets.id AND a.id=? AND a.state='READY' AND a.version=? AND p.last_audit_event_id=?)").bind(now,now,r.media_asset_id,r.id,r.version,event.id));
   statements.push(

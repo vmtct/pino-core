@@ -27,6 +27,8 @@ function setup(){
  sql.exec(readFileSync(new URL("../migrations/0195_piner_post_private_attachments.sql",import.meta.url),"utf8"));
  sql.exec(readFileSync(new URL("../migrations/0200_piner_post_person_subject.sql",import.meta.url),"utf8"));
 
+ // PAP-2380: this intentionally minimal legacy SQLite fixture needs the read projection names introduced by 0202. Actual canonical views are exercised by the mounted Workers/D1 suite.
+ sql.exec("CREATE VIEW student_profile_identity_view AS SELECT * FROM student_profiles; CREATE VIEW parent_user_identity_view AS SELECT * FROM parent_users; CREATE VIEW mytime_guest_identity_view AS SELECT * FROM mytime_guest_profiles;");
  const actor=createCanonicalId<"access_user">(),a=createCanonicalId<"center">(),b=createCanonicalId<"center">(),s=createCanonicalId<"student_profile">(),t=createCanonicalId<"student_profile">(),p=createCanonicalId<"person">(),q=createCanonicalId<"person">(),g=createCanonicalId<"person">(),gp=createCanonicalId<"mytime_guest_profile">();
  sql.prepare("INSERT INTO access_users VALUES(?)").run(actor);
  for(const [center,student,person,name] of [[a,s,p,"A"],[b,t,q,"B"]] as const){sql.prepare("INSERT INTO centers VALUES(?,?,'active')").run(center,name);sql.prepare("INSERT INTO student_profiles(id,display_name,status) VALUES(?,?,'ACTIVE')").run(student,"QA "+name);sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(student,center);sql.prepare("INSERT INTO persons VALUES(?,?)").run(person,"000000"+name+"1234");sql.prepare("INSERT INTO person_student_profile_links VALUES(?,?)").run(student,person);}sql.prepare("INSERT INTO persons VALUES(?,?)").run(g,"0987654321");sql.prepare("INSERT INTO mytime_guest_profiles VALUES(?,?,?,?,?)").run(gp,g,a,"Guest A","1996-01-02");
@@ -41,7 +43,7 @@ function setup(){
  const ctx:RequestContext={requestId:createCanonicalId<"request">(),environment:"development",actor:{actorType:"user",actorId:actor,subject:"qa"}};
  let allowed=true,write=true,global=false,actualFounder=false;
  const access={validatePrincipal:()=>allowed?Promise.resolve():Promise.reject(new Error("revoked")),getAuthorizedBoFeatureCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),getAuthorizedCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),hasFounderCenterAuthority:()=>Promise.resolve(actualFounder),authorizeSurface:async()=>{},authorize:async()=>{}} as unknown as ConstructorParameters<typeof PostDraftService>[1];
- const service=new PostDraftService(db,access);
+ const service=new PostDraftService(db,access,undefined,undefined,{authorizeSubmit:()=>write?Promise.resolve():Promise.reject(Object.assign(new Error("submit denied"),{httpStatus:403}))});
  const create=(over:Partial<{centerId:string;studentId:string;caption:string;idempotencyKey:string}>={})=>service.create(ctx,principal,{centerId:a,studentId:s,idempotencyKey:"create-command-0001",...over});
   const createPerson=(personId:string,programKey:"AFTERSCHOOL"|"MYTIME"="MYTIME",over:Partial<{centerId:string;caption:string;idempotencyKey:string}>={})=>service.create(ctx,principal,{centerId:a,personId,programKey,idempotencyKey:"create-person-0001",...over});
  const count=(table:string)=>Number(sql.prepare("SELECT COUNT(*) AS n FROM "+table).get()!.n);
@@ -370,4 +372,36 @@ void test("PAP2173 scheduled boundary ignores nonstaging and unrelated cron, fai
  assert.deepEqual({...x.sql.prepare("SELECT after_id,lease_token,lease_until FROM piner_post_cleanup_cursor").get()},{after_id:null,lease_token:null,lease_until:null});
  assert.equal(x.count("audit_events"),0);
  x.sql.close();
+});
+
+void test("PAP-2380 atomic submit: ordered snapshot, replay, CAS and locked attachments",async()=>{
+ const x=setup();x.sql.exec(readFileSync(new URL("../migrations/0206_piner_post_workflow.sql",import.meta.url),"utf8").split("-- PAP-2382 / PNR-APP-HUB. UNNUMBERED rehearsal after PAP-2380; not deployable.")[0]!);
+ const created=await x.create({caption:"Caption"}),post=created.post.id;
+ const reserve=new PostAttachmentReservationService(x.db,x.service,"private-bucket");
+ let puts=0;
+ const confirm=new PostAttachmentConfirmationService(x.db,x.service,{putReserved:()=>{puts++;return Promise.resolve({etag:"etag",version:"version"});}},"private-bucket");
+ const first=await reserve.reserve(x.ctx,x.principal,{centerId:x.a,postId:post,expectedPostVersion:1,idempotencyKey:"submit-reserve-001",mimeType:"image/png",body:image});
+ const firstConfirm={centerId:x.a,postId:post,attachmentId:first.attachment.id,expectedPostVersion:2,expectedAttachmentVersion:1,idempotencyKey:"submit-confirm-001",mimeType:"image/png",body:image};
+ await confirm.confirm(x.ctx,x.principal,firstConfirm);
+ const second=await reserve.reserve(x.ctx,x.principal,{centerId:x.a,postId:post,expectedPostVersion:3,idempotencyKey:"submit-reserve-002",mimeType:"image/png",body:image});
+ const submit={centerId:x.a,postId:post,expectedVersion:5,attachmentIds:[second.attachment.id,first.attachment.id],idempotencyKey:"submit-command-001"};
+ await assert.rejects(x.service.submit(x.ctx,x.principal,{...submit,expectedVersion:4}),isStatus(409));
+ const secondConfirm={...firstConfirm,attachmentId:second.attachment.id,expectedPostVersion:4,idempotencyKey:"submit-confirm-002"};
+ await confirm.confirm(x.ctx,x.principal,secondConfirm);
+ await assert.rejects(x.service.submit(x.ctx,x.principal,{...submit,attachmentIds:[first.attachment.id]}),isStatus(409));
+ await assert.rejects(x.service.submit(x.ctx,x.principal,{...submit,attachmentIds:[first.attachment.id,first.attachment.id]}),isStatus(400));
+ x.sql.exec("CREATE TRIGGER fail_submit_audit BEFORE INSERT ON audit_events WHEN NEW.action='piner.post.submitted' BEGIN SELECT RAISE(ABORT,'test audit failure'); END;");
+ await assert.rejects(x.service.submit(x.ctx,x.principal,submit));assert.equal(x.count("piner_post_submissions"),0);
+ assert.equal((await x.service.detail(x.ctx,x.principal,x.a,post)).status,"DRAFT");
+ x.sql.exec("DROP TRIGGER fail_submit_audit");
+ const results=await Promise.all([x.service.submit(x.ctx,x.principal,submit),x.service.submit(x.ctx,x.principal,submit)]);
+ assert.equal(results.filter(r=>r.replayed).length,1);assert.equal(results[0].post.status,"PENDING_APPROVAL");assert.equal(results[0].committedVersion,6);
+ assert.deepEqual(x.sql.prepare("SELECT attachment_id FROM piner_post_submission_media ORDER BY position").all().map(r=>r.attachment_id),submit.attachmentIds);
+ assert.equal(x.sql.prepare("SELECT count(*) n FROM audit_events WHERE action='piner.post.submitted'").get()!.n,1);
+ assert.equal(x.sql.prepare("SELECT count(*) n FROM piner_post_draft_receipts WHERE action='SUBMIT'").get()!.n,1);
+ await assert.rejects(x.service.submit(x.ctx,x.principal,{...submit,attachmentIds:[...submit.attachmentIds].reverse()}),isStatus(409));
+ await assert.rejects(x.service.edit(x.ctx,x.principal,{centerId:x.a,postId:post,expectedVersion:6,caption:"new",idempotencyKey:"submit-edit-00001"}),isStatus(409));
+ await assert.rejects(reserve.reserve(x.ctx,x.principal,{centerId:x.a,postId:post,expectedPostVersion:6,idempotencyKey:"submit-reserve-003",mimeType:"image/png",body:image}),isStatus(409));
+ assert.equal((await confirm.confirm(x.ctx,x.principal,secondConfirm)).replayed,true);assert.equal(puts,2);
+ x.readOnly();await assert.rejects(x.service.submit(x.ctx,x.principal,submit),isStatus(403));x.sql.close();
 });
