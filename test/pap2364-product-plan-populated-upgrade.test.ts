@@ -10,6 +10,7 @@ import {PathProgramService} from "../src/modules/catalog/application/path-progra
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {ProductPlanRelatedRead} from "../src/modules/billing/application/product-plan-related-read";
 import {ErrorCode} from "../src/platform/errors/error-codes";
+import {BillIssueService} from "../src/modules/billing/application/bill-issue-service";
 import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
@@ -147,7 +148,7 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   // Another CAS writer wins after preflight but before the original atomic batch.
   let pendingUpdate=true;
   const racedDb={prepare:db.prepare.bind(db),batch:async(statements:D1PreparedStatement[])=>{
-    if(pendingUpdate){pendingUpdate=false;await billing.updateProductPlanCatalog(actorContext,plan.id,next.version,{displayName:"Concurrent winner"});}
+    if(pendingUpdate){pendingUpdate=false;await billing.updateProductPlanCatalog(actorContext,plan.id,next.version,{displayName:"Concurrent winner",listPriceMinor:plan.listPriceMinor+123000});}
     return db.batch(statements);
   }} as unknown as D1Database;
   const racedCatalog=new BillingService(racedDb,clock);
@@ -159,6 +160,20 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   expect(lastHistory?.items.some(x=>x.next?.displayName==="Stale loser")).toBe(false);
   const final=await snapshot();
   for(let i=0;i<tables.length;i++)if(tables[i]!=="audit_events")expect(final[i]).toEqual(beforeInvalid[i]);
+  // Issue the exact pre-upgrade Draft at its saved price, not the edited catalog.
+  const savedDraft=await drafts.getByCenter(draft.id,centerId);
+  const issueInput={draftId:draft.id,centerId,expectedVersion:savedDraft.version,actorUserId:actorId,idempotencyKeyHash:"5".repeat(64),requestFingerprint:"6".repeat(64)};
+  const issuer=new BillIssueService(db,clock);
+  expect((await billing.getProductPlan(plan.id))?.listPriceMinor).toBe(plan.listPriceMinor+123000);
+  const issued=await issuer.issue(actorContext,issueInput);
+  expect(issued.draft).toMatchObject({status:"ISSUED",issuedBillId:issued.bill.bill.id});
+  expect(issued.bill.items).toMatchObject([{subscriptionId:draftSubscription,productPlanId:plan.id,unitPriceMinor:plan.listPriceMinor,discountAmountMinor:100000,descriptionSnapshot:"Original 12-week contract"}]);
+  expect(issued.bill.netAmountMinor).toBe(plan.listPriceMinor-110000);
+  const afterIssue=await snapshot();
+  expect(afterIssue[0]).toEqual(final[0]);
+  expect(afterIssue[3]).toEqual(final[3]);
+  expect((await issuer.issue(actorContext,issueInput)).bill.bill.id).toBe(issued.bill.bill.id);
+  expect(await snapshot()).toEqual(afterIssue);
   expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
 
