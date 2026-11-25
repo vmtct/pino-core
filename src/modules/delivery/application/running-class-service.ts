@@ -37,13 +37,14 @@ export class RunningClassService{
     const bindings=replay?[value.centerId,value.pathProgramId,value.learningSpaceId,value.centerId]:[value.status,value.learningSpaceId];
     const statements=[
       this.db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,? WHERE ${guard}`).bind(id,value.centerId,value.pathProgramId,value.learningSpaceId,value.operationalName,value.weekdayIso,value.windowStartsLocal,value.windowEndsLocal,value.deliveryTopology,value.defaultParticipationMinutes,value.optimalConcurrentCapacity,value.hardConcurrentCapacity,value.status,at,at,...bindings),
+      this.db.prepare("SELECT changes() affected"),
       conditionalDeliveryAudit(this.db,event,"changes()=1",[]),
     ];
     if(replay&&actor)statements.push(this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM audit_events WHERE id=? AND subject_id=?)").bind(createCanonicalId<"command_receipt">(),CREATE_SCOPE,replay.idempotencyKeyHash,replay.requestFingerprint,id,JSON.stringify({actor,result}),at,event.id,id));
     let changed=0;
     try{
       const results=await new D1AtomicWriter(this.db).commit(statements);
-      changed=Number(results[0]?.meta.changes??0);
+      changed=Number((results[1]?.results[0] as {affected?:number}|undefined)?.affected??0);
     }catch(error){
       if(replay&&actor){const prior=await this.createReplay(replay,actor,value);if(prior)return prior;}
       mapDeliveryConfigurationError(error);
@@ -94,9 +95,10 @@ export class RunningClassService{
     try{
       const results=await new D1AtomicWriter(this.db).commit([
         this.db.prepare(`UPDATE running_classes SET center_id=?,path_program_id=?,learning_space_id=?,operational_name=?,weekday_iso=?,window_starts_local=?,window_ends_local=?,delivery_topology=?,default_participation_minutes=?,optimal_concurrent_capacity=?,hard_concurrent_capacity=?,status=?,version=version+1,updated_at=? WHERE id=? AND version=? AND ${guard}`).bind(value.centerId,value.pathProgramId,value.learningSpaceId,value.operationalName,value.weekdayIso,value.windowStartsLocal,value.windowEndsLocal,value.deliveryTopology,value.defaultParticipationMinutes,value.optimalConcurrentCapacity,value.hardConcurrentCapacity,value.status,at,id,input.expectedVersion,...bindings),
+        this.db.prepare("SELECT changes() affected"),
         conditionalDeliveryAudit(this.db,event,"changes()=1",[]),
       ]);
-      changed=Number(results[0]?.meta.changes??0);
+      changed=Number((results[1]?.results[0] as {affected?:number}|undefined)?.affected??0);
     }catch(error){mapDeliveryConfigurationError(error);}
     if(changed!==1)deliveryStale("Running Class");
     if(inline)return{id,...value,version:current.version+1};
