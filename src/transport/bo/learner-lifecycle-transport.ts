@@ -136,8 +136,11 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   if(method==="GET"&&path==="identity/parents/center-search"){
     if(!request.resource?.centerId)invalid("Explicit selected Center is required");
     const centerId=id<"center">(request.resource.centerId);
-    await authorize(access,principal,"student.intake.create_center",{centerId});
-    await authorize(access,principal,"identity.parent_directory.view",{centerId});
+    // PAP-2374: verified Founder authority is limited to the selected active Center.
+    if(!(await access.hasFounderCenterAuthority(principal,centerId))){
+      await authorize(access,principal,"student.intake.create_center",{centerId});
+      await authorize(access,principal,"identity.parent_directory.view",{centerId});
+    }
     const query=typeof body.query==="string"?body.query:"";
     const limit=body.limit===undefined?20:integerRange(body.limit,1,25);
     return ok(await parents.searchActiveInCenter(query,centerId,new Date().toISOString(),limit));
@@ -164,9 +167,12 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   if(method==="POST"&&path==="student-intakes/center"){
     if(!request.resource?.centerId)invalid("Explicit selected Center is required for Student Intake");
     const centerId=id<"center">(request.resource.centerId);
-    const scope=await access.getAuthorizedBoFeatureCenterScope(principal,"student.intake.create_center");
-    if(!scope.global&&!scope.centerIds.includes(centerId))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Center is outside Manager grant",category:"forbidden",httpStatus:403});
-    await authorize(access,principal,"student.intake.create_center",{centerId});
+    // PAP-2374: preserve the Manager grant intersection; Founder uses the existing active-Center authority.
+    if(!(await access.hasFounderCenterAuthority(principal,centerId))){
+      const scope=await access.getAuthorizedBoFeatureCenterScope(principal,"student.intake.create_center");
+      if(!scope.global&&!scope.centerIds.includes(centerId))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Center is outside Manager grant",category:"forbidden",httpStatus:403});
+      await authorize(access,principal,"student.intake.create_center",{centerId});
+    }
     const allowed=["displayName","mobile","birthYear","birthMonth","birthDay","birthPrecision","relationshipType","effectiveFrom","existingParentUserId","guardianDisplayName","contactType","contactValue"];
     if(Object.keys(body).some(key=>!allowed.includes(key)))invalid("Unexpected Student Intake field");
     const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
