@@ -1,0 +1,74 @@
+/** PAP-2382 actual local canonical D1 + private R2, explicit test-only action authority. */
+import {applyD1Migrations,env} from "cloudflare:test";
+import type {D1Migration} from "@cloudflare/vitest-pool-workers";
+import {expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {AccessService} from "../src/modules/access-control/application/access-service";
+import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
+import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
+import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {PostDraftService} from "../src/modules/piner-post/application/post-draft-service";
+import {PostDiarySelectionService} from "../src/modules/piner-post/application/post-diary-selection-service";
+import {PathDiaryPrivateEvidenceReader} from "../src/modules/learning-mission/application/path-diary-private-evidence-reader";
+import {PostAttachmentReservationService} from "../src/modules/piner-post/application/post-attachment-reservation-service";
+import {PostAttachmentConfirmationService} from "../src/modules/piner-post/application/post-attachment-confirmation-service";
+import {R2PostAttachmentStorage} from "../src/modules/piner-post/infrastructure/r2/r2-post-attachment-storage";
+it("PAP-2382 D1 selection and verified canonical source bytes, private Post attachment provenance",async()=>{
+ const db=env.DB,r2=env.MEMBER_MEDIA,bucket=env.MEMBER_MEDIA_BUCKET_IDENTITY,at="2026-11-25T04:00:00.000Z",base=()=>createRequestContext("development");
+ if(!r2||!bucket)throw Error("missing local media binding");
+ const boot=await ensureFounderBootstrap(db,base(),"pap2382-founder@pino.invalid");
+ await ensurePermissionRegistry(db,base());
+ const access=new AccessService(db),founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,email:boot.normalizedEmail};
+ const center=createCanonicalId<"center">(),student=createCanonicalId<"student_profile">(),person=createCanonicalId<"person">(),path=createCanonicalId<"path_program">();
+ await db.batch([
+ db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'QA','Asia/Ho_Chi_Minh','active',?,?)").bind(center,"qa-"+center,at,at),
+ db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(student,at,at),
+ db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(person,at,at),
+ db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(student,person,at),
+ db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(student,center,student,at,founder.userId)
+ ]);
+ const ctx=()=>({...base(),actor:{actorType:"user" as const,actorId:founder.userId,subject:founder.externalSubject}});
+ const service=new PostDraftService(db,access);
+ const post=(await service.create(ctx(),founder,{centerId:center,studentId:student,caption:"Diary QA",idempotencyKey:"pap2382-create-0001"})).post.id;
+ const other=(await service.create(ctx(),founder,{centerId:center,studentId:student,caption:"Other",idempotencyKey:"pap2382-create-0002"})).post.id;
+ const drafts=(env as Cloudflare.Env&{POST_SUBMIT_DRAFT:D1Migration;POST_DIARY_DRAFT:D1Migration});
+ await applyD1Migrations(db,[drafts.POST_SUBMIT_DRAFT,drafts.POST_DIARY_DRAFT]);
+ const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII="),c=>c.charCodeAt(0));
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
+ const diary=createCanonicalId(),evidence=createCanonicalId(),key="learning/path-diaries/"+diary+"/"+evidence;
+ await db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(diary,center,student,"qa-diary",path,at,founder.userId,at,at).run();
+ const object=await r2.put(key,bytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PAP-724/DIARY-V1",diaryId:diary,centerId:center,contentSha256:digest}});
+ if(!object)throw Error("source fixture failed");
+ await db.prepare("INSERT INTO learning_path_diary_private_evidence(id,diary_id,center_id,object_key,bucket_identity,mime_type,byte_size,object_etag,object_version,checksum_sha256,confirmed_at,confirmed_by_user_id,created_at) VALUES(?,?,?,?,?,'image/png',?,?,?,?,?,?,?)").bind(evidence,diary,center,key,bucket,bytes.byteLength,object.etag,object.version,digest,at,founder.userId,at).run();
+ let allow=true;
+ const verifyScope=(scope:{centerId:string;studentId:string})=>allow&&scope.centerId===center&&scope.studentId===student?Promise.resolve():Promise.reject(new Error("source denied"));
+ const reader=new PathDiaryPrivateEvidenceReader(db,{authorize:(_ctx,verb,scope)=>verb==="READ"?verifyScope(scope):Promise.reject(new Error("read only")),countConfirmedEvidence:()=>Promise.resolve(0),resolveMission:()=>Promise.reject(new Error("read only"))},r2,bucket);
+ const selection=new PostDiarySelectionService(db,{authorizePost:(_ctx,p,s)=>p.userId===founder.userId&&s.centerId===center?Promise.resolve():Promise.reject(new Error("test action denied")),authorizeDiary:(_ctx,_p,s)=>verifyScope(s)});
+ const input={centerId:center,postId:post,expectedVersion:1,diaryIds:[diary],idempotencyKey:"pap2382-select-0001"};
+ expect(await selection.save(ctx(),founder,input)).toMatchObject({committedVersion:2,replayed:false});
+ expect(await selection.save(ctx(),founder,input)).toMatchObject({committedVersion:2,replayed:true});
+ await expect(selection.save(ctx(),founder,{...input,postId:other,idempotencyKey:"pap2382-select-0002"})).rejects.toMatchObject({httpStatus:409});
+ expect(await db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").bind(other).first()).toEqual({version:1});
+ allow=false;
+ await expect(selection.save(ctx(),founder,input)).rejects.toThrow("source denied");
+ await expect(reader.read(ctx(),diary,center,evidence)).rejects.toThrow("source denied");
+ allow=true;
+ const raw=await reader.read(ctx(),diary,center,evidence);
+ expect(raw.base64).toBe(btoa(String.fromCharCode(...bytes)));expect(raw).not.toHaveProperty("objectKey");
+ const reserve=new PostAttachmentReservationService(db,service,bucket),confirm=new PostAttachmentConfirmationService(db,service,new R2PostAttachmentStorage(r2),bucket);
+ const buffer=Uint8Array.from(atob(raw.base64),c=>c.charCodeAt(0)).buffer;
+ const a=(await reserve.reserve(ctx(),founder,{centerId:center,postId:post,expectedPostVersion:2,idempotencyKey:"pap2382-reserve-0001",mimeType:"image/png",body:buffer})).attachment.id;
+ await confirm.confirm(ctx(),founder,{centerId:center,postId:post,attachmentId:a,expectedPostVersion:3,expectedAttachmentVersion:1,idempotencyKey:"pap2382-confirm-0001",mimeType:"image/png",body:buffer});
+ expect((await r2.head("piner/posts/"+a))?.size).toBe(bytes.byteLength);
+ expect((await r2.head(key))?.version).toBe(object.version);
+ const claim=await db.prepare("SELECT id FROM piner_post_diary_claims WHERE post_id=? AND diary_id=? AND state='ACTIVE'").bind(post,diary).first<{id:string}>();
+ if(!claim)throw Error("missing claim");
+ const event=createCanonicalId();
+ await db.batch([db.prepare("UPDATE piner_post_drafts SET version=version+1,last_audit_event_id=? WHERE id=? AND version=4").bind(event,post),db.prepare("INSERT INTO piner_post_attachment_diary_provenance VALUES(?,?,?,?,?,?,?,?,?)").bind(a,claim.id,evidence,"RAW",digest,at,founder.userId,5,event)]);
+ await expect(selection.save(ctx(),founder,{...input,expectedVersion:5,diaryIds:[],idempotencyKey:"pap2382-unlink-0001"})).rejects.toMatchObject({httpStatus:409});
+ expect(await db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").bind(post).first()).toEqual({version:5});
+ await r2.put(key,bytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PAP-724/DIARY-V1",diaryId:diary,centerId:center,contentSha256:digest}});
+ await expect(reader.read(ctx(),diary,center,evidence)).rejects.toThrow("DIARY_EVIDENCE_UNAVAILABLE");
+ expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+},120000);
