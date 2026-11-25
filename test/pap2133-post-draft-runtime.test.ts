@@ -114,6 +114,36 @@ describe("PAP-2173 internal cleanup on local D1/R2",()=>{
  },30000);
 });
 
+describe("PAP-2390 MyTime submit-only immutable readback",()=>{
+ it("uses canonical Guest Person and Center, exact ordered attachments, no compose grant",async()=>{
+  const person=createCanonicalId<"person">(),guest=createCanonicalId(),audit=createCanonicalId();
+  await db.batch([
+   db.prepare("INSERT INTO persons(id,full_name,gender,mobile,created_at,updated_at,version) VALUES(?,'QA MyTime Guest','FEMALE','+84900000091',?,?,1)").bind(person,at,at),
+   db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,'user',?,'identity.person_created','person',?,'succeeded','development','{}',1)").bind(audit,at,createCanonicalId(),founder.userId,person),
+   db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,category,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,'ADULT',?,?,?,?,?)").bind(guest,person,a,at,founder.userId,at,founder.userId,audit)
+  ]);
+  const writer=await actor("mytime-post-writer",actions,a),submitter=await actor("mytime-post-submit",["piner.post.view","piner.post.submit"],a);
+  const created=await call(writer.principal,{method:"POST",path:base+"?centerId="+a,body:{programKey:"MYTIME",personId:person,caption:"QA MyTime"},idempotencyKey:"mytime-workflow-create-1"});
+  expect(created.status).toBe(201);
+  const post=(created.body as {data:{post:{id:string}}}).data.post.id,root=base+"/"+post,q="?centerId="+a;
+  const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII="),v=>v.charCodeAt(0)).buffer;
+  const attachments:string[]=[];
+  for(let i=0;i<2;i++){
+   const reserve=await call(writer.principal,{method:"POST",path:root+"/attachments"+q,body:{expectedPostVersion:1+i*2,mimeType:"image/png",bytes},idempotencyKey:"mytime-workflow-reserve-"+i});
+   expect(reserve.status).toBe(201);
+   const id=(reserve.body as {data:{attachment:{id:string}}}).data.attachment.id;attachments.push(id);
+   expect((await call(writer.principal,{method:"POST",path:root+"/attachments/"+id+"/confirm"+q,body:{expectedPostVersion:2+i*2,expectedAttachmentVersion:1,mimeType:"image/png",bytes},idempotencyKey:"mytime-workflow-confirm-"+i})).status).toBe(200);
+  }
+  const order=[...attachments].reverse(),state={method:"GET",path:root+"/submission-state"+q};
+  expect(await call(submitter.principal,{method:"POST",path:root+"/submit"+q,body:{expectedVersion:5,attachmentIds:order},idempotencyKey:"mytime-workflow-submit-1"})).toMatchObject({status:200,body:{data:{post:{programKey:"MYTIME",personId:person,studentId:null,status:"PENDING_APPROVAL",version:6}}}});
+  const read=await call(submitter.principal,state);expect(read.status).toBe(200);
+  expect(read.body).toEqual({data:{postId:post,centerId:a,version:6,status:"PENDING_APPROVAL",submittedAttachmentIds:order}});
+  expect((await call(submitter.principal,{method:"GET",path:root+"/workflow-state"+q})).status).toBe(403);
+  expect((await call(submitter.principal,{...state,path:root+"/submission-state?centerId="+b})).status).toBe(403);
+  await access.removeRoleAssignment(ctx(),founder,submitter.assignmentId);
+  expect((await call(submitter.principal,state)).status).toBe(403);
+ },60000);
+});
 describe("PAP-2380 mounted BO workflow",()=>{
  it("requires separate action and source permissions, validates shape and locks submitted media",async()=>{
   const writer=await actor("workflow-writer",actions,a),submitter=await actor("workflow-submit",[...actions,"piner.post.submit"],a),composer=await actor("workflow-compose",[...actions,"piner.post.diary.compose"],a);
