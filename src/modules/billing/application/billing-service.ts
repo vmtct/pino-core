@@ -13,6 +13,7 @@ import type {
 
 interface ProductPlanRow {
   id:string;cadence:number;term_weeks:number;list_price_minor:number;currency:string;
+  seed_cadence?:number;seed_term_weeks?:number;display_name?:string|null;created_by_user_id?:string|null;updated_by_user_id?:string|null;
   enabled:number;badge:ProductPlanBadge;created_at:string;updated_at:string;version:number;
 }
 interface BillRow {
@@ -47,6 +48,14 @@ export interface UpdateProductPlanInput {
   badge:ProductPlanBadge;
   expectedVersion:number;
   actorUserId:CanonicalId<"access_user">;
+}
+export interface CatalogProductPlanPatch {
+  displayName?:string;
+  cadence?:number;
+  termWeeks?:number;
+  listPriceMinor?:number;
+  enabled?:boolean;
+  badge?:ProductPlanBadge;
 }
 export interface CreateSaleInput {
   /** PAP-1350: immutable owning Center, never inferred from current UI selection. */
@@ -101,7 +110,7 @@ export class BillingService {
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
 
   async listProductPlans():Promise<ProductPlan[]> {
-    const rows=await this.db.prepare("SELECT * FROM product_plans ORDER BY cadence,term_weeks").all<ProductPlanRow>();
+    const rows=await this.db.prepare("SELECT * FROM product_plans ORDER BY cadence,term_weeks,id").all<ProductPlanRow>();
     return rows.results.map(mapProductPlan);
   }
   async getProductPlan(id:ProductPlanId):Promise<ProductPlan|null> {
@@ -120,6 +129,38 @@ export class BillingService {
         conditionalAudit(this.db,context,"billing.product_plan_updated","product_plan",id,{
           cadence:current.cadence,termWeeks:current.termWeeks,listPriceMinor:price,enabled:input.enabled,badge
         },at),
+      ]);
+      if(Number(results[0]?.meta.changes??0)!==1)stale();
+    } catch(error){mapBillingError(error);}
+    return this.requireProductPlan(id);
+  }
+
+  /** PAP-2364: transport must establish global Founder authority before invoking. */
+  async updateProductPlanCatalog(context:RequestContext,id:ProductPlanId,expectedVersion:number,patch:CatalogProductPlanPatch):Promise<ProductPlan> {
+    const actor=context.actor;
+    if(actor?.actorType!=="user"||actor.support)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Canonical catalog actor required",category:"forbidden",httpStatus:403});
+    const fields=Object.keys(patch);
+    if(!fields.length||fields.some(key=>!["displayName","cadence","termWeeks","listPriceMinor","enabled","badge"].includes(key)))invalid("Invalid Product Plan patch");
+    if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)invalid("Invalid expectedVersion");
+    const current=await this.requireProductPlan(id);
+    if(current.version!==expectedVersion)stale();
+    const name=patch.displayName===undefined?current.displayName:requiredText(patch.displayName,"displayName",120);
+    const cadence=patch.cadence===undefined?current.cadence:patch.cadence;
+    const term=patch.termWeeks===undefined?current.termWeeks:patch.termWeeks;
+    if(!Number.isInteger(cadence)||cadence<1||cadence>6)invalid("Invalid cadence");
+    if(term!==12&&term!==24&&term!==48)invalid("Invalid termWeeks");
+    const price=patch.listPriceMinor===undefined?current.listPriceMinor:money(patch.listPriceMinor,"listPriceMinor");
+    const enabled=patch.enabled===undefined?current.enabled:patch.enabled;
+    if(typeof enabled!=="boolean")invalid("Invalid enabled");
+    const badge=patch.badge===undefined?current.badge:productPlanBadge(patch.badge);
+    const at=this.clock().toISOString();
+    const previous={displayName:current.displayName,cadence:current.cadence,termWeeks:current.termWeeks,listPriceMinor:current.listPriceMinor,enabled:current.enabled,badge:current.badge,version:current.version};
+    const next={displayName:name,cadence,termWeeks:term,listPriceMinor:price,enabled,badge,version:expectedVersion+1};
+    try {
+      const results=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("UPDATE product_plans SET display_name=?,cadence=?,term_weeks=?,list_price_minor=?,enabled=?,badge=?,updated_at=?,updated_by_user_id=?,version=version+1 WHERE id=? AND version=?")
+          .bind(name,cadence,term,price,enabled?1:0,badge,at,actor.actorId,id,expectedVersion),
+        conditionalAudit(this.db,context,"billing.product_plan_updated","product_plan",id,{previous,next},at),
       ]);
       if(Number(results[0]?.meta.changes??0)!==1)stale();
     } catch(error){mapBillingError(error);}
@@ -405,6 +446,9 @@ export class BillingService {
 
 function mapProductPlan(row:ProductPlanRow):ProductPlan {
   return {id:parseCanonicalId<"product_plan">(row.id),cadence:row.cadence,termWeeks:row.term_weeks as 12|24|48,
+    displayName:row.display_name??((row.seed_cadence??row.cadence)+" bu\u1ed5i/tu\u1ea7n \u00b7 "+(row.seed_term_weeks??row.term_weeks)+" tu\u1ea7n"),
+    createdByUserId:row.created_by_user_id?parseCanonicalId<"access_user">(row.created_by_user_id):null,
+    updatedByUserId:row.updated_by_user_id?parseCanonicalId<"access_user">(row.updated_by_user_id):null,
     purchasedUnits:row.cadence*row.term_weeks,listPriceMinor:row.list_price_minor,currency:row.currency,
     enabled:row.enabled===1,badge:row.badge,createdAt:row.created_at,updatedAt:row.updated_at,version:row.version};
 }

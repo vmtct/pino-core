@@ -104,5 +104,23 @@ it("preserves populated plan foreign keys and purchased economics while enabling
       .rejects.toMatchObject({code:ErrorCode.BillingProductPlanUnavailable});
     expect(await snapshot()).toEqual(beforeRace);
   }
+  const actorContext={...context(),actor:{actorType:"user" as const,actorId,subject:"synthetic-catalog-founder"}};
+  const target=(await billing.getProductPlan(plan.id))!;
+  const changed=await billing.updateProductPlanCatalog(actorContext,plan.id,target.version,{displayName:"  Independent plan  ",cadence:2,termWeeks:24});
+  expect(changed).toMatchObject({displayName:"Independent plan",cadence:2,termWeeks:24,updatedByUserId:actorId,createdByUserId:null,version:target.version+1});
+  const auditAfter=(await db.prepare("SELECT actor_id,payload_json FROM audit_events WHERE subject_id=? AND action='billing.product_plan_updated' ORDER BY id").bind(plan.id).all<{actor_id:string;payload_json:string}>()).results;
+  expect(auditAfter).toHaveLength(1);
+  expect(auditAfter[0]?.actor_id).toBe(actorId);
+  expect(JSON.parse(auditAfter[0]!.payload_json)).toMatchObject({previous:{displayName:"QA duplicate",version:target.version},next:{displayName:"Independent plan",cadence:2,termWeeks:24,version:changed.version}});
+  const next=await billing.updateProductPlanCatalog(actorContext,plan.id,changed.version,{cadence:1});
+  expect(next.displayName).toBe("Independent plan");
+  const beforeInvalid=await snapshot();
+  for(const patch of [{cadence:7},{termWeeks:13},{displayName:" "},{badge:"ENTRY" as const}]){
+    await expect(billing.updateProductPlanCatalog(actorContext,plan.id,next.version,patch)).rejects.toThrow();
+  }
+  await expect(billing.updateProductPlanCatalog(actorContext,plan.id,changed.version,{cadence:2})).rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+  await expect(billing.updateProductPlanCatalog(context(),plan.id,next.version,{cadence:2})).rejects.toMatchObject({code:ErrorCode.AccessPermissionDenied});
+  expect(await snapshot()).toEqual(beforeInvalid);
+  expect(await billing.getProductPlan(plan.id)).toEqual(next);
   expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
