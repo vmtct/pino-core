@@ -110,7 +110,6 @@ export class LeadHouseholdCommandService {
   async addMember(context:RequestContext,scope:LeadReadScope,id:string,input:{expectedVersion:unknown;idempotencyKey:string;member:unknown}){
     const m=leadMemberDeclaration(input.member,this.clock());
     const memberId=createCanonicalId();
-    if(m.intendedRoles.includes("PARENT"))invalid();
     const normalized={...m,ageObservedAt:null};
     return this.mutateHousehold<Pick<MemberResult,"memberId">>(context,scope,id,input,"MEMBER_CREATED",normalized,{memberId},"1=1",[],(receipt,actor,at)=>
       this.db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,gender,birth_precision,birth_year,birth_month,birth_day,reported_age,age_observed_at,interest_kinds_json,created_at,created_by,updated_at,updated_by) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)")
@@ -119,14 +118,14 @@ export class LeadHouseholdCommandService {
   async updateMember(context:RequestContext,scope:LeadReadScope,id:string,memberId:string,input:{expectedVersion:unknown;idempotencyKey:string;member:unknown}){
     if(!isCanonicalId(memberId))invalid();
     const m=leadMemberDeclaration(input.member,this.clock());
-    return this.mutateHousehold<Pick<MemberResult,"memberId">>(context,scope,id,input,"MEMBER_UPDATED",[memberId,{...m,ageObservedAt:null}],{memberId},"EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.id=? AND m.status='ACTIVE') AND (?=0 OR l.primary_contact_member_id=?) AND (?=1 OR NOT EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.from_member_id=? AND r.status<>'RETIRED')) AND (?=1 OR NOT EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.to_member_id=? AND r.status<>'RETIRED'))",[memberId,m.intendedRoles.includes("PARENT")?1:0,memberId,m.intendedRoles.includes("PARENT")?1:0,memberId,eligibleRelationshipTarget(m,this.clock())?1:0,memberId],(receipt,actor,at)=>
+    return this.mutateHousehold<Pick<MemberResult,"memberId">>(context,scope,id,input,"MEMBER_UPDATED",[memberId,{...m,ageObservedAt:null}],{memberId},"EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.id=? AND m.status='ACTIVE') AND (?=1 OR NOT EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.from_member_id=? AND r.status<>'RETIRED')) AND (?=1 OR NOT EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.to_member_id=? AND r.status<>'RETIRED'))",[memberId,m.intendedRoles.includes("PARENT")?1:0,memberId,eligibleRelationshipTarget(m,this.clock())?1:0,memberId],(receipt,actor,at)=>
       this.db.prepare("UPDATE acquisition_lead_members SET display_name=?,intended_roles_json=?,gender=?,birth_precision=?,birth_year=?,birth_month=?,birth_day=?,reported_age=?,age_observed_at=?,interest_kinds_json=?,updated_at=?,updated_by=?,version=version+1 WHERE lead_id=? AND id=? AND status='ACTIVE' AND EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)")
         .bind(m.displayName,JSON.stringify(m.intendedRoles),m.gender,m.birthPrecision,m.birthYear,m.birthMonth,m.birthDay,m.reportedAge,m.ageObservedAt,JSON.stringify(m.interestKinds),at,actor,id,memberId,receipt));
   }
   async setPrimaryMember(context:RequestContext,scope:LeadReadScope,id:string,input:{expectedVersion:unknown;idempotencyKey:string;memberId:string|null}){
     const memberId=input.memberId;
     if(memberId!==null&&!isCanonicalId(memberId))invalid();
-    return this.mutateHousehold<Pick<MemberResult,"memberId">>(context,scope,id,input,"PRIMARY_MEMBER_UPDATED",memberId,{memberId},"(? IS NULL OR EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.id=? AND m.status='ACTIVE')) AND NOT EXISTS(SELECT 1 FROM acquisition_lead_members m JOIN json_each(m.intended_roles_json) j WHERE m.lead_id=l.id AND m.status='ACTIVE' AND j.value='PARENT' AND m.id IS NOT ?)",[memberId,memberId,memberId],receipt=>
+    return this.mutateHousehold<Pick<MemberResult,"memberId">>(context,scope,id,input,"PRIMARY_MEMBER_UPDATED",memberId,{memberId},"(? IS NULL OR EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.id=? AND m.status='ACTIVE'))",[memberId,memberId],receipt=>
       this.db.prepare("UPDATE acquisition_leads SET primary_contact_member_id=? WHERE id=? AND EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)").bind(memberId,id,receipt));
   }
   async retireMember(context:RequestContext,scope:LeadReadScope,id:string,memberId:string,input:{expectedVersion:unknown;idempotencyKey:string}){
@@ -174,7 +173,6 @@ export class LeadHouseholdCommandService {
     const members=(input.members??[]).map(m=>leadMemberDeclaration(m,now));
     const primary=input.primaryMemberIndex??null;
     if(primary!==null&&(!Number.isSafeInteger(primary)||primary<0||primary>=members.length))invalid();
-    if(members.some((m,i)=>m.intendedRoles.includes("PARENT")&&i!==primary))invalid();
     const key=await this.hmac(["create-key",input.idempotencyKey.trim()]);
     const fingerprint=await this.hmac(["create",contact,members.map(m=>({...m,ageObservedAt:null})),primary]);
     const access=leadAggregateScopeSql(scope);

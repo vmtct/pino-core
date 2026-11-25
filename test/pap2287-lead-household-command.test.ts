@@ -196,14 +196,16 @@ describe("PAP-2287 atomic create/reuse",()=>{
 });
 
 describe("PAP-2287 primary and multi-interest consistency",()=>{
-  it("rejects Parent outside explicit primary; prevents orphaned Parent on clear",async()=>{
+  it("preserves legacy Parent candidates independently of explicit primary and multi-interest",async()=>{
     const a=await seed([A]);const parent={displayName:"Parent",intendedRoles:["PARENT"]};const base={displayName:"Candidate",intendedRoles:["STUDENT"],interestKinds:["AFTERSCHOOL_ART","MYTIME_PIANO"]};
-    await expect(service.addMember(context,scope,a.id,{expectedVersion:1,idempotencyKey:"parent",member:parent})).rejects.toMatchObject({httpStatus:400});
-    const m=(await service.addMember(context,scope,a.id,{expectedVersion:1,idempotencyKey:"member",member:base})).memberId!;
-    await expect(service.updateMember(context,scope,a.id,m,{expectedVersion:2,idempotencyKey:"not-primary",member:parent})).rejects.toMatchObject({httpStatus:409});
-    await service.setPrimaryMember(context,scope,a.id,{expectedVersion:2,idempotencyKey:"primary",memberId:m});
-    await service.updateMember(context,scope,a.id,m,{expectedVersion:3,idempotencyKey:"parent-update",member:{...parent,interestKinds:base.interestKinds}});
-    await expect(service.setPrimaryMember(context,scope,a.id,{expectedVersion:4,idempotencyKey:"clear",memberId:null})).rejects.toMatchObject({httpStatus:409});
+    const p=(await service.addMember(context,scope,a.id,{expectedVersion:1,idempotencyKey:"parent",member:parent})).memberId!;
+    const m=(await service.addMember(context,scope,a.id,{expectedVersion:2,idempotencyKey:"member",member:base})).memberId!;
+    await service.updateMember(context,scope,a.id,m,{expectedVersion:3,idempotencyKey:"not-primary",member:{...parent,interestKinds:base.interestKinds}});
+    await service.setPrimaryMember(context,scope,a.id,{expectedVersion:4,idempotencyKey:"primary",memberId:m});
+    await service.setPrimaryMember(context,scope,a.id,{expectedVersion:5,idempotencyKey:"switch",memberId:p});
+    await service.setPrimaryMember(context,scope,a.id,{expectedVersion:6,idempotencyKey:"clear",memberId:null});
+    expect(await db.prepare("SELECT primary_contact_member_id FROM acquisition_leads WHERE id=?").bind(a.id).first("primary_contact_member_id")).toBeNull();
+    expect(await db.prepare("SELECT intended_roles_json FROM acquisition_lead_members WHERE id=?").bind(p).first("intended_roles_json")).toBe(JSON.stringify(parent.intendedRoles));
     expect(await db.prepare("SELECT interest_kinds_json FROM acquisition_lead_members WHERE id=?").bind(m).first<string>("interest_kinds_json")).toBe(JSON.stringify(base.interestKinds));
   });
 });
