@@ -34,7 +34,7 @@ test("equivalent VN telephone inputs normalize identically", () => {
 });
 for (const [field, value] of [
   ["name", ""], ["name", 5], ["name", "x".repeat(161)], ["phone", ""], ["phone", "123"], ["phone", "0000000000"], ["email", ""], ["email", "not-email"], ["email", 7],
-  ["centerId", ""], ["centerId", null], ["existingPersonId", "invalid"], ["gender", "UNKNOWN"], ["birthDate", "2023-02-29"], ["birthDate", "2000-2-9"], ["birthDate", "0000-01-01"],
+  ["centerId", ""], ["centerId", null], ["existingPersonId", "invalid"], ["gender", "UNKNOWN"], ["birthDate", "2023-02-29"], ["birthDate", "2000-2-9"], ["birthDate", "0000-01-01"], ["birthDate", "1899-12-31"], ["birthDate", "2101-01-01"],
 ] as const) {
   test("rejects invalid " + field + " without reflecting supplied value", () => {
     assert.throws(() => normalizeManualStaffProfile({ ...valid, [field]: value }), (e: unknown) => e instanceof DomainError && e.httpStatus === 400 && e.details?.field === field);

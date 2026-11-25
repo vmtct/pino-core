@@ -57,7 +57,7 @@ export function normalizeManualStaffProfile(input: unknown): ManualStaffProfile 
   if (dateOfBirth !== null) {
     if (typeof dateOfBirth !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) invalid("birthDate");
     const parsed = Date.parse(dateOfBirth);
-    if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== dateOfBirth || dateOfBirth.startsWith("0000")) invalid("birthDate");
+    if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== dateOfBirth || Number(dateOfBirth.slice(0, 4)) < 1900 || Number(dateOfBirth.slice(0, 4)) > 2100) invalid("birthDate");
   }
   return {
     displayLabel, mobile, email, gender, dateOfBirth, centerId, existingPersonId,
