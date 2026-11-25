@@ -1683,3 +1683,26 @@ test("PAP-1537 admission rejects byte drift, predecessor drift, wrong predecesso
   assert.throws(()=>run({...wrong,[staffMembershipName]:staffMembershipSql},Object.keys(wrong)),rejected);
   assert.throws(()=>run({...staffMembershipBefore,"0203_renamed.sql":staffMembershipSql},staffMembershipLedger),/requires explicit migration admission/);
 });
+
+const manualReceiptName="0204_workforce_manual_staff_creation_receipts.sql";
+const manualReceiptSql=readFileSync(new URL("../migrations/"+manualReceiptName,import.meta.url),"utf8");
+const manualReceiptBefore={...staffMembershipBefore,[staffMembershipName]:staffMembershipSql};
+const manualReceiptLedger=Object.keys(manualReceiptBefore);
+test("PAP-2375 admits exact manual Staff receipt only after 0203",()=>{
+  const sources={...manualReceiptBefore,[manualReceiptName]:manualReceiptSql};
+  assert.equal(createHash("sha256").update(manualReceiptSql).digest("hex"),"7f8b607c1a8cbc54e2d19056c77a101edfb8e6818eae21a6774ce4e4dd12cb93");
+  assert.deepEqual(run(sources,manualReceiptLedger).pending,[manualReceiptName]);
+  assert.equal(run(sources,[...manualReceiptLedger,manualReceiptName],"after").result,"PASS");
+  assert.throws(()=>run(sources,manualReceiptLedger,"after"),/not all migrations applied/);
+});
+test("PAP-2375 rejects receipt byte drift, predecessor drift, wrong predecessor and renamed trigger SQL",()=>{
+  const sources={...manualReceiptBefore,[manualReceiptName]:manualReceiptSql};
+  const rejected=/requires exact PAP-2375 0204 manual Staff receipt admission/;
+  assert.throws(()=>run({...sources,[manualReceiptName]:manualReceiptSql+"\n-- drift"},manualReceiptLedger),rejected);
+  assert.throws(()=>run({...sources,[manualReceiptName]:"CREATE TABLE fake(id TEXT);"},manualReceiptLedger),rejected);
+  assert.throws(()=>run({...sources,[staffMembershipName]:staffMembershipSql+"\n-- drift"},manualReceiptLedger),rejected);
+  const {[staffMembershipName]:_prior,...rest}=manualReceiptBefore;
+  const wrong={...rest,"0203_wrong.sql":staffMembershipSql};
+  assert.throws(()=>run({...wrong,[manualReceiptName]:manualReceiptSql},Object.keys(wrong)),rejected);
+  assert.throws(()=>run({...manualReceiptBefore,"0204_renamed.sql":manualReceiptSql},manualReceiptLedger),/requires explicit migration admission/);
+});
