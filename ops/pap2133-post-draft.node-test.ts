@@ -43,7 +43,7 @@ function setup(){
  const ctx:RequestContext={requestId:createCanonicalId<"request">(),environment:"development",actor:{actorType:"user",actorId:actor,subject:"qa"}};
  let allowed=true,write=true,global=false,actualFounder=false;
  const access={validatePrincipal:()=>allowed?Promise.resolve():Promise.reject(new Error("revoked")),getAuthorizedBoFeatureCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),getAuthorizedCenterScope:(_p:unknown,permission:string)=>Promise.resolve({global,centerIds:permission.endsWith(".view")||write?[a]:[]}),hasFounderCenterAuthority:()=>Promise.resolve(actualFounder),authorizeSurface:async()=>{},authorize:async()=>{}} as unknown as ConstructorParameters<typeof PostDraftService>[1];
- const service=new PostDraftService(db,access);
+ const service=new PostDraftService(db,access,undefined,undefined,{authorizeSubmit:()=>write?Promise.resolve():Promise.reject(Object.assign(new Error("submit denied"),{httpStatus:403}))});
  const create=(over:Partial<{centerId:string;studentId:string;caption:string;idempotencyKey:string}>={})=>service.create(ctx,principal,{centerId:a,studentId:s,idempotencyKey:"create-command-0001",...over});
   const createPerson=(personId:string,programKey:"AFTERSCHOOL"|"MYTIME"="MYTIME",over:Partial<{centerId:string;caption:string;idempotencyKey:string}>={})=>service.create(ctx,principal,{centerId:a,personId,programKey,idempotencyKey:"create-person-0001",...over});
  const count=(table:string)=>Number(sql.prepare("SELECT COUNT(*) AS n FROM "+table).get()!.n);

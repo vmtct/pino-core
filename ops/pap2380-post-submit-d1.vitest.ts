@@ -31,7 +31,7 @@ it("canonical D1 upgrade, exact authored order, replay, scoped ACL and real priv
  const assignment=await access.assignRole(base(),founder,{userId,roleId:role,scopeType:"CENTER",scopeId:center});
  const principal:AccessPrincipal={userId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+userId,email};
  const ctx=()=>({...base(),actor:{actorType:"user" as const,actorId:userId,subject:principal.externalSubject}});
- const service=new PostDraftService(db,access);
+ let submitAllowed=true; const service=new PostDraftService(db,access,undefined,undefined,{authorizeSubmit:(_ctx,p,scope)=>submitAllowed&&p.userId===userId&&scope.centerId===center?Promise.resolve():Promise.reject(Object.assign(new Error("test submit denied"),{httpStatus:403}))});
  const created=await service.create(ctx(),principal,{centerId:center,studentId:student,caption:"QA ordered",idempotencyKey:"pap2380-create-0001"});
  const post=created.post.id;
  const bucket=env.MEMBER_MEDIA_BUCKET_IDENTITY,r2=env.MEMBER_MEDIA;
@@ -54,6 +54,10 @@ it("canonical D1 upgrade, exact authored order, replay, scoped ACL and real priv
  const order=[...ids].reverse(),input={centerId:center,postId:post,expectedVersion:5,attachmentIds:order,idempotencyKey:"pap2380-submit-0001"};
  await expect(service.submit(ctx(),principal,{...input,expectedVersion:4})).rejects.toMatchObject({httpStatus:409});
  await expect(service.submit(ctx(),principal,{...input,attachmentIds:[ids[0]]})).rejects.toMatchObject({httpStatus:409});
+ await expect(new PostDraftService(db,access).submit(ctx(),principal,input)).rejects.toMatchObject({httpStatus:403});
+ submitAllowed=false;
+ await expect(service.submit(ctx(),principal,input)).rejects.toMatchObject({httpStatus:403});
+ submitAllowed=true;
  const result=await service.submit(ctx(),principal,input);
  expect(result).toMatchObject({post:{id:post,status:"PENDING_APPROVAL",version:6},committedVersion:6,replayed:false});
  expect(await service.submit(ctx(),principal,input)).toMatchObject({committedVersion:6,replayed:true});
@@ -63,6 +67,9 @@ it("canonical D1 upgrade, exact authored order, replay, scoped ACL and real priv
  expect(await db.prepare("SELECT count(*) n FROM piner_post_draft_receipts WHERE post_id=? AND action='SUBMIT'").bind(post).first()).toEqual({n:1});
  await expect(service.edit(ctx(),principal,{centerId:center,postId:post,expectedVersion:6,caption:"locked",idempotencyKey:"pap2380-edit-0001"})).rejects.toMatchObject({httpStatus:409});
  await expect(reserve.reserve(ctx(),principal,{centerId:center,postId:post,expectedPostVersion:6,idempotencyKey:"pap2380-reserve-new",mimeType:"image/png",body:bytes})).rejects.toMatchObject({httpStatus:409});
+ submitAllowed=false;
+ await expect(service.submit(ctx(),principal,input)).rejects.toMatchObject({httpStatus:403});
+ submitAllowed=true;
  await access.removeRoleAssignment(base(),founder,assignment);
  await expect(service.submit(ctx(),principal,input)).rejects.toMatchObject({httpStatus:403});
 },120000);

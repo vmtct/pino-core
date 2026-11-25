@@ -119,8 +119,9 @@ const ACTIVE_POST =
  "((p.program_key='MYTIME' AND (p.subject_person_id IS NULL OR EXISTS(SELECT 1 FROM mytime_guest_identity_view g WHERE g.person_id=p.subject_person_id AND g.center_id=p.center_id)))" +
  " OR (p.program_key='AFTERSCHOOL' AND EXISTS(SELECT 1 FROM student_profile_identity_view s JOIN student_center_affiliations a ON a.student_profile_id=s.id AND a.center_id=p.center_id WHERE s.id=p.student_id AND s.status='ACTIVE')))";
 
+export interface PostSubmitAuthority {authorizeSubmit(ctx:RequestContext,principal:AccessPrincipal,scope:{centerId:string;postId:string}):Promise<void>;}
 export class PostDraftService {
- constructor(private readonly db:D1Database,private readonly access:Access,private readonly clock=()=>new Date(),private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>())){}
+ constructor(private readonly db:D1Database,private readonly access:Access,private readonly clock=()=>new Date(),private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>()),private readonly submitAuthority?:PostSubmitAuthority){}
 
  private async auth(ctx:RequestContext,principal:AccessPrincipal,action:Action,center:string){
   if(ctx.actor?.actorType!=="user"||ctx.actor.actorId!==principal.userId||ctx.actor.subject!==principal.externalSubject||ctx.actor.support||principal.externalProvider==="support")denied();
@@ -136,6 +137,11 @@ export class PostDraftService {
   await check(POST_ACTIONS.VIEW);
   if(action!=="VIEW")await check(POST_ACTIONS[action]);
   if(!await this.db.prepare("SELECT 1 FROM centers WHERE id=? AND status='active'").bind(centerId).first())absent();
+ }
+ private async authorizeSubmit(ctx:RequestContext,principal:AccessPrincipal,center:string,post:string){
+  await this.auth(ctx,principal,"VIEW",center);
+  if(!this.submitAuthority)denied();
+  await this.submitAuthority.authorizeSubmit(ctx,principal,{centerId:center,postId:post});
  }
  private async project(ctx:RequestContext,principal:AccessPrincipal,center:string,rows:readonly Row[],action:Action="VIEW"){
   const names=await this.actorNames([...new Set(rows.flatMap(r=>[r.created_by_user_id,r.updated_by_user_id]))]);
@@ -196,9 +202,12 @@ export class PostDraftService {
  private async replay(ctx:RequestContext,principal:AccessPrincipal,center:string,action:WriteAction,keyHash:string,fingerprint:string):Promise<DraftWriteResult|null>{
   const prior=await this.receipt(principal,center,action,keyHash);
   if(!prior)return null;if(prior.fingerprint!==fingerprint)conflict();
-  const permission=action==="SUBMIT"?"EDIT":action;
-  await this.auth(ctx,principal,permission,center);
-  return {post:(await this.project(ctx,principal,center,[await this.required(center,prior.post_id)],permission))[0]!,committedVersion:prior.committed_version,replayed:true};
+  const permission=action==="SUBMIT"?"VIEW":action;
+  if(action==="SUBMIT")await this.authorizeSubmit(ctx,principal,center,prior.post_id);
+  else await this.auth(ctx,principal,permission,center);
+  const post=(await this.project(ctx,principal,center,[await this.required(center,prior.post_id)],permission))[0]!;
+  if(action==="SUBMIT")await this.authorizeSubmit(ctx,principal,center,prior.post_id);
+  return {post,committedVersion:prior.committed_version,replayed:true};
  }
  private writeAudit(event:AuditEvent,center:string,post:string){
   return this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM piner_post_drafts WHERE id=? AND center_id=? AND last_audit_event_id=?)")
@@ -290,12 +299,12 @@ export class PostDraftService {
   const order=ids.map((v:unknown)=>{if(typeof v!=="string")invalid("Invalid attachment identifier");return id(v);});
   if(new Set(order).size!==order.length)invalid("Duplicate attachment identifier");
   const orderJson=JSON.stringify(order),keyHash=await hash(key(input.idempotencyKey)),fingerprint=await hash(JSON.stringify([post,version,order]));
-  await this.auth(ctx,principal,"EDIT",center);
+  await this.authorizeSubmit(ctx,principal,center,post);
   const prior=await this.replay(ctx,principal,center,"SUBMIT",keyHash,fingerprint);if(prior)return prior;
   const row=await this.required(center,post);
   if(row.status!=="DRAFT"||row.version!==version||!row.caption.trim()||!row.subject_person_id)conflict();
   const now=this.clock().toISOString(),event=createAuditEvent(ctx,"piner.post.submitted","piner_post_draft",parseCanonicalId(post),{centerId:center,personId:row.subject_person_id,programKey:row.program_key,fromVersion:version,toVersion:version+1,attachmentIds:order},undefined,now);
-  await this.auth(ctx,principal,"EDIT",center);
+  await this.authorizeSubmit(ctx,principal,center,post);
   try{
    await new D1AtomicWriter(this.db).commit([
     this.db.prepare("UPDATE piner_post_drafts AS p SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE p.id=? AND p.center_id=? AND p.status='DRAFT' AND p.version=? AND p.subject_person_id=? AND p.program_key=? AND "+ACTIVE_POST).bind(orderJson,now,principal.userId,event.id,post,center,version,row.subject_person_id,row.program_key),

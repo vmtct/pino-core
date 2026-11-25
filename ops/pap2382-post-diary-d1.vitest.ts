@@ -30,7 +30,7 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(student,center,student,at,founder.userId)
  ]);
  const ctx=()=>({...base(),actor:{actorType:"user" as const,actorId:founder.userId,subject:founder.externalSubject}});
- const service=new PostDraftService(db,access);
+ const service=new PostDraftService(db,access,undefined,undefined,{authorizeSubmit:(_ctx,p,scope)=>p.userId===founder.userId&&scope.centerId===center?Promise.resolve():Promise.reject(Object.assign(new Error("test submit denied"),{httpStatus:403}))});
  const post=(await service.create(ctx(),founder,{centerId:center,studentId:student,caption:"Diary QA",idempotencyKey:"pap2382-create-0001"})).post.id;
  const other=(await service.create(ctx(),founder,{centerId:center,studentId:student,caption:"Other",idempotencyKey:"pap2382-create-0002"})).post.id;
  const drafts=(env as Cloudflare.Env&{POST_SUBMIT_DRAFT:D1Migration;POST_DIARY_DRAFT:D1Migration});
