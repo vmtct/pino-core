@@ -3,6 +3,7 @@ import {isCanonicalId} from "../platform/ids/canonical-id";
 import {DomainError} from "../platform/errors/domain-error";
 import {ErrorCode} from "../platform/errors/error-codes";
 import type {DeliveryStatus} from "../modules/delivery/domain/topology";
+import {learningSpaceReferenceCountSql} from "../modules/delivery/application/learning-space-references";
 
 type PageQuery={after:string|null;limit:number};
 export type LearningSpaceQuery=PageQuery&{q:string;centerId:string|null;status:DeliveryStatus|null};
@@ -34,10 +35,7 @@ const SELECT=`SELECT s.*,c.display_name center_name,
   WHERE a.subject_type='learning_space' AND a.subject_id=s.id AND a.outcome='succeeded' AND a.occurred_at=s.updated_at AND
    ((s.version=1 AND a.action='delivery.learning_space_created') OR (s.version>1 AND a.action='delivery.learning_space_updated' AND json_extract(a.payload_json,'$.beforeVersion')=s.version-1))) updated_actor,
  (SELECT count(*) FROM running_classes r WHERE r.learning_space_id=s.id AND r.status='ACTIVE') active_classes,
- ((SELECT count(*) FROM running_classes r WHERE r.learning_space_id=s.id)
- + (SELECT count(*) FROM sessions x WHERE x.learning_space_id=s.id)
- + (SELECT count(*) FROM workforce_staff_duty_instances d WHERE d.target_id=s.id)
- + (SELECT count(*) FROM workforce_staff_duty_instance_sources d WHERE d.learning_space_id=s.id)) reference_count
+ ${learningSpaceReferenceCountSql} reference_count
  FROM learning_spaces s JOIN centers c ON c.id=s.center_id`;
 const historyActions=["delivery.learning_space_created","delivery.learning_space_updated","delivery.learning_space_deleted"] as const;
 export class HoLearningSpaceDirectoryReadService{

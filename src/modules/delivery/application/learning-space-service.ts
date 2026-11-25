@@ -7,6 +7,7 @@ import {createCanonicalId,parseCanonicalId} from "../../../platform/ids/canonica
 import {D1AtomicWriter} from "../../../platform/persistence/atomic-writer";
 import {validateCapacity,type DeliveryStatus,type LearningSpace,type LearningSpaceId} from "../domain/topology";
 import {mapDeliveryConfigurationError} from "./delivery-configuration-support";
+import {learningSpaceReferenceCountSql} from "./learning-space-references";
 import {conditionalDeliveryAudit,deliveryAudit,deliveryNotFound,deliveryStale} from "./delivery-support";
 
 interface SpaceRow{id:string;center_id:string;code:string;display_name:string;optimal_concurrent_capacity:number;hard_concurrent_capacity:number|null;status:DeliveryStatus;version:number}
@@ -17,6 +18,29 @@ export class LearningSpaceService{
   async get(id:LearningSpaceId):Promise<LearningSpace|null>{const row=await this.db.prepare(`SELECT * FROM learning_spaces WHERE id=?`).bind(id).first<SpaceRow>();return row?map(row):null;}
   async update(context:RequestContext,id:LearningSpaceId,input:LearningSpaceInput&{expectedVersion:number}):Promise<LearningSpace>{const current=await this.get(id);if(!current)deliveryNotFound("Learning Space");if(current.version!==input.expectedVersion)deliveryStale("Learning Space");const value=normalize(input),at=this.clock().toISOString(),event=deliveryAudit(context,"delivery.learning_space_updated","learning_space",id,{beforeVersion:current.version,status:value.status},at);let changed=0;try{const results=await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE learning_spaces SET center_id=?,code=?,display_name=?,optimal_concurrent_capacity=?,hard_concurrent_capacity=?,status=?,version=version+1,updated_at=? WHERE id=? AND version=? AND (?='ACTIVE' OR NOT EXISTS(SELECT 1 FROM running_classes WHERE learning_space_id=? AND status='ACTIVE'))`).bind(value.centerId,value.code,value.displayName,value.optimalConcurrentCapacity,value.hardConcurrentCapacity,value.status,at,id,input.expectedVersion,value.status,id),conditionalDeliveryAudit(this.db,event,`changes()=1`,[])]);changed=Number(results[0]?.meta.changes??0);}catch(error){mapDeliveryConfigurationError(error);}if(changed!==1)deliveryStale("Learning Space");const updated=await this.get(id);if(!updated||updated.version!==input.expectedVersion+1||updated.status!==value.status)deliveryStale("Learning Space");return updated;}
 
+  /** HO-only caller must authorize the real Founder and current Center before invocation. */
+  async deleteUnused(context:RequestContext,id:LearningSpaceId,expectedVersion:number):Promise<{id:LearningSpaceId;deleted:true}>{
+    if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)invalid();
+    const current=await this.get(id);if(!current)deliveryNotFound("Learning Space");
+    if(current.version!==expectedVersion)deliveryStale("Learning Space");
+    const at=this.clock().toISOString(),event=deliveryAudit(context,"delivery.learning_space_deleted","learning_space",id,{centerId:current.centerId,code:current.code,beforeVersion:expectedVersion},at);
+    let changed:number;
+    try{
+      const results=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`DELETE FROM learning_spaces AS s WHERE s.id=? AND s.version=? AND ${learningSpaceReferenceCountSql}=0`).bind(id,expectedVersion),
+        conditionalDeliveryAudit(this.db,event,"changes()=1",[]),
+      ]);
+      changed=Number(results[0]?.meta.changes??0);
+    }catch(error){
+      if(String(error).includes("FOREIGN KEY"))throw new DomainError({code:ErrorCode.Conflict,message:"DELIVERY_LEARNING_SPACE_REFERENCED",category:"conflict",httpStatus:409,cause:error});
+      mapDeliveryConfigurationError(error);
+    }
+    if(changed!==1){
+      const latest=await this.get(id);if(!latest||latest.version!==expectedVersion)deliveryStale("Learning Space");
+      throw new DomainError({code:ErrorCode.Conflict,message:"DELIVERY_LEARNING_SPACE_REFERENCED",category:"conflict",httpStatus:409});
+    }
+    return {id,deleted:true};
+  }
   async transitionStatus(context:RequestContext,id:LearningSpaceId,input:{status:Exclude<DeliveryStatus,"ACTIVE">;expectedVersion:number}):Promise<LearningSpace>{
     const current=await this.get(id);if(!current)deliveryNotFound("Learning Space");if(current.version!==input.expectedVersion)deliveryStale("Learning Space");
     if(current.status===input.status)return current;
