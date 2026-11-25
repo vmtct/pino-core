@@ -126,6 +126,12 @@ describe("PAP-2380 mounted BO workflow",()=>{
   const id=(reserve.body as {data:{attachment:{id:string}}}).data.attachment.id;
   expect((await call(writer.principal,{method:"POST",path:root+"/attachments/"+id+"/confirm"+query,body:{expectedPostVersion:2,expectedAttachmentVersion:1,mimeType:"image/png",bytes},idempotencyKey:"workflow-confirm-0001"})).status).toBe(200);
   const command={method:"POST",path:root+"/submit"+query,body:{expectedVersion:3,attachmentIds:[id]},idempotencyKey:"workflow-submit-0001"};
+  const state={method:"GET",path:root+"/submission-state"+query};
+  expect(await call(submitter.principal,state)).toMatchObject({status:200,body:{data:{postId:post,centerId:a,version:3,status:"DRAFT",submittedAttachmentIds:null}}});
+  expect((await call(writer.principal,state)).status).toBe(403);
+  expect((await call(composer.principal,state)).status).toBe(403);
+  expect((await call(submitter.principal,{...state,path:root+"/submission-state?centerId="+b})).status).toBe(403);
+  expect((await call(submitter.principal,{...state,method:"POST"})).status).toBe(405);
   expect((await call(writer.principal,command)).status).toBe(403);
   expect((await call(composer.principal,command)).status).toBe(403);
   expect((await call(submitter.principal,{...command,method:"GET"})).status).toBe(405);
@@ -134,8 +140,10 @@ describe("PAP-2380 mounted BO workflow",()=>{
   expect((await call(submitter.principal,{...command,path:root+"/submit?centerId="+b})).status).toBe(403);
   expect(await call(submitter.principal,command)).toMatchObject({status:200,body:{data:{post:{status:"PENDING_APPROVAL",version:4},committedVersion:4,replayed:false}}});
   expect(await call(submitter.principal,command)).toMatchObject({status:200,body:{data:{replayed:true}}});
+  expect(await call(submitter.principal,state)).toEqual(expect.objectContaining({status:200,body:{data:{postId:post,centerId:a,version:4,status:"PENDING_APPROVAL",submittedAttachmentIds:[id]}}}));
   expect((await call(writer.principal,{method:"PATCH",path:root+query,body:{caption:"blocked",expectedVersion:4},idempotencyKey:"workflow-edit-0001"})).status).toBe(409);
   await access.removeRoleAssignment(ctx(),founder,submitter.assignmentId);
+  expect((await call(submitter.principal,state)).status).toBe(403);
   expect((await call(submitter.principal,command)).status).toBe(403);
   const selection={method:"POST",path:root+"/diary-selection"+query,body:{expectedVersion:4,diaryIds:[]},idempotencyKey:"workflow-select-0001"};
   expect((await call(writer.principal,selection)).status).toBe(403);
