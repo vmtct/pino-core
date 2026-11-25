@@ -1,8 +1,6 @@
-/// <reference types="vite/client" />
-// PAP-2358 · WFM-STAFF. Local Workers D1 with canonical migrations + unnumbered receipt draft.
-import { applyD1Migrations, env } from "cloudflare:test";
+// PAP-2358 · WFM-STAFF. Local Workers D1 with canonical migrations including MIG-0204.
+import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import draft from "./fixtures/pap2358/manual-staff-receipt-MIG-TBD.sql?raw";
 import { createRequestContext } from "../src/app/request-context";
 import { ManualStaffRecordService } from "../src/app/manual-staff-record-service";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
@@ -37,7 +35,6 @@ async function counts() {
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(db, [{ name: "manual-staff-receipt-MIG-TBD.sql", queries: draft.split(/\n(?=CREATE TRIGGER)/).map(s => s.trim()).filter(Boolean) }]);
   const boot = await ensureFounderBootstrap(db, context(), "manual-staff-founder@example.invalid");
   founder = { userId: boot.founderUserId, staffMemberId: null, externalProvider: "cloudflare_access", externalSubject: "synthetic-founder", email: "manual-staff-founder@example.invalid" };
   centerId = createCanonicalId<"center">();

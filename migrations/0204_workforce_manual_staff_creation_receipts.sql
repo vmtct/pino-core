@@ -1,4 +1,4 @@
--- PAP-2375 / PAP-2358 / WFM-STAFF. MIG-TBD draft, NOT a migration.
+-- PAP-2375 / PAP-2358 / WFM-STAFF. MIG-0204: immutable manual Staff creation receipt.
 -- Receipt only; never grants Access or creates credentials.
 CREATE TABLE workforce_manual_staff_creation_receipts (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),

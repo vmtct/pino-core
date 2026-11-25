@@ -1,9 +1,9 @@
-// PAP-2375 · WFM-STAFF. Isolated SQLite draft validation; no remote database.
+// PAP-2375 · WFM-STAFF. Isolated SQLite migration validation; no remote database.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-const draft=readFileSync(new URL("../test/fixtures/pap2358/manual-staff-receipt-MIG-TBD.sql",import.meta.url),"utf8");
+const draft=readFileSync(new URL("../migrations/0204_workforce_manual_staff_creation_receipts.sql",import.meta.url),"utf8");
 const membership=readFileSync(new URL("../migrations/0203_workforce_staff_center_memberships.sql",import.meta.url),"utf8");
 const id=n=>"00000000-0000-7000-8000-"+String(n).padStart(12,"0");
 const at="2026-11-25T00:00:00.000Z", key="a".repeat(64), fingerprint="b".repeat(64);
@@ -58,4 +58,36 @@ scenario("account receipt requires canonical user, Center assignment, credential
   db.exec("UPDATE access_role_assignments SET scope_id='c'; UPDATE access_roles SET role_key='founder';");assert.throws(()=>insert(db,row),/ACCOUNT_MISMATCH/);
   db.exec("UPDATE access_roles SET role_key='staff';");insert(db,row);
   assert.equal(db.prepare("SELECT access_user_id FROM workforce_manual_staff_creation_receipts").get().access_user_id,"login");
+});
+
+// PAP-2375: full canonical predecessor chain with populated Staff/Person/Access graph.
+// Verify that 0204 only adds its receipt schema and leaves existing rows byte-equivalent.
+test("MIG-0204 populated canonical 0203 upgrade preserves existing identity and Access state",()=>{
+  const db=new DatabaseSync(":memory:");
+  try{
+    const migrations=new URL("../migrations/",import.meta.url);
+    const names=readdirSync(migrations).filter(n=>/^\d{4}_.+\.sql$/.test(n)).sort();
+    for(const name of names.filter(n=>n.slice(0,4)<="0203")) db.exec(readFileSync(new URL(name,migrations),"utf8"));
+    db.exec("PRAGMA foreign_keys=ON");
+    const actor=id(1),center=id(2),staff=id(3),person=id(4),membershipId=id(5),user=id(6),role=id(7),assignment=id(8);
+    db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(actor,at,at);
+    db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").run(center,"synthetic-upgrade","Synthetic Center",at,at);
+    db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)").run(staff,"Synthetic Existing Staff","existing@example.invalid",at,at);
+    db.prepare("INSERT INTO persons(id,full_name,mobile,created_at,updated_at) VALUES(?,?,?,?,?)").run(person,"Synthetic Existing Staff","+84912345678",at,at);
+    db.prepare("INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)").run(staff,person,at);
+    db.prepare("INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,'ACTIVE','AUTHORIZED_ASSIGNMENT',?,?,?,?,?)").run(membershipId,staff,center,"synthetic-existing",at,actor,at,actor);
+    db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").run(user,staff,at,at);
+    db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,?,'custom','active',?,?)").run(role,"synthetic-role","Synthetic Role",at,at);
+    db.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at,created_by_user_id) VALUES(?,?,?,'CENTER',?,?,'active',?,?)").run(assignment,user,role,center,at,at,actor);
+    const tables=["centers","workforce_staff_members","persons","person_staff_member_links","workforce_staff_center_memberships","access_users","access_roles","access_role_assignments","access_staff_password_credentials","audit_events"];
+    const snapshot=()=>tables.map(t=>db.prepare("SELECT * FROM "+t+" ORDER BY 1").all());
+    const before=snapshot();
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    db.exec(draft);
+    assert.deepEqual(snapshot(),before);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    assert.equal(db.prepare("SELECT count(*) n FROM workforce_manual_staff_creation_receipts").get().n,0);
+    assert.throws(()=>insert(db,[id(9),actor,center,key,fingerprint,"PROFILE_SHA256_V1",staff,person,membershipId,null,null,at]),/IDENTITY_MISMATCH/);
+    assert.deepEqual(snapshot(),before);
+  }finally{db.close();}
 });
