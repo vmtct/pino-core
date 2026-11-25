@@ -58,14 +58,20 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  expect(await realSelection.save(managerCtx(),manager,realInput)).toMatchObject({committedVersion:2,replayed:false});
  expect(await realSelection.save(managerCtx(),manager,realInput)).toMatchObject({committedVersion:2,replayed:true});
  const readback=new PostDiaryReadbackService(db,realAuthority);
+ expect(await readback.discover(managerCtx(),manager,{centerId:center,postId:other})).toMatchObject({version:2,diaries:[{diaryId:diary,claimState:"SELECTED"}],nextAfter:null});
+ const used=await readback.discover(managerCtx(),manager,{centerId:center,postId:post});
+ expect(used.diaries).toMatchObject([{diaryId:diary,claimState:"USED"}]);expect(JSON.stringify(used)).not.toContain(other);
+ await expect(readback.discover(managerCtx(),manager,{centerId:center,postId:post},{after:createCanonicalId()})).rejects.toMatchObject({httpStatus:404});
  expect(await readback.read(managerCtx(),manager,{centerId:center,postId:other})).toMatchObject({version:2,diaryIds:[diary],provenance:[],submittedAttachmentIds:null});
  await expect(realAuthority.authorizeSubmit(managerCtx(),manager,{centerId:center,postId:other})).rejects.toMatchObject({httpStatus:403});
  await access.removeRoleAssignment(base(),founder,sourceAssignment);
+ expect(await readback.discover(managerCtx(),manager,{centerId:center,postId:post})).toMatchObject({diaries:[],nextAfter:null});
  await expect(readback.read(managerCtx(),manager,{centerId:center,postId:other})).rejects.toMatchObject({httpStatus:403});
  await expect(realSelection.save(managerCtx(),manager,realInput)).rejects.toMatchObject({httpStatus:403});
  await access.assignRole(base(),founder,{userId:managerId,roleId:sourceRole,scopeType:"CENTER",scopeId:center});
  expect(await realSelection.save(managerCtx(),manager,{...realInput,expectedVersion:2,diaryIds:[],idempotencyKey:"pap2382-real-release-0001"})).toMatchObject({committedVersion:3});
  expect(await readback.read(managerCtx(),manager,{centerId:center,postId:other})).toMatchObject({version:3,diaryIds:[]});
+ expect(await readback.discover(managerCtx(),manager,{centerId:center,postId:other})).toMatchObject({diaries:[{diaryId:diary,claimState:"AVAILABLE"}]});
  await access.removeRoleAssignment(base(),founder,composeAssignment);
  await expect(readback.read(managerCtx(),manager,{centerId:center,postId:other})).rejects.toMatchObject({httpStatus:403});
  await expect(realSelection.save(managerCtx(),manager,realInput)).rejects.toMatchObject({httpStatus:403});
@@ -73,6 +79,10 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  let allow=true;
  const verifyScope=(scope:{centerId:string;studentId:string})=>allow&&scope.centerId===center&&scope.studentId===student?Promise.resolve():Promise.reject(new Error("source denied"));
  const reader=new PathDiaryPrivateEvidenceReader(db,{authorize:(_ctx,verb,scope)=>verb==="READ"?verifyScope(scope):Promise.reject(new Error("read only")),countConfirmedEvidence:()=>Promise.resolve(0),resolveMission:()=>Promise.reject(new Error("read only"))},r2,bucket);
+ const verifiedPhotos=await readback.photos(ctx(),founder,{centerId:center,postId:post},diary,reader);
+ expect(verifiedPhotos).toMatchObject({diaryId:diary,claimState:"AVAILABLE",photos:[{id:evidence,diaryId:diary,mimeType:"image/png",byteSize:bytes.byteLength}]});
+ expect(JSON.stringify(verifiedPhotos)).not.toContain(key);
+ await expect(readback.photos(ctx(),founder,{centerId:center,postId:post},createCanonicalId(),reader)).rejects.toMatchObject({httpStatus:404});
  const selection=new PostDiarySelectionService(db,{authorizePost:(_ctx,p,s)=>p.userId===founder.userId&&s.centerId===center?Promise.resolve():Promise.reject(new Error("test action denied")),authorizeDiary:(_ctx,_p,s)=>verifyScope(s)});
  const input={centerId:center,postId:post,expectedVersion:1,diaryIds:[diary],idempotencyKey:"pap2382-select-0001"};
  expect(await selection.save(ctx(),founder,input)).toMatchObject({committedVersion:2,replayed:false});
@@ -127,5 +137,6 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
 
  await r2.put(key,bytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PAP-724/DIARY-V1",diaryId:diary,centerId:center,contentSha256:digest}});
  await expect(reader.read(ctx(),diary,center,evidence)).rejects.toThrow("DIARY_EVIDENCE_UNAVAILABLE");
+ expect(await readback.photos(ctx(),founder,{centerId:center,postId:post},diary,reader)).toMatchObject({photos:[]});
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120000);
