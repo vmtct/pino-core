@@ -3,7 +3,9 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync,readdirSync} from "node:fs";
-import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import type {RequestContext} from "../src/app/request-context";
 const at="2026-11-25T04:00:00.000Z",expires="2026-11-25T05:00:00.000Z",sha="a".repeat(64);
 const migrations=new URL("../migrations/",import.meta.url);
 const draft=readFileSync(new URL("../docs/features/approved/pap2380-post-submit-migration-draft.sql",import.meta.url),"utf8");
@@ -94,5 +96,37 @@ void test("PAP-2382 exclusive claim, scoped provenance and draft-only release",(
  release();claimFor(otherClaim,other);
  assert.deepEqual(db.prepare("SELECT state FROM piner_post_diary_claims WHERE diary_id=? ORDER BY claimed_post_version").all(diary).map(r=>r.state).sort(),["ACTIVE","RELEASED"]);
  assert.deepEqual(db.prepare("SELECT * FROM learning_path_diaries WHERE id=?").get(diary),original);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
+
+void test("PAP-2382 multi-Diary command: atomic conflict, source denial, replay and release",async()=>{
+ const {PostDiarySelectionService}=await import("../src/modules/piner-post/application/post-diary-selection-service");
+ const x=setup(),db=x.db;db.exec(draft);db.exec(diaryDraft);
+ const first=createCanonicalId(),second=createCanonicalId(),other=createCanonicalId();
+ for(const diary of [first,second]){
+  db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").run(diary,x.center,x.student,diary,"qa-path",at,x.actor,at,at);
+  db.prepare("INSERT INTO learning_path_diary_private_evidence(id,diary_id,center_id,object_key,bucket_identity,mime_type,byte_size,object_etag,object_version,checksum_sha256,confirmed_at,confirmed_by_user_id,created_at) VALUES(?,?,?,?,?,'image/png',10,'etag','ver',?,?,?,?)").run(createCanonicalId(),diary,x.center,"learning/path-diaries/"+diary+"/evidence","private-bucket",sha,at,x.actor,at);
+ }
+ db.prepare("INSERT INTO piner_post_drafts(id,student_id,center_id,subject_person_id,caption,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,'Other',?,?,?,?,?)").run(other,x.student,x.center,x.person,at,x.actor,at,x.actor,createCanonicalId());
+ class Stmt{constructor(readonly query:string,readonly args:unknown[]=[]){}bind(...args:unknown[]){return new Stmt(this.query,args)}first<T>(){return Promise.resolve((db.prepare(this.query).get(...this.args as never[])??null) as T|null)}all<T>(){return Promise.resolve({results:db.prepare(this.query).all(...this.args as never[]) as T[]})}}
+ const d1={prepare:(q:string)=>new Stmt(q),batch:(stmts:Stmt[])=>{db.exec("BEGIN IMMEDIATE");try{const result=stmts.map(s=>db.prepare(s.query).run(...s.args as never[]));db.exec("COMMIT");return Promise.resolve(result)}catch(e){db.exec("ROLLBACK");return Promise.reject(e instanceof Error?e:new Error(String(e)))}}} as unknown as D1Database;
+ const actor= x.actor as CanonicalId<"access_user">;
+ const principal:AccessPrincipal={userId:actor,staffMemberId:null,externalProvider:"local_password",externalSubject:"qa",email:"qa@example.invalid"};
+ const ctx:RequestContext={requestId:createCanonicalId(),environment:"development",actor:{actorType:"user",actorId:actor,subject:"qa"}};
+ let denied=false,postDenied=false;
+ const service=new PostDiarySelectionService(d1,{authorizePost:()=>postDenied?Promise.reject(new Error("post denied")):Promise.resolve(),authorizeDiary:(_ctx,_p,scope)=>denied&&scope.diaryId===second?Promise.reject(new Error("source denied")):Promise.resolve()},()=>new Date(at));
+ const input={centerId:x.center,postId:x.post,expectedVersion:1,diaryIds:[second,first],idempotencyKey:"diary-select-0001"};
+ denied=true;await assert.rejects(service.save(ctx,principal,input),/source denied/);denied=false;
+ const result=await service.save(ctx,principal,input);assert.deepEqual(result.diaryIds,[first,second].sort());assert.equal(result.committedVersion,2);assert.equal(result.replayed,false);
+ assert.equal((await service.save(ctx,principal,{...input,diaryIds:[first,second]})).replayed,true);
+ denied=true;await assert.rejects(service.save(ctx,principal,input),/source denied/);denied=false;
+ await assert.rejects(service.save(ctx,principal,{...input,diaryIds:[first]}),(e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
+ await assert.rejects(service.save(ctx,principal,{...input,postId:other,diaryIds:[first],idempotencyKey:"diary-other-00001"}),(e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
+ assert.equal(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(other)!.version,1);
+ const release=await service.save(ctx,principal,{...input,expectedVersion:2,diaryIds:[second],idempotencyKey:"diary-release-001"});assert.equal(release.committedVersion,3);
+ await service.save(ctx,principal,{...input,postId:other,diaryIds:[first],idempotencyKey:"diary-other-00001"});
+ assert.equal(db.prepare("SELECT count(*) n FROM piner_post_diary_selection_receipts").get()!.n,3);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE action='piner.post.diary_selection_saved'").get()!.n,3);
+ postDenied=true;await assert.rejects(service.save(ctx,principal,input),/post denied/);
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
