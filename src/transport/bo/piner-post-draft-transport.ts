@@ -17,6 +17,7 @@ import {PostWorkflowAuthority} from "../../modules/piner-post/application/post-w
 import {PostDiarySelectionService} from "../../modules/piner-post/application/post-diary-selection-service";
 import {PostDiaryProvenanceService} from "../../modules/piner-post/application/post-diary-provenance-service";
 import {PathDiaryPrivateEvidenceReader} from "../../modules/learning-mission/application/path-diary-private-evidence-reader";
+import {dispatchBoPostDiaryRead} from "./post-diary-read-transport";
 import type {BoAccessRequest} from "./bo-transport";
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function unsupported():never{throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Post draft operation not allowed",category:"validation",httpStatus:405});}
@@ -25,9 +26,11 @@ function body(value:unknown,allowed:readonly string[]){if(!value||typeof value!=
 export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,injected?:PostDraftService){
  const raw=request.path.replace(/^\/+/,""),base="learning/piner-posts",rawPath=raw.split("?")[0]!;
  if(rawPath!==base&&!rawPath.startsWith(base+"/"))return null;
+ const diaryRead=await dispatchBoPostDiaryRead(env,ctx,access,principal,request);
+ if(diaryRead)return diaryRead;
  const match=/^learning\/piner-posts\/([0-9a-f-]{36})$/.exec(rawPath),peopleRoute=rawPath===base+"/people";
  const mediaMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/attachments(?:\/([0-9a-f-]{36})\/(confirm|preview|revoke))?$/.exec(rawPath);
- const workflowMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/(submit|diary-selection)$/.exec(rawPath);
+ const workflowMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/(submit|diary-selection|submission-state)$/.exec(rawPath);
  const provenanceMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/attachments\/([0-9a-f-]{36})\/diary-provenance$/.exec(rawPath);
  if(rawPath!==base&&!peopleRoute&&!match&&!mediaMatch&&!workflowMatch&&!provenanceMatch)unsupported();
  const url=new URL(raw,"https://local.invalid/");
@@ -41,6 +44,11 @@ export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:Acce
  const service=injected??new PostDraftService(env.DB,access,undefined,async ids=>(await resolvePayrollVerifiedNames(env.DB,[],ids)).actors,authority);
  if(workflowMatch||provenanceMatch){
   if(ctx.environment!=="staging"&&ctx.environment!=="development")unsupported();
+  if(workflowMatch?.[2]==="submission-state"){
+   if(method!=="GET")unsupported();
+   if(request.body!==undefined&&request.body!==null||request.idempotencyKey!==undefined)invalid("Invalid submission read");
+   return {status:200,body:{data:await service.submissionState(ctx,principal,centerId,uid(workflowMatch[1]))}};
+  }
   if(method!=="POST")unsupported();
   if(typeof request.idempotencyKey!=="string")invalid("Idempotency key required");
   const postId=uid((workflowMatch??provenanceMatch)![1]),idempotencyKey=request.idempotencyKey;
