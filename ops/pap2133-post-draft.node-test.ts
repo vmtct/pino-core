@@ -375,7 +375,7 @@ void test("PAP2173 scheduled boundary ignores nonstaging and unrelated cron, fai
 });
 
 void test("PAP-2380 atomic submit: ordered snapshot, replay, CAS and locked attachments",async()=>{
- const x=setup();x.sql.exec(readFileSync(new URL("../docs/features/approved/pap2380-post-submit-migration-draft.sql",import.meta.url),"utf8"));
+ const x=setup();x.sql.exec(readFileSync(new URL("../docs/features/approved/pap2384-post-workflow-migration-draft.sql",import.meta.url),"utf8").split("-- PAP-2382 / PNR-APP-HUB. UNNUMBERED rehearsal after PAP-2380; not deployable.")[0]!);
  const created=await x.create({caption:"Caption"}),post=created.post.id;
  const reserve=new PostAttachmentReservationService(x.db,x.service,"private-bucket");
  let puts=0;

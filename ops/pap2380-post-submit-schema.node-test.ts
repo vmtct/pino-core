@@ -8,7 +8,7 @@ import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import type {RequestContext} from "../src/app/request-context";
 const at="2026-11-25T04:00:00.000Z",expires="2026-11-25T05:00:00.000Z",sha="a".repeat(64);
 const migrations=new URL("../migrations/",import.meta.url);
-const draft=readFileSync(new URL("../docs/features/approved/pap2380-post-submit-migration-draft.sql",import.meta.url),"utf8");
+const draft=readFileSync(new URL("../docs/features/approved/pap2384-post-workflow-migration-draft.sql",import.meta.url),"utf8");
 function setup(){
  const db=new DatabaseSync(":memory:");
  db.exec("PRAGMA foreign_keys=ON");
@@ -61,9 +61,9 @@ void test("author ordering is exact, missing/duplicate/foreign attachment IDs re
  x.submit([b,a]);assert.deepEqual(x.db.prepare("SELECT attachment_id FROM piner_post_submission_media ORDER BY position").all().map(r=>r.attachment_id),[b,a]);x.db.close();
 });
 
-const diaryDraft=readFileSync(new URL("../docs/features/approved/pap2382-post-diary-claims-migration-draft.sql",import.meta.url),"utf8");
+
 void test("PAP-2382 exclusive claim, scoped provenance and draft-only release",()=>{
- const x=setup(),db=x.db;db.exec(draft);db.exec(diaryDraft);
+ const x=setup(),db=x.db;db.exec(draft);
  const diary=createCanonicalId(),evidence=createCanonicalId(),other=createCanonicalId(),claim=createCanonicalId(),otherClaim=createCanonicalId();
  db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,'qa-context','qa-path',?,?,?,?)").run(diary,x.center,x.student,at,x.actor,at,at);
  db.prepare("INSERT INTO learning_path_diary_private_evidence(id,diary_id,center_id,object_key,bucket_identity,mime_type,byte_size,object_etag,object_version,checksum_sha256,confirmed_at,confirmed_by_user_id,created_at) VALUES(?,?,?,?,?,'image/png',10,'etag','ver',?,?,?,?)").run(evidence,diary,x.center,"learning/path-diaries/"+diary+"/evidence","private-bucket",sha,at,x.actor,at);
@@ -101,7 +101,7 @@ void test("PAP-2382 exclusive claim, scoped provenance and draft-only release",(
 
 void test("PAP-2382 multi-Diary command: atomic conflict, source denial, replay and release",async()=>{
  const {PostDiarySelectionService}=await import("../src/modules/piner-post/application/post-diary-selection-service");
- const x=setup(),db=x.db;db.exec(draft);db.exec(diaryDraft);
+ const x=setup(),db=x.db;db.exec(draft);
  const first=createCanonicalId(),second=createCanonicalId(),other=createCanonicalId();
  for(const diary of [first,second]){
   db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").run(diary,x.center,x.student,diary,"qa-path",at,x.actor,at,at);

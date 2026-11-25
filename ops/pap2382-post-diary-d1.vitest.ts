@@ -34,8 +34,8 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  const service=new PostDraftService(db,access,undefined,undefined,{authorizeSubmit:(_ctx,p,scope)=>p.userId===founder.userId&&scope.centerId===center?Promise.resolve():Promise.reject(Object.assign(new Error("test submit denied"),{httpStatus:403}))});
  const post=(await service.create(ctx(),founder,{centerId:center,studentId:student,caption:"Diary QA",idempotencyKey:"pap2382-create-0001"})).post.id;
  const other=(await service.create(ctx(),founder,{centerId:center,studentId:student,caption:"Other",idempotencyKey:"pap2382-create-0002"})).post.id;
- const drafts=(env as Cloudflare.Env&{POST_SUBMIT_DRAFT:D1Migration;POST_DIARY_DRAFT:D1Migration});
- await applyD1Migrations(db,[drafts.POST_SUBMIT_DRAFT,drafts.POST_DIARY_DRAFT]);
+ const drafts=(env as Cloudflare.Env&{POST_SUBMIT_DRAFT:D1Migration});
+ await applyD1Migrations(db,[drafts.POST_SUBMIT_DRAFT]);
  const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII="),c=>c.charCodeAt(0));
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
  const diary=createCanonicalId(),evidence=createCanonicalId(),key="learning/path-diaries/"+diary+"/"+evidence;
