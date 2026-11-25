@@ -9,6 +9,8 @@ import {LearningSpaceService} from "../src/modules/delivery/application/learning
 import {RunningClassService,type RunningClassInput} from "../src/modules/delivery/application/running-class-service";
 import {SessionService} from "../src/modules/delivery/application/session-service";
 import {RunningClassRevisionReader} from "../src/modules/delivery/application/running-class-revision-reader";
+import {OccurrenceResolver} from "../src/modules/delivery/application/occurrence-resolver";
+import {REVISION_OCCURRENCE_RESOLVER_VERSION} from "../src/modules/delivery/domain/occurrence";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 
 it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create replay",async()=>{
@@ -61,6 +63,13 @@ it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create 
  expect(currentSelection).toMatchObject({snapshot:updated,origin:"UPDATE",currentVersion:2});
  expect(currentSelection.effectiveAt>effective).toBe(true);
  expect(await reader.select(original.id,effective)).toMatchObject({snapshot:original,origin:"BASELINE",currentVersion:2});
+ const resolver=new OccurrenceResolver(db),request={runningClassId:original.id,localDate:"2026-09-09",requestedResolverVersion:REVISION_OCCURRENCE_RESOLVER_VERSION};
+ const oldOccurrence=await resolver.resolve({...request,asOfEffectiveInstant:effective}),newOccurrence=await resolver.resolve({...request,asOfEffectiveInstant:currentSelection.effectiveAt});
+ expect(oldOccurrence).toMatchObject({status:"PROJECTED",runningClassVersion:1,runningClassCapacity:{optimal:8},provenance:{runningClassEffectiveAt:effective,dependencyContext:"CURRENT_SPACE_BLOCK_CYCLE"}});
+ expect(newOccurrence).toMatchObject({status:"PROJECTED",runningClassVersion:2,runningClassCapacity:{optimal:9},provenance:{runningClassEffectiveAt:currentSelection.effectiveAt,dependencyContext:"CURRENT_SPACE_BLOCK_CYCLE"}});
+ await expect(resolver.resolve({...request,asOfEffectiveInstant:"2000-01-01T00:00:00.000Z"})).rejects.toMatchObject({httpStatus:409});
+ const legacy=await resolver.resolve({runningClassId:original.id,localDate:request.localDate,asOfEffectiveInstant:effective});
+ expect(legacy).toMatchObject({runningClassVersion:2,runningClassCapacity:{optimal:9}});
  await expect(classes.updateInline(ctx,original.id,{expectedVersion:1,operationalName:"Stale"})).rejects.toMatchObject({httpStatus:409});
  const rows=await db.prepare("SELECT version,origin,operational_name,optimal_concurrent_capacity FROM running_class_revisions WHERE running_class_id=? ORDER BY version").bind(original.id).all();
  expect(rows.results).toEqual([{version:1,origin:"BASELINE",operational_name:"Original",optimal_concurrent_capacity:8},{version:2,origin:"UPDATE",operational_name:"Revised",optimal_concurrent_capacity:9}]);
