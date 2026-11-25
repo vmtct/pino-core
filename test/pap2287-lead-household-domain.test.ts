@@ -14,7 +14,7 @@ describe("PAP-2287 Lead household declarations", () => {
     const m = leadMemberDeclaration({ ...seed, intendedRoles: ["GUEST", "PARENT", "STUDENT"] }, at);
     expect(m).toMatchObject({ intendedRoles: ["PARENT", "STUDENT", "GUEST"], gender: null, birthPrecision: "UNKNOWN", birthYear: null, birthMonth: null, birthDay: null, reportedAge: null, ageObservedAt: null });
   });
-  it.each([[], ["STUDENT", "STUDENT"], ["MANAGER"], ["Parent"], null])("rejects invalid or duplicate roles %j", roles => {
+  it.each([[], ["STUDENT", "STUDENT"], ["MANAGER"], ["Parent"], null].map(roles => ({ roles })))("rejects invalid or duplicate roles %j", ({ roles }) => {
     expect(() => leadMemberDeclaration({ ...seed, intendedRoles: roles }, at)).toThrow();
   });
   it("stores reported age without fabricating birth date; observation time is server-owned", () => {
@@ -51,6 +51,7 @@ describe("PAP-2287 Lead household declarations", () => {
     const scope = { global: false, centerIds: [id(1)] };
     expect(canReadLeadAggregate(scope, [id(1), id(1)])).toBe(true);
     for (const centers of [[], [null], [id(2)], [id(1), null], [id(1), id(2)]]) expect(canReadLeadAggregate(scope, centers)).toBe(false);
+    expect(canReadLeadAggregate({ global: false, centerIds: [id(1), id(2)] }, [id(1), id(2)])).toBe(false);
     expect(canReadLeadAggregate({ global: true, centerIds: [] }, [null, id(2)])).toBe(true);
     expect(canReadLeadAggregate({ global: false, centerIds: [] }, [id(1)])).toBe(false);
   });

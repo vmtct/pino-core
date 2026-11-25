@@ -99,5 +99,6 @@ export function leadRelationshipDeclaration(value: unknown, leadId: string, memb
 /** Projection predicate only. Scope must originate from actual BO access authorization, not request data. */
 export function canReadLeadAggregate(scope: { global: boolean; centerIds: readonly string[] }, intentCenterIds: readonly (string | null)[]): boolean {
   if (scope.global) return true;
-  return intentCenterIds.length > 0 && intentCenterIds.every(center => center !== null && scope.centerIds.includes(center));
+  const first = intentCenterIds[0];
+  return typeof first === "string" && scope.centerIds.includes(first) && intentCenterIds.every(center => center === first);
 }
