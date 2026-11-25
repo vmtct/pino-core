@@ -17,6 +17,7 @@ import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { dispatchBoAccessAdminControlPlane } from "./access-admin-control-plane";
 import { dispatchNativeHoRoleLifecycle } from "./native-ho-role-lifecycle-transport";
+import { dispatchHoManualStaffCreate, createHoManualStaffCommand } from "./ho-manual-staff-create-transport";
 import { dispatchAcquisitionTransport } from "./acquisition-transport";
 import { dispatchAfterschoolPinIssueTransport } from "./afterschool-pin-issue-transport";
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
@@ -165,6 +166,11 @@ async function executeBoWithPrincipal(
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
     const nativeHoRole = await dispatchNativeHoRoleLifecycle(actorContext, access, principal, request, passwordSession);
     if (nativeHoRole) return { ...nativeHoRole, requestId: context.requestId };
+    // PAP-2358: record-only admission; optional account policy must be explicitly configured before activation.
+    if(path === "ho/workforce/manual-staff/create") {
+      const staff = await dispatchHoManualStaffCreate(actorContext, access, principal, request, passwordSession, createHoManualStaffCommand(env.DB));
+      if(staff) return {...staff,requestId:context.requestId};
+    }
     if(path==="access/support-sessions"&&request.method.toUpperCase()==="POST"){
       await access.authorizeSurfaceEntry(principal,"BO");
       const input=request.body&&typeof request.body==="object"&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
