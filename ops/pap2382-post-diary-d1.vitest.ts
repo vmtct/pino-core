@@ -11,6 +11,7 @@ import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {PostWorkflowAuthority} from "../src/modules/piner-post/application/post-workflow-authority";
 import {PostDraftService} from "../src/modules/piner-post/application/post-draft-service";
 import {PostDiaryProvenanceService} from "../src/modules/piner-post/application/post-diary-provenance-service";
+import {PostDiaryReadbackService} from "../src/modules/piner-post/application/post-diary-readback-service";
 import {PostDiarySelectionService} from "../src/modules/piner-post/application/post-diary-selection-service";
 import {PathDiaryPrivateEvidenceReader} from "../src/modules/learning-mission/application/path-diary-private-evidence-reader";
 import {PostAttachmentReservationService} from "../src/modules/piner-post/application/post-attachment-reservation-service";
@@ -56,12 +57,17 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  const sourceAssignment=await access.assignRole(base(),founder,{userId:managerId,roleId:sourceRole,scopeType:"CENTER",scopeId:center});
  expect(await realSelection.save(managerCtx(),manager,realInput)).toMatchObject({committedVersion:2,replayed:false});
  expect(await realSelection.save(managerCtx(),manager,realInput)).toMatchObject({committedVersion:2,replayed:true});
+ const readback=new PostDiaryReadbackService(db,realAuthority);
+ expect(await readback.read(managerCtx(),manager,{centerId:center,postId:other})).toMatchObject({version:2,diaryIds:[diary],provenance:[],submittedAttachmentIds:null});
  await expect(realAuthority.authorizeSubmit(managerCtx(),manager,{centerId:center,postId:other})).rejects.toMatchObject({httpStatus:403});
  await access.removeRoleAssignment(base(),founder,sourceAssignment);
+ await expect(readback.read(managerCtx(),manager,{centerId:center,postId:other})).rejects.toMatchObject({httpStatus:403});
  await expect(realSelection.save(managerCtx(),manager,realInput)).rejects.toMatchObject({httpStatus:403});
  await access.assignRole(base(),founder,{userId:managerId,roleId:sourceRole,scopeType:"CENTER",scopeId:center});
  expect(await realSelection.save(managerCtx(),manager,{...realInput,expectedVersion:2,diaryIds:[],idempotencyKey:"pap2382-real-release-0001"})).toMatchObject({committedVersion:3});
+ expect(await readback.read(managerCtx(),manager,{centerId:center,postId:other})).toMatchObject({version:3,diaryIds:[]});
  await access.removeRoleAssignment(base(),founder,composeAssignment);
+ await expect(readback.read(managerCtx(),manager,{centerId:center,postId:other})).rejects.toMatchObject({httpStatus:403});
  await expect(realSelection.save(managerCtx(),manager,realInput)).rejects.toMatchObject({httpStatus:403});
 
  let allow=true;
@@ -107,6 +113,12 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
 
  const submitted=await service.submit(ctx(),founder,{centerId:center,postId:post,expectedVersion:8,attachmentIds:[b,a],idempotencyKey:"pap2382-submit-0001"});
  expect(submitted).toMatchObject({committedVersion:9,post:{status:"PENDING_APPROVAL"}});
+ const current=await readback.read(ctx(),founder,{centerId:center,postId:post});
+ expect(current).toMatchObject({postId:post,centerId:center,version:9,status:"PENDING_APPROVAL",diaryIds:[diary],submittedAttachmentIds:[b,a]});
+ expect(current.provenance).toHaveLength(2);
+ expect(current.provenance.find(v=>v.attachmentId===a)).toMatchObject({diaryId:diary,evidenceId:evidence,transform:"RAW",attachmentVersion:2});
+ expect(JSON.stringify(current)).not.toContain("piner/posts/");
+ await expect(readback.read(ctx(),founder,{centerId:center,postId:createCanonicalId()})).rejects.toMatchObject({httpStatus:404});
  expect((await db.prepare("SELECT diary_id FROM piner_post_submission_diaries WHERE post_id=?").bind(post).all()).results).toEqual([{diary_id:diary}]);
  expect((await db.prepare("SELECT position,attachment_id,evidence_id,transform,source_checksum_sha256 FROM piner_post_submission_diary_media WHERE post_id=? ORDER BY position").bind(post).all()).results).toEqual([{position:1,attachment_id:b,evidence_id:evidence,transform:"RETOUCHED",source_checksum_sha256:digest},{position:2,attachment_id:a,evidence_id:evidence,transform:"RAW",source_checksum_sha256:digest}]);
  await expect(db.prepare("DELETE FROM piner_post_submission_diaries WHERE post_id=?").bind(post).run()).rejects.toThrow("PINER_POST_DIARY_SUBMISSION_IMMUTABLE");
