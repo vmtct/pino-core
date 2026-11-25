@@ -88,13 +88,16 @@ export function expectedLeadVersion(value: unknown): number {
   return version;
 }
 export interface LeadCandidateState { id: string; leadId: string; status: "ACTIVE" | "RETIRED" }
-export function leadRelationshipDeclaration(value: unknown, leadId: string, members: readonly LeadCandidateState[]) {
-  const input = exactObject(value, ["fromMemberId", "toMemberId", "relationLabel"]);
-  const from = input.fromMemberId;
-  const to = input.toMemberId;
-  if (typeof from !== "string" || typeof to !== "string" || !isCanonicalId(from) || !isCanonicalId(to) || from === to) invalid("Invalid relationship endpoints");
-  if (![from, to].every(id => members.some(member => member.id === id && member.leadId === leadId && member.status === "ACTIVE"))) conflict("Relationship endpoints must be active candidates on this Lead");
-  return { fromMemberId: from, toMemberId: to, relationLabel: label(input.relationLabel, 120), status: "DECLARED" as const };
+export function leadRelationshipInput(value:unknown){
+  const input=exactObject(value,["fromMemberId","toMemberId","relationLabel"]);
+  const from=input.fromMemberId,to=input.toMemberId;
+  if(typeof from!=="string"||typeof to!=="string"||!isCanonicalId(from)||!isCanonicalId(to)||from===to)invalid("Invalid relationship endpoints");
+  return {fromMemberId:from,toMemberId:to,relationLabel:label(input.relationLabel,120),status:"DECLARED" as const};
+}
+export function leadRelationshipDeclaration(value:unknown,leadId:string,members:readonly LeadCandidateState[]){
+  const r=leadRelationshipInput(value);
+  if(![r.fromMemberId,r.toMemberId].every(id=>members.some(member=>member.id===id&&member.leadId===leadId&&member.status==="ACTIVE")))conflict("Relationship endpoints must be active candidates on this Lead");
+  return r;
 }
 /** Projection predicate only. Scope must originate from actual BO access authorization, not request data. */
 export function canReadLeadAggregate(scope: { global: boolean; centerIds: readonly string[] }, intentCenterIds: readonly (string | null)[]): boolean {

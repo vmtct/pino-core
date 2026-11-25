@@ -97,3 +97,47 @@ describe("PAP-2287 atomic member commands",()=>{
     expect(await service.addMember(context,global,a.id,i)).toEqual(first);
   });
 });
+
+describe("PAP-2287 atomic relationship declarations",()=>{
+  const member={displayName:"Fixture member",intendedRoles:["STUDENT"]};
+  const input=(expectedVersion:number,idempotencyKey:string)=>({expectedVersion,idempotencyKey});
+  async function household(centers=[A]){
+    const a=await seed(centers);
+    const from=(await service.addMember(context,global,a.id,{...input(1,"from"),member})).memberId!;
+    const to=(await service.addMember(context,global,a.id,{...input(2,"to"),member})).memberId!;
+    return {id:a.id,from,to,relationship:{fromMemberId:from,toMemberId:to,relationLabel:"Declared sibling"}};
+  }
+  it("adds, edits, confirms declaration, retires and preserves provenance",async()=>{
+    const a=await household();
+    const declaration={...input(3,"relation"),relationship:a.relationship};
+    const created=await service.addRelationship(context,scope,a.id,declaration);
+    expect(created.version).toBe(4);
+    expect(await service.addRelationship(context,scope,a.id,declaration)).toEqual(created);
+    const r=created.memberId!;
+    await expect(service.addRelationship(context,scope,a.id,{...input(4,"duplicate"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
+    const revised={...a.relationship,relationLabel:"Declared relative"};
+    expect((await service.updateRelationship(context,scope,a.id,r,{...input(4,"edit"),relationship:revised})).version).toBe(5);
+    expect((await service.confirmRelationship(context,scope,a.id,r,input(5,"confirm"))).version).toBe(6);
+    await expect(service.updateRelationship(context,scope,a.id,r,{...input(6,"edit-confirmed"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
+    await expect(service.retireMember(context,scope,a.id,a.from,input(6,"blocked"))).rejects.toMatchObject({httpStatus:409});
+    expect((await service.retireRelationship(context,scope,a.id,r,input(6,"retire"))).version).toBe(7);
+    const row=await db.prepare("SELECT status,confirmed_by,relation_label FROM acquisition_lead_relationship_intents WHERE id=?").bind(r).first<{status:string;confirmed_by:string;relation_label:string}>();
+    expect(row).toEqual({status:"RETIRED",confirmed_by:actor,relation_label:"Declared relative"});
+    expect((await service.retireMember(context,scope,a.id,a.from,input(7,"retire-member"))).version).toBe(8);
+  });
+  it("rejects self, foreign and retired endpoints and unauthorized aggregate",async()=>{
+    const a=await household(), b=await household([B]);
+    await expect(service.addRelationship(context,scope,a.id,{...input(3,"self"),relationship:{...a.relationship,toMemberId:a.from}})).rejects.toMatchObject({httpStatus:400});
+    await expect(service.addRelationship(context,scope,a.id,{...input(3,"foreign"),relationship:{...a.relationship,toMemberId:b.to}})).rejects.toMatchObject({httpStatus:409});
+    await expect(service.addRelationship(context,{global:false,centerIds:[B]},a.id,{...input(3,"denied"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:404});
+    await service.retireMember(context,scope,a.id,a.to,input(3,"retire"));
+    await expect(service.addRelationship(context,scope,a.id,{...input(4,"retired"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
+  });
+  it("rolls back a failed declaration audit without changing aggregate version",async()=>{
+    const a=await household();
+    await db.prepare("CREATE TRIGGER pap2287_test_relation_failure BEFORE INSERT ON audit_events WHEN NEW.action='ACQUISITION_LEAD_RELATIONSHIP_CREATED' BEGIN SELECT RAISE(ABORT,'fixture relation audit failure'); END").run();
+    try{await expect(service.addRelationship(context,scope,a.id,{...input(3,"fail"),relationship:a.relationship})).rejects.toThrow();}finally{await db.prepare("DROP TRIGGER pap2287_test_relation_failure").run();}
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_lead_relationship_intents WHERE lead_id=?").bind(a.id).first<number>("n")).toBe(0);
+    expect(await db.prepare("SELECT version FROM acquisition_leads WHERE id=?").bind(a.id).first<number>("version")).toBe(3);
+  });
+});

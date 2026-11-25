@@ -5,7 +5,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, isCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
-import { expectedLeadVersion, leadContactDeclaration, leadMemberDeclaration } from "../domain/lead-household";
+import { expectedLeadVersion, leadContactDeclaration, leadMemberDeclaration, leadRelationshipInput } from "../domain/lead-household";
 import { leadAggregateScopeSql, type LeadReadScope } from "./lead-household-read-service";
 
 interface ContactResult {leadId:string;version:number}
@@ -131,6 +131,33 @@ export class LeadHouseholdCommandService {
     return this.mutateMember(context,scope,id,input,"MEMBER_RETIRED",memberId,memberId,
       "EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.id=? AND m.status='ACTIVE') AND (l.primary_contact_member_id IS NULL OR l.primary_contact_member_id<>?) AND NOT EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.status<>'RETIRED' AND (r.from_member_id=? OR r.to_member_id=?))",[memberId,memberId,memberId,memberId],(receipt,actor,at)=>
       this.db.prepare("UPDATE acquisition_lead_members SET status='RETIRED',retired_at=?,updated_at=?,updated_by=?,version=version+1 WHERE lead_id=? AND id=? AND status='ACTIVE' AND EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)").bind(at,at,actor,id,memberId,receipt));
+  }
+
+  async addRelationship(context:RequestContext,scope:LeadReadScope,id:string,input:{expectedVersion:unknown;idempotencyKey:string;relationship:unknown}){
+    const r=leadRelationshipInput(input.relationship);
+    const relationId=createCanonicalId();
+    const endpoints="(SELECT count(*) FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.status='ACTIVE' AND m.id IN (?,?))=2";
+    const duplicate="NOT EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.from_member_id=? AND r.to_member_id=? AND r.relation_label=? AND r.status<>'RETIRED')";
+    return this.mutateMember(context,scope,id,input,"RELATIONSHIP_CREATED",r,relationId,endpoints+" AND "+duplicate,[r.fromMemberId,r.toMemberId,r.fromMemberId,r.toMemberId,r.relationLabel],(receipt,actor,at)=>
+      this.db.prepare("INSERT INTO acquisition_lead_relationship_intents(id,lead_id,from_member_id,to_member_id,relation_label,status,created_at,created_by,updated_at,updated_by) SELECT ?,?,?,?,?, 'DECLARED',?,?,?,? WHERE EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)").bind(relationId,id,r.fromMemberId,r.toMemberId,r.relationLabel,at,actor,at,actor,receipt));
+  }
+  async updateRelationship(context:RequestContext,scope:LeadReadScope,id:string,relationId:string,input:{expectedVersion:unknown;idempotencyKey:string;relationship:unknown}){
+    if(!isCanonicalId(relationId))invalid();
+    const r=leadRelationshipInput(input.relationship);
+    const guard="EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.id=? AND r.status='DECLARED') AND (SELECT count(*) FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.status='ACTIVE' AND m.id IN (?,?))=2 AND NOT EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.id<>? AND r.from_member_id=? AND r.to_member_id=? AND r.relation_label=? AND r.status<>'RETIRED')";
+    return this.mutateMember(context,scope,id,input,"RELATIONSHIP_UPDATED",[relationId,r],relationId,guard,[relationId,r.fromMemberId,r.toMemberId,relationId,r.fromMemberId,r.toMemberId,r.relationLabel],(receipt,actor,at)=>
+      this.db.prepare("UPDATE acquisition_lead_relationship_intents SET from_member_id=?,to_member_id=?,relation_label=?,updated_at=?,updated_by=?,version=version+1 WHERE lead_id=? AND id=? AND status='DECLARED' AND EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)").bind(r.fromMemberId,r.toMemberId,r.relationLabel,at,actor,id,relationId,receipt));
+  }
+  async confirmRelationship(context:RequestContext,scope:LeadReadScope,id:string,relationId:string,input:{expectedVersion:unknown;idempotencyKey:string}){
+    if(!isCanonicalId(relationId))invalid();
+    const guard="EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r JOIN acquisition_lead_members a ON a.id=r.from_member_id AND a.lead_id=r.lead_id JOIN acquisition_lead_members b ON b.id=r.to_member_id AND b.lead_id=r.lead_id WHERE r.lead_id=l.id AND r.id=? AND r.status='DECLARED' AND a.status='ACTIVE' AND b.status='ACTIVE')";
+    return this.mutateMember(context,scope,id,input,"RELATIONSHIP_CONFIRMED",relationId,relationId,guard,[relationId],(receipt,actor,at)=>
+      this.db.prepare("UPDATE acquisition_lead_relationship_intents SET status='CONFIRMED',confirmed_at=?,confirmed_by=?,updated_at=?,updated_by=?,version=version+1 WHERE lead_id=? AND id=? AND status='DECLARED' AND EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)").bind(at,actor,at,actor,id,relationId,receipt));
+  }
+  async retireRelationship(context:RequestContext,scope:LeadReadScope,id:string,relationId:string,input:{expectedVersion:unknown;idempotencyKey:string}){
+    if(!isCanonicalId(relationId))invalid();
+    return this.mutateMember(context,scope,id,input,"RELATIONSHIP_RETIRED",relationId,relationId,"EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.id=? AND r.status IN ('DECLARED','CONFIRMED'))",[relationId],(receipt,actor,at)=>
+      this.db.prepare("UPDATE acquisition_lead_relationship_intents SET status='RETIRED',retired_at=?,updated_at=?,updated_by=?,version=version+1 WHERE lead_id=? AND id=? AND status IN ('DECLARED','CONFIRMED') AND EXISTS(SELECT 1 FROM acquisition_lead_command_receipts WHERE id=?)").bind(at,at,actor,id,relationId,receipt));
   }
 
 }
