@@ -6,6 +6,7 @@ import { ManualStaffRecordService } from "../src/app/manual-staff-record-service
 import { HoManualStaffDirectoryReadService } from "../src/app/ho-manual-staff-directory-read-service";
 import { ManualStaffReceiptReadService } from "../src/app/manual-staff-receipt-read-service";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
+import { ensureStaffFoundationRole } from "../src/modules/access-control/application/staff-foundation-provisioning";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -114,13 +115,11 @@ describe("PAP-2358 actual local D1 record-only transaction", () => {
   });
 });
 
-describe("PAP-2358 optional account transaction with explicit synthetic role policy",()=>{
+describe("PAP-2358 optional account transaction with isolated canonical Staff foundation role",()=>{
   const pepper="synthetic-only-manual-staff-pepper-123456789";
   const password="synthetic-only-password-123";
   async function role(){
-    const roleId=createCanonicalId<"access_role">();
-    await db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,?,'custom','active',?,?)").bind(roleId,"synthetic-"+roleId,"Synthetic Staff Role",at,at).run();
-    await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='staff.schedule.view_self'").bind(roleId,at).run();
+    const {roleId}=await ensureStaffFoundationRole(db,context());
     return {roleId,pepper};
   }
   it("creates one Center-scoped account and canonical password credential; exact replay creates nothing",async()=>{
@@ -130,6 +129,7 @@ describe("PAP-2358 optional account transaction with explicit synthetic role pol
     const actual=await db.prepare(`SELECT u.staff_member_id,a.role_id,a.scope_type,a.scope_id,c.login_identifier,c.kdf
       FROM access_users u JOIN access_role_assignments a ON a.user_id=u.id JOIN access_staff_password_credentials c ON c.user_id=u.id WHERE u.id=? AND a.id=?`).bind(result.accessUserId,result.assignmentId).first();
     expect(actual).toMatchObject({staff_member_id:result.staffMemberId,role_id:policy.roleId,scope_type:"CENTER",scope_id:centerId,login_identifier:input.email,kdf:"PBKDF2_SHA256"});
+    expect(await db.prepare("SELECT role_key,role_type,status FROM access_roles WHERE id=?").bind(policy.roleId).first()).toEqual({role_key:"staff",role_type:"system",status:"active"});
     const after=await counts();
     expect(after).toMatchObject({staff:before!.staff!+1,persons:before!.persons!+1,users:before!.users!+1,assignments:before!.assignments!+1,credentials:before!.credentials!+1,receipts:before!.receipts!+1});
     expect(await svc.execute(context(),founder,input,k)).toEqual(result);
@@ -146,13 +146,16 @@ describe("PAP-2358 optional account transaction with explicit synthetic role pol
     await expect(service().execute(context(),founder,input,key())).rejects.toMatchObject({httpStatus:403});
     const founderRole=await db.prepare("SELECT id FROM access_roles WHERE role_key='founder'").first<{id:CanonicalId<"access_role">}>();
     await expect(new ManualStaffRecordService(db,undefined,{roleId:founderRole!.id,pepper}).execute(context(),founder,input,key())).rejects.toMatchObject({httpStatus:403});
+    const customId=createCanonicalId<"access_role">();
+    await db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,?,'custom','active',?,?)").bind(customId,"synthetic-"+customId,"Staff",at,at).run();
+    await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key IN ('staff.profile.view_self','staff.schedule.view_self')").bind(customId,at).run();
+    await expect(new ManualStaffRecordService(db,undefined,{roleId:customId,pepper}).execute(context(),founder,input,key())).rejects.toMatchObject({httpStatus:403});
     expect(await counts()).toEqual(before);
   });
-  it("rolls back all rows on role drift during commit",async()=>{
+  it("rolls back all rows if protected foundation grant deletion is attempted in batch",async()=>{
     const policy=await role(),before=await counts();
     const svc=new ManualStaffRecordService(db,{commit:async statements=>{
-      await db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(policy.roleId).run();
-      return db.batch(statements);
+      return db.batch([...statements,db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").bind(policy.roleId)]);
     }},policy);
     await expect(svc.execute(context(),founder,{...profile(),login:{password}},key())).rejects.toMatchObject({httpStatus:409});
     expect(await counts()).toEqual(before);

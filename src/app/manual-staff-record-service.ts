@@ -118,7 +118,7 @@ export class ManualStaffRecordService {
       if (raced) return this.replay(raced, evidence.requestFingerprint, evidence.scheme);
       if(cause instanceof DomainError) throw cause;
       // Recheck current state without leaking database statements or profile values.
-      if (/unique|constraint|foreign key|integer overflow|MANUAL_STAFF_RECEIPT|STAFF_CENTER_MEMBERSHIP/i.test(String(cause))) conflict();
+      if (/unique|constraint|foreign key|integer overflow|MANUAL_STAFF_RECEIPT|STAFF_CENTER_MEMBERSHIP|STAFF_FOUNDATION/i.test(String(cause))) conflict();
       throw new DomainError({ code: ErrorCode.DatabaseUnavailable, message: "Manual Staff persistence is unavailable", category: "infrastructure", httpStatus: 503 });
     }
   }
