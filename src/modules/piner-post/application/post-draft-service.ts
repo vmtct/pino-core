@@ -291,6 +291,24 @@ export class PostDraftService {
  }
 
  /** PAP-2380: unmounted until migration and transport admission. Order is an exact READY permutation. */
+ async submissionState(ctx:RequestContext,principal:AccessPrincipal,center:string,post:string){
+  id(center);id(post);
+  if(ctx.environment!=="staging"&&ctx.environment!=="development")denied();
+  await this.authorizeSubmit(ctx,principal,center,post);
+  const load=async()=>{
+   const row=await this.required(center,post);
+   if(!row.subject_person_id)absent();
+   const subject=await this.resolveSubject(center,row.program_key,row.subject_person_id,row.student_id??undefined);
+   if(subject.personId!==row.subject_person_id||subject.studentId!==row.student_id)absent();
+   return {version:row.version,status:row.status,programKey:row.program_key,personId:row.subject_person_id,studentId:row.student_id};
+  };
+  const current=await load();
+  const order=current.status==="PENDING_APPROVAL"?(await this.db.prepare("SELECT m.attachment_id FROM piner_post_submission_media m JOIN piner_post_submissions s ON s.post_id=m.post_id WHERE m.post_id=? AND s.submitted_version=? ORDER BY m.position LIMIT 6").bind(post,current.version).all<{attachment_id:string}>()).results.map(v=>v.attachment_id):null;
+  if(order&&(order.length<1||order.length>5||new Set(order).size!==order.length||order.some(v=>!isCanonicalId(v))))conflict();
+  await this.authorizeSubmit(ctx,principal,center,post);
+  if(JSON.stringify(await load())!==JSON.stringify(current))conflict();
+  return {postId:post,centerId:center,version:current.version,status:current.status,submittedAttachmentIds:order};
+ }
  async submit(ctx:RequestContext,principal:AccessPrincipal,input:{centerId:string;postId:string;expectedVersion:number;attachmentIds:unknown;idempotencyKey:string}):Promise<DraftWriteResult>{
   const center=id(input.centerId),post=id(input.postId),version=input.expectedVersion;
   if(!Number.isSafeInteger(version)||version<1||version>=Number.MAX_SAFE_INTEGER)invalid("Expected version required");
