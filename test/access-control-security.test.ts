@@ -179,6 +179,30 @@ describe("Access Control security regressions", () => {
     expect(after).toBe(before);
   });
 
+  it("PAP-2373 preserves identical grant provenance and admits exactly one concurrent CAS", async () => {
+    const roleId = await service.createRole(context(), founder, {
+      roleKey: uniqueKey("metadata-cas"), displayName: "Original", permissionKeys: ["access.user.view"],
+    });
+    const readGrants = async () => (await db.prepare("SELECT permission_id, granted_at FROM access_role_permissions WHERE role_id = ? ORDER BY permission_id").bind(roleId).all()).results;
+    const initial = await roleUpdatedAt(roleId);
+    const grants = await readGrants();
+    expect(grants).toHaveLength(1);
+    const before = await auditCount("ACCESS_ROLE_UPDATED", roleId);
+    const raced = await Promise.allSettled([
+      service.updateRole(context(), founder, roleId, { displayName: "First", permissionKeys: ["access.user.view"], expectedUpdatedAt: initial }),
+      service.updateRole(context(), founder, roleId, { displayName: "Second", permissionKeys: ["access.user.view"], expectedUpdatedAt: initial }),
+    ]);
+    expect(raced.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(raced.filter(r => r.status === "rejected")).toHaveLength(1);
+    expect(await readGrants()).toEqual(grants);
+    const updated = await roleUpdatedAt(roleId);
+    expect(updated > initial).toBe(true);
+    expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(before + 1);
+    await service.updateRole(context(), founder, roleId, { permissionKeys: [], expectedUpdatedAt: updated });
+    expect(await readGrants()).toEqual([]);
+    expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(before + 2);
+  });
+
   it("fails closed when a code-known permission is not materialized in D1", async () => {
     const permissionKey = "pinoria.avatar.directory.view";
     const permission = await db.prepare(

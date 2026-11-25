@@ -501,29 +501,31 @@ export class AccessService {
     if (await this.roleAssignedToUser(roleId, principal.userId)) protectedFounder("A user cannot edit a role assigned to themselves");
     if (!input.expectedUpdatedAt) invalid("expectedUpdatedAt is required for privileged role edits");
     const expectedUpdatedAt = canonicalInstant(input.expectedUpdatedAt, "expectedUpdatedAt");
+    if (role.updatedAt !== expectedUpdatedAt) conflict("Role was changed by another request");
     const displayName = input.displayName === undefined ? role.displayName : requiredLabel(input.displayName, 120, "Role display name");
     const description = input.description === undefined ? role.description : optionalText(input.description, 1000);
     const permissionKeys = input.permissionKeys === undefined ? undefined : validatePermissionKeys(input.permissionKeys);
     if (permissionKeys !== undefined) await this.assertMaterializedPermissionKeys(permissionKeys);
-    const at = new Date().toISOString();
-    const updateSql = `UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active' AND updated_at = ?`;
-    const updateArgs = [displayName, description, at, roleId, expectedUpdatedAt];
-    const statements: D1PreparedStatement[] = [this.db.prepare(updateSql).bind(...updateArgs)];
-    if (permissionKeys) {
+    // Compare actual persisted keys, not the filtered permission catalog projection.
+    const persisted = permissionKeys === undefined ? undefined : await this.db.prepare(
+      "SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? ORDER BY p.permission_key",
+    ).bind(roleId).all<{ permission_key: string }>();
+    const unchanged = permissionKeys !== undefined && persisted !== undefined &&
+      JSON.stringify([...permissionKeys].sort()) === JSON.stringify(persisted.results.map(row => row.permission_key).sort());
+    const at = new Date(Math.max(Date.now(), Date.parse(expectedUpdatedAt) + 1)).toISOString();
+    const event = createAuditEvent(context, "ACCESS_ROLE_UPDATED", "access_role", roleId, { displayName, description, ...(permissionKeys !== undefined ? { permissionKeys } : {}) }, { type: "user", id: principal.userId }, at);
+    const statements: D1PreparedStatement[] = [
+      this.db.prepare("UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active' AND updated_at = ?").bind(displayName, description, at, roleId, expectedUpdatedAt),
+      prepareConditionalAudit(this.db, event, "changes() = 1 AND EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND updated_at = ?)", [roleId, at]),
+    ];
+    // Metadata-only changes preserve grant provenance. A real permission edit
+    // remains governed by the existing authorization and a successful exact CAS.
+    if (permissionKeys !== undefined && !unchanged) {
       statements.push(
-        this.db.prepare(`
-          DELETE FROM access_role_permissions
-          WHERE role_id = ? AND EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND updated_at = ?)
-        `).bind(roleId, roleId, at),
-        ...permissionKeys.map((key) => this.db.prepare(`
-          INSERT INTO access_role_permissions (role_id, permission_id, granted_at)
-          SELECT ?, p.id, ? FROM access_permissions p
-          WHERE p.permission_key = ? AND EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND updated_at = ?)
-        `).bind(roleId, at, key, roleId, at)),
+        this.db.prepare("DELETE FROM access_role_permissions WHERE role_id = ? AND EXISTS (SELECT 1 FROM audit_events WHERE id = ?)").bind(roleId, event.id),
+        ...permissionKeys.map(key => this.db.prepare("INSERT INTO access_role_permissions (role_id, permission_id, granted_at) SELECT ?, p.id, ? FROM access_permissions p WHERE p.permission_key = ? AND EXISTS (SELECT 1 FROM audit_events WHERE id = ?)").bind(roleId, at, key, event.id)),
       );
     }
-    const event = createAuditEvent(context, "ACCESS_ROLE_UPDATED", "access_role", roleId, { displayName, description, ...(permissionKeys ? { permissionKeys } : {}) }, { type: "user", id: principal.userId }, at);
-    statements.push(prepareConditionalAudit(this.db, event, "EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND updated_at = ?)", [roleId, at]));
     const results = await new D1AtomicWriter(this.db).commit(statements);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Role was changed by another request");
   }
