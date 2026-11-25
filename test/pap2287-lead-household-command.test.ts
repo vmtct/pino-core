@@ -50,3 +50,50 @@ describe("PAP-2287 atomic contact command",()=>{
     expect(both[0]).toEqual(both[1]);expect(both[0]?.version).toBe(2);
   });
 });
+
+describe("PAP-2287 atomic member commands",()=>{
+  const member={displayName:"Fixture member",intendedRoles:["STUDENT","GUEST"],reportedAge:8};
+  const input=(expectedVersion:number,idempotencyKey:string)=>({expectedVersion,idempotencyKey});
+  it("adds, edits, explicitly associates primary and retires without deleting",async()=>{
+    const a=await seed([A]);
+    const added=await service.addMember(context,scope,a.id,{...input(1,"add"),member});
+    expect(added.version).toBe(2);
+    expect(await service.addMember(context,scope,a.id,{...input(1,"add"),member})).toEqual(added);
+    const m=added.memberId!;
+    expect((await service.updateMember(context,scope,a.id,m,{...input(2,"edit"),member:{...member,displayName:"Updated"}})).version).toBe(3);
+    expect((await service.setPrimaryMember(context,scope,a.id,{...input(3,"primary"),memberId:m})).version).toBe(4);
+    await expect(service.retireMember(context,scope,a.id,m,input(4,"retire"))).rejects.toMatchObject({httpStatus:409});
+    expect((await service.setPrimaryMember(context,scope,a.id,{...input(4,"clear"),memberId:null})).version).toBe(5);
+    expect((await service.retireMember(context,scope,a.id,m,input(5,"retire"))).version).toBe(6);
+    expect(await db.prepare("SELECT status FROM acquisition_lead_members WHERE id=?").bind(m).first<string>("status")).toBe("RETIRED");
+    await expect(service.updateMember(context,scope,a.id,m,{...input(6,"edit2"),member})).rejects.toMatchObject({httpStatus:409});
+  });
+  it("rejects cross-lead and foreign scope, preserves active relationship endpoints",async()=>{
+    const a=await seed([A]),b=await seed([B]);
+    const m=(await service.addMember(context,scope,a.id,{...input(1,"m"),member})).memberId!;
+    const other=(await service.addMember(context,scope,a.id,{...input(2,"other"),member})).memberId!;
+    await expect(service.setPrimaryMember(context,scope,b.id,{...input(1,"bad"),memberId:m})).rejects.toMatchObject({httpStatus:409});
+    await expect(service.updateMember(context,{global:false,centerIds:[B]},a.id,m,{...input(3,"edit"),member})).rejects.toMatchObject({httpStatus:404});
+    await db.prepare("INSERT INTO acquisition_lead_relationship_intents(id,lead_id,from_member_id,to_member_id,relation_label,status,created_at,updated_at) VALUES(?,?,?,?,?,'DECLARED',?,?)").bind(createCanonicalId(),a.id,m,other,"Fixture",at,at).run();
+    await expect(service.retireMember(context,scope,a.id,m,input(3,"retire"))).rejects.toMatchObject({httpStatus:409});
+    expect(await db.prepare("SELECT version FROM acquisition_leads WHERE id=?").bind(a.id).first<number>("version")).toBe(3);
+  });
+  it("rolls back receipt and member on final audit failure",async()=>{
+    const a=await seed();
+    await db.prepare("CREATE TRIGGER pap2287_test_audit_failure BEFORE INSERT ON audit_events WHEN NEW.action='ACQUISITION_LEAD_MEMBER_CREATED' BEGIN SELECT RAISE(ABORT,'fixture audit failure'); END").run();
+    try{await expect(service.addMember(context,global,a.id,{...input(1,"fail"),member})).rejects.toThrow();}finally{await db.prepare("DROP TRIGGER pap2287_test_audit_failure").run();}
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_lead_members WHERE lead_id=?").bind(a.id).first<number>("n")).toBe(0);
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_lead_command_receipts WHERE lead_id=?").bind(a.id).first<number>("n")).toBe(0);
+    expect(await db.prepare("SELECT version FROM acquisition_leads WHERE id=?").bind(a.id).first<number>("version")).toBe(1);
+  });
+  it("does not replay after aggregate becomes mixed and isolates actor keys",async()=>{
+    const a=await seed([A]);
+    const i={...input(1,"same"),member};
+    const first=await service.addMember(context,scope,a.id,i);
+    const secondContext:RequestContext={...context,actor:{actorType:"user",actorId:createCanonicalId<"access_user">(),subject:"other fixture"}};
+    await expect(service.addMember(secondContext,scope,a.id,i)).rejects.toMatchObject({httpStatus:409});
+    await db.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,provenance_json,status,created_at,updated_at,version) VALUES(?,?,'PINO_HOUSE','STAFF','GENERAL_INQUIRY',?,'SUBMITTED',?,?,1)").bind(createCanonicalId(),a.id,JSON.stringify({centerId:B}),at,at).run();
+    await expect(service.addMember(context,scope,a.id,i)).rejects.toMatchObject({httpStatus:404});
+    expect(await service.addMember(context,global,a.id,i)).toEqual(first);
+  });
+});
