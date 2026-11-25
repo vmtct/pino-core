@@ -8,6 +8,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {PostWorkflowAuthority} from "../src/modules/piner-post/application/post-workflow-authority";
 import {PostDraftService} from "../src/modules/piner-post/application/post-draft-service";
 import {PostAttachmentReservationService} from "../src/modules/piner-post/application/post-attachment-reservation-service";
 import {PostAttachmentConfirmationService} from "../src/modules/piner-post/application/post-attachment-confirmation-service";
@@ -58,6 +59,16 @@ it("canonical D1 upgrade, exact authored order, replay, scoped ACL and real priv
  submitAllowed=false;
  await expect(service.submit(ctx(),principal,input)).rejects.toMatchObject({httpStatus:403});
  submitAllowed=true;
+ const realAuthority=new PostWorkflowAuthority(db,access);
+ const realService=new PostDraftService(db,access,undefined,undefined,realAuthority);
+ await expect(realService.submit(ctx(),principal,input)).rejects.toMatchObject({httpStatus:403});
+ const submitRole=await access.createRole(base(),founder,{roleKey:"pap2381-submit",displayName:"Submit QA",permissionKeys:["piner.post.submit"]});
+ const submitAssignment=await access.assignRole(base(),founder,{userId,roleId:submitRole,scopeType:"CENTER",scopeId:center});
+ await realAuthority.authorizeSubmit(ctx(),principal,{centerId:center,postId:post});
+ await expect(realAuthority.authorizePost(ctx(),principal,{centerId:center,postId:post})).rejects.toMatchObject({httpStatus:403});
+ await expect(realAuthority.authorizeSubmit(ctx(),principal,{centerId:createCanonicalId(),postId:post})).rejects.toMatchObject({httpStatus:403});
+ await access.removeRoleAssignment(base(),founder,submitAssignment);
+ await expect(realService.submit(ctx(),principal,input)).rejects.toMatchObject({httpStatus:403});
  const result=await service.submit(ctx(),principal,input);
  expect(result).toMatchObject({post:{id:post,status:"PENDING_APPROVAL",version:6},committedVersion:6,replayed:false});
  expect(await service.submit(ctx(),principal,input)).toMatchObject({committedVersion:6,replayed:true});
