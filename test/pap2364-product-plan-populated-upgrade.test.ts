@@ -1,4 +1,8 @@
+/// <reference types="vite/client" />
 import {applyD1Migrations,env} from "cloudflare:test";
+import type {D1Migration} from "@cloudflare/vitest-pool-workers";
+import sql from "../ops/pap2364-product-plan-catalog-candidate.sql?raw";
+const candidate:D1Migration={name:"pap2364-unnumbered-product-plan-catalog.sql",queries:sql.split("\n").map(line=>line.trim()).filter(line=>line&&!line.startsWith("--"))};
 import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
@@ -57,17 +61,6 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   const tables=["subscriptions","bills","bill_items","service_unit_movements","bill_draft_items","audit_events","command_receipts"];
   const snapshot=()=>Promise.all(tables.map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
   const before=await snapshot();
-  const candidate={name:"pap2364-unnumbered-product-plan-catalog.sql",queries:[
-    "ALTER TABLE product_plans RENAME COLUMN cadence TO seed_cadence",
-    "ALTER TABLE product_plans RENAME COLUMN term_weeks TO seed_term_weeks",
-    "ALTER TABLE product_plans ADD COLUMN cadence INTEGER NOT NULL DEFAULT 1 CHECK (typeof(cadence)='integer' AND cadence BETWEEN 1 AND 6)",
-    "ALTER TABLE product_plans ADD COLUMN term_weeks INTEGER NOT NULL DEFAULT 12 CHECK (typeof(term_weeks)='integer' AND term_weeks IN (12,24,48))",
-    "UPDATE product_plans SET cadence=seed_cadence,term_weeks=seed_term_weeks",
-    "ALTER TABLE product_plans ADD COLUMN display_name TEXT CHECK(display_name IS NULL OR (display_name=trim(display_name) AND length(display_name) BETWEEN 1 AND 120))",
-    "ALTER TABLE product_plans ADD COLUMN created_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT",
-    "ALTER TABLE product_plans ADD COLUMN updated_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT",
-    "CREATE TRIGGER product_plan_stable_identity_guard BEFORE UPDATE OF id,currency ON product_plans WHEN NEW.id IS NOT OLD.id OR NEW.currency IS NOT OLD.currency BEGIN SELECT RAISE(ABORT,'BILLING_PRODUCT_PLAN_IDENTITY_IMMUTABLE'); END;"
-  ]};
   await applyD1Migrations(db,[candidate]);
   expect(await billing.listProductPlans()).toEqual(original);
   expect(await snapshot()).toEqual(before);
@@ -143,4 +136,20 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   expect((await read.history(plan.id,{after:history?.nextAfter??null,limit:1}))?.items).toHaveLength(1);
   expect(await snapshot()).toEqual(beforeInvalid);
   expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+},120_000);
+
+it("rehearses exact unnumbered SQL on a fresh catalog and repeat migration is a no-op",async()=>{
+  const e=env as Cloudflare.Env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
+  const fresh=e.MIGRATION_REHEARSAL_DB;
+  await applyD1Migrations(fresh,e.TEST_MIGRATIONS);
+  const svc=new BillingService(fresh,clock);
+  const original=await svc.listProductPlans();
+  expect(original).toHaveLength(18);
+  await applyD1Migrations(fresh,[candidate]);
+  expect(await svc.listProductPlans()).toEqual(original);
+  expect((await fresh.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+  const indexes=(await fresh.prepare("PRAGMA index_list('subscriptions')").all<{name:string}>()).results;
+  expect(indexes.some(i=>i.name==="idx_subscriptions_product_plan_relation")).toBe(true);
+  await applyD1Migrations(fresh,[candidate]);
+  expect(await svc.listProductPlans()).toEqual(original);
 },120_000);
