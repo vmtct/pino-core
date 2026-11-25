@@ -8,6 +8,8 @@ export const LEAD_MEMBER_ROLES = ["PARENT", "STUDENT", "GUEST"] as const;
 export type LeadMemberRole = typeof LEAD_MEMBER_ROLES[number];
 type Gender = "MALE" | "FEMALE" | "OTHER" | "UNSPECIFIED";
 type BirthPrecision = "UNKNOWN" | "YEAR" | "MONTH" | "FULL";
+export const LEAD_INTEREST_KINDS=["AFTERSCHOOL_ART","AFTERSCHOOL_PIANO","MYTIME_ACRYLIC","MYTIME_PIANO"] as const;
+export type LeadInterestKind=typeof LEAD_INTEREST_KINDS[number];
 export interface LeadMemberDeclaration {
   displayName: string;
   intendedRoles: LeadMemberRole[];
@@ -18,8 +20,7 @@ export interface LeadMemberDeclaration {
   birthDay: number | null;
   reportedAge: number | null;
   ageObservedAt: string | null;
-  interestProgram: "AFTERSCHOOL" | "MYTIME" | null;
-  interestPath: "ART" | "PIANO" | null;
+  interestKinds: LeadInterestKind[];
 }
 
 function invalid(message: string): never {
@@ -49,7 +50,7 @@ function optionalInteger(value: unknown, min: number, max: number): number | nul
   return value;
 }
 export function leadMemberDeclaration(value: unknown, now: Date): LeadMemberDeclaration {
-  const input = exactObject(value, ["displayName", "intendedRoles", "gender", "birthPrecision", "birthYear", "birthMonth", "birthDay", "reportedAge", "interestProgram", "interestPath"]);
+  const input = exactObject(value, ["displayName", "intendedRoles", "gender", "birthPrecision", "birthYear", "birthMonth", "birthDay", "reportedAge", "interestKinds"]);
   const roles = input.intendedRoles;
   if (!Array.isArray(roles) || roles.length === 0 || roles.length > 3 || roles.some(role => !LEAD_MEMBER_ROLES.includes(role as LeadMemberRole)) || new Set(roles).size !== roles.length) invalid("Invalid intended roles");
   const precision = optionalEnum(input.birthPrecision, ["UNKNOWN", "YEAR", "MONTH", "FULL"] as const) ?? "UNKNOWN";
@@ -66,14 +67,13 @@ export function leadMemberDeclaration(value: unknown, now: Date): LeadMemberDecl
     const date = new Date(Date.UTC(year, month - 1, day ?? 1));
     if (date.getUTCMonth() !== month - 1 || date.getUTCFullYear() !== year || date > now) invalid("Invalid acquisition birth date");
   }
-  const program = optionalEnum(input.interestProgram, ["AFTERSCHOOL", "MYTIME"] as const);
-  const path = optionalEnum(input.interestPath, ["ART", "PIANO"] as const);
-  if (path !== null && program === null) invalid("Interest path requires a program");
+  const interests=input.interestKinds===undefined?[]:input.interestKinds;
+  if(!Array.isArray(interests)||interests.length>4||interests.some(k=>!LEAD_INTEREST_KINDS.includes(k as LeadInterestKind))||new Set(interests).size!==interests.length)invalid("Invalid declared interests");
   return {
     displayName: label(input.displayName, 160), intendedRoles: LEAD_MEMBER_ROLES.filter(role => roles.includes(role)),
     gender: optionalEnum(input.gender, ["MALE", "FEMALE", "OTHER", "UNSPECIFIED"] as const),
     birthPrecision: precision, birthYear: year, birthMonth: month, birthDay: day, reportedAge: age,
-    ageObservedAt: age === null ? null : now.toISOString(), interestProgram: program, interestPath: path,
+    ageObservedAt: age === null ? null : now.toISOString(), interestKinds: LEAD_INTEREST_KINDS.filter(k=>interests.includes(k)),
   };
 }
 

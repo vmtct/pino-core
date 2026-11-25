@@ -29,12 +29,13 @@ describe("PAP-2287 Lead household declarations", () => {
     { reportedAge: -1 }, { reportedAge: 1.5 }, { birthYear: 2018 },
     { birthPrecision: "MONTH", birthYear: 2018 }, { birthPrecision: "FULL", birthYear: 2021, birthMonth: 2, birthDay: 29 },
     { birthPrecision: "FULL", birthYear: 2026, birthMonth: 12, birthDay: 1 },
-    { birthPrecision: "YEAR", birthYear: 2018, reportedAge: 8 }, { interestPath: "ART" }, { createdBy: id(1) }, { centerId: id(1) }
+    { birthPrecision: "YEAR", birthYear: 2018, reportedAge: 8 }, { interestKinds: ["ART"] }, { createdBy: id(1) }, { centerId: id(1) }
   ])("rejects inconsistent or client-owned fields %j", extra => {
     expect(() => leadMemberDeclaration({ ...seed, ...extra }, at)).toThrow();
   });
   it("records interests separately from actual submissions", () => {
-    expect(leadMemberDeclaration({ ...seed, interestProgram: "MYTIME", interestPath: "PIANO" }, at)).toMatchObject({ interestProgram: "MYTIME", interestPath: "PIANO" });
+    expect(leadMemberDeclaration({ ...seed, interestKinds: ["MYTIME_PIANO","AFTERSCHOOL_ART"] }, at)).toMatchObject({ interestKinds: ["AFTERSCHOOL_ART","MYTIME_PIANO"] });
+    expect(()=>leadMemberDeclaration({...seed,interestKinds:["MYTIME_PIANO","MYTIME_PIANO"]},at)).toThrow();
   });
   it("requires aggregate CAS version", () => {
     expect(expectedLeadVersion(3)).toBe(3);

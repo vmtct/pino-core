@@ -113,7 +113,7 @@ describe("PAP-2287 atomic relationship declarations",()=>{
     const created=await service.addRelationship(context,scope,a.id,declaration);
     expect(created.version).toBe(4);
     expect(await service.addRelationship(context,scope,a.id,declaration)).toEqual(created);
-    const r=created.memberId!;
+    const r=created.relationshipId;
     await expect(service.addRelationship(context,scope,a.id,{...input(4,"duplicate"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
     const revised={...a.relationship,relationLabel:"Declared relative"};
     expect((await service.updateRelationship(context,scope,a.id,r,{...input(4,"edit"),relationship:revised})).version).toBe(5);
@@ -139,5 +139,53 @@ describe("PAP-2287 atomic relationship declarations",()=>{
     try{await expect(service.addRelationship(context,scope,a.id,{...input(3,"fail"),relationship:a.relationship})).rejects.toThrow();}finally{await db.prepare("DROP TRIGGER pap2287_test_relation_failure").run();}
     expect(await db.prepare("SELECT count(*) n FROM acquisition_lead_relationship_intents WHERE lead_id=?").bind(a.id).first<number>("n")).toBe(0);
     expect(await db.prepare("SELECT version FROM acquisition_leads WHERE id=?").bind(a.id).first<number>("version")).toBe(3);
+  });
+});
+
+describe("PAP-2287 atomic create/reuse",()=>{
+  const member={displayName:"Primary",intendedRoles:["PARENT","STUDENT"]};
+  it("creates unassigned aggregate with explicit primary and no invented history; replay and normalized reuse",async()=>{
+    const data={idempotencyKey:"create-1",contact:{phone:"0900999011",contactDisplayName:"Contact"},members:[member,{displayName:"Child",intendedRoles:["STUDENT"],reportedAge:8}],primaryMemberIndex:0};
+    const r=await service.createOrReuse(context,global,data);
+    expect(r.created).toBe(true);expect(r.version).toBe(1);
+    expect(await service.createOrReuse(context,global,data)).toEqual(r);
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_lead_members WHERE lead_id=?").bind(r.leadId).first<number>("n")).toBe(2);
+    expect(await db.prepare("SELECT primary_contact_member_id FROM acquisition_leads WHERE id=?").bind(r.leadId).first<string>("primary_contact_member_id")).toBeTruthy();
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_intents WHERE lead_id=?").bind(r.leadId).first<number>("n")).toBe(0);
+    expect(await service.createOrReuse(context,global,{idempotencyKey:"reuse-1",contact:{phone:"+84 900 999 011"}})).toEqual({...r,created:false});
+    await expect(service.createOrReuse(context,global,{...data,idempotencyKey:"no-overwrite"})).rejects.toMatchObject({httpStatus:409});
+    await expect(service.createOrReuse(context,global,{...data,contact:{phone:"0900999012"}})).rejects.toMatchObject({httpStatus:409});
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_leads WHERE normalized_contact_value='0900999012'").first<number>("n")).toBe(0);
+  });
+  it("Center can reuse authorized active lead only, not create unassigned or enumerate other phones",async()=>{
+    const own=await seed([A]), foreign=await seed([B]);
+    const local={global:false,centerIds:[A]};
+    expect(await service.createOrReuse(context,local,{idempotencyKey:"own",contact:{phone:own.phone}})).toEqual({leadId:own.id,version:1,created:false});
+    for(const phone of [foreign.phone,"0900999013"])await expect(service.createOrReuse(context,local,{idempotencyKey:"denied-"+phone,contact:{phone}})).rejects.toMatchObject({httpStatus:404});
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_leads WHERE normalized_contact_value='0900999013'").first<number>("n")).toBe(0);
+  });
+  it("rolls back new Lead and receipt on audit failure",async()=>{
+    await db.prepare("CREATE TRIGGER pap2287_test_create_failure BEFORE INSERT ON audit_events WHEN NEW.action='ACQUISITION_LEAD_CREATED_OR_REUSED' BEGIN SELECT RAISE(ABORT,'fixture create audit failure'); END").run();
+    try{await expect(service.createOrReuse(context,global,{idempotencyKey:"rollback",contact:{phone:"0900999014"},members:[member],primaryMemberIndex:0})).rejects.toThrow();}finally{await db.prepare("DROP TRIGGER pap2287_test_create_failure").run();}
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_leads WHERE normalized_contact_value='0900999014'").first<number>("n")).toBe(0);
+  });
+  it("concurrent same key creates one aggregate and returns same receipt",async()=>{
+    const data={idempotencyKey:"race-create",contact:{phone:"0900999015"}};
+    const r=await Promise.all([service.createOrReuse(context,global,data),service.createOrReuse(context,global,data)]);
+    expect(r[0]).toEqual(r[1]);expect(r[0]?.created).toBe(true);
+    expect(await db.prepare("SELECT count(*) n FROM acquisition_leads WHERE normalized_contact_value='0900999015'").first<number>("n")).toBe(1);
+  });
+});
+
+describe("PAP-2287 primary and multi-interest consistency",()=>{
+  it("rejects Parent outside explicit primary; prevents orphaned Parent on clear",async()=>{
+    const a=await seed([A]);const parent={displayName:"Parent",intendedRoles:["PARENT"]};const base={displayName:"Candidate",intendedRoles:["STUDENT"],interestKinds:["AFTERSCHOOL_ART","MYTIME_PIANO"]};
+    await expect(service.addMember(context,scope,a.id,{expectedVersion:1,idempotencyKey:"parent",member:parent})).rejects.toMatchObject({httpStatus:400});
+    const m=(await service.addMember(context,scope,a.id,{expectedVersion:1,idempotencyKey:"member",member:base})).memberId!;
+    await expect(service.updateMember(context,scope,a.id,m,{expectedVersion:2,idempotencyKey:"not-primary",member:parent})).rejects.toMatchObject({httpStatus:409});
+    await service.setPrimaryMember(context,scope,a.id,{expectedVersion:2,idempotencyKey:"primary",memberId:m});
+    await service.updateMember(context,scope,a.id,m,{expectedVersion:3,idempotencyKey:"parent-update",member:{...parent,interestKinds:base.interestKinds}});
+    await expect(service.setPrimaryMember(context,scope,a.id,{expectedVersion:4,idempotencyKey:"clear",memberId:null})).rejects.toMatchObject({httpStatus:409});
+    expect(await db.prepare("SELECT interest_kinds_json FROM acquisition_lead_members WHERE id=?").bind(m).first<string>("interest_kinds_json")).toBe(JSON.stringify(base.interestKinds));
   });
 });

@@ -18,7 +18,7 @@ beforeAll(async()=>{
   for(const [lead,centers] of [[one,[A,A]],[two,[B]],[mixed,[A,B]],[unassigned,[A,null]]] as const){
     for(const c of centers) await db.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,provenance_json,status,created_at,updated_at,version) VALUES(?,?,'PINO_HOUSE','STAFF','GENERAL_INQUIRY',?,'SUBMITTED',?,?,1)").bind(createCanonicalId(),lead,JSON.stringify(c?{centerId:c}:{}),at,at).run();
   }
-  await db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,created_at,updated_at,interest_program,interest_path) VALUES(?,?,?,?,?,?,'MYTIME','PIANO')").bind(createCanonicalId(),one,"Unique member",'["STUDENT"]',at,at).run();
+  await db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,created_at,updated_at,interest_kinds_json) VALUES(?,?,?,?,?,?,?)").bind(createCanonicalId(),one,"Unique member",'["STUDENT"]',at,at,'["MYTIME_PIANO","AFTERSCHOOL_ART"]').run();
 });
 describe("PAP-2287 aggregate read isolation",()=>{
   it("single center only even with multiple Center grants",async()=>{
@@ -46,7 +46,8 @@ describe("PAP-2287 aggregate read isolation",()=>{
   });
   it("filters declared interests and rejects tampered or wrong-sort cursor",async()=>{
     expect((await service.list(scoped,{program:"MYTIME",path:"PIANO",sort:"CREATED_DESC"})).items.map(x=>x.id)).toEqual([one]);
-    expect((await service.list(scoped,{program:"AFTERSCHOOL"})).items).toEqual([]);
+    expect((await service.list(scoped,{program:"AFTERSCHOOL",path:"ART"})).items.map(x=>x.id)).toEqual([one]);
+    expect((await service.list(scoped,{program:"AFTERSCHOOL",path:"PIANO"})).items).toEqual([]);
     const page=await service.list(scoped,{limit:1});const token=JSON.parse(atob(page.nextCursor!)) as {id:string;at:string;tag:string};token.id=empty;
     await expect(service.list(scoped,{cursor:btoa(JSON.stringify(token))})).rejects.toMatchObject({httpStatus:400});
     await expect(service.list(scoped,{sort:"CREATED_DESC",cursor:page.nextCursor!})).rejects.toMatchObject({httpStatus:400});

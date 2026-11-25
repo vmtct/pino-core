@@ -17,8 +17,7 @@ CREATE TABLE acquisition_lead_members (
   birth_day INTEGER CHECK(birth_day IS NULL OR birth_day BETWEEN 1 AND 31),
   reported_age INTEGER CHECK(reported_age IS NULL OR reported_age BETWEEN 0 AND 120),
   age_observed_at TEXT,
-  interest_program TEXT CHECK(interest_program IS NULL OR interest_program IN ('AFTERSCHOOL','MYTIME')),
-  interest_path TEXT CHECK(interest_path IS NULL OR interest_path IN ('ART','PIANO')),
+  interest_kinds_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(interest_kinds_json) AND json_type(interest_kinds_json)='array' AND json_array_length(interest_kinds_json)<=4),
   status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','RETIRED')),
   retired_at TEXT,
   created_at TEXT NOT NULL,
@@ -80,3 +79,16 @@ CREATE TABLE acquisition_lead_command_receipts (
 );
 CREATE TRIGGER acquisition_lead_command_receipts_no_update BEFORE UPDATE ON acquisition_lead_command_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_RECEIPT_IMMUTABLE'); END;
 CREATE TRIGGER acquisition_lead_command_receipts_no_delete BEFORE DELETE ON acquisition_lead_command_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_RECEIPT_IMMUTABLE'); END;
+
+CREATE TABLE acquisition_lead_create_receipts (
+ id TEXT PRIMARY KEY NOT NULL,
+ lead_id TEXT NOT NULL REFERENCES acquisition_leads(id) ON DELETE RESTRICT,
+ actor_id TEXT NOT NULL,
+ key_hash TEXT NOT NULL CHECK(length(key_hash)=64),
+ fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
+ result_json TEXT NOT NULL CHECK(json_valid(result_json)),
+ completed_at TEXT NOT NULL,
+ UNIQUE(actor_id,key_hash)
+);
+CREATE TRIGGER acquisition_lead_create_receipts_no_update BEFORE UPDATE ON acquisition_lead_create_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_CREATE_RECEIPT_IMMUTABLE'); END;
+CREATE TRIGGER acquisition_lead_create_receipts_no_delete BEFORE DELETE ON acquisition_lead_create_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_CREATE_RECEIPT_IMMUTABLE'); END;

@@ -71,7 +71,7 @@ export class LeadHouseholdReadService {
       where.push("(l.normalized_contact_value LIKE ? ESCAPE '!' OR l.contact_display_name LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.status='ACTIVE' AND m.display_name LIKE ? ESCAPE '!'))");
       args.push(pattern,pattern,pattern);
     }
-    if(input.program||input.path){const filters=["m.lead_id=l.id","m.status='ACTIVE'"];if(input.program){filters.push("m.interest_program=?");args.push(input.program);}if(input.path){filters.push("m.interest_path=?");args.push(input.path);}where.push("EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE "+filters.join(" AND ")+")");}
+    if(input.program||input.path){const filters=["m.lead_id=l.id","m.status='ACTIVE'"];const kinds=["AFTERSCHOOL_ART","AFTERSCHOOL_PIANO","MYTIME_ACRYLIC","MYTIME_PIANO"].filter(k=>(!input.program||k.startsWith(input.program+"_"))&&(!input.path||(input.path==="ART"?k.endsWith("_ART")||k.endsWith("_ACRYLIC"):k.endsWith("_PIANO"))));filters.push("EXISTS(SELECT 1 FROM json_each(m.interest_kinds_json) j WHERE j.value IN ("+kinds.map(()=>"?").join(",")+"))");args.push(...kinds);where.push("EXISTS(SELECT 1 FROM acquisition_lead_members m WHERE "+filters.join(" AND ")+")");}
     if (input.cursor !== undefined) {
       if (typeof input.cursor !== "string") invalid();
       const cursor = await decodeCursor(input.cursor,this.cursorSecret,context);
@@ -87,7 +87,7 @@ export class LeadHouseholdReadService {
     if (!isCanonicalId(id)) invalid();
     const access = leadAggregateScopeSql(scope);
     const row = await this.db.prepare(`SELECT ${fields},
-      (SELECT json_group_array(json_object('id',m.id,'displayName',m.display_name,'intendedRoles',json(m.intended_roles_json),'gender',m.gender,'birthPrecision',m.birth_precision,'birthYear',m.birth_year,'birthMonth',m.birth_month,'birthDay',m.birth_day,'reportedAge',m.reported_age,'ageObservedAt',m.age_observed_at,'interestProgram',m.interest_program,'interestPath',m.interest_path,'status',m.status,'version',m.version)) FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.status='ACTIVE') membersJson,
+      (SELECT json_group_array(json_object('id',m.id,'displayName',m.display_name,'intendedRoles',json(m.intended_roles_json),'gender',m.gender,'birthPrecision',m.birth_precision,'birthYear',m.birth_year,'birthMonth',m.birth_month,'birthDay',m.birth_day,'reportedAge',m.reported_age,'ageObservedAt',m.age_observed_at,'interestKinds',json(m.interest_kinds_json),'status',m.status,'version',m.version)) FROM acquisition_lead_members m WHERE m.lead_id=l.id AND m.status='ACTIVE') membersJson,
       (SELECT json_group_array(json_object('id',r.id,'fromMemberId',r.from_member_id,'toMemberId',r.to_member_id,'relationLabel',r.relation_label,'status',r.status,'version',r.version)) FROM acquisition_lead_relationship_intents r WHERE r.lead_id=l.id AND r.status<>'RETIRED') relationshipsJson,
       (SELECT json_group_array(json_object('id',i.id,'kind',i.intent_kind,'sourceBrand',i.source_brand,'sourceSurface',i.source_surface,'status',i.status,'createdAt',i.created_at,'version',i.version)) FROM (SELECT * FROM acquisition_intents WHERE lead_id=l.id ORDER BY created_at DESC,id DESC LIMIT 50) i) intentsJson
       FROM acquisition_leads l WHERE l.id=? AND ${access.sql}`).bind(id,...access.args).first<DetailRow>();
