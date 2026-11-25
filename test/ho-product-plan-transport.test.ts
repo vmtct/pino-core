@@ -54,6 +54,21 @@ describe("PAP-2364 private HO Product Plans candidate",()=>{
     await expect(dispatchHoProductPlan(env,context,a,principal,req,true,svc)).rejects.toMatchObject({httpStatus:403});
     expect(svc.updateProductPlanCatalog).toHaveBeenCalledTimes(1);
   });
+  it("restricts related read pages to admitted exact plans and strict pagination",async()=>{
+    const a=access();
+    const list=await dispatchHoProductPlan(env,context,a,principal,{method:"GET",path:root},true);
+    expect(list?.status).toBe(200);
+    const plan=await env.DB.prepare("SELECT id FROM product_plans ORDER BY id LIMIT 1").first<{id:string}>();
+    const base=root+"/"+plan?.id;
+    for(const relation of ["subscriptions","history"]){
+      const path=base+"/"+relation;
+      expect(await dispatchHoProductPlan(env,context,a,principal,{method:"GET",path:path+"?limit=1"},true)).toEqual({status:200,body:{data:{items:[],nextAfter:null}}});
+      for(const q of ["?limit=0","?limit=101","?limit=1&limit=2","?after=bad","?q=x"])
+        await expect(dispatchHoProductPlan(env,context,a,principal,{method:"GET",path:path+q},true)).rejects.toMatchObject({httpStatus:400});
+      await expect(dispatchHoProductPlan(env,context,a,principal,{method:"PATCH",path},true)).rejects.toMatchObject({httpStatus:405});
+      await expect(dispatchHoProductPlan(env,context,a,principal,{method:"GET",path:root+"/"+planId+"/"+relation},true)).rejects.toMatchObject({httpStatus:404});
+    }
+  });
   it("rejects unsupported paths, caller resource, query, writes and malformed fields",async()=>{
     const a=access();
     for(const path of [root+"?q=x",root+"/bad",root+"/"+planId+"/other",root+"/"+planId+"?x=1"])

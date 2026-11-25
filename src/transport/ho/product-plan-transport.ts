@@ -6,6 +6,7 @@ import {BillingService,type CatalogProductPlanPatch} from "../../modules/billing
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
+import {ProductPlanRelatedRead,productPlanRelatedPage} from "../../modules/billing/application/product-plan-related-read";
 import type {BoAccessRequest} from "../bo/bo-transport";
 
 const ROOT="ho/billing/product-plans";
@@ -63,9 +64,21 @@ export async function dispatchHoProductPlan(env:Pick<Env,"DB">,context:RequestCo
     if(write)await access.authorize(principal,"billing.manage",{});
   }
   await admit(request.method==="PATCH");
-  if(raw!==path||raw.includes("#")||request.resource!==undefined||request.idempotencyKey!==undefined)invalid();
-  const id=path===ROOT?null:path.slice(ROOT.length+1);
-  if(id!==null&&!isCanonicalId(id))invalid();
+  if(raw.includes("#")||request.resource!==undefined||request.idempotencyKey!==undefined)invalid();
+  const parts=path===ROOT?[]:path.slice(ROOT.length+1).split("/");
+  const id=parts[0]??null,relation=parts[1];
+  if(parts.length>2||(id!==null&&!isCanonicalId(id))||(relation!==undefined&&relation!=="subscriptions"&&relation!=="history"))invalid();
+  if(relation===undefined&&raw!==path)invalid();
+  if(relation!==undefined&&(request.method!=="GET"||id===null))unsupported();
+  if(relation!==undefined&&id!==null){
+    if(request.body!=null)invalid();
+    const query=productPlanRelatedPage(new URL(raw,"https://local.invalid/").searchParams);
+    const reads=new ProductPlanRelatedRead(env.DB),planId=parseCanonicalId<"product_plan">(id);
+    const data=relation==="subscriptions"?await reads.subscriptions(planId,query):await reads.history(planId,query);
+    if(data===null)missing();
+    await admit(false);
+    return {status:200,body:{data}};
+  }
   const svc=injected??new BillingService(env.DB);
   if(request.method==="GET"){
     if(request.body!=null)invalid();
