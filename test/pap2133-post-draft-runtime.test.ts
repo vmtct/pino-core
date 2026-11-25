@@ -161,9 +161,22 @@ describe("PAP-2380 mounted BO workflow",()=>{
   if(!object)throw Error("Missing source");
   await db.prepare("INSERT INTO learning_path_diary_private_evidence(id,diary_id,center_id,object_key,bucket_identity,mime_type,byte_size,object_etag,object_version,checksum_sha256,confirmed_at,confirmed_by_user_id,created_at) VALUES(?,?,?,?,?,'image/png',?,?,?,?,?,?,?)").bind(evidence,diary,a,key,bucket,bytes.byteLength,object.etag,object.version,checksum,at,founder.userId,at).run();
   const select={method:"POST",path:root+"/diary-selection"+query,body:{expectedVersion:1,diaryIds:[diary]},idempotencyKey:"workflow-source-select-1"};
+  const discovery={method:"GET",path:root+"/diaries"+query},state={method:"GET",path:root+"/workflow-state"+query};
+  const photos={method:"GET",path:root+"/diaries/"+diary+"/photos"+query};
+  const photo={method:"GET",path:root+"/diaries/"+diary+"/photos/"+evidence+query};
+  const discovered=await call(composer.principal,discovery);
+  expect(discovered.status).toBe(200);
+  const rows=(discovered.body as {data:{diaries:{diaryId:string;claimState:string}[]}}).data.diaries;
+  expect(rows.find(row=>row.diaryId===diary)).toMatchObject({diaryId:diary,claimState:"AVAILABLE"});
+  expect(await call(composer.principal,photos)).toMatchObject({status:200,body:{data:{photos:[{id:evidence}]}}});
+  expect(await call(composer.principal,photo)).toMatchObject({status:200,body:{data:{id:evidence,base64:btoa(String.fromCharCode(...bytes))}}});
+  expect((await call(noSource.principal,photo)).status).toBe(403);
+  expect((await call(composer.principal,{...photo,path:root+"/diaries/"+diary+"/photos/"+evidence+"?centerId="+b})).status).toBe(403);
+  expect((await call(composer.principal,{...state,method:"POST"})).status).toBe(405);
   expect((await call(noSource.principal,select)).status).toBe(403);
   const production={...createRequestContext("production"),actor:{actorType:"user" as const,actorId:composer.principal.userId,subject:composer.principal.externalSubject}};
   await expect(dispatchBoPostDraft(env,production,access,composer.principal,select)).rejects.toMatchObject({httpStatus:405});
+  await expect(dispatchBoPostDraft(env,production,access,composer.principal,photo)).rejects.toMatchObject({httpStatus:403});
   expect(await call(composer.principal,select)).toMatchObject({status:200,body:{data:{committedVersion:2,replayed:false}}});
   const reserve=await call(composer.principal,{method:"POST",path:root+"/attachments"+query,body:{expectedPostVersion:2,mimeType:"image/png",bytes:bytes.buffer},idempotencyKey:"workflow-source-reserve-1"});
   expect(reserve.status).toBe(201);
@@ -173,9 +186,13 @@ describe("PAP-2380 mounted BO workflow",()=>{
   expect((await call(noSource.principal,link)).status).toBe(403);
   expect(await call(composer.principal,link)).toMatchObject({status:200,body:{data:{attachmentId:id,committedVersion:5,replayed:false}}});
   expect(await call(composer.principal,link)).toMatchObject({status:200,body:{data:{replayed:true}}});
+  expect(await call(composer.principal,state)).toMatchObject({status:200,body:{data:{version:5,diaryIds:[diary],provenance:[{attachmentId:id,diaryId:diary,evidenceId:evidence,transform:"RAW"}]}}});
+  expect((await call(noSource.principal,state)).status).toBe(403);
   expect((await r2.head(key))?.version).toBe(object.version);
   await access.removeRoleAssignment(ctx(),founder,composer.assignmentId);
   expect((await call(composer.principal,link)).status).toBe(403);
+  expect((await call(composer.principal,state)).status).toBe(403);
+  expect((await call(composer.principal,photo)).status).toBe(403);
  },60000);
 
 });

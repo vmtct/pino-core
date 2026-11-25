@@ -17,6 +17,7 @@ import {PostWorkflowAuthority} from "../../modules/piner-post/application/post-w
 import {PostDiarySelectionService} from "../../modules/piner-post/application/post-diary-selection-service";
 import {PostDiaryProvenanceService} from "../../modules/piner-post/application/post-diary-provenance-service";
 import {PathDiaryPrivateEvidenceReader} from "../../modules/learning-mission/application/path-diary-private-evidence-reader";
+import {dispatchBoPostDiaryRead} from "./post-diary-read-transport";
 import type {BoAccessRequest} from "./bo-transport";
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function unsupported():never{throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Post draft operation not allowed",category:"validation",httpStatus:405});}
@@ -25,6 +26,8 @@ function body(value:unknown,allowed:readonly string[]){if(!value||typeof value!=
 export async function dispatchBoPostDraft(env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,injected?:PostDraftService){
  const raw=request.path.replace(/^\/+/,""),base="learning/piner-posts",rawPath=raw.split("?")[0]!;
  if(rawPath!==base&&!rawPath.startsWith(base+"/"))return null;
+ const diaryRead=await dispatchBoPostDiaryRead(env,ctx,access,principal,request);
+ if(diaryRead)return diaryRead;
  const match=/^learning\/piner-posts\/([0-9a-f-]{36})$/.exec(rawPath),peopleRoute=rawPath===base+"/people";
  const mediaMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/attachments(?:\/([0-9a-f-]{36})\/(confirm|preview|revoke))?$/.exec(rawPath);
  const workflowMatch=/^learning\/piner-posts\/([0-9a-f-]{36})\/(submit|diary-selection)$/.exec(rawPath);
