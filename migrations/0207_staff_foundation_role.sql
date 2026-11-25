@@ -1,4 +1,4 @@
--- PAP-2385 candidate only. Not a numbered migration or deployment artifact.
+-- PAP-2385 PLT-ACCESS: protected Staff foundation schema only; no role, grants or assignments seeded.
 -- Reject legacy collisions; never silently promote a custom role.
 -- Canonical source registry owns permission semantics; D1 enforces exact persisted identities.
 CREATE TABLE pap2385_staff_collision_guard (valid INTEGER NOT NULL CHECK(valid=1));

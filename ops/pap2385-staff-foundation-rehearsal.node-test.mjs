@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-const candidate=readFileSync(new URL("./pap2385-staff-foundation-candidate.sql",import.meta.url),"utf8");
+const candidate=readFileSync(new URL("../migrations/0207_staff_foundation_role.sql",import.meta.url),"utf8");
 const at="2026-11-25T00:00:00.000Z";
 const id=n=>"00000000-0000-7000-8000-"+String(n).padStart(12,"0");
 const migrations=new URL("../migrations/",import.meta.url);
