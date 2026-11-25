@@ -391,8 +391,12 @@ export class BillingService {
     const plan=await this.requireProductPlan(item.productPlanId);
     const contract=await this.db.prepare("SELECT contractual_starts_on,contractual_ends_on FROM subscriptions WHERE id=?").bind(subscriptionId).first<SubscriptionContractRow>();
     if(!contract?.contractual_starts_on)financial("Subscription contract snapshot is missing");
+    // PAP-2364: the catalog is mutable, but the original purchase is not.
+    const purchase=await this.db.prepare("SELECT quantity_delta FROM service_unit_movements WHERE subscription_id=? AND movement_type='PURCHASED'")
+      .bind(subscriptionId).first<{quantity_delta:number}>();
+    if(!purchase||!Number.isSafeInteger(purchase.quantity_delta)||purchase.quantity_delta<=0)financial("Subscription purchase snapshot is missing or invalid");
     return {productPlan:plan,bill,billItem:item,subscriptionId,contractualStartsOn:contract.contractual_starts_on,
-      contractualEndsOn:contract.contractual_ends_on,purchasedUnits:plan.purchasedUnits};
+      contractualEndsOn:contract.contractual_ends_on,purchasedUnits:purchase.quantity_delta};
   }
 }
 

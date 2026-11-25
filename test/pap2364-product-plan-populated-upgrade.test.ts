@@ -1,0 +1,90 @@
+import {applyD1Migrations,env} from "cloudflare:test";
+import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
+import {beforeAll,expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
+import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {BillingService} from "../src/modules/billing/application/billing-service";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+
+const db=env.DB;
+const clock=()=>new Date("2026-09-23T05:00:00.000Z");
+const context=()=>createRequestContext("development");
+const billing=new BillingService(db,clock);
+const students=new StudentProfileService(db,clock);
+const paths=new PathProgramService(db,clock);
+
+let actorId:CanonicalId<"access_user">;
+let centerId:CanonicalId<"center">; // PAP-1350 authorized Sale Center fixture
+let parentId:CanonicalId<"parent_user">;
+let otherParentId:CanonicalId<"parent_user">;
+let studentId:CanonicalId<"student_profile">;
+let pathId:CanonicalId<"path_program">;
+
+beforeAll(async()=>{
+  const at="2026-01-01T00:00:00.000Z";
+  actorId=createCanonicalId<"access_user">();
+  parentId=createCanonicalId<"parent_user">();
+  otherParentId=createCanonicalId<"parent_user">();
+  await db.batch([
+    db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(actorId,at,at),
+    ...canonicalParentFixtureStatements(db,{parentUserId:parentId,fullName:"Billing Parent",createdAt:at}).statements,
+    ...canonicalParentFixtureStatements(db,{parentUserId:otherParentId,fullName:"Other Parent",createdAt:at}).statements,
+  ]);
+  studentId=(await students.create(context(),{displayName:"Billing Student",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+  pathId=(await paths.create(context(),{code:"billing-path",displayName:"Billing Path"})).id;
+  centerId=createCanonicalId<"center">();
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+    .bind(centerId,"pap1350-billing-center","PAP-1350 Billing Test Center",at,at).run();
+  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+    .bind(studentId,centerId,"PAP-1350-Billing-Test",at,actorId).run();
+  const guardianId=createCanonicalId<"guardian_relationship">();
+  await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+    .bind(guardianId,studentId,parentId,at,at,at).run();
+});
+
+
+/** PAP-2364 — unnumbered candidate only. Actual local D1, no parent-table rebuild. */
+it("preserves populated plan foreign keys and purchased economics while enabling duplicate current terms",async()=>{
+  const original=await billing.listProductPlans();
+  const plan=original.find(p=>p.cadence===2&&p.termWeeks===12)!;
+  const input={centerId,payerParentUserId:parentId,studentProfileId:studentId,pathProgramId:pathId,
+    productPlanId:plan.id,contractualStartsOn:"2026-10-01",createdByUserId:actorId,
+    idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)};
+  const sale=await billing.createSale(context(),input);
+  const tables=["subscriptions","bills","bill_items","service_unit_movements","bill_draft_items","audit_events","command_receipts"];
+  const snapshot=()=>Promise.all(tables.map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
+  const before=await snapshot();
+  const candidate={name:"pap2364-unnumbered-product-plan-catalog.sql",queries:[
+    "ALTER TABLE product_plans RENAME COLUMN cadence TO seed_cadence",
+    "ALTER TABLE product_plans RENAME COLUMN term_weeks TO seed_term_weeks",
+    "ALTER TABLE product_plans ADD COLUMN cadence INTEGER NOT NULL DEFAULT 1 CHECK (typeof(cadence)='integer' AND cadence BETWEEN 1 AND 6)",
+    "ALTER TABLE product_plans ADD COLUMN term_weeks INTEGER NOT NULL DEFAULT 12 CHECK (typeof(term_weeks)='integer' AND term_weeks IN (12,24,48))",
+    "UPDATE product_plans SET cadence=seed_cadence,term_weeks=seed_term_weeks",
+    "ALTER TABLE product_plans ADD COLUMN display_name TEXT CHECK(display_name IS NULL OR (display_name=trim(display_name) AND length(display_name) BETWEEN 1 AND 120))",
+    "ALTER TABLE product_plans ADD COLUMN created_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT",
+    "ALTER TABLE product_plans ADD COLUMN updated_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT",
+    "CREATE TRIGGER product_plan_stable_identity_guard BEFORE UPDATE OF id,currency ON product_plans WHEN NEW.id IS NOT OLD.id OR NEW.currency IS NOT OLD.currency BEGIN SELECT RAISE(ABORT,'BILLING_PRODUCT_PLAN_IDENTITY_IMMUTABLE'); END;"
+  ]};
+  await applyD1Migrations(db,[candidate]);
+  expect(await billing.listProductPlans()).toEqual(original);
+  expect(await snapshot()).toEqual(before);
+  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+  await db.prepare("UPDATE product_plans SET cadence=3,term_weeks=24,display_name='QA duplicate',updated_by_user_id=?,version=version+1 WHERE id=?").bind(actorId,plan.id).run();
+  expect(await billing.getProductPlan(plan.id)).toMatchObject({id:plan.id,cadence:3,termWeeks:24,purchasedUnits:72});
+  expect((await db.prepare("SELECT COUNT(*) n FROM product_plans WHERE cadence=3 AND term_weeks=24").first<{n:number}>())?.n).toBe(2);
+  await expect(db.prepare("UPDATE product_plans SET cadence=7 WHERE id=?").bind(plan.id).run()).rejects.toThrow();
+  await expect(db.prepare("UPDATE product_plans SET term_weeks=13 WHERE id=?").bind(plan.id).run()).rejects.toThrow();
+  await expect(db.prepare("UPDATE product_plans SET seed_cadence=5 WHERE id=?").bind(plan.id).run()).rejects.toThrow(/IDENTITY_IMMUTABLE/);
+  await expect(db.prepare("UPDATE product_plans SET currency='USD' WHERE id=?").bind(plan.id).run()).rejects.toThrow(/IDENTITY_IMMUTABLE/);
+  await expect(db.prepare("DELETE FROM product_plans WHERE id=?").bind(plan.id).run()).rejects.toThrow(/HISTORY_IMMUTABLE/);
+  expect(await snapshot()).toEqual(before);
+  const replay=await billing.createSale(context(),input);
+  expect(replay.subscriptionId).toBe(sale.subscriptionId);
+  expect(replay.purchasedUnits).toBe(24);
+  expect(replay.contractualEndsOn).toBe("2026-12-24");
+  expect(await snapshot()).toEqual(before);
+  const newSale=await billing.createSale(context(),{...input,idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)});
+  expect(newSale).toMatchObject({purchasedUnits:72,contractualEndsOn:"2027-03-18"});
+  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+},120_000);
