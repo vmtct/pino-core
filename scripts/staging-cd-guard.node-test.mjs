@@ -1706,3 +1706,26 @@ test("PAP-2375 rejects receipt byte drift, predecessor drift, wrong predecessor 
   assert.throws(()=>run({...wrong,[manualReceiptName]:manualReceiptSql},Object.keys(wrong)),rejected);
   assert.throws(()=>run({...manualReceiptBefore,"0204_renamed.sql":manualReceiptSql},manualReceiptLedger),/requires explicit migration admission/);
 });
+
+const householdName="0205_lead_household_acquisition.sql";
+const householdSql=readFileSync(new URL("../migrations/"+householdName,import.meta.url),"utf8");
+const householdBefore={...manualReceiptBefore,[manualReceiptName]:manualReceiptSql};
+const householdLedger=Object.keys(householdBefore);
+test("PAP-2376 admits exact Lead household schema only after 0204",()=>{
+  const sources={...householdBefore,[householdName]:householdSql};
+  assert.equal(createHash("sha256").update(householdSql).digest("hex"),"d6d65e0e0915e77adcd63acd97df9387acf6bd0c9d9b2242952f6a02237a9d27");
+  assert.deepEqual(run(sources,householdLedger).pending,[householdName]);
+  assert.equal(run(sources,[...householdLedger,householdName],"after").result,"PASS");
+  assert.throws(()=>run(sources,householdLedger,"after"),/not all migrations applied/);
+});
+test("PAP-2376 rejects schema drift, predecessor drift, wrong predecessor and renamed SQL",()=>{
+  const sources={...householdBefore,[householdName]:householdSql};
+  const rejected=/requires exact PAP-2376 0205 Lead household admission/;
+  assert.throws(()=>run({...sources,[householdName]:householdSql+"\n-- drift"},householdLedger),rejected);
+  assert.throws(()=>run({...sources,[householdName]:"CREATE TABLE fake(id TEXT);"},householdLedger),rejected);
+  assert.throws(()=>run({...sources,[manualReceiptName]:manualReceiptSql+"\n-- drift"},householdLedger),rejected);
+  const {[manualReceiptName]:_prior,...rest}=householdBefore;
+  const wrong={...rest,"0204_wrong.sql":manualReceiptSql};
+  assert.throws(()=>run({...wrong,[householdName]:householdSql},Object.keys(wrong)),rejected);
+  assert.throws(()=>run({...householdBefore,"0205_renamed.sql":householdSql},householdLedger),/requires explicit migration admission/);
+});

@@ -1,3 +1,4 @@
+import { dispatchLeadHouseholdTransport } from "./lead-household-transport";
 import type { RequestContext } from "../../app/request-context";
 import { AcquisitionLeadService } from "../../modules/acquisition/application/acquisition-lead-service";
 import { PancakeConversationService } from "../../modules/acquisition/application/pancake-conversation-service";
@@ -22,6 +23,8 @@ export async function dispatchAcquisitionTransport(
   const method = request.method.toUpperCase();
   const path = request.path.replace(/^\/+|\/+$/g, "");
   if (!path.startsWith("acquisition/")) return null;
+  const household=await dispatchLeadHouseholdTransport(env,context,access,principal,request);
+  if(household)return household;
   const body = objectBody(request.body);
   const service = new AcquisitionLeadService(env.DB);
   const pancake = new PancakeConversationService(env.DB);
