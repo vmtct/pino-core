@@ -9,6 +9,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { evaluateBoSurfaceEntryEntitlement, evaluateFeatureAuthorization, evaluateFeatureEntryAuthorization, evaluateSurfaceEntitlement } from "../domain/authorization";
 import { getPermissionDefinition, PERMISSION_REGISTRY } from "../domain/permission-registry";
+import { isReservedStaffFoundationKey, matchesStaffFoundationRole } from "../domain/staff-foundation-role";
 import { projectPermissionCatalog } from "./permission-platform-applicability";
 import type {
   AccessPrincipal,
@@ -342,6 +343,7 @@ export class AccessService {
     await this.authorize(principal, "access.role.create", {});
     const roleKey = normalizeRoleKey(input.roleKey);
     if (roleKey === "founder") protectedFounder();
+    if (isReservedStaffFoundationKey(roleKey)) conflict("Staff foundation role key is reserved");
     const displayName = requiredLabel(input.displayName, 120, "Role display name");
     const description = optionalText(input.description, 1000);
     const permissionKeys = validatePermissionKeys(input.permissionKeys ?? []);
@@ -400,6 +402,7 @@ export class AccessService {
         !(body.description === null || typeof body.description === "string") ||
         !Array.isArray(body.permissionKeys) || body.permissionKeys.length !== 0) invalid("Exact empty-role identity payload required");
     if (body.roleKey === "founder") protectedFounder();
+    if (isReservedStaffFoundationKey(body.roleKey)) conflict("Staff foundation role key is reserved");
     const roleKey = body.roleKey;
     const displayName = requiredLabel(body.displayName, 120, "Role display name");
     if (typeof body.description === "string" && body.description.trim().length > 500) invalid("Role description is invalid");
@@ -459,6 +462,7 @@ export class AccessService {
     if (source.status !== "active") conflict("Archived roles cannot be duplicated");
     const roleKey = normalizeRoleKey(input.roleKey);
     if (roleKey === "founder") protectedFounder();
+    if (isReservedStaffFoundationKey(roleKey)) conflict("Staff foundation role key is reserved");
     const displayName = requiredLabel(input.displayName, 120, "Role display name");
     const description = input.description === undefined ? source.description : optionalText(input.description, 1000);
     const id = createCanonicalId<"access_role">();
@@ -642,6 +646,18 @@ export class AccessService {
     if (role.status !== "active") conflict("Archived roles cannot be assigned");
     if (role.roleKey === "founder" && !(await this.isFounder(principal))) protectedFounder();
     validateScope(input.scopeType, input.scopeId);
+    if (isReservedStaffFoundationKey(role.roleKey)) {
+      const rawPermissions = await this.db.prepare(
+        "SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=?",
+      ).bind(input.roleId).all<{ permission_key: string }>();
+      if (!matchesStaffFoundationRole({ ...role, permissionKeys: rawPermissions.results.map(row => row.permission_key) })) {
+        conflict("Staff foundation role composition is invalid");
+      }
+      if (input.scopeType !== "CENTER" || input.scopeId === null ||
+          !(await this.db.prepare("SELECT id FROM centers WHERE id=? AND status='active'").bind(input.scopeId).first())) {
+        conflict("Staff foundation requires an active Center assignment");
+      }
+    }
     const at = new Date().toISOString();
     const effectiveFrom = input.effectiveFrom === undefined ? at : canonicalInstant(input.effectiveFrom, "effectiveFrom");
     const effectiveUntil = input.effectiveUntil === undefined || input.effectiveUntil === null
