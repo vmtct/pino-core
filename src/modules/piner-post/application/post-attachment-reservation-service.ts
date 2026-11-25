@@ -41,7 +41,7 @@ export class PostAttachmentReservationService {
   await this.drafts.authorizeAttachment(ctx,principal,input.centerId,input.postId,true);
   try{
    await new D1AtomicWriter(this.db).commit([
-    this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND student_id IS ? AND subject_person_id IS ? AND program_key=? AND version=?").bind(now,principal.userId,event.id,input.postId,input.centerId,current.studentId,current.personId,current.programKey,input.expectedPostVersion),
+    this.db.prepare("UPDATE piner_post_drafts SET version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE id=? AND center_id=? AND student_id IS ? AND subject_person_id IS ? AND program_key=? AND status='DRAFT' AND version=?").bind(now,principal.userId,event.id,input.postId,input.centerId,current.studentId,current.personId,current.programKey,input.expectedPostVersion),
     // The reservation trigger aborts the whole batch if the parent CAS or active affiliation fails.
     this.db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,?,?,?,'RESERVED',?,?,?,?,?,1,?,?)").bind(id,input.postId,current.studentId,input.centerId,this.bucketIdentity,"piner/posts/"+id,verified.mimeType,verified.byteSize,verified.checksumSha256,now,expires,now,principal.userId,principal.userId,next,event.id),
     new AuditRepository(this.db).prepareAppend(event),

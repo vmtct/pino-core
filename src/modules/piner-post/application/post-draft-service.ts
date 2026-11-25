@@ -262,13 +262,13 @@ export class PostDraftService {
   const keyHash=await hash(key(input.idempotencyKey)),fingerprint=await hash(JSON.stringify([post,version,text]));
   await this.auth(ctx,principal,"EDIT",center);
   const old=await this.replay(ctx,principal,center,"EDIT",keyHash,fingerprint);if(old)return old;
-  const current=await this.required(center,post);if(current.version!==version)conflict();
+  const current=await this.required(center,post);if(current.status!=="DRAFT"||current.version!==version)conflict();
   const now=this.clock().toISOString(),event=createAuditEvent(ctx,"piner.post.caption_updated","piner_post_draft",parseCanonicalId(post),{centerId:center,personId:current.subject_person_id,studentId:current.student_id,programKey:current.program_key,fromVersion:version,toVersion:version+1},undefined,now);
   await this.auth(ctx,principal,"EDIT",center);
   const scope=ACTIVE_POST.replaceAll("piner_post_drafts.","p.");
   try{
    await new D1AtomicWriter(this.db).commit([
-    this.db.prepare("UPDATE piner_post_drafts AS p SET caption=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE p.id=? AND p.center_id=? AND p.student_id IS ? AND p.subject_person_id IS ? AND p.program_key=? AND p.version=? AND "+scope)
+    this.db.prepare("UPDATE piner_post_drafts AS p SET caption=?,version=version+1,updated_at=?,updated_by_user_id=?,last_audit_event_id=? WHERE p.id=? AND p.center_id=? AND p.student_id IS ? AND p.subject_person_id IS ? AND p.program_key=? AND p.status='DRAFT' AND p.version=? AND "+scope)
      .bind(text,now,principal.userId,event.id,post,center,current.student_id,current.subject_person_id,current.program_key,version),
     this.writeAudit(event,center,post),
     this.writeReceipt(principal,center,"EDIT",keyHash,fingerprint,post,version+1,event.id)
