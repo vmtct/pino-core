@@ -7,7 +7,7 @@ const id=(n)=>'019abf00-1111-7000-8000-'+String(n).padStart(12,'0');
 test('PAP-2287 household schema is additive, preserves acquisition and enforces relationships',()=>{
  const db=new DatabaseSync(':memory:');db.exec('PRAGMA foreign_keys=ON');
  db.exec(readFileSync(new URL('0068_shared_acquisition_lead.sql',root),'utf8'));
- db.exec(readFileSync(new URL('./fixtures/pap2287/lead-household-MIG-TBD.sql',import.meta.url),'utf8'));
+ db.exec(readFileSync(new URL('0205_lead_household_acquisition.sql',root),'utf8'));
  const at='2026-11-23T00:00:00Z';
  db.prepare("INSERT INTO acquisition_leads(id,contact_type,normalized_contact_value,status,created_at,updated_at,version) VALUES(?,'PHONE','0901234567','ACTIVE',?,?,1)").run(id(1),at,at);
  db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(id(2),id(1),'Fixture','["STUDENT","GUEST"]',at,at);

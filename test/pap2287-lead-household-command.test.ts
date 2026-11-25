@@ -1,6 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
-import draft from "./fixtures/pap2287/lead-household-MIG-TBD.sql?raw";
+import { describe, expect, it } from "vitest";
 import { LeadHouseholdCommandService } from "../src/modules/acquisition/application/lead-household-command-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { createRequestContext,type RequestContext } from "../src/app/request-context";
@@ -19,7 +18,6 @@ async function seed(centers:(string|null)[]=[]){
   return {id,phone};
 }
 const command=(phone:string,expectedVersion=1,idempotencyKey="key")=>({expectedVersion,idempotencyKey,contact:{phone,contactDisplayName:"Synthetic contact"}});
-beforeAll(async()=>{for(const statement of draft.split(/;\s*(?=(?:ALTER|CREATE|$))/).filter(s=>s.trim()))await db.prepare(statement).run();});
 describe("PAP-2287 atomic contact command",()=>{
   it("updates and replays exactly, supports repeated edits, retains audit without contact PII",async()=>{
     const {id,phone}=await seed([A]);

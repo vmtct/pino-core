@@ -1,6 +1,5 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import draft from "./fixtures/pap2287/lead-household-MIG-TBD.sql?raw";
 import { LeadHouseholdReadService } from "../src/modules/acquisition/application/lead-household-read-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 const db=env.DB;
@@ -10,8 +9,7 @@ const global={global:true,centerIds:[]}, scoped={global:false,centerIds:[A,B]};
 const at="2026-11-25T00:00:00.000Z";
 const one=createCanonicalId(), two=createCanonicalId(), mixed=createCanonicalId(), unassigned=createCanonicalId(), empty=createCanonicalId();
 beforeAll(async()=>{
-  // Isolated test D1 only; draft never in deployment migration list.
-  for(const statement of draft.split(/;\s*(?=(?:ALTER|CREATE|$))/).filter(s=>s.trim())) await db.prepare(statement).run();
+  // Canonical local D1 migrations already applied by test setup.
   for(const [n,id] of [one,two,mixed,unassigned,empty].entries()){
     await db.prepare("INSERT INTO acquisition_leads(id,contact_type,normalized_contact_value,status,created_at,updated_at,version,contact_display_name) VALUES(?,'PHONE',?,'ACTIVE',?,?,1,?)").bind(id,"09000000"+String(n).padStart(2,"0"),at,at,"Fixture "+n).run();
   }

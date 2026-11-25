@@ -1,4 +1,3 @@
-import householdDraft from "./fixtures/pap2287/lead-household-MIG-TBD.sql?raw";
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
@@ -487,7 +486,6 @@ async function auditCount(action: string, subjectId: string): Promise<number> {
 }
 
 describe("PAP-2287 private BO household dispatcher",()=>{
-  beforeAll(async()=>{for(const statement of householdDraft.split(/;\s*(?=(?:ALTER|CREATE|$))/).filter(s=>s.trim()))await db.prepare(statement).run();});
   it("uses real Founder grant, creates then reads and edits via exact private transport",async()=>{
     const denied=await executeBoAccessAsPrincipal({...env,STAFF_PASSWORD_PEPPER:"short-fixture"},{method:"POST",path:"acquisition/households/search",body:{}},founderIdentity);
     expect(denied.status).toBe(503);
