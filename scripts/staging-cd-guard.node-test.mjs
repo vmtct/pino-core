@@ -1752,3 +1752,16 @@ test("PAP-2384 rejects Post SQL drift, predecessor drift, wrong predecessor and 
   assert.throws(()=>run({...wrong,[postWorkflowName]:postWorkflowSql},Object.keys(wrong)),rejected);
   assert.throws(()=>run({...postWorkflowBefore,"0206_renamed.sql":postWorkflowSql},postWorkflowLedger),/requires explicit migration admission/);
 });
+const staffFoundationName="0207_staff_foundation_role.sql";
+const staffFoundationSql=readFileSync(new URL("../migrations/"+staffFoundationName,import.meta.url),"utf8");
+const staffFoundationBefore={...postWorkflowBefore,[postWorkflowName]:postWorkflowSql};
+const staffFoundationLedger=Object.keys(staffFoundationBefore);
+test("PAP-2385 exact Staff foundation schema only after 0206; reject drift and rename",()=>{
+  const sources={...staffFoundationBefore,[staffFoundationName]:staffFoundationSql};
+  assert.deepEqual(run(sources,staffFoundationLedger).pending,[staffFoundationName]);
+  assert.equal(run(sources,[...staffFoundationLedger,staffFoundationName],"after").result,"PASS");
+  assert.throws(()=>run({...sources,[staffFoundationName]:staffFoundationSql+"\n-- drift"},staffFoundationLedger),/requires exact PAP-2385 0207 Staff foundation admission/);
+  assert.throws(()=>run({...sources,[postWorkflowName]:postWorkflowSql+"\n-- drift"},staffFoundationLedger),/requires exact PAP-2385 0207 Staff foundation admission/);
+  assert.throws(()=>run({...staffFoundationBefore,"0207_renamed.sql":staffFoundationSql},staffFoundationLedger),/requires explicit migration admission/);
+  assert.throws(()=>run(sources,staffFoundationLedger,"after"),/not all migrations applied/);
+});
