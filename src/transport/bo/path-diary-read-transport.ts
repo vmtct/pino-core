@@ -5,11 +5,7 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {PathDiaryService,type DiaryAccess,type DiaryScope} from '../../modules/learning-mission/application/path-diary-service';
-import {StudentProfileService} from '../../modules/identity/application/student-profile-service';
-import {RunningClassService} from '../../modules/delivery/application/running-class-service';
-import {CenterService} from '../../modules/center/application/center-service';
-import {D1CenterRepository} from '../../modules/center/infrastructure/d1/center-repository';
-import {verifiedDiaryTeacherLegalName} from '../../modules/learning-mission/application/verified-diary-teacher-name';
+import {createPathDiaryLabelProjector,type PathDiaryLabelProjector} from '../path-diary-label-projection';
 import {PathDiaryPrivateEvidenceReader} from '../../modules/learning-mission/application/path-diary-private-evidence-reader';
 import {PathDiaryMissionLinkService} from '../../modules/learning-mission/application/path-diary-mission-link-service';
 import {PathDiaryError} from '../../modules/learning-mission/domain/path-diary';
@@ -46,38 +42,23 @@ function localDate(value:string):string{
 }
 type Result={status:number;body:{data:unknown}};
 type DiaryValue=NonNullable<Awaited<ReturnType<PathDiaryService['get']>>>;
-function createDiaryLabelProjector(db:D1Database){
- const students=new Map<string,Promise<{displayName:string}|null>>();
- const classes=new Map<string,Promise<{operationalName:string}|null>>();
- const centers=new Map<string,Promise<{displayName:string}|null>>();
- const staff=new Map<string,Promise<string|null>>();
- return async (value:DiaryValue,centerId:string)=>{
-  // Resolve labels only after Path/RunningClass authorization in PathDiaryService.get.
-  // Each label uses its owning module service; no cross-module table joins.
-  const studentId=String(value.studentId),runningClassId=value.runningClassId?String(value.runningClassId):'';
-  const load=<T,>(cache:Map<string,Promise<T|null>>,key:string,read:()=>Promise<T|null>):Promise<T|null>=>{
-   if(!cache.has(key))cache.set(key,read().catch(()=>null));
-   return cache.get(key)!;
-  };
-  const [student,runningClass,center,teacher]=await Promise.all([
-   load(students,studentId,()=>new StudentProfileService(db).get(parseCanonicalId<'student_profile'>(studentId))),
-   runningClassId?load(classes,runningClassId,()=>new RunningClassService(db).get(parseCanonicalId<'running_class'>(runningClassId))):Promise.resolve(null),
-   load(centers,centerId,()=>new CenterService(new D1CenterRepository(db)).getCenter(parseCanonicalId<'center'>(centerId))),
-   load(staff,String(value.registeredByUserId),()=>verifiedDiaryTeacherLegalName(db,String(value.registeredByUserId))),
-  ]);
-  // Keep legacy Diary-owned Mission children out of BO's Diary contract.
-  const {missions,...observation}=value; void missions;
-  return {...observation,centerId,studentDisplayName:student?.displayName??'Học viên không còn khả dụng',
-   runningClassDisplayName:runningClass?.operationalName??'Buổi học',centerDisplayName:center?.displayName??'Center',
-   registeredByDisplayName:teacher??'—'};
- };
+async function projectDiaryValue(value:DiaryValue,centerId:string,labelProjector:PathDiaryLabelProjector){
+ // Keep legacy Diary-owned Mission children out of BO's Diary contract.
+ const {missions,...observation}=value; void missions;
+ const labels=await labelProjector({
+  studentId:String(value.studentId),
+  runningClassId:value.runningClassId?String(value.runningClassId):null,
+  registeredByUserId:String(value.registeredByUserId),
+ },centerId);
+ return {...observation,centerId,...labels};
 }
 export async function dispatchBoPathDiaryRead(
  env:Env,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,
  injected?:{service:Pick<PathDiaryService,'get'>;list:(centerId:string,day:string,limit:number,offset:number)=>Promise<Array<{id:string}>>;
   listStudent?:(centerId:string,studentId:string,limit:number,offset:number)=>Promise<Array<{id:string}>>;
   reader?:Pick<PathDiaryPrivateEvidenceReader,'list'|'read'>;
-  linkReader?:Pick<PathDiaryMissionLinkService,'list'>},
+  linkReader?:Pick<PathDiaryMissionLinkService,'list'>;
+  labelProjector?:PathDiaryLabelProjector},
 ):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
@@ -91,7 +72,8 @@ export async function dispatchBoPathDiaryRead(
  const centerId=parseCanonicalId<'center'>(required(url.searchParams.get('centerId'),'centerId'));
  const auth=new BoDiaryReadAuthority(access,principal);
  const service=injected?.service??new PathDiaryService(env.DB,auth);
- const projectDiary=createDiaryLabelProjector(env.DB);
+ const labelProjector=injected?.labelProjector??createPathDiaryLabelProjector(env.DB);
+ const projectDiary=(value:DiaryValue,scopeCenterId:string)=>projectDiaryValue(value,scopeCenterId,labelProjector);
  if(links){
   const diaryId=parseCanonicalId<'learning_path_diary'>(links[1]!);
   const reader=injected?.linkReader??new PathDiaryMissionLinkService(env.DB,auth);

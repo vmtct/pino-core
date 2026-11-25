@@ -1609,3 +1609,77 @@ test("PAP-2240 MIG-0201 admission fails closed on drift, wrong predecessor or un
   assert.throws(() => run({...withoutExactName, "0201_renamed_workshop_usage.sql": workshopUsageSql},
     workshopUsageLedger), /requires explicit migration admission/);
 });
+
+
+// PAP-2273 · Core migration verification and M3 handoff packet
+// PAP-2211 · Person-linked Piner User keeps this shared admission update.
+const personDemographicsName = "0202_person_canonical_demographics.sql";
+const personDemographicsSql = readFileSync(new URL("../migrations/" + personDemographicsName, import.meta.url), "utf8");
+const personDemographicsBefore = {...workshopUsageBefore, [workshopUsageName]: workshopUsageSql};
+const personDemographicsLedger = Object.keys(personDemographicsBefore);
+
+test("PAP-2273 admits exact MIG-0202 only after actual 0201", () => {
+  assert.equal(createHash("sha256").update(personDemographicsSql).digest("hex"),
+    "c2c3a82cd6cf1f7f302f3558e5d50b3dd566b2c364745dec041355eb872b1eab");
+  assert.equal(createHash("sha256").update(workshopUsageSql).digest("hex"),
+    "804748bc1ccbf399c7eb8c63953ed30e7baf4ac4d23e2e7682173a018ae3386f");
+
+  const sources = {...personDemographicsBefore, [personDemographicsName]: personDemographicsSql};
+  const before = run(sources, personDemographicsLedger);
+  assert.deepEqual(before.pending, [personDemographicsName]);
+  assert.equal(before.result, "PASS");
+  assert.equal(run(sources, [...personDemographicsLedger, personDemographicsName], "after").result, "PASS");
+  assert.throws(() => run(sources, personDemographicsLedger, "after"), /not all migrations applied/);
+});
+
+test("PAP-2273 MIG-0202 admission fails closed on byte drift, predecessor drift, wrong head, or later pending", () => {
+  const sources = {...personDemographicsBefore, [personDemographicsName]: personDemographicsSql};
+  assert.throws(() => run({...sources, [personDemographicsName]: personDemographicsSql + "\n-- drift"},
+    personDemographicsLedger), /requires exact PAP-2273 0202 Person demographics admission/);
+
+  assert.throws(() => run({...sources,
+    [workshopUsageName]: workshopUsageSql + "\n-- drift",
+  }, personDemographicsLedger), /requires exact PAP-2273 0202 Person demographics admission/);
+
+  const {[workshopUsageName]: _removedPrevious, ...withoutExactPrevious} = personDemographicsBefore;
+  const wrongPreviousName = "0201_wrong_workshop_usage.sql";
+  const wrongPreviousSources = {
+    ...withoutExactPrevious,
+    [wrongPreviousName]: workshopUsageSql,
+    [personDemographicsName]: personDemographicsSql,
+  };
+  const wrongPreviousLedger = Object.keys(wrongPreviousSources).filter(name => name !== personDemographicsName);
+  assert.throws(() => run(wrongPreviousSources, wrongPreviousLedger),
+    /requires exact PAP-2273 0202 Person demographics admission/);
+
+  assert.throws(() => run({...sources,
+    "0202_a_safe_additive.sql": "CREATE TABLE safe_migration(id TEXT PRIMARY KEY);",
+  }, personDemographicsLedger), /requires exact PAP-2273 0202 Person demographics admission/);
+
+  const {[personDemographicsName]: _removedMigration, ...withoutExactName} = sources;
+  assert.throws(() => run({...withoutExactName, "0202_renamed_person_demographics.sql": personDemographicsSql},
+    personDemographicsLedger), /requires explicit migration admission/);
+});
+
+const staffMembershipName="0203_workforce_staff_center_memberships.sql";
+const staffMembershipSql=readFileSync(new URL("../migrations/"+staffMembershipName,import.meta.url),"utf8");
+const staffMembershipBefore={...personDemographicsBefore,[personDemographicsName]:personDemographicsSql};
+const staffMembershipLedger=Object.keys(staffMembershipBefore);
+test("PAP-1537 admits exact membership migration only after 0202",()=>{
+  assert.equal(createHash("sha256").update(staffMembershipSql).digest("hex"),"4e3e6271f01857b5fe4c8494766cd54ce95e30b323ea1e38a3231f47cf61c1a3");
+  const sources={...staffMembershipBefore,[staffMembershipName]:staffMembershipSql};
+  assert.deepEqual(run(sources,staffMembershipLedger).pending,[staffMembershipName]);
+  assert.equal(run(sources,[...staffMembershipLedger,staffMembershipName],"after").result,"PASS");
+  assert.throws(()=>run(sources,staffMembershipLedger,"after"),/not all migrations applied/);
+});
+test("PAP-1537 admission rejects byte drift, predecessor drift, wrong predecessor and renamed trigger SQL",()=>{
+  const sources={...staffMembershipBefore,[staffMembershipName]:staffMembershipSql};
+  const rejected=/requires exact PAP-1537 0203 Staff Center membership admission/;
+  assert.throws(()=>run({...sources,[staffMembershipName]:staffMembershipSql+"\n-- drift"},staffMembershipLedger),rejected);
+  assert.throws(()=>run({...sources,[staffMembershipName]:"CREATE TABLE fake(id TEXT);"},staffMembershipLedger),rejected);
+  assert.throws(()=>run({...sources,[personDemographicsName]:personDemographicsSql+"\n-- drift"},staffMembershipLedger),rejected);
+  const {[personDemographicsName]:_prior,...rest}=staffMembershipBefore;
+  const wrong={...rest,"0202_wrong.sql":personDemographicsSql};
+  assert.throws(()=>run({...wrong,[staffMembershipName]:staffMembershipSql},Object.keys(wrong)),rejected);
+  assert.throws(()=>run({...staffMembershipBefore,"0203_renamed.sql":staffMembershipSql},staffMembershipLedger),/requires explicit migration admission/);
+});
