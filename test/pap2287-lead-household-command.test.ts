@@ -74,6 +74,8 @@ describe("PAP-2287 atomic member commands",()=>{
     const other=(await service.addMember(context,scope,a.id,{...input(2,"other"),member})).memberId!;
     await expect(service.setPrimaryMember(context,scope,b.id,{...input(1,"bad"),memberId:m})).rejects.toMatchObject({httpStatus:409});
     await expect(service.updateMember(context,{global:false,centerIds:[B]},a.id,m,{...input(3,"edit"),member})).rejects.toMatchObject({httpStatus:404});
+    await db.prepare("UPDATE acquisition_lead_members SET intended_roles_json=? WHERE id=?").bind('["PARENT"]',m).run();
+    await db.prepare("UPDATE acquisition_leads SET primary_contact_member_id=? WHERE id=?").bind(m,a.id).run();
     await db.prepare("INSERT INTO acquisition_lead_relationship_intents(id,lead_id,from_member_id,to_member_id,relation_label,status,created_at,updated_at) VALUES(?,?,?,?,?,'DECLARED',?,?)").bind(createCanonicalId(),a.id,m,other,"Fixture",at,at).run();
     await expect(service.retireMember(context,scope,a.id,m,input(3,"retire"))).rejects.toMatchObject({httpStatus:409});
     expect(await db.prepare("SELECT version FROM acquisition_leads WHERE id=?").bind(a.id).first<number>("version")).toBe(3);
@@ -105,7 +107,9 @@ describe("PAP-2287 atomic relationship declarations",()=>{
     const a=await seed(centers);
     const from=(await service.addMember(context,global,a.id,{...input(1,"from"),member})).memberId!;
     const to=(await service.addMember(context,global,a.id,{...input(2,"to"),member})).memberId!;
-    return {id:a.id,from,to,relationship:{fromMemberId:from,toMemberId:to,relationLabel:"Declared sibling"}};
+    await db.prepare("UPDATE acquisition_lead_members SET intended_roles_json=? WHERE id=?").bind('["PARENT"]',from).run();
+    await db.prepare("UPDATE acquisition_leads SET primary_contact_member_id=? WHERE id=?").bind(from,a.id).run();
+    return {id:a.id,from,to,relationship:{fromMemberId:from,toMemberId:to,relationLabel:"Declared parent"}};
   }
   it("adds, edits, confirms declaration, retires and preserves provenance",async()=>{
     const a=await household();
@@ -115,15 +119,15 @@ describe("PAP-2287 atomic relationship declarations",()=>{
     expect(await service.addRelationship(context,scope,a.id,declaration)).toEqual(created);
     const r=created.relationshipId;
     await expect(service.addRelationship(context,scope,a.id,{...input(4,"duplicate"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
-    const revised={...a.relationship,relationLabel:"Declared relative"};
+    const revised={...a.relationship,relationLabel:"Declared guardian"};
     expect((await service.updateRelationship(context,scope,a.id,r,{...input(4,"edit"),relationship:revised})).version).toBe(5);
     expect((await service.confirmRelationship(context,scope,a.id,r,input(5,"confirm"))).version).toBe(6);
     await expect(service.updateRelationship(context,scope,a.id,r,{...input(6,"edit-confirmed"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
     await expect(service.retireMember(context,scope,a.id,a.from,input(6,"blocked"))).rejects.toMatchObject({httpStatus:409});
     expect((await service.retireRelationship(context,scope,a.id,r,input(6,"retire"))).version).toBe(7);
     const row=await db.prepare("SELECT status,confirmed_by,relation_label FROM acquisition_lead_relationship_intents WHERE id=?").bind(r).first<{status:string;confirmed_by:string;relation_label:string}>();
-    expect(row).toEqual({status:"RETIRED",confirmed_by:actor,relation_label:"Declared relative"});
-    expect((await service.retireMember(context,scope,a.id,a.from,input(7,"retire-member"))).version).toBe(8);
+    expect(row).toEqual({status:"RETIRED",confirmed_by:actor,relation_label:"Declared guardian"});
+    expect((await service.retireMember(context,scope,a.id,a.to,input(7,"retire-member"))).version).toBe(8);
   });
   it("rejects self, foreign and retired endpoints and unauthorized aggregate",async()=>{
     const a=await household(), b=await household([B]);
@@ -132,6 +136,20 @@ describe("PAP-2287 atomic relationship declarations",()=>{
     await expect(service.addRelationship(context,{global:false,centerIds:[B]},a.id,{...input(3,"denied"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:404});
     await service.retireMember(context,scope,a.id,a.to,input(3,"retire"));
     await expect(service.addRelationship(context,scope,a.id,{...input(4,"retired"),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
+  });
+  it("rejects wrong direction, adult or unknown Guest and protects active roles; accepts observed minor Guest",async()=>{
+    const a=await household();
+    await expect(service.addRelationship(context,scope,a.id,{...input(3,"reverse"),relationship:{...a.relationship,fromMemberId:a.to,toMemberId:a.from}})).rejects.toMatchObject({httpStatus:409});
+    for(const [i,reportedAge] of [18,null,8].entries()){
+      const updated=await service.updateMember(context,scope,a.id,a.to,{...input(3+i,"guest-"+i),member:{displayName:"Guest fixture",intendedRoles:["GUEST"],reportedAge}});expect(updated.version).toBe(4+i);
+      if(i<2)await expect(service.addRelationship(context,scope,a.id,{...input(4+i,"invalid-"+i),relationship:a.relationship})).rejects.toMatchObject({httpStatus:409});
+    }
+    const relation=await service.addRelationship(context,scope,a.id,{...input(6,"minor"),relationship:a.relationship});expect(relation.version).toBe(7);
+    await expect(service.updateMember(context,scope,a.id,a.to,{...input(7,"adult"),member:{displayName:"Guest fixture",intendedRoles:["GUEST"],reportedAge:18}})).rejects.toMatchObject({httpStatus:409});
+    await expect(service.updateMember(context,scope,a.id,a.from,{...input(7,"remove-parent"),member})).rejects.toMatchObject({httpStatus:409});
+    await db.prepare("UPDATE acquisition_lead_members SET age_observed_at=? WHERE id=?").bind("2000-01-01T00:00:00.000Z",a.to).run();
+    await expect(service.confirmRelationship(context,scope,a.id,relation.relationshipId,input(7,"stale"))).rejects.toMatchObject({httpStatus:409});
+    expect((await service.retireRelationship(context,scope,a.id,relation.relationshipId,input(7,"retire-stale"))).version).toBe(8);
   });
   it("rolls back a failed declaration audit without changing aggregate version",async()=>{
     const a=await household();

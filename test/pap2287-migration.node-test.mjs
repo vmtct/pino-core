@@ -10,11 +10,16 @@ test('PAP-2287 household schema is additive, preserves acquisition and enforces 
  db.exec(readFileSync(new URL('./fixtures/pap2287/lead-household-MIG-TBD.sql',import.meta.url),'utf8'));
  const at='2026-11-23T00:00:00Z';
  db.prepare("INSERT INTO acquisition_leads(id,contact_type,normalized_contact_value,status,created_at,updated_at,version) VALUES(?,'PHONE','0901234567','ACTIVE',?,?,1)").run(id(1),at,at);
- db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(id(2),id(1),'Fixture','["Student","Guest"]',at,at);
+ db.prepare("INSERT INTO acquisition_lead_members(id,lead_id,display_name,intended_roles_json,created_at,updated_at) VALUES(?,?,?,?,?,?)").run(id(2),id(1),'Fixture','["STUDENT","GUEST"]',at,at);
  db.prepare("UPDATE acquisition_leads SET primary_contact_member_id=? WHERE id=?").run(id(2),id(1));
  assert.equal(db.prepare('SELECT primary_contact_member_id FROM acquisition_leads').get().primary_contact_member_id,id(2));
  assert.throws(()=>db.prepare('DELETE FROM acquisition_lead_members WHERE id=?').run(id(2)),/DELETE_FORBIDDEN/);
  assert.throws(()=>db.prepare("INSERT INTO acquisition_lead_relationship_intents(id,lead_id,from_member_id,to_member_id,relation_label,status,created_at,updated_at) VALUES(?,?,?,?,?,'DECLARED',?,?)").run(id(3),id(1),id(2),id(2),'Guardian',at,at),/CHECK constraint/);
  assert.throws(()=>db.prepare("UPDATE acquisition_leads SET primary_contact_member_id=? WHERE id=?").run(id(4),id(1)),/PRIMARY_MEMBER_INVALID/);
+ assert.throws(()=>db.prepare("UPDATE acquisition_lead_members SET intended_roles_json='[\"STUDENT\",\"STUDENT\"]' WHERE id=?").run(id(2)),/ENUM_INVALID/);
+ assert.throws(()=>db.prepare("UPDATE acquisition_lead_members SET interest_kinds_json='[\"UNKNOWN\"]' WHERE id=?").run(id(2)),/ENUM_INVALID/);
+ assert.throws(()=>db.prepare("UPDATE acquisition_lead_members SET birth_precision='FULL',birth_year=2020,birth_month=2,birth_day=30 WHERE id=?").run(id(2)),/CHECK constraint/);
+ assert.throws(()=>db.prepare("UPDATE acquisition_lead_members SET birth_precision='YEAR',birth_year=2020,reported_age=6,age_observed_at=? WHERE id=?").run(at,id(2)),/CHECK constraint/);
+ assert.throws(()=>db.prepare("UPDATE acquisition_lead_members SET status='RETIRED',retired_at=? WHERE id=?").run(at,id(2)),/MEMBER_REFERENCED/);
  db.close();
 });

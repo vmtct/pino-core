@@ -42,11 +42,14 @@ describe("PAP-2287 Lead household declarations", () => {
     for (const v of [undefined, null, 0, -1, 2.5, "3"]) expect(() => expectedLeadVersion(v)).toThrow();
   });
   it("creates only directed declarations for active same-Lead endpoints", () => {
-    const members = [{ id: id(2), leadId: id(1), status: "ACTIVE" as const }, { id: id(3), leadId: id(1), status: "ACTIVE" as const }, { id: id(4), leadId: id(5), status: "ACTIVE" as const }, { id: id(6), leadId: id(1), status: "RETIRED" as const }];
+    const student=leadMemberDeclaration(seed,at);const parent=leadMemberDeclaration({...seed,intendedRoles:["PARENT"]},at);
+    const members = [{...parent, id: id(2), leadId: id(1), status: "ACTIVE" as const }, {...student, id: id(3), leadId: id(1), status: "ACTIVE" as const }, {...student, id: id(4), leadId: id(5), status: "ACTIVE" as const }, {...student, id: id(6), leadId: id(1), status: "RETIRED" as const }];
     const r = { fromMemberId: id(2), toMemberId: id(3), relationLabel: "Parent" };
     expect(leadRelationshipDeclaration(r, id(1), members)).toEqual({ ...r, status: "DECLARED" });
     for (const toMemberId of [id(2), id(4), id(6), id(7), "MEM-MOCK-001"]) expect(() => leadRelationshipDeclaration({ ...r, toMemberId }, id(1), members)).toThrow();
     expect(() => leadRelationshipDeclaration({ ...r, status: "CONFIRMED" }, id(1), members)).toThrow();
+    for(const extra of [{reportedAge:18},{},{birthPrecision:"YEAR",birthYear:2008}]){const guest=leadMemberDeclaration({...seed,intendedRoles:["GUEST"],...extra},at);expect(()=>leadRelationshipDeclaration(r,id(1),[members[0]!,{...members[1]!,...guest}],at)).toThrow();}
+    const minor=leadMemberDeclaration({...seed,intendedRoles:["GUEST"],reportedAge:8},at);expect(leadRelationshipDeclaration(r,id(1),[members[0]!,{...members[1]!,...minor}],at).status).toBe("DECLARED");
   });
   it("fails closed for unassigned, mixed and unauthorized Center aggregates", () => {
     const scope = { global: false, centerIds: [id(1)] };

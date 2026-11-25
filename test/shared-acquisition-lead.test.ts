@@ -1,3 +1,4 @@
+import householdDraft from "./fixtures/pap2287/lead-household-MIG-TBD.sql?raw";
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
@@ -401,7 +402,7 @@ async function submit(
 }
 
 async function bo(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string) {
-  return executeBoAccessAsPrincipal(env, {
+  return executeBoAccessAsPrincipal(path.startsWith("acquisition/households")?{...env,STAFF_PASSWORD_PEPPER:"synthetic-household-transport-key-only-for-tests"}:env, {
     method,
     path,
     ...(body === undefined ? {} : { body }),
@@ -410,7 +411,7 @@ async function bo(method: string, path: string, body?: Record<string, unknown>, 
 }
 
 async function boAs(principal: AccessPrincipal, method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string) {
-  return executeBoAccessAsPrincipal(env, {
+  return executeBoAccessAsPrincipal(path.startsWith("acquisition/households")?{...env,STAFF_PASSWORD_PEPPER:"synthetic-household-transport-key-only-for-tests"}:env, {
     method,
     path,
     ...(body === undefined ? {} : { body }),
@@ -484,3 +485,44 @@ async function auditCount(action: string, subjectId: string): Promise<number> {
   const row = await db.prepare("SELECT count(*) total FROM audit_events WHERE action=? AND subject_id=?").bind(action, subjectId).first<{ total: number }>();
   return Number(row?.total ?? 0);
 }
+
+describe("PAP-2287 private BO household dispatcher",()=>{
+  beforeAll(async()=>{for(const statement of householdDraft.split(/;\s*(?=(?:ALTER|CREATE|$))/).filter(s=>s.trim()))await db.prepare(statement).run();});
+  it("uses real Founder grant, creates then reads and edits via exact private transport",async()=>{
+    const denied=await executeBoAccessAsPrincipal({...env,STAFF_PASSWORD_PEPPER:"short-fixture"},{method:"POST",path:"acquisition/households/search",body:{}},founderIdentity);
+    expect(denied.status).toBe(503);
+    const mobile=phone();const key="household-"+crypto.randomUUID();
+    const created=await bo("POST","acquisition/households",{contact:{phone:mobile,contactDisplayName:"Fixture contact"},members:[{displayName:"Fixture parent",intendedRoles:["PARENT"],interestKinds:["AFTERSCHOOL_ART","MYTIME_PIANO"]}],primaryMemberIndex:0},key);
+    expect(created.status).toBe(201);
+    const id=String(data(created).leadId);
+    expect(await bo("POST","acquisition/households",{contact:{phone:mobile,contactDisplayName:"Fixture contact"},members:[{displayName:"Fixture parent",intendedRoles:["PARENT"],interestKinds:["AFTERSCHOOL_ART","MYTIME_PIANO"]}],primaryMemberIndex:0},key)).toMatchObject({status:201,body:created.body});
+    const read=await bo("GET","acquisition/households/"+id);expect(read.status).toBe(200);
+    expect(data(read)).toMatchObject({id,phone:mobile,version:1,memberCount:1,intentCount:0});
+    const search=await bo("POST","acquisition/households/search",{q:mobile,program:"MYTIME",path:"PIANO"});expect(search.status).toBe(200);
+    expect(data(search).items).toEqual([expect.objectContaining({id})]);
+    const changed=await bo("POST","acquisition/households/"+id+"/contact",{expectedVersion:1,contact:{phone:mobile,contactDisplayName:"Renamed"}});
+    expect(changed.status).toBe(200);expect(data(changed).version).toBe(2);
+    expect((await bo("GET","acquisition/households/"+id+"/history")).status).toBe(200);
+    expect((await bo("POST","acquisition/households/search",{global:true})).status).toBe(400);
+    const archiveKey="household-archive-"+crypto.randomUUID();const archiveBody={expectedVersion:2,reason:"Synthetic dormant"};
+    const archived=await bo("POST","acquisition/households/"+id+"/archive",archiveBody,archiveKey);expect(archived.status).toBe(200);expect(data(archived)).toMatchObject({status:"ARCHIVED",version:3});
+    expect(await bo("POST","acquisition/households/"+id+"/archive",archiveBody,archiveKey)).toMatchObject({status:200,body:archived.body});
+  });
+  it("real scoped Manager sees only single Center, cannot create unassigned or access foreign/mixed",async()=>{
+    const manager=await centerManager(centerA);
+    const own=await bo("POST","acquisition/intents",{centerId:centerA,phone:phone(),sourceBrand:"PINO_HOUSE",intentKind:"GENERAL_INQUIRY"});
+    const foreign=await bo("POST","acquisition/intents",{centerId:centerB,phone:phone(),sourceBrand:"PINO_HOUSE",intentKind:"GENERAL_INQUIRY"});
+    const id=String(data(own).leadId);
+    expect((await boAs(manager,"GET","acquisition/households/"+id)).status).toBe(200);
+    expect((await boAs(manager,"GET","acquisition/households/"+String(data(foreign).leadId))).status).toBe(404);
+    expect((await boAs(manager,"POST","acquisition/households",{contact:{phone:phone()}})).status).toBe(404);
+    expect((await boAs(manager,"POST","acquisition/households/"+id+"/members",{expectedVersion:1,member:{displayName:"Synthetic",intendedRoles:["STUDENT"]}})).status).toBe(201);
+    expect((await boAs(manager,"POST","acquisition/households/"+id+"/archive",{expectedVersion:2,reason:"Synthetic dormant"})).status).toBe(409);
+    const detail=data(await bo("GET","acquisition/households/"+id));
+    await bo("POST","acquisition/intents",{centerId:centerB,phone:detail.phone,sourceBrand:"PINO_HOUSE",intentKind:"GENERAL_INQUIRY"});
+    expect((await boAs(manager,"GET","acquisition/households/"+id)).status).toBe(404);
+    expect((await boAs(manager,"POST","acquisition/households/"+id+"/contact",{expectedVersion:2,contact:{phone:detail.phone}})).status).toBe(404);
+    const unprivileged=await unprivilegedPrincipal();
+    expect((await boAs(unprivileged,"POST","acquisition/households/search",{})).status).toBe(403);
+  });
+});

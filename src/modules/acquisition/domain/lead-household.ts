@@ -87,16 +87,27 @@ export function expectedLeadVersion(value: unknown): number {
   if (version === null) invalid("Expected Lead version is required");
   return version;
 }
-export interface LeadCandidateState { id: string; leadId: string; status: "ACTIVE" | "RETIRED" }
+export interface LeadCandidateState extends LeadMemberDeclaration { id: string; leadId: string; status: "ACTIVE" | "RETIRED" }
+/** Conservative upper age bound: partial birth components are not filled into stored DOB. */
+export function eligibleRelationshipTarget(m:LeadMemberDeclaration,now:Date):boolean {
+  if(m.intendedRoles.includes("STUDENT"))return true;
+  if(!m.intendedRoles.includes("GUEST"))return false;
+  const day=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());
+  if(m.birthYear!==null){const birthday=Date.UTC(m.birthYear+18,(m.birthMonth??1)-1,m.birthDay??1)-(m.birthMonth===2&&m.birthDay===29?86400000:0);return day<birthday;}
+  if(m.reportedAge===null||m.reportedAge>17||m.ageObservedAt===null)return false;
+  const observed=Date.parse(m.ageObservedAt.slice(0,10)+"T00:00:00Z");const elapsed=(day-observed)/86400000;
+  return Number.isFinite(elapsed)&&elapsed>=0&&elapsed<=(17-m.reportedAge)*365;
+}
 export function leadRelationshipInput(value:unknown){
   const input=exactObject(value,["fromMemberId","toMemberId","relationLabel"]);
   const from=input.fromMemberId,to=input.toMemberId;
   if(typeof from!=="string"||typeof to!=="string"||!isCanonicalId(from)||!isCanonicalId(to)||from===to)invalid("Invalid relationship endpoints");
   return {fromMemberId:from,toMemberId:to,relationLabel:label(input.relationLabel,120),status:"DECLARED" as const};
 }
-export function leadRelationshipDeclaration(value:unknown,leadId:string,members:readonly LeadCandidateState[]){
+export function leadRelationshipDeclaration(value:unknown,leadId:string,members:readonly LeadCandidateState[],now:Date=new Date()){
   const r=leadRelationshipInput(value);
-  if(![r.fromMemberId,r.toMemberId].every(id=>members.some(member=>member.id===id&&member.leadId===leadId&&member.status==="ACTIVE")))conflict("Relationship endpoints must be active candidates on this Lead");
+  const a=members.find(m=>m.id===r.fromMemberId&&m.leadId===leadId&&m.status==="ACTIVE"),b=members.find(m=>m.id===r.toMemberId&&m.leadId===leadId&&m.status==="ACTIVE");
+  if(!a?.intendedRoles.includes("PARENT")||!b||!eligibleRelationshipTarget(b,now))conflict("Relationship requires Parent to Student or declared minor Guest on the same Lead");
   return r;
 }
 /** Projection predicate only. Scope must originate from actual BO access authorization, not request data. */

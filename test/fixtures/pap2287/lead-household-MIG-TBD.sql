@@ -31,6 +31,9 @@ CREATE TABLE acquisition_lead_members (
      OR (birth_precision='MONTH' AND birth_year IS NOT NULL AND birth_month IS NOT NULL AND birth_day IS NULL)
      OR (birth_precision='FULL' AND birth_year IS NOT NULL AND birth_month IS NOT NULL AND birth_day IS NOT NULL)),
   CHECK((reported_age IS NULL AND age_observed_at IS NULL) OR (reported_age IS NOT NULL AND age_observed_at IS NOT NULL)),
+  CHECK(reported_age IS NULL OR birth_precision='UNKNOWN'),
+  CHECK(reported_age IS NULL OR typeof(reported_age)='integer'),
+  CHECK(birth_precision<>'FULL' OR date(printf('%04d-%02d-%02d',birth_year,birth_month,birth_day),'+0 days')=printf('%04d-%02d-%02d',birth_year,birth_month,birth_day)),
   CHECK((status='ACTIVE' AND retired_at IS NULL) OR (status='RETIRED' AND retired_at IS NOT NULL))
 );
 CREATE INDEX idx_acquisition_lead_members_lead ON acquisition_lead_members(lead_id,status,created_at);
@@ -60,7 +63,8 @@ CREATE TABLE acquisition_lead_relationship_intents (
  CHECK(from_member_id<>to_member_id),
  CHECK((status='CONFIRMED' AND confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL AND retired_at IS NULL)
  OR (status='DECLARED' AND confirmed_at IS NULL AND confirmed_by IS NULL AND retired_at IS NULL)
- OR (status='RETIRED' AND retired_at IS NOT NULL))
+ OR (status='RETIRED' AND retired_at IS NOT NULL)),
+ CHECK((confirmed_at IS NULL AND confirmed_by IS NULL) OR (confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL))
 );
 CREATE INDEX idx_acquisition_lead_relationships_lead ON acquisition_lead_relationship_intents(lead_id,status);
 CREATE TRIGGER acquisition_lead_relationships_no_delete BEFORE DELETE ON acquisition_lead_relationship_intents BEGIN SELECT RAISE(ABORT,'ACQUISITION_LEAD_RELATION_DELETE_FORBIDDEN'); END;
@@ -92,3 +96,9 @@ CREATE TABLE acquisition_lead_create_receipts (
 );
 CREATE TRIGGER acquisition_lead_create_receipts_no_update BEFORE UPDATE ON acquisition_lead_create_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_CREATE_RECEIPT_IMMUTABLE'); END;
 CREATE TRIGGER acquisition_lead_create_receipts_no_delete BEFORE DELETE ON acquisition_lead_create_receipts BEGIN SELECT RAISE(ABORT,'ACQUISITION_CREATE_RECEIPT_IMMUTABLE'); END;
+
+CREATE TRIGGER acquisition_member_enum_insert BEFORE INSERT ON acquisition_lead_members WHEN EXISTS(SELECT 1 FROM json_each(NEW.intended_roles_json) WHERE type<>'text' OR value NOT IN ('PARENT','STUDENT','GUEST')) OR (SELECT count(DISTINCT value) FROM json_each(NEW.intended_roles_json))<>json_array_length(NEW.intended_roles_json) OR EXISTS(SELECT 1 FROM json_each(NEW.interest_kinds_json) WHERE type<>'text' OR value NOT IN ('AFTERSCHOOL_ART','AFTERSCHOOL_PIANO','MYTIME_ACRYLIC','MYTIME_PIANO')) OR (SELECT count(DISTINCT value) FROM json_each(NEW.interest_kinds_json))<>json_array_length(NEW.interest_kinds_json) BEGIN SELECT RAISE(ABORT,'ACQUISITION_MEMBER_ENUM_INVALID'); END;
+
+CREATE TRIGGER acquisition_member_enum_update BEFORE UPDATE OF intended_roles_json,interest_kinds_json ON acquisition_lead_members WHEN EXISTS(SELECT 1 FROM json_each(NEW.intended_roles_json) WHERE type<>'text' OR value NOT IN ('PARENT','STUDENT','GUEST')) OR (SELECT count(DISTINCT value) FROM json_each(NEW.intended_roles_json))<>json_array_length(NEW.intended_roles_json) OR EXISTS(SELECT 1 FROM json_each(NEW.interest_kinds_json) WHERE type<>'text' OR value NOT IN ('AFTERSCHOOL_ART','AFTERSCHOOL_PIANO','MYTIME_ACRYLIC','MYTIME_PIANO')) OR (SELECT count(DISTINCT value) FROM json_each(NEW.interest_kinds_json))<>json_array_length(NEW.interest_kinds_json) BEGIN SELECT RAISE(ABORT,'ACQUISITION_MEMBER_ENUM_INVALID'); END;
+
+CREATE TRIGGER acquisition_member_retire_guard BEFORE UPDATE OF status ON acquisition_lead_members WHEN NEW.status='RETIRED' AND (EXISTS(SELECT 1 FROM acquisition_leads l WHERE l.id=OLD.lead_id AND l.primary_contact_member_id=OLD.id) OR EXISTS(SELECT 1 FROM acquisition_lead_relationship_intents r WHERE r.lead_id=OLD.lead_id AND r.status<>'RETIRED' AND (r.from_member_id=OLD.id OR r.to_member_id=OLD.id))) BEGIN SELECT RAISE(ABORT,'ACQUISITION_MEMBER_REFERENCED'); END;
