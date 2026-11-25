@@ -1,4 +1,5 @@
 import type { RequestContext } from "../../../app/request-context";
+import { commandReplayEvidence } from "../../../transport/command-replay-evidence";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import type { AuditEvent } from "../../../platform/audit/audit-event";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
@@ -371,6 +372,80 @@ export class AccessService {
     return id;
   }
 
+  private async authorizeNativeHoRoleLifecycle(context: RequestContext, principal: AccessPrincipal, action: "access.role.create" | "access.role.archive"): Promise<void> {
+    if (context.environment !== "staging" || principal.externalProvider === "support" ||
+        context.actor?.actorType !== "user" || context.actor.support ||
+        context.actor.actorId !== principal.userId || context.actor.subject !== principal.externalSubject) {
+      throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Authenticated Staging HO Founder required", category: "forbidden", httpStatus: 403 });
+    }
+    await this.authorizeFounderHo(principal);
+    await this.authorize(principal, action, {});
+  }
+
+  /** PAP-2373: native HO identity-only creation. No transport admission here. */
+  async createNativeHoCustomRole(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    input: unknown,
+    idempotencyKey: string,
+  ): Promise<CanonicalId<"access_role">> {
+    const authorize = () => this.authorizeNativeHoRoleLifecycle(context, principal, "access.role.create");
+    await authorize();
+    if (!input || typeof input !== "object" || Array.isArray(input)) invalid("Exact role identity payload required");
+    const body = input as Record<string, unknown>;
+    const fields = ["roleKey", "displayName", "description", "permissionKeys"];
+    if (Object.keys(body).length !== fields.length || !fields.every(key => Object.hasOwn(body, key)) ||
+        typeof body.roleKey !== "string" || !/^[a-z][a-z0-9_-]{2,79}$/.test(body.roleKey) ||
+        typeof body.displayName !== "string" ||
+        !(body.description === null || typeof body.description === "string") ||
+        !Array.isArray(body.permissionKeys) || body.permissionKeys.length !== 0) invalid("Exact empty-role identity payload required");
+    if (body.roleKey === "founder") protectedFounder();
+    const roleKey = body.roleKey;
+    const displayName = requiredLabel(body.displayName, 120, "Role display name");
+    if (typeof body.description === "string" && body.description.trim().length > 500) invalid("Role description is invalid");
+    const description = optionalText(body.description, 500);
+    if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)) invalid("Valid Idempotency-Key required");
+
+    const scope = "access.ho-role.create";
+    const evidence = await commandReplayEvidence({
+      method: "POST", path: "ho/system/roles/create", idempotencyKey: principal.userId + ":" + idempotencyKey,
+      body: { actorUserId: principal.userId, roleKey, displayName, description, permissionKeys: [] },
+    });
+    const findReceipt = () => this.db.prepare("SELECT subject_id, request_fingerprint, result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
+      .bind(scope, evidence.idempotencyKeyHash).first<{subject_id: string; request_fingerprint: string; result_json: string}>();
+    const replay = async (receipt: NonNullable<Awaited<ReturnType<typeof findReceipt>>>) => {
+      await authorize();
+      if (receipt.request_fingerprint !== evidence.requestFingerprint) conflict("Idempotency key was used for a different role identity");
+      let parsed: unknown;
+      try { parsed = JSON.parse(receipt.result_json); } catch { conflict("Role receipt integrity mismatch"); }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+          Object.keys(parsed).length !== 1 || !("id" in parsed) || parsed.id !== receipt.subject_id) conflict("Role receipt integrity mismatch");
+      try { return parseCanonicalId<"access_role">(receipt.subject_id); } catch { return conflict("Role receipt integrity mismatch"); }
+    };
+    const prior = await findReceipt();
+    if (prior) return replay(prior);
+
+    const id = createCanonicalId<"access_role">();
+    const at = new Date().toISOString();
+    const statements = [
+      this.db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,description,created_at,updated_at,archived_at) VALUES(?,?,?,'custom','active',?,?,?,NULL)")
+        .bind(id, roleKey, displayName, description, at, at),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_ROLE_CREATED", "access_role", id,
+        { roleKey, displayName, permissionKeys: [] }, { type: "user", id: principal.userId }, at)),
+      this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)")
+        .bind(createCanonicalId(), scope, evidence.idempotencyKeyHash, evidence.requestFingerprint, id, JSON.stringify({id}), at),
+    ];
+    try {
+      await new D1AtomicWriter(this.db).commit(statements);
+    } catch (cause) {
+      const raced = await findReceipt();
+      if (raced) return replay(raced);
+      if (/unique constraint/i.test(String(cause))) conflict("Role identity already exists");
+      throw cause;
+    }
+    return id;
+  }
+
   async duplicateRole(
     context: RequestContext,
     principal: AccessPrincipal,
@@ -473,6 +548,13 @@ export class AccessService {
    * Not exposed by the legacy route; callers still require canonical authorization. */
   async archiveUnassignedRole(context: RequestContext, principal: AccessPrincipal, roleId: CanonicalId<"access_role">, expectedUpdatedAt: string): Promise<void> {
     await this.authorize(principal, "access.role.archive", {});
+    await this.archiveUnassignedRoleTransaction(context, principal, roleId, expectedUpdatedAt);
+  }
+
+  private async archiveUnassignedRoleTransaction(
+    context: RequestContext, principal: AccessPrincipal, roleId: CanonicalId<"access_role">, expectedUpdatedAt: string,
+    receipt?: {scope:string;keyHash:string;fingerprint:string},
+  ): Promise<void> {
     const expected = canonicalInstant(expectedUpdatedAt, "expectedUpdatedAt");
     const role = await this.repository.getRole(roleId);
     if (!role) notFound("Role not found");
@@ -486,10 +568,58 @@ export class AccessService {
           AND NOT EXISTS (SELECT 1 FROM access_role_assignments WHERE role_id = ? AND status = 'active')`).bind(at, at, roleId, expected, roleId),
       prepareConditionalAudit(this.db, event, "changes() = 1 AND EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND status = 'archived' AND archived_at = ?)", [roleId, at]),
     ];
+    if (receipt) {
+      // Only the unique audit row from this successful CAS admits its receipt.
+      statements.push(this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM audit_events WHERE id=?)")
+        .bind(createCanonicalId(), receipt.scope, receipt.keyHash, receipt.fingerprint, roleId, JSON.stringify({id:roleId}), at, event.id));
+    }
     const results = await new D1AtomicWriter(this.db).commit(statements);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Role changed or still has an active assignment");
+    if (receipt && (Number(results[1]?.meta.changes ?? 0) !== 1 || Number(results[2]?.meta.changes ?? 0) !== 1)) {
+      conflict("Archive receipt integrity mismatch");
+    }
   }
 
+
+  /** PAP-2373: native HO archive with a receipt atomic to the existing restrictive CAS. */
+  async archiveNativeHoCustomRole(context: RequestContext, principal: AccessPrincipal, id: string, input: unknown, idempotencyKey: string): Promise<CanonicalId<"access_role">> {
+    const authorize = () => this.authorizeNativeHoRoleLifecycle(context, principal, "access.role.archive");
+    await authorize();
+    let roleId: CanonicalId<"access_role">;
+    try { roleId = parseCanonicalId<"access_role">(id); } catch { return invalid("Canonical Role ID required"); }
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length !== 1 ||
+        !("expectedUpdatedAt" in input) || typeof input.expectedUpdatedAt !== "string") invalid("Exact archive version payload required");
+    const expectedUpdatedAt = canonicalInstant(input.expectedUpdatedAt, "expectedUpdatedAt");
+    if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(idempotencyKey)) invalid("Valid Idempotency-Key required");
+    const scope = "access.ho-role.archive";
+    const evidence = await commandReplayEvidence({
+      method: "POST", path: "ho/system/roles/" + roleId + "/archive", idempotencyKey: principal.userId + ":" + idempotencyKey,
+      body: { actorUserId: principal.userId, roleId, expectedUpdatedAt },
+    });
+    const findReceipt = () => this.db.prepare("SELECT subject_id, request_fingerprint, result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?")
+      .bind(scope, evidence.idempotencyKeyHash).first<{subject_id:string;request_fingerprint:string;result_json:string}>();
+    const replay = async (row: NonNullable<Awaited<ReturnType<typeof findReceipt>>>) => {
+      await authorize();
+      if (row.request_fingerprint !== evidence.requestFingerprint || row.subject_id !== roleId) conflict("Idempotency key was used for a different archive");
+      let parsed: unknown;
+      try { parsed = JSON.parse(row.result_json); } catch { conflict("Archive receipt integrity mismatch"); }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || Object.keys(parsed).length !== 1 ||
+          !("id" in parsed) || parsed.id !== roleId) conflict("Archive receipt integrity mismatch");
+      return roleId;
+    };
+    const prior = await findReceipt();
+    if (prior) return replay(prior);
+    try {
+      await this.archiveUnassignedRoleTransaction(context, principal, roleId, expectedUpdatedAt, {
+        scope, keyHash: evidence.idempotencyKeyHash, fingerprint: evidence.requestFingerprint,
+      });
+    } catch (cause) {
+      const raced = await findReceipt();
+      if (raced) return replay(raced);
+      throw cause;
+    }
+    return roleId;
+  }
 
   async assignRole(
     context: RequestContext,
