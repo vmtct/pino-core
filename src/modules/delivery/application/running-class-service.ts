@@ -11,6 +11,8 @@ import {conditionalDeliveryAudit,deliveryAudit,deliveryNotFound,deliveryStale} f
 interface ClassRow{id:string;center_id:string;path_program_id:string;learning_space_id:string;operational_name:string;weekday_iso:number;window_starts_local:string;window_ends_local:string;delivery_topology:DeliveryTopology;default_participation_minutes:number|null;optimal_concurrent_capacity:number;hard_concurrent_capacity:number|null;status:DeliveryStatus;version:number}
 export interface RunningClassInput{centerId:CanonicalId<"center">;pathProgramId:CanonicalId<"path_program">;learningSpaceId:LearningSpaceId;operationalName:string;weekdayIso:number;windowStartsLocal:string;windowEndsLocal:string;deliveryTopology:DeliveryTopology;defaultParticipationMinutes?:number|null;optimalConcurrentCapacity:number;hardConcurrentCapacity?:number|null;status?:DeliveryStatus}
 
+const INLINE_FIELDS=["operationalName","weekdayIso","windowStartsLocal","windowEndsLocal","optimalConcurrentCapacity","hardConcurrentCapacity","defaultParticipationMinutes","status","pathProgramId","learningSpaceId"] as const;
+export type RunningClassInlineUpdate=Partial<Pick<RunningClass,typeof INLINE_FIELDS[number]>>&{expectedVersion:number};
 const CREATE_SCOPE="delivery.running_class.create";
 export interface RunningClassCreateReplay{idempotencyKeyHash:string;requestFingerprint:string}
 function createActor(context:RequestContext,replay:RunningClassCreateReplay,input:RunningClassInput):string{
@@ -65,7 +67,43 @@ export class RunningClassService{
     return stored.result;
   }
   async get(id:RunningClassId):Promise<RunningClass|null>{const row=await this.db.prepare(`SELECT * FROM running_classes WHERE id=?`).bind(id).first<ClassRow>();return row?map(row):null;}
-  async update(context:RequestContext,id:RunningClassId,input:RunningClassInput&{expectedVersion:number}):Promise<RunningClass>{const current=await this.get(id);if(!current)deliveryNotFound("Running Class");if(current.version!==input.expectedVersion)deliveryStale("Running Class");const value=normalize(input),at=this.clock().toISOString(),event=deliveryAudit(context,"delivery.running_class_updated","running_class",id,{beforeVersion:current.version,topology:value.deliveryTopology,status:value.status},at);let changed=0;try{const results=await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE running_classes SET center_id=?,path_program_id=?,learning_space_id=?,operational_name=?,weekday_iso=?,window_starts_local=?,window_ends_local=?,delivery_topology=?,default_participation_minutes=?,optimal_concurrent_capacity=?,hard_concurrent_capacity=?,status=?,version=version+1,updated_at=? WHERE id=? AND version=? AND (?<>'ACTIVE' OR EXISTS(SELECT 1 FROM learning_spaces WHERE id=? AND status='ACTIVE'))`).bind(value.centerId,value.pathProgramId,value.learningSpaceId,value.operationalName,value.weekdayIso,value.windowStartsLocal,value.windowEndsLocal,value.deliveryTopology,value.defaultParticipationMinutes,value.optimalConcurrentCapacity,value.hardConcurrentCapacity,value.status,at,id,input.expectedVersion,value.status,value.learningSpaceId),conditionalDeliveryAudit(this.db,event,`changes()=1`,[])]);changed=Number(results[0]?.meta.changes??0);}catch(error){mapDeliveryConfigurationError(error);}if(changed!==1)deliveryStale("Running Class");const updated=await this.get(id);if(!updated||updated.version!==input.expectedVersion+1||updated.status!==value.status)deliveryStale("Running Class");return updated;}
+  async updateInline(context:RequestContext,id:RunningClassId,input:RunningClassInlineUpdate):Promise<RunningClass>{
+    const keys=Object.keys(input);
+    if(!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1||keys.length<2||keys.some(key=>key!=="expectedVersion"&&!INLINE_FIELDS.some(field=>field===key)))invalid();
+    if(context.actor?.actorType!=="user"||context.actor.support||!context.actor.subject)invalid();
+    const current=await this.get(id);
+    if(!current)deliveryNotFound("Running Class");
+    if(current.version!==input.expectedVersion)deliveryStale("Running Class");
+    const merged={...current,...input,centerId:current.centerId,deliveryTopology:current.deliveryTopology};
+    const value=normalize(merged);
+    if(!["ACTIVE","INACTIVE","ARCHIVED"].includes(value.status))invalid();
+    if(INLINE_FIELDS.every(field=>value[field]===current[field]))invalid();
+    return this.update(context,id,merged,true);
+  }
+
+  async update(context:RequestContext,id:RunningClassId,input:RunningClassInput&{expectedVersion:number},inline=false):Promise<RunningClass>{
+    const current=await this.get(id);
+    if(!current)deliveryNotFound("Running Class");
+    if(current.version!==input.expectedVersion)deliveryStale("Running Class");
+    const value=normalize(input),at=this.clock().toISOString();
+    if(inline&&(current.centerId!==value.centerId||current.deliveryTopology!==value.deliveryTopology||current.status==="ARCHIVED"))deliveryStale("Running Class");
+    const event=deliveryAudit(context,"delivery.running_class_updated","running_class",id,inline?{beforeVersion:current.version,afterVersion:current.version+1,before:Object.fromEntries(INLINE_FIELDS.map(field=>[field,current[field]])),after:Object.fromEntries(INLINE_FIELDS.map(field=>[field,value[field]])),effectiveAt:at,scope:"RECURRING_INTENT_ONLY"}:{beforeVersion:current.version,topology:value.deliveryTopology,status:value.status},at);
+    const guard=inline?"EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active') AND EXISTS(SELECT 1 FROM path_programs WHERE id=? AND status='ACTIVE') AND EXISTS(SELECT 1 FROM learning_spaces WHERE id=? AND center_id=? AND status='ACTIVE')":"(?<>'ACTIVE' OR EXISTS(SELECT 1 FROM learning_spaces WHERE id=? AND status='ACTIVE'))";
+    const bindings=inline?[value.centerId,value.pathProgramId,value.learningSpaceId,value.centerId]:[value.status,value.learningSpaceId];
+    let changed=0;
+    try{
+      const results=await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`UPDATE running_classes SET center_id=?,path_program_id=?,learning_space_id=?,operational_name=?,weekday_iso=?,window_starts_local=?,window_ends_local=?,delivery_topology=?,default_participation_minutes=?,optimal_concurrent_capacity=?,hard_concurrent_capacity=?,status=?,version=version+1,updated_at=? WHERE id=? AND version=? AND ${guard}`).bind(value.centerId,value.pathProgramId,value.learningSpaceId,value.operationalName,value.weekdayIso,value.windowStartsLocal,value.windowEndsLocal,value.deliveryTopology,value.defaultParticipationMinutes,value.optimalConcurrentCapacity,value.hardConcurrentCapacity,value.status,at,id,input.expectedVersion,...bindings),
+        conditionalDeliveryAudit(this.db,event,"changes()=1",[]),
+      ]);
+      changed=Number(results[0]?.meta.changes??0);
+    }catch(error){mapDeliveryConfigurationError(error);}
+    if(changed!==1)deliveryStale("Running Class");
+    if(inline)return{id,...value,version:current.version+1};
+    const updated=await this.get(id);
+    if(!updated||updated.version!==input.expectedVersion+1||updated.status!==value.status)deliveryStale("Running Class");
+    return updated;
+  }
 
   async transitionStatus(context:RequestContext,id:RunningClassId,input:{status:Exclude<DeliveryStatus,"ACTIVE">;expectedVersion:number}):Promise<RunningClass>{
     const current=await this.get(id);if(!current)deliveryNotFound("Running Class");if(current.version!==input.expectedVersion)deliveryStale("Running Class");

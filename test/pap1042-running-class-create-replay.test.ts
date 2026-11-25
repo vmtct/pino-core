@@ -58,3 +58,48 @@ describe("PAP-1042 Running Class replay contract (local D1)",()=>{
   await expect(classes.create(next.ctx,next.input,attempt())).rejects.toMatchObject({httpStatus:409});
  });
 });
+
+ describe("PAP-2225 scoped inline CAS",()=>{
+ it("updates ten approved fields with version and actor-bound before/after audit, without changing immutable identity",async()=>{
+  const {ctx,input}=await fixture(),created=await classes.create(ctx,input,attempt());
+  const nextPath=await paths.create(ctx,{code:"rc-"+createCanonicalId(),displayName:"New Path"});
+  const nextSpace=await spaces.create(ctx,{centerId:input.centerId,code:"rc-"+createCanonicalId(),displayName:"New Room",optimalConcurrentCapacity:12});
+  const patch={expectedVersion:1,operationalName:"New Name",status:"ACTIVE" as const,pathProgramId:nextPath.id,learningSpaceId:nextSpace.id,weekdayIso:4,windowStartsLocal:"17:30",windowEndsLocal:"20:00",optimalConcurrentCapacity:9,hardConcurrentCapacity:12,defaultParticipationMinutes:150};
+  const updated=await classes.updateInline(ctx,created.id,patch);
+  const {expectedVersion,...values}=patch;void expectedVersion;
+  expect(updated).toMatchObject({...values,centerId:input.centerId,deliveryTopology:"FIXED_COHORT",version:2});
+  expect(await classes.get(created.id)).toEqual(updated);
+  const row=await db.prepare("SELECT actor_id,payload_json FROM audit_events WHERE subject_id=? AND action='delivery.running_class_updated'").bind(created.id).first<{actor_id:string;payload_json:string}>();
+  expect(row?.actor_id).toBe(ctx.actor?.actorType==="user"?ctx.actor.actorId:null);
+  expect(JSON.parse(row?.payload_json??"{}")).toMatchObject({beforeVersion:1,afterVersion:2,before:{operationalName:"RC QA",status:"INACTIVE"},after:values,scope:"RECURRING_INTENT_ONLY"});
+  expect(await count("SELECT count(*) count FROM sessions WHERE running_class_id=?",created.id)).toBe(0);
+  expect(await count("SELECT count(*) count FROM enrollments WHERE running_class_id=?",created.id)).toBe(0);
+ });
+ it("only one CAS update wins and invalid or immutable fields cannot mutate",async()=>{
+  const {ctx,input}=await fixture(),created=await classes.create(ctx,input,attempt());
+  const attempts=await Promise.allSettled([classes.updateInline(ctx,created.id,{expectedVersion:1,operationalName:"A"}),classes.updateInline(ctx,created.id,{expectedVersion:1,operationalName:"B"})]);
+  expect(attempts.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+  expect(attempts.filter(x=>x.status==="rejected")).toHaveLength(1);
+  const current=await classes.get(created.id);
+  expect(current?.version).toBe(2);
+  const extra={expectedVersion:2,centerId:await center(),operationalName:"Forged"};
+  await expect(classes.updateInline(ctx,created.id,extra)).rejects.toMatchObject({httpStatus:400});
+  await expect(classes.updateInline(ctx,created.id,{expectedVersion:2,optimalConcurrentCapacity:0})).rejects.toMatchObject({httpStatus:400});
+  await expect(classes.updateInline(ctx,created.id,{expectedVersion:2})).rejects.toMatchObject({httpStatus:400});
+  await expect(classes.updateInline(ctx,created.id,{expectedVersion:1,operationalName:"Stale"})).rejects.toMatchObject({httpStatus:409});
+  expect(await classes.get(created.id)).toEqual(current);
+  expect(await count("SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='delivery.running_class_updated'",created.id)).toBe(1);
+ });
+ it("rejects cross-Center/inactive Path and archived reactivation",async()=>{
+  const {ctx,input}=await fixture(),created=await classes.create(ctx,input,attempt());
+  const otherSpace=await spaces.create(ctx,{centerId:await center(),code:"rc-"+createCanonicalId(),displayName:"Foreign Room",optimalConcurrentCapacity:10});
+  await expect(classes.updateInline(ctx,created.id,{expectedVersion:1,learningSpaceId:otherSpace.id})).rejects.toMatchObject({httpStatus:409});
+  const otherPath=await paths.create(ctx,{code:"rc-"+createCanonicalId(),displayName:"Retired Path"});
+  await paths.update(ctx,otherPath.id,{code:otherPath.code,displayName:otherPath.displayName,status:"INACTIVE",expectedVersion:1});
+  await expect(classes.updateInline(ctx,created.id,{expectedVersion:1,pathProgramId:otherPath.id})).rejects.toMatchObject({httpStatus:409});
+  const archived=await classes.updateInline(ctx,created.id,{expectedVersion:1,status:"ARCHIVED"});
+  expect(archived).toMatchObject({status:"ARCHIVED",version:2});
+  await expect(classes.updateInline(ctx,created.id,{expectedVersion:2,status:"ACTIVE"})).rejects.toMatchObject({httpStatus:409});
+  expect(await classes.get(created.id)).toEqual(archived);
+ });
+});
