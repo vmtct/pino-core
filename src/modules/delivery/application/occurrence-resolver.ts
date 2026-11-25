@@ -16,7 +16,7 @@ export interface ResolveOccurrenceInput{runningClassId:RunningClassId;localDate:
 export class OccurrenceResolver{
   constructor(private readonly db:D1Database){}
   async resolve(input:ResolveOccurrenceInput):Promise<ProjectedOccurrence>{
-    const localDate=canonicalLocalDate(input.localDate),asOf=canonicalInstant(input.asOfEffectiveInstant),resolverVersion=input.requestedResolverVersion??OCCURRENCE_RESOLVER_VERSION;
+    const localDate=canonicalLocalDate(input.localDate),asOf=canonicalInstant(input.asOfEffectiveInstant),resolverVersion=input.requestedResolverVersion??REVISION_OCCURRENCE_RESOLVER_VERSION;
     if(resolverVersion!==OCCURRENCE_RESOLVER_VERSION&&resolverVersion!==REVISION_OCCURRENCE_RESOLVER_VERSION)throw new DomainError({code:ErrorCode.InvalidInput,message:"Occurrence resolver version is unsupported",category:"validation",httpStatus:400});
     let row:ClassContextRow|null,revisionProvenance:{runningClassEffectiveAt?:string;dependencyContext?:"CURRENT_SPACE_BLOCK_CYCLE"}={};
     if(resolverVersion===REVISION_OCCURRENCE_RESOLVER_VERSION){

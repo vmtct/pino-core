@@ -10,7 +10,7 @@ import {RunningClassService,type RunningClassInput} from "../src/modules/deliver
 import {SessionService} from "../src/modules/delivery/application/session-service";
 import {RunningClassRevisionReader} from "../src/modules/delivery/application/running-class-revision-reader";
 import {OccurrenceResolver} from "../src/modules/delivery/application/occurrence-resolver";
-import {REVISION_OCCURRENCE_RESOLVER_VERSION} from "../src/modules/delivery/domain/occurrence";
+import {OCCURRENCE_RESOLVER_VERSION,REVISION_OCCURRENCE_RESOLVER_VERSION} from "../src/modules/delivery/domain/occurrence";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 
 it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create replay",async()=>{
@@ -28,7 +28,7 @@ it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create 
  const classes=new RunningClassService(db),sessions=new SessionService(db);
  const input:RunningClassInput={centerId,pathProgramId:path.id,learningSpaceId:space.id,operationalName:"Original",weekdayIso:3,windowStartsLocal:"18:00",windowEndsLocal:"19:30",deliveryTopology:"FIXED_COHORT",optimalConcurrentCapacity:8,status:"ACTIVE"};
  const original=await classes.create(ctx,input);
- const made=await sessions.materializeRecurring(ctx,{runningClassId:original.id,localDate:"2026-09-02",asOfEffectiveInstant:new Date(Date.now()+1000).toISOString(),createdByUserId:userId,idempotencyKeyHash:"d".repeat(64),requestFingerprint:"e".repeat(64)});
+ const made=await sessions.materializeRecurring(ctx,{runningClassId:original.id,localDate:"2026-09-02",requestedResolverVersion:OCCURRENCE_RESOLVER_VERSION,asOfEffectiveInstant:new Date(Date.now()+1000).toISOString(),createdByUserId:userId,idempotencyKeyHash:"d".repeat(64),requestFingerprint:"e".repeat(64)});
  expect(made.outcome).toBe("MATERIALIZED");
  if(!made.session)throw Error("missing Session");
  const snapshot=await db.prepare("SELECT * FROM sessions WHERE id=?").bind(made.session.id).first();
@@ -68,7 +68,8 @@ it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create 
  expect(oldOccurrence).toMatchObject({status:"PROJECTED",runningClassVersion:1,runningClassCapacity:{optimal:8},provenance:{runningClassEffectiveAt:effective,dependencyContext:"CURRENT_SPACE_BLOCK_CYCLE"}});
  expect(newOccurrence).toMatchObject({status:"PROJECTED",runningClassVersion:2,runningClassCapacity:{optimal:9},provenance:{runningClassEffectiveAt:currentSelection.effectiveAt,dependencyContext:"CURRENT_SPACE_BLOCK_CYCLE"}});
  await expect(resolver.resolve({...request,asOfEffectiveInstant:"2000-01-01T00:00:00.000Z"})).rejects.toMatchObject({httpStatus:409});
- const legacy=await resolver.resolve({runningClassId:original.id,localDate:request.localDate,asOfEffectiveInstant:effective});
+ const legacy=await resolver.resolve({runningClassId:original.id,localDate:request.localDate,asOfEffectiveInstant:effective,requestedResolverVersion:OCCURRENCE_RESOLVER_VERSION});
+ expect(await resolver.resolve({runningClassId:original.id,localDate:request.localDate,asOfEffectiveInstant:effective})).toEqual(oldOccurrence);
  expect(legacy).toMatchObject({runningClassVersion:2,runningClassCapacity:{optimal:9}});
  await expect(classes.updateInline(ctx,original.id,{expectedVersion:1,operationalName:"Stale"})).rejects.toMatchObject({httpStatus:409});
  const rows=await db.prepare("SELECT version,origin,operational_name,optimal_concurrent_capacity FROM running_class_revisions WHERE running_class_id=? ORDER BY version").bind(original.id).all();
