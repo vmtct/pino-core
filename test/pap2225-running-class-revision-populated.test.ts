@@ -2,7 +2,7 @@
 import {applyD1Migrations,env} from "cloudflare:test";
 import type {D1Migration} from "@cloudflare/vitest-pool-workers";
 import {expect,it} from "vitest";
-import draft from "../docs/features/approved/running-class-revision-migration-draft.sql?raw";
+import draft from "../migrations/0208_running_class_revisions.sql?raw";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {LearningSpaceService} from "../src/modules/delivery/application/learning-space-service";
@@ -17,7 +17,7 @@ import {createCanonicalId} from "../src/platform/ids/canonical-id";
 it("PAP-2225 populated D1 rehearsal preserves Session, canonical CAS and create replay",async()=>{
  const e=env as typeof env & {TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
  const db=e.MIGRATION_REHEARSAL_DB;
- await applyD1Migrations(db,e.TEST_MIGRATIONS);
+ await applyD1Migrations(db,e.TEST_MIGRATIONS.filter(m=>m.name<"0208_"));
  const userId=createCanonicalId<"access_user">(),centerId=createCanonicalId<"center">(),at=new Date().toISOString();
  await db.batch([
   db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at),

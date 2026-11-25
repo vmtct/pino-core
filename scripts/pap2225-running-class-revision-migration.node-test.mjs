@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
 import assert from "node:assert/strict";
-const draft=readFileSync(new URL("../docs/features/approved/running-class-revision-migration-draft.sql",import.meta.url),"utf8");
+const draft=readFileSync(new URL("../migrations/0208_running_class_revisions.sql",import.meta.url),"utf8");
 const source=readFileSync(new URL("../migrations/0018_catalog_learning_space_running_class_foundation.sql",import.meta.url),"utf8");
 const table=source.slice(source.indexOf("CREATE TABLE running_classes ("),source.indexOf("CREATE INDEX idx_running_classes_center_weekday"));
 const id="01900000-0000-7000-8000-000000000001",id2="01900000-0000-7000-8000-000000000002";
