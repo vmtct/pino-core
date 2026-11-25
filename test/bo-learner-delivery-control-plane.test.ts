@@ -582,6 +582,21 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     expect((await executeBoAccessAsPrincipal({...env,APP_ENV:"production"},req,operator.identity)).status).toBe(404);
   });
 
+  it("PAP-1042 denies original create replay after the class moves outside the current Path grant",async()=>{
+    const center=await seedCenter("rc-replay-scope"),path=await seedPath("rc-replay-origin"),target=await seedPath("rc-replay-target"),space=await seedSpace(center,"rc-replay-space");
+    const creator=await user("rc-replay-path",["team.bo.access","delivery.schedule.manage"],"PATH",path);
+    const operator=await user("rc-replay-center",["team.bo.access","delivery.schedule.manage"],"CENTER",center);
+    const req:BoAccessRequest={method:"POST",path:"delivery/running-classes/create-inactive",body:{centerId:center,pathProgramId:path,learningSpaceId:space,operationalName:"Replay scope",weekdayIso:3,windowStartsLocal:"18:00",windowEndsLocal:"19:30",deliveryTopology:"FIXED_COHORT",optimalConcurrentCapacity:5,status:"INACTIVE"},idempotencyKey:"rc-replay-scope-"+createCanonicalId()};
+    const first=await call(creator,req);expect(first.status).toBe(201);
+    const record=data<{id:string;version:number}>(first);
+    const replay=await call(creator,req);expect(replay.status).toBe(201);expect(data(replay)).toEqual(data(first));
+    expect((await call(operator,{method:"PATCH",path:"delivery/running-classes/"+record.id+"/inline",body:{expectedVersion:1,pathProgramId:target}})).status).toBe(200);
+    expect((await call(creator,req)).status).toBe(403);
+    expect((await db.prepare("SELECT path_program_id,version FROM running_classes WHERE id=?").bind(record.id).first())).toEqual({path_program_id:target,version:2});
+    expect((await db.prepare("SELECT count(*) count FROM running_classes WHERE center_id=?").bind(center).first<{count:number}>())?.count).toBe(1);
+    expect((await db.prepare("SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='delivery.running_class_created'").bind(record.id).first<{count:number}>())?.count).toBe(1);
+    expect((await db.prepare("SELECT count(*) count FROM command_receipts WHERE subject_id=? AND command_scope='delivery.running_class.create'").bind(record.id).first<{count:number}>())?.count).toBe(1);
+  });
   it("keeps F1B2B and F1C operations explicitly unavailable",async()=>{const operator=await user("deferred",["team.bo.access","bo.operations.view"]);for(const path of ["attendance","visits","first-attendance/promote","open-studio/settlement","open-studio/public-acquisition","member-content/library"])expect((await call(operator,{method:"POST",path})).status).toBe(503);});
 });
 

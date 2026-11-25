@@ -137,7 +137,10 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
       if(request.resource?.centerId!==undefined&&request.resource.centerId!==input.centerId)notFound("Running Class Center");
       if(request.resource?.pathId!==undefined&&request.resource.pathId!==input.pathProgramId)notFound("Running Class Path");
       if(request.resource?.runningClassId!==undefined)invalid("Create must not specify a Running Class");
-      return created(await classes.create(context,input,await replayEvidence(request,body)));
+      const result=await classes.create(context,input,await replayEvidence(request,body));
+      const current=await required(await classes.get(result.id),"Running Class");
+      await authorize(access,principal,"delivery.schedule.manage",classResource(current));
+      return created(result);
     }
     if(inlineClassMatch&&method==="PATCH"){
       const runningClassId=id<"running_class">(inlineClassMatch[1]!);
