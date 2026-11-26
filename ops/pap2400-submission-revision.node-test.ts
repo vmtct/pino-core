@@ -61,7 +61,7 @@ void test("PAP-2400 populated immutable revision migration preserves all four sn
  for(const [i,t] of snapshotTables.entries()){
   const now=db.prepare("SELECT * FROM "+t+" ORDER BY 1,"+(i===0?"2":i===2?"claim_id":"position")).all();
   assert.deepEqual(now.map(row=>({...row})),old[i]!.map(row=>({...row,submitted_version:v})));
-  assert.throws(()=>db.exec("DELETE FROM "+t),/IMMUTABLE/);
+  assert.throws(()=>db.exec("DELETE FROM "+t),i<2?/PINER_POST_SUBMISSION_IMMUTABLE/:/PINER_POST_DIARY_SUBMISSION_IMMUTABLE/);
  }
  assert.deepEqual(db.prepare("SELECT position,attachment_id FROM piner_post_submission_media WHERE post_id=? AND submitted_version=? ORDER BY position").all(x.post,v).map(r=>r.attachment_id),[a2,f.a]);
  assert.throws(()=>db.prepare("INSERT INTO piner_post_submission_media SELECT post_id,submitted_version+1,position,attachment_id,attachment_version,media_asset_id FROM piner_post_submission_media WHERE attachment_id=?").run(f.a),/SUBMISSION_MEDIA_INVALID/);
