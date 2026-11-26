@@ -260,3 +260,33 @@ describe('PAP-2394 Mission category — actual native service and Founder transp
   expect(await x.svc.update(x.ctx,id,{...input,code:'HIST-01',category:'Staff Training',expectedVersion:2,...x.key('d')})).toMatchObject({category:'Staff Training',version:3,plsValue:50});
  });
 });
+
+describe('PAP-2394 supplemental URL — native Founder transport',()=>{
+ it('validates optional URL, preserves omission, clears explicitly, and audits/replays the write',async()=>{
+  const x=hoSetup(),body={...x.mission,category:'Staff Training',plsValue:75};
+  for(const [i,supplementalUrl] of [123,{},'ftp://example.test/guide','https://user:pass@example.test','https://','https://example.test/a b','https://example.test/a'+String.fromCharCode(0)+'b','https://example.test/a'+String.fromCharCode(31)+'b','https://example.test/a'+String.fromCharCode(127)+'b','https://example.test/'+ 'x'.repeat(2048)].entries()){
+   expect((await x.call('POST','learning/missions',{...body,supplementalUrl},'bad-url-'+i)).status).toBe(400);
+  }
+  expect(x.s.prepare('SELECT COUNT(*) n FROM learning_missions').get()).toMatchObject({n:0});
+  const initial={...body,supplementalUrl:'  https://example.test/guide  '};
+  const created=await x.call('POST','learning/missions',initial,'url-create');
+  expect(created.status).toBe(201);
+  const data=(created.body as {data:{id:string}}).data;
+  expect(data).toMatchObject({supplementalUrl:'https://example.test/guide',category:'Staff Training',plsValue:75,version:1});
+  expect((await x.call('POST','learning/missions',initial,'url-create')).body).toEqual(created.body);
+  expect((await x.call('POST','learning/missions',{...initial,supplementalUrl:null},'url-create')).status).toBe(409);
+  const path='learning/missions/'+data.id;
+  expect((await x.call('GET',path)).body).toMatchObject({data:{supplementalUrl:'https://example.test/guide'}});
+  const preserved=await x.call('PUT',path,{...body,expectedVersion:1,name:'Updated'},'url-preserve');
+  expect(preserved.body).toMatchObject({data:{supplementalUrl:'https://example.test/guide',version:2}});
+  const cleared=await x.call('PUT',path,{...body,expectedVersion:2,supplementalUrl:null},'url-clear');
+  expect(cleared.body).toMatchObject({data:{supplementalUrl:null,version:3,category:'Staff Training',plsValue:75}});
+  expect((await x.call('PUT',path,{...body,expectedVersion:2,supplementalUrl:'https://example.test/stale'},'url-stale')).status).toBe(409);
+  const audit=x.s.prepare('SELECT payload_json FROM audit_events ORDER BY rowid').all();
+  expect(audit).toHaveLength(3);
+  expect(JSON.parse(String(audit[2]!.payload_json))).toMatchObject({before:{supplementalUrl:'https://example.test/guide'},after:{supplementalUrl:null}});
+  expect(x.s.prepare('SELECT COUNT(*) n FROM command_receipts').get()).toMatchObject({n:3});
+  const omitted=await x.call('POST','learning/missions',{...body,code:'URL-OMITTED'},'url-omitted');
+  expect(omitted.body).toMatchObject({data:{supplementalUrl:null}});
+ });
+});

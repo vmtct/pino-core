@@ -5,6 +5,7 @@ export type MissionStatus='ACTIVE'|'INACTIVE';
 export interface MissionDefinitionInput {
  code:string;name:string;level:number;status:MissionStatus;plsValue:number;
  category?:MissionCategory|null;
+ supplementalUrl?:string|null;
  description?:string|null;guideline?:string|null;paperSize?:MissionPaperSize|null;
  pathProgramId?:string|null;pathKeySnapshot?:string|null;
  prerequisiteMissionId?:string|null;prerequisiteCodeSnapshot?:string|null;

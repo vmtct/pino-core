@@ -43,14 +43,19 @@ test('populated upgrade preserves every historical field, identity and linked re
     db.exec('CREATE TABLE rehearsal_reference(id TEXT PRIMARY KEY, mission_id TEXT NOT NULL REFERENCES learning_missions(id)); INSERT INTO rehearsal_reference VALUES (\'existing-assignment\',\'historical\')');
     const before={...db.prepare('SELECT * FROM learning_missions').get()};
     db.exec(migration);
-    assert.deepEqual({...db.prepare('SELECT * FROM learning_missions').get()},{...before,category:null});
+    assert.deepEqual({...db.prepare('SELECT * FROM learning_missions').get()},{...before,category:null,supplemental_url:null});
     assert.equal(db.prepare('SELECT mission_id FROM rehearsal_reference').get().mission_id,'historical');
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
     assert.throws(()=>db.prepare('DELETE FROM learning_missions WHERE id=?').run('historical'),/MISSION_DELETE_NOT_ALLOWED/);
     db.prepare('UPDATE learning_missions SET category=? WHERE id=?').run('MyTime','historical');
-    assert.deepEqual({...db.prepare('SELECT * FROM learning_missions').get()},{...before,category:'MyTime'});
+    assert.deepEqual({...db.prepare('SELECT * FROM learning_missions').get()},{...before,category:'MyTime',supplemental_url:null});
     assert.throws(()=>db.prepare('UPDATE learning_missions SET category=NULL WHERE id=?').run('historical'),/MISSION_CATEGORY_CLEAR_NOT_ALLOWED/);
     assert.equal(db.prepare('SELECT category FROM learning_missions WHERE id=?').get('historical').category,'MyTime');
+    db.prepare('UPDATE learning_missions SET supplemental_url=? WHERE id=?').run('https://example.test/guide','historical');
+    assert.equal(db.prepare('SELECT supplemental_url FROM learning_missions WHERE id=?').get('historical').supplemental_url,'https://example.test/guide');
+    assert.throws(()=>db.prepare('UPDATE learning_missions SET supplemental_url=? WHERE id=?').run('ftp://example.test/guide','historical'),/CHECK constraint failed/);
+    db.prepare('UPDATE learning_missions SET supplemental_url=NULL WHERE id=?').run('historical');
+    assert.equal(db.prepare('SELECT supplemental_url FROM learning_missions WHERE id=?').get('historical').supplemental_url,null);
   } finally {db.close()}
 });
 test('fresh schema permits all exact categories, preserves legacy null, rejects invalid values and supports filtered read',()=>{
