@@ -264,6 +264,12 @@ void test("PAP-2400 actual atomic command, ordered pins, replay and deny boundar
  assert.equal(currentBo.status,"PENDING_APPROVAL");assert.equal(currentBo.version,7);assert.deepEqual(currentBo.submittedAttachmentIds,[sa]);
  const currentDiary=await diaryReader.read(context,principal,{centerId:x.center,postId:second});
  assert.equal(currentDiary.status,"PENDING_APPROVAL");assert.equal(currentDiary.version,7);assert.deepEqual(currentDiary.submittedAttachmentIds,[sa]);
+ const {BoEditorialProjectionService}=await import("../src/modules/piner-post/application/bo-editorial-projection-service");
+ const projection=new BoEditorialProjectionService(d1,bo);
+ assert.deepEqual(await projection.read(context,principal,x.center,second),{status:"PUBLISHED",editorialVersion:8,submittedVersion:7,returnReason:null});
+ assert.deepEqual(await projection.read(context,principal,x.center,x.post),{status:"PUBLISHED",editorialVersion:v+3,submittedVersion:v,returnReason:null});
+ assert.equal((await bo.detail(context,principal,x.center,second)).status,"PENDING_APPROVAL");
+
 
 
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
