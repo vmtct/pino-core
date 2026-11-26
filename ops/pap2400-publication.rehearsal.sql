@@ -123,3 +123,11 @@ CREATE VIEW piner_post_current_publication AS
  WHERE p.status='PENDING_APPROVAL' AND p.version=e.submitted_version AND p.center_id=e.center_id
  AND e.action IN ('PUBLISH','REPUBLISH')
  AND e.editorial_version=(SELECT MAX(x.editorial_version) FROM piner_post_editorial_events x WHERE x.post_id=e.post_id);
+
+-- Unified actor/Center key across Return and publication events; immutable receipts.
+CREATE TRIGGER piner_post_editorial_event_key_guard BEFORE INSERT ON piner_post_editorial_events
+WHEN EXISTS(SELECT 1 FROM piner_post_editorial_returns r WHERE r.actor_id=NEW.actor_id AND r.center_id=NEW.center_id AND r.key_hash=NEW.key_hash)
+BEGIN SELECT RAISE(ABORT,'PINER_POST_EDITORIAL_KEY_CONFLICT'); END;
+CREATE TRIGGER piner_post_editorial_return_key_guard BEFORE INSERT ON piner_post_editorial_returns
+WHEN EXISTS(SELECT 1 FROM piner_post_editorial_events e WHERE e.actor_id=NEW.actor_id AND e.center_id=NEW.center_id AND e.key_hash=NEW.key_hash)
+BEGIN SELECT RAISE(ABORT,'PINER_POST_EDITORIAL_KEY_CONFLICT'); END;

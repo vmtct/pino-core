@@ -169,3 +169,50 @@ void test("PAP-2400 atomic publication/revocation preserves snapshots and reject
  assert.throws(()=>db.exec("UPDATE piner_post_editorial_events SET caption='Changed'"),/IMMUTABLE/);
  assert.equal(count(),3);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
+
+void test("PAP-2400 actual atomic command, ordered pins, replay and deny boundaries on isolated SQLite",async()=>{
+ const {EditorialCommandService}=await import("../src/modules/piner-post/application/post-editorial-command-service");
+ const {EditorialMediaProof}=await import("../src/modules/piner-post/application/post-editorial-media-proof");
+ const {HoEditorialAuthority}=await import("../src/modules/piner-post/application/ho-editorial-authority");
+ const {parseCanonicalId}=await import("../src/platform/ids/canonical-id");
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db);db.exec(returnRehearsal);db.exec(publicationRehearsal);
+ const a=x.reserve(),asset=x.confirm(a);x.submit([a]);
+ const v=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+ class Stmt{
+  constructor(readonly query:string,readonly args:unknown[]=[]){}
+  bind(...args:unknown[]){return new Stmt(this.query,args)}
+  first<T>(){return Promise.resolve((db.prepare(this.query).get(...this.args as never[])??null) as T|null)}
+  all<T>(){return Promise.resolve({results:db.prepare(this.query).all(...this.args as never[]) as T[]})}
+ }
+ let batches=0,deny=false,reads=0;
+ const d1={prepare:(q:string)=>new Stmt(q),batch:(stmts:Stmt[])=>{
+  batches++;db.exec("BEGIN IMMEDIATE");
+  try{const result=stmts.map(s=>db.prepare(s.query).run(...s.args as never[]));db.exec("COMMIT");return Promise.resolve(result)}
+  catch(e){db.exec("ROLLBACK");return Promise.reject(e instanceof Error?e:new Error(String(e)))}
+ }} as unknown as D1Database;
+ const userId=parseCanonicalId<"access_user">(x.actor);
+ const principal={userId,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:"synthetic",email:"qa@example.invalid"};
+ const context={requestId:createCanonicalId<"request">(),environment:"staging" as const,actor:{actorType:"user" as const,actorId:userId,subject:"synthetic"}};
+ const auth=new HoEditorialAuthority({authorizeFounderHo:()=>deny?Promise.reject(new Error("denied")):Promise.resolve(),authorize:()=>Promise.resolve()});
+ const proof=new EditorialMediaProof(d1,{readPinned:()=>{reads++;return Promise.resolve(new ArrayBuffer(10))}},"private-bucket");
+ const svc=new EditorialCommandService(d1,auth,proof,()=>new Date(at));
+ const pub={postId:x.post,centerId:x.center,expectedVersion:v,idempotencyKey:"publish-command-0001",action:"PUBLISH" as const,caption:"Reviewed",attachmentIds:[a]};
+ deny=true;await assert.rejects(svc.execute(context,principal,"HO",pub),/denied/);deny=false;
+ assert.equal(batches,0);assert.equal(reads,0);
+ await assert.rejects(svc.execute(context,principal,"BO",pub),/Authenticated HO/);
+ const badProof=new EditorialCommandService(d1,auth,{verify:async(input,authorize)=>(await proof.verify(input,authorize)).map(p=>({...p,storage_version:"stale-pin"}))},()=>new Date(at));
+ await assert.rejects(badProof.execute(context,principal,"HO",pub),(e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE action='piner.post.published'").get()!.n,0);
+ assert.equal(db.prepare("SELECT count(*) n FROM piner_post_editorial_events").get()!.n,0);
+ const result=await svc.execute(context,principal,"HO",pub);assert.equal(result.committedVersion,v+1);assert.equal(result.replayed,false);
+ assert.equal(db.prepare("SELECT media_asset_id FROM piner_post_publication_media WHERE post_id=?").get(x.post)!.media_asset_id,asset);
+ const beforeReads=reads,beforeBatches=batches;
+ assert.equal((await svc.execute(context,principal,"HO",pub)).replayed,true);assert.equal(reads,beforeReads);assert.equal(batches,beforeBatches);
+ await assert.rejects(svc.execute(context,principal,"HO",{...pub,caption:"Different"}),(e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
+ deny=true;await assert.rejects(svc.execute(context,principal,"HO",pub),/denied/);deny=false;
+ const hide={postId:x.post,centerId:x.center,expectedVersion:v+1,idempotencyKey:"hide-command-000001",action:"HIDE" as const};
+ db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").run(x.student);
+ assert.equal((await svc.execute(context,principal,"HO",hide)).committedVersion,v+2);assert.equal(reads,beforeReads);
+ assert.equal(db.prepare("SELECT count(*) n FROM piner_post_current_publication").get()!.n,0);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
