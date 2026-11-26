@@ -88,3 +88,18 @@ it("PAP-2399 committed recovery binds actor, parent, child, action, CAS and live
  expect(await db.prepare("SELECT count(*) n FROM command_receipts WHERE subject_id=?").bind(a.intentId).first("n")).toBe(2);
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=?").bind(a.intentId).first("n")).toBe(2);
 });
+it("PAP-2399 never reports stale rejection after its own atomic commit",async()=>{
+ const a=await seed(),first=input();let committed=false;
+ const wrapped={
+  prepare(sql:string){
+   if(committed&&sql.startsWith("SELECT r.request_fingerprint,r.result_json"))return {bind:()=>({first:()=>Promise.resolve(null)})};
+   return db.prepare(sql);
+  },
+  async batch(statements:D1PreparedStatement[]){const result=await db.batch(statements);committed=true;return result;}
+ } as unknown as D1Database;
+ await expect(transitionHouseholdIntent(wrapped,context,scope,secret,a.leadId,a.intentId,"contacted",first)).rejects.toMatchObject({httpStatus:503});
+ expect(await recoverHouseholdIntent(db,context,scope,a.leadId,a.intentId,{action:"contacted",key:first.idempotencyKey,expectedVersion:1})).toMatchObject({version:2,currentVersion:2});
+ const stale=input(1);
+ await expect(transitionHouseholdIntent(db,context,scope,secret,a.leadId,a.intentId,"verify-contact",stale)).rejects.toMatchObject({httpStatus:409,code:"ACQUISITION_STALE_VERSION"});
+ expect(await db.prepare("SELECT count(*) n FROM command_receipts WHERE subject_id=?").bind(a.intentId).first("n")).toBe(1);
+});

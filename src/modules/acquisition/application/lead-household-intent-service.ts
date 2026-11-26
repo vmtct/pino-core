@@ -61,6 +61,9 @@ export async function transitionHouseholdIntent(db:D1Database,context:RequestCon
  const writes=await new D1AtomicWriter(db).commit([receipt,update,event]);
  if(Number(writes[0]?.meta.changes??0)>0&&Number(writes[1]?.meta.changes??0)!==1)throw new Error("Guarded Intent transition failed");
  const committed=await replay();if(committed)return committed;
+ // Never emit a definitive rejection after an atomic receipt was inserted.
+ // Scope may change between the commit and the scoped readback.
+ if(Number(writes[0]?.meta.changes??0)>0)throw new DomainError({code:ErrorCode.DatabaseUnavailable,message:"Intent outcome readback unavailable",category:"infrastructure",httpStatus:503});
  if(!await read())missing();
  return conflict();
 }
