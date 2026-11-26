@@ -214,5 +214,41 @@ void test("PAP-2400 actual atomic command, ordered pins, replay and deny boundar
  db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").run(x.student);
  assert.equal((await svc.execute(context,principal,"HO",hide)).committedVersion,v+2);assert.equal(reads,beforeReads);
  assert.equal(db.prepare("SELECT count(*) n FROM piner_post_current_publication").get()!.n,0);
+ // Real Return followed by producer resubmit, then fresh publication.
+ db.prepare("UPDATE student_profiles SET status='ACTIVE' WHERE id=?").run(x.student);
+ const rep={...pub,action:"REPUBLISH" as const,expectedVersion:v+2,idempotencyKey:"republish-command-0001",caption:"Revised"};
+ const repResult=await svc.execute(context,principal,"HO",rep);assert.equal(repResult.committedVersion,v+3);
+ assert.equal(db.prepare("SELECT editorial_version FROM piner_post_current_publication WHERE post_id=?").get(x.post)!.editorial_version,v+3);
+ assert.equal((await svc.execute(context,principal,"HO",pub)).committedVersion,v+1);
+ assert.equal(db.prepare("SELECT count(*) n FROM piner_post_publication_media WHERE post_id=?").get(x.post)!.n,2);
+ const second=createCanonicalId();
+ db.prepare("INSERT INTO piner_post_drafts(id,student_id,center_id,subject_person_id,caption,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,'Second',?,?,?,?,?)").run(second,x.student,x.center,x.person,at,x.actor,at,x.actor,createCanonicalId());
+ // Reuse the real producer SQL on a second synthetic Post, not another aggregate.
+ const sa=createCanonicalId(),ss=createCanonicalId(),event=createCanonicalId();
+ db.prepare("UPDATE piner_post_drafts SET version=2,last_audit_event_id=? WHERE id=?").run(event,second);
+ db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',10,?,'RESERVED',?,?,?,?,?,1,2,?)").run(sa,second,x.student,x.center,"private-bucket","piner/posts/"+sa,sha,at,expires,at,x.actor,x.actor,event);
+ const event2=createCanonicalId();
+ db.prepare("UPDATE piner_post_drafts SET version=3,last_audit_event_id=? WHERE id=?").run(event2,second);
+ db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,checksum_sha256,status,created_at,updated_at,delivery_class) VALUES(?,'r2','private-bucket',?,'image/png',10,?,'ready',?,?,'PROTECTED_MEMBER')").run(ss,"piner/posts/"+sa,sha,at,at);
+ db.prepare("UPDATE piner_post_attachments SET state='READY',media_asset_id=?,storage_etag='etag',storage_version='ver',version=2,post_version=3,last_audit_event_id=? WHERE id=?").run(ss,event2,sa);
+ const submitSecond=()=>db.prepare("UPDATE piner_post_drafts SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,last_audit_event_id=? WHERE id=?").run(JSON.stringify([sa]),createCanonicalId(),second);
+ submitSecond();
+ const ret={postId:second,centerId:x.center,expectedVersion:4,idempotencyKey:"return-command-00001",action:"RETURN" as const,returnReason:"Correct caption"};
+ const aud=()=>db.prepare("SELECT count(*) n FROM audit_events").get()!.n;
+ const pre=aud();
+ await assert.rejects(svc.execute(context,principal,"HO",{...ret,idempotencyKey:pub.idempotencyKey}),(e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
+ assert.equal(aud(),pre);
+ const returned=await svc.execute(context,principal,"HO",ret);assert.equal(returned.committedVersion,5);
+ assert.equal(db.prepare("SELECT status FROM piner_post_drafts WHERE id=?").get(second)!.status,"DRAFT");
+ db.prepare("UPDATE piner_post_drafts SET caption='Corrected',version=version+1,last_audit_event_id=? WHERE id=?").run(createCanonicalId(),second);submitSecond();
+ assert.equal((await svc.execute(context,principal,"HO",ret)).committedVersion,5);
+ assert.equal(db.prepare("SELECT count(*) n FROM piner_post_submissions WHERE post_id=?").get(second)!.n,2);
+ const secondPub={...pub,postId:second,expectedVersion:7,idempotencyKey:"second-publish-0001",attachmentIds:[sa]};
+ const countBefore=aud();
+ await assert.rejects(svc.execute(context,principal,"HO",{...secondPub,idempotencyKey:ret.idempotencyKey}),(e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
+ assert.equal(aud(),countBefore);
+ assert.equal((await svc.execute(context,principal,"HO",secondPub)).committedVersion,8);
+ assert.equal(db.prepare("SELECT submitted_version FROM piner_post_current_publication WHERE post_id=?").get(second)!.submitted_version,7);
+
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
