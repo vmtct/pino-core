@@ -1807,3 +1807,19 @@ test("PAP-2392 exact inactive Staff affiliation only after 0209; rejects drift, 
  assert.throws(()=>run({...inactiveStaffBefore,"0210_renamed.sql":inactiveStaffSql},inactiveStaffLedger),/requires explicit migration admission/);
  assert.throws(()=>run(sources,inactiveStaffLedger,"after"),/not all migrations applied/);
 });
+
+const editorialLifecycleName="0211_piner_post_editorial_lifecycle.sql";
+const editorialLifecycleSql=readFileSync(new URL("../migrations/"+editorialLifecycleName,import.meta.url),"utf8");
+const editorialLifecycleBefore={...inactiveStaffBefore,[inactiveStaffName]:inactiveStaffSql};
+const editorialLifecycleLedger=Object.keys(editorialLifecycleBefore);
+test("PAP-2400 exact Editorial lifecycle only after 0210; rejects drift, rename, missing and unapplied predecessor",()=>{
+ const sources={...editorialLifecycleBefore,[editorialLifecycleName]:editorialLifecycleSql};
+ assert.deepEqual(run(sources,editorialLifecycleLedger).pending,[editorialLifecycleName]);
+ assert.equal(run(sources,[...editorialLifecycleLedger,editorialLifecycleName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[editorialLifecycleName]:editorialLifecycleSql+"\n-- drift"},editorialLifecycleLedger),/requires exact PAP-2400 0211 Editorial lifecycle admission/);
+ assert.throws(()=>run({...sources,[inactiveStaffName]:inactiveStaffSql+"\n-- drift"},editorialLifecycleLedger),/requires exact PAP-2400 0211 Editorial lifecycle admission/);
+ assert.throws(()=>run({...editorialLifecycleBefore,"0211_renamed.sql":editorialLifecycleSql},editorialLifecycleLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,editorialLifecycleLedger.slice(0,-1)),/requires exact PAP-2400 0211 Editorial lifecycle admission/);
+ assert.throws(()=>run(sources,editorialLifecycleLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0212_unrelated.sql":"DROP TRIGGER unrelated;"},[...editorialLifecycleLedger,editorialLifecycleName]),/requires explicit migration admission/);
+});
