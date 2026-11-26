@@ -1,0 +1,17 @@
+import {describe,it,expect} from "vitest";
+import {stablePublicationMediaPin} from "../src/modules/piner-post/application/member-portfolio-publication-media-candidate";
+import type {PublicationFacts} from "../src/modules/piner-post/application/member-portfolio-publication-candidate";
+const id=(n:number)=>"018f0000-0000-7000-8000-"+String(n).padStart(12,"0");
+const scope={programKey:"AFTERSCHOOL" as const,studentId:id(1),personId:id(2),centerId:id(3)};
+const publication:PublicationFacts={postId:id(4),personId:id(2),studentId:id(1),centerId:id(3),programKey:"AFTERSCHOOL",submittedVersion:7,editorialVersion:8,caption:"Synthetic",occurredAt:"2026-11-26T12:00:00.000Z",media:[{postId:id(4),editorialVersion:8,submittedVersion:7,position:1,sourcePosition:2,attachmentId:id(5),attachmentVersion:2,assetId:id(6),sourceAttachmentId:id(5),sourceAttachmentVersion:2,sourceAssetId:id(6)}]};
+const request={postId:id(4),editorialVersion:8,attachmentId:id(5)};
+const sha="a".repeat(64),bucket="private-bucket",key="piner/posts/"+id(5);
+const pin={postId:id(4),personId:id(2),centerId:id(3),studentId:id(1),programKey:"AFTERSCHOOL",editorialVersion:8,submittedVersion:7,position:1,sourcePosition:2,attachmentId:id(5),attachmentVersion:2,assetId:id(6),attachmentState:"READY",bucket,objectKey:key,mimeType:"image/png",byteSize:20,checksumSha256:sha,storageEtag:"etag",storageVersion:"v1",provider:"r2",deliveryClass:"PROTECTED_MEMBER",assetStatus:"ready",assetBucket:bucket,assetObjectKey:key,assetMimeType:"image/png",assetByteSize:20,assetChecksumSha256:sha};
+const s={scope,publication,pin};
+describe("PAP-2388 unmounted publication media pin consistency",()=>{
+ it("binds an exact selected published attachment and returns internal proof without raw locators",()=>{const p=stablePublicationMediaPin(request,bucket,s,s);expect(p).toEqual({attachmentId:id(5),expected:{mimeType:"image/png",byteSize:20,checksumSha256:sha},pin:{etag:"etag",version:"v1"}});expect(Object.isFrozen(p)).toBe(true);});
+ it("denies hidden or changed publication, scope and requested revision",()=>{for(const after of [{...s,publication:null},{...s,scope:{...scope,centerId:id(9)}},{...s,publication:{...publication,editorialVersion:9}}])expect(stablePublicationMediaPin(request,bucket,s,after)).toBeNull();expect(stablePublicationMediaPin({...request,editorialVersion:7},bucket,s,s)).toBeNull();});
+ it("denies omitted, foreign and wrong source attachments",()=>{for(const bad of [{...pin,attachmentId:id(9)},{...pin,sourcePosition:1},{...pin,submittedVersion:6},{...pin,assetId:id(9)}])expect(stablePublicationMediaPin(request,bucket,s,{...s,pin:bad})).toBeNull();expect(stablePublicationMediaPin({...request,attachmentId:id(9)},bucket,s,s)).toBeNull();});
+ it("denies stale or unsafe protected metadata",()=>{for(const bad of [{...pin,storageVersion:"v2"},{...pin,storageEtag:"other"},{...pin,assetStatus:"archived"},{...pin,deliveryClass:"PUBLIC"},{...pin,assetBucket:"other"},{...pin,assetChecksumSha256:"b".repeat(64)}])expect(stablePublicationMediaPin(request,bucket,s,{...s,pin:bad})).toBeNull();});
+ it("supports exact MyTime self publication with null Student",()=>{const m={scope:{programKey:"MYTIME" as const,postId:id(4),personId:id(2),centerId:id(3)},publication:{...publication,programKey:"MYTIME",studentId:null},pin:{...pin,programKey:"MYTIME",studentId:null}};expect(stablePublicationMediaPin(request,bucket,m,m)?.attachmentId).toBe(id(5));expect(stablePublicationMediaPin(request,bucket,m,{...m,scope:{...m.scope,personId:id(9)}})).toBeNull();});
+});
