@@ -1,4 +1,4 @@
-/** PAP-2400 / PNR-APP-HUB — private unnumbered migration rehearsal. No runtime route or actual G4. */
+/** PAP-2400 / PNR-APP-HUB — canonical numbered migration regression. No runtime route or actual G4. */
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -30,15 +30,19 @@ function setup(){
  return {db,actor,center,student,person,post,reserve,confirm,submit,bump,snapshot};
 }
 
-const rehearsal=readFileSync(new URL("./pap2400-submission-revision.rehearsal.sql",import.meta.url),"utf8");
+const numbered=readFileSync(new URL("../migrations/0211_piner_post_editorial_lifecycle.sql",import.meta.url),"utf8");
+const [rehearsal,editorialTail]=numbered.split("-- PAP2400_SECTION_RETURN\n");
+if(!rehearsal||!editorialTail)throw Error("Revision/return section missing");
+const [returnRehearsal,publicationRehearsal]=editorialTail.split("-- PAP2400_SECTION_PUBLICATION\n");
+if(!returnRehearsal||!publicationRehearsal)throw Error("Return/publication section missing");
 const snapshotTables=["piner_post_submissions","piner_post_submission_media","piner_post_submission_diaries","piner_post_submission_diary_media"] as const;
-function upgrade(db:DatabaseSync){
+function upgrade(db:DatabaseSync,sql=rehearsal!){
  db.exec("BEGIN IMMEDIATE");
- try {db.exec(rehearsal);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.exec("COMMIT");}
+ try {db.exec(sql);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.exec("COMMIT");}
  catch(e){db.exec("ROLLBACK");throw e;}
 }
 function laterMigrations(db:DatabaseSync){
- for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
+ for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql"&&n<"0211_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
 }
 function withDiary(x:ReturnType<typeof setup>){
  const db=x.db,diary=createCanonicalId(),claim=createCanonicalId(),evidence=createCanonicalId();
@@ -56,7 +60,7 @@ void test("PAP-2400 populated immutable revision migration preserves all four sn
  const old=snapshotTables.map(t=>db.prepare("SELECT * FROM "+t+" ORDER BY 1,2").all());
  assert.deepEqual(old.map(r=>r.length),[1,2,1,1]);
  const v=Number(old[0]![0]!.submitted_version),unrelated=x.snapshot();
- upgrade(db);
+ upgrade(db,numbered);
  assert.deepEqual(x.snapshot(),unrelated);
  for(const [i,t] of snapshotTables.entries()){
   const now=db.prepare("SELECT * FROM "+t+" ORDER BY 1,"+(i===0?"2":i===2?"claim_id":"position")).all();
@@ -84,7 +88,7 @@ void test("PAP-2400 new submission after upgrade preserves exact ordering and Di
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
 
-const returnRehearsal=readFileSync(new URL("./pap2400-return.rehearsal.sql",import.meta.url),"utf8");
+
 void test("PAP-2400 audit-bound Return and resubmit preserve exact historical media and Diary revisions",()=>{
  const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db);db.exec(returnRehearsal);
  const f=withDiary(x),a2=x.reserve();x.confirm(a2);x.submit([a2,f.a]);
@@ -123,7 +127,7 @@ void test("PAP-2400 audit-bound Return and resubmit preserve exact historical me
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
 
-const publicationRehearsal=readFileSync(new URL("./pap2400-publication.rehearsal.sql",import.meta.url),"utf8");
+
 void test("PAP-2400 atomic publication/revocation preserves snapshots and rejects stale or foreign media",()=>{
  const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db);db.exec(returnRehearsal);db.exec(publicationRehearsal);
  const f=withDiary(x),a2=x.reserve();x.confirm(a2);x.submit([a2,f.a]);
