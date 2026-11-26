@@ -1,4 +1,4 @@
--- PAP-2364 Product Plans: unnumbered candidate, preserve original seed identity and all dependent facts.
+-- PAP-2396 / PAP-2364 Product Plans: editable current terms, preserve original seed identity and all dependent facts.
 ALTER TABLE product_plans RENAME COLUMN cadence TO seed_cadence;
 ALTER TABLE product_plans RENAME COLUMN term_weeks TO seed_term_weeks;
 ALTER TABLE product_plans ADD COLUMN cadence INTEGER NOT NULL DEFAULT 1 CHECK (typeof(cadence)='integer' AND cadence BETWEEN 1 AND 6);

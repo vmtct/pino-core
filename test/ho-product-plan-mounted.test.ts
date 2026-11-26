@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 /** PAP-2364 isolated real password-session HO admission; no live accounts. */
-import {applyD1Migrations,env} from "cloudflare:test";
+import {env} from "cloudflare:test";
 import {it,expect} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
@@ -10,10 +10,8 @@ import {AccessService} from "../src/modules/access-control/application/access-se
 import {prepareStaffPasswordMaterial,prepareNewStaffPasswordCredential,StaffPasswordService} from "../src/modules/access-control/application/staff-password-service";
 import {executeHoWorldPasswordSession} from "../src/transport/ho/ho-world-control-plane";
 import {executeBoAccessPasswordSession,type BoAccessRequest} from "../src/transport/bo/bo-transport";
-import sql from "../ops/pap2364-product-plan-catalog-candidate.sql?raw";
 it("mounts exact catalog with real isolated Founder session, CAS, audit and BO separation",async()=>{
   const db=env.DB,context=createRequestContext("development"),pepper="synthetic-PAP2364-local-fixture-pepper-32",password="QA-Catalog-Synthetic-password!",at=new Date().toISOString();
-  await applyD1Migrations(db,[{name:"pap2364-unnumbered-product-plan-catalog.sql",queries:sql.split("\n").map(x=>x.trim()).filter(x=>x&&!x.startsWith("--"))}]);
   const e={...env,APP_ENV:"staging",STAFF_PASSWORD_PEPPER:pepper} as Env;
   const boot=await ensureFounderLocalPasswordBootstrap(db,context,"qa-catalog-founder@pino.invalid",password,pepper);
   await ensurePermissionRegistry(db,context);

@@ -1,12 +1,10 @@
 import path from "node:path";
-import {readFileSync} from "node:fs";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations(path.join(import.meta.dirname, "../migrations"));
-  const sql=readFileSync(path.join(import.meta.dirname,"pap2364-product-plan-catalog-candidate.sql"),"utf8");
-  migrations.push({name:"pap2364-unnumbered-product-plan-catalog.sql",queries:sql.split("\n").map(line=>line.trim()).filter(line=>line&&!line.startsWith("--"))});
+  if(!migrations.some(m=>m.name==="0209_product_plan_catalog.sql"))throw Error("Missing numbered Product Plan catalog migration");
 
   return {
     plugins: [

@@ -1,8 +1,11 @@
 /// <reference types="vite/client" />
 import {applyD1Migrations,env} from "cloudflare:test";
 import type {D1Migration} from "@cloudflare/vitest-pool-workers";
-import sql from "../ops/pap2364-product-plan-catalog-candidate.sql?raw";
-const candidate:D1Migration={name:"pap2364-unnumbered-product-plan-catalog.sql",queries:sql.split("\n").map(line=>line.trim()).filter(line=>line&&!line.startsWith("--"))};
+const e=env as Cloudflare.Env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
+const migrationName="0209_product_plan_catalog.sql";
+const candidate=e.TEST_MIGRATIONS.find(m=>m.name===migrationName);
+if(!candidate)throw Error("Missing numbered Product Plan catalog migration");
+const predecessorMigrations=e.TEST_MIGRATIONS.filter(m=>m.name!==migrationName);
 import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
@@ -15,7 +18,7 @@ import {BillDraftService} from "../src/modules/billing/application/bill-draft-se
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
-const db=env.DB;
+const db=e.MIGRATION_REHEARSAL_DB;
 const clock=()=>new Date("2026-09-23T05:00:00.000Z");
 const context=()=>createRequestContext("development");
 const billing=new BillingService(db,clock);
@@ -30,6 +33,7 @@ let studentId:CanonicalId<"student_profile">;
 let pathId:CanonicalId<"path_program">;
 
 beforeAll(async()=>{
+  await applyD1Migrations(db,predecessorMigrations);
   const at="2026-01-01T00:00:00.000Z";
   actorId=createCanonicalId<"access_user">();
   parentId=createCanonicalId<"parent_user">();
@@ -49,10 +53,10 @@ beforeAll(async()=>{
   const guardianId=createCanonicalId<"guardian_relationship">();
   await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
     .bind(guardianId,studentId,parentId,at,at,at).run();
-});
+},120_000);
 
 
-/** PAP-2364 — unnumbered candidate only. Actual local D1, no parent-table rebuild. */
+/** PAP-2396 — exact numbered upgrade of populated predecessor D1, no parent-table rebuild. */
 it("preserves populated plan foreign keys and purchased economics while enabling duplicate current terms",async()=>{
   const original=await billing.listProductPlans();
   const plan=original.find(p=>p.cadence===2&&p.termWeeks===12)!;
@@ -177,14 +181,13 @@ it("preserves populated plan foreign keys and purchased economics while enabling
   expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
 
-it("rehearses exact unnumbered SQL on a fresh catalog and repeat migration is a no-op",async()=>{
-  const e=env as Cloudflare.Env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
-  const fresh=e.MIGRATION_REHEARSAL_DB;
-  await applyD1Migrations(fresh,e.TEST_MIGRATIONS);
+it("rehearses exact numbered SQL in the fresh default migration chain and repeat is a no-op",async()=>{
+  const fresh=e.DB;
   const svc=new BillingService(fresh,clock);
   const original=await svc.listProductPlans();
   expect(original).toHaveLength(18);
-  await applyD1Migrations(fresh,[candidate]);
+  expect(original.find(p=>p.cadence===2&&p.termWeeks===12)).toMatchObject({purchasedUnits:24,listPriceMinor:3900000});
+  await applyD1Migrations(fresh,e.TEST_MIGRATIONS);
   expect(await svc.listProductPlans()).toEqual(original);
   expect((await fresh.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
   const indexes=(await fresh.prepare("PRAGMA index_list('subscriptions')").all<{name:string}>()).results;
