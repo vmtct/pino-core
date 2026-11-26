@@ -122,3 +122,50 @@ void test("PAP-2400 audit-bound Return and resubmit preserve exact historical me
  assert.equal(db.prepare("SELECT position FROM piner_post_submission_diary_media WHERE post_id=? AND submitted_version=?").get(x.post,latest)!.position,1);
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
+
+const publicationRehearsal=readFileSync(new URL("./pap2400-publication.rehearsal.sql",import.meta.url),"utf8");
+void test("PAP-2400 atomic publication/revocation preserves snapshots and rejects stale or foreign media",()=>{
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db);db.exec(returnRehearsal);db.exec(publicationRehearsal);
+ const f=withDiary(x),a2=x.reserve();x.confirm(a2);x.submit([a2,f.a]);
+ const v=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+ const current=()=>db.prepare("SELECT * FROM piner_post_current_publication WHERE post_id=?").get(x.post);
+ const count=()=>db.prepare("SELECT count(*) n FROM piner_post_editorial_events").get()!.n;
+ const change=(action:string,version:number,media:string[]|null,caption:string|null,center=x.center)=>{
+  const event=createCanonicalId(),eventAction=action==="PUBLISH"?"piner.post.published":action==="HIDE"?"piner.post.hidden":"piner.post.republished";
+  db.exec("BEGIN IMMEDIATE");
+  try {
+   db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'piner_post_draft',?,'succeeded','development',?)")
+    .run(event,at,createCanonicalId(),x.actor,eventAction,x.post,JSON.stringify({centerId:center,submittedVersion:v,fromVersion:version-1,toVersion:version}));
+   db.prepare("INSERT INTO piner_post_editorial_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(x.post,v,version,action,center,x.actor,at,caption,media===null?null:JSON.stringify(media),event.replaceAll("-","").padEnd(64,"0"),sha,event);
+   db.exec("COMMIT");
+  }catch(e){db.exec("ROLLBACK");throw e;}
+ };
+ assert.equal(current(),undefined);
+ for(const ids of [[f.a,f.a],[createCanonicalId()]])assert.throws(()=>change("PUBLISH",v+1,ids,"Reviewed"),/EDITORIAL_EVENT_INVALID/);
+ assert.throws(()=>change("PUBLISH",v+2,[f.a],"Reviewed"),/EDITORIAL_EVENT_INVALID/);
+ assert.throws(()=>change("HIDE",v+1,null,null),/EDITORIAL_EVENT_INVALID/);
+ assert.equal(count(),0);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE action='piner.post.published'").get()!.n,0);
+ change("PUBLISH",v+1,[f.a,a2],"Reviewed");
+ assert.equal(current()!.editorial_version,v+1);assert.equal(current()!.caption,"Reviewed");
+ const media=db.prepare("SELECT * FROM piner_post_publication_media WHERE post_id=? AND editorial_version=? ORDER BY position");
+ const first=media.all(x.post,v+1);
+ assert.deepEqual(first.map(r=>r.attachment_id),[f.a,a2]);assert.deepEqual(first.map(r=>r.source_position),[2,1]);
+ assert.throws(()=>change("PUBLISH",v+2,[f.a],"Duplicate"),/EDITORIAL_EVENT_INVALID/);
+ assert.throws(()=>change("HIDE",v+3,null,null),/EDITORIAL_EVENT_INVALID/);
+ assert.throws(()=>db.prepare("INSERT INTO piner_post_editorial_returns VALUES(?,?,?,?,?,?,?,?,?,?)").run(x.post,v,v+1,x.center,x.actor,at,"Return",sha,sha,createCanonicalId()),/EDITORIAL_RETURN_PUBLISHED/);
+ // Hiding remains possible after eligibility revocation.
+ db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").run(x.student);
+ change("HIDE",v+2,null,null);
+ assert.equal(current(),undefined);
+ assert.throws(()=>change("REPUBLISH",v+3,[f.a],"Again"),/EDITORIAL_EVENT_INVALID/);
+ db.prepare("UPDATE student_profiles SET status='ACTIVE' WHERE id=?").run(x.student);
+ change("REPUBLISH",v+3,[a2],"Again");
+ assert.equal(current()!.editorial_version,v+3);
+ assert.deepEqual(media.all(x.post,v+3).map(r=>r.attachment_id),[a2]);
+ assert.deepEqual(media.all(x.post,v+1),first);
+ assert.throws(()=>db.exec("DELETE FROM piner_post_publication_media"),/IMMUTABLE/);
+ assert.throws(()=>db.exec("UPDATE piner_post_editorial_events SET caption='Changed'"),/IMMUTABLE/);
+ assert.equal(count(),3);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
