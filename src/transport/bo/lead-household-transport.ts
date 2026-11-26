@@ -3,6 +3,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { LeadHouseholdCommandService, leadReceiptKeyHash } from "../../modules/acquisition/application/lead-household-command-service";
+import {submitHouseholdManualIntake,recoverHouseholdManualIntake} from "../../modules/acquisition/application/lead-household-manual-intake";
 import { recoverLeadReceipt } from "../../modules/acquisition/application/lead-household-recovery";
 import { isHouseholdIntentAction, transitionHouseholdIntent, recoverHouseholdIntent } from "../../modules/acquisition/application/lead-household-intent-service";
 import { LeadHouseholdReadService, type LeadListInput } from "../../modules/acquisition/application/lead-household-read-service";
@@ -53,6 +54,16 @@ export async function dispatchLeadHouseholdTransport(env:Env,context:RequestCont
   const reader=()=>derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"cursor",principal.userId).then(key=>new LeadHouseholdReadService(env.DB,key));
   const commands=()=>derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"receipt",principal.userId).then(key=>new LeadHouseholdCommandService(env.DB,key));
   if(method==="POST"&&path==="acquisition/households/recovery")return ok(await recoverLeadReceipt(env.DB,context,scope,request.body));
+  if(method==="GET"&&path==="acquisition/households/manual-centers"){exact(request.body,[]);return ok(await new AcquisitionLeadService(env.DB).listCenters(scope.global?null:scope.centerIds.map(id=>parseCanonicalId<"center">(id))));}
+  if(method==="POST"&&path==="acquisition/households/manual-intake/recovery")return ok(await recoverHouseholdManualIntake(env.DB,context,scope,request.body));
+  if(method==="POST"&&path==="acquisition/households/manual-intake"){
+    const b=exact(request.body,["centerId","phone","sourceBrand","intentKind","childAge"]);
+    const centerId=parseCanonicalId<"center">(str(b.centerId));
+    await access.authorizeSurface(principal,"BO",{centerId});
+    await access.authorize(principal,"acquisition.lead.manage",{centerId});
+    const secret=await derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"manual-intake",principal.userId);
+    return ok(await submitHouseholdManualIntake(env.DB,context,scope,secret,request.idempotencyKey,b),201);
+  }
   // Private RPC POST search keeps phone/name out of URL and does not mutate.
   if(method==="POST"&&path==="acquisition/households/search")return ok(await (await reader()).list(scope,listBody(request.body)));
   if(method==="POST"&&path==="acquisition/households"){
