@@ -10,7 +10,7 @@ import type { RunningClassId } from "../domain/topology";
 import { deliveryNotFound } from "./delivery-support";
 import { SessionService, type MaterializationResult } from "./session-service";
 
-interface ClassRow { id: string; weekday_iso: number }
+interface ClassRow { id: string; weekday_iso: number; schedule_effective_at: string }
 export interface MaterializationHorizonInput {
   centerId: CanonicalId<"center">;
   startsOnLocalDate: string;
@@ -42,9 +42,9 @@ export class MaterializationHorizonService {
     // unrelated RunningClass activation can never enter this write loop.
     const targeted = input.runningClassId !== undefined;
     const query = targeted
-      ? `SELECT rc.id,rc.weekday_iso FROM running_classes rc JOIN learning_spaces ls ON ls.id=rc.learning_space_id
+      ? `SELECT rc.id,rc.weekday_iso,strftime('%Y-%m-%dT%H:%M:%fZ','now') schedule_effective_at FROM running_classes rc JOIN learning_spaces ls ON ls.id=rc.learning_space_id
          WHERE rc.center_id=? AND rc.id=? AND rc.status='ACTIVE' AND ls.status='ACTIVE' ORDER BY rc.id`
-      : `SELECT rc.id,rc.weekday_iso FROM running_classes rc JOIN learning_spaces ls ON ls.id=rc.learning_space_id
+      : `SELECT rc.id,rc.weekday_iso,strftime('%Y-%m-%dT%H:%M:%fZ','now') schedule_effective_at FROM running_classes rc JOIN learning_spaces ls ON ls.id=rc.learning_space_id
          WHERE rc.center_id=? AND rc.status='ACTIVE' AND ls.status='ACTIVE' ORDER BY rc.id`;
     const statement = this.db.prepare(query);
     const rows = await (targeted
@@ -64,7 +64,8 @@ export class MaterializationHorizonService {
         const key = await hash(`delivery.materialization.v1:${runningClassId}:${localDate}`);
         const fingerprint = await hash(JSON.stringify({ runningClassId, localDate }));
         const result = await this.sessions.materializeRecurring(context, {
-          runningClassId, localDate, asOfEffectiveInstant: input.effectiveAt,
+          // The caller's effectiveAt selects Policy only; new Sessions use current DB-owned schedule truth.
+          runningClassId, localDate, asOfEffectiveInstant: row.schedule_effective_at,
           createdByUserId: input.createdByUserId,
           idempotencyKeyHash: key, requestFingerprint: fingerprint,
         });

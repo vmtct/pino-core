@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2225: exact additive Running Class revision history after 0207.
+  "0208_running_class_revisions.sql": Object.freeze({
+    sha256: "790f83f00bf27b4735357e7a7e8f0270e5cd1b98f462ad12abb1b33fc4f345b2",
+    previousHead: "0207_staff_foundation_role.sql",
+  }),
   // PAP-2385: exact protected Staff foundation schema after 0206.
   "0207_staff_foundation_role.sql": Object.freeze({
     sha256: "a6cff412da9b261246a68d97622d8002a6724a19f72a83a97048fc9bb0d801e4",
@@ -528,6 +533,11 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
       fail("requires exact PAP-2240 0201 admission: "+file);
     }
     // PAP-2385: exact Staff foundation schema and predecessor, never generic admission.
+    if(file==="0208_running_class_revisions.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0207_staff_foundation_role.sql"])).digest("hex") === "a6cff412da9b261246a68d97622d8002a6724a19f72a83a97048fc9bb0d801e4")continue;
+      fail("requires exact PAP-2225 0208 Running Class revision admission: "+file);
+    }
     if(file==="0207_staff_foundation_role.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0206_piner_post_workflow.sql"])).digest("hex") ===
