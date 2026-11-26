@@ -1,3 +1,4 @@
+import {applyMissionCategoryRehearsal} from "./helpers/pap2394-mission-category-rehearsal";
 // PAP-2169: actual local migrated Workers D1; access/reference ports deliberately not mounted.
 import {env} from "cloudflare:test";
 import {beforeAll,describe,it,expect} from "vitest";
@@ -17,7 +18,7 @@ async function center(){const id=createCanonicalId<"center">();await db.prepare(
 async function mission(){const id=createCanonicalId<"learning_mission">();await db.prepare("INSERT INTO learning_missions(id,code,name,level,status,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,1,'ACTIVE','READY',?,?,?,?)").bind(id,id,"QA Mission",at,at,founder.actorId,founder.actorId).run();return id;}
 async function staff(){const id=createCanonicalId<"staff_member">();await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(id,"Same Name",at,at).run();return id;}
 async function counts(id:string){const row=await db.prepare(`SELECT (SELECT count(*) FROM audit_events WHERE subject_type='mytime_workshop' AND subject_id=?) audits,(SELECT count(*) FROM mytime_workshop_receipts WHERE event_id=?) receipts`).bind(id,id).first<{audits:number;receipts:number}>();return row;}
-beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,createRequestContext("development"),"mytime-workshop-test@pino.invalid");founder={surface:"HO",actorId:boot.founderUserId,context:createFounderRequestContext("development",{actorType:"founder",subject:boot.founderUserId})};centerA=await center();centerB=await center();missionA=await mission();missionB=await mission();staffA=await staff();staffB=await staff();});
+beforeAll(async()=>{await applyMissionCategoryRehearsal(db);const boot=await ensureFounderBootstrap(db,createRequestContext("development"),"mytime-workshop-test@pino.invalid");founder={surface:"HO",actorId:boot.founderUserId,context:createFounderRequestContext("development",{actorType:"founder",subject:boot.founderUserId})};centerA=await center();centerB=await center();missionA=await mission();missionB=await mission();staffA=await staff();staffB=await staff();});
 describe("PAP-2169 real migrated D1 Workshop adapter",()=>{
  it("create/replay/patch/cancel, canonical links and audit count",async()=>{
   const k=key(),first=await service.create(founder,{idempotencyKey:k,fields:data()}),id=first.event.id;
@@ -67,6 +68,23 @@ describe("PAP-2169 real migrated D1 Workshop adapter",()=>{
    const patch=await service.patch(founder,{eventId:id,expectedVersion:1,idempotencyKey:key(),fields:{name:"Historical reference retained"}});
    expect(patch.event).toMatchObject({version:2,eventLeadStaffId:staffA});
   }finally{await db.prepare("UPDATE workforce_staff_members SET status='active' WHERE id=?").bind(staffA).run();}
+ });
+
+ it("PAP-2394 rejects new wrong-category links atomically and preserves retained history",async()=>{
+  const staffMission=await mission(),mytimeMission=await mission(),afterMission=await mission();
+  await db.batch([
+   db.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").bind(staffMission),
+   db.prepare("UPDATE learning_missions SET category='MyTime' WHERE id=?").bind(mytimeMission),
+   db.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").bind(afterMission)
+  ]);
+  for(const id of [staffMission,afterMission])await expect(service.create(founder,{idempotencyKey:key(),fields:{...data(),missionIds:[id]}})).rejects.toThrow();
+  const k=key(),fields={...data(),missionIds:[mytimeMission]},first=await service.create(founder,{idempotencyKey:k,fields}),id=first.event.id;
+  await db.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").bind(mytimeMission).run();
+  expect(await service.create(founder,{idempotencyKey:k,fields})).toMatchObject({replayed:true,event:{id}});
+  expect((await service.patch(founder,{eventId:id,expectedVersion:1,idempotencyKey:key(),fields:{name:"Keep historical link",missionIds:[mytimeMission]}})).event.missionIds).toEqual([mytimeMission]);
+  await expect(service.patch(founder,{eventId:id,expectedVersion:2,idempotencyKey:key(),fields:{missionIds:[mytimeMission,afterMission]}})).rejects.toThrow();
+  expect(await store.get(id,null)).toMatchObject({version:2,missionIds:[mytimeMission]});
+  expect(await counts(id)).toEqual({audits:2,receipts:2});
  });
  it("rolls back event and relations if success audit fails",async()=>{
   const initial=await service.create(founder,{idempotencyKey:key(),fields:data()}),id=initial.event.id;

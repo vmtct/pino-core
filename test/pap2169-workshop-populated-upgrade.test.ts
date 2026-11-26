@@ -1,4 +1,5 @@
 // PAP-2169 MIG-0194: populated local predecessor upgrade, never Staging D1.
+import {applyMissionCategoryRehearsal} from "./helpers/pap2394-mission-category-rehearsal";
 import {applyD1Migrations,env} from "cloudflare:test";
 import type {D1Migration} from "@cloudflare/vitest-pool-workers";
 import {expect,it} from "vitest";
@@ -26,12 +27,14 @@ it("PAP-2169 populated actual MIG0193 -> MIG0194 preserves canonical owners and 
  await applyD1Migrations(db,e.TEST_MIGRATIONS.slice(index,index+1));
  expect(await snapshot()).toEqual(before);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+ await applyMissionCategoryRehearsal(db);
+ const successorBefore=await snapshot();
  const refs={requireActiveCenter:()=>Promise.resolve(),requireActiveMission:()=>Promise.resolve(),requireActiveSpecialty:()=>Promise.resolve(),requireActiveStaff:()=>Promise.resolve()};
  const authority={authorizeHo:()=>Promise.resolve(),authorizeBoRead:()=>Promise.resolve()},store=new D1MyTimeWorkshopStore(db),svc=new MyTimeWorkshopService(store,authority,refs);
  const founder:WorkshopCaller={surface:"HO",actorId:actor,context:createFounderRequestContext("development",{actorType:"founder",subject:actor})};
  const first=await svc.create(founder,{idempotencyKey:createCanonicalId(),fields:{name:"QA After Upgrade",centerId:center,startAt:"2026-11-29T14:00:00+07:00",endAt:"2026-11-29T17:00:00+07:00",missionIds:[mission],eventLeadStaffId:staff}});
  expect((await store.get(first.event.id,center))?.missionIds).toEqual([mission]);
- expect((await snapshot()).slice(0,6)).toEqual(before.slice(0,6));
+ expect((await snapshot()).slice(0,6)).toEqual(successorBefore.slice(0,6));
  const after=await snapshot();await applyD1Migrations(db,e.TEST_MIGRATIONS.slice(index,index+1));expect(await snapshot()).toEqual(after);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);

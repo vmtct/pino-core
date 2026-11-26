@@ -59,7 +59,7 @@ export class D1MyTimeWorkshopStore implements WorkshopStore {
   const batch:D1PreparedStatement[]=[prepareWorkshopFounderCommitGuard(this.db,c.actorId)];
   if(c.action!=="cancel"){
    if(e.centerId!==old?.centerId)batch.push(prepareWorkshopCenterCommitGuard(this.db,e.centerId));
-   for(const id of e.missionIds)if(!old?.missionIds.includes(id))batch.push(this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE') THEN 1 ELSE abs(-9223372036854775808) END AS active_mission_guard").bind(id));
+   for(const id of e.missionIds)if(!old?.missionIds.includes(id))batch.push(this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE' AND (category IS NULL OR category='MyTime')) THEN 1 ELSE abs(-9223372036854775808) END AS active_mission_guard").bind(id));
    if(e.specialtyId&&e.specialtyId!==old?.specialtyId)batch.push(prepareWorkshopSpecialtyCommitGuard(this.db,e.specialtyId));
    const previousStaff=new Set([old?.eventLeadStaffId,old?.academicLeadStaffId,...(old?.otherStaffIds??[])]);
    for(const id of new Set([e.eventLeadStaffId,e.academicLeadStaffId,...e.otherStaffIds]))if(id&&!previousStaff.has(id))batch.push(prepareActiveStaffMemberCommitGuard(this.db,parseCanonicalId<"staff_member">(id)));

@@ -1,3 +1,4 @@
+import {applyMissionCategoryRehearsal} from "./helpers/pap2394-mission-category-rehearsal";
 // PAP-2163 / PAP-2171: actual mounted HO and BO transports on local migrated D1 only.
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
@@ -15,7 +16,7 @@ let founder:AccessPrincipal,a:ReturnType<typeof createCanonicalId<"center">>,b:t
 const ho=(req:FounderRequest)=>executeFounderRequest(env,req,{actorType:"founder",subject:founder.userId});
 const bo=(method:string,path:string,body?:unknown)=>executeBoAccessAsPrincipal(env,{method,path,...(body===undefined?{}:{body})},manager);
 async function center(){const id=createCanonicalId<"center">();await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,id,"Workshop Center "+id.slice(-5),at,at).run();return id;}
-beforeAll(async()=>{
+beforeAll(async()=>{await applyMissionCategoryRehearsal(db);
  const boot=await ensureFounderBootstrap(db,ctx(),"qa-mounted-workshop@pino.invalid");await ensurePermissionRegistry(db,ctx());
  founder={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:boot.founderUserId,email:boot.normalizedEmail};
  a=await center();b=await center();mission=createCanonicalId();staff=createCanonicalId();
@@ -48,6 +49,19 @@ describe("PAP-2163 mounted Workshop",()=>{
   const history=await bo("GET",base+"/"+id+"/history?centerId="+a);
   expect(history.status).toBe(200);expect((history.body as {data:{events:unknown[]}}).data.events).toHaveLength(3);
   expect(JSON.stringify(history.body)).not.toContain("facebook.com/events/123");
+ },30000);
+
+ it("PAP-2394 mounted lookup filters before pagination and rejects new incompatible Mission",async()=>{
+  const refs:string[]=[];
+  for(const [i,category] of ["Staff Training",null,"PINO Afterschool","MyTime"].entries()){
+   const id=createCanonicalId();
+   await db.prepare("INSERT INTO learning_missions(id,code,name,level,status,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id,category) VALUES(?,?,?,1,'ACTIVE','READY',?,?,?,?,?)").bind(id,"QA-CATEGORY-"+i,"QA Category Mission "+i,at,at,founder.userId,founder.userId,category).run();
+   refs.push(id);
+  }
+  const lookup=await ho({method:"GET",path:base+"/lookup/missions?search=QA%20Category%20Mission&limit=1&offset=1"});
+  expect(lookup).toMatchObject({status:200,body:{data:[{id:refs[3],label:"QA Category Mission 3"}]}});
+  for(const id of [refs[0],refs[2]])expect((await ho({method:"POST",path:base,body:{...data(),missionIds:[id]},idempotencyKey:createCanonicalId()})).status).toBe(400);
+  expect((await ho({method:"POST",path:base,body:{...data(),missionIds:[refs[3]]},idempotencyKey:createCanonicalId()})).status).toBe(201);
  },30000);
  it("Center move excludes previous history for BO and denies former Center",async()=>{
   const first=await ho({method:"POST",path:base,body:{...data(),centerId:b,name:"Private other Center"},idempotencyKey:createCanonicalId()});expect(first.status).toBe(201);
