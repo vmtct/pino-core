@@ -4,6 +4,7 @@ import type { AccessService } from "../../modules/access-control/application/acc
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { LeadHouseholdCommandService, leadReceiptKeyHash } from "../../modules/acquisition/application/lead-household-command-service";
 import { recoverLeadReceipt } from "../../modules/acquisition/application/lead-household-recovery";
+import { isHouseholdIntentAction, transitionHouseholdIntent } from "../../modules/acquisition/application/lead-household-intent-service";
 import { LeadHouseholdReadService, type LeadListInput } from "../../modules/acquisition/application/lead-household-read-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -83,6 +84,11 @@ export async function dispatchLeadHouseholdTransport(env:Env,context:RequestCont
     const result=await new AcquisitionLeadService(env.DB).archiveLead(context,parseCanonicalId<"acquisition_lead">(id),{idempotencyKeyHash,requestFingerprint,expectedVersion:version,reason,...(!scope.global&&center?{authorizedCenterId:parseCanonicalId<"center">(center)}:{})});
     await read.get(scope,id);
     return ok(result);
+  }
+  if(parts.length===6&&parts[3]==="intents"&&parts[4]&&isCanonicalId(parts[4])&&parts[5]&&isHouseholdIntentAction(parts[5])){
+    const b=exact(request.body,parts[5]==="close"?["expectedVersion","reason"]:["expectedVersion"]);
+    const secret=await derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"household-intent",principal.userId);
+    return ok(await transitionHouseholdIntent(env.DB,context,scope,secret,id,parts[4],parts[5],{...base(b),...(parts[5]==="close"?{reason:b.reason}:{})}));
   }
   const service=await commands();
   if(action==="contact"){const b=exact(request.body,["expectedVersion","contact"]);return ok(await service.updateContact(context,scope,id,{...base(b),contact:b.contact}));}
