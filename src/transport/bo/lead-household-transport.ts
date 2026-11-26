@@ -3,6 +3,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { LeadHouseholdCommandService, leadReceiptKeyHash } from "../../modules/acquisition/application/lead-household-command-service";
+import { recoverLeadReceipt } from "../../modules/acquisition/application/lead-household-recovery";
 import { LeadHouseholdReadService, type LeadListInput } from "../../modules/acquisition/application/lead-household-read-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -50,6 +51,7 @@ export async function dispatchLeadHouseholdTransport(env:Env,context:RequestCont
   const scope=await access.getAuthorizedBoFeatureCenterScope(principal,"acquisition.lead.manage");
   const reader=()=>derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"cursor",principal.userId).then(key=>new LeadHouseholdReadService(env.DB,key));
   const commands=()=>derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"receipt",principal.userId).then(key=>new LeadHouseholdCommandService(env.DB,key));
+  if(method==="POST"&&path==="acquisition/households/recovery")return ok(await recoverLeadReceipt(env.DB,context,scope,request.body));
   // Private RPC POST search keeps phone/name out of URL and does not mutate.
   if(method==="POST"&&path==="acquisition/households/search")return ok(await (await reader()).list(scope,listBody(request.body)));
   if(method==="POST"&&path==="acquisition/households"){
