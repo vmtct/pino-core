@@ -11,6 +11,21 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2392: exact record-only inactive Staff affiliation after 0209.
+  "0210_inactive_manual_staff_affiliation.sql": Object.freeze({
+    sha256: "cb698c286fb315ced064949323ac8f4df98d329d989547db25d9a9b305aa9458",
+    previousHead: "0209_product_plan_catalog.sql",
+  }),
+  // PAP-2396 / PAP-2364: exact Product Plan catalog schema after 0208.
+  "0209_product_plan_catalog.sql": Object.freeze({
+    sha256: "b244c37c4c681053a3c1ac6010cb43cb20ccfcb723b2cb6ef158e0f062e703e1",
+    previousHead: "0208_running_class_revisions.sql",
+  }),
+  // PAP-2225: exact additive Running Class revision history after 0207.
+  "0208_running_class_revisions.sql": Object.freeze({
+    sha256: "790f83f00bf27b4735357e7a7e8f0270e5cd1b98f462ad12abb1b33fc4f345b2",
+    previousHead: "0207_staff_foundation_role.sql",
+  }),
   // PAP-2385: exact protected Staff foundation schema after 0206.
   "0207_staff_foundation_role.sql": Object.freeze({
     sha256: "a6cff412da9b261246a68d97622d8002a6724a19f72a83a97048fc9bb0d801e4",
@@ -528,6 +543,21 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
       fail("requires exact PAP-2240 0201 admission: "+file);
     }
     // PAP-2385: exact Staff foundation schema and predecessor, never generic admission.
+    if(file==="0210_inactive_manual_staff_affiliation.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0209_product_plan_catalog.sql"])).digest("hex") === "b244c37c4c681053a3c1ac6010cb43cb20ccfcb723b2cb6ef158e0f062e703e1") continue;
+      fail("requires exact PAP-2392 0210 inactive Staff affiliation admission: "+file);
+    }
+    if(file==="0209_product_plan_catalog.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0208_running_class_revisions.sql"])).digest("hex") === "790f83f00bf27b4735357e7a7e8f0270e5cd1b98f462ad12abb1b33fc4f345b2") continue;
+      fail("requires exact PAP-2396 0209 Product Plan catalog admission: "+file);
+    }
+    if(file==="0208_running_class_revisions.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0207_staff_foundation_role.sql"])).digest("hex") === "a6cff412da9b261246a68d97622d8002a6724a19f72a83a97048fc9bb0d801e4")continue;
+      fail("requires exact PAP-2225 0208 Running Class revision admission: "+file);
+    }
     if(file==="0207_staff_foundation_role.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0206_piner_post_workflow.sql"])).digest("hex") ===

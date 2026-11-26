@@ -1,0 +1,50 @@
+import {applyD1Migrations,env} from "cloudflare:test";
+import type {D1Migration} from "@cloudflare/vitest-pool-workers";
+import {expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
+import {prepareStaffRecordCreation} from "../src/modules/workforce/application/staff-record-creation";
+import {ManualStaffRecordService} from "../src/app/manual-staff-record-service";
+import {ManualStaffReceiptReadService} from "../src/app/manual-staff-receipt-read-service";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {createCanonicalId} from "../src/platform/ids/canonical-id";
+const e=env as Cloudflare.Env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
+const db=e.MIGRATION_REHEARSAL_DB;
+const name="0210_inactive_manual_staff_affiliation.sql";
+const context=()=>createRequestContext("development");
+const at="2026-11-25T00:00:00.000Z";
+it("PAP-2392 actual populated D1 predecessor retains historical Person, Staff, membership and receipt; new record-only inactive",async()=>{
+ const candidate=e.TEST_MIGRATIONS.find(m=>m.name===name);
+ if(!candidate)throw Error("Missing numbered migration");
+ const prior=e.TEST_MIGRATIONS.filter(m=>m.name<name);
+ expect(prior.at(-1)?.name).toBe("0209_product_plan_catalog.sql");
+ await applyD1Migrations(db,prior);
+ const boot=await ensureFounderBootstrap(db,context(),"synthetic-upgrade-founder@example.invalid");
+ const founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:"synthetic-upgrade-founder",email:"synthetic-upgrade-founder@example.invalid"};
+ const centerId=createCanonicalId<"center">(),staffId=createCanonicalId<"staff_member">(),membershipId=createCanonicalId(),receiptId=createCanonicalId();
+ await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(centerId,centerId,"Synthetic upgrade Center",at,at).run();
+ const prepared=prepareStaffRecordCreation(db,context(),founder,{displayLabel:"Historical active Staff",email:"historical@example.invalid",mobile:"0912345678"},staffId,at);
+ await db.batch(prepared.statements);
+ const link=await db.prepare("SELECT person_id FROM person_staff_member_links WHERE staff_member_id=?").bind(staffId).first<{person_id:string}>();
+ if(!link)throw Error("Historical Person link missing");
+ await db.batch([
+ db.prepare("INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,'ACTIVE','HO_MANUAL_CREATE',?,?,?,?,?)").bind(membershipId,staffId,centerId,receiptId,at,founder.userId,at,founder.userId),
+ db.prepare("INSERT INTO workforce_manual_staff_creation_receipts(id,actor_user_id,center_id,key_hash,request_fingerprint,fingerprint_scheme,staff_member_id,person_id,membership_id,committed_at) VALUES(?,?,?,?,?,'PROFILE_SHA256_V1',?,?,?,?)").bind(receiptId,founder.userId,centerId,"a".repeat(64),"b".repeat(64),staffId,link.person_id,membershipId,at)
+ ]);
+ const tables=["persons","workforce_staff_members","person_staff_member_links","workforce_staff_center_memberships","access_users","access_role_assignments","access_staff_password_credentials"];
+ const snapshot=async()=>Promise.all(tables.map(async t=>({table:t,rows:(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results})));
+ const before=await snapshot(),old=await db.prepare("SELECT * FROM workforce_manual_staff_creation_receipts WHERE id=?").bind(receiptId).first();
+ await applyD1Migrations(db,[candidate]);
+ expect(await snapshot()).toEqual(before);
+ expect(await db.prepare("SELECT * FROM workforce_manual_staff_creation_receipts WHERE id=?").bind(receiptId).first()).toEqual({...old,initial_staff_status:null});
+ const input={name:"New inactive Staff",phone:"0912345679",email:"new-inactive@example.invalid",centerId,gender:null,birthDate:null};
+ const key=createCanonicalId(),service=new ManualStaffRecordService(db);
+ const result=await service.execute(context(),founder,input,key);
+ expect(result).toMatchObject({initialStaffStatus:"inactive",accessState:"NOT_PROVISIONED",centerId});
+ expect(await service.execute(context(),founder,input,key)).toEqual(result);
+ expect(await new ManualStaffReceiptReadService(db).read(founder,centerId,key)).toEqual({state:"COMMITTED",receipt:result});
+ expect(await db.prepare("SELECT status FROM workforce_staff_members WHERE id=?").bind(result.staffMemberId).first()).toEqual({status:"inactive"});
+ expect(await db.prepare("SELECT status,source FROM workforce_staff_center_memberships WHERE id=?").bind(result.membershipId).first()).toEqual({status:"ACTIVE",source:"HO_MANUAL_CREATE"});
+ expect((await snapshot()).slice(4)).toEqual(before.slice(4));
+ expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+},240000);

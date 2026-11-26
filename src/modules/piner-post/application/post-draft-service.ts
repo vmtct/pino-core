@@ -303,7 +303,7 @@ export class PostDraftService {
    return {version:row.version,status:row.status,programKey:row.program_key,personId:row.subject_person_id,studentId:row.student_id};
   };
   const current=await load();
-  const order=current.status==="PENDING_APPROVAL"?(await this.db.prepare("SELECT m.attachment_id FROM piner_post_submission_media m JOIN piner_post_submissions s ON s.post_id=m.post_id WHERE m.post_id=? AND s.submitted_version=? ORDER BY m.position LIMIT 6").bind(post,current.version).all<{attachment_id:string}>()).results.map(v=>v.attachment_id):null;
+  const order=current.status==="PENDING_APPROVAL"?(await this.db.prepare("SELECT m.attachment_id FROM piner_post_submission_media m JOIN piner_post_submissions s ON s.post_id=m.post_id AND s.submitted_version=m.submitted_version WHERE m.post_id=? AND s.submitted_version=? ORDER BY m.position LIMIT 6").bind(post,current.version).all<{attachment_id:string}>()).results.map(v=>v.attachment_id):null;
   if(order&&(order.length<1||order.length>5||new Set(order).size!==order.length||order.some(v=>!isCanonicalId(v))))conflict();
   await this.authorizeSubmit(ctx,principal,center,post);
   if(JSON.stringify(await load())!==JSON.stringify(current))conflict();

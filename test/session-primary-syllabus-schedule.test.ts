@@ -109,7 +109,7 @@ function materialize(f: Fixture, localDate: string, key: string, fingerprint: st
   return {
     runningClassId: f.classId,
     localDate,
-    asOfEffectiveInstant: "2026-09-01T00:00:00.000Z",
+    asOfEffectiveInstant: new Date().toISOString(),
     createdByUserId: f.userId,
     idempotencyKeyHash: key.repeat(64).slice(0, 64),
     requestFingerprint: fingerprint.repeat(64).slice(0, 64),

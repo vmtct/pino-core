@@ -5,7 +5,7 @@ import {BillingService} from "../../modules/billing/application/billing-service"
 import {BillDraftService} from "../../modules/billing/application/bill-draft-service";
 import {BillIssueService} from "../../modules/billing/application/bill-issue-service";
 import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
-import type {PaymentMethod,PaymentTransactionKind,ProductPlanBadge} from "../../modules/billing/domain/billing";
+import type {PaymentMethod,PaymentTransactionKind} from "../../modules/billing/domain/billing";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
@@ -57,18 +57,6 @@ export async function dispatchBillingTransport(
     await access.authorize(principal,"billing.manage",{centerId});
     await access.authorize(principal,"student.profile.view",{centerId});
     return ok(await service.eligibleSalePayers(centerId,studentId));
-  }
-
-  const planMatch=/^billing\/product-plans\/([0-9a-f-]{36})$/.exec(path);
-  if(method==="PATCH"&&planMatch){
-    await access.authorize(principal,"billing.manage",{});
-    return ok(await service.updateProductPlan(context,id<"product_plan">(planMatch[1]!),{
-      listPriceMinor:integer(body.listPriceMinor,0),
-      enabled:boolean(body.enabled),
-      badge:badge(body.badge),
-      expectedVersion:integer(body.expectedVersion,1),
-      actorUserId:principal.userId,
-    }));
   }
 
   if(method==="POST"&&path==="billing/sales"){
@@ -314,13 +302,7 @@ function nullableString(value:unknown):string|null{
 function integer(value:unknown,min:number):number{
   if(!Number.isSafeInteger(value)||Number(value)<min)invalid("Billing integer is invalid");return Number(value);
 }
-function boolean(value:unknown):boolean{
-  if(typeof value!=="boolean")invalid("Billing boolean is invalid");return value;
-}
 function id<T extends string>(value:string):CanonicalId<T>{return parseCanonicalId<T>(value);}
-function badge(value:unknown):ProductPlanBadge{
-  if(value!=="ENTRY"&&value!=="HERO"&&value!=="STANDARD")invalid("Product Plan badge is invalid");return value;
-}
 function transactionKind(value:unknown):PaymentTransactionKind{
   if(value!=="PAYMENT"&&value!=="REFUND")invalid("Payment transaction kind is invalid");return value;
 }

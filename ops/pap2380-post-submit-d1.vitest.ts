@@ -51,6 +51,8 @@ it("canonical D1 upgrade, exact authored order, replay, scoped ACL and real priv
  const before=await snapshot(),draft=(env as Cloudflare.Env&{POST_SUBMIT_DRAFT:D1Migration}).POST_SUBMIT_DRAFT;
  await applyD1Migrations(db,[draft]);
  expect(await snapshot()).toEqual(before);
+ await applyD1Migrations(db,[(env as Cloudflare.Env&{POST_REVISION_REHEARSAL:D1Migration}).POST_REVISION_REHEARSAL]);
+expect(await snapshot()).toEqual(before);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
  const order=[...ids].reverse(),input={centerId:center,postId:post,expectedVersion:5,attachmentIds:order,idempotencyKey:"pap2380-submit-0001"};
  await expect(service.submit(ctx(),principal,{...input,expectedVersion:4})).rejects.toMatchObject({httpStatus:409});
@@ -72,6 +74,7 @@ it("canonical D1 upgrade, exact authored order, replay, scoped ACL and real priv
  const result=await service.submit(ctx(),principal,input);
  expect(result).toMatchObject({post:{id:post,status:"PENDING_APPROVAL",version:6},committedVersion:6,replayed:false});
  expect(await service.submit(ctx(),principal,input)).toMatchObject({committedVersion:6,replayed:true});
+ expect(await service.submissionState(ctx(),principal,center,post)).toMatchObject({version:6,status:"PENDING_APPROVAL",submittedAttachmentIds:order});
  expect((await db.prepare("SELECT attachment_id FROM piner_post_submission_media WHERE post_id=? ORDER BY position").bind(post).all()).results.map(r=>r.attachment_id)).toEqual(order);
  expect(await db.prepare("SELECT submitted_by_user_id,submitted_version FROM piner_post_submissions WHERE post_id=?").bind(post).first()).toEqual({submitted_by_user_id:userId,submitted_version:6});
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='piner.post.submitted'").bind(post).first()).toEqual({n:1});

@@ -4,6 +4,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -203,6 +204,27 @@ describe("Access Control security regressions", () => {
     expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(before + 2);
   });
 
+  it("PAP-2410 validates large permission selections without exceeding D1 bind limits", async () => {
+    const keys = PERMISSION_REGISTRY.map(definition => definition.key).sort();
+    expect(keys.length).toBeGreaterThan(100);
+    const roleId = await service.createRole(context(), founder, {
+      roleKey: uniqueKey("bounded-registry"), displayName: "Bounded registry",
+      permissionKeys: [],
+    });
+    try {
+      for (const selection of [keys.slice(0, 100), keys.slice(0, 101), keys]) {
+        const version = await roleUpdatedAt(roleId);
+        await service.updateRole(context(), founder, roleId, { permissionKeys: selection, expectedUpdatedAt: version });
+        const persisted = await service.getRole(founder, roleId, {});
+        const updatedAt = await roleUpdatedAt(roleId);
+        expect(updatedAt > version).toBe(true);
+        expect(persisted).toMatchObject({ permissionKeys: selection, updatedAt });
+      }
+    } finally {
+      await service.updateRole(context(), founder, roleId, { permissionKeys: [], expectedUpdatedAt: await roleUpdatedAt(roleId) });
+    }
+  });
+
   it("fails closed when a code-known permission is not materialized in D1", async () => {
     const permissionKey = "pinoria.avatar.directory.view";
     const permission = await db.prepare(
@@ -239,6 +261,16 @@ describe("Access Control security regressions", () => {
       })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT", httpStatus: 409 });
       expect(await roleUpdatedAt(roleId)).toBe(before);
       expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(auditBefore);
+      const largeSelection = PERMISSION_REGISTRY.map(definition => definition.key).sort();
+      expect(largeSelection.length).toBeGreaterThan(100);
+      expect(largeSelection).toContain(permissionKey);
+      await expect(service.updateRole(context(), founder, roleId, {
+        permissionKeys: largeSelection,
+        expectedUpdatedAt: before,
+      })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT", httpStatus: 409 });
+      expect(await roleUpdatedAt(roleId)).toBe(before);
+      expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(auditBefore);
+      expect(await service.getRole(founder, roleId, {})).toMatchObject({ permissionKeys: [] });
     } finally {
       await ensurePermissionRegistry(db, context());
     }
