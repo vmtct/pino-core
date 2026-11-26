@@ -30,6 +30,8 @@ export interface DiaryAccess {
  /** MUST count authenticated, confirmed private-R2 references; never trust the client. */
  countConfirmedEvidence(ctx:RequestContext,diaryId:string,scope:DiaryScope):Promise<number>;
  resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NonNullable<NewPathDiary['mission']>):Promise<NonNullable<NewPathDiary['mission']>>;
+ /** Optional atomic catalog fence supplied by the canonical TOS writer. */
+ prepareNewMissionGuard?(scope:DiaryScope,mission:NonNullable<NewPathDiary['mission']>):D1PreparedStatement;
 }
 export interface DiaryCommand {idempotencyKeyHash:string;requestFingerprint:string}
 export interface DiaryRegister extends DiaryCommand,DiaryScope {mission?:NonNullable<NewPathDiary['mission']>}
@@ -198,6 +200,7 @@ export class PathDiaryService {
   ];
   // Legacy Mission snapshots are optional for historic readers; Diary observation truth does not depend on one.
   const mission=item.missions[0];
+  if(verifiedMission&&this.auth.prepareNewMissionGuard)statements.push(this.auth.prepareNewMissionGuard(input,verifiedMission));
   if(mission)statements.push(this.db.prepare('INSERT INTO learning_path_diary_missions(id,diary_id,mission_id,mission_code_snapshot,mission_name_snapshot,ordinal,assigned_at,assigned_by_user_id) VALUES(?,?,?,?,?,1,?,?)')
     .bind(childId,id,mission.missionId,mission.code,mission.name,at,by));
   statements.push(
@@ -248,6 +251,7 @@ export class PathDiaryService {
   return this.write(ctx,id,centerId,key,input,[
    this.db.prepare("UPDATE learning_path_diaries SET version=version+1,updated_at=? WHERE id=? AND center_id=? AND status='REGISTERED' AND version=?").bind(at,id,centerId,diary.version),
    guard(this.db,ctx,id,'learning.path_diary_mission_appended',next.version,at),
+   ...(this.auth.prepareNewMissionGuard?[this.auth.prepareNewMissionGuard(scopeOf(row),verifiedMission)]:[]),
    this.db.prepare('INSERT INTO learning_path_diary_missions(id,diary_id,mission_id,mission_code_snapshot,mission_name_snapshot,ordinal,assigned_at,assigned_by_user_id) VALUES(?,?,?,?,?,?,?,?)')
     .bind(entryId,id,mission.missionId,mission.code,mission.name,next.missions.length,at,by),
    receipt(this.db,key,input,id as CanonicalId,{id},at),

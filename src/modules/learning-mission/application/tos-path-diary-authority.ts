@@ -80,6 +80,10 @@ export class TosPathDiaryAuthority implements DiaryAccess {
   }
   return {id:requested.id,missionId:row.id,code:row.code,name:row.name};
  }
+ prepareNewMissionGuard(scope:DiaryScope,mission:NonNullable<NewPathDiary['mission']>):D1PreparedStatement {
+  return this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE' AND (path_program_id=? OR path_key_snapshot=?) AND code=? AND name=? AND (category IS NULL OR category='PINO Afterschool')) THEN 1 ELSE json_extract('!','$') END")
+   .bind(mission.missionId,scope.pathKey,scope.pathKey,mission.code,mission.name);
+ }
  async countConfirmedEvidence(ctx:RequestContext,diaryId:string,scope:DiaryScope):Promise<number> {
   await this.authorize(ctx,'WRITE',scope);
   return countVerifiedPrivateDiaryEvidence(this.db,this.evidenceBucket,this.evidenceBucketIdentity,diaryId,scope.centerId);
