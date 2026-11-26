@@ -2,9 +2,6 @@
 // Private exact command; actual session provenance is passed by existing BO RPC, not the caller.
 import type { RequestContext } from "../../app/request-context";
 import { ManualStaffRecordService, type ManualStaffRecordResult } from "../../app/manual-staff-record-service";
-import type { ManualStaffLoginPolicy } from "../../app/manual-staff-account";
-import { readManualStaffLoginPolicy } from "../../app/manual-staff-login-policy";
-import { normalizeManualStaffCreateIntent } from "../../app/manual-staff-create-intent";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -29,19 +26,7 @@ export async function dispatchHoManualStaffCreate(
   const data=await service.execute(context,principal,request.body,request.idempotencyKey);
   return {status:201,body:{data}};
 }
-// Explicit server-owned login policy only; never derives a role from incoming body.
-export function createHoManualStaffCommand(db:D1Database,policy?:ManualStaffLoginPolicy):Command {
-  return new ManualStaffRecordService(db,undefined,policy);
-}
-
-// PAP-2358: candidate factory for separately admitted Staging login provisioning.
-// The mounted default factory above remains record-only until a verified Role handoff.
-// Dispatch checks actual password-session/Founder provenance before execute is reached.
-export function createHoManualStaffResolvedCommand(db:D1Database,options:{admitted:boolean;pepper:string|undefined}):Command{
-  return {async execute(context,principal,input,key){
-    const intent=normalizeManualStaffCreateIntent(input);
-    const policy=intent.login&&context.environment==="staging"&&principal.externalProvider==="local_password"
-      ?await readManualStaffLoginPolicy(db,options.admitted,options.pepper):undefined;
-    return new ManualStaffRecordService(db,undefined,policy).execute(context,principal,input,key);
-  }};
+// Only record creation is mounted; Access provisioning is a separate lifecycle.
+export function createHoManualStaffCommand(db:D1Database):Command {
+  return new ManualStaffRecordService(db);
 }

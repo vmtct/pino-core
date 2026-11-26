@@ -21,6 +21,7 @@ export function prepareStaffRecordCreation(
   input: { displayLabel: string; personBootstrap?: boolean } & StaffProfileInput,
   staffMemberId: CanonicalId<"staff_member">,
   at: string,
+  initialStatus: "active" | "inactive" = "active",
 ): PreparedStaffRecordCreation {
   const values = normalizeProfile(input);
   const displayLabel = required(input.displayLabel);
@@ -35,8 +36,8 @@ export function prepareStaffRecordCreation(
   return {
     staffMemberId,
     statements: [
-      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .bind(staffMemberId, displayLabel, values[0], ...values.slice(2), at, at),
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(staffMemberId, displayLabel, initialStatus, values[0], ...values.slice(2), at, at),
       ...(person?.statements ?? []),
       new AuditRepository(db).prepareAppend(createAuditEvent(
         context,

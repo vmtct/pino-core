@@ -23,7 +23,7 @@ it("PAP-2358 mounted record-only command requires real Founder session and never
   const ordinary=await auth.login(context,{loginIdentifier:ordinaryEmail,password});
   const counts=()=>db.prepare("SELECT (SELECT count(*) FROM workforce_staff_members) staff,(SELECT count(*) FROM persons) persons,(SELECT count(*) FROM workforce_staff_center_memberships) memberships,(SELECT count(*) FROM workforce_manual_staff_creation_receipts) receipts,(SELECT count(*) FROM access_users) users,(SELECT count(*) FROM access_role_assignments) assignments,(SELECT count(*) FROM access_staff_password_credentials) credentials").first<Record<string,number>>();
   const before=await counts();
-  const body={name:"Synthetic RPC Staff",phone:"0912345678",email:"qa-rpc-staff@example.invalid",centerId,gender:null,birthDate:null,login:null};
+  const body={name:"Synthetic RPC Staff",phone:"0912345678",email:"qa-rpc-staff@example.invalid",centerId,gender:null,birthDate:null};
   const request={method:"POST",path:"ho/workforce/manual-staff/create",idempotencyKey:createCanonicalId(),body};
   const call=(r:BoAccessRequest= request,token=founder.token)=>executeBoAccessPasswordSession(staging,r,token);
   expect((await call(request,"invalid-synthetic-token")).status).toBe(401);
@@ -31,7 +31,7 @@ it("PAP-2358 mounted record-only command requires real Founder session and never
   expect((await executeBoAccessAsPrincipal(staging,request,founder.principal)).status).toBe(404);
   expect((await executeBoAccessPasswordSession({...staging,APP_ENV:"production"},request,founder.token)).status).toBe(404);
   expect((await call({...request,method:"GET"})).status).toBe(405);
-  expect((await call({...request,body:{...body,login:{email:body.email,password:"synthetic-target-password"}}})).status).toBe(403);
+  expect((await call({...request,body:{...body,login:{email:body.email,password:"synthetic-target-password"}}})).status).toBe(400);
   const readRequest={...request,path:"ho/workforce/manual-staff/create/receipt",body:{centerId}};
   expect(await call(readRequest)).toMatchObject({status:200,body:{data:{state:"NOT_OBSERVED"}}});
   expect((await call(readRequest,ordinary.token)).status).toBe(403);
@@ -42,7 +42,7 @@ it("PAP-2358 mounted record-only command requires real Founder session and never
   expect((await call({...readRequest,method:"GET"})).status).toBe(405);
   expect(await counts()).toEqual(before);
   const created=await call();
-  expect(created).toMatchObject({status:201,body:{data:{centerId,accessState:"NOT_PROVISIONED"}}});
+  expect(created).toMatchObject({status:201,body:{data:{centerId,accessState:"NOT_PROVISIONED",initialStaffStatus:"inactive"}}});
   const directory={method:"GET",path:"ho/workforce/manual-staff/directory"};
   const staffId=(created.body as {data:{staffMemberId:string}}).data.staffMemberId;
   const detail={method:"GET",path:directory.path+"/"+staffId};
@@ -50,7 +50,7 @@ it("PAP-2358 mounted record-only command requires real Founder session and never
   expect(listed.status).toBe(200);
   const rows=(listed.body as {data: {id:string;displayLabel:string;status:string}[]}).data;
   expect(Array.isArray(rows)).toBe(true);
-  expect(rows.find(row=>row.id===staffId)).toMatchObject({id:staffId,displayLabel:body.name,status:"active"});
+  expect(rows.find(row=>row.id===staffId)).toMatchObject({id:staffId,displayLabel:body.name,status:"inactive"});
   expect(await call(detail)).toMatchObject({status:200,body:{data:{id:staffId,email:body.email,loginEmail:null,centers:[{id:centerId,label:"Synthetic RPC Center"}]}}});
   expect((await call(directory,ordinary.token)).status).toBe(403);
   expect((await executeBoAccessAsPrincipal(staging,directory,founder.principal)).status).toBe(404);

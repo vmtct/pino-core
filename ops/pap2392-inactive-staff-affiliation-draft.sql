@@ -16,3 +16,15 @@ BEGIN
        OR (m.staff_member_id=NEW.staff_member_id AND m.center_id=NEW.center_id
          AND (m.status='ACTIVE' OR (m.source=NEW.source AND m.source_reference=NEW.source_reference))));
 END;
+
+-- Preserve historical receipts; the new contract records only initial state.
+ALTER TABLE workforce_manual_staff_creation_receipts ADD COLUMN initial_staff_status TEXT CHECK(initial_staff_status IS NULL OR initial_staff_status='inactive');
+CREATE TRIGGER workforce_manual_staff_receipt_inactive_guard
+BEFORE INSERT ON workforce_manual_staff_creation_receipts
+BEGIN
+  SELECT RAISE(ABORT,'MANUAL_STAFF_RECEIPT_INACTIVE_RECORD_ONLY')
+  WHERE NEW.initial_staff_status IS NOT 'inactive'
+    OR NEW.fingerprint_scheme<>'PROFILE_SHA256_V1'
+    OR NEW.access_user_id IS NOT NULL OR NEW.assignment_id IS NOT NULL
+    OR NOT EXISTS(SELECT 1 FROM workforce_staff_members WHERE id=NEW.staff_member_id AND status='inactive');
+END;
