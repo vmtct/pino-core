@@ -1,0 +1,85 @@
+/** PAP-2400 / PNR-APP-HUB — private unnumbered migration rehearsal. No runtime route or actual G4. */
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync,readdirSync} from "node:fs";
+import {createCanonicalId} from "../src/platform/ids/canonical-id";
+const at="2026-11-25T04:00:00.000Z",expires="2026-11-25T05:00:00.000Z",sha="a".repeat(64);
+const migrations=new URL("../migrations/",import.meta.url);
+const draft=readFileSync(new URL("../migrations/0206_piner_post_workflow.sql",import.meta.url),"utf8");
+function setup(){
+ const db=new DatabaseSync(":memory:");
+ db.exec("PRAGMA foreign_keys=ON");
+ for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n<"0206_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
+ const actor=createCanonicalId(),center=createCanonicalId(),student=createCanonicalId(),person=createCanonicalId(),post=createCanonicalId();
+ db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(actor,at,at);
+ db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'QA','Asia/Ho_Chi_Minh','active',?,?)").run(center,center,at,at);
+ db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").run(student,at,at);
+ db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").run(person,at,at);
+ db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").run(student,person,at);
+ db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").run(student,center,student,at,actor);
+ db.prepare("INSERT INTO piner_post_drafts(id,student_id,center_id,subject_person_id,caption,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,'QA caption',?,?,?,?,?)").run(post,student,center,person,at,actor,at,actor,createCanonicalId());
+ db.prepare("INSERT INTO piner_post_draft_receipts VALUES(?,?,'CREATE',?,?,?,1)").run(actor,center,sha,"b".repeat(64),post);
+ function bump(){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET version=version+1,last_audit_event_id=? WHERE id=?").run(event,post);return {event,version:Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(post)!.version)}}
+ function tx(fn:()=>void){db.exec("BEGIN IMMEDIATE");try{fn();db.exec("COMMIT")}catch(e){db.exec("ROLLBACK");throw e}}
+ function reserve(){const id=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',10,?,'RESERVED',?,?,?,?,?,1,?,?)").run(id,post,student,center,"private-bucket","piner/posts/"+id,sha,at,expires,at,actor,actor,p.version,p.event);db.prepare("INSERT INTO piner_post_attachment_receipts VALUES(?,?,?,'RESERVE',?,?,?,?,1)").run(actor,center,post,id.replaceAll("-","").padEnd(64,"0"),"b".repeat(64),id,p.version)});return id}
+ function confirm(id:string){const asset=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,checksum_sha256,status,created_at,updated_at,delivery_class) VALUES(?,'r2','private-bucket',?,'image/png',10,?,'ready',?,?,'PROTECTED_MEMBER')").run(asset,"piner/posts/"+id,sha,at,at);db.prepare("UPDATE piner_post_attachments SET state='READY',media_asset_id=?,storage_etag='etag',storage_version='ver',version=version+1,post_version=?,last_audit_event_id=? WHERE id=?").run(asset,p.version,p.event,id)});return asset}
+ function submit(order:string[]=[]){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,last_audit_event_id=? WHERE id=?").run(JSON.stringify(order),event,post);return event}
+ const tables=["piner_post_drafts","piner_post_draft_receipts","piner_post_attachments","piner_post_attachment_receipts","media_assets","audit_events"];
+ const snapshot=()=>tables.map(t=>db.prepare("SELECT "+(t==="piner_post_drafts"?"id,student_id,center_id,caption,status,publisher,subject_person_id,program_key,version,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id":"*")+" FROM "+t+" ORDER BY 1").all());
+ return {db,actor,center,student,person,post,reserve,confirm,submit,bump,snapshot};
+}
+
+const rehearsal=readFileSync(new URL("./pap2400-submission-revision.rehearsal.sql",import.meta.url),"utf8");
+const snapshotTables=["piner_post_submissions","piner_post_submission_media","piner_post_submission_diaries","piner_post_submission_diary_media"] as const;
+function upgrade(db:DatabaseSync){
+ db.exec("BEGIN IMMEDIATE");
+ try {db.exec(rehearsal);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.exec("COMMIT");}
+ catch(e){db.exec("ROLLBACK");throw e;}
+}
+function laterMigrations(db:DatabaseSync){
+ for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
+}
+function withDiary(x:ReturnType<typeof setup>){
+ const db=x.db,diary=createCanonicalId(),claim=createCanonicalId(),evidence=createCanonicalId();
+ db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,'qa-context','qa-path',?,?,?,?)").run(diary,x.center,x.student,at,x.actor,at,at);
+ db.prepare("INSERT INTO learning_path_diary_private_evidence(id,diary_id,center_id,object_key,bucket_identity,mime_type,byte_size,object_etag,object_version,checksum_sha256,confirmed_at,confirmed_by_user_id,created_at) VALUES(?,?,?,?,?,'image/png',10,'etag','ver',?,?,?,?)").run(evidence,diary,x.center,"learning/path-diaries/"+diary+"/evidence","private-bucket",sha,at,x.actor,at);
+ const c=x.bump();
+ db.prepare("INSERT INTO piner_post_diary_claims(id,diary_id,post_id,center_id,student_id,person_id,state,claimed_at,claimed_by_user_id,claimed_post_version,claimed_event_id) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,?,?)").run(claim,diary,x.post,x.center,x.student,x.person,at,x.actor,c.version,c.event);
+ const a=x.reserve(),asset=x.confirm(a),p=x.bump();
+ db.prepare("INSERT INTO piner_post_attachment_diary_provenance VALUES(?,?,?,?,?,?,?,?,?)").run(a,claim,evidence,"RAW",sha,at,x.actor,p.version,p.event);
+ return {a,asset,claim,diary,evidence};
+}
+void test("PAP-2400 populated immutable revision migration preserves all four snapshots and unrelated rows",()=>{
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);
+ const f=withDiary(x),a2=x.reserve();x.confirm(a2);x.submit([a2,f.a]);
+ const old=snapshotTables.map(t=>db.prepare("SELECT * FROM "+t+" ORDER BY 1,2").all());
+ assert.deepEqual(old.map(r=>r.length),[1,2,1,1]);
+ const v=Number(old[0]![0]!.submitted_version),unrelated=x.snapshot();
+ upgrade(db);
+ assert.deepEqual(x.snapshot(),unrelated);
+ for(const [i,t] of snapshotTables.entries()){
+  const now=db.prepare("SELECT * FROM "+t+" ORDER BY 1,"+(i===0?"2":i===2?"claim_id":"position")).all();
+  assert.deepEqual(now.map(row=>({...row})),old[i]!.map(row=>({...row,submitted_version:v})));
+  assert.throws(()=>db.exec("DELETE FROM "+t),/IMMUTABLE/);
+ }
+ assert.deepEqual(db.prepare("SELECT position,attachment_id FROM piner_post_submission_media WHERE post_id=? AND submitted_version=? ORDER BY position").all(x.post,v).map(r=>r.attachment_id),[a2,f.a]);
+ assert.throws(()=>db.prepare("INSERT INTO piner_post_submission_media SELECT post_id,submitted_version+1,position,attachment_id,attachment_version,media_asset_id FROM piner_post_submission_media WHERE attachment_id=?").run(f.a),/SUBMISSION_MEDIA_INVALID/);
+ assert.throws(()=>db.prepare("UPDATE media_assets SET status='archived' WHERE id=?").run(f.asset),/PINER_POST_PENDING_MEDIA_IMMUTABLE/);
+ assert.throws(()=>x.bump(),/PINER_POST_DRAFT_IMMUTABLE_SCOPE/);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
+void test("PAP-2400 new submission after upgrade preserves exact ordering and Diary snapshot links",()=>{
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db);
+ const f=withDiary(x),a2=x.reserve();x.confirm(a2);
+ assert.throws(()=>x.submit([f.a,f.a]),/PINER_POST_SUBMISSION_INVALID/);
+ assert.equal(db.prepare("SELECT count(*) n FROM piner_post_submissions").get()!.n,0);
+ x.submit([a2,f.a]);
+ const v=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+ assert.deepEqual(db.prepare("SELECT attachment_id FROM piner_post_submission_media WHERE post_id=? AND submitted_version=? ORDER BY position").all(x.post,v).map(r=>r.attachment_id),[a2,f.a]);
+ const dm=db.prepare("SELECT * FROM piner_post_submission_diary_media WHERE post_id=? AND submitted_version=?").get(x.post,v)!;
+ assert.equal(dm.position,2);assert.equal(dm.attachment_id,f.a);assert.equal(dm.claim_id,f.claim);assert.equal(dm.evidence_id,f.evidence);
+ assert.equal(db.prepare("SELECT diary_id FROM piner_post_submission_diaries WHERE post_id=? AND submitted_version=? AND claim_id=?").get(x.post,v,f.claim)!.diary_id,f.diary);
+ assert.throws(()=>db.prepare("INSERT INTO piner_post_submission_diary_media SELECT post_id,submitted_version+1,position,attachment_id,claim_id,evidence_id,transform,source_checksum_sha256 FROM piner_post_submission_diary_media").run(),/PINER_POST_DIARY_SUBMISSION_INVALID/);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
