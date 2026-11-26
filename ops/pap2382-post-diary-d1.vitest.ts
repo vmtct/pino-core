@@ -39,6 +39,7 @@ it("PAP-2382 D1 selection and verified canonical source bytes, private Post atta
  const other=(await service.create(ctx(),founder,{centerId:center,studentId:student,caption:"Other",idempotencyKey:"pap2382-create-0002"})).post.id;
  const drafts=(env as Cloudflare.Env&{POST_SUBMIT_DRAFT:D1Migration});
  await applyD1Migrations(db,[drafts.POST_SUBMIT_DRAFT]);
+ await applyD1Migrations(db,[(env as Cloudflare.Env&{POST_REVISION_REHEARSAL:D1Migration}).POST_REVISION_REHEARSAL]);
  const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII="),c=>c.charCodeAt(0));
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
  const diary=createCanonicalId(),evidence=createCanonicalId(),key="learning/path-diaries/"+diary+"/"+evidence;
