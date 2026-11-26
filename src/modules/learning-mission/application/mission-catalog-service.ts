@@ -59,8 +59,11 @@ export class MissionCatalogService {
   await this.access.authorize(permission,context.actor.actorId);return context.actor.actorId;
  }
  private async raw(id:string){return this.db.prepare('SELECT * FROM learning_missions WHERE id=?').bind(id).first<Row>();}
- async get(context:RequestContext,id:CanonicalId<'learning_mission'>):Promise<MissionRecord|null>{
-  await this.require(context,'READ');const row=await this.raw(id);return row?map(row):null;
+ async get(context:RequestContext,id:CanonicalId<'learning_mission'>,consumerCategory?:MissionCategory):Promise<MissionRecord|null>{
+  await this.require(context,'READ');
+  if(consumerCategory!==undefined&&!isMissionCategory(consumerCategory))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');
+  const row=consumerCategory===undefined?await this.raw(id):await this.db.prepare('SELECT * FROM learning_missions WHERE id=? AND (category IS NULL OR category=?)').bind(id,consumerCategory).first<Row>();
+  return row?map(row):null;
  }
  async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string;category?:string;consumerCategory?:MissionCategory}={}):Promise<MissionRecord[]>{
   await this.require(context,'READ');
