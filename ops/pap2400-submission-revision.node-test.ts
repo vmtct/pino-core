@@ -83,3 +83,42 @@ void test("PAP-2400 new submission after upgrade preserves exact ordering and Di
  assert.throws(()=>db.prepare("INSERT INTO piner_post_submission_diary_media SELECT post_id,submitted_version+1,position,attachment_id,claim_id,evidence_id,transform,source_checksum_sha256 FROM piner_post_submission_diary_media").run(),/PINER_POST_DIARY_SUBMISSION_INVALID/);
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
+
+const returnRehearsal=readFileSync(new URL("./pap2400-return.rehearsal.sql",import.meta.url),"utf8");
+void test("PAP-2400 audit-bound Return and resubmit preserve exact historical media and Diary revisions",()=>{
+ const x=setup(),db=x.db;db.exec(draft);laterMigrations(db);upgrade(db);db.exec(returnRehearsal);
+ const f=withDiary(x),a2=x.reserve();x.confirm(a2);x.submit([a2,f.a]);
+ const v=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+ const old=snapshotTables.map(t=>db.prepare("SELECT * FROM "+t+" WHERE post_id=? AND submitted_version=? ORDER BY 1,2,3").all(x.post,v));
+ const event=createCanonicalId(),reason="Correct the caption";
+ const ret=db.prepare("INSERT INTO piner_post_editorial_returns VALUES(?,?,?,?,?,?,?,?,?,?)");
+ const attempt=(version:number,center:string,why:string,eventId:string,action="piner.post.returned")=>{
+  db.exec("BEGIN IMMEDIATE");
+  try{
+   db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'piner_post_draft',?,'succeeded','development',?)")
+    .run(eventId,at,createCanonicalId(),x.actor,action,x.post,JSON.stringify({centerId:center,fromVersion:version,toVersion:version+1,reason:why}));
+   ret.run(x.post,version,version+1,center,x.actor,at,why,sha,"b".repeat(64),eventId);
+   db.exec("COMMIT");
+  }catch(e){db.exec("ROLLBACK");throw e}
+ };
+ assert.throws(()=>db.prepare("UPDATE piner_post_drafts SET status='DRAFT',submission_order_json=NULL,version=version+1,last_audit_event_id=? WHERE id=?").run(createCanonicalId(),x.post),/PINER_POST_DRAFT_IMMUTABLE_SCOPE/);
+ assert.throws(()=>attempt(v-1,x.center,reason,createCanonicalId()),/PINER_POST_EDITORIAL_RETURN_INVALID/);
+ assert.throws(()=>attempt(v,x.center," ",createCanonicalId()),/CHECK/);
+ assert.throws(()=>attempt(v,x.center,reason,createCanonicalId(),"unrelated"),/PINER_POST_EDITORIAL_RETURN_INVALID/);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_events WHERE action='piner.post.returned'").get()!.n,0);
+ attempt(v,x.center,reason,event);
+ const returned=db.prepare("SELECT status,version,submission_order_json,last_audit_event_id FROM piner_post_drafts WHERE id=?").get(x.post)!;
+ assert.equal(returned.status,"DRAFT");assert.equal(returned.version,v+1);assert.equal(returned.submission_order_json,null);assert.equal(returned.last_audit_event_id,event);
+ assert.throws(()=>attempt(v,x.center,reason,createCanonicalId()),/PINER_POST_EDITORIAL_RETURN_INVALID/);
+ assert.throws(()=>db.exec("DELETE FROM piner_post_editorial_returns"),/IMMUTABLE/);
+ db.prepare("UPDATE piner_post_drafts SET caption='Corrected',version=version+1,last_audit_event_id=? WHERE id=?").run(createCanonicalId(),x.post);
+ x.submit([f.a,a2]);const latest=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)!.version);
+ assert.equal(latest,v+3);
+ for(const [i,t] of snapshotTables.entries())assert.deepEqual(db.prepare("SELECT * FROM "+t+" WHERE post_id=? AND submitted_version=? ORDER BY 1,2,3").all(x.post,v),old[i]);
+ const read=db.prepare("SELECT m.attachment_id FROM piner_post_submission_media m JOIN piner_post_submissions s ON s.post_id=m.post_id AND s.submitted_version=m.submitted_version WHERE m.post_id=? AND s.submitted_version=? ORDER BY m.position LIMIT 6");
+ assert.deepEqual(read.all(x.post,v).map(r=>r.attachment_id),[a2,f.a]);
+ assert.deepEqual(read.all(x.post,latest).map(r=>r.attachment_id),[f.a,a2]);
+ assert.equal(db.prepare("SELECT position FROM piner_post_submission_diary_media WHERE post_id=? AND submitted_version=?").get(x.post,v)!.position,2);
+ assert.equal(db.prepare("SELECT position FROM piner_post_submission_diary_media WHERE post_id=? AND submitted_version=?").get(x.post,latest)!.position,1);
+ assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
+});
