@@ -2,6 +2,7 @@ import type { AccessService } from "../../modules/access-control/application/acc
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import type { BoAccessRequest } from "./bo-transport";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { projectRunningClassAudit } from "./running-class-audit-projection";
 
 export interface DeliveryBootstrapReadResult {
   status: number;
@@ -29,7 +30,7 @@ export async function dispatchDeliveryBootstrapRead(
     env.DB.prepare(`SELECT id,center_key centerKey,display_name displayName,time_zone timeZone,status FROM centers WHERE (? IS NULL OR id=?) ORDER BY center_key,id`).bind(centerId,centerId).all(),
     env.DB.prepare(`SELECT id,code,display_name displayName,status,version FROM path_programs ORDER BY code,id`).all(),
     env.DB.prepare(`SELECT id,center_id centerId,code,display_name displayName,optimal_concurrent_capacity optimalConcurrentCapacity,hard_concurrent_capacity hardConcurrentCapacity,status,version FROM learning_spaces WHERE (? IS NULL OR center_id=?) ORDER BY center_id,code,id`).bind(centerId,centerId).all(),
-    env.DB.prepare(`SELECT id,center_id centerId,path_program_id pathProgramId,learning_space_id learningSpaceId,operational_name operationalName,weekday_iso weekdayIso,window_starts_local windowStartsLocal,window_ends_local windowEndsLocal,delivery_topology deliveryTopology,default_participation_minutes defaultParticipationMinutes,optimal_concurrent_capacity optimalConcurrentCapacity,hard_concurrent_capacity hardConcurrentCapacity,status,version FROM running_classes WHERE (? IS NULL OR center_id=?) ORDER BY center_id,path_program_id,weekday_iso,window_starts_local,id`).bind(centerId,centerId).all(),
+    env.DB.prepare(`SELECT id,center_id centerId,path_program_id pathProgramId,learning_space_id learningSpaceId,operational_name operationalName,weekday_iso weekdayIso,window_starts_local windowStartsLocal,window_ends_local windowEndsLocal,delivery_topology deliveryTopology,default_participation_minutes defaultParticipationMinutes,optimal_concurrent_capacity optimalConcurrentCapacity,hard_concurrent_capacity hardConcurrentCapacity,status,version,created_at createdAt,updated_at updatedAt FROM running_classes WHERE (? IS NULL OR center_id=?) ORDER BY center_id,path_program_id,weekday_iso,window_starts_local,id`).bind(centerId,centerId).all(),
     env.DB.prepare(`SELECT b.id,b.running_class_id runningClassId,b.block_kind blockKind,b.starts_offset_minutes startsOffsetMinutes,b.ends_offset_minutes endsOffsetMinutes,b.shared_block_key sharedBlockKey,b.label FROM running_class_blocks b JOIN running_classes rc ON rc.id=b.running_class_id WHERE (? IS NULL OR rc.center_id=?) ORDER BY b.running_class_id,b.starts_offset_minutes,b.id`).bind(centerId,centerId).all(),
     env.DB.prepare(`SELECT t.id,t.center_id centerId,t.code,t.display_name displayName,t.start_date startDate,t.end_date endDate,t.updated_at updatedAt,(SELECT COUNT(*) FROM term_weeks w WHERE w.term_id=t.id) weekCount FROM terms t WHERE t.scope_type='CENTER' AND (? IS NULL OR t.center_id=?) ORDER BY t.start_date,t.code,t.id`).bind(centerId,centerId).all(),
     env.DB.prepare(`SELECT w.id,w.term_id termId,w.code,w.ordinal,w.start_date startDate,w.end_date endDate,w.rhythm_key rhythmKey,w.updated_at updatedAt FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE t.scope_type='CENTER' AND (? IS NULL OR t.center_id=?) ORDER BY w.term_id,w.ordinal,w.code,w.id`).bind(centerId,centerId).all(),
@@ -51,6 +52,8 @@ export async function dispatchDeliveryBootstrapRead(
     `).bind(now,now,now,now,now,now,now,now,now,now,centerId,centerId).all(),
   ]);
 
+  const classRows:Record<string,unknown>[] = centerId ? await projectRunningClassAudit(env,access,principal,centerId,classes.results) : classes.results.map(({createdAt,updatedAt,...row})=>{void createdAt;void updatedAt;return row;});
+
   return {
     status: 200,
     body: {
@@ -60,8 +63,8 @@ export async function dispatchDeliveryBootstrapRead(
         paths: paths.results,
         learningSpaces: spaces.results,
         activeLearningSpaces: spaces.results.filter((row) => row.status === "ACTIVE"),
-        runningClasses: classes.results,
-        activeRunningClasses: classes.results.filter((row) => row.status === "ACTIVE" && spaces.results.some((space) => space.id === row.learningSpaceId && space.status === "ACTIVE")),
+        runningClasses: classRows,
+        activeRunningClasses: classRows.filter((row) => row.status === "ACTIVE" && spaces.results.some((space) => space.id === row.learningSpaceId && space.status === "ACTIVE")),
         runningClassBlocks: blocks.results,
         terms: terms.results,
         termWeeks: weeks.results,
