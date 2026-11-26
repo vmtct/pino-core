@@ -8,6 +8,7 @@ import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { StaffRegistrationCenterPolicy } from "../../app/staff-registration-selected-center-policy";
 import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identity-provisioning";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
+import { StaffCenterDirectoryReadService } from "../../app/staff-center-directory-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { StaffPasswordAdminService } from "../../modules/access-control/application/staff-password-admin-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
@@ -88,14 +89,14 @@ export async function dispatchStaffOnboardingTransport(
   }
   if (path === "access/users" || path === "workforce/staff-records") {
     if (method !== "GET") invalid("Staff onboarding support reads require GET");
+    if (path === "workforce/staff-records" && request.resource !== undefined) {
+      // PAP-1536: explicit Center reads never fall back to the GLOBAL directory.
+      if (!request.resource || Object.keys(request.resource).length !== 1 || !Object.hasOwn(request.resource, "centerId") || request.body !== undefined)
+        invalid("Exactly one canonical Staff directory Center is required");
+      return { status: 200, body: { data: await new StaffCenterDirectoryReadService(env.DB, access).list(principal, request.resource.centerId) } };
+    }
     await access.authorizeSurface(principal, "BO", {});
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
-    // PAP-1536 / PAP-220: broad Staff list does not enforce Center
-    // membership. Reject any claimed resource until PAP-1537 supplies
-    // an audited Core reader that authorizes and filters the exact Center.
-    if (request.resource && Object.keys(request.resource).length > 0) {
-      throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Center-scoped Staff directory is unavailable", category: "forbidden", httpStatus: 403 });
-    }
     return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
   }
   const privateDocumentMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/documents\/([0-9a-f-]{36})$/);

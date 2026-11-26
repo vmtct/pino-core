@@ -78,6 +78,42 @@ describe("BO staff onboarding support reads", () => {
     expect(legacy.status).toBe(200);
   });
 
+  it("PAP-1536 mounts a canonical Center directory without granting global Staff access", async () => {
+    const at = new Date().toISOString(), ctx = createRequestContext("development");
+    const center = createCanonicalId<"center">(), foreign = createCanonicalId<"center">();
+    for (const id of [center, foreign]) {
+      await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,id,"Synthetic",at,at).run();
+    }
+    const userId = createCanonicalId<"access_user">();
+    await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+    const roleId = await access.createRole(ctx,founder,{roleKey:"pap1536-"+userId.slice(-8),displayName:"Synthetic Manager",permissionKeys:["team.bo.access","staff.record.view"]});
+    await access.assignRole(ctx,founder,{userId,roleId,scopeType:"CENTER",scopeId:center});
+    const principal: AccessPrincipal = {userId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+userId,email:"synthetic@pino.invalid"};
+    const own = createCanonicalId<"staff_member">(), inactive = createCanonicalId<"staff_member">(), other = createCanonicalId<"staff_member">();
+    for (const [id,scope,status] of [[own,center,"active"],[inactive,center,"inactive"],[other,foreign,"active"]] as const) {
+      await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,?,?,?,?)").bind(id,"Synthetic "+id,status,"private-"+id+"@pino.invalid",at,at).run();
+      const membership = createCanonicalId();
+      await db.prepare("INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,'ACTIVE','HO_MANUAL_CREATE',?,?,?,?,?)").bind(membership,id,scope,membership,at,founder.userId,at,founder.userId).run();
+    }
+    const path = "workforce/staff-records";
+    const response = await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:center}},principal);
+    expect(response.status).toBe(200);
+    const rows = (response.body as {data:Array<Record<string,unknown>>}).data;
+    expect(rows.map(r=>r.id).sort()).toEqual([own,inactive].sort());
+    for(const row of rows)expect(Object.keys(row).sort()).toEqual(["department","displayLabel","id","roleLabel","status"].sort());
+    for(const resource of [{centerId:foreign},undefined]) {
+      const denied=await executeBoAccessAsPrincipal(env,{method:"GET",path,...(resource?{resource}:{})},principal);
+      expect(denied.status).toBe(403);expect(denied.body).not.toHaveProperty("data");
+    }
+    for(const resource of [{},{centerId:"bad"},{centerId:center,pathId:foreign}]) {
+      const malformed=await executeBoAccessAsPrincipal(env,{method:"GET",path,resource},principal);
+      expect(malformed.status).toBe(400);expect(malformed.body).not.toHaveProperty("data");
+    }
+    const now=new Date().toISOString();
+    await db.prepare("UPDATE access_role_assignments SET status='removed',removed_at=?,removed_by_user_id=? WHERE user_id=? AND scope_id=?").bind(now,founder.userId,userId,center).run();
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path,resource:{centerId:center}},principal)).status).toBe(403);
+  });
+
   it("serves and updates the full authorized Staff profile while broad listing stays narrow", async () => {
     const user = await provisionUser("bo-staff-full-profile", "active", ["team.bo.access", "staff.record.view", "staff.record.update", "staff.record.status.manage"]);
     const staffMemberId = createCanonicalId<"staff_member">();
