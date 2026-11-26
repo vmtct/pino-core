@@ -249,6 +249,22 @@ void test("PAP-2400 actual atomic command, ordered pins, replay and deny boundar
  assert.equal(aud(),countBefore);
  assert.equal((await svc.execute(context,principal,"HO",secondPub)).committedVersion,8);
  assert.equal(db.prepare("SELECT submitted_version FROM piner_post_current_publication WHERE post_id=?").get(second)!.submitted_version,7);
+ const {PostDraftService}=await import("../src/modules/piner-post/application/post-draft-service");
+ const {PostDiaryReadbackService}=await import("../src/modules/piner-post/application/post-diary-readback-service");
+ const centerId=parseCanonicalId<"center">(x.center);
+ const access:ConstructorParameters<typeof PostDraftService>[1]={
+  validatePrincipal:()=>Promise.resolve(principal),authorizeSurface:()=>Promise.resolve(),authorize:()=>Promise.resolve(),
+  getAuthorizedBoFeatureCenterScope:()=>Promise.resolve({global:false,centerIds:[centerId]}),
+  getAuthorizedCenterScope:()=>Promise.resolve({global:false,centerIds:[centerId]}),
+  hasFounderCenterAuthority:()=>Promise.resolve(false)
+ };
+ const bo=new PostDraftService(d1,access,()=>new Date(at),undefined,{authorizeSubmit:()=>Promise.resolve()});
+ const diaryReader=new PostDiaryReadbackService(d1,{authorizePost:()=>Promise.resolve(),authorizeDiary:()=>Promise.resolve()});
+ const currentBo=await bo.submissionState(context,principal,x.center,second);
+ assert.equal(currentBo.status,"PENDING_APPROVAL");assert.equal(currentBo.version,7);assert.deepEqual(currentBo.submittedAttachmentIds,[sa]);
+ const currentDiary=await diaryReader.read(context,principal,{centerId:x.center,postId:second});
+ assert.equal(currentDiary.status,"PENDING_APPROVAL");assert.equal(currentDiary.version,7);assert.deepEqual(currentDiary.submittedAttachmentIds,[sa]);
+
 
  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);db.close();
 });
