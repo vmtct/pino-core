@@ -16,7 +16,7 @@ const at="2026-11-25T00:00:00.000Z";
 it("PAP-2392 actual populated D1 predecessor retains historical Person, Staff, membership and receipt; new record-only inactive",async()=>{
  const candidate=e.TEST_MIGRATIONS.find(m=>m.name===name);
  if(!candidate)throw Error("Missing numbered migration");
- const prior=e.TEST_MIGRATIONS.filter(m=>m.name!==name);
+ const prior=e.TEST_MIGRATIONS.filter(m=>m.name<name);
  expect(prior.at(-1)?.name).toBe("0209_product_plan_catalog.sql");
  await applyD1Migrations(db,prior);
  const boot=await ensureFounderBootstrap(db,context(),"synthetic-upgrade-founder@example.invalid");
