@@ -526,3 +526,19 @@ describe("PAP-2287 private BO household dispatcher",()=>{
     expect((await boAs(unprivileged,"POST","acquisition/households/search",{})).status).toBe(403);
   });
 });
+it("PAP-2402 exact private RPC prewrite rejection and authorized receipt recovery",async()=>{
+ const manager=await centerManager(centerA),key="manual-"+crypto.randomUUID();
+ const path="acquisition/households/manual-intake";
+ const input={centerId:centerA,phone:phone(),sourceBrand:"PINO_HOUSE",intentKind:"GENERAL_INQUIRY",childAge:null};
+ const invalidKey="manual-"+crypto.randomUUID();
+ const invalid=await boAs(manager,"POST",path,{...input,phone:"invalid"},invalidKey);
+ expect(invalid.status).toBe(422);expect(data(invalid)).toEqual({centerId:centerA,key:invalidKey,outcome:"NOT_COMMITTED"});
+ const deniedKey="manual-"+crypto.randomUUID();
+ const denied=await boAs(manager,"POST",path,{...input,centerId:centerB},deniedKey);
+ expect(denied.status).toBe(422);expect(data(denied)).toEqual({centerId:centerB,key:deniedKey,outcome:"NOT_COMMITTED"});
+ const created=await boAs(manager,"POST",path,input,key);expect(created.status).toBe(201);
+ const recovered=await boAs(manager,"POST",path+"/recovery",{centerId:centerA,key});
+ expect(recovered.status).toBe(200);expect(data(recovered)).toEqual(data(created));
+ expect((await boAs(manager,"POST",path+"/recovery",{centerId:centerA,key:invalidKey})).status).toBe(404);
+ expect((await boAs(manager,"POST",path,{...input,childAge:7},key)).status).toBe(409);
+});
