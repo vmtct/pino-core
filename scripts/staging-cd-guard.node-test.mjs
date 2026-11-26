@@ -1765,3 +1765,17 @@ test("PAP-2385 exact Staff foundation schema only after 0206; reject drift and r
   assert.throws(()=>run({...staffFoundationBefore,"0207_renamed.sql":staffFoundationSql},staffFoundationLedger),/requires explicit migration admission/);
   assert.throws(()=>run(sources,staffFoundationLedger,"after"),/not all migrations applied/);
 });
+
+const rcRevisionName="0208_running_class_revisions.sql";
+const rcRevisionSql=readFileSync(new URL("../migrations/"+rcRevisionName,import.meta.url),"utf8");
+const rcRevisionBefore={...staffFoundationBefore,[staffFoundationName]:staffFoundationSql};
+const rcRevisionLedger=Object.keys(rcRevisionBefore);
+test("PAP-2225 exact Running Class revision schema only after 0207; reject drift and rename",()=>{
+ const sources={...rcRevisionBefore,[rcRevisionName]:rcRevisionSql};
+ assert.deepEqual(run(sources,rcRevisionLedger).pending,[rcRevisionName]);
+ assert.equal(run(sources,[...rcRevisionLedger,rcRevisionName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[rcRevisionName]:rcRevisionSql+"\n-- drift"},rcRevisionLedger),/requires exact PAP-2225 0208 Running Class revision admission/);
+ assert.throws(()=>run({...sources,[staffFoundationName]:staffFoundationSql+"\n-- drift"},rcRevisionLedger),/requires exact PAP-2225 0208 Running Class revision admission/);
+ assert.throws(()=>run({...rcRevisionBefore,"0208_renamed.sql":rcRevisionSql},rcRevisionLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,rcRevisionLedger,"after"),/not all migrations applied/);
+});
