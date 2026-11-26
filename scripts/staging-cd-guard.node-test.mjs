@@ -1793,3 +1793,17 @@ test("PAP-2396 exact Product Plan catalog only after 0208; rejects drift, rename
  assert.throws(()=>run({...planCatalogBefore,"0209_renamed.sql":planCatalogSql},planCatalogLedger),/requires explicit migration admission/);
  assert.throws(()=>run(sources,planCatalogLedger,"after"),/not all migrations applied/);
 });
+
+const inactiveStaffName="0210_inactive_manual_staff_affiliation.sql";
+const inactiveStaffSql=readFileSync(new URL("../migrations/"+inactiveStaffName,import.meta.url),"utf8");
+const inactiveStaffBefore={...planCatalogBefore,[planCatalogName]:planCatalogSql};
+const inactiveStaffLedger=Object.keys(inactiveStaffBefore);
+test("PAP-2392 exact inactive Staff affiliation only after 0209; rejects drift, rename and missing migration",()=>{
+ const sources={...inactiveStaffBefore,[inactiveStaffName]:inactiveStaffSql};
+ assert.deepEqual(run(sources,inactiveStaffLedger).pending,[inactiveStaffName]);
+ assert.equal(run(sources,[...inactiveStaffLedger,inactiveStaffName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[inactiveStaffName]:inactiveStaffSql+"\n-- drift"},inactiveStaffLedger),/requires exact PAP-2392 0210 inactive Staff affiliation admission/);
+ assert.throws(()=>run({...sources,[planCatalogName]:planCatalogSql+"\n-- drift"},inactiveStaffLedger),/requires exact PAP-2392 0210 inactive Staff affiliation admission/);
+ assert.throws(()=>run({...inactiveStaffBefore,"0210_renamed.sql":inactiveStaffSql},inactiveStaffLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,inactiveStaffLedger,"after"),/not all migrations applied/);
+});

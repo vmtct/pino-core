@@ -1,9 +1,8 @@
 // PAP-2358 · HO Manual Staff Creation / WFM-STAFF.
-// Unmounted aggregate; server-side login policy is explicit and never supplied by the request.
+// Founder amendment #50357: Inactive Staff record only, independent of Access.
 import type { RequestContext } from "./request-context";
 import type { ManualStaffProfile } from "./manual-staff-profile";
-import { normalizeManualStaffCreateIntent, manualStaffLoginReplayEvidence } from "./manual-staff-create-intent";
-import { prepareManualStaffAccount, type ManualStaffLoginPolicy } from "./manual-staff-account";
+import { normalizeManualStaffCreateIntent } from "./manual-staff-create-intent";
 import { resolveManualStaffPersonIntent, type ManualStaffPersonSnapshot } from "./manual-staff-person-intent";
 import { AccessService } from "../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
@@ -22,6 +21,7 @@ export interface ManualStaffRecordResult {
   personId: CanonicalId<"person">;
   membershipId: CanonicalId<"staff_center_membership">;
   centerId: CanonicalId<"center">;
+  initialStaffStatus: "inactive" | null;
   accessState: "NOT_PROVISIONED" | "PROVISIONED";
   accessUserId?: CanonicalId<"access_user">;
   assignmentId?: CanonicalId<"access_role_assignment">;
@@ -43,7 +43,7 @@ function denied(): never {
 
 export class ManualStaffRecordService {
   private readonly access: AccessService;
-  constructor(private readonly db: D1Database, private readonly writer: AtomicWriter = new D1AtomicWriter(db), private readonly loginPolicy?: ManualStaffLoginPolicy) {
+  constructor(private readonly db: D1Database, private readonly writer: AtomicWriter = new D1AtomicWriter(db)) {
     this.access = new AccessService(db);
   }
   private async authorize(principal: AccessPrincipal, centerId: CanonicalId<"center">): Promise<void> {
@@ -54,16 +54,12 @@ export class ManualStaffRecordService {
   async execute(context: RequestContext, principal: AccessPrincipal, input: unknown, idempotencyKey: string): Promise<ManualStaffRecordResult> {
     if (principal.externalProvider === "support") denied();
     await this.access.authorizeFounderHo(principal);
-    const {profile, login} = normalizeManualStaffCreateIntent(input);
+    const {profile} = normalizeManualStaffCreateIntent(input);
     await this.authorize(principal, profile.centerId);
     if(typeof idempotencyKey !== "string" || !idempotencyKey.trim() || idempotencyKey.trim().length>200) {
       throw new DomainError({code:ErrorCode.InvalidInput,message:"Idempotency-Key is required",category:"validation",httpStatus:400});
     }
-    const policy=this.loginPolicy;
-    if(login && !policy) denied();
-    const evidence = login && policy
-      ? await manualStaffLoginReplayEvidence({actorUserId:principal.userId,profile,login,roleId:policy.roleId,idempotencyKey,pepper:policy.pepper}).then(e=>({idempotencyKeyHash:e.keyHash,requestFingerprint:e.fingerprint,scheme:e.scheme}))
-      : {...await commandReplayEvidence({method:"POST",path:"ho/workforce/manual-staff-record",idempotencyKey,body:{actorUserId:principal.userId,profile}}),scheme:"PROFILE_SHA256_V1"};
+    const evidence = {...await commandReplayEvidence({method:"POST",path:"ho/workforce/manual-staff-record",idempotencyKey,body:{actorUserId:principal.userId,profile,initialStaffStatus:"inactive"}}),scheme:"PROFILE_SHA256_V1"};
 
     const prior = await this.receipt(principal, profile, evidence.idempotencyKeyHash);
     if (prior) return this.replay(prior, evidence.requestFingerprint, evidence.scheme);
@@ -88,7 +84,7 @@ export class ManualStaffRecordService {
     const staff = prepareStaffRecordCreation(this.db, auditContext, principal, {
       displayLabel: profile.displayLabel, email: profile.email, mobile: profile.mobile, gender: profile.gender,
       dateOfBirth: profile.dateOfBirth, personBootstrap: false,
-    }, staffMemberId, at);
+    }, staffMemberId, at, "inactive");
     const actor = { kind: "STAFF" as const, actorId: staffMemberId };
     const person = intent.kind === "CREATE_NEW" ? preparePersonBootstrap(this.db, auditContext, actor, at, profile.mobile, profile.personDemographics)
       : { personId: intent.personId, statements: [
@@ -97,18 +93,16 @@ export class ManualStaffRecordService {
             THEN 1 ELSE abs(-9223372036854775808) END AS person_commit_guard`).bind(intent.personId, intent.expectedVersion, profile.mobile),
           ...prepareExplicitPersonRoleLink(this.db, auditContext, actor, intent.personId, at),
         ] };
-    const account=login && policy ? await prepareManualStaffAccount(this.db,auditContext,principal,policy,login,profile.centerId,staffMemberId,at):null;
     const result: ManualStaffRecordResult = {staffMemberId,personId:person.personId,membershipId,centerId:profile.centerId,
-      ...(account?{accessState:"PROVISIONED" as const,accessUserId:account.userId,assignmentId:account.assignmentId}:{accessState:"NOT_PROVISIONED" as const})};
+      initialStaffStatus:"inactive",accessState:"NOT_PROVISIONED"};
     const statements = [
       guard, ...staff.statements, ...person.statements,
       this.db.prepare(`INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id)
         VALUES(?,?,?,'ACTIVE','HO_MANUAL_CREATE',?,?,?,?,?)`).bind(membershipId,staffMemberId,profile.centerId,receiptId,at,principal.userId,at,principal.userId),
-      ...(account?.statements ?? []),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(auditContext,"WORKFORCE_MANUAL_STAFF_CREATED","staff_member",staffMemberId,
-        { personId: person.personId, membershipId, centerId: profile.centerId, accessState: result.accessState, accessUserId:account?.userId??null, assignmentId:account?.assignmentId??null, receiptId },{type:"user",id:principal.userId},at)),
-      this.db.prepare(`INSERT INTO workforce_manual_staff_creation_receipts(id,actor_user_id,center_id,key_hash,request_fingerprint,fingerprint_scheme,staff_member_id,person_id,membership_id,access_user_id,assignment_id,committed_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(receiptId,principal.userId,profile.centerId,evidence.idempotencyKeyHash,evidence.requestFingerprint,evidence.scheme,staffMemberId,person.personId,membershipId,account?.userId??null,account?.assignmentId??null,at),
+        { personId: person.personId, membershipId, centerId: profile.centerId, initialStaffStatus:result.initialStaffStatus, accessState: result.accessState, accessUserId:null, assignmentId:null, receiptId },{type:"user",id:principal.userId},at)),
+      this.db.prepare(`INSERT INTO workforce_manual_staff_creation_receipts(id,actor_user_id,center_id,key_hash,request_fingerprint,fingerprint_scheme,staff_member_id,person_id,membership_id,access_user_id,assignment_id,committed_at,initial_staff_status)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'inactive')`).bind(receiptId,principal.userId,profile.centerId,evidence.idempotencyKeyHash,evidence.requestFingerprint,evidence.scheme,staffMemberId,person.personId,membershipId,null,null,at),
     ];
       await this.writer.commit(statements);
       return result;
@@ -124,18 +118,14 @@ export class ManualStaffRecordService {
   }
   private receipt(principal: AccessPrincipal, profile: ManualStaffProfile, keyHash: string): Promise<Receipt | null> {
     return this.db.prepare(`SELECT staff_member_id staffMemberId,person_id personId,membership_id membershipId,center_id centerId,
-      CASE WHEN access_user_id IS NULL THEN 'NOT_PROVISIONED' ELSE 'PROVISIONED' END accessState,access_user_id accessUserId,assignment_id assignmentId,request_fingerprint fingerprint,fingerprint_scheme scheme
+      initial_staff_status initialStaffStatus,CASE WHEN access_user_id IS NULL THEN 'NOT_PROVISIONED' ELSE 'PROVISIONED' END accessState,access_user_id accessUserId,assignment_id assignmentId,request_fingerprint fingerprint,fingerprint_scheme scheme
       FROM workforce_manual_staff_creation_receipts WHERE actor_user_id=? AND center_id=? AND key_hash=?`)
       .bind(principal.userId,profile.centerId,keyHash).first<Receipt>();
   }
   private replay(receipt: Receipt, fingerprint: string, scheme:string): ManualStaffRecordResult {
     if (receipt.scheme !== scheme || receipt.fingerprint !== fingerprint) conflict();
-    const {staffMemberId,personId,membershipId,centerId,accessState,accessUserId,assignmentId}=receipt;
-    if(accessState==="PROVISIONED"){
-      if(!accessUserId || !assignmentId || scheme!=="LOGIN_HMAC_SHA256_V1") conflict();
-      return {staffMemberId,personId,membershipId,centerId,accessState,accessUserId,assignmentId};
-    }
-    if(accessUserId || assignmentId || scheme!=="PROFILE_SHA256_V1") conflict();
-    return {staffMemberId,personId,membershipId,centerId,accessState};
+    const {staffMemberId,personId,membershipId,centerId,accessState,accessUserId,assignmentId,initialStaffStatus}=receipt;
+    if(initialStaffStatus!=="inactive" || accessState!=="NOT_PROVISIONED" || accessUserId || assignmentId || scheme!=="PROFILE_SHA256_V1") conflict();
+    return {staffMemberId,personId,membershipId,centerId,accessState,initialStaffStatus};
   }
 }

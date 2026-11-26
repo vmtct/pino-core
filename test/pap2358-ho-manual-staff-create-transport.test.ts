@@ -12,7 +12,7 @@ const body={name:"Synthetic Staff",phone:"0912345678",email:"synthetic@example.i
 const request={method:"POST",path:"ho/workforce/manual-staff/create",body,idempotencyKey:"synthetic-key"};
 const ctx=createRequestContext("staging");
 function fixture(){
- const result={staffMemberId:id<"staff_member">(3),personId:id<"person">(4),membershipId:id<"staff_center_membership">(5),centerId:body.centerId,accessState:"NOT_PROVISIONED" as const};
+ const result={staffMemberId:id<"staff_member">(3),personId:id<"person">(4),membershipId:id<"staff_center_membership">(5),centerId:body.centerId,initialStaffStatus:"inactive" as const,accessState:"NOT_PROVISIONED" as const};
  const access={authorizeSurface:vi.fn().mockResolvedValue(undefined),authorizeFounderHo:vi.fn().mockResolvedValue(undefined)};
  const service={execute:vi.fn().mockResolvedValue(result)};
  return {result,access,service};
