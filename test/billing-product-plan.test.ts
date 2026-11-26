@@ -72,13 +72,13 @@ describe("PLT-BILLING Product Plan matrix",()=>{
     });
     expect(await columnExists("product_plans","path_program_id")).toBe(false);
   });
-  it("allows price/availability configuration but keeps cadence and term immutable",async()=>{
+  it("keeps the legacy price/availability update scoped and seed identity immutable",async()=>{
     const plan=(await billing.listProductPlans()).find(p=>p.cadence===3&&p.termWeeks===24)!;
     const updated=await billing.updateProductPlan(context(),plan.id,{
       listPriceMinor:10100000,enabled:false,badge:"STANDARD",expectedVersion:plan.version,actorUserId:actorId,
     });
     expect(updated).toMatchObject({listPriceMinor:10100000,enabled:false,cadence:3,termWeeks:24,version:plan.version+1});
-    await expect(db.prepare("UPDATE product_plans SET cadence=4 WHERE id=?").bind(plan.id).run()).rejects.toThrow(/IDENTITY_IMMUTABLE/);
+    await expect(db.prepare("UPDATE product_plans SET seed_cadence=4 WHERE id=?").bind(plan.id).run()).rejects.toThrow(/IDENTITY_IMMUTABLE/);
   });
 
   it("rejects a concurrent Product Plan CAS loser without a false success audit",async()=>{
