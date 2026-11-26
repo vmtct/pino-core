@@ -1,6 +1,6 @@
 import {env} from "cloudflare:test";
 import {describe,expect,it} from "vitest";
-import {transitionHouseholdIntent} from "../src/modules/acquisition/application/lead-household-intent-service";
+import {transitionHouseholdIntent,recoverHouseholdIntent} from "../src/modules/acquisition/application/lead-household-intent-service";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
 const db=env.DB,actor=createCanonicalId<"access_user">(),A=createCanonicalId<"center">(),B=createCanonicalId<"center">();
@@ -68,4 +68,23 @@ describe("PAP-2399 atomic scoped Intent lifecycle",()=>{
   await expect(transitionHouseholdIntent(db,context,scope,secret,a.leadId,a.intentId,"contacted",input(Number.MAX_SAFE_INTEGER))).rejects.toMatchObject({httpStatus:400});
   await expect(transitionHouseholdIntent(db,createRequestContext("development"),global,secret,a.leadId,a.intentId,"contacted",input())).rejects.toMatchObject({httpStatus:403});
  });
+});
+it("PAP-2399 committed recovery binds actor, parent, child, action, CAS and live scope",async()=>{
+ const a=await seed(),b=await seed(B),first=input();
+ const receipt=await transitionHouseholdIntent(db,context,scope,secret,a.leadId,a.intentId,"contacted",first);
+ const request={action:"contacted",key:first.idempotencyKey,expectedVersion:1};
+ const recover=(body:unknown=request,ctx=context,s=scope,leadId:string=a.leadId,intentId:string=a.intentId)=>recoverHouseholdIntent(db,ctx,s,leadId,intentId,body);
+ expect(await recover()).toEqual({...receipt,currentVersion:2,currentStatus:"CONTACTED"});
+ await transitionHouseholdIntent(db,context,scope,secret,a.leadId,a.intentId,"verify-contact",input(2));
+ expect(await recover()).toEqual({...receipt,currentVersion:3,currentStatus:"CONTACT_VERIFIED"});
+ for(const wrong of [{...request,key:crypto.randomUUID()},{...request,action:"close"},{...request,expectedVersion:2}])await expect(recover(wrong)).rejects.toMatchObject({httpStatus:404});
+ await expect(recover({...request,reason:"private"})).rejects.toMatchObject({httpStatus:400});
+ await expect(recover(request,other)).rejects.toMatchObject({httpStatus:404});
+ await expect(recover(request,context,scope,b.leadId,a.intentId)).rejects.toMatchObject({httpStatus:404});
+ await expect(recover(request,context,scope,a.leadId,b.intentId)).rejects.toMatchObject({httpStatus:404});
+ await addIntent(a.leadId,B);
+ await expect(recover()).rejects.toMatchObject({httpStatus:404});
+ expect(await recover(request,context,global)).toEqual({...receipt,currentVersion:3,currentStatus:"CONTACT_VERIFIED"});
+ expect(await db.prepare("SELECT count(*) n FROM command_receipts WHERE subject_id=?").bind(a.intentId).first("n")).toBe(2);
+ expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=?").bind(a.intentId).first("n")).toBe(2);
 });

@@ -64,3 +64,23 @@ export async function transitionHouseholdIntent(db:D1Database,context:RequestCon
  if(!await read())missing();
  return conflict();
 }
+/** PAP-2399 — read committed child receipt and current child snapshot together. */
+export async function recoverHouseholdIntent(db:D1Database,context:RequestContext,scope:LeadReadScope,leadId:string,intentId:string,raw:unknown){
+ const actor=context.actor;
+ if(actor?.actorType!=="user"||actor.support||!isCanonicalId(actor.actorId))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Authenticated acquisition operator required",category:"forbidden",httpStatus:403});
+ if(!isCanonicalId(leadId)||!isCanonicalId(intentId)||!raw||typeof raw!=="object"||Array.isArray(raw))invalid();
+ const body=raw as Record<string,unknown>;
+ if(Object.keys(body).length!==3||!["action","key","expectedVersion"].every(k=>Object.hasOwn(body,k)))invalid();
+ const {action,key,expectedVersion}=body;
+ if(typeof action!=="string"||!isHouseholdIntentAction(action)||typeof key!=="string"||!/^[A-Za-z0-9_-]{16,128}$/.test(key))invalid();
+ const version=expectedLeadVersion(expectedVersion);
+ if(version===Number.MAX_SAFE_INTEGER)invalid();
+ const access=leadAggregateScopeSql(scope),operation="HOUSEHOLD_INTENT:"+action+":"+leadId+":"+intentId;
+ const hash=await leadReceiptKeyHash(context.environment,actor.actorId,operation,key);
+ const row=await db.prepare("SELECT r.result_json,i.version currentVersion,i.status currentStatus FROM command_receipts r JOIN acquisition_intents i ON i.id=r.subject_id JOIN acquisition_leads l ON l.id=i.lead_id WHERE r.command_scope=? AND r.idempotency_key_hash=? AND i.id=? AND l.id=? AND "+access.sql).bind("acquisition.household.intent."+action,hash,intentId,leadId,...access.args).first<{result_json:string;currentVersion:number;currentStatus:string}>();
+ if(!row)missing();
+ let result:Receipt;
+ try{result=JSON.parse(row.result_json) as Receipt;}catch{return missing();}
+ if(!result||result.leadId!==leadId||result.intentId!==intentId||result.status!==actions[action].status||result.version!==version+1||!Number.isSafeInteger(row.currentVersion)||row.currentVersion<result.version||!["SUBMITTED","CONTACTED","CONTACT_VERIFIED","CLOSED"].includes(row.currentStatus)||(row.currentVersion===result.version&&row.currentStatus!==result.status))missing();
+ return {leadId,intentId,status:result.status,version:result.version,currentVersion:row.currentVersion,currentStatus:row.currentStatus};
+}
