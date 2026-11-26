@@ -758,11 +758,16 @@ export class AccessService {
    */
   private async assertMaterializedPermissionKeys(keys: readonly string[]): Promise<void> {
     if (keys.length === 0) return;
-    const placeholders = keys.map(() => "?").join(", ");
-    const rows = await this.db.prepare(
-      `SELECT permission_key FROM access_permissions WHERE permission_key IN (${placeholders})`,
-    ).bind(...keys).all<{ permission_key: string }>();
-    const present = new Set(rows.results.map((row) => row.permission_key));
+    // PAP-2410: D1 permits at most 100 bound parameters per statement.
+    const present = new Set<string>();
+    for (let offset = 0; offset < keys.length; offset += 100) {
+      const chunk = keys.slice(offset, offset + 100);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = await this.db.prepare(
+        `SELECT permission_key FROM access_permissions WHERE permission_key IN (${placeholders})`,
+      ).bind(...chunk).all<{ permission_key: string }>();
+      for (const row of rows.results) present.add(row.permission_key);
+    }
     const missing = keys.filter((key) => !present.has(key));
     if (missing.length > 0) conflict("Permission registry identities have not been reconciled");
   }
