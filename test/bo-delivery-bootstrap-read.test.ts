@@ -69,6 +69,8 @@ describe("F3 BO delivery bootstrap read projection", () => {
     expect(state.paths.some((row) => row.id === pathId)).toBe(true);
     expect(state.learningSpaces.some((row) => row.id === spaceId)).toBe(true);
     expect(state.runningClasses.some((row) => row.id === classId)).toBe(true);
+    expect(state.runningClasses.find(row=>row.id===classId)).not.toHaveProperty("createdByName");
+    expect(state.runningClasses.find(row=>row.id===classId)).not.toHaveProperty("createdAt");
     expect(state.terms.find((row) => row.id === termId)?.weekCount).toBe(1);
     expect(state.termWeeks.some((row) => row.id === weekId)).toBe(true);
     expect(state.upcomingSessions.some((row) => row.id === sessionId)).toBe(true);
@@ -106,7 +108,7 @@ describe("F3 BO delivery bootstrap read projection", () => {
     expect(state.centers.map(row=>row.id)).toEqual([centerA]);
     expect(state.learningSpaces.some(row=>row.id===spaceA)).toBe(true);
     expect(state.learningSpaces.some(row=>row.id===spaceB)).toBe(false);
-    expect(state.runningClasses.some(row=>row.id===classA)).toBe(true);
+    expect(state.runningClasses.find(row=>row.id===classA)).toEqual(expect.objectContaining({id:classA,createdAt:at,updatedAt:at,createdByName:null,updatedByName:null}));
     expect(state.runningClasses.some(row=>row.id===classB)).toBe(false);
     expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"delivery/bootstrap-state",resource:{centerId:centerB}},manager)).status).toBe(403);
   });
