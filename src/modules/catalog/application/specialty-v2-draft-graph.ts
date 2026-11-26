@@ -108,10 +108,11 @@ export class SpecialtyV2DraftGraph{
    const exists=current.includes(input.missionId);
    if(input.type==='LINK_MISSION'){
     if(exists)conflict('SPECIALTY_V2_DUPLICATE_MISSION');
-    const mission=await this.db.prepare('SELECT id,path_program_id,status,reconciliation_status FROM learning_missions WHERE id=?')
-      .bind(input.missionId).first<{id:string;path_program_id:string;status:string;reconciliation_status:string}>();
-    if(!mission||mission.path_program_id!==existing.pathProgramId||mission.status!=='ACTIVE'||mission.reconciliation_status!=='READY')
+    const mission=await this.db.prepare('SELECT id,path_program_id,status,reconciliation_status,category FROM learning_missions WHERE id=?')
+      .bind(input.missionId).first<{id:string;path_program_id:string;status:string;reconciliation_status:string;category:string|null}>();
+    if(!mission||mission.path_program_id!==existing.pathProgramId||mission.status!=='ACTIVE'||mission.reconciliation_status!=='READY'||(mission.category!==null&&mission.category!=='PINO Afterschool'))
      conflict('SPECIALTY_V2_MISSION_PATH_OR_STATE');
+    extra.push(this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND path_program_id=? AND status='ACTIVE' AND reconciliation_status='READY' AND (category IS NULL OR category='PINO Afterschool')) THEN 1 ELSE json_extract('!','$') END").bind(input.missionId,existing.pathProgramId));
     extra.push(this.db.prepare('INSERT INTO learning_specialty_v2_mission_links(specialty_id,level_id,mission_id,created_at,created_by_user_id) VALUES(?,?,?,?,?)')
       .bind(id,input.levelId,input.missionId,at,actorUserId));
     level.missionIds.push(input.missionId);level.missionIds.sort();

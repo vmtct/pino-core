@@ -32,7 +32,7 @@ export function normalizeSpecialtyV2Publish(raw:unknown):{type:'PUBLISH';expecte
  return {type:'PUBLISH',expectedVersion:Number(v.expectedVersion)};
 }
 function fold(name:string){return name.normalize('NFD').toLocaleLowerCase('vi').trim();}
-type LinkedMission={level_id:string;mission_id:string;path_program_id:string|null;status:string|null;reconciliation_status:string|null};
+type LinkedMission={level_id:string;mission_id:string;path_program_id:string|null;status:string|null;reconciliation_status:string|null;category:string|null};
 export class SpecialtyV2Publisher{
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
  async publish(context:RequestContext,actorUserId:string,id:string,raw:unknown,proof:SpecialtyV2DraftProof):Promise<SpecialtyV2Detail>{
@@ -69,14 +69,14 @@ export class SpecialtyV2Publisher{
   if(missionIds.size===0)invalid('SPECIALTY_V2_MISSION_REQUIRED');
   if(missionIds.size!==before.missionCountDistinct)conflict('SPECIALTY_V2_MISSION_COUNT_CONFLICT');
   const linkRows=await this.db.prepare(
-   'SELECT l.level_id,l.mission_id,m.path_program_id,m.status,m.reconciliation_status '+
+   'SELECT l.level_id,l.mission_id,m.path_program_id,m.status,m.reconciliation_status,m.category '+
    'FROM learning_specialty_v2_mission_links l LEFT JOIN learning_missions m ON m.id=l.mission_id '+
    'WHERE l.specialty_id=? ORDER BY l.level_id,l.mission_id'
   ).bind(id).all<LinkedMission>();
   if(linkRows.results.length!==missionIds.size)conflict('SPECIALTY_V2_MISSION_COUNT_CONFLICT');
   let validMissionCount=0;
   for(const link of linkRows.results){
-   if(!missionIds.has(link.mission_id)||link.path_program_id!==before.pathProgramId)
+   if(!missionIds.has(link.mission_id)||link.path_program_id!==before.pathProgramId||(link.category!==null&&link.category!=='PINO Afterschool'))
     invalid('SPECIALTY_V2_MISSION_PATH_OR_STATE');
    if(link.status==='ACTIVE'&&link.reconciliation_status==='READY')validMissionCount++;
   }
@@ -103,7 +103,8 @@ export class SpecialtyV2Publisher{
   // The immediately following audit-event sentinel raises on a failed CAS so no partial replay/audit survives.
   const guard=" AND EXISTS(SELECT 1 FROM path_programs p WHERE p.id=path_program_id AND p.status='ACTIVE' AND p.code IN (?,?,?,?))"+
    " AND EXISTS(SELECT 1 FROM learning_specialty_v2_levels l WHERE l.specialty_id=learning_specialties_v2.id)"+
-   " AND EXISTS(SELECT 1 FROM learning_specialty_v2_mission_links k JOIN learning_missions m ON m.id=k.mission_id WHERE k.specialty_id=learning_specialties_v2.id AND m.path_program_id=learning_specialties_v2.path_program_id AND m.status='ACTIVE' AND m.reconciliation_status='READY')"+
+   " AND EXISTS(SELECT 1 FROM learning_specialty_v2_mission_links k JOIN learning_missions m ON m.id=k.mission_id WHERE k.specialty_id=learning_specialties_v2.id AND m.path_program_id=learning_specialties_v2.path_program_id AND m.status='ACTIVE' AND m.reconciliation_status='READY' AND (m.category IS NULL OR m.category='PINO Afterschool'))"+
+    " AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_mission_links k JOIN learning_missions m ON m.id=k.mission_id WHERE k.specialty_id=learning_specialties_v2.id AND m.category IS NOT NULL AND m.category<>'PINO Afterschool')"+
    " AND NOT EXISTS(SELECT 1 FROM learning_specialty_v2_prerequisites k LEFT JOIN learning_specialties_v2 p ON p.id=k.prerequisite_specialty_id WHERE k.specialty_id=learning_specialties_v2.id AND (p.id IS NULL OR p.path_program_id<>learning_specialties_v2.path_program_id))";
   const statements:D1PreparedStatement[]=[
    this.db.prepare("UPDATE learning_specialties_v2 SET status='ACTIVE',version=version+1,updated_at=?,updated_by_user_id=? WHERE id=? AND status='DRAFT' AND version=?"+guard)
