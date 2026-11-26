@@ -32,7 +32,14 @@ async function project(db:D1Database,scope:LeadReadScope,center:string,hash:stri
  if(!receipt||receipt.intentId!==row.intentId||receipt.leadId!==row.actualLeadId||receipt.status!=="SUBMITTED"||receipt.nextStep!=="MANUAL_CONTACT"||!isCanonicalId(row.intentId)||row.leadId!==null&&!isCanonicalId(row.leadId))missing();
  return {centerId:center,intentId:row.intentId,leadId:row.leadId,status:"SUBMITTED" as const};
 }
-export async function submitHouseholdManualIntake(db:D1Database,context:RequestContext,scope:LeadReadScope,secret:string,key:unknown,raw:unknown){
+export class ManualIntakePrewriteRejection extends DomainError{
+ constructor(error:DomainError){super({code:error.code,message:"Manual intake was not dispatched",category:error.category,httpStatus:error.httpStatus});}
+}
+function prewrite(error:unknown):never{
+ if(error instanceof DomainError&&(error.code===ErrorCode.AcquisitionInvalidInput&&error.httpStatus===400||error.code===ErrorCode.AccessPermissionDenied&&error.httpStatus===403))throw new ManualIntakePrewriteRejection(error);
+ throw error;
+}
+async function prepareManual(db:D1Database,context:RequestContext,scope:LeadReadScope,secret:string,key:unknown,raw:unknown){
  const b=body(raw,["centerId","phone","sourceBrand","intentKind","childAge"]);
  const {centerId,hash}=await evidence(db,context,scope,b.centerId,key);
  if(typeof b.phone!=="string"||b.phone.length>40||b.childAge===undefined)invalid();
@@ -41,7 +48,18 @@ export async function submitHouseholdManualIntake(db:D1Database,context:RequestC
  const hmac=await crypto.subtle.importKey("raw",new TextEncoder().encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  const signature=await crypto.subtle.sign("HMAC",hmac,new TextEncoder().encode(JSON.stringify(["manual-intake.v1",input])));
  const fingerprint=Array.from(new Uint8Array(signature),b=>b.toString(16).padStart(2,"0")).join("");
- await new AcquisitionLeadService(db).submitManual(context,{...input,idempotencyKeyHash:hash,requestFingerprint:fingerprint});
+ return {centerId,hash,input,fingerprint};
+}
+export async function submitHouseholdManualIntake(db:D1Database,context:RequestContext,scope:LeadReadScope,secret:string,key:unknown,raw:unknown){
+ const {centerId,hash,input,fingerprint}=await prepareManual(db,context,scope,secret,key,raw).catch(prewrite);
+ try{
+  await new AcquisitionLeadService(db).submitManual(context,{...input,idempotencyKeyHash:hash,requestFingerprint:fingerprint});
+ }catch(error){
+  // The canonical service emits AcquisitionInvalidInput only in its input/active Center validation before the batch.
+  if(error instanceof DomainError&&error.code===ErrorCode.AcquisitionInvalidInput&&error.httpStatus===400)prewrite(error);
+  throw error;
+ }
+ // Keep post-commit readback outside the prewrite catch. An unavailable projection is uncertainty.
  return project(db,scope,centerId,hash);
 }
 export async function recoverHouseholdManualIntake(db:D1Database,context:RequestContext,scope:LeadReadScope,raw:unknown){

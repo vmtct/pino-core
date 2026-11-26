@@ -2,7 +2,7 @@ import {env} from "cloudflare:test";
 import {beforeAll,expect,it} from "vitest";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
-import {submitHouseholdManualIntake,recoverHouseholdManualIntake} from "../src/modules/acquisition/application/lead-household-manual-intake";
+import {submitHouseholdManualIntake,recoverHouseholdManualIntake,ManualIntakePrewriteRejection} from "../src/modules/acquisition/application/lead-household-manual-intake";
 const db=env.DB,A=createCanonicalId<"center">(),B=createCanonicalId<"center">(),at="2026-11-26T00:00:00.000Z";
 const ctx:RequestContext={...createRequestContext("development"),actor:{actorType:"user",actorId:createCanonicalId<"access_user">(),subject:"synthetic"}};
 const other:RequestContext={...ctx,actor:{actorType:"user",actorId:createCanonicalId<"access_user">(),subject:"other"}};
@@ -38,4 +38,17 @@ it("PAP-2402 denies invalid data, ungranted/inactive Center and non-user",async(
  await expect(submitHouseholdManualIntake(db,ctx,scope,secret,key,{...b,extra:"private"})).rejects.toMatchObject({httpStatus:400});
  await expect(recoverHouseholdManualIntake(db,createRequestContext("development"),global,{centerId:A,key})).rejects.toMatchObject({httpStatus:403});
  await expect(recoverHouseholdManualIntake(db,ctx,global,{centerId:createCanonicalId<"center">(),key})).rejects.toMatchObject({httpStatus:403});
+});
+it("PAP-2402 postcommit projection failure cannot become prewrite rejection",async()=>{
+ const key=crypto.randomUUID(),b=input(A,"0900032404");
+ let committed=false;
+ const wrapped={
+  prepare(sql:string){if(committed&&sql.startsWith("SELECT r.result_json,i.id intentId"))return {bind:()=>({first:()=>Promise.resolve(null)})};return db.prepare(sql);},
+  async batch(statements:D1PreparedStatement[]){const result=await db.batch(statements);committed=true;return result;}
+ } as unknown as D1Database;
+ await expect(submitHouseholdManualIntake(wrapped,ctx,scope,secret,key,b)).rejects.toMatchObject({httpStatus:404});
+ const receipt=await recoverHouseholdManualIntake(db,ctx,scope,{centerId:A,key});
+ expect(receipt.leadId).toBeTruthy();
+ expect(await db.prepare("SELECT count(*) n FROM acquisition_intents WHERE lead_id=?").bind(receipt.leadId).first("n")).toBe(1);
+ await expect(submitHouseholdManualIntake(db,ctx,scope,secret,crypto.randomUUID(),{...b,phone:"bad"})).rejects.toBeInstanceOf(ManualIntakePrewriteRejection);
 });
