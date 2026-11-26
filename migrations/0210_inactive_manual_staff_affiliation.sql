@@ -1,4 +1,4 @@
--- PAP-2392 / PAP-2358 / WFM-STAFF. MIG-TBD, isolated draft only.
+-- PAP-2392 / PAP-2358 / WFM-STAFF. MIG-0210.
 -- Narrow employment-independent initial HO manual affiliation; all other guards unchanged.
 DROP TRIGGER workforce_staff_center_membership_insert_guard;
 CREATE TRIGGER workforce_staff_center_membership_insert_guard

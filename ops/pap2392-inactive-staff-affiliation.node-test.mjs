@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
 const sql=readFileSync(new URL("../migrations/0203_workforce_staff_center_memberships.sql",import.meta.url),"utf8");
 const receiptSql=readFileSync(new URL("../migrations/0204_workforce_manual_staff_creation_receipts.sql",import.meta.url),"utf8");
-const delta=readFileSync(new URL("./pap2392-inactive-staff-affiliation-draft.sql",import.meta.url),"utf8");
+const delta=readFileSync(new URL("../migrations/0210_inactive_manual_staff_affiliation.sql",import.meta.url),"utf8");
 const id=n=>"00000000-0000-7000-8000-"+String(n).padStart(12,"0");
 const t="2026-11-26T00:00:00.000Z";
 function insert(db,n,s="inactive",c="a",source="HO_MANUAL_CREATE",replace=false){
