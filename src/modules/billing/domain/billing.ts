@@ -12,6 +12,9 @@ export type BillPaymentState="OPEN"|"PARTIALLY_PAID"|"PAID"|"VOID";
 
 export interface ProductPlan {
   id:ProductPlanId;
+  displayName:string;
+  createdByUserId:CanonicalId<"access_user">|null;
+  updatedByUserId:CanonicalId<"access_user">|null;
   cadence:number;
   termWeeks:12|24|48;
   purchasedUnits:number;

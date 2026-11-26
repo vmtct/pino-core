@@ -1779,3 +1779,17 @@ test("PAP-2225 exact Running Class revision schema only after 0207; reject drift
  assert.throws(()=>run({...rcRevisionBefore,"0208_renamed.sql":rcRevisionSql},rcRevisionLedger),/requires explicit migration admission/);
  assert.throws(()=>run(sources,rcRevisionLedger,"after"),/not all migrations applied/);
 });
+
+const planCatalogName="0209_product_plan_catalog.sql";
+const planCatalogSql=readFileSync(new URL("../migrations/"+planCatalogName,import.meta.url),"utf8");
+const planCatalogBefore={...rcRevisionBefore,[rcRevisionName]:rcRevisionSql};
+const planCatalogLedger=Object.keys(planCatalogBefore);
+test("PAP-2396 exact Product Plan catalog only after 0208; rejects drift, rename and missing migration",()=>{
+ const sources={...planCatalogBefore,[planCatalogName]:planCatalogSql};
+ assert.deepEqual(run(sources,planCatalogLedger).pending,[planCatalogName]);
+ assert.equal(run(sources,[...planCatalogLedger,planCatalogName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[planCatalogName]:planCatalogSql+"\n-- drift"},planCatalogLedger),/requires exact PAP-2396 0209 Product Plan catalog admission/);
+ assert.throws(()=>run({...sources,[rcRevisionName]:rcRevisionSql+"\n-- drift"},planCatalogLedger),/requires exact PAP-2396 0209 Product Plan catalog admission/);
+ assert.throws(()=>run({...planCatalogBefore,"0209_renamed.sql":planCatalogSql},planCatalogLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,planCatalogLedger,"after"),/not all migrations applied/);
+});
