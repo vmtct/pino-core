@@ -49,7 +49,7 @@ export class EditorialMediaProof {
    return {...r};
   });
  }
- async verify(input:Input,authorize:Authorize):Promise<void> {
+ async verify(input:Input,authorize:Authorize):Promise<readonly Readonly<Row>[]> {
   const s=input.scope;
   if(![s.postId,s.centerId,s.personId].every(isCanonicalId)||
     !((s.programKey==="AFTERSCHOOL"&&s.studentId!==null&&isCanonicalId(s.studentId))||(s.programKey==="MYTIME"&&s.studentId===null))||
@@ -69,5 +69,7 @@ export class EditorialMediaProof {
   await authorize(bound);
   const after=await this.load(bound);
   if(JSON.stringify(before)!==JSON.stringify(after))conflict();
+  // Internal commit evidence, never a member/HTTP projection.
+  return Object.freeze(after.map(r=>Object.freeze({...r})));
  }
 }

@@ -17,7 +17,7 @@ function harness(after={...row}){
 }
 describe("PAP-2400 unmounted editorial media integrity proof",()=>{
  it("reauthorizes and compares the same pinned submitted media without returning bytes",async()=>{
-  const h=harness();await expect(h.proof.verify(input,h.authorize)).resolves.toBeUndefined();
+  const h=harness();const pins=await h.proof.verify(input,h.authorize);expect(pins).toEqual([row]);expect(Object.isFrozen(pins)).toBe(true);expect(Object.isFrozen(pins[0])).toBe(true);
   expect(h.authorize).toHaveBeenCalledTimes(2);
   expect(h.bind).toHaveBeenNthCalledWith(1,scope.postId,scope.centerId,scope.personId,scope.studentId,scope.programKey,5);
   expect(h.bind).toHaveBeenNthCalledWith(2,scope.postId,scope.centerId,scope.personId,scope.studentId,scope.programKey,5);
