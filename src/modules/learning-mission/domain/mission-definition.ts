@@ -1,7 +1,10 @@
+import type {MissionCategory} from './mission-category';
+
 export type MissionPaperSize='B5'|'A4'|'A3';
 export type MissionStatus='ACTIVE'|'INACTIVE';
 export interface MissionDefinitionInput {
  code:string;name:string;level:number;status:MissionStatus;plsValue:number;
+ category?:MissionCategory|null;
  description?:string|null;guideline?:string|null;paperSize?:MissionPaperSize|null;
  pathProgramId?:string|null;pathKeySnapshot?:string|null;
  prerequisiteMissionId?:string|null;prerequisiteCodeSnapshot?:string|null;

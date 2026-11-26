@@ -12,6 +12,7 @@ import {evaluateFeatureAuthorization} from '../src/modules/access-control/domain
 function setup(){
  const s=new DatabaseSync(':memory:');
  s.exec(readFileSync(new URL('../migrations/0117_learning_mission_catalog_greenfield.sql',import.meta.url),'utf8'));
+ s.exec(readFileSync(new URL('../ops/pap2394-mission-category.rehearsal.sql',import.meta.url),'utf8'));
  s.exec('CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER); CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));');
  class Stmt{
   constructor(readonly sql:string,readonly args:unknown[]=[]){}
@@ -26,7 +27,7 @@ function setup(){
  let blocked=false;const access={authorize:()=>blocked?Promise.reject(new Error('DENIED')):Promise.resolve()};
  const svc=new MissionCatalogService(db as unknown as D1Database,access);
  const key=(x:string)=>({idempotencyKeyHash:x.repeat(64),requestFingerprint:x.repeat(64)});
- const mission={code:'M-001',name:'Drawing',level:2,status:'ACTIVE' as const,plsValue:50,...key('a')};
+ const mission={code:'M-001',name:'Drawing',level:2,status:'ACTIVE' as const,plsValue:50,category:'PINO Afterschool' as const,...key('a')};
  return {s,db,access,ctx,svc,key,mission,block:()=>{blocked=true;},beforeNextCommit:(fn:()=>void)=>{beforeCommit=fn;}};
 }
 describe('PAP-1493 / SPEC-UNLOCK Founder Mission search',()=>{
@@ -203,5 +204,59 @@ describe('PAP-723 BO transport guard',()=>{
   const access={authorizeSurfaceEntry:async()=>{},authorize:async()=>{}};
   await expect(dispatchLearningMissionTransport({DB:x.db} as unknown as Env,x.ctx,access as never,principal as never,{method:'GET',path:'learning/missions/'+createCanonicalId<'learning_mission'>()}))
    .rejects.toMatchObject({httpStatus:404});
+ });
+});
+
+describe('PAP-2394 Mission category — actual native service and Founder transport',()=>{
+ it('requires explicit exact category on new writes; preserves audit and PLS',async()=>{
+  const x=hoSetup();
+  const {category:omitted,...without}=x.mission;
+  expect(omitted).toBe('PINO Afterschool');
+  expect((await x.call('POST','learning/missions',without,'missing')).status).toBe(400);
+  for(const [i,category] of [null,'','Other','staff training',' Staff Training',12].entries()){
+   expect((await x.call('POST','learning/missions',{...x.mission,category},'invalid-'+i)).status).toBe(400);
+  }
+  expect(x.s.prepare('SELECT COUNT(*) n FROM learning_missions').get()).toMatchObject({n:0});
+  const body={...x.mission,category:'Staff Training',plsValue:75};
+  const first=await x.call('POST','learning/missions',body,'staff-create');
+  expect(first.status).toBe(201);
+  const r=(first.body as {data:{id:string;version:number}}).data;
+  expect(r).toMatchObject({category:'Staff Training',plsValue:75,version:1});
+  expect((await x.call('POST','learning/missions',body,'staff-create')).body).toEqual(first.body);
+  expect((await x.call('POST','learning/missions',{...body,category:'MyTime'},'staff-create')).status).toBe(409);
+  const detail='learning/missions/'+r.id;
+  expect((await x.call('PUT',detail,{...without,plsValue:75,expectedVersion:1,category:null},'clear')).status).toBe(400);
+  const updated=await x.call('PUT',detail,{...body,category:'MyTime',expectedVersion:1},'classify');
+  expect(updated.status).toBe(200);
+  expect((updated.body as {data:unknown}).data).toMatchObject({category:'MyTime',plsValue:75,version:2});
+  const archived=await x.call('PUT',detail,{...without,plsValue:75,status:'INACTIVE',expectedVersion:2},'legacy-archive');
+  expect(archived.status).toBe(200);
+  expect((archived.body as {data:unknown}).data).toMatchObject({category:'MyTime',plsValue:75,status:'INACTIVE',version:3});
+  expect((await x.call('PUT',detail,{...body,category:'PINO Afterschool',expectedVersion:2},'stale-category')).status).toBe(409);
+  const audit=x.s.prepare('SELECT payload_json FROM audit_events ORDER BY rowid').all();
+  expect(audit).toHaveLength(3);
+  expect(JSON.parse(String(audit[1]!.payload_json))).toMatchObject({before:{category:'Staff Training',plsValue:75},after:{category:'MyTime',plsValue:75}});
+  expect(x.s.prepare('SELECT COUNT(*) n FROM command_receipts').get()).toMatchObject({n:3});
+ });
+ it('filters category with existing search/status/pagination and rejects unknown or repeated filter',async()=>{
+  const x=hoSetup();
+  for(const [i,category] of ['Staff Training','PINO Afterschool','MyTime','Staff Training'].entries()){
+   expect((await x.call('POST','learning/missions',{...x.mission,code:'QA-'+i,category},'create-'+i)).status).toBe(201);
+  }
+  const filtered=await x.call('GET','learning/missions?category=Staff%20Training&search=QA&status=ACTIVE&limit=1&offset=1');
+  expect(filtered.status).toBe(200);
+  expect((filtered.body as {data:unknown[]}).data).toMatchObject([{code:'QA-3',category:'Staff Training'}]);
+  for(const q of ['category=','category=Other','category=MyTime&category=MyTime']){
+   expect((await x.call('GET','learning/missions?'+q)).status).toBe(400);
+  }
+ });
+ it('keeps historical null until explicit classification and preserves it on omission',async()=>{
+  const x=setup(),id=createCanonicalId<'learning_mission'>();
+  x.s.prepare("INSERT INTO learning_missions(id,code,name,level,status,pls_value,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,2,'ACTIVE',50,'2026-01-01','2026-01-01','a','a')").run(id,'HIST-01','Historical Mission');
+  const {category:omitted,...input}=x.mission;
+  expect(omitted).toBe('PINO Afterschool');
+  expect(await x.svc.get(x.ctx,id)).toMatchObject({category:null,plsValue:50});
+  expect(await x.svc.update(x.ctx,id,{...input,code:'HIST-01',expectedVersion:1,...x.key('c')})).toMatchObject({category:null,version:2,plsValue:50});
+  expect(await x.svc.update(x.ctx,id,{...input,code:'HIST-01',category:'Staff Training',expectedVersion:2,...x.key('d')})).toMatchObject({category:'Staff Training',version:3,plsValue:50});
  });
 });
