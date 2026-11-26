@@ -5,6 +5,7 @@ import { canonicalLocalDate, type MatchingCalendarExclusion } from "./calendar-e
 import type { DeliveryTopology, LearningSpaceId, RunningClassBlock, RunningClassId } from "./topology";
 
 export const OCCURRENCE_RESOLVER_VERSION="delivery-occurrence-resolver.v1";
+export const REVISION_OCCURRENCE_RESOLVER_VERSION="delivery-occurrence-resolver.v2";
 export type OccurrenceResolutionStatus="NO_OCCURRENCE"|"EXCLUDED"|"PROJECTED";
 export interface CapacitySnapshot{optimal:number;hard:number|null}
 export interface OperatingCycleContext{termId:CanonicalId<"term">;termWeekId:CanonicalId<"term_week">;termWeekOrdinal:number;rhythmKey:string}
@@ -15,7 +16,7 @@ export interface ProjectedOccurrence{
   localInterval:{startsAt:string;endsAt:string}|null;utcInterval:{startsAt:string;endsAt:string}|null;
   blocks:RunningClassBlock[];runningClassCapacity:CapacitySnapshot;learningSpaceCapacity:CapacitySnapshot;
   matchingExclusions:MatchingCalendarExclusion[];operatingCycle:OperatingCycleContext|null;effectiveOverrides:readonly [];
-  provenance:{runningClassVersion:number;calendarVersions:readonly string[];resolverVersion:string};
+  provenance:{runningClassVersion:number;calendarVersions:readonly string[];resolverVersion:string;runningClassEffectiveAt?:string;dependencyContext?:"CURRENT_SPACE_BLOCK_CYCLE"};
 }
 
 export function isoWeekday(localDate:string):number{canonicalLocalDate(localDate);const day=new Date(`${localDate}T00:00:00.000Z`).getUTCDay();return day===0?7:day;}

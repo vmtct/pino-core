@@ -45,6 +45,7 @@ import {dispatchLearnerLifecycleTransport} from "./learner-lifecycle-transport";
 import {dispatchSpecialtyFoundationTransport} from "./specialty-foundation-transport";
 import {dispatchDayOfLearningTransport} from "../tos/day-of-learning-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
+import {parseRunningClassCreate,parseRunningClassInline} from "./running-class-command-input";
 
 export interface BoDispatchResult{status:number;body:{data:unknown}}
 
@@ -125,6 +126,37 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   if(spaceMatch){const spaceId=id<"learning_space">(spaceMatch[1]!),current=await required(await spaces.get(spaceId),"Learning Space");await authorize(access,principal,"delivery.schedule.manage",{centerId:current.centerId});if(method==="GET")return ok(current);if(method==="PATCH"){const centerId=id<"center">(body.centerId);await centers.requireActiveCenter(centerId);await authorize(access,principal,"delivery.schedule.manage",{centerId});return ok(await spaces.update(context,spaceId,{...spaceInput(body,centerId),expectedVersion:integer(body.expectedVersion,1)}));}}
   const spaceLifecycle=/^delivery\/learning-spaces\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
   if(method==="POST"&&spaceLifecycle){const spaceId=id<"learning_space">(spaceLifecycle[1]!),current=await required(await spaces.get(spaceId),"Learning Space");await authorize(access,principal,"delivery.schedule.manage",{centerId:current.centerId});return ok(await spaces.transitionStatus(context,spaceId,{status:neutralizedDeliveryStatus(body.status),expectedVersion:integer(body.expectedVersion,1)}));}
+  // PAP-1042/PAP-2225: explicit scoped BO commands; legacy activation remains separate.
+  const inlineClassMatch=/^delivery\/running-classes\/([0-9a-f-]{36})\/inline$/.exec(path);
+  if(path==="delivery/running-classes/create-inactive"||inlineClassMatch){
+    if(env.APP_ENV!=="staging"&&env.APP_ENV!=="development")notFound("Running Class command");
+    if(context.actor?.actorType!=="user"||context.actor.support)invalid("Running Class command requires a direct actor");
+    if(path==="delivery/running-classes/create-inactive"&&method==="POST"){
+      const input=parseRunningClassCreate(body);
+      await authorize(access,principal,"delivery.schedule.manage",{centerId:input.centerId,pathId:input.pathProgramId});
+      if(request.resource?.centerId!==undefined&&request.resource.centerId!==input.centerId)notFound("Running Class Center");
+      if(request.resource?.pathId!==undefined&&request.resource.pathId!==input.pathProgramId)notFound("Running Class Path");
+      if(request.resource?.runningClassId!==undefined)invalid("Create must not specify a Running Class");
+      const result=await classes.create(context,input,await replayEvidence(request,body));
+      const current=await required(await classes.get(result.id),"Running Class");
+      await authorize(access,principal,"delivery.schedule.manage",classResource(current));
+      return created(result);
+    }
+    if(inlineClassMatch&&method==="PATCH"){
+      const runningClassId=id<"running_class">(inlineClassMatch[1]!);
+      const current=await required(await classes.get(runningClassId),"Running Class");
+      await authorize(access,principal,"delivery.schedule.manage",classResource(current));
+      if(request.resource?.centerId!==undefined&&request.resource.centerId!==current.centerId)notFound("Running Class Center");
+      if(request.resource?.pathId!==undefined&&request.resource.pathId!==current.pathProgramId)notFound("Running Class Path");
+      if(request.resource?.runningClassId!==undefined&&request.resource.runningClassId!==current.id)notFound("Running Class");
+      const patch=parseRunningClassInline(body);
+      if(patch.pathProgramId&&patch.pathProgramId!==current.pathProgramId){
+        await authorize(access,principal,"delivery.schedule.manage",{centerId:current.centerId,pathId:patch.pathProgramId});
+      }
+      return ok(await classes.updateInline(context,runningClassId,patch));
+    }
+    notFound("Running Class command");
+  }
   if(method==="POST"&&path==="delivery/running-classes"){const input=classInput(body),space=await required(await spaces.get(input.learningSpaceId),"Learning Space");await required(await paths.get(input.pathProgramId),"Path Program");requireActiveSpace(space);await authorize(access,principal,"delivery.schedule.manage",{centerId:space.centerId,pathId:input.pathProgramId});return created(await classes.create(context,input));}
   const classMatch=/^delivery\/running-classes\/([0-9a-f-]{36})$/.exec(path);
   if(classMatch){const runningClassId=id<"running_class">(classMatch[1]!),current=await required(await classes.get(runningClassId),"Running Class");await authorize(access,principal,"delivery.schedule.manage",classResource(current));if(method==="GET")return ok(current);if(method==="PATCH"){const input=classInput(body),space=await required(await spaces.get(input.learningSpaceId),"Learning Space");await centers.requireActiveCenter(input.centerId);await required(await paths.get(input.pathProgramId),"Path Program");requireActiveSpace(space);await authorize(access,principal,"delivery.schedule.manage",{centerId:space.centerId,pathId:input.pathProgramId});return ok(await classes.update(context,runningClassId,{...input,expectedVersion:integer(body.expectedVersion,1)}));}}
