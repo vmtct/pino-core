@@ -15,6 +15,7 @@ function fixture(){
  const addSub=(key:string,person=student,c=center,p=path,lifecycle="ACTIVE",start="2026-11-01",end:string|null="2026-12-01")=>s.prepare("INSERT INTO subscriptions VALUES(?,?,?,?,?,?,?)").run(key,c,person,p,lifecycle,start,end);
  addSub(sub);
  for(const m of [mA,mB,mBoth,mUnlinked,mWrong,mInactive,mPending])s.prepare("INSERT INTO learning_missions VALUES(?,?,?,?,?,?,?)").run(m,m,m,1,m===mWrong?otherPath:path,m===mInactive?"INACTIVE":"ACTIVE",m===mPending?"PENDING":"READY");
+ s.exec("ALTER TABLE learning_missions ADD COLUMN category TEXT; CREATE VIEW student_profile_identity_view AS SELECT id,status FROM student_profiles");
  for(const x of [A,B,C,otherSpec])s.prepare("INSERT INTO learning_specialties_v2 VALUES(?,?,?)").run(x,x===otherSpec?otherPath:path,"ACTIVE");
  for(const [spec,m] of [[A,mA],[B,mB],[A,mBoth],[B,mBoth],[otherSpec,mUnlinked]] as [string,string][])s.prepare("INSERT INTO learning_specialty_v2_mission_links VALUES(?,?)").run(spec,m);
  for(const p of [A,C])s.prepare("INSERT INTO learning_specialty_v2_prerequisites VALUES(?,?)").run(B,p);

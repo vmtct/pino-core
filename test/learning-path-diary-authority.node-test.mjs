@@ -13,6 +13,7 @@ function setup(){
  sqlite.exec('CREATE TABLE running_classes(id TEXT,center_id TEXT,path_program_id TEXT,status TEXT);CREATE TABLE learning_missions(id TEXT,code TEXT,name TEXT,status TEXT,path_program_id TEXT,path_key_snapshot TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT);');
  sqlite.prepare('INSERT INTO running_classes VALUES(?,?,?,?)').run(id,center,path,'ACTIVE');
  sqlite.prepare('INSERT INTO learning_missions VALUES(?,?,?,?,?,?,?,?)').run(mission,'ART-01','Drawing','ACTIVE',path,null,null,null);
+ sqlite.exec('ALTER TABLE learning_missions ADD COLUMN category TEXT');
  class Stmt{
   constructor(sql,args=[]){this.sql=sql;this.args=args;}
   bind(...args){return new Stmt(this.sql,args);}
@@ -137,4 +138,16 @@ test('PAP-1324: Staff proof is not reused after revocation',async()=>{
  assert.equal(x.proofReads(),2);
  assert.deepEqual(x.permLog.map(v=>v.permission),['session.roster.view']);
  x.sqlite.close();
+});
+
+test('PAP-2394 classroom Diary rejects Staff Training and MyTime before new selection',async()=>{
+ const x=setup(),selected={id:'local-entry',missionId:mission,code:'ART-01',name:'Drawing'};
+ try{
+  for(const category of ['Staff Training','MyTime']){
+   x.sqlite.prepare('UPDATE learning_missions SET category=?').run(category);
+   await assert.rejects(x.auth.resolveMission(x.ctx,x.scope,selected),/DIARY_MISSION_NOT_ACTIVE/);
+  }
+  x.sqlite.prepare("UPDATE learning_missions SET category='PINO Afterschool'").run();
+  assert.deepEqual(await x.auth.resolveMission(x.ctx,x.scope,selected),selected);
+ }finally{x.sqlite.close()}
 });

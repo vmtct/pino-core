@@ -34,6 +34,7 @@ function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurren
    }
    expect(sql).toContain("m.status='ACTIVE'");
    expect(sql).toContain("m.reconciliation_status='READY'");
+   expect(sql).toContain("(m.category IS NULL OR m.category='PINO Afterschool')");
    expect(sql).toContain("m.path_program_id=? OR m.path_key_snapshot=?");
    expect(sql).toContain("a.center_id=?");
    expect(sql).toContain("a.student_profile_id=?");

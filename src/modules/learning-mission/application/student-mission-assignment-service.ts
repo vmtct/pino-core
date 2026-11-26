@@ -80,12 +80,13 @@ export class StudentMissionAssignmentService {
    (id,center_id,student_profile_id,mission_id,mission_code_snapshot,mission_name_snapshot,
     context_key,context_label,status,assigned_at,assigned_by_user_id,updated_at,updated_by_user_id,version)
    SELECT ?,?,?,?,?,?,?,?,'ASSIGNED',?,?,?, ?,1
-   FROM learning_missions m WHERE m.id=? AND m.status='ACTIVE'`;
-  const definition=await this.db.prepare('SELECT code,name FROM learning_missions WHERE id=? AND status=?')
+   FROM learning_missions m WHERE m.id=? AND m.status='ACTIVE' AND (m.category IS NULL OR m.category='PINO Afterschool')`;
+  const definition=await this.db.prepare("SELECT code,name FROM learning_missions WHERE id=? AND status=? AND (category IS NULL OR category='PINO Afterschool')")
    .bind(data.missionId,'ACTIVE').first<{code:string;name:string}>();
   if(!definition)return fail('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
   const statements=[
    ...(guard?[guard]:[]),
+   this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE' AND (category IS NULL OR category='PINO Afterschool')) THEN 1 ELSE abs(-9223372036854775808) END AS classroom_mission_guard").bind(data.missionId),
    this.db.prepare(sql).bind(id,data.centerId,data.studentId,data.missionId,definition.code,definition.name,
     data.contextKey,data.contextLabel,at,actor,at,actor,data.missionId),
    guardedAssignmentAudit(this.db,participationAudit(ctx,'learning.student_mission_assigned',
@@ -98,7 +99,7 @@ export class StudentMissionAssignmentService {
    const earlier=await replay<{id:string}>(this.db,scope,input);
    if(earlier){const row=await this.raw(data.centerId,earlier.id);if(row)return map(row);}
    const msg=String(e);
-   if(guard&&/integer overflow/i.test(msg))return fail('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
+   if(/integer overflow/i.test(msg))return fail('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
    if(msg.includes('idx_student_mission_one_active')||msg.includes('UNIQUE constraint failed: student_mission_assignments'))
     return fail('MISSION_ASSIGNMENT_DUPLICATE_ACTIVE');
    if(msg.includes('MISSION_ASSIGNMENT_STUDENT_CENTER_MISMATCH'))return fail('MISSION_ASSIGNMENT_STUDENT_CENTER_MISMATCH');
