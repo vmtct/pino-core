@@ -4,10 +4,13 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync,readdirSync} from "node:fs";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import {verifyPostImage} from "../src/modules/piner-post/application/post-image-integrity";
+import {R2PostAttachmentStorage} from "../src/modules/piner-post/infrastructure/r2/r2-post-attachment-storage";
+const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII=","base64")).buffer;
 const at="2026-11-25T04:00:00.000Z",expires="2026-11-25T05:00:00.000Z",sha="a".repeat(64);
 const migrations=new URL("../migrations/",import.meta.url);
 const draft=readFileSync(new URL("../migrations/0206_piner_post_workflow.sql",import.meta.url),"utf8");
-function setup(){
+function setup(image={byteSize:10,checksumSha256:sha}){
  const db=new DatabaseSync(":memory:");
  db.exec("PRAGMA foreign_keys=ON");
  for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n<"0206_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
@@ -22,8 +25,8 @@ function setup(){
  db.prepare("INSERT INTO piner_post_draft_receipts VALUES(?,?,'CREATE',?,?,?,1)").run(actor,center,sha,"b".repeat(64),post);
  function bump(){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET version=version+1,last_audit_event_id=? WHERE id=?").run(event,post);return {event,version:Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(post)!.version)}}
  function tx(fn:()=>void){db.exec("BEGIN IMMEDIATE");try{fn();db.exec("COMMIT")}catch(e){db.exec("ROLLBACK");throw e}}
- function reserve(){const id=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',10,?,'RESERVED',?,?,?,?,?,1,?,?)").run(id,post,student,center,"private-bucket","piner/posts/"+id,sha,at,expires,at,actor,actor,p.version,p.event);db.prepare("INSERT INTO piner_post_attachment_receipts VALUES(?,?,?,'RESERVE',?,?,?,?,1)").run(actor,center,post,id.replaceAll("-","").padEnd(64,"0"),"b".repeat(64),id,p.version)});return id}
- function confirm(id:string){const asset=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,checksum_sha256,status,created_at,updated_at,delivery_class) VALUES(?,'r2','private-bucket',?,'image/png',10,?,'ready',?,?,'PROTECTED_MEMBER')").run(asset,"piner/posts/"+id,sha,at,at);db.prepare("UPDATE piner_post_attachments SET state='READY',media_asset_id=?,storage_etag='etag',storage_version='ver',version=version+1,post_version=?,last_audit_event_id=? WHERE id=?").run(asset,p.version,p.event,id)});return asset}
+ function reserve(){const id=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',?,?,'RESERVED',?,?,?,?,?,1,?,?)").run(id,post,student,center,"private-bucket","piner/posts/"+id,image.byteSize,image.checksumSha256,at,expires,at,actor,actor,p.version,p.event);db.prepare("INSERT INTO piner_post_attachment_receipts VALUES(?,?,?,'RESERVE',?,?,?,?,1)").run(actor,center,post,id.replaceAll("-","").padEnd(64,"0"),"b".repeat(64),id,p.version)});return id}
+ function confirm(id:string){const asset=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,checksum_sha256,status,created_at,updated_at,delivery_class) VALUES(?,'r2','private-bucket',?,'image/png',?,?,'ready',?,?,'PROTECTED_MEMBER')").run(asset,"piner/posts/"+id,image.byteSize,image.checksumSha256,at,at);db.prepare("UPDATE piner_post_attachments SET state='READY',media_asset_id=?,storage_etag='etag',storage_version='ver',version=version+1,post_version=?,last_audit_event_id=? WHERE id=?").run(asset,p.version,p.event,id)});return asset}
  function submit(order:string[]=[]){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,last_audit_event_id=? WHERE id=?").run(JSON.stringify(order),event,post);return event}
  const tables=["piner_post_drafts","piner_post_draft_receipts","piner_post_attachments","piner_post_attachment_receipts","media_assets","audit_events"];
  const snapshot=()=>tables.map(t=>db.prepare("SELECT "+(t==="piner_post_drafts"?"id,student_id,center_id,caption,status,publisher,subject_person_id,program_key,version,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id":"*")+" FROM "+t+" ORDER BY 1").all());
@@ -33,7 +36,7 @@ function setup(){
 import {MemberPortfolioPublicationReader} from "../src/modules/piner-post/application/member-portfolio-publication-reader";
 
 void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Republish and revocation",async()=>{
- const x=setup(),db=x.db;
+ const expected=await verifyPostImage(png,"image/png"),x=setup(expected),db=x.db;
  try {
   db.exec(draft);
   for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql"&&n<"0212_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
@@ -55,6 +58,23 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.equal(await reader.read(x.post,load),null);
   change("PUBLISH",v+1,[b,a]);
   assert.deepEqual(await reader.read(x.post,load),{postId:x.post,editorialVersion:v+1,caption:"Reviewed",occurredAt:at,media:[{attachmentId:b,position:1},{attachmentId:a,position:2}]});
+  let gets=0,corrupt=false,version="ver";
+  const bucket={get:(key:string)=>{
+   gets++;if(![a,b].map(id=>"piner/posts/"+id).includes(key))return Promise.resolve(null);
+   const data=new Uint8Array(png.slice(0));if(corrupt)data[35]=data[35]!^1;
+   return Promise.resolve({size:data.byteLength,httpMetadata:{contentType:"image/png"},etag:"etag",version,
+    body:new ReadableStream<Uint8Array>({start(c){c.enqueue(data);c.close();}})});
+  }} as unknown as R2Bucket;
+  const storage=new R2PostAttachmentStorage(bucket),request={postId:x.post,editorialVersion:v+1,attachmentId:b};
+  assert.deepEqual(await reader.readMedia(request,load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
+  assert.equal(gets,1);
+  assert.equal(await reader.readMedia({...request,editorialVersion:v},load,storage,"private-bucket"),null);
+  assert.equal(await reader.readMedia(request,()=>Promise.resolve({...scope,personId:createCanonicalId()}),storage,"private-bucket"),null);
+  assert.equal(gets,1);
+  corrupt=true;await assert.rejects(reader.readMedia(request,load,storage,"private-bucket"));corrupt=false;
+  version="changed";await assert.rejects(reader.readMedia(request,load,storage,"private-bucket"));version="ver";
+  let mediaCalls=0;
+  assert.equal(await reader.readMedia(request,()=>Promise.resolve(++mediaCalls===1?scope:null),storage,"private-bucket"),null);
   assert.equal(await reader.read(x.post,()=>Promise.resolve({...scope,centerId:createCanonicalId()})),null);
   assert.equal(await reader.read(x.post,()=>Promise.resolve({...scope,personId:createCanonicalId()})),null);
   assert.equal(await reader.read(x.post,()=>Promise.resolve({...scope,studentId:createCanonicalId()})),null);
@@ -63,7 +83,14 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   calls=0;
   assert.equal(await reader.read(x.post,()=>{if(++calls===2)change("HIDE",v+2,null);return Promise.resolve(scope);}),null);
   assert.equal(await reader.read(x.post,load),null);
+  const hiddenGets=gets;
+  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
+  assert.equal(gets,hiddenGets);
   change("REPUBLISH",v+3,[a]);
+  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
+  assert.equal(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"private-bucket"),null);
+  assert.equal(gets,hiddenGets);
+  assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3,attachmentId:a},load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
   assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
   assert.deepEqual((await reader.read(x.post,load))?.media,[{attachmentId:a,position:1}]);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
