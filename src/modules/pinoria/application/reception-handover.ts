@@ -5,6 +5,12 @@ import {canonicalInstant,invalid} from "../../participation/application/particip
 
 type Scope={centerId:CanonicalId<"center">;studentProfileId:CanonicalId<"student_profile">;visitId:CanonicalId<"student_visit">;visitVersion:number};
 export type PickupProof={relationshipId:CanonicalId<"guardian_relationship">;relationshipVersion:number;parentId:CanonicalId<"parent_user">;personId:CanonicalId<"person">;personVersion:number;identityVerified:true};
+export function decodePickupProof(value:unknown):PickupProof{
+ if(!value||typeof value!=="object"||Array.isArray(value))return invalid("Verified pickup proof is required");
+ const p=value as Record<string,unknown>;
+ if(Object.keys(p).length!==6||p.identityVerified!==true||typeof p.relationshipId!=="string"||typeof p.parentId!=="string"||typeof p.personId!=="string"||typeof p.relationshipVersion!=="number"||typeof p.personVersion!=="number"||!version(p.relationshipVersion)||!version(p.personVersion))return invalid("Verified pickup proof is required");
+ try{return{relationshipId:parseCanonicalId<"guardian_relationship">(p.relationshipId),relationshipVersion:p.relationshipVersion,parentId:parseCanonicalId<"parent_user">(p.parentId),personId:parseCanonicalId<"person">(p.personId),personVersion:p.personVersion,identityVerified:true};}catch{return invalid("Invalid pickup proof IDs");}
+}
 interface Row{relationshipId:string;relationshipVersion:number;parentId:string;personId:string;personVersion:number;displayName:string;relationshipType:"PARENT"|"GUARDIAN"}
 const authority=" FROM guardian_relationships g JOIN parent_user_identity_view p ON p.id=g.parent_user_id JOIN student_profile_identity_view s ON s.id=g.student_id JOIN student_visits v ON v.student_profile_id=s.id JOIN centers c ON c.id=v.center_id WHERE v.id=? AND v.center_id=? AND s.id=? AND s.status='ACTIVE' AND c.status='active' AND p.status='ACTIVE' AND p.person_id IS NOT NULL AND p.person_version IS NOT NULL AND g.status='ACTIVE' AND g.relationship_type IN ('PARENT','GUARDIAN') AND g.effective_from<=? AND (g.effective_until_exclusive IS NULL OR ?<g.effective_until_exclusive)";
 function version(n:number){return Number.isSafeInteger(n)&&n>=1;}
