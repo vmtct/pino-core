@@ -14,7 +14,7 @@ describe("PAP-1494 Subscription Specialty D1 projection",()=>{
    "CREATE VIEW student_profile_identity_view AS SELECT id,status FROM student_profiles",
    "CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT)",
    "CREATE TABLE subscriptions(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,path_program_id TEXT,lifecycle TEXT,service_starts_on TEXT,contractual_ends_on TEXT)",
-   "CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,level INTEGER,path_program_id TEXT,status TEXT,reconciliation_status TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT)",
+   "CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,level INTEGER,path_program_id TEXT,status TEXT,reconciliation_status TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT,category TEXT)",
    "CREATE TABLE learning_specialties_v2(id TEXT PRIMARY KEY,path_program_id TEXT,status TEXT)",
    "CREATE TABLE learning_specialty_v2_mission_links(specialty_id TEXT,mission_id TEXT)",
    "CREATE TABLE learning_specialty_v2_prerequisites(specialty_id TEXT,prerequisite_specialty_id TEXT)",
@@ -63,6 +63,16 @@ describe("PAP-1494 Subscription Specialty D1 projection",()=>{
   await expect(db.batch([definitionGuard!,db.prepare("INSERT INTO qa_selection_receipts VALUES('wrong-definition')")])).rejects.toThrow(/integer overflow/i);
   expect((await db.prepare("SELECT id FROM qa_selection_receipts ORDER BY id").all()).results).toEqual([{id:"valid"}]);
   await db.prepare("UPDATE learning_missions SET prerequisite_code_snapshot=NULL WHERE id=?").bind(mission).run();
+  for(const category of ['Staff Training','MyTime']){
+   const before=await prepareSubscriptionSpecialtyMissionWriteGuard(db,scope,mission);
+   expect(before).not.toBeNull();
+   await db.prepare('UPDATE learning_missions SET category=? WHERE id=?').bind(category,mission).run();
+   expect(await read()).toBeUndefined();
+   expect(await prepareSubscriptionSpecialtyMissionWriteGuard(db,scope,mission)).toBeNull();
+   await expect(db.batch([before!,db.prepare("INSERT INTO qa_selection_receipts VALUES('wrong-category')")])).rejects.toThrow(/integer overflow/i);
+   await db.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").bind(mission).run();
+  }
+  expect((await db.prepare("SELECT id FROM qa_selection_receipts ORDER BY id").all()).results).toEqual([{id:"valid"}]);
   await db.prepare(subSql).bind(second,center,student,path).run();
   expect(await read()).toEqual({missionId:mission,subscriptionResolution:"AMBIGUOUS",specialtyAvailable:false,
    lockReasons:[{code:"NO_EFFECTIVE_SPECIALTY_GRANT"}]});

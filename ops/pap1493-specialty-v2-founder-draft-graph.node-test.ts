@@ -28,6 +28,7 @@ function setup(){
   s.prepare("INSERT INTO path_programs VALUES (?,?,?,'ACTIVE')").run(pathId,code,label);
  s.prepare("INSERT INTO path_programs VALUES (?,'staging-fixture','Staging Fixture','ACTIVE')").run(id(8));
  s.prepare("INSERT INTO learning_missions VALUES (?,?,'ACTIVE','READY')").run(id(10),pathA);
+ s.exec('ALTER TABLE learning_missions ADD COLUMN category TEXT');
  s.exec(readFileSync(new URL('../migrations/0170_specialty_unlock_v2_catalog.sql',import.meta.url),'utf8'));
  class Stmt{
   constructor(readonly sql:string,readonly args:unknown[]=[]){}
@@ -36,9 +37,11 @@ function setup(){
   all<T>(){return Promise.resolve({results:s.prepare(this.sql).all(...this.args as []) as T[]});}
   run(){return Promise.resolve(s.prepare(this.sql).run(...this.args as []));}
  }
+ let beforeCommit:(()=>void)|null=null;
  const db={
   prepare:(sql:string)=>new Stmt(sql),
   async batch(statements:Stmt[]){
+   if(beforeCommit){const fn=beforeCommit;beforeCommit=null;fn();}
    const values:unknown[]=[];
    s.exec('BEGIN');
    try{
@@ -53,7 +56,7 @@ function setup(){
   executeFounderRequest(env,{method,path,
    ...(body!==undefined?{body}:{}),...(key?{idempotencyKey:key}:{})},acting as typeof actor);
  const count=(table:string)=>(s.prepare('SELECT COUNT(*) n FROM '+table).get() as {n:number}).n;
- return {s,call,count,actor,actorId,pathA,pathB};
+ return {s,call,count,actor,actorId,pathA,pathB,beforeNextCommit:(fn:()=>void)=>{beforeCommit=fn;}};
 }
 
 void describe('PAP-1493 / PAP-1491 S5 DRAFT graph — real SQLite constraints, atomic audit and replay',()=>{
@@ -78,11 +81,23 @@ void describe('PAP-1493 / PAP-1491 S5 DRAFT graph — real SQLite constraints, a
   assert.equal(x.count('learning_specialty_v2_prerequisites'),1);
   assert.equal((await x.call('POST',{...layout,tags:['Modified']},'s5-structure',x.actor,endpoint)).status,409);
   const link={type:'LINK_MISSION',expectedVersion:2,levelId:data.levels[1]!.id,missionId:id(10)};
+  for(const category of ['Staff Training','MyTime']){
+   x.s.prepare('UPDATE learning_missions SET category=? WHERE id=?').run(category,id(10));
+   assert.equal((await x.call('POST',link,'s5-deny-'+category,x.actor,endpoint)).status,409);
+  }
+  x.s.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").run(id(10));
+  const beforeRace={events:x.count('learning_specialty_v2_events'),audit:x.count('audit_events'),receipts:x.count('command_receipts')};
+  x.beforeNextCommit(()=>x.s.prepare("UPDATE learning_missions SET category='MyTime' WHERE id=?").run(id(10)));
+  assert.equal((await x.call('POST',link,'s5-category-race',x.actor,endpoint)).status,409);
+  assert.equal(x.count('learning_specialty_v2_mission_links'),0);
+  assert.deepEqual({events:x.count('learning_specialty_v2_events'),audit:x.count('audit_events'),receipts:x.count('command_receipts')},beforeRace);
+  x.s.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").run(id(10));
   const linked=await x.call('POST',link,'s5-link',x.actor,endpoint);
   assert.equal(linked.status,200,JSON.stringify(linked.body));
   assert.equal((linked.body as {data:{version:number;missionCountDistinct:number}}).data.version,3);
   assert.equal((linked.body as {data:{missionCountDistinct:number}}).data.missionCountDistinct,1);
   assert.equal(x.count('learning_specialty_v2_mission_links'),1);
+  x.s.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").run(id(10));
   assert.equal((await x.call('POST',link,'s5-link',x.actor,endpoint)).status,200);
   assert.equal((await x.call('POST',{...link,expectedVersion:3},'s5-duplicate',x.actor,endpoint)).status,409);
   const invalidRemove={type:'SET_OVERVIEW',expectedVersion:3,levelCount:1,prerequisiteIds:[],tags:[]};

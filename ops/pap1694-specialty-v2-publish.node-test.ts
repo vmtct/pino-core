@@ -28,6 +28,7 @@ function setup(){
   s.prepare("INSERT INTO path_programs VALUES (?,?,?,'ACTIVE')").run(pathId,code,label);
  s.prepare("INSERT INTO path_programs VALUES (?,'staging-fixture','Staging Fixture','ACTIVE')").run(id(8));
  s.prepare("INSERT INTO learning_missions VALUES (?,?,'ACTIVE','READY')").run(id(10),pathA);
+ s.exec('ALTER TABLE learning_missions ADD COLUMN category TEXT');
  s.exec(readFileSync(new URL('../migrations/0170_specialty_unlock_v2_catalog.sql',import.meta.url),'utf8'));
  class Stmt{
   constructor(readonly sql:string,readonly args:unknown[]=[]){}
@@ -36,9 +37,11 @@ function setup(){
   all<T>(){return Promise.resolve({results:s.prepare(this.sql).all(...this.args as []) as T[]});}
   run(){return Promise.resolve(s.prepare(this.sql).run(...this.args as []));}
  }
+ let beforeCommit:(()=>void)|null=null;
  const db={
   prepare:(sql:string)=>new Stmt(sql),
   async batch(statements:Stmt[]){
+   if(beforeCommit){const fn=beforeCommit;beforeCommit=null;fn();}
    const values:unknown[]=[];
    s.exec('BEGIN');
    try{
@@ -53,7 +56,7 @@ function setup(){
   executeFounderRequest(env,{method,path,
    ...(body!==undefined?{body}:{}),...(key?{idempotencyKey:key}:{})},acting as typeof actor);
  const count=(table:string)=>(s.prepare('SELECT COUNT(*) n FROM '+table).get() as {n:number}).n;
- return {s,call,count,actor,actorId,pathA,pathB};
+ return {s,call,count,actor,actorId,pathA,pathB,beforeNextCommit:(fn:()=>void)=>{beforeCommit=fn;}};
 }
 
 void describe('PAP-1694 / SPEC-UNLOCK S1P Founder Publish — atomic DRAFT to ACTIVE',()=>{
@@ -99,7 +102,7 @@ void describe('PAP-1694 / SPEC-UNLOCK S1P Founder Publish — atomic DRAFT to AC
    assert.deepEqual(x.s.prepare('PRAGMA foreign_key_check').all(),[]);
    x.s.close();
   });
-  void it('rejects unready Level/Mission, inactive Path, inactive prereq, invalid bodies and unauthorized role',async()=>{
+  void it('rejects unready Level/Mission, inactive Path, invalid bodies and unauthorized role; accepts same-Path DRAFT prerequisite',async()=>{
    const x=setup();
    const sid=( (await x.call('POST',{name:'Chibi Drawing',pathProgramId:x.pathA},'pub-neg-create')).body as {data:{id:string}}).data.id;
    const route='learning/specialties/'+sid+'/commands';
@@ -113,6 +116,16 @@ void describe('PAP-1694 / SPEC-UNLOCK S1P Founder Publish — atomic DRAFT to AC
    assert.equal((await pub(2,'pub-no-mission')).status,400);
    const level=(overview.body as {data:{levels:Array<{id:string}>}}).data.levels[0]!.id;
    assert.equal((await x.call('POST',{type:'LINK_MISSION',expectedVersion:2,levelId:level,missionId:id(10)},'pub-link',x.actor,route)).status,200);
+   for(const category of ['Staff Training','MyTime']){
+    x.s.prepare('UPDATE learning_missions SET category=? WHERE id=?').run(category,id(10));
+    assert.equal((await pub(3,'pub-category-'+category)).status,400);
+   }
+   x.s.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").run(id(10));
+   const beforeRace={events:x.count('learning_specialty_v2_events'),audit:x.count('audit_events'),receipts:x.count('command_receipts')};
+   x.beforeNextCommit(()=>x.s.prepare("UPDATE learning_missions SET category='MyTime' WHERE id=?").run(id(10)));
+   assert.equal((await pub(3,'pub-category-race')).status,409);
+   assert.deepEqual({events:x.count('learning_specialty_v2_events'),audit:x.count('audit_events'),receipts:x.count('command_receipts')},beforeRace);
+   x.s.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").run(id(10));
    x.s.prepare("UPDATE learning_missions SET status='DRAFT' WHERE id=?").run(id(10));
    assert.equal((await pub(3,'pub-mission-inactive')).status,400);
    x.s.prepare("UPDATE learning_missions SET status='ACTIVE' WHERE id=?").run(id(10));
@@ -121,13 +134,19 @@ void describe('PAP-1694 / SPEC-UNLOCK S1P Founder Publish — atomic DRAFT to AC
    x.s.prepare("UPDATE path_programs SET status='ACTIVE' WHERE id=?").run(x.pathA);
    const preceding=( (await x.call('POST',{name:'Draft Prerequisite',pathProgramId:x.pathA},'pub-precreate')).body as {data:{id:string}}).data.id;
    assert.equal((await x.call('POST',{type:'SET_OVERVIEW',expectedVersion:3,levelCount:1,prerequisiteIds:[preceding],tags:[]},'pub-add-prereq',x.actor,route)).status,200);
-   assert.equal((await pub(4,'pub-prereq-inactive')).status,400);
+   // PAP-1694 #45843: inactive prerequisites allowed; reference integrity remains mandatory.
+   // Wrong-Path prerequisite rejection is covered by the draft graph command suite; Path is immutable.
    x.s.exec("UPDATE access_roles SET role_key='manager'");
    assert.equal((await pub(4,'pub-manager-role')).status,403);
    x.s.exec("UPDATE access_roles SET role_key='founder'");
    assert.equal(x.count('learning_specialties_v2'),2);
    assert.equal((x.s.prepare('SELECT status FROM learning_specialties_v2 WHERE id=?').get(sid) as {status:string}).status,'DRAFT');
    assert.equal((x.s.prepare("SELECT COUNT(*) n FROM learning_specialty_v2_events WHERE action='PUBLISHED'").get() as {n:number}).n,0);
+   const allowed=await pub(4,'pub-prereq-draft-allowed');
+   assert.equal(allowed.status,200,JSON.stringify(allowed.body));
+   assert.deepEqual((allowed.body as {data:{status:string;version:number;prerequisiteIds:string[]}}).data.prerequisiteIds,[preceding]);
+   assert.equal((allowed.body as {data:{status:string;version:number}}).data.status,'ACTIVE');
+   assert.equal((allowed.body as {data:{status:string;version:number}}).data.version,5);
    x.s.close();
   });
   void it('rolls back status, event, audit, receipt on audit rejection; succeeds after audit is repaired',async()=>{

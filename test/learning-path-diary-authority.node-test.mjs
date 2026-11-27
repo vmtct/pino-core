@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
+import {PathDiaryService} from '../src/modules/learning-mission/application/path-diary-service.ts';
 import {TosPathDiaryAuthority} from '../src/modules/learning-mission/application/tos-path-diary-authority.ts';
 const id='018dfafb-8840-7a22-a95f-785cc68d4f01',center='018dfafb-8840-7a22-a95f-785cc68d4f02',
  path='018dfafb-8840-7a22-a95f-785cc68d4f03',student='018dfafb-8840-7a22-a95f-785cc68d4f04',
@@ -13,12 +14,20 @@ function setup(){
  sqlite.exec('CREATE TABLE running_classes(id TEXT,center_id TEXT,path_program_id TEXT,status TEXT);CREATE TABLE learning_missions(id TEXT,code TEXT,name TEXT,status TEXT,path_program_id TEXT,path_key_snapshot TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT);');
  sqlite.prepare('INSERT INTO running_classes VALUES(?,?,?,?)').run(id,center,path,'ACTIVE');
  sqlite.prepare('INSERT INTO learning_missions VALUES(?,?,?,?,?,?,?,?)').run(mission,'ART-01','Drawing','ACTIVE',path,null,null,null);
+ sqlite.exec('ALTER TABLE learning_missions ADD COLUMN category TEXT');
  class Stmt{
   constructor(sql,args=[]){this.sql=sql;this.args=args;}
   bind(...args){return new Stmt(this.sql,args);}
   first(){return Promise.resolve(sqlite.prepare(this.sql).get(...this.args)??null);}
+  all(){return Promise.resolve({results:sqlite.prepare(this.sql).all(...this.args)});}
+  run(){return Promise.resolve(sqlite.prepare(this.sql).run(...this.args));}
  }
- const db={prepare:sql=>new Stmt(sql)};
+ sqlite.exec("CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT,schema_version INTEGER);CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));");
+ let beforeBatch=null;
+ const db={prepare:sql=>new Stmt(sql),batch:async statements=>{
+  if(beforeBatch){const fn=beforeBatch;beforeBatch=null;fn();}
+  sqlite.exec('BEGIN');try{for(const st of statements)await st.run();sqlite.exec('COMMIT');return [];}catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }};
  let studentInRoster=true,permissions=true,projectionActive=true;
  let proofStatus='active';let proofCalls=0;
  const proofProvider={getProof:async requested=>{
@@ -42,7 +51,7 @@ function setup(){
  const ctx={actor:{actorType:'user',actorId:user},environment:'development',requestId:'r1'};
  const scope={centerId:center,studentId:student,teachingContextKey:id+':2026-10-20',pathKey:path,runningClassId:id};
  const auth=new TosPathDiaryAuthority(db,access,principal,projector,()=>new Date('2026-10-20T05:00:00Z'),null,null,proofProvider);
- return {sqlite,ctx,scope,auth,principal,permLog,disable:()=>{permissions=false},
+ return {sqlite,db,ctx,scope,auth,principal,permLog,beforeNextBatch:fn=>{beforeBatch=fn},disable:()=>{permissions=false},
   proofState:v=>{proofStatus=v},proofReads:()=>proofCalls,
   removeRoster:()=>{studentInRoster=false},cancel:()=>{projectionActive=false}};
 }
@@ -137,4 +146,45 @@ test('PAP-1324: Staff proof is not reused after revocation',async()=>{
  assert.equal(x.proofReads(),2);
  assert.deepEqual(x.permLog.map(v=>v.permission),['session.roster.view']);
  x.sqlite.close();
+});
+
+test('PAP-2394 classroom Diary rejects Staff Training and MyTime before new selection',async()=>{
+ const x=setup(),selected={id:'local-entry',missionId:mission,code:'ART-01',name:'Drawing'};
+ try{
+  for(const category of ['Staff Training','MyTime']){
+   x.sqlite.prepare('UPDATE learning_missions SET category=?').run(category);
+   await assert.rejects(x.auth.resolveMission(x.ctx,x.scope,selected),/DIARY_MISSION_NOT_ACTIVE/);
+  }
+  x.sqlite.prepare("UPDATE learning_missions SET category='PINO Afterschool'").run();
+  assert.deepEqual(await x.auth.resolveMission(x.ctx,x.scope,selected),selected);
+ }finally{x.sqlite.close()}
+});
+
+test('PAP-2394 actual TOS Diary register and append fence category changes at commit',async()=>{
+ const x=setup();
+ try{
+  const svc=new PathDiaryService(x.db,x.auth,()=>new Date('2026-10-20T05:00:00Z'));
+  let seq=0;const key=()=>({idempotencyKeyHash:(++seq).toString(16).padStart(64,'0'),requestFingerprint:(100+seq).toString(16).padStart(64,'0')});
+  const selected={id:'local-entry',missionId:mission,code:'ART-01',name:'Drawing'};
+  const req={...x.scope,...key(),mission:selected};
+  const count=t=>x.sqlite.prepare('SELECT count(*) n FROM '+t).get().n;
+  x.beforeNextBatch(()=>x.sqlite.prepare("UPDATE learning_missions SET category='MyTime' WHERE id=?").run(mission));
+  await assert.rejects(svc.register(x.ctx,req),/DIARY_CONCURRENT_CONFLICT/);
+  for(const table of ['learning_path_diaries','learning_path_diary_missions','audit_events','command_receipts'])assert.equal(count(table),0);
+  x.sqlite.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").run(mission);
+  const first=await svc.register(x.ctx,req);
+  x.sqlite.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").run(mission);
+  assert.equal((await svc.register(x.ctx,req)).id,first.id);
+  x.sqlite.prepare('INSERT INTO learning_missions(id,code,name,status,path_program_id,category) VALUES(?,?,?,?,?,?)').run(prior,'ART-02','Second','ACTIVE',path,'PINO Afterschool');
+  const draft=await svc.saveDraft(x.ctx,first.id,center,{...key(),expectedVersion:1,outcomes:{[first.missions[0].id]:true}});assert.equal(draft.version,2);
+  const append={...key(),expectedVersion:2,mission:{id:'second-entry',missionId:prior,code:'ART-02',name:'Second'}};
+  x.beforeNextBatch(()=>x.sqlite.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").run(prior));
+  await assert.rejects(svc.append(x.ctx,first.id,center,append),/DIARY_CONCURRENT_CONFLICT/);
+  assert.equal(count('learning_path_diary_missions'),1);assert.equal(count('audit_events'),2);assert.equal(count('command_receipts'),2);
+  const saved=await svc.get(x.ctx,first.id,center);assert.equal(saved.version,2);assert.equal(saved.missions[0].missionId,mission);
+  x.sqlite.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").run(prior);
+  const appended=await svc.append(x.ctx,first.id,center,append);assert.equal(appended.version,3);
+  x.sqlite.prepare("UPDATE learning_missions SET category='MyTime' WHERE id=?").run(prior);
+  assert.equal((await svc.append(x.ctx,first.id,center,append)).missions.length,2);
+ }finally{x.sqlite.close();}
 });

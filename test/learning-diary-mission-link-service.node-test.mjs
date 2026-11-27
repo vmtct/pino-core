@@ -16,10 +16,12 @@ function setup(){
  sqlite.exec("CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT DEFAULT 'active');CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT DEFAULT 'ACTIVE');"+
   'CREATE TABLE access_users(id TEXT PRIMARY KEY);'+
   'CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);');
+ sqlite.exec('CREATE VIEW student_profile_identity_view AS SELECT id,status FROM student_profiles');
  const migration=file=>readFileSync(new URL('../migrations/'+file,import.meta.url),'utf8');
  for(const file of ['0117_learning_mission_catalog_greenfield.sql',
   '0149_student_mission_assignments.sql','0152_learning_path_diaries_v18b.sql',
   '0159_learning_path_diary_mission_links.sql'])sqlite.exec(migration(file));
+ sqlite.exec(readFileSync(new URL('../migrations/0212_learning_mission_category_metadata.sql',import.meta.url),'utf8'));
  sqlite.exec('CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),schema_version INTEGER)');
  for(const id of [c1,c2])sqlite.prepare('INSERT INTO centers(id) VALUES(?)').run(id);
  for(const id of [s1,s2])sqlite.prepare('INSERT INTO student_profiles(id) VALUES(?)').run(id);
@@ -159,7 +161,9 @@ test('SPEC-UNLOCK denies new Diary links without effective grant even with expli
 test('SPEC-UNLOCK atomically rejects Diary link if grant or definition changes before commit',async()=>{
  for(const change of ["DELETE FROM subscription_specialty_grants",
   "UPDATE subscriptions SET lifecycle='CANCELLED'",
-  "UPDATE learning_missions SET prerequisite_code_snapshot='NEW'"]){
+  "UPDATE learning_missions SET prerequisite_code_snapshot='NEW'",
+  "UPDATE learning_missions SET category='Staff Training'",
+  "UPDATE learning_missions SET category='MyTime'"]){
   const x=setup();try{
    x.beforeBatch(()=>x.sqlite.exec(change));
    await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m1,assignmentId:assignment,idempotencyKeyHash:x.key(42)}),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
@@ -167,4 +171,19 @@ test('SPEC-UNLOCK atomically rejects Diary link if grant or definition changes b
    assert.equal(x.count('audit_events'),0);
   }finally{x.sqlite.close()}
  }
+});
+
+test('PAP-2394 explicit non-Afterschool categories never admit new Diary links; existing link stays historical',async()=>{
+ const x=setup();try{
+  for(const category of ['Staff Training','MyTime']){
+   x.sqlite.prepare('UPDATE learning_missions SET category=? WHERE id=?').run(category,m1);
+   await assert.rejects(x.service.link(x.ctx,d1,c1,{missionId:m1,idempotencyKeyHash:x.key(71)}),/DIARY_LINK_MISSION_NOT_ELIGIBLE/);
+  }
+  assert.equal(x.count('audit_events'),0);
+  x.sqlite.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").run(m1);
+  const req={missionId:m1,idempotencyKeyHash:x.key(72)},first=await x.service.link(x.ctx,d1,c1,req);
+  x.sqlite.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").run(m1);
+  assert.equal((await x.service.link(x.ctx,d1,c1,req)).id,first.id);
+  assert.equal(x.count('learning_path_diary_mission_links'),1);
+ }finally{x.sqlite.close()}
 });

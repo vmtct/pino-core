@@ -48,7 +48,7 @@ function setup(){
  CREATE TABLE access_users(id TEXT PRIMARY KEY);
  CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);
  CREATE TABLE learning_missions(id TEXT PRIMARY KEY,code TEXT,name TEXT,status TEXT,
- reconciliation_status TEXT,path_program_id TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT,level INTEGER DEFAULT 1);`);
+ reconciliation_status TEXT,path_program_id TEXT,prerequisite_mission_id TEXT,prerequisite_code_snapshot TEXT,level INTEGER DEFAULT 1,category TEXT);`);
  sql.exec(readFileSync(new URL('../migrations/0149_student_mission_assignments.sql',import.meta.url),'utf8'));
  sql.exec(`CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,
  action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);

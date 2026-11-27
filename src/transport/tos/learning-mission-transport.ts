@@ -40,11 +40,11 @@ export async function dispatchTosMissionRead(env:Env,context:RequestContext,acce
  }});
  if(path!=='learning/missions'){
   const missionId=parseCanonicalId<'learning_mission'>(path.split('/')[2]!);
-  const value=await svc.get(context,missionId);
+  const value=await svc.get(context,missionId,'PINO Afterschool');
   return value?{status:200,body:{data:value}}:{status:404,body:{data:null}};
  }
  const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50;
  const offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
- const filters={...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),status:'ACTIVE' as const};
+ const filters={...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),status:'ACTIVE' as const,consumerCategory:'PINO Afterschool' as const};
  return {status:200,body:{data:await svc.list(context,limit,offset,filters)}};
 }

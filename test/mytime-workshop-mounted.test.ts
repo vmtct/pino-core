@@ -49,6 +49,19 @@ describe("PAP-2163 mounted Workshop",()=>{
   expect(history.status).toBe(200);expect((history.body as {data:{events:unknown[]}}).data.events).toHaveLength(3);
   expect(JSON.stringify(history.body)).not.toContain("facebook.com/events/123");
  },30000);
+
+ it("PAP-2394 mounted lookup filters before pagination and rejects new incompatible Mission",async()=>{
+  const refs:string[]=[];
+  for(const [i,category] of ["Staff Training",null,"PINO Afterschool","MyTime"].entries()){
+   const id=createCanonicalId();
+   await db.prepare("INSERT INTO learning_missions(id,code,name,level,status,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id,category) VALUES(?,?,?,1,'ACTIVE','READY',?,?,?,?,?)").bind(id,"QA-CATEGORY-"+i,"QA Category Mission "+i,at,at,founder.userId,founder.userId,category).run();
+   refs.push(id);
+  }
+  const lookup=await ho({method:"GET",path:base+"/lookup/missions?search=QA%20Category%20Mission&limit=1&offset=1"});
+  expect(lookup).toMatchObject({status:200,body:{data:[{id:refs[3],label:"QA Category Mission 3"}]}});
+  for(const id of [refs[0],refs[2]])expect((await ho({method:"POST",path:base,body:{...data(),missionIds:[id]},idempotencyKey:createCanonicalId()})).status).toBe(400);
+  expect((await ho({method:"POST",path:base,body:{...data(),missionIds:[refs[3]]},idempotencyKey:createCanonicalId()})).status).toBe(201);
+ },30000);
  it("Center move excludes previous history for BO and denies former Center",async()=>{
   const first=await ho({method:"POST",path:base,body:{...data(),centerId:b,name:"Private other Center"},idempotencyKey:createCanonicalId()});expect(first.status).toBe(201);
   const id=(first.body as {data:{event:{id:string}}}).data.event.id;

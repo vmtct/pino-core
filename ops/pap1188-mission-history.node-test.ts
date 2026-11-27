@@ -97,6 +97,7 @@ import { executeFounderRequest } from "../src/transport/founder/founder-transpor
 function founderSetup() {
   const sql=new DatabaseSync(":memory:");
   sql.exec(readFileSync(new URL("../migrations/0117_learning_mission_catalog_greenfield.sql",import.meta.url),"utf8"));
+  sql.exec(readFileSync(new URL("../migrations/0212_learning_mission_category_metadata.sql",import.meta.url),"utf8"));
   sql.exec("CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER); CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));");
   sql.exec("CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT);CREATE TABLE access_roles(id TEXT PRIMARY KEY,role_key TEXT,role_type TEXT,status TEXT);CREATE TABLE access_role_assignments(id TEXT PRIMARY KEY,user_id TEXT,role_id TEXT,scope_type TEXT,scope_id TEXT,status TEXT,effective_from TEXT,effective_until TEXT); CREATE TABLE access_permissions(id TEXT PRIMARY KEY,permission_key TEXT); CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);");
   class Stmt{
@@ -123,7 +124,7 @@ function founderSetup() {
 }
 void test("PAP-1206: private Founder transport reads source History, rechecks authorization and redacts audit",async()=>{
   const x=founderSetup();
-  const mission={code:"QA-HISTORY-01",name:"Audit QA",level:2,status:"ACTIVE",plsValue:5};
+  const mission={code:"QA-HISTORY-01",name:"Audit QA",level:2,status:"ACTIVE",plsValue:5,category:"PINO Afterschool"};
   const created=await x.call("POST","learning/missions",mission);
   assert.equal(created.status,201);
   const missionId=(created.body as {data:{id:string}}).data.id;

@@ -6,30 +6,46 @@ import {guardedMissionAudit} from './mission-guarded-audit';
 import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
 import {assertMissionVersion,normalizeMissionDefinition,type MissionDefinitionInput,MissionDefinitionError} from '../domain/mission-definition';
 
+import {decideMissionCategory,isMissionCategory,type MissionCategory} from '../domain/mission-category';
+import {normalizeMissionSupplementalUrl} from '../domain/mission-supplemental-url';
+
 export interface MissionAccess { authorize(permission:'READ'|'MANAGE',actorUserId:string):Promise<void> }
 export interface MissionCommand { idempotencyKeyHash:string;requestFingerprint:string }
 export interface MissionRecord extends ReturnType<typeof normalizeMissionDefinition> {
+ category:MissionCategory|null;
+ supplementalUrl:string|null;
  id:string;version:number;createdAt:string;updatedAt:string;
 }
 interface Row {
+ category?:MissionCategory|null;
+ supplemental_url?:string|null;
  id:string;code:string;name:string;level:number;status:'ACTIVE'|'INACTIVE';description:string|null;guideline:string|null;
  pls_value:number;paper_size:'B5'|'A4'|'A3'|null;path_program_id:string|null;path_key_snapshot:string|null;
  prerequisite_mission_id:string|null;prerequisite_code_snapshot:string|null;
  reconciliation_status:'READY'|'PENDING';reconciliation_diagnostics_json:string;version:number;created_at:string;updated_at:string;
 }
 function map(row:Row):MissionRecord{
- return {id:row.id,code:row.code,name:row.name,level:row.level,status:row.status,
- description:row.description,guideline:row.guideline,plsValue:row.pls_value,paperSize:row.paper_size,
+ if(row.category!=null&&!isMissionCategory(row.category))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');
+ return {id:row.id,code:row.code,name:row.name,level:row.level,status:row.status,category:row.category??null,
+ description:row.description,guideline:row.guideline,supplementalUrl:row.supplemental_url??null,plsValue:row.pls_value,paperSize:row.paper_size,
  pathProgramId:row.path_program_id,pathKeySnapshot:row.path_key_snapshot,
  prerequisiteMissionId:row.prerequisite_mission_id,prerequisiteCodeSnapshot:row.prerequisite_code_snapshot,
  reconciliation:row.reconciliation_status,diagnostics:JSON.parse(row.reconciliation_diagnostics_json) as string[],
  version:row.version,createdAt:row.created_at,updatedAt:row.updated_at};
 }
-const fields='code=?,name=?,level=?,status=?,description=?,guideline=?,pls_value=?,paper_size=?,path_program_id=?,path_key_snapshot=?,prerequisite_mission_id=?,prerequisite_code_snapshot=?,reconciliation_status=?,reconciliation_diagnostics_json=?';
-function vals(data:ReturnType<typeof normalizeMissionDefinition>):unknown[]{
+const fields='code=?,name=?,level=?,status=?,description=?,guideline=?,pls_value=?,paper_size=?,path_program_id=?,path_key_snapshot=?,prerequisite_mission_id=?,prerequisite_code_snapshot=?,reconciliation_status=?,reconciliation_diagnostics_json=?,category=?,supplemental_url=?';
+type CategorizedDefinition=ReturnType<typeof normalizeMissionDefinition>&{category:MissionCategory|null;supplementalUrl:string|null};
+function categorize(input:MissionDefinitionInput,operation:Parameters<typeof decideMissionCategory>[1],existingUrl:string|null=null):CategorizedDefinition {
+ const category=decideMissionCategory(input.category,operation);
+ if(!category.ok)throw new MissionDefinitionError(category.code);
+ const url=normalizeMissionSupplementalUrl(input.supplementalUrl===undefined?existingUrl:input.supplementalUrl);
+ if(!url.ok)throw new MissionDefinitionError('MISSION_SUPPLEMENTAL_URL_INVALID');
+ return {...normalizeMissionDefinition(input),category:category.category,supplementalUrl:url.value};
+}
+function vals(data:CategorizedDefinition):unknown[]{
  return [data.code,data.name,data.level,data.status,data.description,data.guideline,data.plsValue,data.paperSize,
  data.pathProgramId,data.pathKeySnapshot,data.prerequisiteMissionId,data.prerequisiteCodeSnapshot,
- data.reconciliation,JSON.stringify(data.diagnostics)];
+ data.reconciliation,JSON.stringify(data.diagnostics),data.category,data.supplementalUrl];
 }
 /** PAP-1493 / SPEC-UNLOCK: Vietnamese code/name search parity with approved HO Mission picker. */
 export function foldMissionSearch(value:string):string{
@@ -43,10 +59,13 @@ export class MissionCatalogService {
   await this.access.authorize(permission,context.actor.actorId);return context.actor.actorId;
  }
  private async raw(id:string){return this.db.prepare('SELECT * FROM learning_missions WHERE id=?').bind(id).first<Row>();}
- async get(context:RequestContext,id:CanonicalId<'learning_mission'>):Promise<MissionRecord|null>{
-  await this.require(context,'READ');const row=await this.raw(id);return row?map(row):null;
+ async get(context:RequestContext,id:CanonicalId<'learning_mission'>,consumerCategory?:MissionCategory):Promise<MissionRecord|null>{
+  await this.require(context,'READ');
+  if(consumerCategory!==undefined&&!isMissionCategory(consumerCategory))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');
+  const row=consumerCategory===undefined?await this.raw(id):await this.db.prepare('SELECT * FROM learning_missions WHERE id=? AND (category IS NULL OR category=?)').bind(id,consumerCategory).first<Row>();
+  return row?map(row):null;
  }
- async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string}={}):Promise<MissionRecord[]>{
+ async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string;category?:string;consumerCategory?:MissionCategory}={}):Promise<MissionRecord[]>{
   await this.require(context,'READ');
   if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)throw new MissionDefinitionError('MISSION_PAGE_INVALID');
   const where:string[]=[],args:unknown[]=[];
@@ -57,6 +76,8 @@ export class MissionCatalogService {
   if(filters.status){if(!['ACTIVE','INACTIVE'].includes(filters.status))throw new MissionDefinitionError('MISSION_STATUS_INVALID');where.push('status=?');args.push(filters.status);}
   if(filters.level!==undefined){if(!Number.isInteger(filters.level)||filters.level<1||filters.level>5)throw new MissionDefinitionError('MISSION_LEVEL_INVALID');where.push('level=?');args.push(filters.level);}
   if(filters.pathProgramId){where.push('path_program_id=?');args.push(filters.pathProgramId);}
+  if(filters.category!==undefined){if(!isMissionCategory(filters.category))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');where.push('category=?');args.push(filters.category);}
+  if(filters.consumerCategory!==undefined){if(!isMissionCategory(filters.consumerCategory))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');where.push('(category IS NULL OR category=?)');args.push(filters.consumerCategory);}
   const prefix='SELECT * FROM learning_missions'+(where.length?' WHERE '+where.join(' AND '):'');
   if(!search){
    const r=await this.db.prepare(prefix+' ORDER BY code,id LIMIT ? OFFSET ?').bind(...args,limit,offset).all<Row>();
@@ -88,8 +109,8 @@ export class MissionCatalogService {
   const actor=await this.require(context,'MANAGE');validateReplay(input);
   const scope='learning.mission.create',prior=await replay<{id:string}>(this.db,scope,input);
   if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
-  const data=normalizeMissionDefinition(input),id=createCanonicalId<'learning_mission'>(),at=this.clock().toISOString();
-  const sql='INSERT INTO learning_missions(id,code,name,level,status,description,guideline,pls_value,paper_size,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot,reconciliation_status,reconciliation_diagnostics_json,created_at,updated_at,created_by_user_id,updated_by_user_id,version) VALUES('+Array(19).fill('?').join(',')+',1)';
+  const data=categorize(input,{kind:'create'}),id=createCanonicalId<'learning_mission'>(),at=this.clock().toISOString();
+  const sql='INSERT INTO learning_missions(id,code,name,level,status,description,guideline,pls_value,paper_size,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot,reconciliation_status,reconciliation_diagnostics_json,category,supplemental_url,created_at,updated_at,created_by_user_id,updated_by_user_id,version) VALUES('+Array(21).fill('?').join(',')+',1)';
   const statements=[
    this.db.prepare(sql).bind(id,...vals(data),at,at,actor,actor),
    new AuditRepository(this.db).prepareAppend(participationAudit(context,'learning.mission_created','learning_mission',id,{after:data},at)),
@@ -105,7 +126,7 @@ export class MissionCatalogService {
   if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
   const existing=await this.raw(id);if(!existing)throw new MissionDefinitionError('MISSION_NOT_FOUND');
   assertMissionVersion(input.expectedVersion,existing.version);
-  const data=normalizeMissionDefinition(input),at=this.clock().toISOString();
+  const data=categorize(input,{kind:'update',existing:map(existing).category},existing.supplemental_url??null),at=this.clock().toISOString();
   const statements=[
    this.db.prepare('UPDATE learning_missions SET '+fields+',updated_at=?,updated_by_user_id=?,version=version+1 WHERE id=? AND version=?').bind(...vals(data),at,actor,id,existing.version),
    guardedMissionAudit(this.db,participationAudit(context,'learning.mission_updated','learning_mission',id,{before:map(existing),after:data},at),id,existing.version+1,at),

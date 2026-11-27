@@ -16,29 +16,38 @@ export async function dispatchLearningMissionTransport(env:Env,context:RequestCo
  if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}$/.test(path))return null;
  const method=request.method.toUpperCase();
  if(method!=='GET')throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:'BO Mission catalog is read-only',category:'forbidden',httpStatus:403});
- const service=new MissionCatalogService(env.DB,{authorize:async(permission,actor)=>{
-   if(actor!==principal.userId)throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
+ const authorizeReader=async():Promise<boolean>=>{
+   if(context.actor?.actorType!=='user')throw new MissionDefinitionError('MISSION_ACTOR_REQUIRED');
+   if(context.actor.actorId!==principal.userId)throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
    // PAP-1267 / Epic PAP-1188: a Center-scoped BO Manager may read the
    // GLOBAL Mission catalog *for assignment selection*, without gaining
    // GLOBAL curriculum/catalog read or MissionDefinition write authority.
    await access.authorizeSurfaceEntry(principal,'BO');
-   if(permission!=='READ')throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
    try{
      await access.authorize(principal,'catalog.learning.view',{});
+     return false;
    }catch(error){
      if(!(error instanceof DomainError)||error.code!==ErrorCode.AccessPermissionDenied)throw error;
      // Both the actual BO entry Center and Assignment view Center must overlap.
      // No caller-controlled Center and no privilege escalation to catalog edit.
      await access.getAuthorizedBoFeatureCenterScope(principal,'student.mission_assignment.view');
+     return true;
    }
- }});
+ };
  const detail=path==='learning/missions'?null:parseCanonicalId<'learning_mission'>(path.split('/')[2]!);
  try{
+  const assignmentOnly=await authorizeReader();
+  const service=new MissionCatalogService(env.DB,{authorize:(permission,actor)=>{
+   if(permission!=='READ'||actor!==principal.userId)throw new MissionDefinitionError('MISSION_ACTOR_MISMATCH');
+   return Promise.resolve();
+  }});
+  const consumerCategory=assignmentOnly?'PINO Afterschool' as const:undefined;
   if(!detail&&method==='GET'){
+   if(url.searchParams.getAll('category').length>1)throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');
    const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
-   return {status:200,body:{data:await service.list(context,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{})})}};
+   return {status:200,body:{data:await service.list(context,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{}),...(url.searchParams.has('category')?{category:url.searchParams.get('category')!}:{}),...(consumerCategory?{consumerCategory}:{})})}};
   }
-  if(detail&&method==='GET'){const value=await service.get(context,detail);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
+  if(detail&&method==='GET'){const value=await service.get(context,detail,consumerCategory);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
   throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
  }catch(error){
   if(!(error instanceof MissionDefinitionError))throw error;
