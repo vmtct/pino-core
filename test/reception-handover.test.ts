@@ -83,10 +83,16 @@ it("PAP-2431 current Parent/Guardian selection and atomic handover audit reject 
  expect(await call("POST","pinoria/house/verified-check-out",exact)).toMatchObject({status:200,body:{data:{visit:{id:second.visit.id,version:2},handover:{relationshipId,identityVerified:true}}}});
  const third=await house.checkIn(ctx,{studentProfileId,centerId,presetId:null,checkedInAt:"2026-11-27T10:04:00.000Z",actorUserId:actor,idempotencyKeyHash:"1".repeat(64),requestFingerprint:"2".repeat(64)});
  const legacyBody={centerId,studentProfileId,expectedVersion:third.visit.version,checkedOutAt:"2026-11-27T10:05:00.000Z",reason:"Synthetic legacy physical departure"};
- const legacy=await call("POST","pinoria/house/check-out",legacyBody,"pap2431-local-legacy-checkout");
- expect(legacy).toMatchObject({status:200,body:{data:{visit:{id:third.visit.id,version:2}}}});
- expect(legacy.body).not.toHaveProperty("data.handover");
- expect(await call("POST","pinoria/house/check-out",legacyBody,"pap2431-local-legacy-checkout")).toMatchObject({status:200,body:{data:{visit:{id:third.visit.id,version:2}}}});
+ for(let attempt=0;attempt<2;attempt++){
+  expect((await call("POST","pinoria/house/check-out",legacyBody,"pap2431-local-legacy-checkout")).status).toBe(400);
+ }
+ expect((await visits.get(third.visit.id))?.checkedOutAt).toBeNull();
+ expect(await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE action='PINORIA_HOUSE_GUARDIAN_HANDOVER' AND subject_id=?").bind(third.visit.id).first("n")).toBe(0);
+ const thirdVerified={...legacyBody,expectedVisitId:third.visit.id,pickupProof:proof2};
+ for(let attempt=0;attempt<2;attempt++){
+  expect(await call("POST","pinoria/house/verified-check-out",thirdVerified,"pap2431-local-third-verified-checkout")).toMatchObject({status:200,body:{data:{visit:{id:third.visit.id,version:2,checkedOutAt:legacyBody.checkedOutAt},handover:{relationshipId,identityVerified:true}}}});
+ }
+ expect(await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE action='PINORIA_HOUSE_GUARDIAN_HANDOVER' AND subject_id=?").bind(third.visit.id).first("n")).toBe(1);
 });
 
 it("PAP-2431 proof decoder requires exact server option identity and explicit Staff attestation",()=>{
