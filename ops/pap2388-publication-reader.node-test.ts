@@ -33,6 +33,7 @@ function setup(image={byteSize:10,checksumSha256:sha}){
  return {db,actor,center,student,person,post,reserve,confirm,submit,bump,snapshot};
 }
 
+import {HoEditorialQueueReader} from "../src/modules/piner-post/application/ho-editorial-queue-reader";
 import {HoEditorialDetailReader} from "../src/modules/piner-post/application/ho-editorial-detail-reader";
 import type {RequestContext} from "../src/app/request-context";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
@@ -62,6 +63,11 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   let admitted=true;
   const detail=new HoEditorialDetailReader(d1,{require:()=>admitted?Promise.resolve():Promise.reject(new Error("revoked"))});
   const readDetail=()=>detail.read(ctx,principal,"HO",x.center,x.post);
+  const queue=new HoEditorialQueueReader(d1,{require:()=>admitted?Promise.resolve():Promise.reject(new Error("revoked"))});
+  const readQueue=(status:"PENDING_APPROVAL"|"PUBLISHED"|"HIDDEN",center=x.center)=>queue.list(ctx,principal,"HO",center,status,10,0);
+  assert.deepEqual((await readQueue("PENDING_APPROVAL"))?.rows.map(r=>r.postId),[x.post]);
+  assert.deepEqual(await readQueue("PUBLISHED"),{rows:[],hasMore:false});
+  assert.deepEqual(await readQueue("PENDING_APPROVAL",createCanonicalId()),{rows:[],hasMore:false});
   const pending=await readDetail();
   assert.equal(pending?.status,"PENDING_APPROVAL");
   assert.equal(pending?.editorialVersion,v);
@@ -72,6 +78,8 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   const load=()=>Promise.resolve(scope);
   assert.equal(await reader.read(x.post,load),null);
   change("PUBLISH",v+1,[b,a]);
+  assert.deepEqual(await readQueue("PENDING_APPROVAL"),{rows:[],hasMore:false});
+  assert.deepEqual((await readQueue("PUBLISHED"))?.rows.map(r=>[r.postId,r.editorialVersion]),[[x.post,v+1]]);
   const published=await readDetail();
   assert.equal(published?.status,"PUBLISHED");
   assert.equal(published?.editorialVersion,v+1);
@@ -104,6 +112,8 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   calls=0;
   assert.equal(await reader.read(x.post,()=>{if(++calls===2)change("HIDE",v+2,null);return Promise.resolve(scope);}),null);
   assert.equal(await reader.read(x.post,load),null);
+  assert.deepEqual(await readQueue("PUBLISHED"),{rows:[],hasMore:false});
+  assert.deepEqual((await readQueue("HIDDEN"))?.rows.map(r=>r.editorialVersion),[v+2]);
   const hidden=await readDetail();
   assert.equal(hidden?.status,"HIDDEN");
   assert.equal(hidden?.editorialVersion,v+2);
@@ -112,6 +122,9 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
   assert.equal(gets,hiddenGets);
   change("REPUBLISH",v+3,[a]);
+  assert.deepEqual(await readQueue("HIDDEN"),{rows:[],hasMore:false});
+  assert.deepEqual((await readQueue("PUBLISHED"))?.rows.map(r=>r.editorialVersion),[v+3]);
+  admitted=false;await assert.rejects(readQueue("PUBLISHED"));admitted=true;
   const republished=await readDetail();
   assert.equal(republished?.status,"PUBLISHED");
   assert.equal(republished?.editorialVersion,v+3);
