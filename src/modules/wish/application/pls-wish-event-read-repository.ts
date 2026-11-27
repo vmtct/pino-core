@@ -64,6 +64,16 @@ export class PlsWishEventReadRepository {
    ORDER BY s.created_at DESC,s.debit_id DESC LIMIT ?`).bind(centerId,learner,learner,options.currentAffiliationOnly?1:0,before?.createdAt??null,before?.createdAt??null,before?.createdAt??null,before?.eventId??null,options.limit).all<EventRow>()).results;
   return rows.map(project);
  }
+ // Aggregate-only Reception read. Caller must authorize TOS Center and derive windows from own canonical shift.
+ async countReceptionSupported(centerId:string,windows:readonly {startsAt:string;endsAt:string}[]):Promise<number|null>{
+  if(!windows.length)return null;
+  check(centerId.length>0&&windows.length<=100,"WISH_INVALID_SHIFT_SCOPE");
+  const instant=(value:string)=>Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
+  check(windows.every(w=>instant(w.startsAt)&&instant(w.endsAt)&&w.startsAt<w.endsAt),"WISH_INVALID_SHIFT_SCOPE");
+  const row=await this.db.prepare("SELECT COUNT(*) total FROM pinoria_pls_wish_settlements s JOIN pinoria_pls_wish_settlement_commits done ON done.debit_id=s.debit_id JOIN student_profile_identity_view st ON st.id=s.student_profile_id AND st.status='ACTIVE' JOIN centers c ON c.id=s.center_id AND c.status='active' WHERE s.center_id=? AND EXISTS(SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=s.student_profile_id AND a.center_id=s.center_id) AND NOT EXISTS(SELECT 1 FROM pinoria_pls_wish_reversal_commits r WHERE r.debit_id=s.debit_id) AND EXISTS(SELECT 1 FROM json_each(?) w WHERE s.created_at>=json_extract(w.value,'$.startsAt') AND s.created_at<json_extract(w.value,'$.endsAt'))").bind(centerId,JSON.stringify(windows)).first<{total:number}>();
+  check(row!==null&&Number.isSafeInteger(row.total)&&row.total>=0,"WISH_COUNT_UNAVAILABLE");
+  return row.total;
+ }
  async detail(centerId:string,eventId:string){
   const row=await this.db.prepare(sql+" WHERE s.center_id=? AND s.debit_id=?").bind(centerId,eventId).first<EventRow>();
   if(!row)return null;
