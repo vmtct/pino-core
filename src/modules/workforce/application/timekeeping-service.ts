@@ -44,6 +44,16 @@ export interface TimekeepingPresenceBridge {
 interface SessionRow { id: string; staff_member_id: string; center_id: string; assignment_id: string | null; work_date: string; status: "OPEN" | "CLOSED"; check_in_at: string; check_out_at: string | null; close_mutation_id: string | null; created_at: string; updated_at: string }
 interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; time_basis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS"; coverage_mode:"FULL_SHIFT"|"CLASSROOM_TIME"|"CUSTOM_RANGE"; effective_start_local:string|null; effective_end_local:string|null; coverage_source_json:string|null; coverage_decided_by_user_id:string|null; coverage_decided_at:string|null; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
 
+export interface SelfTimekeepingHistoryRow extends TimekeepingSession {
+  effective: { checkInAt:string; checkOutAt:string|null; durationSeconds:number|null };
+  corrected:boolean;
+}
+interface HistoryRow extends SessionRow {
+  correction_id:string|null;
+  corrected_check_in_at:string|null;
+  corrected_check_out_at:string|null;
+}
+
 export class WorkforceTimekeepingService {
   constructor(
     private readonly db: D1Database,
@@ -145,13 +155,23 @@ export class WorkforceTimekeepingService {
     return current;
   }
 
-  async listSelfSessions(principal: AccessPrincipal, input: { centerId: CenterId; startDate: string; endDate: string }): Promise<TimekeepingSession[]> {
+  async listSelfSessions(principal: AccessPrincipal, input: { centerId: CenterId; startDate: string; endDate: string }): Promise<SelfTimekeepingHistoryRow[]> {
     const staffId = requireStaff(principal);
     await this.requireSelf(principal, staffId, input.centerId, "staff.timekeeping.view_self");
     validateIsoDate(input.startDate, "startDate"); validateIsoDate(input.endDate, "endDate");
     if (input.endDate < input.startDate) invalid("endDate must be on or after startDate");
-    const rows = await this.db.prepare(`SELECT * FROM workforce_timekeeping_sessions WHERE staff_member_id=? AND center_id=? AND work_date BETWEEN ? AND ? ORDER BY work_date DESC,check_in_at DESC,id DESC`).bind(staffId, input.centerId, input.startDate, input.endDate).all<SessionRow>();
-    return rows.results.map(mapSession);
+    const rows = await this.db.prepare(`SELECT s.*, c.id correction_id,c.corrected_check_in_at,c.corrected_check_out_at
+      FROM workforce_timekeeping_sessions s LEFT JOIN workforce_timekeeping_corrections c ON c.timekeeping_session_id=s.id
+      AND NOT EXISTS(SELECT 1 FROM workforce_timekeeping_corrections n WHERE n.supersedes_correction_id=c.id)
+      WHERE s.staff_member_id=? AND s.center_id=? AND s.work_date BETWEEN ? AND ?
+      ORDER BY s.work_date DESC,s.check_in_at DESC,s.id DESC`).bind(staffId, input.centerId, input.startDate, input.endDate).all<HistoryRow>();
+    return rows.results.map(row=>{
+      const checkInAt=row.corrected_check_in_at??row.check_in_at;
+      const checkOutAt=row.corrected_check_out_at??row.check_out_at;
+      const elapsed=checkOutAt===null?NaN:Date.parse(checkOutAt)-Date.parse(checkInAt);
+      return {...mapSession(row),corrected:row.correction_id!==null,
+        effective:{checkInAt,checkOutAt,durationSeconds:row.status==="CLOSED"&&Number.isFinite(elapsed)&&elapsed>0?elapsed/1000:null}};
+    });
   }
 
   private async requireSelf(principal: AccessPrincipal, staffId: CanonicalId<"staff_member">, centerId: CenterId | undefined, permission: string): Promise<void> {
