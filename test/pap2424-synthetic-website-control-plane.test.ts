@@ -18,10 +18,11 @@ it("PAP-2424 named RPC uses configured synthetic policy and denies foreign calle
   const capability="fixture-only-capability-".repeat(2);
   const key=crypto.randomUUID();
   const calls:string[]=[];
-  const config:Env & SyntheticWebsiteRuntimeEnv={...env,APP_ENV:"staging",WEBSITE_SYNTHETIC_ENABLED:"true",WEBSITE_SYNTHETIC_CAPABILITY:capability,
+  // The fixture deliberately overrides the generated disabled deployment flag; runtime config remains unchanged.
+  const config:Omit<Env,"WEBSITE_SYNTHETIC_ENABLED"> & SyntheticWebsiteRuntimeEnv={...env,APP_ENV:"staging",WEBSITE_SYNTHETIC_ENABLED:"true",WEBSITE_SYNTHETIC_CAPABILITY:capability,
     WEBSITE_SYNTHETIC_POLICY_JSON:JSON.stringify({consentVersion:"qa-v1",rateKey:"qa-entrypoint",contacts:[{phone,names:[contactName]}],favoriteRefs:{acrylic:[],piano:[]}}),
     WEBSITE_SYNTHETIC_RATE_LIMIT:{limit:({key})=>{calls.push(key);return Promise.resolve({success:true});}}};
-  const instance=new WebsiteSyntheticIntakeControlPlane(createExecutionContext(),config);
+  const instance=new WebsiteSyntheticIntakeControlPlane(createExecutionContext(),config as Env);
   const req=()=>new Request("https://core.test/private/website/registration-interest",{method:"POST",headers:{"content-type":"application/json","idempotency-key":key},body:JSON.stringify({phone,contactName,interest:{program:"AFTERSCHOOL",path:"little-piner",planSessions:36},consent:{accepted:true,version:"qa-v1"}})});
   expect((await instance.executePrivate(req(),"wrong")).status).toBe(401);
   expect(calls).toEqual([]);
