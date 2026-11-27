@@ -10,7 +10,7 @@ const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
 const at="2026-11-25T04:00:00.000Z",expires="2026-11-25T05:00:00.000Z",sha="a".repeat(64);
 const migrations=new URL("../migrations/",import.meta.url);
 const draft=readFileSync(new URL("../migrations/0206_piner_post_workflow.sql",import.meta.url),"utf8");
-function setup(image={byteSize:10,checksumSha256:sha}){
+function setup(image={byteSize:10,checksumSha256:sha},bucketIdentity="private-bucket"){
  const db=new DatabaseSync(":memory:");
  db.exec("PRAGMA foreign_keys=ON");
  for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n<"0206_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
@@ -25,8 +25,8 @@ function setup(image={byteSize:10,checksumSha256:sha}){
  db.prepare("INSERT INTO piner_post_draft_receipts VALUES(?,?,'CREATE',?,?,?,1)").run(actor,center,sha,"b".repeat(64),post);
  function bump(){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET version=version+1,last_audit_event_id=? WHERE id=?").run(event,post);return {event,version:Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(post)!.version)}}
  function tx(fn:()=>void){db.exec("BEGIN IMMEDIATE");try{fn();db.exec("COMMIT")}catch(e){db.exec("ROLLBACK");throw e}}
- function reserve(){const id=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',?,?,'RESERVED',?,?,?,?,?,1,?,?)").run(id,post,student,center,"private-bucket","piner/posts/"+id,image.byteSize,image.checksumSha256,at,expires,at,actor,actor,p.version,p.event);db.prepare("INSERT INTO piner_post_attachment_receipts VALUES(?,?,?,'RESERVE',?,?,?,?,1)").run(actor,center,post,id.replaceAll("-","").padEnd(64,"0"),"b".repeat(64),id,p.version)});return id}
- function confirm(id:string){const asset=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,checksum_sha256,status,created_at,updated_at,delivery_class) VALUES(?,'r2','private-bucket',?,'image/png',?,?,'ready',?,?,'PROTECTED_MEMBER')").run(asset,"piner/posts/"+id,image.byteSize,image.checksumSha256,at,at);db.prepare("UPDATE piner_post_attachments SET state='READY',media_asset_id=?,storage_etag='etag',storage_version='ver',version=version+1,post_version=?,last_audit_event_id=? WHERE id=?").run(asset,p.version,p.event,id)});return asset}
+ function reserve(){const id=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',?,?,'RESERVED',?,?,?,?,?,1,?,?)").run(id,post,student,center,bucketIdentity,"piner/posts/"+id,image.byteSize,image.checksumSha256,at,expires,at,actor,actor,p.version,p.event);db.prepare("INSERT INTO piner_post_attachment_receipts VALUES(?,?,?,'RESERVE',?,?,?,?,1)").run(actor,center,post,id.replaceAll("-","").padEnd(64,"0"),"b".repeat(64),id,p.version)});return id}
+ function confirm(id:string){const asset=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,checksum_sha256,status,created_at,updated_at,delivery_class) VALUES(?,'r2',?,?,'image/png',?,?,'ready',?,?,'PROTECTED_MEMBER')").run(asset,bucketIdentity,"piner/posts/"+id,image.byteSize,image.checksumSha256,at,at);db.prepare("UPDATE piner_post_attachments SET state='READY',media_asset_id=?,storage_etag='etag',storage_version='ver',version=version+1,post_version=?,last_audit_event_id=? WHERE id=?").run(asset,p.version,p.event,id)});return asset}
  function submit(order:string[]=[]){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,last_audit_event_id=? WHERE id=?").run(JSON.stringify(order),event,post);return event}
  const tables=["piner_post_drafts","piner_post_draft_receipts","piner_post_attachments","piner_post_attachment_receipts","media_assets","audit_events"];
  const snapshot=()=>tables.map(t=>db.prepare("SELECT "+(t==="piner_post_drafts"?"id,student_id,center_id,caption,status,publisher,subject_person_id,program_key,version,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id":"*")+" FROM "+t+" ORDER BY 1").all());
@@ -197,6 +197,93 @@ void test("PAP-2404 isolated SQLite admission proof requires persisted exact key
   await write();
   const other={...principal,userId:parseCanonicalId<"access_user">(createCanonicalId())};
   await assert.rejects(auth.require({...ctx,actor:{actorType:"user",actorId:other.userId,subject:other.externalSubject}},other,"HO","read"),/not materialized exclusively/);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+import {dispatchHoEditorial} from "../src/transport/ho/post-editorial-transport";
+import type {SQLInputValue} from "node:sqlite";
+
+void test("PAP-2400 actual dispatcher SQL: versioned commands, atomic audit, replay and member revocation",async()=>{
+ const expected=await verifyPostImage(png,"image/png"),x=setup(expected,"pino-member-media-staging"),db=x.db;
+ try{
+  db.exec(draft);
+  for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql"&&n<"0212_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
+  const a=x.reserve(),b=x.reserve();x.confirm(a);x.confirm(b);x.submit([a,b]);
+  const version=()=>Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)?.version);
+  const initial=version(),founder=createCanonicalId(),view=createCanonicalId(),manage=createCanonicalId();
+  db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,'founder','Founder','system','active',?,?)").run(founder,at,at);
+  db.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,effective_from,status,created_at,created_by_user_id) VALUES(?,?,?,'GLOBAL',?,'active',?,?)").run(createCanonicalId(),x.actor,founder,at,at,x.actor);
+  db.prepare("INSERT INTO access_bootstrap_state VALUES('founder-v1',?,?,?,?)").run(at,x.actor,founder,"qa@example.invalid");
+  const insert=db.prepare("INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,created_at,updated_at) VALUES(?,?,'piner','QA','QA',?,'BO','[\"GLOBAL\"]',?,?)");
+  const principal:AccessPrincipal={userId:parseCanonicalId<"access_user">(x.actor),staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"};
+  const ctx:RequestContext={requestId:parseCanonicalId<"request">(createCanonicalId()),environment:"staging",actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject}};
+  // Actual SQLite statements and one transaction per D1 batch; only session resolution and R2 are synthetic.
+  const prepare=(sql:string)=>{
+   const bind=(...args:SQLInputValue[])=>({
+    first:()=>Promise.resolve(db.prepare(sql).get(...args)??null),
+    all:()=>Promise.resolve({results:db.prepare(sql).all(...args)}),
+    execute:()=>{const result=db.prepare(sql).run(...args);return {success:true,meta:{changes:Number(result.changes)}};}
+   });
+   return {bind};
+  };
+  type Statement=ReturnType<ReturnType<typeof prepare>["bind"]>;
+  const d1={prepare,batch:async(statements:Statement[])=>{
+   db.exec("BEGIN IMMEDIATE");
+   try{const result=statements.map(s=>s.execute());db.exec("COMMIT");return Promise.resolve(result);}
+   catch(e){db.exec("ROLLBACK");throw e;}
+  }} as unknown as D1Database;
+  let gets=0,corrupt=false;
+  const bucket={get:(key:string)=>{
+   gets++;if(![a,b].map(id=>"piner/posts/"+id).includes(key))return Promise.resolve(null);
+   const data=new Uint8Array(png.slice(0));if(corrupt)data[35]=data[35]!^1;
+   return Promise.resolve({size:data.byteLength,httpMetadata:{contentType:"image/png"},etag:"etag",version:"ver",
+    body:new ReadableStream<Uint8Array>({start(c){c.enqueue(data);c.close();}})});
+  }} as unknown as R2Bucket;
+  const env={DB:d1,MEMBER_MEDIA:bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"pino-member-media-staging" as const};
+  const access={authorizeFounderHo:()=>Promise.resolve(),authorize:()=>Promise.resolve()};
+  const root="ho/learning/piner-posts/editorial",server={surface:"HO",passwordSession:true};
+  const read=(suffix:string)=>dispatchHoEditorial(env,ctx,access,principal,{method:"GET",path:root+suffix},server);
+  const command=(action:string,expectedVersion:number,key:string,extra:Record<string,unknown>={})=>dispatchHoEditorial(env,ctx,access,principal,{method:"POST",path:root+"/decision",idempotencyKey:key,body:{action,expectedVersion,postId:x.post,centerId:x.center,...extra}},server);
+  const decisionCount=()=>Number(db.prepare("SELECT (SELECT COUNT(*) FROM piner_post_editorial_events)+(SELECT COUNT(*) FROM piner_post_editorial_returns) n").get()?.n);
+  const audits=()=>Number(db.prepare("SELECT COUNT(*) n FROM audit_events WHERE subject_id=? AND action IN ('piner.post.returned','piner.post.published','piner.post.hidden','piner.post.republished')").get(x.post)?.n);
+  const queue=(status:string)=>read("?centerId="+x.center+"&status="+status);
+  await assert.rejects(queue("PENDING_APPROVAL"),/not materialized exclusively/);
+  insert.run(view,"piner.post.ho_view","read",at,at);
+  assert.deepEqual((await queue("PENDING_APPROVAL"))?.status,200);
+  await assert.rejects(command("RETURN",initial,"qa-return-command-01",{returnReason:"Revise caption"}),/not materialized exclusively/);
+  insert.run(manage,"piner.post.ho_manage","mutation",at,at);
+  assert.equal(decisionCount(),0);assert.equal(audits(),0);
+  const returned=await command("RETURN",initial,"qa-return-command-01",{returnReason:"Revise caption"});
+  assert.deepEqual(returned,{status:200,body:{data:{postId:x.post,centerId:x.center,action:"RETURN",committedVersion:initial+1,submittedVersion:initial,replayed:false}}});
+  assert.equal(db.prepare("SELECT status FROM piner_post_drafts WHERE id=?").get(x.post)?.status,"DRAFT");
+  const replay=await command("RETURN",initial,"qa-return-command-01",{returnReason:"Revise caption"});
+  assert.deepEqual(replay,{status:200,body:{data:{postId:x.post,centerId:x.center,action:"RETURN",committedVersion:initial+1,submittedVersion:initial,replayed:true}}});
+  assert.equal(audits(),1);assert.equal(decisionCount(),1);
+  x.submit([a,b]);const v=version();assert.equal(v,initial+2);
+  await assert.rejects(command("PUBLISH",initial,"qa-stale-command-001",{caption:"Reviewed",attachmentIds:[b,a]}),/rejected/);
+  await assert.rejects(command("PUBLISH",v,"qa-foreign-command-1",{centerId:createCanonicalId(),caption:"Reviewed",attachmentIds:[b,a]}),/rejected/);
+  corrupt=true;await assert.rejects(command("PUBLISH",v,"qa-publish-command-1",{caption:"Reviewed",attachmentIds:[b,a]}));corrupt=false;
+  assert.equal(audits(),1);assert.equal(decisionCount(),1);
+  const published=await command("PUBLISH",v,"qa-publish-command-1",{caption:"Reviewed",attachmentIds:[b,a]});
+  assert.deepEqual(published,{status:200,body:{data:{postId:x.post,centerId:x.center,action:"PUBLISH",committedVersion:v+1,submittedVersion:v,replayed:false}}});
+  const reader=new MemberPortfolioPublicationReader(d1),load=()=>Promise.resolve({programKey:"AFTERSCHOOL" as const,studentId:x.student,personId:x.person,centerId:x.center});
+  assert.deepEqual((await reader.read(x.post,load))?.media,[{attachmentId:b,position:1},{attachmentId:a,position:2}]);
+  assert.equal((await queue("PUBLISHED"))?.status,200);
+  const beforeHide=gets;
+  const hidden=await command("HIDE",v+1,"qa-hide-command-0001");
+  assert.deepEqual(hidden,{status:200,body:{data:{postId:x.post,centerId:x.center,action:"HIDE",committedVersion:v+2,submittedVersion:v,replayed:false}}});
+  assert.equal(gets,beforeHide);assert.equal(await reader.read(x.post,load),null);
+  const republished=await command("REPUBLISH",v+2,"qa-republish-command",{caption:"Revised",attachmentIds:[a]});
+  assert.deepEqual(republished,{status:200,body:{data:{postId:x.post,centerId:x.center,action:"REPUBLISH",committedVersion:v+3,submittedVersion:v,replayed:false}}});
+  assert.equal((await reader.read(x.post,load))?.caption,"Revised");
+  assert.equal((await read("/"+x.post+"/history?centerId="+x.center))?.status,200);
+  assert.equal(audits(),4);assert.equal(decisionCount(),4);
+  await assert.rejects(command("HIDE",v+2,"qa-stale-hide-0001"),/rejected/);
+  assert.equal(audits(),4);assert.equal(decisionCount(),4);
+  db.prepare("DELETE FROM access_permissions WHERE id=?").run(manage);
+  await assert.rejects(command("HIDE",v+3,"qa-denied-hide-001"),/not materialized exclusively/);
+  assert.equal(audits(),4);assert.equal(decisionCount(),4);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
