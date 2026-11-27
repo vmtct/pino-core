@@ -63,7 +63,7 @@ export class TosPathDiaryAuthority implements DiaryAccess {
  async resolveMission(ctx:RequestContext,scope:DiaryScope,requested:NonNullable<NewPathDiary['mission']>):Promise<NonNullable<NewPathDiary['mission']>>{
   await this.authorize(ctx,'WRITE',scope);
   if(!requested.missionId)throw new PathDiaryError('DIARY_MISSION_CATALOG_ID_REQUIRED');
-  const row=await this.db.prepare('SELECT id,code,name,status,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot FROM learning_missions WHERE id=?')
+  const row=await this.db.prepare("SELECT id,code,name,status,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot FROM learning_missions WHERE id=? AND (category IS NULL OR category='PINO Afterschool')")
    .bind(requested.missionId).first<MissionRow>();
   if(!row||row.status!=='ACTIVE')throw new PathDiaryError('DIARY_MISSION_NOT_ACTIVE');
   if(row.path_program_id!==scope.pathKey && row.path_key_snapshot!==scope.pathKey)
@@ -79,6 +79,10 @@ export class TosPathDiaryAuthority implements DiaryAccess {
    if(!prior)throw new PathDiaryError('DIARY_MISSION_PREREQUISITE_UNMET');
   }
   return {id:requested.id,missionId:row.id,code:row.code,name:row.name};
+ }
+ prepareNewMissionGuard(scope:DiaryScope,mission:NonNullable<NewPathDiary['mission']>):D1PreparedStatement {
+  return this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE' AND (path_program_id=? OR path_key_snapshot=?) AND code=? AND name=? AND (category IS NULL OR category='PINO Afterschool')) THEN 1 ELSE json_extract('!','$') END")
+   .bind(mission.missionId,scope.pathKey,scope.pathKey,mission.code,mission.name);
  }
  async countConfirmedEvidence(ctx:RequestContext,diaryId:string,scope:DiaryScope):Promise<number> {
   await this.authorize(ctx,'WRITE',scope);

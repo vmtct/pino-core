@@ -57,6 +57,7 @@ function setup(){
  s.prepare('INSERT INTO student_profiles VALUES(?)').run(student);
  s.prepare('INSERT INTO access_users VALUES(?)').run(actor);
  s.prepare('INSERT INTO learning_missions VALUES(?,?,?,?)').run(mission,'ART-001','Line art','ACTIVE');
+ s.exec('ALTER TABLE learning_missions ADD COLUMN category TEXT');
  s.prepare('INSERT INTO student_center_affiliations VALUES(?,?)').run(student,center);
  const ctx={requestId:createCanonicalId<'request'>(),environment:'development',
   actor:{actorType:'user',actorId:actor,subject:'qa'}} as RequestContext;
@@ -260,4 +261,25 @@ void describe('PAP-1188 / PAP-1208 protected Assignment History transport',()=>{
   await assert.rejects(dispatchStudentMissionAssignmentTransport(env,x.ctx,access as never,principal as never,{method:'GET',path}),
    (e:unknown)=>(e as {httpStatus:number}).httpStatus===409);
  });
+});
+
+void it('PAP-2394 classroom assignments reject non-Afterschool categories and atomic reclassification races without altering historical replay',async()=>{
+ for(const category of ['Staff Training','MyTime']){
+  const x=setup();
+  try{
+   x.s.prepare('UPDATE learning_missions SET category=?').run(category);
+   await assert.rejects(x.svc.create(x.ctx,{...x.seed,...x.cmd('a')}),/MISSION_ASSIGNMENT_MISSION_UNAVAILABLE/);
+   assert.equal(x.s.prepare('SELECT COUNT(*) n FROM audit_events').get()?.n,0);
+   x.s.prepare("UPDATE learning_missions SET category='PINO Afterschool'").run();
+   x.race(()=>{x.s.prepare('UPDATE learning_missions SET category=?').run(category)});
+   await assert.rejects(x.svc.create(x.ctx,{...x.seed,...x.cmd('a')}),/MISSION_ASSIGNMENT_MISSION_UNAVAILABLE/);
+   assert.equal(x.s.prepare('SELECT COUNT(*) n FROM student_mission_assignments').get()?.n,0);
+   assert.equal(x.s.prepare('SELECT COUNT(*) n FROM command_receipts').get()?.n,0);
+   x.s.prepare("UPDATE learning_missions SET category='PINO Afterschool'").run();
+   const first=await x.svc.create(x.ctx,{...x.seed,...x.cmd('b')});
+   x.s.prepare('UPDATE learning_missions SET category=?').run(category);
+   assert.equal((await x.svc.create(x.ctx,{...x.seed,...x.cmd('b')})).id,first.id);
+   assert.equal((await x.svc.get(x.ctx,x.center,first.id))?.id,first.id);
+  }finally{x.s.close()}
+ }
 });

@@ -68,6 +68,23 @@ describe("PAP-2169 real migrated D1 Workshop adapter",()=>{
    expect(patch.event).toMatchObject({version:2,eventLeadStaffId:staffA});
   }finally{await db.prepare("UPDATE workforce_staff_members SET status='active' WHERE id=?").bind(staffA).run();}
  });
+
+ it("PAP-2394 rejects new wrong-category links atomically and preserves retained history",async()=>{
+  const staffMission=await mission(),mytimeMission=await mission(),afterMission=await mission();
+  await db.batch([
+   db.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").bind(staffMission),
+   db.prepare("UPDATE learning_missions SET category='MyTime' WHERE id=?").bind(mytimeMission),
+   db.prepare("UPDATE learning_missions SET category='PINO Afterschool' WHERE id=?").bind(afterMission)
+  ]);
+  for(const id of [staffMission,afterMission])await expect(service.create(founder,{idempotencyKey:key(),fields:{...data(),missionIds:[id]}})).rejects.toThrow();
+  const k=key(),fields={...data(),missionIds:[mytimeMission]},first=await service.create(founder,{idempotencyKey:k,fields}),id=first.event.id;
+  await db.prepare("UPDATE learning_missions SET category='Staff Training' WHERE id=?").bind(mytimeMission).run();
+  expect(await service.create(founder,{idempotencyKey:k,fields})).toMatchObject({replayed:true,event:{id}});
+  expect((await service.patch(founder,{eventId:id,expectedVersion:1,idempotencyKey:key(),fields:{name:"Keep historical link",missionIds:[mytimeMission]}})).event.missionIds).toEqual([mytimeMission]);
+  await expect(service.patch(founder,{eventId:id,expectedVersion:2,idempotencyKey:key(),fields:{missionIds:[mytimeMission,afterMission]}})).rejects.toThrow();
+  expect(await store.get(id,null)).toMatchObject({version:2,missionIds:[mytimeMission]});
+  expect(await counts(id)).toEqual({audits:2,receipts:2});
+ });
  it("rolls back event and relations if success audit fails",async()=>{
   const initial=await service.create(founder,{idempotencyKey:key(),fields:data()}),id=initial.event.id;
   await db.exec("CREATE TRIGGER pap2169_qa_audit_failure BEFORE INSERT ON audit_events WHEN NEW.subject_type='mytime_workshop' BEGIN SELECT RAISE(ABORT,'QA audit failure'); END;");

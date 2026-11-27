@@ -54,7 +54,7 @@ export async function projectTosEligibleMissions(
    "SELECT a.id FROM student_mission_assignments a WHERE a.mission_id=m.id AND a.center_id=? "+
    "AND a.student_profile_id=? AND a.status='ASSIGNED' AND (a.context_key=? OR a.context_key='') "+
    "ORDER BY CASE WHEN a.context_key=? THEN 0 ELSE 1 END,a.id LIMIT 1) assignment_id "+
-   "FROM learning_missions m WHERE m.status='ACTIVE' AND m.reconciliation_status='READY' "+
+   "FROM learning_missions m WHERE m.status='ACTIVE' AND m.reconciliation_status='READY' AND (m.category IS NULL OR m.category='PINO Afterschool') "+
    "AND (m.path_program_id=? OR m.path_key_snapshot=?) ORDER BY m.code,m.id LIMIT ? OFFSET ?";
  const rows=await db.prepare(sql).bind(centerId,studentId,input.teachingContextKey,input.teachingContextKey,
   pathId,pathId,input.limit+1,input.offset).all<MissionRow>();

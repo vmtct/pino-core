@@ -1,4 +1,9 @@
 import {describe,it,expect} from 'vitest';
+import {env as workerEnv} from 'cloudflare:test';
+import {ensureFounderBootstrap} from '../src/modules/access-control/application/bootstrap';
+import {createRequestContext} from '../src/app/request-context';
+import {createCanonicalId} from '../src/platform/ids/canonical-id';
+import {dispatchTosMissionRead} from '../src/transport/tos/learning-mission-transport';
 import type {RequestContext} from '../src/app/request-context';
 import type {AccessService} from '../src/modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../src/modules/access-control/domain/types';
@@ -64,5 +69,34 @@ describe('PAP-1267 / Epic PAP-1188 BO Mission lookup least privilege',()=>{
   await expect(run(b.impl,{method:'POST',path:'learning/missions'}))
    .rejects.toMatchObject({httpStatus:403});
   expect(b.calls).toEqual([]);
+ });
+
+ it('PAP-2394 filters Center assignment and legacy TOS catalog reads before pagination without expanding authority',async()=>{
+
+  const boot=await ensureFounderBootstrap(workerEnv.DB,createRequestContext('development'),'qa-mission-reader@pino.invalid');
+  const at='2026-11-26T00:00:00.000Z',ids:string[]=[];
+  for(const [i,category] of ['Staff Training',null,'MyTime','PINO Afterschool'].entries()){
+   const id=createCanonicalId();ids.push(id);
+   await workerEnv.DB.prepare("INSERT INTO learning_missions(id,code,name,level,status,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id,category) VALUES(?,?,?,1,'ACTIVE','READY',?,?,?,?,?)").bind(id,'QA-READ-'+i,'QA Reader Mission '+i,at,at,boot.founderUserId,boot.founderUserId,category).run();
+  }
+  const scoped=access({catalog:()=>Promise.reject(denied())});
+  const global=access({});
+  const bo=(a:typeof scoped,route:string)=>dispatchLearningMissionTransport(workerEnv,context,a.impl as unknown as AccessService,principal,{method:'GET',path:route});
+  const base='learning/missions',list=base+'?search=QA%20Reader%20Mission&limit=1&offset=1';
+  expect(await bo(scoped,list)).toMatchObject({status:200,body:{data:[{id:ids[3]}]}});
+  expect(await bo(global,list)).toMatchObject({status:200,body:{data:[{id:ids[1]}]}});
+  expect(await bo(scoped,base+'?category=Staff%20Training')).toMatchObject({status:200,body:{data:[]}});
+  expect(await bo(global,base+'?category=Staff%20Training')).toMatchObject({status:200,body:{data:[{id:ids[0]}]}});
+  await expect(bo(scoped,base+'?category=MyTime&category=PINO%20Afterschool')).rejects.toMatchObject({httpStatus:400});
+  for(const id of [ids[0],ids[2]])await expect(bo(scoped,base+'/'+id)).rejects.toMatchObject({httpStatus:404});
+  expect(await bo(scoped,base+'/'+ids[1])).toMatchObject({status:200,body:{data:{id:ids[1]}}});
+  expect(await bo(global,base+'/'+ids[0])).toMatchObject({status:200,body:{data:{id:ids[0]}}});
+  const tosAccess={authorizeSurface:()=>Promise.resolve(),authorize:()=>Promise.resolve()} as unknown as AccessService;
+  const tos=(route:string,p=principal)=>dispatchTosMissionRead(workerEnv,context,tosAccess,p,{method:'GET',path:route});
+  expect(await tos(list)).toMatchObject({status:200,body:{data:[{id:ids[3]}]}});
+  expect(await tos(base+'/'+ids[0])).toMatchObject({status:404,body:{data:null}});
+  expect(await tos(base+'/'+ids[2])).toMatchObject({status:404,body:{data:null}});
+  expect(await tos(base+'/'+ids[1])).toMatchObject({status:200,body:{data:{id:ids[1]}}});
+  await expect(tos(base,{...principal,staffMemberId:createCanonicalId<'staff_member'>()})).rejects.toMatchObject({httpStatus:403});
  });
 });

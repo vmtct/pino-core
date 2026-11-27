@@ -73,7 +73,7 @@ export class WorkshopReferenceAdapter implements WorkshopReferences{
  }
  async requireActiveMission(caller:WorkshopCaller,id:string){
   const r=await this.missions.get(await this.ctx(caller),parseCanonicalId<"learning_mission">(id));
-  if(!r||r.status!=="ACTIVE")invalid();
+  if(!r||r.status!=="ACTIVE"||(r.category!==null&&r.category!=="MyTime"))invalid();
  }
  async requireActiveSpecialty(caller:WorkshopCaller,id:string){
   await this.ctx(caller);await this.access.authorize(this.principal,"catalog.learning.view",{});
@@ -90,7 +90,7 @@ export class WorkshopReferenceAdapter implements WorkshopReferences{
   let rows:{id:string;label:string}[];
   switch(kind){
    case "centers":rows=(await this.centers.listActiveCenters()).filter(x=>matches(x.displayName)).map(x=>({id:x.id,label:x.displayName})).slice(offset,offset+limit);break;
-   case "missions":rows=(await this.missions.list(ctx,limit,offset,{search,status:"ACTIVE"})).map(x=>({id:x.id,label:x.name}));break;
+   case "missions":rows=(await this.missions.list(ctx,limit,offset,{search,status:"ACTIVE",consumerCategory:"MyTime"})).map(x=>({id:x.id,label:x.name}));break;
    case "specialties":await this.access.authorize(this.principal,"catalog.learning.view",{});rows=(await this.specialties.list({search,status:"ACTIVE",limit,offset})).map(x=>({id:x.id,label:x.name}));break;
    case "staff":rows=(await this.staffRecords.listAdminBroad(this.principal)).filter(x=>x.status==="active"&&matches(x.displayLabel)).map(x=>({id:x.id,label:x.displayLabel})).slice(offset,offset+limit);break;
   }

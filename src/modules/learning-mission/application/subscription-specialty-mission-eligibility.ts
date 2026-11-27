@@ -53,7 +53,7 @@ const evidenceSql = [
  " AND pre.status='ACTIVE' AND pre.path_program_id=q.path_id",
  " LEFT JOIN subscription_specialty_grants pg ON pg.specialty_id=pre.id AND pg.subscription_id=(SELECT id FROM singleton)",
  " WHERE m.id IN (SELECT value FROM json_each(?)) AND m.path_program_id=q.path_id",
- " AND m.status='ACTIVE' AND m.reconciliation_status='READY' ORDER BY m.id,v2.id,pr.prerequisite_specialty_id",
+ " AND m.status='ACTIVE' AND m.reconciliation_status='READY' AND (m.category IS NULL OR m.category='PINO Afterschool') ORDER BY m.id,v2.id,pr.prerequisite_specialty_id",
 ].join(" ");
 
 async function readEvidence(
@@ -138,7 +138,7 @@ export async function prepareSubscriptionSpecialtyMissionWriteGuard(
  const guardSql="SELECT CASE WHEN (SELECT json_group_array(json_array(mission_id,code,name,level,"+
   "subscription_count,specialty_id,grant_start,prerequisite_id,prerequisite_completed)) FROM ("+evidenceSql+"))=? "+
   "AND EXISTS(SELECT 1 FROM learning_missions WHERE id=? AND status='ACTIVE' AND reconciliation_status='READY' "+
-  "AND path_program_id=? AND COALESCE(prerequisite_mission_id,'')='' AND COALESCE(prerequisite_code_snapshot,'')='') "+
+  "AND (category IS NULL OR category='PINO Afterschool') AND path_program_id=? AND COALESCE(prerequisite_mission_id,'')='' AND COALESCE(prerequisite_code_snapshot,'')='') "+
   "THEN 1 ELSE abs(-9223372036854775808) END AS specialty_write_guard";
  // SQLite CASE evaluates the error branch only if the evidence is stale.
  // A failed statement aborts the entire D1 atomic batch.

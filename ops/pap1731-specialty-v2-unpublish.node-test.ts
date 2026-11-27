@@ -28,6 +28,7 @@ function setup(){
   s.prepare("INSERT INTO path_programs VALUES (?,?,?,'ACTIVE')").run(pathId,code,label);
  s.prepare("INSERT INTO path_programs VALUES (?,'staging-fixture','Staging Fixture','ACTIVE')").run(id(8));
  s.prepare("INSERT INTO learning_missions VALUES (?,?,'ACTIVE','READY')").run(id(10),pathA);
+ s.exec('ALTER TABLE learning_missions ADD COLUMN category TEXT');
  s.exec(readFileSync(new URL('../migrations/0170_specialty_unlock_v2_catalog.sql',import.meta.url),'utf8'));
  class Stmt{
   constructor(readonly sql:string,readonly args:unknown[]=[]){}
