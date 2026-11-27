@@ -68,7 +68,7 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
     db.exec("COMMIT");
    }catch(e){db.exec("ROLLBACK");throw e;}
   }
-  const d1={prepare:(query:string)=>({bind:(...args:(string|null)[])=>({all:()=>Promise.resolve({results:db.prepare(query).all(...args)})})})} as unknown as D1Database;
+  const d1={prepare:(query:string)=>({bind:(...args:(string|number|null)[])=>({first:()=>Promise.resolve(db.prepare(query).get(...args)??null),all:()=>Promise.resolve({results:db.prepare(query).all(...args)})})})} as unknown as D1Database;
   const reader=new MemberPortfolioPublicationReader(d1);
   const principal:AccessPrincipal={userId:parseCanonicalId<"access_user">(x.actor),staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"};
   const ctx:RequestContext={requestId:parseCanonicalId<"request">(createCanonicalId()),environment:"staging",actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject}};
@@ -89,9 +89,10 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual(pending?.selectedAttachmentIds,[a,b]);
   assert.equal(await detail.read(ctx,principal,"HO",createCanonicalId(),x.post),null);
   admitted=false;await assert.rejects(readDetail());admitted=true;
-  const scope={programKey:"AFTERSCHOOL" as const,studentId:x.student,personId:x.person,centerId:x.center};
+  const scope={programKey:"AFTERSCHOOL" as const,studentId:x.student,personId:x.person};
   const load=()=>Promise.resolve(scope);
   assert.equal(await reader.read(x.post,load),null);
+  assert.deepEqual(await reader.listAfterschool(load),{items:[],nextCursor:null});
   change("PUBLISH",v+1,[b,a]);
   assert.deepEqual(await readQueue("PENDING_APPROVAL"),{rows:[],hasMore:false});
   assert.deepEqual((await readQueue("PUBLISHED"))?.rows.map(r=>[r.postId,r.editorialVersion]),[[x.post,v+1]]);
@@ -119,7 +120,16 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   version="changed";await assert.rejects(reader.readMedia(request,load,storage,"private-bucket"));version="ver";
   let mediaCalls=0;
   assert.equal(await reader.readMedia(request,()=>Promise.resolve(++mediaCalls===1?scope:null),storage,"private-bucket"),null);
-  assert.equal(await reader.read(x.post,()=>Promise.resolve({...scope,centerId:createCanonicalId()})),null);
+  const page=await reader.listAfterschool(load,1);
+  assert.deepEqual(page,{items:[await reader.read(x.post,load)],nextCursor:null});
+  const foreignScope={...scope,personId:createCanonicalId()};
+  assert.deepEqual(await reader.listAfterschool(()=>Promise.resolve(foreignScope)),{items:[],nextCursor:null});
+  let scopeReads=0;
+  assert.equal(await reader.listAfterschool(()=>Promise.resolve(++scopeReads===1?scope:foreignScope)),null);
+  assert.deepEqual(await reader.listAfterschool(load,1,{postId:x.post,occurredAt:at,editorialVersion:v+1}),{items:[],nextCursor:null});
+  assert.equal(await reader.listAfterschool(load,1,{postId:x.post,occurredAt:at,editorialVersion:v}),null);
+  let listCalls=0;
+  assert.equal(await reader.listAfterschool(()=>Promise.resolve(++listCalls===1?scope:null)),null);
   assert.equal(await reader.read(x.post,()=>Promise.resolve({...scope,personId:createCanonicalId()})),null);
   assert.equal(await reader.read(x.post,()=>Promise.resolve({...scope,studentId:createCanonicalId()})),null);
   let calls=0;
@@ -133,6 +143,8 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.equal(hidden?.status,"HIDDEN");
   assert.equal(hidden?.editorialVersion,v+2);
   assert.deepEqual(hidden?.selectedAttachmentIds,[b,a]);
+  assert.deepEqual(await reader.listAfterschool(load),{items:[],nextCursor:null});
+  assert.equal(await reader.listAfterschool(load,1,{postId:x.post,occurredAt:at,editorialVersion:v+1}),null);
   const hiddenGets=gets;
   assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
   assert.equal(gets,hiddenGets);
@@ -150,6 +162,7 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3,attachmentId:a},load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
   assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
   assert.deepEqual((await reader.read(x.post,load))?.media,[{attachmentId:a,position:1}]);
+  assert.deepEqual(await reader.listAfterschool(load),{items:[await reader.read(x.post,load)],nextCursor:null});
   const decisions=await readHistory();
   assert.deepEqual(decisions?.rows.map(r=>[r.action,r.decisionVersion,r.submittedVersion,r.actorId,r.returnReason]),[
    ["REPUBLISH",v+3,v,x.actor,null],["HIDE",v+2,v,x.actor,null],["PUBLISH",v+1,v,x.actor,null],["RETURN",firstSubmission+1,firstSubmission,x.actor,reason]]);
