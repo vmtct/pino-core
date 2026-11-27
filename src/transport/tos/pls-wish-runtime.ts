@@ -9,10 +9,12 @@ import {PlsWishTosDrawAdmission} from "../../modules/wish/application/pls-wish-t
 import {PlsWishTosReadProjection} from "../../modules/wish/application/pls-wish-tos-read-projection";
 import {PlsWishRevealProjection} from "../../modules/wish/application/pls-wish-reveal-projection";
 import {R2MediaStorage} from "../../modules/media/infrastructure/r2/r2-media-storage";
+import {readReceptionWishCount,receptionWishDependencies} from "./reception-wish-count";
 import {dispatchTosPlsWishCandidate} from "./pls-wish-candidate";
 import type {TosLearningRequest} from "./tos-transport";
 export async function dispatchTosPlsWishRuntime(env:Pick<Env,"DB"|"MEDIA">,context:RequestContext,access:AccessService,principal:AccessPrincipal,proof:StaffMemberAccessProof|null,request:TosLearningRequest){
  const path=request.path.replace(/^\/+|\/+$/g,"");
+ if(path==="pinoria/pls-wish/reception-count")return readReceptionWishCount(receptionWishDependencies(env.DB,access),context,principal,proof,request);
  if(!["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reveal"].includes(path))return null;
  const db=env.DB,loader=new PlsWishDrawSnapshotLoader(db,new CanonicalPublishedItemRarity(db));
  // Exact environment-specific MEDIA binding from wrangler.jsonc; no fallback from staging to production.
