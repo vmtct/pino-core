@@ -165,3 +165,38 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
+
+import {HoEditorialAdmittedAuthority} from "../src/modules/piner-post/application/ho-editorial-admitted-authority";
+
+void test("PAP-2404 isolated SQLite admission proof requires persisted exact keys and exclusive canonical Founder",async()=>{
+ const x=setup(),db=x.db;
+ try{
+  const founder=createCanonicalId(),custom=createCanonicalId(),assignment=createCanonicalId(),view=createCanonicalId(),manage=createCanonicalId();
+  const role=db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,?,?,'active',?,?)");
+  role.run(founder,"founder","Founder","system",at,at);
+  role.run(custom,"qa-editor","QA Editor","custom",at,at);
+  const principal:AccessPrincipal={userId:parseCanonicalId<"access_user">(x.actor),staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"};
+  const ctx:RequestContext={requestId:parseCanonicalId<"request">(createCanonicalId()),environment:"staging",actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject}};
+  const d1={prepare:(sql:string)=>({bind:(...args:string[])=>({first:()=>Promise.resolve(db.prepare(sql).get(...args)??null)})})} as unknown as D1Database;
+  const auth=new HoEditorialAdmittedAuthority(d1,{authorizeFounderHo:()=>Promise.resolve(),authorize:()=>Promise.resolve()});
+  const read=()=>auth.require(ctx,principal,"HO","read"),write=()=>auth.require(ctx,principal,"HO","manage");
+  await assert.rejects(write(),/not materialized exclusively/);
+  db.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,effective_from,status,created_at,created_by_user_id) VALUES(?,?,?,'GLOBAL',?,'active',?,?)").run(assignment,x.actor,founder,at,at,x.actor);
+  db.prepare("INSERT INTO access_bootstrap_state VALUES('founder-v1',?,?,?,?)").run(at,x.actor,founder,"qa@example.invalid");
+  await assert.rejects(read(),/not materialized exclusively/);
+  const insert=db.prepare("INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,created_at,updated_at) VALUES(?,?,'piner','QA','QA',?,'BO','[\"GLOBAL\"]',?,?)");
+  insert.run(view,"piner.post.ho_view","read",at,at);
+  await read();await assert.rejects(write(),/not materialized exclusively/);
+  insert.run(manage,"piner.post.ho_manage","mutation",at,at);
+  await write();
+  db.prepare("INSERT INTO access_role_permissions VALUES(?,?,?)").run(custom,manage,at);
+  await read();await assert.rejects(write(),/not materialized exclusively/);
+  db.prepare("INSERT INTO access_role_permissions VALUES(?,?,?)").run(custom,view,at);
+  await assert.rejects(read(),/not materialized exclusively/);
+  db.prepare("DELETE FROM access_role_permissions WHERE role_id=?").run(custom);
+  await write();
+  const other={...principal,userId:parseCanonicalId<"access_user">(createCanonicalId())};
+  await assert.rejects(auth.require({...ctx,actor:{actorType:"user",actorId:other.userId,subject:other.externalSubject}},other,"HO","read"),/not materialized exclusively/);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
