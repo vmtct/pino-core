@@ -42,6 +42,7 @@ import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchPinoriaOnboardingTransport } from "./pinoria-onboarding-transport";
 import { dispatchPinoriaWardLearnerTransport } from "./pinoria-ward-learner-transport";
 import { dispatchPinoriaWorldTransport } from "./pinoria-world-transport";
+import { dispatchAvatarWorldScoped } from "./world-avatar-scoped-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 import { dispatchWebCmsTransport } from "./web-cms-transport";
 import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exception-transport";
@@ -246,6 +247,12 @@ async function executeBoWithPrincipal(
     if(stagingFixture)return{status:stagingFixture.status,body:stagingFixture.body,requestId:context.requestId};
     const walkin=await dispatchBoOpenStudioWalkin(env,access,principal,request);
     if(walkin)return{status:walkin.status,body:walkin.body,requestId:context.requestId};
+    // PAP-2153 / PNR-WORLD: exact selected-Center routes use only the real password session and canonical ACL.
+    // Production remains unadmitted; compatibility principals cannot fall through to the legacy global route.
+    const avatarWorld = await dispatchAvatarWorldScoped(env,actorContext,access,principal,request,
+      passwordSession && (context.environment === "staging" || context.environment === "development")
+        ? (p,key,scope)=>access.authorize(p,key,scope) : undefined);
+    if(avatarWorld)return {status:avatarWorld.status,body:avatarWorld.body,requestId:context.requestId};
     const selfItemCommand=await dispatchPinoriaSelfItemCommandTransport(env,context,access,principal,request);
     if(selfItemCommand)return{status:selfItemCommand.status,body:selfItemCommand.body,requestId:context.requestId};
     const selfSet=await dispatchPinoriaSelfSetTransport(env,context,access,principal,request);
