@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:test";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
-import { leadAggregateScopeSql } from "../src/modules/acquisition/application/lead-household-read-service";
+import { LeadHouseholdReadService, leadAggregateScopeSql } from "../src/modules/acquisition/application/lead-household-read-service";
 import { decodeWebsiteInterest, websiteInterestPredicate, type WebsiteProgramFilter, type WebsitePathFilter } from "../src/modules/acquisition/application/website-interest-read";
 import draft from "../ops/pap2424-website-interest-schema.draft.sql?raw";
 
@@ -39,6 +39,31 @@ describe("PAP-2424 unmounted website filter", () => {
     expect(await query(true,undefined,"ART")).toEqual([ids[0],ids[4]].sort());
     expect(await query(false,"AFTERSCHOOL")).toEqual([]);
     expect(await query(false,undefined,"ART")).toEqual([]);
+    const globalScope={global:true,centerIds:[]};
+    const centerScope={global:false,centerIds:[center]};
+    const reader=new LeadHouseholdReadService(db,"synthetic-cursor-test-key-not-for-deployment",true);
+    const legacy=new LeadHouseholdReadService(db,"synthetic-cursor-test-key-not-for-deployment");
+    const list=await reader.list(globalScope,{q:"Synthetic",program:"AFTERSCHOOL"});
+    expect(list.items.map(x=>x.id).sort()).toEqual(ids.slice(0,3).sort());
+    expect(list.items[0]).toMatchObject({websiteSubmittedName:"Synthetic",websiteProgram:"AFTERSCHOOL",contactDisplayName:null,memberCount:0});
+    const id=ids[0]!;
+    const detail=await reader.get(globalScope,id);
+    expect(detail.intents[0]?.websiteInterest).toMatchObject({schemaVersion:1,contactName:"Synthetic",interest:examples[0],consent:{version:"qa-v1",acceptedAt:at}});
+    expect(detail.intents[0]).not.toHaveProperty("websiteInterestRaw");
+    expect((await reader.history(globalScope,id)).items).toEqual(detail.intents);
+    expect((await reader.list(centerScope,{q:"Synthetic",program:"AFTERSCHOOL"})).items).toEqual([]);
+    await expect(reader.get(centerScope,id)).rejects.toMatchObject({httpStatus:404});
+    await expect(reader.history(centerScope,id)).rejects.toMatchObject({httpStatus:404});
+    expect((await legacy.list(globalScope,{program:"AFTERSCHOOL"})).items).toEqual([]);
+    expect((await legacy.get(globalScope,id)).intents[0]).not.toHaveProperty("websiteInterest");
+    const oldPage=await legacy.list(globalScope,{limit:1});
+    await expect(reader.list(globalScope,{limit:1,cursor:oldPage.nextCursor!})).rejects.toMatchObject({httpStatus:400});
+    await db.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,provenance_json,status,created_at,updated_at) VALUES(?,?,'PINO_HOUSE','STAFF','GENERAL_INQUIRY',?,'SUBMITTED',?,?)").bind(createCanonicalId(),id,JSON.stringify({centerId:center}),at,at).run();
+    await expect(reader.get(centerScope,id)).rejects.toMatchObject({httpStatus:404});
+    const mixed=await reader.get(globalScope,id);
+    expect(mixed.centerId).toBeNull();
+    expect(mixed.intents.some(i=>i.websiteInterest===null)).toBe(true);
+
   });
 });
 
