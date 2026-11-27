@@ -1823,3 +1823,21 @@ test("PAP-2400 exact Editorial lifecycle only after 0210; rejects drift, rename,
  assert.throws(()=>run(sources,editorialLifecycleLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0212_unrelated.sql":"DROP TRIGGER unrelated;"},[...editorialLifecycleLedger,editorialLifecycleName]),/requires explicit migration admission/);
 });
+
+const missionMetadataName="0212_learning_mission_category_metadata.sql";
+const missionMetadataSql=readFileSync(new URL("../migrations/"+missionMetadataName,import.meta.url),"utf8");
+const missionMetadataBefore={...editorialLifecycleBefore,[editorialLifecycleName]:editorialLifecycleSql};
+const missionMetadataLedger=Object.keys(missionMetadataBefore);
+test("PAP-2403 exact Mission metadata only after 0211; rejects drift, rename, unapplied predecessor and unrelated trigger",()=>{
+ const sources={...missionMetadataBefore,[missionMetadataName]:missionMetadataSql};
+ const exact=/requires exact PAP-2403 0212 Mission metadata admission/;
+ assert.deepEqual(run(sources,missionMetadataLedger).pending,[missionMetadataName]);
+ assert.equal(run(sources,[...missionMetadataLedger,missionMetadataName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[missionMetadataName]:missionMetadataSql+"\n-- drift"},missionMetadataLedger),exact);
+ assert.throws(()=>run({...sources,[missionMetadataName]:"CREATE TABLE unrelated (id TEXT);"},missionMetadataLedger),exact);
+ assert.throws(()=>run({...sources,[editorialLifecycleName]:editorialLifecycleSql+"\n-- drift"},missionMetadataLedger),exact);
+ assert.throws(()=>run({...missionMetadataBefore,"0212_renamed.sql":missionMetadataSql},missionMetadataLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,missionMetadataLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,missionMetadataLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0213_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...missionMetadataLedger,missionMetadataName]),/requires explicit migration admission/);
+});
