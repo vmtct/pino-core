@@ -10,7 +10,7 @@ const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
 const at="2026-11-25T04:00:00.000Z",expires="2026-11-25T05:00:00.000Z",sha="a".repeat(64);
 const migrations=new URL("../migrations/",import.meta.url);
 const draft=readFileSync(new URL("../migrations/0206_piner_post_workflow.sql",import.meta.url),"utf8");
-function setup(image={byteSize:10,checksumSha256:sha},bucketIdentity="private-bucket"){
+function setup(image={byteSize:10,checksumSha256:sha},bucketIdentity="private-bucket",mytime=false){
  const db=new DatabaseSync(":memory:");
  db.exec("PRAGMA foreign_keys=ON");
  for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n<"0206_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
@@ -18,14 +18,17 @@ function setup(image={byteSize:10,checksumSha256:sha},bucketIdentity="private-bu
  db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(actor,at,at);
  db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'QA','Asia/Ho_Chi_Minh','active',?,?)").run(center,center,at,at);
  db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").run(student,at,at);
- db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").run(person,at,at);
+ if(mytime)db.prepare("INSERT INTO persons(id,full_name,gender,mobile,created_at,updated_at,version) VALUES(?,'QA MyTime Guest','FEMALE','+84900000091',?,?,1)").run(person,at,at);
+ else db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").run(person,at,at);
  db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").run(student,person,at);
  db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").run(student,center,student,at,actor);
- db.prepare("INSERT INTO piner_post_drafts(id,student_id,center_id,subject_person_id,caption,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,?,'QA caption',?,?,?,?,?)").run(post,student,center,person,at,actor,at,actor,createCanonicalId());
+ const postStudent=mytime?null:student;
+ if(mytime)db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,category,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,'ADULT',?,?,?,?,?)").run(createCanonicalId(),person,center,at,actor,at,actor,createCanonicalId());
+ db.prepare("INSERT INTO piner_post_drafts(id,student_id,center_id,subject_person_id,caption,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id,program_key,publisher) VALUES(?,?,?,?,'QA caption',?,?,?,?,?,?,?)").run(post,postStudent,center,person,at,actor,at,actor,createCanonicalId(),mytime?"MYTIME":"AFTERSCHOOL",mytime?"MyTime by PINO":"PINO Afterschool");
  db.prepare("INSERT INTO piner_post_draft_receipts VALUES(?,?,'CREATE',?,?,?,1)").run(actor,center,sha,"b".repeat(64),post);
  function bump(){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET version=version+1,last_audit_event_id=? WHERE id=?").run(event,post);return {event,version:Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(post)!.version)}}
  function tx(fn:()=>void){db.exec("BEGIN IMMEDIATE");try{fn();db.exec("COMMIT")}catch(e){db.exec("ROLLBACK");throw e}}
- function reserve(){const id=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',?,?,'RESERVED',?,?,?,?,?,1,?,?)").run(id,post,student,center,bucketIdentity,"piner/posts/"+id,image.byteSize,image.checksumSha256,at,expires,at,actor,actor,p.version,p.event);db.prepare("INSERT INTO piner_post_attachment_receipts VALUES(?,?,?,'RESERVE',?,?,?,?,1)").run(actor,center,post,id.replaceAll("-","").padEnd(64,"0"),"b".repeat(64),id,p.version)});return id}
+ function reserve(){const id=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO piner_post_attachments(id,post_id,student_id,center_id,bucket,object_key,mime_type,byte_size,checksum_sha256,state,created_at,expires_at,updated_at,created_by_user_id,updated_by_user_id,version,post_version,last_audit_event_id) VALUES(?,?,?,?,?,?,'image/png',?,?,'RESERVED',?,?,?,?,?,1,?,?)").run(id,post,postStudent,center,bucketIdentity,"piner/posts/"+id,image.byteSize,image.checksumSha256,at,expires,at,actor,actor,p.version,p.event);db.prepare("INSERT INTO piner_post_attachment_receipts VALUES(?,?,?,'RESERVE',?,?,?,?,1)").run(actor,center,post,id.replaceAll("-","").padEnd(64,"0"),"b".repeat(64),id,p.version)});return id}
  function confirm(id:string){const asset=createCanonicalId();tx(()=>{const p=bump();db.prepare("INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,checksum_sha256,status,created_at,updated_at,delivery_class) VALUES(?,'r2',?,?,'image/png',?,?,'ready',?,?,'PROTECTED_MEMBER')").run(asset,bucketIdentity,"piner/posts/"+id,image.byteSize,image.checksumSha256,at,at);db.prepare("UPDATE piner_post_attachments SET state='READY',media_asset_id=?,storage_etag='etag',storage_version='ver',version=version+1,post_version=?,last_audit_event_id=? WHERE id=?").run(asset,p.version,p.event,id)});return asset}
  function submit(order:string[]=[]){const event=createCanonicalId();db.prepare("UPDATE piner_post_drafts SET status='PENDING_APPROVAL',submission_order_json=?,version=version+1,last_audit_event_id=? WHERE id=?").run(JSON.stringify(order),event,post);return event}
  const tables=["piner_post_drafts","piner_post_draft_receipts","piner_post_attachments","piner_post_attachment_receipts","media_assets","audit_events"];
@@ -180,6 +183,63 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
 });
 
 import {HoEditorialAdmittedAuthority} from "../src/modules/piner-post/application/ho-editorial-admitted-authority";
+
+void test("PAP-2391 actual SQL: MyTime Person reader list detail protected media and Hide",async()=>{
+ const expected=await verifyPostImage(png,"image/png"),x=setup(expected,"private-bucket",true),db=x.db;
+ try{
+  db.exec(draft);
+  for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql"&&n<"0212_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
+  const a=x.reserve();x.confirm(a);x.submit([a]);
+  const v=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)?.version);
+  function change(action:"PUBLISH"|"HIDE"|"REPUBLISH",version:number){
+   const event=createCanonicalId(),actionName=action==="PUBLISH"?"piner.post.published":action==="HIDE"?"piner.post.hidden":"piner.post.republished";
+   db.exec("BEGIN IMMEDIATE");
+   try{
+    db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'piner_post_draft',?,'succeeded','development',?)").run(event,at,createCanonicalId(),x.actor,actionName,x.post,JSON.stringify({centerId:x.center,submittedVersion:v,fromVersion:version-1,toVersion:version}));
+    db.prepare("INSERT INTO piner_post_editorial_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(x.post,v,version,action,x.center,x.actor,at,action==="HIDE"?null:"Reviewed",action==="HIDE"?null:JSON.stringify([a]),event.replaceAll("-","").padEnd(64,"0"),sha,event);
+    db.exec("COMMIT");
+   }catch(e){db.exec("ROLLBACK");throw e;}
+  }
+  const d1={prepare:(query:string)=>({bind:(...args:(string|number|null)[])=>({first:()=>Promise.resolve(db.prepare(query).get(...args)??null),all:()=>Promise.resolve({results:db.prepare(query).all(...args)})})})} as unknown as D1Database;
+  const reader=new MemberPortfolioPublicationReader(d1),scope={programKey:"MYTIME" as const,personId:x.person},load=()=>Promise.resolve(scope);
+  const foreign={...scope,personId:createCanonicalId()};
+  const afterschool={programKey:"AFTERSCHOOL" as const,studentId:x.student,personId:x.person};
+  assert.deepEqual(await reader.listMyTime(load),{items:[],nextCursor:null});
+  change("PUBLISH",v+1);
+  const item={postId:x.post,editorialVersion:v+1,caption:"Reviewed",occurredAt:at,media:[{attachmentId:a,position:1}]};
+  assert.deepEqual(await reader.read(x.post,load),item);
+  assert.deepEqual(await reader.listMyTime(load),{items:[item],nextCursor:null});
+  assert.deepEqual(await reader.listMyTime(()=>Promise.resolve(foreign)),{items:[],nextCursor:null});
+  assert.equal(await reader.read(x.post,()=>Promise.resolve(foreign)),null);
+  assert.equal(await reader.read(x.post,()=>Promise.resolve(afterschool)),null);
+  assert.deepEqual(await reader.listAfterschool(()=>Promise.resolve(afterschool)),{items:[],nextCursor:null});
+  const cursor={postId:x.post,occurredAt:at,editorialVersion:v+1};
+  assert.deepEqual(await reader.listMyTime(load,1,cursor),{items:[],nextCursor:null});
+  assert.equal(await reader.listMyTime(()=>Promise.resolve(foreign),1,cursor),null);
+  const request={postId:x.post,editorialVersion:v+1,attachmentId:a};
+  let gets=0;
+  const bucket={get:(key:string)=>{
+   gets++;if(key!=="piner/posts/"+a)return Promise.resolve(null);
+   const data=new Uint8Array(png.slice(0));return Promise.resolve({size:data.byteLength,httpMetadata:{contentType:"image/png"},etag:"etag",version:"ver",body:new ReadableStream<Uint8Array>({start(c){c.enqueue(data);c.close();}})});
+  }} as unknown as R2Bucket;
+  const storage=new R2PostAttachmentStorage(bucket);
+  assert.deepEqual(await reader.readMedia(request,load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
+  assert.equal(await reader.readMedia(request,()=>Promise.resolve(foreign),storage,"private-bucket"),null);
+  assert.equal(gets,1);
+  let calls=0;
+  assert.equal(await reader.read(x.post,()=>Promise.resolve(++calls===1?scope:null)),null);
+  change("HIDE",v+2);
+  assert.deepEqual(await reader.listMyTime(load),{items:[],nextCursor:null});
+  assert.equal(await reader.read(x.post,load),null);
+  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
+  assert.equal(gets,1);
+  change("REPUBLISH",v+3);
+  assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
+  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
+  assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
 
 void test("PAP-2404 isolated SQLite admission proof requires persisted exact keys and exclusive canonical Founder",async()=>{
  const x=setup(),db=x.db;
