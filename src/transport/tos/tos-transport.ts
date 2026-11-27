@@ -466,7 +466,16 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="GET"&&path==="pinoria/learners/recent"){const rawCenterId=requiredString(body.centerId);let centerId:ReturnType<typeof parseCanonicalId<"center">>;try{centerId=parseCanonicalId<"center">(rawCenterId);}catch{invalid("Invalid Center ID");}await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.recentLearners(centerId)},requestId:context.requestId};}
     if(method==="GET"&&path==="pinoria/learners/search"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.search(centerId,requiredString(body.query),optionalInteger(body.limit)??30)},requestId:context.requestId};}
     if(method==="POST"&&path==="pinoria/house/check-in"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:201,body:{data:await pinoria.checkIn(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,presetId:body.presetId==null?null:parseCanonicalId<"pinoria_character_preset">(requiredString(body.presetId)),checkedInAt:requiredString(body.checkedInAt),actorUserId:principal.userId})},requestId:context.requestId};}
-    if((method==="GET"&&path==="pinoria/house/pickup-options")||(method==="POST"&&["pinoria/house/check-out","pinoria/house/verified-check-out"].includes(path))){
+    // PAP-2431 transitional legacy client compatibility. Never accept proof on
+    // this path: the verified command must use the explicit new route.
+    if(method==="POST"&&path==="pinoria/house/check-out"){
+      if("pickupProof" in body)invalid("Use verified-check-out for guardian handover");
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"student.arrival.manage",{centerId});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:200,body:{data:await pinoria.checkOut(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,expectedVersion:requiredInteger(body.expectedVersion),checkedOutAt:requiredString(body.checkedOutAt),actorUserId:principal.userId,reason:requiredString(body.reason)})},requestId:context.requestId};
+    }
+    if((method==="GET"&&path==="pinoria/house/pickup-options")||(method==="POST"&&path==="pinoria/house/verified-check-out")){
       if(support||principal.externalProvider==="support"||!principal.staffMemberId||!proof?.active||proof.staffMemberId!==principal.staffMemberId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Handover requires an active verified Staff session",category:"forbidden",httpStatus:403});
       if(!["centerId","studentProfileId","expectedVisitId"].every(k=>typeof body[k]==="string"&&isCanonicalId(body[k])))invalid("Invalid handover scope IDs");
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));

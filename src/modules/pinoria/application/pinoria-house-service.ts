@@ -71,13 +71,16 @@ export class PinoriaHouseService{
     return{visit,character:character?{id:parseCanonicalId<"pinoria_character">(character.id),config:JSON.parse(character.config_json) as CharacterConfig}:null};
   }
 
-  async checkOut(context:RequestContext,input:ReplayEvidence&{studentProfileId:CanonicalId<"student_profile">;centerId:CanonicalId<"center">;expectedVisitId:CanonicalId<"student_visit">;expectedVersion:number;checkedOutAt:string;actorUserId:CanonicalId<"access_user">;reason:string;pickupProof?:PickupProof}){
-    validateReplay(input);if(!input.expectedVisitId)throw new DomainError({code:ErrorCode.InvalidInput,message:"Expected Visit ID is required",category:"validation",httpStatus:400});
-    const pickup=input.pickupProof,scope={centerId:input.centerId,studentProfileId:input.studentProfileId,visitId:input.expectedVisitId,visitVersion:input.expectedVersion},handoverService=new ReceptionHandover(this.db);
+  async checkOut(context:RequestContext,input:ReplayEvidence&{studentProfileId:CanonicalId<"student_profile">;centerId:CanonicalId<"center">;expectedVisitId?:CanonicalId<"student_visit">;expectedVersion:number;checkedOutAt:string;actorUserId:CanonicalId<"access_user">;reason:string;pickupProof?:PickupProof}){
+    // PAP-2431 rollout: the existing legacy physical departure remains compatible
+    // until the verified Team caller is served. New guardian handover always requires Visit ID.
+    validateReplay(input);if(input.pickupProof&&!input.expectedVisitId)invalid("Expected Visit ID is required");
+    const pickup=input.pickupProof,handoverService=new ReceptionHandover(this.db);
     const handover=pickup?{relationshipId:pickup.relationshipId,identityVerified:true as const}:undefined;
-    const prior=await replay<{visitId:string;characterId:string|null;handover?:{relationshipId:string;identityVerified:true}}>(this.db,"pinoria.house.check-out",input);if(prior){if(prior.visitId!==input.expectedVisitId||prior.handover?.relationshipId!==handover?.relationshipId||prior.handover?.identityVerified!==handover?.identityVerified)conflict("Checkout receipt does not match expected Visit and handover");return{...await this.result(prior.visitId,prior.characterId),...(prior.handover?{handover:prior.handover}:{})};}
+    const prior=await replay<{visitId:string;characterId:string|null;handover?:{relationshipId:string;identityVerified:true}}>(this.db,"pinoria.house.check-out",input);if(prior){if((input.expectedVisitId&&prior.visitId!==input.expectedVisitId)||prior.handover?.relationshipId!==handover?.relationshipId||prior.handover?.identityVerified!==handover?.identityVerified)conflict("Checkout receipt does not match expected Visit and handover");return{...await this.result(prior.visitId,prior.characterId),...(prior.handover?{handover:prior.handover}:{})};}
     const current=await new StudentVisitService(this.db,this.clock).getOpen(input.studentProfileId,input.centerId);
-    if(!current||current.id!==input.expectedVisitId||current.version!==input.expectedVersion)conflict("Visit changed before checkout");
+    if(!current||(input.expectedVisitId&&current.id!==input.expectedVisitId)||current.version!==input.expectedVersion)conflict("Visit changed before checkout");
+    const scope={centerId:input.centerId,studentProfileId:input.studentProfileId,visitId:current.id,visitVersion:input.expectedVersion};
     if(pickup){
       if(pickup.identityVerified!==true)invalid("Verified pickup proof is required");
       const options=await handoverService.options(scope,this.clock().toISOString());
@@ -86,7 +89,7 @@ export class PinoriaHouseService{
     const character=await this.characterFor(input.studentProfileId),student=await new StudentProfileService(this.db).get(input.studentProfileId);if(!student)notFound("Learner not found");
     const people=new PersonIdentityService(this.db,this.clock),person=await people.ensureForStudent(context,input.studentProfileId),pinoriaSelf=await new PinoriaSelfService(this.db,this.clock).ensureForPerson(context,person.id);
     if(character?.pinoria_self_id&&character.pinoria_self_id!==pinoriaSelf.id)conflict("Learner character is linked to another Pinoria Self");
-    const projectionStream=await this.projectionStreamAvailable();const eventId=createCanonicalId<"pinoria_house_event">(),visits=new StudentVisitService(this.db,this.clock),visit=await visits.checkOutStudent(context,{studentProfileId:input.studentProfileId,centerId:input.centerId,checkedOutAt:input.checkedOutAt,checkedOutByUserId:input.actorUserId,reason:input.reason,expectedVisitId:input.expectedVisitId,expectedVersion:input.expectedVersion,additionalStatements:({visit,checkedOutAt,committedAt})=>[
+    const projectionStream=await this.projectionStreamAvailable();const eventId=createCanonicalId<"pinoria_house_event">(),visits=new StudentVisitService(this.db,this.clock),visit=await visits.checkOutStudent(context,{studentProfileId:input.studentProfileId,centerId:input.centerId,checkedOutAt:input.checkedOutAt,checkedOutByUserId:input.actorUserId,reason:input.reason,expectedVisitId:current.id,expectedVersion:input.expectedVersion,additionalStatements:({visit,checkedOutAt,committedAt})=>[
       this.legacyPresenceBridge(false),
       ...(character?this.houseEventStatements({eventId,centerId:input.centerId,eventType:"DEPARTURE",studentProfileId:input.studentProfileId,visitId:visit.id,characterId:parseCanonicalId<"pinoria_character">(character.id),occurredAt:checkedOutAt,displayName:student.displayName,configJson:character.config_json,createdAt:committedAt},projectionStream):[]),
       ...new PinoriaPresenceService(this.db).learnerTransitionStatements({eventId,eventType:"DEPARTURE",centerId:input.centerId,visitId:visit.id,pinoriaSelfId:pinoriaSelf.id,occurredAt:checkedOutAt,createdAt:committedAt}),
