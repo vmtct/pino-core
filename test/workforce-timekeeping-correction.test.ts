@@ -2,6 +2,10 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
+import { WorkforceTimekeepingService } from "../src/modules/workforce/application/timekeeping-service";
+import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
+import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
+import { CenterService } from "../src/modules/center/application/center-service";
 import type { TimekeepingCorrectionResult } from "../src/modules/workforce/application/timekeeping-correction-service";
 import type { ManagerTimekeepingPage } from "../src/modules/workforce/application/timekeeping-manager-read-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -42,6 +46,21 @@ describe("WFM-TIME-BO F2 append-only correction authority",()=>{
     const row=page.data.find((item)=>item.id===closedId);
     expect(row).toMatchObject({checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600,anomalyFlags:["CORRECTED"],recorded:{checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600},effective:{checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:rawOut,durationSeconds:11700},latestCorrection:{id:result.correction.id,correctionType:"CHECK_IN_AT",reason:"Manager verified late recorded check-in"}});
 
+  });
+
+  it("PAP-2429 projects own corrected history without exposing correction actor or overwriting recorded facts",async()=>{
+    const service=new WorkforceTimekeepingService(db,{
+      authorizeSurface:()=>Promise.resolve(),authorize:()=>Promise.resolve(),
+    },new StaffMemberService(db),new CenterTimeContextAdapter(new CenterService(new D1CenterRepository(db))));
+    const self={...scoped,staffMemberId:staffId};
+    const history=await service.listSelfSessions(self,{centerId,startDate:"2026-09-06",endDate:"2026-09-06"});
+    const closed=history.find(row=>row.id===closedId);
+    expect(closed).toMatchObject({checkInAt:rawIn,checkOutAt:rawOut,corrected:true,
+      effective:{checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:rawOut,durationSeconds:11700}});
+    expect(closed).not.toHaveProperty("latestCorrection");
+    expect(history.find(row=>row.id===openId)).toMatchObject({status:"OPEN",corrected:false,
+      effective:{checkOutAt:null,durationSeconds:null}});
+    expect(await service.listSelfSessions(self,{centerId:otherCenterId,startDate:"2026-09-06",endDate:"2026-09-06"})).toEqual([]);
   });
 
   it("accepts millisecond-precision corrected timestamps and floors duration to whole seconds",async()=>{
