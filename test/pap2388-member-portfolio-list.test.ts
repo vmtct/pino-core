@@ -57,4 +57,15 @@ describe("PAP-2388 bounded private publication list",()=>{
   expect(await h.reader.listAfterschool(()=>Promise.resolve(scope),2)).toMatchObject({items:[{postId:a.post_id},{postId:tied.post_id}]});
   expect(await harness([],[]).reader.listAfterschool(()=>Promise.resolve(scope),2)).toEqual({items:[],nextCursor:null});
  });
+ it("lists MyTime own Person with null Student and historical Center",async()=>{
+  const self={programKey:"MYTIME" as const,personId:id(2)};
+  const m=[a,b,c].map(r=>({...r,student_id:null,program_key:"MYTIME",center_id:id(98)}));
+  const h=harness(m as unknown as typeof a[],m as unknown as typeof a[]);
+  expect(await h.reader.listMyTime(()=>Promise.resolve(self),2)).toMatchObject({items:[{postId:a.post_id},{postId:b.post_id}],nextCursor:cursor(b)});
+  expect(h.calls[0]?.args).toEqual([id(2),null,"MYTIME",3]);
+  expect(h.calls[0]?.sql).toContain("student_id IS ?");
+  expect(h.calls[0]?.sql).not.toContain("center_id");
+  const wrong=harness(m as unknown as typeof a[],m as unknown as typeof a[]);
+  expect(await wrong.reader.listMyTime(()=>Promise.resolve({...self,personId:id(9)}),2)).toBeNull();
+ });
 });

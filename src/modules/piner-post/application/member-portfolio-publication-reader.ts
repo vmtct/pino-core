@@ -4,19 +4,20 @@
  */
 import {isCanonicalId} from "../../../platform/ids/canonical-id";
 import type {AfterschoolScopeCandidate} from "./member-portfolio-scope-candidate";
-import type {MyTimeSelfScopeCandidate} from "../../identity/application/mytime-post-self-scope-candidate";
+import type {MyTimePortfolioPersonScope} from "../../identity/application/mytime-portfolio-person-session-scope";
 import {stablePortfolioPublicationCandidate,type PublicationFacts} from "./member-portfolio-publication-candidate";
 import {stablePublicationMediaPin} from "./member-portfolio-publication-media-candidate";
 import type {VerifiedPostImage} from "./post-image-integrity";
-type Scope=AfterschoolScopeCandidate|MyTimeSelfScopeCandidate;
+type Scope=AfterschoolScopeCandidate|MyTimePortfolioPersonScope;
 type MediaRequest=Parameters<typeof stablePublicationMediaPin>[0];
 type MediaSnapshot=Parameters<typeof stablePublicationMediaPin>[2];
 type PinnedStorage={readPinned(id:string,expected:VerifiedPostImage,pin:{etag:string;version:string}):Promise<ArrayBuffer>};
 type ScopeLoader=()=>Promise<Scope|null>;
 type AfterschoolScopeLoader=()=>Promise<AfterschoolScopeCandidate|null>;
+type MyTimeScopeLoader=()=>Promise<MyTimePortfolioPersonScope|null>;
 export type PortfolioPageCursor=Readonly<{postId:string;occurredAt:string;editorialVersion:number}>;
 type PageKey=Readonly<{post_id:string;occurred_at:string;editorial_version:number}>;
-const PAGE_SCOPE=" FROM piner_post_current_publication WHERE subject_person_id=? AND student_id=? AND program_key=?";
+const PAGE_SCOPE=" FROM piner_post_current_publication WHERE subject_person_id=? AND student_id IS ? AND program_key=?";
 function validInstant(value:string){
  return typeof value==="string"&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
 }
@@ -29,8 +30,9 @@ function pageCursor(key:PageKey):PortfolioPageCursor{
 function precedes(a:PortfolioPageCursor,b:PortfolioPageCursor){
  return a.occurredAt>b.occurredAt||(a.occurredAt===b.occurredAt&&a.postId>b.postId);
 }
-function sameAfterschoolScope(a:AfterschoolScopeCandidate,b:AfterschoolScopeCandidate){
- return a.programKey==="AFTERSCHOOL"&&b.programKey==="AFTERSCHOOL"&&a.personId===b.personId&&a.studentId===b.studentId;
+function sameScope(a:Scope,b:Scope){
+ return a.programKey===b.programKey&&a.personId===b.personId&&
+ (a.programKey==="AFTERSCHOOL"?b.programKey==="AFTERSCHOOL"&&a.studentId===b.studentId:b.programKey==="MYTIME");
 }
 
 type Row={
@@ -59,7 +61,7 @@ const SQL=`SELECT p.*,e.media_order_json,m.position,m.source_position,m.attachme
  ORDER BY m.position LIMIT 6`;
 function bindable(scope:Scope,postId:string){
  return [postId,scope.personId].every(isCanonicalId)&&
- (scope.programKey==="AFTERSCHOOL"?isCanonicalId(scope.studentId):scope.programKey==="MYTIME"&&isCanonicalId(scope.centerId)&&scope.postId===postId);
+ (scope.programKey==="AFTERSCHOOL"?isCanonicalId(scope.studentId):scope.programKey==="MYTIME");
 }
 function snapshot(rows:Row[]):PublicationFacts|null{
  const r=rows[0];if(!r||rows.length>5)return null;
@@ -84,10 +86,10 @@ export class MemberPortfolioPublicationReader{
   const result=snapshot(await this.loadRows(scope,postId));return result?.postId===postId?result:null;
  }
 
- private async pageKeys(scope:AfterschoolScopeCandidate,limit:number,cursor:PortfolioPageCursor|null){
-  if(scope.programKey!=="AFTERSCHOOL"||![scope.personId,scope.studentId].every(isCanonicalId))return null;
+ private async pageKeys(scope:Scope,limit:number,cursor:PortfolioPageCursor|null){
+  if(!isCanonicalId(scope.personId)||(scope.programKey==="AFTERSCHOOL"?!isCanonicalId(scope.studentId):scope.programKey!=="MYTIME"))return null;
   const fields="SELECT post_id,occurred_at,editorial_version";
-  const bind=[scope.personId,scope.studentId,scope.programKey];
+  const bind=[scope.personId,scope.programKey==="AFTERSCHOOL"?scope.studentId:null,scope.programKey];
   if(cursor){
    const anchor=await this.db.prepare(fields+PAGE_SCOPE+" AND post_id=? AND occurred_at=? AND editorial_version=?")
     .bind(...bind,cursor.postId,cursor.occurredAt,cursor.editorialVersion).first<PageKey>();
@@ -99,7 +101,7 @@ export class MemberPortfolioPublicationReader{
    keys.some((k,i)=>!validCursor(k)||(i>0&&!precedes(keys[i-1]!,k))||(cursor!==null&&!precedes(cursor,k))))return null;
   return keys;
  }
- private async pageFacts(scope:AfterschoolScopeCandidate,keys:readonly PortfolioPageCursor[]){
+ private async pageFacts(scope:Scope,keys:readonly PortfolioPageCursor[]){
   const facts:PublicationFacts[]=[];
   for(const key of keys){
    const value=await this.load(scope,key.postId);
@@ -110,15 +112,21 @@ export class MemberPortfolioPublicationReader{
  }
  /** Unmounted list projection; cursor never confers identity or authority. */
  async listAfterschool(loadFreshScope:AfterschoolScopeLoader,limit=10,cursor:PortfolioPageCursor|null=null){
+  return this.list("AFTERSCHOOL",loadFreshScope,limit,cursor);
+ }
+ async listMyTime(loadFreshScope:MyTimeScopeLoader,limit=10,cursor:PortfolioPageCursor|null=null){
+  return this.list("MYTIME",loadFreshScope,limit,cursor);
+ }
+ private async list(program:Scope["programKey"],loadFreshScope:ScopeLoader,limit:number,cursor:PortfolioPageCursor|null){
   if(!Number.isSafeInteger(limit)||limit<1||limit>10||(cursor!==null&&!validCursor(cursor)))return null;
   const boundCursor=cursor===null?null:Object.freeze({postId:cursor.postId,occurredAt:cursor.occurredAt,editorialVersion:cursor.editorialVersion});
-  const first=await loadFreshScope();if(!first)return null;
+  const first=await loadFreshScope();if(!first||first.programKey!==program)return null;
   const beforeScope=Object.freeze({...first});
   const beforeKeys=await this.pageKeys(beforeScope,limit,boundCursor);if(!beforeKeys)return null;
   const before=await this.pageFacts(beforeScope,beforeKeys.slice(0,limit));if(!before)return null;
   const second=await loadFreshScope();if(!second)return null;
   const afterScope=Object.freeze({...second});
-  if(!sameAfterschoolScope(beforeScope,afterScope))return null;
+  if(!sameScope(beforeScope,afterScope))return null;
   const afterKeys=await this.pageKeys(afterScope,limit,boundCursor);
   if(!afterKeys||JSON.stringify(beforeKeys)!==JSON.stringify(afterKeys))return null;
   const after=await this.pageFacts(afterScope,afterKeys.slice(0,limit));if(!after)return null;
@@ -159,9 +167,7 @@ export class MemberPortfolioPublicationReader{
   const before=await this.load(beforeScope,postId);if(!before)return null;
   const second=await loadFreshScope();if(!second)return null;
   const afterScope=Object.freeze({...second});
-  if(beforeScope.programKey!==afterScope.programKey||beforeScope.personId!==afterScope.personId||
-    (beforeScope.programKey==="AFTERSCHOOL"&&afterScope.programKey==="AFTERSCHOOL"&&beforeScope.studentId!==afterScope.studentId)||
-    (beforeScope.programKey==="MYTIME"&&afterScope.programKey==="MYTIME"&&beforeScope.centerId!==afterScope.centerId))return null;
+  if(!sameScope(beforeScope,afterScope))return null;
   const after=await this.load(afterScope,postId);
   return stablePortfolioPublicationCandidate(beforeScope,before,afterScope,after);
  }

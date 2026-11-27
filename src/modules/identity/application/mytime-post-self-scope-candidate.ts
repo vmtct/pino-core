@@ -1,9 +1,7 @@
-/**
- * PAP-2391 / PNR-IDENTITY: unmounted MyTime self-scope consistency candidate.
- * Inputs must come from fresh independent server-side readers.
- * This function neither authenticates nor authorizes; the caller must verify
- * current session, Center authority, publication and protected media separately.
- * No Guest record, purchase, workshop or reviewer flag confers this scope.
+/** PAP-2391 v2.2: unmounted self-owned Post consistency projection.
+ * Requires fresh server-owned authenticated principal and identity facts.
+ * Center is stored provenance, not a current business entitlement.
+ * Publication, revocation and protected media remain separate checks.
  */
 import { isCanonicalId } from "../../../platform/ids/canonical-id";
 
@@ -11,9 +9,6 @@ export type MyTimeSelfScopeFacts = Readonly<{
   principal: Readonly<{ principalType: string; parentUserId: string }>;
   parentPersonRows: readonly Readonly<{
     parentUserId: string; personId: string; parentStatus: string;
-  }>[];
-  verifiedCenterRows: readonly Readonly<{
-    personId: string; centerId: string; centerStatus: string;
   }>[];
   post: Readonly<{
     id: string; subjectPersonId: string; centerId: string;
@@ -25,11 +20,11 @@ export type MyTimeSelfScopeCandidate = Readonly<{
   programKey: "MYTIME"; personId: string; centerId: string; postId: string;
 }>;
 
-/** Exact subject and Center matching, never a publication or access decision. */
+/** Exact own Person match; this does not establish authentication or publication. */
 export function projectMyTimeSelfScopeCandidate(
   facts: MyTimeSelfScopeFacts,
 ): MyTimeSelfScopeCandidate | null {
-  const { principal, parentPersonRows, verifiedCenterRows, post } = facts;
+  const { principal, parentPersonRows, post } = facts;
   if (principal.principalType !== "PARENT_USER" ||
       !isCanonicalId(principal.parentUserId) ||
       !isCanonicalId(post.id) || !isCanonicalId(post.subjectPersonId) ||
@@ -41,12 +36,6 @@ export function projectMyTimeSelfScopeCandidate(
   const identity = identities[0]!;
   if (identity.parentStatus !== "ACTIVE" || !isCanonicalId(identity.personId) ||
       identity.personId !== post.subjectPersonId) return null;
-
-  const centers = verifiedCenterRows.filter(row => row.personId === identity.personId);
-  if (centers.some(row => !isCanonicalId(row.centerId)) ||
-      new Set(centers.map(row => row.centerId)).size !== centers.length) return null;
-  const center = centers.find(row => row.centerId === post.centerId);
-  if (!center || center.centerStatus !== "active") return null;
 
   return Object.freeze({
     programKey: "MYTIME", personId: identity.personId,

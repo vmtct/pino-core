@@ -6,8 +6,8 @@ import {isCanonicalId} from "../../../platform/ids/canonical-id";
 import {POST_MEDIA_MAX_BYTES,type VerifiedPostImage} from "./post-image-integrity";
 import {stablePortfolioPublicationCandidate,type PublicationFacts} from "./member-portfolio-publication-candidate";
 import type {AfterschoolScopeCandidate} from "./member-portfolio-scope-candidate";
-import type {MyTimeSelfScopeCandidate} from "../../identity/application/mytime-post-self-scope-candidate";
-type Scope=AfterschoolScopeCandidate|MyTimeSelfScopeCandidate;
+import type {MyTimePortfolioPersonScope} from "../../identity/application/mytime-portfolio-person-session-scope";
+type Scope=AfterschoolScopeCandidate|MyTimePortfolioPersonScope;
 type Pin=Readonly<{
  postId:string;personId:string;centerId:string;studentId:string|null;programKey:string;
  editorialVersion:number;submittedVersion:number;position:number;sourcePosition:number;
