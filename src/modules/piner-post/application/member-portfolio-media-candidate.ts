@@ -69,9 +69,9 @@ function isPostMime(value: string): value is PostImageMime {
 function valid(scope: AfterschoolScopeCandidate, expectedBucket: string, facts: PortfolioMediaFacts): boolean {
   const { post, attachment: a, asset: m } = facts;
   return scope.programKey === "AFTERSCHOOL" &&
-    [post.id, scope.studentId, scope.personId, scope.centerId, a.id, m.id].every(isCanonicalId) &&
+    [post.id, scope.studentId, scope.personId, post.centerId, a.id, m.id].every(isCanonicalId) &&
     post.programKey === scope.programKey && post.studentId === scope.studentId &&
-    post.personId === scope.personId && post.centerId === scope.centerId &&
+    post.personId === scope.personId &&
     validVersion(post.version) && validVersion(a.version) &&
     a.postId === post.id && a.studentId === post.studentId && a.centerId === post.centerId &&
     a.state === "READY" && m.status === "ready" && m.provider === "r2" &&
@@ -96,7 +96,7 @@ export function projectStablePortfolioMediaCandidate(
 ): PortfolioMediaDescriptorCandidate | null {
   if (!valid(scope, expectedBucket, before) || !valid(scope, expectedBucket, after)) return null;
   const a = before.attachment, b = after.attachment;
-  if (before.post.id !== after.post.id || before.post.version !== after.post.version ||
+  if (before.post.id !== after.post.id || before.post.version !== after.post.version || before.post.centerId !== after.post.centerId ||
       a.id !== b.id || a.version !== b.version || a.mediaAssetId !== b.mediaAssetId ||
       a.bucket !== b.bucket || a.objectKey !== b.objectKey ||
       a.mimeType !== b.mimeType || a.byteSize !== b.byteSize ||

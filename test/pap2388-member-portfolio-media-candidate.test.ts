@@ -3,14 +3,14 @@ import { projectStablePortfolioMediaCandidate, type PortfolioMediaFacts } from "
 import type { AfterschoolScopeCandidate } from "../src/modules/piner-post/application/member-portfolio-scope-candidate";
 
 const id = (n: number) => "00000000-0000-7000-8000-" + String(n).padStart(12, "0");
-const scope: AfterschoolScopeCandidate = { programKey: "AFTERSCHOOL", studentId: id(1), personId: id(2), centerId: id(3) };
+const scope: AfterschoolScopeCandidate = { programKey: "AFTERSCHOOL", studentId: id(1), personId: id(2) };
 const bucket = "synthetic-private-bucket";
 function facts(): PortfolioMediaFacts {
   const attachmentId = id(5), assetId = id(6), objectKey = "piner/posts/" + attachmentId;
   const shared = { bucket, objectKey, mimeType: "image/png", byteSize: 512, checksumSha256: "a".repeat(64) };
   return {
-    post: { id: id(4), studentId: scope.studentId, personId: scope.personId, centerId: scope.centerId, programKey: scope.programKey, version: 3 },
-    attachment: { ...shared, id: attachmentId, postId: id(4), studentId: scope.studentId, centerId: scope.centerId, state: "READY", version: 2, mediaAssetId: assetId, storageEtag: "synthetic-etag", storageVersion: "synthetic-version" },
+    post: { id: id(4), studentId: scope.studentId, personId: scope.personId, centerId: id(3), programKey: scope.programKey, version: 3 },
+    attachment: { ...shared, id: attachmentId, postId: id(4), studentId: scope.studentId, centerId: id(3), state: "READY", version: 2, mediaAssetId: assetId, storageEtag: "synthetic-etag", storageVersion: "synthetic-version" },
     asset: { ...shared, id: assetId, provider: "r2", deliveryClass: "PROTECTED_MEMBER", status: "ready" },
   };
 }
@@ -22,11 +22,17 @@ describe("PAP-2388 unmounted protected media consistency candidate", () => {
     expect(value).toEqual({ attachmentId: id(5), mimeType: "image/png", byteSize: 512 });
     expect(Object.isFrozen(value)).toBe(true);
   });
-  it("rejects foreign subject, Student, Center or program", () => {
+  it("rejects foreign subject, Student, mismatched stored Center or program", () => {
     const f = facts();
     for (const patch of [{ personId: id(9) }, { studentId: id(9) }, { centerId: id(9) }, { programKey: "MYTIME" }]) {
       expect(project({ ...f, post: { ...f.post, ...patch } })).toBeNull();
     }
+  });
+  it("accepts consistent historical Center but rejects changed provenance", () => {
+    const f = facts();
+    const historical = { ...f, post: { ...f.post, centerId: id(9) }, attachment: { ...f.attachment, centerId: id(9) } };
+    expect(project(historical)).not.toBeNull();
+    expect(project(f, historical)).toBeNull();
   });
   it("rejects detached or foreign attachment", () => {
     const f = facts();

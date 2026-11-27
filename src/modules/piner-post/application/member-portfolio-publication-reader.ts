@@ -35,11 +35,11 @@ const SQL=`SELECT p.*,e.media_order_json,m.position,m.source_position,m.attachme
    AND a.student_id IS p.student_id AND a.version=m.attachment_version AND a.media_asset_id=m.media_asset_id AND a.state='READY'
  JOIN media_assets z ON z.id=a.media_asset_id AND z.status='ready' AND z.provider='r2' AND z.delivery_class='PROTECTED_MEMBER'
    AND z.bucket=a.bucket AND z.object_key=a.object_key AND z.mime_type=a.mime_type AND z.byte_size=a.byte_size AND z.checksum_sha256=a.checksum_sha256
- WHERE p.post_id=? AND p.subject_person_id=? AND p.center_id=? AND p.student_id IS ? AND p.program_key=?
+ WHERE p.post_id=? AND p.subject_person_id=? AND p.student_id IS ? AND p.program_key=?
  ORDER BY m.position LIMIT 6`;
 function bindable(scope:Scope,postId:string){
- return [postId,scope.personId,scope.centerId].every(isCanonicalId)&&
- (scope.programKey==="AFTERSCHOOL"?isCanonicalId(scope.studentId):scope.programKey==="MYTIME"&&scope.postId===postId);
+ return [postId,scope.personId].every(isCanonicalId)&&
+ (scope.programKey==="AFTERSCHOOL"?isCanonicalId(scope.studentId):scope.programKey==="MYTIME"&&isCanonicalId(scope.centerId)&&scope.postId===postId);
 }
 function snapshot(rows:Row[]):PublicationFacts|null{
  const r=rows[0];if(!r||rows.length>5)return null;
@@ -58,7 +58,7 @@ export class MemberPortfolioPublicationReader{
  constructor(private readonly db:D1Database){}
  private async loadRows(scope:Scope,postId:string):Promise<Row[]>{
   if(!bindable(scope,postId))return [];
-  return (await this.db.prepare(SQL).bind(postId,scope.personId,scope.centerId,scope.programKey==="AFTERSCHOOL"?scope.studentId:null,scope.programKey).all<Row>()).results;
+  return (await this.db.prepare(SQL).bind(postId,scope.personId,scope.programKey==="AFTERSCHOOL"?scope.studentId:null,scope.programKey).all<Row>()).results;
  }
  private async load(scope:Scope,postId:string){
   const result=snapshot(await this.loadRows(scope,postId));return result?.postId===postId?result:null;
@@ -95,8 +95,9 @@ export class MemberPortfolioPublicationReader{
   const before=await this.load(beforeScope,postId);if(!before)return null;
   const second=await loadFreshScope();if(!second)return null;
   const afterScope=Object.freeze({...second});
-  if(beforeScope.programKey!==afterScope.programKey||beforeScope.personId!==afterScope.personId||beforeScope.centerId!==afterScope.centerId||
-    (beforeScope.programKey==="AFTERSCHOOL"&&afterScope.programKey==="AFTERSCHOOL"&&beforeScope.studentId!==afterScope.studentId))return null;
+  if(beforeScope.programKey!==afterScope.programKey||beforeScope.personId!==afterScope.personId||
+    (beforeScope.programKey==="AFTERSCHOOL"&&afterScope.programKey==="AFTERSCHOOL"&&beforeScope.studentId!==afterScope.studentId)||
+    (beforeScope.programKey==="MYTIME"&&afterScope.programKey==="MYTIME"&&beforeScope.centerId!==afterScope.centerId))return null;
   const after=await this.load(afterScope,postId);
   return stablePortfolioPublicationCandidate(beforeScope,before,afterScope,after);
  }

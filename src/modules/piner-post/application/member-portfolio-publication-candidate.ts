@@ -10,9 +10,9 @@ type Media=Readonly<{postId:string;editorialVersion:number;submittedVersion:numb
 export type PublicationFacts=Readonly<{postId:string;personId:string;studentId:string|null;centerId:string;programKey:string;submittedVersion:number;editorialVersion:number;caption:string;occurredAt:string;media:readonly Media[]}>;
 function version(n:number){return Number.isSafeInteger(n)&&n>=2;}
 function canonical(scope:Scope,p:PublicationFacts|null){
- if(!p||![p.postId,p.personId,p.centerId].every(isCanonicalId)||p.personId!==scope.personId||p.centerId!==scope.centerId||p.programKey!==scope.programKey||
+ if(!p||![p.postId,p.personId,p.centerId].every(isCanonicalId)||p.personId!==scope.personId||p.programKey!==scope.programKey||
  !version(p.submittedVersion)||!version(p.editorialVersion)||p.editorialVersion<=p.submittedVersion||
- (scope.programKey==="AFTERSCHOOL"?p.studentId!==scope.studentId||!isCanonicalId(scope.studentId):p.studentId!==null||p.postId!==scope.postId)||
+ (scope.programKey==="AFTERSCHOOL"?p.studentId!==scope.studentId||!isCanonicalId(scope.studentId):p.studentId!==null||p.postId!==scope.postId||p.centerId!==scope.centerId)||
  !p.caption.trim()||p.caption.length>2000||!Number.isFinite(Date.parse(p.occurredAt))||p.media.length<1||p.media.length>5)return null;
  const attachments=new Set<string>(),assets=new Set<string>(),positions=new Set<number>();
  const media=p.media.map((m,i)=>{
