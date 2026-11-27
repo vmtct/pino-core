@@ -47,7 +47,18 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   db.exec(draft);
   for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql"&&n<"0212_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
   const a=x.reserve(),b=x.reserve();x.confirm(a);x.confirm(b);x.submit([a,b]);
+  const firstSubmission=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)?.version);
+  const returnEvent=createCanonicalId(),reason="Correct the caption";
+  db.exec("BEGIN IMMEDIATE");
+  try{
+   db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,'piner.post.returned','piner_post_draft',?,'succeeded','development',?)").run(returnEvent,at,createCanonicalId(),x.actor,x.post,JSON.stringify({centerId:x.center,fromVersion:firstSubmission,toVersion:firstSubmission+1,reason}));
+   db.prepare("INSERT INTO piner_post_editorial_returns VALUES(?,?,?,?,?,?,?,?,?,?)").run(x.post,firstSubmission,firstSubmission+1,x.center,x.actor,at,reason,"c".repeat(64),sha,returnEvent);
+   db.exec("COMMIT");
+  }catch(e){db.exec("ROLLBACK");throw e;}
+  assert.equal(db.prepare("SELECT status FROM piner_post_drafts WHERE id=?").get(x.post)?.status,"DRAFT");
+  x.submit([a,b]);
   const v=Number(db.prepare("SELECT version FROM piner_post_drafts WHERE id=?").get(x.post)?.version);
+  assert.equal(v,firstSubmission+2);
   function change(action:"PUBLISH"|"HIDE"|"REPUBLISH",version:number,order:string[]|null){
    const event=createCanonicalId(),actionName=action==="PUBLISH"?"piner.post.published":action==="HIDE"?"piner.post.hidden":"piner.post.republished";
    db.exec("BEGIN IMMEDIATE");
@@ -71,7 +82,7 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual(await readQueue("PENDING_APPROVAL",createCanonicalId()),{rows:[],hasMore:false});
   const history=new HoEditorialHistoryReader(d1,{require:()=>admitted?Promise.resolve():Promise.reject(new Error("revoked"))});
   const readHistory=(limit=10,offset=0,center=x.center)=>history.list(ctx,principal,"HO",center,x.post,limit,offset);
-  assert.deepEqual(await readHistory(),{rows:[],hasMore:false});
+  assert.deepEqual((await readHistory())?.rows.map(r=>[r.action,r.decisionVersion,r.submittedVersion,r.returnReason]),[["RETURN",firstSubmission+1,firstSubmission,reason]]);
   const pending=await readDetail();
   assert.equal(pending?.status,"PENDING_APPROVAL");
   assert.equal(pending?.editorialVersion,v);
@@ -141,13 +152,13 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual((await reader.read(x.post,load))?.media,[{attachmentId:a,position:1}]);
   const decisions=await readHistory();
   assert.deepEqual(decisions?.rows.map(r=>[r.action,r.decisionVersion,r.submittedVersion,r.actorId,r.returnReason]),[
-   ["REPUBLISH",v+3,v,x.actor,null],["HIDE",v+2,v,x.actor,null],["PUBLISH",v+1,v,x.actor,null]]);
+   ["REPUBLISH",v+3,v,x.actor,null],["HIDE",v+2,v,x.actor,null],["PUBLISH",v+1,v,x.actor,null],["RETURN",firstSubmission+1,firstSubmission,x.actor,reason]]);
   assert.equal(decisions?.hasMore,false);
   const first=await readHistory(2);
   assert.deepEqual(first?.rows.map(r=>r.action),["REPUBLISH","HIDE"]);
   assert.equal(first?.hasMore,true);
   const second=await readHistory(2,2);
-  assert.deepEqual(second?.rows.map(r=>r.action),["PUBLISH"]);
+  assert.deepEqual(second?.rows.map(r=>r.action),["PUBLISH","RETURN"]);
   assert.equal(second?.hasMore,false);
   assert.deepEqual(await readHistory(10,0,createCanonicalId()),{rows:[],hasMore:false});
   admitted=false;await assert.rejects(readHistory());admitted=true;
