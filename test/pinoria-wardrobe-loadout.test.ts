@@ -215,7 +215,7 @@ describe("Pinoria Wardrobe loadout",()=>{
     const snapshot=await house.snapshot(centerId),presence=snapshot.learners.find(item=>item.studentProfileId===studentProfileId);
     expect(snapshot.cursor).toBeGreaterThan(beforeApply.cursor);expect(presence?.character?.loadout).toEqual({version:1,slots:selected});
     if(!presence||!presence.character)throw new Error("missing Wardrobe presence character");
-    await house.checkOut(context,{...evidence(),studentProfileId,centerId,expectedVersion:presence.visit.version,checkedOutAt:"2026-08-31T13:10:00.000Z",actorUserId:context.actor.actorId,reason:"Wardrobe projection regression"});
+    await house.checkOut(context,{...evidence(),studentProfileId,centerId,expectedVisitId:presence.visit.id,expectedVersion:presence.visit.version,checkedOutAt:"2026-08-31T13:10:00.000Z",actorUserId:context.actor.actorId,reason:"Wardrobe projection regression"});
     const afterDeparture=await house.snapshot(centerId);
     await house.checkIn(context,{...evidence(),studentProfileId,centerId,checkedInAt:"2026-08-31T13:20:00.000Z",actorUserId:context.actor.actorId});
     const arrival=await house.events(centerId,afterDeparture.cursor);expect(arrival.events).toHaveLength(1);
