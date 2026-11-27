@@ -90,6 +90,7 @@ const db=createD1RestDatabase({accountId:ACCOUNT_ID,databaseId:DATABASE_ID,token
       const checkOutInput={
         studentProfileId:studentId,
         centerId,
+        expectedVisitId:parseCanonicalId<"student_visit">(openVisit.id),
         expectedVersion:openVisit.version,
         checkedOutAt:RECONCILE_CHECKOUT_AT,
         actorUserId,

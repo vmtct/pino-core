@@ -165,6 +165,13 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await env.MEDIA.delete(mediaKey);
  expect(await reveal.forCommittedEvent(revealScope)).toMatchObject({mediaUrl:null});
  const read=new PlsWishEventReadRepository(db),event=await read.detail(centerId,draw.eventId);
+ const wishShift=[{startsAt:at,endsAt:"2026-11-17T02:00:00.000Z"}];
+ expect(await read.countReceptionSupported(centerId,wishShift)).toBe(1);
+ expect(await read.countReceptionSupported(centerId,[...wishShift,...wishShift])).toBe(1);
+ expect(await read.countReceptionSupported(createCanonicalId<"center">(),wishShift)).toBe(0);
+ expect(await read.countReceptionSupported(centerId,[{startsAt:"2026-11-17T00:00:00.000Z",endsAt:at}])).toBe(0);
+ expect(await read.countReceptionSupported(centerId,[])).toBeNull();
+ await expect(read.countReceptionSupported(centerId,[{startsAt:at,endsAt:at}])).rejects.toThrow("WISH_INVALID_SHIFT_SCOPE");
  expect(event?.outcomes.map(o=>o.duplicate)).toEqual([0,1]);
  expect(event?.outcomes.map(o=>o.rarity)).toEqual([3,3]);
  const display=await read.displayDetail(centerId,draw.eventId);
@@ -232,6 +239,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"DELETE",path:"pinoria/pls-wish/events/"+draw.eventId,resource:{centerId}})).rejects.toMatchObject({httpStatus:405});
  expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/wish/events",resource:{centerId}})).toBeNull();
  expect(await bo.invalidate(context,principal,reverseKey)).toMatchObject({receipt:{refund:20,replayed:false},readback:{status:"INVALIDATED",reversedBy:actorUserId}});
+ expect(await read.countReceptionSupported(centerId,wishShift)).toBe(0);
  expect(await bo.invalidate(context,principal,reverseKey)).toMatchObject({receipt:{refund:20,replayed:true}});
  await expect(bo.invalidate(context,principal,{...reverseKey,reason:"Different reason"})).rejects.toMatchObject({httpStatus:409});
  await expect(bo.invalidate(context,principal,{...reverseKey,requestKeyHash:"e".repeat(64)})).rejects.toMatchObject({httpStatus:409});
