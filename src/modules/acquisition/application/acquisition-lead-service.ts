@@ -1,4 +1,4 @@
-import type { RequestContext } from "../../../app/request-context";
+import { asPublicAnonymousRequestContext, type RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -10,6 +10,7 @@ import {
   type AcquisitionIntentKind, type AcquisitionIntentStatus, type AcquisitionProvenance,
   type AcquisitionSourceBrand, type AcquisitionSourceSurface,
 } from "../domain/acquisition";
+import { parseWebsiteInterest, serializeWebsiteInterest, type WebsiteIntakePolicy } from "../domain/website-interest";
 
 type Replay = { idempotencyKeyHash: string; requestFingerprint: string };
 type SubmitInput = Replay & {
@@ -74,6 +75,20 @@ export class AcquisitionLeadService {
     return this.submitInternal(context, input, "acquisition.intent.submit", { type: "public_anonymous", id: null }, true);
   }
 
+  /** Unmounted website intake candidate. Public transport and production admission are separate. */
+  async submitWebsiteInterest(context: RequestContext, body: unknown, policy: WebsiteIntakePolicy, replay: Replay): Promise<AcquisitionSubmitResult> {
+    if (context.environment === "production") invalid("Website registration interest is not enabled");
+    const scope = "acquisition.intent.website-submit" as const;
+    validateReplay(replay);
+    const prior = await this.replay<AcquisitionSubmitResult>(scope, replay);
+    if (prior) return prior;
+    const now = this.clock();
+    const input = parseWebsiteInterest(body, policy, now);
+    return this.submitInternal(asPublicAnonymousRequestContext(context), { ...replay, phone: input.phone,
+      sourceBrand: input.sourceBrand, sourceSurface: input.sourceSurface, intentKind: input.intentKind }, scope,
+      { type: "public_anonymous", id: null }, true, { metadata: serializeWebsiteInterest(input), at: now.toISOString() });
+  }
+
   async submitManual(context: RequestContext, input: ManualSubmitInput): Promise<AcquisitionSubmitResult> {
     if (context.actor?.actorType !== "user") invalid("Manual acquisition requires an authenticated user");
         await this.requireActiveCenter(input.centerId);
@@ -83,9 +98,10 @@ export class AcquisitionLeadService {
   private async submitInternal(
     context: RequestContext,
     input: SubmitInput,
-    scope: "acquisition.intent.submit" | "acquisition.intent.manual-submit",
+    scope: "acquisition.intent.submit" | "acquisition.intent.manual-submit" | "acquisition.intent.website-submit",
     actor: { type: string; id: CanonicalId | null } | undefined,
     publicOnly: boolean,
+    website?: { metadata: string; at: string },
   ): Promise<AcquisitionSubmitResult> {
     validateReplay(input);
     const prior = await this.replay<AcquisitionSubmitResult>(scope, input);
@@ -103,7 +119,7 @@ export class AcquisitionLeadService {
       centerId = input.centerId ?? invalid("Manual acquisition Center is required");
       source = provenance({ ...source, centerId });
     }
-    const at = this.clock().toISOString();
+    const at = website?.at ?? this.clock().toISOString();
     const leadCandidateId = createCanonicalId<"acquisition_lead">(Date.parse(at));
     const intentId = createCanonicalId<"acquisition_intent">(Date.parse(at));
     const receiptId = createCanonicalId<"command_receipt">(Date.parse(at));
@@ -119,7 +135,10 @@ export class AcquisitionLeadService {
       this.conditionalReactivationAudit(reactivationAudit, phone),
       this.db.prepare(`UPDATE acquisition_leads SET status='ACTIVE',archived_at=NULL,archive_reason=NULL,updated_at=?,version=version+1
         WHERE contact_type='PHONE' AND normalized_contact_value=? AND status='ARCHIVED'`).bind(at, phone),
-      this.db.prepare(`INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,child_age,provenance_json,status,created_at,updated_at,version)
+      website ? this.db.prepare(`INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,child_age,provenance_json,status,created_at,updated_at,version,website_interest_json)
+        SELECT ?,id,?,?,?,?,?,'SUBMITTED',?,?,1,? FROM acquisition_leads WHERE contact_type='PHONE' AND normalized_contact_value=?`)
+        .bind(intentId, brand, surface, kind, age, JSON.stringify(source), at, at, website.metadata, phone)
+        : this.db.prepare(`INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,child_age,provenance_json,status,created_at,updated_at,version)
         SELECT ?,id,?,?,?,?,?,'SUBMITTED',?,?,1 FROM acquisition_leads WHERE contact_type='PHONE' AND normalized_contact_value=?`)
         .bind(intentId, brand, surface, kind, age, JSON.stringify(source), at, at, phone),
       new AuditRepository(this.db).prepareAppend(audit),
