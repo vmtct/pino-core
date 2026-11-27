@@ -51,7 +51,7 @@ export async function dispatchLeadHouseholdTransport(env:Env,context:RequestCont
   if(context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)deny();
   if(request.resource&&Object.keys(request.resource).length)invalid();
   const scope=await access.getAuthorizedBoFeatureCenterScope(principal,"acquisition.lead.manage");
-  const reader=()=>derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"cursor",principal.userId).then(key=>new LeadHouseholdReadService(env.DB,key));
+  const reader=()=>derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"cursor",principal.userId).then(key=>new LeadHouseholdReadService(env.DB,key,true));
   const commands=()=>derive(env.STAFF_PASSWORD_PEPPER,env.APP_ENV,"receipt",principal.userId).then(key=>new LeadHouseholdCommandService(env.DB,key));
   if(method==="POST"&&path==="acquisition/households/recovery")return ok(await recoverLeadReceipt(env.DB,context,scope,request.body));
   if(method==="GET"&&path==="acquisition/households/manual-centers"){exact(request.body,[]);return ok(await new AcquisitionLeadService(env.DB).listCenters(scope.global?null:scope.centerIds.map(id=>parseCanonicalId<"center">(id))));}
