@@ -308,6 +308,13 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((await daily(own,"GET",query)).body).toMatchObject({data:{data:[]}});
   expect((await daily(other,"GET",{...query,staffMemberId:ownId})).status).toBe(400);
   expect((await daily(other,"GET",{...query,centerId:createCanonicalId<"center">()})).status).toBe(403);
+  for(const malformed of ["00000000-0000-4000-8000-000000000001","invalid-center"]){
+   const response=await daily(other,"GET",{...query,centerId:malformed});
+   expect(response.status).toBe(400);
+   expect(response.body).toMatchObject({error:{code:"PLATFORM_INVALID_INPUT"}});
+   expect(response.body).not.toHaveProperty("data");
+   expect((await call(own,"GET",{centerId:malformed})).status).toBe(400);
+  }
   expect((await daily(other,"GET",{...query,startDate:"2026-09-01"})).status).toBe(400);
   expect((await daily(other,"GET",{...query,startDate:"2026-02-30"})).status).toBe(400);
   expect((await daily({...other,staffMemberId:null},"GET",query)).status).toBe(403);
