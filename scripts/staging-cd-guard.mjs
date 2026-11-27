@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2427: exact Founder-approved website metadata, only after 0212.
+  "0213_acquisition_website_interest.sql": Object.freeze({
+    sha256: "ebc9ecf27237e2b70b74143f7b94c13569c50884180ad28e3a835f64120bfe50",
+    previousHead: "0212_learning_mission_category_metadata.sql",
+  }),
   // PAP-2403: exact Founder-approved Mission metadata, only after 0211.
   "0212_learning_mission_category_metadata.sql": Object.freeze({
     sha256: "4f2a0b86a1212f3887f5caec228daf0bdae49c66d90bfd2ba2f7a17ce0ec6164",
@@ -555,6 +560,11 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2385: exact Staff foundation schema and predecessor, never generic admission.
     // PAP-2400: exact SQL and predecessor bytes; no generic DDL admission.
     // PAP-2403: exact Mission SQL and predecessor bytes; never generic admission.
+    if(file==="0213_acquisition_website_interest.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0212_learning_mission_category_metadata.sql"])).digest("hex") === "4f2a0b86a1212f3887f5caec228daf0bdae49c66d90bfd2ba2f7a17ce0ec6164") continue;
+      fail("requires exact PAP-2427 0213 Website metadata admission: "+file);
+    }
     if(file==="0212_learning_mission_category_metadata.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0211_piner_post_editorial_lifecycle.sql"])).digest("hex") === "f2845699fac53eade048ed56118799bea0a6a17e3c94da561163882ddd7f0125") continue;
