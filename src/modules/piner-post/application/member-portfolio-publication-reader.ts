@@ -13,6 +13,26 @@ type MediaRequest=Parameters<typeof stablePublicationMediaPin>[0];
 type MediaSnapshot=Parameters<typeof stablePublicationMediaPin>[2];
 type PinnedStorage={readPinned(id:string,expected:VerifiedPostImage,pin:{etag:string;version:string}):Promise<ArrayBuffer>};
 type ScopeLoader=()=>Promise<Scope|null>;
+type AfterschoolScopeLoader=()=>Promise<AfterschoolScopeCandidate|null>;
+export type PortfolioPageCursor=Readonly<{postId:string;occurredAt:string;editorialVersion:number}>;
+type PageKey=Readonly<{post_id:string;occurred_at:string;editorial_version:number}>;
+const PAGE_SCOPE=" FROM piner_post_current_publication WHERE subject_person_id=? AND student_id=? AND program_key=?";
+function validInstant(value:string){
+ return typeof value==="string"&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
+}
+function validCursor(cursor:PortfolioPageCursor){
+ return isCanonicalId(cursor.postId)&&validInstant(cursor.occurredAt)&&Number.isSafeInteger(cursor.editorialVersion)&&cursor.editorialVersion>=2;
+}
+function pageCursor(key:PageKey):PortfolioPageCursor{
+ return {postId:key.post_id,occurredAt:key.occurred_at,editorialVersion:key.editorial_version};
+}
+function precedes(a:PortfolioPageCursor,b:PortfolioPageCursor){
+ return a.occurredAt>b.occurredAt||(a.occurredAt===b.occurredAt&&a.postId>b.postId);
+}
+function sameAfterschoolScope(a:AfterschoolScopeCandidate,b:AfterschoolScopeCandidate){
+ return a.programKey==="AFTERSCHOOL"&&b.programKey==="AFTERSCHOOL"&&a.personId===b.personId&&a.studentId===b.studentId;
+}
+
 type Row={
  post_id:string;subject_person_id:string;student_id:string|null;center_id:string;program_key:string;
  submitted_version:number;editorial_version:number;caption:string;occurred_at:string;media_order_json:string;
@@ -62,6 +82,50 @@ export class MemberPortfolioPublicationReader{
  }
  private async load(scope:Scope,postId:string){
   const result=snapshot(await this.loadRows(scope,postId));return result?.postId===postId?result:null;
+ }
+
+ private async pageKeys(scope:AfterschoolScopeCandidate,limit:number,cursor:PortfolioPageCursor|null){
+  if(scope.programKey!=="AFTERSCHOOL"||![scope.personId,scope.studentId].every(isCanonicalId))return null;
+  const fields="SELECT post_id,occurred_at,editorial_version";
+  const bind=[scope.personId,scope.studentId,scope.programKey];
+  if(cursor){
+   const anchor=await this.db.prepare(fields+PAGE_SCOPE+" AND post_id=? AND occurred_at=? AND editorial_version=?")
+    .bind(...bind,cursor.postId,cursor.occurredAt,cursor.editorialVersion).first<PageKey>();
+   if(!anchor||JSON.stringify(pageCursor(anchor))!==JSON.stringify(cursor))return null;
+  }
+  const keys=(await this.db.prepare(fields+PAGE_SCOPE+(cursor?" AND (occurred_at<? OR (occurred_at=? AND post_id<?))":"")+" ORDER BY occurred_at DESC,post_id DESC LIMIT ?")
+   .bind(...bind,...(cursor?[cursor.occurredAt,cursor.occurredAt,cursor.postId]:[]),limit+1).all<PageKey>()).results.map(pageCursor);
+  if(keys.length>limit+1||new Set(keys.map(k=>k.postId)).size!==keys.length||
+   keys.some((k,i)=>!validCursor(k)||(i>0&&!precedes(keys[i-1]!,k))||(cursor!==null&&!precedes(cursor,k))))return null;
+  return keys;
+ }
+ private async pageFacts(scope:AfterschoolScopeCandidate,keys:readonly PortfolioPageCursor[]){
+  const facts:PublicationFacts[]=[];
+  for(const key of keys){
+   const value=await this.load(scope,key.postId);
+   if(!value||value.occurredAt!==key.occurredAt||value.editorialVersion!==key.editorialVersion)return null;
+   facts.push(value);
+  }
+  return facts;
+ }
+ /** Unmounted list projection; cursor never confers identity or authority. */
+ async listAfterschool(loadFreshScope:AfterschoolScopeLoader,limit=10,cursor:PortfolioPageCursor|null=null){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>10||(cursor!==null&&!validCursor(cursor)))return null;
+  const boundCursor=cursor===null?null:Object.freeze({postId:cursor.postId,occurredAt:cursor.occurredAt,editorialVersion:cursor.editorialVersion});
+  const first=await loadFreshScope();if(!first)return null;
+  const beforeScope=Object.freeze({...first});
+  const beforeKeys=await this.pageKeys(beforeScope,limit,boundCursor);if(!beforeKeys)return null;
+  const before=await this.pageFacts(beforeScope,beforeKeys.slice(0,limit));if(!before)return null;
+  const second=await loadFreshScope();if(!second)return null;
+  const afterScope=Object.freeze({...second});
+  if(!sameAfterschoolScope(beforeScope,afterScope))return null;
+  const afterKeys=await this.pageKeys(afterScope,limit,boundCursor);
+  if(!afterKeys||JSON.stringify(beforeKeys)!==JSON.stringify(afterKeys))return null;
+  const after=await this.pageFacts(afterScope,afterKeys.slice(0,limit));if(!after)return null;
+  const items=after.map((value,i)=>stablePortfolioPublicationCandidate(beforeScope,before[i]??null,afterScope,value));
+  if(items.some(item=>item===null))return null;
+  const nextCursor=afterKeys.length>limit?Object.freeze({...afterKeys[limit-1]!}):null;
+  return Object.freeze({items:Object.freeze(items),nextCursor});
  }
  private async mediaSnapshot(request:MediaRequest,loadFreshScope:ScopeLoader):Promise<MediaSnapshot|null>{
   const scope=await loadFreshScope();if(!scope)return null;
