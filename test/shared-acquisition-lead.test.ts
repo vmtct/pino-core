@@ -508,6 +508,32 @@ describe("PAP-2287 private BO household dispatcher",()=>{
     const rotatedArchive=await executeBoAccessAsPrincipal({...env,STAFF_PASSWORD_PEPPER:"synthetic-rotated-household-key-for-tests"},{method:"POST",path:"acquisition/households/"+id+"/archive",body:archiveBody,idempotencyKey:archiveKey},founderIdentity);
     expect(rotatedArchive.status).toBe(409);
   });
+  it("PAP-2424 private BO read projects website interest only within authorized aggregate scope",async()=>{
+    const mobile=phone(), created=await bo("POST","acquisition/households",{contact:{phone:mobile,contactDisplayName:"Synthetic operator name"}},"website-read-"+crypto.randomUUID());
+    expect(created.status).toBe(201);
+    const id=String(data(created).leadId), now="2026-11-27T06:00:00.000Z";
+    const metadata={schemaVersion:1,contactName:"Synthetic website QA",interest:{program:"MYTIME",activity:"piano",favoriteRef:null},consent:{version:"qa-v1",acceptedAt:now}};
+    await env.DB.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,status,created_at,updated_at,website_interest_json) VALUES(?,?,'PINO_HOUSE','PINO_HOUSE_WEB','PROGRAM_INTEREST','SUBMITTED',?,?,?)").bind(createCanonicalId(),id,now,now,JSON.stringify(metadata)).run();
+    const detail=await bo("GET","acquisition/households/"+id);
+    expect(detail.status).toBe(200);
+    expect(data(detail)).toMatchObject({contactDisplayName:"Synthetic operator name",intents:[expect.objectContaining({websiteInterest:metadata})]});
+    expect(JSON.stringify(detail.body)).not.toContain("websiteInterestRaw");
+    const search=await bo("POST","acquisition/households/search",{q:"Synthetic website QA",program:"MYTIME",path:"PIANO"});
+    expect(search.status).toBe(200);
+    expect(data(search).items).toEqual(expect.arrayContaining([expect.objectContaining({id,websiteSubmittedName:"Synthetic website QA",websiteProgram:"MYTIME"})]));
+    const history=await bo("GET","acquisition/households/"+id+"/history");
+    expect(history.status).toBe(200);
+    expect(data(history).items).toEqual([expect.objectContaining({websiteInterest:metadata})]);
+    const manager=await centerManager(centerA);
+    expect((await boAs(manager,"GET","acquisition/households/"+id)).status).toBe(404);
+    expect((await boAs(manager,"GET","acquisition/households/"+id+"/history")).status).toBe(404);
+    const scoped=await boAs(manager,"POST","acquisition/households/search",{q:"Synthetic website QA",program:"MYTIME"});
+    expect(scoped.status).toBe(200);expect(data(scoped).items).toEqual([]);
+    const old=await bo("POST","acquisition/intents",{centerId:centerA,phone:phone(),sourceBrand:"PINO_HOUSE",intentKind:"GENERAL_INQUIRY"});
+    expect(old.status).toBe(201);
+    const legacy=await bo("GET","acquisition/households/"+String(data(old).leadId));
+    expect(data(legacy).intents).toEqual([expect.objectContaining({websiteInterest:null})]);
+  });
   it("real scoped Manager sees only single Center, cannot create unassigned or access foreign/mixed",async()=>{
     const manager=await centerManager(centerA);
     const own=await bo("POST","acquisition/intents",{centerId:centerA,phone:phone(),sourceBrand:"PINO_HOUSE",intentKind:"GENERAL_INQUIRY"});
