@@ -4,9 +4,9 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 
 export const eligibleAvatarWorldLearnerSql = [
-  "SELECT sp.id AS student_profile_id, ps.person_id, ps.version AS self_version, a.version AS affiliation_version",
-  "FROM pinoria_selfs ps JOIN person_student_profile_links link ON link.person_id=ps.person_id",
-  "JOIN student_profile_identity_view sp ON sp.id=link.student_profile_id",
+  "SELECT sp.id AS student_profile_id, ps.person_id, ps.version AS self_version, a.version AS affiliation_version, COUNT(*) OVER() AS scope_count",
+  "FROM pinoria_selfs ps",
+  "JOIN student_profile_identity_view sp ON sp.person_id=ps.person_id",
   "JOIN student_center_affiliations a ON a.student_profile_id=sp.id",
   "JOIN centers c ON c.id=a.center_id",
   "WHERE ps.id=? AND a.center_id=? AND ps.status='ACTIVE' AND sp.status='ACTIVE' AND c.status='active'"
@@ -20,7 +20,7 @@ export async function resolveAvatarWorldLearner(db:D1Database,selfId:CanonicalId
 }
 
 export type AvatarWorldSubject=Awaited<ReturnType<typeof resolveAvatarWorldLearner>>;
-const exactSubjectSql="EXISTS (SELECT 1 FROM ("+eligibleAvatarWorldLearnerSql+") AS current WHERE current.student_profile_id=? AND current.person_id=? AND current.self_version=? AND current.affiliation_version=?)";
+const exactSubjectSql="EXISTS (SELECT 1 FROM ("+eligibleAvatarWorldLearnerSql+") AS current WHERE current.scope_count=1 AND current.student_profile_id=? AND current.person_id=? AND current.self_version=? AND current.affiliation_version=?)";
 function subjectBindings(s:AvatarWorldSubject){return [s.selfId,s.centerId,s.studentProfileId,s.personId,s.selfVersion,s.affiliationVersion] as const;}
 export type WorldScopedCommandTarget=
  |{kind:"grant";worldId:CanonicalId<"pinoria_world">;expectedVersion:number}

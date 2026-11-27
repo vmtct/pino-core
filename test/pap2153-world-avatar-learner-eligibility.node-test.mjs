@@ -7,12 +7,30 @@ import {readFileSync} from "node:fs";
 import {resolveAvatarWorldLearner,prepareAvatarWorldScopeGuard} from "../src/modules/pinoria/application/world-avatar-learner-eligibility.ts";
 const id=n=>"019a0000-0000-7000-8000-"+String(n).padStart(12,"0");
 const [self,person,student,a,b,staff,staffPerson,staffSelf]=[5,4,3,11,12,6,7,8].map(id),now="2026-11-18T07:00:00Z";
+/** Focused SQLite fixture: use the actual canonical identity DDL from the current migrations. */
+function installCanonicalIdentityView(db){
+ const migration=f=>readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8");
+ const ddl=(source,pattern)=>{const match=source.match(pattern);assert.ok(match,"canonical migration fragment missing");return match[0]};
+ db.exec("ALTER TABLE student_profiles ADD COLUMN source_registration_id TEXT; ALTER TABLE student_profiles ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK(version>=1);");
+ db.exec(ddl(migration("0197_person_parent_user_link.sql"),/CREATE TABLE person_student_profile_explicit_links \([\s\S]*?\n\);/));
+ db.exec(ddl(migration("0199_person_mobile.sql"),/ALTER TABLE persons ADD COLUMN mobile TEXT[\s\S]*?;/));
+ const canonical=migration("0202_person_canonical_demographics.sql");
+ db.exec(ddl(canonical,/ALTER TABLE persons ADD COLUMN full_name TEXT[\s\S]*?\n(?=-- Retire Student-owned demographics)/));
+ db.exec(ddl(canonical,/DROP TRIGGER IF EXISTS person_student_identity_cutover_insert_v0086;/));
+ db.exec(ddl(canonical,/CREATE VIEW student_profile_identity_view AS[\s\S]*?;/));
+ const links=migration("0197_person_parent_user_link.sql");
+ for(const trigger of ["person_student_profile_link_exclusive_insert_guard","person_student_profile_explicit_link_exclusive_insert_guard"]){
+  db.exec(ddl(links,new RegExp("CREATE TRIGGER "+trigger+"[\\s\\S]*?END;")));
+ }
+ db.prepare("UPDATE persons SET full_name='QA Learner' WHERE id=?").run(person);
+}
 test("PAP-2153 actual identity/Center migration constraints, learner-only eligibility and transfer revocation",async()=>{
  const db=new DatabaseSync(":memory:");
  try{
   db.exec("PRAGMA foreign_keys=ON; CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT,created_at TEXT,updated_at TEXT); CREATE TABLE pinoria_characters(student_profile_id TEXT PRIMARY KEY); CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY); CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY);");
   db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE',?,?)").run(student,now,now);
   for(const f of ["0086_pinoria_self_identity.sql","0142_student_center_affiliations.sql"])db.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
+  installCanonicalIdentityView(db);
   for(const p of [staffPerson])db.prepare("INSERT INTO persons(id,created_at,updated_at) VALUES(?,?,?)").run(p,now,now);
 
   db.prepare("INSERT INTO workforce_staff_members VALUES(?)").run(staff);
@@ -25,6 +43,18 @@ test("PAP-2153 actual identity/Center migration constraints, learner-only eligib
   const resolve=(s,c)=>resolveAvatarWorldLearner(executor,s,c),denied=(s,c)=>assert.rejects(()=>resolve(s,c),e=>e.httpStatus===403);
   assert.deepEqual(await resolve(self,a),{selfId:self,centerId:a,studentProfileId:student,personId:person,selfVersion:1,affiliationVersion:1});
   await denied(self,b);await denied(staffSelf,a);await denied(id(99),a);
+  const [freshStudent,freshPerson,freshSelf,unlinkedPerson,unlinkedSelf]=[101,102,103,104,105].map(id);
+  db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at) VALUES(?,'ACTIVE',?,?)").run(freshStudent,now,now);
+  for(const p of [freshPerson,unlinkedPerson])db.prepare("INSERT INTO persons(id,created_at,updated_at) VALUES(?,?,?)").run(p,now,now);
+  db.prepare("INSERT INTO person_student_profile_explicit_links VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)").run(freshStudent,freshPerson,now);
+  for(const [s,p] of [[freshSelf,freshPerson],[unlinkedSelf,unlinkedPerson]])db.prepare("INSERT INTO pinoria_selfs(id,person_id,created_at,updated_at) VALUES(?,?,?,?)").run(s,p,now,now);
+  db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE','qa',?)").run(freshStudent,a,now);
+  assert.deepEqual(await resolve(freshSelf,a),{selfId:freshSelf,centerId:a,studentProfileId:freshStudent,personId:freshPerson,selfVersion:1,affiliationVersion:1});
+  await denied(freshSelf,b);await denied(unlinkedSelf,a);
+  assert.throws(()=>db.prepare("INSERT INTO person_student_profile_links VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").run(freshStudent,freshPerson,now),/PERSON_RELATIONSHIP_ALREADY_LINKED/);
+  db.prepare("UPDATE student_center_affiliations SET center_id=?,version=2 WHERE student_profile_id=?").run(b,freshStudent);
+  await denied(freshSelf,a);assert.equal((await resolve(freshSelf,b)).affiliationVersion,2);
+  db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").run(freshStudent);await denied(freshSelf,b);
   db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").run(student);await denied(self,a);
   db.prepare("UPDATE student_profiles SET status='ACTIVE' WHERE id=?").run(student);
   db.prepare("UPDATE centers SET status='inactive' WHERE id=?").run(a);await denied(self,a);
@@ -41,6 +71,7 @@ test("PAP-2153 actual World assertion table rejects stale/moved/foreign/DRAFT/du
   const actor=id(21),world=id(22),instance=id(23),token=id(24),other=id(25);
   db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE',?,?)").run(student,now,now);
   for(const f of ["0086_pinoria_self_identity.sql","0142_student_center_affiliations.sql","0102_pinoria_world_foundation_v1.sql"])db.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
+  installCanonicalIdentityView(db);
   db.prepare("INSERT INTO access_users(id) VALUES(?)").run(actor);
   for(const c of [a,b])db.prepare("INSERT INTO centers VALUES(?,'active')").run(c);
   db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE','qa',?)").run(student,a,now);
@@ -75,6 +106,7 @@ test("PAP-2153 atomic commands: locked grant, one LIVE, scene relock cascade, st
   db.exec("PRAGMA foreign_keys=ON; CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT,created_at TEXT,updated_at TEXT); CREATE TABLE pinoria_characters(student_profile_id TEXT PRIMARY KEY); CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY); CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY);");
   db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE',?,?)").run(student,now,now);
   for(const f of ["0001_platform_foundation.sql","0086_pinoria_self_identity.sql","0142_student_center_affiliations.sql","0102_pinoria_world_foundation_v1.sql"])db.exec(readFileSync(new URL("../migrations/"+f,import.meta.url),"utf8"));
+  installCanonicalIdentityView(db);
     const receiptDdl=readFileSync(new URL("../migrations/0003_open_studio_delivery_foundation.sql",import.meta.url),"utf8").match(/CREATE TABLE command_receipts \([\s\S]*?\n\);/)[0];
   db.exec(receiptDdl);
   assert.match(readFileSync(new URL("../migrations/0004_membership_enrollment_access_booking.sql",import.meta.url),"utf8"),/DROP INDEX idx_command_receipts_one_subject_command/);
