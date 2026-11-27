@@ -1,4 +1,4 @@
-/** PAP-2153 / PAP-2160: isolated route contract; NOT registered until scoped F3 admission. */
+/** PAP-2153: selected-Center contract; caller supplies canonical ACL only for admitted password sessions. */
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
