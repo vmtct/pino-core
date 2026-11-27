@@ -13,7 +13,7 @@ const mobile = () => "09" + String(new DataView(crypto.getRandomValues(new Uint8
 const payload = (phone: string) => ({ phone, contactName: "Synthetic QA PAP2424", consent: { accepted: true, version: policy.consentVersion }, interest: { program: "AFTERSCHOOL", path: "little-piner", planSessions: 24 } });
 const hex = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))), n => n.toString(16).padStart(2, "0")).join("");
 const evidence = async (body: unknown, key: string = crypto.randomUUID()) => ({ idempotencyKeyHash: await hex(key), requestFingerprint: await hex(JSON.stringify(body)) });
-const submit = async (body: unknown, key?: string) => service.submitWebsiteInterest(ctx, body, policy, await evidence(body, key));
+const submit = async (body: unknown, key?: string) => service.submitWebsiteInterest(ctx, body, policy, key ?? crypto.randomUUID());
 const count = async (lead: string) => (await db.prepare("SELECT count(*) n FROM acquisition_intents WHERE lead_id=?").bind(lead).first<{n: number}>())?.n;
 
 describe("PAP-2424 unmounted canonical website writer", () => {
@@ -55,7 +55,7 @@ describe("PAP-2424 unmounted canonical website writer", () => {
   it("rejects production and invalid consent without any new lead", async () => {
     const phone = mobile();
     const body = payload(phone);
-    await expect(service.submitWebsiteInterest(createRequestContext("production"),body,policy,await evidence(body))).rejects.toThrow();
+    await expect(service.submitWebsiteInterest(createRequestContext("production"),body,policy,crypto.randomUUID())).rejects.toThrow();
     await expect(submit({...body,consent:{accepted:false,version:policy.consentVersion}})).rejects.toThrow();
     expect(await db.prepare("SELECT id FROM acquisition_leads WHERE normalized_contact_value=?").bind(phone).first()).toBeNull();
   });
@@ -63,18 +63,39 @@ describe("PAP-2424 unmounted canonical website writer", () => {
     const phone = mobile();
     const body = payload(phone);
     const key = crypto.randomUUID();
-    const replay = await evidence(body,key);
     const before = await db.prepare("SELECT (SELECT count(*) FROM acquisition_leads) leads,(SELECT count(*) FROM acquisition_intents) intents,(SELECT count(*) FROM audit_events) audits,(SELECT count(*) FROM command_receipts) receipts").first();
     await db.prepare("CREATE TRIGGER pap2424_test_receipt_failure BEFORE INSERT ON command_receipts WHEN NEW.command_scope='acquisition.intent.website-submit' BEGIN SELECT RAISE(ABORT,'SYNTHETIC_RECEIPT_FAILURE'); END").run();
     try {
-      await expect(service.submitWebsiteInterest(ctx,body,policy,replay)).rejects.toThrow();
+      await expect(service.submitWebsiteInterest(ctx,body,policy,key)).rejects.toThrow();
       expect(await db.prepare("SELECT (SELECT count(*) FROM acquisition_leads) leads,(SELECT count(*) FROM acquisition_intents) intents,(SELECT count(*) FROM audit_events) audits,(SELECT count(*) FROM command_receipts) receipts").first()).toEqual(before);
     } finally {
       await db.prepare("DROP TRIGGER pap2424_test_receipt_failure").run();
     }
-    const committed = await service.submitWebsiteInterest(ctx,body,policy,replay);
+    const committed = await service.submitWebsiteInterest(ctx,body,policy,key);
     expect(await count(committed.leadId)).toBe(1);
-    expect(await service.submitWebsiteInterest(ctx,body,policy,replay)).toEqual(committed);
+    expect(await service.submitWebsiteInterest(ctx,body,policy,key)).toEqual(committed);
+  });
+  it("derives canonical replay evidence internally, independent of clock and phone format", async () => {
+    const phone=mobile(), body=payload(phone), key=crypto.randomUUID();
+    const first=await submit(body,key);
+    const later=new AcquisitionLeadService(db,()=>new Date("2026-11-28T06:00:00.000Z"));
+    const replay=await later.submitWebsiteInterest(ctx,{...body,phone:"+84 "+phone.slice(1),contactName:"  "+body.contactName+"  "},policy,key);
+    expect(replay).toEqual(first);
+    expect(await count(first.leadId)).toBe(1);
+    await expect(later.submitWebsiteInterest(ctx,{...body,contactName:"Changed QA"},policy,key)).rejects.toThrow();
+    await expect(submit(payload(mobile()),"")).rejects.toThrow();
+    await expect(submit(payload(mobile()),"x".repeat(201))).rejects.toThrow();
+  });
+  it("replays a committed historical submission after policy rotation, never admits a stale new write", async () => {
+    const phone=mobile(), key=crypto.randomUUID();
+    const body={...payload(phone),interest:{program:"MYTIME",activity:"piano",favoriteRef:"qa-piano"}};
+    const first=await submit(body,key);
+    const rotated:WebsiteIntakePolicy={consentVersion:"synthetic-v2",favoriteRefs:{acrylic:new Set(),piano:new Set()}};
+    expect(await service.submitWebsiteInterest(ctx,body,rotated,key)).toEqual(first);
+    await expect(service.submitWebsiteInterest(ctx,body,rotated,crypto.randomUUID())).rejects.toThrow();
+    await expect(service.submitWebsiteInterest(ctx,{...body,contactName:"Changed QA"},rotated,key)).rejects.toThrow();
+    await expect(service.submitWebsiteInterest(ctx,{...body,consent:{accepted:true,version:rotated.consentVersion}},rotated,crypto.randomUUID())).rejects.toThrow();
+    expect(await count(first.leadId)).toBe(1);
   });
   it("keeps original F0 writer compatible with nullable metadata", async () => {
     const phone = mobile();

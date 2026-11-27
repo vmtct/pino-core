@@ -10,7 +10,7 @@ import {
   type AcquisitionIntentKind, type AcquisitionIntentStatus, type AcquisitionProvenance,
   type AcquisitionSourceBrand, type AcquisitionSourceSurface,
 } from "../domain/acquisition";
-import { parseWebsiteInterest, serializeWebsiteInterest, type WebsiteIntakePolicy } from "../domain/website-interest";
+import { assertWebsiteInterestPolicy, canonicalizeWebsiteInterest, serializeWebsiteInterest, type WebsiteIntakePolicy } from "../domain/website-interest";
 
 type Replay = { idempotencyKeyHash: string; requestFingerprint: string };
 type SubmitInput = Replay & {
@@ -76,14 +76,17 @@ export class AcquisitionLeadService {
   }
 
   /** Unmounted website intake candidate. Public transport and production admission are separate. */
-  async submitWebsiteInterest(context: RequestContext, body: unknown, policy: WebsiteIntakePolicy, replay: Replay): Promise<AcquisitionSubmitResult> {
+  async submitWebsiteInterest(context: RequestContext, body: unknown, policy: WebsiteIntakePolicy, idempotencyKey: string): Promise<AcquisitionSubmitResult> {
     if (context.environment === "production") invalid("Website registration interest is not enabled");
     const scope = "acquisition.intent.website-submit" as const;
-    validateReplay(replay);
+    if (typeof idempotencyKey !== "string" || !idempotencyKey.trim() || idempotencyKey.length > 200 || Array.from(idempotencyKey).some(char => { const code = char.charCodeAt(0); return code < 32 || code === 127; })) invalid("Website idempotency key is invalid");
+    const now = this.clock();
+    const input = canonicalizeWebsiteInterest(body, now);
+    const hash = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), byte => byte.toString(16).padStart(2, "0")).join("");
+    const replay: Replay = { idempotencyKeyHash: await hash(idempotencyKey.trim()), requestFingerprint: await hash(JSON.stringify({ scope, schemaVersion: 1, phone: input.phone, contactName: input.contactName, interest: input.interest, consentVersion: input.consent.version })) };
     const prior = await this.replay<AcquisitionSubmitResult>(scope, replay);
     if (prior) return prior;
-    const now = this.clock();
-    const input = parseWebsiteInterest(body, policy, now);
+    assertWebsiteInterestPolicy(input, policy);
     return this.submitInternal(asPublicAnonymousRequestContext(context), { ...replay, phone: input.phone,
       sourceBrand: input.sourceBrand, sourceSurface: input.sourceSurface, intentKind: input.intentKind }, scope,
       { type: "public_anonymous", id: null }, true, { metadata: serializeWebsiteInterest(input), at: now.toISOString() });

@@ -41,7 +41,7 @@ function text(value: unknown, max: number): string {
 
 // Pure validation only. The caller must supply a separately approved policy and trusted server time.
 // This parser grants no route, storage or public-capture admission.
-export function parseWebsiteInterest(value: unknown, policy: WebsiteIntakePolicy, now: Date): WebsiteIntake {
+export function canonicalizeWebsiteInterest(value: unknown, now: Date): WebsiteIntake {
   const input = object(value);
   exact(input, ["phone", "contactName", "interest", "consent"]);
   const rawPhone = text(input.phone, 20);
@@ -50,7 +50,7 @@ export function parseWebsiteInterest(value: unknown, policy: WebsiteIntakePolicy
   const contactName = text(input.contactName, 100);
   const consent = object(input.consent);
   exact(consent, ["accepted", "version"]);
-  if (consent.accepted !== true || !policy.consentVersion || consent.version !== policy.consentVersion) invalid();
+  if (consent.accepted !== true) invalid();
   const version = text(consent.version, 80);
   if (!Number.isFinite(now.getTime())) invalid();
 
@@ -68,7 +68,7 @@ export function parseWebsiteInterest(value: unknown, policy: WebsiteIntakePolicy
     const activity = selection.activity;
     if (activity !== "acrylic" && activity !== "piano" && activity !== "advice") invalid();
     const favoriteRef = selection.favoriteRef == null ? null : text(selection.favoriteRef, 160);
-    if (favoriteRef !== null && (activity === "advice" || !policy.favoriteRefs[activity].has(favoriteRef))) invalid();
+    if (favoriteRef !== null && activity === "advice") invalid();
     interest = { program: "MYTIME", activity, favoriteRef };
   } else {
     invalid();
@@ -76,6 +76,19 @@ export function parseWebsiteInterest(value: unknown, policy: WebsiteIntakePolicy
 
   return { phone, contactName, interest, consent: { version, acceptedAt: now.toISOString() },
     sourceBrand: "PINO_HOUSE", sourceSurface: "PINO_HOUSE_WEB", intentKind: "PROGRAM_INTEREST" };
+}
+
+/** Current policy is required for a new write, never for an already committed exact replay. */
+export function assertWebsiteInterestPolicy(input: WebsiteIntake, policy: WebsiteIntakePolicy): void {
+  if (!policy.consentVersion || input.consent.version !== policy.consentVersion) invalid();
+  const selection = input.interest;
+  if (selection.program === "MYTIME" && selection.favoriteRef !== null && (selection.activity === "advice" || !policy.favoriteRefs[selection.activity].has(selection.favoriteRef))) invalid();
+}
+
+export function parseWebsiteInterest(value: unknown, policy: WebsiteIntakePolicy, now: Date): WebsiteIntake {
+  const input = canonicalizeWebsiteInterest(value, now);
+  assertWebsiteInterestPolicy(input, policy);
+  return input;
 }
 
 /** Persistence candidate, not a database writer. Only explicit validated fields cross this boundary. */
