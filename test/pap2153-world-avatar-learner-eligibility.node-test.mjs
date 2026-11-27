@@ -16,7 +16,12 @@ function installCanonicalIdentityView(db){
  db.exec(ddl(migration("0199_person_mobile.sql"),/ALTER TABLE persons ADD COLUMN mobile TEXT[\s\S]*?;/));
  const canonical=migration("0202_person_canonical_demographics.sql");
  db.exec(ddl(canonical,/ALTER TABLE persons ADD COLUMN full_name TEXT[\s\S]*?\n(?=-- Retire Student-owned demographics)/));
+ db.exec(ddl(canonical,/DROP TRIGGER IF EXISTS person_student_identity_cutover_insert_v0086;/));
  db.exec(ddl(canonical,/CREATE VIEW student_profile_identity_view AS[\s\S]*?;/));
+ const links=migration("0197_person_parent_user_link.sql");
+ for(const trigger of ["person_student_profile_link_exclusive_insert_guard","person_student_profile_explicit_link_exclusive_insert_guard"]){
+  db.exec(ddl(links,new RegExp("CREATE TRIGGER "+trigger+"[\\s\\S]*?END;")));
+ }
  db.prepare("UPDATE persons SET full_name='QA Learner' WHERE id=?").run(person);
 }
 test("PAP-2153 actual identity/Center migration constraints, learner-only eligibility and transfer revocation",async()=>{
@@ -38,6 +43,18 @@ test("PAP-2153 actual identity/Center migration constraints, learner-only eligib
   const resolve=(s,c)=>resolveAvatarWorldLearner(executor,s,c),denied=(s,c)=>assert.rejects(()=>resolve(s,c),e=>e.httpStatus===403);
   assert.deepEqual(await resolve(self,a),{selfId:self,centerId:a,studentProfileId:student,personId:person,selfVersion:1,affiliationVersion:1});
   await denied(self,b);await denied(staffSelf,a);await denied(id(99),a);
+  const [freshStudent,freshPerson,freshSelf,unlinkedPerson,unlinkedSelf]=[101,102,103,104,105].map(id);
+  db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at) VALUES(?,'ACTIVE',?,?)").run(freshStudent,now,now);
+  for(const p of [freshPerson,unlinkedPerson])db.prepare("INSERT INTO persons(id,created_at,updated_at) VALUES(?,?,?)").run(p,now,now);
+  db.prepare("INSERT INTO person_student_profile_explicit_links VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)").run(freshStudent,freshPerson,now);
+  for(const [s,p] of [[freshSelf,freshPerson],[unlinkedSelf,unlinkedPerson]])db.prepare("INSERT INTO pinoria_selfs(id,person_id,created_at,updated_at) VALUES(?,?,?,?)").run(s,p,now,now);
+  db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE','qa',?)").run(freshStudent,a,now);
+  assert.deepEqual(await resolve(freshSelf,a),{selfId:freshSelf,centerId:a,studentProfileId:freshStudent,personId:freshPerson,selfVersion:1,affiliationVersion:1});
+  await denied(freshSelf,b);await denied(unlinkedSelf,a);
+  assert.throws(()=>db.prepare("INSERT INTO person_student_profile_links VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").run(freshStudent,freshPerson,now),/PERSON_RELATIONSHIP_ALREADY_LINKED/);
+  db.prepare("UPDATE student_center_affiliations SET center_id=?,version=2 WHERE student_profile_id=?").run(b,freshStudent);
+  await denied(freshSelf,a);assert.equal((await resolve(freshSelf,b)).affiliationVersion,2);
+  db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").run(freshStudent);await denied(freshSelf,b);
   db.prepare("UPDATE student_profiles SET status='INACTIVE' WHERE id=?").run(student);await denied(self,a);
   db.prepare("UPDATE student_profiles SET status='ACTIVE' WHERE id=?").run(student);
   db.prepare("UPDATE centers SET status='inactive' WHERE id=?").run(a);await denied(self,a);
