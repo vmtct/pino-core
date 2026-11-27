@@ -35,6 +35,7 @@ function setup(image={byteSize:10,checksumSha256:sha}){
 
 import {HoEditorialQueueReader} from "../src/modules/piner-post/application/ho-editorial-queue-reader";
 import {HoEditorialDetailReader} from "../src/modules/piner-post/application/ho-editorial-detail-reader";
+import {HoEditorialHistoryReader} from "../src/modules/piner-post/application/ho-editorial-history-reader";
 import type {RequestContext} from "../src/app/request-context";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {parseCanonicalId} from "../src/platform/ids/canonical-id";
@@ -68,6 +69,9 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual((await readQueue("PENDING_APPROVAL"))?.rows.map(r=>r.postId),[x.post]);
   assert.deepEqual(await readQueue("PUBLISHED"),{rows:[],hasMore:false});
   assert.deepEqual(await readQueue("PENDING_APPROVAL",createCanonicalId()),{rows:[],hasMore:false});
+  const history=new HoEditorialHistoryReader(d1,{require:()=>admitted?Promise.resolve():Promise.reject(new Error("revoked"))});
+  const readHistory=(limit=10,offset=0,center=x.center)=>history.list(ctx,principal,"HO",center,x.post,limit,offset);
+  assert.deepEqual(await readHistory(),{rows:[],hasMore:false});
   const pending=await readDetail();
   assert.equal(pending?.status,"PENDING_APPROVAL");
   assert.equal(pending?.editorialVersion,v);
@@ -135,6 +139,18 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3,attachmentId:a},load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
   assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
   assert.deepEqual((await reader.read(x.post,load))?.media,[{attachmentId:a,position:1}]);
+  const decisions=await readHistory();
+  assert.deepEqual(decisions?.rows.map(r=>[r.action,r.decisionVersion,r.submittedVersion,r.actorId,r.returnReason]),[
+   ["REPUBLISH",v+3,v,x.actor,null],["HIDE",v+2,v,x.actor,null],["PUBLISH",v+1,v,x.actor,null]]);
+  assert.equal(decisions?.hasMore,false);
+  const first=await readHistory(2);
+  assert.deepEqual(first?.rows.map(r=>r.action),["REPUBLISH","HIDE"]);
+  assert.equal(first?.hasMore,true);
+  const second=await readHistory(2,2);
+  assert.deepEqual(second?.rows.map(r=>r.action),["PUBLISH"]);
+  assert.equal(second?.hasMore,false);
+  assert.deepEqual(await readHistory(10,0,createCanonicalId()),{rows:[],hasMore:false});
+  admitted=false;await assert.rejects(readHistory());admitted=true;
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
