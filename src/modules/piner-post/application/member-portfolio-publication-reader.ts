@@ -6,16 +6,27 @@ import {isCanonicalId} from "../../../platform/ids/canonical-id";
 import type {AfterschoolScopeCandidate} from "./member-portfolio-scope-candidate";
 import type {MyTimeSelfScopeCandidate} from "../../identity/application/mytime-post-self-scope-candidate";
 import {stablePortfolioPublicationCandidate,type PublicationFacts} from "./member-portfolio-publication-candidate";
+import {stablePublicationMediaPin} from "./member-portfolio-publication-media-candidate";
+import type {VerifiedPostImage} from "./post-image-integrity";
 type Scope=AfterschoolScopeCandidate|MyTimeSelfScopeCandidate;
+type MediaRequest=Parameters<typeof stablePublicationMediaPin>[0];
+type MediaSnapshot=Parameters<typeof stablePublicationMediaPin>[2];
+type PinnedStorage={readPinned(id:string,expected:VerifiedPostImage,pin:{etag:string;version:string}):Promise<ArrayBuffer>};
 type ScopeLoader=()=>Promise<Scope|null>;
 type Row={
  post_id:string;subject_person_id:string;student_id:string|null;center_id:string;program_key:string;
  submitted_version:number;editorial_version:number;caption:string;occurred_at:string;media_order_json:string;
  position:number;source_position:number;attachment_id:string;attachment_version:number;media_asset_id:string;
  source_attachment_id:string;source_attachment_version:number;source_asset_id:string;
+ attachment_state:string;bucket:string;object_key:string;mime_type:string;byte_size:number;checksum_sha256:string;
+ storage_etag:string;storage_version:string;provider:string;delivery_class:string;asset_status:string;
+ asset_bucket:string;asset_object_key:string;asset_mime_type:string;asset_byte_size:number;asset_checksum_sha256:string;
 };
 const SQL=`SELECT p.*,e.media_order_json,m.position,m.source_position,m.attachment_id,m.attachment_version,m.media_asset_id,
- s.attachment_id source_attachment_id,s.attachment_version source_attachment_version,s.media_asset_id source_asset_id
+ s.attachment_id source_attachment_id,s.attachment_version source_attachment_version,s.media_asset_id source_asset_id,
+ a.state attachment_state,a.bucket,a.object_key,a.mime_type,a.byte_size,a.checksum_sha256,a.storage_etag,a.storage_version,
+ z.provider,z.delivery_class,z.status asset_status,z.bucket asset_bucket,z.object_key asset_object_key,
+ z.mime_type asset_mime_type,z.byte_size asset_byte_size,z.checksum_sha256 asset_checksum_sha256
  FROM piner_post_current_publication p
  JOIN piner_post_editorial_events e ON e.post_id=p.post_id AND e.editorial_version=p.editorial_version AND e.submitted_version=p.submitted_version
  JOIN piner_post_publication_media m ON m.post_id=p.post_id AND m.editorial_version=p.editorial_version AND m.submitted_version=p.submitted_version
@@ -45,10 +56,37 @@ function snapshot(rows:Row[]):PublicationFacts|null{
 }
 export class MemberPortfolioPublicationReader{
  constructor(private readonly db:D1Database){}
+ private async loadRows(scope:Scope,postId:string):Promise<Row[]>{
+  if(!bindable(scope,postId))return [];
+  return (await this.db.prepare(SQL).bind(postId,scope.personId,scope.centerId,scope.programKey==="AFTERSCHOOL"?scope.studentId:null,scope.programKey).all<Row>()).results;
+ }
  private async load(scope:Scope,postId:string){
-  if(!bindable(scope,postId))return null;
-  const rows=(await this.db.prepare(SQL).bind(postId,scope.personId,scope.centerId,scope.programKey==="AFTERSCHOOL"?scope.studentId:null,scope.programKey).all<Row>()).results;
-  const result=snapshot(rows);return result?.postId===postId?result:null;
+  const result=snapshot(await this.loadRows(scope,postId));return result?.postId===postId?result:null;
+ }
+ private async mediaSnapshot(request:MediaRequest,loadFreshScope:ScopeLoader):Promise<MediaSnapshot|null>{
+  const scope=await loadFreshScope();if(!scope)return null;
+  const bound=Object.freeze({...scope}),rows=await this.loadRows(bound,request.postId),publication=snapshot(rows);
+  if(!publication)return null;
+  const selected=rows.filter(r=>r.attachment_id===request.attachmentId),r=selected[0];
+  if(selected.length!==1||!r)return null;
+  return {scope:bound,publication,pin:{postId:r.post_id,personId:r.subject_person_id,centerId:r.center_id,studentId:r.student_id,
+   programKey:r.program_key,editorialVersion:r.editorial_version,submittedVersion:r.submitted_version,position:r.position,sourcePosition:r.source_position,
+   attachmentId:r.attachment_id,attachmentVersion:r.attachment_version,assetId:r.media_asset_id,attachmentState:r.attachment_state,
+   bucket:r.bucket,objectKey:r.object_key,mimeType:r.mime_type,byteSize:r.byte_size,checksumSha256:r.checksum_sha256,
+   storageEtag:r.storage_etag,storageVersion:r.storage_version,provider:r.provider,deliveryClass:r.delivery_class,assetStatus:r.asset_status,
+   assetBucket:r.asset_bucket,assetObjectKey:r.asset_object_key,assetMimeType:r.asset_mime_type,assetByteSize:r.asset_byte_size,assetChecksumSha256:r.asset_checksum_sha256}};
+ }
+ /** Server-only, unmounted composition. Storage must be the existing pinned-byte verifier. */
+ async readMedia(request:MediaRequest,loadFreshScope:ScopeLoader,storage:PinnedStorage,expectedBucket:string){
+  const bound=Object.freeze({...request});
+  if(!isCanonicalId(bound.postId)||!isCanonicalId(bound.attachmentId)||!Number.isSafeInteger(bound.editorialVersion)||bound.editorialVersion<2)return null;
+  const before=await this.mediaSnapshot(bound,loadFreshScope);if(!before)return null;
+  const proof=stablePublicationMediaPin(bound,expectedBucket,before,before);if(!proof)return null;
+  const bytes=await storage.readPinned(proof.attachmentId,proof.expected,proof.pin);
+  if(bytes.byteLength!==proof.expected.byteSize)return null;
+  const after=await this.mediaSnapshot(bound,loadFreshScope);if(!after)return null;
+  const final=stablePublicationMediaPin(bound,expectedBucket,before,after);if(!final)return null;
+  return {bytes,mimeType:final.expected.mimeType};
  }
  async read(postId:string,loadFreshScope:ScopeLoader){
   if(!isCanonicalId(postId))return null;
