@@ -38,6 +38,11 @@ const VERIFIED_CONSUMERS: Readonly<Record<UiPlatform, readonly string[]>> = {
     "pinoria.self.loadout.manage",
     "pinoria.self.loadout.view",
     "pinoria.avatar.directory.view",
+    // PAP-2153: approved native BO Avatar World consumer; UI metadata only.
+    "pinoria.world.avatar.view",
+    "pinoria.world.avatar.grant",
+    "pinoria.world.avatar.configure",
+    "pinoria.world.avatar.set_live",
     "bo.shared_view.manage",
     "access.staff_password.reset",
     "access.audit.view",
