@@ -25,7 +25,7 @@ import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-se
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
-import {parseCanonicalId} from "../../platform/ids/canonical-id";
+import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
 import {dispatchTosMissionRead} from "./learning-mission-transport";
 import {dispatchTosStudentMissionAssignments} from "./student-mission-assignment-transport";
@@ -466,8 +466,9 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="GET"&&path==="pinoria/learners/recent"){const rawCenterId=requiredString(body.centerId);let centerId:ReturnType<typeof parseCanonicalId<"center">>;try{centerId=parseCanonicalId<"center">(rawCenterId);}catch{invalid("Invalid Center ID");}await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.recentLearners(centerId)},requestId:context.requestId};}
     if(method==="GET"&&path==="pinoria/learners/search"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.search(centerId,requiredString(body.query),optionalInteger(body.limit)??30)},requestId:context.requestId};}
     if(method==="POST"&&path==="pinoria/house/check-in"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:201,body:{data:await pinoria.checkIn(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,presetId:body.presetId==null?null:parseCanonicalId<"pinoria_character_preset">(requiredString(body.presetId)),checkedInAt:requiredString(body.checkedInAt),actorUserId:principal.userId})},requestId:context.requestId};}
-    if((method==="GET"&&path==="pinoria/house/pickup-options")||(method==="POST"&&path==="pinoria/house/check-out")){
+    if((method==="GET"&&path==="pinoria/house/pickup-options")||(method==="POST"&&["pinoria/house/check-out","pinoria/house/verified-check-out"].includes(path))){
       if(support||principal.externalProvider==="support"||!principal.staffMemberId||!proof?.active||proof.staffMemberId!==principal.staffMemberId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Handover requires an active verified Staff session",category:"forbidden",httpStatus:403});
+      if(!["centerId","studentProfileId","expectedVisitId"].every(k=>typeof body[k]==="string"&&isCanonicalId(body[k])))invalid("Invalid handover scope IDs");
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       await access.authorizeSurface(principal,"TOS",{centerId,targetStaffMemberId:principal.staffMemberId},proof);
       await access.authorize(principal,"student.arrival.manage",{centerId});
@@ -480,7 +481,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       }
       if(Object.keys(body).length!==7)invalid("Invalid handover checkout scope");
       const pickupProof=decodePickupProof(body.pickupProof);
-      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const evidence=await commandReplayEvidence({method,path:"pinoria/house/check-out",idempotencyKey:request.idempotencyKey,body});
       return{status:200,body:{data:await pinoria.checkOut(operatorContext,{...evidence,studentProfileId,centerId,expectedVisitId,expectedVersion:requiredInteger(body.expectedVersion),checkedOutAt:requiredString(body.checkedOutAt),actorUserId:principal.userId,reason:requiredString(body.reason),pickupProof})},requestId:context.requestId};
     }
     const toppiResult=await dispatchToppiAttendanceTransport(env,operatorContext,access,principal,request);

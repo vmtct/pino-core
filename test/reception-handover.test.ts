@@ -39,6 +39,15 @@ it("PAP-2431 current Parent/Guardian selection and atomic handover audit reject 
  expect((await visits.get(visit.id))?.checkedOutAt).toBeNull();
  const refreshed=(await handover.options(scope,out))[0]!;
  const finalProof={...refreshed,identityVerified:true as const};
+ // Simulate a relationship revision after the preflight, inside the actual Visit CAS batch.
+ const race=()=>visits.checkOutStudent(ctx,{studentProfileId,centerId,expectedVisitId:visit.id,expectedVersion:visit.version,checkedOutAt:out,checkedOutByUserId:actor,reason:"Synthetic concurrent relationship change",additionalStatements:({checkedOutAt,committedAt})=>[
+  db.prepare("UPDATE guardian_relationships SET version=version+1 WHERE id=?").bind(relationshipId),
+  handover.prepareAudit(ctx,scope,finalProof,actor,checkedOutAt,committedAt)
+ ]});
+ await expect(race()).rejects.toMatchObject({httpStatus:409});
+ expect((await visits.get(visit.id))?.checkedOutAt).toBeNull();
+ expect((await handover.options(scope,out))[0]?.relationshipVersion).toBe(finalProof.relationshipVersion);
+ expect(await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE action='PINORIA_HOUSE_GUARDIAN_HANDOVER' AND subject_id=?").bind(visit.id).first("n")).toBe(0);
  const receipt=await checkout(finalProof);
  expect(receipt.visit.checkedOutAt).toBe(out);
  expect(receipt.handover).toEqual({relationshipId,identityVerified:true});
