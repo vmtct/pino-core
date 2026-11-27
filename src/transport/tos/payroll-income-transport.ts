@@ -4,7 +4,7 @@ import {StaffIncomeService} from "../../modules/workforce/application/staff-inco
 import {listOwnDailyIncome} from "./payroll-daily-income";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
-import {parseCanonicalId} from "../../platform/ids/canonical-id";
+import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
 import type {DayOfLearningRequest} from "./day-of-learning-transport";
 
 export async function dispatchTosIncomeRequest(env:Env,access:AccessService,
@@ -18,15 +18,20 @@ export async function dispatchTosIncomeRequest(env:Env,access:AccessService,
  const query=body as Record<string,unknown>;
  if(path==="workforce/payroll/income/daily"){
   if(Object.keys(query).some(key=>!["centerId","startDate","endDate"].includes(key)))invalid();
-  const centerId=parseCanonicalId<"center">(required(query.centerId));
+  const centerId=parseCenterId(query.centerId);
   return {status:200,body:{data:await listOwnDailyIncome(env.DB,access,principal,centerId,required(query.startDate),required(query.endDate))}};
  }
  // No caller may choose another staff member, even with a forged identifier.
  if(Object.keys(query).some(key=>!["centerId","limit","offset"].includes(key)))invalid();
- const centerId=parseCanonicalId<"center">(required(query.centerId));
+ const centerId=parseCenterId(query.centerId);
  const result=await new StaffIncomeService(env.DB,access).list(principal,centerId,
   integer(query.limit,20),integer(query.offset,0));
  return {status:200,body:{data:result}};
+}
+function parseCenterId(value:unknown){
+ const id=required(value);
+ if(!isCanonicalId(id))invalid();
+ return parseCanonicalId<"center">(id);
 }
 function required(value:unknown):string{
  if(typeof value!=="string"||!value.trim())invalid();
