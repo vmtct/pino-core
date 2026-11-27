@@ -65,7 +65,15 @@ export async function listOwnDailyIncome(db:D1Database,access:Guard,principal:Ac
   " LEFT JOIN payroll_staff_payment_events p ON p.settlement_id=s.id"+
   " WHERE s.center_id=? AND s.staff_member_id=? AND s.period_end_date>=? AND s.period_start_date<=?")
   .bind(...scope).all<FrozenRow>()).results.map(decode);
- const frozen=await loadFrozen();
+ // Only a proven cancellation releases an archived range under MIG-0182.
+ // Historical archived periods without a Staff settlement cannot become live estimates.
+ const loadArchived=async()=> (await db.prepare(
+  "SELECT p.start_date,p.end_date FROM payroll_periods p WHERE p.center_id=?"+
+  " AND p.status='ARCHIVED' AND p.end_date>=? AND p.start_date<=?"+
+  " AND NOT EXISTS (SELECT 1 FROM payroll_period_cancellations c WHERE c.period_id=p.id"+
+  " AND c.center_id=p.center_id AND p.version=c.previous_version+1)")
+  .bind(centerId,startDate,endDate).all<{start_date:string;end_date:string}>()).results;
+ const [frozen,archived]=await Promise.all([loadFrozen(),loadArchived()]);
  const workDates=new Set(dates.results.map(d=>d.work_date));
  for(const source of frozen)for(const day of source.days??[])
   if(day?.workDate>=startDate&&day.workDate<=endDate&&isCalendarDate(day.workDate))workDates.add(day.workDate);
@@ -81,6 +89,9 @@ export async function listOwnDailyIncome(db:D1Database,access:Guard,principal:Ac
  for(const workDate of [...workDates].sort().reverse()){
   const matched=frozen.filter(s=>s.row.period_start_date<=workDate&&s.row.period_end_date>=workDate);
   if(matched.length){result.push(matched.length===1?frozenDay(workDate,matched[0]!):unavailable(workDate,"AMBIGUOUS_SETTLEMENT"));continue;}
+  if(archived.some(p=>p.start_date<=workDate&&p.end_date>=workDate)){
+   result.push(unavailable(workDate,"ARCHIVED_UNAVAILABLE"));continue;
+  }
   const item=await daily.getForOwnIncome(principal,centerId,workDate);
   const standardMinor=item.effective.status==="READY"?amount(item.effective.amountMinor):null;
   const extraTimeMinor=sum(decisions.results.filter(d=>d.work_date===workDate).map(d=>d.amount_minor));
@@ -91,13 +102,16 @@ export async function listOwnDailyIncome(db:D1Database,access:Guard,principal:Ac
    amountMinor:standardMinor===null||extraTimeMinor===null||extraTimePending?null:sum([standardMinor,extraTimeMinor])});
  }
  // Re-read immutable settlements after live calculations so a newly finalized day is never returned as a live estimate.
- const finalFrozen=await loadFrozen();
+ const [finalFrozen,finalArchived]=await Promise.all([loadFrozen(),loadArchived()]);
  for(const source of finalFrozen)for(const day of source.days??[])
   if(day?.workDate>=startDate&&day.workDate<=endDate&&isCalendarDate(day.workDate)&&!workDates.has(day.workDate)){
    workDates.add(day.workDate);result.push(unavailable(day.workDate,"SNAPSHOT_UNAVAILABLE"));
   }
  return {data:result.map(row=>{
   const matched=finalFrozen.filter(s=>s.row.period_start_date<=row.workDate&&s.row.period_end_date>=row.workDate);
-  return matched.length===1?frozenDay(row.workDate,matched[0]!):matched.length?unavailable(row.workDate,"AMBIGUOUS_SETTLEMENT"):row;
+  return matched.length===1?frozenDay(row.workDate,matched[0]!):
+   matched.length?unavailable(row.workDate,"AMBIGUOUS_SETTLEMENT"):
+   finalArchived.some(p=>p.start_date<=row.workDate&&p.end_date>=row.workDate)?
+    unavailable(row.workDate,"ARCHIVED_UNAVAILABLE"):row;
  }).sort((a,b)=>b.workDate.localeCompare(a.workDate))};
 }

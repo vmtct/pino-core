@@ -319,6 +319,13 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   const result=await call(own,"GET",{centerId:center});
   expect((result.body as {data:{data:{status:string;amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({status:"ARCHIVED_UNAVAILABLE",amountMinor:null,estimateAvailable:false});
+  const daily=await executeTosLearningAsPrincipal(env,{method:"GET",path:"workforce/payroll/income/daily",
+   body:{centerId:center,startDate:"2026-10-20",endDate:"2026-10-21"}},other);
+  expect(daily.status).toBe(200);
+  expect(daily.body).toMatchObject({data:{data:[
+   {workDate:"2026-10-21",status:"UNAVAILABLE",calculationStatus:"ARCHIVED_UNAVAILABLE",amountMinor:null,standardMinor:null,extraTimeMinor:null,paidMinutes:null},
+   {workDate:"2026-10-20",status:"UNAVAILABLE",calculationStatus:"ARCHIVED_UNAVAILABLE",amountMinor:null,standardMinor:null,extraTimeMinor:null,paidMinutes:null},
+  ]}});
  });
  it("rejects pagination abuse and foreign center",async()=>{
   expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
@@ -358,6 +365,16 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((await read()).body).toMatchObject({data:{data:[
    {workDate:day,status:"DRAFT",calculationStatus:"READY",standardMinor:75000,paidMinutes:180,amountMinor:75000},
   ]}});
+  const canceled=createCanonicalId<"payroll_period">();
+  await db.prepare("INSERT INTO payroll_periods(id,center_id,name,start_date,end_date,status,version,created_idempotency_key,created_input_json,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,'ACTIVE',1,?,?,?,?)")
+   .bind(canceled,center,"Canceled November",day,day,"pap2429-test-canceled",
+    JSON.stringify({name:"Canceled November",startDate:day,endDate:day}),founder.userId,now).run();
+  await db.prepare("INSERT INTO payroll_period_cancellations(period_id,center_id,previous_version,idempotency_key,canceled_by_user_id,canceled_at) VALUES(?,?,?,?,?,?)")
+   .bind(canceled,center,1,"pap2429-test-cancel-receipt",founder.userId,now).run();
+  expect((await read()).body).toMatchObject({data:{data:[
+   {workDate:day,status:"DRAFT",calculationStatus:"READY",amountMinor:75000},
+  ]}});
   const november=createCanonicalId<"payroll_period">();
   await db.prepare("INSERT INTO payroll_periods(id,center_id,name,start_date,end_date,status,version,created_idempotency_key,created_input_json,created_by_user_id,created_at)"+
    " VALUES(?,?,?,?,?,'ACTIVE',1,?,?,?,?)")
@@ -376,6 +393,8 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    " VALUES(?,?,?,50000,'VND',NULL,1,?,?,?,?,?)")
    .bind(createCanonicalId<"staff_compensation">(),otherId,day,
     createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+  expect((await read()).body).toEqual(frozen);
+  await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?").bind(november,center).run();
   expect((await read()).body).toEqual(frozen);
  });
 });
