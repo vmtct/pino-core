@@ -1,9 +1,8 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AcquisitionLeadService } from "../src/modules/acquisition/application/acquisition-lead-service";
 import type { WebsiteIntakePolicy } from "../src/modules/acquisition/domain/website-interest";
-import draft from "../ops/pap2424-website-interest-schema.draft.sql?raw";
 
 const db = env.DB;
 const at = new Date("2026-11-27T06:00:00.000Z");
@@ -16,7 +15,6 @@ const hex = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.d
 const evidence = async (body: unknown, key: string = crypto.randomUUID()) => ({ idempotencyKeyHash: await hex(key), requestFingerprint: await hex(JSON.stringify(body)) });
 const submit = async (body: unknown, key?: string) => service.submitWebsiteInterest(ctx, body, policy, await evidence(body, key));
 const count = async (lead: string) => (await db.prepare("SELECT count(*) n FROM acquisition_intents WHERE lead_id=?").bind(lead).first<{n: number}>())?.n;
-beforeAll(async () => { await db.prepare(draft.replace(/^--[^\n]*\n/, "").trim()).run(); });
 
 describe("PAP-2424 unmounted canonical website writer", () => {
   it("deduplicates across programs, preserves operator name and records each metadata and receipt", async () => {

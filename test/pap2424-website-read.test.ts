@@ -3,12 +3,10 @@ import { env } from "cloudflare:test";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { LeadHouseholdReadService, leadAggregateScopeSql } from "../src/modules/acquisition/application/lead-household-read-service";
 import { decodeWebsiteInterest, websiteInterestPredicate, type WebsiteProgramFilter, type WebsitePathFilter } from "../src/modules/acquisition/application/website-interest-read";
-import draft from "../ops/pap2424-website-interest-schema.draft.sql?raw";
 
 describe("PAP-2424 unmounted website filter", () => {
   it("matches typed intent choices within aggregate scope, not member inference", async () => {
     const db = env.DB;
-    await db.prepare(draft.replace(/^--[^\n]*\n/, "").trim()).run();
     const at="2026-11-27T06:00:00.000Z";
     const center=createCanonicalId<"center">();
     const examples=[

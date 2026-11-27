@@ -16,7 +16,7 @@ function setup() {
   }
   db.prepare("INSERT INTO acquisition_leads(id,contact_type,normalized_contact_value,status,created_at,updated_at) VALUES(?,'PHONE','0901234567','ACTIVE',?,?)").run(id(1),at,at);
   db.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,status,created_at,updated_at) VALUES(?,?,'PINO_HOUSE','PINO_HOUSE_WEB','OPEN_STUDIO','SUBMITTED',?,?)").run(id(2),id(1),at,at);
-  db.exec(readFileSync(new URL('./pap2424-website-interest-schema.draft.sql', import.meta.url),'utf8'));
+  db.exec(readFileSync(new URL('../migrations/0213_acquisition_website_interest.sql', import.meta.url),'utf8'));
   return db;
 }
 function insert(db,n,metadata,brand='PINO_HOUSE',surface='PINO_HOUSE_WEB',kind='PROGRAM_INTEREST',age=null,provenance='{}') {
@@ -49,6 +49,9 @@ test('PAP2424 normal lifecycle preserves metadata and rejected batch rolls back'
   const db=setup(); insert(db,3,json(after));
   db.prepare("UPDATE acquisition_intents SET status='CONTACTED',contacted_at=?,version=2 WHERE id=?").run(at,id(3));
   assert.equal(db.prepare('SELECT website_interest_json FROM acquisition_intents WHERE id=?').get(id(3)).website_interest_json,json(after));
+  assert.throws(()=>db.prepare('UPDATE acquisition_intents SET website_interest_json=? WHERE id=?').run(json(mytime),id(3)),/immutable/i);
+  assert.throws(()=>db.prepare('UPDATE acquisition_intents SET website_interest_json=NULL WHERE id=?').run(id(3)),/immutable/i);
+  assert.throws(()=>db.prepare('UPDATE acquisition_intents SET website_interest_json=? WHERE id=?').run(json(after),id(2)),/immutable/i);
   db.exec('BEGIN');
   insert(db,4,json(mytime));
   assert.throws(()=>insert(db,5,'{}'),/constraint/i);
