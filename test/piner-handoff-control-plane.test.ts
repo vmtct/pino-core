@@ -36,15 +36,21 @@ describe("Piner Toppi handoff control plane", () => {
 
   it("redeems once into a normal Parent member session and preserves the exact selected Student", async () => {
     const f = await fixture("redeem");
-    const issued = await f.handoff.issueToppiParentHandoff(context(), { parentUserId: f.parent.id, studentProfileId: f.student.id, effectiveAt: at });
+    // This case calls the real HTTP boundary, which validates against its current clock.
+    // Anchor its synthetic session to the current test run, not an expiring calendar date.
+    const now = Date.now();
+    const issuedAt = new Date(now - 120_000).toISOString();
+    const redeemedAt = new Date(now - 60_000).toISOString();
+    const issued = await f.handoff.issueToppiParentHandoff(context(), { parentUserId: f.parent.id, studentProfileId: f.student.id, effectiveAt: issuedAt });
     const handoffToken = issued.href.split("/").at(-1)!;
-    const redeemed = await f.handoff.redeemPinerHandoff(context(), handoffToken, "2026-08-29T12:01:00.000Z");
+    const redeemed = await f.handoff.redeemPinerHandoff(context(), handoffToken, redeemedAt);
     expect(redeemed.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(redeemed.selectedStudentId).toBe(f.student.id);
     expect(redeemed.parentUserId).toBe(f.parent.id);
 
     const auth = new ParentAuthService(db, new LocalParentOtpDeliveryAdapter("development"));
-    const principal = await auth.validateParentSession(redeemed.token, "2026-08-29T12:02:00.000Z");
+    const principal = await auth.validateParentSession(redeemed.token, new Date(now).toISOString());
+    await expect(auth.validateParentSession(redeemed.token, redeemed.expiresAt)).rejects.toMatchObject({httpStatus:401});
     const summary = await auth.getParentSessionSummary(principal);
     expect(summary.selectedStudentId).toBe(f.student.id);
     const sessionResponse = await executeParentMemberHttpRequest(env, new Request("https://member-core.internal/v1/member/session", { headers: { authorization: `Bearer ${redeemed.token}` } }));
@@ -54,7 +60,7 @@ describe("Piner Toppi handoff control plane", () => {
       .bind(principal.sessionId).first<{ auth_method: string; source_piner_handoff_id: string; token_hash: string }>();
     expect(session).toMatchObject({ auth_method: "HANDOFF" });
     expect(session?.token_hash).not.toBe(redeemed.token);
-    await expect(f.handoff.redeemPinerHandoff(context(), handoffToken, "2026-08-29T12:02:01.000Z"))
+    await expect(f.handoff.redeemPinerHandoff(context(), handoffToken, new Date(now+1000).toISOString()))
       .rejects.toMatchObject({ code: "PINER_HANDOFF_REPLAYED" });
     expect(Number((await db.prepare("SELECT count(*) count FROM parent_auth_sessions WHERE source_piner_handoff_id=?").bind(session!.source_piner_handoff_id).first<{ count: number }>())?.count)).toBe(1);
 
