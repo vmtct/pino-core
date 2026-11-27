@@ -46,9 +46,21 @@ describe("PINO House rollout",()=>{
     const snapshot=await house.snapshot(centerId);expect(snapshot.learners).toHaveLength(1);expect(snapshot.learners[0]?.character).toBeNull();
     const presence=new PinoriaPresenceService(db),beforeOut=await presence.events(centerId,0);
     expect(beforeOut.events.filter(event=>event.kind==="PRESENCE_EVENT").map(event=>event.type)).toEqual(["ARRIVAL"]);
-    await house.checkOut(context,{studentProfileId:studentId,centerId,expectedVersion:arrived.visit.version,checkedOutAt:"2026-08-26T02:00:00.000Z",actorUserId:userId,reason:"Learner collected",idempotencyKeyHash:"e".repeat(64),requestFingerprint:"f".repeat(64)});
+    await house.checkOut(context,{studentProfileId:studentId,centerId,expectedVisitId:arrived.visit.id,expectedVersion:arrived.visit.version,checkedOutAt:"2026-08-26T02:00:00.000Z",actorUserId:userId,reason:"Learner collected",idempotencyKeyHash:"e".repeat(64),requestFingerprint:"f".repeat(64)});
     expect((await house.snapshot(centerId)).learners).toHaveLength(0);
     expect((await presence.events(centerId,0)).events.filter(event=>event.kind==="PRESENCE_EVENT").map(event=>event.type)).toEqual(["ARRIVAL","DEPARTURE"]);
+    const returned=await house.checkIn(context,{...input,checkedInAt:"2026-08-26T03:00:00.000Z",idempotencyKeyHash:"1".repeat(64),requestFingerprint:"2".repeat(64)});
+    expect(returned.visit.id).not.toBe(arrived.visit.id);
+    expect(returned.visit.version).toBe(arrived.visit.version);
+    const stale={studentProfileId:studentId,centerId,expectedVisitId:arrived.visit.id,expectedVersion:arrived.visit.version,checkedOutAt:"2026-08-26T04:00:00.000Z",actorUserId:userId,reason:"Stale visit",idempotencyKeyHash:"3".repeat(64),requestFingerprint:"4".repeat(64)};
+    await expect(house.checkOut(context,stale)).rejects.toMatchObject({httpStatus:409});
+    expect((await house.snapshot(centerId)).learners[0]?.visit.id).toBe(returned.visit.id);
+    expect((await presence.events(centerId,0)).events.filter(event=>event.kind==="PRESENCE_EVENT").map(event=>event.type)).toEqual(["ARRIVAL","DEPARTURE","ARRIVAL"]);
+    const current={...stale,expectedVisitId:returned.visit.id,reason:"Learner collected after return",idempotencyKeyHash:"5".repeat(64),requestFingerprint:"6".repeat(64)};
+    expect((await house.checkOut(context,current)).visit.id).toBe(returned.visit.id);
+    expect((await house.checkOut(context,current)).visit.id).toBe(returned.visit.id);
+    expect((await house.snapshot(centerId)).learners).toHaveLength(0);
+    expect((await presence.events(centerId,0)).events.filter(event=>event.kind==="PRESENCE_EVENT").map(event=>event.type)).toEqual(["ARRIVAL","DEPARTURE","ARRIVAL","DEPARTURE"]);
   });
 
   it("reconciles a 45-character House snapshot without truncation",async()=>{

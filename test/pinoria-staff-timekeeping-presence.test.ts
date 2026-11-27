@@ -205,7 +205,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     expect(afterStaff.events[0]).toMatchObject({ kind: "RECONCILE_REQUIRED", sourceType: "TIMEKEEPING_SESSION", sourceId: staffSession.id });
 
     now = new Date("2026-09-07T01:20:00.000Z");
-    await house.checkOut(context(), { studentProfileId: learnerId, centerId, expectedVersion: learner.visit.version, checkedOutAt: now.toISOString(), actorUserId: userId, reason: "Switch to Staff source", ...replay("3", "4") });
+    await house.checkOut(context(), { studentProfileId: learnerId, centerId, expectedVisitId: learner.visit.id, expectedVersion: learner.visit.version, checkedOutAt: now.toISOString(), actorUserId: userId, reason: "Switch to Staff source", ...replay("3", "4") });
     const retained = await projection.snapshot(centerId);
     expect(retained.actors.find((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)?.sources).toHaveLength(1);
     expect(retained.actors.find((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)?.sources[0]?.sourceType).toBe("TIMEKEEPING_SESSION");
