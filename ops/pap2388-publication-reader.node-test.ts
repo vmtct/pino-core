@@ -2,6 +2,9 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
+import {createHash,randomBytes} from "node:crypto";
+import {ParentAuthService} from "../src/modules/identity/application/parent-auth-service";
+import {createPrivatePortfolioReadComposition} from "../src/transport/member/private-portfolio-read-composition";
 import {readFileSync,readdirSync} from "node:fs";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {verifyPostImage} from "../src/modules/piner-post/application/post-image-integrity";
@@ -43,6 +46,43 @@ import type {RequestContext} from "../src/app/request-context";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {parseCanonicalId} from "../src/platform/ids/canonical-id";
 import {MemberPortfolioPublicationReader} from "../src/modules/piner-post/application/member-portfolio-publication-reader";
+
+// Isolated test data only: no provider or live session issuance. Keep actual lineage constraints.
+function syntheticSession(db:DatabaseSync,person:string,student:string){
+ const parent=createCanonicalId(),handoff=createCanonicalId(),session=createCanonicalId();
+ const token=randomBytes(32).toString("base64url"),hash=(v:string)=>createHash("sha256").update(v).digest("hex");
+ const issued="2026-11-25T03:59:00.000Z",until="2026-11-25T05:00:00.000Z";
+ db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").run(parent,issued,issued);
+ db.prepare("INSERT INTO person_parent_user_links(parent_user_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)").run(parent,person,issued);
+ db.prepare("INSERT INTO piner_handoffs(id,parent_user_id,student_profile_id,token_hash,issued_at,expires_at,redeemed_at,created_at,version) VALUES(?,?,?,?,?,?,?,?,1)").run(handoff,parent,student,hash(randomBytes(32).toString("base64url")),issued,until,issued,issued);
+ db.prepare("INSERT INTO parent_auth_sessions(id,parent_user_id,auth_method,source_piner_handoff_id,token_hash,issued_at,expires_at,created_at,version) VALUES(?,?,'HANDOFF',?,?,?,?,?,1)").run(session,parent,handoff,hash(token),issued,until,issued);
+ return {request:()=>new Request("https://private.invalid",{headers:{authorization:"Bearer "+token}}),revoke:()=>db.prepare("UPDATE parent_auth_sessions SET revoked_at=?,revocation_reason='QA revoke',version=version+1 WHERE id=?").run(at,session)};
+}
+async function assertAuthenticatedComposition(db:DatabaseSync,d1:D1Database,reader:MemberPortfolioPublicationReader,storage:R2PostAttachmentStorage,x:{person:string;student:string;post:string},program:"AFTERSCHOOL"|"MYTIME",editorialVersion:number,attachmentId:string){
+ const fixture=syntheticSession(db,x.person,x.student);
+ const auth=new ParentAuthService(d1,{deliver:()=>Promise.reject(new Error("Test read must not deliver OTP"))},()=>new Date(at));
+ const read=createPrivatePortfolioReadComposition(d1,auth,reader,storage,"private-bucket",()=>new Date(at));
+ const target=program==="AFTERSCHOOL"?{programKey:program,studentId:x.student}:{programKey:program};
+ const list={kind:"list",limit:10,cursor:null},detail={kind:"detail",postId:x.post},media={kind:"media",postId:x.post,editorialVersion,attachmentId};
+ const page=await read(fixture.request(),target,list);
+ assert.equal(page.status,200);
+ assert.equal(page.headers.get("cache-control"),"no-store");
+ const projection=await reader.read(x.post,()=>Promise.resolve(program==="AFTERSCHOOL"?{programKey:program,studentId:x.student,personId:x.person}:{programKey:program,personId:x.person}));
+ assert.ok(projection);
+ assert.deepEqual(await page.json(),{data:{items:[projection],nextCursor:null}});
+ const result=await read(fixture.request(),target,detail);
+ assert.equal(result.status,200);assert.deepEqual(await result.json(),{data:projection});
+ const image=await read(fixture.request(),target,media);
+ assert.equal(image.status,200);assert.equal(image.headers.get("content-type"),"image/png");
+ assert.equal(image.headers.get("x-content-type-options"),"nosniff");
+ assert.deepEqual(await image.arrayBuffer(),png);
+ assert.equal((await read(fixture.request(),{programKey:"AFTERSCHOOL",studentId:createCanonicalId()},detail)).status,404);
+ const otherProgram=program==="AFTERSCHOOL"?{programKey:"MYTIME"}:{programKey:"AFTERSCHOOL",studentId:x.student};
+ assert.equal((await read(fixture.request(),otherProgram,detail)).status,404);
+ assert.equal((await read(new Request("https://private.invalid",{headers:{authorization:"Bearer "+randomBytes(32).toString("base64url")}}),target,list)).status,401);
+ fixture.revoke();
+ for(const op of [list,detail,media])assert.equal((await read(fixture.request(),target,op)).status,401);
+}
 
 void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Republish and revocation",async()=>{
  const expected=await verifyPostImage(png,"image/png"),x=setup(expected),db=x.db;
@@ -166,6 +206,7 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
   assert.deepEqual((await reader.read(x.post,load))?.media,[{attachmentId:a,position:1}]);
   assert.deepEqual(await reader.listAfterschool(load),{items:[await reader.read(x.post,load)],nextCursor:null});
+  await assertAuthenticatedComposition(db,d1,reader,storage,x,"AFTERSCHOOL",v+3,a);
   const decisions=await readHistory();
   assert.deepEqual(decisions?.rows.map(r=>[r.action,r.decisionVersion,r.submittedVersion,r.actorId,r.returnReason]),[
    ["REPUBLISH",v+3,v,x.actor,null],["HIDE",v+2,v,x.actor,null],["PUBLISH",v+1,v,x.actor,null],["RETURN",firstSubmission+1,firstSubmission,x.actor,reason]]);
@@ -237,6 +278,7 @@ void test("PAP-2391 actual SQL: MyTime Person reader list detail protected media
   assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
   assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
   assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
+  await assertAuthenticatedComposition(db,d1,reader,storage,x,"MYTIME",v+3,a);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
