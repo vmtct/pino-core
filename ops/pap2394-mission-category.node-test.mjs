@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { MISSION_CATEGORIES, isMissionCategory, decideMissionCategory } from '../src/modules/learning-mission/domain/mission-category.ts';
 
 const base = readFileSync(new URL('../migrations/0117_learning_mission_catalog_greenfield.sql', import.meta.url), 'utf8');
-const migration = readFileSync(new URL('./pap2394-mission-category.rehearsal.sql', import.meta.url), 'utf8');
+const migration = readFileSync(new URL('../migrations/0212_learning_mission_category_metadata.sql', import.meta.url), 'utf8');
 function setup() {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys=ON');

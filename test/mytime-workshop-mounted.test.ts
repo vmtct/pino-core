@@ -1,4 +1,3 @@
-import {applyMissionCategoryRehearsal} from "./helpers/pap2394-mission-category-rehearsal";
 // PAP-2163 / PAP-2171: actual mounted HO and BO transports on local migrated D1 only.
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
@@ -16,7 +15,7 @@ let founder:AccessPrincipal,a:ReturnType<typeof createCanonicalId<"center">>,b:t
 const ho=(req:FounderRequest)=>executeFounderRequest(env,req,{actorType:"founder",subject:founder.userId});
 const bo=(method:string,path:string,body?:unknown)=>executeBoAccessAsPrincipal(env,{method,path,...(body===undefined?{}:{body})},manager);
 async function center(){const id=createCanonicalId<"center">();await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,id,"Workshop Center "+id.slice(-5),at,at).run();return id;}
-beforeAll(async()=>{await applyMissionCategoryRehearsal(db);
+beforeAll(async()=>{
  const boot=await ensureFounderBootstrap(db,ctx(),"qa-mounted-workshop@pino.invalid");await ensurePermissionRegistry(db,ctx());
  founder={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:boot.founderUserId,email:boot.normalizedEmail};
  a=await center();b=await center();mission=createCanonicalId();staff=createCanonicalId();

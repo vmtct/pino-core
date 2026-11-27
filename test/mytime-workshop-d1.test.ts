@@ -1,4 +1,3 @@
-import {applyMissionCategoryRehearsal} from "./helpers/pap2394-mission-category-rehearsal";
 // PAP-2169: actual local migrated Workers D1; access/reference ports deliberately not mounted.
 import {env} from "cloudflare:test";
 import {beforeAll,describe,it,expect} from "vitest";
@@ -18,7 +17,7 @@ async function center(){const id=createCanonicalId<"center">();await db.prepare(
 async function mission(){const id=createCanonicalId<"learning_mission">();await db.prepare("INSERT INTO learning_missions(id,code,name,level,status,reconciliation_status,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES(?,?,?,1,'ACTIVE','READY',?,?,?,?)").bind(id,id,"QA Mission",at,at,founder.actorId,founder.actorId).run();return id;}
 async function staff(){const id=createCanonicalId<"staff_member">();await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(id,"Same Name",at,at).run();return id;}
 async function counts(id:string){const row=await db.prepare(`SELECT (SELECT count(*) FROM audit_events WHERE subject_type='mytime_workshop' AND subject_id=?) audits,(SELECT count(*) FROM mytime_workshop_receipts WHERE event_id=?) receipts`).bind(id,id).first<{audits:number;receipts:number}>();return row;}
-beforeAll(async()=>{await applyMissionCategoryRehearsal(db);const boot=await ensureFounderBootstrap(db,createRequestContext("development"),"mytime-workshop-test@pino.invalid");founder={surface:"HO",actorId:boot.founderUserId,context:createFounderRequestContext("development",{actorType:"founder",subject:boot.founderUserId})};centerA=await center();centerB=await center();missionA=await mission();missionB=await mission();staffA=await staff();staffB=await staff();});
+beforeAll(async()=>{const boot=await ensureFounderBootstrap(db,createRequestContext("development"),"mytime-workshop-test@pino.invalid");founder={surface:"HO",actorId:boot.founderUserId,context:createFounderRequestContext("development",{actorType:"founder",subject:boot.founderUserId})};centerA=await center();centerB=await center();missionA=await mission();missionB=await mission();staffA=await staff();staffB=await staff();});
 describe("PAP-2169 real migrated D1 Workshop adapter",()=>{
  it("create/replay/patch/cancel, canonical links and audit count",async()=>{
   const k=key(),first=await service.create(founder,{idempotencyKey:k,fields:data()}),id=first.event.id;

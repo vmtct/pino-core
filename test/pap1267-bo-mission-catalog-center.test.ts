@@ -1,6 +1,5 @@
 import {describe,it,expect} from 'vitest';
 import {env as workerEnv} from 'cloudflare:test';
-import {applyMissionCategoryRehearsal} from './helpers/pap2394-mission-category-rehearsal';
 import {ensureFounderBootstrap} from '../src/modules/access-control/application/bootstrap';
 import {createRequestContext} from '../src/app/request-context';
 import {createCanonicalId} from '../src/platform/ids/canonical-id';
@@ -73,7 +72,7 @@ describe('PAP-1267 / Epic PAP-1188 BO Mission lookup least privilege',()=>{
  });
 
  it('PAP-2394 filters Center assignment and legacy TOS catalog reads before pagination without expanding authority',async()=>{
-  await applyMissionCategoryRehearsal(workerEnv.DB);
+
   const boot=await ensureFounderBootstrap(workerEnv.DB,createRequestContext('development'),'qa-mission-reader@pino.invalid');
   const at='2026-11-26T00:00:00.000Z',ids:string[]=[];
   for(const [i,category] of ['Staff Training',null,'MyTime','PINO Afterschool'].entries()){

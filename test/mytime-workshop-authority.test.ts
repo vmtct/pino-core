@@ -1,4 +1,3 @@
-import {applyMissionCategoryRehearsal} from "./helpers/pap2394-mission-category-rehearsal";
 // PAP-2171 / PAP-2163: isolated real D1 canonical access and global Staff lookup.
 import {env} from "cloudflare:test";
 import {beforeAll,describe,it,expect} from "vitest";
@@ -21,7 +20,7 @@ async function manager(keys:string[],scope:typeof a|null){
  const caller:WorkshopCaller={surface:"BO",actorId:userId,context:{...ctx(),actor:{actorType:"user",actorId:userId,subject:"qa"}}};
  return {principal,caller,adapter:new WorkshopAccessAdapter(access,principal)};
 }
-beforeAll(async()=>{await applyMissionCategoryRehearsal(db);
+beforeAll(async()=>{
  const boot=await ensureFounderBootstrap(db,ctx(),"qa-workshop-authority@pino.invalid");await ensurePermissionRegistry(db,ctx());
  ho={surface:"HO",actorId:boot.founderUserId,context:createFounderRequestContext("development",{actorType:"founder",subject:boot.founderUserId})};
  founder=await workshopFounderPrincipal(db,ho);a=await center();b=await center();staff=createCanonicalId<"staff_member">();

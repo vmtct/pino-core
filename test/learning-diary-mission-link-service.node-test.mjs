@@ -21,7 +21,7 @@ function setup(){
  for(const file of ['0117_learning_mission_catalog_greenfield.sql',
   '0149_student_mission_assignments.sql','0152_learning_path_diaries_v18b.sql',
   '0159_learning_path_diary_mission_links.sql'])sqlite.exec(migration(file));
- sqlite.exec(readFileSync(new URL('../ops/pap2394-mission-category.rehearsal.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../migrations/0212_learning_mission_category_metadata.sql',import.meta.url),'utf8'));
  sqlite.exec('CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),schema_version INTEGER)');
  for(const id of [c1,c2])sqlite.prepare('INSERT INTO centers(id) VALUES(?)').run(id);
  for(const id of [s1,s2])sqlite.prepare('INSERT INTO student_profiles(id) VALUES(?)').run(id);

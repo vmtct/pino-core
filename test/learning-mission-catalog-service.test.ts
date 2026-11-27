@@ -12,7 +12,7 @@ import {evaluateFeatureAuthorization} from '../src/modules/access-control/domain
 function setup(){
  const s=new DatabaseSync(':memory:');
  s.exec(readFileSync(new URL('../migrations/0117_learning_mission_catalog_greenfield.sql',import.meta.url),'utf8'));
- s.exec(readFileSync(new URL('../ops/pap2394-mission-category.rehearsal.sql',import.meta.url),'utf8'));
+ s.exec(readFileSync(new URL('../migrations/0212_learning_mission_category_metadata.sql',import.meta.url),'utf8'));
  s.exec('CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER); CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));');
  class Stmt{
   constructor(readonly sql:string,readonly args:unknown[]=[]){}

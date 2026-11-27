@@ -1,4 +1,3 @@
-import {applyMissionCategoryRehearsal} from "./helpers/pap2394-mission-category-rehearsal";
 import "./helpers/enable-legacy-person-actor-fixture-views";
 import {env} from "cloudflare:test";
 import {beforeAll,describe,it,expect} from "vitest";
@@ -102,7 +101,7 @@ function caller(actorId:string,surface:"BO"|"HO"="BO"):ParticipationCaller{
     :{surface,actorId,context:{...context,actor:{actorType:"founder",subject:actorId}}};
 }
 
-beforeAll(async()=>{await applyMissionCategoryRehearsal(db);
+beforeAll(async()=>{
   const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"pap2240-participation@pino.invalid");
   founderUserId=bootstrap.founderUserId;
   founder={surface:"HO",actorId:founderUserId,context:createFounderRequestContext("development",{actorType:"founder",subject:founderUserId})};
