@@ -1,0 +1,41 @@
+import { env } from "cloudflare:test";
+import { expect, it } from "vitest";
+import { createRequestContext, type RequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+
+it("PAP-2408 persists exact custom role metadata, version and audit without permission changes",async()=>{
+  const db=env.DB;
+  const boot=await ensureFounderBootstrap(db,createRequestContext("development"),"pap2408-local@pino.invalid");
+  await ensurePermissionRegistry(db,createRequestContext("development"));
+  const service=new AccessService(db);
+  const founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"pap2408-founder",email:boot.normalizedEmail};
+  const userId=createCanonicalId<"access_user">(),at=new Date().toISOString();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+  const ordinary:AccessPrincipal={userId,staffMemberId:null,externalProvider:"local_password",externalSubject:"pap2408-ordinary",email:"ordinary@pino.invalid"};
+  const ctx=(p:AccessPrincipal):RequestContext=>({...createRequestContext("staging"),actor:{actorType:"user",actorId:p.userId,subject:p.externalSubject}});
+  const id=await service.createNativeHoCustomRole(ctx(founder),founder,{roleKey:"pap2408-metadata",displayName:"Original",description:null,permissionKeys:[]},"pap2408-create");
+  const read=async()=>{
+    const role=await service.getRole(founder,id,{});
+    if(!role||typeof role!=="object"||!("updatedAt" in role)||typeof role.updatedAt!=="string")throw Error("Role version missing");
+    return {...role,updatedAt:role.updatedAt};
+  };
+  const before=await read();
+  await service.updateRole(ctx(founder),founder,id,{displayName:"Edited name",expectedUpdatedAt:before.updatedAt});
+  const named=await read();
+  expect(named).toMatchObject({displayName:"Edited name",description:null,permissionCount:0,assignmentCount:0});
+  expect(Date.parse(named.updatedAt)).toBeGreaterThan(Date.parse(before.updatedAt));
+  await service.updateRole(ctx(founder),founder,id,{description:"Edited description",expectedUpdatedAt:named.updatedAt});
+  const changed=await read();
+  expect(changed).toMatchObject({displayName:"Edited name",description:"Edited description",permissionCount:0,assignmentCount:0});
+  expect(Date.parse(changed.updatedAt)).toBeGreaterThan(Date.parse(named.updatedAt));
+  await expect(service.updateRole(ctx(founder),founder,id,{displayName:"Stale",expectedUpdatedAt:before.updatedAt})).rejects.toMatchObject({httpStatus:409});
+  await expect(service.updateRole(ctx(ordinary),ordinary,id,{displayName:"Denied",expectedUpdatedAt:changed.updatedAt})).rejects.toMatchObject({httpStatus:403});
+  expect(await read()).toEqual(changed);
+  expect((await db.prepare("SELECT actor_id FROM audit_events WHERE subject_id=? AND action='ACCESS_ROLE_UPDATED' ORDER BY occurred_at,id").bind(id).all()).results).toEqual([{actor_id:founder.userId},{actor_id:founder.userId}]);
+  expect(await db.prepare("SELECT COUNT(*) n FROM access_role_permissions WHERE role_id=?").bind(id).first()).toEqual({n:0});
+  expect(await db.prepare("SELECT COUNT(*) n FROM access_role_assignments WHERE role_id=?").bind(id).first()).toEqual({n:0});
+});

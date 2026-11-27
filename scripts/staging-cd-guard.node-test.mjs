@@ -1841,3 +1841,21 @@ test("PAP-2403 exact Mission metadata only after 0211; rejects drift, rename, un
  assert.throws(()=>run(sources,missionMetadataLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0213_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...missionMetadataLedger,missionMetadataName]),/requires explicit migration admission/);
 });
+
+const staffRetirementName="0213_staff_foundation_retirement.sql";
+const staffRetirementSql=readFileSync(new URL("../migrations/"+staffRetirementName,import.meta.url),"utf8");
+const staffRetirementBefore={...missionMetadataBefore,[missionMetadataName]:missionMetadataSql};
+const staffRetirementLedger=Object.keys(staffRetirementBefore);
+test("PAP-2422 exact Staff retirement only after 0212; rejects drift, rename, missing predecessor and unrelated trigger",()=>{
+ const sources={...staffRetirementBefore,[staffRetirementName]:staffRetirementSql};
+ const exact=/requires exact PAP-2422 0213 Staff retirement admission/;
+ assert.deepEqual(run(sources,staffRetirementLedger).pending,[staffRetirementName]);
+ assert.equal(run(sources,[...staffRetirementLedger,staffRetirementName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[staffRetirementName]:staffRetirementSql+"\n-- drift"},staffRetirementLedger),exact);
+ assert.throws(()=>run({...sources,[staffRetirementName]:"CREATE TABLE unrelated (id TEXT);"},staffRetirementLedger),exact);
+ assert.throws(()=>run({...sources,[missionMetadataName]:missionMetadataSql+"\n-- drift"},staffRetirementLedger),exact);
+ assert.throws(()=>run({...staffRetirementBefore,"0213_renamed.sql":staffRetirementSql},staffRetirementLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,staffRetirementLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,staffRetirementLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0214_unrelated.sql":"DROP TRIGGER unrelated;"},[...staffRetirementLedger,staffRetirementName]),/requires explicit migration admission/);
+});

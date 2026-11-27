@@ -402,7 +402,7 @@ export class AccessService {
         !(body.description === null || typeof body.description === "string") ||
         !Array.isArray(body.permissionKeys) || body.permissionKeys.length !== 0) invalid("Exact empty-role identity payload required");
     if (body.roleKey === "founder") protectedFounder();
-    if (isReservedStaffFoundationKey(body.roleKey)) conflict("Staff foundation role key is reserved");
+    // PAP-2409: Staff is a normal empty custom role in the native HO create contract.
     const roleKey = body.roleKey;
     const displayName = requiredLabel(body.displayName, 120, "Role display name");
     if (typeof body.description === "string" && body.description.trim().length > 500) invalid("Role description is invalid");

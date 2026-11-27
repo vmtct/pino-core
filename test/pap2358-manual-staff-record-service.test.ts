@@ -5,7 +5,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { ManualStaffRecordService } from "../src/app/manual-staff-record-service";
 import { HoManualStaffDirectoryReadService } from "../src/app/ho-manual-staff-directory-read-service";
 import { ManualStaffReceiptReadService } from "../src/app/manual-staff-receipt-read-service";
-import { ensureStaffFoundationRole } from "../src/modules/access-control/application/staff-foundation-provisioning";
+import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -114,8 +114,12 @@ describe("PAP-2358 actual local D1 record-only transaction", () => {
   });
 });
 
-it("rejects every old account, role and status input even when canonical foundation role exists",async()=>{
-  await ensureStaffFoundationRole(db,context());
+it("rejects every old account, role and status input even when an ordinary custom Staff role exists",async()=>{
+  const roleId = await new AccessService(db).createNativeHoCustomRole(
+    {...createRequestContext("staging"),actor:{actorType:"user",actorId:founder.userId,subject:founder.externalSubject}},
+    founder,{roleKey:"staff",displayName:"Staff",description:null,permissionKeys:[]},key(),
+  );
+  expect(await db.prepare("SELECT role_type FROM access_roles WHERE id=?").bind(roleId).first()).toEqual({role_type:"custom"});
   const input=profile(),before=await counts();
   for(const extra of [{login:null},{login:{password:"synthetic-only-password"}},{status:"active"},{role:"staff"},{permissions:[]},{roleId:createCanonicalId()}]){
     await expect(service().execute(context(),founder,{...input,...extra},key())).rejects.toMatchObject({httpStatus:400});
