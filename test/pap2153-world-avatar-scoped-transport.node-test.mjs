@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {parseAvatarWorldCommand,dispatchAvatarWorldScoped} from "../src/transport/bo/world-avatar-scoped-transport.ts";
+import {parseAvatarWorldCommand,dispatchAvatarWorldScoped,projectAvatarWorldCapabilities} from "../src/transport/bo/world-avatar-scoped-transport.ts";
 const id=n=>"019a0000-0000-7000-8000-"+String(n).padStart(12,"0");
 test("PAP-2153 exact parser rejects overposting, wrong IDs, stale shape and destructive operation",()=>{
  const grant={kind:"grant",worldId:id(2),label:" QA ",expectedVersion:1};
@@ -21,4 +21,15 @@ test("PAP-2153 unmounted admission fails closed, requires exact actor, selected 
  assert.deepEqual(events,["principal","BO","pinoria.avatar.directory.view","pinoria.self.loadout.view","pinoria.world.avatar.view","pinoria.world.avatar.set_live"]);
  assert.equal(dbReads,0);
  assert.equal(await dispatchAvatarWorldScoped(env,ctx,access,principal,{...request,path:"pinoria/worlds/instances"},policy),null);
+});
+test("PAP-2153 presentation capabilities are separate selected-Center decisions; errors are not grants",async()=>{
+ const {DomainError}=await import("../src/platform/errors/domain-error.ts");
+ const {ErrorCode}=await import("../src/platform/errors/error-codes.ts");
+ const principal={externalProvider:"local_password",userId:id(1)},scope={centerId:id(2)},events=[];
+ const deny=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403});
+ const policy=async(p,k,r)=>{assert.equal(p,principal);assert.equal(r,scope);events.push(k);if(k!=="pinoria.world.avatar.configure")throw deny()};
+ assert.deepEqual(await projectAvatarWorldCapabilities(principal,scope,policy),{grant:false,configure:true,setLive:false});
+ assert.deepEqual(events,["pinoria.world.avatar.grant","pinoria.world.avatar.configure","pinoria.world.avatar.set_live"]);
+ assert.deepEqual(await projectAvatarWorldCapabilities(principal,scope,async()=>{throw deny()}),{grant:false,configure:false,setLive:false});
+ await assert.rejects(()=>projectAvatarWorldCapabilities(principal,scope,async()=>{throw Error("authority unavailable")}),/authority unavailable/);
 });

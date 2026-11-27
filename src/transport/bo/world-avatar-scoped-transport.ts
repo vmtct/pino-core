@@ -28,6 +28,14 @@ export function parseAvatarWorldCommand(raw:unknown):AvatarWorldCommand{
   default:invalid();
  }
 }
+/** Presentation-only capability projection; the dispatcher must still authorize every command. */
+export async function projectAvatarWorldCapabilities(principal:AccessPrincipal,scope:{centerId:CanonicalId<"center">},authorizeWorld:WorldAuthorize){
+ const allowed=async(key:WorldPermission)=>{
+  try{await authorizeWorld(principal,key,scope);return true;}
+  catch(error){if(error instanceof DomainError&&error.code===ErrorCode.AccessPermissionDenied&&error.httpStatus===403)return false;throw error;}
+ };
+ return {grant:await allowed("pinoria.world.avatar.grant"),configure:await allowed("pinoria.world.avatar.configure"),setLive:await allowed("pinoria.world.avatar.set_live")};
+}
 export async function dispatchAvatarWorldScoped(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,authorizeWorld?:WorldAuthorize){
  const match=/^pinoria\/avatars\/([a-f0-9-]{36})\/world(\/commands)?$/.exec(request.path);
  if(!match)return null;
@@ -45,7 +53,7 @@ export async function dispatchAvatarWorldScoped(env:Env,context:RequestContext,a
  };
  await authorize();
  const subject=await resolveAvatarWorldLearner(env.DB,selfId,centerId);
- if(!command)return {status:200,body:{data:await readAvatarWorld(env.DB,subject,authorize)}};
+ if(!command){const data=await readAvatarWorld(env.DB,subject,authorize);const capabilities=await projectAvatarWorldCapabilities(principal,scope,authorizeWorld);await authorize();return {status:200,body:{data:{...data,capabilities}}};}
  const key=request.idempotencyKey?.trim();if(!key||key.length>200)invalid();
  await authorize();
  const receipt=await executeAvatarWorldCommand(env.DB,context,subject,command,key);
