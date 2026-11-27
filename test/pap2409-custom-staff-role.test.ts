@@ -27,6 +27,16 @@ it("PAP-2409 Staff is an ordinary custom role created with no implicit grants or
   await expect(call({...input,roleKey:"founder"},"protected-founder")).rejects.toBeDefined();
   await expect(call({...input,roleType:"system"},"system-payload")).rejects.toBeDefined();
   await expect(call({...input,permissionKeys:["access.role.create"]},"nonempty")).rejects.toBeDefined();
+  const countStaff = () => db.prepare("SELECT COUNT(*) n FROM access_roles WHERE lower(trim(role_key))='staff'").first();
+  await expect(service.createRole(ctx(founder),founder,input)).rejects.toMatchObject({httpStatus:409});
+  await expect(service.createRole(ctx(ordinary),ordinary,input)).rejects.toMatchObject({httpStatus:403});
+  expect(await countStaff()).toEqual({n:0});
+  const legacySource = await service.createNativeHoCustomRole(ctx(founder),founder,{roleKey:"pap2409-source",displayName:"Synthetic source",description:null,permissionKeys:[]},"pap2409-source");
+  const auditBefore = await db.prepare("SELECT COUNT(*) n FROM audit_events").first();
+  await expect(service.duplicateRole(ctx(founder),founder,legacySource,{roleKey:"staff",displayName:"Staff"})).rejects.toMatchObject({httpStatus:409});
+  await expect(service.duplicateRole(ctx(ordinary),ordinary,legacySource,{roleKey:"staff",displayName:"Staff"})).rejects.toMatchObject({httpStatus:403});
+  expect(await countStaff()).toEqual({n:0});
+  expect(await db.prepare("SELECT COUNT(*) n FROM audit_events").first()).toEqual(auditBefore);
   const id = await call();
   expect(await call()).toBe(id);
   await expect(call({...input,displayName:"Changed"})).rejects.toMatchObject({httpStatus:409});
