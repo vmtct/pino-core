@@ -33,6 +33,10 @@ function setup(image={byteSize:10,checksumSha256:sha}){
  return {db,actor,center,student,person,post,reserve,confirm,submit,bump,snapshot};
 }
 
+import {HoEditorialDetailReader} from "../src/modules/piner-post/application/ho-editorial-detail-reader";
+import type {RequestContext} from "../src/app/request-context";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {parseCanonicalId} from "../src/platform/ids/canonical-id";
 import {MemberPortfolioPublicationReader} from "../src/modules/piner-post/application/member-portfolio-publication-reader";
 
 void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Republish and revocation",async()=>{
@@ -53,10 +57,27 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   }
   const d1={prepare:(query:string)=>({bind:(...args:(string|null)[])=>({all:()=>Promise.resolve({results:db.prepare(query).all(...args)})})})} as unknown as D1Database;
   const reader=new MemberPortfolioPublicationReader(d1);
+  const principal:AccessPrincipal={userId:parseCanonicalId<"access_user">(x.actor),staffMemberId:null,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"};
+  const ctx:RequestContext={requestId:parseCanonicalId<"request">(createCanonicalId()),environment:"staging",actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject}};
+  let admitted=true;
+  const detail=new HoEditorialDetailReader(d1,{require:()=>admitted?Promise.resolve():Promise.reject(new Error("revoked"))});
+  const readDetail=()=>detail.read(ctx,principal,"HO",x.center,x.post);
+  const pending=await readDetail();
+  assert.equal(pending?.status,"PENDING_APPROVAL");
+  assert.equal(pending?.editorialVersion,v);
+  assert.deepEqual(pending?.selectedAttachmentIds,[a,b]);
+  assert.equal(await detail.read(ctx,principal,"HO",createCanonicalId(),x.post),null);
+  admitted=false;await assert.rejects(readDetail());admitted=true;
   const scope={programKey:"AFTERSCHOOL" as const,studentId:x.student,personId:x.person,centerId:x.center};
   const load=()=>Promise.resolve(scope);
   assert.equal(await reader.read(x.post,load),null);
   change("PUBLISH",v+1,[b,a]);
+  const published=await readDetail();
+  assert.equal(published?.status,"PUBLISHED");
+  assert.equal(published?.editorialVersion,v+1);
+  assert.equal(published?.caption,"Reviewed");
+  assert.deepEqual(published?.selectedAttachmentIds,[b,a]);
+  assert.deepEqual(published?.submissionMedia,[{attachmentId:a,position:1},{attachmentId:b,position:2}]);
   assert.deepEqual(await reader.read(x.post,load),{postId:x.post,editorialVersion:v+1,caption:"Reviewed",occurredAt:at,media:[{attachmentId:b,position:1},{attachmentId:a,position:2}]});
   let gets=0,corrupt=false,version="ver";
   const bucket={get:(key:string)=>{
@@ -83,10 +104,18 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   calls=0;
   assert.equal(await reader.read(x.post,()=>{if(++calls===2)change("HIDE",v+2,null);return Promise.resolve(scope);}),null);
   assert.equal(await reader.read(x.post,load),null);
+  const hidden=await readDetail();
+  assert.equal(hidden?.status,"HIDDEN");
+  assert.equal(hidden?.editorialVersion,v+2);
+  assert.deepEqual(hidden?.selectedAttachmentIds,[b,a]);
   const hiddenGets=gets;
   assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
   assert.equal(gets,hiddenGets);
   change("REPUBLISH",v+3,[a]);
+  const republished=await readDetail();
+  assert.equal(republished?.status,"PUBLISHED");
+  assert.equal(republished?.editorialVersion,v+3);
+  assert.deepEqual(republished?.selectedAttachmentIds,[a]);
   assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
   assert.equal(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"private-bucket"),null);
   assert.equal(gets,hiddenGets);
