@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseWebsiteInterest, type WebsiteIntakePolicy } from "../src/modules/acquisition/domain/website-interest";
+import { parseWebsiteInterest, serializeWebsiteInterest, type WebsiteIntakePolicy } from "../src/modules/acquisition/domain/website-interest";
 
 const policy: WebsiteIntakePolicy = { consentVersion: "synthetic-test-v1", favoriteRefs: { acrylic: new Set(["qa-art"]), piano: new Set(["qa-piano"]) } };
 const now = new Date("2026-11-27T06:00:00Z");
@@ -41,5 +41,22 @@ describe("PAP-2424 unmounted website interest contract", () => {
     for (const extra of [{ phone: "abc0912345678" }, { phone: "0123456789" }, { contactName: " " }, { contactName: "a".repeat(101) }, { contactName: "secret\nname" }]) {
       expect(() => parse(after, extra)).toThrow("Website registration interest is invalid");
     }
+  });
+});
+
+describe("PAP-2424 submission metadata serialization", () => {
+  it("persists only versioned per-inquiry fields, never duplicate phone or caller authority", () => {
+    const validated = parse(after);
+    const candidate = { ...validated, centerId: "untrusted", personId: "untrusted",
+      interest: { ...validated.interest, role: "untrusted" }, consent: { ...validated.consent, token: "untrusted" } };
+    expect(JSON.parse(serializeWebsiteInterest(candidate))).toEqual({ schemaVersion: 1, contactName: "Synthetic QA", interest: after,
+      consent: { version: policy.consentVersion, acceptedAt: now.toISOString() } });
+  });
+  it("retains optional MyTime choice and server timestamp exactly", () => {
+    const candidate = parse({ program: "MYTIME", activity: "advice" });
+    expect(JSON.parse(serializeWebsiteInterest(candidate))).toMatchObject({ interest: { program: "MYTIME", activity: "advice", favoriteRef: null } });
+  });
+  it("fails closed for an oversized serialization", () => {
+    expect(() => serializeWebsiteInterest({ ...parse(after), contactName: "x".repeat(2049) })).toThrow("Website registration interest is invalid");
   });
 });

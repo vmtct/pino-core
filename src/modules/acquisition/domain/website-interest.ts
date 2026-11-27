@@ -77,3 +77,15 @@ export function parseWebsiteInterest(value: unknown, policy: WebsiteIntakePolicy
   return { phone, contactName, interest, consent: { version, acceptedAt: now.toISOString() },
     sourceBrand: "PINO_HOUSE", sourceSurface: "PINO_HOUSE_WEB", intentKind: "PROGRAM_INTEREST" };
 }
+
+/** Persistence candidate, not a database writer. Only explicit validated fields cross this boundary. */
+export function serializeWebsiteInterest(input: WebsiteIntake): string {
+  const selection = input.interest;
+  const interest = selection.program === "AFTERSCHOOL"
+    ? { program: selection.program, path: selection.path, planSessions: selection.planSessions }
+    : { program: selection.program, activity: selection.activity, favoriteRef: selection.favoriteRef };
+  const metadata = JSON.stringify({ schemaVersion: 1, contactName: input.contactName, interest,
+    consent: { version: input.consent.version, acceptedAt: input.consent.acceptedAt } });
+  if (new TextEncoder().encode(metadata).byteLength > 2048) invalid();
+  return metadata;
+}
