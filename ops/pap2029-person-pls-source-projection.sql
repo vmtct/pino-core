@@ -8,7 +8,7 @@ WITH links AS (
 ), events AS (
  SELECT 'TOPPI_PRACTICE' source_kind,r.id source_id,r.subject_id student_id,
   json_extract(r.result_json,'$.sourceReceiptId') external_receipt,
-  CASE WHEN json_type(r.result_json,'$.amount')='integer' THEN json_extract(r.result_json,'$.amount') END delta,
+  CASE WHEN json_type(r.result_json,'$.amount') IN ('integer','real') AND json_extract(r.result_json,'$.amount') BETWEEN 1 AND 1000 AND json_extract(r.result_json,'$.amount')=CAST(json_extract(r.result_json,'$.amount') AS INTEGER) THEN CAST(json_extract(r.result_json,'$.amount') AS INTEGER) END delta,
   NULL center_id,NULL actor_id,r.completed_at occurred_at,NULL reversal_of,1 committed
  FROM command_receipts r WHERE r.command_scope='pinoria.pls.toppi_practice.v1'
  UNION ALL

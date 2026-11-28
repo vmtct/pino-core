@@ -21,7 +21,7 @@ export function prepareCandidateStudentPlsSource(
   throw new Error("PERSON_PLS_SOURCE_INVALID");
  const source=top?`
    SELECT r.id source_id,r.subject_id student_id,
-    json_extract(r.result_json,'$.amount') delta,r.completed_at occurred_at,'system' actor_ref
+    CAST(json_extract(r.result_json,'$.amount') AS INTEGER) delta,r.completed_at occurred_at,'system' actor_ref
    FROM command_receipts r JOIN audit_events a ON a.subject_id=r.subject_id
    WHERE r.id=? AND r.command_scope='pinoria.pls.toppi_practice.v1'
     AND a.id=? AND a.request_id=? AND a.environment=? AND a.action='PINORIA_PLS_EARNED'
@@ -30,13 +30,13 @@ export function prepareCandidateStudentPlsSource(
     AND json_extract(r.result_json,'$.ledgerId')=r.id
     AND json_extract(r.result_json,'$.studentProfileId')=r.subject_id
     AND json_extract(r.result_json,'$.rewardCode')='PLS'
-    AND json_type(r.result_json,'$.amount')='integer'
+    AND json_type(r.result_json,'$.amount') IN ('integer','real') AND json_extract(r.result_json,'$.amount')=CAST(json_extract(r.result_json,'$.amount') AS INTEGER)
     AND json_extract(r.result_json,'$.amount') BETWEEN 1 AND 1000
     AND json_extract(a.payload_json,'$.sourceSystem')='TOPPI'
     AND json_extract(a.payload_json,'$.sourceReceiptId')=json_extract(r.result_json,'$.sourceReceiptId')
     AND json_extract(a.payload_json,'$.sourceLearnerRef')=json_extract(r.result_json,'$.sourceLearnerRef')
     AND json_extract(a.payload_json,'$.earnedAt')=json_extract(r.result_json,'$.earnedAt')
-    AND json_extract(a.payload_json,'$.amount')=json_extract(r.result_json,'$.amount')
+    AND json_type(a.payload_json,'$.amount') IN ('integer','real') AND json_extract(a.payload_json,'$.amount')=json_extract(r.result_json,'$.amount')
  `:`
    SELECT p.id source_id,p.student_profile_id student_id,-p.price_pls delta,
     p.purchased_at occurred_at,p.actor_user_id actor_ref

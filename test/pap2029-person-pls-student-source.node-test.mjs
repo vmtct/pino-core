@@ -33,7 +33,7 @@ function fixture(){
 test('Toppi system audit and Quick Choice direct actor settle on one Person balance',()=>{
  const {db,topCtx,shopCtx,top,shop,append,earn,earnAudit,purchase,balance}=fixture();
  try{
-  db.exec('BEGIN');earn();earnAudit();append(topCtx,top);db.exec('COMMIT');assert.equal(balance(),100);
+  db.exec('BEGIN');earn();earnAudit();db.exec("UPDATE command_receipts SET result_json=replace(result_json,'100','100.0')");append(topCtx,top);db.exec('COMMIT');assert.equal(balance(),100);
   db.exec('BEGIN');purchase();append(shopCtx,shop);db.exec('COMMIT');assert.equal(balance(),60);
   const rows=db.prepare('SELECT actor_ref,center_id FROM candidate_person_pls_events ORDER BY occurred_at').all();
   assert.equal(rows[0].actor_ref,'system');assert.equal(rows[1].actor_ref,id(6));assert.equal(rows[0].center_id,null);assert.equal(rows[1].center_id,null);
@@ -52,4 +52,15 @@ test('missing or mismatched audit, actor and Person cannot append; overspend rol
   assert.throws(()=>append(shopCtx,shop),/BALANCE_OUT_OF_RANGE/);db.exec('ROLLBACK');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM pinoria_shop_purchases').get().n,0);assert.equal(balance(),100);
  }finally{db.close()}
+});
+test('fractional, string, boolean and out-of-range amounts fail closed',()=>{
+ for(const raw of ['100.5','"100"','true','1001']){
+  const {db,topCtx,top,append,earn,earnAudit,balance}=fixture();
+  try{
+   earn();earnAudit();
+   db.prepare("UPDATE command_receipts SET result_json=replace(result_json,'100',?)").run(raw);
+   db.prepare("UPDATE audit_events SET payload_json=replace(payload_json,'100',?)").run(raw);
+   assert.throws(()=>append(topCtx,top),/NOT NULL/);assert.equal(balance(),0);
+  }finally{db.close()}
+ }
 });

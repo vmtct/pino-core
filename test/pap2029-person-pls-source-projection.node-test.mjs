@@ -22,7 +22,7 @@ test('preserves every source, signed net, original provenance, and explicit unre
    INSERT INTO person_student_profile_links VALUES('s1','p1'),('amb','p1');
    INSERT INTO person_student_profile_explicit_links VALUES('s2','p2'),('amb','p2');
    INSERT INTO command_receipts VALUES
-   ('earn','s1','pinoria.pls.toppi_practice.v1','{"amount":100,"sourceReceiptId":"external-1"}','01'),
+   ('earn','s1','pinoria.pls.toppi_practice.v1','{"amount":100.0,"sourceReceiptId":"external-1"}','01'),
    ('missing','missing','pinoria.pls.toppi_practice.v1','{"amount":30,"sourceReceiptId":"external-2"}','02'),
    ('ambiguous','amb','pinoria.pls.toppi_practice.v1','{"amount":30,"sourceReceiptId":"external-3"}','03'),
    ('invalid','s2','pinoria.pls.toppi_practice.v1','{"amount":"20","sourceReceiptId":"external-4"}','04'),
@@ -34,8 +34,9 @@ test('preserves every source, signed net, original provenance, and explicit unre
    INSERT INTO pinoria_wish_pls_refunds VALUES('draw','actor-refund','09'),('pending','actor-pending','10');
    INSERT INTO pinoria_pls_wish_reversal_commits VALUES('draw');
   `);
+  db.prepare("INSERT INTO command_receipts VALUES(?,?,?,?,?)").run('fraction','s2','pinoria.pls.toppi_practice.v1',JSON.stringify({amount:20.5,sourceReceiptId:'external-f'}),'05');
   const rows=db.prepare(query).all();
-  assert.equal(rows.length,9);
+  assert.equal(rows.length,10);
   const by=(kind,id)=>rows.find(x=>x.source_kind===kind&&x.source_id===id);
   const earn=by('TOPPI_PRACTICE','earn');
   assert.equal(earn.person_id,'p1');assert.equal(earn.external_receipt,'external-1');
@@ -44,6 +45,7 @@ test('preserves every source, signed net, original provenance, and explicit unre
   assert.equal(by('TOPPI_PRACTICE','ambiguous').person_id,null);
   assert.equal(by('TOPPI_PRACTICE','ambiguous').link_count,2);
   assert.equal(by('TOPPI_PRACTICE','invalid').source_status,'INVALID_SOURCE');
+  assert.equal(by('TOPPI_PRACTICE','fraction').source_status,'INVALID_SOURCE');
   assert.equal(by('QUICK_CHOICE','shop').delta,-20);assert.equal(by('QUICK_CHOICE','shop').center_id,null);
   assert.equal(by('WISH_DRAW','draw').delta,-30);assert.equal(by('WISH_DRAW','draw').source_status,'SOURCE_RESOLVED');
   const refund=by('WISH_REFUND','draw');
