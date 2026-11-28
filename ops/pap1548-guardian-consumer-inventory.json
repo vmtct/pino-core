@@ -1,0 +1,171 @@
+{
+  "epic": "PAP-1384 / SCH-PARENTS-GUARDIANS",
+  "task": "PAP-1548",
+  "migration": "PAP-1552 / MIG-TBD (ordinal unallocated; former 0171 released by Founder)",
+  "note": "Complete inventory of direct guardian_relationships runtime references as of Core main f7ad7d3aafb97a77a5616ac77cdf32e3d77682dc. This is scope evidence, NOT a passing current-only migration.",
+  "consumers": [
+    {
+      "path": "src/modules/billing/application/bill-draft-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Draft payer eligibility; never expose invoice to wrong guardian"
+    },
+    {
+      "path": "src/modules/billing/application/billing-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Payment authorization based on current Parent–Student link"
+    },
+    {
+      "path": "src/modules/identity/application/guardian-relationship-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Canonical single relationship writer, CAS, link/unlink, audit and last guardian"
+    },
+    {
+      "path": "src/modules/identity/application/parent-detail-read-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Center-scoped current Students tab, masked contacts"
+    },
+    {
+      "path": "src/modules/identity/application/parent-directory-read-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Center-scoped linked Parent listing/counts"
+    },
+    {
+      "path": "src/modules/identity/application/parent-student-access-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Parent portal child authorization"
+    },
+    {
+      "path": "src/modules/identity/application/piner-handoff-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Parent–Student handoff authorization"
+    },
+    {
+      "path": "src/modules/identity/application/staging-center-affiliation-fixture-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Staging fixture Center eligibility; no privileged bypass"
+    },
+    {
+      "path": "src/modules/identity/application/student-intake-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Create/void intake and link rollback, stable guarded receipt"
+    },
+    {
+      "path": "src/modules/identity/application/toppi-learner-eligibility-reader.ts",
+      "kind": "read",
+      "cutoverRequirement": "Toppi learner eligibility/current guardian"
+    },
+    {
+      "path": "src/modules/legacy-import/application/pap21-legacy-import-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Legacy import shape cutover, no historical ENDED row reuse"
+    },
+    {
+      "path": "src/modules/membership/application/learner-lifecycle-read-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Student lifecycle Parent summaries"
+    },
+    {
+      "path": "src/modules/membership/application/open-studio-membership-reader.ts",
+      "kind": "read",
+      "cutoverRequirement": "Shared Parent sibling eligibility"
+    },
+    {
+      "path": "src/modules/membership/application/specialty-foundation-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Specialty payer Parent authorization"
+    },
+    {
+      "path": "src/modules/open-studio/application/open-studio-walkin-pass-service.ts",
+      "kind": "read",
+      "cutoverRequirement": "Walk-in Parent/Student link eligibility"
+    },
+    {
+      "path": "src/modules/participation/application/first-attendance-promotion-service.ts",
+      "kind": "read-write",
+      "cutoverRequirement": "Promotion transaction creates current Parent link and receipt"
+    }
+  ],
+  "plannedConsumers": [
+    {
+      "path": "src/modules/identity/application/parent-contact-atomic-center-guard.ts",
+      "kind": "read",
+      "owner": "PAP-1549 / Core Draft PR #2018",
+      "status": "PENDING_MERGE",
+      "cutoverRequirement": "Contact Add/Retire atomic Center eligibility must migrate from temporal Guardian SQL to current-only link contract in PAP-1552 before runtime release"
+    }
+  ],
+  "guardianSqlHistory": [
+    {
+      "path": "migrations/0002_identity_foundation.sql",
+      "guardianTriggerNames": [],
+      "reason": "Original legacy Guardian table definition; never assume this schema is current."
+    },
+    {
+      "path": "migrations/0003_open_studio_delivery_foundation.sql",
+      "guardianTriggerNames": [
+        "identity_promotions_guardian_match"
+      ],
+      "reason": "Original promotion Guardian eligibility trigger; reconcile 0017 table rebuilds."
+    },
+    {
+      "path": "migrations/0017_learner_delivery_greenfield_rebase.sql",
+      "guardianTriggerNames": [],
+      "reason": "Greenfield table/trigger rebase; SQL mentions legacy Guardian relationship; inspect final live trigger state separately."
+    },
+    {
+      "path": "migrations/0021_student_guardian_house_membership_foundation.sql",
+      "guardianTriggerNames": [
+        "guardian_relationship_overlap_insert",
+        "guardian_relationship_overlap_update",
+        "guardian_primary_overlap_insert",
+        "guardian_primary_overlap_update",
+        "guardian_relationship_delete_guard"
+      ],
+      "reason": "Historical temporal/primary/immutable-delete triggers requiring coordinated current-only replacement."
+    },
+    {
+      "path": "migrations/0044_toppi_enrollment_management.sql",
+      "guardianTriggerNames": [
+        "toppi_enrollment_eligibility_insert"
+      ],
+      "reason": "Toppi eligibility trigger references temporal Guardian predicate."
+    },
+    {
+      "path": "migrations/0091_product_plan_billing.sql",
+      "guardianTriggerNames": [
+        "bill_item_sale_authority_guard"
+      ],
+      "reason": "Historical billing payer eligibility trigger, later replaced by 0167."
+    },
+    {
+      "path": "migrations/0147_open_studio_walkin_passes.sql",
+      "guardianTriggerNames": [
+        "os_walkin_linked_student_guard"
+      ],
+      "reason": "Historical Walk-in Guardian eligibility trigger, subsequently revised by 0156."
+    },
+    {
+      "path": "migrations/0156_open_studio_pass_optional_shift.sql",
+      "guardianTriggerNames": [
+        "os_walkin_linked_student_guard"
+      ],
+      "reason": "Updated Walk-in Guardian eligibility trigger; reconcile actual D1 schema."
+    },
+    {
+      "path": "migrations/0166_bill_draft_workspace.sql",
+      "guardianTriggerNames": [
+        "bill_draft_issue_guard",
+        "bill_draft_item_insert_guard"
+      ],
+      "reason": "Bill Draft issue and item triggers reference Guardian eligibility."
+    },
+    {
+      "path": "migrations/0167_bill_draft_issue_price_authority.sql",
+      "guardianTriggerNames": [
+        "bill_item_sale_authority_guard"
+      ],
+      "reason": "Updated bill item sale trigger; ensure live version is cut over."
+    }
+  ],
+  "guardianSqlHistoryNote": "Historical source inventory only: not a snapshot of SQLite's active triggers after ordered DROP TABLE, DROP TRIGGER, or table rebuild. Query isolated local D1 sqlite_master and rehearse the just-in-time numbered current-only cutover before rollout. No ordinal is booked while MIG-TBD; unrelated migrations after 0170 must not be blocked. Any Guardian SQL or live trigger change requires re-attestation."
+}
