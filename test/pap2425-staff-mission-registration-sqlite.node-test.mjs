@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {StaffMissionRegistrationCandidate} from '../src/modules/learning-mission/application/staff-mission-registration-candidate.ts';
+import {StaffMissionLifecycleCandidate} from '../src/modules/learning-mission/application/staff-mission-lifecycle-candidate.ts';
 import {createRequestContext} from '../src/app/request-context.ts';
 const id=n=>'01990000-0000-7000-8000-'+String(n).padStart(12,'0');
 const actor=id(1),staff=id(2),person=id(3),center=id(4),mission=id(5),now='2026-11-28T08:11:00.000Z';
 const ctx={...createRequestContext('development'),actor:{actorType:'user',actorId:actor,subject:'synthetic'}};
+const manager=id(6),managerCtx={...createRequestContext('development'),actor:{actorType:'user',actorId:manager,subject:'synthetic manager'}};
 const input={centerId:center,missionId:mission,idempotencyKey:'staff-sqlite-register'};
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
 function fixture(){
@@ -32,6 +34,7 @@ function fixture(){
  sql.prepare('INSERT INTO workforce_staff_members VALUES(?,?)').run(staff,'active');
  sql.prepare('INSERT INTO person_staff_member_links VALUES(?,?)').run(staff,person);
  sql.prepare('INSERT INTO access_users VALUES(?,?,?)').run(actor,staff,'active');
+ sql.prepare('INSERT INTO access_users VALUES(?,?,?)').run(manager,null,'active');
  sql.prepare(`INSERT INTO learning_missions(id,code,name,level,status,category,created_at,updated_at,created_by_user_id,updated_by_user_id,version)
  VALUES(?,?,?,1,'ACTIVE','Staff Training',?,?,?,?,3)`).run(mission,'TRAIN','Training',now,now,actor,actor);
  class Stmt{
@@ -56,7 +59,14 @@ function fixture(){
  };
  const service=new StaffMissionRegistrationCandidate(db,admission,()=>new Date(now));
  const counts=()=>['staff_mission_assignment_candidates','audit_events','command_receipts'].map(t=>sql.prepare('SELECT count(*) n FROM '+t).get().n);
- return {sql,service,counts,race:cb=>{race=cb}};
+ let startState='NOT_STARTED';
+ const lifecycle=new StaffMissionLifecycleCandidate(db,{
+   authorize:(a,target,action)=>target.centerId===center&&sql.prepare('SELECT allowed FROM synthetic_admission').get().allowed===1&&
+     ((a===actor&&action==='CANCEL')||(a===manager&&action!=='CANCEL'))?
+       Promise.resolve({actorStaffMemberId:a===actor?staff:null}):Promise.reject(Error('scope denied')),
+   proveTransition:()=>Promise.resolve({startState,assertions:[db.prepare("SELECT CASE WHEN (SELECT allowed FROM synthetic_admission)=1 THEN 1 ELSE json_extract('!','$') END")]}),
+ },()=>new Date(now));
+ return {sql,service,lifecycle,counts,race:cb=>{race=cb},setStart:v=>{startState=v}};
 }
 test('real SQLite batch: registration, audit, receipt, exact replay, changed request conflict',async()=>{
  const x=fixture();try{
@@ -87,5 +97,49 @@ test('real SQLite batch: receipt failure rolls back assignment and audit',async(
    x.sql.exec("CREATE TRIGGER qa_fail_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT,'QA_RECEIPT_FAILURE'); END");
    await assert.rejects(()=>x.service.register(ctx,input),/QA_RECEIPT_FAILURE/);
    assert.deepEqual(x.counts(),[0,0,0]);
+ }finally{x.sql.close()}
+});
+
+test('lifecycle candidate: authorized complete/reopen, exact replay and CAS',async()=>{
+ const x=fixture();try{
+   const assignment=await x.service.register(ctx,input);
+   const command={centerId:center,assignmentId:assignment.id,action:'COMPLETE',source:'BO',expectedVersion:1,idempotencyKey:'staff-complete-test'};
+   const first=await x.lifecycle.execute(managerCtx,command);
+   assert.equal(first.statusAfter,'COMPLETED');
+   assert.equal(first.version,2);
+   assert.deepEqual(await x.lifecycle.execute(managerCtx,command),first);
+   await assert.rejects(()=>x.lifecycle.execute(ctx,{...command,idempotencyKey:'staff-self-complete'}),/ACTOR_DENIED|scope denied/);
+   await assert.rejects(()=>x.lifecycle.execute(managerCtx,{...command,idempotencyKey:'staff-stale-complete'}),/VERSION_CONFLICT/);
+   const reopened=await x.lifecycle.execute(managerCtx,{...command,action:'REOPEN',expectedVersion:2,reason:'Evidence correction',idempotencyKey:'staff-reopen-test'});
+   assert.equal(reopened.statusAfter,'ASSIGNED');
+   assert.equal(reopened.version,3);
+   assert.deepEqual(x.counts(),[1,3,3]);
+ }finally{x.sql.close()}
+});
+test('lifecycle candidate: self cancel before start, denied foreign actor and unknown start',async()=>{
+ const x=fixture();try{
+   const assignment=await x.service.register(ctx,input);
+   const command={centerId:center,assignmentId:assignment.id,action:'CANCEL',source:'TOS',expectedVersion:1,idempotencyKey:'staff-cancel-test'};
+   await assert.rejects(()=>x.lifecycle.execute(managerCtx,command),/ACTOR_DENIED|scope denied/);
+   x.setStart('UNKNOWN');
+   await assert.rejects(()=>x.lifecycle.execute(ctx,command),/CANCEL_WINDOW_CLOSED/);
+   x.setStart('NOT_STARTED');
+   const cancelled=await x.lifecycle.execute(ctx,command);
+   assert.equal(cancelled.statusAfter,'CANCELLED');
+   assert.deepEqual(x.counts(),[1,2,2]);
+ }finally{x.sql.close()}
+});
+test('lifecycle candidate: stale admission and receipt failure leave no event or audit',async()=>{
+ const x=fixture();try{
+   const assignment=await x.service.register(ctx,input);
+   const command={centerId:center,assignmentId:assignment.id,action:'COMPLETE',source:'BO',expectedVersion:1,idempotencyKey:'staff-complete-race'};
+   x.race(()=>x.sql.exec('UPDATE synthetic_admission SET allowed=0'));
+   await assert.rejects(()=>x.lifecycle.execute(managerCtx,command));
+   assert.deepEqual(x.counts(),[1,1,1]);
+   x.sql.exec('UPDATE synthetic_admission SET allowed=1');
+   x.sql.exec("CREATE TRIGGER qa_fail_lifecycle_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT,'QA_RECEIPT_FAILURE'); END");
+   await assert.rejects(()=>x.lifecycle.execute(managerCtx,command),/QA_RECEIPT_FAILURE/);
+   assert.deepEqual(x.counts(),[1,1,1]);
+   assert.equal(x.sql.prepare('SELECT count(*) n FROM staff_mission_assignment_candidate_events').get().n,0);
  }finally{x.sql.close()}
 });
