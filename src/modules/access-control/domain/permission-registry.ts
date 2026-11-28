@@ -114,9 +114,9 @@ export const PERMISSION_REGISTRY = [
   permission("payroll.extra_time.request", "payroll", "Request extra paid time", "Create a reasoned extra-time request for one authenticated Staff shift; no salary is added automatically.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.support.request", "workforce", "Request workforce support", "Request support for own workforce context.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
 
-  permission("workforce.reception.ready.view_self", "workforce", "View own reception readiness", "Read the opening receipt for an authorized own Front Desk slot.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
-  permission("workforce.reception.ready.confirm_self", "workforce", "Confirm reception readiness", "Confirm the assigned own Front Desk slot with private setup evidence, not timekeeping.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
-  permission("workforce.reception.ready.append_self", "workforce", "Append own reception setup", "Append evidence to an authorized own Front Desk READY receipt, not timekeeping.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.view_self", "workforce", "View own reception readiness", "Read the opening receipt for an authorized own Front Desk slot.", "read", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.confirm_self", "workforce", "Confirm reception readiness", "Confirm the assigned own Front Desk slot with private setup evidence, not timekeeping.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.append_self", "workforce", "Append own reception setup", "Append evidence to an authorized own Front Desk READY receipt, not timekeeping.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.view_self", "delivery", "View own class opening", "Read verified opening and evidence for an assigned own class occurrence.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.confirm_self", "delivery", "Confirm own class opening", "Commit one assigned class opening with private initial photo.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.append_self", "delivery", "Append own class opening photo", "Append a private correction round to an existing assigned class opening.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
