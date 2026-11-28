@@ -5,6 +5,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { PinoriaWardrobeService } from "./pinoria-wardrobe-service";
+import {R2MediaStorage} from "../../media/infrastructure/r2/r2-media-storage";
 
 export type PinoriaWorldStatus = "DRAFT" | "ACTIVE" | "ARCHIVED";
 export type PinoriaWorldType = "CORE" | "SUMMER" | "SPECIAL" | "OTHER";
@@ -57,6 +58,49 @@ export class PinoriaWorldService {
     await this.versioned(context,"PINORIA_WORLD_UPDATED","pinoria_world",id,input.expectedVersion,this.db.prepare(`UPDATE pinoria_worlds SET display_name=?,description_text=?,world_type=?,thumbnail_asset_key=?,metadata_json=?,status=?,updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,descriptionText,worldType,thumbnailAssetKey,JSON.stringify(metadata),status,at,writeToken,id,input.expectedVersion),{status},at,writeToken);
     return this.world(id);
   }
+
+  /** PAP-2143 / PNR-WORLD: publish only the validated DRAFT snapshot. */
+  async activateWorld(context:RequestContext,id:CanonicalId<"pinoria_world">,expectedVersion:number,bucket:R2Bucket) {
+    positiveVersion(expectedVersion);
+    const current=await this.requireWorld(id);
+    if(current.version!==expectedVersion||current.status!=="DRAFT")conflict("World is not the current draft");
+    const scenes=await this.sceneRows(undefined,id),layers=await this.layerRows(undefined,id);
+    const active=scenes.filter(s=>s.status==="ACTIVE");
+    if(!active.length)invalid("World requires an active scene");
+    const refs=new Map<string,string>();
+    const add=(key:string|null,ext:string,mime:string)=>{
+      if(!key||!new RegExp("^pinoria/world/uploads/[0-9a-f]{64}\\."+ext+"$").test(key))invalid("World requires governed media");
+      refs.set(key,mime);
+    };
+    for(const scene of active){
+      add(scene.baseAssetKey,"png","image/png");
+      const rows=layers.filter(l=>l.sceneId===scene.id),character=rows.filter(l=>l.layerKind==="CHARACTER");
+      if(character.length!==1||character[0]?.id!==scene.id||character[0].anchor!=="BOTTOM_CENTER"||character[0].enabled!==1)invalid("Scene requires its canonical Character");
+      for(const layer of rows.filter(l=>l.layerKind==="MEDIA")){
+        if(layer.mediaType==="PNG")add(layer.assetKey,"png","image/png");
+        else if(layer.mediaType==="GIF")add(layer.assetKey,"gif","image/gif");
+        else if(layer.mediaType==="WEBM")add(layer.assetKey,"webm","video/webm");
+        else invalid("Invalid World media type");
+        if(layer.posterAssetKey)add(layer.posterAssetKey,"png","image/png");
+      }
+    }
+    const storage=new R2MediaStorage(bucket);
+    for(const [key,mime] of refs){
+      const stored=await storage.head(key);
+      if(!stored||stored.mimeType!==mime||stored.customMetadata.source!=="PNR-WORLD/V1"||!/^[0-9a-f]{64}$/.test(stored.customMetadata.contentSha256??""))invalid("World requires validated media");
+    }
+    const sceneStamp=JSON.stringify(scenes.map(s=>({id:s.id,version:s.version}))),layerStamp=JSON.stringify(layers.map(l=>({id:l.id,version:l.version})));
+    const at=this.clock().toISOString(),token=createCanonicalId<"pinoria_world_write_token">();
+    const write=this.db.prepare(`UPDATE pinoria_worlds SET status='ACTIVE',updated_at=?,last_write_token=?,version=version+1
+      WHERE id=? AND version=? AND status='DRAFT'
+      AND (SELECT COUNT(*) FROM pinoria_world_scenes WHERE world_id=?)=json_array_length(?)
+      AND NOT EXISTS(SELECT 1 FROM json_each(?) e WHERE NOT EXISTS(SELECT 1 FROM pinoria_world_scenes s WHERE s.world_id=? AND s.id=json_extract(e.value,'$.id') AND s.version=json_extract(e.value,'$.version')))
+      AND (SELECT COUNT(*) FROM pinoria_world_scene_layers l JOIN pinoria_world_scenes s ON s.id=l.scene_id WHERE s.world_id=?)=json_array_length(?)
+      AND NOT EXISTS(SELECT 1 FROM json_each(?) e WHERE NOT EXISTS(SELECT 1 FROM pinoria_world_scene_layers l JOIN pinoria_world_scenes s ON s.id=l.scene_id WHERE s.world_id=? AND l.id=json_extract(e.value,'$.id') AND l.version=json_extract(e.value,'$.version')))`).bind(at,token,id,expectedVersion,id,sceneStamp,sceneStamp,id,id,layerStamp,layerStamp,id);
+    await this.versioned(context,"PINORIA_WORLD_UPDATED","pinoria_world",id,expectedVersion,write,{status:"ACTIVE",previousStatus:"DRAFT"},at,token);
+    return this.world(id);
+  }
+
 
   async deleteWorld(context:RequestContext,id:CanonicalId<"pinoria_world">,expectedVersion:number,force:boolean) {
     positiveVersion(expectedVersion);const current=await this.requireWorld(id);if(current.version!==expectedVersion)stale();const count=Number((await this.db.prepare(`SELECT COUNT(*) count FROM pinoria_world_instances WHERE world_id=?`).bind(id).first<{count:number}>())?.count??0);

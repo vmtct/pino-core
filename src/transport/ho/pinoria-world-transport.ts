@@ -67,7 +67,12 @@ export async function dispatchHoWorldTransport(env:Env,context:RequestContext,ac
  if(save){await access.authorize(principal,"pinoria.world.manage",{});return {status:200,body:{data:await saveHoWorldScene(env.DB,env.MEDIA,context,save[1]!,request.body,request.idempotencyKey,async()=>{await access.authorize(principal,"pinoria.world.delete",{});})}};}
  const service=new PinoriaWorldService(env.DB);
  if(createScene){await access.authorize(principal,"pinoria.world.manage",{});const key=request.idempotencyKey?.trim();if(!key||key.length>200)invalid("Scene create idempotency key is required");const input=parseHoSceneCreate(request.body),id=parseCanonicalId<"pinoria_world">(createScene[1]!);const stored=await new R2MediaStorage(env.MEDIA).head(input.baseAssetKey);if(!stored||stored.mimeType!=="image/png"||stored.customMetadata.source!=="PNR-WORLD/V1"||!/^[0-9a-f]{64}$/.test(stored.customMetadata.contentSha256??""))invalid("Scene base must reference a validated World PNG");return {status:201,body:{data:await service.createScene(context,id,input,{keyHash:await hash(key),fingerprint:await hash(JSON.stringify([principal.userId,"HO_SCENE_CREATE",id,input])),actorUserId:principal.userId})}};}
- if(match){await access.authorize(principal,"pinoria.world.manage",{});const result=await service.updateWorld(context,parseCanonicalId<"pinoria_world">(match[1]!),parseHoWorldUpdate(request.body));const [projected]=await projectHoWorldAudit(env.DB,[result]);return {status:200,body:{data:projected}};}
+ if(match){await access.authorize(principal,"pinoria.world.manage",{});const worldId=parseCanonicalId<"pinoria_world">(match[1]!);const body=request.body;let result;
+ if(body&&typeof body==="object"&&!Array.isArray(body)&&Object.hasOwn(body,"status")){
+  const b=body as Record<string,unknown>;
+  if(Object.keys(b).sort().join(",")!=="expectedVersion,status"||b.status!=="ACTIVE"||typeof b.expectedVersion!=="number"||!Number.isSafeInteger(b.expectedVersion)||b.expectedVersion<1||b.expectedVersion>=Number.MAX_SAFE_INTEGER)invalid("Only exact World activation is supported");
+  result=await service.activateWorld(context,worldId,b.expectedVersion,env.MEDIA);
+ }else result=await service.updateWorld(context,worldId,parseHoWorldUpdate(body));const [projected]=await projectHoWorldAudit(env.DB,[result]);return {status:200,body:{data:projected}};}
  if(method==="GET"){await access.authorize(principal,"pinoria.world.view",{});const catalog=await service.catalog();return {status:200,body:{data:{worlds:await projectHoWorldAudit(env.DB,catalog.worlds)}}};}
  if(method!=="POST")return null;
  await access.authorize(principal,"pinoria.world.manage",{});
