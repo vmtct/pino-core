@@ -114,9 +114,9 @@ export const PERMISSION_REGISTRY = [
   permission("payroll.extra_time.request", "payroll", "Request extra paid time", "Create a reasoned extra-time request for one authenticated Staff shift; no salary is added automatically.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.support.request", "workforce", "Request workforce support", "Request support for own workforce context.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
 
-  permission("workforce.reception.ready.view_self", "workforce", "View own reception readiness", "Read the opening receipt for an authorized own Front Desk slot.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
-  permission("workforce.reception.ready.confirm_self", "workforce", "Confirm reception readiness", "Confirm the assigned own Front Desk slot with private setup evidence, not timekeeping.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
-  permission("workforce.reception.ready.append_self", "workforce", "Append own reception setup", "Append evidence to an authorized own Front Desk READY receipt, not timekeeping.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.view_self", "workforce", "View own reception readiness", "Read the opening receipt for an authorized own Front Desk slot.", "read", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.confirm_self", "workforce", "Confirm reception readiness", "Confirm the assigned own Front Desk slot with private setup evidence, not timekeeping.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
+  permission("workforce.reception.ready.append_self", "workforce", "Append own reception setup", "Append evidence to an authorized own Front Desk READY receipt, not timekeeping.", "mutation", "TOS", CENTER_ONLY, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.view_self", "delivery", "View own class opening", "Read verified opening and evidence for an assigned own class occurrence.", "read", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.confirm_self", "delivery", "Confirm own class opening", "Commit one assigned class opening with private initial photo.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.class_opening.append_self", "delivery", "Append own class opening photo", "Append a private correction round to an existing assigned class opening.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
@@ -244,6 +244,9 @@ export const PERMISSION_REGISTRY = [
   // PAP-2381: distinct BO workflow actions; no implicit role assignment.
   permission("piner.post.submit", "piner", "Submit private Post for approval", "Submit an authorized current Center Post with CAS, immutable media snapshot and atomic audit. No publish or member visibility.", "mutation", "BO", CENTER_SCOPES),
   permission("piner.post.diary.compose", "piner", "Compose Post from Diary media", "Claim, unlink and link scoped Afterschool Diary provenance in a private draft; requires separate source Diary read authority. No publish or member visibility.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-2404: source identities only; exclusive Founder HO Staging admission is separate.
+  permission("piner.post.ho_view", "piner", "View HO Editorial queue", "Read private submitted Post decisions in authenticated Founder HO Staging only.", "read", "BO", GLOBAL_ONLY),
+  permission("piner.post.ho_manage", "piner", "Manage HO Editorial decisions", "Return, Publish, Hide or Republish exact submitted Post revisions in authenticated Founder HO Staging only; requires view.", "mutation", "BO", GLOBAL_ONLY),
   permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
 
