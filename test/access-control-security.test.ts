@@ -23,6 +23,21 @@ beforeAll(async () => {
 });
 
 describe("Access Control security regressions", () => {
+  it("PAP-2404 never delegates HO Editorial identities to custom roles even when materialized", async () => {
+    const roleId=await service.createRole(context(),founder,{roleKey:uniqueKey("pap2404-ordinary"),displayName:"Ordinary role",permissionKeys:["team.bo.access"]});
+    const initial=await roleUpdatedAt(roleId);
+    const before=await auditCount("ACCESS_ROLE_UPDATED",roleId);
+    for(const key of ["piner.post.ho_view","piner.post.ho_manage"]){
+      expect(await db.prepare("SELECT permission_key FROM access_permissions WHERE permission_key=?").bind(key).first()).toBeTruthy();
+      await expect(service.createRole(context(),founder,{roleKey:uniqueKey("pap2404-denied"),displayName:"Denied role",permissionKeys:[key]})).rejects.toThrow("HO Editorial permissions are reserved");
+      await expect(service.updateRole(context(),founder,roleId,{permissionKeys:["team.bo.access",key],expectedUpdatedAt:initial})).rejects.toThrow("HO Editorial permissions are reserved");
+    }
+    expect(await roleUpdatedAt(roleId)).toBe(initial);
+    expect(await auditCount("ACCESS_ROLE_UPDATED",roleId)).toBe(before);
+    const rows=await db.prepare("SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? ORDER BY p.permission_key").bind(roleId).all<{permission_key:string}>();
+    expect(rows.results.map(r=>r.permission_key)).toEqual(["team.bo.access"]);
+  });
+
   it("rejects duplicate active role assignments", async () => {
     const user = await createUser("duplicate-assignment@pino.invalid");
     const roleId = await service.createRole(context(), founder, {
@@ -205,7 +220,7 @@ describe("Access Control security regressions", () => {
   });
 
   it("PAP-2410 validates large permission selections without exceeding D1 bind limits", async () => {
-    const keys = PERMISSION_REGISTRY.map(definition => definition.key).sort();
+    const keys = PERMISSION_REGISTRY.map(definition => definition.key).filter(key => key !== "piner.post.ho_view" && key !== "piner.post.ho_manage").sort();
     expect(keys.length).toBeGreaterThan(100);
     const roleId = await service.createRole(context(), founder, {
       roleKey: uniqueKey("bounded-registry"), displayName: "Bounded registry",
@@ -261,7 +276,7 @@ describe("Access Control security regressions", () => {
       })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT", httpStatus: 409 });
       expect(await roleUpdatedAt(roleId)).toBe(before);
       expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(auditBefore);
-      const largeSelection = PERMISSION_REGISTRY.map(definition => definition.key).sort();
+      const largeSelection = PERMISSION_REGISTRY.map(definition => definition.key).filter(key => key !== "piner.post.ho_view" && key !== "piner.post.ho_manage").sort();
       expect(largeSelection.length).toBeGreaterThan(100);
       expect(largeSelection).toContain(permissionKey);
       await expect(service.updateRole(context(), founder, roleId, {

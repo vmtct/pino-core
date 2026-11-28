@@ -4,6 +4,7 @@ import {AccessService} from "../../modules/access-control/application/access-ser
 import {preflightAccessRuntime} from "../../modules/access-control/application/access-runtime-preflight";
 
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
+import {ReceptionHandover,decodePickupProof} from "../../modules/pinoria/application/reception-handover";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
 import {PinoriaTvPresentationService} from "../../modules/pinoria/application/pinoria-tv-presentation-service";
 import {PinoriaTvReplayOutbox} from "../../modules/pinoria/application/pinoria-tv-replay-outbox";
@@ -24,7 +25,7 @@ import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-se
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
-import {parseCanonicalId} from "../../platform/ids/canonical-id";
+import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
 import {dispatchTosMissionRead} from "./learning-mission-transport";
 import {dispatchTosStudentMissionAssignments} from "./student-mission-assignment-transport";
@@ -465,7 +466,27 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="GET"&&path==="pinoria/learners/recent"){const rawCenterId=requiredString(body.centerId);let centerId:ReturnType<typeof parseCanonicalId<"center">>;try{centerId=parseCanonicalId<"center">(rawCenterId);}catch{invalid("Invalid Center ID");}await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.recentLearners(centerId)},requestId:context.requestId};}
     if(method==="GET"&&path==="pinoria/learners/search"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.search(centerId,requiredString(body.query),optionalInteger(body.limit)??30)},requestId:context.requestId};}
     if(method==="POST"&&path==="pinoria/house/check-in"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:201,body:{data:await pinoria.checkIn(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,presetId:body.presetId==null?null:parseCanonicalId<"pinoria_character_preset">(requiredString(body.presetId)),checkedInAt:requiredString(body.checkedInAt),actorUserId:principal.userId})},requestId:context.requestId};}
-    if(method==="POST"&&path==="pinoria/house/check-out"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:200,body:{data:await pinoria.checkOut(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,expectedVersion:requiredInteger(body.expectedVersion),checkedOutAt:requiredString(body.checkedOutAt),actorUserId:principal.userId,reason:requiredString(body.reason)})},requestId:context.requestId};}
+    // PAP-2431: the served Reception client uses verified checkout only.
+    // Keep the historical receipt scope on the verified command below.
+    if(method==="POST"&&path==="pinoria/house/check-out")invalid("Use verified-check-out for guardian handover");
+    if((method==="GET"&&path==="pinoria/house/pickup-options")||(method==="POST"&&path==="pinoria/house/verified-check-out")){
+      if(support||principal.externalProvider==="support"||!principal.staffMemberId||!proof?.active||proof.staffMemberId!==principal.staffMemberId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Handover requires an active verified Staff session",category:"forbidden",httpStatus:403});
+      if(!["centerId","studentProfileId","expectedVisitId"].every(k=>typeof body[k]==="string"&&isCanonicalId(body[k])))invalid("Invalid handover scope IDs");
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorizeSurface(principal,"TOS",{centerId,targetStaffMemberId:principal.staffMemberId},proof);
+      await access.authorize(principal,"student.arrival.manage",{centerId});
+      const studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),expectedVisitId=parseCanonicalId<"student_visit">(requiredString(body.expectedVisitId));
+      if(method==="GET"){
+        if(Object.keys(body).length!==4)invalid("Invalid pickup option scope");
+        const raw=body.expectedVersion,version=requiredInteger(typeof raw==="string"&&/^[1-9][0-9]*$/.test(raw)?Number(raw):raw);
+        const options=await new ReceptionHandover(env.DB).options({centerId,studentProfileId,visitId:expectedVisitId,visitVersion:version},new Date().toISOString());
+        return{status:200,body:{data:{centerId,studentProfileId,visitId:expectedVisitId,visitVersion:version,options}},requestId:context.requestId};
+      }
+      if(Object.keys(body).length!==7)invalid("Invalid handover checkout scope");
+      const pickupProof=decodePickupProof(body.pickupProof);
+      const evidence=await commandReplayEvidence({method,path:"pinoria/house/check-out",idempotencyKey:request.idempotencyKey,body});
+      return{status:200,body:{data:await pinoria.checkOut(operatorContext,{...evidence,studentProfileId,centerId,expectedVisitId,expectedVersion:requiredInteger(body.expectedVersion),checkedOutAt:requiredString(body.checkedOutAt),actorUserId:principal.userId,reason:requiredString(body.reason),pickupProof})},requestId:context.requestId};
+    }
     const toppiResult=await dispatchToppiAttendanceTransport(env,operatorContext,access,principal,request);
     if(toppiResult)return{status:toppiResult.status,body:toppiResult.body,requestId:context.requestId};
     const result=await dispatchDayOfLearningTransport(env,operatorContext,access,principal,request,"TOS");
