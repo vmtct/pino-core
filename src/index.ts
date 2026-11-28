@@ -1,5 +1,6 @@
 import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
+export { WebsiteSyntheticIntakeControlPlane } from "./transport/acquisition/synthetic-website-control-plane";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
 import { dispatchFounderPathDirectoryRead } from "./transport/founder/founder-path-directory-read";
