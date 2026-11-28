@@ -802,7 +802,13 @@ export class AccessService {
 
 function validatePermissionKeys(keys: readonly string[]): string[] {
   const unique = [...new Set(keys)];
-  for (const key of unique) if (!getPermissionDefinition(key)) invalid(`Unknown permission key: ${key}`);
+  for (const key of unique) {
+    if (!getPermissionDefinition(key)) invalid(`Unknown permission key: ${key}`);
+    // PAP-2404: never delegate these two dedicated Founder HO identities to a custom role.
+    if (key === "piner.post.ho_view" || key === "piner.post.ho_manage") {
+      invalid("HO Editorial permissions are reserved for the system Founder role");
+    }
+  }
   return unique.sort();
 }
 function normalizeRoleKey(value: string): string {

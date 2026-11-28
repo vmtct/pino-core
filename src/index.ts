@@ -17,6 +17,7 @@ import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest,
 import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
 import {executeHoPinoriaItemPasswordSession} from "./transport/ho/ho-pinoria-item-control-plane";
 import {executeHoWorldPasswordSession} from "./transport/ho/ho-world-control-plane";
+import {executeHoEditorialPasswordSession} from "./transport/ho/ho-editorial-control-plane";
 import {executeTosLearningRequest,executeTosLearningPasswordRequest,executeTosLearningSupportRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
@@ -244,6 +245,13 @@ export class HoPinoriaItemControlPlane extends WorkerEntrypoint<Env>{
 export class HoWorldControlPlane extends WorkerEntrypoint<Env>{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoWorldPasswordSession(this.env,request,token);
+  }
+}
+
+/** PAP-2404: private HO Editorial service binding; never public HTTP or generic BO RPC. */
+export class HoEditorialControlPlane extends WorkerEntrypoint<Env>{
+  async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
+    return executeHoEditorialPasswordSession(this.env,request,token);
   }
 }
 
