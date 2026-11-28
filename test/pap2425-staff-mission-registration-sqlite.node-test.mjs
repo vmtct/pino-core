@@ -60,13 +60,14 @@ function fixture(){
  const service=new StaffMissionRegistrationCandidate(db,admission,()=>new Date(now));
  const counts=()=>['staff_mission_assignment_candidates','audit_events','command_receipts'].map(t=>sql.prepare('SELECT count(*) n FROM '+t).get().n);
  let startState='NOT_STARTED';
+ let qualification={kind:'NONE'};
  const lifecycle=new StaffMissionLifecycleCandidate(db,{
    authorize:(a,target,action)=>target.centerId===center&&sql.prepare('SELECT allowed FROM synthetic_admission').get().allowed===1&&
      ((a===actor&&action==='CANCEL')||(a===manager&&action!=='CANCEL'))?
        Promise.resolve({actorStaffMemberId:a===actor?staff:null}):Promise.reject(Error('scope denied')),
-   proveTransition:()=>Promise.resolve({startState,assertions:[db.prepare("SELECT CASE WHEN (SELECT allowed FROM synthetic_admission)=1 THEN 1 ELSE json_extract('!','$') END")]}),
+   proveTransition:()=>Promise.resolve({startState,qualification,assertions:[db.prepare("SELECT CASE WHEN (SELECT allowed FROM synthetic_admission)=1 THEN 1 ELSE json_extract('!','$') END")]}),
  },()=>new Date(now));
- return {sql,service,lifecycle,counts,race:cb=>{race=cb},setStart:v=>{startState=v}};
+ return {sql,service,lifecycle,counts,race:cb=>{race=cb},setStart:v=>{startState=v},setQualification:v=>{qualification=v}};
 }
 test('real SQLite batch: registration, audit, receipt, exact replay, changed request conflict',async()=>{
  const x=fixture();try{
@@ -155,7 +156,7 @@ test('qualification provenance: exact completion and reopen, recompletion preser
    assert.throws(()=>grant.run(id(60),first.id,assignment.id,staff,id(99),manager,first.occurredAt),/PROVENANCE_INVALID/);
    assert.throws(()=>grant.run(id(60),first.id,assignment.id,staff,person,actor,first.occurredAt),/PROVENANCE_INVALID/);
    grant.run(id(60),first.id,assignment.id,staff,person,manager,first.occurredAt);
-   assert.throws(()=>grant.run(id(61),first.id,assignment.id,staff,person,manager,first.occurredAt),/UNIQUE/);
+   assert.throws(()=>grant.run(id(61),first.id,assignment.id,staff,person,manager,first.occurredAt),/DUPLICATE/);
    const reopened=await x.lifecycle.execute(managerCtx,{...command,action:'REOPEN',expectedVersion:2,reason:'Evidence correction',idempotencyKey:'qualification-reopen-one'});
    assert.throws(()=>grant.run(id(62),reopened.id,assignment.id,staff,person,manager,reopened.occurredAt),/PROVENANCE_INVALID/);
    const second=await x.lifecycle.execute(managerCtx,{...command,expectedVersion:3,idempotencyKey:'qualification-complete-two'});
@@ -178,5 +179,38 @@ test('qualification provenance: failed insert rolls back completion in one SQLit
    }finally{x.sql.exec('ROLLBACK')}
    assert.equal(x.sql.prepare('SELECT count(*) n FROM staff_mission_assignment_candidate_events').get().n,0);
    assert.equal(x.sql.prepare('SELECT count(*) n FROM staff_mission_qualification_candidates').get().n,0);
+ }finally{x.sql.close()}
+});
+
+test('service composes explicit qualification policy with event, audit and receipt',async()=>{
+ const x=fixture();try{
+   x.sql.exec(read('../ops/pap2425-staff-mission-qualification-candidate.sql'));
+   const assignment=await x.service.register(ctx,input);
+   const command={centerId:center,assignmentId:assignment.id,action:'COMPLETE',source:'BO',expectedVersion:1,idempotencyKey:'atomic-qualification'};
+   x.setQualification(undefined);
+   await assert.rejects(()=>x.lifecycle.execute(managerCtx,command),/QUALIFICATION_POLICY_REQUIRED/);
+   x.setQualification({kind:'GRANT',code:'QUAL-EXPLICIT'});
+   x.sql.exec("CREATE TRIGGER qa_fail_qualification BEFORE INSERT ON staff_mission_qualification_candidates BEGIN SELECT RAISE(ABORT,'QA_QUALIFICATION_FAILURE'); END");
+   await assert.rejects(()=>x.lifecycle.execute(managerCtx,command),/QA_QUALIFICATION_FAILURE/);
+   assert.deepEqual(x.counts(),[1,1,1]);
+   assert.equal(x.sql.prepare('SELECT count(*) n FROM staff_mission_assignment_candidate_events').get().n,0);
+   x.sql.exec('DROP TRIGGER qa_fail_qualification');
+   x.sql.exec("CREATE TRIGGER qa_fail_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT,'QA_RECEIPT_FAILURE'); END");
+   await assert.rejects(()=>x.lifecycle.execute(managerCtx,command),/QA_RECEIPT_FAILURE/);
+   assert.equal(x.sql.prepare('SELECT count(*) n FROM staff_mission_qualification_candidates').get().n,0);
+   assert.deepEqual(x.counts(),[1,1,1]);
+   x.sql.exec('DROP TRIGGER qa_fail_receipt');
+   const completed=await x.lifecycle.execute(managerCtx,command);
+   assert.deepEqual(await x.lifecycle.execute(managerCtx,command),completed);
+   const first=x.sql.prepare('SELECT * FROM staff_mission_qualification_candidate_read').get();
+   assert.equal(first.completion_event_id,completed.id);
+   assert.equal(first.status,'ACTIVE');
+   assert.throws(()=>x.sql.prepare('INSERT OR REPLACE INTO staff_mission_qualification_candidates SELECT * FROM staff_mission_qualification_candidates WHERE id=?').run(first.id),/DUPLICATE/);
+   assert.throws(()=>x.sql.prepare('INSERT OR IGNORE INTO staff_mission_qualification_candidates SELECT * FROM staff_mission_qualification_candidates WHERE id=?').run(first.id),/DUPLICATE/);
+   const reopened=await x.lifecycle.execute(managerCtx,{...command,action:'REOPEN',expectedVersion:2,reason:'Evidence correction',idempotencyKey:'atomic-qualification-reopen'});
+   const second=await x.lifecycle.execute(managerCtx,{...command,expectedVersion:3,idempotencyKey:'atomic-qualification-repeat'});
+   const rows=x.sql.prepare('SELECT completion_event_id,status,revocation_event_id FROM staff_mission_qualification_candidate_read ORDER BY status DESC').all();
+   assert.deepEqual(rows.map(r=>[r.completion_event_id,r.status,r.revocation_event_id]),[[completed.id,'REVOKED',reopened.id],[second.id,'ACTIVE',null]]);
+   assert.deepEqual(x.counts(),[1,4,4]);
  }finally{x.sql.close()}
 });

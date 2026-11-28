@@ -15,6 +15,8 @@ CREATE TABLE staff_mission_qualification_candidates (
 CREATE TRIGGER staff_mission_qualification_candidate_guard
  BEFORE INSERT ON staff_mission_qualification_candidates
  BEGIN
+  SELECT RAISE(ABORT,'STAFF_MISSION_QUALIFICATION_DUPLICATE') WHERE EXISTS(
+   SELECT 1 FROM staff_mission_qualification_candidates q WHERE q.id=NEW.id OR q.completion_event_id=NEW.completion_event_id);
   SELECT RAISE(ABORT,'STAFF_MISSION_QUALIFICATION_PROVENANCE_INVALID') WHERE NOT EXISTS(
    SELECT 1 FROM staff_mission_assignment_candidate_state a
    JOIN staff_mission_assignment_candidate_events e ON e.assignment_id=a.id
