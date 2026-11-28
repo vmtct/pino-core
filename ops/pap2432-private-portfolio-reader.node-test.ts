@@ -5,6 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,randomBytes} from "node:crypto";
 import {ParentAuthService} from "../src/modules/identity/application/parent-auth-service";
 import {createPrivatePortfolioReadComposition} from "../src/transport/member/private-portfolio-read-composition";
+import {executeAfterschoolPrivateAuthRequest} from "../src/transport/member/afterschool-private-auth-transport";
 import {readFileSync,readdirSync} from "node:fs";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {verifyPostImage} from "../src/modules/piner-post/application/post-image-integrity";
@@ -13,7 +14,7 @@ const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
 const at="2026-11-25T04:00:00.000Z",expires="2026-11-25T05:00:00.000Z",sha="a".repeat(64);
 const migrations=new URL("../migrations/",import.meta.url);
 const draft=readFileSync(new URL("../migrations/0206_piner_post_workflow.sql",import.meta.url),"utf8");
-function setup(image={byteSize:10,checksumSha256:sha},bucketIdentity="private-bucket",mytime=false){
+function setup(image={byteSize:10,checksumSha256:sha},bucketIdentity="pino-member-media-staging",mytime=false){
  const db=new DatabaseSync(":memory:");
  db.exec("PRAGMA foreign_keys=ON");
  for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n<"0206_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
@@ -50,12 +51,12 @@ function syntheticSession(db:DatabaseSync,person:string,student:string){
  db.prepare("INSERT INTO person_parent_user_links(parent_user_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)").run(parent,person,issued);
  db.prepare("INSERT INTO piner_handoffs(id,parent_user_id,student_profile_id,token_hash,issued_at,expires_at,redeemed_at,created_at,version) VALUES(?,?,?,?,?,?,?,?,1)").run(handoff,parent,student,hash(randomBytes(32).toString("base64url")),issued,until,issued,issued);
  db.prepare("INSERT INTO parent_auth_sessions(id,parent_user_id,auth_method,source_piner_handoff_id,token_hash,issued_at,expires_at,created_at,version) VALUES(?,?,'HANDOFF',?,?,?,?,?,1)").run(session,parent,handoff,hash(token),issued,until,issued);
- return {request:()=>new Request("https://private.invalid",{headers:{authorization:"Bearer "+token}}),revoke:()=>db.prepare("UPDATE parent_auth_sessions SET revoked_at=?,revocation_reason='QA revoke',version=version+1 WHERE id=?").run(at,session)};
+ return {parent,request:()=>new Request("https://private.invalid",{headers:{authorization:"Bearer "+token}}),revoke:()=>db.prepare("UPDATE parent_auth_sessions SET revoked_at=?,revocation_reason='QA revoke',version=version+1 WHERE id=?").run(at,session)};
 }
-async function assertAuthenticatedComposition(db:DatabaseSync,d1:D1Database,reader:MemberPortfolioPublicationReader,storage:R2PostAttachmentStorage,x:{person:string;student:string;post:string},program:"AFTERSCHOOL"|"MYTIME",editorialVersion:number,attachmentId:string){
+async function assertAuthenticatedComposition(db:DatabaseSync,d1:D1Database,reader:MemberPortfolioPublicationReader,storage:R2PostAttachmentStorage,bucket:R2Bucket,x:{person:string;student:string;post:string},program:"AFTERSCHOOL"|"MYTIME",editorialVersion:number,attachmentId:string){
  const fixture=syntheticSession(db,x.person,x.student);
  const auth=new ParentAuthService(d1,{deliver:()=>Promise.reject(new Error("Test read must not deliver OTP"))},()=>new Date(at));
- const read=createPrivatePortfolioReadComposition(d1,auth,reader,storage,"private-bucket",()=>new Date(at));
+ const read=createPrivatePortfolioReadComposition(d1,auth,reader,storage,"pino-member-media-staging",()=>new Date(at));
  const target=program==="AFTERSCHOOL"?{programKey:program,studentId:x.student}:{programKey:program};
  const list={kind:"list",limit:10,cursor:null},detail={kind:"detail",postId:x.post},media={kind:"media",postId:x.post,editorialVersion,attachmentId};
  const page=await read(fixture.request(),target,list);
@@ -74,8 +75,54 @@ async function assertAuthenticatedComposition(db:DatabaseSync,d1:D1Database,read
  const otherProgram=program==="AFTERSCHOOL"?{programKey:"MYTIME"}:{programKey:"AFTERSCHOOL",studentId:x.student};
  assert.equal((await read(fixture.request(),otherProgram,detail)).status,404);
  assert.equal((await read(new Request("https://private.invalid",{headers:{authorization:"Bearer "+randomBytes(32).toString("base64url")}}),target,list)).status,401);
- fixture.revoke();
- for(const op of [list,detail,media])assert.equal((await read(fixture.request(),target,op)).status,401);
+  const env={APP_ENV:"development",DB:d1,MEDIA:bucket,STAFF_DOCUMENTS:bucket,PINER_HANDOFF_BASE_URL:"https://piner.dev.invalid",MEMBER_MEDIA:bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"pino-member-media-staging",AFTERSCHOOL_PIN_BFF_ENABLED:"true",AFTERSCHOOL_PIN_BFF_SERVICE_KEY:"local-only-portfolio-capability-32-bytes",PARENT_PIN_PEPPER:"local-only-portfolio-pin-pepper-32-bytes"} satisfies Parameters<typeof executeAfterschoolPrivateAuthRequest>[0];
+  const key="local-only-portfolio-capability-32-bytes";
+  const make=(fixture:ReturnType<typeof syntheticSession>,kind:string,query:string,selection:string)=>new Request("https://private.invalid/private/afterschool/portfolio/"+kind+"?"+selection+"&"+query,{headers:fixture.request().headers});
+  const rpc=(fixture:ReturnType<typeof syntheticSession>,kind:string,query:string,selection:string,capability=key)=>executeAfterschoolPrivateAuthRequest(env,make(fixture,kind,query,selection),capability,()=>new Date(at));
+  const programSelection=program==="AFTERSCHOOL"?"program=AFTERSCHOOL&studentId="+x.student:"program=MYTIME";
+  const mediaQuery="postId="+x.post+"&attachmentId="+attachmentId+"&editorialVersion="+editorialVersion;
+  const rpcList=await rpc(fixture,"list","limit=10",programSelection);
+  assert.equal(rpcList.status,200);
+  assert.deepEqual(await rpcList.json(),{data:{items:[projection],nextCursor:null}});
+  const rpcDetail=await rpc(fixture,"detail","postId="+x.post,programSelection);
+  assert.equal(rpcDetail.status,200);
+  assert.deepEqual(await rpcDetail.json(),{data:projection});
+  const rpcMedia=await rpc(fixture,"media",mediaQuery,programSelection);
+  assert.equal(rpcMedia.status,200);
+  assert.equal(rpcMedia.headers.get("cache-control"),"no-store");
+  assert.equal(rpcMedia.headers.get("content-type"),"image/png");
+  assert.deepEqual(await rpcMedia.arrayBuffer(),png);
+  const denied=await rpc(fixture,"list","limit=10",programSelection,"wrong");
+  assert.equal(denied.status,401);
+  assert.equal(denied.headers.get("cache-control"),"no-store");
+  assert.equal((await rpc(fixture,"media","postId="+x.post+"&attachmentId="+attachmentId+"&editorialVersion="+(editorialVersion-1),programSelection)).status,404);
+  assert.equal((await rpc(fixture,"detail","postId="+x.post,program==="AFTERSCHOOL"?"program=MYTIME":"program=AFTERSCHOOL&studentId="+x.student)).status,404);
+  if(program==="AFTERSCHOOL"){
+   const guardianPerson=createCanonicalId();
+   db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").run(guardianPerson,at,at);
+   const guardian=syntheticSession(db,guardianPerson,x.student);
+   const relationship=createCanonicalId(),from="2026-11-25T03:59:00.000Z";
+   db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)").run(relationship,x.student,guardian.parent,from,from,from);
+   const guardianList=await rpc(guardian,"list","limit=10",programSelection);
+   assert.equal(guardianList.status,200);
+   assert.deepEqual(await guardianList.json(),{data:{items:[projection],nextCursor:null}});
+   const guardianMedia=await rpc(guardian,"media",mediaQuery,programSelection);
+   assert.equal(guardianMedia.status,200);
+   assert.deepEqual(await guardianMedia.arrayBuffer(),png);
+   db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").run(x.student);
+   const historical=await rpc(guardian,"detail","postId="+x.post,programSelection);
+   assert.equal(historical.status,200);
+   assert.deepEqual(await historical.json(),{data:projection});
+   db.prepare("UPDATE guardian_relationships SET effective_until_exclusive=? WHERE id=?").run(at,relationship);
+   for(const [kind,query] of [["list","limit=10"],["detail","postId="+x.post],["media",mediaQuery]] as const)assert.equal((await rpc(guardian,kind,query,programSelection)).status,404);
+  }
+  fixture.revoke();
+  for(const op of [list,detail,media])assert.equal((await read(fixture.request(),target,op)).status,401);
+  for(const [kind,query] of [["list","limit=10"],["detail","postId="+x.post],["media",mediaQuery]] as const){
+   const revoked=await rpc(fixture,kind,query,programSelection);
+   assert.equal(revoked.status,401);
+   assert.equal(revoked.headers.get("cache-control"),"no-store");
+  }
 }
 
 void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Republish and revocation",async()=>{
@@ -121,15 +168,15 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
     body:new ReadableStream<Uint8Array>({start(c){c.enqueue(data);c.close();}})});
   }} as unknown as R2Bucket;
   const storage=new R2PostAttachmentStorage(bucket),request={postId:x.post,editorialVersion:v+1,attachmentId:b};
-  assert.deepEqual(await reader.readMedia(request,load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
+  assert.deepEqual(await reader.readMedia(request,load,storage,"pino-member-media-staging"),{bytes:png,mimeType:"image/png"});
   assert.equal(gets,1);
-  assert.equal(await reader.readMedia({...request,editorialVersion:v},load,storage,"private-bucket"),null);
-  assert.equal(await reader.readMedia(request,()=>Promise.resolve({...scope,personId:createCanonicalId()}),storage,"private-bucket"),null);
+  assert.equal(await reader.readMedia({...request,editorialVersion:v},load,storage,"pino-member-media-staging"),null);
+  assert.equal(await reader.readMedia(request,()=>Promise.resolve({...scope,personId:createCanonicalId()}),storage,"pino-member-media-staging"),null);
   assert.equal(gets,1);
-  corrupt=true;await assert.rejects(reader.readMedia(request,load,storage,"private-bucket"));corrupt=false;
-  version="changed";await assert.rejects(reader.readMedia(request,load,storage,"private-bucket"));version="ver";
+  corrupt=true;await assert.rejects(reader.readMedia(request,load,storage,"pino-member-media-staging"));corrupt=false;
+  version="changed";await assert.rejects(reader.readMedia(request,load,storage,"pino-member-media-staging"));version="ver";
   let mediaCalls=0;
-  assert.equal(await reader.readMedia(request,()=>Promise.resolve(++mediaCalls===1?scope:null),storage,"private-bucket"),null);
+  assert.equal(await reader.readMedia(request,()=>Promise.resolve(++mediaCalls===1?scope:null),storage,"pino-member-media-staging"),null);
   const page=await reader.listAfterschool(load,1);
   assert.deepEqual(page,{items:[await reader.read(x.post,load)],nextCursor:null});
   const foreignScope={...scope,personId:createCanonicalId()};
@@ -150,22 +197,22 @@ void test("PAP-2388 actual SQL: published exact scope, reordered media, Hide, Re
   assert.deepEqual(await reader.listAfterschool(load),{items:[],nextCursor:null});
   assert.equal(await reader.listAfterschool(load,1,{postId:x.post,occurredAt:at,editorialVersion:v+1}),null);
   const hiddenGets=gets;
-  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
+  assert.equal(await reader.readMedia(request,load,storage,"pino-member-media-staging"),null);
   assert.equal(gets,hiddenGets);
   change("REPUBLISH",v+3,[a]);
-  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
-  assert.equal(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"private-bucket"),null);
+  assert.equal(await reader.readMedia(request,load,storage,"pino-member-media-staging"),null);
+  assert.equal(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"pino-member-media-staging"),null);
   assert.equal(gets,hiddenGets);
-  assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3,attachmentId:a},load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
+  assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3,attachmentId:a},load,storage,"pino-member-media-staging"),{bytes:png,mimeType:"image/png"});
   assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
   assert.deepEqual((await reader.read(x.post,load))?.media,[{attachmentId:a,position:1}]);
   assert.deepEqual(await reader.listAfterschool(load),{items:[await reader.read(x.post,load)],nextCursor:null});
-  await assertAuthenticatedComposition(db,d1,reader,storage,x,"AFTERSCHOOL",v+3,a);
+  await assertAuthenticatedComposition(db,d1,reader,storage,bucket,x,"AFTERSCHOOL",v+3,a);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
 void test("PAP-2391 actual SQL: MyTime Person reader list detail protected media and Hide",async()=>{
- const expected=await verifyPostImage(png,"image/png"),x=setup(expected,"private-bucket",true),db=x.db;
+ const expected=await verifyPostImage(png,"image/png"),x=setup(expected,"pino-member-media-staging",true),db=x.db;
  try{
   db.exec(draft);
   for(const f of readdirSync(migrations).filter(n=>n.endsWith(".sql")&&n>"0206_piner_post_workflow.sql"&&n<"0212_").sort())db.exec(readFileSync(new URL(f,migrations),"utf8"));
@@ -203,21 +250,21 @@ void test("PAP-2391 actual SQL: MyTime Person reader list detail protected media
    const data=new Uint8Array(png.slice(0));return Promise.resolve({size:data.byteLength,httpMetadata:{contentType:"image/png"},etag:"etag",version:"ver",body:new ReadableStream<Uint8Array>({start(c){c.enqueue(data);c.close();}})});
   }} as unknown as R2Bucket;
   const storage=new R2PostAttachmentStorage(bucket);
-  assert.deepEqual(await reader.readMedia(request,load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
-  assert.equal(await reader.readMedia(request,()=>Promise.resolve(foreign),storage,"private-bucket"),null);
+  assert.deepEqual(await reader.readMedia(request,load,storage,"pino-member-media-staging"),{bytes:png,mimeType:"image/png"});
+  assert.equal(await reader.readMedia(request,()=>Promise.resolve(foreign),storage,"pino-member-media-staging"),null);
   assert.equal(gets,1);
   let calls=0;
   assert.equal(await reader.read(x.post,()=>Promise.resolve(++calls===1?scope:null)),null);
   change("HIDE",v+2);
   assert.deepEqual(await reader.listMyTime(load),{items:[],nextCursor:null});
   assert.equal(await reader.read(x.post,load),null);
-  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
+  assert.equal(await reader.readMedia(request,load,storage,"pino-member-media-staging"),null);
   assert.equal(gets,1);
   change("REPUBLISH",v+3);
   assert.equal((await reader.read(x.post,load))?.editorialVersion,v+3);
-  assert.equal(await reader.readMedia(request,load,storage,"private-bucket"),null);
-  assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"private-bucket"),{bytes:png,mimeType:"image/png"});
-  await assertAuthenticatedComposition(db,d1,reader,storage,x,"MYTIME",v+3,a);
+  assert.equal(await reader.readMedia(request,load,storage,"pino-member-media-staging"),null);
+  assert.deepEqual(await reader.readMedia({...request,editorialVersion:v+3},load,storage,"pino-member-media-staging"),{bytes:png,mimeType:"image/png"});
+  await assertAuthenticatedComposition(db,d1,reader,storage,bucket,x,"MYTIME",v+3,a);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });

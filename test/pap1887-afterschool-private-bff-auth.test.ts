@@ -212,3 +212,35 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     )).rejects.toMatchObject({ httpStatus: 404 });
   });
 });
+
+
+describe("PAP-2432 private reader ingress guard regression",()=>{
+ it("denies absent/wrong capability, production, missing bearer, unsupported method and foreign selector",async()=>{
+  const f={clock:()=>new Date(AT)};
+  const path="/private/afterschool/portfolio/list?program=MYTIME&limit=10";
+  expect((await call(f,request(path,"GET"),"")).status).toBe(401);
+  expect((await executeAfterschoolPrivateAuthRequest({...authorizedEnv(),APP_ENV:"production"},request(path,"GET"),KEY,f.clock)).status).toBe(503);
+  expect((await call(f,request(path,"GET"))).status).toBe(401);
+  expect((await call(f,request(path,"POST"))).status).toBe(404);
+  expect((await call(f,request(path+"&personId=spoof","GET"))).status).toBe(400);
+ });
+ it("rejects unactivated PIN session and revoked bearer on portfolio ingress",async()=>{
+  const f=await fixture();
+  const temporary=await data<{token:string}>(await call(f,request("/private/afterschool/pin/login","POST",{identifierType:"PHONE",identifierValue:f.phone,pin:f.issued.temporaryPin})));
+  const path="/private/afterschool/portfolio/list?program=MYTIME&limit=10";
+  expect((await call(f,request(path,"GET",undefined,temporary.token))).status).toBe(401);
+  const session=await data<{token:string}>(await call(f,request("/private/afterschool/pin/change","POST",{newPin:"486293"},temporary.token)));
+  const active=await call(f,request(path,"GET",undefined,session.token));
+  expect(active.status).toBe(200);
+  expect(active.headers.get("cache-control")).toBe("no-store");
+  expect(await active.json()).toEqual({data:{items:[],nextCursor:null}});
+  await expect(route(request(path,"GET",undefined,session.token),authorizedEnv(),createRequestContext("development"))).rejects.toMatchObject({httpStatus:404});
+  const logout=request("/private/afterschool/session/logout","POST",undefined,session.token);
+  logout.headers.set("Idempotency-Key",createCanonicalId<"parent_auth_session">());
+  expect(await data(await call(f,logout))).toEqual({revoked:true});
+  const revoked=await db.prepare("SELECT revoked_at FROM parent_auth_sessions WHERE parent_user_id=? AND revoked_at IS NOT NULL").bind(f.record.id).first<{revoked_at:string}>();
+  expect(revoked?.revoked_at).toBe(AT);
+  expect((await call(f,request("/private/afterschool/session","GET",undefined,session.token))).status).toBe(401);
+  expect((await call(f,request(path,"GET",undefined,session.token))).status).toBe(401);
+ });
+});

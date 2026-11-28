@@ -11,6 +11,10 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { toErrorResponse } from "../../platform/errors/error-response";
 import { parentMemberAuth } from "../http/routes/parent-member-auth";
+import { parsePrivatePortfolioRoute } from "./private-portfolio-rpc-route";
+import { createPrivatePortfolioReadComposition } from "./private-portfolio-read-composition";
+import { MemberPortfolioPublicationReader } from "../../modules/piner-post/application/member-portfolio-publication-reader";
+import { R2PostAttachmentStorage } from "../../modules/piner-post/infrastructure/r2/r2-post-attachment-storage";
 
 type AfterschoolPrivateEnv = Env & {
   AFTERSCHOOL_PIN_BFF_ENABLED?: string;
@@ -78,7 +82,9 @@ export async function executeAfterschoolPrivateAuthRequest(
 
     const url = new URL(request.url);
     const target = PATHS[url.pathname];
-    if (!target || request.method !== target.method || url.search) {
+    const portfolio = parsePrivatePortfolioRoute(url);
+    if (portfolio === false) return Response.json({error:{message:"Invalid portfolio read"}},{status:400,headers:noStore});
+    if (portfolio ? request.method !== "GET" : (!target || request.method !== target.method || url.search)) {
       return Response.json({ error: { code: ErrorCode.NotFound, message: "Not found" } },
         { status: 404, headers: noStore });
     }
@@ -90,7 +96,7 @@ export async function executeAfterschoolPrivateAuthRequest(
 
     // Block a 90-day legacy PIN bearer or any misclassified long-lived session
     // even if it was minted by another Core surface. Expiry is enforced in D1.
-    if (target.path.startsWith("/v1/member/")) {
+    if (portfolio || target?.path.startsWith("/v1/member/")) {
       const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
       if (!match) denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
       const at = clock().toISOString();
@@ -101,12 +107,18 @@ export async function executeAfterschoolPrivateAuthRequest(
         || expires > issued + AFTERSCHOOL_PIN_SESSION_LIFETIME_MS) {
         denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
       }
-      if (target.path === "/v1/member/students") {
+      if (portfolio) {
+        const bucket=env.MEMBER_MEDIA, identity=env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim();
+        if(!bucket||!identity) denied(ErrorCode.DatabaseUnavailable,"Portfolio storage unavailable",503);
+        return await createPrivatePortfolioReadComposition(env.DB,auth,new MemberPortfolioPublicationReader(env.DB),new R2PostAttachmentStorage(bucket),identity,clock)(request,portfolio.selection,portfolio.operation);
+      }
+      if (target?.path === "/v1/member/students") {
         const students = await listAfterschoolMemberStudents(env.DB, principal.parentUserId, at);
         return Response.json({ data: students }, { headers: noStore });
       }
     }
 
+    if(!target) return new Response(null,{status:404,headers:noStore});
     const mapped = new Request(new URL(target.path, url.origin), request);
     const response = await parentMemberAuth(mapped, env, context, {
       auth, pin,
@@ -120,6 +132,10 @@ export async function executeAfterschoolPrivateAuthRequest(
     headers.set("x-content-type-options", "nosniff");
     return new Response(response.body, { status: response.status, headers });
   } catch (cause) {
-    return toErrorResponse(cause, context.requestId);
+    const response = toErrorResponse(cause, context.requestId);
+    const headers = new Headers(response.headers);
+    headers.set("cache-control", "no-store");
+    headers.set("x-content-type-options", "nosniff");
+    return new Response(response.body, { status: response.status, headers });
   }
 }
