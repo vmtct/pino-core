@@ -235,6 +235,13 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    .preview(ctx(),founder,center,period,otherId);
   expect(previewAfter.amountMinor).toBe(previewBefore.amountMinor);
   expect(previewAfter.warnings).toContain("EXTRA_TIME_PENDING:2026-10-20:1");
+  const daily=await executeTosLearningAsPrincipal(env,{method:"GET",path:"workforce/payroll/income/daily",
+   body:{centerId:center,startDate:"2026-10-20",endDate:"2026-10-21"}},other);
+  expect(daily.status).toBe(200);
+  expect(daily.body).toMatchObject({data:{data:[
+   {workDate:"2026-10-21",extraTimePending:false,amountMinor:50000},
+   {workDate:"2026-10-20",extraTimePending:true,standardMinor:75000,amountMinor:null},
+  ]}});
   const result=await call(other,"GET",{centerId:center});
   expect((result.body as {data:{data:{amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({amountMinor:null,estimateAvailable:false});
@@ -282,12 +289,50 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
    .toMatchObject({amountMinor:preview.amountMinor,extraTimeMinor:6250,estimateAvailable:true});
   expect(preview.extraTimeMinor).toBe(6250);
  });
+ it("PAP-2429 returns individual own days and rejects arbitrary staff, Center and range",async()=>{
+  const daily=(principal:AccessPrincipal,method:string,body:Record<string,unknown>)=>
+   executeTosLearningAsPrincipal(env,{method,path:"workforce/payroll/income/daily",body},principal);
+  const query={centerId:center,startDate:"2026-10-20",endDate:"2026-10-21"};
+  const result=await daily(other,"GET",query);
+  expect(result.status).toBe(200);
+  const rows=(result.body as {data:{data:Record<string,unknown>[]}}).data.data;
+  const preview=await new PayrollSettlementService(db,new AccessService(db)).preview(ctx(),founder,center,period,otherId);
+  expect(rows).toHaveLength(2);
+  for(const row of rows){
+   const day=preview.days.find(d=>d.workDate===row.workDate)!;
+   expect(row).toMatchObject({status:"DRAFT",standardMinor:day.amountMinor,paidMinutes:day.paidMinutes,
+    extraTimeMinor:row.workDate==="2026-10-21"?6250:0,extraTimePending:false});
+   expect(row).not.toHaveProperty("staffMemberId");
+   expect(row).not.toHaveProperty("source");
+  }
+  expect((await daily(own,"GET",query)).body).toMatchObject({data:{data:[]}});
+  expect((await daily(other,"GET",{...query,staffMemberId:ownId})).status).toBe(400);
+  expect((await daily(other,"GET",{...query,centerId:createCanonicalId<"center">()})).status).toBe(403);
+  for(const malformed of ["00000000-0000-4000-8000-000000000001","invalid-center"]){
+   const response=await daily(other,"GET",{...query,centerId:malformed});
+   expect(response.status).toBe(400);
+   expect(response.body).toMatchObject({error:{code:"PLATFORM_INVALID_INPUT"}});
+   expect(response.body).not.toHaveProperty("data");
+   expect((await call(own,"GET",{centerId:malformed})).status).toBe(400);
+  }
+  expect((await daily(other,"GET",{...query,startDate:"2026-09-01"})).status).toBe(400);
+  expect((await daily(other,"GET",{...query,startDate:"2026-02-30"})).status).toBe(400);
+  expect((await daily({...other,staffMemberId:null},"GET",query)).status).toBe(403);
+  expect((await daily(other,"POST",query)).status).toBe(400);
+ });
  it("never projects an archived period without immutable settlement",async()=>{
   await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?")
    .bind(period,center).run();
   const result=await call(own,"GET",{centerId:center});
   expect((result.body as {data:{data:{status:string;amountMinor:number|null;estimateAvailable:boolean}[]}}).data.data[0])
    .toMatchObject({status:"ARCHIVED_UNAVAILABLE",amountMinor:null,estimateAvailable:false});
+  const daily=await executeTosLearningAsPrincipal(env,{method:"GET",path:"workforce/payroll/income/daily",
+   body:{centerId:center,startDate:"2026-10-20",endDate:"2026-10-21"}},other);
+  expect(daily.status).toBe(200);
+  expect(daily.body).toMatchObject({data:{data:[
+   {workDate:"2026-10-21",status:"UNAVAILABLE",calculationStatus:"ARCHIVED_UNAVAILABLE",amountMinor:null,standardMinor:null,extraTimeMinor:null,paidMinutes:null},
+   {workDate:"2026-10-20",status:"UNAVAILABLE",calculationStatus:"ARCHIVED_UNAVAILABLE",amountMinor:null,standardMinor:null,extraTimeMinor:null,paidMinutes:null},
+  ]}});
  });
  it("rejects pagination abuse and foreign center",async()=>{
   expect((await call(own,"GET",{centerId:center,limit:999})).status).toBe(400);
@@ -295,5 +340,68 @@ describe("PAP-809 TOS own-income fail-closed access",()=>{
   expect((await call(own,"GET",{centerId:center,includeAggregate:true})).status).toBe(400);
   expect((await call(own,"GET",{centerId:center,offset:-1})).status).toBe(400);
   expect((await call(own,"GET",{centerId:createCanonicalId<"center">()})).status).toBe(403);
+ });
+ it("PAP-2429 computes a day without a period and preserves the frozen amount after settlement",async()=>{
+  const assignment=createCanonicalId<"shift_assignment">(),session=createCanonicalId<"timekeeping_session">();
+  const day="2026-11-01";
+  await db.prepare("INSERT INTO workforce_shift_assignments("+
+   "id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,"+
+   "effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,"+
+   "coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,"+
+   "cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at)"+
+   " SELECT ?,staff_member_id,center_id,?,shift_template_id,time_basis,coverage_mode,"+
+   " ?,?,coverage_source_json,coverage_decided_by_user_id,"+
+   " coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,NULL,"+
+   " NULL,NULL,NULL,NULL,created_at,updated_at FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date='2026-10-20'")
+   .bind(assignment,day,day+"T18:00",day+"T21:00",otherId).run();
+  const read=()=>executeTosLearningAsPrincipal(env,{method:"GET",path:"workforce/payroll/income/daily",
+   body:{centerId:center,startDate:day,endDate:day}},other);
+  expect((await read()).body).toMatchObject({data:{data:[
+   {workDate:day,status:"DRAFT",calculationStatus:"NO_ATTENDANCE",amountMinor:null},
+  ]}});
+  await db.prepare("INSERT INTO workforce_timekeeping_sessions("+
+   "id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at)"+
+   " VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)")
+   .bind(session,otherId,center,assignment,day,day+"T18:00:00+07:00",now,now).run();
+  expect((await read()).body).toMatchObject({data:{data:[
+   {workDate:day,status:"DRAFT",calculationStatus:"PENDING_CHECKOUT",amountMinor:null},
+  ]}});
+  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,"+
+   "close_mutation_id=?,updated_at=? WHERE id=?")
+   .bind(day+"T21:00:00+07:00",createCanonicalId<"payroll_test_mutation">(),now,session).run();
+  expect((await read()).body).toMatchObject({data:{data:[
+   {workDate:day,status:"DRAFT",calculationStatus:"READY",standardMinor:75000,paidMinutes:180,amountMinor:75000},
+  ]}});
+  const canceled=createCanonicalId<"payroll_period">();
+  await db.prepare("INSERT INTO payroll_periods(id,center_id,name,start_date,end_date,status,version,created_idempotency_key,created_input_json,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,'ACTIVE',1,?,?,?,?)")
+   .bind(canceled,center,"Canceled November",day,day,"pap2429-test-canceled",
+    JSON.stringify({name:"Canceled November",startDate:day,endDate:day}),founder.userId,now).run();
+  await db.prepare("INSERT INTO payroll_period_cancellations(period_id,center_id,previous_version,idempotency_key,canceled_by_user_id,canceled_at) VALUES(?,?,?,?,?,?)")
+   .bind(canceled,center,1,"pap2429-test-cancel-receipt",founder.userId,now).run();
+  expect((await read()).body).toMatchObject({data:{data:[
+   {workDate:day,status:"DRAFT",calculationStatus:"READY",amountMinor:75000},
+  ]}});
+  const november=createCanonicalId<"payroll_period">();
+  await db.prepare("INSERT INTO payroll_periods(id,center_id,name,start_date,end_date,status,version,created_idempotency_key,created_input_json,created_by_user_id,created_at)"+
+   " VALUES(?,?,?,?,?,'ACTIVE',1,?,?,?,?)")
+   .bind(november,center,"November",day,day,"pap2429-test-november",
+    JSON.stringify({name:"November",startDate:day,endDate:day}),founder.userId,now).run();
+  const service=new PayrollSettlementService(db,new AccessService(db));
+  const preview=await service.preview(ctx(),founder,center,november,otherId);
+  await service.finalize(ctx(),founder,center,november,otherId,preview.sourceFingerprint,preview.warnings,"pap2429-test-finalize");
+  const frozen=(await read()).body;
+  expect(frozen).toMatchObject({data:{data:[
+   {workDate:day,status:"FINALIZED",standardMinor:75000,amountMinor:75000,paidMinutes:180},
+  ]}});
+  await db.prepare("INSERT INTO workforce_staff_compensation_history("+
+   "id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,"+
+   "created_by_user_id,created_at,updated_by_user_id,updated_at)"+
+   " VALUES(?,?,?,50000,'VND',NULL,1,?,?,?,?,?)")
+   .bind(createCanonicalId<"staff_compensation">(),otherId,day,
+    createCanonicalId<"payroll_test_mutation">(),founder.userId,now,founder.userId,now).run();
+  expect((await read()).body).toEqual(frozen);
+  await db.prepare("UPDATE payroll_periods SET status='ARCHIVED' WHERE id=? AND center_id=?").bind(november,center).run();
+  expect((await read()).body).toEqual(frozen);
  });
 });

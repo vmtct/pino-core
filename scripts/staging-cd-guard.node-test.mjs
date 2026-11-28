@@ -1841,3 +1841,21 @@ test("PAP-2403 exact Mission metadata only after 0211; rejects drift, rename, un
  assert.throws(()=>run(sources,missionMetadataLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0213_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...missionMetadataLedger,missionMetadataName]),/requires explicit migration admission/);
 });
+
+const websiteMetadataName="0213_acquisition_website_interest.sql";
+const websiteMetadataSql=readFileSync(new URL("../migrations/"+websiteMetadataName,import.meta.url),"utf8");
+const websiteMetadataBefore={...missionMetadataBefore,[missionMetadataName]:missionMetadataSql};
+const websiteMetadataLedger=Object.keys(websiteMetadataBefore);
+test("PAP-2427 exact website metadata only after 0212; rejects drift, rename, missing predecessor and unrelated trigger",()=>{
+ const sources={...websiteMetadataBefore,[websiteMetadataName]:websiteMetadataSql};
+ const exact=/requires exact PAP-2427 0213 Website metadata admission/;
+ assert.deepEqual(run(sources,websiteMetadataLedger).pending,[websiteMetadataName]);
+ assert.equal(run(sources,[...websiteMetadataLedger,websiteMetadataName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[websiteMetadataName]:websiteMetadataSql+"\n-- drift"},websiteMetadataLedger),exact);
+ assert.throws(()=>run({...sources,[websiteMetadataName]:"CREATE TABLE unrelated (id TEXT);"},websiteMetadataLedger),exact);
+ assert.throws(()=>run({...sources,[missionMetadataName]:missionMetadataSql+"\n-- drift"},websiteMetadataLedger),exact);
+ assert.throws(()=>run({...websiteMetadataBefore,"0213_renamed.sql":websiteMetadataSql},websiteMetadataLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,websiteMetadataLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,websiteMetadataLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0214_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...websiteMetadataLedger,websiteMetadataName]),/requires explicit migration admission/);
+});
