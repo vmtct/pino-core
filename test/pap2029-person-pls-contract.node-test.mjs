@@ -95,3 +95,22 @@ test('Founder C permits only an exact Staff Training reversal below zero; ordina
   assert.equal(balance(),0);
  }finally{db.close()}
 });
+
+test('legitimate partial credits and exact Wish refunds reduce debt; ordinary spend remains denied',()=>{
+ const {db,add,balance}=fixture();
+ try{
+  add('award','STAFF_TRAINING',100);
+  add('draw','WISH_DRAW',-20);
+  add('spend','QUICK_CHOICE',-80);
+  add('reverse','STAFF_TRAINING_REVERSAL',-100,{reversal:'award'});
+  assert.equal(balance(),-100);
+  add('partial-credit','TOPPI_PRACTICE',30);
+  assert.equal(balance(),-70);
+  add('exact-refund','WISH_REFUND',20,{reversal:'draw'});
+  assert.equal(balance(),-50);
+  assert.throws(()=>add('overspend','WISH_DRAW',-1),/PERSON_PLS_BALANCE_OUT_OF_RANGE/);
+  assert.throws(()=>add('ordinary','QUICK_CHOICE',-1),/PERSON_PLS_BALANCE_OUT_OF_RANGE/);
+  add('recovery','STAFF_TRAINING',50);
+  assert.equal(balance(),0);
+ }finally{db.close()}
+});

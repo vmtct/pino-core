@@ -24,7 +24,7 @@ CREATE VIEW candidate_person_pls_balances AS
  FROM persons p LEFT JOIN candidate_person_pls_events e ON e.person_id=p.id GROUP BY p.id;
 CREATE TRIGGER candidate_person_pls_balance_guard BEFORE INSERT ON candidate_person_pls_events
  WHEN COALESCE((SELECT balance FROM candidate_person_pls_balances WHERE person_id=NEW.person_id),0)+NEW.delta
-  NOT BETWEEN CASE WHEN NEW.source_kind='STAFF_TRAINING_REVERSAL' THEN -9007199254740991 ELSE 0 END AND 9007199254740991
+  NOT BETWEEN CASE WHEN NEW.delta>0 OR NEW.source_kind='STAFF_TRAINING_REVERSAL' THEN -9007199254740991 ELSE 0 END AND 9007199254740991
  BEGIN SELECT RAISE(ABORT,'PERSON_PLS_BALANCE_OUT_OF_RANGE'); END;
 CREATE TRIGGER candidate_person_pls_refund_guard BEFORE INSERT ON candidate_person_pls_events
  WHEN NEW.source_kind='WISH_REFUND' AND NOT EXISTS(
