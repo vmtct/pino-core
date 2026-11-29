@@ -78,3 +78,20 @@ test('conflict strategies cannot overwrite or silently ignore immutable history'
   assert.equal(balance(),100);assert.equal(balance('p2'),0);
  }finally{db.close()}
 });
+test('Founder C permits only an exact Staff Training reversal below zero; ordinary spending stays blocked',()=>{
+ const {db,add,balance}=fixture();
+ try{
+  add('award','STAFF_TRAINING',40,{source:'complete-event'});
+  add('spend','QUICK_CHOICE',-40);
+  assert.throws(()=>add('wrong-person','STAFF_TRAINING_REVERSAL',-40,{person:'p2',source:'reopen-person',reversal:'award'}),/PERSON_PLS_STAFF_TRAINING_REVERSAL_MISMATCH/);
+  assert.throws(()=>add('wrong-center','STAFF_TRAINING_REVERSAL',-40,{center:'c2',source:'reopen-center',reversal:'award'}),/PERSON_PLS_STAFF_TRAINING_REVERSAL_MISMATCH/);
+  assert.throws(()=>add('wrong-amount','STAFF_TRAINING_REVERSAL',-39,{source:'reopen-amount',reversal:'award'}),/PERSON_PLS_STAFF_TRAINING_REVERSAL_MISMATCH/);
+  assert.equal(balance(),0);
+  add('reversal','STAFF_TRAINING_REVERSAL',-40,{source:'reopen-event',reversal:'award'});
+  assert.equal(balance(),-40);
+  assert.throws(()=>add('ordinary-after-reopen','QUICK_CHOICE',-1),/PERSON_PLS_BALANCE_OUT_OF_RANGE/);
+  assert.throws(()=>add('duplicate-reversal','STAFF_TRAINING_REVERSAL',-40,{source:'reopen-again',reversal:'award'}),/UNIQUE/);
+  add('recovery-award','STAFF_TRAINING',40,{source:'later-credit'});
+  assert.equal(balance(),0);
+ }finally{db.close()}
+});
