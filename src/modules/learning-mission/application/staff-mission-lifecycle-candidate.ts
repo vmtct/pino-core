@@ -11,7 +11,7 @@ type ActorId=CanonicalId<'access_user'>;
 type CenterId=CanonicalId<'center'>;
 type AssignmentId=CanonicalId<'staff_mission_assignment'>;
 interface Target {assignmentId:AssignmentId;centerId:CenterId;staffMemberId:string;personId:string}
-interface Row {id:string;center_id:string;staff_member_id:string;person_id:string;mission_version:number;status:StaffMissionLifecycleSnapshot['status'];version:number}
+interface Row {id:string;center_id:string;staff_member_id:string;person_id:string;status:StaffMissionLifecycleSnapshot['status'];version:number}
 interface EventRow {id:string;assignment_id:string;version:number;action:StaffMissionAction;source:'TOS'|'BO';status_before:string;status_after:string;actor_user_id:string;reason:string|null;occurred_at:string}
 /** Internal rehearsal only. Implementations must resolve real permissions, actor identity
  * and exact start evidence, and return transaction-failing assertions of those observations.
@@ -20,8 +20,6 @@ export interface StaffMissionLifecycleAdmission {
   authorize(actor:ActorId,target:Target,action:StaffMissionAction):Promise<{actorStaffMemberId:string|null}>;
   proveTransition(actor:ActorId,target:Target,action:StaffMissionAction):Promise<{
     startState:StaffMissionLifecycleSnapshot['startState'];assertions:readonly D1PreparedStatement[];
-    /** Explicit server-owned definition-version policy; assertions must cover it. */
-    qualification?:{kind:'NONE'}|{kind:'GRANT';code:string};
   }>;
 }
 const hash=async(parts:readonly string[])=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
@@ -72,24 +70,10 @@ export class StaffMissionLifecycleCandidate {
    const insert=this.db.prepare(`INSERT INTO staff_mission_assignment_candidate_events
      (id,assignment_id,version,action,source,status_before,status_after,actor_user_id,occurred_at,reason)
      VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(id,assignmentId,plan.nextVersion,plan.action,plan.source,plan.statusBefore,plan.statusAfter,actor,at,plan.reason);
-   const effects:D1PreparedStatement[]=[];
-   if(plan.action==='COMPLETE'){
-     const policy=proof.qualification;
-     if(!policy||(policy.kind!=='NONE'&&policy.kind!=='GRANT'))
-       return fail('STAFF_MISSION_QUALIFICATION_POLICY_REQUIRED');
-     if(policy.kind==='GRANT'){
-       if(typeof policy.code!=='string'||policy.code.trim()!==policy.code||policy.code.length<1||policy.code.length>120)
-         return fail('STAFF_MISSION_QUALIFICATION_POLICY_INVALID');
-       effects.push(this.db.prepare(`INSERT INTO staff_mission_qualification_candidates
-         (id,completion_event_id,assignment_id,staff_member_id,person_id,mission_version,qualification_code,granted_by_user_id,granted_at)
-         VALUES(?,?,?,?,?,?,?,?,?)`).bind(createCanonicalId<'staff_mission_qualification'>(),id,assignmentId,
-           target.staffMemberId,target.personId,state.mission_version,policy.code,actor,at));
-     }
-   }
    const audit=new AuditRepository(this.db).prepareAppend(participationAudit(ctx,'learning.staff_mission_'+plan.action.toLowerCase(),
      'staff_mission_assignment',assignmentId,{eventId:id,centerId,staffMemberId:target.staffMemberId,version:plan.nextVersion,reason:plan.reason},at));
    try{
-     await new D1AtomicWriter(this.db).commit([...proof.assertions,insert,...effects,audit,receipt(this.db,scope,command,id,{id},at)]);
+     await new D1AtomicWriter(this.db).commit([...proof.assertions,insert,audit,receipt(this.db,scope,command,id,{id},at)]);
    }catch(error){
      await this.require(actor,target,input.action);
      const recovered=await existing();if(recovered)return recovered;
