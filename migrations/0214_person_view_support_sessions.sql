@@ -1,4 +1,4 @@
--- PAP-2448 / PLT-ACCESS: unnumbered local schema rehearsal only; NOT a migration.
+-- PAP-2448 / PLT-ACCESS: additive support VIEW persistence; PAP-2452 MIG-0214.
 -- Server composition must independently authenticate Founder and re-read exact canonical target authority.
 CREATE TABLE access_person_view_sessions (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
@@ -48,13 +48,13 @@ CREATE TABLE access_person_view_sessions (
 CREATE TRIGGER access_person_view_insert_guard BEFORE INSERT ON access_person_view_sessions
 BEGIN
   -- Explicit guards are independent of the caller's SQLite conflict policy.
-  SELECT CASE WHEN EXISTS (
+  SELECT RAISE(ABORT,'PERSON_VIEW_UNIQUE_SESSION') WHERE EXISTS (
     SELECT 1 FROM access_person_view_sessions s WHERE s.id=NEW.id OR s.step_up_ref=NEW.step_up_ref
       OR s.launch_digest=NEW.launch_digest OR s.session_digest=NEW.launch_digest
-  ) THEN RAISE(ABORT,'PERSON_VIEW_UNIQUE_SESSION') END;
-  SELECT CASE WHEN EXISTS (SELECT 1 FROM audit_events a WHERE a.id=NEW.audit_id)
-    THEN RAISE(ABORT,'PERSON_VIEW_UNIQUE_AUDIT') END;
-  SELECT CASE WHEN NEW.state<>'PENDING_LAUNCH' OR NOT EXISTS (
+  );
+  SELECT RAISE(ABORT,'PERSON_VIEW_UNIQUE_AUDIT') WHERE EXISTS (SELECT 1 FROM audit_events a WHERE a.id=NEW.audit_id)
+   ;
+  SELECT RAISE(ABORT,'PERSON_VIEW_ISSUE_GUARD') WHERE NEW.state<>'PENDING_LAUNCH' OR NOT EXISTS (
     SELECT 1 FROM access_users u WHERE u.id=NEW.actor_user_id AND u.status='active'
   ) OR NOT EXISTS (
     SELECT 1 FROM audit_events a WHERE a.actor_type='user' AND a.actor_id=NEW.actor_user_id
@@ -64,18 +64,18 @@ BEGIN
       AND json_extract(a.payload_json,'$.verifiedAt')=a.occurred_at
       AND a.occurred_at IS strftime('%Y-%m-%dT%H:%M:%fZ',a.occurred_at)
       AND a.occurred_at BETWEEN strftime('%Y-%m-%dT%H:%M:%fZ',NEW.issued_at,'-60 seconds') AND NEW.issued_at
-  ) THEN RAISE(ABORT,'PERSON_VIEW_ISSUE_GUARD') END;
+  );
 END;
 
 CREATE TRIGGER access_person_view_update_guard BEFORE UPDATE ON access_person_view_sessions
 BEGIN
-  SELECT CASE WHEN EXISTS (SELECT 1 FROM audit_events a WHERE a.id=NEW.audit_id)
-    THEN RAISE(ABORT,'PERSON_VIEW_UNIQUE_AUDIT') END;
-  SELECT CASE WHEN NEW.session_digest IS NOT NULL AND EXISTS (
+  SELECT RAISE(ABORT,'PERSON_VIEW_UNIQUE_AUDIT') WHERE EXISTS (SELECT 1 FROM audit_events a WHERE a.id=NEW.audit_id)
+   ;
+  SELECT RAISE(ABORT,'PERSON_VIEW_UNIQUE_DIGEST') WHERE NEW.session_digest IS NOT NULL AND EXISTS (
     SELECT 1 FROM access_person_view_sessions s WHERE s.id<>OLD.id
       AND (s.launch_digest=NEW.session_digest OR s.session_digest=NEW.session_digest)
-  ) THEN RAISE(ABORT,'PERSON_VIEW_UNIQUE_DIGEST') END;
-  SELECT CASE WHEN NEW.id IS NOT OLD.id OR NEW.actor_user_id IS NOT OLD.actor_user_id
+  );
+  SELECT RAISE(ABORT,'PERSON_VIEW_TRANSITION_GUARD') WHERE NEW.id IS NOT OLD.id OR NEW.actor_user_id IS NOT OLD.actor_user_id
     OR NEW.target_person_id IS NOT OLD.target_person_id OR NEW.target_actor_id IS NOT OLD.target_actor_id
     OR NEW.target_actor_kind IS NOT OLD.target_actor_kind OR NEW.target_access_user_id IS NOT OLD.target_access_user_id
     OR NEW.surface IS NOT OLD.surface OR NEW.center_id IS NOT OLD.center_id OR NEW.program IS NOT OLD.program
@@ -88,7 +88,7 @@ BEGIN
         SELECT 1 FROM access_users u WHERE u.id=OLD.actor_user_id AND u.status='active'
       ))
       OR (OLD.state IN ('PENDING_LAUNCH','ACTIVE') AND NEW.state='REVOKED' AND NEW.activated_at IS OLD.activated_at AND NEW.session_digest IS OLD.session_digest)
-    ) THEN RAISE(ABORT,'PERSON_VIEW_TRANSITION_GUARD') END;
+    );
 END;
 
 CREATE TRIGGER access_person_view_delete_guard BEFORE DELETE ON access_person_view_sessions

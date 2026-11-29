@@ -15,7 +15,7 @@ void test("PAP-2448 repository CAS, exact digest, environment, replay, revoke an
   const dir=new URL("../migrations/",import.meta.url);
   for(const f of readdirSync(dir).filter(n=>/^\d{4}_.+\.sql$/.test(n)).sort()) db.exec(readFileSync(new URL(f,dir),"utf8"));
   db.exec("PRAGMA foreign_keys=ON");
-  db.exec(readFileSync(new URL("./pap2448-person-view-session-candidate.sql",import.meta.url),"utf8"));
+
   const now="2026-11-29T03:00:00.000Z",at="2026-11-29T03:00:01.000Z",end="2026-11-29T03:15:00.000Z";
   const actorUserId=createCanonicalId<"access_user">(),other=createCanonicalId<"access_user">(),personId=createCanonicalId<"person">(),guestId=createCanonicalId<"mytime_guest">();
   const context=createRequestContext("development"),foreign=createRequestContext("staging");

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const id=n=>'019abf00-1111-7000-8000-'+String(n).padStart(12,'0');
 const now='2026-11-29T03:00:00.000Z', launchAt='2026-11-29T03:00:01.000Z', expiry='2026-11-29T03:15:00.000Z';
 const migrations=new URL('../migrations/',import.meta.url);
-const schema=readFileSync(new URL('./pap2448-person-view-session-candidate.sql',import.meta.url),'utf8');
+
 const hash=n=>n.toString(16).padStart(64,'0');
 const ref=n=>'staff-password-verification:'+id(n);
 function setup(){
@@ -15,7 +15,7 @@ function setup(){
   db.exec('PRAGMA foreign_keys=ON');
   for(const n of [1,2])db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(id(n),now,now);
   for(const n of [3,4])db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").run(id(n),now,now);
-  db.exec(schema);
+
   return db;
 }
 function step(db,n,actor=1,at=now){
