@@ -8,7 +8,7 @@ Full greenfield Core, Team BO/HO/TOS, Web and Piner; preserve legitimate login u
 
 ## Offline checks
 
-- fresh-d1-preflight validates exact source/digest, distinct candidate/live DB, expected migration filename set, blank-schema counts and foreign keys. It is schema-only, not a transplant or authentication test.
+- fresh-d1-preflight compares an independently produced source manifest (no process launch, CLI or source-provenance attestation) and validates exact source/digest, distinct candidate/live DB, expected migration filename set, blank-schema counts and foreign keys. It is schema-only, not a transplant or authentication test.
 - fresh-d1-binding-plan validates the tracked source config and returns a nondeployable intended binding map; it rejects old/staging/dev DB aliases, media alias and configuration drift. No credentials, actual provider observation or Wrangler deployable config.
 - fresh-d1-cutover-contract compares already trusted evidence and planned identifiers, including registry target, upload binding metadata, baseline deployment/version and traffic, schema, login, ACL, OTP, recovery and perimeter. It cannot independently authenticate evidence producers, prove freshness or authorize traffic. All outputs deny release authority.
 

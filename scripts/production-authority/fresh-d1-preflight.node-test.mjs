@@ -10,3 +10,23 @@ for(const [label,patch] of [['wrong binding',{candidateDbId:expected.liveDbId}],
 test('reject live database as candidate',()=>assert.equal(verifyFreshSchema(source,{...expected,candidateDbId:expected.liveDbId},observed).status,'FAIL'));
 test('reject source digest drift',()=>assert.equal(verifyFreshSchema(source,{...expected,digest:'c'.repeat(64)},observed).status,'FAIL'));
 test('reject source SHA drift',()=>assert.equal(verifyFreshSchema(source,{...expected,sha:'c'.repeat(40)},observed).status,'FAIL'));
+
+
+test('missing or invalid manifest inputs fail closed',()=>{
+  for(const invalid of [null,undefined,[],{}]){
+    const r=verifyFreshSchema(invalid,expected,observed);
+    assert.equal(r.status,'FAIL'); assert.equal(r.releaseAuthorized,false);
+  }
+});
+for(const [label,patch] of [
+  ['malformed SHA',{sha:'not-sha'}],['missing digest',{digest:undefined}],
+  ['malformed digest',{digest:'xyz'}],['empty migration set',{names:[]}],
+  ['duplicate source migration',{names:['0001.sql','0001.sql']}],
+  ['unsorted source migrations',{names:['0002.sql','0001.sql']}],
+  ['non-filename path',{names:['../0001.sql']}],
+  ['non-string migration',{names:[42]}]
+])test(label+' cannot pass even with matching caller metadata',()=>{
+  const s={...source,...patch}, e={...expected,sha:s.sha,digest:s.digest}, o={...observed,ledger:s.names};
+  const r=verifyFreshSchema(s,e,o);
+  assert.equal(r.status,'FAIL'); assert.ok(r.reasons.includes('INVALID_SOURCE_MANIFEST')); assert.equal(r.releaseAuthorized,false);
+});
