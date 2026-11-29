@@ -61,6 +61,36 @@ export function guestIntakeFingerprint(centerId:string, operation:"create"|"patc
 /** Partial command; normalize request before receipt lookup rather than fingerprinting
  * current DB state (which can change after the original successful command). */
 export type GuestIntakePatch=Partial<GuestFields>&{category?:Exclude<GuestCategory,"UNKNOWN">;guardian?:GuestGuardian|null};
+export type ExistingPersonGuestCreate = {
+ mode:"existing";
+ personId:CanonicalId<"person">;
+ expectedPersonVersion:number;
+ fields:Pick<GuestIntake,"category"|"guardian"|"email"|"note">;
+};
+/** Presence of personId selects the explicit existing-Person grammar. No identity
+ * aliases or demographic completion are accepted in this variant. */
+export function normalizeGuestCreate(input:unknown,today:string):
+ {mode:"fresh";patch:GuestIntakePatch}|ExistingPersonGuestCreate {
+ const data=object(input,"body");
+ if(!Object.hasOwn(data,"personId")&&!Object.hasOwn(data,"expectedPersonVersion"))
+  return {mode:"fresh",patch:normalizeGuestIntakePatch(data,today)};
+ if(Object.keys(data).some(k=>!["personId","expectedPersonVersion","category","email","note","guardian"].includes(k)))invalid("unknown");
+ if(typeof data.personId!=="string"||!isCanonicalId(data.personId))invalid("personId");
+ const version=data.expectedPersonVersion;
+ if(typeof version!=="number"||!Number.isSafeInteger(version)||version<1)invalid("expectedPersonVersion");
+ const patch=normalizeGuestIntakePatch(Object.fromEntries(Object.entries(data).filter(([k])=>k!=="personId"&&k!=="expectedPersonVersion")),today);
+ if(!patch.category)invalid("category");
+ if(patch.category==="ADULT"&&patch.guardian!=null)invalid("guardian");
+ if(patch.category==="MINOR"&&!patch.guardian)invalid("guardian");
+ return {mode:"existing",personId:parseCanonicalId<"person">(data.personId),expectedPersonVersion:version,
+  fields:{category:patch.category,email:patch.email??null,note:patch.note??null,guardian:patch.guardian??null}};
+}
+export function existingPersonGuestFingerprint(centerId:string,command:ExistingPersonGuestCreate):string {
+ const {personId,expectedPersonVersion,fields}=command;
+ return JSON.stringify({contract:"guest-existing-person-v1",mode:"existing",centerId,personId,expectedPersonVersion,
+  category:fields.category,email:fields.email,note:fields.note,
+  guardian:fields.guardian===null?null:{parentUserId:fields.guardian.parentUserId,relationship:fields.guardian.relationship}});
+}
 export function normalizeGuestIntakePatch(input:unknown,today:string):GuestIntakePatch{
  const data=object(input,"body");
  if(Object.keys(data).some(k=>k!=="category"&&k!=="guardian"&&!guestFieldKeys.some(f=>f===k)))invalid("unknown");
