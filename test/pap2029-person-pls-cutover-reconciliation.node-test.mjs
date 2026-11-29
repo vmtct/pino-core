@@ -52,3 +52,13 @@ test('missing and extra IDs, foreign actor, and not-covered Training are explici
   assert.equal(result.mismatched_events,1);assert.equal(result.net_mismatches,0);assert.equal(result.training_events_not_covered,1);
  }finally{db.close()}
 });
+
+test('Staff award and exact reversal are both explicitly outside legacy reconciliation coverage',()=>{
+ const {db,add,event,check}=fixture();
+ try{
+  add('TOPPI_PRACTICE','earn',100);
+  event.run('training-award','p1','c1','actor','STAFF_TRAINING','complete',100,null,'02');
+  event.run('training-reversal','p1','c1','actor','STAFF_TRAINING_REVERSAL','reopen',-100,'training-award','03');
+  assert.deepEqual({...check()},{source_rows:1,unresolved_sources:0,duplicate_sources:0,missing_events:0,extra_events:0,mismatched_events:0,net_mismatches:0,training_events_not_covered:2});
+ }finally{db.close()}
+});

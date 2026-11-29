@@ -4,7 +4,7 @@
 WITH legacy AS (
  SELECT * FROM candidate_legacy_pls_source_projection
 ), candidate AS (
- SELECT * FROM candidate_person_pls_events WHERE source_kind<>'STAFF_TRAINING'
+ SELECT * FROM candidate_person_pls_events WHERE source_kind NOT IN ('STAFF_TRAINING','STAFF_TRAINING_REVERSAL')
 ), matched AS (
  SELECT l.*,e.id event_id,e.person_id candidate_person,e.center_id candidate_center,
   e.actor_ref candidate_actor,e.delta candidate_delta,e.occurred_at candidate_at,
@@ -33,4 +33,4 @@ SELECT
   (source_kind<>'WISH_REFUND' AND candidate_reversal IS NOT NULL)
  )) mismatched_events,
  (SELECT COUNT(*) FROM nets WHERE legacy_net<>candidate_net OR legacy_net<0 OR legacy_net>9007199254740991) net_mismatches,
- (SELECT COUNT(*) FROM candidate_person_pls_events WHERE source_kind='STAFF_TRAINING') training_events_not_covered;
+ (SELECT COUNT(*) FROM candidate_person_pls_events WHERE source_kind IN ('STAFF_TRAINING','STAFF_TRAINING_REVERSAL')) training_events_not_covered;
