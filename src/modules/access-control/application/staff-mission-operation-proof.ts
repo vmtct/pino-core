@@ -27,19 +27,20 @@ const grantSql=`SELECT 1 FROM access_role_assignments a
  * Staff affiliation/Person identity and target assignment proofs remain mandatory in
  * the same command; replay also requires fresh authorization. No grants are written. */
 export async function prepareStaffMissionOperationProof(db:D1Database,ctx:RequestContext,principal:AccessPrincipal,input:{
- operation:StaffMissionOperation;centerId:string;targetStaffMemberId:string;
+ operation:StaffMissionOperation;centerId:string;targetStaffMemberId?:string;
 }){
  if(principal.externalProvider==='support'||ctx.actor?.actorType!=='user'||ctx.actor.support||
  ctx.actor.actorId!==principal.userId||ctx.actor.subject!==principal.externalSubject)return deny();
  const key=keys[input.operation];if(!key)return deny();
  const definition=getPermissionDefinition(key);if(!definition)return deny();
  const centerId=parseCanonicalId<'center'>(input.centerId);
- const targetStaffMemberId=parseCanonicalId<'staff_member'>(input.targetStaffMemberId);
+ const targetStaffMemberId=input.targetStaffMemberId===undefined?undefined:parseCanonicalId<'staff_member'>(input.targetStaffMemberId);
+ if(targetStaffMemberId===undefined&&input.operation!=='VIEW_BO')return deny();
  const self=definition.contextualPolicy==='SELF_STAFF_ONLY';
  if(self&&principal.staffMemberId!==targetStaffMemberId)return deny();
  const access=new AccessService(db);
  await access.validatePrincipal(principal);
- await access.authorize(principal,key,{centerId,targetStaffMemberId});
+ await access.authorize(principal,key,{centerId,...(targetStaffMemberId===undefined?{}:{targetStaffMemberId})});
  if(!self)await access.authorize(principal,'team.bo.access',{centerId});
  const args=[principal.userId,principal.staffMemberId,centerId,key,definition.accessKind,definition.surfaceApplicability,
  definition.contextualPolicy,JSON.stringify(definition.allowedScopes),self?1:0];
