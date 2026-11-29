@@ -55,7 +55,7 @@ export function validateCliEnvironment(env: NodeJS.ProcessEnv): Admission {
     mode: (env.PAP2446_MODE ?? "DRY_RUN") as Mode, environment: env.PINO_TARGET_ENV ?? "",
     account: env.CLOUDFLARE_ACCOUNT_ID ?? "", database: env.PAP2446_DATABASE_ID ?? "",
     binding: "DB", databaseName: "pino-core-staging", worker: "pino-core-staging",
-    sha: env.CORE_SHA ?? "", actor: env.GITHUB_ACTOR!, admission: env.PAP2446_ADMISSION ?? "",
+    sha: env.CORE_SHA ?? "", actor: env.GITHUB_ACTOR, admission: env.PAP2446_ADMISSION ?? "",
     jit: JSON.parse(env.PAP2446_RESOURCE_JIT ?? "null") as Admission["jit"],
   };
   validateAdmission(a);
@@ -217,13 +217,13 @@ async function run() {
   const github = async <T>(path: string): Promise<T> => {
     const r = await fetch(`https://api.github.com/repos/vmtct/pino-core/${path}`, {
       headers: { Authorization: `Bearer ${env.GH_TOKEN!}`, Accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(30_000) });
-    check(r.ok, "GITHUB_PROOF_UNAVAILABLE"); return await r.json() as T;
+    check(r.ok, "GITHUB_PROOF_UNAVAILABLE"); return await r.json<T>();
   };
   const provider = async <T>(path: string): Promise<T> => {
     const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/pino-core-staging/${path}`, {
       headers: { Authorization: `Bearer ${env.CF_PROVIDER_READ_TOKEN!}` }, signal: AbortSignal.timeout(30_000) });
     check(r.ok, "PROVIDER_PROOF_UNAVAILABLE");
-    const body = await r.json() as { success: boolean; result: T };
+    const body = await r.json<{ success: boolean; result: T }>();
     check(body.success === true, "PROVIDER_PROOF_FAILED"); return body.result;
   };
   const preflight = async () => {
