@@ -1,9 +1,9 @@
 // PAP-2454: unmounted, support-only broad Team projection. No ordinary subject principal.
 // Only a trusted server-owned support context loader may be supplied.
-import type {PersonViewSessionControl} from "../modules/access-control/application/person-view-session-control";
+import type {PersonViewBoundSessionControl} from "../modules/access-control/application/person-view-bound-session-control";
 import type {BroadStaffRecord} from "../modules/workforce/application/staff-records-service";
 import {isCanonicalId,parseCanonicalId} from "../platform/ids/canonical-id";
-type Authority=Awaited<ReturnType<PersonViewSessionControl["requireRead"]>>;
+type Authority=Awaited<ReturnType<PersonViewBoundSessionControl["requireRead"]>>;
 type Row={id:string;display_label:string;status:"active"|"inactive";department:string|null;role_label:string|null};
 const headers={"cache-control":"private, no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer"};
 function deny(){return Response.json({error:{message:"Support read denied"}},{status:403,headers});}
@@ -29,7 +29,7 @@ export function createPersonViewTeamRead(db:D1Database,requireCurrent:()=>Promis
     try{
       const first=await requireCurrent();
       if(!valid(first,operation))return deny();
-      const binding=JSON.stringify(first),s=first.target.selection;
+      const binding=JSON.stringify(first),s={...first.target.selection};
       const query=async()=>{
         if(s.surface==="TOS"){
           return (await db.prepare("SELECT id,display_label,status,department,role_label FROM workforce_staff_members WHERE id=? AND status='active' LIMIT 2").bind(s.actorId).all<Row>()).results;

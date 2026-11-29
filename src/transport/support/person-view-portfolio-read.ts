@@ -1,14 +1,14 @@
 // PAP-2454: unmounted support-only adapter. A trusted private transport must
 // establish the actual support session before constructing this closure.
 // Never accept authority, target, or ordinary Founder/member credentials from a request.
-import type {PersonViewSessionControl} from "../../modules/access-control/application/person-view-session-control";
+import type {PersonViewBoundSessionControl} from "../../modules/access-control/application/person-view-bound-session-control";
 import type {MemberPortfolioPublicationReader,PortfolioPageCursor} from "../../modules/piner-post/application/member-portfolio-publication-reader";
 import type {AfterschoolScopeCandidate} from "../../modules/piner-post/application/member-portfolio-scope-candidate";
 import type {MyTimePortfolioPersonScope} from "../../modules/identity/application/mytime-portfolio-person-session-scope";
 import {isCanonicalId} from "../../platform/ids/canonical-id";
 import {isPrivatePortfolioRead} from "../member/private-portfolio-read-composition";
 
-type Authority=Awaited<ReturnType<PersonViewSessionControl["requireRead"]>>;
+type Authority=Awaited<ReturnType<PersonViewBoundSessionControl["requireRead"]>>;
 type Reader=Pick<MemberPortfolioPublicationReader,"listAfterschool"|"listMyTime"|"read"|"readMedia">;
 type Storage=Parameters<Reader["readMedia"]>[2];
 type Operation={kind:"list";limit:number;cursor:PortfolioPageCursor|null}|{kind:"detail";postId:string}|{kind:"media";postId:string;attachmentId:string;editorialVersion:number};
@@ -40,7 +40,8 @@ export function createPersonViewPortfolioRead(
       const selection=scope.programKey==="AFTERSCHOOL"?{programKey:scope.programKey,studentId:scope.studentId}:{programKey:scope.programKey};
       if(!isPrivatePortfolioRead(selection,rawOperation))return error(400,"Invalid support read");
       // Existing strict grammar rejected extra keys, unsupported operations and malformed cursors.
-      const op=rawOperation as Operation;
+      const parsed=rawOperation as Operation;
+      const op:Operation=parsed.kind==="list"?{...parsed,cursor:parsed.cursor?{...parsed.cursor}:null}:{...parsed};
       const binding=JSON.stringify(initial);
       const fresh=async():Promise<Scope|null>=>{
         const current=await requireCurrent();
