@@ -21,7 +21,7 @@ const readKind={TOS:"TOS_SELF_PROFILE",BO:"BO_CENTER_STAFF_DIRECTORY",PINER:"PIN
 export class PersonViewBoundSessionControl {
   constructor(
     private readonly authority:Pick<PersonViewBoundAuthority,"requireCurrent">,
-    private readonly repository:Pick<PersonViewSessionRepository,"findBound"|"activateBound">,
+    private readonly repository:Pick<PersonViewSessionRepository,"findBound"|"activateBound"|"exitBound">,
     private readonly clock:()=>Date=()=>new Date(),
   ) {}
   // Surface must come from the trusted host composition, never a request body.
@@ -36,6 +36,12 @@ export class PersonViewBoundSessionControl {
     if(!plan||!await this.repository.activateBound(context,plan,digest,sessionDigest)) deny();
     await this.requireRead(context,surface,id,secret,readKind[surface]);
     return Object.freeze({sessionId:id,secret,expiresAt:snapshot.expiresAt,surface});
+  }
+  // The transport must authenticate same-origin POST and select the surface.
+  // This only terminates an exact support credential; it cannot authorize reads.
+  async exit(context:RequestContext,surface:Surface,id:Id,secret:string):Promise<void> {
+    if(!isCanonicalId(id)||!Object.hasOwn(readKind,surface)) deny();
+    if(!await this.repository.exitBound(context,id,surface,await hash(secret),this.clock().toISOString())) deny();
   }
   async requireRead(context:RequestContext,surface:Surface,id:Id,secret:string,expectedKind:PersonViewReadScope["kind"]) {
     if(!isCanonicalId(id)||!Object.hasOwn(readKind,surface)||readKind[surface]!==expectedKind) deny();

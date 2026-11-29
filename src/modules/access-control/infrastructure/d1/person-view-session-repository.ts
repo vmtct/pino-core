@@ -80,6 +80,21 @@ export class PersonViewSessionRepository {
     if(result.results.length!==1||result.results[0]?.id!==expected.sessionId) throw new Error("Unexpected bound activation result");
     return true;
   }
+  // Exit is revocation only. A matching bound active credential may terminate
+  // its exact session even after origin expiry/logout or target access loss.
+  async exitBound(context:RequestContext,id:Id,surface:PersonViewSessionSnapshot["target"]["selection"]["surface"],sessionDigest:string,at:string):Promise<boolean> {
+    const hash=digest(sessionDigest);
+    const binding="EXISTS(SELECT 1 FROM access_person_view_origin_bindings b WHERE b.support_session_id=access_person_view_sessions.id AND b.environment=access_person_view_sessions.environment AND b.actor_user_id=access_person_view_sessions.actor_user_id)";
+    const result=await this.db.prepare(`UPDATE access_person_view_sessions SET state='REVOKED',version=version+1,revoked_at=?,transition_at=?,audit_id=?,request_id=?
+      WHERE id=? AND environment=? AND surface=? AND session_digest=? AND state='ACTIVE' AND activated_at<=? AND ${binding} RETURNING id`)
+      .bind(at,at,createCanonicalId<"audit_event">(),context.requestId,id,context.environment,surface,hash,at).all<{id:string}>();
+    if(!result.success) throw new Error("Bound exit persistence failed");
+    if(result.results.length===1&&result.results[0]?.id===id) return true;
+    if(result.results.length!==0) throw new Error("Unexpected bound exit persistence result");
+    const revoked=await this.db.prepare(`SELECT id FROM access_person_view_sessions WHERE id=? AND environment=? AND surface=? AND session_digest=? AND state='REVOKED' AND ${binding}`)
+      .bind(id,context.environment,surface,hash).first<{id:string}>();
+    return revoked?.id===id;
+  }
   async findOwned(context:RequestContext,id:Id,actorId:ActorId):Promise<PersonViewSessionSnapshot|null> {
     const row=await this.db.prepare(`SELECT ${columns} FROM access_person_view_sessions WHERE id=? AND actor_user_id=? AND environment=?`).bind(id,actorId,context.environment).first<Row>();
     return row?decode(row):null;
