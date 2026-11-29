@@ -42,6 +42,9 @@ function operation(value:unknown):Operation|null{
 function invalidSession(cause:unknown){
  return cause instanceof DomainError&&(cause.code===ErrorCode.ParentAuthSessionInvalid||cause.code===ErrorCode.ParentAuthSessionExpired||cause.code===ErrorCode.ParentAuthSessionRevoked);
 }
+export function isPrivatePortfolioRead(rawSelection:unknown,rawOperation:unknown):boolean{
+ return selection(rawSelection)!==null&&operation(rawOperation)!==null;
+}
 export function createPrivatePortfolioReadComposition(db:D1Database,auth:Auth,reader:Reader,storage:Storage,expectedBucket:string,clock:()=>Date=()=>new Date()){
  return async(request:Request,rawSelection:unknown,rawOperation:unknown):Promise<Response>=>{
   if(request.method!=="GET")return error(405,"Method not allowed");
