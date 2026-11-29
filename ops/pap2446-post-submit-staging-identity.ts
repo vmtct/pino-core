@@ -23,8 +23,23 @@ const APPROVED: PermissionDefinition = {
   description: "Submit an authorized current Center Post with CAS, immutable media snapshot and atomic audit. No publish or member visibility.",
   accessKind: "mutation", surfaceApplicability: "BO", allowedScopes: ["GLOBAL", "CENTER"], contextualPolicy: null,
 };
+class GuardFailure extends Error {
+  constructor(reason: string) { super("PAP2446_" + reason); }
+}
 function check(value: unknown, reason: string): asserts value {
-  if (!value) throw new Error("PAP2446_" + reason);
+  if (!value) throw new GuardFailure(reason);
+}
+
+type FailurePhase = "ADMISSION" | "LOCAL_CONFIG" | "GITHUB_MAIN" | "GITHUB_CI" | "GITHUB_CD" |
+  "PROVIDER_DEPLOYMENTS" | "PROVIDER_VERSION" | "PROVIDER_SERVING" | "D1_CONSTRUCTION" | "D1_PROVISION";
+
+/** Only internal guard codes and fixed dependency categories; never echo arbitrary messages, stacks or data. */
+export function failureReceipt(error: unknown, phase: FailurePhase) {
+  const reason = error instanceof GuardFailure ? error.message :
+    error instanceof Error && error.message.startsWith("PRE_GA_D1_REST_") ? "D1_REST_FAILURE" :
+      "UNCLASSIFIED_FAILURE";
+  return { task: "PAP-2446", outcome: "STOP_CANONICAL_READBACK_REQUIRED", phase, reason,
+    instruction: "Do not replay. Independently read Staging identity/revision/audit and reconcile unknown outcome; no rollback is inferred." };
 }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 type Mode = "DRY_RUN" | "APPLY";
@@ -206,8 +221,10 @@ export function validateServing(deployments: Deployment[], active: ActiveVersion
     bindings.filter(b => b.name === "STAFF_PASSWORD_PEPPER" && b.type === "secret_text").length === 1 &&
     !bindings.some(b => /G4|ONE_NUMBER|AUTH_TEST|TEST_MODE/i.test(b.name) && b.type === "plain_text" && b.text === "true"), "UNSAFE_STAGING_SETTINGS");
 }
-async function run() {
+async function run(setPhase: (phase: FailurePhase) => void) {
+  setPhase("ADMISSION");
   const env = process.env, a = validateCliEnvironment(env);
+  setPhase("LOCAL_CONFIG");
 
   const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8")) as { env: { staging: { name: string; vars: { APP_ENV: string }; d1_databases: { binding: string; database_name: string; database_id: string }[] } } };
   const staging = config.env.staging;
@@ -227,27 +244,37 @@ async function run() {
     check(body.success === true, "PROVIDER_PROOF_FAILED"); return body.result;
   };
   const preflight = async () => {
+    setPhase("ADMISSION");
     validateCliEnvironment(env);
     // The admitted workflow checks exact clean HEAD immediately before invoking this process; no source writer is retained. Remote main and active version are revalidated here before each DB operation.
+    setPhase("GITHUB_MAIN");
     check((await github<{ object: { sha: string } }>("git/ref/heads/main")).object.sha === a.sha, "MAIN_MOVED");
+    setPhase("GITHUB_CI");
     successfulRun((await github<{ workflow_runs: Run[] }>(`actions/workflows/ci.yml/runs?head_sha=${a.sha}&branch=main&per_page=100`)).workflow_runs, a.sha, "CI", "push");
+    setPhase("GITHUB_CD");
     const cd = successfulRun((await github<{ workflow_runs: Run[] }>(`actions/workflows/candidate-staging-deploy.yml/runs?head_sha=${a.sha}&branch=main&per_page=100`)).workflow_runs, a.sha, "Staging CD", "workflow_run");
+    setPhase("PROVIDER_DEPLOYMENTS");
     const d = await provider<{ deployments: Parameters<typeof validateServing>[0] } | Parameters<typeof validateServing>[0]>("deployments?per_page=1");
     const deployments = Array.isArray(d) ? d : d.deployments;
     const versionId = deployments[0]?.versions[0]?.version_id;
     check(typeof versionId === "string" && /^[a-f0-9-]{36}$/.test(versionId), "ACTIVE_VERSION_ID_REQUIRED");
+    setPhase("PROVIDER_VERSION");
     const active = await provider<ActiveVersion>(`versions/${versionId}`);
+    setPhase("PROVIDER_SERVING");
     validateServing(deployments, active, a.sha, cd.id);
+    setPhase("D1_PROVISION");
   };
   // All environment/config/source proofs precede construction and the first D1 query.
   await preflight();
+  setPhase("D1_CONSTRUCTION");
   const db = createD1RestDatabase({ accountId: ACCOUNT, databaseId: DATABASE, token: env.CF_D1_TOKEN! });
+  setPhase("D1_PROVISION");
   console.log(JSON.stringify(await provisionSubmitIdentity(db, PERMISSION_REGISTRY, a, preflight)));
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  run().catch(() => {
-    console.error(JSON.stringify({ task: "PAP-2446", outcome: "STOP_CANONICAL_READBACK_REQUIRED",
-      instruction: "Do not replay. Independently read Staging identity/revision/audit and reconcile unknown outcome; no rollback is inferred." }));
+  let phase: FailurePhase = "ADMISSION";
+  run(next => { phase = next; }).catch(error => {
+    console.error(JSON.stringify(failureReceipt(error, phase)));
     process.exitCode = 1;
   });
 }
