@@ -86,7 +86,7 @@ Do not depend on human error messages as a machine protocol.
 
 The real SQLite security suite runs with
 `npm run test:pap2432-private-portfolio-reader`. Canonical `npm run verify`
-executes it before the existing gates and retains final `npm test`, so the
+executes it after the existing gates, immediately before final `npm test`, so the
 governance CI job that excludes final sharded Vitest still executes this suite.
 
 The short-session boundary retains the existing 30-day absolute upper bound.
