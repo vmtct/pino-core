@@ -9,13 +9,15 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, isCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { emptyGuest, type GuestFields, type GuestGender } from "../domain/mytime-guest";
-import { guestIntakeRequestFingerprint,normalizeGuestIntake,normalizeGuestIntakePatch,readGuestCategory,type GuestCategory,type GuestGuardian } from "../domain/guest-intake";
+import { existingPersonGuestFingerprint,normalizeGuestCreate,guestIntakeRequestFingerprint,normalizeGuestIntake,normalizeGuestIntakePatch,readGuestCategory,type ExistingPersonGuestCreate,type GuestCategory,type GuestGuardian } from "../domain/guest-intake";
 import { maskParentContact } from "./parent-directory-read-service";
+import type { PersonAccountRole } from "./person-account-picker";
+import { PERSON_VISIBLE_ACTORS_CTE, personActorVisibilityBindings } from "./person-actor-visibility";
 
 export const GUEST_ACTIONS={VIEW:"identity.mytime_guest.view",CREATE:"identity.mytime_guest.create",EDIT:"identity.mytime_guest.edit"} as const;
 type Action=keyof typeof GUEST_ACTIONS;
 type WriteAction=Exclude<Action,"VIEW">;
-type Access=Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize"|"getAuthorizedBoFeatureCenterScope"|"getAuthorizedCenterScope"|"hasFounderCenterAuthority">;
+type Access=Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize"|"getAuthorizedBoFeatureCenterScope"|"getAuthorizedCenterScope"|"hasFounderCenterAuthority"|"evaluateAnyFeatureResources">;
 type Row={category:GuestCategory;guardian_parent_user_id:string|null;guardian_relationship:GuestGuardian["relationship"]|null;id:string;person_id:string;person_mobile:string|null;person_version:number;center_id:string;center_name:string;name:string|null;gender:GuestGender|null;phone:string|null;birth_date:string|null;birth_year:number|null;birth_month:number|null;birth_day:number|null;birth_precision:"UNKNOWN"|"YEAR_ONLY"|"YEAR_MONTH"|"FULL_DATE";email:string|null;note:string|null;version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
 type Receipt={fingerprint:string;guest_id:string;committed_version:number};
 export type GuestProjection=GuestFields&{category:GuestCategory;guardian?:{parentUserId:string;relationship:GuestGuardian["relationship"];displayName:string|null;maskedPhone:string;phoneVerified:boolean}|null;id:string;personId:string;centerId:string;centerName:string;version:number;createdAt:string;updatedAt:string;createdBy:string|null;updatedBy:string|null};
@@ -119,10 +121,55 @@ export class MyTimeGuestService {
  private receipt(p:AccessPrincipal,center:string,action:WriteAction,k:string,f:string,guest:string,version:number,event:string){
   return this.db.prepare("INSERT INTO mytime_guest_receipts(actor_id,center_id,action,key_hash,fingerprint,guest_id,committed_version) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM mytime_guest_identity_view WHERE id=? AND center_id=? AND last_audit_event_id=?)").bind(p.userId,center,action,k,f,guest,version,guest,center,event);
  }
+ private async personVisibility(p:AccessPrincipal,center:string){
+  const centerId=parseCanonicalId<"center">(center),roles=new Set<PersonAccountRole>(["Guest"]);
+  // Same BO feature-read decisions and inherited Parent prerequisites as the
+  // canonical Person picker. Account lifecycle never grants visibility.
+  const founder=await this.access.hasFounderCenterAuthority(p,centerId);
+  const canRead=async(permission:string)=>founder||(await this.access.evaluateAnyFeatureResources(p,"BO",[permission],[{centerId}]))[0]===true;
+  if(await canRead("student.profile.view"))roles.add("Student");
+  if(await canRead("identity.parent_directory.view"))roles.add("Parent");
+  const inherited=roles.has("Student")&&await canRead("membership.subscription.view");
+  return personActorVisibilityBindings(center,roles,inherited,this.clock());
+ }
+ private async createForPerson(ctx:RequestContext,p:AccessPrincipal,center:string,command:ExistingPersonGuestCreate,k:string,f:string,at:string):Promise<GuestWriteResult>{
+  const visibility=await this.personVisibility(p,center);
+  const person=await this.db.prepare(`SELECT p.full_name,p.gender,p.mobile,p.version,
+   CASE WHEN p.birth_precision='FULL_DATE' THEN printf('%04d-%02d-%02d',p.birth_year,p.birth_month,p.birth_day) ELSE NULL END AS birth_date
+   FROM persons p WHERE p.id=? AND EXISTS(${PERSON_VISIBLE_ACTORS_CTE} SELECT 1 FROM visible_actors WHERE person_id=p.id)`)
+   .bind(command.personId,...visibility).first<{full_name:string|null;gender:GuestGender|null;mobile:string|null;version:number;birth_date:string|null}>();
+  // Unknown, inactive and unreadable Persons share the same response.
+  if(!person)absent();
+  if(person.version!==command.expectedPersonVersion)conflict();
+  const fields=normalizeGuestIntake({name:person.full_name,gender:person.gender,phone:person.mobile,birthDate:person.birth_date,...command.fields},at.slice(0,10));
+  if(fields.guardian)await this.guardianContact(p,center,fields.guardian.parentUserId);
+  const guest=createCanonicalId<"mytime_guest">();
+  const event=createAuditEvent(ctx,"identity.mytime_guest_created","mytime_guest",guest,{centerId:center,personId:command.personId,version:1,changedFields:["personId","category","email","note","guardian"]},undefined,at);
+  await this.auth(ctx,p,"CREATE",center);
+  if(fields.guardian)await this.parentAuth(p,center);
+  const currentVisibility=await this.personVisibility(p,center);
+  try{await new D1AtomicWriter(this.db).commit([
+   // A scalar eligibility/CAS miss becomes NULL in the NOT NULL Person FK.
+   // This MUST abort the batch, never silently insert zero rows then audit.
+   this.db.prepare(`INSERT INTO mytime_guest_profiles(id,person_id,center_id,email,note,category,guardian_parent_user_id,guardian_relationship,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id)
+    VALUES(?,(SELECT p.id FROM persons p WHERE p.id=? AND p.version=? AND EXISTS(${PERSON_VISIBLE_ACTORS_CTE} SELECT 1 FROM visible_actors WHERE person_id=p.id)),(SELECT id FROM centers WHERE id=? AND status='active'),?,?,?,?,?,?,?,?,?,?)`)
+    .bind(guest,command.personId,command.expectedPersonVersion,...currentVisibility,center,fields.email,fields.note,fields.category,fields.guardian?.parentUserId??null,fields.guardian?.relationship??null,at,p.userId,at,p.userId,event.id),
+   new AuditRepository(this.db).prepareAppend(event),
+   this.db.prepare("INSERT INTO mytime_guest_receipts(actor_id,center_id,action,key_hash,fingerprint,guest_id,committed_version) VALUES(?,?,'CREATE',?,?,?,1)")
+    .bind(p.userId,center,k,f,guest),
+  ]);}catch(error){
+   const raced=await this.replay(ctx,p,center,"CREATE",k,f);if(raced)return raced;
+   if(error instanceof Error&&/mytime_guest_profiles\.(person_id|center_id)|GUEST_INTAKE_INVALID|GUEST_PERSON_MOBILE_REQUIRED/.test(error.message))conflict();
+   throw error;
+  }
+  const committed=await this.replay(ctx,p,center,"CREATE",k,f);if(!committed)conflict();return {...committed,replayed:false};
+ }
  async create(ctx:RequestContext,p:AccessPrincipal,input:{centerId:string;idempotencyKey:string;fields:unknown}):Promise<GuestWriteResult>{
-  const center=id(input.centerId),at=this.clock().toISOString(),patch=normalizeGuestIntakePatch(input.fields,at.slice(0,10));
-  const k=await hash(key(input.idempotencyKey)),f=await hash(guestIntakeRequestFingerprint(center,"create",null,null,patch));
+  const center=id(input.centerId),at=this.clock().toISOString(),command=normalizeGuestCreate(input.fields,at.slice(0,10));
+  const k=await hash(key(input.idempotencyKey)),f=await hash(command.mode==="existing"?existingPersonGuestFingerprint(center,command):guestIntakeRequestFingerprint(center,"create",null,null,command.patch));
   await this.auth(ctx,p,"CREATE",center);const old=await this.replay(ctx,p,center,"CREATE",k,f);if(old)return old;
+  if(command.mode==="existing")return this.createForPerson(ctx,p,center,command,k,f,at);
+  const patch=command.patch;
   const fields=normalizeGuestIntake({...emptyGuest,...patch},at.slice(0,10));const birth=fields.birthDate?{birthYear:Number(fields.birthDate.slice(0,4)),birthMonth:Number(fields.birthDate.slice(5,7)),birthDay:Number(fields.birthDate.slice(8,10)),birthPrecision:"FULL_DATE" as const}:{birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN" as const};if(fields.guardian)await this.guardianContact(p,center,fields.guardian.parentUserId);
   const person=createCanonicalId<"person">(),guest=createCanonicalId<"mytime_guest">(),audit=new AuditRepository(this.db);
   const personEvent=createAuditEvent(ctx,"identity.person_created","person",person,{sourceType:"MYTIME_GUEST",sourceId:guest},undefined,at);
