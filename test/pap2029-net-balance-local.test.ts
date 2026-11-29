@@ -9,6 +9,11 @@ import nativeReplaySql from "../ops/pap2029-person-wish-native-replay-candidate.
 import nativeReverseSql from "../ops/pap2029-person-wish-native-reversal-candidate.sql?raw";
 import nativeReverseReplaySql from "../ops/pap2029-person-wish-native-reversal-replay-candidate.sql?raw";
 import nativeReconciliationSql from "../ops/pap2029-person-wish-native-reconciliation-candidate.sql?raw";
+import legacyProjectionSql from "../ops/pap2029-person-pls-source-projection.sql?raw";
+import legacyReconciliationSql from "../ops/pap2029-person-pls-cutover-reconciliation.sql?raw";
+import staffReconciliationSql from "../ops/pap2425-staff-training-pls-reconciliation-candidate.sql?raw";
+import staffPersistenceSql from "../ops/pap2425-staff-mission-persistence-candidate.sql?raw";
+import {composePersonPlsUnifiedReconciliationCandidate} from "../src/modules/wish/application/person-pls-unified-reconciliation-candidate";
 import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-reversal-repository-candidate";
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
@@ -430,6 +435,17 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(rows.find(r=>r.event_id===nativeId)).toMatchObject({kind:"WISH_DRAW",expected_delta:-20,actual_delta:-20,resolved:0});
  expect(rows.find(r=>r.event_id===refundId)).toMatchObject({kind:"WISH_REFUND",expected_delta:10,actual_delta:10,resolved:0});
  expect(rows).toHaveLength(6);
+ // Real legacy source census is intentionally not enriched by candidate ledger data.
+ // Missing historical Toppi provenance and proof-only native receipts must block cutover.
+ await db.prepare("CREATE VIEW candidate_legacy_pls_source_projection AS "+legacyProjectionSql.trim().replace(/;$/,"")).run();
+ await db.batch(staffPersistenceSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+ const unifiedSql=composePersonPlsUnifiedReconciliationCandidate(legacyReconciliationSql,staffReconciliationSql,nativeReconciliationSql);
+ const unified=await db.prepare(unifiedSql).bind(context.environment).first();
+ // Both tests in this file share the local DB: prior synthetic earn and uncommitted debit remain visible.
+ const legacyCounts=(await db.prepare("SELECT source_kind,committed,COUNT(*) n FROM candidate_legacy_pls_source_projection GROUP BY source_kind,committed ORDER BY source_kind,committed").all()).results;
+ expect(legacyCounts).toEqual([{source_kind:"TOPPI_PRACTICE",committed:1,n:2},{source_kind:"WISH_DRAW",committed:0,n:1},{source_kind:"WISH_DRAW",committed:1,n:1},{source_kind:"WISH_REFUND",committed:1,n:1}]);
+ expect(unified).toMatchObject({legacy_sources:5,legacy_extra:0,training_expected:0,training_actual:0,native_sources:6,native_actual:6,native_unresolved:2,missing_events:2,extra_events:0,reconciliation_clean:0});
+ expect(Number(unified?.legacy_unresolved)).toBeGreaterThan(0);
  expect((await db.prepare(nativeReconciliationSql).bind("production").all<{resolved:number}>()).results.every(r=>r.resolved===0)).toBe(true);
  const editAt="2026-11-17T01:01:00.000Z",retireAt="2026-11-17T01:02:00.000Z";
  // Repository fixture only: HO admission denial for this non-Founder was already asserted above.
