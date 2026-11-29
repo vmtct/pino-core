@@ -14,6 +14,7 @@ import { PersonViewOriginSessionProof } from "../src/modules/access-control/appl
 import candidate from "../ops/pap2455-person-view-origin-binding-candidate.sql?raw";
 import { PersonViewSessionRepository } from "../src/modules/access-control/infrastructure/d1/person-view-session-repository";
 
+import { planPersonViewActivation } from "../src/modules/access-control/domain/person-view-session-plan";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { canonicalStudentFixtureStatements } from "./helpers/canonical-person-actor-fixtures";
 
@@ -65,11 +66,34 @@ describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
     expect(JSON.stringify(row)).not.toContain(issued.launch);
     const live=()=>db.prepare("SELECT origin_session_id FROM access_person_view_current_origin_bindings WHERE support_session_id=? AND environment=? AND bound_at<=? AND support_expires_at>? AND origin_expires_at>?").bind(issued.sessionId,context.environment,at,at,at).first();
     expect(await live()).toEqual({origin_session_id:binding.originSessionId});
+    const sha=async(value:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join("");
+    const launchDigest=await sha(issued.launch),activeDigest="a".repeat(64);
+    const pending=await repo.findBound(context,issued.sessionId,"PINER","launch",launchDigest,at);
+    expect(pending).toMatchObject({state:"PENDING_LAUNCH",actorUserId:binding.actorUserId});
+    expect(await repo.findBound(context,issued.sessionId,"BO","launch",launchDigest,at)).toBeNull();
+    expect(await repo.findBound(createRequestContext("staging"),issued.sessionId,"PINER","launch",launchDigest,at)).toBeNull();
+    expect(await repo.findBound(context,issued.sessionId,"PINER","launch","b".repeat(64),at)).toBeNull();
+    expect(await repo.findBound(context,issued.sessionId,"PINER","launch",launchDigest,issued.expiresAt)).toBeNull();
+    const actor=await auth.resolve(login.token),target=await eligibility.requireEligible(actor,selection);
+    const plan=planPersonViewActivation(pending!,{actorUserId:actor.userId,target},at)!;
+    expect(await repo.activateBound(context,plan,"b".repeat(64),activeDigest)).toBe(false);
+    expect(await repo.activateBound(context,plan,launchDigest,activeDigest)).toBe(true);
+    expect(await repo.activateBound(context,plan,launchDigest,activeDigest)).toBe(false);
+    expect(await repo.findBound(context,issued.sessionId,"PINER","launch",launchDigest,at)).toBeNull();
+    expect(await repo.findBound(context,issued.sessionId,"PINER","active",activeDigest,at)).toEqual(plan.next);
+    expect(await repo.findBound(context,issued.sessionId,"PINER","active",launchDigest,at)).toBeNull();
+    expect(await repo.findBound(context,issued.sessionId,"PINER","active",activeDigest,issued.expiresAt)).toBeNull();
+    const other=await issuer.issue(context,login.token,input),otherDigest=await sha(other.launch);
+    const otherPending=await repo.findBound(context,other.sessionId,"PINER","launch",otherDigest,at);
+    const otherPlan=planPersonViewActivation(otherPending!,{actorUserId:actor.userId,target},at)!;
     await auth.revoke(login.token);
+    expect(await repo.findBound(context,issued.sessionId,"PINER","active",activeDigest,at)).toBeNull();
+    expect(await repo.findBound(context,other.sessionId,"PINER","launch",otherDigest,at)).toBeNull();
+    expect(await repo.activateBound(context,otherPlan,otherDigest,"c".repeat(64))).toBe(false);
     expect(await live()).toBeNull();
     const next=await auth.login(context,{loginIdentifier:email,password});
     expect((await origin.capture(next.token)).originSessionId).not.toBe(binding.originSessionId);
     expect(await live()).toBeNull();
-    expect(await counts()).toEqual({support:{n:1},binding:{n:1},audit:{n:1}});
+    expect(await counts()).toEqual({support:{n:2},binding:{n:2},audit:{n:2}});
   });
 });
