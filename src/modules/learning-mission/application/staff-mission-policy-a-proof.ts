@@ -2,6 +2,7 @@ import type {RequestContext} from '../../../app/request-context';
 import {parseCanonicalId} from '../../../platform/ids/canonical-id';
 import {StaffMissionAssignmentError} from '../domain/staff-mission-assignment';
 import {prepareStaffMissionIdentityCommitProof} from './staff-mission-identity-commit-proof';
+import {prepareStaffMissionCatalogPrerequisite} from './staff-mission-catalog-prerequisite';
 
 const deny=(code:string):never=>{throw new StaffMissionAssignmentError(code);};
 const definitionQuery=`SELECT id,version,code,name,pls_value,category,status,reconciliation_status,
@@ -34,6 +35,12 @@ export async function prepareStaffMissionPolicyARegistration(db:D1Database,ctx:R
  if(m.prerequisite_mission_id!==null){
   const required=parseCanonicalId<'learning_mission'>(m.prerequisite_mission_id);
   if(required===missionId)return deny('STAFF_MISSION_PREREQUISITE_UNRESOLVED');
+  const fresh=await prepareStaffMissionCatalogPrerequisite(db,missionId,{
+   category:'Staff Training',prerequisiteMissionId:required,prerequisiteCodeSnapshot:m.prerequisite_code_snapshot,
+   diagnostics:['PREREQUISITE_UNRESOLVED'],reconciliation:'PENDING',
+  });
+  if(fresh.data.reconciliation!=='READY'||fresh.assertions.length!==1)return deny('STAFF_MISSION_PREREQUISITE_UNRESOLVED');
+  assertions.push(...fresh.assertions);
   const args=[identity.staffMemberId,identity.personId,identity.centerId,required];
   const rows=(await db.prepare(prerequisiteQuery).bind(...args).all<Prerequisite>()).results;
   if(rows.length!==1)return deny('STAFF_MISSION_PREREQUISITE_REQUIRED');

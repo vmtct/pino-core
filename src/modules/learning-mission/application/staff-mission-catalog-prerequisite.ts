@@ -8,9 +8,9 @@ const query=`WITH RECURSIVE chain(id) AS (
  FROM chain c JOIN learning_missions m ON m.id=c.id ORDER BY m.id`;
 /** Only resolve a canonical Staff Training edge; other diagnostics and categories are preserved.
  * The returned guard must be included in the versioned catalog write batch. */
-export async function prepareStaffMissionCatalogPrerequisite<T extends NormalizedMissionDefinition>(
+export async function prepareStaffMissionCatalogPrerequisite<T extends Pick<NormalizedMissionDefinition,'category'|'prerequisiteMissionId'|'prerequisiteCodeSnapshot'|'diagnostics'|'reconciliation'>>(
  db:D1Database,missionId:string,data:T,
-):Promise<{data:T;assertions:D1PreparedStatement[]}>{
+):Promise<{data:Omit<T,'reconciliation'|'diagnostics'>&Pick<NormalizedMissionDefinition,'reconciliation'|'diagnostics'>;assertions:D1PreparedStatement[]}>{
  const unchanged={data,assertions:[] as D1PreparedStatement[]};
  const root=data.prerequisiteMissionId;
  if(data.category!=='Staff Training'||!root||!isCanonicalId(root)||root===missionId)return unchanged;

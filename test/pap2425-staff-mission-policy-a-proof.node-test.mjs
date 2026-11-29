@@ -85,3 +85,22 @@ test('cancellation before first recorded COMPLETE only; completion race and reop
  x.event('REOPEN',3);await assert.rejects(x.cancel,/CANCEL_WINDOW_CLOSED/);
  }finally{x.sql.close();}
 });
+
+test('READY child does not authorize stale prerequisite catalog chain',async()=>{
+ const x=fixture();try{x.affiliate();x.link();x.assign();x.event('COMPLETE',2);
+ const leaf=id(50);
+ x.sql.prepare(`INSERT INTO learning_missions(id,code,name,level,status,category,created_at,updated_at,created_by_user_id,updated_by_user_id)
+ VALUES(?,?,?,1,'ACTIVE','Staff Training',?,?,?,?)`).run(leaf,'LEAF','Leaf',now,now,actor,actor);
+ x.sql.prepare('UPDATE learning_missions SET prerequisite_mission_id=? WHERE id=?').run(leaf,prereq);
+ const p=await x.registration();x.check(p);
+ x.sql.prepare("UPDATE learning_missions SET status='INACTIVE',version=2 WHERE id=?").run(leaf);
+ assert.throws(()=>x.check(p));await assert.rejects(x.registration,/PREREQUISITE_UNRESOLVED/);
+ assert.equal(x.sql.prepare('SELECT reconciliation_status FROM learning_missions WHERE id=?').get(mission).reconciliation_status,'READY');
+ x.sql.prepare("UPDATE learning_missions SET status='ACTIVE',version=3 WHERE id=?").run(leaf);
+ const q=await x.registration();x.check(q);
+ x.sql.prepare("UPDATE learning_missions SET code='RENAMED',version=4 WHERE id=?").run(prereq);
+ assert.throws(()=>x.check(q));
+ x.sql.prepare("UPDATE learning_missions SET prerequisite_code_snapshot='PRE' WHERE id=?").run(mission);
+ await assert.rejects(x.registration,/PREREQUISITE_UNRESOLVED/);
+ }finally{x.sql.close();}
+});
