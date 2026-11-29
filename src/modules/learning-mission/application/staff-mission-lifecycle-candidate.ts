@@ -1,6 +1,7 @@
 import type {RequestContext} from '../../../app/request-context';
 import {createCanonicalId,parseCanonicalId,type CanonicalId} from '../../../platform/ids/canonical-id';
 import {D1AtomicWriter} from '../../../platform/persistence/atomic-writer';
+import {prepareCandidateStaffTrainingPlsSource} from '../../wish/application/person-pls-staff-training-source-candidate';
 import {AuditRepository} from '../../../platform/audit/audit-repository';
 import {participationAudit,receipt,replay} from '../../participation/application/participation-support';
 import {planStaffMissionTransition,StaffMissionAssignmentError,type StaffMissionAction,type StaffMissionLifecycleSnapshot} from '../domain/staff-mission-assignment';
@@ -16,7 +17,7 @@ interface EventRow {id:string;assignment_id:string;version:number;action:StaffMi
 /** Internal rehearsal only. Implementations must resolve real permissions, actor identity
  * and exact start evidence, and return transaction-failing assertions of those observations.
  * This candidate records training status and audit. Certificate issuance is deferred.
- * Integrate Staff PLS through the canonical award authority before runtime admission. */
+ * Staff PLS is composed with the candidate canonical authority; runtime admission remains pending. */
 export interface StaffMissionLifecycleAdmission {
   authorize(actor:ActorId,target:Target,action:StaffMissionAction):Promise<{actorStaffMemberId:string|null}>;
   proveTransition(actor:ActorId,target:Target,action:StaffMissionAction):Promise<{
@@ -74,7 +75,12 @@ export class StaffMissionLifecycleCandidate {
    const audit=new AuditRepository(this.db).prepareAppend(participationAudit(ctx,'learning.staff_mission_'+plan.action.toLowerCase(),
      'staff_mission_assignment',assignmentId,{eventId:id,centerId,staffMemberId:target.staffMemberId,version:plan.nextVersion,reason:plan.reason},at));
    try{
-     await new D1AtomicWriter(this.db).commit([...proof.assertions,insert,audit,receipt(this.db,scope,command,id,{id},at)]);
+     const pls=plan.action==='CANCEL'?[]:await prepareCandidateStaffTrainingPlsSource(this.db,ctx,{
+       eventId:createCanonicalId<'person_pls_event'>(),transitionEventId:id,assignmentId,
+       personId:parseCanonicalId<'person'>(target.personId),centerId,
+       kind:plan.action==='COMPLETE'?'STAFF_TRAINING':'STAFF_TRAINING_REOPEN',
+     });
+     await new D1AtomicWriter(this.db).commit([...proof.assertions,insert,audit,...pls,receipt(this.db,scope,command,id,{id},at)]);
    }catch(error){
      await this.require(actor,target,input.action);
      const recovered=await existing();if(recovered)return recovered;

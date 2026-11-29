@@ -29,6 +29,7 @@ function fixture(points=60){
  for(const f of ['0117_learning_mission_catalog_greenfield.sql','0149_student_mission_assignments.sql','0172_student_mission_completion_events.sql','0212_learning_mission_category_metadata.sql'])
    sql.exec(read('../migrations/'+f));
  sql.exec(read('../ops/pap2425-staff-mission-persistence-candidate.sql'));
+ sql.exec(read('../ops/pap2029-person-pls-contract-candidate.sql'));
  sql.prepare('INSERT INTO centers VALUES(?,?)').run(center,'active');
  sql.prepare('INSERT INTO persons VALUES(?)').run(person);
  sql.prepare('INSERT INTO workforce_staff_members VALUES(?,?)').run(staff,'active');
@@ -157,5 +158,72 @@ test('lifecycle candidate: stale admission and receipt failure leave no event or
    await assert.rejects(()=>x.lifecycle.execute(managerCtx,command),/QA_RECEIPT_FAILURE/);
    assert.deepEqual(x.counts(),[1,1,1]);
    assert.equal(x.sql.prepare('SELECT count(*) n FROM staff_mission_assignment_candidate_events').get().n,0);
+ }finally{x.sql.close()}
+});
+
+test('lifecycle PLS: exact snapshot award, spent balance reversal, replay and no repeat award',async()=>{
+ const x=fixture();try{
+  const assignment=await x.service.register(ctx,input);
+  const base={centerId:center,assignmentId:assignment.id,source:'BO'};
+  x.sql.prepare('UPDATE learning_missions SET pls_value=? WHERE id=?').run(90,mission);
+  const complete={...base,action:'COMPLETE',expectedVersion:1,idempotencyKey:'training-pls-complete'};
+  const event=await x.lifecycle.execute(managerCtx,complete);
+  const rows=()=>x.sql.prepare('SELECT * FROM candidate_person_pls_events ORDER BY rowid').all();
+  const balance=()=>x.sql.prepare('SELECT balance FROM candidate_person_pls_balances WHERE person_id=?').get(person).balance;
+  assert.equal(rows().length,1);
+  const award=rows()[0];
+  assert.equal(award.source_id,event.id);
+  assert.equal(award.person_id,person);assert.equal(award.center_id,center);
+  assert.equal(award.delta,60);assert.equal(award.source_kind,'STAFF_TRAINING');
+  assert.equal(balance(),60);
+  assert.deepEqual(await x.lifecycle.execute(managerCtx,complete),event);
+  assert.equal(rows().length,1);
+  x.sql.prepare('INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)').run(id(20),person,center,manager,'QUICK_CHOICE',id(21),-60,null,now);
+  const reopen={...base,action:'REOPEN',expectedVersion:2,reason:'Evidence correction',idempotencyKey:'training-pls-reopen'};
+  const reversal=await x.lifecycle.execute(managerCtx,reopen);
+  assert.equal(rows().length,3);
+  assert.equal(rows()[2].source_id,reversal.id);
+  assert.equal(rows()[2].reversal_of,award.id);
+  assert.equal(rows()[2].delta,-60);assert.equal(balance(),-60);
+  assert.deepEqual(await x.lifecycle.execute(managerCtx,reopen),reversal);
+  await x.lifecycle.execute(managerCtx,{...complete,expectedVersion:3,idempotencyKey:'training-pls-complete-again'});
+  await x.lifecycle.execute(managerCtx,{...reopen,expectedVersion:4,idempotencyKey:'training-pls-reopen-again'});
+  assert.equal(rows().length,3);assert.equal(balance(),-60);
+ }finally{x.sql.close()}
+});
+test('lifecycle PLS: zero snapshot and cancellation have no ledger effect',async()=>{
+ const x=fixture(0);try{
+  const assignment=await x.service.register(ctx,input);
+  const base={centerId:center,assignmentId:assignment.id,source:'BO'};
+  await x.lifecycle.execute(managerCtx,{...base,action:'COMPLETE',expectedVersion:1,idempotencyKey:'zero-pls-complete'});
+  await x.lifecycle.execute(managerCtx,{...base,action:'REOPEN',expectedVersion:2,reason:'Evidence correction',idempotencyKey:'zero-pls-reopen'});
+  await assert.rejects(()=>x.lifecycle.execute(ctx,{...base,source:'TOS',action:'CANCEL',expectedVersion:3,idempotencyKey:'zero-pls-cancel'}),/CANCEL_WINDOW_CLOSED/);
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM candidate_person_pls_events').get().n,0);
+ }finally{x.sql.close()}
+});
+test('lifecycle PLS: ledger failure or receipt failure rolls back event, audit and award',async()=>{
+ const x=fixture();try{
+  const assignment=await x.service.register(ctx,input);
+  const cmd={centerId:center,assignmentId:assignment.id,source:'BO',action:'COMPLETE',expectedVersion:1,idempotencyKey:'training-pls-atomic'};
+  const empty=()=>{
+   assert.deepEqual(x.counts(),[1,1,1]);
+   assert.equal(x.sql.prepare('SELECT count(*) n FROM staff_mission_assignment_candidate_events').get().n,0);
+   assert.equal(x.sql.prepare('SELECT count(*) n FROM candidate_person_pls_events').get().n,0);
+  };
+  x.sql.exec("CREATE TRIGGER qa_fail_pls BEFORE INSERT ON candidate_person_pls_events BEGIN SELECT RAISE(ABORT,'QA_PLS_FAILURE'); END");
+  await assert.rejects(()=>x.lifecycle.execute(managerCtx,cmd),/QA_PLS_FAILURE/);empty();
+  x.sql.exec("DROP TRIGGER qa_fail_pls; CREATE TRIGGER qa_fail_receipt_pls BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT,'QA_RECEIPT_FAILURE'); END");
+  await assert.rejects(()=>x.lifecycle.execute(managerCtx,cmd),/QA_RECEIPT_FAILURE/);empty();
+  x.sql.exec('DROP TRIGGER qa_fail_receipt_pls');
+  await x.lifecycle.execute(managerCtx,cmd);
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM candidate_person_pls_events').get().n,1);
+ }finally{x.sql.close()}
+});
+
+test('lifecycle PLS: valid pre-start cancellation never awards or reverses PLS',async()=>{
+ const x=fixture();try{
+  const assignment=await x.service.register(ctx,input);
+  await x.lifecycle.execute(ctx,{centerId:center,assignmentId:assignment.id,source:'TOS',action:'CANCEL',expectedVersion:1,idempotencyKey:'training-pls-cancel'});
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM candidate_person_pls_events').get().n,0);
  }finally{x.sql.close()}
 });
