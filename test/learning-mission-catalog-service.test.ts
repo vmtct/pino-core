@@ -290,3 +290,39 @@ describe('PAP-2394 supplemental URL — native Founder transport',()=>{
   expect(omitted.body).toMatchObject({data:{supplementalUrl:null}});
  });
 });
+describe('PAP-2425 Staff Training exact prerequisite reconciliation',()=>{
+ it('resolves exact Staff prerequisite on create and update; preserves other categories and unresolved references',async()=>{
+  const x=setup();
+  const base={...x.mission,category:'Staff Training' as const};
+  const pre=await x.svc.create(x.ctx,{...base,code:'PRE',...x.key('1')});
+  const child=await x.svc.create(x.ctx,{...base,code:'CHILD',prerequisiteMissionId:pre.id,prerequisiteCodeSnapshot:'PRE',...x.key('2')});
+  expect(child).toMatchObject({reconciliation:'READY',diagnostics:[],prerequisiteMissionId:pre.id});
+  const changed=await x.svc.update(x.ctx,child.id as never,{...base,code:'CHILD',prerequisiteCodeSnapshot:'PRE',expectedVersion:1,...x.key('3')});
+  expect(changed).toMatchObject({reconciliation:'PENDING',diagnostics:['PREREQUISITE_UNRESOLVED'],version:2});
+  const restored=await x.svc.update(x.ctx,child.id as never,{...base,code:'CHILD',prerequisiteMissionId:pre.id,expectedVersion:2,...x.key('4')});
+  expect(restored).toMatchObject({reconciliation:'READY',version:3});
+  const student=await x.svc.create(x.ctx,{...x.mission,code:'STUDENT',prerequisiteMissionId:pre.id,...x.key('5')});
+  expect(student.reconciliation).toBe('PENDING');
+  const wrong=await x.svc.create(x.ctx,{...base,code:'WRONG',prerequisiteMissionId:student.id,...x.key('6')});
+  expect(wrong.reconciliation).toBe('PENDING');
+  const cycle=await x.svc.update(x.ctx,pre.id as never,{...base,code:'PRE',prerequisiteMissionId:child.id,expectedVersion:1,...x.key('7')});
+  expect(cycle.reconciliation).toBe('PENDING');
+  x.s.close();
+ });
+ it('rejects a raced prerequisite change in create/update without phantom audit or receipt',async()=>{
+  const x=setup();
+  const base={...x.mission,category:'Staff Training' as const};
+  const pre=await x.svc.create(x.ctx,{...base,code:'PRE',...x.key('1')});
+  const child=await x.svc.create(x.ctx,{...base,code:'CHILD',...x.key('2')});
+  x.beforeNextCommit(()=>{x.s.prepare("UPDATE learning_missions SET status='INACTIVE',version=2 WHERE id=?").run(pre.id);});
+  await expect(x.svc.create(x.ctx,{...base,code:'RACE',prerequisiteMissionId:pre.id,...x.key('3')})).rejects.toThrow();
+  expect(x.s.prepare('SELECT count(*) n FROM learning_missions').get()).toMatchObject({n:2});
+  x.s.prepare("UPDATE learning_missions SET status='ACTIVE',version=3 WHERE id=?").run(pre.id);
+  x.beforeNextCommit(()=>{x.s.prepare("UPDATE learning_missions SET status='INACTIVE',version=4 WHERE id=?").run(pre.id);});
+  await expect(x.svc.update(x.ctx,child.id as never,{...base,code:'CHILD',prerequisiteMissionId:pre.id,expectedVersion:1,...x.key('4')})).rejects.toThrow();
+  expect(x.s.prepare('SELECT version,prerequisite_mission_id FROM learning_missions WHERE id=?').get(child.id)).toMatchObject({version:1,prerequisite_mission_id:null});
+  expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:2});
+  expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:2});
+  x.s.close();
+ });
+});

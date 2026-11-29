@@ -3,6 +3,7 @@ import {createCanonicalId,type CanonicalId} from '../../../platform/ids/canonica
 import {AuditRepository} from '../../../platform/audit/audit-repository';
 import {D1AtomicWriter} from '../../../platform/persistence/atomic-writer';
 import {guardedMissionAudit} from './mission-guarded-audit';
+import {prepareStaffMissionCatalogPrerequisite} from './staff-mission-catalog-prerequisite';
 import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
 import {assertMissionVersion,normalizeMissionDefinition,type MissionDefinitionInput,MissionDefinitionError} from '../domain/mission-definition';
 
@@ -109,10 +110,11 @@ export class MissionCatalogService {
   const actor=await this.require(context,'MANAGE');validateReplay(input);
   const scope='learning.mission.create',prior=await replay<{id:string}>(this.db,scope,input);
   if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
-  const data=categorize(input,{kind:'create'}),id=createCanonicalId<'learning_mission'>(),at=this.clock().toISOString();
+  const id=createCanonicalId<'learning_mission'>(),at=this.clock().toISOString();
+  const {data,assertions}=await prepareStaffMissionCatalogPrerequisite(this.db,id,categorize(input,{kind:'create'}));
   const sql='INSERT INTO learning_missions(id,code,name,level,status,description,guideline,pls_value,paper_size,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot,reconciliation_status,reconciliation_diagnostics_json,category,supplemental_url,created_at,updated_at,created_by_user_id,updated_by_user_id,version) VALUES('+Array(21).fill('?').join(',')+',1)';
   const statements=[
-   this.db.prepare(sql).bind(id,...vals(data),at,at,actor,actor),
+   ...assertions,this.db.prepare(sql).bind(id,...vals(data),at,at,actor,actor),
    new AuditRepository(this.db).prepareAppend(participationAudit(context,'learning.mission_created','learning_mission',id,{after:data},at)),
    receipt(this.db,scope,input,id,{id},at)
   ];
@@ -126,9 +128,10 @@ export class MissionCatalogService {
   if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
   const existing=await this.raw(id);if(!existing)throw new MissionDefinitionError('MISSION_NOT_FOUND');
   assertMissionVersion(input.expectedVersion,existing.version);
-  const data=categorize(input,{kind:'update',existing:map(existing).category},existing.supplemental_url??null),at=this.clock().toISOString();
+  const at=this.clock().toISOString();
+  const {data,assertions}=await prepareStaffMissionCatalogPrerequisite(this.db,id,categorize(input,{kind:'update',existing:map(existing).category},existing.supplemental_url??null));
   const statements=[
-   this.db.prepare('UPDATE learning_missions SET '+fields+',updated_at=?,updated_by_user_id=?,version=version+1 WHERE id=? AND version=?').bind(...vals(data),at,actor,id,existing.version),
+   ...assertions,this.db.prepare('UPDATE learning_missions SET '+fields+',updated_at=?,updated_by_user_id=?,version=version+1 WHERE id=? AND version=?').bind(...vals(data),at,actor,id,existing.version),
    guardedMissionAudit(this.db,participationAudit(context,'learning.mission_updated','learning_mission',id,{before:map(existing),after:data},at),id,existing.version+1,at),
    receipt(this.db,scope,input,id,{id},at)
   ];
