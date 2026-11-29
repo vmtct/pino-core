@@ -6,6 +6,7 @@ import nativeSettlementSql from "../ops/pap2029-person-wish-native-settlement-ca
 import nativeOutcomesSql from "../ops/pap2029-person-wish-native-outcomes-candidate.sql?raw";
 import nativeCommitSql from "../ops/pap2029-person-wish-native-commit-candidate.sql?raw";
 import nativeReplaySql from "../ops/pap2029-person-wish-native-replay-candidate.sql?raw";
+import nativeReverseSql from "../ops/pap2029-person-wish-native-reversal-candidate.sql?raw";
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
 import {AuditRepository} from "../src/platform/audit/audit-repository";
@@ -84,7 +85,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
  const actorUserId=(await ensureFounderBootstrap(db,base,"pap2029-founder@pino.invalid")).founderUserId;
  const context={...base,actor:{actorType:"user" as const,actorId:actorUserId,subject:"synthetic-local-qa"}};
- for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql,nativeCommitSql,nativeReplaySql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+ for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql,nativeCommitSql,nativeReplaySql,nativeReverseSql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
  const learner=createCanonicalId<"student_profile">();
  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Wish transaction QA',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(learner,at,at).run();
  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
@@ -365,6 +366,40 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(nativeRepo.draw(otherContext,nativeKey,()=>nativeLoader.load(nativeKey))).rejects.toThrow("WISH_REPLAY_CONFLICT");
  expect(await personBalance()).toMatchObject({balance:70});
  expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_wish_native_requests WHERE request_key_hash=?").bind(nativeKey.requestKeyHash).first()).toMatchObject({n:1});
+ // Native strict full reversal proof with a real grant, after a separate prior draw.
+ const grantKey={...nativeKey,requestKeyHash:"c".repeat(64)};
+ const grantRepo=new NativeWishDrawRepositoryCandidate(db,clock,()=>({next:()=>0}));
+ const grantDraw=await grantRepo.draw(context,grantKey,()=>nativeLoader.load(grantKey));
+ expect(grantDraw).toMatchObject({balanceBefore:70,balanceAfter:60,count:1,replayed:false});
+ const won=await db.prepare("SELECT o.item_id,g.revision,g.id FROM candidate_person_wish_native_outcomes o JOIN pinoria_self_item_ownership_events g ON g.id=o.grant_event_id WHERE o.event_id=? AND o.duplicate=0").bind(grantDraw.eventId).first<{item_id:string;revision:number;id:string}>();
+ if(!won)throw Error("Expected new grant");
+ const refundId=createCanonicalId<"person_pls_event">(),revokedId=createCanonicalId<"pinoria_self_item_event">(),reverseAt="2026-11-17T01:00:30.000Z",reason="Native reversal QA";
+ const reverseScope=await loadNativeWishScopeCandidate(db,nativeKey);
+ const pity=await db.prepare("SELECT revision,before4,before5,before_featured,after4,after5,after_featured FROM candidate_person_wish_pity_transitions WHERE event_id=?").bind(grantDraw.eventId).first<{revision:number;before4:number;before5:number;before_featured:number;after4:number;after5:number;after_featured:number}>();
+ if(!pity)throw Error("Missing pity proof");
+ const reverseHeader=(drawId=grantDraw.eventId,revision=pity.revision)=>db.prepare("INSERT INTO candidate_person_wish_native_reversals VALUES(?,?,?,?,?,?,?,?)").bind(drawId,refundId,reverseScope.selfVersion,revision,actorUserId,reason,60,reverseAt);
+ const reverseRefund=()=>db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)").bind(refundId,personId,centerId,actorUserId,"WISH_REFUND",grantDraw.eventId,10,grantDraw.eventId,reverseAt);
+ const revoke=()=>[
+ db.prepare("UPDATE pinoria_self_item_ownership SET status='REVOKED',revision=revision+1,revoked_at=?,last_actor_user_id=?,last_reason=?,updated_at=? WHERE self_id=? AND item_id=? AND revision=? AND status='ACTIVE' AND provenance='WISH_DRAW'").bind(reverseAt,actorUserId,reason,reverseAt,reverseScope.selfId,won.item_id,won.revision),
+ db.prepare("INSERT INTO pinoria_self_item_ownership_events VALUES(?,?,?,?,'REVOKE','WISH_DRAW',?,?,?,?)").bind(revokedId,reverseScope.selfId,won.item_id,won.revision+1,actorUserId,reason,refundId,reverseAt)];
+ const reverseSelf=()=>db.prepare("UPDATE pinoria_selfs SET version=version+1,updated_at=? WHERE id=? AND version=? AND status='ACTIVE'").bind(reverseAt,reverseScope.selfId,reverseScope.selfVersion);
+ const reversePity=()=>db.prepare("INSERT INTO candidate_person_wish_pity_transitions VALUES(?,?,?,?,?,'REVERSE',?,?,?,?,?,?)").bind(personId,centerId,"default",pity.revision+1,refundId,pity.after4,pity.after5,pity.after_featured,pity.before4,pity.before5,pity.before_featured);
+ const reverseAudit=createAuditEvent(context,"PINORIA_PLS_WISH_REVERSE","person_pls_event",refundId,{drawId:grantDraw.eventId,personId,centerId,selfId:reverseScope.selfId,refund:10,reason},undefined,reverseAt);
+ const reverseCommit=()=>db.prepare("INSERT INTO candidate_person_wish_native_reversal_commits VALUES(?,?,?,?,?)").bind(grantDraw.eventId,refundId,reverseAudit.id,reverseAudit.requestId,reverseAudit.environment);
+ const auditReverse=()=>new AuditRepository(db).prepareAppend(reverseAudit);
+ await expect(reverseHeader(actualNative.eventId,pity.revision-1).run()).rejects.toThrow();
+ for(const tail of [[reverseRefund(),reverseSelf(),reversePity(),auditReverse(),reverseCommit()],[...revoke(),reverseRefund(),reverseSelf(),reversePity(),reverseCommit()]]){
+  await expect(writer.commit([reverseHeader(),...tail])).rejects.toThrow();
+  expect(await personBalance()).toMatchObject({balance:60});
+  expect(await db.prepare("SELECT status,revision FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(reverseScope.selfId,won.item_id).first()).toMatchObject({status:"ACTIVE",revision:won.revision});
+ }
+ await writer.commit([reverseHeader(),...revoke(),reverseRefund(),reverseSelf(),reversePity(),auditReverse(),reverseCommit()]);
+ expect(await personBalance()).toMatchObject({balance:70});
+ expect(await db.prepare("SELECT status,revision FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(reverseScope.selfId,won.item_id).first()).toMatchObject({status:"REVOKED",revision:won.revision+1});
+ expect(await db.prepare("SELECT status FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(reverseScope.selfId,nativeItem).first()).toMatchObject({status:"ACTIVE"});
+ expect(await db.prepare("SELECT revision,after4,after5,after_featured FROM candidate_person_wish_pity_transitions WHERE event_id=?").bind(refundId).first()).toMatchObject({revision:pity.revision+1,after4:pity.before4,after5:pity.before5,after_featured:pity.before_featured});
+ await expect(reverseHeader().run()).rejects.toThrow();
+ await expect(db.prepare("DELETE FROM candidate_person_wish_native_reversal_commits WHERE draw_id=?").bind(grantDraw.eventId).run()).rejects.toThrow();
  const editAt="2026-11-17T01:01:00.000Z",retireAt="2026-11-17T01:02:00.000Z";
  // Repository fixture only: HO admission denial for this non-Founder was already asserted above.
  const editRepo=new PlsWishBannerConfigurationRepository(db,authority,()=>new Date(editAt));
