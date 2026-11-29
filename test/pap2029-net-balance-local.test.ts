@@ -8,6 +8,7 @@ import nativeCommitSql from "../ops/pap2029-person-wish-native-commit-candidate.
 import nativeReplaySql from "../ops/pap2029-person-wish-native-replay-candidate.sql?raw";
 import nativeReverseSql from "../ops/pap2029-person-wish-native-reversal-candidate.sql?raw";
 import nativeReverseReplaySql from "../ops/pap2029-person-wish-native-reversal-replay-candidate.sql?raw";
+import nativeReconciliationSql from "../ops/pap2029-person-wish-native-reconciliation-candidate.sql?raw";
 import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-reversal-repository-candidate";
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
@@ -420,6 +421,16 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events WHERE reversal_of=?").bind(nextDraw.eventId).first()).toMatchObject({n:1});
  expect(await db.prepare("SELECT status FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(reverseScope.selfId,nativeItem).first()).toMatchObject({status:"ACTIVE"});
  await expect(db.prepare("DELETE FROM candidate_person_wish_native_reverse_requests WHERE draw_id=?").bind(nextDraw.eventId).run()).rejects.toThrow();
+ // Independent historical source census: proof-only transactions without replay
+ // receipts are deliberately unresolved, even though their ledger net is exact.
+ const reconcile=async()=>(await db.prepare(nativeReconciliationSql).bind(context.environment).all<{event_id:string;kind:string;draw_id:string;expected_delta:number;actual_delta:number;resolved:number}>()).results;
+ const rows=await reconcile();
+ for(const draw of [actualNative,grantDraw,nextDraw])expect(rows.find(r=>r.event_id===draw.eventId)).toMatchObject({kind:"WISH_DRAW",expected_delta:-10,actual_delta:-10,resolved:1});
+ expect(rows.find(r=>r.event_id===reversed.refundEventId)).toMatchObject({kind:"WISH_REFUND",draw_id:nextDraw.eventId,expected_delta:10,actual_delta:10,resolved:1});
+ expect(rows.find(r=>r.event_id===nativeId)).toMatchObject({kind:"WISH_DRAW",expected_delta:-20,actual_delta:-20,resolved:0});
+ expect(rows.find(r=>r.event_id===refundId)).toMatchObject({kind:"WISH_REFUND",expected_delta:10,actual_delta:10,resolved:0});
+ expect(rows).toHaveLength(6);
+ expect((await db.prepare(nativeReconciliationSql).bind("production").all<{resolved:number}>()).results.every(r=>r.resolved===0)).toBe(true);
  const editAt="2026-11-17T01:01:00.000Z",retireAt="2026-11-17T01:02:00.000Z";
  // Repository fixture only: HO admission denial for this non-Founder was already asserted above.
  const editRepo=new PlsWishBannerConfigurationRepository(db,authority,()=>new Date(editAt));
