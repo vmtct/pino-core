@@ -65,3 +65,16 @@ test('safe integer balance guard and invalid source signs',()=>{
   assert.equal(balance(),Number.MAX_SAFE_INTEGER);
  }finally{db.close()}
 });
+test('conflict strategies cannot overwrite or silently ignore immutable history',()=>{
+ const {db,add,balance}=fixture();
+ try{
+  db.exec('PRAGMA recursive_triggers=OFF');
+  add('earn','TOPPI_PRACTICE',100);
+  for(const mode of ['REPLACE','IGNORE']){
+   const put=db.prepare("INSERT OR "+mode+" INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)");
+   assert.throws(()=>put.run('earn','p2','c1','actor','TOPPI_PRACTICE','different',50,null,'02'),/UNIQUE_SOURCE/);
+   assert.throws(()=>put.run('different','p2','c1','actor','TOPPI_PRACTICE','earn',50,null,'02'),/UNIQUE_SOURCE/);
+  }
+  assert.equal(balance(),100);assert.equal(balance('p2'),0);
+ }finally{db.close()}
+});

@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 // PAP-2029: local migrated D1 verification, not a runtime cutover or standalone writer.
+import {D1AtomicWriter} from "../src/platform/persistence/atomic-writer";
 import {env} from "cloudflare:test";
-import {expect,it} from "vitest";
+import {beforeAll,expect,it} from "vitest";
 import sql from "../ops/pap2029-person-pls-contract-candidate.sql?raw";
 import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {createRequestContext} from "../src/app/request-context";
@@ -9,11 +10,14 @@ import {createCanonicalId,parseCanonicalId} from "../src/platform/ids/canonical-
 import {PinoriaPlsLedgerService} from "../src/modules/pinoria/application/pinoria-pls-ledger-service";
 import {prepareCandidateStudentPlsSource} from "../src/modules/wish/application/person-pls-student-source-candidate";
 
+beforeAll(async()=>{
+ const statements=sql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean);
+ expect(statements).toHaveLength(8);
+ await env.DB.batch(statements.map(s=>env.DB.prepare(s)));
+});
+
 it("PAP-2029 exact migrated D1 Toppi source and audit satisfy the candidate Person contract",async()=>{
  const db=env.DB,at="2026-11-28T09:12:00.000Z",context=createRequestContext("development");
- const statements=sql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean);
- expect(statements).toHaveLength(7);
- await db.batch(statements.map(s=>db.prepare(s)));
  const student=createCanonicalId<"student_profile">();
  const fixture=canonicalStudentFixtureStatements(db,{studentProfileId:student,fullName:"Person PLS QA",birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at});
  await db.batch(fixture.statements);
@@ -46,4 +50,27 @@ it("PAP-2029 exact migrated D1 Toppi source and audit satisfy the candidate Pers
  await expect(prepareCandidateStudentPlsSource(db,context,{...input,eventId:createCanonicalId<"person_pls_event">()}).run()).rejects.toThrow();
  expect(await db.prepare("SELECT balance FROM candidate_person_pls_balances WHERE person_id=?").bind(fixture.personId).first()).toMatchObject({balance:55});
  expect((await ledger.balance(student)).balance).toBe(55);
+});
+it("PAP-2029 same local D1 batch rolls back source and audit if candidate append fails",async()=>{
+ const db=env.DB,at="2026-11-28T09:50:00.000Z",ctx=createRequestContext("development");
+ const student=createCanonicalId<"student_profile">();
+ const fixture=canonicalStudentFixtureStatements(db,{studentProfileId:student,fullName:"Atomic source QA",birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at});
+ await db.batch(fixture.statements);
+ const ledgerId=createCanonicalId<"pinoria_pls_ledger">(),auditId=createCanonicalId<"audit_event">();
+ const sourceReceiptId="pap2029-batch-"+student;
+ // Exact existing producer source and audit schema; local rehearsal, not a mounted producer.
+ const source=()=>db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,'pinoria.pls.toppi_practice.v1',?,?,?,json_object('ledgerId',?,'studentProfileId',?,'rewardCode','PLS','amount',?,'balanceAfter',?,'sourceReceiptId',?,'sourceLearnerRef','local-qa','earnedAt',?),?)").bind(ledgerId,"a".repeat(64),"b".repeat(64),student,ledgerId,student,70,70,sourceReceiptId,at,at);
+ const audit=()=>db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,'system',NULL,'PINORIA_PLS_EARNED','student_profile',?,'succeeded','development',?,1)").bind(auditId,at,ctx.requestId,student,JSON.stringify({sourceSystem:"TOPPI",sourceReceiptId,sourceLearnerRef:"local-qa",amount:70,earnedAt:at}));
+ const input={eventId:createCanonicalId<"person_pls_event">(),sourceId:ledgerId,auditId,personId:fixture.personId,kind:"TOPPI_PRACTICE" as const};
+ const writer=new D1AtomicWriter(db);
+ const counts=async()=>({
+  source:(await db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE id=?").bind(ledgerId).first<{n:number}>())?.n,
+  audit:(await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE id=?").bind(auditId).first<{n:number}>())?.n,
+  event:(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events WHERE id=?").bind(input.eventId).first<{n:number}>())?.n,
+ });
+ await expect(writer.commit([source(),audit(),prepareCandidateStudentPlsSource(db,ctx,{...input,personId:createCanonicalId<"person">()})])).rejects.toThrow();
+ expect(await counts()).toEqual({source:0,audit:0,event:0});
+ await writer.commit([source(),audit(),prepareCandidateStudentPlsSource(db,ctx,input)]);
+ expect(await counts()).toEqual({source:1,audit:1,event:1});
+ expect(await db.prepare("SELECT balance FROM candidate_person_pls_balances WHERE person_id=?").bind(fixture.personId).first()).toMatchObject({balance:70});
 });

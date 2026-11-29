@@ -34,3 +34,6 @@ CREATE TRIGGER candidate_person_pls_no_update BEFORE UPDATE ON candidate_person_
  BEGIN SELECT RAISE(ABORT,'PERSON_PLS_IMMUTABLE'); END;
 CREATE TRIGGER candidate_person_pls_no_delete BEFORE DELETE ON candidate_person_pls_events
  BEGIN SELECT RAISE(ABORT,'PERSON_PLS_IMMUTABLE'); END;
+CREATE TRIGGER candidate_person_pls_collision_guard BEFORE INSERT ON candidate_person_pls_events
+ WHEN EXISTS(SELECT 1 FROM candidate_person_pls_events e WHERE e.id=NEW.id OR (e.source_kind=NEW.source_kind AND e.source_id=NEW.source_id) OR (NEW.reversal_of IS NOT NULL AND e.reversal_of=NEW.reversal_of))
+ BEGIN SELECT RAISE(ABORT,'PERSON_PLS_UNIQUE_SOURCE'); END;
