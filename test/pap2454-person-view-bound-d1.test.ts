@@ -13,6 +13,14 @@ import { PersonViewEligibilityService, PersonViewBoundAuthority } from "../src/m
 import { PersonViewBoundSessionControl } from "../src/modules/access-control/application/person-view-bound-session-control";
 import {createPersonViewTargetComposition} from "../src/transport/support/person-view-target-composition";
 import {MemberPortfolioPublicationReader} from "../src/modules/piner-post/application/member-portfolio-publication-reader";
+import {PostDraftService} from "../src/modules/piner-post/application/post-draft-service";
+import {PostWorkflowAuthority} from "../src/modules/piner-post/application/post-workflow-authority";
+import {PostAttachmentReservationService} from "../src/modules/piner-post/application/post-attachment-reservation-service";
+import {PostAttachmentConfirmationService} from "../src/modules/piner-post/application/post-attachment-confirmation-service";
+import {R2PostAttachmentStorage} from "../src/modules/piner-post/infrastructure/r2/r2-post-attachment-storage";
+import {EditorialCommandService} from "../src/modules/piner-post/application/post-editorial-command-service";
+import {EditorialMediaProof} from "../src/modules/piner-post/application/post-editorial-media-proof";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import { PersonViewBoundSessionIssuer } from "../src/modules/access-control/application/person-view-bound-session-issuer";
 import { PersonViewOriginSessionProof } from "../src/modules/access-control/application/person-view-origin-session-proof";
 import candidate from "../ops/pap2455-person-view-origin-binding-candidate.sql?raw";
@@ -185,5 +193,50 @@ describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
     const exit=await boHttp(new Request(boOrigin+"/support/view/exit",{method:"POST",headers:{origin:boOrigin,"sec-fetch-site":"same-origin","x-pino-person-view":"1",cookie:boCookie}}),context);
     expect(exit.status).toBe(204);
     expect((await boHttp(new Request(boOrigin+"/support/view/directory",{headers:{cookie:boCookie,"sec-fetch-site":"same-origin"}}),context)).status).toBe(403);
-  },30000);
+
+    // Separate synthetic author and local-only editorial fixture. The deployed
+    // HO staging admission is intentionally not asserted by this local test.
+    const postRole=await access.createRole(context,realFounder,{roleKey:"pap2454-post-"+managerUserId.slice(-8),displayName:"Synthetic Post author",permissionKeys:["piner.post.view","piner.post.create","piner.post.edit","piner.post.submit"]});
+    await access.assignRole(context,realFounder,{userId:managerUserId,roleId:postRole,scopeType:"CENTER",scopeId:centerId});
+    const author:AccessPrincipal={userId:managerUserId,staffMemberId:managerId,externalProvider:"local_password",externalSubject:"local-password:"+managerUserId,email:"manager-private@pino.invalid"};
+    const authorCtx={...context,actor:{actorType:"user" as const,actorId:managerUserId,subject:author.externalSubject}};
+    const service=new PostDraftService(db,access,undefined,undefined,new PostWorkflowAuthority(db,access));
+    const bucketIdentity=env.MEMBER_MEDIA_BUCKET_IDENTITY,r2=env.MEMBER_MEDIA;
+    if(!bucketIdentity||!r2)throw new Error("Synthetic local protected media binding required");
+    const storage=new R2PostAttachmentStorage(r2);
+    const draft=await service.create(authorCtx,author,{centerId,studentId,caption:"Synthetic private draft",idempotencyKey:"pap2454-draft-0001"});
+    const postId=draft.post.id;
+    const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII="),v=>v.charCodeAt(0)).buffer;
+    const reserved=await new PostAttachmentReservationService(db,service,bucketIdentity).reserve(authorCtx,author,{centerId,postId,expectedPostVersion:1,idempotencyKey:"pap2454-reserve-0001",mimeType:"image/png",body:bytes});
+    const attachmentId=reserved.attachment.id;
+    await new PostAttachmentConfirmationService(db,service,storage,bucketIdentity).confirm(authorCtx,author,{centerId,postId,attachmentId,expectedPostVersion:2,expectedAttachmentVersion:1,idempotencyKey:"pap2454-confirm-0001",mimeType:"image/png",body:bytes});
+    const submitted=await service.submit(authorCtx,author,{centerId,postId,expectedVersion:3,attachmentIds:[attachmentId],idempotencyKey:"pap2454-submit-0001"});
+    const founderCtx={...context,actor:{actorType:"user" as const,actorId:realFounder.userId,subject:realFounder.externalSubject}};
+    const editorial=new EditorialCommandService(db,{require:async(c,p,surface,action)=>{
+      if(c.environment!=="development"||p.userId!==realFounder.userId||surface!=="HO"||action!=="manage"||c.actor?.actorType!=="user"||c.actor.actorId!==p.userId||c.actor.subject!==p.externalSubject)throw new Error("Synthetic editorial fixture denied");
+      await access.authorizeFounderHo(p);
+    }},new EditorialMediaProof(db,storage,bucketIdentity));
+    const memberLaunch=await actualIssuer.issue(context,next.token,{selection,password,reason:"Synthetic published support read"});
+    const memberActive=await actualControl.activate(context,"PINER",memberLaunch.sessionId,memberLaunch.launch);
+    const memberHttp=createPersonViewTargetComposition({origin:pinerOrigin,surface:"PINER"},{db,control:actualControl,portfolio:{reader:new MemberPortfolioPublicationReader(db),storage,bucketIdentity}});
+    const memberCookie="__Host-pino-person-view="+memberActive.sessionId+"."+memberActive.secret;
+    const memberGet=(q:string)=>memberHttp(new Request(pinerOrigin+"/support/view/portfolio?"+q,{headers:{cookie:memberCookie,"sec-fetch-site":"same-origin"}}),context);
+    expect((await memberGet("kind=detail&postId="+postId)).status).toBe(404);
+    const published=await editorial.execute(founderCtx,realFounder,"HO",{action:"PUBLISH",centerId,postId,expectedVersion:submitted.committedVersion,idempotencyKey:"pap2454-publish-0001",caption:"Synthetic published",attachmentIds:[attachmentId]});
+    const detail=await memberGet("kind=detail&postId="+postId);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({data:{postId,caption:"Synthetic published",editorialVersion:published.committedVersion,media:[{attachmentId,position:1}]}});
+    const list=await memberGet("kind=list&limit=10");
+    expect(list.status).toBe(200);expect(await list.json()).toMatchObject({data:{items:[{postId,caption:"Synthetic published"}],nextCursor:null}});
+    const mediaQuery="kind=media&postId="+postId+"&attachmentId="+attachmentId+"&editorialVersion=";
+    const media=await memberGet(mediaQuery+published.committedVersion);
+    expect(media.status).toBe(200);expect(media.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await media.arrayBuffer())).toEqual(new Uint8Array(bytes));
+    expect((await memberGet(mediaQuery+submitted.committedVersion)).status).toBe(404);
+    expect((await memberGet("kind=detail&postId="+createCanonicalId())).status).toBe(404);
+    await editorial.execute(founderCtx,realFounder,"HO",{action:"HIDE",centerId,postId,expectedVersion:published.committedVersion,idempotencyKey:"pap2454-hide-0001"});
+    expect((await memberGet("kind=detail&postId="+postId)).status).toBe(404);
+    expect((await memberGet(mediaQuery+published.committedVersion)).status).toBe(404);
+    await actualControl.exit(context,"PINER",memberActive.sessionId,memberActive.secret);
+  },90000);
 });
