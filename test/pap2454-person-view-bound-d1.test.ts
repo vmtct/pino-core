@@ -11,6 +11,8 @@ import { StaffPasswordService } from "../src/modules/access-control/application/
 import { AccessRepository } from "../src/modules/access-control/infrastructure/d1/access-repository";
 import { PersonViewEligibilityService, PersonViewBoundAuthority } from "../src/modules/access-control/application/person-view-eligibility";
 import { PersonViewBoundSessionControl } from "../src/modules/access-control/application/person-view-bound-session-control";
+import {createPersonViewTargetComposition} from "../src/transport/support/person-view-target-composition";
+import {MemberPortfolioPublicationReader} from "../src/modules/piner-post/application/member-portfolio-publication-reader";
 import { PersonViewBoundSessionIssuer } from "../src/modules/access-control/application/person-view-bound-session-issuer";
 import { PersonViewOriginSessionProof } from "../src/modules/access-control/application/person-view-origin-session-proof";
 import candidate from "../ops/pap2455-person-view-origin-binding-candidate.sql?raw";
@@ -102,6 +104,15 @@ describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
     expect(active.secret).not.toBe(composed.launch);
     await expect(control.activate(context,"PINER",composed.sessionId,composed.launch)).rejects.toThrow();
     expect(await control.requireRead(context,"PINER",composed.sessionId,active.secret,"PINER_PRIVATE_PORTFOLIO")).toEqual({sessionId:composed.sessionId,actorUserId:binding.actorUserId,target,expiresAt:composed.expiresAt});
+    const pinerOrigin="https://piner-support.example.invalid";
+    const pinerHttp=createPersonViewTargetComposition({origin:pinerOrigin,surface:"PINER"},{db,control,portfolio:{reader:new MemberPortfolioPublicationReader(db),storage:{readPinned:()=>Promise.reject(new Error("Unexpected media read"))},bucketIdentity:"synthetic-local-member-media"}},()=>new Date(at));
+    const pinerCookie="__Host-pino-person-view="+composed.sessionId+"."+active.secret;
+    const pinerGet=(query:string)=>pinerHttp(new Request(pinerOrigin+"/support/view/portfolio?"+query,{headers:{cookie:pinerCookie,"sec-fetch-site":"same-origin"}}),context);
+    const emptyPortfolio=await pinerGet("kind=list&limit=10");
+    expect(emptyPortfolio.status).toBe(200);
+    expect(await emptyPortfolio.json()).toEqual({data:{items:[],nextCursor:null}});
+    expect((await pinerGet("kind=detail&postId="+createCanonicalId())).status).toBe(404);
+    expect((await pinerGet("kind=list&limit=10&studentId="+studentId)).status).toBe(400);
     await expect(control.requireRead(context,"PINER",composed.sessionId,active.secret,"TOS_SELF_PROFILE")).rejects.toThrow();
     await expect(control.requireRead(context,"PINER",composed.sessionId,composed.launch,"PINER_PRIVATE_PORTFOLIO")).rejects.toThrow();
     await db.prepare("UPDATE person_piner_accounts SET status='SUSPENDED',version=version+1,updated_at=? WHERE person_id=?").bind(at,student.personId).run();
@@ -136,5 +147,43 @@ describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
     expect((await origin.capture(next.token)).originSessionId).not.toBe(binding.originSessionId);
     expect(await live()).toBeNull();
     expect(await counts()).toEqual({support:{n:4},binding:{n:4},audit:{n:4}});
+    const managerId=createCanonicalId<"staff_member">(),managerPersonId=createCanonicalId<"person">(),managerUserId=createCanonicalId<"access_user">();
+    const otherCenter=createCanonicalId<"center">(),foreignStaff=createCanonicalId<"staff_member">();
+    const roleAt=new Date().toISOString();
+    const membership=(staff:string,center:string)=>{
+      const membershipId=createCanonicalId();
+      return db.prepare("INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,'ACTIVE','HO_MANUAL_CREATE',?,?,?,?,?)").bind(membershipId,staff,center,membershipId,roleAt,boot.founderUserId,roleAt,boot.founderUserId);
+    };
+    await db.batch([
+      db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(otherCenter,"pap2454-"+otherCenter.slice(-8),"Foreign Center",roleAt,roleAt),
+      db.prepare("INSERT INTO persons(id,full_name,gender,birth_year,birth_month,birth_day,birth_precision,mobile,created_at,updated_at,version) VALUES(?,?,NULL,NULL,NULL,NULL,'UNKNOWN',NULL,?,?,1)").bind(managerPersonId,"Synthetic Manager",roleAt,roleAt),
+      db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)").bind(managerId,"Synthetic Manager","manager-private@pino.invalid",roleAt,roleAt),
+      db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)").bind(foreignStaff,"Foreign staff","foreign-private@pino.invalid",roleAt,roleAt),
+      db.prepare("INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)").bind(managerId,managerPersonId,roleAt),
+      db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(managerUserId,managerId,roleAt,roleAt),
+      membership(managerId,centerId),membership(foreignStaff,otherCenter),
+    ]);
+    const realAuth=new StaffPasswordService(db,pepper);
+    const realFounder=await realAuth.resolve(next.token);
+    const roleId=await access.createRole(context,realFounder,{roleKey:"pap2454-"+managerUserId.slice(-8),displayName:"Synthetic support Manager",permissionKeys:["team.bo.access","staff.record.view"]});
+    await access.assignRole(context,realFounder,{userId:managerUserId,roleId,scopeType:"CENTER",scopeId:centerId});
+    const team=createPersonViewTeamAuthority(db),piner=createPersonViewPinerAuthority(db);
+    const actualIssuer=new PersonViewBoundSessionIssuer(realAuth,new PersonViewEligibilityService(access,team,piner),new PersonViewOriginSessionProof(db,realAuth,access),repo);
+    const actualControl=new PersonViewBoundSessionControl(new PersonViewBoundAuthority(new AccessRepository(db),team,piner),repo);
+    const boSelection={surface:"BO",actorKind:"MANAGER",actorId:managerId,personId:managerPersonId,centerId};
+    await expect(actualIssuer.issue(context,next.token,{selection:{...boSelection,centerId:otherCenter},password,reason:"Synthetic wrong Center"})).rejects.toThrow();
+    const boLaunch=await actualIssuer.issue(context,next.token,{selection:boSelection,password,reason:"Synthetic Center support"});
+    const boOrigin="https://bo-support.example.invalid",boHttp=createPersonViewTargetComposition({origin:boOrigin,surface:"BO"},{db,control:actualControl});
+    const activation=await boHttp(new Request(boOrigin+"/support/view/activate",{method:"POST",headers:{origin:boOrigin,"sec-fetch-site":"same-origin","x-pino-person-view":"1","content-type":"application/json"},body:JSON.stringify({sessionId:boLaunch.sessionId,launch:boLaunch.launch})}),context);
+    expect(activation.status).toBe(204);
+    const boCookie=activation.headers.get("set-cookie")!.split(";")[0]!;
+    expect(boCookie).toMatch(/^__Host-pino-person-view=/);
+    const directory=await boHttp(new Request(boOrigin+"/support/view/directory",{headers:{cookie:boCookie,"sec-fetch-site":"same-origin"}}),context);
+    expect(directory.status).toBe(200);
+    expect(await directory.json()).toEqual({data:[{id:managerId,displayLabel:"Synthetic Manager",status:"active",department:null,roleLabel:null}]});
+    expect((await boHttp(new Request(boOrigin+"/support/view/directory?centerId="+otherCenter,{headers:{cookie:boCookie,"sec-fetch-site":"same-origin"}}),context)).status).toBe(403);
+    const exit=await boHttp(new Request(boOrigin+"/support/view/exit",{method:"POST",headers:{origin:boOrigin,"sec-fetch-site":"same-origin","x-pino-person-view":"1",cookie:boCookie}}),context);
+    expect(exit.status).toBe(204);
+    expect((await boHttp(new Request(boOrigin+"/support/view/directory",{headers:{cookie:boCookie,"sec-fetch-site":"same-origin"}}),context)).status).toBe(403);
   },30000);
 });
