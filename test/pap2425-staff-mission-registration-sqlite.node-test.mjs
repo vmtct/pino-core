@@ -11,7 +11,7 @@ const ctx={...createRequestContext('development'),actor:{actorType:'user',actorI
 const manager=id(6),managerCtx={...createRequestContext('development'),actor:{actorType:'user',actorId:manager,subject:'synthetic manager'}};
 const input={centerId:center,missionId:mission,idempotencyKey:'staff-sqlite-register'};
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-function fixture(){
+function fixture(points=60){
  const sql=new DatabaseSync(':memory:');
  sql.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
@@ -37,6 +37,7 @@ function fixture(){
  sql.prepare('INSERT INTO access_users VALUES(?,?,?)').run(manager,null,'active');
  sql.prepare(`INSERT INTO learning_missions(id,code,name,level,status,category,created_at,updated_at,created_by_user_id,updated_by_user_id,version)
  VALUES(?,?,?,1,'ACTIVE','Staff Training',?,?,?,?,3)`).run(mission,'TRAIN','Training',now,now,actor,actor);
+ sql.prepare('UPDATE learning_missions SET pls_value=? WHERE id=?').run(points,mission);
  class Stmt{
    constructor(query,args=[]){this.query=query;this.args=args}
    bind(...args){return new Stmt(this.query,args)}
@@ -55,7 +56,7 @@ function fixture(){
      Promise.resolve({staffMemberId:staff,personId:person}):Promise.reject(Error('scope denied')),
    proveNew:()=>Promise.resolve({facts:{staffMemberId:staff,personId:person,actorStaffMemberId:staff,centerId:center,missionId:mission,
      activeEmployment:true,centerEligible:true,mission:{category:'Staff Training',status:'ACTIVE'},prerequisitesSatisfied:true},
-     definition:{version:3,code:'TRAIN',name:'Training'},assertions:[db.prepare("SELECT CASE WHEN (SELECT allowed FROM synthetic_admission)=1 THEN 1 ELSE json_extract('!','$') END")]}),
+     definition:{version:3,code:'TRAIN',name:'Training',plsValue:points},assertions:[db.prepare("SELECT CASE WHEN (SELECT allowed FROM synthetic_admission)=1 THEN 1 ELSE json_extract('!','$') END")]}),
  };
  const service=new StaffMissionRegistrationCandidate(db,admission,()=>new Date(now));
  const counts=()=>['staff_mission_assignment_candidates','audit_events','command_receipts'].map(t=>sql.prepare('SELECT count(*) n FROM '+t).get().n);
@@ -71,7 +72,10 @@ function fixture(){
 test('real SQLite batch: registration, audit, receipt, exact replay, changed request conflict',async()=>{
  const x=fixture();try{
    const first=await x.service.register(ctx,input);
+   assert.equal(first.plsValueSnapshot,60);
    assert.deepEqual(x.counts(),[1,1,1]);
+   x.sql.prepare('UPDATE learning_missions SET pls_value=? WHERE id=?').run(90,mission);
+   assert.equal(x.sql.prepare('SELECT pls_value_snapshot FROM staff_mission_assignment_candidates WHERE id=?').get(first.id).pls_value_snapshot,60);
    assert.deepEqual(await x.service.register(ctx,input),first);
    assert.deepEqual(x.counts(),[1,1,1]);
    await assert.rejects(()=>x.service.register(ctx,{...input,missionId:id(9)}),/Idempotency key/);
@@ -84,6 +88,18 @@ test('real SQLite batch: stale synthetic admission rejects and leaves no writes'
    await assert.rejects(()=>x.service.register(ctx,input));
    assert.deepEqual(x.counts(),[0,0,0]);
  }finally{x.sql.close()}
+});
+test('registration snapshots zero PLS and rejects a Mission edit race atomically',async()=>{
+ const zero=fixture(0);try{
+   const assignment=await zero.service.register(ctx,input);
+   assert.equal(assignment.plsValueSnapshot,0);
+   assert.equal(zero.sql.prepare('SELECT pls_value_snapshot FROM staff_mission_assignment_candidates WHERE id=?').get(assignment.id).pls_value_snapshot,0);
+ }finally{zero.sql.close()}
+ const raced=fixture(60);try{
+   raced.race(()=>raced.sql.prepare('UPDATE learning_missions SET pls_value=? WHERE id=?').run(61,mission));
+   await assert.rejects(()=>raced.service.register(ctx,input),/STAFF_MISSION_DEFINITION_MISMATCH/);
+   assert.deepEqual(raced.counts(),[0,0,0]);
+ }finally{raced.sql.close()}
 });
 test('real SQLite batch: audit failure rolls back assignment and receipt',async()=>{
  const x=fixture();try{

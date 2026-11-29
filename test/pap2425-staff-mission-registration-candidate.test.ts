@@ -26,13 +26,13 @@ function fixture(){
    const insert=entries[1]!, receipt=entries[3]!;
    if(!insert.sql.includes('INSERT INTO staff_mission_assignment_candidates')||!entries[2]!.sql.includes('INSERT INTO audit_events')||
      !receipt.sql.includes('INSERT INTO command_receipts')||q[0]!==guard)throw Error('batch order');
-   const [id,center_id,staff_member_id,person_id,mission_id,mission_version,mission_code_snapshot,mission_name_snapshot,assigned_at,assigned_by_user_id]=insert.args;
-   row={id,center_id,staff_member_id,person_id,mission_id,mission_version,mission_code_snapshot,mission_name_snapshot,assigned_at,assigned_by_user_id};
+   const [id,center_id,staff_member_id,person_id,mission_id,mission_version,mission_code_snapshot,mission_name_snapshot,pls_value_snapshot,assigned_at,assigned_by_user_id]=insert.args;
+   row={id,center_id,staff_member_id,person_id,mission_id,mission_version,mission_code_snapshot,mission_name_snapshot,pls_value_snapshot,assigned_at,assigned_by_user_id};
    prior={request_fingerprint:String(receipt.args[3]),result_json:String(receipt.args[5])};
    return Promise.resolve([]);
  });
  const authorizeSelf=vi.fn(()=>Promise.resolve({staffMemberId:staff,personId:person}));
- const proveNew=vi.fn(()=>Promise.resolve({facts:{staffMemberId:staff,personId:person,actorStaffMemberId:staff,centerId:center,missionId:mission,activeEmployment:true,centerEligible:true,mission:{category:"Staff Training",status:"ACTIVE"},prerequisitesSatisfied:true},definition:{version:3,code:"TRAIN",name:"Training"},assertions:[guard]}));
+ const proveNew=vi.fn(()=>Promise.resolve({facts:{staffMemberId:staff,personId:person,actorStaffMemberId:staff,centerId:center,missionId:mission,activeEmployment:true,centerEligible:true,mission:{category:"Staff Training",status:"ACTIVE"},prerequisitesSatisfied:true},definition:{version:3,code:"TRAIN",name:"Training",plsValue:60},assertions:[guard]}));
  const admission:StaffMissionRegistrationAdmission={
    authorizeSelf,proveNew,
  };
@@ -43,7 +43,7 @@ describe('PAP-2425 unmounted registration batch contract',()=>{
  it('atomically plans guard, insert, audit and receipt; replay does not write',async()=>{
    const x=fixture();
    const first=await x.service.register(ctx,input);
-   expect(first).toMatchObject({staffMemberId:staff,personId:person,centerId:center,missionId:mission,missionVersion:3});
+   expect(first).toMatchObject({staffMemberId:staff,personId:person,centerId:center,missionId:mission,missionVersion:3,plsValueSnapshot:60});
    expect(await x.service.register(ctx,input)).toEqual(first);
    expect(x.batch).toHaveBeenCalledTimes(1);
    expect(x.authorizeSelf).toHaveBeenCalledTimes(2);
@@ -55,6 +55,13 @@ describe('PAP-2425 unmounted registration batch contract',()=>{
    const p=await x.proveNew();
    vi.mocked(x.proveNew).mockResolvedValue({...p,assertions:[]});
    await expect(x.service.register(ctx,input)).rejects.toThrow('PROOF_MISMATCH');
+   expect(x.batch).not.toHaveBeenCalled();
+ });
+ it('rejects negative Mission PLS before writes',async()=>{
+   const x=fixture();
+   const proof=await x.proveNew();
+   vi.mocked(x.proveNew).mockResolvedValue({...proof,definition:{...proof.definition,plsValue:-1}});
+   await expect(x.service.register(ctx,input)).rejects.toThrow('DEFINITION_INVALID');
    expect(x.batch).not.toHaveBeenCalled();
  });
  it('fails closed on transaction rejection, no successful readback fabricated',async()=>{

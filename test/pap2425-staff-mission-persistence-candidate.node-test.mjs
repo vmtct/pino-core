@@ -32,11 +32,12 @@ function fixture(){
  VALUES(?,?,?,1,'ACTIVE',?,?,?,?,?,1)`);
  m.run(id(12),'TRAIN','Training','Staff Training',now,now,id(10),id(10));
  m.run(id(13),'ART','Art','PINO Afterschool',now,now,id(10),id(10));
+ db.prepare('UPDATE learning_missions SET pls_value=? WHERE id=?').run(60,id(12));
  db.prepare(`INSERT INTO student_mission_assignments(id,center_id,student_profile_id,mission_id,mission_code_snapshot,mission_name_snapshot,assigned_at,assigned_by_user_id,updated_at,updated_by_user_id)
  VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id(14),id(1),id(11),id(13),'ART','Art',now,id(10),now,id(10));
  db.exec(read('../ops/pap2425-staff-mission-persistence-candidate.sql'));
- const register=(n=15,staff=3,person=5,actor=8,mission=12,version=1,center=1)=>db.prepare('INSERT INTO staff_mission_assignment_candidates VALUES(?,?,?,?,?,?,?,?,?,?)')
- .run(id(n),id(center),id(staff),id(person),id(mission),version,mission===12?'TRAIN':'ART',mission===12?'Training':'Art',now,id(actor));
+ const register=(n=15,staff=3,person=5,actor=8,mission=12,version=1,center=1,points=(mission===12?60:0))=>db.prepare('INSERT INTO staff_mission_assignment_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+ .run(id(n),id(center),id(staff),id(person),id(mission),version,mission===12?'TRAIN':'ART',mission===12?'Training':'Art',points,now,id(actor));
  const event=(n,version,action,source,before,after,actor,reason=null)=>db.prepare('INSERT INTO staff_mission_assignment_candidate_events VALUES(?,?,?,?,?,?,?,?,?,?)')
  .run(id(n),id(15),version,action,source,before,after,id(actor),now,reason);
  return {db,register,event};
@@ -58,6 +59,20 @@ test('wrong actor, wrong Person, classroom category, stale definition and duplic
  x.register();assert.throws(()=>x.register(16),/DUPLICATE/);
  assert.throws(()=>x.db.exec('DELETE FROM staff_mission_assignment_candidates'),/IMMUTABLE/);
  }finally{x.db.close()}
+});
+test('assignment PLS snapshot matches the exact Mission and remains a nonnegative integer',()=>{
+ const x=fixture();try{
+ assert.throws(()=>x.register(15,3,5,8,12,1,1,59),/DEFINITION_MISMATCH/);
+ assert.throws(()=>x.register(15,3,5,8,12,1,1,-1),/STAFF_MISSION_DEFINITION_MISMATCH|CHECK constraint/);
+ assert.throws(()=>x.register(15,3,5,8,12,1,1,1.5),/STAFF_MISSION_DEFINITION_MISMATCH|CHECK constraint/);
+ x.register();
+ assert.equal(x.db.prepare('SELECT pls_value_snapshot FROM staff_mission_assignment_candidates WHERE id=?').get(id(15)).pls_value_snapshot,60);
+ }finally{x.db.close()}
+ const zero=fixture();try{
+   zero.db.prepare('UPDATE learning_missions SET pls_value=0 WHERE id=?').run(id(12));
+   zero.register(15,3,5,8,12,1,1,0);
+   assert.equal(zero.db.prepare('SELECT pls_value_snapshot FROM staff_mission_assignment_candidates WHERE id=?').get(id(15)).pls_value_snapshot,0);
+ }finally{zero.db.close()}
 });
 test('immutable event CAS, BO completion/reopen, cancellation after completion denied',()=>{
  const x=fixture();try{x.register();

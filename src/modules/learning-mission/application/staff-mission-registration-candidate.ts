@@ -16,7 +16,7 @@ type AssignmentId=CanonicalId<'staff_mission_assignment'>;
 interface SelfScope {staffMemberId:StaffId;personId:PersonId}
 interface RegistrationProof {
   facts:StaffMissionRegistrationFacts;
-  definition:{version:number;code:string;name:string};
+  definition:{version:number;code:string;name:string;plsValue:number};
   /** Source-owned, transaction-failing assertions of exact observed ACL, employment,
    * Center, identity and prerequisite facts. Not client SQL or a read-only boolean. */
   assertions:readonly D1PreparedStatement[];
@@ -28,7 +28,7 @@ export interface StaffMissionRegistrationAdmission {
   proveNew(actor:ActorId,center:CenterId,mission:MissionId,self:SelfScope):Promise<RegistrationProof>;
 }
 interface Row {id:string;center_id:string;staff_member_id:string;person_id:string;mission_id:string;
- mission_version:number;mission_code_snapshot:string;mission_name_snapshot:string;assigned_by_user_id:string;assigned_at:string}
+ mission_version:number;mission_code_snapshot:string;mission_name_snapshot:string;pls_value_snapshot:number;assigned_by_user_id:string;assigned_at:string}
 const hash=async(value:readonly string[])=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
  new TextEncoder().encode(JSON.stringify(value)))),b=>b.toString(16).padStart(2,'0')).join('');
 
@@ -41,7 +41,7 @@ export class StaffMissionRegistrationCandidate {
       .bind(id,center,mission,self.staffMemberId,self.personId,actor).first<Row>();
     if(!row)return fail('STAFF_MISSION_RECEIPT_SCOPE_MISMATCH');
     return {id:row.id,centerId:row.center_id,missionId:row.mission_id,staffMemberId:row.staff_member_id,
-      personId:row.person_id,missionVersion:row.mission_version,assignedAt:row.assigned_at,
+      personId:row.person_id,missionVersion:row.mission_version,plsValueSnapshot:row.pls_value_snapshot,assignedAt:row.assigned_at,
       missionCode:row.mission_code_snapshot,missionName:row.mission_name_snapshot};
   }
   async register(ctx:RequestContext,input:{centerId:string;missionId:string;idempotencyKey:string}){
@@ -65,14 +65,15 @@ export class StaffMissionRegistrationCandidate {
       plan.centerId!==center||plan.missionId!==mission||!proof.assertions.length)
       return fail('STAFF_MISSION_PROOF_MISMATCH');
     const def=proof.definition;
-    if(!Number.isSafeInteger(def.version)||def.version<1||!def.code.trim()||!def.name.trim())
+    if(!Number.isSafeInteger(def.version)||def.version<1||!def.code.trim()||!def.name.trim()||
+      !Number.isSafeInteger(def.plsValue)||def.plsValue<0)
       return fail('STAFF_MISSION_DEFINITION_INVALID');
     const id=createCanonicalId<'staff_mission_assignment'>(),at=this.clock().toISOString();
     const insert=this.db.prepare(`INSERT INTO staff_mission_assignment_candidates
-      (id,center_id,staff_member_id,person_id,mission_id,mission_version,mission_code_snapshot,mission_name_snapshot,assigned_at,assigned_by_user_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(id,center,self.staffMemberId,self.personId,mission,def.version,def.code,def.name,at,actor);
+      (id,center_id,staff_member_id,person_id,mission_id,mission_version,mission_code_snapshot,mission_name_snapshot,pls_value_snapshot,assigned_at,assigned_by_user_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(id,center,self.staffMemberId,self.personId,mission,def.version,def.code,def.name,def.plsValue,at,actor);
     const audit=new AuditRepository(this.db).prepareAppend(participationAudit(ctx,'learning.staff_mission_registered',
-      'staff_mission_assignment',id,{centerId:center,missionId:mission,missionVersion:def.version,staffMemberId:self.staffMemberId},at));
+      'staff_mission_assignment',id,{centerId:center,missionId:mission,missionVersion:def.version,plsValueSnapshot:def.plsValue,staffMemberId:self.staffMemberId},at));
     try{
       await new D1AtomicWriter(this.db).commit([...proof.assertions,insert,audit,receipt(this.db,scope,command,id,{id},at)]);
     }catch(error){

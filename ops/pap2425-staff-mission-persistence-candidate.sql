@@ -10,6 +10,7 @@ CREATE TABLE staff_mission_assignment_candidates (
  mission_version INTEGER NOT NULL CHECK(typeof(mission_version)='integer' AND mission_version>=1),
  mission_code_snapshot TEXT NOT NULL,
  mission_name_snapshot TEXT NOT NULL,
+ pls_value_snapshot INTEGER NOT NULL CHECK(typeof(pls_value_snapshot)='integer' AND pls_value_snapshot>=0),
  assigned_at TEXT NOT NULL CHECK(julianday(assigned_at) IS NOT NULL),
  assigned_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT
 );
@@ -51,7 +52,8 @@ CREATE TRIGGER staff_mission_candidate_insert_guard
   SELECT RAISE(ABORT,'STAFF_MISSION_DEFINITION_MISMATCH') WHERE NOT EXISTS(
    SELECT 1 FROM learning_missions m WHERE m.id=NEW.mission_id AND m.status='ACTIVE'
     AND m.category='Staff Training' AND m.reconciliation_status='READY' AND m.version=NEW.mission_version
-    AND m.code=NEW.mission_code_snapshot AND m.name=NEW.mission_name_snapshot);
+    AND m.code=NEW.mission_code_snapshot AND m.name=NEW.mission_name_snapshot
+    AND typeof(m.pls_value)='integer' AND m.pls_value=NEW.pls_value_snapshot);
   SELECT RAISE(ABORT,'STAFF_MISSION_DUPLICATE') WHERE EXISTS(
    SELECT 1 FROM staff_mission_assignment_candidate_state a WHERE a.id=NEW.id
    OR (a.staff_member_id=NEW.staff_member_id AND a.center_id=NEW.center_id AND a.mission_id=NEW.mission_id AND a.status<>'CANCELLED'))
