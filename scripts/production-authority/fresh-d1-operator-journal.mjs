@@ -1,0 +1,68 @@
+// PAP-1017 / PLT-RELEASE. Offline journal consistency review only.
+// Inputs must be independently authenticated elsewhere. Never executes a transition.
+const sha=/^[0-9a-f]{40}$/;
+const hash=/^[0-9a-f]{64}$/;
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const valid=(r,x)=>typeof x==='string'&&r.test(x);
+const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const time=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x?Date.parse(x):NaN;
+const phases=['PREPARED','FROZEN','ARMED','PROMOTION_ATTEMPTED','PROMOTED_FROZEN','REOPEN_AUTHORIZED','REOPEN_ATTEMPTED','REOPENED','POST_REOPEN_VERIFIED'];
+const status=['REVIEW_FREEZE_ONLY','REVIEW_ARM_ONLY','REVIEW_PROMOTION_ONLY','HOLD','REVIEW_REOPEN_ONLY','REVIEW_REOPEN_EXECUTION_ONLY','HOLD','REVIEW_POST_REOPEN_ONLY','REVIEW_TERMINAL_RECEIPT_ONLY'];
+const fields=['sourceSha','manifestHash','windowId','oldDb','candidateDb','oldVersion','oldDeployment','candidateVersion','authorizationHash','runId','runAttempt'];
+export function reviewQ1Journal(context, entries, readback, now){
+  const result=(state,reason,phase=null)=>({status:state,reason,phase,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false,downstreamPass:false});
+  const hold=(reason,phase)=>result('HOLD',reason,phase);
+  if(!obj(context)||!obj(readback)||!Array.isArray(entries)||!entries.length||entries.length>phases.length)return hold('JOURNAL_SHAPE');
+  const c=context;
+  if(!valid(sha,c.sourceSha)||!valid(hash,c.manifestHash)||!valid(hash,c.authorizationHash)||
+    ![c.windowId,c.oldDb,c.candidateDb,c.oldVersion,c.oldDeployment,c.candidateVersion].every(x=>valid(uuid,x))||
+    c.oldDb===c.candidateDb||c.oldVersion===c.candidateVersion||
+    !Number.isSafeInteger(c.runId)||c.runId<1||!Number.isSafeInteger(c.runAttempt)||c.runAttempt<1||
+    !(time(c.windowStart)<time(c.windowEnd)))return hold('CONTEXT_INVALID');
+  const n=time(now), observed=time(readback.observedAt);
+  if(!Number.isFinite(n)||!(observed<=n&&n-observed<=60000)||!fields.every(k=>readback[k]===c[k])||readback.currentMain!==c.sourceSha)
+    return hold('READBACK_DRIFT_OR_STALE');
+  let previous=null;const seen=new Set();let deployment=null;
+  for(let i=0;i<entries.length;i++){
+    const e=entries[i];
+    if(!obj(e)||e.sequence!==i+1||e.phase!==phases[i]||!fields.every(k=>e[k]===c[k])||
+      !valid(hash,e.receiptHash)||seen.has(e.receiptHash)||e.previousReceiptHash!==(previous?.receiptHash??null)||
+      !(time(e.at)<=observed)||previous&&!(time(previous.at)<=time(e.at)))return hold('JOURNAL_CHAIN_INVALID');
+    // Receipt hashes are expected to come from a trusted immutable ledger, not computed by this review.
+    seen.add(e.receiptHash);
+    if(i>=1&&i<=7&&!(time(c.windowStart)<=time(e.at)&&time(e.at)<time(c.windowEnd)))return hold('WINDOW_DRIFT',e.phase);
+    if(i===1&&(!valid(hash,e.fenceEvidenceHash)||e.zeroWrites!==true))return hold('FREEZE_PROOF_MISSING',e.phase);
+    if(i===2&&e.fenceEvidenceHash!==entries[1].fenceEvidenceHash)return hold('ARM_FENCE_DRIFT',e.phase);
+    if(i===4){
+      if(!valid(uuid,e.candidateDeployment)||e.candidateDeployment===c.oldDeployment||e.previousDeployment!==c.oldDeployment||
+        !valid(hash,e.frozenReadbackHash)||e.zeroWrites!==true)return hold('PROMOTION_READBACK_MISSING',e.phase);
+      deployment=e.candidateDeployment;
+    }
+    if(i>=4&&e.candidateDeployment!==deployment)return hold('CANDIDATE_DEPLOYMENT_DRIFT',e.phase);
+    if(i===5&&(!valid(hash,e.reopenAuthorizationHash)||e.frozenReadbackHash!==entries[4].frozenReadbackHash||
+      e.acknowledgedForwardOnly!==true))return hold('REOPEN_AUTHORITY_UNPROVEN',e.phase);
+    if(i===6&&e.reopenAuthorizationHash!==entries[5].reopenAuthorizationHash)return hold('REOPEN_ATTEMPT_DRIFT',e.phase);
+    if(i===7&&(!valid(hash,e.reopenReadbackHash)||e.reopenAuthorizationHash!==entries[5].reopenAuthorizationHash))return hold('REOPEN_READBACK_MISSING',e.phase);
+    if(i===8&&(!valid(hash,e.smokeEvidenceHash)||e.reopenReadbackHash!==entries[7].reopenReadbackHash||
+      e.authenticatedSmoke!=='PASS'||e.negativeAcl!=='PASS'||e.integrity!=='PASS'))return hold('TERMINAL_SMOKE_UNPROVEN',e.phase);
+    previous=e;
+  }
+  const i=entries.length-1, phase=phases[i];
+  if(readback.latestReceiptHash!==previous.receiptHash)return hold('LATEST_RECEIPT_DRIFT',phase);
+  // An attempted but unconfirmed provider operation is never safe to replay.
+  if(i===3||i===6)return hold('ATTEMPT_OUTCOME_REQUIRES_READBACK',phase);
+  if(i<=2&&(readback.activeDb!==c.oldDb||readback.activeVersion!==c.oldVersion||readback.activeDeployment!==c.oldDeployment||readback.traffic!==100))
+    return hold('OLD_BASELINE_DRIFT',phase);
+  if(i>=4&&(readback.activeDb!==c.candidateDb||readback.activeVersion!==c.candidateVersion||readback.activeDeployment!==deployment||readback.traffic!==100))
+    return hold('CANDIDATE_READBACK_DRIFT',phase);
+  if(i>=1&&i<=5){
+    if(!(time(c.windowStart)<=observed&&n<time(c.windowEnd))||readback.fenceActive!==true||
+      readback.continuousFence!==true||readback.oldWrites!==0||readback.candidateWrites!==0||readback.externalEffects!==0||
+      readback.fenceEvidenceHash!==entries[1].fenceEvidenceHash)return hold('CURRENT_FROZEN_PROOF_UNPROVEN',phase);
+  }
+  if(i===0&&n>=time(c.windowEnd))return hold('WINDOW_EXPIRED',phase);
+  if(i>=7&&(readback.fenceActive!==false||readback.reopenReadbackHash!==entries[7].reopenReadbackHash))
+    return hold('REOPEN_STATE_UNPROVEN',phase);
+  if(i===8&&readback.smokeEvidenceHash!==entries[8].smokeEvidenceHash)return hold('SMOKE_READBACK_DRIFT',phase);
+  return result(status[i],'JOURNAL_CONSISTENT_REVIEW_ONLY',phase);
+}
