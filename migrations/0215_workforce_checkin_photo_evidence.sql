@@ -1,4 +1,4 @@
--- PAP-1435 MIG-TBD: local schema candidate only; not a numbered migration.
+-- PAP-1435 MIG-0215: Staff Photo Soft-Gate Core Evidence; PAP-1430/PAP-872.
 PRAGMA foreign_keys = ON;
 CREATE TABLE workforce_checkin_photo_evidence (
  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),

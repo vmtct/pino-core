@@ -1,7 +1,5 @@
-/// <reference types="vite/client" />
 import {env} from "cloudflare:test";
 import {expect,it} from "vitest";
-import sql from "../ops/pap1435-photo-evidence-candidate.sql?raw";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
@@ -22,9 +20,8 @@ import {WorkforcePhotoRetentionService} from "../src/modules/workforce/applicati
 
 it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-session bind/replay, scope denied, canonical clock unchanged",async()=>{
  const db=env.DB,bucket=env.STAFF_DOCUMENTS,ctx=createRequestContext("development");
- const statements=sql.replace(/^.*?PRAGMA foreign_keys = ON;\s*/s,"").trim().split(/;\r?\n(?=CREATE )/).map(s=>s.trim());
- expect(statements.length).toBe(17);
- await db.batch(statements.map(s=>db.prepare(s)));
+ expect(await db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('workforce_checkin_photo_evidence','workforce_checkin_photo_missing_events','workforce_checkin_photo_orphan_claims')").first()).toEqual({n:3});
+ expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
  const boot=await ensureFounderBootstrap(db,ctx,"photo-proof-founder@pino.invalid");
  const founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-password:"+boot.founderUserId,email:boot.normalizedEmail};
  await ensurePermissionRegistry(db,ctx);

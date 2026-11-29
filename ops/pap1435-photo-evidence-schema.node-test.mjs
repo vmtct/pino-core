@@ -12,7 +12,7 @@ function setup(){
  for(const v of [center,otherCenter])db.prepare("INSERT INTO centers VALUES(?)").run(v);
  db.exec(readFileSync("migrations/0014_workforce_timekeeping.sql","utf8"));
  for(const [session,person,c] of [[s,staff,center],[s2,other,otherCenter]])db.prepare("INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,work_date,status,check_in_at,created_at,updated_at) VALUES(?,?,?,'2026-11-29','OPEN',?,?,?)").run(session,person,c,at,at,at);
- db.exec(readFileSync("ops/pap1435-photo-evidence-candidate.sql","utf8"));return db;
+ db.exec(readFileSync("migrations/0215_workforce_checkin_photo_evidence.sql","utf8"));return db;
 }
 function photo(db,{n=10,session=s,person=staff,c=center,key="photo-retry-key-0001",size=256,hash="a".repeat(64)}={}){
  return db.prepare("INSERT INTO workforce_checkin_photo_evidence(id,timekeeping_session_id,staff_member_id,center_id,client_upload_key,object_key,mime_type,byte_size,sha256,bound_at,status) VALUES(?,?,?,?,?,?,'image/jpeg',?,?,?,'BOUND')").run(id(n),session,person,c,key,"private/"+id(n),size,hash,at);
