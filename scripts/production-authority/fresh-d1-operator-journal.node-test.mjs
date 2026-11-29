@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal,reviewB1Aggregate} from './fresh-d1-operator-journal.mjs';
+import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal,reviewB1Aggregate,reviewQ1JournalRecovery} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
 const c={sourceSha:'a'.repeat(40),manifestHash:h('a'),authorizationHash:h('b'),windowId:u(1),oldDb:u(2),candidateDb:u(3),oldVersion:u(4),oldDeployment:u(5),candidateVersion:u(6),runId:123,runAttempt:1,windowStart:t('10'),windowEnd:t('30')};
@@ -100,6 +100,21 @@ test('joint candidate deployment drift',()=>assert.equal(reviewQ1FrozenTransitio
 test('joint cannot use journal attempt as permission',()=>{const entries=postJoint.entries.slice(0,4);assert.equal(reviewQ1FrozenTransition({...postJoint,entries,readback:{...postJoint.readback,latestReceiptHash:entries[3].receiptHash}},now).reason,'JOURNAL_STAGE_NOT_ELIGIBLE')});
 test('joint evidence hash stable across object key order',()=>assert.equal(q1FrozenEvidenceDigest(Object.fromEntries(Object.entries(p).reverse()),o),q1FrozenEvidenceDigest(p,o)));
 test('joint evidence digest rejects undefined',()=>assert.equal(q1FrozenEvidenceDigest({...p,bad:undefined},o),null));
+test('journaled recovery binds the exact armed attempt and independently read evidence',()=>{
+ const run={id:postJoint.context.runId,attempt:postJoint.context.runAttempt,authorizationHash:postJoint.context.authorizationHash,prePromotionEvidenceHash:postJoint.entries[2].fenceEvidenceHash,postPromotionFenceEvidenceHash:postJoint.entries[4].frozenReadbackHash};
+ const c=postJoint.context;
+ const armed={kind:'FRESH_D1_RECOVERY_ARMED',policy:'Q1',runId:run.id,runAttempt:run.attempt,authorizationHash:run.authorizationHash,sourceSha:c.sourceSha,windowId:c.windowId,runtimeManifestDigest:c.manifestHash,inventoryHash:post.inventoryHash,oldDb:c.oldDb,candidateDb:c.candidateDb,oldVersion:c.oldVersion,oldDeploymentId:c.oldDeployment,candidateVersion:c.candidateVersion,prePromotionEvidenceHash:run.prePromotionEvidenceHash,armedAt:postJoint.entries[2].at,candidateMarker:'PINO_CORE_PRODUCTION_RELEASE:'+c.sourceSha+':'+run.id+':'+run.attempt+':'+u(8)};
+ const recoveryPlan={mode:'FRESH_D1',sourceSha:c.sourceSha,oldDb:c.oldDb,candidateDb:c.candidateDb,oldVersion:c.oldVersion,oldDeploymentId:c.oldDeployment,candidateVersion:c.candidateVersion,candidateMarker:armed.candidateMarker,writeFenceEvidenceHash:run.postPromotionFenceEvidenceHash};
+ const recoveryObservation={mode:'FRESH_D1',sourceSha:c.sourceSha,oldVersionDb:c.oldDb,candidateVersionDb:c.candidateDb,currentDeploymentId:post.candidateDeployment,currentVersion:c.candidateVersion,candidateDeploymentId:post.candidateDeployment,previousDeploymentId:c.oldDeployment,candidateMarker:armed.candidateMarker,currentMarker:armed.candidateMarker,activeTraffic:100,activeDb:c.candidateDb,promotionAttempted:true,writeEvidence:{hash:run.postPromotionFenceEvidenceHash,sourceSha:c.sourceSha,candidateDb:c.candidateDb,oldDb:c.oldDb,candidateDeploymentId:post.candidateDeployment,coversAllWriters:true,continuouslyQuiesced:true,fenceStillActive:true,candidateAcceptedWrites:0,oldAcceptedWrites:0,laterWriteAuthorization:false,windowId:c.windowId,runtimeManifestDigest:c.manifestHash,observedAt:postO.observedAt}};
+ const recovery={plan:post,observation:postO,run,armed,recoveryPlan,recoveryObservation};
+ const withDigest=(r,f=postJoint)=>({frozen:{...f,readback:{...f.readback,currentRecoveryEvidenceHash:q1FrozenEvidenceDigest(r,{kind:'Q1_JOURNALED_RECOVERY_V1',journalHead:f.readback.latestReceiptHash})}},recovery:r});
+ const good=withDigest(recovery);
+ assert.equal(reviewQ1JournalRecovery(good,now).status,'REVIEW_JOURNALED_RECOVERY_ONLY');
+ for(const [label,r] of [['wrong run',{...recovery,run:{...run,id:124}}],['wrong attempt',{...recovery,run:{...run,attempt:2}}],['wrong auth',{...recovery,run:{...run,authorizationHash:h('f')}}],['wrong armed time',{...recovery,armed:{...armed,armedAt:t('12')}}],['wrong pre fence',{...recovery,run:{...run,prePromotionEvidenceHash:h('9')}}],['wrong post proof',{...recovery,run:{...run,postPromotionFenceEvidenceHash:h('9')}}],['other frozen observation',{...recovery,observation:{...postO,activeTraffic:99}}],['positive writes',{...recovery,recoveryObservation:{...recoveryObservation,writeEvidence:{...recoveryObservation.writeEvidence,candidateAcceptedWrites:1}}}],['wrong ancestry',{...recovery,recoveryObservation:{...recoveryObservation,previousDeploymentId:u(9)}}],['unknown attempt',{...recovery,recoveryObservation:{...recoveryObservation,promotionAttempted:false}}]]){const x=reviewQ1JournalRecovery(withDigest(r),now);assert.equal(x.status,'HOLD',label);assert.equal(x.rollbackAuthorized,false,label);}
+ assert.equal(reviewQ1JournalRecovery({...good,frozen:{...good.frozen,readback:{...good.frozen.readback,currentRecoveryEvidenceHash:h('9')}}},now).status,'HOLD');
+ assert.equal(reviewQ1JournalRecovery(withDigest(recovery,{...postJoint,entries:postJoint.entries.slice(0,4)}),now).status,'HOLD');
+ for(const k of ['releaseAuthorized','rollbackAuthorized','reopenAuthorized','downstreamPass','clearRecoveryHold'])assert.equal(reviewQ1JournalRecovery(good,now)[k],false);
+});
 test('watchdog mode isolation and fresh frozen review',()=>{
  const make=(f,mode='FRESH_D1')=>{
    const intent={...f.context,mode,...(mode==='LEGACY_SAME_D1'?{candidateDb:f.context.oldDb}:{})};
