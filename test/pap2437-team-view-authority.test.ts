@@ -3,6 +3,8 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
+import { createPersonViewTeamAuthority } from "../src/app/person-view-team-authority";
+import { PersonViewEligibilityService } from "../src/modules/access-control/application/person-view-eligibility";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -71,9 +73,23 @@ describe("PAP-2437 existing Team subject authority boundaries", () => {
     await access.authorize(subject, "staff.profile.view_self", { centerId, targetStaffMemberId: staffMemberId });
     await expect(access.authorize(subject, "staff.profile.view_self", { centerId, targetStaffMemberId: otherStaffId })).rejects.toThrow();
 
+    const eligibility=new PersonViewEligibilityService(access,createPersonViewTeamAuthority(db),null);
+    const managerTarget={personId:person.id,actorId:staffMemberId,actorKind:"MANAGER",surface:"BO",centerId};
+    const staffTarget={personId:person.id,actorId:staffMemberId,actorKind:"STAFF",surface:"TOS",centerId:null};
+    await expect(eligibility.requireEligible(founder,managerTarget)).resolves.toMatchObject({subjectAccessUserId:userId,readScope:{kind:"BO_CENTER_STAFF_DIRECTORY",centerId}});
+    await expect(eligibility.requireEligible(founder,{...managerTarget,centerId:otherCenterId})).rejects.toThrow();
+    await expect(eligibility.requireEligible(founder,{...managerTarget,personId:createCanonicalId<"person">()})).rejects.toThrow();
+    await expect(eligibility.requireEligible(subject,managerTarget)).rejects.toThrow();
+    await expect(eligibility.requireEligible(founder,staffTarget)).rejects.toThrow();
     await access.removeRoleAssignment(context(), founder, assignmentId);
     await expect(access.authorizeSurface(subject, "BO", { centerId })).rejects.toThrow();
     await expect(access.authorizeSurface(subject, "TOS", {}, proof)).rejects.toThrow();
+    await expect(eligibility.requireEligible(founder,managerTarget)).rejects.toThrow();
+    const staffRole=await access.createRole(context(),founder,{roleKey:"pap2437-tos-"+userId.slice(-8),displayName:"Synthetic TOS only",permissionKeys:["staff.profile.view_self"]});
+    const staffAssignment=await access.assignRole(context(),founder,{userId,roleId:staffRole,scopeType:"CENTER",scopeId:centerId});
+    await expect(eligibility.requireEligible(founder,staffTarget)).resolves.toMatchObject({readScope:{kind:"TOS_SELF_PROFILE"}});
+    await access.removeRoleAssignment(context(),founder,staffAssignment);
+    await expect(eligibility.requireEligible(founder,staffTarget)).rejects.toThrow();
     expect((await people.personForStaff(staffMemberId))?.id).toBe(person.id);
   });
 });
