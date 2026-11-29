@@ -54,7 +54,7 @@ function fixture(){
    authorizeSelf:(a,c)=>a===actor&&c===center&&sql.prepare('SELECT allowed FROM synthetic_admission').get().allowed===1?
      Promise.resolve({staffMemberId:staff,personId:person}):Promise.reject(Error('scope denied')),
    proveNew:()=>Promise.resolve({facts:{staffMemberId:staff,personId:person,actorStaffMemberId:staff,centerId:center,missionId:mission,
-     activeEmployment:true,centerEligible:true,mission:{category:'Staff Training',status:'ACTIVE'},minimumApprovedMinutes:60,approvedMinutes:60,prerequisitesSatisfied:true},
+     activeEmployment:true,centerEligible:true,mission:{category:'Staff Training',status:'ACTIVE'},prerequisitesSatisfied:true},
      definition:{version:3,code:'TRAIN',name:'Training'},assertions:[db.prepare("SELECT CASE WHEN (SELECT allowed FROM synthetic_admission)=1 THEN 1 ELSE json_extract('!','$') END")]}),
  };
  const service=new StaffMissionRegistrationCandidate(db,admission,()=>new Date(now));

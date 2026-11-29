@@ -18,8 +18,6 @@ export interface StaffMissionRegistrationFacts {
   activeEmployment: boolean;
   centerEligible: boolean;
   mission: {category: string | null; status: string};
-  minimumApprovedMinutes: number;
-  approvedMinutes: number | null;
   prerequisitesSatisfied: boolean;
 }
 
@@ -35,12 +33,6 @@ export function planStaffMissionRegistration(facts: StaffMissionRegistrationFact
   if (actorStaffMemberId !== staffMemberId) return fail('STAFF_MISSION_SELF_REQUIRED');
   if (facts.activeEmployment !== true || facts.centerEligible !== true) return fail('STAFF_MISSION_SCOPE_DENIED');
   if (facts.mission.category !== 'Staff Training' || facts.mission.status !== 'ACTIVE') return fail('STAFF_MISSION_UNAVAILABLE');
-  if (!Number.isSafeInteger(facts.minimumApprovedMinutes) || facts.minimumApprovedMinutes < 0)
-    return fail('STAFF_MISSION_HOURS_POLICY_INVALID');
-  if (facts.approvedMinutes !== null && (!Number.isSafeInteger(facts.approvedMinutes) || facts.approvedMinutes < 0))
-    return fail('STAFF_MISSION_HOURS_UNVERIFIED');
-  if (facts.minimumApprovedMinutes > 0 && (facts.approvedMinutes === null || facts.approvedMinutes < facts.minimumApprovedMinutes))
-    return fail('STAFF_MISSION_HOURS_REQUIRED');
   if (facts.prerequisitesSatisfied !== true) return fail('STAFF_MISSION_PREREQUISITES_REQUIRED');
   return {subject: {kind: 'STAFF' as const, staffMemberId, personId}, centerId, missionId,
     category: 'Staff Training' as const, status: 'ASSIGNED' as const, version: 1};

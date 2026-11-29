@@ -18,7 +18,7 @@ interface RegistrationProof {
   facts:StaffMissionRegistrationFacts;
   definition:{version:number;code:string;name:string};
   /** Source-owned, transaction-failing assertions of exact observed ACL, employment,
-   * Center, identity, hours and prerequisite facts. Not client SQL or a read-only boolean. */
+   * Center, identity and prerequisite facts. Not client SQL or a read-only boolean. */
   assertions:readonly D1PreparedStatement[];
 }
 /** Unmounted M2-C rehearsal port. A real server implementation and coverage of

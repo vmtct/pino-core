@@ -15,7 +15,8 @@ interface Row {id:string;center_id:string;staff_member_id:string;person_id:strin
 interface EventRow {id:string;assignment_id:string;version:number;action:StaffMissionAction;source:'TOS'|'BO';status_before:string;status_after:string;actor_user_id:string;reason:string|null;occurred_at:string}
 /** Internal rehearsal only. Implementations must resolve real permissions, actor identity
  * and exact start evidence, and return transaction-failing assertions of those observations.
- * Do not expose completion until the canonical qualification/PLS effects are composed atomically. */
+ * This candidate records training status and audit. Certificate issuance is deferred.
+ * Integrate Staff PLS through the canonical award authority before runtime admission. */
 export interface StaffMissionLifecycleAdmission {
   authorize(actor:ActorId,target:Target,action:StaffMissionAction):Promise<{actorStaffMemberId:string|null}>;
   proveTransition(actor:ActorId,target:Target,action:StaffMissionAction):Promise<{

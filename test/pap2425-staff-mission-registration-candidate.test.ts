@@ -32,7 +32,7 @@ function fixture(){
    return Promise.resolve([]);
  });
  const authorizeSelf=vi.fn(()=>Promise.resolve({staffMemberId:staff,personId:person}));
- const proveNew=vi.fn(()=>Promise.resolve({facts:{staffMemberId:staff,personId:person,actorStaffMemberId:staff,centerId:center,missionId:mission,activeEmployment:true,centerEligible:true,mission:{category:"Staff Training",status:"ACTIVE"},minimumApprovedMinutes:60,approvedMinutes:60,prerequisitesSatisfied:true},definition:{version:3,code:"TRAIN",name:"Training"},assertions:[guard]}));
+ const proveNew=vi.fn(()=>Promise.resolve({facts:{staffMemberId:staff,personId:person,actorStaffMemberId:staff,centerId:center,missionId:mission,activeEmployment:true,centerEligible:true,mission:{category:"Staff Training",status:"ACTIVE"},prerequisitesSatisfied:true},definition:{version:3,code:"TRAIN",name:"Training"},assertions:[guard]}));
  const admission:StaffMissionRegistrationAdmission={
    authorizeSelf,proveNew,
  };

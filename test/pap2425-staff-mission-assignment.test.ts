@@ -5,7 +5,7 @@ import {planMissionCompletion} from '../src/modules/learning-mission/domain/miss
 const id = (n: number) => '01990000-0000-7000-8000-' + String(n).padStart(12, '0');
 const valid: StaffMissionRegistrationFacts = {staffMemberId:id(1),personId:id(2),centerId:id(3),missionId:id(4),
   actorStaffMemberId:id(1),activeEmployment:true,centerEligible:true,mission:{category:'Staff Training',status:'ACTIVE'},
-  minimumApprovedMinutes:60,approvedMinutes:60,prerequisitesSatisfied:true};
+  prerequisitesSatisfied:true};
 
 describe('PAP-2425 Staff Mission pure contract', () => {
   it('preserves separate canonical Staff and Person and does not require shift or Diary', () => {
@@ -21,16 +21,9 @@ describe('PAP-2425 Staff Mission pure contract', () => {
     [{mission:{category:'PINO Afterschool',status:'ACTIVE'}},'STAFF_MISSION_UNAVAILABLE'],
     [{mission:{category:null,status:'ACTIVE'}},'STAFF_MISSION_UNAVAILABLE'],
     [{mission:{category:'Staff Training',status:'ARCHIVED'}},'STAFF_MISSION_UNAVAILABLE'],
-    [{approvedMinutes:null},'STAFF_MISSION_HOURS_REQUIRED'],
-    [{approvedMinutes:59},'STAFF_MISSION_HOURS_REQUIRED'],
-    [{approvedMinutes:NaN},'STAFF_MISSION_HOURS_UNVERIFIED'],
-    [{minimumApprovedMinutes:-1},'STAFF_MISSION_HOURS_POLICY_INVALID'],
     [{prerequisitesSatisfied:false},'STAFF_MISSION_PREREQUISITES_REQUIRED'],
   ] as const)('fails closed for %j', (patch, code) => {
     expect(() => planStaffMissionRegistration({...valid,...patch})).toThrow(code);
-  });
-  it('allows no hours proof only when the verified policy requires zero minutes', () => {
-    expect(planStaffMissionRegistration({...valid,minimumApprovedMinutes:0,approvedMinutes:null}).version).toBe(1);
   });
   const initial = {status:'ASSIGNED',version:1,startState:'NOT_STARTED'} as const;
   it('permits self cancellation before known start only', () => {
