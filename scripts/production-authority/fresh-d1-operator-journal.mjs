@@ -170,3 +170,34 @@ export function reviewQ1BlankSchema({source,expected,observed,current}={}){
     return hold('SUPPORT_SESSION_NOT_BLANK_OR_UNPROVEN');
  return {status:'REVIEW_SCHEMA_ONLY',reason:'SCHEMA_EVIDENCE_CONSISTENT',releaseAuthorized:false};
 }
+/** Offline terminal consistency review, not a receipt emitter or release authority. */
+export function reviewQ1Terminal({context,entries,readback,terminal}={},now){
+ const result=(status,reason)=>({status,reason,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false,downstreamPass:false,clearRecoveryHold:false});
+ const hold=reason=>result('HOLD',reason);
+ const j=reviewQ1Journal(context,entries,readback,now);
+ if(j.status!=='REVIEW_TERMINAL_RECEIPT_ONLY'||j.phase!=='POST_REOPEN_VERIFIED')return hold('TERMINAL_JOURNAL_UNPROVEN');
+ const c=context,r=readback,e=entries[8],reopen=entries[7],a=entries[5];
+ if(!obj(terminal)||terminal.kind!=='FRESH_D1_TERMINAL_REVIEW_V1'||terminal.mode!=='FRESH_D1'||
+    !fields.every(k=>terminal[k]===c[k])||terminal.journalHead!==e.receiptHash||
+    terminal.candidateDeployment!==r.activeDeployment||terminal.reopenAuthorizationHash!==a.reopenAuthorizationHash||
+    terminal.reopenReadbackHash!==reopen.reopenReadbackHash||terminal.smokeEvidenceHash!==e.smokeEvidenceHash||
+    terminal.unresolvedRecoveryCount!==0||r.unresolvedRecoveryCount!==0)return hold('TERMINAL_CONTEXT_DRIFT');
+ if(terminal.servingDb!==c.candidateDb||terminal.servingVersion!==c.candidateVersion||
+    terminal.traffic!==100||terminal.observedAt!==r.observedAt||terminal.fenceActive!==false)
+   return hold('TERMINAL_SERVING_DRIFT');
+ const kinds=['authenticatedSmoke','negativeAcl','integrity','bindingPerimeter','loginContinuity'];
+ if(!obj(terminal.evidence)||Object.keys(terminal.evidence).length!==kinds.length)return hold('TERMINAL_EVIDENCE_MISSING');
+ for(const kind of kinds){
+   const proof=terminal.evidence[kind];
+   if(!obj(proof)||proof.status!=='PASS'||proof.sourceSha!==c.sourceSha||proof.manifestHash!==c.manifestHash||
+      proof.windowId!==c.windowId||proof.runId!==c.runId||proof.runAttempt!==c.runAttempt||
+      proof.candidateDb!==c.candidateDb||proof.candidateVersion!==c.candidateVersion||
+      proof.candidateDeployment!==r.activeDeployment||!valid(hash,proof.hash)||
+      !(time(reopen.at)<=time(proof.completedAt)&&time(proof.completedAt)<=time(e.at)))
+     return hold('POST_REOPEN_EVIDENCE_UNPROVEN:'+kind);
+ }
+ const digest=q1FrozenEvidenceDigest(terminal.evidence,{kind:'POST_REOPEN_EVIDENCE_V1'});
+ if(!valid(hash,digest)||digest!==terminal.smokeEvidenceHash||digest!==r.smokeEvidenceHash)
+   return hold('TERMINAL_EVIDENCE_DIGEST_DRIFT');
+ return result('REVIEW_TERMINAL_CONSISTENCY_ONLY','TERMINAL_EVIDENCE_MATCHED_NO_AUTHORITY');
+}

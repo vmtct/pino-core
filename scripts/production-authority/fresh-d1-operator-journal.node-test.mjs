@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema} from './fresh-d1-operator-journal.mjs';
+import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
 const c={sourceSha:'a'.repeat(40),manifestHash:h('a'),authorizationHash:h('b'),windowId:u(1),oldDb:u(2),candidateDb:u(3),oldVersion:u(4),oldDeployment:u(5),candidateVersion:u(6),runId:123,runAttempt:1,windowStart:t('10'),windowEnd:t('30')};
@@ -147,4 +147,17 @@ test('current schema review rejects stale epochs and carried support sessions',(
   ['wrong candidate',{candidateDbId:u(3)}],['FK violations',{foreignKeyViolations:1}]
  ]){const r=reviewQ1BlankSchema({...input,observed:{...observed,...patch}});assert.equal(r.status,'HOLD',label);assert.equal(r.releaseAuthorized,false);}
  assert.equal(reviewQ1BlankSchema({...input,source:{...source,names:[current.names[0]]}}).status,'HOLD');
+});
+test('terminal review requires complete post-reopen proof and never grants downstream authority',()=>{
+ const evidence=Object.fromEntries(['authenticatedSmoke','negativeAcl','integrity','bindingPerimeter','loginContinuity'].map((k,i)=>[k,{status:'PASS',sourceSha:c.sourceSha,manifestHash:c.manifestHash,windowId:c.windowId,runId:c.runId,runAttempt:c.runAttempt,candidateDb:c.candidateDb,candidateVersion:c.candidateVersion,candidateDeployment:u(7),hash:h(String(i+1)),completedAt:t('18')}]));
+ const digest=q1FrozenEvidenceDigest(evidence,{kind:'POST_REOPEN_EVIDENCE_V1'});
+ const entries=seal(events.map((e,i)=>i===8?{...e,smokeEvidenceHash:digest}:e));
+ const readback={...obs(8),latestReceiptHash:entries[8].receiptHash,smokeEvidenceHash:digest,unresolvedRecoveryCount:0};
+ const terminal={...c,kind:'FRESH_D1_TERMINAL_REVIEW_V1',mode:'FRESH_D1',journalHead:entries[8].receiptHash,candidateDeployment:u(7),reopenAuthorizationHash:entries[5].reopenAuthorizationHash,reopenReadbackHash:entries[7].reopenReadbackHash,smokeEvidenceHash:digest,unresolvedRecoveryCount:0,servingDb:c.candidateDb,servingVersion:c.candidateVersion,traffic:100,observedAt:readback.observedAt,fenceActive:false,evidence};
+ const input={context:c,entries,readback,terminal};
+ const r=reviewQ1Terminal(input,t('18'));assert.equal(r.status,'REVIEW_TERMINAL_CONSISTENCY_ONLY');for(const k of ['releaseAuthorized','rollbackAuthorized','reopenAuthorized','downstreamPass','clearRecoveryHold'])assert.equal(r[k],false);
+ for(const [label,patch] of [['legacy mode',{mode:'LEGACY_SAME_D1'}],['wrong run',{runId:124}],['wrong attempt',{runAttempt:2}],['wrong journal',{journalHead:h('9')}],['old DB',{servingDb:c.oldDb}],['wrong deployment',{candidateDeployment:u(9)}],['unresolved recovery',{unresolvedRecoveryCount:1}],['frozen',{fenceActive:true}],['wrong reopen auth',{reopenAuthorizationHash:c.authorizationHash}],['missing proof',{evidence:{...evidence,loginContinuity:undefined}}],['pre-reopen proof',{evidence:{...evidence,authenticatedSmoke:{...evidence.authenticatedSmoke,completedAt:t('16')}}}],['digest drift',{evidence:{...evidence,integrity:{...evidence.integrity,hash:h('9')}}}]]){const v=reviewQ1Terminal({...input,terminal:{...terminal,...patch}},t('18'));assert.equal(v.status,'HOLD',label);assert.equal(v.downstreamPass,false,label)}
+ assert.equal(reviewQ1Terminal({...input,entries:entries.slice(0,8),readback:{...readback,latestReceiptHash:entries[7].receiptHash}},t('18')).status,'HOLD');
+ assert.equal(reviewQ1Terminal({...input,readback:{...readback,unresolvedRecoveryCount:1}},t('18')).status,'HOLD');
+ assert.equal(reviewQ1Terminal(input,t('20')).status,'HOLD');
 });
