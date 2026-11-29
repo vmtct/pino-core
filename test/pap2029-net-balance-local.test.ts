@@ -1,3 +1,9 @@
+/// <reference types="vite/client" />
+import personLedgerSql from "../ops/pap2029-person-pls-contract-candidate.sql?raw";
+import personPitySql from "../ops/pap2029-person-wish-pity-candidate.sql?raw";
+import {D1AtomicWriter} from "../src/platform/persistence/atomic-writer";
+import {prepareCandidateStudentPlsSource} from "../src/modules/wish/application/person-pls-student-source-candidate";
+import {prepareCandidateWishPersonSource} from "../src/modules/wish/application/person-pls-wish-source-candidate";
 // PAP-2029 local D1 projection regression; no live environment.
 import "./helpers/enable-legacy-person-actor-fixture-views";
 import { env } from "cloudflare:test";
@@ -68,13 +74,22 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
  const actorUserId=(await ensureFounderBootstrap(db,base,"pap2029-founder@pino.invalid")).founderUserId;
  const context={...base,actor:{actorType:"user" as const,actorId:actorUserId,subject:"synthetic-local-qa"}};
+ for(const candidateSql of [personLedgerSql,personPitySql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
  const learner=createCanonicalId<"student_profile">();
  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Wish transaction QA',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(learner,at,at).run();
  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
  const ledger=new PinoriaPlsLedgerService(db,clock);
  const input={studentProfileId:learner,sourceReceiptId:"pap2029-tx-earn",sourceLearnerRef:"pap2029-tx",rewardCode:"PLS" as const,amount:100,earnedAt:at};
- await ledger.ingest(base,input);
+ const earn=await ledger.ingest(base,input);
  const arrived=await new PinoriaHouseService(db,clock).checkIn(base,{studentProfileId:learner,centerId,presetId:null,checkedInAt:at,actorUserId,idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)});
+ const personLink=await db.prepare("SELECT person_id FROM person_student_profile_links WHERE student_profile_id=?").bind(learner).first<{person_id:string}>();
+ const earnAudit=await db.prepare("SELECT id FROM audit_events WHERE request_id=? AND action='PINORIA_PLS_EARNED' AND subject_id=?").bind(base.requestId,learner).first<{id:string}>();
+ if(!personLink||!earnAudit)throw new Error("Missing exact historical identity or earn audit");
+ const personId=parseCanonicalId<"person">(personLink.person_id);
+ const writer=new D1AtomicWriter(db);
+ await writer.commit([prepareCandidateStudentPlsSource(db,base,{eventId:createCanonicalId<"person_pls_event">(),sourceId:earn.ledgerId,auditId:parseCanonicalId<"audit_event">(earnAudit.id),personId,kind:"TOPPI_PRACTICE"})]);
+ const personBalance=()=>db.prepare("SELECT balance FROM candidate_person_pls_balances WHERE person_id=?").bind(personId).first();
+ expect(await personBalance()).toMatchObject({balance:100});
  const pool=[],rarities=new Map<string,{revisionId:string;rarity:PlsWishRarity}>();
  const rewardBytes=Uint8Array.from([137,80,78,71,13,10,26,10]),rewardHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",rewardBytes)),b=>b.toString(16).padStart(2,"0")).join("");
  const rewardKey="pinoria/item/uploads/"+rewardHash+".png";
@@ -151,6 +166,17 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(admission.draw(staffContext,staffPrincipal,null,key)).rejects.toMatchObject({httpStatus:403});
  const draw=await admission.draw(staffContext,staffPrincipal,proof,key);
  expect(draw).toMatchObject({replayed:false,balanceBefore:100,balanceAfter:80,count:2});
+ // Historical source rehearsal only, after the actual legacy commit; NOT runtime dual-write.
+ const personDrawId=createCanonicalId<"person_pls_event">(),personRefundId=createCanonicalId<"person_pls_event">();
+ const debitId=parseCanonicalId<"pinoria_wish_debit">(draw.eventId);
+ const personSource=(kind:"WISH_DRAW"|"WISH_REFUND")=>prepareCandidateWishPersonSource(db,kind==="WISH_DRAW"?staffContext:context,{eventId:kind==="WISH_DRAW"?personDrawId:personRefundId,debitId,personId,centerId,kind});
+ const pityAppend=(action:"DRAW"|"REVERSE",revision:number,family:string)=>db.prepare("INSERT INTO candidate_person_wish_pity_transitions(person_id,center_id,family_id,revision,event_id,action,before4,before5,before_featured,after4,after5,after_featured) SELECT ?,?,?,?, ?,action,before4,before5,before_featured,after4,after5,after_featured FROM pinoria_pls_wish_pity_transitions WHERE debit_id=? AND action=?").bind(personId,centerId,family,revision,action==="DRAW"?personDrawId:personRefundId,debitId,action);
+ await expect(writer.commit([personSource("WISH_DRAW"),pityAppend("DRAW",1,"wrong-family")])).rejects.toThrow();
+ expect(await personBalance()).toMatchObject({balance:100});
+ expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_wish_pity_transitions WHERE person_id=?").bind(personId).first()).toMatchObject({n:0});
+ await writer.commit([personSource("WISH_DRAW"),pityAppend("DRAW",1,"default")]);
+ expect(await personBalance()).toMatchObject({balance:80});
+ expect(await db.prepare("SELECT revision,after4,after5 FROM candidate_person_wish_pity_transitions WHERE person_id=? AND center_id=? AND family_id='default'").bind(personId,centerId).first()).toMatchObject({revision:1,after4:2,after5:2});
   const mediaKey="qa/wish-3.webm",mediaUrl="https://assets.pinohouse.art/"+mediaKey;
  const reveal=new PlsWishRevealProjection(db,new R2MediaStorage(env.MEDIA),"pino-media");
  const revealScope={eventId:draw.eventId,centerId,learnerId:learner};
@@ -239,6 +265,13 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"DELETE",path:"pinoria/pls-wish/events/"+draw.eventId,resource:{centerId}})).rejects.toMatchObject({httpStatus:405});
  expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/wish/events",resource:{centerId}})).toBeNull();
  expect(await bo.invalidate(context,principal,reverseKey)).toMatchObject({receipt:{refund:20,replayed:false},readback:{status:"INVALIDATED",reversedBy:actorUserId}});
+ await expect(writer.commit([personSource("WISH_REFUND"),pityAppend("REVERSE",3,"default")])).rejects.toThrow();
+ expect(await personBalance()).toMatchObject({balance:80});
+ await writer.commit([personSource("WISH_REFUND"),pityAppend("REVERSE",2,"default")]);
+ expect(await personBalance()).toMatchObject({balance:100});
+ expect(await db.prepare("SELECT revision,after4,after5 FROM candidate_person_wish_pity_transitions WHERE person_id=? AND center_id=? AND family_id='default' ORDER BY revision DESC LIMIT 1").bind(personId,centerId).first()).toMatchObject({revision:2,after4:0,after5:0});
+ await expect(writer.commit([personSource("WISH_REFUND"),pityAppend("REVERSE",2,"default")])).rejects.toThrow();
+ expect(await personBalance()).toMatchObject({balance:100});
  expect(await read.countReceptionSupported(centerId,wishShift)).toBe(0);
  expect(await bo.invalidate(context,principal,reverseKey)).toMatchObject({receipt:{refund:20,replayed:true}});
  await expect(bo.invalidate(context,principal,{...reverseKey,reason:"Different reason"})).rejects.toMatchObject({httpStatus:409});

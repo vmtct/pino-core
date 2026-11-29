@@ -105,3 +105,4 @@ for(const [name,status,body] of [['malformed HTTP 200',200,{data:{entitled:true}
 import './production-authority/fresh-d1-preflight.node-test.mjs';
 import './production-authority/fresh-d1-cutover-contract.node-test.mjs';
 import './production-authority/fresh-d1-binding-plan.node-test.mjs';
+import './production-authority/fresh-d1-recovery-contract.node-test.mjs';

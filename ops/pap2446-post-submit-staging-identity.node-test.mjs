@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { ADMISSION, ACCOUNT, DATABASE, TARGET, validateAdmission, validateCliEnvironment, validateSubmitDelta, successfulRun, validateServing, provisionSubmitIdentity } from "./pap2446-post-submit-staging-identity.ts";
+import { ADMISSION, ACCOUNT, DATABASE, TARGET, failureReceipt, validateAdmission, validateCliEnvironment, validateSubmitDelta, successfulRun, validateServing, provisionSubmitIdentity } from "./pap2446-post-submit-staging-identity.ts";
 import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry.ts";
 
 const sha="a".repeat(40);
@@ -126,4 +126,24 @@ test("actual numbered Core schema preserves canonical identities and grants; aud
   assert.equal(result.outcome,"PASS");assert.equal(count(sql,"access_permissions"),permissions+1);assert.equal(count(sql,"access_permission_registry_revisions"),revisions+1);assert.equal(count(sql,"audit_events"),audits+1);assert.equal(snapshot(),pre);
   assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{sql.close();}
+});
+
+test("stop diagnostics retain only internal guard codes and fixed phase; provider text stays redacted", () => {
+  const a=makeAdmission();
+  let failure;
+  try { validateAdmission({...a, environment:"production"}); } catch(error) { failure=error; }
+  assert.equal(failureReceipt(failure,"ADMISSION").reason,"PAP2446_STAGING_TARGET_REQUIRED");
+  assert.equal(failureReceipt(failure,"ADMISSION").outcome,"STOP_CANONICAL_READBACK_REQUIRED");
+  assert.equal(failureReceipt(failure,"ADMISSION").phase,"ADMISSION");
+  for(const error of [new Error("PAP2446_SENSITIVE_RAW_TEXT"),new Error("provider token synthetic-private-data"),"raw synthetic data",null]) {
+    const receipt=failureReceipt(error,"PROVIDER_VERSION");
+    assert.equal(receipt.reason,"UNCLASSIFIED_FAILURE");
+    assert.equal(receipt.phase,"PROVIDER_VERSION");
+    assert.ok(!JSON.stringify(receipt).includes("synthetic"));
+    assert.ok(!JSON.stringify(receipt).includes("SENSITIVE"));
+  }
+  const d1=failureReceipt(new Error("PRE_GA_D1_REST_QUERY_FAILED:synthetic-private-data"),"D1_PROVISION");
+  assert.equal(d1.reason,"D1_REST_FAILURE");
+  assert.ok(!JSON.stringify(d1).includes("synthetic"));
+  assert.match(d1.instruction,/Do not replay/);
 });
