@@ -34,6 +34,7 @@ import { ErrorCode } from "./platform/errors/error-codes";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
 import { executeAfterschoolPrivateAuthRequest } from "./transport/member/afterschool-private-auth-transport";
+import { executePrivatePortfolioRequest } from "./transport/member/private-portfolio-transport";
 import { executeFamilyProgramSummaryRead, type FamilyProgramSummaryReadRequest } from "./transport/integrations/family-program-summary-transport";
 import type { FamilyProgramSummaryProjection } from "./modules/family-program-summary/domain/family-program-summary";
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
@@ -139,6 +140,12 @@ export class WorkforceNetworkPresenceControlPlane extends WorkerEntrypoint<Env> 
 export class AfterschoolPinBffControlPlane extends WorkerEntrypoint<Env> {
   async executePrivate(request: Request, capability: string): Promise<Response> {
     return executeAfterschoolPrivateAuthRequest(this.env, request, capability);
+  }
+}
+
+export class PrivatePortfolioReaderControlPlane extends WorkerEntrypoint<Env> {
+  execute(request: Request, capability: string): Promise<Response> {
+    return executePrivatePortfolioRequest(this.env, request, capability);
   }
 }
 

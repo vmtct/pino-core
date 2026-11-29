@@ -8,6 +8,10 @@ const errors = [];
 equal(config.vars?.APP_ENV, "development", "default APP_ENV");
 equal(staging?.vars?.APP_ENV, "staging", "staging APP_ENV");
 equal(production?.vars?.APP_ENV, "production", "production APP_ENV");
+equal(staging?.vars?.PRIVATE_PORTFOLIO_READER_ENABLED, "true", "staging private Portfolio reader flag");
+for (const [name, environment] of [["development", config], ["production", production]]) {
+  if (Object.hasOwn(environment?.vars ?? {}, "PRIVATE_PORTFOLIO_READER_ENABLED")) errors.push(`${name} must not configure PRIVATE_PORTFOLIO_READER_ENABLED`);
+}
 equal(staging?.vars?.PARENT_OTP_PROVIDER, "speedsms", "staging Parent OTP provider");
 equal(staging?.vars?.CENTER_NETWORK_AGENT_CENTER_KEY, "can-tho", "staging Center network agent Center scope");
 if (Object.hasOwn(config.vars ?? {}, "CENTER_NETWORK_AGENT_CENTER_KEY")) errors.push("development must not configure CENTER_NETWORK_AGENT_CENTER_KEY");
@@ -51,6 +55,7 @@ for (const environment of [config, staging, production]) {
   if (Object.hasOwn(environment?.vars ?? {}, "PINO_BOOTSTRAP_FOUNDER_PASSWORD")) errors.push("PINO_BOOTSTRAP_FOUNDER_PASSWORD must not be a plaintext var");
   if (Object.hasOwn(environment?.vars ?? {}, "STAFF_REGISTRATION_PII_KEY")) errors.push("STAFF_REGISTRATION_PII_KEY must not be a plaintext var");
   if (Object.hasOwn(environment?.vars ?? {}, "CENTER_NETWORK_AGENT_TOKEN")) errors.push("CENTER_NETWORK_AGENT_TOKEN must not be a plaintext var");
+  if (Object.hasOwn(environment?.vars ?? {}, "PRIVATE_PORTFOLIO_READER_SERVICE_KEY")) errors.push("PRIVATE_PORTFOLIO_READER_SERVICE_KEY must not be a plaintext var");
 }
 for (const environment of [config, staging, production]) {
   if (Object.hasOwn(environment?.vars ?? {}, "SPEEDSMS_ACCESS_TOKEN")) errors.push("SPEEDSMS_ACCESS_TOKEN must not be a plaintext var");
