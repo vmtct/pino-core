@@ -5,19 +5,21 @@ import {readFileSync} from 'node:fs';
 import {StaffMissionRegistrationCandidate} from '../src/modules/learning-mission/application/staff-mission-registration-candidate.ts';
 import {StaffMissionLifecycleCandidate} from '../src/modules/learning-mission/application/staff-mission-lifecycle-candidate.ts';
 import {createRequestContext} from '../src/app/request-context.ts';
+import {createStaffMissionAdmissionCandidate} from '../src/app/staff-mission-admission-candidate.ts';
+import {getPermissionDefinition} from '../src/modules/access-control/domain/permission-registry.ts';
 const id=n=>'01990000-0000-7000-8000-'+String(n).padStart(12,'0');
 const actor=id(1),staff=id(2),person=id(3),center=id(4),mission=id(5),now='2026-11-28T08:11:00.000Z';
 const ctx={...createRequestContext('development'),actor:{actorType:'user',actorId:actor,subject:'synthetic'}};
 const manager=id(6),managerCtx={...createRequestContext('development'),actor:{actorType:'user',actorId:manager,subject:'synthetic manager'}};
 const input={centerId:center,missionId:mission,idempotencyKey:'staff-sqlite-register'};
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-function fixture(points=60){
+function fixture(points=60,actual=false){
  const sql=new DatabaseSync(':memory:');
  sql.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE persons(id TEXT PRIMARY KEY);
  CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT);
- CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT);
+
  CREATE TABLE student_profiles(id TEXT PRIMARY KEY);
  CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);
  CREATE TABLE person_student_profile_links(student_profile_id TEXT PRIMARY KEY,person_id TEXT);
@@ -26,6 +28,8 @@ function fixture(points=60){
  CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT CHECK(json_valid(result_json)),completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));
  CREATE TABLE synthetic_admission(allowed INTEGER NOT NULL CHECK(allowed IN (0,1)));
  INSERT INTO synthetic_admission VALUES(1);`);
+ sql.exec(read('../migrations/0009_tos_access_control.sql'));
+ sql.exec(read('../migrations/0203_workforce_staff_center_memberships.sql'));
  for(const f of ['0117_learning_mission_catalog_greenfield.sql','0149_student_mission_assignments.sql','0172_student_mission_completion_events.sql','0212_learning_mission_category_metadata.sql'])
    sql.exec(read('../migrations/'+f));
  sql.exec(read('../ops/pap2425-staff-mission-persistence-candidate.sql'));
@@ -34,8 +38,8 @@ function fixture(points=60){
  sql.prepare('INSERT INTO persons VALUES(?)').run(person);
  sql.prepare('INSERT INTO workforce_staff_members VALUES(?,?)').run(staff,'active');
  sql.prepare('INSERT INTO person_staff_member_links VALUES(?,?)').run(staff,person);
- sql.prepare('INSERT INTO access_users VALUES(?,?,?)').run(actor,staff,'active');
- sql.prepare('INSERT INTO access_users VALUES(?,?,?)').run(manager,null,'active');
+ sql.prepare('INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,?,?,?)').run(actor,staff,'active',now,now);
+ sql.prepare('INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,?,?,?)').run(manager,null,'active',now,now);
  sql.prepare(`INSERT INTO learning_missions(id,code,name,level,status,category,created_at,updated_at,created_by_user_id,updated_by_user_id,version)
  VALUES(?,?,?,1,'ACTIVE','Staff Training',?,?,?,?,3)`).run(mission,'TRAIN','Training',now,now,actor,actor);
  sql.prepare('UPDATE learning_missions SET pls_value=? WHERE id=?').run(points,mission);
@@ -43,6 +47,7 @@ function fixture(points=60){
    constructor(query,args=[]){this.query=query;this.args=args}
    bind(...args){return new Stmt(this.query,args)}
    first(){return Promise.resolve(sql.prepare(this.query).get(...this.args)??null)}
+   all(){return Promise.resolve({results:sql.prepare(this.query).all(...this.args)})}
    run(){return sql.prepare(this.query).run(...this.args)}
  }
  let race=null;
@@ -68,7 +73,28 @@ function fixture(points=60){
        Promise.resolve({actorStaffMemberId:a===actor?staff:null}):Promise.reject(Error('scope denied')),
    proveTransition:()=>Promise.resolve({startState,assertions:[db.prepare("SELECT CASE WHEN (SELECT allowed FROM synthetic_admission)=1 THEN 1 ELSE json_extract('!','$') END")]}),
  },()=>new Date(now));
- return {sql,service,lifecycle,counts,race:cb=>{race=cb},setStart:v=>{startState=v}};
+
+ let actualService,actualSelfLifecycle,actualManagerLifecycle,affiliate;
+ if(actual){
+  const selfPrincipal={userId:actor,staffMemberId:staff,externalProvider:'local_password',externalSubject:'synthetic',email:'fixture@example.invalid'};
+  const managerPrincipal={userId:manager,staffMemberId:null,externalProvider:'local_password',externalSubject:'synthetic manager',email:'manager@example.invalid'};
+  const addRole=(roleId,user,scope,keys)=>{
+   sql.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,?,?,'custom','active',?,?)").run(roleId,roleId,'Fixture',now,now);
+   for(const key of keys){const p=getPermissionDefinition(key);assert.ok(p);const pid=id(next++);
+    sql.prepare('INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(pid,key,p.domain,p.displayLabel,p.description,p.accessKind,p.surfaceApplicability,JSON.stringify(p.allowedScopes),p.contextualPolicy,now,now);
+    sql.prepare('INSERT INTO access_role_permissions VALUES(?,?,?)').run(roleId,pid,now);}
+   sql.prepare('INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,created_at) VALUES(?,?,?,?,?,?,?)').run(id(next++),user,roleId,scope,scope==='GLOBAL'?null:center,now,now);
+  };
+  let next=100;
+  addRole(id(70),actor,'GLOBAL',['staff.mission_assignment.register_self','staff.mission_assignment.cancel_self']);
+  addRole(id(71),manager,'CENTER',['team.bo.access','staff.mission_assignment.complete','staff.mission_assignment.reopen']);
+  affiliate=()=>sql.prepare("INSERT INTO workforce_staff_center_memberships (id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,'ACTIVE','AUTHORIZED_ASSIGNMENT','fixture',?,?,?,?)").run(id(72),staff,center,now,actor,now,actor);
+  const self=createStaffMissionAdmissionCandidate(db,ctx,selfPrincipal),bo=createStaffMissionAdmissionCandidate(db,managerCtx,managerPrincipal);
+  actualService=new StaffMissionRegistrationCandidate(db,self.registration,()=>new Date(now));
+  actualSelfLifecycle=new StaffMissionLifecycleCandidate(db,self.lifecycle,()=>new Date(now));
+  actualManagerLifecycle=new StaffMissionLifecycleCandidate(db,bo.lifecycle,()=>new Date(now));
+ }
+ return {sql,service,lifecycle,counts,race:cb=>{race=cb},setStart:v=>{startState=v},actualService,actualSelfLifecycle,actualManagerLifecycle,affiliate};
 }
 test('real SQLite batch: registration, audit, receipt, exact replay, changed request conflict',async()=>{
  const x=fixture();try{
@@ -226,4 +252,46 @@ test('lifecycle PLS: valid pre-start cancellation never awards or reverses PLS',
   await x.lifecycle.execute(ctx,{centerId:center,assignmentId:assignment.id,source:'TOS',action:'CANCEL',expectedVersion:1,idempotencyKey:'training-pls-cancel'});
   assert.equal(x.sql.prepare('SELECT count(*) n FROM candidate_person_pls_events').get().n,0);
  }finally{x.sql.close()}
+});
+
+test('composed server admission: GLOBAL self requires affiliation and fresh exact operation even on replay',async()=>{
+ const x=fixture(60,true);try{
+  await assert.rejects(()=>x.actualService.register(ctx,input));
+  x.affiliate();
+  const a=await x.actualService.register(ctx,input);
+  assert.equal(a.personId,person);assert.equal(a.plsValueSnapshot,60);
+  assert.deepEqual(await x.actualService.register(ctx,input),a);
+  x.sql.exec("UPDATE access_role_assignments SET status='removed' WHERE user_id='"+actor+"'");
+  await assert.rejects(()=>x.actualService.register(ctx,input));
+  assert.deepEqual(x.counts(),[1,1,1]);
+ }finally{x.sql.close();}
+});
+test('composed server admission: revocation race rolls back complete and Person PLS, exact manager replay and reversal',async()=>{
+ const x=fixture(60,true);try{x.affiliate();
+  const a=await x.actualService.register(ctx,input);
+  const cmd={centerId:center,assignmentId:a.id,source:'BO',action:'COMPLETE',expectedVersion:1,idempotencyKey:'actual-complete-01'};
+  await assert.rejects(()=>x.actualSelfLifecycle.execute(ctx,cmd));
+  x.race(()=>x.sql.exec("UPDATE access_role_assignments SET status='removed' WHERE user_id='"+manager+"'"));
+  await assert.rejects(()=>x.actualManagerLifecycle.execute(managerCtx,cmd));
+  assert.deepEqual(x.counts(),[1,1,1]);
+  assert.equal(x.sql.prepare('SELECT count(*) n FROM candidate_person_pls_events').get().n,0);
+  x.sql.exec("UPDATE access_role_assignments SET status='active' WHERE user_id='"+manager+"'");
+  const event=await x.actualManagerLifecycle.execute(managerCtx,cmd);
+  assert.deepEqual(await x.actualManagerLifecycle.execute(managerCtx,cmd),event);
+  const reopen={...cmd,action:'REOPEN',expectedVersion:2,reason:'Evidence correction',idempotencyKey:'actual-reopen-01'};
+  await x.actualManagerLifecycle.execute(managerCtx,reopen);
+  assert.deepEqual(x.sql.prepare('SELECT delta FROM candidate_person_pls_events ORDER BY rowid').all().map(r=>r.delta),[60,-60]);
+  await assert.rejects(()=>x.actualSelfLifecycle.execute(ctx,{...cmd,action:'CANCEL',source:'TOS',expectedVersion:3,idempotencyKey:'actual-cancel-after-reopen'}),/CANCEL_WINDOW_CLOSED/);
+ }finally{x.sql.close();}
+});
+test('composed server admission: cancellation replay denied after affiliation removal',async()=>{
+ const x=fixture(60,true);try{x.affiliate();
+  const a=await x.actualService.register(ctx,input);
+  const cmd={centerId:center,assignmentId:a.id,source:'TOS',action:'CANCEL',expectedVersion:1,idempotencyKey:'actual-cancel-01'};
+  const e=await x.actualSelfLifecycle.execute(ctx,cmd);
+  assert.deepEqual(await x.actualSelfLifecycle.execute(ctx,cmd),e);
+  x.sql.prepare("UPDATE workforce_staff_center_memberships SET status='ENDED',ended_at=?,ended_by_user_id=?,updated_at=?,updated_by_user_id=?,version=2").run(now,actor,now,actor);
+  await assert.rejects(()=>x.actualSelfLifecycle.execute(ctx,cmd));
+  assert.deepEqual(x.counts(),[1,2,2]);
+ }finally{x.sql.close();}
 });
