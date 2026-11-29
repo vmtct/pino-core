@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewQ1Journal,q1JournalReceiptDigest} from './fresh-d1-operator-journal.mjs';
+import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
 const c={sourceSha:'a'.repeat(40),manifestHash:h('a'),authorizationHash:h('b'),windowId:u(1),oldDb:u(2),candidateDb:u(3),oldVersion:u(4),oldDeployment:u(5),candidateVersion:u(6),runId:123,runAttempt:1,windowStart:t('10'),windowEnd:t('30')};
@@ -40,3 +40,64 @@ test('rehashed entire chain cannot match unchanged independently read latest hea
  assert.equal(run(2,es).reason,'LATEST_RECEIPT_DRIFT');
 });
 test('window context must match independent readback',()=>assert.equal(reviewQ1Journal({...c,windowEnd:t('40')},events,obs(8),events[8].at).reason,'READBACK_DRIFT_OR_STALE'));
+{
+const u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
+const h=c=>c.repeat(64);
+const s=c=>c.repeat(40);
+const t=x=>'2026-11-29T03:'+x+':00.000Z';
+const keys=['schema','loginContinuity','negativeAcl','recovery','bindingPerimeter'];
+const p={policy:'Q1',phase:'BEFORE_PROMOTION',coreSha:s('a'),runtimeManifestDigest:h('9'),inventoryHash:h('b'),schemaDigest:h('c'),identityManifestDigest:h('d'),windowId:u(1),windowStart:t('10'),windowEnd:t('30'),preflightNotBefore:t('00'),promotedAt:null,frozenOldVersion:u(2),frozenOldDeployment:u(3),candidateVersion:u(4),candidateDeployment:null,
+ bindings:{'old-db':u(5),'candidate-db':u(6),'legacy-media':'legacy-bucket','staff-documents':'staff-bucket','candidate-member-media':'new-bucket'},
+ writers:[
+  {id:'rpc',category:'RPC',targets:['old-db','candidate-db'],proofHash:h('1')},
+  {id:'http',category:'HTTP',targets:['old-db','candidate-db'],proofHash:h('2')},
+  {id:'scheduled',category:'SCHEDULED',targets:['old-db','candidate-db'],proofHash:h('7')},
+  {id:'direct',category:'DIRECT_D1',targets:['old-db','candidate-db'],proofHash:h('3')},
+  {id:'ddl',category:'DDL',targets:['old-db','candidate-db'],proofHash:h('4')},
+  {id:'media',category:'MEDIA',targets:['legacy-media','staff-documents','candidate-member-media'],proofHash:h('5')},
+  {id:'external',category:'EXTERNAL',targets:['old-db','candidate-db'],proofHash:h('6')}
+ ],absentCategories:[{category:'QUEUE',proofHash:h('8')}],
+ externalEffects:[
+  {kind:'ACCESS_KV',scope:'evaluator-keyset',sourceSha:s('b'),proofHash:h('a')},
+  {kind:'ACCESS_POLICY',scope:'evaluator-policy',sourceSha:s('b'),proofHash:h('b')},
+  {kind:'OUTBOUND_EMAIL',scope:'team-recovery-mail',sourceSha:s('c'),proofHash:h('c')},
+  {kind:'EXTERNAL_BOUNDARY',scope:'piner-toppi-boundary',sourceSha:s('d'),proofHash:h('d')}
+ ],evidenceHashes:Object.fromEntries(keys.map(k=>[k,h('e')]))};
+const evidence=(k)=>({hash:p.evidenceHashes[k]??h('f'),coreSha:p.coreSha,windowId:p.windowId,schemaDigest:p.schemaDigest,identityManifestDigest:p.identityManifestDigest,candidateDb:p.bindings['candidate-db'],candidateVersion:p.candidateVersion,runtimeManifestDigest:p.runtimeManifestDigest,status:'PASS',scope:'ISOLATED_PRE_FREEZE',completedAt:t('09')});
+const o={policy:p.policy,phase:p.phase,coreSha:p.coreSha,currentMain:p.coreSha,runtimeManifestDigest:p.runtimeManifestDigest,inventoryHash:p.inventoryHash,inventoryComplete:true,schemaDigest:p.schemaDigest,identityManifestDigest:p.identityManifestDigest,windowId:p.windowId,observedAt:t('13'),fencedAt:t('11'),drainedAt:t('12'),promotedAt:null,frozenOldVersionDb:p.bindings['old-db'],candidateVersionDb:p.bindings['candidate-db'],fenceStillActive:true,maintainedContinuously:true,laterWriteAuthorization:false,bindings:p.bindings,activeTraffic:100,activeVersion:p.frozenOldVersion,activeDeployment:p.frozenOldDeployment,activeDb:p.bindings['old-db'],candidateTraffic:0,oldAcceptedBusinessWrites:0,candidateAcceptedBusinessWrites:0,acceptedMediaWrites:0,unknownWriters:0,directPrivilegeFenceActive:true,
+ writers:p.writers.map(w=>({...w,status:'FENCED_DRAINED',inFlight:0,acceptedBusinessWrites:0,continuous:true,windowId:p.windowId,coreSha:p.coreSha,observedAt:t('13'),fencedAt:t('11'),drainedAt:t('12')})),absentCategories:p.absentCategories.map(a=>({...a,status:'ABSENT_VERIFIED',windowId:p.windowId,coreSha:p.coreSha,observedAt:t('13')})),externalEffects:p.externalEffects.map(e=>({...e,runtimeManifestDigest:p.runtimeManifestDigest,windowId:p.windowId,coreSha:p.coreSha,observedAt:t('13'),status:'FENCED_DRAINED',inFlight:0,acceptedEffects:0,continuous:true})),evidence:Object.fromEntries(keys.map(k=>[k,evidence(k)]))};
+const now='2026-11-29T03:13:30.000Z';
+const postKeys=['servingReadback','readOnlySmoke','promotionReceipt'];
+const post={...p,phase:'AFTER_PROMOTION_FROZEN',promotedAt:'2026-11-29T03:12:30.000Z',candidateDeployment:u(7),evidenceHashes:{...p.evidenceHashes,...Object.fromEntries(postKeys.map(k=>[k,h('f')]))}};
+const postO={...o,phase:post.phase,promotedAt:post.promotedAt,activeVersion:p.candidateVersion,activeDeployment:post.candidateDeployment,activeDb:p.bindings['candidate-db'],candidateTraffic:100,evidence:{...o.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...evidence(k),scope:'FROZEN_POST_PROMOTION',completedAt:t('13'),deploymentId:post.candidateDeployment}]))}};
+function joint(plan,observation,after=false){
+ const context={sourceSha:plan.coreSha,manifestHash:plan.runtimeManifestDigest,windowId:plan.windowId,oldDb:plan.bindings['old-db'],candidateDb:plan.bindings['candidate-db'],oldVersion:plan.frozenOldVersion,oldDeployment:plan.frozenOldDeployment,candidateVersion:plan.candidateVersion,authorizationHash:h('a'),runId:123,runAttempt:1,windowStart:plan.windowStart,windowEnd:plan.windowEnd};
+ const stages=['PREPARED','FROZEN','ARMED','PROMOTION_ATTEMPTED','PROMOTED_FROZEN'].slice(0,after?5:3);
+ const at=[t('10'),t('12'),'2026-11-29T03:12:10.000Z','2026-11-29T03:12:20.000Z',t('13')];
+ let previous=null;
+ const entries=stages.map((phase,i)=>{
+   const e={...context,phase,sequence:i+1,at:at[i],previousReceiptHash:previous,...(i>=1?{fenceEvidenceHash:h('b'),zeroWrites:true}:{}),...(i===4?{candidateDeployment:plan.candidateDeployment,previousDeployment:context.oldDeployment,frozenReadbackHash:h('c')}: {})};
+   e.receiptHash=q1JournalReceiptDigest(e);previous=e.receiptHash;return e;
+ });
+ const readback={...context,currentMain:context.sourceSha,observedAt:observation.observedAt,latestReceiptHash:previous,activeDb:observation.activeDb,activeVersion:observation.activeVersion,activeDeployment:observation.activeDeployment,traffic:observation.activeTraffic,fenceActive:true,continuousFence:true,oldWrites:0,candidateWrites:0,externalEffects:0,fenceEvidenceHash:h('b'),currentQ1EvidenceHash:q1FrozenEvidenceDigest(plan,observation)};
+ return {context,entries,readback,plan,observation};
+}
+const preJoint=joint(p,o),postJoint=joint(post,postO,true);
+for(const [label,input,status] of [['armed',preJoint,'REVIEW_PROMOTION_ONLY'],['promoted',postJoint,'REVIEW_REOPEN_ONLY']])
+ test('joint full Q1 '+label,()=>{const r=reviewQ1FrozenTransition(input,now);assert.equal(r.status,status);assert.equal(r.releaseAuthorized,false);assert.equal(r.rollbackAuthorized,false);assert.equal(r.reopenAuthorized,false);assert.equal(r.downstreamPass,false)});
+for(const [label,patch] of [
+ ['wrong source',{coreSha:s('b')}],['wrong window',{windowId:u(9)}],['wrong manifest',{runtimeManifestDigest:h('8')}],
+ ['wrong db',{bindings:{...p.bindings,'candidate-db':u(9)}}],['wrong candidate',{candidateVersion:u(9)}]
+])test('joint context rejects '+label,()=>assert.equal(reviewQ1FrozenTransition({...preJoint,plan:{...p,...patch}},now).status,'HOLD'));
+for(const [label,patch] of [
+ ['missing inventory',{inventoryComplete:false}],['positive writes',{candidateAcceptedBusinessWrites:1}],
+ ['missing evidence',{evidence:{}}],['lost fence',{fenceStillActive:false}],
+ ['external effect',{externalEffects:o.externalEffects.map((e,i)=>i===0?{...e,acceptedEffects:1}:e)}]
+])test('joint proof rejects '+label,()=>{const observation={...o,...patch};const input={...preJoint,observation,readback:{...preJoint.readback,currentQ1EvidenceHash:q1FrozenEvidenceDigest(p,observation)}};assert.equal(reviewQ1FrozenTransition(input,now).reason,'Q1_FULL_EVIDENCE_UNPROVEN')});
+test('joint evidence digest mismatch',()=>assert.equal(reviewQ1FrozenTransition({...preJoint,readback:{...preJoint.readback,currentQ1EvidenceHash:h('f')}},now).reason,'Q1_EVIDENCE_DIGEST_DRIFT'));
+test('joint readback timestamp differs',()=>assert.equal(reviewQ1FrozenTransition({...preJoint,observation:{...o,observedAt:'2026-11-29T03:13:01.000Z'}},now).reason,'Q1_JOURNAL_CONTEXT_DRIFT'));
+test('joint candidate deployment drift',()=>assert.equal(reviewQ1FrozenTransition({...postJoint,plan:{...post,candidateDeployment:u(9)}},now).reason,'Q1_JOURNAL_CONTEXT_DRIFT'));
+test('joint cannot use journal attempt as permission',()=>{const entries=postJoint.entries.slice(0,4);assert.equal(reviewQ1FrozenTransition({...postJoint,entries,readback:{...postJoint.readback,latestReceiptHash:entries[3].receiptHash}},now).reason,'JOURNAL_STAGE_NOT_ELIGIBLE')});
+test('joint evidence hash stable across object key order',()=>assert.equal(q1FrozenEvidenceDigest(Object.fromEntries(Object.entries(p).reverse()),o),q1FrozenEvidenceDigest(p,o)));
+test('joint evidence digest rejects undefined',()=>assert.equal(q1FrozenEvidenceDigest({...p,bad:undefined},o),null));
+}

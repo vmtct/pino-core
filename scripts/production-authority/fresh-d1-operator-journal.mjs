@@ -1,3 +1,4 @@
+import {checkQ1Window} from './fresh-d1-q1-window.mjs';
 // PAP-1017 / PLT-RELEASE. Offline journal consistency review only.
 // Inputs must be independently authenticated elsewhere. Never executes a transition.
 import {createHash} from 'node:crypto';
@@ -74,4 +75,45 @@ export function reviewQ1Journal(context, entries, readback, now){
     return hold('REOPEN_STATE_UNPROVEN',phase);
   if(i===8&&readback.smokeEvidenceHash!==entries[8].smokeEvidenceHash)return hold('SMOKE_READBACK_DRIFT',phase);
   return result(status[i],'JOURNAL_CONSISTENT_REVIEW_ONLY',phase);
+}
+/** Full Q1 proof must accompany journal review; neither alone is sufficient.
+ * The readback and its evidence digest must come from an independently trusted producer.
+ */
+export function q1FrozenEvidenceDigest(plan,observation){
+  const canonical=x=>{
+    if(x===null||typeof x==='string'||typeof x==='boolean'||Number.isSafeInteger(x))return x;
+    if(Array.isArray(x))return x.map(canonical);
+    if(obj(x)&&Object.getPrototypeOf(x)===Object.prototype)
+      return Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])]));
+    throw new Error('Unsupported evidence value');
+  };
+  try{return createHash('sha256').update('PINO-Q1-FROZEN-EVIDENCE-V1\n'+JSON.stringify(canonical({plan,observation})),'utf8').digest('hex');}
+  catch{return null;}
+}
+export function reviewQ1FrozenTransition({context,entries,readback,plan,observation}={},now){
+  const out=(status,reason)=>({status,reason,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false,downstreamPass:false});
+  const hold=reason=>out('HOLD',reason);
+  const journal=reviewQ1Journal(context,entries,readback,now);
+  const before=journal.phase==='ARMED'&&journal.status==='REVIEW_PROMOTION_ONLY';
+  const after=journal.phase==='PROMOTED_FROZEN'&&journal.status==='REVIEW_REOPEN_ONLY';
+  if(!before&&!after)return hold('JOURNAL_STAGE_NOT_ELIGIBLE');
+  if(!obj(plan)||!obj(observation))return hold('Q1_EVIDENCE_MISSING');
+  const c=context,r=readback,p=plan,o=observation;
+  if(p.phase!==(before?'BEFORE_PROMOTION':'AFTER_PROMOTION_FROZEN')||
+    p.coreSha!==c.sourceSha||p.runtimeManifestDigest!==c.manifestHash||p.windowId!==c.windowId||
+    p.windowStart!==c.windowStart||p.windowEnd!==c.windowEnd||p.bindings?.['old-db']!==c.oldDb||
+    p.bindings?.['candidate-db']!==c.candidateDb||p.frozenOldVersion!==c.oldVersion||
+    p.frozenOldDeployment!==c.oldDeployment||p.candidateVersion!==c.candidateVersion||
+    o.observedAt!==r.observedAt||o.activeDb!==r.activeDb||o.activeVersion!==r.activeVersion||
+    o.activeDeployment!==r.activeDeployment||o.activeTraffic!==r.traffic||
+    (after&&p.candidateDeployment!==entries[4]?.candidateDeployment))return hold('Q1_JOURNAL_CONTEXT_DRIFT');
+  // The historical drain/arm/promotion receipts cannot be later than the live evidence they describe.
+  if(!(time(o.drainedAt)<=time(entries[1]?.at)&&time(entries[1]?.at)<=time(entries[2]?.at))||
+    (after&&!(time(entries[3]?.at)<=time(p.promotedAt)&&time(p.promotedAt)<=time(entries[4]?.at))))
+    return hold('Q1_JOURNAL_TIME_DRIFT');
+  const q1=checkQ1Window(p,o,now);
+  if(q1.status!==(before?'REVIEW_PROMOTION_ONLY':'REVIEW_REOPEN_ONLY'))return hold('Q1_FULL_EVIDENCE_UNPROVEN');
+  const digest=q1FrozenEvidenceDigest(p,o);
+  if(!valid(hash,digest)||digest!==r.currentQ1EvidenceHash)return hold('Q1_EVIDENCE_DIGEST_DRIFT');
+  return out(q1.status,'JOURNAL_AND_FULL_Q1_CONSISTENT_REVIEW_ONLY');
 }
