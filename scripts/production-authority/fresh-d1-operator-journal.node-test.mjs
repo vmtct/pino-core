@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest} from './fresh-d1-operator-journal.mjs';
+import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
 const c={sourceSha:'a'.repeat(40),manifestHash:h('a'),authorizationHash:h('b'),windowId:u(1),oldDb:u(2),candidateDb:u(3),oldVersion:u(4),oldDeployment:u(5),candidateVersion:u(6),runId:123,runAttempt:1,windowStart:t('10'),windowEnd:t('30')};
@@ -100,4 +100,34 @@ test('joint candidate deployment drift',()=>assert.equal(reviewQ1FrozenTransitio
 test('joint cannot use journal attempt as permission',()=>{const entries=postJoint.entries.slice(0,4);assert.equal(reviewQ1FrozenTransition({...postJoint,entries,readback:{...postJoint.readback,latestReceiptHash:entries[3].receiptHash}},now).reason,'JOURNAL_STAGE_NOT_ELIGIBLE')});
 test('joint evidence hash stable across object key order',()=>assert.equal(q1FrozenEvidenceDigest(Object.fromEntries(Object.entries(p).reverse()),o),q1FrozenEvidenceDigest(p,o)));
 test('joint evidence digest rejects undefined',()=>assert.equal(q1FrozenEvidenceDigest({...p,bad:undefined},o),null));
+test('watchdog mode isolation and fresh frozen review',()=>{
+ const make=(f,mode='FRESH_D1')=>{
+   const intent={...f.context,mode,...(mode==='LEGACY_SAME_D1'?{candidateDb:f.context.oldDb}:{})};
+   const marker={...intent,markerHash:h('e')};
+   const readback={...f.readback,...intent,markerHash:marker.markerHash,oldVersionDb:intent.oldDb,candidateVersionDb:intent.candidateDb};
+   return {intent,marker,readback,frozen:f};
+ };
+ const before=make(preJoint),after=make(postJoint),legacy=make(preJoint,'LEGACY_SAME_D1');
+ assert.equal(reviewQ1Watchdog(before,now).status,'REVIEW_BASELINE_ONLY');
+ assert.equal(reviewQ1Watchdog(after,now).status,'REVIEW_FROZEN_RECOVERY_EVIDENCE_ONLY');
+ assert.equal(reviewQ1Watchdog(legacy,now).status,'REVIEW_LEGACY_PATH_ONLY');
+ for(const [name,input] of [
+  ['unknown mode',{...before,intent:{...before.intent,mode:undefined}}],
+  ['legacy-looking fresh marker',{...before,marker:{...before.marker,mode:'LEGACY_SAME_D1'}}],
+  ['different run',{...before,marker:{...before.marker,runId:124}}],
+  ['different attempt',{...before,readback:{...before.readback,runAttempt:2}}],
+  ['wrong marker hash',{...before,readback:{...before.readback,markerHash:h('f')}}],
+  ['wrong legacy DB',{...legacy,readback:{...legacy.readback,candidateVersionDb:u(9)}}],
+  ['wrong fresh DB',{...before,readback:{...before.readback,candidateVersionDb:u(9)}}],
+  ['legacy recovered receipt',{...after,terminalReceipt:{status:'WATCHDOG_RECOVERED'}}],
+  ['legacy success receipt',{...after,terminalReceipt:{status:'PASS'}}],
+  ['missing frozen proof',{...after,frozen:null}],
+  ['wrong current deployment',{...after,readback:{...after.readback,activeDeployment:u(9)}}],
+  ['wrong current traffic',{...after,readback:{...after.readback,traffic:50}}],
+  ['uncertain attempted promotion',{...after,frozen:{...after.frozen,entries:after.frozen.entries.slice(0,4)}}],
+  ['lost fence',{...after,frozen:{...after.frozen,observation:{...after.frozen.observation,fenceStillActive:false}}}]
+ ]){const r=reviewQ1Watchdog(input,now);assert.equal(r.status,'HOLD',name);assert.equal(r.clearRecoveryHold,false,name);assert.equal(r.rollbackAuthorized,false,name);}
+ for(const input of [before,after,legacy]){const r=reviewQ1Watchdog(input,now);assert.equal(r.releaseAuthorized,false);assert.equal(r.rollbackAuthorized,false);assert.equal(r.clearRecoveryHold,false);assert.equal(r.downstreamPass,false);}
+ assert.equal(reviewQ1Watchdog(after,'2026-11-29T03:16:00.000Z').status,'HOLD');
+});
 }

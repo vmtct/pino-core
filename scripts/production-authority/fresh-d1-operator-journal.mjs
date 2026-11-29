@@ -117,3 +117,32 @@ export function reviewQ1FrozenTransition({context,entries,readback,plan,observat
   if(!valid(hash,digest)||digest!==r.currentQ1EvidenceHash)return hold('Q1_EVIDENCE_DIGEST_DRIFT');
   return out(q1.status,'JOURNAL_AND_FULL_Q1_CONSISTENT_REVIEW_ONLY');
 }
+/** Review dispatch only: caller must authenticate original run intent and immutable marker.
+ * No legacy fallback for missing mode, even when a legacy-looking receipt exists.
+ */
+export function reviewQ1Watchdog({intent,marker,readback,terminalReceipt,frozen}={},now){
+ const result=(status,reason)=>({status,reason,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false,downstreamPass:false,clearRecoveryHold:false});
+ const hold=reason=>result('HOLD',reason);
+ if(!obj(intent)||!obj(marker)||!obj(readback))return hold('MODE_EVIDENCE_MISSING');
+ if(!['LEGACY_SAME_D1','FRESH_D1'].includes(intent.mode)||marker.mode!==intent.mode||readback.mode!==intent.mode)return hold('MODE_DRIFT');
+ const keys=['sourceSha','runId','runAttempt','authorizationHash','oldDb','candidateDb','oldVersion','oldDeployment','candidateVersion'];
+ if(!valid(sha,intent.sourceSha)||!valid(hash,intent.authorizationHash)||!Number.isSafeInteger(intent.runId)||intent.runId<1||
+    !Number.isSafeInteger(intent.runAttempt)||intent.runAttempt<1||
+    ![intent.oldDb,intent.candidateDb,intent.oldVersion,intent.oldDeployment,intent.candidateVersion].every(x=>valid(uuid,x))||
+    intent.oldVersion===intent.candidateVersion||!keys.every(k=>marker[k]===intent[k]&&readback[k]===intent[k]))return hold('RUN_CONTEXT_DRIFT');
+ if(!valid(hash,marker.markerHash)||readback.markerHash!==marker.markerHash||!(time(readback.observedAt)<=time(now)&&time(now)-time(readback.observedAt)<=60000))return hold('MARKER_READBACK_DRIFT');
+ if(intent.mode==='LEGACY_SAME_D1'){
+    if(intent.oldDb!==intent.candidateDb||readback.oldVersionDb!==intent.oldDb||readback.candidateVersionDb!==intent.oldDb)return hold('LEGACY_DB_DRIFT');
+    return result('REVIEW_LEGACY_PATH_ONLY','EXPLICIT_SAME_D1_CONTEXT');
+ }
+ if(intent.oldDb===intent.candidateDb||readback.oldVersionDb!==intent.oldDb||readback.candidateVersionDb!==intent.candidateDb)return hold('FRESH_DB_DRIFT');
+ if(terminalReceipt!=null)return hold('FRESH_TERMINAL_REQUIRES_SEPARATE_RECONCILIATION');
+ if(!obj(frozen)||!obj(frozen.context)||!obj(frozen.readback)||!keys.every(k=>frozen.context[k]===intent[k])||
+    frozen.readback.observedAt!==readback.observedAt||frozen.readback.activeDb!==readback.activeDb||
+    frozen.readback.activeDeployment!==readback.activeDeployment||frozen.readback.activeVersion!==readback.activeVersion||
+    frozen.readback.traffic!==readback.traffic)return hold('FRESH_JOURNAL_CONTEXT_DRIFT');
+ const r=reviewQ1FrozenTransition(frozen,now);
+ if(r.status==='REVIEW_PROMOTION_ONLY')return result('REVIEW_BASELINE_ONLY','FROZEN_PRE_PROMOTION_REVIEW');
+ if(r.status==='REVIEW_REOPEN_ONLY')return result('REVIEW_FROZEN_RECOVERY_EVIDENCE_ONLY','FROZEN_POST_PROMOTION_REVIEW');
+ return hold('FRESH_RECOVERY_REQUIRES_RECONCILIATION');
+}
