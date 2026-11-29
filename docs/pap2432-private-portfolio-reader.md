@@ -23,7 +23,7 @@ The host BFF owns Secure/HttpOnly cookie handling, Origin/CSRF checks, rate
 limits, session lifecycle, bounded media proxying and client pagination.
 Do not forward raw session tokens or service capabilities to the browser.
 
-## Deployment configuration (unprovisioned)
+## Deployment configuration
 
 | Core key | Required value/purpose |
 | --- | --- |
@@ -34,8 +34,27 @@ Do not forward raw session tokens or service capabilities to the browser.
 | `MEMBER_MEDIA` | Existing protected attachment storage binding |
 | `MEMBER_MEDIA_BUCKET_IDENTITY` | Existing expected bucket identity, checked by the pinned media reader |
 
-The new keys are optional transport types, with no Wrangler defaults or
-enabled environment configuration. This change provisions nothing.
+Runtime admission is default-deny. Source explicitly tracks
+`env.staging.vars.PRIVATE_PORTFOLIO_READER_ENABLED = "true"` in
+`wrangler.jsonc`; root/development and Production leave the flag absent.
+Production is always refused by the runtime, even if a flag or key is supplied.
+The Staging flag alone cannot admit any auth, D1, publication or storage work:
+Core must also have the separate capability configured and the caller must
+supply a matching value. The capability is never a plaintext source var and
+is intentionally absent from the required-secrets allowlist, so its absence
+continues to fail closed until bounded operational bootstrap.
+
+Wrangler infers the Staging-only flag as optional literal `"true"` in the base
+Env. `PrivatePortfolioEnv` omits only that generated property before declaring
+its optional string input, preserving missing/disabled configuration tests
+without changing runtime authorization.
+
+The normal governed `candidate-staging-deploy.yml` lane must validate and
+deploy the exact reviewed source. Functional G4 additionally requires an
+independently generated new `PRIVATE_PORTFOLIO_READER_SERVICE_KEY` in Core and
+the dedicated Identity Worker, with a matching binding/caller capability.
+Root coordinates that later bootstrap under current JIT/version fences; this
+source change provisions no secret and performs no deployment.
 `AFTERSCHOOL_PIN_BFF_ENABLED`, `AFTERSCHOOL_PIN_BFF_SERVICE_KEY` and
 `PARENT_PIN_PEPPER` do not admit Portfolio operations. PIN login/change,
 session, students and logout remain on `AfterschoolPinBffControlPlane`.

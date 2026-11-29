@@ -9,7 +9,9 @@ import {toErrorResponse} from "../../platform/errors/error-response";
 import {parsePrivatePortfolioRoute} from "./private-portfolio-rpc-route";
 import {createPrivatePortfolioReadComposition,isPrivatePortfolioRead} from "./private-portfolio-read-composition";
 
-export type PrivatePortfolioEnv = Env & {
+// Wrangler infers the tracked staging flag as optional literal "true". Keep
+// transport inputs able to represent missing/disabled config for deny tests.
+export type PrivatePortfolioEnv = Omit<Env,"PRIVATE_PORTFOLIO_READER_ENABLED"> & {
   PRIVATE_PORTFOLIO_READER_ENABLED?: string | undefined;
   PRIVATE_PORTFOLIO_READER_SERVICE_KEY?: string;
 };
