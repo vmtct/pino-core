@@ -4,6 +4,7 @@ import {D1AtomicWriter} from "../src/platform/persistence/atomic-writer";
 import {env} from "cloudflare:test";
 import {beforeAll,expect,it} from "vitest";
 import sql from "../ops/pap2029-person-pls-contract-candidate.sql?raw";
+import auditedTrainingSql from "../ops/pap2425-staff-training-pls-reconciliation-candidate.sql?raw";
 import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {createRequestContext} from "../src/app/request-context";
 import {createCanonicalId,parseCanonicalId} from "../src/platform/ids/canonical-id";
@@ -179,4 +180,6 @@ it("PAP-2029 Staff Training awards the Person once and reverses that exact award
  await new D1AtomicWriter(db).commit([zeroReopen,audit(zeroReopenId,"learning.staff_mission_reopen",3,"Reopen zero-point training",zeroReopenContext.requestId,zeroStaffMemberId,zeroAssignmentId),...zeroReversal]);
  expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events WHERE source_kind='STAFF_TRAINING' AND source_id=?").bind(zeroCompleteId).first()).toMatchObject({n:0});
  expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events WHERE source_kind='STAFF_TRAINING_REVERSAL' AND source_id=?").bind(zeroReopenId).first()).toMatchObject({n:0});
+ // Exact independent audit coverage on the existing migrated local D1 adapter fixture.
+ expect(await db.prepare(auditedTrainingSql.replaceAll("$environment","?1")).bind("development").first()).toMatchObject({expected_events:2,unresolved_sources:0,duplicate_events:0,missing_events:0,extra_events:0,mismatched_events:0,net_mismatches:0});
 });
