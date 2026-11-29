@@ -12,6 +12,8 @@ import { createCanonicalId, type CanonicalId } from "../../src/platform/ids/cano
 import { dispatchBoMyTimeGuest } from "../../src/transport/bo/mytime-guest-transport";
 
 const at="2026-11-29T03:00:00.000Z";
+// Hosted D1 is shared across cases in this test file.
+let sequence=0;
 const guestPermissions=["identity.mytime_guest.view","identity.mytime_guest.create","identity.mytime_guest.edit"];
 const readPermissions=["identity.parent_directory.view","student.profile.view","membership.subscription.view"];
 const unchangedTables=["persons","parent_users","person_parent_user_links","student_profiles","person_student_profile_links","person_student_profile_explicit_links","guardian_relationships","access_users","parent_pin_credentials","parent_auth_sessions","person_piner_accounts"];
@@ -35,7 +37,7 @@ async function fixture(raw:D1Database){
  };
  const manager=await actor();
  const context=(p=manager.principal):RequestContext & {actor:AccessActorContext}=>({...createRequestContext("development"),actor:{actorType:"user" as const,actorId:p.userId,subject:p.externalSubject}});
- let sequence=0;
+
  const person=async(role:"Parent"|"Student"|"None"="Parent",centerId=a,options:{gender?:string|null;mobile?:string|null;status?:string;birthPrecision?:string}={})=>{
   const id=createCanonicalId<"person">(),actorId=createCanonicalId(),mobile=options.mobile===undefined?"+849"+String(++sequence).padStart(8,"0"):options.mobile;
   const precision=options.birthPrecision??"YEAR_ONLY";
@@ -45,7 +47,7 @@ async function fixture(raw:D1Database){
    db.prepare("INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(actorId,options.status??"ACTIVE",at,at),
    db.prepare("INSERT INTO person_parent_user_links(parent_user_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)").bind(actorId,id,at),
    db.prepare("INSERT INTO parent_center_affiliations(parent_user_id,center_id,status,source,source_reference,assigned_at) VALUES(?,?,'ACTIVE','BO_STANDALONE_CREATE','pap2445',?)").bind(actorId,centerId,at),
-   db.prepare("INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,created_at) VALUES(?,?,'PHONE',?,1,?)").bind(createCanonicalId(),actorId,mobile??"+84999999999",at),
+   db.prepare("INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,created_at) VALUES(?,?,'PHONE',?,1,?)").bind(createCanonicalId(),actorId,mobile??("+849"+String(++sequence).padStart(8,"0")),at),
   ]);
   if(role==="Student")await db.batch([
    db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,?,?,?,1)").bind(actorId,options.status??"ACTIVE",at,at),

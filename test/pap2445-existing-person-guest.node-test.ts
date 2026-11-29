@@ -8,6 +8,7 @@ import { existingPersonGuestCases } from "./helpers/pap2445-existing-person-case
 
 const directory=mkdtempSync(join(tmpdir(),"pap2445-sqlite-"));
 const base=join(directory,"schema.sqlite");
+const shared=process.env.PAP2445_SHARED_SQLITE==="1";
 before(async()=>{
  const sqlite=new DatabaseSync(":memory:");
  try{
@@ -19,8 +20,8 @@ before(async()=>{
 });
 after(()=>{rmSync(directory,{recursive:true,force:true});});
 for(const [i,scenario] of existingPersonGuestCases.entries())void test(scenario.name,async()=>{
- const path=join(directory,`case-${i}.sqlite`);
- copyFileSync(base,path);
+ const path=shared?base:join(directory,`case-${i}.sqlite`);
+ if(!shared)copyFileSync(base,path);
  const sqlite=new DatabaseSync(path);
  try{
   sqlite.exec("PRAGMA foreign_keys=ON");
