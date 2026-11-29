@@ -106,3 +106,4 @@ import './production-authority/fresh-d1-preflight.node-test.mjs';
 import './production-authority/fresh-d1-cutover-contract.node-test.mjs';
 import './production-authority/fresh-d1-binding-plan.node-test.mjs';
 import './production-authority/fresh-d1-recovery-contract.node-test.mjs';
+import './production-authority/fresh-d1-q1-window.node-test.mjs';
