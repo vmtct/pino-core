@@ -5,16 +5,23 @@ import { listAfterschoolMemberStudents } from "../../modules/identity/applicatio
 import { ParentAuthService } from "../../modules/identity/application/parent-auth-service";
 import { ParentPinService } from "../../modules/identity/application/parent-pin-service";
 import { ParentStudentAccessService } from "../../modules/identity/application/parent-student-access-service";
+import { PersonIdentityService } from "../../modules/identity/application/person-identity-service";
 import { ParentUserService } from "../../modules/identity/application/parent-user-service";
 import { AFTERSCHOOL_PIN_SESSION_LIFETIME_MS } from "../../modules/identity/domain/parent-auth";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { toErrorResponse } from "../../platform/errors/error-response";
+import { PinoriaSelfItemOwnershipReadService } from "../../modules/pinoria/application/pinoria-self-item-ownership-read-service";
+import { PinoriaSelfService } from "../../modules/pinoria/application/pinoria-self-service";
+import { PinoriaWorldService } from "../../modules/pinoria/application/pinoria-world-service";
+import { resolveAvatarWorldLearner, type AvatarWorldSubject } from "../../modules/pinoria/application/world-avatar-learner-eligibility";
+import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 import { parentMemberAuth } from "../http/routes/parent-member-auth";
 
 type AfterschoolPrivateEnv = Env & {
   AFTERSCHOOL_PIN_BFF_ENABLED?: string;
   AFTERSCHOOL_PIN_BFF_SERVICE_KEY?: string;
+  AFTERSCHOOL_PINORIA_READ_ENABLED?: string;
 };
 
 const PATHS: Record<string, { path: string; method: string }> = {
@@ -77,8 +84,12 @@ export async function executeAfterschoolPrivateAuthRequest(
     }
 
     const url = new URL(request.url);
-    const target = PATHS[url.pathname];
-    if (!target || request.method !== target.method || url.search) {
+    const pinoriaMatch = /^\/private\/afterschool\/pinoria\/([0-9a-f-]+)$/.exec(url.pathname);
+    const studentId = pinoriaMatch?.[1];
+    const pinoria = studentId !== undefined && isCanonicalId(studentId)
+      && env.AFTERSCHOOL_PINORIA_READ_ENABLED === "true";
+    const target = pinoria ? { path: "/v1/member/pinoria", method: "GET" } : PATHS[url.pathname];
+    if (!target || request.method !== target.method || url.search || (pinoria && url.href.endsWith("?"))) {
       return Response.json({ error: { code: ErrorCode.NotFound, message: "Not found" } },
         { status: 404, headers: noStore });
     }
@@ -100,6 +111,55 @@ export async function executeAfterschoolPrivateAuthRequest(
       if (!Number.isFinite(issued) || !Number.isFinite(expires)
         || expires > issued + AFTERSCHOOL_PIN_SESSION_LIFETIME_MS) {
         denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
+      }
+      if (pinoria && studentId !== undefined) {
+        const id = parseCanonicalId<"student_profile">(studentId);
+        const unavailable = () => Response.json({ error: { code: ErrorCode.NotFound, message: "Not found" } },
+          { status: 404, headers: noStore });
+        const resolveScope = async (effectiveAt: string) => {
+          const student = (await listAfterschoolMemberStudents(env.DB, principal.parentUserId, effectiveAt))
+            .find((candidate) => candidate.id === id);
+          if (!student) return null;
+          const link = await new PersonIdentityService(env.DB, clock).studentLink(id);
+          const self = link ? await new PinoriaSelfService(env.DB, clock).forPerson(link.personId) : null;
+          let wardrobe: AvatarWorldSubject | null = null;
+          if (self?.status === "ACTIVE") {
+            for (const center of student.centers) {
+              try {
+                const candidate = await resolveAvatarWorldLearner(env.DB, self.id, center.id);
+                if (candidate.studentProfileId === id && candidate.personId === self.personId) {
+                  wardrobe = candidate;
+                  break;
+                }
+              } catch (cause) {
+                if (!(cause instanceof DomainError) || cause.code !== ErrorCode.AccessPermissionDenied) throw cause;
+              }
+            }
+          }
+          return { personId: link?.personId ?? null, wardrobe };
+        };
+        const scope = await resolveScope(at);
+        if (!scope) return unavailable();
+        const [instance, inventory] = await Promise.all([
+          new PinoriaWorldService(env.DB, clock).liveForStudent(id, false),
+          scope.wardrobe
+            ? new PinoriaSelfItemOwnershipReadService(env.DB, clock).owned(scope.wardrobe.selfId, scope.wardrobe.centerId)
+            : null,
+        ]);
+        const freshAt = clock().toISOString();
+        const fresh = await auth.validateParentSession(match[1]!, freshAt);
+        if (fresh.parentUserId !== principal.parentUserId || fresh.sessionId !== principal.sessionId
+          || JSON.stringify(await resolveScope(freshAt)) !== JSON.stringify(scope)) return unavailable();
+
+        // Return member display fields only. Media needs a separate authorized projection.
+        const avatar = instance?.world.status === "ACTIVE" ? {
+          displayName: instance.world.displayName,
+          scenes: instance.world.scenes.filter((scene) => scene.status === "ACTIVE" && instance.sceneAccess[scene.id])
+            .map((scene) => ({ id: scene.id, displayName: scene.displayName })),
+        } : null;
+        const wardrobe = inventory?.items.filter((item) => item.ownership.status === "ACTIVE" && item.itemStatus === "PUBLISHED")
+          .map((item) => ({ id: item.itemId, displayName: item.displayName, slot: item.slot })) ?? [];
+        return Response.json({ data: { avatar, wardrobe } }, { headers: noStore });
       }
       if (target.path === "/v1/member/students") {
         const students = await listAfterschoolMemberStudents(env.DB, principal.parentUserId, at);
