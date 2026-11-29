@@ -3,6 +3,7 @@ import personLedgerSql from "../ops/pap2029-person-pls-contract-candidate.sql?ra
 import personPitySql from "../ops/pap2029-person-wish-pity-candidate.sql?raw";
 import nativePresenceSql from "../ops/pap2029-person-wish-native-draw-admission-candidate.sql?raw";
 import nativeSettlementSql from "../ops/pap2029-person-wish-native-settlement-candidate.sql?raw";
+import nativeOutcomesSql from "../ops/pap2029-person-wish-native-outcomes-candidate.sql?raw";
 import {loadNativeWishScopeCandidate,prepareNativeWishPresenceCandidate} from "../src/modules/wish/application/person-wish-native-scope-candidate";
 import {D1AtomicWriter} from "../src/platform/persistence/atomic-writer";
 import {prepareCandidateStudentPlsSource} from "../src/modules/wish/application/person-pls-student-source-candidate";
@@ -77,7 +78,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
  const actorUserId=(await ensureFounderBootstrap(db,base,"pap2029-founder@pino.invalid")).founderUserId;
  const context={...base,actor:{actorType:"user" as const,actorId:actorUserId,subject:"synthetic-local-qa"}};
- for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+ for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
  const learner=createCanonicalId<"student_profile">();
  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Wish transaction QA',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(learner,at,at).run();
  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
@@ -298,7 +299,26 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
   await expect(batch(h)).rejects.toThrow();
   expect(await personBalance()).toMatchObject({balance:100});
  }
- await writer.commit([nativeDebit(),prepareNativeWishPresenceCandidate(db,nativeScope,nativeId),header()]);
+ // Extend the isolated header batch with canonical grant and duplicate outcomes.
+ const nativeItem=pool[0]!.itemId;
+ const oldOwner=await db.prepare("SELECT status,revision FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(nativeScope.selfId,nativeItem).first<{status:string;revision:number}>();
+ if(oldOwner?.status==="ACTIVE")throw new Error("Expected unowned or reversed synthetic item");
+ const nativeGrant=createCanonicalId<"pinoria_self_item_event">(),nextRevision=(oldOwner?.revision??0)+1;
+ const grantStatements=()=>[
+ oldOwner?db.prepare("UPDATE pinoria_self_item_ownership SET status='ACTIVE',revision=?,provenance='WISH_DRAW',last_actor_user_id=?,last_reason='Native Wish QA',revoked_at=NULL,updated_at=? WHERE self_id=? AND item_id=? AND revision=? AND status='REVOKED'").bind(nextRevision,actorUserId,at,nativeScope.selfId,nativeItem,oldOwner.revision):
+ db.prepare("INSERT INTO pinoria_self_item_ownership VALUES(?,?,'ACTIVE',1,'WISH_DRAW',?,'Native Wish QA',?,NULL,?)").bind(nativeScope.selfId,nativeItem,actorUserId,at,at),
+ db.prepare("INSERT INTO pinoria_self_item_ownership_events VALUES(?,?,?,?,'GRANT','WISH_DRAW',?,'Native Wish QA',?,?)").bind(nativeGrant,nativeScope.selfId,nativeItem,nextRevision,actorUserId,nativeId,at)];
+ const outcome=(ordinal:number,duplicate:number,grant:string|null,before:number,after:number,rarity=3)=>db.prepare("INSERT INTO candidate_person_wish_native_outcomes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(nativeId,ordinal,nativeItem,1,rarity,duplicate,grant,before,before,0,after,after,0);
+ const nativeBatch=(...outcomes:D1PreparedStatement[])=>writer.commit([nativeDebit(),prepareNativeWishPresenceCandidate(db,nativeScope,nativeId),header(),...grantStatements(),...outcomes]);
+ for(const statements of [[outcome(1,1,null,0,1)],[outcome(2,0,nativeGrant,0,1)],[outcome(1,0,nativeGrant,0,1,4)],[outcome(1,0,nativeGrant,0,1),outcome(2,1,null,0,1)]]){
+  await expect(nativeBatch(...statements)).rejects.toThrow();
+  expect(await personBalance()).toMatchObject({balance:100});
+  expect(await db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_ownership_events WHERE id=?").bind(nativeGrant).first()).toMatchObject({n:0});
+ }
+ await nativeBatch(outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2));
+ expect((await db.prepare("SELECT ordinal,duplicate,grant_event_id FROM candidate_person_wish_native_outcomes WHERE event_id=? ORDER BY ordinal").bind(nativeId).all()).results).toEqual([{ordinal:1,duplicate:0,grant_event_id:nativeGrant},{ordinal:2,duplicate:1,grant_event_id:null}]);
+ expect(await db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_ownership_events WHERE request_id=? AND action='GRANT'").bind(nativeId).first()).toMatchObject({n:1});
+ await expect(db.prepare("DELETE FROM candidate_person_wish_native_outcomes WHERE event_id=?").bind(nativeId).run()).rejects.toThrow();
  expect(await personBalance()).toMatchObject({balance:80});
  expect(await db.prepare("SELECT balance_before,balance_after,draw_count FROM candidate_person_wish_native_settlements WHERE event_id=?").bind(nativeId).first()).toMatchObject({balance_before:100,balance_after:80,draw_count:2});
  await expect(db.prepare("UPDATE candidate_person_wish_native_settlements SET family_id='other' WHERE event_id=?").bind(nativeId).run()).rejects.toThrow();
