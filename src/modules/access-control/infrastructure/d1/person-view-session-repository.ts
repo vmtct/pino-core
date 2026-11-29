@@ -40,8 +40,8 @@ export class PersonViewSessionRepository {
     if(s.state!=="PENDING_LAUNCH"||s.version!==1||s.activatedAt!==null||s.revokedAt!==null) throw new Error("Invalid issue plan");
     const t=s.target.selection,scope=s.target.readScope;
     const result=await this.db.prepare(`INSERT INTO access_person_view_sessions(id,actor_user_id,target_person_id,target_actor_id,target_actor_kind,target_access_user_id,surface,center_id,program,student_id,read_kind,read_person_id,reason,step_up_ref,launch_digest,issued_at,expires_at,state,version,transition_at,audit_id,request_id,environment)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING_LAUNCH',1,?,?,?,?)`).bind(s.sessionId,s.actorUserId,t.personId,t.actorId,t.actorKind,s.target.subjectAccessUserId,t.surface,t.surface==="BO"?t.centerId:null,t.surface==="PINER"?t.program:null,t.surface==="PINER"?t.studentId:null,scope.kind,scope.kind==="PINER_PRIVATE_PORTFOLIO"?scope.subjectPersonId:null,s.reason,s.stepUpRef,digest(launchDigest),s.issuedAt,s.expiresAt,s.issuedAt,createCanonicalId<"audit_event">(),context.requestId,context.environment).run();
-    if(!result.success||result.meta.changes!==1) throw new Error("Support issue not persisted");
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING_LAUNCH',1,?,?,?,?) RETURNING id`).bind(s.sessionId,s.actorUserId,t.personId,t.actorId,t.actorKind,s.target.subjectAccessUserId,t.surface,t.surface==="BO"?t.centerId:null,t.surface==="PINER"?t.program:null,t.surface==="PINER"?t.studentId:null,scope.kind,scope.kind==="PINER_PRIVATE_PORTFOLIO"?scope.subjectPersonId:null,s.reason,s.stepUpRef,digest(launchDigest),s.issuedAt,s.expiresAt,s.issuedAt,createCanonicalId<"audit_event">(),context.requestId,context.environment).all<{id:string}>();
+    if(!result.success||result.results.length!==1||result.results[0]?.id!==s.sessionId) throw new Error("Support issue not persisted");
   }
   async findOwned(context:RequestContext,id:Id,actorId:ActorId):Promise<PersonViewSessionSnapshot|null> {
     const row=await this.db.prepare(`SELECT ${columns} FROM access_person_view_sessions WHERE id=? AND actor_user_id=? AND environment=?`).bind(id,actorId,context.environment).first<Row>();
@@ -56,16 +56,20 @@ export class PersonViewSessionRepository {
     if(plan.audit!=="PERSON_VIEW_ACTIVATED"||expected.state!=="PENDING_LAUNCH"||next.state!=="ACTIVE"||next.activatedAt===null||expected.sessionId!==next.sessionId||next.version!==expected.version+1) throw new Error("Invalid activation plan");
     const at=next.activatedAt;
     const result=await this.db.prepare(`UPDATE access_person_view_sessions SET state='ACTIVE',version=version+1,activated_at=?,transition_at=?,session_digest=?,audit_id=?,request_id=?
-      WHERE id=? AND actor_user_id=? AND environment=? AND state='PENDING_LAUNCH' AND version=? AND launch_digest=? AND issued_at<=? AND expires_at>?`).bind(at,at,digest(sessionDigest),createCanonicalId<"audit_event">(),context.requestId,expected.sessionId,next.actorUserId,context.environment,expected.version,digest(launchDigest),at,at).run();
+      WHERE id=? AND actor_user_id=? AND environment=? AND state='PENDING_LAUNCH' AND version=? AND launch_digest=? AND issued_at<=? AND expires_at>? RETURNING id`).bind(at,at,digest(sessionDigest),createCanonicalId<"audit_event">(),context.requestId,expected.sessionId,next.actorUserId,context.environment,expected.version,digest(launchDigest),at,at).all<{id:string}>();
     if(!result.success) throw new Error("Support activation persistence failed");
-    return result.meta.changes===1;
+    if(result.results.length===0) return false;
+    if(result.results.length!==1||result.results[0]?.id!==expected.sessionId) throw new Error("Unexpected support persistence result");
+    return true;
   }
   async revoke(context:RequestContext,plan:PersonViewTransition):Promise<boolean> {
     const {expected,next}=plan;
     if(plan.audit!=="PERSON_VIEW_REVOKED"||expected.state==="REVOKED"||next.state!=="REVOKED"||next.revokedAt===null||expected.sessionId!==next.sessionId||next.version!==expected.version+1) throw new Error("Invalid revoke plan");
     const result=await this.db.prepare(`UPDATE access_person_view_sessions SET state='REVOKED',version=version+1,revoked_at=?,transition_at=?,audit_id=?,request_id=?
-      WHERE id=? AND actor_user_id=? AND environment=? AND state=? AND version=?`).bind(next.revokedAt,next.revokedAt,createCanonicalId<"audit_event">(),context.requestId,expected.sessionId,next.actorUserId,context.environment,expected.state,expected.version).run();
+      WHERE id=? AND actor_user_id=? AND environment=? AND state=? AND version=? RETURNING id`).bind(next.revokedAt,next.revokedAt,createCanonicalId<"audit_event">(),context.requestId,expected.sessionId,next.actorUserId,context.environment,expected.state,expected.version).all<{id:string}>();
     if(!result.success) throw new Error("Support revocation persistence failed");
-    return result.meta.changes===1;
+    if(result.results.length===0) return false;
+    if(result.results.length!==1||result.results[0]?.id!==expected.sessionId) throw new Error("Unexpected support persistence result");
+    return true;
   }
 }

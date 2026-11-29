@@ -26,7 +26,7 @@ void test("PAP-2448 repository CAS, exact digest, environment, replay, revoke an
   const target:PersonViewEligibleContext={selection:parsePersonViewSelection({personId,actorId:guestId,actorKind:"GUEST",surface:"PINER",program:"MYTIME",studentId:null}),readScope:{kind:"PINER_PRIVATE_PORTFOLIO",program:"MYTIME",subjectPersonId:personId,studentId:null},subjectAccessUserId:null};
   const authority={actorUserId,target};
   const s=planPersonViewIssue({sessionId:createCanonicalId<"person_view_session">(),authority,proof,reason:"Synthetic support",now})!;
-  const adapter={prepare(sql:string){return {bind(...args:(string|number|null)[]){return {run:()=>Promise.resolve({success:true,meta:{changes:Number(db.prepare(sql).run(...args).changes)}}),first:()=>Promise.resolve(db.prepare(sql).get(...args)??null)}}}}} as unknown as D1Database;
+  const adapter={prepare(sql:string){return {bind(...args:(string|number|null)[]){return {all:()=>Promise.resolve({success:true,results:db.prepare(sql).all(...args)}),first:()=>Promise.resolve(db.prepare(sql).get(...args)??null)}}}}} as unknown as D1Database;
   const repo=new PersonViewSessionRepository(adapter);
   const launch="a".repeat(64),active="b".repeat(64),wrong="c".repeat(64);
   await repo.issue(context,s,launch);
