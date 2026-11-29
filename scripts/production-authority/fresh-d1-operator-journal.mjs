@@ -96,7 +96,8 @@ export function reviewQ1FrozenTransition({context,entries,readback,plan,observat
   const hold=reason=>out('HOLD',reason);
   const journal=reviewQ1Journal(context,entries,readback,now);
   const before=journal.phase==='ARMED'&&journal.status==='REVIEW_PROMOTION_ONLY';
-  const after=journal.phase==='PROMOTED_FROZEN'&&journal.status==='REVIEW_REOPEN_ONLY';
+  const authorized=journal.phase==='REOPEN_AUTHORIZED'&&journal.status==='REVIEW_REOPEN_EXECUTION_ONLY';
+  const after=authorized||(journal.phase==='PROMOTED_FROZEN'&&journal.status==='REVIEW_REOPEN_ONLY');
   if(!before&&!after)return hold('JOURNAL_STAGE_NOT_ELIGIBLE');
   if(!obj(plan)||!obj(observation))return hold('Q1_EVIDENCE_MISSING');
   const c=context,r=readback,p=plan,o=observation;
@@ -116,7 +117,8 @@ export function reviewQ1FrozenTransition({context,entries,readback,plan,observat
   if(q1.status!==(before?'REVIEW_PROMOTION_ONLY':'REVIEW_REOPEN_ONLY'))return hold('Q1_FULL_EVIDENCE_UNPROVEN');
   const digest=q1FrozenEvidenceDigest(p,o);
   if(!valid(hash,digest)||digest!==r.currentQ1EvidenceHash)return hold('Q1_EVIDENCE_DIGEST_DRIFT');
-  return out(q1.status,'JOURNAL_AND_FULL_Q1_CONSISTENT_REVIEW_ONLY');
+  if(authorized&&(r.reopenAuthorizationHash!==entries[5].reopenAuthorizationHash||r.reopenAuthorizationReceiptHash!==entries[5].receiptHash))return hold('REOPEN_AUTHORITY_READBACK_DRIFT');
+  return out(authorized?'REVIEW_REOPEN_EXECUTION_ONLY':q1.status,'JOURNAL_AND_FULL_Q1_CONSISTENT_REVIEW_ONLY');
 }
 /** Review dispatch only: caller must authenticate original run intent and immutable marker.
  * No legacy fallback for missing mode, even when a legacy-looking receipt exists.

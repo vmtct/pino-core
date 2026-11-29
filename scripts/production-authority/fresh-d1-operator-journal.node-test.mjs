@@ -100,6 +100,18 @@ test('joint candidate deployment drift',()=>assert.equal(reviewQ1FrozenTransitio
 test('joint cannot use journal attempt as permission',()=>{const entries=postJoint.entries.slice(0,4);assert.equal(reviewQ1FrozenTransition({...postJoint,entries,readback:{...postJoint.readback,latestReceiptHash:entries[3].receiptHash}},now).reason,'JOURNAL_STAGE_NOT_ELIGIBLE')});
 test('joint evidence hash stable across object key order',()=>assert.equal(q1FrozenEvidenceDigest(Object.fromEntries(Object.entries(p).reverse()),o),q1FrozenEvidenceDigest(p,o)));
 test('joint evidence digest rejects undefined',()=>assert.equal(q1FrozenEvidenceDigest({...p,bad:undefined},o),null));
+test('authorized reopen requires fresh full frozen proof and independent exact approval readback',()=>{
+ const entry={...postJoint.entries[4],phase:'REOPEN_AUTHORIZED',sequence:6,previousReceiptHash:postJoint.entries[4].receiptHash,reopenAuthorizationHash:h('e'),acknowledgedForwardOnly:true};
+ entry.receiptHash=q1JournalReceiptDigest(entry);
+ const input={...postJoint,entries:[...postJoint.entries,entry],readback:{...postJoint.readback,latestReceiptHash:entry.receiptHash,reopenAuthorizationHash:entry.reopenAuthorizationHash,reopenAuthorizationReceiptHash:entry.receiptHash}};
+ const r=reviewQ1FrozenTransition(input,now);assert.equal(r.status,'REVIEW_REOPEN_EXECUTION_ONLY');assert.equal(r.reopenAuthorized,false);assert.equal(r.rollbackAuthorized,false);assert.equal(r.downstreamPass,false);
+ for(const [label,patch] of [['missing separate authority',{reopenAuthorizationHash:undefined}],['initial authority reused',{reopenAuthorizationHash:input.context.authorizationHash}],['wrong authorization receipt',{reopenAuthorizationReceiptHash:h('9')}],['unknown effects',{externalEffects:undefined}],['fence lost',{fenceActive:false}],['stale evidence digest',{currentQ1EvidenceHash:h('f')}]]){
+ const v=reviewQ1FrozenTransition({...input,readback:{...input.readback,...patch}},now);assert.equal(v.status,'HOLD',label);assert.equal(v.reopenAuthorized,false,label)}
+ const observation={...postO,externalEffects:postO.externalEffects.map((e,i)=>i===0?{...e,acceptedEffects:1}:e)};
+ assert.equal(reviewQ1FrozenTransition({...input,observation,readback:{...input.readback,currentQ1EvidenceHash:q1FrozenEvidenceDigest(post,observation)}},now).status,'HOLD');
+ assert.equal(reviewQ1FrozenTransition(input,'2026-11-29T03:15:00.000Z').status,'HOLD');
+ assert.equal(reviewQ1JournalRecovery({frozen:input,recovery:{}},now).status,'HOLD');
+});
 test('journaled recovery binds the exact armed attempt and independently read evidence',()=>{
  const run={id:postJoint.context.runId,attempt:postJoint.context.runAttempt,authorizationHash:postJoint.context.authorizationHash,prePromotionEvidenceHash:postJoint.entries[2].fenceEvidenceHash,postPromotionFenceEvidenceHash:postJoint.entries[4].frozenReadbackHash};
  const c=postJoint.context;
