@@ -16,6 +16,15 @@ code_modules: workforce, access-control, BO administration
 
 # Workforce Staff Onboarding
 
+## Founder-approved two-stage Staff registration — PAP-2004 / PAP-2423
+
+The [two-stage decision](https://vmtct97.atlassian.net/browse/PAP-2004?focusedCommentId=53528) and [BO dossier Detail decision](https://vmtct97.atlassian.net/browse/PAP-2004?focusedCommentId=59659) define the target for the native BO/HO Staff module under PAP-220. The 15 November Center routing amendment continues to govern intake and Center binding. Its coupled Manager provisioning and masked-only Detail describe the prior workflow pending cutover.
+
+1. BO reviews the dossier in its authorized selected Center. Keep the queue minimized. A separately authorized exact-request Detail may show submitted non-credential fields, including full CCCD and both private images, bank account, holder and branch, submission Center and consent. Authorize each image read against the request, actor and Center. Audit access and avoid public links, storage keys or credential disclosure. BO records an approve/reject decision against the expected request version. Approval produces a durable reviewed receipt for HO and leaves Person, Staff, User and role assignments untouched.
+2. HO Founder consumes the exact reviewed receipt and request version and explicitly chooses an eligible role and scope. Finalization creates the new Person with Staff identity, Staff record, User and assignment atomically and idempotently. Duplicate identities require explicit reconciliation. Employment activation remains a separate lifecycle decision.
+
+The M1 synthetic workflow is review evidence. Runtime cutover requires the Core, Team, migration and authorization contracts and authenticated positive and negative checks. See [M2 evidence and cutover sequence](https://vmtct97.atlassian.net/browse/PAP-2004?focusedCommentId=59762).
+
 ## Founder-approved Center routing amendment — 2026-11-15 (PAP-2004 / PAP-2015)
 
 Decision authority: [PAP-2004 — Manager Staff Registration Approval, Founder approval #30601](https://vmtct97.atlassian.net/browse/PAP-2004?focusedCommentId=30601), under PAP-220 Staff. This is an amendment to existing WFM-ONB, not a new capability or revival of the retired Center-specific link. Supersedes earlier unscoped Manager review authorization only; password amendment and privacy, audit, identity and atomicity invariants remain binding.

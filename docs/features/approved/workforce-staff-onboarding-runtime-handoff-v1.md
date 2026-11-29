@@ -14,6 +14,16 @@ surfaces: pino-core, pino-team-os
 
 # Workforce Staff Onboarding Runtime Handoff v1
 
+## Two-stage Staff registration delivery — PAP-2004 / PAP-2423
+
+Implement the target in the parent spec's two-stage section. The 15 November routing handoff below still governs the intake and selected-Center boundary. Its coupled provisioning instructions apply to the prior workflow pending cutover.
+
+- Core attests the exact request, current actor, Center and version. Define the protected non-credential dossier Detail and audited front/back document read independently of queue projection. Reuse encrypted storage and existing Center policy where compatible.
+- Add a BO review decision and durable receipt with version and idempotency protection. A first-stage approval performs no identity/account/role provisioning. The HO Founder finalization command consumes the exact receipt, rechecks eligibility for the explicit role/scope and commits the new graph once. Stale, rejected, conflicting and foreign-Center inputs fail closed.
+- Verify authorization and privacy, BO approval without provisioning, HO atomic finalization and exact replay before wiring the native BO/HO screens to runtime. Keep isolated review available until authenticated Staging G3/G4 covers the replacement. Retire the review fixture at M4 and present the actual Staging workflow for separate Founder Gate 2.
+
+Scoped technical evidence is in [PAP-2004 M2 reconciliation](https://vmtct97.atlassian.net/browse/PAP-2004?focusedCommentId=59762).
+
 ## Center routing scope amendment — 2026-11-15 (PAP-2015 / PAP-2004)
 
 The parent spec's Founder-approved 15 November Center routing amendment (#30601) controls the new selected-Center path. Existing WFM-ONB foundation and registered feature identity are unchanged. Separate source authority from runtime evidence; no new feature code and no elevation of readiness.
