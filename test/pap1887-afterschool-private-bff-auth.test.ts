@@ -9,6 +9,7 @@ import { StudentProfileService } from "../src/modules/identity/application/stude
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { route } from "../src/transport/http/router";
 import { executeAfterschoolPrivateAuthRequest } from "../src/transport/member/afterschool-private-auth-transport";
+import { executePrivatePortfolioRequest } from "../src/transport/member/private-portfolio-transport";
 
 const PEPPER = "pap1887-s2-test-only-pin-pepper-material-32bytes";
 const KEY = "pap1887-s2-local-only-private-service-binding-secret";
@@ -210,5 +211,39 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
         identifierType: "PHONE", identifierValue: "+84912345678", pin: "123456",
       }), authorizedEnv(), createRequestContext("development"),
     )).rejects.toMatchObject({ httpStatus: 404 });
+  });
+});
+
+describe("PAP-2432 independent Portfolio admission with authentic PIN sessions",()=>{
+  const portfolioKey="pap2432-local-only-independent-portfolio-reader-key";
+  const paths=["/private/afterschool/portfolio/list?program=MYTIME&limit=10","/private/afterschool/portfolio/detail?program=MYTIME&postId=019b0000-0000-7000-8000-000000000001","/private/afterschool/portfolio/media?program=MYTIME&postId=019b0000-0000-7000-8000-000000000001&attachmentId=019b0000-0000-7000-8000-000000000002&editorialVersion=2","/private/afterschool/portfolio/subjects"];
+  it("rejects restricted, expired and revoked sessions and never mounts public fetch",async()=>{
+    const f=await fixture();
+    const temporary=await data<{token:string}>(await call(f,request("/private/afterschool/pin/login","POST",{identifierType:"PHONE",identifierValue:f.phone,pin:f.issued.temporaryPin})));
+    const readerEnv={...authorizedEnv(),PRIVATE_PORTFOLIO_READER_ENABLED:"true",PRIVATE_PORTFOLIO_READER_SERVICE_KEY:portfolioKey};
+    const read=(path:string,token:string)=>executePrivatePortfolioRequest(readerEnv,request(path,"GET",undefined,token),portfolioKey,f.clock);
+    for(const path of paths)expect((await read(path,temporary.token)).status).toBe(401);
+    const session=await data<{token:string}>(await call(f,request("/private/afterschool/pin/change","POST",{newPin:"486293"},temporary.token)));
+    expect((await read(paths[0]!,session.token)).status).toBe(200);
+    expect((await read(paths[3]!,session.token)).status).toBe(200);
+    let privateWork=0;
+    const forbidden=()=>{privateWork++;throw new Error("Disabled Portfolio performed private work");};
+    const bucket=env.MEMBER_MEDIA;
+    if(!bucket)throw new Error("Test media binding missing");
+    const closedEnv={...authorizedEnv(),DB:new Proxy(db,{get:forbidden}),MEMBER_MEDIA:new Proxy(bucket,{get:forbidden})};
+    for(const path of paths){
+      expect((await executePrivatePortfolioRequest(closedEnv,request(path,"GET",undefined,session.token),KEY,f.clock)).status).toBe(503);
+      expect((await executePrivatePortfolioRequest(readerEnv,request(path,"GET",undefined,session.token),KEY,f.clock)).status).toBe(401);
+      expect((await call(f,request(path,"GET",undefined,session.token))).status).toBe(404);
+      await expect(route(request(path,"GET",undefined,session.token),authorizedEnv(),createRequestContext("development"))).rejects.toMatchObject({httpStatus:404});
+    }
+    expect(privateWork).toBe(0);
+    f.setNow("2026-09-25T00:00:00.000Z");
+    for(const path of paths)expect((await read(path,session.token)).status).toBe(401);
+    f.setNow(AT);
+    const logout=request("/private/afterschool/session/logout","POST",undefined,session.token);
+    logout.headers.set("Idempotency-Key",createCanonicalId());
+    expect(await data(await call(f,logout))).toEqual({revoked:true});
+    for(const path of paths)expect((await read(path,session.token)).status).toBe(401);
   });
 });
