@@ -27,3 +27,7 @@ Recovery must distinguish pre-traffic failure from post-traffic failure with new
 ## Remaining blocking evidence
 
 Independent provider readback; real eligible-login graph and supported continuity proof (including Parent login methods); OTP and negative ACL; fresh-D1 trusted migration authority and canonical operator integration; cross-runtime compatibility and immutable manifest; exact recovery exercise. No prior blocked credential operation may be retried or routed through an alternate executor. Use supported owner-controlled operations, reporting only non-secret receipts. No synthetic fixture result is real account continuity.
+
+## Fresh D1 recovery classification
+
+The offline recovery classifier composes the existing immutable deployment-ownership fence with exact old/candidate D1 binding identity and write-free evidence bound to source and deployment. It returns review-only, observed baseline, or HOLD; it never grants rollback authority. Unknown, incomplete or changed writer coverage, accepted writes, or loss of quiescence requires a HOLD and a separately approved recovery/forward-repair assessment. The existing release workflow and watchdog remain unchanged. A real independent evidence producer and enforced write fence must be implemented and exercised before any Fresh D1 traffic promotion. Fixture tests are not provider or recovery proof.
