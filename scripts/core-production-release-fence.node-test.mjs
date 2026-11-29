@@ -101,3 +101,7 @@ function smokeEnv(status,body){return{TEAM:{async fetch(request){const url=new U
 async function runSmokePrepare(env){return verifierWorker.fetch(new Request('http://127.0.0.1/prepare',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(smokeInput)}),env);}
 test('release smoke prepare accepts only exact verified Founder BO context',async()=>{const response=await runSmokePrepare(smokeEnv(200,{data:{userId:'founder-user',staffMemberId:null,email:smokeInput.founderEmail,surface:'BO',entitled:true}}));assert.equal(response.status,200);const body=await response.json();assert.equal(body.data.boContextVerified,true);assert.equal(body.data.founderUserId,'founder-user');});
 for(const [name,status,body] of [['malformed HTTP 200',200,{data:{entitled:true}}],['HTTP 202',202,{data:{userId:'founder-user',email:smokeInput.founderEmail,surface:'BO',entitled:true}}],['HTTP 204',204,null]])test('release smoke prepare rejects '+name+' BO context',async()=>{const response=await runSmokePrepare(smokeEnv(status,body));assert.equal(response.status,500);});
+
+import './production-authority/fresh-d1-preflight.node-test.mjs';
+import './production-authority/fresh-d1-cutover-contract.node-test.mjs';
+import './production-authority/fresh-d1-binding-plan.node-test.mjs';
