@@ -4,6 +4,9 @@ import personPitySql from "../ops/pap2029-person-wish-pity-candidate.sql?raw";
 import nativePresenceSql from "../ops/pap2029-person-wish-native-draw-admission-candidate.sql?raw";
 import nativeSettlementSql from "../ops/pap2029-person-wish-native-settlement-candidate.sql?raw";
 import nativeOutcomesSql from "../ops/pap2029-person-wish-native-outcomes-candidate.sql?raw";
+import nativeCommitSql from "../ops/pap2029-person-wish-native-commit-candidate.sql?raw";
+import {AuditRepository} from "../src/platform/audit/audit-repository";
+import {createAuditEvent} from "../src/platform/audit/audit-factory";
 import {loadNativeWishScopeCandidate,prepareNativeWishPresenceCandidate} from "../src/modules/wish/application/person-wish-native-scope-candidate";
 import {D1AtomicWriter} from "../src/platform/persistence/atomic-writer";
 import {prepareCandidateStudentPlsSource} from "../src/modules/wish/application/person-pls-student-source-candidate";
@@ -78,7 +81,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
  const actorUserId=(await ensureFounderBootstrap(db,base,"pap2029-founder@pino.invalid")).founderUserId;
  const context={...base,actor:{actorType:"user" as const,actorId:actorUserId,subject:"synthetic-local-qa"}};
- for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+ for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql,nativeCommitSql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
  const learner=createCanonicalId<"student_profile">();
  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Wish transaction QA',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(learner,at,at).run();
  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
@@ -315,7 +318,30 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
   expect(await personBalance()).toMatchObject({balance:100});
   expect(await db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_ownership_events WHERE id=?").bind(nativeGrant).first()).toMatchObject({n:0});
  }
- await nativeBatch(outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2));
+ // One Person/Center/family pity head, including historical draw + reverse.
+ const nativePity=(revision=3,after=2)=>db.prepare("INSERT INTO candidate_person_wish_pity_transitions VALUES(?,?,?,?,?,'DRAW',0,0,0,?,?,0)").bind(personId,centerId,"default",revision,nativeId,after,after);
+ const selfCas=()=>db.prepare("UPDATE pinoria_selfs SET version=version+1,updated_at=? WHERE id=? AND version=? AND status='ACTIVE'").bind(at,nativeScope.selfId,nativeScope.selfVersion);
+ const nativeAudit=createAuditEvent(context,"PINORIA_PLS_WISH_DRAW","person_pls_event",nativeId,{personId,centerId,selfId:nativeScope.selfId,policyRevisionId:policy.revisionId,bannerRevisionId:banner.revisionId,count:2,debit:20,sourceType:nativeScope.sourceType,sourceId:nativeScope.sourceId},undefined,at);
+ const audit=()=>new AuditRepository(db).prepareAppend(nativeAudit);
+ const commit=()=>db.prepare("INSERT INTO candidate_person_wish_native_commits VALUES(?,?,?,?)").bind(nativeId,nativeAudit.id,nativeAudit.requestId,nativeAudit.environment);
+ for(const tail of [
+ [outcome(1,0,nativeGrant,0,1),selfCas(),nativePity(),audit(),commit()],
+ [outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2),selfCas(),nativePity(2),audit(),commit()],
+ [outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2),selfCas(),nativePity(3,1),audit(),commit()],
+ [outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2),nativePity(),audit(),commit()],
+ [outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2),selfCas(),audit(),commit()],
+ [outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2),selfCas(),nativePity(),commit()]
+ ]){
+  await expect(nativeBatch(...tail)).rejects.toThrow();
+  expect(await personBalance()).toMatchObject({balance:100});
+  expect(await db.prepare("SELECT version FROM pinoria_selfs WHERE id=?").bind(nativeScope.selfId).first()).toMatchObject({version:nativeScope.selfVersion});
+  expect(await db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_ownership_events WHERE id=?").bind(nativeGrant).first()).toMatchObject({n:0});
+ }
+ await nativeBatch(outcome(1,0,nativeGrant,0,1),outcome(2,1,null,1,2),selfCas(),nativePity(),audit(),commit());
+ expect(await db.prepare("SELECT event_id,audit_id FROM candidate_person_wish_native_commits WHERE event_id=?").bind(nativeId).first()).toMatchObject({event_id:nativeId,audit_id:nativeAudit.id});
+ expect(await db.prepare("SELECT revision,after4,after5 FROM candidate_person_wish_pity_transitions WHERE person_id=? AND center_id=? AND family_id='default' ORDER BY revision DESC LIMIT 1").bind(personId,centerId).first()).toMatchObject({revision:3,after4:2,after5:2});
+ await expect(commit().run()).rejects.toThrow();
+ await expect(db.prepare("DELETE FROM candidate_person_wish_native_commits WHERE event_id=?").bind(nativeId).run()).rejects.toThrow();
  expect((await db.prepare("SELECT ordinal,duplicate,grant_event_id FROM candidate_person_wish_native_outcomes WHERE event_id=? ORDER BY ordinal").bind(nativeId).all()).results).toEqual([{ordinal:1,duplicate:0,grant_event_id:nativeGrant},{ordinal:2,duplicate:1,grant_event_id:null}]);
  expect(await db.prepare("SELECT COUNT(*) n FROM pinoria_self_item_ownership_events WHERE request_id=? AND action='GRANT'").bind(nativeId).first()).toMatchObject({n:1});
  await expect(db.prepare("DELETE FROM candidate_person_wish_native_outcomes WHERE event_id=?").bind(nativeId).run()).rejects.toThrow();
