@@ -1,0 +1,114 @@
+name: PAP-2431 Reception Ready Staging Exact-Three Scope Reconciliation
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_sha:
+        description: Exact current Core main source SHA
+        required: true
+        type: string
+      mode:
+        description: Read-only plan or authorized exact-three scope reconciliation
+        required: true
+        type: choice
+        options:
+          - DRY_RUN
+          - APPLY
+        default: DRY_RUN
+      admission:
+        description: Exact scoped PAP-2431 admission
+        required: true
+        type: string
+      resource_jit:
+        description: Fresh PAP-2431 resource JIT JSON for this mode and SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pino-core-staging-d1-mutation
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: pino-core-staging-worker-mutation
+      cancel-in-progress: false
+    env:
+      CORE_SHA: ${{ inputs.core_sha }}
+      PAP2431_MODE: ${{ inputs.mode }}
+      PAP2431_ADMISSION: ${{ inputs.admission }}
+      PAP2431_RESOURCE_JIT: ${{ inputs.resource_jit }}
+      PINO_TARGET_ENV: staging
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PAP2431_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+    steps:
+      - name: Require exact manual main and scoped admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_TRIGGERING_ACTOR" = "vmtct"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REPOSITORY" = "vmtct/pino-core"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_SHA" = "$CORE_SHA"
+          [[ "$CORE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$PAP2431_ADMISSION" = "RECONCILE_PAP2431_STAGING_EXACT_THREE_RECEPTION_READY_CENTER_ONLY"
+          [[ "$PAP2431_MODE" == "DRY_RUN" || "$PAP2431_MODE" == "APPLY" ]]
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify exact source and offline tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci --no-audit --no-fund
+          npm run types
+          npm run typecheck
+          node --import tsx --test ops/pap2431-reception-ready-staging-scope.node-test.mjs
+      - name: Read-only exact-three scope plan
+        if: inputs.mode == 'DRY_RUN'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_PROVIDER_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          node --import tsx ops/pap2431-reception-ready-staging-scope.ts | tee "$RUNNER_TEMP/pap2431-receipt.json"
+      - name: Authorized exact-three Staging scope reconciliation
+        if: inputs.mode == 'APPLY'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_PROVIDER_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          node --import tsx ops/pap2431-reception-ready-staging-scope.ts | tee "$RUNNER_TEMP/pap2431-receipt.json"
+      - name: Publish scoped receipt
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pap2431-receipt.json"
+          cat "$RUNNER_TEMP/pap2431-receipt.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop for readback on any unknown result
+        if: failure()
+        shell: bash
+        run: |
+          echo 'PAP-2431 STOP: independently verify exact three metadata definitions, audit and unchanged grant state before any retry.' >> "$GITHUB_STEP_SUMMARY"
