@@ -1,5 +1,6 @@
 // PAP-1017 / PLT-RELEASE. Offline journal consistency review only.
 // Inputs must be independently authenticated elsewhere. Never executes a transition.
+import {createHash} from 'node:crypto';
 const sha=/^[0-9a-f]{40}$/;
 const hash=/^[0-9a-f]{64}$/;
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -8,7 +9,15 @@ const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
 const time=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x?Date.parse(x):NaN;
 const phases=['PREPARED','FROZEN','ARMED','PROMOTION_ATTEMPTED','PROMOTED_FROZEN','REOPEN_AUTHORIZED','REOPEN_ATTEMPTED','REOPENED','POST_REOPEN_VERIFIED'];
 const status=['REVIEW_FREEZE_ONLY','REVIEW_ARM_ONLY','REVIEW_PROMOTION_ONLY','HOLD','REVIEW_REOPEN_ONLY','REVIEW_REOPEN_EXECUTION_ONLY','HOLD','REVIEW_POST_REOPEN_ONLY','REVIEW_TERMINAL_RECEIPT_ONLY'];
-const fields=['sourceSha','manifestHash','windowId','oldDb','candidateDb','oldVersion','oldDeployment','candidateVersion','authorizationHash','runId','runAttempt'];
+const fields=['sourceSha','manifestHash','windowId','oldDb','candidateDb','oldVersion','oldDeployment','candidateVersion','authorizationHash','runId','runAttempt','windowStart','windowEnd'];
+const receiptFields=new Set([...fields,'phase','sequence','at','previousReceiptHash','receiptHash','fenceEvidenceHash','zeroWrites','candidateDeployment','previousDeployment','frozenReadbackHash','reopenAuthorizationHash','acknowledgedForwardOnly','reopenReadbackHash','smokeEvidenceHash','authenticatedSmoke','negativeAcl','integrity']);
+/** Canonical flat receipt content digest; not a signature or proof of origin. */
+export function q1JournalReceiptDigest(entry){
+  if(!obj(entry)||Object.getPrototypeOf(entry)!==Object.prototype)return null;
+  const keys=Object.keys(entry).filter(k=>k!=='receiptHash').sort();
+  if(keys.some(k=>!receiptFields.has(k)||!(entry[k]===null||typeof entry[k]==='string'||typeof entry[k]==='boolean'||Number.isSafeInteger(entry[k]))))return null;
+  return createHash('sha256').update('PINO-Q1-JOURNAL-V1\n'+JSON.stringify(keys.map(k=>[k,entry[k]])),'utf8').digest('hex');
+}
 export function reviewQ1Journal(context, entries, readback, now){
   const result=(state,reason,phase=null)=>({status:state,reason,phase,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false,downstreamPass:false});
   const hold=(reason,phase)=>result('HOLD',reason,phase);
@@ -26,9 +35,9 @@ export function reviewQ1Journal(context, entries, readback, now){
   for(let i=0;i<entries.length;i++){
     const e=entries[i];
     if(!obj(e)||e.sequence!==i+1||e.phase!==phases[i]||!fields.every(k=>e[k]===c[k])||
-      !valid(hash,e.receiptHash)||seen.has(e.receiptHash)||e.previousReceiptHash!==(previous?.receiptHash??null)||
+      !valid(hash,e.receiptHash)||q1JournalReceiptDigest(e)!==e.receiptHash||seen.has(e.receiptHash)||e.previousReceiptHash!==(previous?.receiptHash??null)||
       !(time(e.at)<=observed)||previous&&!(time(previous.at)<=time(e.at)))return hold('JOURNAL_CHAIN_INVALID');
-    // Receipt hashes are expected to come from a trusted immutable ledger, not computed by this review.
+    // Content integrity is necessary but origin and latest head must still be independently authenticated.
     seen.add(e.receiptHash);
     if(i>=1&&i<=7&&!(time(c.windowStart)<=time(e.at)&&time(e.at)<time(c.windowEnd)))return hold('WINDOW_DRIFT',e.phase);
     if(i===1&&(!valid(hash,e.fenceEvidenceHash)||e.zeroWrites!==true))return hold('FREEZE_PROOF_MISSING',e.phase);
@@ -39,7 +48,7 @@ export function reviewQ1Journal(context, entries, readback, now){
       deployment=e.candidateDeployment;
     }
     if(i>=4&&e.candidateDeployment!==deployment)return hold('CANDIDATE_DEPLOYMENT_DRIFT',e.phase);
-    if(i===5&&(!valid(hash,e.reopenAuthorizationHash)||e.frozenReadbackHash!==entries[4].frozenReadbackHash||
+    if(i===5&&(!valid(hash,e.reopenAuthorizationHash)||e.reopenAuthorizationHash===c.authorizationHash||e.frozenReadbackHash!==entries[4].frozenReadbackHash||
       e.acknowledgedForwardOnly!==true))return hold('REOPEN_AUTHORITY_UNPROVEN',e.phase);
     if(i===6&&e.reopenAuthorizationHash!==entries[5].reopenAuthorizationHash)return hold('REOPEN_ATTEMPT_DRIFT',e.phase);
     if(i===7&&(!valid(hash,e.reopenReadbackHash)||e.reopenAuthorizationHash!==entries[5].reopenAuthorizationHash))return hold('REOPEN_READBACK_MISSING',e.phase);
