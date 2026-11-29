@@ -201,3 +201,45 @@ export function reviewQ1Terminal({context,entries,readback,terminal}={},now){
    return hold('TERMINAL_EVIDENCE_DIGEST_DRIFT');
  return result('REVIEW_TERMINAL_CONSISTENCY_ONLY','TERMINAL_EVIDENCE_MATCHED_NO_AUTHORITY');
 }
+/** B1 aggregate-only consistency review. Independently authenticated inventory and proof
+ * producers remain required. No eligibility inference, credentials, or account operations.
+ * Each scope counts distinct principals locally; never sum overlapping scopes globally.
+ */
+export function reviewB1Aggregate({expected,observed}={},now){
+ const hold=reason=>({status:'HOLD',reason,releaseAuthorized:false});
+ const scopes=['FOUNDER','STAFF_MANAGER','PINER'];
+ const count=x=>Number.isSafeInteger(x)&&x>=0;
+ if(!obj(expected)||!obj(observed)||!Array.isArray(expected.scopes)||!Array.isArray(observed.scopes)||
+    !valid(hash,expected.inventoryHash)||observed.inventoryHash!==expected.inventoryHash||
+    expected.scopes.length!==scopes.length||observed.scopes.length!==scopes.length||
+    new Set(expected.scopes.map(s=>s?.scope)).size!==scopes.length||
+    new Set(observed.scopes.map(s=>s?.scope)).size!==scopes.length)return hold('B1_INVENTORY_UNPROVEN');
+ const n=time(now), start=time(expected.notBefore);
+ if(!Number.isFinite(n)||!(start<=n))return hold('B1_TIME_INVALID');
+ for(const scope of scopes){
+   const p=expected.scopes.find(s=>s?.scope===scope),o=observed.scopes.find(s=>s?.scope===scope);
+   if(!obj(p)||!obj(o)||!valid(sha,p.sourceSha)||!valid(uuid,p.deploymentId)||
+      !valid(hash,p.principalSetDigest)||!valid(hash,p.entitlementDigest)||
+      !['sourceSha','deploymentId','principalSetDigest','entitlementDigest'].every(k=>o[k]===p[k])||
+      !valid(hash,o.proofHash)||!(start<=time(o.observedAt)&&time(o.observedAt)<=n))
+     return hold('B1_SCOPE_EVIDENCE_DRIFT:'+scope);
+   if(!count(p.total)||!count(o.total)||o.total!==p.total||!count(o.verified)||o.verified!==o.total||
+      o.unresolved!==0||o.ambiguous!==0||o.missing!==0||o.duplicate!==0||
+      o.entitlementMismatch!==0||o.newVerificationRequired!==0||
+      (scope==='FOUNDER'&&o.total<1))return hold('B1_COVERAGE_UNPROVEN:'+scope);
+   if(!Array.isArray(p.methods)||!Array.isArray(o.methods)||
+      p.methods.some(m=>typeof m!=='string'||!m||m.length>64)||
+      new Set(p.methods).size!==p.methods.length||o.methods.length!==p.methods.length||
+      new Set(o.methods.map(m=>m?.method)).size!==p.methods.length)return hold('B1_METHOD_INVENTORY_DRIFT:'+scope);
+   let total=0;
+   for(const method of p.methods){
+     const m=o.methods.find(v=>v?.method===method);
+     if(!obj(m)||!count(m.count)||!count(m.verified)||m.count!==m.verified||
+        m.unsupported!==0||!valid(hash,m.proofHash))return hold('B1_METHOD_UNPROVEN:'+scope);
+     total+=m.count;
+     if(!count(total))return hold('B1_COUNT_OVERFLOW:'+scope);
+   }
+   if(total!==o.total)return hold('B1_METHOD_COUNT_DRIFT:'+scope);
+ }
+ return {status:'REVIEW_B1_AGGREGATE_ONLY',reason:'B1_COUNTS_CONSISTENT_NO_AUTHORITY',releaseAuthorized:false};
+}

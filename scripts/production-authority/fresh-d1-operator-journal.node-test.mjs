@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal} from './fresh-d1-operator-journal.mjs';
+import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal,reviewB1Aggregate} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
 const c={sourceSha:'a'.repeat(40),manifestHash:h('a'),authorizationHash:h('b'),windowId:u(1),oldDb:u(2),candidateDb:u(3),oldVersion:u(4),oldDeployment:u(5),candidateVersion:u(6),runId:123,runAttempt:1,windowStart:t('10'),windowEnd:t('30')};
@@ -160,4 +160,14 @@ test('terminal review requires complete post-reopen proof and never grants downs
  assert.equal(reviewQ1Terminal({...input,entries:entries.slice(0,8),readback:{...readback,latestReceiptHash:entries[7].receiptHash}},t('18')).status,'HOLD');
  assert.equal(reviewQ1Terminal({...input,readback:{...readback,unresolvedRecoveryCount:1}},t('18')).status,'HOLD');
  assert.equal(reviewQ1Terminal(input,t('20')).status,'HOLD');
+});
+test('B1 aggregates require exact verified distinct principals and supported primary-method coverage',()=>{
+ const scopes=['FOUNDER','STAFF_MANAGER','PINER'];
+ const expected={inventoryHash:h('a'),notBefore:t('10'),scopes:scopes.map((scope,i)=>({scope,sourceSha:'a'.repeat(40),deploymentId:u(i+1),principalSetDigest:h('b'),entitlementDigest:h('c'),total:i+1,methods:[i===2?'PIN':'PASSWORD']}))};
+ const observed={inventoryHash:expected.inventoryHash,scopes:expected.scopes.map(p=>({...p,proofHash:h('d'),observedAt:t('18'),verified:p.total,unresolved:0,ambiguous:0,missing:0,duplicate:0,entitlementMismatch:0,newVerificationRequired:0,methods:p.methods.map(method=>({method,count:p.total,verified:p.total,unsupported:0,proofHash:h('e')}))}))};
+ const input={expected,observed};
+ assert.deepEqual(reviewB1Aggregate(input,t('18')),{status:'REVIEW_B1_AGGREGATE_ONLY',reason:'B1_COUNTS_CONSISTENT_NO_AUTHORITY',releaseAuthorized:false});
+ for(const [label,patch] of [['missing total',{total:undefined}],['dropped principal',{total:2,verified:2}],['unverified',{verified:2}],['ambiguous',{ambiguous:1}],['duplicate',{duplicate:1}],['unresolved',{unresolved:1}],['missing',{missing:1}],['expanded entitlement',{entitlementMismatch:1}],['new verification',{newVerificationRequired:1}],['wrong source',{sourceSha:'b'.repeat(40)}],['wrong deployment',{deploymentId:u(9)}],['wrong principal set',{principalSetDigest:h('9')}],['stale',{observedAt:t('09')}],['wrong method',{methods:[{...observed.scopes[2].methods[0],method:'OTP'}]}],['unsupported method',{methods:[{...observed.scopes[2].methods[0],unsupported:1}]}],['double-count',{methods:[{...observed.scopes[2].methods[0],count:4,verified:4}]}]]){const r=reviewB1Aggregate({...input,observed:{...observed,scopes:observed.scopes.map((o,i)=>i===2?{...o,...patch}:o)}},t('18'));assert.equal(r.status,'HOLD',label);assert.equal(r.releaseAuthorized,false,label);}
+ assert.equal(reviewB1Aggregate({...input,observed:{...observed,scopes:observed.scopes.slice(0,2)}},t('18')).status,'HOLD');
+ assert.equal(reviewB1Aggregate({...input,observed:{...observed,inventoryHash:h('9')}},t('18')).status,'HOLD');
 });
