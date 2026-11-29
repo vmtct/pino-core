@@ -8,7 +8,8 @@ import { AccessService } from "../src/modules/access-control/application/access-
 import { ensureFounderLocalPasswordBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
-import { PersonViewEligibilityService } from "../src/modules/access-control/application/person-view-eligibility";
+import { AccessRepository } from "../src/modules/access-control/infrastructure/d1/access-repository";
+import { PersonViewEligibilityService, PersonViewBoundAuthority } from "../src/modules/access-control/application/person-view-eligibility";
 import { PersonViewBoundSessionIssuer } from "../src/modules/access-control/application/person-view-bound-session-issuer";
 import { PersonViewOriginSessionProof } from "../src/modules/access-control/application/person-view-origin-session-proof";
 import candidate from "../ops/pap2455-person-view-origin-binding-candidate.sql?raw";
@@ -20,13 +21,14 @@ import { canonicalStudentFixtureStatements } from "./helpers/canonical-person-ac
 
 describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
   it("commits exact origin binding with support audit and rolls back an invalid origin",async()=>{
-    const db=env.DB,context=createRequestContext("development"),at="2026-11-29T05:30:00.000Z";
+    const db=env.DB,context=createRequestContext("development");
     const statements=candidate.replace(/^\s*--[^\n]*$/gm,"").split(/(?=^CREATE )/m).map(x=>x.trim()).filter(x=>x.startsWith("CREATE "));
     expect(statements).toHaveLength(5);
     await db.batch(statements.map(sql=>db.prepare(sql)));
     const email="pap2454-bound-d1-fixture@pino.invalid",password="Synthetic-Fixture-Only-2026!",pepper="pap2447-synthetic-test-pepper-000000000000000000000";
     const boot=await ensureFounderLocalPasswordBootstrap(db,context,email,password,pepper);
     await ensurePermissionRegistry(db,context);
+    const at=new Date().toISOString();
     const auth=new StaffPasswordService(db,pepper,()=>new Date(at));
     const login=await auth.login(context,{loginIdentifier:email,password});
     const centerId=createCanonicalId<"center">(),studentId=createCanonicalId<"student_profile">();
@@ -75,6 +77,14 @@ describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
     expect(await repo.findBound(context,issued.sessionId,"PINER","launch","b".repeat(64),at)).toBeNull();
     expect(await repo.findBound(context,issued.sessionId,"PINER","launch",launchDigest,issued.expiresAt)).toBeNull();
     const actor=await auth.resolve(login.token),target=await eligibility.requireEligible(actor,selection);
+    const grantReader=new AccessRepository(db);
+    const bound=new PersonViewBoundAuthority(grantReader,createPersonViewTeamAuthority(db),createPersonViewPinerAuthority(db),()=>new Date(at));
+    expect(await bound.requireCurrent(pending!)).toEqual(target);
+    const deniedGrant=new PersonViewBoundAuthority({getUserState:id=>grantReader.getUserState(id),listEffectiveGrants:()=>Promise.resolve([])},createPersonViewTeamAuthority(db),createPersonViewPinerAuthority(db),()=>new Date(at));
+    await expect(deniedGrant.requireCurrent(pending!)).rejects.toThrow();
+    await db.prepare("UPDATE person_piner_accounts SET status='SUSPENDED',version=version+1,updated_at=? WHERE person_id=?").bind(at,student.personId).run();
+    await expect(bound.requireCurrent(pending!)).rejects.toThrow();
+    await db.prepare("UPDATE person_piner_accounts SET status='ACTIVE',version=version+1,updated_at=? WHERE person_id=?").bind(at,student.personId).run();
     const plan=planPersonViewActivation(pending!,{actorUserId:actor.userId,target},at)!;
     expect(await repo.activateBound(context,plan,"b".repeat(64),activeDigest)).toBe(false);
     expect(await repo.activateBound(context,plan,launchDigest,activeDigest)).toBe(true);
