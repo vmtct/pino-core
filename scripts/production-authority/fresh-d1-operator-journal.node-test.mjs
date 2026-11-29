@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog} from './fresh-d1-operator-journal.mjs';
+import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
 const c={sourceSha:'a'.repeat(40),manifestHash:h('a'),authorizationHash:h('b'),windowId:u(1),oldDb:u(2),candidateDb:u(3),oldVersion:u(4),oldDeployment:u(5),candidateVersion:u(6),runId:123,runAttempt:1,windowStart:t('10'),windowEnd:t('30')};
@@ -131,3 +131,20 @@ test('watchdog mode isolation and fresh frozen review',()=>{
  assert.equal(reviewQ1Watchdog(after,'2026-11-29T03:16:00.000Z').status,'HOLD');
 });
 }
+test('current schema review rejects stale epochs and carried support sessions',()=>{
+ const current={sha:'a'.repeat(40),digest:h('a'),migrationTree:'b'.repeat(40),schemaEpoch:156,authEpoch:112,names:['0213_acquisition_website_interest.sql','0214_person_view_support_sessions.sql']};
+ const source={...current};
+ const expected={...current,candidateDbId:u(2),liveDbId:u(3)};
+ const counts=Object.fromEntries(['access_users','access_staff_password_credentials','parent_users','persons','workforce_staff_members','centers','access_roles','access_role_assignments','student_profiles','subscriptions','running_classes','access_person_view_sessions'].map(k=>[k,0]));
+ const observed={...expected,ledger:current.names,foreignKeyViolations:0,counts,carriedSupportSessionCount:0};
+ const input={source,expected,observed,current};
+ assert.deepEqual(reviewQ1BlankSchema(input),{status:'REVIEW_SCHEMA_ONLY',reason:'SCHEMA_EVIDENCE_CONSISTENT',releaseAuthorized:false});
+ for(const [label,patch] of [
+  ['stale epoch',{schemaEpoch:155}],['stale auth',{authEpoch:111}],['stale tree',{migrationTree:'c'.repeat(40)}],
+  ['missing migration',{ledger:[current.names[0]]}],['missing support count',{counts:{...counts,access_person_view_sessions:undefined}}],
+  ['support rows',{counts:{...counts,access_person_view_sessions:1}}],['missing carry evidence',{carriedSupportSessionCount:undefined}],
+  ['carried support',{carriedSupportSessionCount:1}],['existing user',{counts:{...counts,access_users:1}}],
+  ['wrong candidate',{candidateDbId:u(3)}],['FK violations',{foreignKeyViolations:1}]
+ ]){const r=reviewQ1BlankSchema({...input,observed:{...observed,...patch}});assert.equal(r.status,'HOLD',label);assert.equal(r.releaseAuthorized,false);}
+ assert.equal(reviewQ1BlankSchema({...input,source:{...source,names:[current.names[0]]}}).status,'HOLD');
+});

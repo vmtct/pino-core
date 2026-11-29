@@ -1,3 +1,4 @@
+import {verifyFreshSchema} from './fresh-d1-preflight.mjs';
 import {checkQ1Window} from './fresh-d1-q1-window.mjs';
 // PAP-1017 / PLT-RELEASE. Offline journal consistency review only.
 // Inputs must be independently authenticated elsewhere. Never executes a transition.
@@ -145,4 +146,27 @@ export function reviewQ1Watchdog({intent,marker,readback,terminalReceipt,frozen}
  if(r.status==='REVIEW_PROMOTION_ONLY')return result('REVIEW_BASELINE_ONLY','FROZEN_PRE_PROMOTION_REVIEW');
  if(r.status==='REVIEW_REOPEN_ONLY')return result('REVIEW_FROZEN_RECOVERY_EVIDENCE_ONLY','FROZEN_POST_PROMOTION_REVIEW');
  return hold('FRESH_RECOVERY_REQUIRES_RECONCILIATION');
+}
+/** Review-only schema evidence extension for a current exact source manifest.
+ * Expected inventory is independently generated from the current canonical source.
+ * No data access, migration or release authority.
+ */
+export function reviewQ1BlankSchema({source,expected,observed,current}={}){
+ const hold=reason=>({status:'HOLD',reason,releaseAuthorized:false});
+ if(!obj(source)||!obj(expected)||!obj(observed)||!obj(current))return hold('SCHEMA_INPUT_MISSING');
+ if(!valid(sha,current.sha)||!valid(sha,current.migrationTree)||!valid(hash,current.digest)||
+    !Number.isSafeInteger(current.schemaEpoch)||current.schemaEpoch<1||
+    !Number.isSafeInteger(current.authEpoch)||current.authEpoch<1)return hold('CURRENT_SOURCE_INVALID');
+ const keys=['sha','migrationTree','digest','schemaEpoch','authEpoch'];
+ if(!keys.every(k=>source[k]===current[k]&&expected[k]===current[k]&&observed[k]===current[k]))
+   return hold('SCHEMA_SOURCE_OR_EPOCH_DRIFT');
+ if(!Array.isArray(current.names)||!Array.isArray(source.names)||
+    JSON.stringify(source.names)!==JSON.stringify(current.names))return hold('SCHEMA_INVENTORY_DRIFT');
+ const base=verifyFreshSchema(source,expected,observed);
+ if(base.status!=='PASS_SCHEMA_ONLY')return hold('BASE_SCHEMA_UNPROVEN');
+ // MIG-0214 creates temporary support-session persistence, not retained login identity.
+ if(current.names.includes('0214_person_view_support_sessions.sql')&&
+   (observed.counts?.access_person_view_sessions!==0||observed.carriedSupportSessionCount!==0))
+    return hold('SUPPORT_SESSION_NOT_BLANK_OR_UNPROVEN');
+ return {status:'REVIEW_SCHEMA_ONLY',reason:'SCHEMA_EVIDENCE_CONSISTENT',releaseAuthorized:false};
 }
