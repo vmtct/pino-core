@@ -1859,3 +1859,22 @@ test("PAP-2427 exact website metadata only after 0212; rejects drift, rename, mi
  assert.throws(()=>run(sources,websiteMetadataLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0214_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...websiteMetadataLedger,websiteMetadataName]),/requires explicit migration admission/);
 });
+
+const personViewName="0214_person_view_support_sessions.sql";
+const personViewSql=readFileSync(new URL("../migrations/"+personViewName,import.meta.url),"utf8");
+const personViewBefore={...websiteMetadataBefore,[websiteMetadataName]:websiteMetadataSql};
+const personViewLedger=Object.keys(personViewBefore);
+test("PAP-2456 exact Person VIEW structural migration only after real 0213; deny SQL and predecessor drift",()=>{
+ const sources={...personViewBefore,[personViewName]:personViewSql};
+ const exact=/requires exact PAP-2456 0214 Person VIEW persistence admission/;
+ assert.equal(createHash("sha256").update(personViewSql).digest("hex"),"5ebd7daa41549b9bc8d741f64ab8f9537387d9934c61ed782e7698a68d9bc673");
+ assert.deepEqual(run(sources,personViewLedger).pending,[personViewName]);
+ assert.equal(run(sources,[...personViewLedger,personViewName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[personViewName]:personViewSql+"\n-- drift"},personViewLedger),exact);
+ assert.throws(()=>run({...sources,[personViewName]:"CREATE TABLE unrelated (id TEXT);"},personViewLedger),exact);
+ assert.throws(()=>run({...sources,[websiteMetadataName]:websiteMetadataSql+"\n-- drift"},personViewLedger),exact);
+ assert.throws(()=>run({...personViewBefore,"0214_renamed.sql":personViewSql},personViewLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,personViewLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,personViewLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0215_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...personViewLedger,personViewName]),/requires explicit migration admission/);
+});
