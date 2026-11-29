@@ -5,6 +5,9 @@ import nativePresenceSql from "../ops/pap2029-person-wish-native-draw-admission-
 import nativeSettlementSql from "../ops/pap2029-person-wish-native-settlement-candidate.sql?raw";
 import nativeOutcomesSql from "../ops/pap2029-person-wish-native-outcomes-candidate.sql?raw";
 import nativeCommitSql from "../ops/pap2029-person-wish-native-commit-candidate.sql?raw";
+import nativeReplaySql from "../ops/pap2029-person-wish-native-replay-candidate.sql?raw";
+import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
+import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
 import {AuditRepository} from "../src/platform/audit/audit-repository";
 import {createAuditEvent} from "../src/platform/audit/audit-factory";
 import {loadNativeWishScopeCandidate,prepareNativeWishPresenceCandidate} from "../src/modules/wish/application/person-wish-native-scope-candidate";
@@ -81,7 +84,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
  const actorUserId=(await ensureFounderBootstrap(db,base,"pap2029-founder@pino.invalid")).founderUserId;
  const context={...base,actor:{actorType:"user" as const,actorId:actorUserId,subject:"synthetic-local-qa"}};
- for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql,nativeCommitSql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+ for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql,nativeCommitSql,nativeReplaySql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
  const learner=createCanonicalId<"student_profile">();
  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Wish transaction QA',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(learner,at,at).run();
  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
@@ -348,6 +351,20 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await personBalance()).toMatchObject({balance:80});
  expect(await db.prepare("SELECT balance_before,balance_after,draw_count FROM candidate_person_wish_native_settlements WHERE event_id=?").bind(nativeId).first()).toMatchObject({balance_before:100,balance_after:80,draw_count:2});
  await expect(db.prepare("UPDATE candidate_person_wish_native_settlements SET family_id='other' WHERE event_id=?").bind(nativeId).run()).rejects.toThrow();
+ // Actual internal repository over migrated D1, using canonical loader and planner.
+ const nativeKey={personId,centerId,sourceType:"STUDENT_VISIT" as const,sourceId:arrived.visit.id,policyRevisionId:policy.revisionId,bannerRevisionId:banner.revisionId,expectedCost:10,count:1,requestKeyHash:"a".repeat(64)};
+ const nativeLoader=new NativeWishSnapshotCandidate(db,authority,clock);
+ let entropyCalls=0;
+ const nativeRepo=new NativeWishDrawRepositoryCandidate(db,clock,()=>({next:()=>{entropyCalls++;return 0.9}}));
+ const actualNative=await nativeRepo.draw(context,nativeKey,()=>nativeLoader.load(nativeKey));
+ expect(actualNative).toMatchObject({balanceBefore:80,balanceAfter:70,count:1,replayed:false});
+ const calls=entropyCalls;
+ expect(await nativeRepo.draw(context,nativeKey,()=>{throw Error("replay must not load")})).toMatchObject({...actualNative,replayed:true});
+ expect(entropyCalls).toBe(calls);
+ await expect(nativeRepo.draw(context,{...nativeKey,count:2},()=>nativeLoader.load(nativeKey))).rejects.toThrow("WISH_REPLAY_CONFLICT");
+ await expect(nativeRepo.draw(otherContext,nativeKey,()=>nativeLoader.load(nativeKey))).rejects.toThrow("WISH_REPLAY_CONFLICT");
+ expect(await personBalance()).toMatchObject({balance:70});
+ expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_wish_native_requests WHERE request_key_hash=?").bind(nativeKey.requestKeyHash).first()).toMatchObject({n:1});
  const editAt="2026-11-17T01:01:00.000Z",retireAt="2026-11-17T01:02:00.000Z";
  // Repository fixture only: HO admission denial for this non-Founder was already asserted above.
  const editRepo=new PlsWishBannerConfigurationRepository(db,authority,()=>new Date(editAt));
@@ -363,9 +380,10 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(writer.commit([
  db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)").bind(rejectedId,personId,centerId,actorUserId,"WISH_DRAW",rejectedId,-10,null,retireAt),
  prepareNativeWishPresenceCandidate(db,retiredScope,rejectedId),
- db.prepare("INSERT INTO candidate_person_wish_native_settlements VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(rejectedId,retiredScope.selfId,retiredScope.selfVersion,policy.revisionId,banner.revisionId,"default",10,1,80,70,retireAt)
+ db.prepare("INSERT INTO candidate_person_wish_native_settlements VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(rejectedId,retiredScope.selfId,retiredScope.selfVersion,policy.revisionId,banner.revisionId,"default",10,1,70,60,retireAt)
  ])).rejects.toThrow();
- expect(await personBalance()).toMatchObject({balance:80});
+ expect(await personBalance()).toMatchObject({balance:70});
+ await expect(nativeRepo.draw(context,{...nativeKey,requestKeyHash:"b".repeat(64)},()=>nativeLoader.load(nativeKey))).rejects.toThrow("WISH_STALE_CONFIG");
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,status:"NO_ACTIVE_CONFIGURATION",banners:[]});
  expect(await read.detail(centerId,draw.eventId)).toMatchObject({status:"INVALIDATED",outcomes:event?.outcomes});
  expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).toMatchObject({status:200,body:{data:{itemId:firstReward?.item_id,revision:firstReward?.item_revision,sha256:rewardHash}}});
