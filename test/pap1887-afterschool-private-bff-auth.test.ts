@@ -209,7 +209,11 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     const worldService = new PinoriaWorldService(db, f.clock);
     const world = await worldService.createWorld(actor, actorId, { key: "pap2459-qa-world", displayName: "QA World", worldType: "CORE" });
     const worldAsset = "pinoria/world/uploads/" + checksum + ".png";
-    await env.MEDIA.put(worldAsset, "mock", { httpMetadata: { contentType: "image/png" },
+    const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0, 0);
+    const itemMetadata = { httpMetadata: { contentType: "image/png" },
+      customMetadata: { source: "PNR-ITEM/V1", contentSha256: checksum } };
+    await env.MEDIA.put(itemAsset, png, itemMetadata);
+    await env.MEDIA.put(worldAsset, png, { httpMetadata: { contentType: "image/png" },
       customMetadata: { source: "PNR-WORLD/V1", contentSha256: checksum } });
     const scene = await worldService.createScene(actor, world.id, { expectedWorldVersion: world.version, key: "visible",
       displayName: "Visible Scene", canvasWidth: 900, canvasHeight: 1600, baseAssetKey: worldAsset });
@@ -223,6 +227,32 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
       avatar: { displayName: "QA World", scenes: [{ id: scene.id, displayName: "Visible Scene" }] },
       wardrobe: [{ id: itemId, displayName: "QA Hair", slot: "HAIR" }],
     });
+    const scenePath = pinoriaPath + "/scene/" + scene.id;
+    const itemPath = pinoriaPath + "/item/" + itemId;
+    for (const path of [scenePath, itemPath]) {
+      const image = await pinoriaRead(path);
+      expect(image.status).toBe(200);
+      expect(image.headers.get("content-type")).toBe("image/png");
+      expect(image.headers.get("cache-control")).toBe("no-store");
+      expect(new Uint8Array(await image.arrayBuffer())).toEqual(png);
+    }
+    await env.MEDIA.put(itemAsset, png, { ...itemMetadata,
+      customMetadata: { ...itemMetadata.customMetadata, contentSha256: "b".repeat(64) } });
+    expect((await pinoriaRead(itemPath)).status).toBe(404);
+    await env.MEDIA.put(itemAsset, png, itemMetadata);
+    expect((await pinoriaRead(pinoriaPath + "/item/" + scene.id)).status).toBe(404);
+    expect((await pinoriaRead(scenePath + "?key=other")).status).toBe(404);
+    const deniedImage = await pinoriaRead(itemPath, "GET", temporary.token);
+    expect(deniedImage.status).toBe(401);
+    expect(deniedImage.headers.get("cache-control")).toBe("no-store");
+    await db.prepare("UPDATE pinoria_items SET status='UNPUBLISHED',published_at=NULL,unpublished_at=? WHERE id=?")
+      .bind(AT, itemId).run();
+    expect((await pinoriaRead(itemPath)).status).toBe(404);
+    await db.prepare("UPDATE pinoria_items SET status='PUBLISHED',published_at=?,unpublished_at=NULL WHERE id=?")
+      .bind(AT, itemId).run();
+    expect((await pinoriaRead(itemPath)).status).toBe(200);
+    await worldService.setSceneAccess(actor, actorId, instance.id, scene.id, false);
+    expect((await pinoriaRead(scenePath)).status).toBe(404);
     await db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").bind(student.id).run();
     expect(await data(await read(session.token))).toEqual([{
       id: personStudentId,
@@ -238,6 +268,7 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
 
       .bind(revokedAt, guardianId, personStudentGuardianId).run();
     expect((await pinoriaRead(pinoriaPath)).status).toBe(404);
+    expect((await pinoriaRead(itemPath)).status).toBe(404);
     expect(await data(await read(session.token))).toEqual([{
       id: personStudentId,
       displayName: personStudent.displayName,
