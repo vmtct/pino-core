@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asPublicAnonymousRequestContext, createRequestContext, type RequestContext } from "../src/app/request-context";
-import { StaffRegistrationService } from "../src/app/staff-registration-service";
+import { StaffRegistrationService, type StaffRegistrationSubmissionInput } from "../src/app/staff-registration-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
@@ -11,6 +11,7 @@ import { PinoriaSelfService } from "../src/modules/pinoria/application/pinoria-s
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import staffRegistrationReviewSchema from "../ops/pap2444-staff-registration-review-candidate.sql?raw";
 
 const db = env.DB;
 const TEST_STAFF_PASSWORD_PEPPER = "test-staff-password-pepper-that-is-at-least-thirty-two-characters";
@@ -19,8 +20,19 @@ let access: AccessService;
 let founder: AccessPrincipal;
 let roleId: Awaited<ReturnType<AccessService["createRole"]>>;
 const selectedCenterId=createCanonicalId<"center">();
+const historicalRequestId=createCanonicalId<"workforce_staff_registration_request">();
 
 beforeAll(async () => {
+  const historicalAt=new Date().toISOString();
+  await db.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,pending_email_key,submitted_at) VALUES(?,'PENDING','Historical Registration','historical-registration@pino.invalid','historical-registration@pino.invalid',?)")
+    .bind(historicalRequestId,historicalAt).run();
+  const candidateStatements = staffRegistrationReviewSchema
+    .replace(/^\s*--.*$/gm, "")
+    .split(/;(?=\s*(?:ALTER TABLE|CREATE (?:TABLE|INDEX|TRIGGER))\b)/i)
+    .map((statement) => statement.trim())
+    .filter(Boolean)
+    .map((statement) => statement.endsWith(";") ? statement : statement + ";");
+  for (const statement of candidateStatements) await db.prepare(statement).run();
   const bootstrap = await ensureFounderBootstrap(db, actorContext(), "registration-founder@pino.invalid");
   access = new AccessService(db);
   founder = await access.validatePrincipal({ userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail });
@@ -35,12 +47,28 @@ beforeAll(async () => {
 });
 
 describe("WFM-ONB staff self-registration", () => {
+  it("requires affirmative consent and leaves historical consent unknown", async () => {
+    const historical = await db.prepare("SELECT consent_recorded_at,consent_version FROM workforce_staff_registration_requests WHERE id=?")
+      .bind(historicalRequestId).first<{consent_recorded_at:string|null;consent_version:string|null}>();
+    expect(historical).toEqual({consent_recorded_at:null,consent_version:null});
+    const service = registration();
+    const email = uniqueEmail("consent");
+    const input = { displayLabel:"Consent Applicant", email, password:"Pino-Staff-2026!", mobile:null, dateOfBirth:null,
+      currentAddress:null, governmentIdNumber:null, bankName:null, bankAccountNumber:null, bankAccountHolder:null,
+      bankBranch:null, governmentIdFront:null, governmentIdBack:null };
+    await expect(service.submitPublic(publicContext(), input)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+    await expect(service.submitPublic(publicContext(), {...input,consentAccepted:true})).resolves.toEqual({status:"PENDING"});
+    const recorded = await db.prepare("SELECT consent_recorded_at,consent_version FROM workforce_staff_registration_requests WHERE email_normalized=?")
+      .bind(email).first<{consent_recorded_at:string|null;consent_version:string|null}>();
+    expect(recorded?.consent_version).toBe("staff-registration-v1");
+    expect(Number.isNaN(Date.parse(recorded?.consent_recorded_at ?? ""))).toBe(false);
+  });
   it("fails closed when the BO intake toggle is OFF and can be reopened", async () => {
     const service = registration();
     await service.setIntakeEnabled(actorContext(), founder, false);
     try {
       await expect(service.intakeState()).resolves.toMatchObject({ enabled: false });
-      await expect(service.submitPublic(publicContext(), submission("Closed Staff", uniqueEmail("closed"))))
+      await expect(submitGlobalFixture(service, submission("Closed Staff", uniqueEmail("closed"))))
         .rejects.toMatchObject({ code: "WORKFORCE_STAFF_REGISTRATION_CLOSED" });
     } finally {
       await service.setIntakeEnabled(actorContext(), founder, true);
@@ -50,7 +78,7 @@ describe("WFM-ONB staff self-registration", () => {
   it("accepts a minimal Staff registration without PII, payroll data, documents, or R2 and preserves approval gate", async () => {
     const service = new StaffRegistrationService(db, TEST_STAFF_PASSWORD_PEPPER);
     const email = uniqueEmail("minimal");
-    await expect(service.submitPublic(publicContext(), {
+    await expect(submitGlobalFixture(service, {
       selectedCenterId, displayLabel: "Minimal Staff", email, password: "Pino-Staff-2026!",
       mobile: null, dateOfBirth: null, currentAddress: null,
       governmentIdNumber: null, bankName: null, bankAccountNumber: null,
@@ -69,7 +97,7 @@ describe("WFM-ONB staff self-registration", () => {
   });
   it("rejects incomplete document pairs without requiring either image for minimal registration", async () => {
     const input=submission("One Document",uniqueEmail("one-doc"));
-    await expect(registration().submitPublic(publicContext(),{...input,governmentIdBack:null}))
+    await expect(submitGlobalFixture(registration(),{...input,governmentIdBack:null}))
       .rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
   });
 
@@ -77,9 +105,9 @@ describe("WFM-ONB staff self-registration", () => {
     const service = registration();
     const email = uniqueEmail("public");
     const before = await graphCounts();
-    await expect(service.submitPublic(publicContext(), submission("New Staff", email, "0900000000")))
+    await expect(submitGlobalFixture(service, submission("New Staff", email, "0900000000")))
       .resolves.toEqual({ status: "PENDING" });
-    await expect(service.submitPublic(publicContext(), submission("Different Label", email.toUpperCase())))
+    await expect(submitGlobalFixture(service, submission("Different Label", email.toUpperCase())))
       .resolves.toEqual({ status: "PENDING" });
 
     const after = await graphCounts();
@@ -115,7 +143,7 @@ describe("WFM-ONB staff self-registration", () => {
     const service = new StaffRegistrationService(db, TEST_STAFF_PASSWORD_PEPPER, TEST_REGISTRATION_PII_KEY, failingBucket);
     const email = uniqueEmail("partial-r2");
     const before = await graphCounts();
-    await expect(service.submitPublic(publicContext(), submission("Partial Upload", email))).rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE" });
+    await expect(submitGlobalFixture(service, submission("Partial Upload", email))).rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE" });
     expect(firstObjectKey).not.toBe("");
     expect(await env.STAFF_DOCUMENTS.head(firstObjectKey)).toBeNull();
     expect(await graphCounts()).toEqual(before);
@@ -124,7 +152,7 @@ describe("WFM-ONB staff self-registration", () => {
   it("approves a pending request into Staff + local password Access without Cloudflare identity", async () => {
     const service = registration();
     const email = uniqueEmail("approve");
-    await service.submitPublic(publicContext(), submission("Approved Staff", email));
+    await submitGlobalFixture(service, submission("Approved Staff", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();    const idempotencyKey = key();
     const approved = await service.approve(actorContext(), founder, request.id, {
@@ -173,7 +201,7 @@ describe("WFM-ONB staff self-registration", () => {
     const studentPerson = await new PersonIdentityService(db).ensureForStudent(actorContext(), student.id);
     const studentSelf = await new PinoriaSelfService(db).ensureForPerson(actorContext(), studentPerson.id);
     const email = uniqueEmail("staff-learner");
-    await service.submitPublic(publicContext(), submission("Staff Learner", email));
+    await submitGlobalFixture(service, submission("Staff Learner", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const approved = await service.approve(actorContext(), founder, request.id, {
       idempotencyKey: key(),
@@ -198,7 +226,7 @@ describe("WFM-ONB staff self-registration", () => {
       db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at),
       db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), userId, `cf-${suffix()}`, email, at, at),
     ]);
-    await service.submitPublic(publicContext(), submission("Existing Access Staff", email, "0909876543"));
+    await submitGlobalFixture(service, submission("Existing Access Staff", email, "0909876543"));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();
     const approved = await service.approve(actorContext(), founder, request.id, {
@@ -227,7 +255,7 @@ describe("WFM-ONB staff self-registration", () => {
       db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at),
       db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), userId, `cf-${suffix()}`, email, at, at),
     ]);
-    await service.submitPublic(publicContext(), submission("External Only", email));
+    await submitGlobalFixture(service, submission("External Only", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();
     await expect(service.approve(actorContext(), founder, request.id, {
@@ -260,7 +288,7 @@ describe("WFM-ONB staff self-registration", () => {
       db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, otherStaff, at, at),
       db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), userId, `cf-${suffix()}`, email, at, at),
     ]);
-    await service.submitPublic(publicContext(), submission("Conflict Existing Access", email));
+    await submitGlobalFixture(service, submission("Conflict Existing Access", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();
     await expect(service.approve(actorContext(), founder, request.id, {
@@ -287,7 +315,7 @@ describe("WFM-ONB staff self-registration", () => {
       db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(otherUser, selectedStaff, at, at),
       db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), registrationUser, `cf-${suffix()}`, email, at, at),
     ]);
-    await service.submitPublic(publicContext(), submission("Conflict Existing Staff", email));
+    await submitGlobalFixture(service, submission("Conflict Existing Staff", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();
     await expect(service.approve(actorContext(), founder, request.id, {
@@ -304,7 +332,7 @@ describe("WFM-ONB staff self-registration", () => {
   it("rejects a request without creating canonical Staff or Access state", async () => {
     const service = registration();
     const email = uniqueEmail("reject");
-    await service.submitPublic(publicContext(), submission("Rejected Staff", email));
+    await submitGlobalFixture(service, submission("Rejected Staff", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();
     await expect(service.reject(actorContext(), founder, request.id, { idempotencyKey: key(), reason: "Không còn nhu cầu cấp quyền" }))
@@ -319,7 +347,7 @@ describe("WFM-ONB staff self-registration", () => {
   it("fails closed when a reviewed request is reused with a fresh review command", async () => {
     const service = registration();
     const email = uniqueEmail("stale");
-    await service.submitPublic(publicContext(), submission("Stale Review", email));
+    await submitGlobalFixture(service, submission("Stale Review", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     await service.reject(actorContext(), founder, request.id, { idempotencyKey: key(), reason: "Duplicate candidate" });
     const before = await graphCounts();
@@ -342,6 +370,11 @@ function submission(displayLabel: string, email: string, mobile = "0900000000") 
   };
 }
 function registration() { return new StaffRegistrationService(db, TEST_STAFF_PASSWORD_PEPPER, TEST_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS); }
+async function submitGlobalFixture(service: StaffRegistrationService, input: StaffRegistrationSubmissionInput) {
+  const globalInput = { ...input };
+  delete globalInput.selectedCenterId;
+  return service.submitPublic(publicContext(), { ...globalInput, consentAccepted: true });
+}
 function publicContext() { return asPublicAnonymousRequestContext(createRequestContext("development")); }
 function actorContext(): RequestContext {
   return {

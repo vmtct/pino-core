@@ -33,8 +33,8 @@ export async function dispatchStaffOnboardingTransport(
     authorize: access.authorize.bind(access),
     authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
   });
-  const registration = new StaffRegistrationService(env.DB, env.STAFF_PASSWORD_PEPPER, undefined, env.STAFF_DOCUMENTS);
   const piiEnv = env as Env & { STAFF_REGISTRATION_PII_KEY?: string };
+  const registration = new StaffRegistrationService(env.DB, env.STAFF_PASSWORD_PEPPER, piiEnv.STAFF_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
   const privateData = new StaffPrivateDataService(env.DB, access, piiEnv.STAFF_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
   if (path === "workforce/staff-registration-settings") {
     if (method === "GET") return { status: 200, body: { data: await registration.getIntakeSettings(principal) } };
@@ -53,8 +53,7 @@ export async function dispatchStaffOnboardingTransport(
     if (request.resource !== undefined) {
       if (Object.keys(request.resource).some(key => key !== "centerId") || !request.resource.centerId || request.body !== undefined)
         invalid("Explicit Staff registration Center resource is required");
-      const policy = new StaffRegistrationCenterPolicy(env.DB, access);
-      return { status: 200, body: { data: await policy.list(principal, request.resource.centerId) } };
+      return { status: 200, body: { data: await registration.listCenterReviewQueue(principal, request.resource.centerId) } };
     }
     return { status: 200, body: { data: await registration.listPending(principal) } };
   }
@@ -63,6 +62,23 @@ export async function dispatchStaffOnboardingTransport(
     const body = request.body === undefined ? {} : object(request.body);
     const limit = body.limit === undefined ? 20 : Number(body.limit);
     return { status: 200, body: { data: await registration.retryUploadCleanup(principal, limit) } };
+  }
+  const registrationDocumentMatch = path.match(/^workforce\/staff-registration-requests\/([0-9a-f-]{36})\/private\/documents\/([0-9a-f-]{36})$/);
+  if (registrationDocumentMatch) {
+    if (method !== "GET" || request.body !== undefined || !request.resource?.centerId
+      || Object.keys(request.resource).some(key => key !== "centerId")) invalid("Explicit Center is required for private registration documents");
+    const data = await registration.getCenterDocument(context, principal, request.resource.centerId,
+      parseCanonicalId<"workforce_staff_registration_request">(registrationDocumentMatch[1]!),
+      parseCanonicalId<"workforce_staff_registration_document">(registrationDocumentMatch[2]!));
+    return { status:200, body:{ data } };
+  }
+  const registrationDetailMatch = path.match(/^workforce\/staff-registration-requests\/([0-9a-f-]{36})$/);
+  if (registrationDetailMatch) {
+    if (method !== "GET" || request.body !== undefined || !request.resource?.centerId
+      || Object.keys(request.resource).some(key => key !== "centerId")) invalid("Explicit Center is required for the registration dossier");
+    const data = await registration.getCenterDossier(context, principal, request.resource.centerId,
+      parseCanonicalId<"workforce_staff_registration_request">(registrationDetailMatch[1]!));
+    return { status:200, body:{ data } };
   }
   const registrationReviewMatch = path.match(/^workforce\/staff-registration-requests\/([0-9a-f-]{36})\/(approve|reject)$/);
   if (registrationReviewMatch) {
@@ -81,11 +97,21 @@ export async function dispatchStaffOnboardingTransport(
     if (!scoped && body.expectedVersion !== undefined) invalid("Expected version requires explicit Center scope");
     if (registrationReviewMatch[2] === "approve") {
       if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
+      if (scoped) {
+        if (Object.keys(body).some(key => key !== "expectedVersion")) invalid("Center approval accepts only expectedVersion");
+        return { status:200, body:{ data:await registration.reviewCenter(context,principal,requestId,
+          {centerId:scoped.centerId,expectedVersion:scoped.expectedVersion,decision:"APPROVE",idempotencyKey}) } };
+      }
       return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, ...(scoped ? {centerReview:scoped} : {}), assignments: assignments(body.assignments), pinoriaIdentity: registrationPinoriaIdentity(body.pinoriaIdentity), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) }) } };
     }
     const reason = string(body.reason).trim();
     if (!reason) invalid("A rejection reason is required");
-    return { status: 200, body: { data: await registration.reject(context, principal, requestId, { idempotencyKey, reason, ...(scoped ? {centerReview:scoped} : {}) }) } };
+    if (scoped) {
+      if (Object.keys(body).some(key => key !== "expectedVersion" && key !== "reason")) invalid("Center rejection accepts only expectedVersion and reason");
+      return { status:200, body:{ data:await registration.reviewCenter(context,principal,requestId,
+        {centerId:scoped.centerId,expectedVersion:scoped.expectedVersion,decision:"REJECT",reason,idempotencyKey}) } };
+    }
+    return { status: 200, body: { data: await registration.reject(context, principal, requestId, { idempotencyKey, reason }) } };
   }
   if (path === "access/users" || path === "workforce/staff-records") {
     if (method !== "GET") invalid("Staff onboarding support reads require GET");

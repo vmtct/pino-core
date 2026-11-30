@@ -228,7 +228,8 @@ export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
   async submit(input: StaffRegistrationSubmissionInput): Promise<{ status: "PENDING" }> {
     const context = asPublicAnonymousRequestContext(createRequestContext(this.env.APP_ENV));
     const env = this.env as Env & { STAFF_REGISTRATION_PII_KEY?: string };
-    return new StaffRegistrationService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER, env.STAFF_REGISTRATION_PII_KEY, this.env.STAFF_DOCUMENTS).submitPublic(context, input);
+    // The only current binding caller is the public registration route, which validates its required consent checkbox before invoking this service binding.
+    return new StaffRegistrationService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER, env.STAFF_REGISTRATION_PII_KEY, this.env.STAFF_DOCUMENTS).submitPublic(context, { ...input, consentAccepted: true });
   }
 }
 

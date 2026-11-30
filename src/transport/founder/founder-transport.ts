@@ -6,6 +6,7 @@ import {dispatchFounderWorkshop} from "../ho/mytime-workshop-transport";
 import {dispatchFounderSpecialtyV2} from "../ho/specialty-v2-founder-transport";
 import {dispatchFounderBill} from "../ho/billing-transport";
 import {dispatchFounderStaffCenterRegistrationLink} from "../ho/staff-center-registration-link-transport";
+import {dispatchFounderStaffRegistrationFinalization} from "../ho/staff-registration-finalization-transport";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
 import { FounderWishReleasePhaseService, type WishReleaseRole } from "../../modules/wish/application/founder-wish-release-phase-service";
@@ -36,6 +37,8 @@ export interface FounderResponse { status:number;body:unknown;requestId:string }
 export async function executeFounderRequest(env:Env,request:FounderRequest,actor:FounderActorContext):Promise<FounderResponse>{
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
+    const staffFinalization=await dispatchFounderStaffRegistrationFinalization(env,request,actor,context);
+    if(staffFinalization)return {...staffFinalization,requestId:context.requestId};
     const attributes=await dispatchFounderAttributeDefinitions(env,request,actor,context);
     if(attributes)return attributes;
     const specialtyV2=await dispatchFounderSpecialtyV2(env,request,actor,context);
