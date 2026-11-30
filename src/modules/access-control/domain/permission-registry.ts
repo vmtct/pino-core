@@ -75,6 +75,8 @@ export const PERMISSION_REGISTRY = [
   permission("payroll.settlement.manage", "payroll", "Finalize individual staff payroll", "Create immutable reviewed per-Staff settlement and lock related payroll inputs.", "mutation", "BO", CENTER_SCOPES),
   permission("payroll.settlement.mark_paid", "payroll", "Record payment acknowledgement", "Append an audited Paid receipt for a finalized Staff settlement without initiating a bank transfer.", "mutation", "BO", CENTER_SCOPES),
   permission("staff.timekeeping.view", "staff", "View staff timekeeping", "View canonical staff TimekeepingSession attendance within authorized Center scope.", "read", "BO", CENTER_SCOPES),
+  // PAP-1432: sensitive check-in evidence requires an explicit Center grant, not attendance or private-document authority.
+  permission("staff.timekeeping.photo.view", "staff", "View staff check-in evidence", "Read bounded check-in receipt metadata and audited private check-in images in an explicitly authorized Center.", "read", "BO", CENTER_ONLY),
   permission("staff.timekeeping.correct", "staff", "Correct staff timekeeping", "Append bounded manager corrections or resolve missed checkout for canonical TimekeepingSession attendance within authorized Center scope.", "mutation", "BO", CENTER_SCOPES),
   permission("workforce.plan.edit", "workforce", "Edit workforce plans", "Edit workforce planning state within assigned scope.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.availability.registration.manage", "workforce", "Manage Staff registration flag", "Open or close Staff registration on an existing authorized Center Shift Plan; separate from retired availability policy windows.", "mutation", "BO", CENTER_SCOPES),

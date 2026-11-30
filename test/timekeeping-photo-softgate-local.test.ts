@@ -18,6 +18,7 @@ import {dispatchBoTimekeepingEvidenceListCandidate} from "../src/transport/bo/wo
 import {WorkforceTimekeepingManagerReadService} from "../src/modules/workforce/application/timekeeping-manager-read-service";
 import {TimekeepingManagerCloseService} from "../src/modules/workforce/application/timekeeping-manager-close-service";
 import {dispatchBoTimekeepingPhotoCandidate} from "../src/transport/bo/workforce-timekeeping-photo-candidate";
+import {dispatchWorkforceTimekeepingTransport} from "../src/transport/bo/workforce-timekeeping-transport";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
 import {executeWorkforceAsPrincipal} from "../src/transport/workforce/workforce-transport";
@@ -62,6 +63,24 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  await expect(dispatchBoTimekeepingEvidenceListCandidate(founder,{...listRequest,method:"POST"},list)).rejects.toMatchObject({httpStatus:405});
  await expect(dispatchBoTimekeepingEvidenceListCandidate(founder,{...listRequest,resource:{centerId:foreignCenter}},list)).rejects.toThrow("Dedicated list authority denied");
 
+ // Actual mounted ACL proof with ordinary linked synthetic Manager, separate Center grants.
+ const manager=await actor("photo-proof-manager",centerId),foreignManager=await actor("photo-proof-foreign-manager",foreignCenter);
+ const attendanceRole=await access.createRole(ctx,founder,{roleKey:"photo-proof-attendance",displayName:"Photo proof attendance",permissionKeys:["team.bo.access","staff.timekeeping.view"]});
+ const photoRole=await access.createRole(ctx,founder,{roleKey:"photo-proof-reader",displayName:"Photo proof reader",permissionKeys:["staff.timekeeping.photo.view"]});
+ await access.assignRole(ctx,founder,{userId:manager.userId,roleId:attendanceRole,scopeType:"CENTER",scopeId:centerId});
+ await access.assignRole(ctx,founder,{userId:foreignManager.userId,roleId:attendanceRole,scopeType:"CENTER",scopeId:foreignCenter});
+ const actual=(p:AccessPrincipal,req=listRequest,context=ctx)=>dispatchWorkforceTimekeepingTransport(env,context,access,p,req);
+ await expect(actual(manager)).rejects.toMatchObject({httpStatus:403});
+ await access.assignRole(ctx,founder,{userId:manager.userId,roleId:photoRole,scopeType:"CENTER",scopeId:centerId});
+ await access.assignRole(ctx,founder,{userId:foreignManager.userId,roleId:photoRole,scopeType:"CENTER",scopeId:foreignCenter});
+ expect(await actual(manager)).toMatchObject({status:200,body:{data:{data:[{session:{id:sessionId},evidenceReceiptState:"MISSING_EVIDENCE"}]}}});
+ await expect(actual(foreignManager)).rejects.toMatchObject({httpStatus:403});
+ await expect(actual({...manager,externalProvider:"support"})).rejects.toMatchObject({httpStatus:403});
+ await expect(actual(manager,listRequest,createRequestContext("production"))).rejects.toMatchObject({httpStatus:403});
+ await expect(actual(founder)).rejects.toMatchObject({httpStatus:403});
+ const mountedPhoto={method:"GET",path:"workforce/timekeeping/"+sessionId+"/photo/"+staff.staffMemberId+"/status",resource:{centerId}};
+ expect(await actual(manager,mountedPhoto)).toMatchObject({status:200,body:{data:{sessionId,photoEvidenceStatus:"MISSING_EVIDENCE"}}});
+ await expect(actual(foreignManager,mountedPhoto)).rejects.toMatchObject({httpStatus:403});
  const initialList=await list.list(founder,listQuery);expect(initialList.data).toHaveLength(1);expect(initialList.data[0]).toMatchObject({session:{id:sessionId,staff:{id:staff.staffMemberId}},evidenceReceiptState:"MISSING_EVIDENCE",missingReason:"CAPTURE_PENDING",createdBy:staff.userId,updatedBy:staff.userId});
  expect((await list.list(founder,{...listQuery,workDate:"2026-09-07"})).data).toEqual([]);
  await expect(list.list(founder,{...listQuery,limit:26})).rejects.toMatchObject({httpStatus:400});

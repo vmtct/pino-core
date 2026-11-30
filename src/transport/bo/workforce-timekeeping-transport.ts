@@ -10,7 +10,11 @@ import {
 import type { TimekeepingCorrectionId } from "../../modules/workforce/domain/timekeeping-correction";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
-import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { parseCanonicalId,type CanonicalId } from "../../platform/ids/canonical-id";
+import {BoTimekeepingPhotoReader} from "../../modules/workforce/application/bo-timekeeping-photo-reader";
+import {BoTimekeepingEvidenceList} from "../../modules/workforce/application/bo-timekeeping-evidence-list";
+import {dispatchBoTimekeepingEvidenceListCandidate} from "./workforce-timekeeping-evidence-list-candidate";
+import {dispatchBoTimekeepingPhotoCandidate} from "./workforce-timekeeping-photo-candidate";
 import { commandReplayEvidence } from "../command-replay-evidence";
 import type { BoAccessRequest } from "./bo-transport";
 
@@ -23,6 +27,24 @@ export async function dispatchWorkforceTimekeepingTransport(
   principal: AccessPrincipal,
   request: BoAccessRequest,
 ): Promise<Result | null> {
+  // PAP-1432: separate, staging-only sensitive evidence read boundary.
+  if (request.path.split("?")[0] === "workforce/timekeeping/photo-evidence" ||
+      /^workforce\/timekeeping\/[0-9a-f-]{36}\/photo\/[0-9a-f-]{36}\/(status|media)$/.test(request.path)) {
+    if ((context.environment !== "staging" && context.environment !== "development") ||
+        principal.externalProvider !== "local_password" || !principal.staffMemberId ||
+        (context.actor?.actorType === "user" && context.actor.support)) {
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Photo evidence access denied",category:"forbidden",httpStatus:403});
+    }
+    const authorizeCenter = async (p: AccessPrincipal, centerId: CanonicalId<"center">) => {
+      await access.authorizeSurface(p,"BO",{centerId});
+      await access.authorize(p,"staff.timekeeping.view",{centerId});
+      await access.authorize(p,"staff.timekeeping.photo.view",{centerId});
+    };
+    if (request.path.split("?")[0] === "workforce/timekeeping/photo-evidence") {
+      return dispatchBoTimekeepingEvidenceListCandidate(principal,request,new BoTimekeepingEvidenceList(env.DB,new WorkforceTimekeepingManagerReadService(env.DB,access),authorizeCenter));
+    }
+    return dispatchBoTimekeepingPhotoCandidate(context,principal,request,new BoTimekeepingPhotoReader(env.DB,env.STAFF_DOCUMENTS,access,async(p,scope)=>authorizeCenter(p,scope.centerId)));
+  }
   const parsed = parsePath(request.path);
   const method = request.method.toUpperCase();
   if (parsed.path === "workforce/timekeeping/centers" && method === "GET") {
