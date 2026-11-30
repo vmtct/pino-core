@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ParentPinService } from "../src/modules/identity/application/parent-pin-service";
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
+import { PersonIdentityService } from "../src/modules/identity/application/person-identity-service";
 import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
+import { PinoriaSelfService } from "../src/modules/pinoria/application/pinoria-self-service";
+import { PinoriaWorldService } from "../src/modules/pinoria/application/pinoria-world-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { route } from "../src/transport/http/router";
 import { executeAfterschoolPrivateAuthRequest } from "../src/transport/member/afterschool-private-auth-transport";
@@ -174,6 +177,52 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
         centers: [{ id: centerId, displayName: "Guardian QA Center" }],
       },
     ]);
+    const pinoriaPath = "/private/afterschool/pinoria/" + student.id;
+    const pinoriaEnv = { ...authorizedEnv(), AFTERSCHOOL_PINORIA_READ_ENABLED: "true" };
+    const pinoriaRead = (path: string, method = "GET", bearer = session.token) =>
+      call(f, request(path, method, undefined, bearer), KEY, pinoriaEnv);
+    expect((await call(f, request(pinoriaPath, "GET", undefined, session.token))).status).toBe(404);
+    expect((await pinoriaRead(pinoriaPath, "GET", temporary.token)).status).toBe(401);
+    expect((await pinoriaRead(pinoriaPath, "POST")).status).toBe(404);
+    expect((await pinoriaRead(pinoriaPath + "?program=MYTIME")).status).toBe(404);
+    expect((await pinoriaRead("/private/afterschool/pinoria/" + createCanonicalId<"student_profile">())).status).toBe(404);
+    const pinoria = await pinoriaRead(pinoriaPath);
+    expect(pinoria.headers.get("cache-control")).toBe("no-store");
+    expect(await data(pinoria)).toEqual({ avatar: null, wardrobe: [] });
+
+    const actor = staffContext();
+    const actorId = actor.actor.actorId;
+    await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)")
+      .bind(actorId, AT, AT).run();
+    const link = await new PersonIdentityService(db, f.clock).studentLink(student.id);
+    if (!link) throw new Error("Expected canonical student Person");
+    const self = await new PinoriaSelfService(db, f.clock).createForPerson(actor, link.personId, actorId);
+    const itemId = createCanonicalId<"pinoria_item">();
+    const checksum = "a".repeat(64);
+    const itemAsset = "pinoria/item/uploads/" + checksum + ".png";
+    await db.batch([
+      db.prepare("INSERT INTO pinoria_items(id,item_key,display_name,item_type,slot,status,asset_key,asset_mime_type,asset_byte_size,asset_sha256,position_x,position_y,scale,rotation_degrees,revision,created_by_user_id,created_at,updated_at,published_at,starter_eligible) VALUES(?,?,?,'WEARABLE','HAIR','PUBLISHED',?,'image/png',10,?,0,0,1,0,1,?,?,?,?,0)")
+        .bind(itemId, "pap2459-qa-hair", "QA Hair", itemAsset, checksum, actorId, AT, AT, AT),
+      db.prepare("INSERT INTO pinoria_self_item_ownership(self_id,item_id,status,revision,provenance,last_actor_user_id,last_reason,first_granted_at,updated_at) VALUES(?,?,'ACTIVE',1,'BO_MANUAL',?,'fixture',?,?)")
+        .bind(self.id, itemId, actorId, AT, AT),
+    ]);
+    const worldService = new PinoriaWorldService(db, f.clock);
+    const world = await worldService.createWorld(actor, actorId, { key: "pap2459-qa-world", displayName: "QA World", worldType: "CORE" });
+    const worldAsset = "pinoria/world/uploads/" + checksum + ".png";
+    await env.MEDIA.put(worldAsset, "mock", { httpMetadata: { contentType: "image/png" },
+      customMetadata: { source: "PNR-WORLD/V1", contentSha256: checksum } });
+    const scene = await worldService.createScene(actor, world.id, { expectedWorldVersion: world.version, key: "visible",
+      displayName: "Visible Scene", canvasWidth: 900, canvasHeight: 1600, baseAssetKey: worldAsset });
+    const currentWorld = (await worldService.catalog()).worlds.find((candidate) => candidate.id === world.id);
+    if (!currentWorld) throw new Error("Expected current World draft");
+    await worldService.activateWorld(actor, world.id, currentWorld.version, env.MEDIA);
+    const instance = await worldService.grantWorld(actor, actorId, student.id, world.id);
+    await worldService.setSceneAccess(actor, actorId, instance.id, scene.id, true);
+    await worldService.setLive(actor, actorId, instance.id);
+    expect(await data(await pinoriaRead(pinoriaPath))).toEqual({
+      avatar: { displayName: "QA World", scenes: [{ id: scene.id, displayName: "Visible Scene" }] },
+      wardrobe: [{ id: itemId, displayName: "QA Hair", slot: "HAIR" }],
+    });
     await db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=?").bind(student.id).run();
     expect(await data(await read(session.token))).toEqual([{
       id: personStudentId,
@@ -182,10 +231,13 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     }]);
     await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at) VALUES(?,?,'INTAKE',?,?)")
       .bind(student.id, centerId, "PAP-1887 QA", AT).run();
+    expect((await pinoriaRead(pinoriaPath)).status).toBe(200);
     const revokedAt = "2026-08-25T00:01:00.000Z";
     f.setNow(revokedAt);
     await db.prepare("UPDATE guardian_relationships SET effective_until_exclusive=? WHERE id IN (?,?)")
+
       .bind(revokedAt, guardianId, personStudentGuardianId).run();
+    expect((await pinoriaRead(pinoriaPath)).status).toBe(404);
     expect(await data(await read(session.token))).toEqual([{
       id: personStudentId,
       displayName: personStudent.displayName,

@@ -256,7 +256,7 @@ export class PinoriaWorldService {
   }
 
   async instance(id:CanonicalId<"pinoria_world_instance">) { const row=await this.requireInstance(id);return this.projectInstance(row,true); }
-  async liveForStudent(studentProfileId:CanonicalId<"student_profile">) { const row=await this.db.prepare(`SELECT id,student_profile_id studentProfileId,world_id worldId,display_label displayLabel,status,metadata_json metadataJson,granted_at grantedAt,revoked_at revokedAt,version FROM pinoria_world_instances WHERE student_profile_id=? AND status='LIVE'`).bind(studentProfileId).first<InstanceRow>();return row?this.projectInstance(row,true):null; }
+  async liveForStudent(studentProfileId:CanonicalId<"student_profile">, withCharacter = true) { const row=await this.db.prepare(`SELECT id,student_profile_id studentProfileId,world_id worldId,display_label displayLabel,status,metadata_json metadataJson,granted_at grantedAt,revoked_at revokedAt,version FROM pinoria_world_instances WHERE student_profile_id=? AND status='LIVE'`).bind(studentProfileId).first<InstanceRow>();return row?this.projectInstance(row,withCharacter):null; }
 
   private async projectInstance(row:InstanceRow,withCharacter:boolean) {
     const [world,sceneStates,unlocks]=await Promise.all([this.world(parseCanonicalId<"pinoria_world">(row.worldId)),this.sceneStateRows(parseCanonicalId<"pinoria_world_instance">(row.id)),this.unlockRows(parseCanonicalId<"pinoria_world_instance">(row.id))]);
