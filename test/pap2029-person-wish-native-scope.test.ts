@@ -1,6 +1,9 @@
 /// <reference types="vite/client" />
 import {env} from "cloudflare:test";
-import {expect,it} from "vitest";
+import {expect,it,vi} from "vitest";
+import type {RequestContext} from "../src/app/request-context";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {NativeWishEligibilityCandidate} from "../src/modules/wish/application/person-wish-native-eligibility-candidate";
 import ledgerSql from "../ops/pap2029-person-pls-contract-candidate.sql?raw";
 import presenceSql from "../ops/pap2029-person-wish-native-draw-admission-candidate.sql?raw";
 import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
@@ -29,6 +32,21 @@ it("native Person scope and receipt use actual migrated Student/Staff sources an
  const debit=(id:string,p:string,kind:string,delta:number)=>db.prepare("INSERT INTO candidate_person_pls_events(id,person_id,center_id,actor_ref,source_kind,source_id,delta,reversal_of,occurred_at) VALUES(?,?,?,?,?,?,?,NULL,?)").bind(id,p,center,actor,kind,id,delta,at);
  await debit(createCanonicalId<"person_pls_event">(),person,"STAFF_TRAINING",100).run();
  await debit(createCanonicalId<"person_pls_event">(),other,"STAFF_TRAINING",50).run();
+ const access={authorizeSurface:vi.fn(()=>Promise.resolve(undefined)),authorize:vi.fn(()=>Promise.resolve(undefined))};
+ const principal:AccessPrincipal={userId:actor,staffMemberId:staff,externalProvider:"staff_pin",externalSubject:"qa",email:"qa@example.invalid"};
+ const proof={staffMemberId:staff,active:true};
+ const context:RequestContext={requestId:createCanonicalId<"request">(),environment:"staging",actor:{actorType:"user",actorId:actor,subject:"qa"}};
+ const eligibility=new NativeWishEligibilityCandidate(db,access);
+ const result=await eligibility.lookup(context,principal,proof,{personId:person,centerId:center});
+ expect(result).toMatchObject({personId:person,centerId:center,balance:100,guestAvailable:false,sources:[{sourceType:"STUDENT_VISIT",sourceId:visit,studentVisitVersion:1},{sourceType:"TIMEKEEPING_SESSION",sourceId:session,studentVisitVersion:null}]});
+ expect(access.authorize).toHaveBeenCalledWith(principal,"pinoria.wish.view",{centerId:center});
+ expect(await eligibility.lookup(context,principal,proof,{personId:other,centerId:center})).toMatchObject({personId:other,sources:[{sourceId:otherVisit}]});
+ expect(await eligibility.lookup(context,principal,proof,{personId:person,centerId:foreign})).toBeNull();
+ await expect(eligibility.lookup({...context,environment:"production"},principal,proof,{personId:person,centerId:center})).rejects.toMatchObject({httpStatus:403});
+ await expect(eligibility.lookup(context,principal,null,{personId:person,centerId:center})).rejects.toMatchObject({httpStatus:403});
+ access.authorize.mockRejectedValueOnce(Error("denied"));
+ await expect(eligibility.lookup(context,principal,proof,{personId:person,centerId:center})).rejects.toThrow("denied");
+
  const sk={personId:person,centerId:center,sourceType:"STUDENT_VISIT" as const,sourceId:visit};
  const tk={personId:person,centerId:center,sourceType:"TIMEKEEPING_SESSION" as const,sourceId:session};
  const s=await loadNativeWishScopeCandidate(db,sk),t=await loadNativeWishScopeCandidate(db,tk);
@@ -46,6 +64,7 @@ it("native Person scope and receipt use actual migrated Student/Staff sources an
  const fresh=await loadNativeWishScopeCandidate(db,tk);
  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=?").bind(later,createCanonicalId<"request">(),later,session).run();
  await expect(loadNativeWishScopeCandidate(db,tk)).rejects.toThrow("WISH_NATIVE_SCOPE_UNAVAILABLE");
+ expect(await eligibility.lookup(context,principal,proof,{personId:person,centerId:center})).toMatchObject({balance:90,sources:[{sourceType:"STUDENT_VISIT",sourceId:visit}]});
  await expect(writer.commit([debit(stale,person,"WISH_DRAW",-10),prepareNativeWishPresenceCandidate(db,fresh,stale)])).rejects.toThrow();
  expect((await loadNativeWishScopeCandidate(db,sk)).balance).toBe(90);
  expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events WHERE id=?").bind(stale).first()).toMatchObject({n:0});
