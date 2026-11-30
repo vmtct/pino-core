@@ -5,6 +5,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { createPersonViewPinerAuthority } from "../src/app/person-view-piner-authority";
 import { createPersonViewTeamAuthority } from "../src/app/person-view-team-authority";
 import { AccessService } from "../src/modules/access-control/application/access-service";
+import { PersonIdentityService } from "../src/modules/identity/application/person-identity-service";
 import { ensureFounderLocalPasswordBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
@@ -12,6 +13,7 @@ import { AccessRepository } from "../src/modules/access-control/infrastructure/d
 import { PersonViewEligibilityService, PersonViewBoundAuthority } from "../src/modules/access-control/application/person-view-eligibility";
 import { PersonViewBoundSessionControl } from "../src/modules/access-control/application/person-view-bound-session-control";
 import {createPersonViewTargetComposition} from "../src/transport/support/person-view-target-composition";
+import {createPersonViewTeamRead} from "../src/app/person-view-team-read";
 import {MemberPortfolioPublicationReader} from "../src/modules/piner-post/application/member-portfolio-publication-reader";
 import {PostDraftService} from "../src/modules/piner-post/application/post-draft-service";
 import {PostWorkflowAuthority} from "../src/modules/piner-post/application/post-workflow-authority";
@@ -194,6 +196,26 @@ describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
     expect(exit.status).toBe(204);
     expect((await boHttp(new Request(boOrigin+"/support/view/directory",{headers:{cookie:boCookie,"sec-fetch-site":"same-origin"}}),context)).status).toBe(403);
 
+    // Independent TOS-only synthetic Staff; the real migrated D1 authority and
+    // bounded projection must agree without an ordinary subject login.
+    const staffPerson=await new PersonIdentityService(db).createAndLinkStaff(context,foreignStaff);
+    const staffUser=createCanonicalId<"access_user">();
+    await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(staffUser,foreignStaff,roleAt,roleAt).run();
+    const staffRole=await access.createRole(context,realFounder,{roleKey:"pap2454-tos-"+staffUser.slice(-8),displayName:"Synthetic TOS self profile",permissionKeys:["staff.profile.view_self"]});
+    const staffAssignment=await access.assignRole(context,realFounder,{userId:staffUser,roleId:staffRole,scopeType:"CENTER",scopeId:otherCenter});
+    const tosSelection={surface:"TOS",actorKind:"STAFF",personId:staffPerson.id,actorId:foreignStaff,centerId:null};
+    const tosLaunch=await actualIssuer.issue(context,next.token,{selection:tosSelection,password,reason:"Synthetic TOS profile coverage"});
+    const tosActive=await actualControl.activate(context,"TOS",tosLaunch.sessionId,tosLaunch.launch);
+    const tosAuthority=()=>actualControl.requireRead(context,"TOS",tosLaunch.sessionId,tosActive.secret,"TOS_SELF_PROFILE");
+    const tosProjection=createPersonViewTeamRead(db,tosAuthority);
+    const profile=await tosProjection("GET",{operation:"profile.get_self"});
+    expect(profile.status).toBe(200);
+    expect(await profile.json()).toEqual({data:{id:foreignStaff,displayLabel:"Foreign staff",status:"active",department:null,roleLabel:null}});
+    expect((await tosProjection("GET",{operation:"directory.list_center"})).status).toBe(403);
+    expect((await tosProjection("GET",{operation:"profile.get_self",staffId:managerId})).status).toBe(403);
+    await access.removeRoleAssignment(context,realFounder,staffAssignment);
+    expect((await tosProjection("GET",{operation:"profile.get_self"})).status).toBe(403);
+    await actualControl.exit(context,"TOS",tosLaunch.sessionId,tosActive.secret);
     // Separate synthetic author and local-only editorial fixture. The deployed
     // HO staging admission is intentionally not asserted by this local test.
     const postRole=await access.createRole(context,realFounder,{roleKey:"pap2454-post-"+managerUserId.slice(-8),displayName:"Synthetic Post author",permissionKeys:["piner.post.view","piner.post.create","piner.post.edit","piner.post.submit"]});
