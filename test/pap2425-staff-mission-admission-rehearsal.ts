@@ -10,6 +10,7 @@ import {createRequestContext} from '../src/app/request-context';
 import {createStaffMissionAdmissionCandidate} from '../src/app/staff-mission-admission-candidate';
 import {createStaffMissionReadCandidate} from '../src/app/staff-mission-read-candidate';
 import {dispatchStaffMissionCandidate,dispatchStaffMissionRuntime} from '../src/transport/staff-mission-candidate';
+import {executeTosLearningAsPrincipal} from '../src/transport/tos/tos-transport';
 import {StaffMissionRegistrationCandidate} from '../src/modules/learning-mission/application/staff-mission-registration-candidate';
 import {StaffMissionLifecycleCandidate} from '../src/modules/learning-mission/application/staff-mission-lifecycle-candidate';
 import {ensurePermissionRegistry} from '../src/modules/access-control/application/permission-registry-sync';
@@ -69,6 +70,7 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
   await expect(dispatchStaffMissionRuntime(db,{...ctx,environment:'production'},selfPrincipal,'TOS',query)).rejects.toMatchObject({httpStatus:403});
  }
  const runtime=personMode?dispatchStaffMissionRuntime:dispatchStaffMissionCandidate;
+ const parent=(method:string,path:string,body:Record<string,unknown>,idempotencyKey?:string)=>executeTosLearningAsPrincipal(env,{method,path,body:{centerId,...body},...(idempotencyKey===undefined?{}:{idempotencyKey})},selfPrincipal);
  const tos=(method:string,path:string,body:Record<string,unknown>,idempotencyKey?:string)=>runtime(db,ctx,selfPrincipal,'TOS',{method,path,body:{centerId,...body},...(idempotencyKey===undefined?{}:{idempotencyKey})});
  const boRequest=(method:string,path:string,body:Record<string,unknown>,idempotencyKey?:string)=>runtime(db,managerCtx,managerPrincipal,'BO',{method,path,resource:{centerId},body,...(idempotencyKey===undefined?{}:{idempotencyKey})});
  const input={centerId,missionId,idempotencyKey:'migrated-training-register'};
@@ -80,6 +82,15 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
  const registrationReplay=await tos('POST',path,{missionId},input.idempotencyKey);
  expect(registrationReplay).toMatchObject({status:200,body:{data:{id:assignment.id,plsValueSnapshot:60}}});
  expect(registrationReplay?.body.data).not.toHaveProperty('personId');
+ if(personMode){
+  expect(await parent('GET',catalog,{})).toMatchObject({status:200,body:{data:{items:[{id:missionId,plsValue:60}]}}});
+  expect(await parent('GET',path,{})).toMatchObject({status:200,body:{data:{items:[{id:assignment.id,cancelWindowOpen:true}]}}});
+  expect(await parent('POST',path,{missionId},input.idempotencyKey)).toMatchObject({status:200,body:{data:{id:assignment.id,plsValueSnapshot:60}}});
+  expect((await parent('POST',path+'/'+assignment.id+'/complete',{expectedVersion:1},'parent-wrong-surface')).status).toBe(404);
+  expect((await parent('GET',catalog,{centerId:createCanonicalId<'center'>()})).status).toBe(403);
+ }else{
+  expect((await parent('GET',catalog,{})).status).toBe(409);
+ }
  expect(await tos('GET',catalog,{})).toMatchObject({status:200,body:{data:{items:[{id:missionId,plsValue:60}]}}});
  expect(await tos('GET',path,{})).toMatchObject({status:200,body:{data:{items:[{id:assignment.id,cancelWindowOpen:true}]}}});
  expect(await boRequest('GET',path+'/'+assignment.id,{})).toMatchObject({status:200,body:{data:{items:[{id:assignment.id,staffDisplayLabel:'Synthetic Training Staff'}]}}});
@@ -122,17 +133,18 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
  await expect(boRead.listAssignments(boInput)).rejects.toThrow();
  expect(await balance()).toMatchObject({balance:personMode?0:-60});
  await expect(tos('GET',catalog,{})).rejects.toMatchObject({httpStatus:403});
+ if(personMode)expect((await parent('GET',catalog,{})).status).toBe(403);
  await expect(boRequest('GET',path,{})).rejects.toMatchObject({httpStatus:403});
  expect(await boRequest('POST',path+'/'+assignment.id+'/complete',{expectedVersion:3},'migrated-training-repeat-complete')).toMatchObject({status:200,body:{data:{version:4,statusAfter:'COMPLETED'}}});
  expect(await boRequest('POST',path+'/'+assignment.id+'/reopen',{expectedVersion:4,reason:reopen.reason},'migrated-training-repeat-reopen')).toMatchObject({status:200,body:{data:{version:5,statusAfter:'ASSIGNED'}}});
  await expect(tos('POST',path+'/'+assignment.id+'/cancel',{expectedVersion:5},'transport-cancel-reopened')).rejects.toMatchObject({httpStatus:409});
  const zeroMission=createCanonicalId<'learning_mission'>();
  await db.prepare("INSERT INTO learning_missions(id,code,name,level,status,category,pls_value,created_at,updated_at,created_by_user_id,updated_by_user_id,version) VALUES(?,'TRAINZERO','Training Zero',1,'ACTIVE','Staff Training',0,?,?,?,?,1)").bind(zeroMission,at,at,actor,actor).run();
- const zeroRegistration=await tos('POST',path,{missionId:zeroMission},'transport-register-zero');
+ const zeroRegistration=await (personMode?parent:tos)('POST',path,{missionId:zeroMission},'transport-register-zero');
  expect(zeroRegistration).toMatchObject({status:200,body:{data:{missionId:zeroMission,plsValueSnapshot:0}}});
  const zero=await db.prepare('SELECT id FROM staff_mission_assignment_candidates WHERE mission_id=? AND staff_member_id=?').bind(zeroMission,staffId).first<{id:string}>();
  expect(zero).not.toBeNull();
- expect(await tos('POST',path+'/'+zero!.id+'/cancel',{expectedVersion:1},'transport-cancel-zero')).toMatchObject({status:200,body:{data:{version:2,statusAfter:'CANCELLED'}}});
+ expect(await (personMode?parent:tos)('POST',path+'/'+zero!.id+'/cancel',{expectedVersion:1},'transport-cancel-zero')).toMatchObject({status:200,body:{data:{version:2,statusAfter:'CANCELLED'}}});
  await expect(selfLifecycle.execute(ctx,{...command,source:'TOS',action:'CANCEL',expectedVersion:5,idempotencyKey:'migrated-training-cancel'})).rejects.toThrow('STAFF_MISSION_CANCEL_WINDOW_CLOSED');
  expect(await balance()).toMatchObject({balance:personMode?0:-60});
  expect(await db.prepare(reconciliationSql.replace('$environment','?')).bind('development').first()).toEqual({expected_events:2,unresolved_sources:0,duplicate_events:0,missing_events:0,extra_events:0,mismatched_events:0,net_mismatches:0});
