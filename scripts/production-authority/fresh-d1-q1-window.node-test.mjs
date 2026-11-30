@@ -1,7 +1,7 @@
 import {verifyCoreProductionReleaseRequest,CORE_PRODUCTION_RELEASE_TITLE} from './release-request.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkQ1Window,reviewQ1Recovery,reviewFreshQ1Request} from './fresh-d1-q1-window.mjs';
+import {checkQ1Window,reviewQ1Recovery,reviewFreshQ1Request,reviewFullGreenfieldQ1Window} from './fresh-d1-q1-window.mjs';
 const u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const h=c=>c.repeat(64);
 const s=c=>c.repeat(40);
@@ -149,4 +149,55 @@ for(const [label,patch,reason] of [
 test('legacy request verifier rejects fresh review confirmation even with other legacy-shaped fields',()=>{
  const body=['CORE_SHA: '+p.coreSha,'CONFIRM: '+draftRequest.confirm,'PRODUCTION_SECRET_BOOTSTRAP_ISSUE: 123','RELEASE_READINESS_EVIDENCE_HASH: '+h('f'),'MIGRATION_AUTHORITY_BUNDLE_B64: e30='].join('\n');
  assert.throws(()=>verifyCoreProductionReleaseRequest({title:CORE_PRODUCTION_RELEASE_TITLE,body}),e=>e.code==='CORE_RELEASE_REQUEST_CONFIRM_INVALID');
+});
+const gfMode='FULL_GREENFIELD';
+const gfKeys=['schema','bindingPerimeter','founderBootstrap','staffRegistration','negativeAcl','recovery','staticAssetSeparation','providerContracts'];
+const gfBindings={...p.bindings,'candidate-media':'new-general-bucket','candidate-staff-documents':'new-documents-bucket'};
+const gfWriter=w=>w.category==='MEDIA'?{...w,targets:Object.keys(gfBindings).slice(2)}:w;
+const gp={...p,mode:gfMode,noLegacyIdentityTransfer:true,bindings:gfBindings,writers:p.writers.map(gfWriter),
+  evidenceHashes:Object.fromEntries(gfKeys.map(k=>[k,h('e')]))};
+const go={...o,mode:gfMode,noLegacyIdentityTransfer:true,bindings:gfBindings,writers:o.writers.map(gfWriter),
+ oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},
+ candidateVersionR2:{MEDIA:gfBindings['candidate-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},
+ evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode}]))};
+function gfHold(plan,obs,reason){const r=reviewFullGreenfieldQ1Window(plan,obs,now);assert.equal(r.status,'HOLD');assert.ok(r.reasons.includes(reason),r.reasons.join(','));assert.equal(r.releaseAuthorized,false);assert.equal(r.rollbackAuthorized,false);assert.equal(r.reopenAuthorized,false);}
+test('full greenfield has a distinct nonauthorizing review; legacy consumer rejects it',()=>{
+ const r=reviewFullGreenfieldQ1Window(gp,go,now);assert.deepEqual(r,{status:'REVIEW_FULL_GREENFIELD_PROMOTION_ONLY',reasons:[],releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
+ assert.equal(checkQ1Window(gp,go,now).status,'HOLD');
+ gfHold(p,o,'REVIEW_MODE_MISMATCH');
+});
+test('full greenfield requires every old and new bucket to be fenced',()=>{
+ const cut=w=>w.category==='MEDIA'?{...w,targets:w.targets.filter(k=>k!=='candidate-staff-documents')}:w;
+ gfHold({...gp,writers:gp.writers.map(cut)},{...go,writers:go.writers.map(cut)},'MEDIA_COVERAGE');
+});
+test('full greenfield cannot alias old and new media',()=>{
+ const b={...gp.bindings,'candidate-media':gp.bindings['legacy-media']};
+ gfHold({...gp,bindings:b},{...go,bindings:b},'RESOURCE_BINDING_DRIFT');
+});
+for(const [name,patch,reason] of [
+ ['wrong review mode',{mode:'FRESH_D1'},'REVIEW_MODE_MISMATCH'],
+ ['legacy identity transfer',{noLegacyIdentityTransfer:false},'GREENFIELD_IDENTITY_SCOPE_UNPROVEN'],
+ ['missing old R2',{oldVersionR2:undefined},'VERSION_R2_BINDING_DRIFT'],
+ ['old version documents drift',{oldVersionR2:{...go.oldVersionR2,STAFF_DOCUMENTS:'other'}},'VERSION_R2_BINDING_DRIFT'],
+ ['candidate reuses old R2',{candidateVersionR2:{...go.candidateVersionR2,MEDIA:go.oldVersionR2.MEDIA}},'VERSION_R2_BINDING_DRIFT'],
+ ['candidate missing documents',{candidateVersionR2:{MEDIA:go.candidateVersionR2.MEDIA,MEMBER_MEDIA:go.candidateVersionR2.MEMBER_MEDIA}},'VERSION_R2_BINDING_DRIFT'],
+ ['accepted write',{candidateAcceptedBusinessWrites:1},'WRITE_FREE_STATE_UNPROVEN'],
+ ['fence removed',{fenceStillActive:false},'FENCE_NOT_CONTINUOUS'],
+ ['missing founder proof',{evidence:{...go.evidence,founderBootstrap:undefined}},'EVIDENCE_UNPROVEN:founderBootstrap'],
+ ['missing staff proof',{evidence:{...go.evidence,staffRegistration:undefined}},'EVIDENCE_UNPROVEN:staffRegistration'],
+ ['legacy proof mode',{evidence:{...go.evidence,staffRegistration:{...go.evidence.staffRegistration,mode:'FRESH_D1'}}},'EVIDENCE_MODE_DRIFT:staffRegistration'],
+ ['staff proof during freeze',{evidence:{...go.evidence,staffRegistration:{...go.evidence.staffRegistration,completedAt:t('12')}}},'EVIDENCE_NOT_PRE_FREEZE:staffRegistration'],
+ ['asset separation missing',{evidence:{...go.evidence,staticAssetSeparation:undefined}},'EVIDENCE_UNPROVEN:staticAssetSeparation'],
+ ['provider proof missing',{evidence:{...go.evidence,providerContracts:undefined}},'EVIDENCE_UNPROVEN:providerContracts']
+])test('greenfield '+name,()=>gfHold(gp,{...go,...patch},reason));
+const gfPost={...gp,phase:post.phase,promotedAt:post.promotedAt,candidateDeployment:post.candidateDeployment,
+ evidenceHashes:{...gp.evidenceHashes,...Object.fromEntries(postKeys.map(k=>[k,h('f')]))}};
+const gfPostO={...go,phase:postO.phase,promotedAt:postO.promotedAt,activeVersion:postO.activeVersion,activeDeployment:postO.activeDeployment,activeDb:postO.activeDb,candidateTraffic:100,
+ evidence:{...go.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...postO.evidence[k],mode:gfMode}]))}};
+test('greenfield frozen post-promotion is review only; legacy recovery remains closed',()=>{
+ assert.deepEqual(reviewFullGreenfieldQ1Window(gfPost,gfPostO,now),{status:'REVIEW_FULL_GREENFIELD_REOPEN_ONLY',reasons:[],releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
+ assert.equal(reviewQ1Recovery({...context,plan:gfPost,observation:gfPostO},now).status,'HOLD');
+});
+test('greenfield post-promotion requires exact same-deployment read-only smoke',()=>{
+ gfHold(gfPost,{...gfPostO,evidence:{...gfPostO.evidence,readOnlySmoke:{...gfPostO.evidence.readOnlySmoke,deploymentId:u(9)}}},'POST_PROMOTION_EVIDENCE_DRIFT:readOnlySmoke');
 });

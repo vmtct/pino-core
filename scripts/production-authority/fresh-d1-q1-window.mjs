@@ -3,7 +3,9 @@ import {classifyFreshD1Recovery} from './fresh-d1-recovery-contract.mjs';
 // This does not authenticate evidence producers, control any writer, or authorize release.
 export const Q1_CATEGORIES = Object.freeze(['RPC','HTTP','SCHEDULED','QUEUE','DIRECT_D1','DDL','MEDIA','EXTERNAL']);
 const mandatory = ['RPC','HTTP','SCHEDULED','DIRECT_D1','DDL','MEDIA','EXTERNAL'];
-const resources = ['old-db','candidate-db','legacy-media','staff-documents','candidate-member-media'];
+const retainedResources = ['old-db','candidate-db','legacy-media','staff-documents','candidate-member-media'];
+const greenfieldResources = [...retainedResources,'candidate-media','candidate-staff-documents'];
+const greenfieldMode='FULL_GREENFIELD';
 const effectKinds = ['ACCESS_KV','ACCESS_POLICY','OUTBOUND_EMAIL','EXTERNAL_BOUNDARY'];
 const sha=/^[a-f0-9]{40}$/;
 const hash=/^[a-f0-9]{64}$/;
@@ -23,11 +25,21 @@ const exact=(a,b)=>typeof a==='string'&&a===b;
 const result=(reasons,phase)=>({status:reasons.length?'HOLD':phase==='BEFORE_PROMOTION'?'REVIEW_PROMOTION_ONLY':'REVIEW_REOPEN_ONLY',reasons,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
 
 export function checkQ1Window(plan, observation, now) {
+  return checkWindow(plan,observation,now,false);
+}
+/** Separate review profile: no legacy journal/watchdog or operator admission. */
+export function reviewFullGreenfieldQ1Window(plan,observation,now){
+  const r=checkWindow(plan,observation,now,true);
+  return {...r,status:r.status==='HOLD'?'HOLD':r.status==='REVIEW_PROMOTION_ONLY'?'REVIEW_FULL_GREENFIELD_PROMOTION_ONLY':'REVIEW_FULL_GREENFIELD_REOPEN_ONLY'};
+}
+function checkWindow(plan, observation, now, greenfield) {
   if(!obj(plan)||!obj(observation))return result(['INVALID_INPUT']);
+  const resources=greenfield?greenfieldResources:retainedResources;
   const p=plan,o=observation,reasons=[];
   const need=(ok,reason)=>{if(!ok)reasons.push(reason)};
   const before=p.phase==='BEFORE_PROMOTION',after=p.phase==='AFTER_PROMOTION_FROZEN';
   need(p.policy==='Q1'&&o.policy===p.policy&&(before||after)&&o.phase===p.phase,'POLICY_OR_PHASE_MISMATCH');
+  need(greenfield?p.mode===greenfieldMode&&o.mode===greenfieldMode:(p.mode===undefined||p.mode==='FRESH_D1')&&o.mode===p.mode,'REVIEW_MODE_MISMATCH');
   need(valid(sha,p.coreSha)&&exact(o.coreSha,p.coreSha)&&exact(o.currentMain,p.coreSha),'SOURCE_DRIFT');
   need(valid(hash,p.runtimeManifestDigest)&&exact(o.runtimeManifestDigest,p.runtimeManifestDigest),'RUNTIME_MANIFEST_DRIFT');
   need(valid(hash,p.inventoryHash)&&exact(o.inventoryHash,p.inventoryHash)&&o.inventoryComplete===true,'INVENTORY_UNPROVEN');
@@ -45,6 +57,11 @@ export function checkQ1Window(plan, observation, now) {
     resources.slice(2).every(k=>valid(bucket,b[k]))&&distinct(resources.slice(2).map(k=>b[k]))&&
     resources.every(k=>exact(actual[k],b[k]));
   need(bindsOk,'RESOURCE_BINDING_DRIFT');
+  if(greenfield){
+    const old=o.oldVersionR2,candidate=o.candidateVersionR2;
+    need(obj(old)&&eqSet(Object.keys(old),['MEDIA','STAFF_DOCUMENTS'])&&old.MEDIA===b?.['legacy-media']&&old.STAFF_DOCUMENTS===b?.['staff-documents']&&obj(candidate)&&eqSet(Object.keys(candidate),['MEDIA','MEMBER_MEDIA','STAFF_DOCUMENTS'])&&candidate.MEDIA===b?.['candidate-media']&&candidate.MEMBER_MEDIA===b?.['candidate-member-media']&&candidate.STAFF_DOCUMENTS===b?.['candidate-staff-documents'],'VERSION_R2_BINDING_DRIFT');
+    need(p.noLegacyIdentityTransfer===true&&o.noLegacyIdentityTransfer===true,'GREENFIELD_IDENTITY_SCOPE_UNPROVEN');
+  }
   need(exact(o.frozenOldVersionDb,b?.['old-db'])&&exact(o.candidateVersionDb,b?.['candidate-db']),'VERSION_DB_BINDING_DRIFT');
   need(valid(uuid,p.frozenOldVersion)&&valid(uuid,p.frozenOldDeployment)&&valid(uuid,p.candidateVersion)&&
     p.frozenOldVersion!==p.candidateVersion&&o.activeTraffic===100&&
@@ -95,12 +112,14 @@ export function checkQ1Window(plan, observation, now) {
         'EXTERNAL_EFFECT_UNPROVEN:'+effectKey(e));
     }
   }
-  const keys=['schema','loginContinuity','negativeAcl','recovery','bindingPerimeter'];
+  const preFreeze=greenfield?['founderBootstrap','staffRegistration','negativeAcl','recovery','staticAssetSeparation','providerContracts']:['loginContinuity','negativeAcl','recovery'];
+  const keys=greenfield?['schema','bindingPerimeter',...preFreeze]:['schema','loginContinuity','negativeAcl','recovery','bindingPerimeter'];
   if(after)keys.push('servingReadback','readOnlySmoke','promotionReceipt');
   for(const key of keys){
     const e=o.evidence?.[key],expected=p.evidenceHashes?.[key];
     need(obj(e)&&valid(hash,expected)&&exact(e.hash,expected)&&exact(e.coreSha,p.coreSha)&&exact(e.windowId,p.windowId)&&exact(e.schemaDigest,p.schemaDigest)&&exact(e.identityManifestDigest,p.identityManifestDigest)&&exact(e.candidateDb,b?.['candidate-db'])&&e.status==='PASS'&&exact(e.candidateVersion,p.candidateVersion)&&exact(e.runtimeManifestDigest,p.runtimeManifestDigest)&&preflightStart<=instant(e.completedAt)&&instant(e.completedAt)<=at,'EVIDENCE_UNPROVEN:'+key);
-    if(['loginContinuity','negativeAcl','recovery'].includes(key))need(e?.scope==='ISOLATED_PRE_FREEZE'&&instant(e?.completedAt)<=fence,'EVIDENCE_NOT_PRE_FREEZE:'+key);
+    if(greenfield)need(e?.mode===greenfieldMode,'EVIDENCE_MODE_DRIFT:'+key);
+    if(preFreeze.includes(key))need(e?.scope==='ISOLATED_PRE_FREEZE'&&instant(e?.completedAt)<=fence,'EVIDENCE_NOT_PRE_FREEZE:'+key);
     if(['servingReadback','readOnlySmoke','promotionReceipt'].includes(key))need(e?.scope==='FROZEN_POST_PROMOTION'&&instant(e?.completedAt)>=promoted&&instant(e?.completedAt)<=at&&exact(e?.deploymentId,p.candidateDeployment),'POST_PROMOTION_EVIDENCE_DRIFT:'+key);
   }
   return result(reasons,p.phase);
