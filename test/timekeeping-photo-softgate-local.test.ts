@@ -215,4 +215,22 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  // Deliberately use an otherwise valid historical synthetic timestamp to isolate the independent orphan fence.
  await expect(lateBind("2026-10-15T23:59:59.999Z","2026-10-16T00:00:00.000Z")).rejects.toThrow(/PHOTO_ORPHAN_FENCED/);
  expect(await db.prepare("SELECT count(*) n FROM workforce_checkin_photo_evidence WHERE id=?").bind(orphanId).first()).toEqual({n:0});
+ // Local-only ambiguous audit proof: conflicting exact successful actors must not be attributed.
+ await db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
+ SELECT ?,occurred_at,request_id,actor_type,?,action,subject_type,subject_id,outcome,environment,payload_json,schema_version FROM audit_events
+ WHERE subject_id=? AND action='WORKFORCE_TIMEKEEPING_CHECKED_IN' AND outcome='succeeded' LIMIT 1`).bind(createCanonicalId<"audit_event">(),founder.userId,sessionId).run();
+ expect((await list.list(founder,listQuery)).data[0]).toMatchObject({createdBy:null,updatedBy:staff.userId});
+ // A second independent Staff session exercises canonical bounded pagination, without affecting payroll of the first Staff.
+ const second=await actor("photo-proof-page-two",centerId),secondAssignment=createCanonicalId<"shift_assignment">();
+ await db.prepare("INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)").bind(secondAssignment,second.staffMemberId,centerId,"2026-09-06",templateId,"2026-09-06T08:00","2026-09-06T12:00",JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:templateId}),founder.userId,at,founder.userId,at,at,at).run();
+ now=new Date("2026-09-06T02:00:00.000Z");const secondSession=await clock.checkInSelf(ctx,second,centerId,secondAssignment);
+ const firstPage=await list.list(founder,{...listQuery,limit:1});
+ expect(firstPage.data.map(r=>r.session.id)).toEqual([secondSession.id]);
+ expect(firstPage.summary).toEqual({totalSessions:2,openSessions:1,closedSessions:1});
+ expect(firstPage.nextCursor).toMatch(/^[A-Za-z0-9_-]+$/);
+ const cursorPage=await list.list(founder,{...listQuery,limit:1,cursor:firstPage.nextCursor!});
+ expect(cursorPage.data.map(r=>r.session.id)).toEqual([sessionId]);expect(cursorPage.nextCursor).toBeNull();
+ expect(await list.list(founder,{...listQuery,limit:1,offset:1})).toEqual(cursorPage);
+ expect((await list.list(founder,{...listQuery,staffMemberId:second.staffMemberId})).data.map(r=>r.session.id)).toEqual([secondSession.id]);
+
 },30000);
