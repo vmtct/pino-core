@@ -17,6 +17,8 @@ import {composePersonPlsUnifiedReconciliationCandidate} from "../src/modules/wis
 import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-reversal-repository-candidate";
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
+import {NativeWishQuoteCandidate} from "../src/modules/wish/application/person-wish-native-quote-candidate";
+import {NativeWishEligibilityCandidate} from "../src/modules/wish/application/person-wish-native-eligibility-candidate";
 import {AuditRepository} from "../src/platform/audit/audit-repository";
 import {createAuditEvent} from "../src/platform/audit/audit-factory";
 import {loadNativeWishScopeCandidate,prepareNativeWishPresenceCandidate} from "../src/modules/wish/application/person-wish-native-scope-candidate";
@@ -363,6 +365,15 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  // Actual internal repository over migrated D1, using canonical loader and planner.
  const nativeKey={personId,centerId,sourceType:"STUDENT_VISIT" as const,sourceId:arrived.visit.id,policyRevisionId:policy.revisionId,bannerRevisionId:banner.revisionId,expectedCost:10,count:1,requestKeyHash:"a".repeat(64)};
  const nativeLoader=new NativeWishSnapshotCandidate(db,authority,clock);
+ const nativeQuote=new NativeWishQuoteCandidate(db,new NativeWishEligibilityCandidate(db,access),nativeLoader,clock);
+ const quoted=await nativeQuote.quote(staffContext,staffPrincipal,proof,nativeKey);
+ expect(quoted).toMatchObject({personId,centerId,balance:80,status:"READY",source:{sourceType:"STUDENT_VISIT",sourceId:arrived.visit.id},banners:[{bannerRevisionId:banner.revisionId,policyRevisionId:policy.revisionId,unitCost:10,maxCount:8,pity:{since4:2,since5:2,guarantee:false}}]});
+ await expect(nativeQuote.quote(staffContext,staffPrincipal,null,nativeKey)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeQuote.quote(staffContext,staffPrincipal,proof,{...nativeKey,sourceId:createCanonicalId<"student_visit">()})).rejects.toMatchObject({httpStatus:404});
+ await expect(nativeQuote.quote(staffContext,staffPrincipal,proof,{...nativeKey,centerId:createCanonicalId<"center">()})).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeQuote.quote({...staffContext,environment:"production"},staffPrincipal,proof,nativeKey)).rejects.toMatchObject({httpStatus:403});
+ expect(await personBalance()).toMatchObject({balance:80});
+
  let entropyCalls=0;
  const nativeRepo=new NativeWishDrawRepositoryCandidate(db,clock,()=>({next:()=>{entropyCalls++;return 0.9}}));
  const actualNative=await nativeRepo.draw(context,nativeKey,()=>nativeLoader.load(nativeKey));
