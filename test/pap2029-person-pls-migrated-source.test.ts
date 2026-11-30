@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 // PAP-2029: local migrated D1 verification, not a runtime cutover or standalone writer.
+import {readEmptyPlsCutoverCensus} from "../src/modules/wish/application/person-pls-empty-cutover-census-candidate";
 import {D1AtomicWriter} from "../src/platform/persistence/atomic-writer";
 import {env} from "cloudflare:test";
 import {beforeAll,expect,it} from "vitest";
@@ -23,8 +24,11 @@ it("PAP-2029 exact migrated D1 Toppi source and audit satisfy the candidate Pers
  const student=createCanonicalId<"student_profile">();
  const fixture=canonicalStudentFixtureStatements(db,{studentProfileId:student,fullName:"Person PLS QA",birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at});
  await db.batch(fixture.statements);
+ expect(await readEmptyPlsCutoverCensus(db,"development")).toMatchObject({topPiReceipts:0,quickChoicePurchases:0,wishDebits:0,wishRefunds:0,wishSettlements:0,wishCommits:0,wishReversals:0,wishReversalCommits:0,personLedgerExists:true,legacySourcesEmpty:true});
+ await expect(readEmptyPlsCutoverCensus(db,"production")).rejects.toThrow("PLS_EMPTY_CUTOVER_ENVIRONMENT_DENIED");
  const ledger=new PinoriaPlsLedgerService(db,()=>new Date(at));
  const receipt=await ledger.ingest(context,{studentProfileId:student,sourceReceiptId:"pap2029-migrated-"+student,sourceLearnerRef:"local-qa",rewardCode:"PLS",amount:55,earnedAt:at});
+ expect(await readEmptyPlsCutoverCensus(db,"development")).toMatchObject({topPiReceipts:1,legacySourcesEmpty:false});
  const audit=await db.prepare("SELECT id FROM audit_events WHERE request_id=? AND action='PINORIA_PLS_EARNED' AND subject_id=?").bind(context.requestId,student).first<{id:string}>();
  expect(audit).not.toBeNull();
  if(!audit)throw new Error("missing audit");
