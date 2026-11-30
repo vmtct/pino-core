@@ -118,3 +118,85 @@ void test("retired items excluded from future snapshot without rewriting previou
   assert.equal(f.count("delivery_class_checklist_snapshots"),2);
  }finally{f.sql.close();}
 });
+
+
+// Local rehearsal only: correction mapping remains on the same evidence event.
+type CorrectionMap={itemId:string;itemVersion:number;photoReceiptId:string|null;privateAssetId:string|null};
+const correctionMap=(p:Item):CorrectionMap=>({itemId:p.itemId,itemVersion:p.itemVersion,photoReceiptId:p.photoReceiptId,privateAssetId:p.privateAssetId});
+function insertMappedCorrection(f:ReturnType<typeof fixture>,opening:string,event:string,photos:Item[],mapping:readonly CorrectionMap[],version=3,subject="CLASS"){
+ const [first,...rest]=photos.map(i=>attachment(opening,i));
+ return f.run("INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,reception_receipt_id,center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256,additional_photos_json,checklist_correction_json) VALUES(?,?,?,?,?,?,?,?,'SUBMISSION',?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+ event,subject,opening,subject==="CLASS"?opening:null,subject==="RECEPTION"?opening:null,center,version,event,event,staff,later,first?.photo_receipt_id??null,first?.private_asset_id??null,first?.bucket_identity??null,first?.object_key??null,first?.mime_type??null,first?.byte_size??null,first?.etag??null,first?.object_version??null,first?.sha256??null,JSON.stringify(rest),JSON.stringify(mapping));
+}
+const admitCorrectionSchema=(f:ReturnType<typeof fixture>)=>f.sql.exec(read("./fixtures/pap2439-checklist-correction-schema.sql"));
+const openingWithPhotos=(f:ReturnType<typeof fixture>,opening:string,round:string)=>{
+ f.migrate();admitCorrectionSchema(f);[tick,photo1,photo2].forEach(i=>f.saveItem(i));f.assign([a,b,c]);
+ f.atomic(()=>{f.parent(opening);f.snapshot(opening,1,[tick,photo1,photo2]);f.round(opening,round,[photo1,photo2]);});
+};
+void test("correction schema preserves old timeline and events, including legacy class and reception append",()=>{
+ const f=fixture();try{
+  f.migrate();const o=id(20),r=id(21),rp=photoItem(c,"Reception",60);
+  f.atomic(()=>{f.parent(o);f.round(o,id(22),[photo1]);});f.ready(r,rp);
+  const tables=["delivery_opening_evidence_events","delivery_opening_evidence_timeline","delivery_opening_evidence_photos"];
+  const columns=tables.map(t=>f.all("PRAGMA table_info("+t+")").map(x=>String(x.name)).join(","));
+  const before=tables.map((t,i)=>f.all("SELECT "+columns[i]+" FROM "+t));
+  admitCorrectionSchema(f);
+  for(const [i,t] of tables.entries())assert.deepEqual(f.all("SELECT "+columns[i]+" FROM "+t),before[i]);
+  f.round(o,id(23),[photoItem(b,"Legacy extra",70)],"CLASS",2,staff,later);
+  f.round(r,id(24),[photoItem(c,"Reception extra",71)],"RECEPTION",2,staff,later);
+  assert.equal(f.count("delivery_opening_evidence_events"),3);
+  assert.deepEqual(f.all("PRAGMA foreign_key_check"),[]);
+ }finally{f.sql.close();}
+});
+void test("supplementary checklist photos use one immutable event after rejection, with original item versions",()=>{
+ const f=fixture();try{
+  const o=id(20),first=id(21),rejection=id(22),corrected=id(23);
+  openingWithPhotos(f,o,first);
+  f.run("INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,verdict,reason) VALUES(?,'CLASS',?,?,?,2,?,'REVIEW',?,?,?,'REJECTED','Please retake photo')",rejection,o,o,center,rejection,first,reviewer,later);
+  f.saveItem({...photo2,label:"Updated catalog"},2,"RETIRED");
+  const fresh=photoItem(c,"Original light",70);
+  const mapping=[correctionMap(fresh)];
+  insertMappedCorrection(f,o,corrected,[fresh],mapping);
+  assert.equal(f.count("delivery_class_opening_receipts"),1);
+  assert.equal(f.count("delivery_class_checklist_snapshots"),1);
+  assert.equal(f.count("delivery_opening_evidence_photos"),3);
+  assert.deepEqual(f.all("SELECT version,kind,verdict FROM delivery_opening_evidence_timeline ORDER BY version").map(x=>[x.version,x.kind,x.verdict]),[[1,"SUBMISSION",null],[2,"REVIEW","REJECTED"],[3,"SUBMISSION",null]]);
+  assert.deepEqual(JSON.parse(String(f.all("SELECT checklist_correction_json FROM delivery_opening_evidence_events WHERE event_id=?",corrected)[0]?.checklist_correction_json)) as CorrectionMap[],mapping);
+  assert.throws(()=>f.run("UPDATE delivery_opening_evidence_events SET checklist_correction_json='[]' WHERE event_id=?",corrected),/EVIDENCE_HISTORY_IMMUTABLE/);
+  f.review(o,id(24),corrected,"CLASS",4);
+  assert.equal(f.count("delivery_opening_evidence_timeline"),4);
+  assert.equal(f.count("delivery_class_opening_receipts"),1);
+ }finally{f.sql.close();}
+});
+void test("generic, stale, duplicate, foreign, check-only, reversed and media-mismatched corrections cannot write",()=>{
+ const f=fixture();try{
+  const o=id(20),first=id(21);openingWithPhotos(f,o,first);
+  f.review(o,id(22),first);
+  const fresh1=photoItem(b,"Tools fresh",70),fresh2=photoItem(c,"Light fresh",71);
+  const x=correctionMap(fresh1),y=correctionMap(fresh2);
+  assert.throws(()=>f.round(o,id(23),[fresh1],"CLASS",3,staff,later),/CHECKLIST_CORRECTION_MAPPING_REQUIRED/);
+  for(const bad of [
+   {photos:[fresh1],mapping:[{...x,itemVersion:2}],error:/CHECKLIST_CORRECTION_ITEM_INVALID/},
+   {photos:[fresh1],mapping:[{...x,itemId:id(99)}],error:/CHECKLIST_CORRECTION_ITEM_INVALID/},
+   {photos:[fresh1],mapping:[{...x,itemId:a}],error:/CHECKLIST_CORRECTION_ITEM_INVALID/},
+   {photos:[fresh1],mapping:[{...x,privateAssetId:id(99)}],error:/CHECKLIST_CORRECTION_MEDIA_INVALID/},
+   {photos:[fresh1,fresh2],mapping:[x,{...y,itemId:b}],error:/CHECKLIST_CORRECTION_ORDER_INVALID/},
+   {photos:[fresh2,fresh1],mapping:[y,x],error:/CHECKLIST_CORRECTION_ORDER_INVALID/},
+  ])assert.throws(()=>insertMappedCorrection(f,o,id(23),bad.photos,bad.mapping),bad.error);
+  assert.throws(()=>insertMappedCorrection(f,o,id(23),[photo1],[correctionMap(photo1)]),/EVIDENCE_PHOTO_DUPLICATE|UNIQUE constraint failed/);
+  assert.throws(()=>insertMappedCorrection(f,o,id(23),[fresh1],[x],4),/EVIDENCE_VERSION_CONFLICT/);
+  assert.equal(f.count("delivery_opening_evidence_events"),2);
+  insertMappedCorrection(f,o,id(23),[fresh1,fresh2],[x,y]);
+  assert.equal(f.count("delivery_opening_evidence_events"),3);
+ }finally{f.sql.close();}
+});
+void test("correction mapping is forbidden on legacy or reception subjects and not a second opening",()=>{
+ const f=fixture();try{
+  f.migrate();admitCorrectionSchema(f);
+  const o=id(20),r=id(21),fresh=photoItem(b,"Fresh",70),rp=photoItem(c,"Reception",60);
+  f.parent(o);f.round(o,id(22),[photo1]);f.ready(r,rp);
+  assert.throws(()=>insertMappedCorrection(f,o,id(23),[fresh],[correctionMap(fresh)],2),/CHECKLIST_CORRECTION_SCOPE_INVALID/);
+  assert.throws(()=>insertMappedCorrection(f,r,id(24),[fresh],[correctionMap(fresh)],2,"RECEPTION"),/CHECKLIST_CORRECTION_SCOPE_INVALID/);
+  assert.equal(f.count("delivery_class_opening_receipts"),1);assert.equal(f.count("workforce_reception_ready_receipts"),1);
+ }finally{f.sql.close();}
+});
