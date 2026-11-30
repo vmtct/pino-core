@@ -1,3 +1,6 @@
+import type {RequestContext} from "../../../app/request-context";
+import {createAuditEvent} from "../../../platform/audit/audit-factory";
+import {AuditRepository} from "../../../platform/audit/audit-repository";
 import type {AccessService} from "../../access-control/application/access-service";
 import type {AccessPrincipal} from "../../access-control/domain/types";
 import {DomainError} from "../../../platform/errors/domain-error";
@@ -59,13 +62,17 @@ export class BoTimekeepingPhotoReader{
   const result:Metadata={sessionId:scope.sessionId,photoEvidenceStatus:row.status==="BOUND"?"BOUND":row.status==="DELETED"?"DELETED":"MISSING_EVIDENCE",missingReason:row.status===null?row.missing_reason??"CAPTURE_PENDING":null};
   await this.stable(principal,scope,row);return result;
  }
- async media(principal:AccessPrincipal,scope:BoPhotoScope):Promise<{sessionId:string;mimeType:"image/jpeg"|"image/webp";bytes:ArrayBuffer}>{
+ async media(context:RequestContext,principal:AccessPrincipal,scope:BoPhotoScope):Promise<{sessionId:string;mimeType:"image/jpeg"|"image/webp";bytes:ArrayBuffer}>{
   await this.authorize(principal,scope);const row=await this.read(scope);const r=this.validBound(row);
   const object=await this.bucket.get(r.key).catch(()=>unavailable());
   if(!object||object.size!==r.size||object.customMetadata?.sha256!==r.sha||object.httpMetadata?.contentType!==r.mime)unavailable();
   const bytes=await object.arrayBuffer().catch(()=>unavailable());
   if(bytes.byteLength!==r.size||await cameraPhotoSha256(bytes)!==r.sha)unavailable();
   validateCameraPhoto(bytes,r.mime,"bo-photo-read-proof");
+  await this.stable(principal,scope,row);
+  const event=createAuditEvent(context,"WORKFORCE_CHECKIN_PHOTO_READ_AUTHORIZED","timekeeping_session",scope.sessionId,{centerId:scope.centerId,staffMemberId:scope.staffMemberId,photoId:row.photo_id},{type:"user",id:principal.userId},this.clock().toISOString());
+  const receipt=await new AuditRepository(this.db).prepareAppend(event).run().catch(()=>unavailable());
+  if(!receipt.success||receipt.meta.changes!==1)unavailable();
   await this.stable(principal,scope,row);
   return {sessionId:scope.sessionId,mimeType:r.mime,bytes};
  }

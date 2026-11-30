@@ -50,7 +50,7 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  let photoAllowed=true;
  const boReader=new BoTimekeepingPhotoReader(db,bucket,access,async(principal,scope)=>{if(!photoAllowed||principal.userId!==founder.userId||scope.centerId!==centerId)throw new Error("Dedicated photo authority denied");await Promise.resolve();},()=>now);
  expect(await boReader.metadata(founder,boScope)).toEqual({sessionId,photoEvidenceStatus:"MISSING_EVIDENCE",missingReason:"CAPTURE_PENDING"});
- await expect(boReader.media(founder,boScope)).rejects.toMatchObject({httpStatus:503});
+ await expect(boReader.media(ctx,founder,boScope)).rejects.toMatchObject({httpStatus:503});
  const readClock=()=>db.prepare("SELECT * FROM workforce_timekeeping_sessions WHERE id=?").bind(sessionId).first();
  const before=await readClock();
  expect(await service.evidenceStateSelf(staff,sessionId)).toMatchObject({photoEvidenceStatus:"MISSING_EVIDENCE",missingReason:"CAPTURE_PENDING"});
@@ -91,11 +91,17 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  expect(raced).toEqual(bound);
  expect(bound.status).toBe("BOUND");
  expect(await boReader.metadata(founder,boScope)).toEqual({sessionId,photoEvidenceStatus:"BOUND",missingReason:null});
- const boMedia=await boReader.media(founder,boScope);expect(boMedia).toEqual({sessionId,mimeType:"image/jpeg",bytes:bytes.buffer});
- await expect(boReader.media(founder,{...boScope,staffMemberId:other.staffMemberId})).rejects.toMatchObject({httpStatus:403});
- await expect(boReader.media(founder,{...boScope,centerId:foreignCenter})).rejects.toThrow("Dedicated photo authority denied");
- await expect(boReader.media(staff,boScope)).rejects.toMatchObject({httpStatus:403});
- photoAllowed=false;await expect(boReader.media(founder,boScope)).rejects.toThrow("Dedicated photo authority denied");photoAllowed=true;
+ const boMedia=await boReader.media(ctx,founder,boScope);expect(boMedia).toEqual({sessionId,mimeType:"image/jpeg",bytes:bytes.buffer});
+ const photoReads=()=>db.prepare("SELECT actor_id,subject_id,payload_json FROM audit_events WHERE action='WORKFORCE_CHECKIN_PHOTO_READ_AUTHORIZED' AND subject_id=?").bind(sessionId).all<{actor_id:string;subject_id:string;payload_json:string}>();
+ const audited=(await photoReads()).results;expect(audited).toHaveLength(1);expect(audited[0]).toMatchObject({actor_id:founder.userId,subject_id:sessionId});expect(JSON.parse(audited[0]!.payload_json)).toEqual({centerId,staffMemberId:staff.staffMemberId,photoId:bound.photoId});
+ const auditFailureDb=new Proxy(db,{get(target,property){if(property==="prepare")return (sql:string)=>{if(sql.includes("INSERT INTO audit_events"))throw Error("audit unavailable");return target.prepare(sql);};const v:unknown=Reflect.get(target,property);return typeof v==="function"?(...args:unknown[]):unknown=>Reflect.apply(v,target,args):v;}});
+ const failingBo=new BoTimekeepingPhotoReader(auditFailureDb,bucket,access,()=>Promise.resolve(),()=>now);
+ await expect(failingBo.media(ctx,founder,boScope)).rejects.toThrow();expect((await photoReads()).results).toHaveLength(1);
+ await expect(boReader.media(ctx,founder,{...boScope,staffMemberId:other.staffMemberId})).rejects.toMatchObject({httpStatus:403});
+ await expect(boReader.media(ctx,founder,{...boScope,centerId:foreignCenter})).rejects.toThrow("Dedicated photo authority denied");
+ await expect(boReader.media(ctx,staff,boScope)).rejects.toMatchObject({httpStatus:403});
+ photoAllowed=false;await expect(boReader.media(ctx,founder,boScope)).rejects.toThrow("Dedicated photo authority denied");photoAllowed=true;
+ expect((await photoReads()).results).toHaveLength(1);
  expect(await service.uploadSelf(ctx,staff,upload)).toEqual(bound);
  const altered=bytes.slice();altered[100]=7;
  await expect(service.uploadSelf(ctx,staff,{...upload,bytes:altered.buffer})).rejects.toMatchObject({httpStatus:409});
@@ -121,7 +127,7 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_CHECKIN_PHOTO_BOUND'").bind(bound.photoId).first()).toEqual({n:1});
  expect(await readClock()).toEqual(before);
  await bucket.delete(row.object_key);
- await expect(boReader.media(founder,boScope)).rejects.toMatchObject({httpStatus:503});
+ await expect(boReader.media(ctx,founder,boScope)).rejects.toMatchObject({httpStatus:503});
  await expect(boReader.metadata(founder,boScope)).rejects.toMatchObject({httpStatus:503});
  // A metadata receipt alone is not proof that the private object is available.
  await expect(service.uploadSelf(ctx,staff,upload)).rejects.toMatchObject({httpStatus:503});
@@ -148,7 +154,8 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  now=new Date("2026-10-15T23:59:59.999Z");
  expect(await purge.purgeDue(ctx)).toEqual({deleted:0,retry:0});expect(await bucket.head(row.object_key)).not.toBeNull();
  now=new Date("2026-10-16T00:00:00.000Z");
- await expect(boReader.media(founder,boScope)).rejects.toMatchObject({httpStatus:403});
+ await expect(boReader.media(ctx,founder,boScope)).rejects.toMatchObject({httpStatus:403});
+ expect((await photoReads()).results).toHaveLength(1);
  const failingPurge=new WorkforcePhotoRetentionService(db,{delete:()=>Promise.reject(new Error("synthetic delete outage"))} as unknown as R2Bucket,()=>now);
  expect(await failingPurge.purgeDue(ctx)).toEqual({deleted:0,retry:1});
  expect(await db.prepare("SELECT status,delete_after FROM workforce_checkin_photo_evidence WHERE id=?").bind(bound.photoId).first()).toEqual({status:"DELETE_PENDING",delete_after:now.toISOString()});
