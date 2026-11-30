@@ -15,6 +15,7 @@ it("empty activation is atomically fenced; retired commerce cannot debit Person"
  for(const sql of [ledgerSql,fenceSql,admissionSql])await db.batch(sql.trim().split(/;\s*\n(?=CREATE |INSERT INTO )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
  const mode=()=>db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control WHERE id=1").first();
  await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='DRAIN',epoch=2 WHERE id=1").run();
+ await expect(new PinoriaPlsLedgerService(db).balance(student,"development")).rejects.toThrow("PLS_CUTOVER_DRAIN");
  const activate=()=>db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='PERSON',epoch=3 WHERE id=1 AND mode='DRAIN' AND epoch=2");
  const orphan=createCanonicalId<"command_receipt">();
  await expect(db.batch([db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,'pinoria.pls.toppi_person.v1',?,?,?,'{}',?)").bind(orphan,"a".repeat(64),"b".repeat(64),student,at),activate()])).rejects.toThrow("PLS_EMPTY_ACTIVATION_REQUIRED");

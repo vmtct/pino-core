@@ -156,6 +156,7 @@ export class PinoriaPlsLedgerService {
     const row = await this.db.prepare(`
       SELECT balance FROM pinoria_pls_balances WHERE student_profile_id=?
     `).bind(studentProfileId).first<{ balance: number }>();
+    if(await this.cutoverMode()!==mode)throw Error("PLS_CUTOVER_READ_CHANGED");
     return { studentProfileId, rewardCode: "PLS", balance: Number(row?.balance ?? 0) };
   }
 

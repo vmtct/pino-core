@@ -41,6 +41,7 @@ it("native Toppi is atomic, mode fenced and replay safe on migrated D1",async()=
  expect(a.eventId).toBe(b.eventId);
  expect([a.replayed,b.replayed].sort()).toEqual([false,true]);
  expect(a.netBalanceAfter).toBe(65);
+ expect(a.earnedAfter).toBe(65);
  expect(b.netBalanceAfter).toBe(65);
  expect(await counts()).toEqual({receipts:2,events:2,audits:2});
  expect(await native.ingest(ctx,input)).toEqual({...result,replayed:true});
@@ -52,7 +53,7 @@ it("native Toppi is atomic, mode fenced and replay safe on migrated D1",async()=
  await append(createCanonicalId<"person_pls_event">(),"STAFF_TRAINING_REVERSAL",-100,award);
  expect(await db.prepare("SELECT balance FROM candidate_person_pls_balances WHERE person_id=?").bind(f.personId).first()).toMatchObject({balance:-85});
  const recovery=await native.ingest(ctx,{...input,sourceReceiptId:"native-toppi-debt",amount:20});
- expect(recovery).toMatchObject({netBalanceAfter:-65,replayed:false});
+ expect(recovery).toMatchObject({netBalanceAfter:-65,earnedAfter:85,replayed:false});
  expect(await native.ingest(ctx,{...input,sourceReceiptId:"native-toppi-debt",amount:20})).toEqual({...recovery,replayed:true});
  expect(await native.ingest(ctx,input)).toEqual({...result,replayed:true});
  const evidence=async()=>db.prepare(nativeToppiReconciliationSql).bind(ctx.environment).all<{event_id:string;kind:string;expected_delta:number|null;actual_delta:number|null;resolved:number}>();
@@ -62,7 +63,7 @@ it("native Toppi is atomic, mode fenced and replay safe on migrated D1",async()=
  expect(resolved.every(x=>x.kind==="TOPPI_PRACTICE"&&x.expected_delta===x.actual_delta&&x.resolved===1),JSON.stringify({resolved,numericProof:numericProof.results})).toBe(true);
  // SQL substitution is a read-only synthetic corruption test; never alter real receipts.
  const receiptSource="FROM command_receipts WHERE command_scope='pinoria.pls.toppi_person.v1'";
- for(const invalid of ["json_set(result_json,'$.amount',1.5)","json_set(result_json,'$.amount','55')","json_set(result_json,'$.netBalanceAfter',1.5)","json_set(result_json,'$.netBalanceAfter','55')"]){
+ for(const invalid of ["json_set(result_json,'$.amount',1.5)","json_set(result_json,'$.amount','55')","json_set(result_json,'$.netBalanceAfter',1.5)","json_set(result_json,'$.netBalanceAfter','55')","json_set(result_json,'$.earnedAfter',1.5)","json_set(result_json,'$.earnedAfter','55')","json_set(result_json,'$.earnedAfter',999)"]){
   const sql=nativeToppiReconciliationSql.replace(receiptSource,"FROM (SELECT id,subject_id,idempotency_key_hash,request_fingerprint,completed_at,"+invalid+" AS result_json FROM command_receipts WHERE command_scope='pinoria.pls.toppi_person.v1') AS corrupted_receipts");
   expect(sql).not.toBe(nativeToppiReconciliationSql);
   const corrupted=(await db.prepare(sql).bind(ctx.environment).all<{resolved:number}>()).results;
