@@ -3,7 +3,7 @@
  * A repository read failure is never a verified empty assignment.
  * Local rehearsal schema is not yet a deployed migration.
  */
-import {isCanonicalId} from "../../../platform/ids/canonical-id";
+import {isCanonicalId,createCanonicalId} from "../../../platform/ids/canonical-id";
 import {canonicalInstant} from "../domain/occurrence";
 import {nextChecklistRevision,replaceChecklistAssignment,resolveChecklistSnapshot,
   OpeningChecklistError,type ChecklistItemRevision,type ChecklistAssignment,type ChecklistOccurrence} from "../domain/opening-checklist-contract";
@@ -44,6 +44,10 @@ export class OpeningChecklistConfigurationStore{
     return {klass,assignment:assignment(a.results[0] as AssignmentRow|undefined,centerId,runningClassId),
       catalog:Object.freeze((rows.results as CatalogRow[]).map(item))};
   }
+  async readAssignmentConfiguration(centerId:string,runningClassId:string){
+    const {assignment,catalog}=await this.readClassConfiguration(centerId,runningClassId);
+    return Object.freeze({assignment,catalog:Object.freeze(catalog.filter(i=>i.status==="PUBLISHED"||assignment.itemIds.includes(i.itemId)))});
+  }
   async readAssignment(centerId:string,runningClassId:string):Promise<ChecklistAssignment>{
     return (await this.readClassConfiguration(centerId,runningClassId)).assignment;
   }
@@ -52,25 +56,49 @@ export class OpeningChecklistConfigurationStore{
     requireValue(state.klass.version===occurrence.runningClassVersion,"STALE_CLASS_VERSION");
     return resolveChecklistSnapshot(occurrence,state.assignment,state.catalog);
   }
-  async saveItem(input:Omit<ChecklistItemRevision,"version">,expectedVersion:number,attribution:Actor){
+  /** Canonical create receipt and first immutable revision commit together.
+   * Replay returns the original revision, not a later edited catalog head. */
+  async createItem(input:Omit<ChecklistItemRevision,"itemId"|"version">,attribution:Actor,evidence:Readonly<{idempotencyKeyHash:string;requestFingerprint:string}>,guard:D1PreparedStatement){
+    actor(attribution);
+    requireValue(/^[0-9a-f]{64}$/.test(evidence.idempotencyKeyHash)&&/^[0-9a-f]{64}$/.test(evidence.requestFingerprint),"INVALID_CHECKLIST_CREATE_RECEIPT");
+    const scope="delivery.checklist.create",itemId=createCanonicalId(),next=nextChecklistRevision(null,{...input,itemId},0);
+    const receiptId=createCanonicalId(),result=JSON.stringify({actorId:attribution.userId,item:next});
+    type ReplayRow=CatalogRow&{request_fingerprint:string;subject_id:string;result_json:string;actor_user_id:string};
+    const statements=[guard,
+      this.db.prepare("INSERT INTO delivery_checklist_item_revisions(item_id,version,label,mode,status,actor_user_id,changed_at) SELECT ?,1,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?)").bind(itemId,next.label,next.mode,next.status,attribution.userId,attribution.changedAt,scope,evidence.idempotencyKeyHash),
+      this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1").bind(receiptId,scope,evidence.idempotencyKeyHash,evidence.requestFingerprint,itemId,result,attribution.changedAt),
+      this.db.prepare("SELECT c.request_fingerprint,c.subject_id,c.result_json,i.item_id,i.version,i.label,i.mode,i.status,i.actor_user_id FROM command_receipts c JOIN delivery_checklist_item_revisions i ON i.item_id=c.subject_id AND i.version=1 WHERE c.command_scope=? AND c.idempotency_key_hash=?").bind(scope,evidence.idempotencyKeyHash)];
+    const results=await this.db.batch<ReplayRow>(statements);
+    const [,write,receipt,read]=results;
+    requireValue(results.length===4&&results.every(r=>r.success)&&write&&receipt&&read&&[0,1].includes(write.meta.changes)&&receipt.meta.changes===write.meta.changes&&read.results.length===1,"CHECKLIST_CREATE_WRITE_UNCONFIRMED");
+    const row=read.results[0]!;
+    requireValue(row.request_fingerprint===evidence.requestFingerprint&&row.actor_user_id===attribution.userId,"CHECKLIST_CREATE_REPLAY_CONFLICT");
+    const original=item(row),stored:unknown=JSON.parse(row.result_json);
+    requireValue(row.subject_id===original.itemId&&original.version===1&&JSON.stringify(stored)===JSON.stringify({actorId:attribution.userId,item:{itemId:original.itemId,label:original.label,mode:original.mode,status:original.status,version:1}}),"CHECKLIST_CREATE_RECEIPT_INVALID");
+    requireValue(original.label===next.label&&original.mode===next.mode&&original.status===next.status&&(!write.meta.changes||original.itemId===itemId),"CHECKLIST_CREATE_REPLAY_CONFLICT");
+    return Object.freeze({outcome:write.meta.changes===1?"CREATED" as const:"REPLAYED" as const,item:original});
+  }
+  async saveItem(input:Omit<ChecklistItemRevision,"version">,expectedVersion:number,attribution:Actor,guards:readonly D1PreparedStatement[]=[]){
     actor(attribution);requireValue(isCanonicalId(input.itemId),"INVALID_ITEM");
     const prior=await this.db.prepare("SELECT item_id,version,label,mode,status FROM delivery_checklist_item_revisions WHERE item_id=? ORDER BY version DESC LIMIT 1").bind(input.itemId).all<CatalogRow>();
     requireValue(prior.success&&prior.results.length<=1,"CHECKLIST_CATALOG_READ_FAILED");
     const current=prior.results[0];
     const next=nextChecklistRevision(current?item(current):null,input,expectedVersion);
-    const [write,read]=await this.db.batch<CatalogRow>([
+    const results=await this.db.batch<CatalogRow>([...guards,
       this.db.prepare("INSERT INTO delivery_checklist_item_revisions(item_id,version,label,mode,status,actor_user_id,changed_at) VALUES(?,?,?,?,?,?,?)").bind(next.itemId,next.version,next.label,next.mode,next.status,attribution.userId,attribution.changedAt),
       this.db.prepare("SELECT item_id,version,label,mode,status FROM delivery_checklist_item_revisions WHERE item_id=? AND version=?").bind(next.itemId,next.version)]);
-    requireValue(write?.success&&write.meta.changes===1&&read?.success&&read.results.length===1,"CHECKLIST_ITEM_WRITE_UNCONFIRMED");
+    const [write,read]=results.slice(guards.length);
+    requireValue(results.every(r=>r.success)&&write?.success&&write.meta.changes===1&&read?.success&&read.results.length===1,"CHECKLIST_ITEM_WRITE_UNCONFIRMED");
     const row=item(read.results[0]!);requireValue(JSON.stringify(row)===JSON.stringify(item({item_id:next.itemId,version:next.version,label:next.label,mode:next.mode,status:next.status})),"CHECKLIST_ITEM_READBACK_MISMATCH");return row;
   }
-  async saveAssignment(centerId:string,runningClassId:string,itemIds:readonly string[],expectedVersion:number,attribution:Actor){
+  async saveAssignment(centerId:string,runningClassId:string,itemIds:readonly string[],expectedVersion:number,attribution:Actor,guards:readonly D1PreparedStatement[]=[]){
     actor(attribution);const state=await this.readClassConfiguration(centerId,runningClassId);
     const next=replaceChecklistAssignment(state.assignment,expectedVersion,itemIds,state.catalog);
-    const [write,read]=await this.db.batch<AssignmentRow>([
+    const results=await this.db.batch<AssignmentRow>([...guards,
       this.db.prepare("INSERT INTO delivery_running_class_checklist_revisions(running_class_id,center_id,version,item_ids_json,actor_user_id,changed_at) VALUES(?,?,?,?,?,?)").bind(next.runningClassId,next.centerId,next.version,JSON.stringify(next.itemIds),attribution.userId,attribution.changedAt),
       this.db.prepare("SELECT running_class_id,center_id,version,item_ids_json FROM delivery_running_class_checklist_revisions WHERE running_class_id=? AND version=?").bind(runningClassId,next.version)]);
-    requireValue(write?.success&&write.meta.changes===1&&read?.success&&read.results.length===1,"CHECKLIST_ASSIGNMENT_WRITE_UNCONFIRMED");
+    const [write,read]=results.slice(guards.length);
+    requireValue(results.every(r=>r.success)&&write?.success&&write.meta.changes===1&&read?.success&&read.results.length===1,"CHECKLIST_ASSIGNMENT_WRITE_UNCONFIRMED");
     const row=assignment(read.results[0],centerId,runningClassId);
     requireValue(row.version===next.version&&JSON.stringify(row.itemIds)===JSON.stringify(next.itemIds),"CHECKLIST_ASSIGNMENT_READBACK_MISMATCH");
     return row;

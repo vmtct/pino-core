@@ -6,6 +6,12 @@ import {readFileSync} from "node:fs";
 import {parseCanonicalId} from "../src/platform/ids/canonical-id";
 import {OpeningChecklistConfigurationStore} from "../src/modules/delivery/application/opening-checklist-configuration-store";
 import type {ChecklistOccurrence} from "../src/modules/delivery/domain/opening-checklist-contract";
+import {dispatchChecklistConfiguration,checklistPermissions} from "../src/transport/bo/checklist-configuration-transport";
+import type {AccessService} from "../src/modules/access-control/application/access-service";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import type {RequestContext} from "../src/app/request-context";
+import {DomainError} from "../src/platform/errors/domain-error";
+import {ErrorCode} from "../src/platform/errors/error-codes";
 const id=(n:number)=>"00000000-0000-7000-8000-"+String(n).padStart(12,"0");
 const center=parseCanonicalId<"center">(id(1)),other=parseCanonicalId<"center">(id(2)),klass=parseCanonicalId<"running_class">(id(3)),a=id(4),b=id(5),user=id(6),inactive=id(7);
 const time="2026-11-30T00:40:00.000Z",actor={userId:user,changedAt:time};
@@ -27,7 +33,7 @@ function fixture(){
    try{const result=stmts.map(execute);sql.exec("COMMIT");return Promise.resolve(result);}catch(e){sql.exec("ROLLBACK");return Promise.reject(e instanceof Error?e:new Error(String(e)));}
  }} as unknown as D1Database;
  const store=new OpeningChecklistConfigurationStore(db),count=(table:string)=>Number(sql.prepare("SELECT COUNT(*) n FROM "+table).get()?.n);
- return {sql,run,store,count,race:(fn:()=>void)=>{beforeBatch=fn;},fail:()=>{failRead=true;}};
+ return {sql,run,db,store,count,race:(fn:()=>void)=>{beforeBatch=fn;},fail:()=>{failRead=true;}};
 }
 const item=(itemId:string,mode:"CHECK"|"CHECK_PHOTO"="CHECK",status:"DRAFT"|"PUBLISHED"|"RETIRED"="PUBLISHED")=>({itemId,label:"Item "+itemId.slice(-2),mode,status});
 void test("actual append-only catalog CRUD revisions and ordered class assignment",async()=>{
@@ -98,5 +104,62 @@ void test("direct invalid SQL and update/delete of history rejected",async()=>{
   assert.throws(()=>f.run("INSERT INTO delivery_running_class_checklist_revisions VALUES(?,?,2,?,?,?)",klass,center,JSON.stringify([a,a]),user,time),/CHECKLIST_ASSIGNMENT_DUPLICATE/);
   assert.throws(()=>f.run("INSERT INTO delivery_running_class_checklist_revisions VALUES(?,?,2,'[42]',?,?)",klass,center,user,time),/CHECKLIST_ASSIGNMENT_UNAVAILABLE_ITEM/);
   assert.throws(()=>f.run("INSERT INTO delivery_running_class_checklist_revisions VALUES(?,?,2,'[]',?,?)",klass,other,user,time),/CHECKLIST_CLASS_SCOPE_INVALID/);
+ }finally{f.sql.close();}
+});
+
+void test("candidate HO and BO configuration routes keep Founder and Center rights separate through commit",async()=>{
+ const f=fixture();try{
+  f.sql.exec("CREATE TABLE access_roles(id TEXT PRIMARY KEY,role_key TEXT,role_type TEXT,status TEXT); CREATE TABLE access_role_assignments(id TEXT PRIMARY KEY,user_id TEXT,role_id TEXT,status TEXT,scope_type TEXT,scope_id TEXT,effective_from TEXT,effective_until TEXT); CREATE TABLE access_permissions(id TEXT PRIMARY KEY,permission_key TEXT); CREATE TABLE access_role_permissions(role_id TEXT,permission_id TEXT);");
+  const migration=readFileSync(new URL("../migrations/0003_open_studio_delivery_foundation.sql",import.meta.url),"utf8");
+  const ddl=migration.slice(migration.indexOf("CREATE TABLE command_receipts ("),migration.indexOf("CREATE TRIGGER command_receipt_registration_state"));
+  assert.ok(ddl.includes("idx_command_receipts_one_subject_command"));f.sql.exec(ddl);
+  const founder=id(20),manager=id(21),founderRole=id(22),managerRole=id(23);
+  f.run("INSERT INTO access_users VALUES(?,'active'),(?,'active')",founder,manager);
+  f.run("INSERT INTO access_roles VALUES(?,'founder','system','active'),(?,'manager','custom','active')",founderRole,managerRole);
+  f.run("INSERT INTO access_role_assignments VALUES(?,?,?,'active','GLOBAL',NULL,'2020-01-01T00:00:00.000Z',NULL),(?,?,?,'active','CENTER',?,'2020-01-01T00:00:00.000Z',NULL)",id(24),founder,founderRole,id(25),manager,managerRole,center);
+  for(const [i,p] of ["team.bo.access",checklistPermissions.assignmentView,checklistPermissions.assignmentManage].entries()){
+   f.run("INSERT INTO access_permissions VALUES(?,?)",id(30+i),p);f.run("INSERT INTO access_role_permissions VALUES(?,?)",managerRole,id(30+i));
+  }
+  const principal=(u:string)=>({userId:parseCanonicalId<"access_user">(u),staffMemberId:null,externalProvider:"local_password",externalSubject:u,email:"qa@example.invalid"} as AccessPrincipal);
+  const context=(p:AccessPrincipal)=>({requestId:parseCanonicalId<"request">(id(90)),environment:"development",actor:{actorType:"user",actorId:p.userId,subject:p.externalSubject}} as RequestContext);
+  const access={validatePrincipal:(p:AccessPrincipal)=>Promise.resolve(p),authorizeSurfaceEntry:()=>Promise.resolve(),authorizeSurface:(_p:AccessPrincipal,_s:string,r:{centerId:string})=>r.centerId===center?Promise.resolve():Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Center denied",category:"forbidden",httpStatus:403})),authorizeFounderHo:(p:AccessPrincipal)=>p.userId===founder?Promise.resolve():Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Founder required",category:"forbidden",httpStatus:403})),authorize:()=>Promise.resolve(),hasFounderCenterAuthority:(p:AccessPrincipal,cId:string)=>Promise.resolve(p.userId===founder&&cId===center)} as unknown as AccessService;
+  const env={DB:f.db};
+  const ho=(u:string,method:string,path:string,body?:unknown,idempotencyKey?:string)=>{const p=principal(u);return dispatchChecklistConfiguration(env,context(p),access,p,{method,path,...(body===undefined?{}:{body}),...(idempotencyKey===undefined?{}:{idempotencyKey})},"HO",true);};
+  const bo=(u:string,method:string,cId:string,body?:unknown)=>{const p=principal(u);return dispatchChecklistConfiguration(env,context(p),access,p,{method,path:"running-classes/"+klass+"/checklist",resource:{centerId:cId},...(body===undefined?{}:{body})},"BO",true);};
+  const status=(n:number)=>(e:unknown)=>e instanceof DomainError&&e.httpStatus===n;
+  await f.store.saveItem(item(a),0,actor);await f.store.saveItem(item(b,"CHECK_PHOTO"),0,actor);
+  await assert.rejects(ho(manager,"GET","ho/checklist"),status(403));
+  const cat=await ho(founder,"GET","ho/checklist");assert.ok(cat);assert.equal((cat.body.data as unknown[]).length,2);
+  const edit={label:"Revised",mode:"CHECK",status:"PUBLISHED",expectedVersion:1};
+  const patched=await ho(founder,"PATCH","ho/checklist/"+a,edit);assert.equal((patched?.body.data as {version:number}).version,2);
+  await assert.rejects(ho(founder,"PATCH","ho/checklist/"+a,edit),status(409));
+  await assert.rejects(bo(manager,"GET",other),status(403));
+  const ordered=await bo(manager,"PATCH",center,{itemIds:[b,a],expectedVersion:0});assert.deepEqual((ordered?.body.data as {itemIds:string[]}).itemIds,[b,a]);
+  const view=await bo(manager,"GET",center);assert.ok(view);assert.deepEqual((view.body.data as {assignment:{itemIds:string[]}}).assignment.itemIds,[b,a]);
+  await assert.rejects(bo(manager,"PATCH",center,{itemIds:[a,a],expectedVersion:1}),status(400));
+  // Permission revoked after outer checks; transaction guard rolls back.
+  f.race(()=>f.run("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id=?",managerRole,id(32)));
+  await assert.rejects(bo(manager,"PATCH",center,{itemIds:[a],expectedVersion:1}),status(403));
+  assert.equal(f.count("delivery_running_class_checklist_revisions"),1);
+  f.race(()=>f.run("UPDATE access_role_assignments SET status='inactive' WHERE id=?",id(24)));
+  await assert.rejects(ho(founder,"PATCH","ho/checklist/"+a,{...edit,expectedVersion:2}),status(403));
+  assert.equal(f.count("delivery_checklist_item_revisions"),3);
+  f.run("UPDATE access_role_assignments SET status='active' WHERE id=?",id(24));
+  const body={label:"New checklist",mode:"CHECK",status:"DRAFT"},key="qa-checklist-create-1";
+  await assert.rejects(ho(manager,"POST","ho/checklist",body,key),status(403));
+  await assert.rejects(ho(founder,"POST","ho/checklist",body),status(400));
+  await assert.rejects(ho(founder,"POST","ho/checklist",{...body,itemId:a},key),status(400));
+  await assert.rejects(ho(founder,"POST","ho/checklist",{...body,label:"Bad"+String.fromCharCode(1)},key),status(400));
+  const [first,second]=await Promise.all([ho(founder,"POST","ho/checklist",body,key),ho(founder,"POST","ho/checklist",body,key)]);
+  assert.equal(first?.status,201);assert.deepEqual(first,second);
+  const created=first.body.data as {itemId:string;version:number};
+  assert.equal(created.version,1);assert.notEqual(created.itemId,a);
+  assert.equal(f.count("command_receipts"),1);assert.equal(f.count("delivery_checklist_item_revisions"),4);
+  await assert.rejects(ho(founder,"POST","ho/checklist",{...body,label:"Changed"},key),status(409));
+  await ho(founder,"PATCH","ho/checklist/"+created.itemId,{...body,label:"Edited later",expectedVersion:1});
+  assert.deepEqual(await ho(founder,"POST","ho/checklist",body,key),first);
+  f.race(()=>f.run("UPDATE access_role_assignments SET status='inactive' WHERE id=?",id(24)));
+  await assert.rejects(ho(founder,"POST","ho/checklist",body,"qa-checklist-create-2"),status(403));
+  assert.equal(f.count("command_receipts"),1);assert.equal(f.count("delivery_checklist_item_revisions"),5);
  }finally{f.sql.close();}
 });
