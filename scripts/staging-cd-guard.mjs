@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2455: exact synthetic D1-rehearsed origin binding after 0215.
+  "0216_person_view_origin_bindings.sql": Object.freeze({
+    sha256: "f9eed50531101da2e29e8276a249ee814d20204c91808ec9b545c0c52a038ddc",
+    previousHead: "0215_workforce_checkin_photo_evidence.sql",
+  }),
   // PAP-1435: exact populated synthetic D1-rehearsed photo schema after 0214.
   "0215_workforce_checkin_photo_evidence.sql": Object.freeze({
     sha256: "dd7398d318e2878da49504fbe719447c292251c1ae56429e8b7a2b56999c748c",
@@ -570,6 +575,10 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2385: exact Staff foundation schema and predecessor, never generic admission.
     // PAP-2400: exact SQL and predecessor bytes; no generic DDL admission.
     // PAP-2403: exact Mission SQL and predecessor bytes; never generic admission.
+    if(file==="0216_person_view_origin_bindings.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) && createHash("sha256").update(String(migrationSources["0215_workforce_checkin_photo_evidence.sql"])).digest("hex") === "dd7398d318e2878da49504fbe719447c292251c1ae56429e8b7a2b56999c748c") continue;
+      fail("requires exact PAP-2455 0216 Person VIEW origin binding admission: "+file);
+    }
     if(file==="0215_workforce_checkin_photo_evidence.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0214_person_view_support_sessions.sql"])).digest("hex") === "5ebd7daa41549b9bc8d741f64ab8f9537387d9934c61ed782e7698a68d9bc673") continue;
