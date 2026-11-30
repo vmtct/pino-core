@@ -1,0 +1,97 @@
+{
+  "contract": "PAP2468_FOUNDATION_PACK_V1",
+  "packKey": "cantho-26d",
+  "environment": "staging",
+  "cell": "official-staging",
+  "databaseId": "a1eb92f1-66b8-4f03-a01b-73dfec1480f4",
+  "provenance": {
+    "namespace": "PAP-435#52908",
+    "rooms": "PAP-1037#53029",
+    "term": "PAP-1317#52933",
+    "schedule": "PAP-435#53087"
+  },
+  "center": {
+    "id": "01a208c1-8909-7aee-891b-109558e986f9",
+    "status": "active",
+    "timeZone": "Asia/Ho_Chi_Minh"
+  },
+  "spaces": [
+    {
+      "key": "little-piner",
+      "id": "01a212e9-15e7-7c92-84d4-d13b0a12a558",
+      "capacity": 15
+    },
+    {
+      "key": "piano-house",
+      "id": "01a217e0-94e2-79a2-88a5-4bc059973e1e",
+      "capacity": 15
+    },
+    {
+      "key": "artchitect",
+      "id": "01a217e0-9ed3-799c-9a29-1eb57809a658",
+      "capacity": 20
+    },
+    {
+      "key": "chamber",
+      "id": "01a217ec-5f56-704e-b2c5-6a0cbec3f046",
+      "capacity": 3
+    },
+    {
+      "key": "reception",
+      "id": "01a217ec-7a79-7491-8632-a74800d23fdf",
+      "capacity": 3
+    }
+  ],
+  "term": {
+    "id": "01a217d6-77c3-74a9-96b0-3bde0d8e1fee",
+    "code": "26D",
+    "start": "2026-11-23",
+    "end": "2027-02-14",
+    "scope": "GLOBAL",
+    "rhythm": "BUILD",
+    "weekIds": [
+      "01a217d6-da84-726b-9f96-c1af446d597d",
+      "01a217d7-325a-76ac-89c7-f7baab630d11",
+      "01a217d7-397b-7397-8b33-599e9fdcc026",
+      "01a217d7-408e-7715-81dd-c7c1bb077e22",
+      "01a217d7-477a-7347-8871-55ca73f3bbdf",
+      "01a217d7-4fec-7971-b910-c2ae63640f3b",
+      "01a217d7-56b1-769b-aa48-dafdb13aa424",
+      "01a217d7-5dd5-7e86-ba87-f5734ba107e7",
+      "01a217d7-6489-7fcf-a8b8-f75a66abc133",
+      "01a217d7-6b91-7979-96d1-c9cbbd5e59aa",
+      "01a217d7-722b-7bd3-9281-e16c0d953fd3",
+      "01a217d7-78b4-77e1-b754-9bdd404351bd"
+    ]
+  },
+  "scheduleGroups": [
+    {
+      "space": "little-piner",
+      "pathId": "01a03c6e-cc58-7175-bec5-b518313a1584",
+      "capacity": 15,
+      "minutes": 120,
+      "count": 2
+    },
+    {
+      "space": "little-piner",
+      "pathId": "01a03c6e-cc58-7d81-ac8e-aa15cdc52a9c",
+      "capacity": 15,
+      "minutes": 120,
+      "count": 2
+    },
+    {
+      "space": "piano-house",
+      "pathId": "01a03c6e-cc59-725c-a74b-efd1712cd555",
+      "capacity": 15,
+      "minutes": 60,
+      "count": 21
+    },
+    {
+      "space": "artchitect",
+      "pathId": "01a03c6e-cc58-78f3-aa4f-3e9b3ac2afe2",
+      "capacity": 20,
+      "minutes": 60,
+      "count": 21
+    }
+  ]
+}
