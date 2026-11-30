@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "key": "center",
+      "owner": "PAP-435",
+      "writer": "center-readback",
+      "state": "ACTIVE",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "house-student",
+      "owner": "PAP-2432",
+      "writer": "house-eligibility-readback",
+      "state": "ELIGIBLE",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "house-post",
+      "owner": "PAP-2432",
+      "writer": "house-publication-readback",
+      "state": "PUBLISHED",
+      "dependencies": [
+        "house-student"
+      ],
+      "links": {
+        "subject-person-id": "house-student"
+      }
+    },
+    {
+      "key": "house-member-access",
+      "owner": "PAP-2211",
+      "writer": "house-member-authorization-readback",
+      "state": "AUTHORIZED",
+      "dependencies": [
+        "house-student"
+      ],
+      "links": {
+        "authorized-student-person-id": "house-student"
+      }
+    },
+    {
+      "key": "mytime-member",
+      "owner": "PAP-2211",
+      "writer": "member-session-readback",
+      "state": "AUTHENTICATED",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "mytime-guest",
+      "owner": "PAP-2445",
+      "writer": "mytime-guest-eligibility-readback",
+      "state": "ELIGIBLE",
+      "dependencies": [
+        "mytime-member",
+        "center"
+      ],
+      "links": {
+        "person-id": "mytime-member",
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "mytime-post",
+      "owner": "PAP-2432",
+      "writer": "mytime-publication-readback",
+      "state": "PUBLISHED",
+      "dependencies": [
+        "mytime-member",
+        "mytime-guest"
+      ],
+      "links": {
+        "subject-person-id": "mytime-member",
+        "guest-id": "mytime-guest"
+      }
+    }
+  ],
+  "scenarios": {
+    "house-feed": [
+      "house-post",
+      "house-member-access"
+    ],
+    "mytime-feed": [
+      "mytime-post"
+    ],
+    "private-feed": [
+      "house-post",
+      "house-member-access",
+      "mytime-post"
+    ]
+  }
+}
