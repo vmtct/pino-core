@@ -17,6 +17,7 @@ import {composePersonPlsUnifiedReconciliationCandidate} from "../src/modules/wis
 import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-reversal-repository-candidate";
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
+import {NativeWishDrawAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-draw-admission-candidate";
 import {NativeWishQuoteCandidate} from "../src/modules/wish/application/person-wish-native-quote-candidate";
 import {NativeWishEligibilityCandidate} from "../src/modules/wish/application/person-wish-native-eligibility-candidate";
 import {AuditRepository} from "../src/platform/audit/audit-repository";
@@ -376,12 +377,20 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
 
  let entropyCalls=0;
  const nativeRepo=new NativeWishDrawRepositoryCandidate(db,clock,()=>({next:()=>{entropyCalls++;return 0.9}}));
- const actualNative=await nativeRepo.draw(context,nativeKey,()=>nativeLoader.load(nativeKey));
+ const nativeAdmission=new NativeWishDrawAdmissionCandidate(db,access,nativeRepo,nativeLoader);
+ await expect(nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey)).rejects.toMatchObject({httpStatus:403});
+ await access.updateRole(context,principal,role,{permissionKeys:["pinoria.wish.view","pinoria.wish.draw"],expectedUpdatedAt:await roleUpdatedAt()});
+ await expect(nativeAdmission.draw(staffContext,staffPrincipal,null,nativeKey)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeAdmission.draw(context,staffPrincipal,proof,nativeKey)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeAdmission.draw(staffContext,staffPrincipal,proof,{...nativeKey,centerId:createCanonicalId<"center">()})).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeAdmission.draw(staffContext,staffPrincipal,proof,{...nativeKey,sourceId:createCanonicalId<"student_visit">()})).rejects.toMatchObject({httpStatus:404});
+ expect(entropyCalls).toBe(0);
+ const actualNative=await nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey);
  expect(actualNative).toMatchObject({balanceBefore:80,balanceAfter:70,count:1,replayed:false});
  const calls=entropyCalls;
- expect(await nativeRepo.draw(context,nativeKey,()=>{throw Error("replay must not load")})).toMatchObject({...actualNative,replayed:true});
+ expect(await nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey)).toMatchObject({...actualNative,replayed:true});
  expect(entropyCalls).toBe(calls);
- await expect(nativeRepo.draw(context,{...nativeKey,count:2},()=>nativeLoader.load(nativeKey))).rejects.toThrow("WISH_REPLAY_CONFLICT");
+ await expect(nativeAdmission.draw(staffContext,staffPrincipal,proof,{...nativeKey,count:2})).rejects.toThrow("WISH_REPLAY_CONFLICT");
  await expect(nativeRepo.draw(otherContext,nativeKey,()=>nativeLoader.load(nativeKey))).rejects.toThrow("WISH_REPLAY_CONFLICT");
  expect(await personBalance()).toMatchObject({balance:70});
  expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_wish_native_requests WHERE request_key_hash=?").bind(nativeKey.requestKeyHash).first()).toMatchObject({n:1});
@@ -476,7 +485,11 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  db.prepare("INSERT INTO candidate_person_wish_native_settlements VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(rejectedId,retiredScope.selfId,retiredScope.selfVersion,policy.revisionId,banner.revisionId,"default",10,1,70,60,retireAt)
  ])).rejects.toThrow();
  expect(await personBalance()).toMatchObject({balance:70});
- await expect(nativeRepo.draw(context,{...nativeKey,requestKeyHash:"b".repeat(64)},()=>nativeLoader.load(nativeKey))).rejects.toThrow("WISH_STALE_CONFIG");
+ expect(await nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey)).toMatchObject({...actualNative,replayed:true});
+ await expect(nativeAdmission.draw(staffContext,staffPrincipal,proof,{...nativeKey,requestKeyHash:"b".repeat(64)})).rejects.toThrow("WISH_STALE_CONFIG");
+ await access.updateRole(context,principal,role,{permissionKeys:["pinoria.wish.view"],expectedUpdatedAt:await roleUpdatedAt()});
+ await expect(nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey)).rejects.toMatchObject({httpStatus:403});
+ expect(await personBalance()).toMatchObject({balance:70});
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,status:"NO_ACTIVE_CONFIGURATION",banners:[]});
  expect(await read.detail(centerId,draw.eventId)).toMatchObject({status:"INVALIDATED",outcomes:event?.outcomes});
  expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).toMatchObject({status:200,body:{data:{itemId:firstReward?.item_id,revision:firstReward?.item_revision,sha256:rewardHash}}});
