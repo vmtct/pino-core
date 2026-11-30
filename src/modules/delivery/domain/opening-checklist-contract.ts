@@ -89,6 +89,7 @@ export function replaceChecklistAssignment(prior:ChecklistAssignment,expectedVer
     const row=rows.get(id);
     requireValue(row&&(row.status==="PUBLISHED"||(row.status==="RETIRED"&&prior.itemIds.includes(id))),"UNAVAILABLE_ITEM");
   }
+  requireValue(itemIds.filter(id=>rows.get(id)?.status==="PUBLISHED"&&rows.get(id)?.mode==="CHECK_PHOTO").length<=10,"CHECKLIST_PHOTO_CAPACITY_EXCEEDED");
   return Object.freeze({...prior,version:prior.version+1,itemIds:Object.freeze([...itemIds])});
 }
 
@@ -113,6 +114,7 @@ export function resolveChecklistSnapshot(occurrence:ChecklistOccurrence,assignme
     requireValue(row.status!=="DRAFT","DRAFT_ASSIGNED");
     if(row.status==="PUBLISHED")requirements.push(Object.freeze({itemId:id,itemVersion:row.version,label:row.label,mode:row.mode}));
   }
+  requireValue(requirements.filter(r=>r.mode==="CHECK_PHOTO").length<=10,"CHECKLIST_PHOTO_CAPACITY_EXCEEDED");
   const snapshot={centerId:occurrence.centerId,runningClassId:occurrence.runningClassId,localDate:occurrence.localDate,
     occurrenceKey:occurrence.occurrenceKey,runningClassVersion:occurrence.runningClassVersion,assignmentVersion:assignment.version,
     requirements:Object.freeze(requirements)};

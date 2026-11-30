@@ -96,10 +96,10 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
  }catch(error){
   if(error instanceof OpeningChecklistError){
    if(error.code==="CHECKLIST_CLASS_SCOPE_INVALID")missing();
-   if(["STALE_ITEM","STALE_ASSIGNMENT","UNAVAILABLE_ITEM","RETIRED_ITEM","INVALID_ITEM_LIFECYCLE","DUPLICATE_OR_INVALID_ITEM","CHECKLIST_CREATE_REPLAY_CONFLICT"].includes(error.code))conflict();
+   if(["STALE_ITEM","STALE_ASSIGNMENT","UNAVAILABLE_ITEM","RETIRED_ITEM","INVALID_ITEM_LIFECYCLE","DUPLICATE_OR_INVALID_ITEM","CHECKLIST_CREATE_REPLAY_CONFLICT","CHECKLIST_PHOTO_CAPACITY_EXCEEDED"].includes(error.code))conflict();
   }
   if(error instanceof Error&&/integer overflow/i.test(error.message))denied();
-  if(error instanceof Error&&/CHECKLIST_(ITEM_STALE|ITEM_LIFECYCLE|ASSIGNMENT_STALE|ASSIGNMENT_UNAVAILABLE_ITEM)/.test(error.message))conflict();
+  if(error instanceof Error&&/CHECKLIST_(ITEM_STALE|ITEM_LIFECYCLE|ASSIGNMENT_STALE|ASSIGNMENT_UNAVAILABLE_ITEM|PHOTO_CAPACITY_EXCEEDED)/.test(error.message))conflict();
   throw error;
  }
 }

@@ -163,3 +163,23 @@ void test("candidate HO and BO configuration routes keep Founder and Center righ
   assert.equal(f.count("command_receipts"),1);assert.equal(f.count("delivery_checklist_item_revisions"),5);
  }finally{f.sql.close();}
 });
+
+void test("existing ten-photo round capacity is enforced on assignment and later catalog changes",async()=>{
+ const f=fixture();try{
+  const photos=Array.from({length:11},(_,i)=>id(100+i)),checks=[id(120),id(121)];
+  for(const p of photos)await f.store.saveItem(item(p,"CHECK_PHOTO"),0,actor);
+  for(const p of checks)await f.store.saveItem(item(p),0,actor);
+  await assert.rejects(f.store.saveAssignment(center,klass,photos,0,actor),/CHECKLIST_PHOTO_CAPACITY_EXCEEDED/);
+  assert.throws(()=>f.run("INSERT INTO delivery_running_class_checklist_revisions VALUES(?,?,1,?,?,?)",klass,center,JSON.stringify(photos),user,time),/CHECKLIST_PHOTO_CAPACITY_EXCEEDED/);
+  await f.store.saveAssignment(center,klass,[...photos.slice(0,10),...checks],0,actor);
+  const current=await f.store.readRequirements(occurrence);assert.equal(current.requirements.length,12);
+  await assert.rejects(f.store.saveItem(item(checks[0]!,"CHECK_PHOTO"),1,actor),/CHECKLIST_PHOTO_CAPACITY_EXCEEDED/);
+  assert.throws(()=>f.run("INSERT INTO delivery_checklist_item_revisions VALUES(?,2,?,'CHECK_PHOTO','PUBLISHED',?,?)",checks[0]!,"Raw mode change",user,time),/CHECKLIST_PHOTO_CAPACITY_EXCEEDED/);
+  await f.store.saveItem(item(photos[0]!,"CHECK_PHOTO","RETIRED"),1,actor);
+  await f.store.saveItem(item(checks[0]!,"CHECK_PHOTO"),1,actor);
+  const latest=await f.store.readRequirements(occurrence);
+  assert.equal(latest.requirements.filter(r=>r.mode==="CHECK_PHOTO").length,10);
+  assert.equal(latest.requirements.length,11);
+  assert.equal(current.requirements.length,12); // previously resolved snapshot is unchanged.
+ }finally{f.sql.close();}
+});

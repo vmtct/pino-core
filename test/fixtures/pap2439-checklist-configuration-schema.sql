@@ -64,3 +64,27 @@ CREATE TRIGGER delivery_running_class_checklist_revision_no_update BEFORE UPDATE
 BEGIN SELECT RAISE(ABORT,'CHECKLIST_ASSIGNMENT_IMMUTABLE'); END;
 CREATE TRIGGER delivery_running_class_checklist_revision_no_delete BEFORE DELETE ON delivery_running_class_checklist_revisions
 BEGIN SELECT RAISE(ABORT,'CHECKLIST_ASSIGNMENT_IMMUTABLE'); END;
+
+-- Enforce the existing immutable evidence round's 10-photo capacity at configuration time.
+-- New assignments and future published mode changes must both remain openable.
+CREATE TRIGGER delivery_checklist_assignment_photo_capacity_guard
+ BEFORE INSERT ON delivery_running_class_checklist_revisions
+BEGIN
+ SELECT RAISE(ABORT,'CHECKLIST_PHOTO_CAPACITY_EXCEEDED') WHERE (
+  SELECT COUNT(*) FROM json_each(NEW.item_ids_json) j JOIN delivery_checklist_item_revisions i
+    ON i.item_id=j.value AND i.version=(SELECT MAX(v.version) FROM delivery_checklist_item_revisions v WHERE v.item_id=i.item_id)
+  WHERE i.status='PUBLISHED' AND i.mode='CHECK_PHOTO'
+ )>10;
+END;
+CREATE TRIGGER delivery_checklist_item_photo_capacity_guard
+ BEFORE INSERT ON delivery_checklist_item_revisions
+ WHEN NEW.status='PUBLISHED' AND NEW.mode='CHECK_PHOTO'
+BEGIN
+ SELECT RAISE(ABORT,'CHECKLIST_PHOTO_CAPACITY_EXCEEDED') WHERE EXISTS(
+  SELECT 1 FROM delivery_running_class_checklist_revisions a
+  WHERE a.version=(SELECT MAX(v.version) FROM delivery_running_class_checklist_revisions v WHERE v.running_class_id=a.running_class_id)
+    AND EXISTS(SELECT 1 FROM json_each(a.item_ids_json) j WHERE j.value=NEW.item_id)
+    AND (SELECT COUNT(*) FROM json_each(a.item_ids_json) j JOIN delivery_checklist_item_revisions i
+          ON i.item_id=j.value AND i.version=(SELECT MAX(v.version) FROM delivery_checklist_item_revisions v WHERE v.item_id=i.item_id)
+         WHERE i.item_id<>NEW.item_id AND i.status='PUBLISHED' AND i.mode='CHECK_PHOTO')>=10);
+END;
