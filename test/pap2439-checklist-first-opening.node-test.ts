@@ -617,3 +617,41 @@ void test("stable occurrence detail preserves bypass history and actual CHECK-on
   assert.deepEqual(final.audit.history,before.audit.history);assert.equal(f.puts(),0);
  }finally{f.sql.close();}
 });
+
+void test("occurrence detail rejects a real review committed between its receipt, checklist and final head reads",async()=>{
+ for(const phase of ["BEFORE_CHECKLIST_BATCH","BEFORE_FINAL_HEAD"] as const){
+  const f=auditFixture();try{
+   f.sql.exec("ALTER TABLE running_classes ADD COLUMN operational_name TEXT DEFAULT 'QA class'; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT DEFAULT 'QA shift'; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT DEFAULT 'QA staff'; CREATE TABLE workforce_staff_registration_requests(id TEXT,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT)");
+   const entry=await f.record(createCanonicalId());assert.ok(entry);
+   await f.configure([item(a)]);
+   const opened=await f.build(undefined,false).confirm(principal,await f.input([{itemId:a,checked:true}]));assert.ok(opened);
+   const stable=new OpeningEvidenceReadService(f.db);
+   const initial=await stable.detailClassOccurrence(scope,coworker);assert.ok(initial?.evidence&&initial.checklist);
+   const store=new OpeningEvidenceEventStore(f.db,null,null);
+   let injected=false;
+   async function approve(){
+    assert.equal(injected,false);injected=true;
+    assert.ok(await store.reviewAdmitted({subjectType:"CLASS",openingReceiptId:opened!.receipt.receiptId,centerId:center},{staffId:coworker,effectiveCenterId:center},{expectedVersion:1,requestKey:createCanonicalId(),occurredAt:day+"T00:45:00.000Z",roundId:initial!.evidence!.row.latestRoundId,verdict:"APPROVED"}));
+   }
+   const racing={
+    prepare(statement:string){
+     const stmt=f.db.prepare(statement);
+     if(phase!=="BEFORE_FINAL_HEAD"||!statement.startsWith("SELECT version,round_id FROM delivery_opening_evidence_timeline"))return stmt;
+     return {bind(...args:unknown[]){
+      const bound=stmt.bind(...args);
+      return {first:async()=>{await approve();return bound.first();}};
+     }};
+    },
+    async batch(stmts:D1PreparedStatement[]){
+     if(phase==="BEFORE_CHECKLIST_BATCH"&&stmts.some(s=>(s as unknown as Stmt).statement.includes("checklist_correction_json FROM delivery_opening_evidence_events")))await approve();
+     return f.db.batch(stmts);
+    }
+   } as unknown as D1Database;
+   await assert.rejects(new OpeningEvidenceReadService(racing).detailClassOccurrence(scope,coworker),/OCCURRENCE_DETAIL_CONFLICT/,phase);
+   assert.equal(injected,true,phase);
+   const fresh=await stable.detailClassOccurrence(scope,coworker);assert.ok(fresh?.evidence&&fresh.checklist);
+   assert.equal(fresh.evidence.row.status,"APPROVED");assert.equal(fresh.evidence.row.version,2);assert.equal(fresh.checklist.version,2);
+   assert.deepEqual(fresh.audit.history,initial.audit.history);assert.equal(f.puts(),0);
+  }finally{f.sql.close();}
+ }
+});
