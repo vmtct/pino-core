@@ -24,6 +24,7 @@ import {DomainError} from "../src/platform/errors/domain-error";
 import {ErrorCode} from "../src/platform/errors/error-codes";
 import {ClassChecklistMediaPolicy} from "../src/modules/delivery/application/class-checklist-media-policy";
 import {ClassEntryAuditHistoryReader} from "../src/modules/delivery/application/class-entry-audit-history-reader";
+import {ClassOccurrenceEvidenceListReader} from "../src/modules/delivery/application/class-occurrence-evidence-list-reader";
 import {ClassFirstOpeningCommand} from "../src/modules/delivery/application/class-first-opening-command";
 import {verifyPrivateOpeningPhoto} from "../src/modules/delivery/application/private-opening-photo";
 
@@ -562,4 +563,22 @@ void test("concurrent confirmed entry and canonical opening never fabricate or d
    assert.deepEqual(f.auditCounts(),entered?[1,1]:[0,0]);
   }finally{f.sql.close();}
  }
+});
+
+void test("class occurrence list preserves one stable row across repeated audit and later OPEN",async()=>{
+ const f=auditFixture();try{
+  f.sql.exec("ALTER TABLE running_classes ADD COLUMN operational_name TEXT DEFAULT 'QA Class'");
+  const reader=new ClassOccurrenceEvidenceListReader(f.db),query={centerId:center,offset:0,limit:10};
+  assert.deepEqual(await reader.listAdmitted(query),{total:0,rows:[]});
+  const first=await f.record(createCanonicalId()),second=await f.record(createCanonicalId());assert.ok(first&&second);
+  const before=await reader.listAdmitted(query);assert.equal(before.total,1);assert.equal(before.rows[0]?.bypassCount,2);assert.equal(before.rows[0]?.openingReceiptId,null);assert.equal(before.rows[0]?.openingState,"NOT_OPENED");
+  assert.equal(before.rows[0]?.occurrenceKey,klass+":"+day);assert.equal(before.rows[0]?.latestBypass?.eventId,second.event.eventId);
+  assert.deepEqual(await reader.listAdmitted({...query,centerId:other}),{total:0,rows:[]});
+  assert.deepEqual(await reader.listAdmitted({...query,startDate:"2026-12-01"}),{total:0,rows:[]});
+  assert.deepEqual(await reader.listAdmitted({...query,offset:1}),{total:1,rows:[]});
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([]));assert.ok(opened);
+  const after=await reader.listAdmitted(query);assert.equal(after.total,1);assert.equal(after.rows[0]?.openingState,"OPENED");assert.equal(after.rows[0]?.openingReceiptId,opened.receipt.receiptId);assert.equal(after.rows[0]?.occurrenceKey,before.rows[0]?.occurrenceKey);assert.equal(after.rows[0]?.bypassCount,2);
+  assert.deepEqual(after.rows[0]?.latestBypass,before.rows[0]?.latestBypass);
+  assert.equal(Object.hasOwn(after.rows[0],"reviewStatus"),false);
+ }finally{f.sql.close();}
 });
