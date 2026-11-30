@@ -18,6 +18,8 @@ import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/applica
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
 import {NativeWishDrawAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-draw-admission-candidate";
+import {dispatchNativePersonWishRuntimeCandidate} from "../src/transport/tos/person-pls-wish-runtime-candidate";
+import {StudentVisitService} from "../src/modules/participation/application/student-visit-service";
 import {NativeWishReceptionCountCandidate} from "../src/modules/wish/application/person-wish-native-reception-count-candidate";
 import {NativeWishRevealCandidate} from "../src/modules/wish/application/person-wish-native-reveal-candidate";
 import {NativeWishQuoteCandidate} from "../src/modules/wish/application/person-wish-native-quote-candidate";
@@ -269,6 +271,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...rewardRequest,method:"POST"})).rejects.toMatchObject({httpStatus:405});
  await env.MEDIA.put(rewardKey,new Uint8Array(rewardBytes.length),{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:rewardHash}});
  await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).rejects.toMatchObject({httpStatus:404});
+
  await env.MEDIA.put(rewardKey,rewardBytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:rewardHash}});
  const removeAffiliation=()=>db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=? AND center_id=?").bind(learner,centerId).run();
  const restoreAffiliation=()=>db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
@@ -277,6 +280,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
   expect(await bo.list(staffContext,boPrincipal,centerId,{limit:1})).toEqual([]);
   await expect(bo.detail(context,principal,centerId,draw.eventId)).rejects.toMatchObject({httpStatus:404});
     await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).rejects.toMatchObject({httpStatus:404});
+
   await expect(bo.invalidate(context,principal,reverseKey)).rejects.toMatchObject({httpStatus:404});
  }finally{await restoreAffiliation();}
  class AffiliationRaceLoader extends PlsWishReversalSnapshotLoader{
@@ -371,7 +375,9 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await db.prepare("SELECT balance_before,balance_after,draw_count FROM candidate_person_wish_native_settlements WHERE event_id=?").bind(nativeId).first()).toMatchObject({balance_before:100,balance_after:80,draw_count:2});
  await expect(db.prepare("UPDATE candidate_person_wish_native_settlements SET family_id='other' WHERE event_id=?").bind(nativeId).run()).rejects.toThrow();
  // Actual internal repository over migrated D1, using canonical loader and planner.
- const nativeKey={personId,centerId,sourceType:"STUDENT_VISIT" as const,sourceId:arrived.visit.id,policyRevisionId:policy.revisionId,bannerRevisionId:banner.revisionId,expectedCost:10,count:1,requestKeyHash:"a".repeat(64)};
+ const nativeAttempt="qa-native-runtime-replay";
+ const nativeHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(nativeAttempt))),v=>v.toString(16).padStart(2,"0")).join("");
+ const nativeKey={personId,centerId,sourceType:"STUDENT_VISIT" as const,sourceId:arrived.visit.id,policyRevisionId:policy.revisionId,bannerRevisionId:banner.revisionId,expectedCost:10,count:1,requestKeyHash:nativeHash};
  const nativeLoader=new NativeWishSnapshotCandidate(db,authority,clock);
  const nativeQuote=new NativeWishQuoteCandidate(db,new NativeWishEligibilityCandidate(db,access),nativeLoader,clock);
  const quoted=await nativeQuote.quote(staffContext,staffPrincipal,proof,nativeKey);
@@ -394,6 +400,15 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(entropyCalls).toBe(0);
  const actualNative=await nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey);
  expect(actualNative).toMatchObject({balanceBefore:80,balanceAfter:70,count:1,replayed:false});
+ const nativeRuntime=(path:string,method:string,body:unknown,idempotencyKey?:string)=>dispatchNativePersonWishRuntimeCandidate(env,staffContext,access,staffPrincipal,proof,{path:"pinoria/person-pls-wish/"+path,method,body,...(idempotencyKey===undefined?{}:{idempotencyKey})},clock);
+ const runtimeScope={personId,centerId,sourceType:nativeKey.sourceType,sourceId:nativeKey.sourceId};
+ const runtimeDrawBody={...runtimeScope,policyRevisionId:nativeKey.policyRevisionId,bannerRevisionId:nativeKey.bannerRevisionId,expectedCost:10,count:1};
+ expect(await nativeRuntime("eligibility","GET",{personId,centerId})).toMatchObject({status:200,body:{data:{personId,balance:70,sources:[{sourceId:arrived.visit.id}]}}});
+ expect(await nativeRuntime("quote","GET",runtimeScope)).toMatchObject({status:200,body:{data:{personId,balance:70,status:"READY"}}});
+ expect(await nativeRuntime("draw","POST",runtimeDrawBody,nativeAttempt)).toMatchObject({status:201,body:{data:{...actualNative,replayed:true}}});
+ expect(await nativeRuntime("reveal","GET",{...runtimeScope,eventId:actualNative.eventId})).toMatchObject({status:200,body:{data:{personId,eventId:actualNative.eventId,highestRarity:3}}});
+ expect(await personBalance()).toMatchObject({balance:70});
+
  expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(1);
  expect(await nativeCount.countReceptionSupported(centerId,[...wishShift,...wishShift])).toBe(1);
  expect(await nativeCount.countReceptionSupported(createCanonicalId<"center">(),wishShift)).toBe(0);
@@ -529,5 +544,15 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).toMatchObject({status:200,body:{data:{itemId:firstReward?.item_id,revision:firstReward?.item_revision,sha256:rewardHash}}});
  await env.MEDIA.delete(rewardKey);
  await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,rewardRequest)).rejects.toMatchObject({httpStatus:404});
+ const visitService=new StudentVisitService(db,()=>new Date("2026-11-17T01:03:00.000Z"));
+ const open=await visitService.getOpen(learner,centerId);
+ if(!open)throw Error("Missing QA visit");
+ await visitService.checkOutStudent(context,{studentProfileId:learner,centerId,checkedOutAt:"2026-11-17T01:03:00.000Z",checkedOutByUserId:actorUserId,reason:"QA closed source",expectedVersion:open.version,expectedVisitId:open.id});
+ await access.updateRole(context,principal,role,{permissionKeys:["pinoria.wish.view","pinoria.wish.draw"],expectedUpdatedAt:await roleUpdatedAt()});
+ expect(await nativeRuntime("draw","POST",runtimeDrawBody,nativeAttempt)).toMatchObject({status:201,body:{data:{...actualNative,replayed:true}}});
+ await expect(nativeRuntime("draw","POST",runtimeDrawBody,"qa-closed-source-new")).rejects.toThrow("WISH_NATIVE_SCOPE_UNAVAILABLE");
+ await expect(nativeRuntime("eligibility","GET",{personId,centerId})).rejects.toMatchObject({httpStatus:404});
+ expect(await personBalance()).toMatchObject({balance:70});
+
 
 },120000);
