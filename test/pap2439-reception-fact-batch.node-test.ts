@@ -59,3 +59,19 @@ void test("PAP-2439 refuses per-occurrence overflow even with spare capacity in 
   assert.equal(f.queries(),1);
  }finally{f.sql.close();}
 });
+
+void test("PAP-2439 range discovery verifies every historical fact before pagination",async()=>{
+ const f=fixture();try{
+  const a=await f.record(first,1),b=await f.record(second,2),c=await f.record(empty,3);
+  await f.record({...first,centerId:other},4);
+  await f.record(first,5,{terminal:true});
+  assert.deepEqual(await f.reader.listRange(context,center,day,day),[{key:first,facts:[a]},{key:second,facts:[b]}]);
+  assert.equal(f.queries(),1);assert.equal(f.checks(),2);
+  assert.deepEqual(await f.reader.listRange(context,center,empty.workDate),[{key:empty,facts:[c]}]);
+  assert.deepEqual(await f.reader.listRange(context,center,"2026-12-02"),[]);
+  await assert.rejects(f.reader.listRange(context,center,empty.workDate,day),/INVALID_KEYS/);
+  await f.record(empty,6,{missingReceipt:true});
+  await assert.rejects(f.reader.listRange(context,center),/UNVERIFIED/);
+  assert.deepEqual(await f.reader.listRange(context,center,day,day),[{key:first,facts:[a]},{key:second,facts:[b]}]);
+ }finally{f.sql.close();}
+});

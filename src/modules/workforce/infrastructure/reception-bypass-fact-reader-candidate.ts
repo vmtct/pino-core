@@ -16,6 +16,7 @@ async function digest(value:unknown){
  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
 }
 export type ReceptionOccurrenceFacts=Readonly<{key:ReceptionOccurrenceKey;facts:readonly ReceptionBypassFact[]}>;
+type Group={key:ReceptionOccurrenceKey;facts:ReceptionBypassFact[]};
 const isArray=(value:unknown):boolean=>Array.isArray(value);
 const occurrenceId=(key:Pick<ReceptionOccurrenceKey,"workDate"|"shiftTemplateId">)=>key.workDate+":"+key.shiftTemplateId;
 export class ReceptionBypassFactReaderCandidate{
@@ -27,9 +28,9 @@ export class ReceptionBypassFactReaderCandidate{
  /** One Center, one bounded query for the selected occurrence page. No
   * current assignment/READY state is inferred from historical entry facts. */
  async listMany(context:RequestContext,centerId:CenterId,keys:readonly ReceptionOccurrenceKey[]):Promise<readonly ReceptionOccurrenceFacts[]>{
-  if((context.environment!=="development"&&context.environment!=="staging")||context.actor?.actorType!=="user"||context.actor.support||!isCanonicalId(context.actor.actorId)||!isCanonicalId(context.requestId)||!isCanonicalId(centerId))throw Error("RECEPTION_FACT_DENIED");
+  this.assertScope(context,centerId);
   if(!isArray(keys)||keys.length>50)throw Error("RECEPTION_FACT_INVALID_KEYS");
-  const groups=new Map<string,{key:ReceptionOccurrenceKey;facts:ReceptionBypassFact[]}>();
+  const groups=new Map<string,Group>();
   for(const key of keys){
    if(!key||key.centerId!==centerId||typeof key.shiftTemplateId!=="string"||typeof key.workDate!=="string"||!isCanonicalId(key.shiftTemplateId)||groups.has(occurrenceId(key)))throw Error("RECEPTION_FACT_INVALID_KEYS");
    validateIsoDate(key.workDate,"workDate");
@@ -46,9 +47,41 @@ export class ReceptionBypassFactReaderCandidate{
    "ORDER BY a.work_date,a.shift_template_id,e.occurred_at,e.id LIMIT 10001"
   ).bind(JSON.stringify(Array.from(groups.values(),g=>g.key)),centerId,action,action).all<Row>();
   if(!result.success||result.results.length>keys.length*200)throw Error("RECEPTION_FACT_UNVERIFIED_OR_OVERFLOW");
+  return this.verify(context,centerId,groups,result.results,false);
+ }
+ /** Verified whole date range for the unified list count. An explicit bound is
+  * never a truncated success: narrow the range if historical facts exceed it. */
+ async listRange(context:RequestContext,centerId:CenterId,startDate?:string,endDate?:string):Promise<readonly ReceptionOccurrenceFacts[]>{
+  this.assertScope(context,centerId);
+  if(startDate!==undefined)validateIsoDate(startDate,"startDate");
+  if(endDate!==undefined)validateIsoDate(endDate,"endDate");
+  if(startDate&&endDate&&startDate>endDate)throw Error("RECEPTION_FACT_INVALID_KEYS");
+  await this.authorizeCenterRead(context,centerId);
+  const result=await this.db.prepare(
+   "SELECT a.work_date,a.shift_template_id,e.id event_id,e.occurred_at,e.actor_id,e.actor_type,e.subject_type,a.id assignment_id,a.staff_member_id staff_id,"+
+   "e.outcome,e.environment,e.payload_json,cr.id receipt_id,cr.subject_id receipt_subject_id,cr.result_json,cr.completed_at,cr.request_fingerprint "+
+   "FROM workforce_shift_assignments a JOIN audit_events e ON e.subject_id=a.id AND e.action=? "+
+   "LEFT JOIN command_receipts cr ON cr.command_scope=? AND json_extract(cr.result_json,'$.eventId')=e.id "+
+   "WHERE a.center_id=? AND (? IS NULL OR a.work_date>=?) AND (? IS NULL OR a.work_date<=?) "+
+   "ORDER BY a.work_date,a.shift_template_id,e.occurred_at,e.id LIMIT 2001"
+  ).bind(action,action,centerId,startDate??null,startDate??null,endDate??null,endDate??null).all<Row>();
+  if(!result.success||result.results.length>2000)throw Error("RECEPTION_FACT_UNVERIFIED_OR_OVERFLOW");
+  return this.verify(context,centerId,new Map<string,Group>(),result.results,true);
+ }
+ private assertScope(context:RequestContext,centerId:CenterId){
+  if((context.environment!=="development"&&context.environment!=="staging")||context.actor?.actorType!=="user"||context.actor.support||!isCanonicalId(context.actor.actorId)||!isCanonicalId(context.requestId)||!isCanonicalId(centerId))throw Error("RECEPTION_FACT_DENIED");
+ }
+ private async verify(context:RequestContext,centerId:CenterId,groups:Map<string,Group>,rows:readonly Row[],discover:boolean):Promise<readonly ReceptionOccurrenceFacts[]>{
   const ids=new Set<string>();
-  for(const row of result.results){
-   const group=groups.get(occurrenceId({workDate:row.work_date,shiftTemplateId:row.shift_template_id}));
+  for(const row of rows){
+   const keyId=occurrenceId({workDate:row.work_date,shiftTemplateId:row.shift_template_id});
+   let group=groups.get(keyId);
+   if(!group&&discover){
+    if(typeof row.shift_template_id!=="string"||!isCanonicalId(row.shift_template_id)||typeof row.work_date!=="string")throw Error("RECEPTION_FACT_UNVERIFIED");
+    validateIsoDate(row.work_date,"workDate");
+    group={key:Object.freeze({centerId,workDate:row.work_date,shiftTemplateId:row.shift_template_id}),facts:[]};
+    groups.set(keyId,group);
+   }
    if(!group||group.facts.length>=200)throw Error("RECEPTION_FACT_UNVERIFIED_OR_OVERFLOW");
    const {key,facts}=group;
    const {event_id:eventId,occurred_at:occurredAt,actor_id:actorId,assignment_id:assignmentId,staff_id:staffId}=row;
