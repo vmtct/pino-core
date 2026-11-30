@@ -9,7 +9,6 @@ const path=new URL('../migrations/',import.meta.url);
 function setup(){
   const db=new DatabaseSync(':memory:');
   for(const f of readdirSync(path).filter(n=>/^\d{4}_.+\.sql$/.test(n)).sort())db.exec(readFileSync(new URL(f,path),'utf8'));
-  db.exec(readFileSync(new URL('./pap2455-person-view-origin-binding-candidate.sql',import.meta.url),'utf8'));
   db.exec('PRAGMA foreign_keys=ON');
   for(const n of [1,2]){
     db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(id(n),at,at);

@@ -25,7 +25,6 @@ import {EditorialMediaProof} from "../src/modules/piner-post/application/post-ed
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import { PersonViewBoundSessionIssuer } from "../src/modules/access-control/application/person-view-bound-session-issuer";
 import { PersonViewOriginSessionProof } from "../src/modules/access-control/application/person-view-origin-session-proof";
-import candidate from "../ops/pap2455-person-view-origin-binding-candidate.sql?raw";
 import { PersonViewSessionRepository } from "../src/modules/access-control/infrastructure/d1/person-view-session-repository";
 
 import { planPersonViewActivation } from "../src/modules/access-control/domain/person-view-session-plan";
@@ -35,9 +34,6 @@ import { canonicalStudentFixtureStatements } from "./helpers/canonical-person-ac
 describe("PAP-2454 actual local D1 atomic bound issuance",()=>{
   it("commits exact origin binding with support audit and rolls back an invalid origin",async()=>{
     const db=env.DB,context=createRequestContext("development");
-    const statements=candidate.replace(/^\s*--[^\n]*$/gm,"").split(/(?=^CREATE )/m).map(x=>x.trim()).filter(x=>x.startsWith("CREATE "));
-    expect(statements).toHaveLength(5);
-    await db.batch(statements.map(sql=>db.prepare(sql)));
     const email="pap2454-bound-d1-fixture@pino.invalid",password="Synthetic-Fixture-Only-2026!",pepper="pap2447-synthetic-test-pepper-000000000000000000000";
     const boot=await ensureFounderLocalPasswordBootstrap(db,context,email,password,pepper);
     await ensurePermissionRegistry(db,context);

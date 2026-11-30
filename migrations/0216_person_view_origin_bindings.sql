@@ -1,4 +1,4 @@
--- PAP-2455 unnumbered candidate. Never execute against a live database.
+-- PAP-2455 MIG-0216: immutable Person VIEW originating session binding.
 -- New issue must insert the support row and this binding in one atomic D1 batch.
 CREATE TABLE access_person_view_origin_bindings (
   support_session_id TEXT PRIMARY KEY NOT NULL REFERENCES access_person_view_sessions(id) ON DELETE RESTRICT,
