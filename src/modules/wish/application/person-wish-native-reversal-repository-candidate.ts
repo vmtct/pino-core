@@ -24,7 +24,7 @@ export class NativeWishReversalRepositoryCandidate {
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
  // Trusted caller MUST authorize the actor, Person, Center and original event every time,
  // including replay. Reversal does not require a new visit or active banner.
- async reverse(context:RequestContext,key:NativeWishReverseKey){
+ async reverse(context:RequestContext,key:NativeWishReverseKey,expectedStaffMemberId?:string|null){
   const actor=context.actor,reason=key.reason.trim();
   check(actor?.actorType==="user"&&!actor.support,"WISH_AUTHENTICATED_ACTOR_REQUIRED");
   check(hash.test(key.requestKeyHash)&&reason.length>0&&reason.length<=1000,"WISH_INVALID_REQUEST");
@@ -57,6 +57,7 @@ export class NativeWishReversalRepositoryCandidate {
   check(count?.n===grants.length,"WISH_REVERSE_GRANT_EVIDENCE");
   const id=createCanonicalId<"person_pls_event">(),at=this.clock().toISOString(),refund=-s.delta;
   const statements:D1PreparedStatement[]=[
+   ...(expectedStaffMemberId===undefined?[]:[this.db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM access_users WHERE id=? AND status='active' AND staff_member_id IS ?) THEN 1 ELSE json_extract('!','$') END AS actor_binding_guard").bind(actor.actorId,expectedStaffMemberId)]),
    this.db.prepare("INSERT INTO candidate_person_wish_native_reversals VALUES(?,?,?,?,?,?,?,?)").bind(key.eventId,id,s.self_version,s.revision,actor.actorId,reason,s.balance,at)
   ];
   for(const g of grants){

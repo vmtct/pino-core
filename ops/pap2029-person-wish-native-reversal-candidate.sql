@@ -23,6 +23,30 @@ CREATE TRIGGER candidate_person_wish_native_reverse_admit BEFORE INSERT ON candi
  JOIN candidate_person_pls_balances b ON b.person_id=e.person_id
  WHERE c.event_id=NEW.draw_id AND e.source_kind='WISH_DRAW' AND a.version=NEW.expected_self_version
  AND b.balance=NEW.balance_before AND NEW.created_at>=s.created_at);
+ -- Match the current BO admission scope, not the source's open/closed state.
+ SELECT RAISE(ABORT,'WISH_NATIVE_REVERSE_SOURCE_CHANGED') WHERE NOT EXISTS(
+ SELECT 1 FROM candidate_person_pls_events e JOIN candidate_person_wish_draw_presence x ON x.event_id=e.id
+ WHERE e.id=NEW.draw_id AND ((x.source_type='STUDENT_VISIT' AND EXISTS(
+ SELECT 1 FROM student_visits v JOIN student_profile_identity_view st ON st.id=v.student_profile_id AND st.person_id=e.person_id AND st.status='ACTIVE'
+ JOIN student_center_affiliations a ON a.student_profile_id=st.id AND a.center_id=e.center_id
+ WHERE v.id=x.source_id AND v.center_id=e.center_id AND (SELECT count(*) FROM student_profile_identity_view WHERE id=st.id)=1))
+ OR (x.source_type='TIMEKEEPING_SESSION' AND EXISTS(
+ SELECT 1 FROM workforce_timekeeping_sessions t JOIN person_staff_member_links l ON l.staff_member_id=t.staff_member_id AND l.person_id=e.person_id
+ JOIN workforce_staff_members w ON w.id=t.staff_member_id AND w.status='active'
+ WHERE t.id=x.source_id AND t.center_id=e.center_id))));
+ -- These three canonical BO permissions accept GLOBAL or exact CENTER only.
+ -- Protected Founder grants are synthesized by AccessRepository, not stored per key.
+ SELECT RAISE(ABORT,'WISH_NATIVE_REVERSE_ACL_CHANGED') WHERE EXISTS(
+ SELECT 1 FROM json_each('["team.bo.access","pinoria.wish_event.view","pinoria.wish_event.invalidate"]') k
+ WHERE NOT EXISTS(
+ SELECT 1 FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id AND r.status='active'
+ LEFT JOIN access_role_permissions rp ON rp.role_id=r.id LEFT JOIN access_permissions p ON p.id=rp.permission_id
+ JOIN candidate_person_pls_events e ON e.id=NEW.draw_id
+ WHERE a.user_id=NEW.actor_id AND a.status='active'
+ AND a.effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+ AND (a.effective_until IS NULL OR a.effective_until>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ AND ((a.scope_type='GLOBAL' AND a.scope_id IS NULL) OR (a.scope_type='CENTER' AND a.scope_id=e.center_id))
+ AND ((r.role_key='founder' AND r.role_type='system') OR p.permission_key=k.value)));
  SELECT RAISE(ABORT,'WISH_NATIVE_REVERSE_PITY_DEPENDENCY') WHERE NOT EXISTS(
  SELECT 1 FROM candidate_person_wish_pity_transitions p WHERE p.event_id=NEW.draw_id AND p.action='DRAW'
  AND p.revision=NEW.expected_pity_revision AND p.revision=(SELECT MAX(h.revision)

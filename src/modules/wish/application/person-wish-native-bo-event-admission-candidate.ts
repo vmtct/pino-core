@@ -98,7 +98,8 @@ export class NativeWishBoEventAdmissionCandidate {
   const centerId=await this.admit(c,p,key.centerId,true),eventId=id<"person_pls_event">(key.eventId);
   if(!/^[0-9a-f]{64}$/.test(key.requestKeyHash)||typeof key.reason!=="string"||!key.reason.trim()||key.reason.trim().length>1000)throw invalid();
   const current=await this.read(c,centerId,eventId),reason=key.reason.trim();
-  const receipt=await this.reverse.reverse(c,{...key,centerId,eventId,personId:current.personId,reason}).catch((error:unknown)=>{if(wishReversalConflict(error))throw new DomainError({code:ErrorCode.Conflict,message:"Wish Event changed or has dependent activity",category:"conflict",httpStatus:409});throw error});
+  const receipt=await this.reverse.reverse(c,{...key,centerId,eventId,personId:current.personId,reason},p.staffMemberId).catch((error:unknown)=>{if(wishReversalConflict(error))throw new DomainError({code:ErrorCode.Conflict,message:"Wish Event changed or has dependent activity",category:"conflict",httpStatus:409});throw error});
+  await this.admit(c,p,centerId,true);
   const readback=await this.detail(c,p,centerId,eventId);
   if(readback.status!=="INVALIDATED"||readback.refundEventId!==receipt.refundEventId||readback.reversedBy!==p.userId||readback.reversalReason!==reason||receipt.eventId!==eventId||receipt.refund!==readback.spent)throw Error("WISH_REVERSE_READBACK_MISMATCH");
   return {receipt,readback};

@@ -13,12 +13,12 @@ const absent=()=>new DomainError({code:ErrorCode.NotFound,message:"Wish record u
 const invalid=()=>new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Wish BO scope",category:"validation",httpStatus:400});
 function id<K extends string>(v:string){try{return parseCanonicalId<K>(v);}catch{throw invalid();}}
 // Only known business conflicts cross the transport as 409; corruption remains 500.
-const reversalConflicts=new Set(["WISH_REVERSAL_SCOPE_CONFLICT","WISH_ALREADY_REVERSED","WISH_REVERSAL_PITY_DEPENDENCY","WISH_REVERSAL_OWNERSHIP_DEPENDENCY","WISH_REPLAY_CONFLICT","WISH_REVERSE_SCOPE","WISH_REVERSE_PITY_DEPENDENCY","WISH_REVERSE_OWNERSHIP_DEPENDENCY","WISH_REVERSE_LOADOUT_DEPENDENCY","WISH_REVERSE_LATER_OUTCOME"]);
+const reversalConflicts=new Set(["WISH_REVERSAL_SCOPE_CONFLICT","WISH_ALREADY_REVERSED","WISH_REVERSAL_PITY_DEPENDENCY","WISH_REVERSAL_OWNERSHIP_DEPENDENCY","WISH_REPLAY_CONFLICT","WISH_REVERSE_SCOPE","WISH_REVERSE_PITY_DEPENDENCY","WISH_REVERSE_OWNERSHIP_DEPENDENCY","WISH_REVERSE_LOADOUT_DEPENDENCY","WISH_REVERSE_LATER_OUTCOME","WISH_NATIVE_REVERSE_DUPLICATE","WISH_NATIVE_REVERSE_SCOPE","WISH_NATIVE_REVERSE_SOURCE_CHANGED","WISH_NATIVE_REVERSE_ACL_CHANGED","WISH_NATIVE_REVERSE_PITY_DEPENDENCY","WISH_NATIVE_REVERSE_OWNERSHIP_DEPENDENCY","WISH_NATIVE_REVERSE_LOADOUT_DEPENDENCY","WISH_NATIVE_REVERSE_LATER_OUTCOME"]);
 export function wishReversalConflict(error:unknown){
  if(!(error instanceof Error))return false;
  const message=error.message;
  if(reversalConflicts.has(message))return true;
- const sqlite=/^(?:D1_ERROR: )?(WISH_REVERSE_[A-Z_]+)(?:: SQLITE_CONSTRAINT(?:_TRIGGER| \(extended: SQLITE_CONSTRAINT_TRIGGER\))?)?$/.exec(message);
+ const sqlite=/^(?:D1_ERROR: )?(WISH_(?:NATIVE_)?REVERSE_[A-Z_]+)(?:: SQLITE_CONSTRAINT(?:_TRIGGER| \(extended: SQLITE_CONSTRAINT_TRIGGER\))?)?$/.exec(message);
  return !!sqlite&&reversalConflicts.has(sqlite[1]!);
 }
 type ListOptions=Omit<Parameters<PlsWishEventReadRepository["list"]>[1],"currentAffiliationOnly">;

@@ -35,6 +35,9 @@ import {executeBoAccessAsPrincipal} from "../src/transport/bo/bo-transport";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {AccessService} from "../src/modules/access-control/application/access-service";
+import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-reversal-repository-candidate";
+import {NativeWishBoEventAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-bo-event-admission-candidate";
 
 it("clean PERSON activation: same Person Toppi plus Staff award, Wish spend, negative reopen and exact refund",async()=>{
  const db=env.DB,at=new Date().toISOString(),clock=()=>new Date(at),base=createRequestContext("development");
@@ -124,6 +127,20 @@ it("clean PERSON activation: same Person Toppi plus Staff award, Wish spend, neg
  expect(await presence()).toBe(-30);
  const eventPath=wish+"events/"+event.id;
  expect(await bo("GET",eventPath,{})).toMatchObject({status:200,body:{data:{eventId:event.id,personId,status:"COMMITTED"}}});
+ const reversal=new NativeWishReversalRepositoryCandidate(db),managerContext={...base,actor:{actorType:"user" as const,actorId:manager,subject:managerPrincipal.externalSubject}};
+ const raceKey={centerId,eventId:event.id,reason:"Race must roll back",requestKeyHash:"f".repeat(64)};
+ const race=(change:()=>Promise<unknown>,restore:()=>Promise<unknown>)=>new NativeWishBoEventAdmissionCandidate(db,new AccessService(db),{reverse:async(c,k,expectedStaff)=>{
+  await change();
+  try{return await reversal.reverse(c,k,expectedStaff);}finally{await restore();}
+ }});
+ const aclRace=race(()=>db.prepare("UPDATE access_role_assignments SET status='removed' WHERE user_id=?").bind(manager).run(),()=>db.prepare("UPDATE access_role_assignments SET status='active' WHERE user_id=?").bind(manager).run());
+ await expect(aclRace.invalidate(managerContext,managerPrincipal,raceKey)).rejects.toMatchObject({httpStatus:409});
+ expect(await balance()).toBe(-30);
+ const sourceRace=race(()=>db.prepare("DELETE FROM student_center_affiliations WHERE student_profile_id=? AND center_id=?").bind(learner,centerId).run(),()=>db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-clean-mixed",at,actorUserId).run());
+ await expect(sourceRace.invalidate(managerContext,managerPrincipal,raceKey)).rejects.toMatchObject({httpStatus:409});
+ expect(await balance()).toBe(-30);
+ expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_wish_native_reversals WHERE draw_id=?").bind(event.id).first()).toEqual({n:0});
+ expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events WHERE reversal_of=?").bind(event.id).first()).toEqual({n:0});
  const invalidate=()=>bo("POST",eventPath+"/invalidate",{reason:"Correct synthetic mixed draw"},"mixed-wish-invalidate");
  expect(await invalidate()).toMatchObject({status:200,body:{data:{receipt:{eventId:event.id,refund:50,balanceAfter:20,replayed:false},readback:{status:"INVALIDATED"}}}});
  expect(await invalidate()).toMatchObject({status:200,body:{data:{receipt:{eventId:event.id,refund:50,balanceAfter:20,replayed:true}}}});
