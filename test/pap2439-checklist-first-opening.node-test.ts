@@ -525,3 +525,41 @@ void test("confirmed entry persists only immutable audit and replay receipt, lat
   assert.deepEqual(f.counts(),[1,1,1,0]);
  }finally{f.sql.close();}
 });
+
+function auditFixture(){
+ const f=fixture();
+ f.sql.exec(readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8"));
+ const migration=readFileSync(new URL("../migrations/0003_open_studio_delivery_foundation.sql",import.meta.url),"utf8");
+ f.sql.exec(migration.slice(migration.indexOf("CREATE TABLE command_receipts ("),migration.indexOf("CREATE TRIGGER command_receipt_registration_state")));
+ const context={requestId:createCanonicalId<"request">(),environment:"development" as const,actor:{actorType:"user" as const,actorId:parseCanonicalId<"access_user">(user),subject:"synthetic"}};
+ return {...f,record:(key:string)=>f.store.recordConfirmedEntryAdmitted(context,projected,staff,key,at),auditCounts:()=>["audit_events","command_receipts"].map(table=>Number(f.sql.prepare("SELECT count(*) n FROM "+table).get()?.n))};
+}
+void test("audit receipt failure rolls back the audit and permits a clean retry",async()=>{
+ const f=auditFixture();try{
+  f.sql.exec("CREATE TRIGGER qa_reject_entry_receipt BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT,'QA_RECEIPT_FAILURE'); END");
+  const key=createCanonicalId();
+  await assert.rejects(f.record(key),/QA_RECEIPT_FAILURE/);
+  assert.deepEqual(f.auditCounts(),[0,0]);assert.deepEqual(f.counts(),[0,0,0,0]);assert.equal(f.puts(),0);
+  f.sql.exec("DROP TRIGGER qa_reject_entry_receipt");
+  const saved=await f.record(key);assert.equal(saved?.outcome,"CREATED");
+  assert.deepEqual(f.auditCounts(),[1,1]);
+  assert.equal((await f.record(key))?.outcome,"REPLAYED");assert.deepEqual(f.auditCounts(),[1,1]);
+ }finally{f.sql.close();}
+});
+void test("concurrent confirmed entry and canonical opening never fabricate or duplicate opening",async()=>{
+ for(const openingFirst of [true,false]){
+  const f=auditFixture();try{
+   const input=await f.input([]),key=createCanonicalId();
+   const opening=()=>f.build(undefined,false).confirm(principal,input),entry=()=>f.record(key);
+   const [opened,entered]=openingFirst?await Promise.all([opening(),entry()]):await Promise.all([entry(),opening()]).then(([e,o])=>[o,e] as const);
+   assert.ok(opened);assert.deepEqual(f.counts(),[1,1,1,0]);assert.equal(f.puts(),0);
+   assert.deepEqual(f.auditCounts(),entered?[1,1]:[0,0]);
+   const history=await new ClassEntryAuditHistoryReader(f.db).readAdmitted(scope);assert.ok(history);
+   assert.equal(history.openingState,"OPENED");assert.equal(history.openingReceiptId,opened.receipt.receiptId);
+   assert.equal(history.bypassCount,entered?1:0);
+   assert.equal(await f.record(createCanonicalId()),null);
+   assert.deepEqual((await f.record(key))?.event,entered?.event);
+   assert.deepEqual(f.auditCounts(),entered?[1,1]:[0,0]);
+  }finally{f.sql.close();}
+ }
+});
