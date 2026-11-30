@@ -2,7 +2,7 @@ import type {AccessPrincipal} from "../../access-control/domain/types";
 import {createCanonicalId,isCanonicalId} from "../../../platform/ids/canonical-id";
 import type {OpeningEvidenceEventStore,EvidenceScope} from "./opening-evidence-event-store";
 import {putAdmittedOpeningPhoto,type OpeningPhotoUpload} from "./private-opening-photo-producer";
-import {verifyPrivateOpeningPhoto} from "./private-opening-photo";
+import {verifyPrivateOpeningPhoto,type ChecklistPhotoBinding} from "./private-opening-photo";
 
 type Operation="READ"|"APPEND"|"REVIEW";
 type Admission=Readonly<{staffId:string;effectiveCenterId:string}>;
@@ -76,13 +76,13 @@ export class OpeningEvidenceCommand{
     return this.store.reviewAdmitted(scope,actor,{...req,occurredAt:this.clock().toISOString()});
   }
   /** Authorize on every read. Never fall back to a public asset URL. */
-  async privatePhoto(principal:AccessPrincipal,scope:EvidenceScope,assetId:string):Promise<Readonly<{mimeType:string;bytes:ArrayBuffer}>|null>{
+  async privatePhoto(principal:AccessPrincipal,scope:EvidenceScope,assetId:string,checklistBinding?:ChecklistPhotoBinding):Promise<Readonly<{mimeType:string;bytes:ArrayBuffer}>|null>{
     const actor=await this.admit(principal,scope,"READ");
     const row=await this.store.photoRecordAdmitted(scope,actor,assetId);
     if(!row||!this.bucket||row.byteSize>maxBytes)return null;
     const receipt=row.receipt;
     if(!await verifyPrivateOpeningPhoto(row,{centerId:scope.centerId,openingReceiptId:scope.openingReceiptId,
-      staffId:receipt.submittedByStaffId},this.bucket,this.bucketIdentity))return null;
+      staffId:receipt.submittedByStaffId,...(checklistBinding?{checklistBinding}:{})},this.bucket,this.bucketIdentity))return null;
     const object=await this.bucket.get(row.objectKey,{onlyIf:{etagMatches:row.etag}});
     if(!object||!("arrayBuffer" in object)||object.version!==row.version||object.size!==row.byteSize||
       object.httpMetadata?.contentType!==row.mimeType)return null;

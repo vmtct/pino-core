@@ -1,5 +1,5 @@
 import { isCanonicalId } from "../../../platform/ids/canonical-id";
-import { verifyPrivateOpeningPhoto, type OpeningPhotoStorageRecord } from "./private-opening-photo";
+import { verifyPrivateOpeningPhoto, validChecklistPhotoBinding, type ChecklistPhotoBinding, type OpeningPhotoStorageRecord } from "./private-opening-photo";
 
 export type OpeningPhotoUpload = Readonly<{
   mimeType: "image/jpeg" | "image/png" | "image/webp";
@@ -12,6 +12,7 @@ type AdmittedPhotoScope = Readonly<{
   staffId: string;
   photoReceiptId: string;
   privateAssetId: string;
+  checklistBinding?: ChecklistPhotoBinding;
 }>;
 
 const maxBytes = 2 * 1024 * 1024;
@@ -28,7 +29,7 @@ export async function putAdmittedOpeningPhoto(
   bucketIdentity: string | null,
   clock: () => Date = () => new Date(),
 ): Promise<OpeningPhotoStorageRecord | null> {
-  if (!bucket || !bucketIdentity?.trim() ||
+  if (!bucket || !bucketIdentity?.trim() || (scope.checklistBinding&&!validChecklistPhotoBinding(scope.checklistBinding)) ||
       ![scope.centerId,scope.openingReceiptId,scope.staffId,scope.photoReceiptId,scope.privateAssetId].every(isCanonicalId) ||
       !(upload.bytes instanceof Uint8Array) || upload.bytes.byteLength === 0 ||
       upload.bytes.byteLength > maxBytes) return null;
@@ -52,7 +53,9 @@ export async function putAdmittedOpeningPhoto(
     sha256:digest,
     httpMetadata:{contentType:mimeType},
     customMetadata:{source:"PAP-761/OPENING-EVIDENCE-V1",centerId,openingReceiptId,staffId,
-      receiptId:photoReceiptId,privateAssetId,contentSha256:sha},
+      receiptId:photoReceiptId,privateAssetId,contentSha256:sha,
+      ...(scope.checklistBinding?{checklistOccurrenceKey:scope.checklistBinding.occurrenceKey,
+        checklistItemId:scope.checklistBinding.itemId,checklistItemVersion:String(scope.checklistBinding.itemVersion)}:{})},
   });
   if (!stored) return null;
   const submittedAt = clock().toISOString();
@@ -63,6 +66,7 @@ export async function putAdmittedOpeningPhoto(
     bucketIdentity,objectKey:key,mimeType,byteSize:bytes.byteLength,
     etag:stored.etag,version:stored.version,checksumSha256:sha,
   };
-  return await verifyPrivateOpeningPhoto(record,{centerId,openingReceiptId,staffId},bucket,bucketIdentity)
+  return await verifyPrivateOpeningPhoto(record,{centerId,openingReceiptId,staffId,
+    ...(scope.checklistBinding?{checklistBinding:scope.checklistBinding}:{})},bucket,bucketIdentity)
     ? Object.freeze(record) : null;
 }

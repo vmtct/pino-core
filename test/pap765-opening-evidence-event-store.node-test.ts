@@ -282,3 +282,131 @@ void test("PAP-765 unlinked Founder review records canonical Access User without
   assert.equal((await reads.detail(cls,null,true))?.history[1]?.reviewAccountRecorded,true);
  }finally{sql.close();}
 });
+
+void test("PAP-2439 unified candidate keeps bypass-only, OPEN and Reception review truth in a single page",async()=>{
+ const {sql,db,store,upload,run}=fixture();
+ try{
+  sql.exec("ALTER TABLE running_classes ADD COLUMN center_id TEXT; ALTER TABLE running_classes ADD COLUMN operational_name TEXT; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT; ALTER TABLE workforce_staff_members ADD COLUMN status TEXT; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT;");
+  run("UPDATE running_classes SET center_id=?, operational_name='Art class'",center);
+  run("UPDATE workforce_shift_templates SET display_label='Morning'");
+  run("UPDATE workforce_staff_members SET status='active',display_label='Unverified alias'");
+  sql.exec("CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
+  sql.exec(readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8"));
+  const nextDay="2026-11-15",entryAt=nextDay+"T01:00:00.000Z",entryLater=nextDay+"T01:01:00.000Z",user=id(130);
+  const audit=(n:number,when:string)=>run("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,'CLASS_ENTRY_WITHOUT_OPENING','running_class',?,'succeeded','development',?)",id(n),when,id(n+10),user,klass,JSON.stringify({kind:"CLASS_ENTRY_WITHOUT_OPENING",centerId:center,runningClassId:klass,localDate:nextDay,occurrenceKey:klass+":"+nextDay,runningClassVersion:1,staffId:staff,actorUserId:user,occurredAt:when,actorEmail:"private@example.invalid"}));
+  audit(131,entryAt);audit(132,entryLater);
+  const reads=new OpeningEvidenceReadService(db),filter={centerId:center,offset:0,limit:25};
+  const initial=await reads.listOccurrenceLedger(filter,reviewer);
+  assert.equal(initial.total,3);
+  const bypass=initial.rows[0];assert.ok(bypass?.subjectType==="CLASS");
+  assert.equal(bypass.openingState,"NOT_OPENED");assert.equal(bypass.openingReceiptId,null);assert.equal(bypass.review,null);
+  assert.equal(bypass.bypassCount,2);assert.equal(bypass.latestBypass?.eventId,id(132));
+  assert.equal(JSON.stringify(bypass).includes("private@example.invalid"),false);
+  const priorOpen=initial.rows.find(r=>r.openingReceiptId===classReceipt);assert.ok(priorOpen?.subjectType==="CLASS");
+  assert.equal(priorOpen.openingState,"OPENED");assert.equal(priorOpen.review,null);
+  const receptionRow=initial.rows.find(r=>r.subjectType==="RECEPTION");assert.deepEqual(receptionRow?.review,(await reads.list(filter,reviewer)).rows[0]);
+  assert.equal((await reads.listOccurrenceLedger({...filter,status:"PENDING"},reviewer)).total,1);
+  assert.deepEqual(await reads.listOccurrenceLedger({...filter,centerId:other},reviewer),{total:0,rows:[]});
+  assert.equal((await reads.listOccurrenceLedger({...filter,search:"Art",subjectType:"CLASS"},reviewer)).total,2);
+  assert.equal((await reads.listOccurrenceLedger({...filter,startDate:nextDay,endDate:nextDay},reviewer)).total,1);
+  const first=await store.appendAdmitted(cls,submitter,{expectedVersion:0,requestKey:id(150),occurredAt:later,photo:upload(cls,151)});assert.ok(first);
+  assert.equal((await reads.listOccurrenceLedger({...filter,status:"PENDING"},reviewer)).total,2);
+  assert.ok(await store.reviewAdmitted(cls,manager,{expectedVersion:1,requestKey:id(152),occurredAt:decisionAt,roundId:first.event.round_id,verdict:"APPROVED"}));
+  assert.equal((await reads.listOccurrenceLedger({...filter,status:"APPROVED"},reviewer)).rows[0]?.review?.status,"APPROVED");
+  const newReceipt=id(160);
+  run("INSERT INTO delivery_class_opening_receipts VALUES(?,?,?,?,?,?,1)",newReceipt,center,klass,nextDay,staff,entryLater);
+  const final=await reads.listOccurrenceLedger(filter,reviewer);assert.equal(final.total,3);
+  const opened=final.rows[0];assert.ok(opened?.subjectType==="CLASS");
+  assert.equal(opened.occurrenceKey,bypass.occurrenceKey);assert.equal(opened.openingReceiptId,newReceipt);
+  assert.equal(opened.openingState,"OPENED");assert.equal(opened.bypassCount,2);assert.equal(opened.review,null);
+  assert.deepEqual(opened.latestBypass,bypass.latestBypass);
+  const paged=await reads.listOccurrenceLedger({...filter,offset:1,limit:1},reviewer);assert.equal(paged.total,3);assert.deepEqual(paged.rows,[final.rows[1]]);
+  assert.deepEqual(await reads.listOccurrenceLedger({...filter,offset:3},reviewer),{total:3,rows:[]});
+ }finally{sql.close();}
+});
+
+void test("PAP-2439 Reception occurrence detail preserves exact audit before and after real READY and review",async()=>{
+ const {sql,db,store,run,puts}=fixture();
+ try{
+  sql.exec("ALTER TABLE running_classes ADD COLUMN center_id TEXT; ALTER TABLE running_classes ADD COLUMN operational_name TEXT; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT; ALTER TABLE workforce_staff_members ADD COLUMN status TEXT; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT;");
+  run("UPDATE running_classes SET center_id=?,operational_name='Art'",center);run("UPDATE workforce_shift_templates SET display_label='Morning'");run("UPDATE workforce_staff_members SET status='active',display_label='Unverified'");
+  sql.exec("CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
+  sql.exec(readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8"));
+  sql.exec("CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,center_id TEXT,work_date TEXT,shift_template_id TEXT,staff_member_id TEXT,status TEXT);CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,request_fingerprint TEXT);");
+  const workDate="2026-11-15",when=workDate+"T01:00:00.000Z",openedAt=workDate+"T01:01:00.000Z",reviewAt=workDate+"T01:02:00.000Z";
+  const key={centerId:id<"center">(1),workDate,shiftTemplateId:template};
+  const context={environment:"development" as const,requestId:id<"request">(200),actor:{actorType:"user" as const,actorId:id<"access_user">(201),subject:"synthetic"}};
+  let checks=0,injectReady=false,injected=false;
+  const receiptId=id(202),scope:EvidenceScope={subjectType:"RECEPTION",openingReceiptId:receiptId,centerId:center};
+  const makeReady=()=>{
+   const p=photo(scope,203,staff,openedAt);
+   run("INSERT INTO workforce_reception_ready_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",receiptId,center,workDate,template,staff,openedAt,"08:00","12:00",
+    p.receipt.receiptId,p.receipt.privateAssetId,p.bucketIdentity,p.objectKey,p.mimeType,p.byteSize,p.etag,p.version,p.checksumSha256,p.receipt.submittedAt);
+  };
+  const authorize=(_context:typeof context,selected:string)=>{
+   checks++;if(selected!==center)return Promise.reject(Error("CENTER_DENIED"));
+   if(injectReady&&checks===3){makeReady();injected=true;}
+   return Promise.resolve();
+  };
+  // The callback accepts the full request-context union in production.
+  const authorizeCenter:Parameters<OpeningEvidenceReadService["detailReceptionOccurrence"]>[2]=(_ctx,selected)=>authorize(context,selected);
+  const reads=new OpeningEvidenceReadService(db);
+  assert.equal(await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer),null);
+  const action="workforce.reception.enter_without_opening";
+  const assignmentId=id(204),eventId=id(205),actorId=context.actor.actorId;
+  run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'CANCELLED')",assignmentId,center,workDate,template,staff);
+  const payload={centerId:center,workDate,shiftTemplateId:template,staffId:staff,assignmentId,readyStateAtEntry:"NOT_READY"};
+  const fact={eventId,occurredAt:when,actorId,...payload};
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(["ENTER_WITHOUT_OPENING",actorId,staff,center,workDate,template,assignmentId])));
+  const fingerprint=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
+  run("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'workforce_shift_assignment',?,'succeeded','development',?)",eventId,when,context.requestId,actorId,action,assignmentId,JSON.stringify(payload));
+  run("INSERT INTO command_receipts VALUES(?,?,?,?,?,?)",id(206),action,assignmentId,JSON.stringify(fact),when,fingerprint);
+  const bypass=await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer);assert.ok(bypass);
+  assert.equal(bypass.readyState,"NOT_READY");assert.equal(bypass.openingReceiptId,null);assert.equal(bypass.evidence,null);assert.equal(bypass.checklist,null);assert.equal(bypass.bypassCount,1);assert.deepEqual(bypass.facts,[{kind:"ENTRY_AUDIT",receipt:fact}]);
+  await assert.rejects(reads.detailReceptionOccurrence(context,{...key,centerId:id<"center">(2)},authorizeCenter,reviewer),/CENTER_DENIED/);
+  assert.equal(await reads.detailReceptionOccurrence(context,{...key,workDate:"2026-11-16"},authorizeCenter,reviewer),null);
+  checks=0;injectReady=true;
+  await assert.rejects(reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer),/RECEPTION_OCCURRENCE_DETAIL_CONFLICT/);
+  assert.equal(injected,true);injectReady=false;
+  const pending=await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer);assert.ok(pending?.evidence);
+  assert.equal(pending.occurrenceKey,bypass.occurrenceKey);assert.equal(pending.readyState,"READY");assert.equal(pending.openingReceiptId,receiptId);assert.deepEqual(pending.facts,bypass.facts);assert.equal(pending.evidence.row.status,"PENDING");assert.equal(pending.evidence.row.canReview,true);
+  assert.equal((await reads.detailReceptionOccurrence(context,key,authorizeCenter,staff))?.evidence?.row.canReview,false);
+  const approval=await store.reviewAdmitted(scope,manager,{expectedVersion:1,requestKey:id(207),occurredAt:reviewAt,roundId:pending.evidence.row.latestRoundId,verdict:"APPROVED"});assert.ok(approval);
+  const approved=await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer);assert.ok(approved?.evidence);
+  assert.equal(approved.evidence.row.status,"APPROVED");assert.equal(approved.evidence.row.version,2);assert.equal(approved.evidence.row.canReview,false);assert.deepEqual(approved.facts,bypass.facts);
+  const filter={centerId:center,offset:0,limit:25};
+  const listed=await reads.listVerifiedOccurrenceLedger(context,filter,authorizeCenter,reviewer);
+  assert.equal(listed.total,3);
+  const current=listed.rows[0];assert.ok(current?.subjectType==="RECEPTION");
+  assert.equal(current.occurrenceKey,approved.occurrenceKey);assert.equal(current.readyState,"READY");assert.equal(current.bypassCount,1);assert.equal(current.review?.status,"APPROVED");
+  assert.deepEqual((await reads.listVerifiedOccurrenceLedger(context,{...filter,offset:1,limit:1},authorizeCenter,reviewer)),{total:3,rows:[listed.rows[1]]});
+  assert.equal((await reads.listVerifiedOccurrenceLedger(context,{...filter,status:"PENDING"},authorizeCenter,reviewer)).total,1);
+  assert.equal((await reads.listVerifiedOccurrenceLedger(context,{...filter,subjectType:"CLASS"},authorizeCenter,reviewer)).total,1);
+  assert.equal((await reads.listVerifiedOccurrenceLedger(context,{...filter,subjectType:"RECEPTION",startDate:workDate,endDate:workDate},authorizeCenter,reviewer)).total,1);
+  await assert.rejects(reads.listVerifiedOccurrenceLedger(context,{...filter,centerId:other},authorizeCenter,reviewer),/CENTER_DENIED/);
+  const older={...key,workDate:"2026-11-13"},olderAt=older.workDate+"T01:00:00.000Z",olderAssignment=id(208),olderEvent=id(209);
+  const olderPayload={centerId:center,workDate:older.workDate,shiftTemplateId:template,staffId:staff,assignmentId:olderAssignment,readyStateAtEntry:"NOT_READY"};
+  const olderFact={eventId:olderEvent,occurredAt:olderAt,actorId,...olderPayload};
+  const olderBytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(["ENTER_WITHOUT_OPENING",actorId,staff,center,older.workDate,template,olderAssignment])));
+  const olderFingerprint=Array.from(new Uint8Array(olderBytes),v=>v.toString(16).padStart(2,"0")).join("");
+  let readChecks=0;
+  const injectFact:Parameters<OpeningEvidenceReadService["listVerifiedOccurrenceLedger"]>[2]=(_ctx,selected)=>{
+   if(selected!==center)return Promise.reject(Error("CENTER_DENIED"));
+   if(++readChecks===3){
+    run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'CANCELLED')",olderAssignment,center,older.workDate,template,staff);
+    run("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'workforce_shift_assignment',?,'succeeded','development',?)",olderEvent,olderAt,context.requestId,actorId,action,olderAssignment,JSON.stringify(olderPayload));
+    run("INSERT INTO command_receipts VALUES(?,?,?,?,?,?)",id(210),action,olderAssignment,JSON.stringify(olderFact),olderAt,olderFingerprint);
+   }
+   return Promise.resolve();
+  };
+  await assert.rejects(reads.listVerifiedOccurrenceLedger(context,{...filter,limit:1},injectFact,reviewer),/OCCURRENCE_LEDGER_CONFLICT/);
+  const expanded=await reads.listVerifiedOccurrenceLedger(context,filter,authorizeCenter,reviewer);
+  assert.equal(expanded.total,4);
+  const onlyBypass=expanded.rows.at(-1);assert.ok(onlyBypass?.subjectType==="RECEPTION");assert.equal(onlyBypass.readyState,"NOT_READY");assert.equal(onlyBypass.openingReceiptId,null);assert.equal(onlyBypass.review,null);
+  assert.equal((await reads.listVerifiedOccurrenceLedger(context,{...filter,status:"APPROVED"},authorizeCenter,reviewer)).total,1);
+  run("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'workforce_shift_assignment',?,'succeeded','development',?)",id(211),olderAt,context.requestId,actorId,action,olderAssignment,JSON.stringify(olderPayload));
+  await assert.rejects(reads.listVerifiedOccurrenceLedger(context,{...filter,limit:1},authorizeCenter,reviewer),/RECEPTION_FACT_UNVERIFIED/);
+  assert.equal((await reads.listVerifiedOccurrenceLedger(context,{...filter,startDate:day},authorizeCenter,reviewer)).total,3);
+  assert.equal(puts(),0);
+ }finally{sql.close();}
+});
