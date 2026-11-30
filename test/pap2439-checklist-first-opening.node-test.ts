@@ -14,6 +14,9 @@ import {OpeningEvidenceEventStore} from "../src/modules/delivery/application/ope
 import {OriginalClassChecklistReader} from "../src/modules/delivery/application/original-class-checklist-reader";
 import {ClassChecklistCorrectionCommand} from "../src/modules/delivery/application/class-checklist-correction-command";
 import {ClassChecklistHistoryReader} from "../src/modules/delivery/application/class-checklist-history-reader";
+import {ClassChecklistMediaPolicy} from "../src/modules/delivery/application/class-checklist-media-policy";
+import {ClassFirstOpeningCommand} from "../src/modules/delivery/application/class-first-opening-command";
+import {verifyPrivateOpeningPhoto} from "../src/modules/delivery/application/private-opening-photo";
 
 const id=<T extends string>(n:number)=>parseCanonicalId<T>("00000000-0000-7000-8000-"+String(n).padStart(12,"0"));
 const center=id<"center">(1),other=id<"center">(2),klass=id<"running_class">(3),path=id<"path_program">(4),space=id(5),
@@ -323,5 +326,56 @@ void test("history fails closed on corrupted correction map even though the orig
   f.sql.exec("DROP TRIGGER delivery_opening_evidence_immutable_update;");
   f.run("UPDATE delivery_opening_evidence_events SET checklist_correction_json=json_set(checklist_correction_json,'$[0].itemVersion',2) WHERE version=2");
   await assert.rejects(new ClassChecklistHistoryReader(f.db).readAdmitted(center,eScope.openingReceiptId),/CHECKLIST_HISTORY_READ_CONFLICT/);
+ }finally{f.sql.close();}
+});
+
+void test("media policy blocks generic append for checklist receipts and binds initial and correction assets",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO"),item(c,"CHECK_PHOTO")]);
+  const opened=await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload},{itemId:c,checked:true,photo:upload}]));assert.ok(opened);
+  const s={subjectType:"CLASS" as const,centerId:center,openingReceiptId:opened.receipt.receiptId};
+  const policy=new ClassChecklistMediaPolicy(f.db);
+  await assert.rejects(policy.requireLegacyAppend(s),/CHECKLIST_ITEM_BOUND_APPEND_REQUIRED/);
+  assert.equal(f.puts(),2);
+  const original=await new OriginalClassChecklistReader(f.db).readAdmitted(center,s.openingReceiptId);assert.ok(original?.kind==="CHECKLIST");
+  const originalAsset=original.items[0]?.privateAssetId;assert.ok(originalAsset);
+  const proof=await policy.photoAdmitted(s,originalAsset);assert.ok(proof?.kind==="CHECKLIST");
+  assert.deepEqual(proof.binding,{occurrenceKey:klass+":"+day,itemId:b,itemVersion:1});
+  const command=new ClassChecklistCorrectionCommand(()=>Promise.resolve({staffId:staff,effectiveCenterId:center}),f.db,f.bucket,"private",()=>new Date(at));
+  const result=await command.append(principal,s,{expectedVersion:1,requestKey:createCanonicalId(),photos:[{itemId:c,itemVersion:1,upload}]});assert.ok(result);
+  const asset=result.event.items[0]?.privateAssetId;assert.ok(asset);
+  const admission=await policy.photoAdmitted(s,asset);assert.ok(admission?.kind==="CHECKLIST");assert.equal(admission.binding.itemId,c);
+  const record=await new OpeningEvidenceEventStore(f.db,f.bucket,"private").photoRecordForAuthorizedCenter(s,asset);assert.ok(record);
+  const scopeForStorage={centerId:center,openingReceiptId:s.openingReceiptId,staffId:staff,checklistBinding:admission.binding};
+  assert.ok(await verifyPrivateOpeningPhoto(record,scopeForStorage,f.bucket,"private"));
+  const stored=f.objects.get(record.objectKey);assert.ok(stored);stored.customMetadata.checklistItemId=b;
+  assert.equal(await verifyPrivateOpeningPhoto(record,scopeForStorage,f.bucket,"private"),null);
+  assert.equal(await policy.photoAdmitted({...s,centerId:other},asset),null);
+  assert.equal(await policy.photoAdmitted(s,id(99)),null);
+ }finally{f.sql.close();}
+});
+void test("empty checklist is not a legacy receipt and absent/foreign records cannot authorize upload",async()=>{
+ const f=fixture();try{
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([]));assert.ok(opened);
+  const s={subjectType:"CLASS" as const,centerId:center,openingReceiptId:opened.receipt.receiptId};
+  const policy=new ClassChecklistMediaPolicy(f.db);
+  for(const scope of [s,{...s,centerId:other},{...s,openingReceiptId:id(99)}])
+   await assert.rejects(policy.requireLegacyAppend(scope),/CHECKLIST_ITEM_BOUND_APPEND_REQUIRED/);
+  assert.equal(await policy.photoAdmitted(s,id(99)),null);assert.equal(f.puts(),0);
+ }finally{f.sql.close();}
+});
+void test("existing photo-only CLASS remains legacy, but failed lookup cannot fall back to legacy",async()=>{
+ const f=fixture();try{
+  const command=new ClassFirstOpeningCommand(()=>Promise.resolve(),{resolve:()=>Promise.resolve(projected)},f.store,()=>new Date(at),f.bucket,"private");
+  const opened=await command.confirm(principal,{...scope,photo:upload});assert.ok(opened);
+  const s={subjectType:"CLASS" as const,centerId:center,openingReceiptId:opened.receipt.receiptId};
+  const policy=new ClassChecklistMediaPolicy(f.db);
+  await policy.requireLegacyAppend(s);
+  const photos=await new OpeningEvidenceEventStore(f.db,f.bucket,"private").historyAdmitted(s,{staffId:staff,effectiveCenterId:center});
+  const asset=photos[0]?.private_asset_id;assert.ok(asset);
+  assert.deepEqual(await policy.photoAdmitted(s,asset),{kind:"LEGACY"});
+  assert.equal(await policy.photoAdmitted(s,id(99)),null);
+  f.sql.exec("DROP TABLE delivery_class_checklist_snapshots");
+  await assert.rejects(policy.requireLegacyAppend(s));
  }finally{f.sql.close();}
 });
