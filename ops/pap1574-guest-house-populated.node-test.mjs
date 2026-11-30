@@ -14,7 +14,7 @@ test("PAP-1574 populated current schema: additive Guest Visit and receipts prese
  const dir=new URL("../migrations/",import.meta.url);
  const files=readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)).sort();
  for(const f of files){try{db.exec(readFileSync(new URL(f,dir),"utf8"))}catch(e){throw new Error("actual migration failed: "+f,{cause:e})}}
- assert.equal(files.at(-1),"0216_person_view_origin_bindings.sql");
+ assert.equal(files.at(-1),"0217_delivery_opening_checklist.sql");
  db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(actor,at,at);
  db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'QA','Asia/Ho_Chi_Minh','active',?,?)").run(center,center,at,at);
  db.prepare("INSERT INTO persons(id,full_name,gender,mobile,created_at,updated_at,version) VALUES(?,'Synthetic Guest','FEMALE','+84900000091',?,?,1)").run(person,at,at);
