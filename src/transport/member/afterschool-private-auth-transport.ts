@@ -12,6 +12,7 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { toErrorResponse } from "../../platform/errors/error-response";
 import { PinoriaSelfItemOwnershipReadService } from "../../modules/pinoria/application/pinoria-self-item-ownership-read-service";
+import { PinoriaItemService } from "../../modules/pinoria/application/pinoria-item-service";
 import { PinoriaSelfService } from "../../modules/pinoria/application/pinoria-self-service";
 import { PinoriaWorldService } from "../../modules/pinoria/application/pinoria-world-service";
 import { resolveAvatarWorldLearner, type AvatarWorldSubject } from "../../modules/pinoria/application/world-avatar-learner-eligibility";
@@ -161,27 +162,43 @@ export async function executeAfterschoolPrivateAuthRequest(
               if (instance?.world.status !== "ACTIVE" || !instance.sceneAccess[mediaId]) return null;
               const scene = instance.world.scenes.find((candidate) => candidate.id === mediaId && candidate.status === "ACTIVE");
               return scene && /^pinoria\/world\/uploads\/[0-9a-f]{64}\.png$/.test(scene.baseAssetKey)
-                ? { key: scene.baseAssetKey, mime: "image/png", version: scene.version, owner: instance.id } : null;
+                ? { key: scene.baseAssetKey, mime: "image/png", version: scene.version, owner: instance.id,
+                  source: "PNR-WORLD/V1", sha: null, size: null } : null;
             }
             const inventory = await readInventory();
             const item = inventory?.items.find((candidate) => candidate.itemId === mediaId
               && candidate.itemStatus === "PUBLISHED" && candidate.ownership.status === "ACTIVE");
-            const ext = /^pinoria\/item\/uploads\/[0-9a-f]{64}\.(png|webp)$/.exec(item?.assetKey ?? "")?.[1];
-            return item && item.assetKey && ext ? { key: item.assetKey, mime: "image/" + ext,
-              version: item.itemRevision, owner: String(item.ownership.revision) } : null;
+            if (!item) return null;
+            const current = await new PinoriaItemService(env.DB, clock).get(parseCanonicalId<"pinoria_item">(mediaId));
+            const asset = current.asset;
+            const ext = /^pinoria\/item\/uploads\/[0-9a-f]{64}\.(png|webp)$/.exec(asset?.key ?? "")?.[1];
+            return asset && ext && asset.key === item.assetKey && asset.mimeType === "image/" + ext
+              && current.status === "PUBLISHED" && current.revision === item.itemRevision
+              ? { key: asset.key, mime: asset.mimeType, version: current.revision, owner: String(item.ownership.revision),
+                source: "PNR-ITEM/V1", sha: asset.sha256, size: asset.byteSize } : null;
           };
           const reference = await mediaReference();
           if (!reference) return unavailable();
           const object = await env.MEDIA.get(reference.key);
-          if (!object || object.httpMetadata?.contentType !== reference.mime
-            || !Number.isSafeInteger(object.size) || object.size <= 0 || object.size > 10 * 1024 * 1024) {
-            await object?.body.cancel();
-            return unavailable();
+          if (!object) return unavailable();
+          // Match the canonical BO World and Item upload ceilings. Keep R2 bytes streaming.
+          const maxBytes = (mediaKind === "scene" ? 25 : 10) * 1024 * 1024;
+          let serve = false;
+          try {
+            if (object.httpMetadata?.contentType !== reference.mime || !Number.isSafeInteger(object.size)
+              || object.size <= 0 || object.size > maxBytes
+              || (reference.size !== null && reference.size !== object.size)
+              || object.customMetadata?.source !== reference.source
+              || !/^[0-9a-f]{64}$/.test(object.customMetadata.contentSha256 ?? "")
+              || (reference.sha !== null && reference.sha !== object.customMetadata.contentSha256)
+              || JSON.stringify(await mediaReference()) !== JSON.stringify(reference)
+              || !await stillAuthorized()) return unavailable();
+            const response = new Response(object.body, { headers: { ...noStore, "content-type": reference.mime } });
+            serve = true;
+            return response;
+          } finally {
+            if (!serve) await object.body.cancel();
           }
-          const body = await object.arrayBuffer();
-          if (body.byteLength !== object.size || JSON.stringify(await mediaReference()) !== JSON.stringify(reference)
-            || !await stillAuthorized()) return unavailable();
-          return new Response(body, { headers: { ...noStore, "content-type": reference.mime } });
         }
         const [instance, inventory] = await Promise.all([readWorld(), readInventory()]);
         if (!await stillAuthorized()) return unavailable();

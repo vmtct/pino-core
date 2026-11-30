@@ -210,7 +210,9 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     const world = await worldService.createWorld(actor, actorId, { key: "pap2459-qa-world", displayName: "QA World", worldType: "CORE" });
     const worldAsset = "pinoria/world/uploads/" + checksum + ".png";
     const png = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0, 0);
-    await env.MEDIA.put(itemAsset, png, { httpMetadata: { contentType: "image/png" } });
+    const itemMetadata = { httpMetadata: { contentType: "image/png" },
+      customMetadata: { source: "PNR-ITEM/V1", contentSha256: checksum } };
+    await env.MEDIA.put(itemAsset, png, itemMetadata);
     await env.MEDIA.put(worldAsset, png, { httpMetadata: { contentType: "image/png" },
       customMetadata: { source: "PNR-WORLD/V1", contentSha256: checksum } });
     const scene = await worldService.createScene(actor, world.id, { expectedWorldVersion: world.version, key: "visible",
@@ -234,6 +236,10 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
       expect(image.headers.get("cache-control")).toBe("no-store");
       expect(new Uint8Array(await image.arrayBuffer())).toEqual(png);
     }
+    await env.MEDIA.put(itemAsset, png, { ...itemMetadata,
+      customMetadata: { ...itemMetadata.customMetadata, contentSha256: "b".repeat(64) } });
+    expect((await pinoriaRead(itemPath)).status).toBe(404);
+    await env.MEDIA.put(itemAsset, png, itemMetadata);
     expect((await pinoriaRead(pinoriaPath + "/item/" + scene.id)).status).toBe(404);
     expect((await pinoriaRead(scenePath + "?key=other")).status).toBe(404);
     const deniedImage = await pinoriaRead(itemPath, "GET", temporary.token);
