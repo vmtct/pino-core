@@ -28,7 +28,7 @@ function fixture(){
  event.run('draw','p','c','actor','WISH_DRAW','draw',-20,null,'t2');
  event.run('refund','p','c','manager','WISH_REFUND','draw',20,'draw','t3');
  db.exec("INSERT INTO native_proof VALUES('draw','WISH_DRAW','draw',-20,-20,1),('refund','WISH_REFUND','draw',20,20,1)");
- const check=()=>({...db.prepare(compose(legacy,training,native)).get('development')});
+ const check=(...additional)=>({...db.prepare(compose(legacy,training,native,...additional)).get('development')});
  return {db,event,check};
 }
 test('one disjoint Legacy, Training and Native partition reconciles complete mixed evidence',()=>{
@@ -38,3 +38,17 @@ test('unresolved native evidence blocks even when net zero',()=>{const x=fixture
 test('missing native evidence is not silently excluded from legacy extras',()=>{const x=fixture();try{x.db.exec("DELETE FROM native_proof WHERE event_id='draw'");assert.equal(x.check().legacy_extra,1);assert.equal(x.check().reconciliation_clean,0);}finally{x.db.close()}});
 test('duplicate native classifications and overlapping legacy evidence fail closed',()=>{const x=fixture();try{x.db.exec("INSERT INTO native_proof SELECT * FROM native_proof WHERE event_id='draw'");assert.equal(x.check().duplicate_sources,1);assert.equal(x.check().reconciliation_clean,0);x.db.exec("DELETE FROM native_proof WHERE rowid=(SELECT MAX(rowid) FROM native_proof);INSERT INTO candidate_legacy_pls_source_projection VALUES('WISH_DRAW','draw','p',1,'actor','c',-20,'t2',NULL,1,'SOURCE_RESOLVED')");assert.equal(x.check().missing_events,1);assert.equal(x.check().reconciliation_clean,0);}finally{x.db.close()}});
 test('independent missing native ledger or orphan ledger remains blocking',()=>{const x=fixture();try{x.db.exec("INSERT INTO native_proof VALUES('missing','WISH_DRAW','missing',-10,NULL,0)");assert.equal(x.check().native_missing,1);assert.equal(x.check().reconciliation_clean,0);x.event.run('orphan','p','c','actor','WISH_DRAW','orphan',-5,null,'t4');x.db.exec("INSERT INTO native_proof VALUES('orphan','WISH_DRAW','orphan',NULL,-5,0)");assert.equal(x.check().native_extra,1);assert.equal(x.check().reconciliation_clean,0);}finally{x.db.close()}});
+test('independent native Toppi partition joins Wish without hiding duplicate or orphan evidence',()=>{
+ const x=fixture();try{
+  x.db.exec("CREATE TABLE top_proof(event_id TEXT,kind TEXT,draw_id TEXT,expected_delta INTEGER,actual_delta INTEGER,resolved INTEGER)");
+  const top="SELECT event_id,kind,draw_id,expected_delta,actual_delta,resolved FROM top_proof WHERE ?1='development'";
+  x.event.run('native-top','p',null,'system','TOPPI_PRACTICE','native-receipt',15,null,'t4');
+  x.db.exec("INSERT INTO top_proof VALUES('native-top','TOPPI_PRACTICE',NULL,15,15,1)");
+  const pass=x.check(top);assert.equal(pass.reconciliation_clean,1);assert.equal(pass.native_sources,3);assert.equal(pass.native_actual,3);assert.equal(pass.legacy_sources,1);
+  x.db.exec("INSERT INTO native_proof SELECT * FROM top_proof");
+  assert.equal(x.check(top).duplicate_sources,1);assert.equal(x.check(top).reconciliation_clean,0);
+  x.db.exec("DELETE FROM native_proof WHERE event_id='native-top';UPDATE top_proof SET resolved=0");
+  assert.equal(x.check(top).native_unresolved,1);assert.equal(x.check(top).reconciliation_clean,0);
+  x.db.exec("DELETE FROM top_proof");assert.equal(x.check(top).legacy_extra,1);assert.equal(x.check(top).reconciliation_clean,0);
+ }finally{x.db.close()}
+});

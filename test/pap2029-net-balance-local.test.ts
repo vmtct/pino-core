@@ -10,6 +10,7 @@ import nativeReplaySql from "../ops/pap2029-person-wish-native-replay-candidate.
 import nativeReverseSql from "../ops/pap2029-person-wish-native-reversal-candidate.sql?raw";
 import nativeReverseReplaySql from "../ops/pap2029-person-wish-native-reversal-replay-candidate.sql?raw";
 import nativeReconciliationSql from "../ops/pap2029-person-wish-native-reconciliation-candidate.sql?raw";
+import nativeToppiReconciliationSql from "../ops/pap2029-person-pls-native-toppi-reconciliation-candidate.sql?raw";
 import legacyProjectionSql from "../ops/pap2029-person-pls-source-projection.sql?raw";
 import legacyReconciliationSql from "../ops/pap2029-person-pls-cutover-reconciliation.sql?raw";
 import staffReconciliationSql from "../ops/pap2425-staff-training-pls-reconciliation-candidate.sql?raw";
@@ -532,7 +533,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  // Missing historical Toppi provenance and proof-only native receipts must block cutover.
  await db.prepare("CREATE VIEW candidate_legacy_pls_source_projection AS "+legacyProjectionSql.trim().replace(/;$/,"")).run();
 
- const unifiedSql=composePersonPlsUnifiedReconciliationCandidate(legacyReconciliationSql,staffReconciliationSql,nativeReconciliationSql);
+ const unifiedSql=composePersonPlsUnifiedReconciliationCandidate(legacyReconciliationSql,staffReconciliationSql,nativeReconciliationSql,nativeToppiReconciliationSql);
  const unified=await db.prepare(unifiedSql).bind(context.environment).first();
  // Both tests in this file share the local DB: prior synthetic earn and uncommitted debit remain visible.
  const legacyCounts=(await db.prepare("SELECT source_kind,committed,COUNT(*) n FROM candidate_legacy_pls_source_projection GROUP BY source_kind,committed ORDER BY source_kind,committed").all()).results;

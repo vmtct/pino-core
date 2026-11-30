@@ -1,13 +1,14 @@
 // PAP-2029: offline source reconciliation composition; no write or activation authority.
 // Inputs are the reviewed static SQL sources only, never request-supplied SQL.
-export function composePersonPlsUnifiedReconciliationCandidate(legacySql:string,trainingSql:string,nativeSql:string):string {
+export function composePersonPlsUnifiedReconciliationCandidate(legacySql:string,trainingSql:string,nativeSql:string,...additionalNativeSql:string[]):string {
  const trim=(sql:string)=>sql.trim().replace(/;$/,"");
  const marker="SELECT * FROM candidate_person_pls_events WHERE source_kind NOT IN ('STAFF_TRAINING','STAFF_TRAINING_REVERSAL')";
  const legacy=trim(legacySql);
  if(legacy.split(marker).length!==2)throw new Error("PLS_LEGACY_PARTITION_CONTRACT_DRIFT");
  const scopedLegacy=legacy.replace(marker,"SELECT * FROM legacy_candidate_events");
  const training=trim(trainingSql).replaceAll("$environment","?1");
- return `WITH native_evidence AS MATERIALIZED (${trim(nativeSql)}),
+ const nativeParts=[nativeSql,...additionalNativeSql].map(sql=>`SELECT event_id,kind,draw_id,expected_delta,actual_delta,resolved FROM (${trim(sql)})`);
+ return `WITH native_evidence AS MATERIALIZED (${nativeParts.join(" UNION ALL ")}),
  legacy_candidate_events AS MATERIALIZED (
  SELECT e.* FROM candidate_person_pls_events e
  WHERE e.source_kind NOT IN ('STAFF_TRAINING','STAFF_TRAINING_REVERSAL')
