@@ -1,3 +1,4 @@
+import fenceCandidateSql from "../ops/pap2029-person-pls-cutover-fence-candidate.sql?raw";
 /// <reference types="vite/client" />
 import personLedgerSql from "../ops/pap2029-person-pls-contract-candidate.sql?raw";
 import personPitySql from "../ops/pap2029-person-wish-pity-candidate.sql?raw";
@@ -586,6 +587,20 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await db.prepare("INSERT INTO pinoria_wish_pls_debits(id,student_profile_id,actor_user_id,unit_cost,draw_count,request_key_hash,request_fingerprint,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(actualNative.eventId,learner,actorUserId,10,1,"7".repeat(64),"8".repeat(64),at).run();
  await expect(nativeCount.countReceptionSupported(centerId,wishShift)).rejects.toThrow("WISH_COUNT_UNAVAILABLE");
  expect(await db.prepare(unifiedSql).bind(context.environment).first()).toMatchObject({reconciliation_clean:0});
+ const fenceSql=fenceCandidateSql.trim().split(/;\s*\n(?=CREATE |INSERT INTO )/).map(s=>s.trim()).filter(Boolean);
+ await db.batch(fenceSql.map(s=>db.prepare(s)));
+ expect(await db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control").first()).toMatchObject({mode:"LEGACY",epoch:1});
+ await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='DRAIN',epoch=2 WHERE id=1 AND mode='LEGACY' AND epoch=1").run();
+ const countReceipts=async()=>db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE command_scope='pinoria.pls.toppi_practice.v1'").first();
+ const beforeFence=await countReceipts();
+ const fencedEarn={studentProfileId:learner,sourceReceiptId:"qa-fenced-new",sourceLearnerRef:"qa-fenced",rewardCode:"PLS" as const,amount:10,earnedAt:at};
+ await expect(new PinoriaPlsLedgerService(db,clock).ingest(base,fencedEarn)).rejects.toThrow("PLS_LEGACY_WRITE_FENCED");
+ expect(await countReceipts()).toEqual(beforeFence);
+ const newEvent=createCanonicalId<"person_pls_event">();
+ await expect(db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)").bind(newEvent,personId,centerId,actorUserId,"STAFF_TRAINING",newEvent,10,null,at).run()).rejects.toThrow("PLS_PERSON_WRITE_FENCED");
+ expect(await personBalance()).toMatchObject({balance:70});
+ expect(await db.prepare(unifiedSql).bind(context.environment).first()).toMatchObject({reconciliation_clean:0});
+
 
 
 
