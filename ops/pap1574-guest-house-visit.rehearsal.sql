@@ -25,6 +25,12 @@ WHEN NEW.version<>1 OR NOT EXISTS(
  WHERE g.id=NEW.guest_id AND g.person_id=NEW.person_id AND g.center_id=NEW.center_id
  AND g.category='ADULT' AND g.guardian_parent_user_id IS NULL AND g.guardian_relationship IS NULL
  AND g.version=NEW.guest_version_at_entry AND p.version=NEW.person_version_at_entry
+ -- Explicit ADULT is the source of classification; known contradictory age denies.
+ -- Partial dates use earliest possible day only to detect definite minority.
+ AND (p.birth_precision='UNKNOWN' OR
+  printf('%04d-%02d-%02d',p.birth_year,COALESCE(p.birth_month,1),COALESCE(p.birth_day,1)) <=
+  printf('%04d-%s',CAST(strftime('%Y',NEW.checked_in_at,'+7 hours') AS INTEGER)-18,strftime('%m-%d',NEW.checked_in_at,'+7 hours')))
+
 ) OR EXISTS(
  SELECT 1 FROM student_profile_identity_view s
  WHERE s.person_id=NEW.person_id AND (s.status='ACTIVE' OR EXISTS(

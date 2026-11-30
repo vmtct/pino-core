@@ -10,7 +10,7 @@ function run(fn){
  const db=new DatabaseSync(":memory:");
  try{
  db.exec(`PRAGMA foreign_keys=ON;
- CREATE TABLE persons(id TEXT PRIMARY KEY,version INTEGER NOT NULL);
+ CREATE TABLE persons(id TEXT PRIMARY KEY,version INTEGER NOT NULL,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,birth_precision TEXT NOT NULL DEFAULT 'UNKNOWN');
  CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,payload_json TEXT CHECK(json_valid(payload_json)));
  CREATE TABLE mytime_guest_profiles(id TEXT PRIMARY KEY,person_id TEXT UNIQUE REFERENCES persons(id),center_id TEXT REFERENCES centers(id),category TEXT,guardian_parent_user_id TEXT,guardian_relationship TEXT,version INTEGER);
@@ -21,7 +21,7 @@ function run(fn){
  CREATE TABLE person_student_profile_explicit_links(student_profile_id TEXT PRIMARY KEY REFERENCES student_profiles(id),person_id TEXT UNIQUE REFERENCES persons(id));
  CREATE VIEW student_profile_identity_view AS SELECT s.id,s.status,l.person_id FROM student_profiles s JOIN person_student_profile_links l ON l.student_profile_id=s.id UNION ALL SELECT s.id,s.status,l.person_id FROM student_profiles s JOIN person_student_profile_explicit_links l ON l.student_profile_id=s.id;`);
  db.exec(readFileSync(new URL("./pap1574-guest-house-visit.rehearsal.sql",import.meta.url),"utf8"));
- db.prepare("INSERT INTO persons VALUES(?,1)").run(p);
+ db.prepare("INSERT INTO persons(id,version) VALUES(?,1)").run(p);
  for(const center of [c,other])db.prepare("INSERT INTO centers VALUES(?,'active')").run(center);
  db.prepare("INSERT INTO access_users VALUES(?)").run(actor);
  db.prepare("INSERT INTO mytime_guest_profiles VALUES(?,?,?,'ADULT',NULL,NULL,1)").run(g,p,c);
@@ -88,4 +88,25 @@ test("same key cannot bind a different Visit or fingerprint; rollback leaves ori
  assert.throws(()=>atomic(x.db,()=>{x.enter(id(11));audit(x.db,"CHECK_IN",id(32),id(11),1,at);receipt(x.db,"CHECK_IN",id(32),id(11),1,at,key,"c".repeat(64))}),/UNIQUE/);
  assert.equal(x.db.prepare("SELECT count(*) n FROM pinoria_guest_house_visits").get().n,1);
  assert.equal(x.db.prepare("SELECT count(*) n FROM audit_events").get().n,2);
+}));
+
+test("explicit adult classification cannot contradict recorded canonical birth precision",()=>run(x=>{
+ const birth=(year,month,day,precision)=>x.db.prepare("UPDATE persons SET birth_year=?,birth_month=?,birth_day=?,birth_precision=? WHERE id=?").run(year,month,day,precision,p);
+ for(const row of [[2027,1,1,"FULL_DATE"],[2008,12,1,"FULL_DATE"],[2009,null,null,"YEAR_ONLY"],[2008,12,null,"YEAR_MONTH"]]){
+  birth(...row);assert.throws(()=>x.enter(),/ADMISSION_CONFLICT/);
+ }
+ birth(2008,11,30,"FULL_DATE");x.enter();birth(2015,1,1,"FULL_DATE");assert.equal(x.exit().changes,1);
+}));
+test("partial birth precision cannot create adult classification, but explicit noncontradictory adult is eligible",()=>run(x=>{
+ x.db.exec("UPDATE persons SET birth_year=2008,birth_precision='YEAR_ONLY'");
+ x.db.exec("UPDATE mytime_guest_profiles SET category='UNKNOWN'");assert.throws(()=>x.enter(),/ADMISSION_CONFLICT/);
+ x.db.exec("UPDATE mytime_guest_profiles SET category='ADULT'");x.enter();x.exit();
+ x.db.exec("UPDATE persons SET birth_year=2008,birth_month=11,birth_precision='YEAR_MONTH',version=2");
+ assert.throws(()=>x.enter(id(12)),/ADMISSION_CONFLICT/);
+ x.enter(id(12),p,g,c,1,2);
+}));
+test("known eighteenth birthday uses local Center date rather than UTC date",()=>run(x=>{
+ x.db.exec("UPDATE persons SET birth_year=2008,birth_month=12,birth_day=1,birth_precision='FULL_DATE'");
+ assert.throws(()=>x.enter(id(10),p,g,c,1,1,"2026-11-30T16:59:59.999Z"),/ADMISSION_CONFLICT/);
+ x.enter(id(10),p,g,c,1,1,"2026-11-30T17:00:00.000Z");
 }));
