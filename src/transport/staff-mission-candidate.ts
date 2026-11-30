@@ -2,6 +2,7 @@ import type {RequestContext} from '../app/request-context';
 import {createStaffMissionAdmissionCandidate} from '../app/staff-mission-admission-candidate';
 import {createStaffMissionReadCandidate} from '../app/staff-mission-read-candidate';
 import {AccessService} from '../modules/access-control/application/access-service';
+import {PinoriaPlsLedgerService} from '../modules/pinoria/application/pinoria-pls-ledger-service';
 import type {AccessPrincipal} from '../modules/access-control/domain/types';
 import {WorkforceStaffMemberAccessProofProvider} from '../modules/workforce/application/staff-member-access-proof-provider';
 import {StaffMissionRegistrationCandidate} from '../modules/learning-mission/application/staff-mission-registration-candidate';
@@ -90,4 +91,12 @@ export async function dispatchStaffMissionCandidate(db:D1Database,ctx:RequestCon
   }
   return invalid();
  }catch(e){return mapBusinessError(e);}
+}
+
+/** Mode-fenced provider for the authenticated BO/TOS parents; no standalone public entry. */
+export async function dispatchStaffMissionRuntime(db:D1Database,ctx:RequestContext,principal:AccessPrincipal,surface:Surface,r:Request){
+ if(!decodeStaffMissionRequest(surface,r))return null;
+ if(ctx.environment!=='staging'&&ctx.environment!=='development')return forbidden();
+ if(await new PinoriaPlsLedgerService(db).cutoverMode()!=='PERSON')throw new DomainError({code:ErrorCode.Conflict,message:'Staff Mission economy mode unavailable',category:'conflict',httpStatus:409});
+ return dispatchStaffMissionCandidate(db,ctx,principal,surface,r);
 }
