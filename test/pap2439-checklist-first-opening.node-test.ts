@@ -23,6 +23,7 @@ import type {AccessService} from "../src/modules/access-control/application/acce
 import {DomainError} from "../src/platform/errors/domain-error";
 import {ErrorCode} from "../src/platform/errors/error-codes";
 import {ClassChecklistMediaPolicy} from "../src/modules/delivery/application/class-checklist-media-policy";
+import {ClassEntryAuditHistoryReader} from "../src/modules/delivery/application/class-entry-audit-history-reader";
 import {ClassFirstOpeningCommand} from "../src/modules/delivery/application/class-first-opening-command";
 import {verifyPrivateOpeningPhoto} from "../src/modules/delivery/application/private-opening-photo";
 
@@ -477,4 +478,25 @@ void test("TOS initial opening transport requires exact current checklist; CHECK
    assert.equal(f.puts(),requiresPhoto?1:0);
   }finally{f.sql.close();}
  }
+});
+
+void test("class audit reader projects bypass-only and later real opening without fabricating a receipt",async()=>{
+ const f=fixture();try{
+  f.sql.exec(readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8"));
+  const record=(when:string,who:string,staffId:string)=>{const auditId=createCanonicalId();f.run("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,'CLASS_ENTRY_WITHOUT_OPENING','running_class',?,'succeeded','development',?)",auditId,when,createCanonicalId(),who,klass,JSON.stringify({kind:"CLASS_ENTRY_WITHOUT_OPENING",...scope,occurrenceKey:klass+":"+day,runningClassVersion:1,staffId,actorUserId:who,occurredAt:when,actorEmail:"private@example.invalid"}));return auditId;};
+  const reader=new ClassEntryAuditHistoryReader(f.db);
+  assert.equal(await reader.readAdmitted(scope),null);
+  const first=record(at,user,staff),second=record(day+"T00:41:00.000Z",user,staff);
+  const before=await reader.readAdmitted(scope);assert.ok(before);
+  assert.equal(before.openingState,"NOT_OPENED");assert.equal(before.openingReceiptId,null);assert.equal(before.openedAt,null);assert.equal(before.canReviewWithoutSubmission,false);
+  assert.equal(before.bypassCount,2);assert.deepEqual(before.history.map(h=>h.eventId),[first,second]);assert.deepEqual(f.counts(),[0,0,0,0]);assert.equal(f.puts(),0);
+  assert.equal(JSON.stringify(before).includes("private@example.invalid"),false);
+  assert.equal((await reader.readAdmitted(scope,1,1))?.history[0]?.eventId,second);
+  assert.equal(await reader.readAdmitted({...scope,centerId:other}),null);
+  assert.equal(await reader.readAdmitted({...scope,localDate:"2026-12-01"}),null);
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([]));assert.ok(opened);
+  const after=await reader.readAdmitted(scope);assert.ok(after);assert.equal(after.openingState,"OPENED");assert.equal(after.openingReceiptId,opened.receipt.receiptId);assert.deepEqual(after.history,before.history);
+  assert.equal(after.bypassCount,2);assert.deepEqual(f.counts(),[1,1,1,0]);
+  assert.throws(()=>f.run("DELETE FROM audit_events WHERE id=?",first),/append-only/);
+ }finally{f.sql.close();}
 });
