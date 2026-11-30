@@ -14,6 +14,7 @@ import {WorkforceTimekeepingService} from "../src/modules/workforce/application/
 import {WorkforcePhotoSoftGateService} from "../src/modules/workforce/application/timekeeping-photo-softgate-service";
 import {BoTimekeepingPhotoReader} from "../src/modules/workforce/application/bo-timekeeping-photo-reader";
 import {BoTimekeepingEvidenceList} from "../src/modules/workforce/application/bo-timekeeping-evidence-list";
+import {dispatchBoTimekeepingEvidenceListCandidate} from "../src/transport/bo/workforce-timekeeping-evidence-list-candidate";
 import {WorkforceTimekeepingManagerReadService} from "../src/modules/workforce/application/timekeeping-manager-read-service";
 import {dispatchBoTimekeepingPhotoCandidate} from "../src/transport/bo/workforce-timekeeping-photo-candidate";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
@@ -53,6 +54,13 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  let photoAllowed=true;
  const list=new BoTimekeepingEvidenceList(db,new WorkforceTimekeepingManagerReadService(db,access),async(p,c)=>{if(!photoAllowed||p.userId!==founder.userId||c!==centerId)throw Error("Dedicated list authority denied");await Promise.resolve();},()=>now);
  const listQuery={centerId,workDate:"2026-09-06"};
+
+ const listRequest={method:"GET",path:"workforce/timekeeping/photo-evidence?workDate=2026-09-06&limit=1",resource:{centerId}};
+ expect(await dispatchBoTimekeepingEvidenceListCandidate(founder,listRequest,list)).toEqual({status:200,body:{data:await list.list(founder,{...listQuery,limit:1})}});
+ for(const suffix of ["&workDate=2026-09-07","&centerId="+centerId,"&limit=1","&offset=0&cursor=abc","&startDate=2026-09-06","&unknown=x"])await expect(dispatchBoTimekeepingEvidenceListCandidate(founder,{...listRequest,path:listRequest.path+suffix},list)).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoTimekeepingEvidenceListCandidate(founder,{...listRequest,method:"POST"},list)).rejects.toMatchObject({httpStatus:405});
+ await expect(dispatchBoTimekeepingEvidenceListCandidate(founder,{...listRequest,resource:{centerId:foreignCenter}},list)).rejects.toThrow("Dedicated list authority denied");
+
  const initialList=await list.list(founder,listQuery);expect(initialList.data).toHaveLength(1);expect(initialList.data[0]).toMatchObject({session:{id:sessionId,staff:{id:staff.staffMemberId}},evidenceReceiptState:"MISSING_EVIDENCE",missingReason:"CAPTURE_PENDING",createdBy:staff.userId,updatedBy:staff.userId});
  expect((await list.list(founder,{...listQuery,workDate:"2026-09-07"})).data).toEqual([]);
  await expect(list.list(founder,{...listQuery,limit:26})).rejects.toMatchObject({httpStatus:400});
