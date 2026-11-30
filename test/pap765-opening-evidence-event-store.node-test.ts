@@ -282,3 +282,45 @@ void test("PAP-765 unlinked Founder review records canonical Access User without
   assert.equal((await reads.detail(cls,null,true))?.history[1]?.reviewAccountRecorded,true);
  }finally{sql.close();}
 });
+
+void test("PAP-2439 unified candidate keeps bypass-only, OPEN and Reception review truth in a single page",async()=>{
+ const {sql,db,store,upload,run}=fixture();
+ try{
+  sql.exec("ALTER TABLE running_classes ADD COLUMN center_id TEXT; ALTER TABLE running_classes ADD COLUMN operational_name TEXT; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT; ALTER TABLE workforce_staff_members ADD COLUMN status TEXT; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT;");
+  run("UPDATE running_classes SET center_id=?, operational_name='Art class'",center);
+  run("UPDATE workforce_shift_templates SET display_label='Morning'");
+  run("UPDATE workforce_staff_members SET status='active',display_label='Unverified alias'");
+  sql.exec("CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
+  sql.exec(readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8"));
+  const nextDay="2026-11-15",entryAt=nextDay+"T01:00:00.000Z",entryLater=nextDay+"T01:01:00.000Z",user=id(130);
+  const audit=(n:number,when:string)=>run("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,'CLASS_ENTRY_WITHOUT_OPENING','running_class',?,'succeeded','development',?)",id(n),when,id(n+10),user,klass,JSON.stringify({kind:"CLASS_ENTRY_WITHOUT_OPENING",centerId:center,runningClassId:klass,localDate:nextDay,occurrenceKey:klass+":"+nextDay,runningClassVersion:1,staffId:staff,actorUserId:user,occurredAt:when,actorEmail:"private@example.invalid"}));
+  audit(131,entryAt);audit(132,entryLater);
+  const reads=new OpeningEvidenceReadService(db),filter={centerId:center,offset:0,limit:25};
+  const initial=await reads.listOccurrenceLedger(filter,reviewer);
+  assert.equal(initial.total,3);
+  const bypass=initial.rows[0];assert.ok(bypass?.subjectType==="CLASS");
+  assert.equal(bypass.openingState,"NOT_OPENED");assert.equal(bypass.openingReceiptId,null);assert.equal(bypass.review,null);
+  assert.equal(bypass.bypassCount,2);assert.equal(bypass.latestBypass?.eventId,id(132));
+  assert.equal(JSON.stringify(bypass).includes("private@example.invalid"),false);
+  const priorOpen=initial.rows.find(r=>r.openingReceiptId===classReceipt);assert.ok(priorOpen?.subjectType==="CLASS");
+  assert.equal(priorOpen.openingState,"OPENED");assert.equal(priorOpen.review,null);
+  const receptionRow=initial.rows.find(r=>r.subjectType==="RECEPTION");assert.deepEqual(receptionRow?.review,(await reads.list(filter,reviewer)).rows[0]);
+  assert.equal((await reads.listOccurrenceLedger({...filter,status:"PENDING"},reviewer)).total,1);
+  assert.deepEqual(await reads.listOccurrenceLedger({...filter,centerId:other},reviewer),{total:0,rows:[]});
+  assert.equal((await reads.listOccurrenceLedger({...filter,search:"Art",subjectType:"CLASS"},reviewer)).total,2);
+  assert.equal((await reads.listOccurrenceLedger({...filter,startDate:nextDay,endDate:nextDay},reviewer)).total,1);
+  const first=await store.appendAdmitted(cls,submitter,{expectedVersion:0,requestKey:id(150),occurredAt:later,photo:upload(cls,151)});assert.ok(first);
+  assert.equal((await reads.listOccurrenceLedger({...filter,status:"PENDING"},reviewer)).total,2);
+  assert.ok(await store.reviewAdmitted(cls,manager,{expectedVersion:1,requestKey:id(152),occurredAt:decisionAt,roundId:first.event.round_id,verdict:"APPROVED"}));
+  assert.equal((await reads.listOccurrenceLedger({...filter,status:"APPROVED"},reviewer)).rows[0]?.review?.status,"APPROVED");
+  const newReceipt=id(160);
+  run("INSERT INTO delivery_class_opening_receipts VALUES(?,?,?,?,?,?,1)",newReceipt,center,klass,nextDay,staff,entryLater);
+  const final=await reads.listOccurrenceLedger(filter,reviewer);assert.equal(final.total,3);
+  const opened=final.rows[0];assert.ok(opened?.subjectType==="CLASS");
+  assert.equal(opened.occurrenceKey,bypass.occurrenceKey);assert.equal(opened.openingReceiptId,newReceipt);
+  assert.equal(opened.openingState,"OPENED");assert.equal(opened.bypassCount,2);assert.equal(opened.review,null);
+  assert.deepEqual(opened.latestBypass,bypass.latestBypass);
+  const paged=await reads.listOccurrenceLedger({...filter,offset:1,limit:1},reviewer);assert.equal(paged.total,3);assert.deepEqual(paged.rows,[final.rows[1]]);
+  assert.deepEqual(await reads.listOccurrenceLedger({...filter,offset:3},reviewer),{total:3,rows:[]});
+ }finally{sql.close();}
+});

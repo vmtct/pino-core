@@ -2,6 +2,8 @@ import {isCanonicalId} from "../../../platform/ids/canonical-id";
 import {resolvePayrollVerifiedNames} from "../../workforce/application/payroll-verified-name";
 import type {EvidenceScope} from "./opening-evidence-event-store";
 import {openingReviewAccountRecorded} from "./opening-review-attribution";
+import {classOccurrenceLedgerCtes,projectClassOccurrenceRow,type ClassOccurrenceLedgerRow} from "./class-occurrence-evidence-list-reader";
+import {canonicalLocalDate} from "../domain/calendar-exclusion";
 
 type Status="PENDING"|"APPROVED"|"REJECTED";
 type Row={
@@ -87,6 +89,49 @@ export class OpeningEvidenceReadService{
   const total=(count.results[0] as {total:number}|undefined)?.total;
   if(typeof total!=="number")throw new Error("EVIDENCE_COUNT_FAILED");
   return {rows:(rows.results as unknown as Row[]).map(r=>this.project(r,reviewerStaffId,founderWithoutStaff)),total};
+ }
+ /** Independent candidate for the unified occurrence ledger; existing receipt-only
+  * list/detail remain unchanged until the consuming BO contract is admitted.
+  * A null review is not PENDING and never grants review or photo access. */
+ async listOccurrenceLedger(input:OpeningEvidenceList,reviewerStaffId:string|null,founderWithoutStaff=false){
+  const {centerId,offset,limit}=input;
+  if(!Number.isSafeInteger(offset)||offset<0||offset>100000||!Number.isSafeInteger(limit)||limit<1||limit>50||
+    (input.status&&!["PENDING","APPROVED","REJECTED"].includes(input.status))||
+    (input.subjectType&&!["CLASS","RECEPTION"].includes(input.subjectType))||(input.search?.length??0)>120)
+    throw new TypeError("INVALID_EVIDENCE_PAGE");
+  if(input.startDate)canonicalLocalDate(input.startDate);
+  if(input.endDate)canonicalLocalDate(input.endDate);
+  if(input.startDate&&input.endDate&&input.startDate>input.endDate)throw new TypeError("INVALID_EVIDENCE_DATE_RANGE");
+  const predicates=["1=1"],args:(string|number)[]=[centerId,centerId,centerId,centerId,centerId,centerId];
+  if(input.status){predicates.push("review_status=?");args.push(input.status);}
+  if(input.subjectType){predicates.push("subject_type=?");args.push(input.subjectType);}
+  if(input.startDate){predicates.push("work_date>=?");args.push(input.startDate);}
+  if(input.endDate){predicates.push("work_date<=?");args.push(input.endDate);}
+  if(input.search){predicates.push("(instr(lower(subject_label),lower(?))>0 OR instr(lower(COALESCE(submitter_name,'')),lower(?))>0)");args.push(input.search,input.search);}
+  const reviewFields="s.submitter_name,s.latest_actor_staff_id,s.latest_actor_name,s.latest_actor_user_id,s.latest_kind,s.latest_round_id,s.version,s.review_status,s.modified_at";
+  const q=this.base(centerId)+", "+classOccurrenceLedgerCtes+", unified AS ("+
+   "SELECT 'CLASS' subject_type,l.receipt_id opening_receipt_id,? center_id,l.work_date,l.label subject_label,l.opened_at,"+reviewFields+
+   ",l.class_id,l.label,l.receipt_id,l.opened_by_staff_id,l.bypass_count,l.latest_event_id,l.latest_actor_id,l.latest_staff_id,l.latest_at,l.sort_at FROM ledger l LEFT JOIN scoped s ON s.subject_type='CLASS' AND s.opening_receipt_id=l.receipt_id UNION ALL "+
+   "SELECT s.subject_type,s.opening_receipt_id,s.center_id,s.work_date,s.subject_label,s.opened_at,"+reviewFields+
+   ",NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,s.opened_at FROM scoped s WHERE s.subject_type='RECEPTION') SELECT * FROM unified WHERE "+predicates.join(" AND ");
+  const [count,rows]=await this.db.batch([this.db.prepare("SELECT count(*) total FROM ("+q+")").bind(...args),
+   this.db.prepare(q+" ORDER BY sort_at DESC,subject_type,COALESCE(class_id,opening_receipt_id),work_date LIMIT ? OFFSET ?").bind(...args,limit,offset)]);
+  if(!count?.success||!rows?.success)throw new Error("EVIDENCE_READ_FAILED");
+  const total=(count.results[0] as {total:number}|undefined)?.total;
+  if(typeof total!=="number"||!Number.isSafeInteger(total)||total<0||rows.results.length!==Math.min(limit,Math.max(0,total-offset)))throw new Error("EVIDENCE_COUNT_FAILED");
+  const seen=new Set<string>();
+  return {total,rows:(rows.results as unknown as (Row&ClassOccurrenceLedgerRow)[]).map(r=>{
+   if(r.center_id!==centerId)throw new Error("EVIDENCE_SCOPE_CONFLICT");
+   const review=r.latest_round_id===null?null:this.project(r,reviewerStaffId,founderWithoutStaff);
+   if(r.subject_type==="RECEPTION"){
+    if(!review||!isCanonicalId(r.opening_receipt_id))throw new Error("EVIDENCE_HISTORY_CONFLICT");
+    return {subjectType:"RECEPTION" as const,centerId,workDate:r.work_date,subjectLabel:r.subject_label,openingReceiptId:r.opening_receipt_id,openedAt:r.opened_at,review};
+   }
+   if(r.subject_type!=="CLASS")throw new Error("EVIDENCE_SCOPE_CONFLICT");
+   const occurrence=projectClassOccurrenceRow(centerId,r,seen);
+   if(review&&(!occurrence.openingReceiptId||review.openingReceiptId!==occurrence.openingReceiptId))throw new Error("EVIDENCE_HISTORY_CONFLICT");
+   return {...occurrence,workDate:occurrence.localDate,review};
+  })};
  }
  async detail(scope:EvidenceScope,reviewerStaffId:string|null,founderWithoutStaff=false){
   if(!isCanonicalId(scope.openingReceiptId))throw new TypeError("INVALID_EVIDENCE_SUBJECT");
