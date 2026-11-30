@@ -477,14 +477,34 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(reverseHeader().run()).rejects.toThrow();
  await expect(db.prepare("DELETE FROM candidate_person_wish_native_reversal_commits WHERE draw_id=?").bind(grantDraw.eventId).run()).rejects.toThrow();
  // Actual repository reversal and replay, new draw after manual reversal.
- const nextKey={...nativeKey,requestKeyHash:"d".repeat(64)};
+ const beneficiaryStaff=createCanonicalId<"staff_member">(),beneficiarySession=createCanonicalId<"timekeeping_session">();
+ await db.batch([
+  db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(beneficiaryStaff,"QA Wish Staff beneficiary",at,at),
+  db.prepare("INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'EXPLICIT_PERSON_RECONCILIATION',?)").bind(beneficiaryStaff,personId,at),
+  db.prepare("INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,work_date,status,check_in_at,created_at,updated_at) VALUES(?,?,?,'2026-11-17','OPEN',?,?,?)").bind(beneficiarySession,beneficiaryStaff,centerId,at,at,at)
+ ]);
  const nextClock=()=>new Date("2026-11-17T01:00:40.000Z");
- const nextDraw=await new NativeWishDrawRepositoryCandidate(db,nextClock,()=>({next:()=>0})).draw(context,nextKey,()=>new NativeWishSnapshotCandidate(db,authority,nextClock).load(nextKey));
- expect(nextDraw).toMatchObject({balanceBefore:70,balanceAfter:60,replayed:false});
+ const staffDrawBody={...runtimeDrawBody,sourceType:"TIMEKEEPING_SESSION",sourceId:beneficiarySession},staffAttempt="qa-native-staff-runtime";
+ const staffRequest={path:"pinoria/person-pls-wish/draw",method:"POST",body:staffDrawBody,idempotencyKey:staffAttempt};
+ expect(await nativeRuntime("eligibility","GET",{personId,centerId})).toMatchObject({status:200,body:{data:{personId,balance:70,sources:[{sourceId:arrived.visit.id},{sourceType:"TIMEKEEPING_SESSION",sourceId:beneficiarySession}]}}});
+ expect(await nativeRuntime("quote","GET",{...runtimeScope,sourceType:"TIMEKEEPING_SESSION",sourceId:beneficiarySession})).toMatchObject({status:200,body:{data:{personId,balance:70,status:"READY"}}});
+ const staffDraw=await dispatchNativePersonWishRuntimeCandidate(env,staffContext,access,staffPrincipal,proof,staffRequest,nextClock);
+ expect(staffDraw).toMatchObject({status:201,body:{data:{balanceBefore:70,balanceAfter:60,replayed:false}}});
+ const staffHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(staffAttempt))),v=>v.toString(16).padStart(2,"0")).join("");
+ const nextDraw=await db.prepare("SELECT event_id eventId FROM candidate_person_wish_native_requests WHERE request_key_hash=?").bind(staffHash).first<{eventId:string}>();
+ if(!nextDraw)throw Error("Missing Staff native receipt");
+ expect(staffDraw).toMatchObject({body:{data:{eventId:nextDraw.eventId}}});
+ expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(2);
+ expect(await nativeRuntime("reveal","GET",{...runtimeScope,sourceType:"TIMEKEEPING_SESSION",sourceId:beneficiarySession,eventId:nextDraw.eventId})).toMatchObject({status:200,body:{data:{eventId:nextDraw.eventId,personId}}});
+ expect(await dispatchNativePersonWishRuntimeCandidate(env,staffContext,access,staffPrincipal,proof,staffRequest,nextClock)).toMatchObject({status:201,body:{data:{eventId:nextDraw.eventId,replayed:true}}});
+
  const reverseRepo=new NativeWishReversalRepositoryCandidate(db,()=>new Date("2026-11-17T01:00:50.000Z"));
  const nativeReverseKey={eventId:nextDraw.eventId,personId,centerId,reason:"QA repository reverse",requestKeyHash:"e".repeat(64)};
  const reversed=await reverseRepo.reverse(context,nativeReverseKey);
  expect(reversed).toMatchObject({eventId:nextDraw.eventId,refund:10,balanceBefore:60,balanceAfter:70,replayed:false});
+ await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=?").bind("2026-11-17T01:01:00.000Z",createCanonicalId<"request">(),"2026-11-17T01:01:00.000Z",beneficiarySession).run();
+ await expect(dispatchNativePersonWishRuntimeCandidate(env,staffContext,access,staffPrincipal,proof,{...staffRequest,idempotencyKey:"qa-staff-closed-new"},nextClock)).rejects.toThrow("WISH_NATIVE_SCOPE_UNAVAILABLE");
+ expect(await nativeRuntime("reveal","GET",{...runtimeScope,sourceType:"TIMEKEEPING_SESSION",sourceId:beneficiarySession,eventId:nextDraw.eventId}).catch((err:unknown)=>err)).toMatchObject({httpStatus:404});
  expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(1);
  expect(await reverseRepo.reverse(context,nativeReverseKey)).toMatchObject({...reversed,replayed:true});
  await expect(reverseRepo.reverse(otherContext,nativeReverseKey)).rejects.toThrow("WISH_REPLAY_CONFLICT");
