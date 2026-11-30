@@ -655,3 +655,52 @@ void test("occurrence detail rejects a real review committed between its receipt
   }finally{f.sql.close();}
  }
 });
+
+/** Mixed-version storage rehearsal only. The legacy command/persistAdmitted
+ * path is retained from the predecessor. This does not prove full old Worker
+ * or Team rollback; old Team cannot parse a zero-photo opening. */
+void test("rollout: old photo writer survives schema expansion only while no active requirements exist",async()=>{
+ const empty=fixture(),configured=fixture();
+ try{
+  const legacy=(f:ReturnType<typeof fixture>)=>new ClassFirstOpeningCommand(()=>Promise.resolve(),{resolve:()=>Promise.resolve(projected)},f.store,()=>new Date(at),f.bucket,"private");
+  const opened=await legacy(empty).confirm(principal,{...scope,photo:upload});
+  assert.ok(opened);assert.equal(opened.outcome,"CREATED");
+  assert.deepEqual(empty.counts(),[1,0,1,1]);
+  assert.equal((await new OriginalClassChecklistReader(empty.db).readAdmitted(center,opened.receipt.receiptId))?.kind,"LEGACY");
+  await configured.configure([item(a)]);
+  await assert.rejects(legacy(configured).confirm(principal,{...scope,photo:upload}),/CHECKLIST_OPEN_SNAPSHOT_REQUIRED/);
+  assert.deepEqual(configured.counts(),[0,0,0,0]);
+  // A rejected legacy attempt can upload a private object before D1 refuses.
+  // It is not evidence, and is not safe justification for unbounded retries.
+  assert.equal(configured.puts(),1);
+  const checked=await configured.build(undefined,false).confirm(principal,await configured.input([{itemId:a,checked:true}]));
+  assert.ok(checked);assert.deepEqual(configured.counts(),[1,1,1,0]);
+  const replay=await legacy(configured).confirm(principal,{...scope,photo:upload});
+  assert.equal(replay?.outcome,"REPLAYED");assert.deepEqual(replay?.receipt,checked.receipt);
+  const evidence=new OpeningEvidenceEventStore(configured.db,configured.bucket,"private");
+  const history=await evidence.historyAdmitted({subjectType:"CLASS",openingReceiptId:checked.receipt.receiptId,centerId:center},{staffId:staff,effectiveCenterId:center});
+  assert.equal(history.length,1);assert.equal(history[0]?.private_asset_id,null);assert.deepEqual(history[0]?.private_asset_ids,[]);
+  assert.equal(configured.puts(),1);
+ }finally{empty.sql.close();configured.sql.close();}
+});
+void test("rollout: generic predecessor append is rejected atomically for item-bound receipt, retained for legacy",async()=>{
+ const legacy=fixture(),checklist=fixture();
+ try{
+  const old=await new ClassFirstOpeningCommand(()=>Promise.resolve(),{resolve:()=>Promise.resolve(projected)},legacy.store,()=>new Date(at),legacy.bucket,"private").confirm(principal,{...scope,photo:upload});
+  assert.ok(old);
+  await checklist.configure([item(b,"CHECK_PHOTO")]);
+  const current=await checklist.build().confirm(principal,await checklist.input([{itemId:b,checked:true,photo:upload}]));
+  assert.ok(current);
+  const genericAppend=async(f:ReturnType<typeof fixture>,receiptId:string)=>{
+   const photo=await putAdmittedOpeningPhoto({centerId:center,openingReceiptId:receiptId,staffId:staff,photoReceiptId:createCanonicalId(),privateAssetId:createCanonicalId()},upload,f.bucket,"private",()=>new Date(at));
+   assert.ok(photo);
+   return new OpeningEvidenceEventStore(f.db,f.bucket,"private").appendAdmitted({subjectType:"CLASS",centerId:center,openingReceiptId:receiptId},{staffId:staff,effectiveCenterId:center},{expectedVersion:1,requestKey:createCanonicalId(),occurredAt:at,photo,note:"Legacy correction"});
+  };
+  const appended=await genericAppend(legacy,old.receipt.receiptId);
+  assert.equal(appended?.outcome,"CREATED");assert.deepEqual(legacy.counts(),[1,0,2,2]);
+  await assert.rejects(genericAppend(checklist,current.receipt.receiptId),/CHECKLIST_CORRECTION_MAPPING_REQUIRED/);
+  assert.deepEqual(checklist.counts(),[1,1,1,1]);assert.equal(checklist.puts(),2);
+  const history=await new ClassChecklistHistoryReader(checklist.db).readAdmitted(center,current.receipt.receiptId);
+  assert.ok(history?.kind==="CHECKLIST");assert.equal(history.version,1);
+ }finally{legacy.sql.close();checklist.sql.close();}
+});
