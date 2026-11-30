@@ -11,6 +11,7 @@ import {OpeningChecklistConfigurationStore} from "../src/modules/delivery/applic
 import {ClassChecklistOpeningCommand,type ChecklistOpeningInput} from "../src/modules/delivery/application/class-checklist-opening-command";
 import {putAdmittedOpeningPhoto,type OpeningPhotoUpload} from "../src/modules/delivery/application/private-opening-photo-producer";
 import {OpeningEvidenceEventStore} from "../src/modules/delivery/application/opening-evidence-event-store";
+import {OriginalClassChecklistReader} from "../src/modules/delivery/application/original-class-checklist-reader";
 
 const id=<T extends string>(n:number)=>parseCanonicalId<T>("00000000-0000-7000-8000-"+String(n).padStart(12,"0"));
 const center=id<"center">(1),other=id<"center">(2),klass=id<"running_class">(3),path=id<"path_program">(4),space=id(5),
@@ -185,5 +186,50 @@ void test("two admitted staff concurrent opening yields one canonical receipt an
   await f.configure([item(a)]);const input=await f.input([{itemId:a,checked:true}]),command=f.build(undefined,false);
   const [first,second]=await Promise.all([command.confirm(principal,input),command.confirm(coPrincipal,input)]);
   assert.deepEqual([first?.outcome,second?.outcome].sort(),["CREATED","REPLAYED"]);assert.deepEqual(first?.receipt,second?.receipt);assert.deepEqual(f.counts(),[1,1,1,0]);
+ }finally{f.sql.close();}
+});
+
+void test("original read distinguishes empty checklist from legacy, exact Center and immutable photo mapping",async()=>{
+ const f=fixture();try{
+  const reader=new OriginalClassChecklistReader(f.db);
+  assert.equal(await reader.readAdmitted(center,id(99)),null);
+  await f.configure([item(a),item(b,"CHECK_PHOTO"),item(c,"CHECK_PHOTO")]);
+  const opened=await f.build().confirm(principal,await f.input([{itemId:a,checked:true},{itemId:b,checked:true,photo:upload},{itemId:c,checked:true,photo:upload}]));
+  assert.ok(opened);
+  const receipt=opened.receipt.receiptId;
+  assert.equal(await reader.readAdmitted(other,receipt),null);
+  const result=await reader.readAdmitted(center,receipt);
+  assert.equal(result?.kind,"CHECKLIST");assert.ok(result?.kind==="CHECKLIST");
+  assert.deepEqual(result.items.map(x=>[x.itemId,x.itemVersion,x.mode,x.checked]),[[a,1,"CHECK",true],[b,1,"CHECK_PHOTO",true],[c,1,"CHECK_PHOTO",true]]);
+  assert.equal(result.items[0]?.privateAssetId,null);assert.ok(result.items[1]?.privateAssetId);assert.ok(result.items[2]?.privateAssetId);
+  assert.ok(Object.isFrozen(result.items)&&Object.isFrozen(result.items[0]));
+  assert.ok(!JSON.stringify(result).includes("object_key")&&!JSON.stringify(result).includes("photoReceiptId")&&!JSON.stringify(result).includes("bucket"));
+  await f.configuration.saveItem({...item(b,"CHECK_PHOTO"),label:"Revised later"},1,f.actor);
+  assert.deepEqual(await reader.readAdmitted(center,receipt),result);
+ }finally{f.sql.close();}
+});
+void test("empty checklist reader does not fabricate media or legacy result",async()=>{
+ const f=fixture();try{
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([]));assert.ok(opened);
+  const reader=new OriginalClassChecklistReader(f.db),result=await reader.readAdmitted(center,opened.receipt.receiptId);
+  assert.equal(result?.kind,"CHECKLIST");assert.ok(result?.kind==="CHECKLIST");assert.deepEqual(result.items,[]);assert.equal(result.assignmentVersion,0);
+ }finally{f.sql.close();}
+});
+void test("reader rejects missing or tampered snapshot instead of treating it as empty",async()=>{
+ const f=fixture();try{
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([]));assert.ok(opened);
+  const reader=new OriginalClassChecklistReader(f.db);
+  f.sql.exec("DROP TRIGGER delivery_class_checklist_snapshot_no_delete;DELETE FROM delivery_class_checklist_snapshots;");
+  await assert.rejects(reader.readAdmitted(center,opened.receipt.receiptId),/CHECKLIST_EVIDENCE_READ_CONFLICT/);
+ }finally{f.sql.close();}
+});
+void test("reader fails closed when immutable item/photo relationship is corrupted",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO")]);
+  const opened=await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload}]));assert.ok(opened);
+  const reader=new OriginalClassChecklistReader(f.db);
+  f.sql.exec("DROP TRIGGER delivery_class_checklist_snapshot_no_update;");
+  f.run("UPDATE delivery_class_checklist_snapshots SET items_json=json_set(items_json,'$[0].privateAssetId',?)",id(99));
+  await assert.rejects(reader.readAdmitted(center,opened.receipt.receiptId),/CHECKLIST_EVIDENCE_READ_CONFLICT/);
  }finally{f.sql.close();}
 });
