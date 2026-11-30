@@ -34,14 +34,21 @@ function commitGuard(db:D1Database,user:string,center:string|null,manage:boolean
  const args=center===null?[user]:[user,center,center,"team.bo.access",center,checklistPermissions.assignmentView,...(manage?[center,checklistPermissions.assignmentManage]:[])];
  return db.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM access_users u WHERE u.id=? AND u.status='active' AND ("+check+")) THEN 1 ELSE abs(-9223372036854775808) END AS checklist_commit_guard").bind(...args);
 }
+/** A capability receipt describes current effective authority, not a grant.
+ * A denial of manage alone permits an already-authorized read-only view.
+ * Any other authorization or infrastructure failure is not a read-only proof. */
+async function manageAllowed(check:()=>Promise<unknown>):Promise<boolean>{
+ try{await check();return true;}
+ catch(error){if(error instanceof DomainError&&error.code===ErrorCode.AccessPermissionDenied&&error.httpStatus===403)return false;throw error;}
+}
 export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:RequestContext,access:Access,principal:AccessPrincipal,req:BoAccessRequest,surface:"HO"|"BO",passwordSession:boolean){
  const path=req.path.replace(/^\/+/,""),ho=surface==="HO"&&(path==="ho/checklist"||path.startsWith("ho/checklist/")),
- boMatch=surface==="BO"?/^running-classes\/([^/]+)\/checklist$/.exec(path):null;
+ boMatch=surface==="BO"?/^running-classes\/([^/]+)\/checklist(?:\/(capabilities))?$/.exec(path):null;
  if(!ho&&!boMatch)return null;
  if(!["development","staging"].includes(context.environment)||!passwordSession||principal.externalProvider!=="local_password")missing();
  if(context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)denied();
- const method=req.method.toUpperCase(),read=method==="GET",create=ho&&path==="ho/checklist"&&method==="POST";
- if(!read&&method!=="PATCH"&&!create)missing();
+ const method=req.method.toUpperCase(),read=method==="GET",create=ho&&path==="ho/checklist"&&method==="POST",capabilities=ho&&path==="ho/checklist/capabilities"||boMatch?.[2]==="capabilities";
+ if(capabilities&&!read||!read&&method!=="PATCH"&&!create)missing();
  if(create?typeof req.idempotencyKey!=="string"||req.idempotencyKey.length<8||req.idempotencyKey.length>160||req.idempotencyKey.trim()!==req.idempotencyKey:req.idempotencyKey!==undefined)invalid();
  const current=await access.validatePrincipal(principal);
  if(current.userId!==principal.userId||current.externalProvider!=="local_password")denied();
@@ -52,8 +59,9 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
   await access.authorizeSurfaceEntry(actor,"BO");await access.authorizeFounderHo(actor);
   await access.authorize(actor,checklistPermissions.catalogView,{});
   if(!read)await access.authorize(actor,checklistPermissions.catalogManage,{});
+  return actor;
  };
- const itemId=ho&&path!=="ho/checklist"?id(path.slice("ho/checklist/".length)):null;
+ const itemId=ho&&!capabilities&&path!=="ho/checklist"?id(path.slice("ho/checklist/".length)):null;
  try{
   if(ho){
    if(req.resource!==undefined||(!read&&!create&&!itemId)||(read&&req.body!==undefined))invalid();
@@ -68,7 +76,14 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
     return {status:201,body:{data:result.item}};
    }
    const rows=await store.readCatalog();
-   if(read){const value=itemId?rows.find(r=>r.itemId===itemId):rows;if(!value)missing();await admitHo();return ok(value);}
+   if(read){
+    if(capabilities){
+     const actor=await admitHo(),manage=await manageAllowed(()=>access.authorize(actor,checklistPermissions.catalogManage,{}));
+     await admitHo();
+     return ok({surface:"HO",actorId:actor.userId,environment:context.environment,mode:checklistRuntimeMode(env),permissionKeys:[checklistPermissions.catalogView,...(manage?[checklistPermissions.catalogManage]:[])]});
+    }
+    const value=itemId?rows.find(r=>r.itemId===itemId):rows;if(!value)missing();await admitHo();return ok(value);
+   }
    const prior=rows.find(r=>r.itemId===itemId);if(!prior)missing();
    const body=fields(req.body,["label","mode","status","expectedVersion"]),label=body.label,mode=body.mode,status=body.status;
    if(typeof label!=="string"||!label.trim()||label.trim().length>200||[...label].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127)||!(mode==="CHECK"||mode==="CHECK_PHOTO")||!(status==="DRAFT"||status==="PUBLISHED"||status==="RETIRED"))invalid();
@@ -82,15 +97,26 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
    const actor=await access.validatePrincipal(current);
    if(actor.userId!==current.userId||actor.externalProvider!=="local_password")denied();
    await access.authorizeSurface(actor,"BO",{centerId});
-   if(!await access.hasFounderCenterAuthority(actor,centerId)){
+   const founder=await access.hasFounderCenterAuthority(actor,centerId);
+   if(!founder){
     await access.authorize(actor,checklistPermissions.assignmentView,{centerId});
     if(!read)await access.authorize(actor,checklistPermissions.assignmentManage,{centerId});
    }
+   return {actor,founder};
   };
   await admitBo();
   if(!read&&checklistRuntimeMode(env)!=="CHECKLIST_V1")conflict();
   const prior=await store.readAssignmentConfiguration(centerId,runningClassId);
-  if(read){await admitBo();return ok(prior);}
+  if(read){
+   if(capabilities){
+    const {actor,founder}=await admitBo(),manage=founder||await manageAllowed(()=>access.authorize(actor,checklistPermissions.assignmentManage,{centerId}));
+    const verified=await admitBo();
+    // If the Founder admission changed while checking, require a fresh read.
+    if(verified.founder!==founder)denied();
+    return ok({surface:"BO",actorId:actor.userId,environment:context.environment,mode:checklistRuntimeMode(env),permissionKeys:[checklistPermissions.assignmentView,...(manage?[checklistPermissions.assignmentManage]:[])],scope:{centerId,runningClassId}});
+   }
+   await admitBo();return ok(prior);
+  }
   const body=fields(req.body,["itemIds","expectedVersion"]);
   if(!Array.isArray(body.itemIds)||body.itemIds.some((v:unknown)=>typeof v!=="string"||!isCanonicalId(v))||new Set(body.itemIds).size!==body.itemIds.length)invalid();
   const expected=version(body.expectedVersion,0);if(expected!==prior.assignment.version)conflict();
