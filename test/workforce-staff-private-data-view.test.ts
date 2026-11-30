@@ -162,9 +162,9 @@ async function approvedRegistration(staffId: CanonicalId<"staff_member">, access
   }, KEY, requestId);
   await db.prepare(`INSERT INTO workforce_staff_registration_requests(
     id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,
-    submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version
-  ) VALUES(?,'APPROVED',?,?,?,?,1,?,?,NULL,?,?,?,?,?,NULL,1)`)
-    .bind(requestId, "Registered Staff", `registered-${requestId.slice(-8)}@pino.invalid`, "0900000000", ciphertext, input.governmentIdNumber.slice(-4), input.bankAccountNumber.slice(-4), at, at, founder.userId, staffId, accessUserId).run();
+    submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version,consent_recorded_at,consent_version
+  ) VALUES(?,'APPROVED',?,?,?,?,1,?,?,NULL,?,?,?,?,?,NULL,1,?,'staff-registration-v1')`)
+    .bind(requestId, "Registered Staff", `registered-${requestId.slice(-8)}@pino.invalid`, "0900000000", ciphertext, input.governmentIdNumber.slice(-4), input.bankAccountNumber.slice(-4), at, at, founder.userId, staffId, accessUserId, at).run();
   return { requestId, ciphertext };
 }
 

@@ -27,7 +27,7 @@ async function verified(label:string){
  await db.batch([
  db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(staff,label,at,at),
  db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(actor,staff,at,at),
- db.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,government_id_last4,submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id) VALUES(?,'APPROVED',?,?,?,?,?,?,?,?)").bind(registration,label,registration+"@pino.invalid","1234",at,at,founder.userId,staff,actor)
+ db.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,government_id_last4,submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,consent_recorded_at,consent_version) VALUES(?,'APPROVED',?,?,?,?,?,?,?,?,?,'staff-registration-v1')").bind(registration,label,registration+"@pino.invalid","1234",at,at,founder.userId,staff,actor,at)
  ]);
  for(const side of ["front","back"])await db.prepare("INSERT INTO workforce_staff_registration_documents(id,registration_request_id,document_kind,side,object_key,mime_type,byte_size,sha256,etag,created_at) VALUES(?,?,'government_id',?,?,'image/png',10,?,'fixture',?)").bind(createCanonicalId<"document">(),registration,side,registration+"/"+side,"a".repeat(64),at).run();
  return actor;

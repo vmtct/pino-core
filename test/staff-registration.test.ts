@@ -11,8 +11,6 @@ import { PinoriaSelfService } from "../src/modules/pinoria/application/pinoria-s
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
-import staffRegistrationReviewSchema from "../ops/pap2444-staff-registration-review-candidate.sql?raw";
-
 const db = env.DB;
 const TEST_STAFF_PASSWORD_PEPPER = "test-staff-password-pepper-that-is-at-least-thirty-two-characters";
 const TEST_REGISTRATION_PII_KEY = "test-registration-pii-key-that-is-at-least-thirty-two-characters";
@@ -20,19 +18,7 @@ let access: AccessService;
 let founder: AccessPrincipal;
 let roleId: Awaited<ReturnType<AccessService["createRole"]>>;
 const selectedCenterId=createCanonicalId<"center">();
-const historicalRequestId=createCanonicalId<"workforce_staff_registration_request">();
-
 beforeAll(async () => {
-  const historicalAt=new Date().toISOString();
-  await db.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,pending_email_key,submitted_at) VALUES(?,'PENDING','Historical Registration','historical-registration@pino.invalid','historical-registration@pino.invalid',?)")
-    .bind(historicalRequestId,historicalAt).run();
-  const candidateStatements = staffRegistrationReviewSchema
-    .replace(/^\s*--.*$/gm, "")
-    .split(/;(?=\s*(?:ALTER TABLE|CREATE (?:TABLE|INDEX|TRIGGER))\b)/i)
-    .map((statement) => statement.trim())
-    .filter(Boolean)
-    .map((statement) => statement.endsWith(";") ? statement : statement + ";");
-  for (const statement of candidateStatements) await db.prepare(statement).run();
   const bootstrap = await ensureFounderBootstrap(db, actorContext(), "registration-founder@pino.invalid");
   access = new AccessService(db);
   founder = await access.validatePrincipal({ userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail });
@@ -47,10 +33,7 @@ beforeAll(async () => {
 });
 
 describe("WFM-ONB staff self-registration", () => {
-  it("requires affirmative consent and leaves historical consent unknown", async () => {
-    const historical = await db.prepare("SELECT consent_recorded_at,consent_version FROM workforce_staff_registration_requests WHERE id=?")
-      .bind(historicalRequestId).first<{consent_recorded_at:string|null;consent_version:string|null}>();
-    expect(historical).toEqual({consent_recorded_at:null,consent_version:null});
+  it("requires affirmative consent and records explicit consent evidence", async () => {
     const service = registration();
     const email = uniqueEmail("consent");
     const input = { displayLabel:"Consent Applicant", email, password:"Pino-Staff-2026!", mobile:null, dateOfBirth:null,

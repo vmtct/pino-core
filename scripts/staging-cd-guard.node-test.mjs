@@ -1916,3 +1916,22 @@ test("PAP-2455 exact Person VIEW origin binding only after real 0215; deny drift
  assert.throws(()=>run(sources,originBindingLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0217_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...originBindingLedger,originBindingName]),/requires explicit migration admission/);
 });
+
+const staffTwoStageName="0217_workforce_staff_registration_two_stage.sql";
+const staffTwoStageSql=readFileSync(new URL("../migrations/"+staffTwoStageName,import.meta.url),"utf8");
+const staffTwoStageBefore={...originBindingBefore,[originBindingName]:originBindingSql};
+const staffTwoStageLedger=Object.keys(staffTwoStageBefore);
+test("PAP-2469 exact Staff two-stage registration only after real 0216; deny drift and unrelated SQL",()=>{
+ const sources={...staffTwoStageBefore,[staffTwoStageName]:staffTwoStageSql};
+ const exact=/requires exact PAP-2469 0217 Staff two-stage registration admission/;
+ assert.equal(createHash("sha256").update(staffTwoStageSql).digest("hex"),"48fb9e032362342ab98b840ba13955c0674a3bf80842953482d473c67df7ae60");
+ assert.deepEqual(run(sources,staffTwoStageLedger).pending,[staffTwoStageName]);
+ assert.equal(run(sources,[...staffTwoStageLedger,staffTwoStageName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[staffTwoStageName]:staffTwoStageSql+"\n-- drift"},staffTwoStageLedger),exact);
+ assert.throws(()=>run({...sources,[staffTwoStageName]:"CREATE TABLE unrelated (id TEXT);"},staffTwoStageLedger),exact);
+ assert.throws(()=>run({...sources,[originBindingName]:originBindingSql+"\n-- drift"},staffTwoStageLedger),exact);
+ assert.throws(()=>run({...staffTwoStageBefore,"0217_renamed.sql":staffTwoStageSql},staffTwoStageLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,staffTwoStageLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,staffTwoStageLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0218_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...staffTwoStageLedger,staffTwoStageName]),/requires explicit migration admission/);
+});

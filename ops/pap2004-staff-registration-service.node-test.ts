@@ -32,7 +32,7 @@ function inMemory() {
   const raw = new DatabaseSync(":memory:");
   raw.exec("PRAGMA foreign_keys=ON");
   const migrations = new URL("../migrations/", import.meta.url);
-  for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(migrations).filter((name) => name.endsWith(".sql") && name < "0217_workforce_staff_registration_two_stage.sql").sort()) {
     raw.exec("BEGIN");
     raw.exec(readFileSync(new URL(file, migrations), "utf8"));
     raw.exec("COMMIT");
@@ -133,7 +133,7 @@ void test("PAP-2444 actual service: Manager review is non-provisioning; Founder 
     raw.prepare(`INSERT INTO workforce_staff_registration_requests
       (id,status,display_label,email_normalized,pending_email_key,submitted_at)
       VALUES(?,'PENDING','Legacy',?,?,?)`).run(legacyRequest, "legacy@pino.invalid", "legacy@pino.invalid", at);
-    raw.exec(readFileSync(new URL("../ops/pap2444-staff-registration-review-candidate.sql", import.meta.url), "utf8"));
+    raw.exec(readFileSync(new URL("../migrations/0217_workforce_staff_registration_two_stage.sql", import.meta.url), "utf8"));
     const legacyConsent = raw.prepare("SELECT consent_recorded_at,consent_version FROM workforce_staff_registration_requests WHERE id=?").get(legacyRequest);
     assert.equal(legacyConsent?.consent_recorded_at, null);
     assert.equal(legacyConsent?.consent_version, null);

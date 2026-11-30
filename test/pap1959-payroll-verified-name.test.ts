@@ -12,8 +12,8 @@ async function fixture(label:string, options:{registrationLabel?:string;back?:bo
  await db.batch([
   db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,?,?,?)").bind(staff,label,options.status??"active",now,now),
   db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,?,?,?)").bind(actor,staff,options.actorStatus??"active",now,now),
-  db.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,government_id_last4,submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id) VALUES(?,'APPROVED',?,?,?,?,?,?,?,?)")
-    .bind(registration,options.registrationLabel??label,registration+"@pino.invalid","1234",now,now,reviewerId,staff,actor),
+  db.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,government_id_last4,submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,consent_recorded_at,consent_version) VALUES(?,'APPROVED',?,?,?,?,?,?,?,?,?,'staff-registration-v1')")
+    .bind(registration,options.registrationLabel??label,registration+"@pino.invalid","1234",now,now,reviewerId,staff,actor,now),
  ]);
  for(const side of options.back===false?["front"]:["front","back"]){
   await db.prepare("INSERT INTO workforce_staff_registration_documents(id,registration_request_id,document_kind,side,object_key,mime_type,byte_size,sha256,etag,created_at) VALUES(?,?,'government_id',?,?,'image/png',10,?,'fixture',?)")

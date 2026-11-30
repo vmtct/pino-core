@@ -1,6 +1,6 @@
 -- PAP-2444 / PAP-2004 / PAP-220
 -- Two-stage Manager review and Founder finalization for selected-Center registrations.
--- Unnumbered candidate; do not apply until migration JIT and guarded Staging delivery.
+-- MIG-0217 / PAP-2469; apply only through guarded Staging delivery.
 -- New requests record the affirmative checkbox consent validated by the trusted public intake route.
 -- Existing requests remain NULL because historical consent cannot be inferred.
 ALTER TABLE workforce_staff_registration_requests ADD COLUMN consent_recorded_at TEXT;
@@ -135,8 +135,8 @@ CREATE TRIGGER staff_registration_center_decision_guard
 BEFORE UPDATE OF status ON workforce_staff_registration_requests
 WHEN OLD.selected_center_id IS NOT NULL AND NEW.status<>OLD.status
 BEGIN
-  SELECT CASE
-    WHEN NEW.status='APPROVED' AND (
+  SELECT RAISE(ABORT,'STAFF_REGISTRATION_APPROVAL_REQUIRES_FOUNDER_FINALIZATION')
+    WHERE NEW.status='APPROVED' AND (
       NEW.version<>OLD.version+1 OR NOT EXISTS (
         SELECT 1 FROM workforce_staff_registration_finalizations f
         JOIN workforce_staff_registration_review_receipts rr ON rr.receipt_id=f.review_receipt_id
@@ -148,8 +148,9 @@ BEGIN
           AND rr.decision='APPROVE'
           AND rr.expected_version=OLD.version
       )
-    ) THEN RAISE(ABORT,'STAFF_REGISTRATION_APPROVAL_REQUIRES_FOUNDER_FINALIZATION')
-    WHEN NEW.status='REJECTED' AND (
+    );
+  SELECT RAISE(ABORT,'STAFF_REGISTRATION_REJECTION_REQUIRES_CENTER_REVIEW')
+    WHERE NEW.status='REJECTED' AND (
       NEW.version<>OLD.version+1 OR NOT EXISTS (
         SELECT 1 FROM workforce_staff_registration_review_receipts rr
         WHERE rr.registration_request_id=OLD.id
@@ -158,6 +159,5 @@ BEGIN
           AND rr.expected_version=OLD.version
           AND rr.reviewed_by_user_id=NEW.reviewed_by_user_id
       )
-    ) THEN RAISE(ABORT,'STAFF_REGISTRATION_REJECTION_REQUIRES_CENTER_REVIEW')
-  END;
+    );
 END;
