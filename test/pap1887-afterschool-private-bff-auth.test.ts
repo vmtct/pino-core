@@ -178,7 +178,7 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
       },
     ]);
     const pinoriaPath = "/private/afterschool/pinoria/" + student.id;
-    const pinoriaEnv = { ...authorizedEnv(), AFTERSCHOOL_PINORIA_READ_ENABLED: "true" };
+    const pinoriaEnv = { ...authorizedEnv(), AFTERSCHOOL_PINORIA_READ_ENABLED: "true" as const };
     const pinoriaRead = (path: string, method = "GET", bearer = session.token) =>
       call(f, request(path, method, undefined, bearer), KEY, pinoriaEnv);
     expect((await call(f, request(pinoriaPath, "GET", undefined, session.token))).status).toBe(404);

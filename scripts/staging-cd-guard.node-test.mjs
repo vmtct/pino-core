@@ -1878,3 +1878,22 @@ test("PAP-2456 exact Person VIEW structural migration only after real 0213; deny
  assert.throws(()=>run(sources,personViewLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0215_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...personViewLedger,personViewName]),/requires explicit migration admission/);
 });
+
+const photoEvidenceName="0215_workforce_checkin_photo_evidence.sql";
+const photoEvidenceSql=readFileSync(new URL("../migrations/"+photoEvidenceName,import.meta.url),"utf8");
+const photoEvidenceBefore={...personViewBefore,[personViewName]:personViewSql};
+const photoEvidenceLedger=Object.keys(photoEvidenceBefore);
+test("PAP-1435 exact Staff photo evidence only after real 0214; deny changed SQL and predecessor",()=>{
+ const sources={...photoEvidenceBefore,[photoEvidenceName]:photoEvidenceSql};
+ const exact=/requires exact PAP-1435 0215 Staff photo evidence admission/;
+ assert.equal(createHash("sha256").update(photoEvidenceSql).digest("hex"),"dd7398d318e2878da49504fbe719447c292251c1ae56429e8b7a2b56999c748c");
+ assert.deepEqual(run(sources,photoEvidenceLedger).pending,[photoEvidenceName]);
+ assert.equal(run(sources,[...photoEvidenceLedger,photoEvidenceName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[photoEvidenceName]:photoEvidenceSql+"\n-- drift"},photoEvidenceLedger),exact);
+ assert.throws(()=>run({...sources,[photoEvidenceName]:"CREATE TABLE unrelated (id TEXT);"},photoEvidenceLedger),exact);
+ assert.throws(()=>run({...sources,[personViewName]:personViewSql+"\n-- drift"},photoEvidenceLedger),exact);
+ assert.throws(()=>run({...photoEvidenceBefore,"0215_renamed.sql":photoEvidenceSql},photoEvidenceLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,photoEvidenceLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,photoEvidenceLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0216_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...photoEvidenceLedger,photoEvidenceName]),/requires explicit migration admission/);
+});
