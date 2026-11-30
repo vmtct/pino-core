@@ -122,6 +122,11 @@ export const PERMISSION_REGISTRY = [
   permission("delivery.class_opening.append_self", "delivery", "Append own class opening photo", "Append a private correction round to an existing assigned class opening.", "mutation", "TOS", CENTER_SCOPES, "SELF_STAFF_ONLY"),
   permission("delivery.opening_evidence.view", "delivery", "View opening evidence", "Read verified opening evidence within authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("delivery.opening_evidence.review", "delivery", "Review opening evidence", "Approve or reject latest pending evidence in authorized Center.", "mutation", "BO", CENTER_SCOPES),
+  // PAP-2439 / PAP-761: distinct private Founder catalog and Center-scoped class assignment.
+  permission("delivery.checklist.ho_view", "delivery", "View HO Checklist catalog", "Read Checklist catalog in the dedicated authenticated Founder HO control plane.", "read", "BO", GLOBAL_ONLY),
+  permission("delivery.checklist.ho_manage", "delivery", "Manage HO Checklist catalog", "Create and revise Checklist definitions in the dedicated authenticated Founder HO control plane.", "mutation", "BO", GLOBAL_ONLY),
+  permission("delivery.class_checklist.view", "delivery", "View Running Class checklist", "Read checklist requirements for a Running Class in an explicitly authorized Center.", "read", "BO", CENTER_ONLY),
+  permission("delivery.class_checklist.manage", "delivery", "Manage Running Class checklist", "Revise ordered checklist requirements for a Running Class in an explicitly authorized Center.", "mutation", "BO", CENTER_ONLY),
   permission("staff.schedule.view_self", "staff", "View own schedule", "View the authenticated staff member's current compatibility schedule.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.view_self", "staff", "View own profile", "View the authenticated staff member's operational profile.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("staff.profile.update_self", "staff", "Update own profile", "Update allowed fields on the authenticated staff member's operational profile.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
