@@ -16,15 +16,20 @@ const writes=["INSERT INTO command_receipts VALUES('toppi','pinoria.pls.toppi_pr
 test("legacy remains available; drain and Person modes fence every old source",()=>{
  const {db,mode,transition}=fixture();try{
  assert.equal(mode().mode,"LEGACY");
+ const nativeReceipt="INSERT INTO command_receipts VALUES('person-toppi','pinoria.pls.toppi_person.v1')";
+ assert.throws(()=>db.exec(nativeReceipt),/PLS_PERSON_WRITE_FENCED/);
  for(const write of writes)db.exec(write);
  assert.throws(()=>db.exec("INSERT INTO candidate_person_pls_events VALUES('native')"),/PLS_PERSON_WRITE_FENCED/);
  assert.equal(transition("LEGACY",1,"DRAIN"),1);
+ assert.throws(()=>db.exec(nativeReceipt),/PLS_PERSON_WRITE_FENCED/);
  for(const write of writes)assert.throws(()=>db.exec(write.replace(/'([^']+)'/,"'new-$1'")),/PLS_LEGACY_WRITE_FENCED/);
  assert.throws(()=>db.exec("INSERT INTO candidate_person_pls_events VALUES('native')"),/PLS_PERSON_WRITE_FENCED/);
  db.exec("INSERT INTO command_receipts VALUES('other','unrelated.command')");
  assert.equal(db.prepare("SELECT COUNT(*) n FROM command_receipts").get().n,2);
  assert.equal(transition("DRAIN",1,"PERSON"),0);
  assert.equal(transition("DRAIN",2,"PERSON"),1);
+ db.exec(nativeReceipt);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE command_scope='pinoria.pls.toppi_person.v1'").get().n,1);
  for(const write of writes)assert.throws(()=>db.exec(write.replace(/'([^']+)'/,"'new-$1'")),/PLS_LEGACY_WRITE_FENCED/);
  db.exec("INSERT INTO candidate_person_pls_events VALUES('native')");
  assert.equal(db.prepare("SELECT COUNT(*) n FROM pinoria_wish_pls_debits").get().n,1);

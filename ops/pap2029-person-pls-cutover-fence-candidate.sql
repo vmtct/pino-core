@@ -17,6 +17,9 @@ CREATE TRIGGER candidate_pls_cutover_transition BEFORE UPDATE ON candidate_perso
 CREATE TRIGGER candidate_pls_toppi_fence BEFORE INSERT ON command_receipts
  WHEN NEW.command_scope='pinoria.pls.toppi_practice.v1' AND NOT EXISTS(SELECT 1 FROM candidate_person_pls_cutover_control WHERE id=1 AND mode='LEGACY')
  BEGIN SELECT RAISE(ABORT,'PLS_LEGACY_WRITE_FENCED'); END;
+CREATE TRIGGER candidate_pls_native_toppi_receipt_fence BEFORE INSERT ON command_receipts
+ WHEN NEW.command_scope='pinoria.pls.toppi_person.v1' AND NOT EXISTS(SELECT 1 FROM candidate_person_pls_cutover_control WHERE id=1 AND mode='PERSON')
+ BEGIN SELECT RAISE(ABORT,'PLS_PERSON_WRITE_FENCED'); END;
 CREATE TRIGGER candidate_pls_shop_fence BEFORE INSERT ON pinoria_shop_purchases
  WHEN NOT EXISTS(SELECT 1 FROM candidate_person_pls_cutover_control WHERE id=1 AND mode='LEGACY')
  BEGIN SELECT RAISE(ABORT,'PLS_LEGACY_WRITE_FENCED'); END;

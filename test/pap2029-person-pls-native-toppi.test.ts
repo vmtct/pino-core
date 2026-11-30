@@ -75,5 +75,22 @@ it("native Toppi is atomic, mode fenced and replay safe on migrated D1",async()=
  const orphan=createCanonicalId<"person_pls_event">();
  await db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,NULL,'system','TOPPI_PRACTICE',?,1,NULL,?)").bind(orphan,f.personId,createCanonicalId<"command_receipt">(),at).run();
  expect((await evidence()).results).toContainEqual(expect.objectContaining({event_id:orphan,expected_delta:null,actual_delta:1,resolved:0}));
+ // Separate synthetic boundary subject: no claim that the injected award is a real producer receipt.
+ const edgeStudent=createCanonicalId<"student_profile">(),edge=canonicalStudentFixtureStatements(db,{studentProfileId:edgeStudent,fullName:"Native Toppi boundary QA",birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at});
+ await db.batch(edge.statements);
+ const edgeAward=createCanonicalId<"person_pls_event">();
+ await db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)").bind(edgeAward,edge.personId,center,actor,"STAFF_TRAINING",edgeAward,Number.MAX_SAFE_INTEGER-1,null,at).run();
+ expect(await db.prepare("SELECT typeof(balance) kind,printf('%lld',balance) exact FROM candidate_person_pls_balances WHERE person_id=?").bind(edge.personId).first()).toEqual({kind:"integer",exact:"9007199254740990"});
+ const edgeInput={...input,studentProfileId:edgeStudent,sourceReceiptId:"native-toppi-edge",amount:1};
+ const edgeCredit=await native.ingest(ctx,edgeInput);
+ const raw=await db.prepare("SELECT result_json,json_type(result_json,'$.netBalanceAfter') netType,json_type(result_json,'$.earnedAfter') earnedType,printf('%lld',json_extract(result_json,'$.netBalanceAfter')) exact FROM command_receipts WHERE id=?").bind(edgeCredit.receiptId).first();
+ expect(raw).toMatchObject({netType:"integer",earnedType:"integer",exact:"9007199254740991"});
+ expect(raw?.result_json).toContain('"netBalanceAfter":9007199254740991');
+ expect(edgeCredit).toMatchObject({netBalanceAfter:Number.MAX_SAFE_INTEGER,earnedAfter:1,replayed:false});
+ const beforeOverflow=await counts();
+ await expect(native.ingest(ctx,{...edgeInput,sourceReceiptId:"native-toppi-overflow"})).rejects.toThrow();
+ expect(await counts()).toEqual(beforeOverflow);
+ expect(await db.prepare("SELECT balance FROM candidate_person_pls_balances WHERE person_id=?").bind(edge.personId).first()).toEqual({balance:Number.MAX_SAFE_INTEGER});
+ expect(await native.ingest(ctx,edgeInput)).toEqual({...edgeCredit,replayed:true});
 
 });
