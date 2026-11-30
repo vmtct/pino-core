@@ -17,6 +17,7 @@ import staffReconciliationSql from "../ops/pap2425-staff-training-pls-reconcilia
 import staffPersistenceSql from "../ops/pap2425-staff-mission-persistence-candidate.sql?raw";
 import {composePersonPlsUnifiedReconciliationCandidate} from "../src/modules/wish/application/person-pls-unified-reconciliation-candidate";
 import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-reversal-repository-candidate";
+import {NativeWishBoEventAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-bo-event-admission-candidate";
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
 import {NativeWishDrawAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-draw-admission-candidate";
@@ -506,13 +507,23 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
 
  const reverseRepo=new NativeWishReversalRepositoryCandidate(db,()=>new Date("2026-11-17T01:00:50.000Z"));
  const nativeReverseKey={eventId:nextDraw.eventId,personId,centerId,reason:"QA repository reverse",requestKeyHash:"e".repeat(64)};
- const reversed=await reverseRepo.reverse(context,nativeReverseKey);
+ const nativeBo=new NativeWishBoEventAdmissionCandidate(db,access,reverseRepo);
+ expect(await nativeBo.detail(staffContext,boPrincipal,centerId,nextDraw.eventId)).toMatchObject({personId,sourceType:"TIMEKEEPING_SESSION",sourceId:beneficiarySession,status:"COMMITTED",spent:10});
+ await expect(nativeBo.invalidate(staffContext,boPrincipal,nativeReverseKey)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeBo.detail(staffContext,staffPrincipal,centerId,nextDraw.eventId)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeBo.detail(staffContext,boPrincipal,createCanonicalId<"center">(),nextDraw.eventId)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeBo.detail(context,principal,centerId,createCanonicalId<"person_pls_event">())).rejects.toMatchObject({httpStatus:404});
+ const admitted=await nativeBo.invalidate(context,principal,nativeReverseKey);
+ expect(admitted.readback).toMatchObject({personId,status:"INVALIDATED",reversalReason:nativeReverseKey.reason,refundEventId:admitted.receipt.refundEventId});
+ const reversed=admitted.receipt;
  expect(reversed).toMatchObject({eventId:nextDraw.eventId,refund:10,balanceBefore:60,balanceAfter:70,replayed:false});
  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=?").bind("2026-11-17T01:01:00.000Z",createCanonicalId<"request">(),"2026-11-17T01:01:00.000Z",beneficiarySession).run();
  await expect(dispatchNativePersonWishRuntimeCandidate(env,staffContext,access,staffPrincipal,proof,{...staffRequest,idempotencyKey:"qa-staff-closed-new"},nextClock)).rejects.toThrow("WISH_NATIVE_SCOPE_UNAVAILABLE");
  expect(await nativeRuntime("reveal","GET",{...runtimeScope,sourceType:"TIMEKEEPING_SESSION",sourceId:beneficiarySession,eventId:nextDraw.eventId}).catch((err:unknown)=>err)).toMatchObject({httpStatus:404});
  expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(1);
  expect(await reverseRepo.reverse(context,nativeReverseKey)).toMatchObject({...reversed,replayed:true});
+ expect(await nativeBo.invalidate(context,principal,nativeReverseKey)).toMatchObject({receipt:{...reversed,replayed:true},readback:{status:"INVALIDATED"}});
+ await expect(nativeBo.invalidate(context,principal,{...nativeReverseKey,reason:"Different reason"})).rejects.toMatchObject({httpStatus:409});
  await expect(reverseRepo.reverse(otherContext,nativeReverseKey)).rejects.toThrow("WISH_REPLAY_CONFLICT");
  await expect(reverseRepo.reverse(context,{...nativeReverseKey,reason:"Different reason"})).rejects.toThrow("WISH_REPLAY_CONFLICT");
  await expect(reverseRepo.reverse(context,{...nativeReverseKey,centerId:personId})).rejects.toThrow("WISH_REPLAY_CONFLICT");
