@@ -1,4 +1,4 @@
-import {classifyFreshD1Recovery} from './fresh-d1-recovery-contract.mjs';
+import {classifyFreshD1Recovery,classifyFullGreenfieldRecovery} from './fresh-d1-recovery-contract.mjs';
 // PAP-1017 / PLT-RELEASE. Offline Q1 evidence consistency only.
 // This does not authenticate evidence producers, control any writer, or authorize release.
 export const Q1_CATEGORIES = Object.freeze(['RPC','HTTP','SCHEDULED','QUEUE','DIRECT_D1','DDL','MEDIA','EXTERNAL']);
@@ -120,7 +120,7 @@ function checkWindow(plan, observation, now, greenfield) {
   for(const key of keys){
     const e=o.evidence?.[key],expected=p.evidenceHashes?.[key];
     need(obj(e)&&valid(hash,expected)&&exact(e.hash,expected)&&exact(e.coreSha,p.coreSha)&&exact(e.windowId,p.windowId)&&exact(e.schemaDigest,p.schemaDigest)&&exact(e.identityManifestDigest,p.identityManifestDigest)&&exact(e.candidateDb,b?.['candidate-db'])&&e.status==='PASS'&&exact(e.candidateVersion,p.candidateVersion)&&exact(e.runtimeManifestDigest,p.runtimeManifestDigest)&&preflightStart<=instant(e.completedAt)&&instant(e.completedAt)<=at,'EVIDENCE_UNPROVEN:'+key);
-    if(greenfield)need(e?.mode===greenfieldMode,'EVIDENCE_MODE_DRIFT:'+key);
+    if(greenfield)need(e?.mode===greenfieldMode&&e?.mediaBindingPolicy===p.mediaBindingPolicy,'EVIDENCE_MODE_DRIFT:'+key);
     if(preFreeze.includes(key))need(e?.scope==='ISOLATED_PRE_FREEZE'&&instant(e?.completedAt)<=fence,'EVIDENCE_NOT_PRE_FREEZE:'+key);
     if(['servingReadback','readOnlySmoke','promotionReceipt'].includes(key))need(e?.scope==='FROZEN_POST_PROMOTION'&&instant(e?.completedAt)>=promoted&&instant(e?.completedAt)<=at&&exact(e?.deploymentId,p.candidateDeployment),'POST_PROMOTION_EVIDENCE_DRIFT:'+key);
   }
@@ -129,13 +129,17 @@ function checkWindow(plan, observation, now, greenfield) {
 /** Offline composition. Caller must independently establish marker/receipt authenticity.
  * Never a rollback executor or authority; do not use a legacy marker for fresh D1.
  */
-export function reviewQ1Recovery({plan,observation,run,armed,recoveryPlan,recoveryObservation}={},now){
+export function reviewQ1Recovery(input,now){return reviewRecovery(input,now,false);}
+export function reviewFullGreenfieldQ1Recovery(input,now){return reviewRecovery(input,now,true);}
+function reviewRecovery({plan,observation,run,armed,recoveryPlan,recoveryObservation}={},now,greenfield){
   const out=(status,reason)=>({status,reason,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
   const hold=reason=>out('HOLD',reason);
   if(!obj(plan)||!obj(observation)||!obj(run)||!obj(armed)||!obj(recoveryPlan)||!obj(recoveryObservation))return hold('INCOMPLETE_CONTEXT');
-  if(plan.phase!=='AFTER_PROMOTION_FROZEN'||checkQ1Window(plan,observation,now).status!=='REVIEW_REOPEN_ONLY')return hold('Q1_FROZEN_PROOF_UNPROVEN');
+  const window=greenfield?reviewFullGreenfieldQ1Window(plan,observation,now):checkQ1Window(plan,observation,now);
+  if(plan.phase!=='AFTER_PROMOTION_FROZEN'||window.status!==(greenfield?'REVIEW_FULL_GREENFIELD_REOPEN_ONLY':'REVIEW_REOPEN_ONLY'))return hold('Q1_FROZEN_PROOF_UNPROVEN');
+  if(greenfield&&(armed.mode!==greenfieldMode||armed.mediaBindingPolicy!==plan.mediaBindingPolicy||run.mode!==greenfieldMode||run.mediaBindingPolicy!==plan.mediaBindingPolicy))return hold('RECOVERY_MODE_DRIFT');
   if(!Number.isSafeInteger(run.id)||run.id<1||!Number.isSafeInteger(run.attempt)||run.attempt<1||!valid(hash,run.authorizationHash)||
-    armed.kind!=='FRESH_D1_RECOVERY_ARMED'||armed.policy!=='Q1'||armed.runId!==run.id||armed.runAttempt!==run.attempt||
+    armed.kind!==(greenfield?'FULL_GREENFIELD_RECOVERY_ARMED':'FRESH_D1_RECOVERY_ARMED')||armed.policy!=='Q1'||armed.runId!==run.id||armed.runAttempt!==run.attempt||
     !exact(armed.authorizationHash,run.authorizationHash)||!exact(armed.sourceSha,plan.coreSha)||
     !exact(armed.windowId,plan.windowId)||!exact(armed.runtimeManifestDigest,plan.runtimeManifestDigest)||
     !exact(armed.inventoryHash,plan.inventoryHash)||!exact(armed.oldDb,plan.bindings?.['old-db'])||
@@ -144,11 +148,11 @@ export function reviewQ1Recovery({plan,observation,run,armed,recoveryPlan,recove
     !valid(hash,armed.prePromotionEvidenceHash)||!exact(armed.prePromotionEvidenceHash,run.prePromotionEvidenceHash)||
     !(instant(observation.drainedAt)<=instant(armed.armedAt)&&instant(armed.armedAt)<=instant(plan.promotedAt)))
     return hold('ARMED_MARKER_DRIFT');
-  const markerPrefix='PINO_CORE_PRODUCTION_RELEASE:'+plan.coreSha+':'+run.id+':'+run.attempt+':';
+  const markerPrefix=(greenfield?'PINO_CORE_FULL_GREENFIELD_RELEASE:':'PINO_CORE_PRODUCTION_RELEASE:')+plan.coreSha+':'+run.id+':'+run.attempt+':';
   if(typeof armed.candidateMarker!=='string'||!armed.candidateMarker.startsWith(markerPrefix)||!valid(uuid,armed.candidateMarker.slice(markerPrefix.length)))
     return hold('RUN_MARKER_INVALID');
   const p=recoveryPlan,o=recoveryObservation;
-  if(!exact(p.mode,'FRESH_D1')||!exact(p.sourceSha,plan.coreSha)||!exact(p.oldDb,armed.oldDb)||!exact(p.candidateDb,armed.candidateDb)||
+  if(!exact(p.mode,greenfield?greenfieldMode:'FRESH_D1')||!exact(p.sourceSha,plan.coreSha)||!exact(p.oldDb,armed.oldDb)||!exact(p.candidateDb,armed.candidateDb)||
     !exact(p.oldVersion,armed.oldVersion)||!exact(p.oldDeploymentId,armed.oldDeploymentId)||!exact(p.candidateVersion,armed.candidateVersion)||
     !exact(p.candidateMarker,armed.candidateMarker)||!exact(o.currentMarker,armed.candidateMarker)||
     !exact(o.previousDeploymentId,armed.oldDeploymentId)||!exact(o.candidateDeploymentId,plan.candidateDeployment)||
@@ -158,8 +162,13 @@ export function reviewQ1Recovery({plan,observation,run,armed,recoveryPlan,recove
     !exact(o.writeEvidence?.hash,run.postPromotionFenceEvidenceHash)||
     !exact(o.writeEvidence?.windowId,plan.windowId)||!exact(o.writeEvidence?.runtimeManifestDigest,plan.runtimeManifestDigest)||
     !exact(o.writeEvidence?.observedAt,observation.observedAt))return hold('RECOVERY_COMPOSITION_DRIFT');
-  const r=classifyFreshD1Recovery(p,o);
-  return r.status==='REVIEW_RESTORE_ONLY'?out('REVIEW_RESTORE_ONLY','FROZEN_Q1_AND_OWNED_RECOVERY_CONSISTENT'):hold('RECOVERY_CLASSIFIER_HOLD');
+  if(greenfield){
+    const match=(a,b)=>obj(a)&&obj(b)&&eqSet(Object.keys(a),Object.keys(b))&&Object.keys(a).every(k=>exact(a[k],b[k]));
+    if(!match(p.oldVersionR2,observation.oldVersionR2)||!match(p.candidateVersionR2,observation.candidateVersionR2)||!match(armed.oldVersionR2,p.oldVersionR2)||!match(armed.candidateVersionR2,p.candidateVersionR2)||p.mediaBindingPolicy!==plan.mediaBindingPolicy||o.writeEvidence?.acceptedMediaWrites!==observation.acceptedMediaWrites||o.writeEvidence?.unknownWriters!==observation.unknownWriters)return hold('RECOVERY_R2_COMPOSITION_DRIFT');
+  }
+  const r=greenfield?classifyFullGreenfieldRecovery(p,o):classifyFreshD1Recovery(p,o);
+  const status=greenfield?'REVIEW_FULL_GREENFIELD_RESTORE_ONLY':'REVIEW_RESTORE_ONLY';
+  return r.status===status?out(status,'FROZEN_Q1_AND_OWNED_RECOVERY_CONSISTENT'):hold('RECOVERY_CLASSIFIER_HOLD');
 }
 /** Shape-only fresh request review. No issue creation, authorization, or execution. */
 export function reviewFreshQ1Request(request, expected){
@@ -175,4 +184,22 @@ export function reviewFreshQ1Request(request, expected){
     !exact(expected.oldDb,request.oldDb)||!exact(expected.candidateDb,request.candidateDb))return hold('DATABASE_DRIFT');
   if(!Number.isSafeInteger(request.bootstrapIssue)||request.bootstrapIssue<1||expected.bootstrapIssue!==request.bootstrapIssue)return hold('BOOTSTRAP_REFERENCE_DRIFT');
   return out('REVIEW_REQUEST_ONLY','FRESH_REQUEST_SHAPE_CONSISTENT');
+}
+
+/** Review-only request binds the approved storage policy and exact artifact identities.
+ * Never creates a release issue, execution authority or deployable configuration. */
+export function reviewFullGreenfieldQ1Request(request,expected){
+  const out=(status,reason)=>({status,reason,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
+  const hold=reason=>out('HOLD',reason);
+  const digests=['runtimeManifestDigest','schemaDigest','identityManifestDigest','inventoryHash','readinessEvidenceHash','bindingConfigDigest','bundleDigest','storageEvidenceHash'];
+  const fields=['schemaVersion','mode','policy','confirm','coreSha','mediaBindingPolicy','retainAllR2','noLegacyIdentityTransfer','bindings','unusedMedia','bootstrapIssue',...digests];
+  if(!obj(request)||!obj(expected)||!eqSet(Object.keys(request),fields))return hold('REQUEST_SHAPE_INVALID');
+  const p=request,e=expected;
+  if(p.schemaVersion!==3||p.mode!==greenfieldMode||p.policy!=='Q1'||p.confirm!=='REVIEW_FULL_GREENFIELD_Q1_ONLY'||p.mediaBindingPolicy!=='RETAIN_PUBLIC_MEDIA'||e.mediaBindingPolicy!==p.mediaBindingPolicy||p.retainAllR2!==true||e.retainAllR2!==true||p.noLegacyIdentityTransfer!==true||e.noLegacyIdentityTransfer!==true)return hold('GREENFIELD_POLICY_DRIFT');
+  if(!valid(sha,p.coreSha)||!exact(e.currentMain,p.coreSha))return hold('SOURCE_DRIFT');
+  if(!digests.every(k=>valid(hash,p[k])&&exact(e[k],p[k])))return hold('MANIFEST_DRIFT');
+  const b=p.bindings,actual=e.bindings;
+  if(!obj(b)||!obj(actual)||!eqSet(Object.keys(b),greenfieldResources)||!eqSet(Object.keys(actual),greenfieldResources)||!greenfieldResources.every(k=>exact(actual[k],b[k]))||!valid(uuid,b['old-db'])||!valid(uuid,b['candidate-db'])||b['old-db']===b['candidate-db']||!greenfieldResources.slice(2).every(k=>valid(bucket,b[k]))||!distinct(greenfieldResources.slice(2).map(k=>b[k]))||!valid(bucket,p.unusedMedia)||!exact(e.unusedMedia,p.unusedMedia)||Object.values(b).includes(p.unusedMedia))return hold('STORAGE_BINDING_DRIFT');
+  if(!Number.isSafeInteger(p.bootstrapIssue)||p.bootstrapIssue<1||e.bootstrapIssue!==p.bootstrapIssue)return hold('BOOTSTRAP_REFERENCE_DRIFT');
+  return out('REVIEW_FULL_GREENFIELD_REQUEST_ONLY','EXACT_APPROVED_PROFILE_REVIEW_NO_AUTHORITY');
 }

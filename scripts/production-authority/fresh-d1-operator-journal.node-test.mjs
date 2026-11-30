@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal,reviewFullGreenfieldTerminal,reviewFullGreenfieldFrozenTransition,reviewB1Aggregate,reviewQ1JournalRecovery} from './fresh-d1-operator-journal.mjs';
+import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal,reviewFullGreenfieldTerminal,reviewFullGreenfieldFrozenTransition,reviewB1Aggregate,reviewQ1JournalRecovery,reviewFullGreenfieldJournalRecovery} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
 const c={sourceSha:'a'.repeat(40),manifestHash:h('a'),authorizationHash:h('b'),windowId:u(1),oldDb:u(2),candidateDb:u(3),oldVersion:u(4),oldDeployment:u(5),candidateVersion:u(6),runId:123,runAttempt:1,windowStart:t('10'),windowEnd:t('30')};
@@ -87,7 +87,7 @@ const gfMode='FULL_GREENFIELD',gfKeys=['schema','bindingPerimeter','founderBoots
 const gfBindings={...p.bindings,'candidate-staff-documents':'new-documents-bucket'};
 const gfWriter=w=>w.category==='MEDIA'?{...w,targets:Object.keys(gfBindings).slice(2)}:w;
 const gp={...p,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,bindings:gfBindings,writers:p.writers.map(gfWriter),evidenceHashes:Object.fromEntries(gfKeys.map(k=>[k,h('e')]))};
-const go={...o,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},candidateVersionR2:{MEDIA:gfBindings['legacy-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode}]))};
+const go={...o,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},candidateVersionR2:{MEDIA:gfBindings['legacy-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'}]))};
 function gfJoint(plan,observation,after=false){
  const v=joint(plan,observation,after);v.context={...v.context,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'};let previous=null;
  v.entries=v.entries.map(e=>{const x={...e,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',previousReceiptHash:previous};x.receiptHash=q1JournalReceiptDigest(x);previous=x.receiptHash;return x;});
@@ -106,8 +106,24 @@ test('full greenfield retention and delivery proof cannot be omitted even with u
  for(const patch of [{deletedBucketCount:1},{evidence:{...go.evidence,mediaDelivery:null}}]){const observation={...go,...patch};const v={...gfPreJoint,observation,readback:{...gfPreJoint.readback,currentQ1EvidenceHash:q1FrozenEvidenceDigest(gp,observation)}};assert.equal(reviewFullGreenfieldFrozenTransition(v,now).status,'HOLD');}
 });
 const gfPost={...gp,phase:post.phase,promotedAt:post.promotedAt,candidateDeployment:post.candidateDeployment,evidenceHashes:{...gp.evidenceHashes,...Object.fromEntries(postKeys.map(k=>[k,h('f')]))}};
-const gfPostO={...go,phase:postO.phase,promotedAt:postO.promotedAt,activeVersion:postO.activeVersion,activeDeployment:postO.activeDeployment,activeDb:postO.activeDb,candidateTraffic:100,evidence:{...go.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...postO.evidence[k],mode:gfMode}]))}};
+const gfPostO={...go,phase:postO.phase,promotedAt:postO.promotedAt,activeVersion:postO.activeVersion,activeDeployment:postO.activeDeployment,activeDb:postO.activeDb,candidateTraffic:100,evidence:{...go.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...postO.evidence[k],mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'}]))}};
 const gfPostJoint=gfJoint(gfPost,gfPostO,true);
+test('approved A journal recovery binds same attempt and sealed frozen profile without authority',()=>{
+ const f=gfPostJoint,c=f.context,mode=gfMode,mediaBindingPolicy='RETAIN_PUBLIC_MEDIA';
+ const profile={mode,mediaBindingPolicy},storage={retainAllR2:true,oldVersionR2:gfPostO.oldVersionR2,candidateVersionR2:gfPostO.candidateVersionR2};
+ const run={...profile,id:c.runId,attempt:c.runAttempt,authorizationHash:c.authorizationHash,prePromotionEvidenceHash:f.entries[2].fenceEvidenceHash,postPromotionFenceEvidenceHash:f.entries[4].frozenReadbackHash};
+ const armed={...profile,...storage,kind:'FULL_GREENFIELD_RECOVERY_ARMED',policy:'Q1',runId:run.id,runAttempt:run.attempt,authorizationHash:run.authorizationHash,sourceSha:c.sourceSha,windowId:c.windowId,runtimeManifestDigest:c.manifestHash,inventoryHash:gfPost.inventoryHash,oldDb:c.oldDb,candidateDb:c.candidateDb,oldVersion:c.oldVersion,oldDeploymentId:c.oldDeployment,candidateVersion:c.candidateVersion,prePromotionEvidenceHash:run.prePromotionEvidenceHash,armedAt:f.entries[2].at,candidateMarker:'PINO_CORE_FULL_GREENFIELD_RELEASE:'+c.sourceSha+':'+run.id+':'+run.attempt+':'+u(8)};
+ const recoveryPlan={...profile,...storage,sourceSha:c.sourceSha,oldDb:c.oldDb,candidateDb:c.candidateDb,oldVersion:c.oldVersion,oldDeploymentId:c.oldDeployment,candidateVersion:c.candidateVersion,candidateMarker:armed.candidateMarker,writeFenceEvidenceHash:run.postPromotionFenceEvidenceHash};
+ const recoveryObservation={...profile,...storage,sourceSha:c.sourceSha,oldVersionDb:c.oldDb,candidateVersionDb:c.candidateDb,currentDeploymentId:gfPost.candidateDeployment,currentVersion:c.candidateVersion,candidateDeploymentId:gfPost.candidateDeployment,previousDeploymentId:c.oldDeployment,candidateMarker:armed.candidateMarker,currentMarker:armed.candidateMarker,activeTraffic:100,activeDb:c.candidateDb,promotionAttempted:true,activeVersionR2:storage.candidateVersionR2,deletedBucketCount:0,deletedObjectCount:0,writeEvidence:{...profile,hash:run.postPromotionFenceEvidenceHash,sourceSha:c.sourceSha,candidateDb:c.candidateDb,oldDb:c.oldDb,candidateDeploymentId:gfPost.candidateDeployment,coversAllWriters:true,continuouslyQuiesced:true,fenceStillActive:true,candidateAcceptedWrites:0,oldAcceptedWrites:0,laterWriteAuthorization:false,windowId:c.windowId,runtimeManifestDigest:c.manifestHash,observedAt:gfPostO.observedAt,acceptedMediaWrites:0,unknownWriters:0,acceptedExternalEffects:0,deletedBucketCount:0,deletedObjectCount:0}};
+ const recovery={plan:gfPost,observation:gfPostO,run,armed,recoveryPlan,recoveryObservation};
+ const withDigest=(r,kind='FULL_GREENFIELD_Q1_JOURNALED_RECOVERY_V1')=>({frozen:{...f,readback:{...f.readback,currentRecoveryEvidenceHash:q1FrozenEvidenceDigest(r,{kind,journalHead:f.readback.latestReceiptHash})}},recovery:r});
+ const good=withDigest(recovery),r=reviewFullGreenfieldJournalRecovery(good,now);
+ assert.equal(r.status,'REVIEW_FULL_GREENFIELD_JOURNALED_RECOVERY_ONLY',r.reason);
+ for(const k of ['releaseAuthorized','rollbackAuthorized','reopenAuthorized','downstreamPass','clearRecoveryHold'])assert.equal(r[k],false);
+ assert.equal(reviewQ1JournalRecovery(good,now).status,'HOLD');
+ assert.equal(reviewFullGreenfieldJournalRecovery(withDigest(recovery,'Q1_JOURNALED_RECOVERY_V1'),now).status,'HOLD');
+ for(const x of [{...recovery,run:{...run,attempt:run.attempt+1}},{...recovery,recoveryObservation:{...recoveryObservation,writeEvidence:{...recoveryObservation.writeEvidence,acceptedMediaWrites:1}}},{...recovery,armed:{...armed,mediaBindingPolicy:'ALL_NEW'}}])assert.equal(reviewFullGreenfieldJournalRecovery(withDigest(x),now).status,'HOLD');
+});
 test('full greenfield promotion cannot authorize reopen or legacy recovery',()=>{
  const r=reviewFullGreenfieldFrozenTransition(gfPostJoint,now);assert.equal(r.status,'REVIEW_FULL_GREENFIELD_REOPEN_ONLY');assert.equal(r.reopenAuthorized,false);assert.equal(r.rollbackAuthorized,false);
  assert.equal(reviewQ1JournalRecovery({frozen:gfPostJoint,recovery:{}},now).status,'HOLD');

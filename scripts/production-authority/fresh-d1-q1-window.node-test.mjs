@@ -1,7 +1,7 @@
 import {verifyCoreProductionReleaseRequest,CORE_PRODUCTION_RELEASE_TITLE} from './release-request.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkQ1Window,reviewQ1Recovery,reviewFreshQ1Request,reviewFullGreenfieldQ1Window} from './fresh-d1-q1-window.mjs';
+import {checkQ1Window,reviewQ1Recovery,reviewFreshQ1Request,reviewFullGreenfieldQ1Window,reviewFullGreenfieldQ1Recovery,reviewFullGreenfieldQ1Request} from './fresh-d1-q1-window.mjs';
 const u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const h=c=>c.repeat(64);
 const s=c=>c.repeat(40);
@@ -159,7 +159,7 @@ const gp={...p,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIden
 const go={...o,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),
  oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},
  candidateVersionR2:{MEDIA:gfBindings['legacy-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},
- evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode}]))};
+ evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'}]))};
 function gfHold(plan,obs,reason){const r=reviewFullGreenfieldQ1Window(plan,obs,now);assert.equal(r.status,'HOLD');assert.ok(r.reasons.includes(reason),r.reasons.join(','));assert.equal(r.releaseAuthorized,false);assert.equal(r.rollbackAuthorized,false);assert.equal(r.reopenAuthorized,false);}
 test('full greenfield has a distinct nonauthorizing review; legacy consumer rejects it',()=>{
  const r=reviewFullGreenfieldQ1Window(gp,go,now);assert.deepEqual(r,{status:'REVIEW_FULL_GREENFIELD_PROMOTION_ONLY',reasons:[],releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
@@ -198,7 +198,7 @@ for(const [name,patch,reason] of [
 const gfPost={...gp,phase:post.phase,promotedAt:post.promotedAt,candidateDeployment:post.candidateDeployment,
  evidenceHashes:{...gp.evidenceHashes,...Object.fromEntries(postKeys.map(k=>[k,h('f')]))}};
 const gfPostO={...go,phase:postO.phase,promotedAt:postO.promotedAt,activeVersion:postO.activeVersion,activeDeployment:postO.activeDeployment,activeDb:postO.activeDb,candidateTraffic:100,
- evidence:{...go.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...postO.evidence[k],mode:gfMode}]))}};
+ evidence:{...go.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...postO.evidence[k],mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'}]))}};
 test('greenfield frozen post-promotion is review only; legacy recovery remains closed',()=>{
  assert.deepEqual(reviewFullGreenfieldQ1Window(gfPost,gfPostO,now),{status:'REVIEW_FULL_GREENFIELD_REOPEN_ONLY',reasons:[],releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
  assert.equal(reviewQ1Recovery({...context,plan:gfPost,observation:gfPostO},now).status,'HOLD');
@@ -206,3 +206,31 @@ test('greenfield frozen post-promotion is review only; legacy recovery remains c
 test('greenfield post-promotion requires exact same-deployment read-only smoke',()=>{
  gfHold(gfPost,{...gfPostO,evidence:{...gfPostO.evidence,readOnlySmoke:{...gfPostO.evidence.readOnlySmoke,deploymentId:u(9)}}},'POST_PROMOTION_EVIDENCE_DRIFT:readOnlySmoke');
 });
+
+const gPolicy={mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'};
+const gStorage={retainAllR2:true,oldVersionR2:gfPostO.oldVersionR2,candidateVersionR2:gfPostO.candidateVersionR2};
+const gMarker=arm.candidateMarker.replace('PINO_CORE_PRODUCTION_RELEASE:','PINO_CORE_FULL_GREENFIELD_RELEASE:');
+const gRecovery={plan:gfPost,observation:gfPostO,run:{...rr,...gPolicy},armed:{...arm,...gPolicy,...gStorage,kind:'FULL_GREENFIELD_RECOVERY_ARMED',candidateMarker:gMarker},recoveryPlan:{...rp,...gPolicy,...gStorage,candidateMarker:gMarker},recoveryObservation:{...ro,...gPolicy,...gStorage,candidateMarker:gMarker,currentMarker:gMarker,activeVersionR2:gStorage.candidateVersionR2,deletedBucketCount:0,deletedObjectCount:0,writeEvidence:{...ro.writeEvidence,...gPolicy,acceptedMediaWrites:0,unknownWriters:0,acceptedExternalEffects:0,deletedBucketCount:0,deletedObjectCount:0}}};
+test('approved A recovery composition reviews exact frozen attempt and grants no authority',()=>{
+ const r=reviewFullGreenfieldQ1Recovery(gRecovery,now);assert.equal(r.status,'REVIEW_FULL_GREENFIELD_RESTORE_ONLY',r.reason);for(const k of ['releaseAuthorized','rollbackAuthorized','reopenAuthorized'])assert.equal(r[k],false);
+ assert.equal(reviewQ1Recovery(gRecovery,now).status,'HOLD');assert.equal(reviewFullGreenfieldQ1Recovery(context,now).status,'HOLD');
+});
+for(const [name,patch] of [
+ ['legacy armed kind',{armed:{...gRecovery.armed,kind:arm.kind}}],
+ ['legacy marker',{armed:{...gRecovery.armed,candidateMarker:arm.candidateMarker}}],
+ ['old media design',{armed:{...gRecovery.armed,candidateVersionR2:{...gStorage.candidateVersionR2,MEDIA:'new-general-bucket'}}}],
+ ['different run profile',{run:{...gRecovery.run,mediaBindingPolicy:'ALL_NEW'}}],
+ ['active R2 mismatch',{recoveryObservation:{...gRecovery.recoveryObservation,activeVersionR2:gStorage.oldVersionR2}}],
+ ['media writes',{recoveryObservation:{...gRecovery.recoveryObservation,writeEvidence:{...gRecovery.recoveryObservation.writeEvidence,acceptedMediaWrites:1}}}],
+ ['unknown external effects',{recoveryObservation:{...gRecovery.recoveryObservation,writeEvidence:{...gRecovery.recoveryObservation.writeEvidence,acceptedExternalEffects:undefined}}}],
+ ['deleted object',{recoveryObservation:{...gRecovery.recoveryObservation,deletedObjectCount:1}}],
+ ['stale profile proof',{observation:{...gfPostO,evidence:{...gfPostO.evidence,staffRegistration:{...gfPostO.evidence.staffRegistration,mediaBindingPolicy:'ALL_NEW'}}}}],
+ ['reopened fence',{observation:{...gfPostO,fenceStillActive:false}}]
+])test('A recovery holds: '+name,()=>{const r=reviewFullGreenfieldQ1Recovery({...gRecovery,...patch},now);assert.equal(r.status,'HOLD');assert.equal(r.rollbackAuthorized,false);});
+const {oldDb,candidateDb,...baseRequest}=draftRequest;
+const gRequest={...baseRequest,schemaVersion:3,mode:gfMode,confirm:'REVIEW_FULL_GREENFIELD_Q1_ONLY',mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',retainAllR2:true,noLegacyIdentityTransfer:true,bindings:gfBindings,unusedMedia:'unused-new-media',bindingConfigDigest:h('a'),bundleDigest:h('b'),storageEvidenceHash:h('c')};
+const gExpected={...gRequest,currentMain:p.coreSha};
+test('approved A request review is not a legacy release request or authority',()=>{
+ const r=reviewFullGreenfieldQ1Request(gRequest,gExpected);assert.equal(r.status,'REVIEW_FULL_GREENFIELD_REQUEST_ONLY',r.reason);assert.equal(r.releaseAuthorized,false);assert.equal(reviewFreshQ1Request(gRequest,gExpected).status,'HOLD');
+});
+for(const patch of [{mediaBindingPolicy:'ALL_NEW'},{retainAllR2:false},{confirm:'RELEASE_PRODUCTION'},{bindingConfigDigest:h('d')},{bundleDigest:h('d')},{unusedMedia:gfBindings['legacy-media']},{bindings:{...gfBindings,'candidate-staff-documents':gfBindings['staff-documents']}},{bootstrapIssue:124},{extra:true}])test('A request holds on '+JSON.stringify(patch),()=>assert.equal(reviewFullGreenfieldQ1Request({...gRequest,...patch},gExpected).status,'HOLD'));

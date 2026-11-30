@@ -1,5 +1,5 @@
 import {verifyFreshSchema} from './fresh-d1-preflight.mjs';
-import {checkQ1Window,reviewQ1Recovery,reviewFullGreenfieldQ1Window} from './fresh-d1-q1-window.mjs';
+import {checkQ1Window,reviewQ1Recovery,reviewFullGreenfieldQ1Window,reviewFullGreenfieldQ1Recovery} from './fresh-d1-q1-window.mjs';
 // PAP-1017 / PLT-RELEASE. Offline journal consistency review only.
 // Inputs must be independently authenticated elsewhere. Never executes a transition.
 import {createHash} from 'node:crypto';
@@ -259,11 +259,14 @@ export function reviewB1Aggregate({expected,observed}={},now){
 }
 /** Recovery review must refer to the same journaled attempt and full frozen evidence.
  * A matching classifier result is not rollback authority. */
-export function reviewQ1JournalRecovery({frozen,recovery}={},now){
+export function reviewQ1JournalRecovery(input,now){return reviewJournalRecovery(input,now,false);}
+export function reviewFullGreenfieldJournalRecovery(input,now){return reviewJournalRecovery(input,now,true);}
+function reviewJournalRecovery({frozen,recovery}={},now,greenfield){
  const out=(status,reason)=>({status,reason,releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false,downstreamPass:false,clearRecoveryHold:false});
  const hold=reason=>out('HOLD',reason);
  if(!obj(frozen)||!obj(recovery))return hold('RECOVERY_INPUT_MISSING');
- if(reviewQ1FrozenTransition(frozen,now).status!=='REVIEW_REOPEN_ONLY')return hold('RECOVERY_JOURNAL_NOT_FROZEN');
+  const f=greenfield?reviewFullGreenfieldFrozenTransition(frozen,now):reviewQ1FrozenTransition(frozen,now);
+  if(f.status!==(greenfield?'REVIEW_FULL_GREENFIELD_REOPEN_ONLY':'REVIEW_REOPEN_ONLY'))return hold('RECOVERY_JOURNAL_NOT_FROZEN');
  const {context:c,entries,readback:r}=frozen;
  const run=recovery.run,arm=recovery.armed;
  if(!obj(run)||!obj(arm)||run.id!==c.runId||run.attempt!==c.runAttempt||run.authorizationHash!==c.authorizationHash||
@@ -271,8 +274,9 @@ export function reviewQ1JournalRecovery({frozen,recovery}={},now){
     run.postPromotionFenceEvidenceHash!==entries[4].frozenReadbackHash)return hold('RECOVERY_ATTEMPT_DRIFT');
  if(q1FrozenEvidenceDigest(recovery.plan,recovery.observation)!==r.currentQ1EvidenceHash)
     return hold('RECOVERY_FROZEN_EVIDENCE_DRIFT');
- const digest=q1FrozenEvidenceDigest(recovery,{kind:'Q1_JOURNALED_RECOVERY_V1',journalHead:r.latestReceiptHash});
+ const digest=q1FrozenEvidenceDigest(recovery,{kind:greenfield?'FULL_GREENFIELD_Q1_JOURNALED_RECOVERY_V1':'Q1_JOURNALED_RECOVERY_V1',journalHead:r.latestReceiptHash});
  if(!valid(hash,digest)||digest!==r.currentRecoveryEvidenceHash)return hold('RECOVERY_READBACK_DIGEST_DRIFT');
- if(reviewQ1Recovery(recovery,now).status!=='REVIEW_RESTORE_ONLY')return hold('RECOVERY_CLASSIFIER_HOLD');
- return out('REVIEW_JOURNALED_RECOVERY_ONLY','SAME_ATTEMPT_FROZEN_RECOVERY_CONSISTENT_NO_AUTHORITY');
+  const verdict=greenfield?reviewFullGreenfieldQ1Recovery(recovery,now):reviewQ1Recovery(recovery,now);
+  if(verdict.status!==(greenfield?'REVIEW_FULL_GREENFIELD_RESTORE_ONLY':'REVIEW_RESTORE_ONLY'))return hold('RECOVERY_CLASSIFIER_HOLD');
+  return out(greenfield?'REVIEW_FULL_GREENFIELD_JOURNALED_RECOVERY_ONLY':'REVIEW_JOURNALED_RECOVERY_ONLY','SAME_ATTEMPT_FROZEN_RECOVERY_CONSISTENT_NO_AUTHORITY');
 }
