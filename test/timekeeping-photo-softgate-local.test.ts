@@ -13,6 +13,7 @@ import {StaffMemberService} from "../src/modules/workforce/application/staff-mem
 import {WorkforceTimekeepingService} from "../src/modules/workforce/application/timekeeping-service";
 import {WorkforcePhotoSoftGateService} from "../src/modules/workforce/application/timekeeping-photo-softgate-service";
 import {BoTimekeepingPhotoReader} from "../src/modules/workforce/application/bo-timekeeping-photo-reader";
+import {dispatchBoTimekeepingPhotoCandidate} from "../src/transport/bo/workforce-timekeeping-photo-candidate";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
 import {executeWorkforceAsPrincipal} from "../src/transport/workforce/workforce-transport";
@@ -103,6 +104,18 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  photoAllowed=false;await expect(boReader.media(ctx,founder,boScope)).rejects.toThrow("Dedicated photo authority denied");photoAllowed=true;
  expect((await photoReads()).results).toHaveLength(1);
  expect(await service.uploadSelf(ctx,staff,upload)).toEqual(bound);
+
+ const path="workforce/timekeeping/"+sessionId+"/photo/"+staff.staffMemberId;
+ const request={method:"GET",path:path+"/status",resource:{centerId}};
+ expect(await dispatchBoTimekeepingPhotoCandidate(ctx,founder,request,boReader)).toEqual({status:200,body:{data:{sessionId,photoEvidenceStatus:"BOUND",missingReason:null}}});
+ const encoded=await dispatchBoTimekeepingPhotoCandidate(ctx,founder,{...request,path:path+"/media"},boReader);
+ expect(encoded).toEqual({status:200,body:{data:{sessionId,mimeType:"image/jpeg",byteSize:256,bytesBase64:btoa(String.fromCharCode(...bytes))}}});
+ await expect(dispatchBoTimekeepingPhotoCandidate(ctx,founder,{...request,method:"POST"},boReader)).rejects.toMatchObject({httpStatus:405});
+ await expect(dispatchBoTimekeepingPhotoCandidate(ctx,founder,{...request,body:{objectKey:"arbitrary"}},boReader)).rejects.toMatchObject({httpStatus:400});
+ expect(await dispatchBoTimekeepingPhotoCandidate(ctx,founder,{...request,path:path+"/media?key=x"},boReader)).toBeNull();
+ await expect(dispatchBoTimekeepingPhotoCandidate(ctx,staff,request,boReader)).rejects.toMatchObject({httpStatus:403});
+ expect((await photoReads()).results).toHaveLength(2);
+
  const altered=bytes.slice();altered[100]=7;
  await expect(service.uploadSelf(ctx,staff,{...upload,bytes:altered.buffer})).rejects.toMatchObject({httpStatus:409});
  await expect(service.uploadSelf(ctx,staff,{...upload,clientUploadKey:"photo-proof-key-0002"})).rejects.toMatchObject({httpStatus:409});
@@ -155,7 +168,7 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  expect(await purge.purgeDue(ctx)).toEqual({deleted:0,retry:0});expect(await bucket.head(row.object_key)).not.toBeNull();
  now=new Date("2026-10-16T00:00:00.000Z");
  await expect(boReader.media(ctx,founder,boScope)).rejects.toMatchObject({httpStatus:403});
- expect((await photoReads()).results).toHaveLength(1);
+ expect((await photoReads()).results).toHaveLength(2);
  const failingPurge=new WorkforcePhotoRetentionService(db,{delete:()=>Promise.reject(new Error("synthetic delete outage"))} as unknown as R2Bucket,()=>now);
  expect(await failingPurge.purgeDue(ctx)).toEqual({deleted:0,retry:1});
  expect(await db.prepare("SELECT status,delete_after FROM workforce_checkin_photo_evidence WHERE id=?").bind(bound.photoId).first()).toEqual({status:"DELETE_PENDING",delete_after:now.toISOString()});
