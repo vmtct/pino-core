@@ -84,6 +84,190 @@
         "subject-person-id": "mytime-member",
         "guest-id": "mytime-guest"
       }
+    },
+    {
+      "key": "view-serving",
+      "owner": "PAP-2455",
+      "writer": "view-provider-ledger-readback",
+      "state": "MIGRATION_SERVING",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "view-ho-ingress",
+      "owner": "PAP-1017",
+      "writer": "view-ho-ingress-readback",
+      "state": "ADMITTED",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "view-founder",
+      "owner": "PAP-1523",
+      "writer": "view-founder-authority-readback",
+      "state": "AUTHORIZED",
+      "dependencies": [],
+      "links": {}
+    },
+    {
+      "key": "view-step-up",
+      "owner": "PAP-1523",
+      "writer": "view-founder-stepup-readback",
+      "state": "FRESH",
+      "dependencies": [
+        "view-founder",
+        "view-serving",
+        "view-ho-ingress"
+      ],
+      "links": {
+        "founder-id": "view-founder"
+      }
+    },
+    {
+      "key": "view-staff-person",
+      "owner": "PAP-2211",
+      "writer": "view-staff-person-readback",
+      "state": "LINKED",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "view-staff-tos",
+      "owner": "PAP-2454",
+      "writer": "view-tos-self-profile-eligibility-readback",
+      "state": "ELIGIBLE",
+      "dependencies": [
+        "center",
+        "view-staff-person"
+      ],
+      "links": {
+        "center-id": "center",
+        "person-id": "view-staff-person"
+      }
+    },
+    {
+      "key": "view-manager-person",
+      "owner": "PAP-2211",
+      "writer": "view-manager-person-readback",
+      "state": "LINKED",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "view-manager-bo",
+      "owner": "PAP-2454",
+      "writer": "view-bo-center-directory-eligibility-readback",
+      "state": "ELIGIBLE",
+      "dependencies": [
+        "center",
+        "view-manager-person"
+      ],
+      "links": {
+        "center-id": "center",
+        "person-id": "view-manager-person"
+      }
+    },
+    {
+      "key": "view-student-profile",
+      "owner": "PAP-2211",
+      "writer": "view-student-profile-person-readback",
+      "state": "LINKED",
+      "dependencies": [
+        "center",
+        "house-student"
+      ],
+      "links": {
+        "center-id": "center",
+        "person-id": "house-student"
+      }
+    },
+    {
+      "key": "view-piner-student",
+      "owner": "PAP-2437",
+      "writer": "view-student-program-eligibility-readback",
+      "state": "ELIGIBLE",
+      "dependencies": [
+        "center",
+        "house-student",
+        "view-student-profile"
+      ],
+      "links": {
+        "center-id": "center",
+        "person-id": "house-student",
+        "student-id": "view-student-profile"
+      }
+    },
+    {
+      "key": "view-guardian-person",
+      "owner": "PAP-2211",
+      "writer": "view-guardian-person-readback",
+      "state": "LINKED",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "view-piner-guardian",
+      "owner": "PAP-2437",
+      "writer": "view-guardian-student-program-eligibility-readback",
+      "state": "ELIGIBLE",
+      "dependencies": [
+        "center",
+        "view-guardian-person",
+        "view-student-profile"
+      ],
+      "links": {
+        "center-id": "center",
+        "guardian-person-id": "view-guardian-person",
+        "student-id": "view-student-profile"
+      }
+    },
+    {
+      "key": "view-wrong-scope",
+      "owner": "PAP-2437",
+      "writer": "view-wrong-scope-fixture-readback",
+      "state": "WRONG_SCOPE",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "requested-center-id": "center"
+      }
+    },
+    {
+      "key": "view-ineligible",
+      "owner": "PAP-2437",
+      "writer": "view-ineligible-fixture-readback",
+      "state": "INELIGIBLE",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "center-id": "center"
+      }
+    },
+    {
+      "key": "view-revoked",
+      "owner": "PAP-2437",
+      "writer": "view-revoked-fixture-readback",
+      "state": "REVOKED",
+      "dependencies": [
+        "center"
+      ],
+      "links": {
+        "center-id": "center"
+      }
     }
   ],
   "scenarios": {
@@ -98,6 +282,35 @@
       "house-post",
       "house-member-access",
       "mytime-post"
+    ],
+    "person-view-identity-fixtures": [
+      "view-staff-tos",
+      "view-manager-bo",
+      "view-piner-student",
+      "view-piner-guardian"
+    ],
+    "person-view-negative-fixtures": [
+      "view-wrong-scope",
+      "view-ineligible",
+      "view-revoked"
+    ],
+    "person-view-tos": [
+      "view-step-up",
+      "view-staff-tos"
+    ],
+    "person-view-bo": [
+      "view-step-up",
+      "view-manager-bo"
+    ],
+    "person-view-piner-student": [
+      "view-step-up",
+      "view-piner-student",
+      "house-post"
+    ],
+    "person-view-piner-guardian": [
+      "view-step-up",
+      "view-piner-guardian",
+      "house-post"
     ]
   }
 }
