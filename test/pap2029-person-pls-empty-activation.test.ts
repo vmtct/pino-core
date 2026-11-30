@@ -1,0 +1,32 @@
+/// <reference types="vite/client" />
+import {env} from "cloudflare:test";
+import {expect,it} from "vitest";
+import ledgerSql from "../ops/pap2029-person-pls-contract-candidate.sql?raw";
+import fenceSql from "../ops/pap2029-person-pls-cutover-fence-candidate.sql?raw";
+import admissionSql from "../ops/pap2029-person-pls-empty-activation-candidate.sql?raw";
+import {NativeToppiPlsCandidate} from "../src/modules/wish/application/person-pls-native-toppi-candidate";
+import {createRequestContext} from "../src/app/request-context";
+import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
+it("empty activation is atomically fenced; retired commerce cannot debit Person",async()=>{
+ const db=env.DB,at="2026-11-30T05:00:00.000Z",ctx=createRequestContext("development");
+ const student=createCanonicalId<"student_profile">(),f=canonicalStudentFixtureStatements(db,{studentProfileId:student,fullName:"Empty activation QA",birthYear:2018,birthPrecision:"YEAR_ONLY",createdAt:at});
+ await db.batch(f.statements);
+ for(const sql of [ledgerSql,fenceSql,admissionSql])await db.batch(sql.trim().split(/;\s*\n(?=CREATE |INSERT INTO )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+ const mode=()=>db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control WHERE id=1").first();
+ await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='DRAIN',epoch=2 WHERE id=1").run();
+ const activate=()=>db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='PERSON',epoch=3 WHERE id=1 AND mode='DRAIN' AND epoch=2");
+ const orphan=createCanonicalId<"command_receipt">();
+ await expect(db.batch([db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,'pinoria.pls.toppi_person.v1',?,?,?,'{}',?)").bind(orphan,"a".repeat(64),"b".repeat(64),student,at),activate()])).rejects.toThrow("PLS_EMPTY_ACTIVATION_REQUIRED");
+ expect(await mode()).toEqual({mode:"DRAIN",epoch:2});
+ expect(await db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE id=?").bind(orphan).first()).toEqual({n:0});
+ expect((await activate().run()).meta.changes).toBe(1);
+ expect(await mode()).toEqual({mode:"PERSON",epoch:3});
+ const native=new NativeToppiPlsCandidate(db,()=>new Date(at));
+ const credit=await native.ingest(ctx,{studentProfileId:student,sourceReceiptId:"empty-activation-qa",sourceLearnerRef:"qa",rewardCode:"PLS",amount:55,earnedAt:at});
+ expect(credit.netBalanceAfter).toBe(55);
+ const debit=createCanonicalId<"person_pls_event">();
+ await expect(db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,NULL,?,'QUICK_CHOICE',?,-10,NULL,?)").bind(debit,f.personId,createCanonicalId<"access_user">(),debit,at).run()).rejects.toThrow("PLS_QUICK_CHOICE_RETIRED");
+ expect(await db.prepare("SELECT balance FROM candidate_person_pls_balances WHERE person_id=?").bind(f.personId).first()).toMatchObject({balance:55});
+ expect(await db.prepare("SELECT COUNT(*) n FROM pinoria_shop_purchases").first()).toEqual({n:0});
+});
