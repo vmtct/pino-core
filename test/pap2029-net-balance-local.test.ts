@@ -18,6 +18,7 @@ import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/applica
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
 import {NativeWishDrawAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-draw-admission-candidate";
+import {NativeWishRevealCandidate} from "../src/modules/wish/application/person-wish-native-reveal-candidate";
 import {NativeWishQuoteCandidate} from "../src/modules/wish/application/person-wish-native-quote-candidate";
 import {NativeWishEligibilityCandidate} from "../src/modules/wish/application/person-wish-native-eligibility-candidate";
 import {AuditRepository} from "../src/platform/audit/audit-repository";
@@ -387,6 +388,16 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(entropyCalls).toBe(0);
  const actualNative=await nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey);
  expect(actualNative).toMatchObject({balanceBefore:80,balanceAfter:70,count:1,replayed:false});
+ const nativeReveal=new NativeWishRevealCandidate(db,access,new R2MediaStorage(env.MEDIA));
+ const revealNativeKey={...nativeKey,eventId:actualNative.eventId};
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,revealNativeKey)).toMatchObject({eventId:actualNative.eventId,personId,centerId,policyRevisionId:policy.revisionId,mediaUrl:null});
+ await expect(nativeReveal.reveal(staffContext,staffPrincipal,null,revealNativeKey)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeReveal.reveal(staffContext,staffPrincipal,proof,{...revealNativeKey,centerId:createCanonicalId<"center">()})).rejects.toMatchObject({httpStatus:403});
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,{...revealNativeKey,personId:createCanonicalId<"person">()})).toBeNull();
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,{...revealNativeKey,sourceId:createCanonicalId<"student_visit">()})).toBeNull();
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,{...revealNativeKey,eventId:nativeId})).toBeNull();
+ expect(await nativeReveal.reveal({...staffContext,environment:"staging"},staffPrincipal,proof,revealNativeKey)).toBeNull();
+
  const calls=entropyCalls;
  expect(await nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey)).toMatchObject({...actualNative,replayed:true});
  expect(entropyCalls).toBe(calls);
@@ -399,6 +410,15 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const grantRepo=new NativeWishDrawRepositoryCandidate(db,clock,()=>({next:()=>0}));
  const grantDraw=await grantRepo.draw(context,grantKey,()=>nativeLoader.load(grantKey));
  expect(grantDraw).toMatchObject({balanceBefore:70,balanceAfter:60,count:1,replayed:false});
+ const grantRevealKey={...nativeKey,eventId:grantDraw.eventId};
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,grantRevealKey)).toMatchObject({highestRarity:5,mediaUrl:null});
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,revealNativeKey)).toMatchObject({highestRarity:3,mediaUrl:null});
+ await env.MEDIA.put(mediaKey,new Uint8Array([1,2,3]),{httpMetadata:{contentType:"video/webm"}});
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,revealNativeKey)).toMatchObject({highestRarity:3,mediaUrl});
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,grantRevealKey)).toMatchObject({highestRarity:5,mediaUrl:null});
+ await env.MEDIA.delete(mediaKey);
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,revealNativeKey)).toMatchObject({highestRarity:3,mediaUrl:null});
+
  const won=await db.prepare("SELECT o.item_id,g.revision,g.id FROM candidate_person_wish_native_outcomes o JOIN pinoria_self_item_ownership_events g ON g.id=o.grant_event_id WHERE o.event_id=? AND o.duplicate=0").bind(grantDraw.eventId).first<{item_id:string;revision:number;id:string}>();
  if(!won)throw Error("Expected new grant");
  const refundId=createCanonicalId<"person_pls_event">(),revokedId=createCanonicalId<"pinoria_self_item_event">(),reverseAt="2026-11-17T01:00:30.000Z",reason="Native reversal QA";
@@ -422,6 +442,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
   expect(await db.prepare("SELECT status,revision FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(reverseScope.selfId,won.item_id).first()).toMatchObject({status:"ACTIVE",revision:won.revision});
  }
  await writer.commit([reverseHeader(),...revoke(),reverseRefund(),reverseSelf(),reversePity(),auditReverse(),reverseCommit()]);
+ expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,grantRevealKey)).toBeNull();
  expect(await personBalance()).toMatchObject({balance:70});
  expect(await db.prepare("SELECT status,revision FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(reverseScope.selfId,won.item_id).first()).toMatchObject({status:"REVOKED",revision:won.revision+1});
  expect(await db.prepare("SELECT status FROM pinoria_self_item_ownership WHERE self_id=? AND item_id=?").bind(reverseScope.selfId,nativeItem).first()).toMatchObject({status:"ACTIVE"});
