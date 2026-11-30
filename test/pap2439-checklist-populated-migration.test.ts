@@ -11,14 +11,14 @@ import opening from "./fixtures/pap2439-checklist-opening-schema.sql?raw";
 import correction from "./fixtures/pap2439-checklist-correction-schema.sql?raw";
 
 it("upgrades populated canonical migrated D1, preserves legacy CLASS/RECEPTION history and enforces new CHECK-only evidence",async()=>{
- const db=env.DB,day="2026-11-30",nextDay="2026-12-01",at=day+"T00:40:00.000Z",later=day+"T00:41:00.000Z",nextAt=nextDay+"T00:40:00.000Z";
- const center=createCanonicalId<"center">(),other=createCanonicalId<"center">(),path=createCanonicalId<"path_program">(),space=createCanonicalId<"learning_space">(),klass=createCanonicalId<"running_class">(),staff=createCanonicalId<"staff_member">(),reviewer=createCanonicalId<"staff_member">(),user=createCanonicalId<"access_user">(),template=createCanonicalId(),old=createCanonicalId(),ready=createCanonicalId();
+ const db=env.DB,day="2026-11-30",nextDay="2026-12-01",at=day+"T00:40:00.000Z",later=day+"T00:41:00.000Z",legacySubmittedAt=day+"T00:40:30.000Z",nextAt=nextDay+"T00:40:00.000Z";
+ const center=createCanonicalId<"center">(),other=createCanonicalId<"center">(),path=createCanonicalId<"path_program">(),space=createCanonicalId<"learning_space">(),klass=createCanonicalId<"running_class">(),staff=createCanonicalId<"staff_member">(),reviewer=createCanonicalId<"staff_member">(),legacySubmitter=createCanonicalId<"staff_member">(),user=createCanonicalId<"access_user">(),template=createCanonicalId(),old=createCanonicalId(),ready=createCanonicalId();
  await db.batch([
   ...[center,other].map(id=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(id,id,"QA Migration Center",at,at)),
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)").bind(path,path,"QA Migration Path",at,at),
   db.prepare("INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,5,'ACTIVE',1,?,?)").bind(space,center,space,"QA Migration Space",at,at),
   db.prepare("INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,1,'07:00','11:00','FIXED_COHORT',240,5,'ACTIVE',1,?,?)").bind(klass,center,path,space,"QA Migration Class",at,at),
-  ...[staff,reviewer].map(id=>db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(id,"QA Migration Staff",at,at)),
+  ...[staff,reviewer,legacySubmitter].map(id=>db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(id,"QA Migration Staff",at,at)),
   db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(user,at,at),
   db.prepare("INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'QA Migration Shift','07:00','12:00','ACTIVE',?,?)").bind(template,center,"QA-"+template.slice(-8),at,at)
  ]);
@@ -28,7 +28,7 @@ it("upgrades populated canonical migrated D1, preserves legacy CLASS/RECEPTION h
  const review=(receipt:string,subject:"CLASS"|"RECEPTION",roundId:string,time:string)=>{const event=createCanonicalId();return db.prepare("INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,reception_receipt_id,center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,verdict,reason) VALUES(?,?,?,?,?,?,2,?,'REVIEW',?,?,?,'APPROVED','')").bind(event,subject,receipt,subject==="CLASS"?receipt:null,subject==="RECEPTION"?receipt:null,center,event,roundId,reviewer,time);};
  await db.batch([
   parent(old,day,at),
-  db.prepare("INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256) VALUES(?,'CLASS',?,?,?,1,?,'SUBMISSION',?,?,?,?,?,?,?,?,?,?,?,?)").bind(round,old,old,center,round,round,staff,at,...oldPhoto),
+  db.prepare("INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256) VALUES(?,'CLASS',?,?,?,1,?,'SUBMISSION',?,?,?,?,?,?,?,?,?,?,?,?)").bind(round,old,old,center,round,round,legacySubmitter,legacySubmittedAt,...oldPhoto),
   review(old,"CLASS",round,later),
   db.prepare("INSERT INTO workforce_reception_ready_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(ready,center,day,template,staff,at,"07:00","12:00",...readyPhoto,at),
   review(ready,"RECEPTION",readyPhoto[0],later)
@@ -51,7 +51,7 @@ it("upgrades populated canonical migrated D1, preserves legacy CLASS/RECEPTION h
  await expect(db.prepare("DELETE FROM delivery_opening_evidence_events WHERE opening_receipt_id=?").bind(old).run()).rejects.toThrow("EVIDENCE_HISTORY_IMMUTABLE");
  const reads=new OpeningEvidenceReadService(db),filter={centerId:center,offset:0,limit:25};
  expect((await reads.listOccurrenceLedger(filter,reviewer)).rows.map(r=>r.review?.status)).toEqual(["APPROVED","APPROVED"]);
- expect(await reads.detailClassOccurrence({centerId:center,runningClassId:klass,localDate:day},reviewer)).toMatchObject({audit:{openingReceiptId:old,bypassCount:0},evidence:{row:{status:"APPROVED",version:2}},checklist:null});
+ expect(await reads.detailClassOccurrence({centerId:center,runningClassId:klass,localDate:day},reviewer)).toMatchObject({audit:{openingReceiptId:old,bypassCount:0},evidence:{row:{status:"APPROVED",version:2},history:[{occurredAt:legacySubmittedAt,privateAssetId:oldPhoto[1]},{occurredAt:later,kind:"REVIEW"}]},checklist:null});
  const config=new OpeningChecklistConfigurationStore(db),itemId=createCanonicalId();
  await config.saveItem({itemId,label:"Prepare desk",mode:"CHECK",status:"PUBLISHED"},0,{userId:user,changedAt:at});
  await config.saveAssignment(center,klass,[itemId],0,{userId:user,changedAt:at});

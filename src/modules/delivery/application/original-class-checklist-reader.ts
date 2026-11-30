@@ -37,7 +37,10 @@ export class OriginalClassChecklistReader{
   const parent=p.results[0] as Parent,event=e.results[0] as Event;
   invariant(parent.receipt_id===openingReceiptId&&parent.center_id===centerId&&isCanonicalId(parent.running_class_id)&&isCanonicalId(parent.opened_by_staff_id)&&version(parent.running_class_version,1));
   canonicalLocalDate(parent.local_date);canonicalInstant(parent.opened_at);
-  invariant(event.version===1&&event.kind==="SUBMISSION"&&event.event_id===event.round_id&&isCanonicalId(event.round_id)&&event.actor_staff_id===parent.opened_by_staff_id&&event.occurred_at===parent.opened_at);
+  invariant(event.version===1&&event.kind==="SUBMISSION"&&event.event_id===event.round_id&&isCanonicalId(event.round_id)&&isCanonicalId(event.actor_staff_id)&&event.occurred_at>=parent.opened_at);
+  canonicalInstant(event.occurred_at);
+  // Only a genuine Checklist snapshot requires an atomic first opening/submission.
+  if(s.results.length)invariant(event.actor_staff_id===parent.opened_by_staff_id&&event.occurred_at===parent.opened_at);
   invariant((event.photo_receipt_id===null)===(event.private_asset_id===null));
   const extras=array(event.additional_photos_json);
   invariant(event.photo_receipt_id!==null||extras.length===0);
@@ -47,7 +50,7 @@ export class OriginalClassChecklistReader{
   const media=m.results as Photo[];
   for(const pair of pairs){
    const rows=media.filter(x=>x.photo_receipt_id===pair.receiptId||x.private_asset_id===pair.assetId);
-   invariant(rows.length===1&&rows[0]?.photo_receipt_id===pair.receiptId&&rows[0].private_asset_id===pair.assetId&&rows[0].actor_staff_id===parent.opened_by_staff_id&&rows[0].occurred_at===parent.opened_at);
+   invariant(rows.length===1&&rows[0]?.photo_receipt_id===pair.receiptId&&rows[0].private_asset_id===pair.assetId&&rows[0].actor_staff_id===event.actor_staff_id&&rows[0].occurred_at===event.occurred_at);
   }
   if(!s.results.length){
    invariant(pairs.length>0);
