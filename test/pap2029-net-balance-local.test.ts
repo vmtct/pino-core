@@ -18,6 +18,7 @@ import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/applica
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
 import {NativeWishDrawAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-draw-admission-candidate";
+import {NativeWishReceptionCountCandidate} from "../src/modules/wish/application/person-wish-native-reception-count-candidate";
 import {NativeWishRevealCandidate} from "../src/modules/wish/application/person-wish-native-reveal-candidate";
 import {NativeWishQuoteCandidate} from "../src/modules/wish/application/person-wish-native-quote-candidate";
 import {NativeWishEligibilityCandidate} from "../src/modules/wish/application/person-wish-native-eligibility-candidate";
@@ -215,6 +216,11 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await reveal.forCommittedEvent(revealScope)).toMatchObject({mediaUrl:null});
  const read=new PlsWishEventReadRepository(db),event=await read.detail(centerId,draw.eventId);
  const wishShift=[{startsAt:at,endsAt:"2026-11-17T02:00:00.000Z"}];
+ const nativeCount=new NativeWishReceptionCountCandidate(db,"development");
+ expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(1);
+ expect(await nativeCount.countReceptionSupported(centerId,[...wishShift,...wishShift])).toBe(1);
+ expect(await nativeCount.countReceptionSupported(centerId,[])).toBeNull();
+ await expect(nativeCount.countReceptionSupported(centerId,[{startsAt:at,endsAt:at}])).rejects.toThrow("WISH_INVALID_SHIFT_SCOPE");
  expect(await read.countReceptionSupported(centerId,wishShift)).toBe(1);
  expect(await read.countReceptionSupported(centerId,[...wishShift,...wishShift])).toBe(1);
  expect(await read.countReceptionSupported(createCanonicalId<"center">(),wishShift)).toBe(0);
@@ -388,6 +394,11 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(entropyCalls).toBe(0);
  const actualNative=await nativeAdmission.draw(staffContext,staffPrincipal,proof,nativeKey);
  expect(actualNative).toMatchObject({balanceBefore:80,balanceAfter:70,count:1,replayed:false});
+ expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(1);
+ expect(await nativeCount.countReceptionSupported(centerId,[...wishShift,...wishShift])).toBe(1);
+ expect(await nativeCount.countReceptionSupported(createCanonicalId<"center">(),wishShift)).toBe(0);
+ expect(await nativeCount.countReceptionSupported(centerId,[{startsAt:"2026-11-17T00:00:00.000Z",endsAt:at}])).toBe(0);
+ expect(await new NativeWishReceptionCountCandidate(db,"staging").countReceptionSupported(centerId,wishShift)).toBe(0);
  const nativeReveal=new NativeWishRevealCandidate(db,access,new R2MediaStorage(env.MEDIA));
  const revealNativeKey={...nativeKey,eventId:actualNative.eventId};
  expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,revealNativeKey)).toMatchObject({eventId:actualNative.eventId,personId,centerId,policyRevisionId:policy.revisionId,mediaUrl:null});
@@ -410,6 +421,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const grantRepo=new NativeWishDrawRepositoryCandidate(db,clock,()=>({next:()=>0}));
  const grantDraw=await grantRepo.draw(context,grantKey,()=>nativeLoader.load(grantKey));
  expect(grantDraw).toMatchObject({balanceBefore:70,balanceAfter:60,count:1,replayed:false});
+ expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(2);
  const grantRevealKey={...nativeKey,eventId:grantDraw.eventId};
  expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,grantRevealKey)).toMatchObject({highestRarity:5,mediaUrl:null});
  expect(await nativeReveal.reveal(staffContext,staffPrincipal,proof,revealNativeKey)).toMatchObject({highestRarity:3,mediaUrl:null});
@@ -458,6 +470,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const nativeReverseKey={eventId:nextDraw.eventId,personId,centerId,reason:"QA repository reverse",requestKeyHash:"e".repeat(64)};
  const reversed=await reverseRepo.reverse(context,nativeReverseKey);
  expect(reversed).toMatchObject({eventId:nextDraw.eventId,refund:10,balanceBefore:60,balanceAfter:70,replayed:false});
+ expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(1);
  expect(await reverseRepo.reverse(context,nativeReverseKey)).toMatchObject({...reversed,replayed:true});
  await expect(reverseRepo.reverse(otherContext,nativeReverseKey)).rejects.toThrow("WISH_REPLAY_CONFLICT");
  await expect(reverseRepo.reverse(context,{...nativeReverseKey,reason:"Different reason"})).rejects.toThrow("WISH_REPLAY_CONFLICT");
