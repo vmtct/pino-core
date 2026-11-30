@@ -4,6 +4,8 @@ import type {EvidenceScope} from "./opening-evidence-event-store";
 import {openingReviewAccountRecorded} from "./opening-review-attribution";
 import {classOccurrenceLedgerCtes,projectClassOccurrenceRow,type ClassOccurrenceLedgerRow} from "./class-occurrence-evidence-list-reader";
 import {canonicalLocalDate} from "../domain/calendar-exclusion";
+import {ClassEntryAuditHistoryReader} from "./class-entry-audit-history-reader";
+import {ClassChecklistHistoryReader} from "./class-checklist-history-reader";
 
 type Status="PENDING"|"APPROVED"|"REJECTED";
 type Row={
@@ -132,6 +134,32 @@ export class OpeningEvidenceReadService{
    if(review&&(!occurrence.openingReceiptId||review.openingReceiptId!==occurrence.openingReceiptId))throw new Error("EVIDENCE_HISTORY_CONFLICT");
    return {...occurrence,workDate:occurrence.localDate,review};
   })};
+ }
+ /** Candidate occurrence detail; caller already has actual Center evidence-view
+  * admission. Preserve audit history independently of review and never infer OPEN. */
+ async detailClassOccurrence(scope:Readonly<{centerId:string;runningClassId:string;localDate:string}>,reviewerStaffId:string|null,founderWithoutStaff=false,auditLimit=50,auditOffset=0){
+  const auditReader=new ClassEntryAuditHistoryReader(this.db);
+  const audit=await auditReader.readAdmitted(scope,auditLimit,auditOffset);
+  if(!audit)return null;
+  const openingReceiptId=audit.openingReceiptId;
+  if(!openingReceiptId)return {audit,evidence:null,checklist:null};
+  const evidence=await this.detail({subjectType:"CLASS",openingReceiptId,centerId:scope.centerId},reviewerStaffId,founderWithoutStaff);
+  const conflict=()=>new Error("OCCURRENCE_DETAIL_CONFLICT");
+  if(evidence&&(evidence.row.subjectType!=="CLASS"||evidence.row.centerId!==scope.centerId||evidence.row.openingReceiptId!==openingReceiptId||evidence.row.workDate!==scope.localDate||evidence.row.openedAt!==audit.openedAt))throw conflict();
+  const checklist=evidence?await new ClassChecklistHistoryReader(this.db).readAdmitted(scope.centerId,openingReceiptId):null;
+  if(evidence&&!checklist)throw conflict();
+  if(checklist?.kind==="CHECKLIST"){
+   const original=checklist.original;
+   if(!evidence||checklist.version!==evidence.row.version||checklist.history.at(-1)?.roundId!==evidence.row.latestRoundId||original.openingReceiptId!==openingReceiptId||original.centerId!==scope.centerId||original.runningClassId!==scope.runningClassId||original.localDate!==scope.localDate||original.openedAt!==audit.openedAt)throw conflict();
+  }
+  if(checklist?.kind==="LEGACY"&&(checklist.openingReceiptId!==openingReceiptId||checklist.roundId!==evidence?.history[0]?.roundId))throw conflict();
+  // Cross-read fence for monotone, immutable histories: fail closed on observed
+  // append/opening drift rather than combining incompatible snapshots.
+  const head=await this.db.prepare("SELECT version,round_id FROM delivery_opening_evidence_timeline WHERE subject_type='CLASS' AND opening_receipt_id=? AND center_id=? ORDER BY version DESC LIMIT 1").bind(openingReceiptId,scope.centerId).first<{version:number;round_id:string}>();
+  if(evidence?(!head||head.version!==evidence.row.version||head.round_id!==evidence.row.latestRoundId):head!==null)throw conflict();
+  const fresh=await auditReader.readAdmitted(scope,auditLimit,auditOffset);
+  if(!fresh||JSON.stringify(fresh)!==JSON.stringify(audit))throw conflict();
+  return {audit,evidence,checklist:checklist?.kind==="CHECKLIST"?checklist:null};
  }
  async detail(scope:EvidenceScope,reviewerStaffId:string|null,founderWithoutStaff=false){
   if(!isCanonicalId(scope.openingReceiptId))throw new TypeError("INVALID_EVIDENCE_SUBJECT");

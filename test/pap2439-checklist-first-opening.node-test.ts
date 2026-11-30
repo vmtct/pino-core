@@ -25,6 +25,7 @@ import {ErrorCode} from "../src/platform/errors/error-codes";
 import {ClassChecklistMediaPolicy} from "../src/modules/delivery/application/class-checklist-media-policy";
 import {ClassEntryAuditHistoryReader} from "../src/modules/delivery/application/class-entry-audit-history-reader";
 import {ClassOccurrenceEvidenceListReader} from "../src/modules/delivery/application/class-occurrence-evidence-list-reader";
+import {OpeningEvidenceReadService} from "../src/modules/delivery/application/opening-evidence-read-service";
 import {ClassFirstOpeningCommand} from "../src/modules/delivery/application/class-first-opening-command";
 import {verifyPrivateOpeningPhoto} from "../src/modules/delivery/application/private-opening-photo";
 
@@ -580,5 +581,39 @@ void test("class occurrence list preserves one stable row across repeated audit 
   const after=await reader.listAdmitted(query);assert.equal(after.total,1);assert.equal(after.rows[0]?.openingState,"OPENED");assert.equal(after.rows[0]?.openingReceiptId,opened.receipt.receiptId);assert.equal(after.rows[0]?.occurrenceKey,before.rows[0]?.occurrenceKey);assert.equal(after.rows[0]?.bypassCount,2);
   assert.deepEqual(after.rows[0]?.latestBypass,before.rows[0]?.latestBypass);
   assert.equal(Object.hasOwn(after.rows[0],"reviewStatus"),false);
+ }finally{f.sql.close();}
+});
+
+void test("stable occurrence detail preserves bypass history and actual CHECK-only review without invented evidence",async()=>{
+ const f=auditFixture();try{
+  f.sql.exec("ALTER TABLE running_classes ADD COLUMN operational_name TEXT DEFAULT 'QA class'; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT DEFAULT 'QA shift'; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT DEFAULT 'QA staff'; CREATE TABLE workforce_staff_registration_requests(id TEXT,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT)");
+  const reads=new OpeningEvidenceReadService(f.db);
+  assert.equal(await reads.detailClassOccurrence(scope,coworker),null);
+  const first=await f.record(createCanonicalId()),second=await f.record(createCanonicalId());assert.ok(first&&second);
+  const before=await reads.detailClassOccurrence(scope,coworker);assert.ok(before);
+  assert.equal(before.audit.openingState,"NOT_OPENED");assert.equal(before.audit.openingReceiptId,null);assert.equal(before.audit.bypassCount,2);
+  assert.equal(before.evidence,null);assert.equal(before.checklist,null);
+  assert.equal(await reads.detailClassOccurrence({...scope,centerId:other},coworker),null);
+  assert.equal(await reads.detailClassOccurrence({...scope,localDate:"2026-12-01"},coworker),null);
+  assert.equal((await reads.detailClassOccurrence(scope,coworker,false,1,1))?.audit.history.length,1);
+  assert.deepEqual((await reads.detailClassOccurrence(scope,coworker,false,1,2))?.audit.history,[]);
+  await assert.rejects(reads.detailClassOccurrence(scope,coworker,false,101),/CLASS_ENTRY_AUDIT_READ_CONFLICT/);
+  await f.configure([item(a)]);
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([{itemId:a,checked:true}]));assert.ok(opened);
+  const actual=await reads.detailClassOccurrence(scope,coworker);assert.ok(actual?.evidence&&actual.checklist);
+  assert.equal(actual.audit.occurrenceKey,before.audit.occurrenceKey);
+  assert.equal(actual.audit.openingReceiptId,opened.receipt.receiptId);
+  assert.deepEqual(actual.audit.history,before.audit.history);
+  assert.equal(actual.evidence.row.status,"PENDING");assert.equal(actual.evidence.row.canReview,true);
+  assert.equal(actual.checklist.version,1);assert.equal(actual.checklist.original.items[0]?.itemId,a);
+  assert.equal(actual.checklist.original.items[0]?.privateAssetId,null);
+  assert.deepEqual(actual.evidence.history[0]?.privateAssetIds,[]);
+  assert.equal((await reads.detailClassOccurrence(scope,staff))?.evidence?.row.canReview,false);
+  const store=new OpeningEvidenceEventStore(f.db,null,null);
+  const decision=await store.reviewAdmitted({subjectType:"CLASS",openingReceiptId:opened.receipt.receiptId,centerId:center},{staffId:coworker,effectiveCenterId:center},{expectedVersion:1,requestKey:createCanonicalId(),occurredAt:day+"T00:45:00.000Z",roundId:actual.evidence.row.latestRoundId,verdict:"APPROVED"});assert.ok(decision);
+  const final=await reads.detailClassOccurrence(scope,coworker);assert.ok(final?.evidence&&final.checklist);
+  assert.equal(final.evidence.row.status,"APPROVED");assert.equal(final.evidence.row.canReview,false);
+  assert.equal(final.checklist.version,2);assert.equal(final.checklist.history.at(-1)?.kind,"REVIEW");
+  assert.deepEqual(final.audit.history,before.audit.history);assert.equal(f.puts(),0);
  }finally{f.sql.close();}
 });
