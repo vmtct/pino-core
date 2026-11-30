@@ -1,111 +1,77 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
-import { StaffRegistrationService } from "../src/app/staff-registration-service";
-import { AccessService } from "../src/modules/access-control/application/access-service";
-import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
-import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
-import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
-import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { parseCanonicalId } from "../src/platform/ids/canonical-id";
 import { ensureRitualStagingOperator } from "./pinoria-companion-ritual-staging-operator";
 
-const context = createRequestContext("staging");
-const pepper = "ritual-test-pepper-at-least-thirty-two-characters";
-const piiKey = "ritual-test-pii-key-at-least-thirty-two-characters";
-const password = "synthetic-test-password";
-const centerId = parseCanonicalId<"center">("019d1000-0001-7000-8000-000000000001");
-const service = new StaffRegistrationService(env.DB, pepper, piiKey, env.STAFF_DOCUMENTS);
-let founder: AccessPrincipal;
-let roleId: CanonicalId<"access_role">;
-const client = {
-  status: () => service.publicIntakeState(),
-  submit: (input: Parameters<StaffRegistrationService["submitPublic"]>[1]) => service.submitPublic(context, input),
+const userId = parseCanonicalId<"access_user">("019d1000-0001-7000-8000-000000000011");
+const centerId = parseCanonicalId<"center">("019d1000-0001-7000-8000-000000000012");
+const roleId = parseCanonicalId<"access_role">("019d1000-0001-7000-8000-000000000013");
+const row = {
+  user_id: userId, center_id: centerId, role_id: roleId,
+  staff_member_id: "019d1000-0001-7000-8000-000000000014",
+  assignment_id: "019d1000-0001-7000-8000-000000000015",
+  finalization_id: "019d1000-0001-7000-8000-000000000016",
 };
-const input = (email: string) => ({ db: env.DB, context, founder, roleId, centerId, email, password, teamStagingUrl: "" });
+const context = createRequestContext("staging");
 
-beforeAll(async () => {
-  const bootstrap = await ensureFounderBootstrap(env.DB, context, "ritual-recovery-founder@pino.invalid");
-  founder = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: "test", email: bootstrap.normalizedEmail };
-  await env.DB.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at)
-    VALUES(?,'ritual-recovery','Ritual Recovery','Asia/Ho_Chi_Minh','active',?,?)`)
-    .bind(centerId, new Date().toISOString(), new Date().toISOString()).run();
-  roleId = await new AccessService(env.DB).createRole(context, founder, {
-    roleKey: "ritual-recovery-test", displayName: "Ritual Recovery", permissionKeys: ["pinoria.companion.ritual"],
-  });
-});
+function readOnlyDouble(rows: Record<string, unknown>[], success = true) {
+  const all = vi.fn(() => Promise.resolve({ success, results: rows }));
+  const bind = vi.fn(() => ({ all }));
+  const prepare = vi.fn(() => ({ bind }));
+  return { db: { prepare } as unknown as D1Database, prepare, bind, all };
+}
 
-describe("staging ritual operator recovery using canonical registration", () => {
-  it.each([false, true])("creates a password-backed operator and preserves intake enabled=%s", async (enabled) => {
-    await service.setIntakeEnabled(context, founder, enabled);
-    const args = input(`ritual-${enabled}@pino.invalid`);
-    const first = await ensureRitualStagingOperator(args, client);
-    expect(first.operatorTransition).toBe("MATERIALIZED");
-    expect(await service.publicIntakeState()).toEqual({ enabled });
-    const login = await new StaffPasswordService(env.DB, pepper).login(context, { loginIdentifier: args.email, password });
-    expect(login.principal.userId).toBe(first.target.user_id);
-    const access = new AccessService(env.DB);
-    await expect(access.authorize(login.principal, "pinoria.companion.ritual", { centerId })).resolves.toBeUndefined();
-    await expect(access.authorize(login.principal, "pinoria.companion.ritual", {
-      centerId: parseCanonicalId<"center">("019d1000-0001-7000-8000-000000000099"),
-    })).rejects.toBeDefined();
-    const assignments = await env.DB.prepare("SELECT role_id,scope_type,scope_id FROM access_role_assignments WHERE user_id=? AND status='active'")
-      .bind(first.target.user_id).all();
-    expect(assignments.results).toEqual([{ role_id: roleId, scope_type: "CENTER", scope_id: centerId }]);
-    const untouched = { status: vi.fn(), submit: vi.fn() };
-    const state = await service.intakeState();
-    const replay = await ensureRitualStagingOperator({ ...args, password: "" }, untouched);
-    expect(replay).toEqual({ target: first.target, operatorTransition: "EXISTING" });
-    expect(untouched.status).not.toHaveBeenCalled();
-    expect(untouched.submit).not.toHaveBeenCalled();
-    expect(await service.intakeState()).toEqual(state);
+describe("staging Ritual diagnostic after canonical two-stage registration", () => {
+  it("reads one existing exact receipt-backed operator without a provisioning port", async () => {
+    const fake = readOnlyDouble([row]);
+    const result = await ensureRitualStagingOperator({ db: fake.db, context, userId, centerId, roleId });
+    expect(result).toEqual({ target: row, operatorTransition: "EXISTING" });
+    expect(fake.prepare).toHaveBeenCalledTimes(1);
+    const sql = String(fake.prepare.mock.calls[0]);
+    expect(sql.trim()).toMatch(/^SELECT/);
+    expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|REPLACE)\b/i);
+    for (const clause of ["w.status='active'", "u.status='active'", "ar.status='active'",
+      "c.status='active'", "a.scope_type='CENTER'", "a.scope_id=?", "rr.decision='APPROVE'",
+      "f.review_receipt_id", "r.consent_recorded_at IS NOT NULL",
+      "r.approved_staff_member_id=w.id", "r.version=f.expected_version+1",
+      "a.effective_until", "p.locked_until", "current_grant.role_id=ar.id",
+      "ap.permission_key='pinoria.companion.ritual'", "LIMIT 2"]) expect(sql).toContain(clause);
+    expect(sql).not.toMatch(/password_hash|password_salt|token_hash|pii_ciphertext/);
+    expect(fake.bind).toHaveBeenCalledWith(roleId, centerId, userId);
+    expect(fake.all).toHaveBeenCalledTimes(1);
   });
 
-  it("restores closed intake after submission failure and retries an already pending request", async () => {
-    await service.setIntakeEnabled(context, founder, false);
-    const args = input("ritual-retry@pino.invalid");
-    await expect(ensureRitualStagingOperator(args, {
-      ...client,
-      async submit(submission) {
-        await client.submit(submission);
-        throw new Error("lost submission response");
-      },
-    })).rejects.toThrow("lost submission response");
-    expect(await service.publicIntakeState()).toEqual({ enabled: false });
-    expect((await service.listPending(founder)).filter(row => row.email === args.email)).toHaveLength(1);
-    expect((await ensureRitualStagingOperator(args, client)).operatorTransition).toBe("MATERIALIZED");
-    expect(await service.publicIntakeState()).toEqual({ enabled: false });
+  it.each([
+    ["absent or ineligible", [], true],
+    ["ambiguous", [row, row], true],
+    ["foreign Center", [{ ...row, center_id: userId }], true],
+    ["foreign operator", [{ ...row, user_id: centerId }], true],
+    ["foreign role", [{ ...row, role_id: centerId }], true],
+    ["missing receipt", [{ ...row, finalization_id: "" }], true],
+    ["missing assignment", [{ ...row, assignment_id: "" }], true],
+    ["read failure", [row], false],
+  ] as const)("fails closed for %s without another command", async (_label, rows, success) => {
+    const fake = readOnlyDouble([...rows], success);
+    await expect(ensureRitualStagingOperator({ db: fake.db, context, userId, centerId, roleId }))
+      .rejects.toThrow("STAGING_OPERATOR_CANONICAL_PREREQUISITE_REQUIRED");
+    expect(fake.prepare).toHaveBeenCalledTimes(1);
   });
 
-  it("restores intake after approval failure, then approves the same pending request", async () => {
-    await service.setIntakeEnabled(context, founder, false);
-    const args = input("ritual-approval-retry@pino.invalid");
-    const approval = vi.spyOn(StaffRegistrationService.prototype, "approve").mockRejectedValueOnce(new Error("approval unavailable"));
-    try {
-      await expect(ensureRitualStagingOperator(args, client)).rejects.toThrow("approval unavailable");
-      expect(await service.publicIntakeState()).toEqual({ enabled: false });
-    } finally { approval.mockRestore(); }
-    expect((await ensureRitualStagingOperator(args, client)).operatorTransition).toBe("MATERIALIZED");
-    expect(await service.publicIntakeState()).toEqual({ enabled: false });
+  it("requires staging context and explicit canonical scope before any read", async () => {
+    const fake = readOnlyDouble([row]);
+    await expect(ensureRitualStagingOperator({ db: fake.db, context: createRequestContext("production"), userId, centerId, roleId }))
+      .rejects.toThrow("STAGING_OPERATOR_ENVIRONMENT_REQUIRED");
+    await expect(ensureRitualStagingOperator({ db: fake.db, context, userId, centerId: "" as typeof centerId, roleId }))
+      .rejects.toThrow("STAGING_OPERATOR_EXPLICIT_SCOPE_REQUIRED");
+    expect(fake.prepare).not.toHaveBeenCalled();
   });
 
-  it("attempts restoration when enabling commits but its response fails", async () => {
-    await service.setIntakeEnabled(context, founder, false);
-    const original = StaffRegistrationService.prototype.setIntakeEnabled.bind(service);
-    const toggle = vi.spyOn(StaffRegistrationService.prototype, "setIntakeEnabled").mockImplementationOnce(async function (this: StaffRegistrationService, ...args) {
-      await original(...args);
-      throw new Error("lost enable response");
-    });
-    try {
-      await expect(ensureRitualStagingOperator(input("ritual-enable@pino.invalid"), client)).rejects.toThrow("lost enable response");
-      expect(await service.publicIntakeState()).toEqual({ enabled: false });
-    } finally { toggle.mockRestore(); }
-  });
-
-  it("rejects missing credentials and non-staging contexts before changing intake", async () => {
-    const untouched = { status: vi.fn(), submit: vi.fn() };
-    await expect(ensureRitualStagingOperator({ ...input("missing@pino.invalid"), password: "" }, untouched)).rejects.toThrow("STAGING_STAFF_PASSWORD_REQUIRED");
-    await expect(ensureRitualStagingOperator({ ...input("prod@pino.invalid"), context: createRequestContext("production") }, untouched)).rejects.toThrow("STAGING_OPERATOR_ENVIRONMENT_REQUIRED");
-    expect(untouched.status).not.toHaveBeenCalled();
-    expect(untouched.submit).not.toHaveBeenCalled();
+  it("actual migrated local D1 denies an absent operator without altering intake or receipts", async () => {
+    const count = () => env.DB.prepare("SELECT (SELECT count(*) FROM workforce_staff_registration_requests) AS requests, (SELECT count(*) FROM workforce_staff_registration_review_receipts) AS reviews, (SELECT count(*) FROM workforce_staff_registration_finalizations) AS finalizations, (SELECT count(*) FROM access_role_assignments) AS grants").first();
+    const before = await count();
+    await expect(ensureRitualStagingOperator({ db: env.DB, context, userId, centerId, roleId }))
+      .rejects.toThrow("STAGING_OPERATOR_CANONICAL_PREREQUISITE_REQUIRED");
+    expect(await count()).toEqual(before);
   });
 });

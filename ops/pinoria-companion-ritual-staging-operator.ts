@@ -1,125 +1,70 @@
-import { StaffRegistrationService, type StaffRegistrationSubmissionInput } from "../src/app/staff-registration-service";
 import type { RequestContext } from "../src/app/request-context";
-import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
-import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
-import { createTeamRegistrationClient, type TeamRegistrationClient } from "./workforce-onboarding-staging-registration";
+import { isCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
-interface TargetRow { user_id: string; user_status: string; staff_member_id: string | null; staff_status: string | null }
+interface TargetRow {
+  user_id: string;
+  staff_member_id: string;
+  assignment_id: string;
+  finalization_id: string;
+  center_id: string;
+  role_id: string;
+}
 
-// No remote connection is opened by importing this helper. Submission uses Team's
-// canonical staging transport to StaffRegistrationControlPlane, keeping the password pepper and PII key in Core.
-export async function ensureRitualStagingOperator(input: {
+type ExistingOperatorInput = {
   db: D1Database;
   context: RequestContext;
-  founder: AccessPrincipal;
+  userId: CanonicalId<"access_user">;
   roleId: CanonicalId<"access_role">;
   centerId: CanonicalId<"center">;
-  email: string;
-  password: string;
-  teamStagingUrl: string;
-}, registrationClient?: TeamRegistrationClient) {
-  const { db, context, founder, roleId, centerId, password } = input;
-  assert(context.environment === "staging", "STAGING_OPERATOR_ENVIRONMENT_REQUIRED");
-  const email = input.email.trim().toLowerCase();
-  assert(email, "STAGING_STAFF_EMAIL_REQUIRED");
-  let target = await findTarget(db, email);
-  const operatorTransition = target ? "EXISTING" : "MATERIALIZED";
-  if (!target) {
-    const registration = registrationClient ?? createTeamRegistrationClient(input.teamStagingUrl);
-    await materializeOperator(db, registration, context, email, password, centerId, founder, roleId);
-    target = await findTarget(db, email);
-  }
-  assert(target, "STAGING_TOS_OPERATOR_MISSING_AFTER_RECONCILE");
-  assert(target.user_status === "active", "STAGING_TOS_OPERATOR_INACTIVE");
-  assert(target.staff_member_id && target.staff_status === "active", "STAGING_TOS_OPERATOR_STAFF_INACTIVE");
-  return { target, operatorTransition };
-}
+};
 
-async function findTarget(db: D1Database, email: string): Promise<TargetRow | null> {
-  return db.prepare(`
-    SELECT u.id user_id, u.status user_status, u.staff_member_id,
-           w.status staff_status
+// PAP-2444 / PAP-2468: diagnostic prerequisite only. Never submit, approve,
+// change intake, provision an operator or grant access from a diagnostic.
+// Missing canonical two-stage evidence requires separate authorized provisioning.
+export async function ensureRitualStagingOperator(input: ExistingOperatorInput) {
+  const { db, context, userId, roleId, centerId } = input;
+  if (context.environment !== "staging") throw new Error("STAGING_OPERATOR_ENVIRONMENT_REQUIRED");
+  if (![userId, roleId, centerId].every(isCanonicalId)) throw new Error("STAGING_OPERATOR_EXPLICIT_SCOPE_REQUIRED");
+  const result = await db.prepare(`
+    SELECT u.id user_id, w.id staff_member_id, a.id assignment_id,
+           f.finalization_id, c.id center_id, ar.id role_id
     FROM access_users u
+    JOIN workforce_staff_members w ON w.id=u.staff_member_id AND w.status='active'
     JOIN access_staff_password_credentials p ON p.user_id=u.id
-    LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    WHERE p.login_identifier=?
-  `).bind(email).first<TargetRow>();
-}
-
-async function materializeOperator(
-  db: D1Database,
-  registration: TeamRegistrationClient,
-  context: RequestContext,
-  email: string,
-  password: string,
-  centerId: CanonicalId<"center">,
-  founder: AccessPrincipal,
-  roleId: CanonicalId<"access_role">,
-): Promise<void> {
-  assert(password, "STAGING_STAFF_PASSWORD_REQUIRED");
-  const service = new StaffRegistrationService(db);
-  const before = await registration.status();
-  try {
-    if (!before.enabled) await service.setIntakeEnabled(context, founder, true);
-    const submitted = await registration.submit(operatorSubmission(email, password, centerId));
-    assert(submitted.status === "PENDING", "STAGING_OPERATOR_REGISTRATION_SUBMIT_FAILED");
-    const pending = await db.prepare(`
-      SELECT id, selected_center_id FROM workforce_staff_registration_requests
-      WHERE pending_email_key=? AND status='PENDING'
-      ORDER BY submitted_at DESC,id DESC LIMIT 1
-    `).bind(email).first<{id:string;selected_center_id:string|null}>();
-    assert(pending, "STAGING_OPERATOR_REGISTRATION_PENDING_MISSING");
-    assert(pending.selected_center_id===centerId, "STAGING_OPERATOR_REGISTRATION_CENTER_MISMATCH");
-    await service.approve(
-      context,
-      founder,
-      parseCanonicalId<"workforce_staff_registration_request">(pending.id),
-      {
-        idempotencyKey: `pinoria-ritual-staging-operator-${pending.id}`,
-        assignments: [{
-          roleId,
-          scopeType: "CENTER",
-          scopeId: centerId,
-        }],
-        pinoriaIdentity: { mode: "CREATE_STAFF_ONLY_PERSON" },
-      },
-    );
-  } finally {
-    if (!before.enabled) await service.setIntakeEnabled(context, founder, false);
+    JOIN access_role_assignments a ON a.user_id=u.id AND a.role_id=?
+      AND a.scope_type='CENTER' AND a.scope_id=? AND a.status='active'
+      AND a.effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      AND (a.effective_until IS NULL OR a.effective_until>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    JOIN access_roles ar ON ar.id=a.role_id AND ar.status='active'
+    JOIN centers c ON c.id=a.scope_id AND c.status='active'
+    JOIN workforce_staff_registration_finalizations f
+      ON f.access_user_id=u.id AND f.staff_member_id=w.id AND f.selected_center_id=c.id
+    JOIN workforce_staff_registration_review_receipts rr
+      ON rr.receipt_id=f.review_receipt_id AND rr.registration_request_id=f.registration_request_id
+      AND rr.selected_center_id=c.id AND rr.decision='APPROVE' AND rr.expected_version=f.expected_version
+    JOIN workforce_staff_registration_requests r
+      ON r.id=f.registration_request_id AND r.selected_center_id=c.id AND r.status='APPROVED'
+      AND r.approved_access_user_id=u.id AND r.approved_staff_member_id=w.id
+      AND r.version=f.expected_version+1
+    WHERE u.id=? AND u.status='active'
+      AND r.consent_recorded_at IS NOT NULL AND r.consent_version IS NOT NULL
+      AND (p.locked_until IS NULL OR p.locked_until<=strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      AND (SELECT count(*) FROM access_role_assignments current_grant
+        WHERE current_grant.user_id=u.id AND current_grant.role_id=ar.id
+          AND current_grant.status='active'
+          AND current_grant.effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          AND (current_grant.effective_until IS NULL OR current_grant.effective_until>strftime('%Y-%m-%dT%H:%M:%fZ','now')))=1
+      AND (SELECT count(*) FROM access_role_permissions rp WHERE rp.role_id=ar.id)=1
+      AND EXISTS(SELECT 1 FROM access_role_permissions rp JOIN access_permissions ap ON ap.id=rp.permission_id
+        WHERE rp.role_id=ar.id AND ap.permission_key='pinoria.companion.ritual')
+    LIMIT 2
+  `).bind(roleId, centerId, userId).all<TargetRow>();
+  const rows = result.results;
+  if (!result.success || rows.length !== 1) throw new Error("STAGING_OPERATOR_CANONICAL_PREREQUISITE_REQUIRED");
+  const target = rows[0]!;
+  if (target.user_id !== userId || target.center_id !== centerId || target.role_id !== roleId
+    || ![target.staff_member_id, target.assignment_id, target.finalization_id].every(isCanonicalId)) {
+    throw new Error("STAGING_OPERATOR_CANONICAL_PREREQUISITE_REQUIRED");
   }
-}
-
-// PAP-2273 · Core migration verification and M3 handoff: keep synthetic operator Persons unique under the canonical mobile constraint.
-function mobileForOperatorEmail(email: string): string {
-  let hash = 2166136261;
-  for (const character of email.trim().toLowerCase()) {
-    hash ^= character.charCodeAt(0);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `09${String((hash >>> 0) % 100_000_000).padStart(8, "0")}`;
-}
-
-function operatorSubmission(email: string, password: string, centerId: CanonicalId<"center">): StaffRegistrationSubmissionInput {
-  const front = new Uint8Array([11,12,13,14]).buffer;
-  const back = new Uint8Array([21,22,23,24]).buffer;
-  return {
-    selectedCenterId: centerId,
-    displayLabel: "Pinoria Ritual Staging Operator",
-    email,
-    password,
-    mobile: mobileForOperatorEmail(email),
-    dateOfBirth: "1995-05-15",
-    currentAddress: "Can Tho, Viet Nam",
-    governmentIdNumber: "079876543210",
-    bankName: "Vietcombank",
-    bankAccountNumber: "9876543210",
-    bankAccountHolder: "PINORIA STAGING OPERATOR",
-    bankBranch: null,
-    governmentIdFront: { fileName: "cccd-front.jpg", mimeType: "image/jpeg", byteSize: front.byteLength, body: front },
-    governmentIdBack: { fileName: "cccd-back.jpg", mimeType: "image/jpeg", byteSize: back.byteLength, body: back },
-  };
-}
-
-function assert(value: unknown, code: string): asserts value {
-  if (!value) throw new Error(code);
+  return { target, operatorTransition: "EXISTING" as const };
 }
