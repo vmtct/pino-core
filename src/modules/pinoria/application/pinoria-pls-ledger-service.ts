@@ -131,12 +131,16 @@ export class PinoriaPlsLedgerService {
   }
 
   async cutoverMode():Promise<"ABSENT"|"LEGACY"|"DRAIN"|"PERSON">{
+    return (await this.cutoverState()).mode;
+  }
+
+  async cutoverState():Promise<{mode:"ABSENT"|"LEGACY"|"DRAIN"|"PERSON";epoch:number}>{
     const table=await this.db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='candidate_person_pls_cutover_control'").first<{n:number}>();
-    if(table?.n===0)return "ABSENT";
+    if(table?.n===0)return {mode:"ABSENT",epoch:0};
     if(table?.n!==1)throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");
     const row=await this.db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control WHERE id=1").first<{mode:string;epoch:number}>();
     if(!row||!Number.isSafeInteger(row.epoch)||row.epoch<1)throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");
-    if(row.mode==="LEGACY"||row.mode==="DRAIN"||row.mode==="PERSON")return row.mode;
+    if(row.mode==="LEGACY"||row.mode==="DRAIN"||row.mode==="PERSON")return {mode:row.mode,epoch:row.epoch};
     throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");
   }
 

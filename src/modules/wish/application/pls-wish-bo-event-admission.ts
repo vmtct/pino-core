@@ -6,6 +6,7 @@ import {parseCanonicalId} from "../../../platform/ids/canonical-id";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import type {PlsWishEventReadRepository} from "./pls-wish-event-read-repository";
+import {PinoriaPlsLedgerService} from "../../pinoria/application/pinoria-pls-ledger-service";
 import type {PlsWishAtomicReversalRepository,PlsWishReverseKey} from "./pls-wish-atomic-reversal-repository";
 import type {PlsWishReversalSnapshotLoader} from "./pls-wish-reversal-snapshot-loader";
 const deny=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Wish BO access denied",category:"forbidden",httpStatus:403});
@@ -42,6 +43,10 @@ export class PlsWishBoEventAdmission{
    JOIN centers ce ON ce.id=a.center_id AND ce.status='active'
    WHERE s.center_id=? AND s.debit_id=?`).bind(centerId,eventId).first();
   if(!match)throw absent();
+ }
+ async economyMode(c:RequestContext,p:AccessPrincipal,selectedCenter:string){
+  const centerId=await this.admit(c,p,selectedCenter);
+  return {centerId,...await new PinoriaPlsLedgerService(this.db).cutoverState()};
  }
  async list(c:RequestContext,p:AccessPrincipal,selectedCenter:string,options:ListOptions){
   const centerId=await this.admit(c,p,selectedCenter);

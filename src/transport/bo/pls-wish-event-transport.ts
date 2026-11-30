@@ -22,6 +22,13 @@ const legacyPrefix="pinoria/pls-wish/events",nativePrefix="pinoria/person-pls-wi
 const unavailable=()=>new DomainError({code:ErrorCode.Conflict,message:"Wish economy mode unavailable",category:"conflict",httpStatus:409});
 export async function dispatchBoPlsWishEvent(env:Pick<Env,"DB"|"MEDIA">,c:RequestContext,access:AccessService,p:AccessPrincipal,r:BoAccessRequest):Promise<{status:number;body:{data:unknown}}|null>{
  const path=r.path.replace(/^\/+|\/+$/g,"");
+ if(path==="pinoria/pls-wish/economy-mode"){
+  if(r.method.toUpperCase()!=="GET")throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported Wish economy mode method",category:"validation",httpStatus:405});
+  const resource=obj(r.resource,["centerId"]),centerId=id<"center">(resource.centerId);
+  obj(r.body??{},[]);if(r.idempotencyKey!==undefined)return invalid();
+  const admission=new PlsWishBoEventAdmission(env.DB,access,new PlsWishEventReadRepository(env.DB),new PlsWishAtomicReversalRepository(env.DB),new PlsWishReversalSnapshotLoader(env.DB));
+  return {status:200,body:{data:await admission.economyMode(c,p,centerId)}};
+ }
  const native=path===nativePrefix||path.startsWith(nativePrefix+"/");
  if(!native&&path!==legacyPrefix&&!path.startsWith(legacyPrefix+"/"))return null;
  const ledger=new PinoriaPlsLedgerService(env.DB),mode=await ledger.cutoverMode();

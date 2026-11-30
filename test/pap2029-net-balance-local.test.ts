@@ -257,10 +257,20 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const reversalLoader=new PlsWishReversalSnapshotLoader(db),reverse=new PlsWishAtomicReversalRepository(db,clock);
  const bo=new PlsWishBoEventAdmission(db,access,read,reverse,reversalLoader);
  const boPrincipal:AccessPrincipal={...staffPrincipal,externalProvider:"local_password"};
+ const economyRequest={method:"GET",path:"pinoria/pls-wish/economy-mode",resource:{centerId}};
+ const economy=()=>dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,economyRequest);
+ await expect(economy()).rejects.toMatchObject({httpStatus:403});
  await expect(bo.list(staffContext,staffPrincipal,centerId,{limit:10})).rejects.toMatchObject({httpStatus:403});
  await expect(bo.list(staffContext,boPrincipal,centerId,{limit:10})).rejects.toMatchObject({httpStatus:403});
  const boRole=await access.createRole(context,principal,{roleKey:"pap2092-bo-reader",displayName:"QA BO Wish Reader",permissionKeys:["team.bo.access","pinoria.wish_event.view"]});
  await access.assignRole(context,principal,{userId:staffUserId,roleId:boRole,scopeType:"CENTER",scopeId:centerId});
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"ABSENT",epoch:0}}});
+ expect(await executeBoAccessAsPrincipal(env,economyRequest,principal)).toMatchObject({status:200,body:{data:{centerId,mode:"ABSENT",epoch:0}}});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,staffPrincipal,economyRequest)).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,body:{mode:"PERSON"}})).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,idempotencyKey:"invalid-mode-key"})).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,method:"POST"})).rejects.toMatchObject({httpStatus:405});
  expect(await bo.list(staffContext,boPrincipal,centerId,{limit:10})).toMatchObject([{eventId:draw.eventId}]);
  expect(await bo.detail(staffContext,boPrincipal,centerId,draw.eventId)).toMatchObject({eventId:draw.eventId,status:"COMMITTED"});
  await expect(bo.detail(context,boPrincipal,centerId,draw.eventId)).rejects.toMatchObject({httpStatus:403});
@@ -645,7 +655,9 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const fenceSql=fenceCandidateSql.trim().split(/;\s*\n(?=CREATE |INSERT INTO )/).map(s=>s.trim()).filter(Boolean);
  await db.batch(fenceSql.map(s=>db.prepare(s)));
  expect(await db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control").first()).toMatchObject({mode:"LEGACY",epoch:1});
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"LEGACY",epoch:1}}});
  await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='DRAIN',epoch=2 WHERE id=1 AND mode='LEGACY' AND epoch=1").run();
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"DRAIN",epoch:2}}});
  const mounted=(path:string,method:string,body:unknown)=>dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{path,method,body});
  for(const path of ["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reception-count","pinoria/person-pls-wish/eligibility"])await expect(mounted(path,"GET",{})).rejects.toMatchObject({httpStatus:409});
  for(const path of ["pinoria/pls-wish/events","pinoria/person-pls-wish/events"])await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path,resource:{centerId},body:{}})).rejects.toMatchObject({httpStatus:409});
@@ -660,6 +672,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await db.prepare(unifiedSql).bind(context.environment).first()).toMatchObject({reconciliation_clean:0});
  // Isolated mode-routing proof only: intentionally contaminated fixture lacks the empty-activation guard.
  await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='PERSON',epoch=3 WHERE id=1 AND mode='DRAIN' AND epoch=2").run();
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"PERSON",epoch:3}}});
  for(const path of ["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reveal"])await expect(mounted(path,"GET",{})).rejects.toMatchObject({httpStatus:409});
  await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{centerId,personId})).rejects.toMatchObject({httpStatus:404});
  await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{})).rejects.toMatchObject({httpStatus:400});
