@@ -13,6 +13,7 @@ import {putAdmittedOpeningPhoto,type OpeningPhotoUpload} from "../src/modules/de
 import {OpeningEvidenceEventStore} from "../src/modules/delivery/application/opening-evidence-event-store";
 import {OriginalClassChecklistReader} from "../src/modules/delivery/application/original-class-checklist-reader";
 import {ClassChecklistCorrectionCommand} from "../src/modules/delivery/application/class-checklist-correction-command";
+import {ClassChecklistHistoryReader} from "../src/modules/delivery/application/class-checklist-history-reader";
 
 const id=<T extends string>(n:number)=>parseCanonicalId<T>("00000000-0000-7000-8000-"+String(n).padStart(12,"0"));
 const center=id<"center">(1),other=id<"center">(2),klass=id<"running_class">(3),path=id<"path_program">(4),space=id(5),
@@ -279,5 +280,48 @@ void test("correction R2 failure and staff deactivation at commit do not add a r
   f.failAt(4);assert.equal(await cmd.append(principal,eScope,req),null);assert.deepEqual(f.counts(),[1,1,1,2]);
   f.onPut(n=>{if(n===6)f.run("UPDATE workforce_staff_members SET status='inactive' WHERE id=?",staff)});
   assert.equal(await cmd.append(principal,eScope,req),null);assert.deepEqual(f.counts(),[1,1,1,2]);
+ }finally{f.sql.close();}
+});
+
+void test("history projection retains original photos, rejection, correction mapping and review",async()=>{
+ const f=fixture();try{
+  await f.configure([item(a),item(b,"CHECK_PHOTO"),item(c,"CHECK_PHOTO")]);
+  const opened=await f.build().confirm(principal,await f.input([{itemId:a,checked:true},{itemId:b,checked:true,photo:upload},{itemId:c,checked:true,photo:upload}]));assert.ok(opened);
+  const eScope={subjectType:"CLASS" as const,openingReceiptId:opened.receipt.receiptId,centerId:center};
+  const store=new OpeningEvidenceEventStore(f.db,f.bucket,"private"),reviewer={staffId:coworker,effectiveCenterId:center};
+  const first=(await store.historyAdmitted(eScope,reviewer))[0];assert.ok(first);
+  const rejection=await store.reviewAdmitted(eScope,reviewer,{expectedVersion:1,requestKey:createCanonicalId(),occurredAt:at,roundId:first.round_id,verdict:"REJECTED",reason:"Retake tools"});assert.ok(rejection);
+  const cmd=new ClassChecklistCorrectionCommand(()=>Promise.resolve({staffId:staff,effectiveCenterId:center}),f.db,f.bucket,"private",()=>new Date(at));
+  const correction=await cmd.append(principal,eScope,{expectedVersion:2,requestKey:createCanonicalId(),photos:[{itemId:b,itemVersion:1,upload}],note:"Corrected tools"});assert.ok(correction);
+  const accepted=await store.reviewAdmitted(eScope,reviewer,{expectedVersion:3,requestKey:createCanonicalId(),occurredAt:at,roundId:correction.event.roundId,verdict:"APPROVED"});assert.ok(accepted);
+  const reader=new ClassChecklistHistoryReader(f.db),result=await reader.readAdmitted(center,eScope.openingReceiptId);
+  assert.ok(result?.kind==="CHECKLIST");assert.equal(result.version,4);
+  const [initial,rejected,second,approved]=result.history;
+  assert.ok(initial?.kind==="SUBMISSION"&&rejected?.kind==="REVIEW"&&second?.kind==="SUBMISSION"&&approved?.kind==="REVIEW");
+  assert.deepEqual(initial.items.map(x=>x.itemId),[b,c]);assert.equal(rejected.verdict,"REJECTED");
+  assert.deepEqual(second.items,correction.event.items);assert.equal(second.note,"Corrected tools");assert.equal(approved.verdict,"APPROVED");
+  assert.ok(Object.isFrozen(result.history));assert.ok(!JSON.stringify(result).includes("object_key")&&!JSON.stringify(result).includes("bucket"));
+  await f.configuration.saveItem({...item(b,"CHECK_PHOTO"),label:"Changed later"},1,f.actor);
+  assert.deepEqual(await reader.readAdmitted(center,eScope.openingReceiptId),result);
+  assert.equal(await reader.readAdmitted(other,eScope.openingReceiptId),null);
+ }finally{f.sql.close();}
+});
+void test("zero-photo opening projects an empty initial media set without inventing a correction",async()=>{
+ const f=fixture();try{
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([]));assert.ok(opened);
+  const result=await new ClassChecklistHistoryReader(f.db).readAdmitted(center,opened.receipt.receiptId);
+  assert.ok(result?.kind==="CHECKLIST");assert.equal(result.version,1);
+  const first=result.history[0];assert.ok(first?.kind==="SUBMISSION");assert.deepEqual(first.items,[]);
+ }finally{f.sql.close();}
+});
+void test("history fails closed on corrupted correction map even though the original snapshot remains intact",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO")]);const opened=await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload}]));assert.ok(opened);
+  const eScope={subjectType:"CLASS" as const,openingReceiptId:opened.receipt.receiptId,centerId:center};
+  const cmd=new ClassChecklistCorrectionCommand(()=>Promise.resolve({staffId:staff,effectiveCenterId:center}),f.db,f.bucket,"private",()=>new Date(at));
+  assert.ok(await cmd.append(principal,eScope,{expectedVersion:1,requestKey:createCanonicalId(),photos:[{itemId:b,itemVersion:1,upload}]}));
+  f.sql.exec("DROP TRIGGER delivery_opening_evidence_immutable_update;");
+  f.run("UPDATE delivery_opening_evidence_events SET checklist_correction_json=json_set(checklist_correction_json,'$[0].itemVersion',2) WHERE version=2");
+  await assert.rejects(new ClassChecklistHistoryReader(f.db).readAdmitted(center,eScope.openingReceiptId),/CHECKLIST_HISTORY_READ_CONFLICT/);
  }finally{f.sql.close();}
 });
