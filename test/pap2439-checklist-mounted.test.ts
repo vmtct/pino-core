@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 /** PAP-2439 / PAP-1993: isolated migrated local D1, no live ACL admission. */
-import {applyD1Migrations,env} from "cloudflare:test";
+import {env} from "cloudflare:test";
 import {expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
@@ -13,15 +13,11 @@ import {applicablePlatformsForKey} from "../src/modules/access-control/applicati
 import {executeHoChecklistPasswordSession} from "../src/transport/ho/ho-checklist-control-plane";
 import {executeBoAccessPasswordSession,type BoAccessRequest} from "../src/transport/bo/bo-transport";
 import {checklistPermissions as permissions} from "../src/transport/bo/checklist-configuration-transport";
-import schema from "./fixtures/pap2439-checklist-configuration-schema.sql?raw";
 
 it("separates actual Founder HO catalog and Center-only BO assignment through mounted local sessions",async()=>{
  const db=env.DB,context=createRequestContext("development"),pepper="synthetic-checklist-fixture-pepper",password="QA-Checklist-Fixture-password!",at=new Date().toISOString();
  const e={...env,APP_ENV:"staging",STAFF_PASSWORD_PEPPER:pepper,CLASS_OPENING_CHECKLIST_MODE:"CHECKLIST_V1"} as Env;
- // The existing SQL-ready candidate is intentionally unnumbered; apply only inside this test DB.
- const queries=schema.replace(/^--.*$/gm,"").split(/(?=^CREATE )/m).map(s=>s.trim()).filter(Boolean);
- expect(queries).toHaveLength(10);
- await applyD1Migrations(db,[{name:"pap2439-checklist-configuration-test-fixture.sql",queries}]);
+ // Canonical test/setup.ts already applies the exact numbered migration.
  const boot=await ensureFounderLocalPasswordBootstrap(db,context,"qa-checklist-founder@pino.invalid",password,pepper);
  await ensurePermissionRegistry(db,context);
  const auth=new StaffPasswordService(db,pepper),founder=await auth.login(context,{loginIdentifier:boot.normalizedEmail,password});
