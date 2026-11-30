@@ -13,7 +13,15 @@ import {putAdmittedOpeningPhoto,type OpeningPhotoUpload} from "../src/modules/de
 import {OpeningEvidenceEventStore} from "../src/modules/delivery/application/opening-evidence-event-store";
 import {OriginalClassChecklistReader} from "../src/modules/delivery/application/original-class-checklist-reader";
 import {ClassChecklistCorrectionCommand} from "../src/modules/delivery/application/class-checklist-correction-command";
-import {ClassChecklistHistoryReader} from "../src/modules/delivery/application/class-checklist-history-reader";
+import {ClassChecklistHistoryReader,type ClassChecklistHistory} from "../src/modules/delivery/application/class-checklist-history-reader";
+import {dispatchClassOpening} from "../src/transport/workforce/class-opening-transport";
+import {dispatchBoOpeningEvidence} from "../src/transport/bo/opening-evidence-transport";
+import {OccurrenceResolver} from "../src/modules/delivery/application/occurrence-resolver";
+import {WorkforceStaffMemberAccessProofProvider} from "../src/modules/workforce/application/staff-member-access-proof-provider";
+import {StaffCenterAssignmentReader} from "../src/modules/access-control/application/staff-center-assignment";
+import type {AccessService} from "../src/modules/access-control/application/access-service";
+import {DomainError} from "../src/platform/errors/domain-error";
+import {ErrorCode} from "../src/platform/errors/error-codes";
 import {ClassChecklistMediaPolicy} from "../src/modules/delivery/application/class-checklist-media-policy";
 import {ClassFirstOpeningCommand} from "../src/modules/delivery/application/class-first-opening-command";
 import {verifyPrivateOpeningPhoto} from "../src/modules/delivery/application/private-opening-photo";
@@ -377,5 +385,56 @@ void test("existing photo-only CLASS remains legacy, but failed lookup cannot fa
   assert.equal(await policy.photoAdmitted(s,id(99)),null);
   f.sql.exec("DROP TABLE delivery_class_checklist_snapshots");
   await assert.rejects(policy.requireLegacyAppend(s));
+ }finally{f.sql.close();}
+});
+
+void test("TOS and BO transport require scoped item correction, replay, and verified private photo bytes",async t=>{
+ const f=fixture();try{
+  t.mock.timers.enable({apis:["Date"],now:new Date(at)});
+  f.sql.exec("ALTER TABLE running_classes ADD COLUMN operational_name TEXT DEFAULT 'QA class'; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT DEFAULT 'QA shift'; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT DEFAULT 'QA staff'; CREATE TABLE workforce_staff_registration_requests(id TEXT,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT)");
+  t.mock.method(OccurrenceResolver.prototype,"resolve",()=>Promise.resolve(projected));
+  t.mock.method(WorkforceStaffMemberAccessProofProvider.prototype,"getProof",()=>Promise.resolve({active:true,staffMemberId:staff}));
+  t.mock.method(StaffCenterAssignmentReader.prototype,"require",()=>Promise.resolve());
+  let allowAppend=true,allowView=true;
+  const access={validatePrincipal:()=>Promise.resolve(principal),authorizeSurface:()=>Promise.resolve(),authorize:(_actor:unknown,permission:string)=>{
+   if((permission==="delivery.class_opening.append_self"&&!allowAppend)||(!allowView&&permission.endsWith("view")))return Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"ACL denied",category:"forbidden",httpStatus:403}));
+   return Promise.resolve();
+  }} as unknown as AccessService;
+  const env={DB:f.db,MEMBER_MEDIA:{...f.bucket,get:(key:string)=>{
+   const stored=f.objects.get(key);return Promise.resolve(stored?{...stored,arrayBuffer:()=>Promise.resolve(Uint8Array.from(upload.bytes).buffer)}:null);
+  }},MEMBER_MEDIA_BUCKET_IDENTITY:"private"} as unknown as Env;
+  await f.configure([item(a),item(b,"CHECK_PHOTO")]);const opened=await f.build().confirm(principal,await f.input([{itemId:a,checked:true},{itemId:b,checked:true,photo:upload}]));assert.ok(opened);
+  const openingReceiptId=opened.receipt.receiptId,photo={mimeType:upload.mimeType,base64:Buffer.from(upload.bytes).toString("base64")};
+  const req={...scope,openingReceiptId,expectedVersion:1,requestKey:createCanonicalId(),itemPhotos:[{itemId:b,itemVersion:1,photo}]};
+  const append=(payload:Record<string,unknown>)=>dispatchClassOpening(env,access,principal,"POST","class-opening/append",payload);
+  const status=(n:number)=>(e:unknown)=>e instanceof DomainError&&e.httpStatus===n;
+  const {itemPhotos:unused,...base}=req;assert.ok(unused.length);
+  await assert.rejects(append({...base,photo}),status(409));
+  await assert.rejects(append({...req,itemPhotos:[{itemId:a,itemVersion:1,photo}]}),status(400));
+  await assert.rejects(append({...req,itemPhotos:[{itemId:b,itemVersion:2,photo}]}),status(400));
+  await assert.rejects(append({...req,centerId:other}),status(403));
+  allowAppend=false;await assert.rejects(append(req),status(403));allowAppend=true;
+  assert.equal(f.puts(),1);
+  const result=await append(req);
+  assert.ok(result);const data=result.data as {checklist:Extract<ClassChecklistHistory,{kind:"CHECKLIST"}>};
+  assert.equal(data.checklist.version,2);const correction=data.checklist.history[1];assert.ok(correction?.kind==="SUBMISSION");
+  const asset=correction.items[0]?.privateAssetId;assert.ok(asset);
+  assert.equal(f.puts(),2);assert.deepEqual(f.counts(),[1,1,2,2]);
+  assert.deepEqual((await append(req))?.data,result.data);assert.equal(f.puts(),2);
+  await assert.rejects(append({...req,requestKey:createCanonicalId()}),status(409));
+  await assert.rejects(append({...req,note:"changed"}),status(409));assert.equal(f.puts(),2);
+  const tosRead=()=>dispatchClassOpening(env,access,principal,"GET","class-opening/photo",{...scope,openingReceiptId,assetId:asset});
+  const boRead=(cId:string)=>dispatchBoOpeningEvidence(env,access,principal,{method:"GET",path:"opening-evidence/CLASS/"+openingReceiptId+"/photo/"+asset,resource:{centerId:cId}});
+  const expected={mimeType:photo.mimeType,base64:photo.base64};
+  assert.deepEqual((await tosRead())?.data,expected);
+  assert.deepEqual((await boRead(center))?.body,{data:expected});
+  const detail=await dispatchBoOpeningEvidence(env,access,principal,{method:"GET",path:"opening-evidence/CLASS/"+openingReceiptId,resource:{centerId:center}});
+  assert.ok(detail);assert.deepEqual((detail.body.data as {checklist:unknown}).checklist,data.checklist);
+  await assert.rejects(boRead(other),status(404));
+  allowView=false;await assert.rejects(boRead(center),status(403));allowView=true;
+  const record=await new OpeningEvidenceEventStore(f.db,f.bucket,"private").photoRecordForAuthorizedCenter({subjectType:"CLASS",centerId:center,openingReceiptId},asset);assert.ok(record);
+  const stored=f.objects.get(record.objectKey);assert.ok(stored);stored.customMetadata.checklistItemId=a;
+  await assert.rejects(tosRead(),status(404));await assert.rejects(boRead(center),status(404));
+  assert.deepEqual(f.counts(),[1,1,2,2]);assert.equal(f.puts(),2);
  }finally{f.sql.close();}
 });

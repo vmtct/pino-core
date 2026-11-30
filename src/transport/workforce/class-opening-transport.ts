@@ -9,6 +9,9 @@ import {ClassFirstOpeningStore,type ClassOpeningDenialReason} from "../../module
 import {ClassFirstOpeningCommand} from "../../modules/delivery/application/class-first-opening-command";
 import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
 import {OpeningEvidenceCommand} from "../../modules/delivery/application/opening-evidence-command";
+import {ClassChecklistMediaPolicy} from "../../modules/delivery/application/class-checklist-media-policy";
+import {ClassChecklistCorrectionCommand} from "../../modules/delivery/application/class-checklist-correction-command";
+import {ClassChecklistHistoryReader} from "../../modules/delivery/application/class-checklist-history-reader";
 import {validateIsoDate} from "../../modules/operating-cycle/domain/operating-cycle";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -31,7 +34,7 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     !(path==="class-opening/append"&&method==="POST")&&!(path==="class-opening/photo"&&method==="GET"))
     throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported class opening method",category:"validation",httpStatus:405});
   const base=["centerId","runningClassId","localDate"];
-  const extra=path==="class-opening/append"?["openingReceiptId","expectedVersion","requestKey","photo","photos","note"]:
+  const extra=path==="class-opening/append"?["openingReceiptId","expectedVersion","requestKey","photo","photos","note","itemPhotos"]:
     path==="class-opening/photo"?["openingReceiptId","assetId"]:method==="POST"?["photo"]:[];
   if(Object.keys(input).some(k=>![...base,...extra].includes(k)))bad("Unexpected opening field");
   const centerId=parseCanonicalId<"center">(key(input.centerId)),runningClassId=parseCanonicalId<"running_class">(key(input.runningClassId));
@@ -65,6 +68,7 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     if(scope&&(scope.subjectType!=="CLASS"||scope.centerId!==centerId||opening?.receipt.receiptId!==scope.openingReceiptId))deny();
     return {...a,opening};
   };
+  const mediaPolicy=new ClassChecklistMediaPolicy(env.DB);
   const evidence=new OpeningEvidenceCommand(async(actor,scope,operation)=>{
     if(operation==="REVIEW")deny();
     const a=await readScope(actor,operation==="APPEND"?append:view,scope);
@@ -81,12 +85,15 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     const receipt=a.opening?.receipt??null;
     const history=receipt?await evidence.history(principal,{subjectType:"CLASS",openingReceiptId:receipt.receiptId,centerId}):[];
     if(!history)conflict();
+    const checklist=receipt?await new ClassChecklistHistoryReader(env.DB).readAdmitted(centerId,receipt.receiptId):null;
+    if(receipt&&(!checklist||(checklist.kind==="CHECKLIST"&&checklist.version!==history.at(-1)?.version)))conflict();
     const names=await resolvePayrollVerifiedNames(env.DB,[...new Set(history.flatMap(e=>e.actor_staff_id?[e.actor_staff_id]:[]).concat(receipt?[receipt.openedByStaffId]:[]))],[]);
     return {centerId,runningClassId,localDate,state:receipt?"OPENED":"NOT_OPENED",receipt,
       openedByLegalFullName:receipt?names.staff.get(receipt.openedByStaffId)??null:null,
       history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,...openingReviewAccountRecorded(e),
         occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_ids,note:e.submission_note,verdict:e.verdict,reason:e.reason})),
-      canConfirm:!receipt&&await permitted(confirm),canAppend:Boolean(receipt)&&await permitted(append)};
+      checklist:checklist?.kind==="CHECKLIST"?checklist:null,
+      canConfirm:!receipt&&await permitted(confirm),canAppend:Boolean(receipt)&&await permitted(append)&&(checklist?.kind!=="CHECKLIST"||checklist.original.items.some(i=>i.mode==="CHECK_PHOTO"))};
   };
   await authorize(principal,view);
   if(path==="class-opening"&&method==="GET")return {data:await snapshot()};
@@ -100,9 +107,11 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     if(!await command.confirm(principal,{centerId,runningClassId,localDate,...(photo?{photo}:{})}))conflict();
     return {data:await snapshot()};
   }
-  const scope:EvidenceScope={subjectType:"CLASS",centerId,openingReceiptId:key(input.openingReceiptId)};
+  const scope={subjectType:"CLASS" as const,centerId,openingReceiptId:key(input.openingReceiptId)};
   if(path==="class-opening/photo"){
-    const photo=await evidence.privatePhoto(principal,scope,key(input.assetId));
+    await readScope(principal,view,scope);
+    const assetId=key(input.assetId),admission=await mediaPolicy.photoAdmitted(scope,assetId);
+    const photo=admission?await evidence.privatePhoto(principal,scope,assetId,admission.kind==="CHECKLIST"?admission.binding:undefined):null;
     if(!photo)throw new DomainError({code:ErrorCode.NotFound,message:"Private setup photo unavailable",category:"not_found",httpStatus:404});
     const bytes=new Uint8Array(photo.bytes);
     let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
@@ -113,11 +122,29 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
   try{
         if(input.photos!==undefined&&(!Array.isArray(input.photos)||input.photos.length<1||input.photos.length>10||input.photo!==undefined))bad("Invalid correction photos");
     if(input.note!==undefined&&(typeof input.note!=="string"||input.note.trim().length>1000))bad("Invalid correction note");
+    if(input.itemPhotos!==undefined){
+      if(input.photo!==undefined||input.photos!==undefined||!Array.isArray(input.itemPhotos)||input.itemPhotos.length<1||input.itemPhotos.length>10)bad("Invalid item correction photos");
+      const photos=input.itemPhotos.map((raw:unknown)=>{
+        if(!raw||typeof raw!=="object"||Array.isArray(raw))bad("Invalid item correction photo");
+        const p=raw as Record<string,unknown>;
+        if(Object.keys(p).some(k=>!["itemId","itemVersion","photo"].includes(k))||typeof p.itemVersion!=="number"||!Number.isSafeInteger(p.itemVersion)||p.itemVersion<1)bad("Invalid item correction photo");
+        return {itemId:key(p.itemId),itemVersion:p.itemVersion,upload:decodeReceptionPhoto(p.photo)};
+      });
+      const command=new ClassChecklistCorrectionCommand(async(actor,target)=>{
+        const a=await readScope(actor,append,target);
+        return {staffId:a.staffId,effectiveCenterId:centerId};
+      },env.DB,bucket,identity);
+      const result=await command.append(principal,scope,{expectedVersion:input.expectedVersion,requestKey:key(input.requestKey),photos,...(typeof input.note==="string"?{note:input.note}:{})});
+      if(!result)conflict();
+      return {data:await snapshot()};
+    }
+    await mediaPolicy.requireLegacyAppend(scope);
     const photos=Array.isArray(input.photos)?input.photos.map(decodeReceptionPhoto):[decodeReceptionPhoto(input.photo)];
     const result=await evidence.append(principal,scope,{expectedVersion:input.expectedVersion,requestKey:key(input.requestKey),photo:photos[0]!,additionalPhotos:photos.slice(1),...(typeof input.note==="string"?{note:input.note}:{})});
     if(!result)conflict();
   }catch(error){
-    if(error instanceof Error&&(error.message==="EVIDENCE_IDEMPOTENCY_CONFLICT"||error.message==="EVIDENCE_VERSION_CONFLICT"))conflict();
+    if(error instanceof Error&&(error.message==="EVIDENCE_IDEMPOTENCY_CONFLICT"||error.message==="EVIDENCE_VERSION_CONFLICT"||error.message==="CHECKLIST_ITEM_BOUND_APPEND_REQUIRED"||error.message==="CHECKLIST_CORRECTION_IDEMPOTENCY_CONFLICT"))conflict();
+    if(error instanceof Error&&error.message==="INVALID_CHECKLIST_CORRECTION_MEDIA")bad("Invalid item correction media");
     throw error;
   }
   return {data:await snapshot()};
