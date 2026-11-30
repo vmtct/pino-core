@@ -573,6 +573,17 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(nativeRuntime("draw","POST",runtimeDrawBody,"qa-closed-source-new")).rejects.toThrow("WISH_NATIVE_SCOPE_UNAVAILABLE");
  await expect(nativeRuntime("eligibility","GET",{personId,centerId})).rejects.toMatchObject({httpStatus:404});
  expect(await personBalance()).toMatchObject({balance:70});
+ // Synthetic terminal corruption fixture: legacy and native IDs must never collide.
+ await removeAffiliation();
+ try{
+  await expect(nativeRuntime("draw","POST",runtimeDrawBody,nativeAttempt)).rejects.toMatchObject({httpStatus:404});
+  expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(0);
+ }finally{await restoreAffiliation();}
+ expect(await nativeCount.countReceptionSupported(centerId,wishShift)).toBe(1);
+ await db.prepare("INSERT INTO pinoria_wish_pls_debits(id,student_profile_id,actor_user_id,unit_cost,draw_count,request_key_hash,request_fingerprint,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(actualNative.eventId,learner,actorUserId,10,1,"7".repeat(64),"8".repeat(64),at).run();
+ await expect(nativeCount.countReceptionSupported(centerId,wishShift)).rejects.toThrow("WISH_COUNT_UNAVAILABLE");
+ expect(await db.prepare(unifiedSql).bind(context.environment).first()).toMatchObject({reconciliation_clean:0});
+
 
 
 },120000);
