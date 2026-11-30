@@ -80,7 +80,10 @@ export async function dispatchStaffOnboardingTransport(
       parseCanonicalId<"workforce_staff_registration_request">(registrationDetailMatch[1]!));
     return { status:200, body:{ data } };
   }
-  const registrationReviewMatch = path.match(/^workforce\/staff-registration-requests\/([0-9a-f-]{36})\/(approve|reject)$/);
+  // Distinct two-stage command ingress: a predecessor Worker cannot interpret
+  // this as the legacy single-stage approve/reject command after a rollback.
+  const centerReviewCommand = path.match(/^workforce\/staff-registration-center-reviews\/([0-9a-f-]{36})\/(approve|reject)$/);
+  const registrationReviewMatch = centerReviewCommand ?? path.match(/^workforce\/staff-registration-requests\/([0-9a-f-]{36})\/(approve|reject)$/);
   if (registrationReviewMatch) {
     if (method !== "POST") invalid("Staff registration review requires POST");
     const idempotencyKey = request.idempotencyKey?.trim();
@@ -94,6 +97,7 @@ export async function dispatchStaffOnboardingTransport(
         invalid("Expected registration version is required");
       return {centerId:parseId<"center">(request.resource.centerId),expectedVersion:body.expectedVersion};
     })();
+    if (centerReviewCommand && !scoped) invalid("Two-stage review requires explicit Center scope");
     if (!scoped && body.expectedVersion !== undefined) invalid("Expected version requires explicit Center scope");
     if (registrationReviewMatch[2] === "approve") {
       if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");

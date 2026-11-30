@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { StaffRegistrationService } from "../src/app/staff-registration-service";
+import { dispatchStaffOnboardingTransport } from "../src/transport/bo/staff-onboarding-transport";
 import { StaffRegistrationCenterPolicy } from "../src/app/staff-registration-selected-center-policy";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -268,7 +269,25 @@ void test("PAP-2444 actual service: Manager review is non-provisioning; Founder 
       decision: "APPROVE" as const,
       idempotencyKey: "local-manager-review-" + requestId,
     };
+    const transportEnv = {DB:db,STAFF_PASSWORD_PEPPER:PASSWORD_PEPPER,STAFF_REGISTRATION_PII_KEY:PII_KEY,STAFF_DOCUMENTS:documentBucket} as unknown as Env;
+    const reviewPath = "workforce/staff-registration-center-reviews/" + requestId + "/approve";
+    const reviewCommand = {method:"POST",path:reviewPath,resource:{centerId:centerA},
+      body:{expectedVersion:dossier.version},idempotencyKey:reviewInput.idempotencyKey};
+    await assert.rejects(dispatchStaffOnboardingTransport(transportEnv,dev(),manager,{
+      method:"POST",path:reviewPath,body:{expectedVersion:dossier.version},idempotencyKey:"missing-center"
+    }));
+    await assert.rejects(dispatchStaffOnboardingTransport(transportEnv,dev(),manager,{
+      ...reviewCommand,resource:{centerId:centerB},idempotencyKey:"foreign-center"
+    }));
+    await assert.rejects(dispatchStaffOnboardingTransport(transportEnv,dev(),manager,{
+      ...reviewCommand,body:{expectedVersion:dossier.version,assignments:[]},idempotencyKey:"extra-assignment"
+    }));
+    assert.equal(raw.prepare("SELECT count(*) n FROM workforce_staff_registration_review_receipts WHERE registration_request_id=?").get(requestId)?.n,0);
+    const transportReview = await dispatchStaffOnboardingTransport(transportEnv,dev(),manager,reviewCommand);
+    assert.equal(transportReview?.status,200);
     const reviewed = await service.reviewCenter(dev(), manager, requestId, reviewInput);
+    assert.deepEqual(transportReview?.body.data,reviewed);
+    assert.deepEqual(await dispatchStaffOnboardingTransport(transportEnv,dev(),manager,reviewCommand),transportReview);
     assert.equal(reviewed.status, "PENDING_FOR_FOUNDER");
     assert.deepEqual(await service.reviewCenter(dev(), manager, requestId, reviewInput), reviewed);
     await assert.rejects(service.approve(dev(), manager, requestId, {
@@ -337,8 +356,9 @@ void test("PAP-2444 actual service: Manager review is non-provisioning; Founder 
       userId:finalized.userId, roleId:ritualRole, centerId:centerA};
     await assert.rejects(ensureRitualStagingOperator(diagnosticInput), /CANONICAL_PREREQUISITE_REQUIRED/);
     const ritualAssignment = await access.assignRole(dev(), founder, {
-      userId:finalized.userId, roleId:ritualRole, scopeType:"CENTER", scopeId:centerA,
+      userId:finalized.userId, roleId:ritualRole, scopeType:"CENTER", scopeId:centerA, effectiveFrom:at,
     });
+    assert.equal(raw.prepare("SELECT count(*) n FROM access_role_assignments WHERE id=? AND effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now')").get(ritualAssignment)?.n,1);
     const changesBefore = raw.prepare("SELECT total_changes() AS n").get()?.n;
     const diagnostic = await ensureRitualStagingOperator(diagnosticInput);
     assert.equal(diagnostic.operatorTransition,"EXISTING");
@@ -367,7 +387,18 @@ void test("PAP-2444 actual service: Manager review is non-provisioning; Founder 
       reason: "QA no longer requires",
       idempotencyKey: "local-manager-reject-" + rejectId,
     };
+    const rejectCommand = {method:"POST",path:"workforce/staff-registration-center-reviews/"+rejectId+"/reject",
+      resource:{centerId:centerA},body:{expectedVersion:rejectRequest.version,reason:rejectionInput.reason},
+      idempotencyKey:rejectionInput.idempotencyKey};
+    await assert.rejects(dispatchStaffOnboardingTransport(transportEnv,dev(),manager,{
+      method:"POST",path:rejectCommand.path,body:{reason:rejectionInput.reason},idempotencyKey:"missing-reject-center"
+    }));
+    assert.equal(raw.prepare("SELECT status FROM workforce_staff_registration_requests WHERE id=?").get(rejectId)?.status,"PENDING");
+    const transportReject = await dispatchStaffOnboardingTransport(transportEnv,dev(),manager,rejectCommand);
+    assert.equal(transportReject?.status,200);
     const rejected = await service.reviewCenter(dev(), manager, rejectId, rejectionInput);
+    assert.deepEqual(transportReject?.body.data,rejected);
+    assert.deepEqual(await dispatchStaffOnboardingTransport(transportEnv,dev(),manager,rejectCommand),transportReject);
     assert.equal(rejected.status, "REJECTED");
     assert.deepEqual(await service.reviewCenter(dev(), manager, rejectId, rejectionInput), rejected);
     const afterReject = raw.prepare(`SELECT
