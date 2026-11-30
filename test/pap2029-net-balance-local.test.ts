@@ -184,6 +184,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,status:"READY",visitId:arrived.visit.id,banners:[{bannerRevisionId:banner.revisionId,policyRevisionId:policy.revisionId,unitCost:10,maxCount:10,pity:{since4:0,since5:0,guarantee:false}}]});
  const runtimeQuote=await dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{method:"GET",path:"pinoria/pls-wish/quote",body:{centerId,learnerId:learner}});
  expect(runtimeQuote).toMatchObject({status:200,body:{data:{balance:100}}});
+ await expect(dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{method:"GET",path:"pinoria/person-pls-wish/eligibility",body:{centerId,personId:learner}})).rejects.toMatchObject({httpStatus:409});
  await expect(dispatchTosPlsWishRuntime(env,{...staffContext,environment:"production"},access,staffPrincipal,proof,{method:"GET",path:"pinoria/pls-wish/quote",body:{centerId,learnerId:learner}})).rejects.toMatchObject({httpStatus:403});
  await expect(quote.quote(staffContext,staffPrincipal,proof,{centerId:createCanonicalId<"center">(),learnerId:learner})).rejects.toMatchObject({httpStatus:403});
  await expect(quote.quote(staffContext,staffPrincipal,null,{centerId,learnerId:learner})).rejects.toMatchObject({httpStatus:403});
@@ -592,6 +593,8 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await db.batch(fenceSql.map(s=>db.prepare(s)));
  expect(await db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control").first()).toMatchObject({mode:"LEGACY",epoch:1});
  await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='DRAIN',epoch=2 WHERE id=1 AND mode='LEGACY' AND epoch=1").run();
+ const mounted=(path:string,method:string,body:unknown)=>dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{path,method,body});
+ for(const path of ["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reception-count","pinoria/person-pls-wish/eligibility"])await expect(mounted(path,"GET",{})).rejects.toMatchObject({httpStatus:409});
  const countReceipts=async()=>db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE command_scope='pinoria.pls.toppi_practice.v1'").first();
  const beforeFence=await countReceipts();
  const fencedEarn={studentProfileId:learner,sourceReceiptId:"qa-fenced-new",sourceLearnerRef:"qa-fenced",rewardCode:"PLS" as const,amount:10,earnedAt:at};
@@ -601,6 +604,13 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)").bind(newEvent,personId,centerId,actorUserId,"STAFF_TRAINING",newEvent,10,null,at).run()).rejects.toThrow("PLS_PERSON_WRITE_FENCED");
  expect(await personBalance()).toMatchObject({balance:70});
  expect(await db.prepare(unifiedSql).bind(context.environment).first()).toMatchObject({reconciliation_clean:0});
+ // Isolated mode-routing proof only: intentionally contaminated fixture lacks the empty-activation guard.
+ await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='PERSON',epoch=3 WHERE id=1 AND mode='DRAIN' AND epoch=2").run();
+ for(const path of ["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reveal"])await expect(mounted(path,"GET",{})).rejects.toMatchObject({httpStatus:409});
+ await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{centerId,personId})).rejects.toMatchObject({httpStatus:404});
+ await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{})).rejects.toMatchObject({httpStatus:400});
+ await expect(mounted("pinoria/pls-wish/reception-count","GET",{})).rejects.toMatchObject({httpStatus:400});
+ expect(await personBalance()).toMatchObject({balance:70});
 
 
 
