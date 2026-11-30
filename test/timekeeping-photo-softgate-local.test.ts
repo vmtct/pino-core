@@ -16,6 +16,7 @@ import {BoTimekeepingPhotoReader} from "../src/modules/workforce/application/bo-
 import {BoTimekeepingEvidenceList} from "../src/modules/workforce/application/bo-timekeeping-evidence-list";
 import {dispatchBoTimekeepingEvidenceListCandidate} from "../src/transport/bo/workforce-timekeeping-evidence-list-candidate";
 import {WorkforceTimekeepingManagerReadService} from "../src/modules/workforce/application/timekeeping-manager-read-service";
+import {TimekeepingManagerCloseService} from "../src/modules/workforce/application/timekeeping-manager-close-service";
 import {dispatchBoTimekeepingPhotoCandidate} from "../src/transport/bo/workforce-timekeeping-photo-candidate";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
@@ -232,5 +233,19 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  expect(cursorPage.data.map(r=>r.session.id)).toEqual([sessionId]);expect(cursorPage.nextCursor).toBeNull();
  expect(await list.list(founder,{...listQuery,limit:1,offset:1})).toEqual(cursorPage);
  expect((await list.list(founder,{...listQuery,staffMemberId:second.staffMemberId})).data.map(r=>r.session.id)).toEqual([secondSession.id]);
+ // Manager resolution is an audited update, not a Staff self-checkout.
+ now=new Date("2026-09-06T05:00:00.000Z");
+ const managerClose=new TimekeepingManagerCloseService(db,access,()=>now);
+ const closeInput={sessionId:secondSession.id,checkOutAt:"2026-09-06T04:00:00.000Z",reason:"Synthetic missed checkout",idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)};
+ const resolved=await managerClose.resolve(ctx,founder,closeInput);
+ expect(resolved.session.status).toBe("CLOSED");
+ expect(await managerClose.resolve(ctx,founder,closeInput)).toEqual(resolved);
+ const managerRow=(await list.list(founder,{...listQuery,staffMemberId:second.staffMemberId})).data[0];
+ expect(managerRow).toMatchObject({createdBy:second.userId,updatedBy:founder.userId,createdAt:"2026-09-06T02:00:00.000Z",updatedAt:"2026-09-06T05:00:00.000Z",session:{status:"CLOSED",recorded:{checkInAt:"2026-09-06T02:00:00.000Z",checkOutAt:"2026-09-06T04:00:00.000Z"}}});
+ await db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
+ SELECT ?,occurred_at,request_id,actor_type,?,action,subject_type,subject_id,outcome,environment,payload_json,schema_version FROM audit_events
+ WHERE subject_id=? AND action='WORKFORCE_TIMEKEEPING_MISSED_CHECKOUT_RESOLVED' AND outcome='succeeded' LIMIT 1`).bind(createCanonicalId<"audit_event">(),second.userId,secondSession.id).run();
+ expect((await list.list(founder,{...listQuery,staffMemberId:second.staffMemberId})).data[0]).toMatchObject({createdBy:second.userId,updatedBy:null});
+
 
 },30000);
