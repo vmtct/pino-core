@@ -18,6 +18,7 @@ import staffPersistenceSql from "../ops/pap2425-staff-mission-persistence-candid
 import {composePersonPlsUnifiedReconciliationCandidate} from "../src/modules/wish/application/person-pls-unified-reconciliation-candidate";
 import {NativeWishReversalRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-reversal-repository-candidate";
 import {NativeWishBoEventAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-bo-event-admission-candidate";
+import {PlsWishPublishedItemRead} from "../src/modules/wish/application/pls-wish-published-item-read";
 import {NativeWishDrawRepositoryCandidate} from "../src/modules/wish/application/person-wish-native-draw-repository-candidate";
 import {NativeWishSnapshotCandidate} from "../src/modules/wish/application/person-wish-native-snapshot-candidate";
 import {NativeWishDrawAdmissionCandidate} from "../src/modules/wish/application/person-wish-native-draw-admission-candidate";
@@ -508,6 +509,24 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const reverseRepo=new NativeWishReversalRepositoryCandidate(db,()=>new Date("2026-11-17T01:00:50.000Z"));
  const nativeReverseKey={eventId:nextDraw.eventId,personId,centerId,reason:"QA repository reverse",requestKeyHash:"e".repeat(64)};
  const nativeBo=new NativeWishBoEventAdmissionCandidate(db,access,reverseRepo);
+ const rewardReader=new PlsWishPublishedItemRead(db,env.MEDIA);
+ const previewNative=()=>nativeBo.rewardMedia(staffContext,boPrincipal,centerId,nextDraw.eventId,1,rewardReader);
+ const nativePreview=await previewNative();
+ expect(nativePreview).toMatchObject({sha256:rewardHash,byteSize:rewardBytes.length,bytesBase64:btoa(String.fromCharCode(...rewardBytes))});
+ await expect(nativeBo.rewardMedia(staffContext,boPrincipal,createCanonicalId<"center">(),nextDraw.eventId,1,rewardReader)).rejects.toMatchObject({httpStatus:403});
+ await expect(nativeBo.rewardMedia(staffContext,boPrincipal,centerId,nextDraw.eventId,2,rewardReader)).rejects.toMatchObject({httpStatus:404});
+ await env.MEDIA.put(rewardKey,new Uint8Array(rewardBytes.length),{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:rewardHash}});
+ try{await expect(previewNative()).rejects.toMatchObject({httpStatus:404});}
+ finally{await env.MEDIA.put(rewardKey,rewardBytes,{httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:rewardHash}});}
+ const studentOutcome=(await nativeBo.detail(staffContext,boPrincipal,centerId,actualNative.eventId)).outcomes[0]!;
+ expect(await nativeBo.rewardMedia(staffContext,boPrincipal,centerId,actualNative.eventId,1,rewardReader)).toMatchObject({itemId:studentOutcome.item_id,revision:studentOutcome.item_revision,rarity:studentOutcome.rarity});
+ try{
+  await expect(nativeBo.rewardMedia(staffContext,boPrincipal,centerId,actualNative.eventId,1,{preview:async(itemId,revision)=>{
+   const value=await rewardReader.preview(itemId,revision);
+   await removeAffiliation();
+   return value;
+  }})).rejects.toMatchObject({httpStatus:404});
+ }finally{await restoreAffiliation();}
  const nativePage=await nativeBo.list(staffContext,boPrincipal,centerId,{limit:1,personId});
  expect(nativePage).toMatchObject([{eventId:nextDraw.eventId,personId,status:"COMMITTED"}]);
  expect(nativePage[0]).not.toHaveProperty("outcomes");
@@ -536,6 +555,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const admitted=await nativeBo.invalidate(context,principal,nativeReverseKey);
  expect(admitted.readback).toMatchObject({personId,status:"INVALIDATED",reversalReason:nativeReverseKey.reason,refundEventId:admitted.receipt.refundEventId});
  const reversed=admitted.receipt;
+ expect(await previewNative()).toEqual(nativePreview);
  expect(await nativeBo.list(staffContext,boPrincipal,centerId,{limit:1,personId})).toMatchObject([{eventId:nextDraw.eventId,status:"INVALIDATED",refundEventId:reversed.refundEventId}]);
  expect(reversed).toMatchObject({eventId:nextDraw.eventId,refund:10,balanceBefore:60,balanceAfter:70,replayed:false});
  await db.prepare("UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=?").bind("2026-11-17T01:01:00.000Z",createCanonicalId<"request">(),"2026-11-17T01:01:00.000Z",beneficiarySession).run();

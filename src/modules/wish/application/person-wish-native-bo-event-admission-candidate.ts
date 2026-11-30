@@ -6,6 +6,7 @@ import {parseCanonicalId} from "../../../platform/ids/canonical-id";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {wishReversalConflict} from "./pls-wish-bo-event-admission";
+import type {PlsWishPublishedItemRead} from "./pls-wish-published-item-read";
 import type {NativeWishReversalRepositoryCandidate} from "./person-wish-native-reversal-repository-candidate";
 import type {WishOutcomeRow} from "./pls-wish-event-read-repository";
 const deny=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Wish BO access denied",category:"forbidden",httpStatus:403});
@@ -82,6 +83,16 @@ export class NativeWishBoEventAdmissionCandidate {
  async detail(c:RequestContext,p:AccessPrincipal,center:string,event:string){
   const centerId=await this.admit(c,p,center);
   return this.read(c,centerId,id<"person_pls_event">(event));
+ }
+ async rewardMedia(c:RequestContext,p:AccessPrincipal,center:string,event:string,ordinal:number,reader:Pick<PlsWishPublishedItemRead,"preview">){
+  if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>10)throw invalid();
+  const detail=await this.detail(c,p,center,event),outcome=detail.outcomes.find(o=>o.ordinal===ordinal);
+  if(!outcome)throw absent();
+  const media=await reader.preview(outcome.item_id,outcome.item_revision);
+  if(media.itemId!==outcome.item_id||media.revision!==outcome.item_revision||media.rarity!==outcome.rarity)throw absent();
+  const fresh=await this.detail(c,p,center,event),again=fresh.outcomes.find(o=>o.ordinal===ordinal);
+  if(fresh.personId!==detail.personId||fresh.sourceType!==detail.sourceType||fresh.sourceId!==detail.sourceId||!again||again.item_id!==outcome.item_id||again.item_revision!==outcome.item_revision||again.rarity!==outcome.rarity)throw absent();
+  return media;
  }
  async invalidate(c:RequestContext,p:AccessPrincipal,key:{centerId:string;eventId:string;reason:string;requestKeyHash:string}){
   const centerId=await this.admit(c,p,key.centerId,true),eventId=id<"person_pls_event">(key.eventId);
