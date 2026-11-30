@@ -100,7 +100,10 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
  const actorUserId=(await ensureFounderBootstrap(db,base,"pap2029-founder@pino.invalid")).founderUserId;
  const context={...base,actor:{actorType:"user" as const,actorId:actorUserId,subject:"synthetic-local-qa"}};
- for(const candidateSql of [personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql,nativeCommitSql,nativeReplaySql,nativeReverseSql,nativeReverseReplaySql])await db.batch(candidateSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+ const orderedSchema=[personLedgerSql,personPitySql,nativePresenceSql,nativeSettlementSql,nativeOutcomesSql,nativeCommitSql,nativeReplaySql,nativeReverseSql,nativeReverseReplaySql,staffPersistenceSql];
+ await db.batch(orderedSchema.flatMap(sql=>sql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s))));
+ expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events").first()).toMatchObject({n:0});
+ expect(await db.prepare("SELECT COUNT(*) n FROM staff_mission_assignment_candidates").first()).toMatchObject({n:0});
  const learner=createCanonicalId<"student_profile">();
  await db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Wish transaction QA',2018,'YEAR_ONLY','ACTIVE',?,?,1)").bind(learner,at,at).run();
  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(learner,centerId,"pap2029-local-transaction",at,actorUserId).run();
@@ -527,7 +530,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  // Real legacy source census is intentionally not enriched by candidate ledger data.
  // Missing historical Toppi provenance and proof-only native receipts must block cutover.
  await db.prepare("CREATE VIEW candidate_legacy_pls_source_projection AS "+legacyProjectionSql.trim().replace(/;$/,"")).run();
- await db.batch(staffPersistenceSql.trim().split(/;\s*\n(?=CREATE )/).map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
+
  const unifiedSql=composePersonPlsUnifiedReconciliationCandidate(legacyReconciliationSql,staffReconciliationSql,nativeReconciliationSql);
  const unified=await db.prepare(unifiedSql).bind(context.environment).first();
  // Both tests in this file share the local DB: prior synthetic earn and uncommitted debit remain visible.
