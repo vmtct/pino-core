@@ -485,6 +485,6 @@ export class ToppiRewardControlPlane extends WorkerEntrypoint<Env> {
   }
 
   async readPlsBalance(studentProfileId: string) {
-    return new PinoriaPlsLedgerService(this.env.DB).balance(parseCanonicalId<"student_profile">(studentProfileId));
+    return new PinoriaPlsLedgerService(this.env.DB).balance(parseCanonicalId<"student_profile">(studentProfileId),this.env.APP_ENV);
   }
 }
