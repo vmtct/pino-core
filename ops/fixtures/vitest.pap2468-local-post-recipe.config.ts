@@ -8,5 +8,5 @@ export default defineConfig(async()=>{
  TEST_MIGRATIONS:migrations,MEMBER_MEDIA_BUCKET_IDENTITY:"pino-member-media-test",
  STAFF_REGISTRATION_PII_KEY:"test-registration-pii-key-that-is-at-least-thirty-two-characters"
  },r2Buckets:["MEMBER_MEDIA"],d1Databases:["MIGRATION_REHEARSAL_DB"]}})],
- test:{include:["ops/fixtures/pap2468-local-post-recipe.vitest.ts"],setupFiles:["./test/setup.ts"]}};
+ test:{include:["ops/fixtures/pap2468-local-post-recipe.test.ts"],setupFiles:["./test/setup.ts"]}};
 });
