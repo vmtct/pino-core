@@ -12,6 +12,8 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { toErrorResponse } from "../../platform/errors/error-response";
 import { PinoriaSelfItemOwnershipReadService } from "../../modules/pinoria/application/pinoria-self-item-ownership-read-service";
+import { PinoriaSelfSetService } from "../../modules/pinoria/application/pinoria-self-set-service";
+import { projectHouseCharacterLayers } from "./afterschool-house-character-layers";
 import { PinoriaItemService } from "../../modules/pinoria/application/pinoria-item-service";
 import { PinoriaSelfService } from "../../modules/pinoria/application/pinoria-self-service";
 import { PinoriaWorldService } from "../../modules/pinoria/application/pinoria-world-service";
@@ -201,8 +203,15 @@ export async function executeAfterschoolPrivateAuthRequest(
           }
         }
         const [instance, inventory] = await Promise.all([readWorld(), readInventory()]);
+        const character = instance?.world.status === "ACTIVE" && scope.wardrobe && inventory
+          ? projectHouseCharacterLayers(
+            await new PinoriaSelfSetService(env.DB, clock).read(scope.wardrobe.selfId, scope.wardrobe.centerId),
+            inventory,
+          )
+          : null;
         if (!await stillAuthorized()) return unavailable();
         const avatar = instance?.world.status === "ACTIVE" ? {
+          ...(character ?? {}),
           displayName: instance.world.displayName,
           scenes: instance.world.scenes.filter((scene) => scene.status === "ACTIVE" && instance.sceneAccess[scene.id])
             .map((scene) => ({ id: scene.id, displayName: scene.displayName })),
