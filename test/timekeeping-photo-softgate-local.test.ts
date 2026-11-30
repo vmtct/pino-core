@@ -153,6 +153,21 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  expect(await dispatchBoTimekeepingPhotoCandidate(ctx,founder,{...request,path:path+"/media?key=x"},boReader)).toBeNull();
  await expect(dispatchBoTimekeepingPhotoCandidate(ctx,staff,request,boReader)).rejects.toMatchObject({httpStatus:403});
  expect((await photoReads()).results).toHaveLength(2);
+ // Actual mounted transport must enforce the separate Center grant before bytes or read audit.
+ const mediaRequest={...request,path:path+"/media"};
+ expect(await actual(manager,request)).toEqual({status:200,body:{data:{sessionId,photoEvidenceStatus:"BOUND",missingReason:null}}});
+ expect(await actual(manager)).toMatchObject({status:200,body:{data:{data:[{session:{id:sessionId},evidenceReceiptState:"BOUND_RECEIPT"}]}}});
+ await expect(actual(foreignManager,mediaRequest)).rejects.toMatchObject({httpStatus:403});
+ await expect(actual(manager,{...mediaRequest,path:"workforce/timekeeping/"+sessionId+"/photo/"+other.staffMemberId+"/media"})).rejects.toMatchObject({httpStatus:403});
+ await expect(actual({...manager,externalProvider:"support"},mediaRequest)).rejects.toMatchObject({httpStatus:403});
+ expect((await photoReads()).results).toHaveLength(2);
+ expect(await actual(manager,mediaRequest)).toEqual(encoded);
+ const mountedAudits=(await photoReads()).results;
+ expect(mountedAudits).toHaveLength(3);
+ const managerAudit=mountedAudits.filter(a=>a.actor_id===manager.userId);
+ expect(managerAudit).toHaveLength(1);
+ expect(managerAudit[0]).toMatchObject({subject_id:sessionId});
+ expect(JSON.parse(managerAudit[0]!.payload_json)).toEqual({centerId,staffMemberId:staff.staffMemberId,photoId:bound.photoId});
 
  const altered=bytes.slice();altered[100]=7;
  await expect(service.uploadSelf(ctx,staff,{...upload,bytes:altered.buffer})).rejects.toMatchObject({httpStatus:409});
@@ -208,7 +223,8 @@ it("PAP-1430 actual migrated D1 and local private R2: missing audit then same-se
  now=new Date("2026-10-16T00:00:00.000Z");
  expect((await list.list(founder,listQuery)).data[0]).toMatchObject({session:{status:"CLOSED"},evidenceReceiptState:"RETENTION_EXPIRED",updatedBy:staff.userId});
  await expect(boReader.media(ctx,founder,boScope)).rejects.toMatchObject({httpStatus:403});
- expect((await photoReads()).results).toHaveLength(2);
+ await expect(actual(manager,mediaRequest)).rejects.toMatchObject({httpStatus:403});
+ expect((await photoReads()).results).toHaveLength(3);
  const failingPurge=new WorkforcePhotoRetentionService(db,{delete:()=>Promise.reject(new Error("synthetic delete outage"))} as unknown as R2Bucket,()=>now);
  expect(await failingPurge.purgeDue(ctx)).toEqual({deleted:0,retry:1});
  expect(await db.prepare("SELECT status,delete_after FROM workforce_checkin_photo_evidence WHERE id=?").bind(bound.photoId).first()).toEqual({status:"DELETE_PENDING",delete_after:now.toISOString()});
