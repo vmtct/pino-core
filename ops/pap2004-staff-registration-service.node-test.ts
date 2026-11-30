@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { StaffRegistrationService } from "../src/app/staff-registration-service";
 import { dispatchStaffOnboardingTransport } from "../src/transport/bo/staff-onboarding-transport";
+import { dispatchFounderStaffRegistrationFinalization } from "../src/transport/ho/staff-registration-finalization-transport";
 import { StaffRegistrationCenterPolicy } from "../src/app/staff-registration-selected-center-policy";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -325,9 +326,32 @@ void test("PAP-2444 actual service: Manager review is non-provisioning; Founder 
       idempotencyKey: "local-founder-finalize-" + reviewed.receiptId,
       assignments: [{ roleId: staffRole, scopeType: "CENTER" as const, scopeId: centerA }],
     };
+    const historicalCommand = {method:"POST",path:"workforce/staff-registration-finalizations/"+reviewed.receiptId+"/receipt",
+      idempotencyKey:finalizationInput.idempotencyKey,body:{expectedVersion:finalizationInput.expectedVersion,assignments:finalizationInput.assignments}};
+    const historicalActor = {actorType:"founder" as const,subject:founder.userId};
+    const beforeHistory=raw.prepare("SELECT total_changes() n").get()?.n;
+    assert.deepEqual(await service.readFounderFinalizationReceipt(founder,reviewed.receiptId,finalizationInput),{state:"NOT_OBSERVED"});
+    assert.deepEqual(await dispatchFounderStaffRegistrationFinalization(transportEnv,historicalCommand,historicalActor,dev()),
+      {status:200,body:{data:{state:"NOT_OBSERVED"}}});
+    await assert.rejects(service.readFounderFinalizationReceipt(manager,reviewed.receiptId,finalizationInput));
+    assert.equal(raw.prepare("SELECT total_changes() n").get()?.n,beforeHistory);
     const finalized = await service.finalizeFromCenterReview(dev(), founder, reviewed.receiptId, finalizationInput);
     assert.equal(finalized.status, "APPROVED");
     assert.deepEqual(await service.finalizeFromCenterReview(dev(), founder, reviewed.receiptId, finalizationInput), finalized);
+    const afterHistory=raw.prepare("SELECT total_changes() n").get()?.n;
+    assert.deepEqual(await dispatchFounderStaffRegistrationFinalization(transportEnv,historicalCommand,historicalActor,dev()),
+      {status:200,body:{data:{state:"COMMITTED",receipt:finalized}}});
+    assert.deepEqual(await service.readFounderFinalizationReceipt(founder,reviewed.receiptId,finalizationInput),
+      {state:"COMMITTED",receipt:finalized});
+    assert.deepEqual(await service.readFounderFinalizationReceipt(founder,reviewed.receiptId,{...finalizationInput,idempotencyKey:"not-observed"}),
+      {state:"NOT_OBSERVED"});
+    await assert.rejects(service.readFounderFinalizationReceipt(founder,reviewed.receiptId,{...finalizationInput,expectedVersion:finalizationInput.expectedVersion+1}));
+    await assert.rejects(service.readFounderFinalizationReceipt(founder,reviewed.receiptId,{...finalizationInput,assignments:[{roleId:staffRole,scopeType:"CENTER",scopeId:centerB}]}));
+    await assert.rejects(service.readFounderFinalizationReceipt(founder,reviewed.receiptId,{...finalizationInput,assignments:[{roleId:staffRole,scopeType:"CENTER",scopeId:centerA,effectiveFrom:at}]}));
+    await assert.rejects(service.readFounderFinalizationReceipt(manager,reviewed.receiptId,finalizationInput));
+    await assert.rejects(dispatchFounderStaffRegistrationFinalization(transportEnv,{...historicalCommand,method:"GET"},historicalActor,dev()));
+    await assert.rejects(dispatchFounderStaffRegistrationFinalization(transportEnv,{...historicalCommand,body:{...historicalCommand.body,extra:true}},historicalActor,dev()));
+    assert.equal(raw.prepare("SELECT total_changes() n").get()?.n,afterHistory);
     const grant = raw.prepare("SELECT scope_type,scope_id,role_id FROM access_role_assignments WHERE user_id=?").get(finalized.userId);
     assert.equal(grant?.scope_type, "CENTER");
     assert.equal(grant?.scope_id, centerA);

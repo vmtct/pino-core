@@ -514,6 +514,32 @@ export class StaffRegistrationService {
     });
   }
 
+  // Historical recovery is read-only. A missing key is not evidence that
+  // an earlier command failed; never call the provisioning path here.
+  async readFounderFinalizationReceipt(principal: AccessPrincipal,
+    receiptId: CanonicalId<"workforce_staff_registration_request">,
+    input: { expectedVersion:number; idempotencyKey:string; assignments:StaffAccessAssignmentInput[] }):
+    Promise<{state:"NOT_OBSERVED"}|{state:"COMMITTED";receipt:StaffRegistrationApprovalResult}> {
+    await this.access.authorizeFounderHo(principal);
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) invalid("Expected registration version is required");
+    const receipt = await this.requireFounderApprovedReceipt(receiptId);
+    const centerId = registrationCenter(receipt.selected_center_id);
+    if (receipt.expected_version !== input.expectedVersion) fail(ErrorCode.Conflict,"Review receipt version does not match",409,"conflict");
+    await new StaffRegistrationCenterPolicy(this.db,this.access).requireStaffAssignment(centerId,input.assignments);
+    for (const assignment of input.assignments) {
+      await this.access.authorize(principal,"access.role.assign",staffAccessScopeResource(assignment.scopeType,assignment.scopeId));
+    }
+    const evidence = await commandReplayEvidence({ method:"POST",
+      path:`workforce/staff-registration-finalizations/${receiptId}/finalize`,
+      idempotencyKey:input.idempotencyKey,
+      body:{ actorUserId:principal.userId, receiptId, registrationRequestId:receipt.registration_request_id,
+        selectedCenterId:centerId, expectedVersion:input.expectedVersion, assignments:input.assignments,
+        pinoriaIdentity:{mode:"CREATE_STAFF_ONLY_PERSON"} } });
+    const replay = await this.finalizationByKey(evidence.idempotencyKeyHash);
+    if (!replay) return {state:"NOT_OBSERVED"};
+    return {state:"COMMITTED",receipt:await this.replayFinalization(replay,evidence.requestFingerprint,principal.userId,receiptId)};
+  }
+
   async finalizeFromCenterReview(context: RequestContext, principal: AccessPrincipal,
     receiptId: CanonicalId<"workforce_staff_registration_request">,
     input: { expectedVersion:number; idempotencyKey:string; assignments:StaffAccessAssignmentInput[] }): Promise<StaffRegistrationApprovalResult> {

@@ -46,7 +46,7 @@ export async function dispatchFounderStaffRegistrationFinalization(
     return {status:200,body:{data:await service.listFounderFinalizationRoles(principal,
       parseCanonicalId<"workforce_staff_registration_request">(roles[1]!))}};
   }
-  const finalize=/^workforce\/staff-registration-finalizations\/([0-9a-f-]{36})\/finalize$/.exec(path);
+  const finalize=/^workforce\/staff-registration-finalizations\/([0-9a-f-]{36})\/(finalize|receipt)$/.exec(path);
   if(finalize){
     if(method!=="POST") throw methodDenied();
     const idempotencyKey=request.idempotencyKey?.trim();
@@ -55,6 +55,9 @@ export async function dispatchFounderStaffRegistrationFinalization(
     exactKeys(body,["expectedVersion","assignments"]);
     if(typeof body.expectedVersion!=="number"||!Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1)
       throw invalid("Expected review version is required");
+    if(finalize[2]==="receipt") return {status:200,body:{data:await service.readFounderFinalizationReceipt(principal,
+      parseCanonicalId<"workforce_staff_registration_request">(finalize[1]!),
+      {expectedVersion:body.expectedVersion,idempotencyKey,assignments:assignments(body.assignments)})}};
     return {status:201,body:{data:await service.finalizeFromCenterReview(context,principal,
       parseCanonicalId<"workforce_staff_registration_request">(finalize[1]!),
       {expectedVersion:body.expectedVersion,idempotencyKey,assignments:assignments(body.assignments)})}};
