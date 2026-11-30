@@ -11,6 +11,7 @@ import {createStaffMissionAdmissionCandidate} from '../src/app/staff-mission-adm
 import {createStaffMissionReadCandidate} from '../src/app/staff-mission-read-candidate';
 import {dispatchStaffMissionCandidate,dispatchStaffMissionRuntime} from '../src/transport/staff-mission-candidate';
 import {executeTosLearningAsPrincipal} from '../src/transport/tos/tos-transport';
+import {executeBoAccessAsPrincipal} from '../src/transport/bo/bo-transport';
 import {StaffMissionRegistrationCandidate} from '../src/modules/learning-mission/application/staff-mission-registration-candidate';
 import {StaffMissionLifecycleCandidate} from '../src/modules/learning-mission/application/staff-mission-lifecycle-candidate';
 import {ensurePermissionRegistry} from '../src/modules/access-control/application/permission-registry-sync';
@@ -73,6 +74,7 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
  const parent=(method:string,path:string,body:Record<string,unknown>,idempotencyKey?:string)=>executeTosLearningAsPrincipal(env,{method,path,body:{centerId,...body},...(idempotencyKey===undefined?{}:{idempotencyKey})},selfPrincipal);
  const tos=(method:string,path:string,body:Record<string,unknown>,idempotencyKey?:string)=>runtime(db,ctx,selfPrincipal,'TOS',{method,path,body:{centerId,...body},...(idempotencyKey===undefined?{}:{idempotencyKey})});
  const boRequest=(method:string,path:string,body:Record<string,unknown>,idempotencyKey?:string)=>runtime(db,managerCtx,managerPrincipal,'BO',{method,path,resource:{centerId},body,...(idempotencyKey===undefined?{}:{idempotencyKey})});
+ const boParent=(method:string,path:string,body:Record<string,unknown>,idempotencyKey?:string,selectedCenter:string=centerId)=>executeBoAccessAsPrincipal(env,{method,path,resource:{centerId:selectedCenter},body,...(idempotencyKey===undefined?{}:{idempotencyKey})},managerPrincipal);
  const input={centerId,missionId,idempotencyKey:'migrated-training-register'};
  await expect(tos('GET',catalog,{})).rejects.toMatchObject({httpStatus:403});
  await expect(registration.register(ctx,input)).rejects.toThrow();
@@ -88,8 +90,13 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
   expect(await parent('POST',path,{missionId},input.idempotencyKey)).toMatchObject({status:200,body:{data:{id:assignment.id,plsValueSnapshot:60}}});
   expect((await parent('POST',path+'/'+assignment.id+'/complete',{expectedVersion:1},'parent-wrong-surface')).status).toBe(404);
   expect((await parent('GET',catalog,{centerId:createCanonicalId<'center'>()})).status).toBe(403);
+  expect(await boParent('GET',path,{})).toMatchObject({status:200,body:{data:{items:[{id:assignment.id,status:'ASSIGNED'}]}}});
+  expect(await boParent('GET',path+'/'+assignment.id,{})).toMatchObject({status:200,body:{data:{items:[{id:assignment.id,staffDisplayLabel:'Synthetic Training Staff'}]}}});
+  expect((await boParent('GET',path,{},undefined,createCanonicalId<'center'>())).status).toBe(403);
+  expect((await boParent('POST',path+'/'+assignment.id+'/cancel',{expectedVersion:1},'parent-bo-cancel')).status).toBe(404);
  }else{
   expect((await parent('GET',catalog,{})).status).toBe(409);
+  expect((await boParent('GET',path,{})).status).toBe(409);
  }
  expect(await tos('GET',catalog,{})).toMatchObject({status:200,body:{data:{items:[{id:missionId,plsValue:60}]}}});
  expect(await tos('GET',path,{})).toMatchObject({status:200,body:{data:{items:[{id:assignment.id,cancelWindowOpen:true}]}}});
@@ -114,6 +121,7 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
  expect(await selfRead.listAssignments(readInput)).toMatchObject({items:[{id:assignment.id,plsValueSnapshot:60}]});
  const command={centerId,assignmentId:assignment.id,source:'BO' as const,action:'COMPLETE' as const,expectedVersion:1,idempotencyKey:'migrated-training-complete'};
  await expect(selfLifecycle.execute(ctx,command)).rejects.toThrow();
+ if(personMode)expect(await boParent('POST',path+'/'+assignment.id+'/complete',{expectedVersion:1},command.idempotencyKey)).toMatchObject({status:200,body:{data:{version:2,statusAfter:'COMPLETED'}}});
  const completed=await lifecycle.execute(managerCtx,command);
  expect(await lifecycle.execute(managerCtx,command)).toEqual(completed);
  expect(await boRequest('POST',path+'/'+assignment.id+'/complete',{expectedVersion:1},command.idempotencyKey)).toMatchObject({status:200,body:{data:completed}});
@@ -123,6 +131,7 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
  // Historical unfenced synthetic debt proof only; clean PERSON activation never creates retired Quick Choice commerce.
  if(!personMode)await db.prepare('INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)').bind(createCanonicalId<'person_pls_event'>(),personId,centerId,manager,'QUICK_CHOICE',createCanonicalId(),-60,null,at).run();
  const reopen={...command,action:'REOPEN' as const,expectedVersion:2,reason:'Correct Training evidence',idempotencyKey:'migrated-training-reopen'};
+ if(personMode)expect(await boParent('POST',path+'/'+assignment.id+'/reopen',{expectedVersion:2,reason:reopen.reason},reopen.idempotencyKey)).toMatchObject({status:200,body:{data:{version:3,statusAfter:'ASSIGNED'}}});
  const reversed=await lifecycle.execute(managerCtx,reopen);
  expect(await lifecycle.execute(managerCtx,reopen)).toEqual(reversed);
  expect(await boRequest('POST',path+'/'+assignment.id+'/reopen',{expectedVersion:2,reason:reopen.reason},reopen.idempotencyKey)).toMatchObject({status:200,body:{data:reversed}});
@@ -135,6 +144,7 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
  await expect(tos('GET',catalog,{})).rejects.toMatchObject({httpStatus:403});
  if(personMode)expect((await parent('GET',catalog,{})).status).toBe(403);
  await expect(boRequest('GET',path,{})).rejects.toMatchObject({httpStatus:403});
+ if(personMode)expect((await boParent('GET',path,{})).status).toBe(403);
  expect(await boRequest('POST',path+'/'+assignment.id+'/complete',{expectedVersion:3},'migrated-training-repeat-complete')).toMatchObject({status:200,body:{data:{version:4,statusAfter:'COMPLETED'}}});
  expect(await boRequest('POST',path+'/'+assignment.id+'/reopen',{expectedVersion:4,reason:reopen.reason},'migrated-training-repeat-reopen')).toMatchObject({status:200,body:{data:{version:5,statusAfter:'ASSIGNED'}}});
  await expect(tos('POST',path+'/'+assignment.id+'/cancel',{expectedVersion:5},'transport-cancel-reopened')).rejects.toMatchObject({httpStatus:409});
@@ -153,5 +163,6 @@ export async function rehearseStaffMissionAdmission(personMode:boolean){
  await expect(lifecycle.execute(managerCtx,reopen)).rejects.toThrow();
  await expect(tos('POST',path,{missionId},input.idempotencyKey)).rejects.toMatchObject({httpStatus:403});
  await expect(boRequest('POST',path+'/'+assignment.id+'/reopen',{expectedVersion:2,reason:reopen.reason},reopen.idempotencyKey)).rejects.toMatchObject({httpStatus:403});
+ if(personMode)expect((await boParent('POST',path+'/'+assignment.id+'/reopen',{expectedVersion:2,reason:reopen.reason},reopen.idempotencyKey)).status).toBe(403);
  expect(await db.prepare("SELECT COUNT(*) n FROM candidate_person_pls_events WHERE source_kind IN ('STAFF_TRAINING','STAFF_TRAINING_REVERSAL')").first()).toMatchObject({n:2});
 }
