@@ -324,3 +324,56 @@ void test("PAP-2439 unified candidate keeps bypass-only, OPEN and Reception revi
   assert.deepEqual(await reads.listOccurrenceLedger({...filter,offset:3},reviewer),{total:3,rows:[]});
  }finally{sql.close();}
 });
+
+void test("PAP-2439 Reception occurrence detail preserves exact audit before and after real READY and review",async()=>{
+ const {sql,db,store,run,puts}=fixture();
+ try{
+  sql.exec("ALTER TABLE running_classes ADD COLUMN center_id TEXT; ALTER TABLE running_classes ADD COLUMN operational_name TEXT; ALTER TABLE workforce_shift_templates ADD COLUMN display_label TEXT; ALTER TABLE workforce_staff_members ADD COLUMN status TEXT; ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT;");
+  run("UPDATE running_classes SET center_id=?,operational_name='Art'",center);run("UPDATE workforce_shift_templates SET display_label='Morning'");run("UPDATE workforce_staff_members SET status='active',display_label='Unverified'");
+  sql.exec("CREATE TABLE workforce_staff_registration_requests(id TEXT PRIMARY KEY,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT);");
+  sql.exec(readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8"));
+  sql.exec("CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,center_id TEXT,work_date TEXT,shift_template_id TEXT,staff_member_id TEXT,status TEXT);CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,request_fingerprint TEXT);");
+  const workDate="2026-11-15",when=workDate+"T01:00:00.000Z",openedAt=workDate+"T01:01:00.000Z",reviewAt=workDate+"T01:02:00.000Z";
+  const key={centerId:id<"center">(1),workDate,shiftTemplateId:template};
+  const context={environment:"development" as const,requestId:id<"request">(200),actor:{actorType:"user" as const,actorId:id<"access_user">(201),subject:"synthetic"}};
+  let checks=0,injectReady=false,injected=false;
+  const receiptId=id(202),scope:EvidenceScope={subjectType:"RECEPTION",openingReceiptId:receiptId,centerId:center};
+  const makeReady=()=>{
+   const p=photo(scope,203,staff,openedAt);
+   run("INSERT INTO workforce_reception_ready_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",receiptId,center,workDate,template,staff,openedAt,"08:00","12:00",
+    p.receipt.receiptId,p.receipt.privateAssetId,p.bucketIdentity,p.objectKey,p.mimeType,p.byteSize,p.etag,p.version,p.checksumSha256,p.receipt.submittedAt);
+  };
+  const authorize=(_context:typeof context,selected:string)=>{
+   checks++;if(selected!==center)return Promise.reject(Error("CENTER_DENIED"));
+   if(injectReady&&checks===3){makeReady();injected=true;}
+   return Promise.resolve();
+  };
+  // The callback accepts the full request-context union in production.
+  const authorizeCenter:Parameters<OpeningEvidenceReadService["detailReceptionOccurrence"]>[2]=(_ctx,selected)=>authorize(context,selected);
+  const reads=new OpeningEvidenceReadService(db);
+  assert.equal(await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer),null);
+  const action="workforce.reception.enter_without_opening";
+  const assignmentId=id(204),eventId=id(205),actorId=context.actor.actorId;
+  run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'CANCELLED')",assignmentId,center,workDate,template,staff);
+  const payload={centerId:center,workDate,shiftTemplateId:template,staffId:staff,assignmentId,readyStateAtEntry:"NOT_READY"};
+  const fact={eventId,occurredAt:when,actorId,...payload};
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(["ENTER_WITHOUT_OPENING",actorId,staff,center,workDate,template,assignmentId])));
+  const fingerprint=Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
+  run("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json) VALUES(?,?,?,'user',?,?,'workforce_shift_assignment',?,'succeeded','development',?)",eventId,when,context.requestId,actorId,action,assignmentId,JSON.stringify(payload));
+  run("INSERT INTO command_receipts VALUES(?,?,?,?,?,?)",id(206),action,assignmentId,JSON.stringify(fact),when,fingerprint);
+  const bypass=await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer);assert.ok(bypass);
+  assert.equal(bypass.readyState,"NOT_READY");assert.equal(bypass.openingReceiptId,null);assert.equal(bypass.evidence,null);assert.equal(bypass.checklist,null);assert.equal(bypass.bypassCount,1);assert.deepEqual(bypass.facts,[{kind:"ENTRY_AUDIT",receipt:fact}]);
+  await assert.rejects(reads.detailReceptionOccurrence(context,{...key,centerId:id<"center">(2)},authorizeCenter,reviewer),/CENTER_DENIED/);
+  assert.equal(await reads.detailReceptionOccurrence(context,{...key,workDate:"2026-11-16"},authorizeCenter,reviewer),null);
+  checks=0;injectReady=true;
+  await assert.rejects(reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer),/RECEPTION_OCCURRENCE_DETAIL_CONFLICT/);
+  assert.equal(injected,true);injectReady=false;
+  const pending=await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer);assert.ok(pending?.evidence);
+  assert.equal(pending.occurrenceKey,bypass.occurrenceKey);assert.equal(pending.readyState,"READY");assert.equal(pending.openingReceiptId,receiptId);assert.deepEqual(pending.facts,bypass.facts);assert.equal(pending.evidence.row.status,"PENDING");assert.equal(pending.evidence.row.canReview,true);
+  assert.equal((await reads.detailReceptionOccurrence(context,key,authorizeCenter,staff))?.evidence?.row.canReview,false);
+  const approval=await store.reviewAdmitted(scope,manager,{expectedVersion:1,requestKey:id(207),occurredAt:reviewAt,roundId:pending.evidence.row.latestRoundId,verdict:"APPROVED"});assert.ok(approval);
+  const approved=await reads.detailReceptionOccurrence(context,key,authorizeCenter,reviewer);assert.ok(approved?.evidence);
+  assert.equal(approved.evidence.row.status,"APPROVED");assert.equal(approved.evidence.row.version,2);assert.equal(approved.evidence.row.canReview,false);assert.deepEqual(approved.facts,bypass.facts);
+  assert.equal(puts(),0);
+ }finally{sql.close();}
+});

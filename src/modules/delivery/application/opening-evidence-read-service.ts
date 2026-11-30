@@ -1,3 +1,7 @@
+import type {RequestContext} from "../../../app/request-context";
+import type {CenterId} from "../../center/domain/center";
+import {ReceptionBypassFactReaderCandidate,type ReceptionOccurrenceKey} from "../../workforce/infrastructure/reception-bypass-fact-reader-candidate";
+import {canonicalInstant} from "../domain/occurrence";
 import {isCanonicalId} from "../../../platform/ids/canonical-id";
 import {resolvePayrollVerifiedNames} from "../../workforce/application/payroll-verified-name";
 import type {EvidenceScope} from "./opening-evidence-event-store";
@@ -160,6 +164,35 @@ export class OpeningEvidenceReadService{
   const fresh=await auditReader.readAdmitted(scope,auditLimit,auditOffset);
   if(!fresh||JSON.stringify(fresh)!==JSON.stringify(audit))throw conflict();
   return {audit,evidence,checklist:checklist?.kind==="CHECKLIST"?checklist:null};
+ }
+ /** Unmounted Reception occurrence detail. The caller supplies real BO Center
+  * read admission and derives reviewer authority independently of audit facts. */
+ async detailReceptionOccurrence(context:RequestContext,scope:ReceptionOccurrenceKey,authorizeCenterRead:(context:RequestContext,centerId:CenterId)=>Promise<void>,reviewerStaffId:string|null,founderWithoutStaff=false){
+  const key=Object.freeze({...scope}),reader=new ReceptionBypassFactReaderCandidate(this.db,authorizeCenterRead);
+  const conflict=()=>new Error("RECEPTION_OCCURRENCE_DETAIL_CONFLICT");
+  type ReadyRow={receipt_id:string;center_id:string;work_date:string;shift_template_id:string;opened_at:string};
+  const readReady=async()=>{
+   const result=await this.db.prepare("SELECT receipt_id,center_id,work_date,shift_template_id,opened_at FROM workforce_reception_ready_receipts WHERE center_id=? AND work_date=? AND shift_template_id=? LIMIT 2").bind(key.centerId,key.workDate,key.shiftTemplateId).all<ReadyRow>();
+   if(!result.success||result.results.length>1)throw conflict();
+   const row=result.results[0]??null;
+   if(row){if(!isCanonicalId(row.receipt_id)||row.center_id!==key.centerId||row.work_date!==key.workDate||row.shift_template_id!==key.shiftTemplateId)throw conflict();canonicalInstant(row.opened_at);}
+   return row;
+  };
+  const facts=await reader.list(context,key),ready=await readReady();
+  if(ready&&facts.some(f=>f.receipt.occurredAt>ready.opened_at))throw conflict();
+  const evidence=ready?await this.detail({subjectType:"RECEPTION",openingReceiptId:ready.receipt_id,centerId:key.centerId},reviewerStaffId,founderWithoutStaff):null;
+  if(ready&&(!evidence||evidence.row.subjectType!=="RECEPTION"||evidence.row.openingReceiptId!==ready.receipt_id||evidence.row.centerId!==key.centerId||evidence.row.workDate!==key.workDate||evidence.row.openedAt!==ready.opened_at))throw conflict();
+  const freshFacts=await reader.list(context,key),freshReady=await readReady();
+  if(JSON.stringify(freshFacts)!==JSON.stringify(facts)||JSON.stringify(freshReady)!==JSON.stringify(ready))throw conflict();
+  if(ready&&evidence){
+   const head=await this.db.prepare("SELECT version,round_id FROM delivery_opening_evidence_timeline WHERE subject_type='RECEPTION' AND opening_receipt_id=? AND center_id=? ORDER BY version DESC LIMIT 1").bind(ready.receipt_id,key.centerId).first<{version:number;round_id:string}>();
+   if(!head||head.version!==evidence.row.version||head.round_id!==evidence.row.latestRoundId)throw conflict();
+  }
+  await authorizeCenterRead(context,key.centerId);
+  if(!ready&&!facts.length)return null;
+  return {subjectType:"RECEPTION" as const,...key,occurrenceKey:key.centerId+":"+key.workDate+":"+key.shiftTemplateId,
+   readyState:ready?"READY" as const:"NOT_READY" as const,openingReceiptId:ready?.receipt_id??null,openedAt:ready?.opened_at??null,
+   bypassCount:facts.length,facts,evidence,checklist:null,canReviewWithoutSubmission:false as const};
  }
  async detail(scope:EvidenceScope,reviewerStaffId:string|null,founderWithoutStaff=false){
   if(!isCanonicalId(scope.openingReceiptId))throw new TypeError("INVALID_EVIDENCE_SUBJECT");
