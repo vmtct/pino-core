@@ -12,7 +12,7 @@ function run(fn){
  db.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE persons(id TEXT PRIMARY KEY,version INTEGER NOT NULL);
  CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
- CREATE TABLE access_users(id TEXT PRIMARY KEY);
+ CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,payload_json TEXT CHECK(json_valid(payload_json)));
  CREATE TABLE mytime_guest_profiles(id TEXT PRIMARY KEY,person_id TEXT UNIQUE REFERENCES persons(id),center_id TEXT REFERENCES centers(id),category TEXT,guardian_parent_user_id TEXT,guardian_relationship TEXT,version INTEGER);
  CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);
  CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT REFERENCES student_profiles(id),center_id TEXT REFERENCES centers(id),checked_in_at TEXT,checked_out_at TEXT);
@@ -51,3 +51,41 @@ test("immutable entry, checkout chronology and history",()=>run(x=>{
  x.enter();assert.throws(()=>x.exit(id(10),at));assert.throws(()=>x.db.exec("UPDATE pinoria_guest_house_visits SET center_id='"+other+"'"));x.exit();assert.throws(()=>x.db.exec("UPDATE pinoria_guest_house_visits SET checkout_reason='changed'"));assert.throws(()=>x.db.exec("DELETE FROM pinoria_guest_house_visits"));
 }));
 test("unrelated Student visit remains usable while Guest present",()=>run(x=>{x.enter();x.studentEnter();x.db.exec("UPDATE student_visits SET checked_out_at='2026-11-30T09:00:00.000Z'");assert.equal(x.db.prepare("SELECT count(*) n FROM pinoria_guest_house_visits WHERE checked_out_at IS NULL").get().n,1)}));
+
+function atomic(db,fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r}catch(e){db.exec("ROLLBACK");throw e}}
+const key="a".repeat(64),fingerprint="b".repeat(64);
+function audit(db,action,aid,visit,version,when,patch={}){
+ db.prepare("INSERT INTO audit_events VALUES(?,?,'user',?,?, 'pinoria_guest_house_visit',?,'succeeded',?)").run(aid,out,actor,action==="CHECK_IN"?"PINORIA_GUEST_HOUSE_CHECKED_IN":"PINORIA_GUEST_HOUSE_CHECKED_OUT",visit,JSON.stringify({personId:p,guestId:g,centerId:c,visitVersion:version,visitOccurredAt:when,...patch}));
+}
+function receipt(db,action,aid,visit,version,when,k=key,f=fingerprint){
+ db.prepare("INSERT INTO pinoria_guest_house_visit_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(actor,c,action,k,f,visit,p,g,version,when,aid);
+}
+test("atomic distinct arrival and departure receipts preserve original historical version",()=>run(x=>{
+ atomic(x.db,()=>{x.enter();audit(x.db,"CHECK_IN",id(30),id(10),1,at);receipt(x.db,"CHECK_IN",id(30),id(10),1,at)});
+ atomic(x.db,()=>{assert.equal(x.exit().changes,1);audit(x.db,"CHECK_OUT",id(31),id(10),2,out);receipt(x.db,"CHECK_OUT",id(31),id(10),2,out)});
+ const rows=x.db.prepare("SELECT action,committed_version,fingerprint FROM pinoria_guest_house_visit_receipts ORDER BY committed_version").all();
+ assert.deepEqual(rows.map(r=>({...r})),[{action:"CHECK_IN",committed_version:1,fingerprint},{action:"CHECK_OUT",committed_version:2,fingerprint}]);
+ assert.throws(()=>x.db.exec("UPDATE pinoria_guest_house_visit_receipts SET fingerprint='"+key+"'"),/IMMUTABLE/);
+ assert.throws(()=>x.db.exec("DELETE FROM pinoria_guest_house_visit_receipts"),/IMMUTABLE/);
+}));
+test("wrong audit or missing audit rolls back the whole candidate operation",()=>run(x=>{
+ for(const bad of [{centerId:other},{personId:other},{visitVersion:2},{visitOccurredAt:out}]){
+  assert.throws(()=>atomic(x.db,()=>{x.enter();audit(x.db,"CHECK_IN",id(30),id(10),1,at,bad);receipt(x.db,"CHECK_IN",id(30),id(10),1,at)}),/RECEIPT_MISMATCH/);
+  assert.equal(x.db.prepare("SELECT count(*) n FROM pinoria_guest_house_visits").get().n,0);
+  assert.equal(x.db.prepare("SELECT count(*) n FROM audit_events").get().n,0);
+ }
+ assert.throws(()=>atomic(x.db,()=>{x.enter();receipt(x.db,"CHECK_IN",id(30),id(10),1,at)}),/RECEIPT_MISMATCH/);
+}));
+test("new key cannot fabricate a second receipt for the same transition",()=>run(x=>{
+ atomic(x.db,()=>{x.enter();audit(x.db,"CHECK_IN",id(30),id(10),1,at);receipt(x.db,"CHECK_IN",id(30),id(10),1,at)});
+ assert.throws(()=>atomic(x.db,()=>{audit(x.db,"CHECK_IN",id(31),id(10),1,at);receipt(x.db,"CHECK_IN",id(31),id(10),1,at,"c".repeat(64))}),/UNIQUE/);
+ assert.equal(x.db.prepare("SELECT count(*) n FROM audit_events").get().n,1);
+ assert.equal(x.db.prepare("SELECT fingerprint FROM pinoria_guest_house_visit_receipts WHERE actor_id=? AND center_id=? AND action='CHECK_IN' AND key_hash=?").get(actor,c,key).fingerprint,fingerprint);
+}));
+test("same key cannot bind a different Visit or fingerprint; rollback leaves original receipt",()=>run(x=>{
+ atomic(x.db,()=>{x.enter();audit(x.db,"CHECK_IN",id(30),id(10),1,at);receipt(x.db,"CHECK_IN",id(30),id(10),1,at)});
+ atomic(x.db,()=>{x.exit();audit(x.db,"CHECK_OUT",id(31),id(10),2,out);receipt(x.db,"CHECK_OUT",id(31),id(10),2,out)});
+ assert.throws(()=>atomic(x.db,()=>{x.enter(id(11));audit(x.db,"CHECK_IN",id(32),id(11),1,at);receipt(x.db,"CHECK_IN",id(32),id(11),1,at,key,"c".repeat(64))}),/UNIQUE/);
+ assert.equal(x.db.prepare("SELECT count(*) n FROM pinoria_guest_house_visits").get().n,1);
+ assert.equal(x.db.prepare("SELECT count(*) n FROM audit_events").get().n,2);
+}));
