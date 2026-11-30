@@ -12,6 +12,7 @@ import {ClassChecklistOpeningCommand,type ChecklistOpeningInput} from "../src/mo
 import {putAdmittedOpeningPhoto,type OpeningPhotoUpload} from "../src/modules/delivery/application/private-opening-photo-producer";
 import {OpeningEvidenceEventStore} from "../src/modules/delivery/application/opening-evidence-event-store";
 import {OriginalClassChecklistReader} from "../src/modules/delivery/application/original-class-checklist-reader";
+import {ClassChecklistCorrectionCommand} from "../src/modules/delivery/application/class-checklist-correction-command";
 
 const id=<T extends string>(n:number)=>parseCanonicalId<T>("00000000-0000-7000-8000-"+String(n).padStart(12,"0"));
 const center=id<"center">(1),other=id<"center">(2),klass=id<"running_class">(3),path=id<"path_program">(4),space=id(5),
@@ -28,7 +29,7 @@ type Stored={size:number;etag:string;version:string;httpMetadata:R2PutOptions["h
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT,time_zone TEXT); CREATE TABLE learning_spaces(id TEXT PRIMARY KEY,center_id TEXT,status TEXT); CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT,learning_space_id TEXT,path_program_id TEXT,version INTEGER,status TEXT,weekday_iso INTEGER,window_starts_local TEXT,window_ends_local TEXT); CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT); CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY,status TEXT,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT); CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT,coverage_mode TEXT,effective_start_local TEXT,effective_end_local TEXT); CREATE TABLE workforce_running_class_responsibilities(shift_assignment_id TEXT,running_class_id TEXT,status TEXT,role_type TEXT); CREATE TABLE calendar_exclusions(center_id TEXT,status TEXT,starts_on_local_date TEXT,ends_before_local_date TEXT,scope_type TEXT,path_program_id TEXT,running_class_id TEXT);");
- for(const p of ["../migrations/0180_workforce_reception_ready_receipts.sql","../migrations/0183_delivery_opening_evidence.sql","./fixtures/pap2439-checklist-configuration-schema.sql","./fixtures/pap2439-checklist-opening-schema.sql"])
+ for(const p of ["../migrations/0180_workforce_reception_ready_receipts.sql","../migrations/0183_delivery_opening_evidence.sql","./fixtures/pap2439-checklist-configuration-schema.sql","./fixtures/pap2439-checklist-opening-schema.sql","./fixtures/pap2439-checklist-correction-schema.sql"])
   sql.exec(readFileSync(new URL(p,import.meta.url),"utf8"));
  const run=(statement:string,...args:SQLInputValue[])=>sql.prepare(statement).run(...args);
  for(const x of [center,other])run("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')",x);
@@ -231,5 +232,52 @@ void test("reader fails closed when immutable item/photo relationship is corrupt
   f.sql.exec("DROP TRIGGER delivery_class_checklist_snapshot_no_update;");
   f.run("UPDATE delivery_class_checklist_snapshots SET items_json=json_set(items_json,'$[0].privateAssetId',?)",id(99));
   await assert.rejects(reader.readAdmitted(center,opened.receipt.receiptId),/CHECKLIST_EVIDENCE_READ_CONFLICT/);
+ }finally{f.sql.close();}
+});
+
+void test("correction command binds original item, appends one round, exact replay without new PUT",async()=>{
+ const f=fixture();try{
+  await f.configure([item(a),item(b,"CHECK_PHOTO"),item(c,"CHECK_PHOTO")]);
+  const opened=await f.build().confirm(principal,await f.input([{itemId:a,checked:true},{itemId:b,checked:true,photo:upload},{itemId:c,checked:true,photo:upload}]));assert.ok(opened);
+  const eScope={subjectType:"CLASS" as const,openingReceiptId:opened.receipt.receiptId,centerId:center};
+  const evidence=new OpeningEvidenceEventStore(f.db,f.bucket,"private"),reviewActor={staffId:coworker,effectiveCenterId:center};
+  const history=await evidence.historyAdmitted(eScope,reviewActor);
+  const first=history[0];assert.ok(first); const rejected=await evidence.reviewAdmitted(eScope,reviewActor,{expectedVersion:1,requestKey:createCanonicalId(),occurredAt:at,roundId:first.round_id,verdict:"REJECTED",reason:"Retake tools"});assert.equal(rejected?.event.verdict,"REJECTED");
+  await f.configuration.saveItem({...item(c,"CHECK_PHOTO"),status:"RETIRED"},1,f.actor);
+  const cmd=new ClassChecklistCorrectionCommand(()=>Promise.resolve({staffId:staff,effectiveCenterId:center}),f.db,f.bucket,"private",()=>new Date(at));
+  const req={expectedVersion:2,requestKey:createCanonicalId(),photos:[{itemId:c,itemVersion:1,upload}],note:"New photo"};
+  const result=await cmd.append(principal,eScope,req);
+  assert.equal(result?.outcome,"CREATED");assert.equal(result.event.version,3);assert.equal(result.event.items[0]?.itemId,c);assert.equal(result.event.items[0]?.itemVersion,1);
+  assert.deepEqual(f.counts(),[1,1,3,3]);assert.equal(f.puts(),3);
+  const replay=await cmd.append(principal,eScope,req);
+  assert.equal(replay?.outcome,"REPLAYED");assert.deepEqual(replay.event,result.event);assert.equal(f.puts(),3);
+  assert.ok(!JSON.stringify(result).includes("object_key")&&!JSON.stringify(result).includes("bucket"));
+  await assert.rejects(cmd.append(principal,eScope,{...req,note:"Changed"}),/CHECKLIST_CORRECTION_IDEMPOTENCY_CONFLICT/);
+  assert.equal(await cmd.append(principal,eScope,{...req,requestKey:createCanonicalId()}),null);assert.equal(f.puts(),3);
+  const end=await evidence.historyAdmitted(eScope,reviewActor);assert.equal(end[1]?.verdict,"REJECTED");assert.equal(end[2]?.kind,"SUBMISSION");
+ }finally{f.sql.close();}
+});
+void test("correction denied after upload and concurrent exact retries cannot create duplicate rounds",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO")]);const opened=await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload}]));assert.ok(opened);
+  const eScope={subjectType:"CLASS" as const,openingReceiptId:opened.receipt.receiptId,centerId:center};
+  const req={expectedVersion:1,requestKey:createCanonicalId(),photos:[{itemId:b,itemVersion:1,upload}]};
+  let calls=0;
+  const denied=new ClassChecklistCorrectionCommand(()=>++calls===2?Promise.reject(new Error("DENIED")):Promise.resolve({staffId:staff,effectiveCenterId:center}),f.db,f.bucket,"private",()=>new Date(at));
+  await assert.rejects(denied.append(principal,eScope,req),/DENIED/);assert.deepEqual(f.counts(),[1,1,1,1]);
+  const cmd=new ClassChecklistCorrectionCommand(()=>Promise.resolve({staffId:staff,effectiveCenterId:center}),f.db,f.bucket,"private",()=>new Date(at));
+  const both=await Promise.all([cmd.append(principal,eScope,req),cmd.append(principal,eScope,req)]);
+  assert.deepEqual(both.map(x=>x?.outcome).sort(),["CREATED","REPLAYED"]);assert.deepEqual(both[0]?.event,both[1]?.event);assert.deepEqual(f.counts(),[1,1,2,2]);
+ }finally{f.sql.close();}
+});
+void test("correction R2 failure and staff deactivation at commit do not add a round",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO"),item(c,"CHECK_PHOTO")]);const opened=await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload},{itemId:c,checked:true,photo:upload}]));assert.ok(opened);
+  const eScope={subjectType:"CLASS" as const,openingReceiptId:opened.receipt.receiptId,centerId:center};
+  const req={expectedVersion:1,requestKey:createCanonicalId(),photos:[{itemId:b,itemVersion:1,upload},{itemId:c,itemVersion:1,upload}]};
+  const cmd=new ClassChecklistCorrectionCommand(()=>Promise.resolve({staffId:staff,effectiveCenterId:center}),f.db,f.bucket,"private",()=>new Date(at));
+  f.failAt(4);assert.equal(await cmd.append(principal,eScope,req),null);assert.deepEqual(f.counts(),[1,1,1,2]);
+  f.onPut(n=>{if(n===6)f.run("UPDATE workforce_staff_members SET status='inactive' WHERE id=?",staff)});
+  assert.equal(await cmd.append(principal,eScope,req),null);assert.deepEqual(f.counts(),[1,1,1,2]);
  }finally{f.sql.close();}
 });
