@@ -12,6 +12,7 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { toErrorResponse } from "../../platform/errors/error-response";
 import { PinoriaSelfItemOwnershipReadService } from "../../modules/pinoria/application/pinoria-self-item-ownership-read-service";
+import { PinoriaItemService } from "../../modules/pinoria/application/pinoria-item-service";
 import { PinoriaSelfService } from "../../modules/pinoria/application/pinoria-self-service";
 import { PinoriaWorldService } from "../../modules/pinoria/application/pinoria-world-service";
 import { resolveAvatarWorldLearner, type AvatarWorldSubject } from "../../modules/pinoria/application/world-avatar-learner-eligibility";
@@ -84,9 +85,12 @@ export async function executeAfterschoolPrivateAuthRequest(
     }
 
     const url = new URL(request.url);
-    const pinoriaMatch = /^\/private\/afterschool\/pinoria\/([0-9a-f-]+)$/.exec(url.pathname);
+    const pinoriaMatch = /^\/private\/afterschool\/pinoria\/([0-9a-f-]+)(?:\/(scene|item)\/([0-9a-f-]+))?$/.exec(url.pathname);
+    const mediaKind = pinoriaMatch?.[2];
+    const mediaId = pinoriaMatch?.[3];
     const studentId = pinoriaMatch?.[1];
     const pinoria = studentId !== undefined && isCanonicalId(studentId)
+      && (mediaId === undefined || isCanonicalId(mediaId))
       && env.AFTERSCHOOL_PINORIA_READ_ENABLED === "true";
     const target = pinoria ? { path: "/v1/member/pinoria", method: "GET" } : PATHS[url.pathname];
     if (!target || request.method !== target.method || url.search || (pinoria && url.href.endsWith("?"))) {
@@ -140,18 +144,64 @@ export async function executeAfterschoolPrivateAuthRequest(
         };
         const scope = await resolveScope(at);
         if (!scope) return unavailable();
-        const [instance, inventory] = await Promise.all([
-          new PinoriaWorldService(env.DB, clock).liveForStudent(id, false),
-          scope.wardrobe
-            ? new PinoriaSelfItemOwnershipReadService(env.DB, clock).owned(scope.wardrobe.selfId, scope.wardrobe.centerId)
-            : null,
-        ]);
-        const freshAt = clock().toISOString();
-        const fresh = await auth.validateParentSession(match[1]!, freshAt);
-        if (fresh.parentUserId !== principal.parentUserId || fresh.sessionId !== principal.sessionId
-          || JSON.stringify(await resolveScope(freshAt)) !== JSON.stringify(scope)) return unavailable();
-
-        // Return member display fields only. Media needs a separate authorized projection.
+        const readWorld = () => new PinoriaWorldService(env.DB, clock).liveForStudent(id, false);
+        const readInventory = () => scope.wardrobe
+          ? new PinoriaSelfItemOwnershipReadService(env.DB, clock).owned(scope.wardrobe.selfId, scope.wardrobe.centerId)
+          : null;
+        const stillAuthorized = async () => {
+          const freshAt = clock().toISOString();
+          const fresh = await auth.validateParentSession(match[1]!, freshAt);
+          return fresh.parentUserId === principal.parentUserId && fresh.sessionId === principal.sessionId
+            && JSON.stringify(await resolveScope(freshAt)) === JSON.stringify(scope);
+        };
+        if (mediaKind && mediaId) {
+          // Resolve storage references from current domain records, never from the caller.
+          const mediaReference = async () => {
+            if (mediaKind === "scene") {
+              const instance = await readWorld();
+              if (instance?.world.status !== "ACTIVE" || !instance.sceneAccess[mediaId]) return null;
+              const scene = instance.world.scenes.find((candidate) => candidate.id === mediaId && candidate.status === "ACTIVE");
+              return scene && /^pinoria\/world\/uploads\/[0-9a-f]{64}\.png$/.test(scene.baseAssetKey)
+                ? { key: scene.baseAssetKey, mime: "image/png", version: scene.version, owner: instance.id,
+                  source: "PNR-WORLD/V1", sha: null, size: null } : null;
+            }
+            const inventory = await readInventory();
+            const item = inventory?.items.find((candidate) => candidate.itemId === mediaId
+              && candidate.itemStatus === "PUBLISHED" && candidate.ownership.status === "ACTIVE");
+            if (!item) return null;
+            const current = await new PinoriaItemService(env.DB, clock).get(parseCanonicalId<"pinoria_item">(mediaId));
+            const asset = current.asset;
+            const ext = /^pinoria\/item\/uploads\/[0-9a-f]{64}\.(png|webp)$/.exec(asset?.key ?? "")?.[1];
+            return asset && ext && asset.key === item.assetKey && asset.mimeType === "image/" + ext
+              && current.status === "PUBLISHED" && current.revision === item.itemRevision
+              ? { key: asset.key, mime: asset.mimeType, version: current.revision, owner: String(item.ownership.revision),
+                source: "PNR-ITEM/V1", sha: asset.sha256, size: asset.byteSize } : null;
+          };
+          const reference = await mediaReference();
+          if (!reference) return unavailable();
+          const object = await env.MEDIA.get(reference.key);
+          if (!object) return unavailable();
+          // Match the canonical BO World and Item upload ceilings. Keep R2 bytes streaming.
+          const maxBytes = (mediaKind === "scene" ? 25 : 10) * 1024 * 1024;
+          let serve = false;
+          try {
+            if (object.httpMetadata?.contentType !== reference.mime || !Number.isSafeInteger(object.size)
+              || object.size <= 0 || object.size > maxBytes
+              || (reference.size !== null && reference.size !== object.size)
+              || object.customMetadata?.source !== reference.source
+              || !/^[0-9a-f]{64}$/.test(object.customMetadata.contentSha256 ?? "")
+              || (reference.sha !== null && reference.sha !== object.customMetadata.contentSha256)
+              || JSON.stringify(await mediaReference()) !== JSON.stringify(reference)
+              || !await stillAuthorized()) return unavailable();
+            const response = new Response(object.body, { headers: { ...noStore, "content-type": reference.mime } });
+            serve = true;
+            return response;
+          } finally {
+            if (!serve) await object.body.cancel();
+          }
+        }
+        const [instance, inventory] = await Promise.all([readWorld(), readInventory()]);
+        if (!await stillAuthorized()) return unavailable();
         const avatar = instance?.world.status === "ACTIVE" ? {
           displayName: instance.world.displayName,
           scenes: instance.world.scenes.filter((scene) => scene.status === "ACTIVE" && instance.sceneAccess[scene.id])
@@ -180,6 +230,10 @@ export async function executeAfterschoolPrivateAuthRequest(
     headers.set("x-content-type-options", "nosniff");
     return new Response(response.body, { status: response.status, headers });
   } catch (cause) {
-    return toErrorResponse(cause, context.requestId);
+    const response = toErrorResponse(cause, context.requestId);
+    if (!new URL(request.url).pathname.startsWith("/private/afterschool/pinoria/")) return response;
+    const headers = new Headers(response.headers);
+    for (const [key, value] of Object.entries(noStore)) headers.set(key, value);
+    return new Response(response.body, { status: response.status, headers });
   }
 }

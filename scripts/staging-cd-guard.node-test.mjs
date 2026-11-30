@@ -1878,3 +1878,41 @@ test("PAP-2456 exact Person VIEW structural migration only after real 0213; deny
  assert.throws(()=>run(sources,personViewLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0215_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...personViewLedger,personViewName]),/requires explicit migration admission/);
 });
+
+const photoEvidenceName="0215_workforce_checkin_photo_evidence.sql";
+const photoEvidenceSql=readFileSync(new URL("../migrations/"+photoEvidenceName,import.meta.url),"utf8");
+const photoEvidenceBefore={...personViewBefore,[personViewName]:personViewSql};
+const photoEvidenceLedger=Object.keys(photoEvidenceBefore);
+test("PAP-1435 exact Staff photo evidence only after real 0214; deny changed SQL and predecessor",()=>{
+ const sources={...photoEvidenceBefore,[photoEvidenceName]:photoEvidenceSql};
+ const exact=/requires exact PAP-1435 0215 Staff photo evidence admission/;
+ assert.equal(createHash("sha256").update(photoEvidenceSql).digest("hex"),"dd7398d318e2878da49504fbe719447c292251c1ae56429e8b7a2b56999c748c");
+ assert.deepEqual(run(sources,photoEvidenceLedger).pending,[photoEvidenceName]);
+ assert.equal(run(sources,[...photoEvidenceLedger,photoEvidenceName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[photoEvidenceName]:photoEvidenceSql+"\n-- drift"},photoEvidenceLedger),exact);
+ assert.throws(()=>run({...sources,[photoEvidenceName]:"CREATE TABLE unrelated (id TEXT);"},photoEvidenceLedger),exact);
+ assert.throws(()=>run({...sources,[personViewName]:personViewSql+"\n-- drift"},photoEvidenceLedger),exact);
+ assert.throws(()=>run({...photoEvidenceBefore,"0215_renamed.sql":photoEvidenceSql},photoEvidenceLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,photoEvidenceLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,photoEvidenceLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0216_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...photoEvidenceLedger,photoEvidenceName]),/requires explicit migration admission/);
+});
+
+const originBindingName="0216_person_view_origin_bindings.sql";
+const originBindingSql=readFileSync(new URL("../migrations/"+originBindingName,import.meta.url),"utf8");
+const originBindingBefore={...photoEvidenceBefore,[photoEvidenceName]:photoEvidenceSql};
+const originBindingLedger=Object.keys(originBindingBefore);
+test("PAP-2455 exact Person VIEW origin binding only after real 0215; deny drift and unrelated SQL",()=>{
+ const sources={...originBindingBefore,[originBindingName]:originBindingSql};
+ const exact=/requires exact PAP-2455 0216 Person VIEW origin binding admission/;
+ assert.equal(createHash("sha256").update(originBindingSql).digest("hex"),"f9eed50531101da2e29e8276a249ee814d20204c91808ec9b545c0c52a038ddc");
+ assert.deepEqual(run(sources,originBindingLedger).pending,[originBindingName]);
+ assert.equal(run(sources,[...originBindingLedger,originBindingName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[originBindingName]:originBindingSql+"\n-- drift"},originBindingLedger),exact);
+ assert.throws(()=>run({...sources,[originBindingName]:"CREATE TABLE unrelated (id TEXT);"},originBindingLedger),exact);
+ assert.throws(()=>run({...sources,[photoEvidenceName]:photoEvidenceSql+"\n-- drift"},originBindingLedger),exact);
+ assert.throws(()=>run({...originBindingBefore,"0216_renamed.sql":originBindingSql},originBindingLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,originBindingLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,originBindingLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0217_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...originBindingLedger,originBindingName]),/requires explicit migration admission/);
+});
