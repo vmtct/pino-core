@@ -4,7 +4,7 @@ import {classifyFreshD1Recovery} from './fresh-d1-recovery-contract.mjs';
 export const Q1_CATEGORIES = Object.freeze(['RPC','HTTP','SCHEDULED','QUEUE','DIRECT_D1','DDL','MEDIA','EXTERNAL']);
 const mandatory = ['RPC','HTTP','SCHEDULED','DIRECT_D1','DDL','MEDIA','EXTERNAL'];
 const retainedResources = ['old-db','candidate-db','legacy-media','staff-documents','candidate-member-media'];
-const greenfieldResources = [...retainedResources,'candidate-media','candidate-staff-documents'];
+const greenfieldResources = [...retainedResources,'candidate-staff-documents'];
 const greenfieldMode='FULL_GREENFIELD';
 const effectKinds = ['ACCESS_KV','ACCESS_POLICY','OUTBOUND_EMAIL','EXTERNAL_BOUNDARY'];
 const sha=/^[a-f0-9]{40}$/;
@@ -59,8 +59,9 @@ function checkWindow(plan, observation, now, greenfield) {
   need(bindsOk,'RESOURCE_BINDING_DRIFT');
   if(greenfield){
     const old=o.oldVersionR2,candidate=o.candidateVersionR2;
-    need(obj(old)&&eqSet(Object.keys(old),['MEDIA','STAFF_DOCUMENTS'])&&old.MEDIA===b?.['legacy-media']&&old.STAFF_DOCUMENTS===b?.['staff-documents']&&obj(candidate)&&eqSet(Object.keys(candidate),['MEDIA','MEMBER_MEDIA','STAFF_DOCUMENTS'])&&candidate.MEDIA===b?.['candidate-media']&&candidate.MEMBER_MEDIA===b?.['candidate-member-media']&&candidate.STAFF_DOCUMENTS===b?.['candidate-staff-documents'],'VERSION_R2_BINDING_DRIFT');
+    need(obj(old)&&eqSet(Object.keys(old),['MEDIA','STAFF_DOCUMENTS'])&&old.MEDIA===b?.['legacy-media']&&old.STAFF_DOCUMENTS===b?.['staff-documents']&&obj(candidate)&&eqSet(Object.keys(candidate),['MEDIA','MEMBER_MEDIA','STAFF_DOCUMENTS'])&&candidate.MEDIA===b?.['legacy-media']&&candidate.MEMBER_MEDIA===b?.['candidate-member-media']&&candidate.STAFF_DOCUMENTS===b?.['candidate-staff-documents'],'VERSION_R2_BINDING_DRIFT');
     need(p.noLegacyIdentityTransfer===true&&o.noLegacyIdentityTransfer===true,'GREENFIELD_IDENTITY_SCOPE_UNPROVEN');
+    need(p.mediaBindingPolicy==='RETAIN_PUBLIC_MEDIA'&&o.mediaBindingPolicy===p.mediaBindingPolicy,'MEDIA_BINDING_POLICY_DRIFT');
     need(p.retainAllR2===true&&o.retainAllR2===true&&o.deletedBucketCount===0&&o.deletedObjectCount===0,'R2_RETENTION_UNPROVEN');
   }
   need(exact(o.frozenOldVersionDb,b?.['old-db'])&&exact(o.candidateVersionDb,b?.['candidate-db']),'VERSION_DB_BINDING_DRIFT');

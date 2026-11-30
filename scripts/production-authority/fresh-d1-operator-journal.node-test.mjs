@@ -84,14 +84,14 @@ function joint(plan,observation,after=false){
 }
 const preJoint=joint(p,o),postJoint=joint(post,postO,true);
 const gfMode='FULL_GREENFIELD',gfKeys=['schema','bindingPerimeter','founderBootstrap','staffRegistration','negativeAcl','recovery','mediaDelivery','providerContracts'];
-const gfBindings={...p.bindings,'candidate-media':'new-general-bucket','candidate-staff-documents':'new-documents-bucket'};
+const gfBindings={...p.bindings,'candidate-staff-documents':'new-documents-bucket'};
 const gfWriter=w=>w.category==='MEDIA'?{...w,targets:Object.keys(gfBindings).slice(2)}:w;
-const gp={...p,mode:gfMode,noLegacyIdentityTransfer:true,retainAllR2:true,bindings:gfBindings,writers:p.writers.map(gfWriter),evidenceHashes:Object.fromEntries(gfKeys.map(k=>[k,h('e')]))};
-const go={...o,mode:gfMode,noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},candidateVersionR2:{MEDIA:gfBindings['candidate-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode}]))};
+const gp={...p,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,bindings:gfBindings,writers:p.writers.map(gfWriter),evidenceHashes:Object.fromEntries(gfKeys.map(k=>[k,h('e')]))};
+const go={...o,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},candidateVersionR2:{MEDIA:gfBindings['legacy-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode}]))};
 function gfJoint(plan,observation,after=false){
- const v=joint(plan,observation,after);v.context={...v.context,mode:gfMode};let previous=null;
- v.entries=v.entries.map(e=>{const x={...e,mode:gfMode,previousReceiptHash:previous};x.receiptHash=q1JournalReceiptDigest(x);previous=x.receiptHash;return x;});
- v.readback={...v.readback,mode:gfMode,latestReceiptHash:previous};return v;
+ const v=joint(plan,observation,after);v.context={...v.context,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'};let previous=null;
+ v.entries=v.entries.map(e=>{const x={...e,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',previousReceiptHash:previous};x.receiptHash=q1JournalReceiptDigest(x);previous=x.receiptHash;return x;});
+ v.readback={...v.readback,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',latestReceiptHash:previous};return v;
 }
 const gfPreJoint=gfJoint(gp,go);
 test('full greenfield armed journal distinct and nonauthorizing',()=>{
@@ -234,17 +234,17 @@ test('B1 aggregates require exact verified distinct principals and supported pri
 });
 
 test('full greenfield terminal binds fresh receipts, retained R2 and explicit new-account proof without legacy fallback',()=>{
- const mode='FULL_GREENFIELD',context={...c,mode};
+ const mode='FULL_GREENFIELD',mediaBindingPolicy='RETAIN_PUBLIC_MEDIA',context={...c,mode,mediaBindingPolicy};
  const kinds=['authenticatedSmoke','negativeAcl','integrity','bindingPerimeter','founderBootstrap','staffRegistration','mediaDelivery','r2Retention'];
- const evidence=Object.fromEntries(kinds.map((k,i)=>[k,{mode,status:'PASS',sourceSha:c.sourceSha,manifestHash:c.manifestHash,windowId:c.windowId,runId:c.runId,runAttempt:c.runAttempt,candidateDb:c.candidateDb,candidateVersion:c.candidateVersion,candidateDeployment:u(7),hash:h(String(i+1)),completedAt:t('18')}]));
+ const evidence=Object.fromEntries(kinds.map((k,i)=>[k,{mode,mediaBindingPolicy,status:'PASS',sourceSha:c.sourceSha,manifestHash:c.manifestHash,windowId:c.windowId,runId:c.runId,runAttempt:c.runAttempt,candidateDb:c.candidateDb,candidateVersion:c.candidateVersion,candidateDeployment:u(7),hash:h(String(i+1)),completedAt:t('18')}]));
  const digest=q1FrozenEvidenceDigest(evidence,{kind:'FULL_GREENFIELD_POST_REOPEN_EVIDENCE_V1'});
- const entries=seal(events.map((e,i)=>({...e,mode,...(i===8?{smokeEvidenceHash:digest}:{})})));
- const readback={...obs(8),mode,latestReceiptHash:entries[8].receiptHash,smokeEvidenceHash:digest,unresolvedRecoveryCount:0,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0};
+ const entries=seal(events.map((e,i)=>({...e,mode,mediaBindingPolicy,...(i===8?{smokeEvidenceHash:digest}:{})})));
+ const readback={...obs(8),mode,mediaBindingPolicy,latestReceiptHash:entries[8].receiptHash,smokeEvidenceHash:digest,unresolvedRecoveryCount:0,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0};
  const terminal={...context,kind:'FULL_GREENFIELD_TERMINAL_REVIEW_V1',journalHead:entries[8].receiptHash,candidateDeployment:u(7),reopenAuthorizationHash:entries[5].reopenAuthorizationHash,reopenReadbackHash:entries[7].reopenReadbackHash,smokeEvidenceHash:digest,unresolvedRecoveryCount:0,servingDb:c.candidateDb,servingVersion:c.candidateVersion,traffic:100,observedAt:readback.observedAt,fenceActive:false,retainAllR2:true,evidence};
  const input={context,entries,readback,terminal};
  const r=reviewFullGreenfieldTerminal(input,t('18'));assert.equal(r.status,'REVIEW_FULL_GREENFIELD_TERMINAL_ONLY');for(const k of ['releaseAuthorized','rollbackAuthorized','reopenAuthorized','downstreamPass','clearRecoveryHold'])assert.equal(r[k],false);
  assert.equal(reviewQ1Terminal(input,t('18')).status,'HOLD');
- for(const patch of [{mode:'FRESH_D1'},{retainAllR2:false},{evidence:{...evidence,staffRegistration:null}},{evidence:{...evidence,mediaDelivery:{...evidence.mediaDelivery,mode:'FRESH_D1'}}},{evidence:{...evidence,r2Retention:{...evidence.r2Retention,hash:h('9')}}}]){
+ for(const patch of [{mode:'FRESH_D1'},{mediaBindingPolicy:'ALL_NEW'},{retainAllR2:false},{evidence:{...evidence,staffRegistration:null}},{evidence:{...evidence,mediaDelivery:{...evidence.mediaDelivery,mode:'FRESH_D1'}}},{evidence:{...evidence,r2Retention:{...evidence.r2Retention,hash:h('9')}}}]){
  assert.equal(reviewFullGreenfieldTerminal({...input,terminal:{...terminal,...patch}},t('18')).status,'HOLD');}
  assert.equal(reviewFullGreenfieldTerminal({...input,readback:{...readback,deletedObjectCount:1}},t('18')).status,'HOLD');
  assert.equal(reviewFullGreenfieldTerminal({...input,readback:{...readback,deletedBucketCount:undefined}},t('18')).status,'HOLD');

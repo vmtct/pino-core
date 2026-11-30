@@ -13,13 +13,13 @@ const phases=['PREPARED','FROZEN','ARMED','PROMOTION_ATTEMPTED','PROMOTED_FROZEN
 const status=['REVIEW_FREEZE_ONLY','REVIEW_ARM_ONLY','REVIEW_PROMOTION_ONLY','HOLD','REVIEW_REOPEN_ONLY','REVIEW_REOPEN_EXECUTION_ONLY','HOLD','REVIEW_POST_REOPEN_ONLY','REVIEW_TERMINAL_RECEIPT_ONLY'];
 const fields=['sourceSha','manifestHash','windowId','oldDb','candidateDb','oldVersion','oldDeployment','candidateVersion','authorizationHash','runId','runAttempt','windowStart','windowEnd'];
 const fullMode='FULL_GREENFIELD';
-const receiptFields=new Set([...fields,'mode','phase','sequence','at','previousReceiptHash','receiptHash','fenceEvidenceHash','zeroWrites','candidateDeployment','previousDeployment','frozenReadbackHash','reopenAuthorizationHash','acknowledgedForwardOnly','reopenReadbackHash','smokeEvidenceHash','authenticatedSmoke','negativeAcl','integrity']);
+const receiptFields=new Set([...fields,'mode','mediaBindingPolicy','phase','sequence','at','previousReceiptHash','receiptHash','fenceEvidenceHash','zeroWrites','candidateDeployment','previousDeployment','frozenReadbackHash','reopenAuthorizationHash','acknowledgedForwardOnly','reopenReadbackHash','smokeEvidenceHash','authenticatedSmoke','negativeAcl','integrity']);
 /** Canonical flat receipt content digest; not a signature or proof of origin. */
 export function q1JournalReceiptDigest(entry){
   if(!obj(entry)||Object.getPrototypeOf(entry)!==Object.prototype)return null;
   const keys=Object.keys(entry).filter(k=>k!=='receiptHash').sort();
   if(keys.some(k=>!receiptFields.has(k)||!(entry[k]===null||typeof entry[k]==='string'||typeof entry[k]==='boolean'||Number.isSafeInteger(entry[k]))))return null;
-  if(entry.mode!==undefined&&entry.mode!==fullMode)return null;
+  if(entry.mode===fullMode?entry.mediaBindingPolicy!=='RETAIN_PUBLIC_MEDIA':entry.mode!==undefined||entry.mediaBindingPolicy!==undefined)return null;
   const domain=entry.mode===fullMode?'PINO-Q1-FULL-GREENFIELD-JOURNAL-V1\n':'PINO-Q1-JOURNAL-V1\n';
   return createHash('sha256').update(domain+JSON.stringify(keys.map(k=>[k,entry[k]])),'utf8').digest('hex');
 }
@@ -29,7 +29,7 @@ function reviewJournal(context, entries, readback, now, greenfield){
   const hold=(reason,phase)=>result('HOLD',reason,phase);
   if(!obj(context)||!obj(readback)||!Array.isArray(entries)||!entries.length||entries.length>phases.length)return hold('JOURNAL_SHAPE');
   const c=context;
-  if(greenfield?(c.mode!==fullMode||readback.mode!==fullMode):(c.mode!==undefined||readback.mode!==undefined))return hold('JOURNAL_MODE_DRIFT');
+  if(greenfield?(c.mode!==fullMode||readback.mode!==fullMode||c.mediaBindingPolicy!=='RETAIN_PUBLIC_MEDIA'||readback.mediaBindingPolicy!==c.mediaBindingPolicy):(c.mode!==undefined||readback.mode!==undefined||c.mediaBindingPolicy!==undefined||readback.mediaBindingPolicy!==undefined))return hold('JOURNAL_MODE_DRIFT');
   if(!valid(sha,c.sourceSha)||!valid(hash,c.manifestHash)||!valid(hash,c.authorizationHash)||
     ![c.windowId,c.oldDb,c.candidateDb,c.oldVersion,c.oldDeployment,c.candidateVersion].every(x=>valid(uuid,x))||
     c.oldDb===c.candidateDb||c.oldVersion===c.candidateVersion||
@@ -41,7 +41,7 @@ function reviewJournal(context, entries, readback, now, greenfield){
   let previous=null;const seen=new Set();let deployment=null;
   for(let i=0;i<entries.length;i++){
     const e=entries[i];
-    if(!obj(e)||e.mode!==c.mode||e.sequence!==i+1||e.phase!==phases[i]||!fields.every(k=>e[k]===c[k])||
+    if(!obj(e)||e.mode!==c.mode||e.mediaBindingPolicy!==c.mediaBindingPolicy||e.sequence!==i+1||e.phase!==phases[i]||!fields.every(k=>e[k]===c[k])||
       !valid(hash,e.receiptHash)||q1JournalReceiptDigest(e)!==e.receiptHash||seen.has(e.receiptHash)||e.previousReceiptHash!==(previous?.receiptHash??null)||
       !(time(e.at)<=observed)||previous&&!(time(previous.at)<=time(e.at)))return hold('JOURNAL_CHAIN_INVALID');
     // Content integrity is necessary but origin and latest head must still be independently authenticated.
@@ -202,14 +202,14 @@ function reviewTerminal({context,entries,readback,terminal}={},now,greenfield){
  if(!obj(terminal.evidence)||Object.keys(terminal.evidence).length!==kinds.length)return hold('TERMINAL_EVIDENCE_MISSING');
  for(const kind of kinds){
    const proof=terminal.evidence[kind];
-   if(!obj(proof)||(greenfield&&proof.mode!==fullMode)||proof.status!=='PASS'||proof.sourceSha!==c.sourceSha||proof.manifestHash!==c.manifestHash||
+   if(!obj(proof)||(greenfield&&(proof.mode!==fullMode||proof.mediaBindingPolicy!==c.mediaBindingPolicy))||proof.status!=='PASS'||proof.sourceSha!==c.sourceSha||proof.manifestHash!==c.manifestHash||
       proof.windowId!==c.windowId||proof.runId!==c.runId||proof.runAttempt!==c.runAttempt||
       proof.candidateDb!==c.candidateDb||proof.candidateVersion!==c.candidateVersion||
       proof.candidateDeployment!==r.activeDeployment||!valid(hash,proof.hash)||
       !(time(reopen.at)<=time(proof.completedAt)&&time(proof.completedAt)<=time(e.at)))
      return hold('POST_REOPEN_EVIDENCE_UNPROVEN:'+kind);
  }
- if(greenfield&&(terminal.retainAllR2!==true||readback.retainAllR2!==true||readback.deletedBucketCount!==0||readback.deletedObjectCount!==0))return hold('R2_RETENTION_UNPROVEN');
+ if(greenfield&&(terminal.mediaBindingPolicy!==c.mediaBindingPolicy||terminal.retainAllR2!==true||readback.retainAllR2!==true||readback.deletedBucketCount!==0||readback.deletedObjectCount!==0))return hold('R2_RETENTION_UNPROVEN');
  const digest=q1FrozenEvidenceDigest(terminal.evidence,{kind:greenfield?'FULL_GREENFIELD_POST_REOPEN_EVIDENCE_V1':'POST_REOPEN_EVIDENCE_V1'});
  if(!valid(hash,digest)||digest!==terminal.smokeEvidenceHash||digest!==r.smokeEvidenceHash)
    return hold('TERMINAL_EVIDENCE_DIGEST_DRIFT');

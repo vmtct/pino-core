@@ -152,13 +152,13 @@ test('legacy request verifier rejects fresh review confirmation even with other 
 });
 const gfMode='FULL_GREENFIELD';
 const gfKeys=['schema','bindingPerimeter','founderBootstrap','staffRegistration','negativeAcl','recovery','mediaDelivery','providerContracts'];
-const gfBindings={...p.bindings,'candidate-media':'new-general-bucket','candidate-staff-documents':'new-documents-bucket'};
+const gfBindings={...p.bindings,'candidate-staff-documents':'new-documents-bucket'};
 const gfWriter=w=>w.category==='MEDIA'?{...w,targets:Object.keys(gfBindings).slice(2)}:w;
-const gp={...p,mode:gfMode,noLegacyIdentityTransfer:true,retainAllR2:true,bindings:gfBindings,writers:p.writers.map(gfWriter),
+const gp={...p,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,bindings:gfBindings,writers:p.writers.map(gfWriter),
   evidenceHashes:Object.fromEntries(gfKeys.map(k=>[k,h('e')]))};
-const go={...o,mode:gfMode,noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),
+const go={...o,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),
  oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},
- candidateVersionR2:{MEDIA:gfBindings['candidate-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},
+ candidateVersionR2:{MEDIA:gfBindings['legacy-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},
  evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode}]))};
 function gfHold(plan,obs,reason){const r=reviewFullGreenfieldQ1Window(plan,obs,now);assert.equal(r.status,'HOLD');assert.ok(r.reasons.includes(reason),r.reasons.join(','));assert.equal(r.releaseAuthorized,false);assert.equal(r.rollbackAuthorized,false);assert.equal(r.reopenAuthorized,false);}
 test('full greenfield has a distinct nonauthorizing review; legacy consumer rejects it',()=>{
@@ -170,8 +170,8 @@ test('full greenfield requires every old and new bucket to be fenced',()=>{
  const cut=w=>w.category==='MEDIA'?{...w,targets:w.targets.filter(k=>k!=='candidate-staff-documents')}:w;
  gfHold({...gp,writers:gp.writers.map(cut)},{...go,writers:go.writers.map(cut)},'MEDIA_COVERAGE');
 });
-test('full greenfield cannot alias old and new media',()=>{
- const b={...gp.bindings,'candidate-media':gp.bindings['legacy-media']};
+test('full greenfield cannot alias fresh private member bucket with retained public media',()=>{
+ const b={...gp.bindings,'candidate-member-media':gp.bindings['legacy-media']};
  gfHold({...gp,bindings:b},{...go,bindings:b},'RESOURCE_BINDING_DRIFT');
 });
 for(const [name,patch,reason] of [
@@ -179,7 +179,9 @@ for(const [name,patch,reason] of [
  ['legacy identity transfer',{noLegacyIdentityTransfer:false},'GREENFIELD_IDENTITY_SCOPE_UNPROVEN'],
  ['missing old R2',{oldVersionR2:undefined},'VERSION_R2_BINDING_DRIFT'],
  ['old version documents drift',{oldVersionR2:{...go.oldVersionR2,STAFF_DOCUMENTS:'other'}},'VERSION_R2_BINDING_DRIFT'],
- ['candidate reuses old R2',{candidateVersionR2:{...go.candidateVersionR2,MEDIA:go.oldVersionR2.MEDIA}},'VERSION_R2_BINDING_DRIFT'],
+ ['candidate changes retained public MEDIA',{candidateVersionR2:{...go.candidateVersionR2,MEDIA:'new-general-bucket'}},'VERSION_R2_BINDING_DRIFT'],
+ ['private documents reuse old R2',{candidateVersionR2:{...go.candidateVersionR2,STAFF_DOCUMENTS:go.oldVersionR2.STAFF_DOCUMENTS}},'VERSION_R2_BINDING_DRIFT'],
+ ['old all-new media profile',{mediaBindingPolicy:'ALL_NEW'},'MEDIA_BINDING_POLICY_DRIFT'],
  ['candidate missing documents',{candidateVersionR2:{MEDIA:go.candidateVersionR2.MEDIA,MEMBER_MEDIA:go.candidateVersionR2.MEMBER_MEDIA}},'VERSION_R2_BINDING_DRIFT'],
  ['accepted write',{candidateAcceptedBusinessWrites:1},'WRITE_FREE_STATE_UNPROVEN'],
  ['fence removed',{fenceStillActive:false},'FENCE_NOT_CONTINUOUS'],
