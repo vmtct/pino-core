@@ -84,9 +84,12 @@ export async function executeAfterschoolPrivateAuthRequest(
     }
 
     const url = new URL(request.url);
-    const pinoriaMatch = /^\/private\/afterschool\/pinoria\/([0-9a-f-]+)$/.exec(url.pathname);
+    const pinoriaMatch = /^\/private\/afterschool\/pinoria\/([0-9a-f-]+)(?:\/(scene|item)\/([0-9a-f-]+))?$/.exec(url.pathname);
+    const mediaKind = pinoriaMatch?.[2];
+    const mediaId = pinoriaMatch?.[3];
     const studentId = pinoriaMatch?.[1];
     const pinoria = studentId !== undefined && isCanonicalId(studentId)
+      && (mediaId === undefined || isCanonicalId(mediaId))
       && env.AFTERSCHOOL_PINORIA_READ_ENABLED === "true";
     const target = pinoria ? { path: "/v1/member/pinoria", method: "GET" } : PATHS[url.pathname];
     if (!target || request.method !== target.method || url.search || (pinoria && url.href.endsWith("?"))) {
@@ -140,18 +143,48 @@ export async function executeAfterschoolPrivateAuthRequest(
         };
         const scope = await resolveScope(at);
         if (!scope) return unavailable();
-        const [instance, inventory] = await Promise.all([
-          new PinoriaWorldService(env.DB, clock).liveForStudent(id, false),
-          scope.wardrobe
-            ? new PinoriaSelfItemOwnershipReadService(env.DB, clock).owned(scope.wardrobe.selfId, scope.wardrobe.centerId)
-            : null,
-        ]);
-        const freshAt = clock().toISOString();
-        const fresh = await auth.validateParentSession(match[1]!, freshAt);
-        if (fresh.parentUserId !== principal.parentUserId || fresh.sessionId !== principal.sessionId
-          || JSON.stringify(await resolveScope(freshAt)) !== JSON.stringify(scope)) return unavailable();
-
-        // Return member display fields only. Media needs a separate authorized projection.
+        const readWorld = () => new PinoriaWorldService(env.DB, clock).liveForStudent(id, false);
+        const readInventory = () => scope.wardrobe
+          ? new PinoriaSelfItemOwnershipReadService(env.DB, clock).owned(scope.wardrobe.selfId, scope.wardrobe.centerId)
+          : null;
+        const stillAuthorized = async () => {
+          const freshAt = clock().toISOString();
+          const fresh = await auth.validateParentSession(match[1]!, freshAt);
+          return fresh.parentUserId === principal.parentUserId && fresh.sessionId === principal.sessionId
+            && JSON.stringify(await resolveScope(freshAt)) === JSON.stringify(scope);
+        };
+        if (mediaKind && mediaId) {
+          // Resolve storage references from current domain records, never from the caller.
+          const mediaReference = async () => {
+            if (mediaKind === "scene") {
+              const instance = await readWorld();
+              if (instance?.world.status !== "ACTIVE" || !instance.sceneAccess[mediaId]) return null;
+              const scene = instance.world.scenes.find((candidate) => candidate.id === mediaId && candidate.status === "ACTIVE");
+              return scene && /^pinoria\/world\/uploads\/[0-9a-f]{64}\.png$/.test(scene.baseAssetKey)
+                ? { key: scene.baseAssetKey, mime: "image/png", version: scene.version, owner: instance.id } : null;
+            }
+            const inventory = await readInventory();
+            const item = inventory?.items.find((candidate) => candidate.itemId === mediaId
+              && candidate.itemStatus === "PUBLISHED" && candidate.ownership.status === "ACTIVE");
+            const ext = /^pinoria\/item\/uploads\/[0-9a-f]{64}\.(png|webp)$/.exec(item?.assetKey ?? "")?.[1];
+            return item && item.assetKey && ext ? { key: item.assetKey, mime: "image/" + ext,
+              version: item.itemRevision, owner: String(item.ownership.revision) } : null;
+          };
+          const reference = await mediaReference();
+          if (!reference) return unavailable();
+          const object = await env.MEDIA.get(reference.key);
+          if (!object || object.httpMetadata?.contentType !== reference.mime
+            || !Number.isSafeInteger(object.size) || object.size <= 0 || object.size > 10 * 1024 * 1024) {
+            await object?.body.cancel();
+            return unavailable();
+          }
+          const body = await object.arrayBuffer();
+          if (body.byteLength !== object.size || JSON.stringify(await mediaReference()) !== JSON.stringify(reference)
+            || !await stillAuthorized()) return unavailable();
+          return new Response(body, { headers: { ...noStore, "content-type": reference.mime } });
+        }
+        const [instance, inventory] = await Promise.all([readWorld(), readInventory()]);
+        if (!await stillAuthorized()) return unavailable();
         const avatar = instance?.world.status === "ACTIVE" ? {
           displayName: instance.world.displayName,
           scenes: instance.world.scenes.filter((scene) => scene.status === "ACTIVE" && instance.sceneAccess[scene.id])
@@ -180,6 +213,10 @@ export async function executeAfterschoolPrivateAuthRequest(
     headers.set("x-content-type-options", "nosniff");
     return new Response(response.body, { status: response.status, headers });
   } catch (cause) {
-    return toErrorResponse(cause, context.requestId);
+    const response = toErrorResponse(cause, context.requestId);
+    if (!new URL(request.url).pathname.startsWith("/private/afterschool/pinoria/")) return response;
+    const headers = new Headers(response.headers);
+    for (const [key, value] of Object.entries(noStore)) headers.set(key, value);
+    return new Response(response.body, { status: response.status, headers });
   }
 }
