@@ -1,0 +1,16 @@
+# PAP-2468 — Synthetic Business World V1 preflight
+
+Shared fixture tooling under PAP-435. PAP-1055, PAP-1053, PAP-1057 and PAP-2244 govern execution. This addition is deliberately read-only: it complements the existing PAP-970 planning manifest, does not create proposed IDs, and cannot mint fixtures, grant ACL, call Cloudflare, run SQL, send external events or certify G4.
+
+## Contract
+Use `node ops/fixtures/pap2468-scenario-preflight.mjs --input <external-normalized-receipt.json>`. See the catalog and node tests for field examples. Input is a scenario, exact staging environment/cell/Center, current verified Core/Team serving SHAs and observation timestamp, and at most one normalized observation per catalog node. A VERIFIED observation must include exact target, current observedAt and validUntil, canonical readback adapter/writer identifier, opaque provenance reference, real canonical object UUID, expected state, exact relationship UUIDs. It contains no credentials, session tokens, contact fields, payloads or personal details. An authorized source-owner adapter/operator must actually verify these facts; this tool cannot authenticate an input or validate the underlying receipt. Synthetic mock tests establish algorithm correctness only.
+
+Output PREFLIGHT_CANDIDATE_READY means that the provided summaries satisfy graph and freshness checks, not live fixture certification, E2E PASS or permission to mutate. Every operation must revalidate actual session/actor/Center/serving/temporal predicates JIT through the approved producer before any business action. Evidence from older revisions, historic PASS, consumed events, blocked auth, mismatched relations, ambiguous/uncertain writes and missing receipts are not ready. For uncertain writes, read back by original idempotency/audit handle before considering any replay; this tool never retries or invents writes. Retain fixtures and history by default.
+
+## Pilot
+House: verified Center -> eligible synthetic Student Person -> published House post and separately authorized member access to that subject. MyTime: verified Center -> genuine existing synthetic member session -> same-Person eligible Guest -> published own MyTime post. No purchase or House Visit prerequisite for the approved MyTime own-post scope. PAP-2445 #63327 / PAP-2211 #63326: existing Guest producer shipping is not equivalent to an eligible member session; held/missing member condition must be resolved by its owning feature, not by fixture tooling. Historical House producer PASS (#63281 as referenced in PAP-2445 #63327) is revalidation input only. PAP-435 #53087 historical 46-class foundation receipt is inventory evidence, not current readiness. Domain owners retain actual producer/authorization and business E2E. No old blocked workflow replay.
+
+## Next
+Add normalized adapters only for verified existing canonical UI/API readbacks; map source evidence and exact principal/role/Center checks with owning epics. Pilot against actual staging only under JIT and scoped authority. Then reusable foundation recipes, event resume, and registry inventory as follow-on tasks. No new privileged generic writer, workflow, service binding or Production change is included here.
+
+Run `node --test ops/fixtures/pap2468-scenario-preflight.node-test.mjs ops/fixtures/staging-fixture-manifest.node-test.mjs`.
