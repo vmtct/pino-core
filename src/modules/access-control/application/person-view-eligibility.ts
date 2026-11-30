@@ -2,6 +2,9 @@
 // Authority sources are server-owned composition dependencies, never request DTOs.
 import { isCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import type { AccessPrincipal } from "../domain/types";
+import type { AccessRepository } from "../infrastructure/d1/access-repository";
+import type { PersonViewSessionSnapshot } from "../domain/person-view-session-plan";
+import { evaluateFeatureEntryAuthorization } from "../domain/authorization";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 
@@ -53,18 +56,54 @@ export class PersonViewEligibilityService {
     // Founder proof is additional to explicit support permission. Never use these grants on target data.
     await this.founder.authorizeFounderHo(actor);
     await this.founder.authorize(actor, "access.support.impersonate", {});
+    return readTarget(actor.userId,input,this.team,this.piner,this.clock().toISOString());
+  }
+}
+
+// Target verification only: neither a normal login nor support authorization.
+async function readTarget(actorUserId:CanonicalId<"access_user">,input:unknown,team:PersonViewAuthoritySource,piner:PersonViewAuthoritySource|null,at:string):Promise<PersonViewEligibleContext> {
     const target = parsePersonViewSelection(input);
-    const provider = target.surface === "PINER" ? this.piner : this.team;
+    const provider = target.surface === "PINER" ? piner : team;
     if (!provider) denied();
-    const proof = await provider.readCurrent(target, this.clock().toISOString());
+    const proof = await provider.readCurrent(target, at);
     if (!proof || proof.activeActor !== true || proof.activeAccount !== true ||
       proof.canonicalReadEntitlement !== true || proof.protectedSubject !== false ||
       !sameSelection(target, proof.selection) || !matchesScope(target, proof.readScope)) denied();
     if (proof.subjectAccessUserId !== null && (!isCanonicalId(proof.subjectAccessUserId) ||
-      proof.subjectAccessUserId === actor.userId)) denied();
+      proof.subjectAccessUserId === actorUserId)) denied();
     if (target.surface !== "PINER" && proof.subjectAccessUserId === null) denied();
     // No PIN, mobile, ordinary session or login readiness in this contract (Founder decision B).
     return Object.freeze({selection:target,readScope:Object.freeze({...proof.readScope}),subjectAccessUserId:proof.subjectAccessUserId});
+}
+
+// Only for a server-owned snapshot already authenticated by the bound store.
+// Never construct or emit an AccessPrincipal from a support credential.
+export class PersonViewBoundAuthority {
+  constructor(
+    private readonly access:Pick<AccessRepository,"getUserState"|"listEffectiveGrants">,
+    private readonly team:PersonViewAuthoritySource,
+    private readonly piner:PersonViewAuthoritySource|null,
+    private readonly clock:()=>Date=()=>new Date(),
+  ) {}
+  private async requireFounder(actorUserId:CanonicalId<"access_user">,at:string) {
+    const state=await this.access.getUserState(actorUserId);
+    if(state?.status!=="active") denied();
+    const grants=(await this.access.listEffectiveGrants(actorUserId,at)).filter(g=>g.scopeType==="GLOBAL"&&g.scopeId===null);
+    if(!grants.some(g=>g.roleKey==="founder"&&g.roleType==="system")||
+      !evaluateFeatureEntryAuthorization("access.support.impersonate",grants).allowed) denied();
+  }
+  async requireCurrent(snapshot:PersonViewSessionSnapshot):Promise<PersonViewEligibleContext> {
+    const at=this.clock().toISOString();
+    if(!isCanonicalId(snapshot.sessionId)||!isCanonicalId(snapshot.actorUserId)||
+       (snapshot.state!=="PENDING_LAUNCH"&&snapshot.state!=="ACTIVE")||
+       snapshot.issuedAt>at||snapshot.expiresAt<=at) denied();
+    await this.requireFounder(snapshot.actorUserId,at);
+    const target=await readTarget(snapshot.actorUserId,snapshot.target.selection,this.team,this.piner,at);
+    if(JSON.stringify(target)!==JSON.stringify(snapshot.target)) denied();
+    const latest=this.clock().toISOString();
+    if(latest>=snapshot.expiresAt) denied();
+    await this.requireFounder(snapshot.actorUserId,latest);
+    return target;
   }
 }
 

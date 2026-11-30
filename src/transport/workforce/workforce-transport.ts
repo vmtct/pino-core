@@ -19,6 +19,7 @@ import { WorkforceShiftOperationsService } from "../../modules/workforce/applica
 import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/application/effective-work-window-service";
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
+import { WorkforcePhotoSoftGateService } from "../../modules/workforce/application/timekeeping-photo-softgate-service";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
@@ -70,6 +71,9 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
     const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
     if(support){
+      const photoPath=request.path.replace(/^\/+|\/+$/g,"");
+      if(photoPath.startsWith("timekeeping/photo/"))
+        throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Staff camera evidence is unavailable in support sessions",category:"forbidden",httpStatus:403});
       assertSupportRequestAllowed(support.mode,request.method,request.path,"WORKFORCE");
       context=supportRequestContext(context,support);
     }
@@ -208,6 +212,24 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "duty/checkout-exceptions" && method === "POST") return { data: await duty.requestCheckoutException(context, principal, { reason: stringField(input.reason) }) };
   if (path === "check-in-exceptions/status" && method === "GET") return { data: await checkInExceptions.getSelfState(principal, parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "check-in-exceptions" && method === "POST") return { data: await checkInExceptions.requestSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), reason: stringField(input.reason), replay: await trainingReplay(request, input) }) };
+  if (path === "timekeeping/photo/upload" && method === "POST") {
+    requirePhotoFields(input,["sessionId","clientUploadKey","mimeType","bytes"]);
+    if(!(input.bytes instanceof ArrayBuffer))invalid("Photo body must be binary");
+    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).uploadSelf(context,principal,{
+      sessionId:parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),clientUploadKey:stringField(input.clientUploadKey),
+      mimeType:stringField(input.mimeType),bytes:input.bytes
+    })};
+  }
+  if (path === "timekeeping/photo/missing" && method === "POST") {
+    requirePhotoFields(input,["sessionId","clientEventKey","reason"]);
+    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).recordMissingSelf(context,principal,{
+      sessionId:parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),clientEventKey:stringField(input.clientEventKey),reason:stringField(input.reason)
+    })};
+  }
+  if (path === "timekeeping/photo/status" && method === "GET") {
+    requirePhotoFields(input,["sessionId"]);
+    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).evidenceStateSelf(principal,parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)))};
+  }
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal, input.centerId === undefined ? undefined : parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
   if (path === "timekeeping/check-in" && method === "POST") {
@@ -373,6 +395,10 @@ function selfProfileProjection(profile: Awaited<ReturnType<StaffRecordsService["
 function availabilityItems(value: unknown): Array<{ workDate: string; shiftTemplateId: ReturnType<typeof parseCanonicalId<"shift_template">> }> {
   if (!Array.isArray(value)) invalid("items must be an array");
   return value.map((item) => { const row = objectBody(item); return { workDate: stringField(row.workDate), shiftTemplateId: parseCanonicalId<"shift_template">(stringField(row.shiftTemplateId)) }; });
+}
+function requirePhotoFields(input:Record<string,unknown>,fields:readonly string[]):void {
+  const actual=Object.keys(input);
+  if(actual.length!==fields.length||actual.some(field=>!fields.includes(field)))invalid("Invalid camera evidence request fields");
 }
 function objectBody(value: unknown): Record<string, unknown> { if (value === undefined) return {}; if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object"); return value as Record<string, unknown>; }
 function stringField(value: unknown): string { if (typeof value !== "string" || !value.trim()) invalid("Required string is missing"); return value.trim(); }
