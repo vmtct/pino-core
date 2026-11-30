@@ -10,6 +10,7 @@ import { createRequestContext, asPublicAnonymousRequestContext } from "../src/ap
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import type { StaffRegistrationSubmissionInput } from "../src/app/staff-registration-service";
+import { ensureRitualStagingOperator } from "./pinoria-companion-ritual-staging-operator";
 
 // Test-only in-memory SQLite adapter. No network, worker binding, remote D1, or real account.
 class Statement {
@@ -177,6 +178,19 @@ void test("PAP-2444 actual service: Manager review is non-provisioning; Founder 
     await access.assignRole(dev(), founder, { userId: managerId, roleId: managerRole, scopeType: "CENTER", scopeId: centerA });
     await service.setIntakeEnabled(dev(), founder, true);
 
+    // Exercise the approved pause semantics in the same disposable local database.
+    const openState = await service.intakeState();
+    const closed = await service.setIntakeEnabled(dev(), founder, false);
+    assert.equal(closed.enabled,false);
+    assert.equal(closed.version,openState.version+1);
+    assert.deepEqual(await service.listPublicRegistrationCenters(),[]);
+    const beforeClosedSubmit = raw.prepare("SELECT count(*) AS n FROM workforce_staff_registration_requests").get()?.n;
+    await assert.rejects(service.submitPublic(publicContext(),makeSubmission(centerA,"closed-local@pino.invalid")));
+    assert.equal(raw.prepare("SELECT count(*) AS n FROM workforce_staff_registration_requests").get()?.n,beforeClosedSubmit);
+    const reopened = await service.setIntakeEnabled(dev(), founder, true);
+    assert.equal(reopened.enabled,true);
+    assert.equal(reopened.version,closed.version+1);
+
     assert.deepEqual((await service.listPublicRegistrationCenters()).map((item) => item.id), [centerA, centerB]);
     await service.submitPublic(publicContext(), makeSubmission(undefined, "global@pino.invalid"));
     const global = raw.prepare(`SELECT selected_center_id,consent_recorded_at,consent_version
@@ -311,6 +325,33 @@ void test("PAP-2444 actual service: Manager review is non-provisioning; Founder 
     const approvalAudit = raw.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='WORKFORCE_STAFF_REGISTRATION_APPROVED'").get(requestId);
     assert.equal((JSON.parse(String(approvalAudit?.payload_json)) as { centerId: string }).centerId, centerA);
     assert.deepEqual(await service.listFounderFinalizations(founder), []);
+
+    // Isolated SQLite proof: a canonical finalized Staff identity and a separately
+    // assigned Ritual-only role are distinct. No staging database is connected.
+    const ritualRole = await access.createRole(dev(), founder, {
+      roleKey: "local-ritual-only",
+      displayName: "Local Ritual",
+      permissionKeys: ["pinoria.companion.ritual"],
+    });
+    const diagnosticInput = {db, context:createRequestContext("staging"),
+      userId:finalized.userId, roleId:ritualRole, centerId:centerA};
+    await assert.rejects(ensureRitualStagingOperator(diagnosticInput), /CANONICAL_PREREQUISITE_REQUIRED/);
+    const ritualAssignment = await access.assignRole(dev(), founder, {
+      userId:finalized.userId, roleId:ritualRole, scopeType:"CENTER", scopeId:centerA,
+    });
+    const changesBefore = raw.prepare("SELECT total_changes() AS n").get()?.n;
+    const diagnostic = await ensureRitualStagingOperator(diagnosticInput);
+    assert.equal(diagnostic.operatorTransition,"EXISTING");
+    assert.equal(diagnostic.target.user_id,finalized.userId);
+    assert.equal(diagnostic.target.staff_member_id,finalized.staffMemberId);
+    assert.equal(diagnostic.target.assignment_id,ritualAssignment);
+    assert.equal(diagnostic.target.role_id,ritualRole);
+    assert.equal(diagnostic.target.center_id,centerA);
+    assert.equal(diagnostic.target.finalization_id,raw.prepare(
+      "SELECT finalization_id FROM workforce_staff_registration_finalizations WHERE registration_request_id=?"
+    ).get(requestId)?.finalization_id);
+    await assert.rejects(ensureRitualStagingOperator({...diagnosticInput,centerId:centerB}), /CANONICAL_PREREQUISITE_REQUIRED/);
+    assert.equal(raw.prepare("SELECT total_changes() AS n").get()?.n,changesBefore);
 
     await service.submitPublic(publicContext(), makeSubmission(centerA, "reject-local@pino.invalid"));
     const rejectRequest = (await policy.list(manager, centerA))[0]!;
