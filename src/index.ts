@@ -360,7 +360,7 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     const centerId=this.pinoriaCenter(ctx);
     const [presence,house]=await Promise.all([
-      new PinoriaPresenceService(this.env.DB).snapshot(centerId),
+      new PinoriaPresenceService(this.env.DB).snapshot(centerId,this.env.APP_ENV),
       new PinoriaHouseService(this.env.DB).snapshot(centerId),
     ]);
     return{data:{presence,house}};
@@ -436,7 +436,7 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
 export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
   async snapshot(centerId:string){return new PinoriaHouseService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
-  async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
+  async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId),this.env.APP_ENV);}
   async presenceEvents(centerId:string,after:number,limit?:number){return new PinoriaPresenceService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
   /** Internal RPC only; callers must independently enforce operator ACL/audit before exposing inspection. */
   async inspectPresentation(centerId:string){return new PinoriaTvPresentationService(this.env.DB).inspect(parseCanonicalId<"center">(centerId));}

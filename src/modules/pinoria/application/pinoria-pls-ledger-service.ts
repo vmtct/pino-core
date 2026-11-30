@@ -130,7 +130,7 @@ export class PinoriaPlsLedgerService {
     return projection(parseStored(committed), false);
   }
 
-  private async cutoverMode():Promise<"ABSENT"|"LEGACY"|"DRAIN"|"PERSON">{
+  async cutoverMode():Promise<"ABSENT"|"LEGACY"|"DRAIN"|"PERSON">{
     const table=await this.db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='candidate_person_pls_cutover_control'").first<{n:number}>();
     if(table?.n===0)return "ABSENT";
     if(table?.n!==1)throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");

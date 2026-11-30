@@ -132,6 +132,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     let prepares = 0;
     const singleStatementDb: Pick<D1Database, "prepare"> = {
       prepare(query: string) {
+        if(query.includes("sqlite_master")||query.includes("SELECT mode,epoch FROM candidate_person_pls_cutover_control"))return db.prepare(query);
         prepares += 1;
         if (prepares > 1) throw new Error("SNAPSHOT_TORN_READ");
         return db.prepare(query);
