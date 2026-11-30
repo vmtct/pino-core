@@ -10,7 +10,7 @@ import configuration from "./fixtures/pap2439-checklist-configuration-schema.sql
 import opening from "./fixtures/pap2439-checklist-opening-schema.sql?raw";
 import correction from "./fixtures/pap2439-checklist-correction-schema.sql?raw";
 
-it("upgrades populated canonical migrated D1, preserves legacy CLASS/RECEPTION history and enforces new CHECK-only evidence",async()=>{
+it("applies one assembled unnumbered Checklist migration to populated D1, preserves legacy CLASS/RECEPTION history and enforces new CHECK-only evidence",async()=>{
  const db=env.DB,day="2026-11-30",nextDay="2026-12-01",at=day+"T00:40:00.000Z",later=day+"T00:41:00.000Z",legacySubmittedAt=day+"T00:40:30.000Z",nextAt=nextDay+"T00:40:00.000Z";
  const center=createCanonicalId<"center">(),other=createCanonicalId<"center">(),path=createCanonicalId<"path_program">(),space=createCanonicalId<"learning_space">(),klass=createCanonicalId<"running_class">(),staff=createCanonicalId<"staff_member">(),reviewer=createCanonicalId<"staff_member">(),legacySubmitter=createCanonicalId<"staff_member">(),user=createCanonicalId<"access_user">(),template=createCanonicalId(),old=createCanonicalId(),ready=createCanonicalId();
  await db.batch([
@@ -44,7 +44,15 @@ it("upgrades populated canonical migrated D1, preserves legacy CLASS/RECEPTION h
  const split=(sql:string)=>sql.replace(/^--.*$/gm,"").split(/(?=^(?:CREATE|DROP|ALTER|INSERT) )/m).map(s=>s.trim()).filter(Boolean);
  const candidates=[configuration,opening,correction].map((sql,i)=>({name:"pap2439-candidate-"+String(i+1)+".sql",queries:split(sql)}));
  expect(candidates.map(c=>c.queries.length)).toEqual([10,20,3]);
- await applyD1Migrations(db,candidates);
+ // The future JIT ordinal will contain this exact ordered assembly. Rehearse
+ // the single migration boundary rather than relying on three separate commits.
+ const assembled=[configuration,opening,correction].join("\n");
+ expect(assembled.includes("\r\n")).toBe(false);
+ expect(assembled).not.toMatch(/SELECT\s+CASE\s+WHEN[\s\S]*?RAISE\s*\(/i);
+ const queries=split(assembled);
+ expect(queries).toHaveLength(33);
+ expect(queries).toEqual(candidates.flatMap(candidate=>candidate.queries));
+ await applyD1Migrations(db,[{name:"pap2439-assembled-unnumbered-test.sql",queries}]);
  expect(await capture()).toEqual(before);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
  expect(await db.prepare("SELECT count(*) n FROM delivery_opening_evidence_events WHERE checklist_correction_json='[]'").first()).toEqual({n:3});
