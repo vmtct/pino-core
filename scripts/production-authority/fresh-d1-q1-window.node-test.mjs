@@ -151,12 +151,12 @@ test('legacy request verifier rejects fresh review confirmation even with other 
  assert.throws(()=>verifyCoreProductionReleaseRequest({title:CORE_PRODUCTION_RELEASE_TITLE,body}),e=>e.code==='CORE_RELEASE_REQUEST_CONFIRM_INVALID');
 });
 const gfMode='FULL_GREENFIELD';
-const gfKeys=['schema','bindingPerimeter','founderBootstrap','staffRegistration','negativeAcl','recovery','staticAssetSeparation','providerContracts'];
+const gfKeys=['schema','bindingPerimeter','founderBootstrap','staffRegistration','negativeAcl','recovery','mediaDelivery','providerContracts'];
 const gfBindings={...p.bindings,'candidate-media':'new-general-bucket','candidate-staff-documents':'new-documents-bucket'};
 const gfWriter=w=>w.category==='MEDIA'?{...w,targets:Object.keys(gfBindings).slice(2)}:w;
-const gp={...p,mode:gfMode,noLegacyIdentityTransfer:true,bindings:gfBindings,writers:p.writers.map(gfWriter),
+const gp={...p,mode:gfMode,noLegacyIdentityTransfer:true,retainAllR2:true,bindings:gfBindings,writers:p.writers.map(gfWriter),
   evidenceHashes:Object.fromEntries(gfKeys.map(k=>[k,h('e')]))};
-const go={...o,mode:gfMode,noLegacyIdentityTransfer:true,bindings:gfBindings,writers:o.writers.map(gfWriter),
+const go={...o,mode:gfMode,noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),
  oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},
  candidateVersionR2:{MEDIA:gfBindings['candidate-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},
  evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode}]))};
@@ -187,7 +187,10 @@ for(const [name,patch,reason] of [
  ['missing staff proof',{evidence:{...go.evidence,staffRegistration:undefined}},'EVIDENCE_UNPROVEN:staffRegistration'],
  ['legacy proof mode',{evidence:{...go.evidence,staffRegistration:{...go.evidence.staffRegistration,mode:'FRESH_D1'}}},'EVIDENCE_MODE_DRIFT:staffRegistration'],
  ['staff proof during freeze',{evidence:{...go.evidence,staffRegistration:{...go.evidence.staffRegistration,completedAt:t('12')}}},'EVIDENCE_NOT_PRE_FREEZE:staffRegistration'],
- ['asset separation missing',{evidence:{...go.evidence,staticAssetSeparation:undefined}},'EVIDENCE_UNPROVEN:staticAssetSeparation'],
+ ['media delivery missing',{evidence:{...go.evidence,mediaDelivery:undefined}},'EVIDENCE_UNPROVEN:mediaDelivery'],
+ ['retention not proven',{retainAllR2:false},'R2_RETENTION_UNPROVEN'],
+ ['bucket deletion',{deletedBucketCount:1},'R2_RETENTION_UNPROVEN'],
+ ['unknown object deletion',{deletedObjectCount:undefined},'R2_RETENTION_UNPROVEN'],
  ['provider proof missing',{evidence:{...go.evidence,providerContracts:undefined}},'EVIDENCE_UNPROVEN:providerContracts']
 ])test('greenfield '+name,()=>gfHold(gp,{...go,...patch},reason));
 const gfPost={...gp,phase:post.phase,promotedAt:post.promotedAt,candidateDeployment:post.candidateDeployment,

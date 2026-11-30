@@ -61,6 +61,7 @@ function checkWindow(plan, observation, now, greenfield) {
     const old=o.oldVersionR2,candidate=o.candidateVersionR2;
     need(obj(old)&&eqSet(Object.keys(old),['MEDIA','STAFF_DOCUMENTS'])&&old.MEDIA===b?.['legacy-media']&&old.STAFF_DOCUMENTS===b?.['staff-documents']&&obj(candidate)&&eqSet(Object.keys(candidate),['MEDIA','MEMBER_MEDIA','STAFF_DOCUMENTS'])&&candidate.MEDIA===b?.['candidate-media']&&candidate.MEMBER_MEDIA===b?.['candidate-member-media']&&candidate.STAFF_DOCUMENTS===b?.['candidate-staff-documents'],'VERSION_R2_BINDING_DRIFT');
     need(p.noLegacyIdentityTransfer===true&&o.noLegacyIdentityTransfer===true,'GREENFIELD_IDENTITY_SCOPE_UNPROVEN');
+    need(p.retainAllR2===true&&o.retainAllR2===true&&o.deletedBucketCount===0&&o.deletedObjectCount===0,'R2_RETENTION_UNPROVEN');
   }
   need(exact(o.frozenOldVersionDb,b?.['old-db'])&&exact(o.candidateVersionDb,b?.['candidate-db']),'VERSION_DB_BINDING_DRIFT');
   need(valid(uuid,p.frozenOldVersion)&&valid(uuid,p.frozenOldDeployment)&&valid(uuid,p.candidateVersion)&&
@@ -112,7 +113,7 @@ function checkWindow(plan, observation, now, greenfield) {
         'EXTERNAL_EFFECT_UNPROVEN:'+effectKey(e));
     }
   }
-  const preFreeze=greenfield?['founderBootstrap','staffRegistration','negativeAcl','recovery','staticAssetSeparation','providerContracts']:['loginContinuity','negativeAcl','recovery'];
+  const preFreeze=greenfield?['founderBootstrap','staffRegistration','negativeAcl','recovery','mediaDelivery','providerContracts']:['loginContinuity','negativeAcl','recovery'];
   const keys=greenfield?['schema','bindingPerimeter',...preFreeze]:['schema','loginContinuity','negativeAcl','recovery','bindingPerimeter'];
   if(after)keys.push('servingReadback','readOnlySmoke','promotionReceipt');
   for(const key of keys){
