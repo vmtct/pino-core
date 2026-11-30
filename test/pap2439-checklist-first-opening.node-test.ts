@@ -500,3 +500,28 @@ void test("class audit reader projects bypass-only and later real opening withou
   assert.throws(()=>f.run("DELETE FROM audit_events WHERE id=?",first),/append-only/);
  }finally{f.sql.close();}
 });
+
+void test("confirmed entry persists only immutable audit and replay receipt, later OPEN retains history",async()=>{
+ const f=fixture();try{
+  f.sql.exec(readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8"));
+  const migration=readFileSync(new URL("../migrations/0003_open_studio_delivery_foundation.sql",import.meta.url),"utf8");
+  f.sql.exec(migration.slice(migration.indexOf("CREATE TABLE command_receipts ("),migration.indexOf("CREATE TRIGGER command_receipt_registration_state")));
+  const context={requestId:createCanonicalId<"request">(),environment:"development" as const,actor:{actorType:"user" as const,actorId:parseCanonicalId<"access_user">(user),subject:"synthetic"}};
+  const key=createCanonicalId(),record=(k:string,time=at)=>f.store.recordConfirmedEntryAdmitted(context,projected,staff,k,time);
+  const [first,retry]=await Promise.all([record(key),record(key)]);
+  assert.ok(first&&retry);assert.deepEqual(first.event,retry.event);assert.deepEqual([first.outcome,retry.outcome].sort(),["CREATED","REPLAYED"]);
+  assert.deepEqual((await record(key,day+"T00:42:00.000Z"))?.event,first.event);
+  const second=await record(createCanonicalId(),day+"T00:43:00.000Z");assert.ok(second);assert.notEqual(second.event.eventId,first.event.eventId);
+  assert.deepEqual(f.counts(),[0,0,0,0]);assert.equal(f.puts(),0);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM audit_events").get()?.n,2);
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM command_receipts").get()?.n,2);
+  assert.equal(await f.store.recordConfirmedEntryAdmitted(context,projected,coworker,createCanonicalId(),at),null);
+  assert.equal(await f.store.recordConfirmedEntryAdmitted(context,{...projected,centerId:other},staff,createCanonicalId(),at),null);
+  f.run("UPDATE access_users SET status='inactive' WHERE id=?",user);assert.equal(await record(key),null);
+  f.run("UPDATE access_users SET status='active' WHERE id=?",user);
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([]));assert.ok(opened);
+  assert.equal(await record(createCanonicalId()),null);assert.deepEqual((await record(key))?.event,first.event);
+  const history=await new ClassEntryAuditHistoryReader(f.db).readAdmitted(scope);assert.equal(history?.bypassCount,2);assert.equal(history?.openingReceiptId,opened.receipt.receiptId);
+  assert.deepEqual(f.counts(),[1,1,1,0]);
+ }finally{f.sql.close();}
+});

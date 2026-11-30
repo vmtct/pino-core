@@ -1,3 +1,6 @@
+import type {RequestContext} from "../../../app/request-context";
+import {planClassEntryAuditFact,classEntryAuditIdentity} from "../domain/class-entry-audit-fact";
+import {deliveryAudit,conditionalDeliveryAudit} from "./delivery-support";
 import {createCanonicalId,isCanonicalId} from "../../../platform/ids/canonical-id";
 import {canonicalLocalDate} from "../domain/calendar-exclusion";
 import {canonicalInstant,type ProjectedOccurrence} from "../domain/occurrence";
@@ -97,6 +100,37 @@ export class ClassFirstOpeningStore{
       today=part("year")+"-"+part("month")+"-"+part("day");
     }catch{return null;}
     return today===localDate?[runningClassId,centerId,runningClassVersion,pathProgramId,timeZone,localDate,staffId]:null;
+  }
+  /** Unmounted audit-only candidate. Caller must have admitted actual operational
+   * entry and verified the actor. Reuse the existing occurrence eligibility at
+   * commit; never create an OPEN, submission, photo, attendance or timekeeping. */
+  async recordConfirmedEntryAdmitted(context:RequestContext,occurrence:ProjectedOccurrence,staffId:string,requestKey:string,at:string){
+    const args=this.args(occurrence,staffId,at);
+    if(!args||context.actor?.actorType!=="user"||context.actor.support)return null;
+    const userId=context.actor.actorId;
+    const fact=planClassEntryAuditFact(occurrence,{staffId,userId,centerId:occurrence.centerId},{action:"CONFIRMED_ENTRY",requestKey},at,false);
+    if(!fact)return null;
+    const hash=async(value:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join("");
+    const keyHash=await hash(JSON.stringify([userId,requestKey])),fingerprint=await hash(classEntryAuditIdentity(fact));
+    const commandScope="delivery.class_entry_without_opening";
+    const {requestKey:discard,...payload}=fact;void discard;
+    const event=deliveryAudit(context,fact.kind,"running_class",occurrence.runningClassId,payload,at);
+    const result=JSON.stringify({eventId:event.id,centerId:fact.centerId,runningClassId:fact.runningClassId,localDate:fact.localDate,staffId,actorUserId:userId,occurredAt:at});
+    const identity="EXISTS(SELECT 1 FROM access_users WHERE id=? AND staff_member_id=? AND status='active')";
+    const noOpen="NOT EXISTS(SELECT 1 FROM delivery_class_opening_receipts WHERE running_class_id=? AND center_id=? AND local_date=?)";
+    const insert=conditionalDeliveryAudit(this.db,event,"EXISTS(SELECT 1 FROM ("+eligible+")) AND "+identity+" AND "+noOpen+" AND NOT EXISTS(SELECT 1 FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?)",[...args,userId,staffId,fact.runningClassId,fact.centerId,fact.localDate,commandScope,keyHash]);
+    const receipt=this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_events WHERE id=?)").bind(createCanonicalId(),commandScope,keyHash,fingerprint,event.id,result,at,event.id);
+    const read=this.db.prepare("SELECT c.request_fingerprint,c.result_json,a.id,a.actor_id,a.occurred_at,a.payload_json FROM command_receipts c JOIN audit_events a ON a.id=c.subject_id WHERE c.command_scope=? AND c.idempotency_key_hash=? AND a.action=? AND a.subject_type='running_class' AND a.outcome='succeeded' AND a.actor_type='user' AND a.environment=? AND "+identity+" AND EXISTS(SELECT 1 FROM ("+eligible+"))").bind(commandScope,keyHash,fact.kind,context.environment,userId,staffId,...args);
+    const rows=await this.db.batch<{request_fingerprint:string;result_json:string;id:string;actor_id:string;occurred_at:string;payload_json:string}>([insert,receipt,read]);
+    const [w,r,q]=rows;
+    if(!w?.success||!r?.success||!q?.success||w.meta.changes!==r.meta.changes||![0,1].includes(w.meta.changes))throw new Error("CLASS_ENTRY_AUDIT_WRITE_UNCONFIRMED");
+    if(q.results.length===0){if(w.meta.changes)throw new Error("CLASS_ENTRY_AUDIT_READBACK_MISSING");return null;}
+    const row=q.results[0]!,p=JSON.parse(row.payload_json) as Record<string,unknown>;
+    if(q.results.length!==1||row.request_fingerprint!==fingerprint||row.actor_id!==userId||p.actorUserId!==userId||p.staffId!==staffId||p.centerId!==fact.centerId||p.runningClassId!==fact.runningClassId||p.localDate!==fact.localDate||p.kind!==fact.kind||p.occurredAt!==row.occurred_at)throw new Error("CLASS_ENTRY_AUDIT_REPLAY_CONFLICT");
+    canonicalInstant(row.occurred_at);
+    const committed={eventId:row.id,centerId:fact.centerId,runningClassId:fact.runningClassId,localDate:fact.localDate,staffId,actorUserId:userId,occurredAt:row.occurred_at};
+    if(!isCanonicalId(row.id)||JSON.stringify(JSON.parse(row.result_json))!==JSON.stringify(committed))throw new Error("CLASS_ENTRY_AUDIT_RECEIPT_INVALID");
+    return Object.freeze({outcome:w.meta.changes===1?"CREATED" as const:"REPLAYED" as const,event:Object.freeze(committed)});
   }
   async canPersistAdmitted(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<boolean>{
     const args=this.args(occurrence,staffId,at);
