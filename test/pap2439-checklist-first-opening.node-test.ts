@@ -405,7 +405,7 @@ void test("TOS and BO transport require scoped item correction, replay, and veri
   }} as unknown as AccessService;
   const env={DB:f.db,MEMBER_MEDIA:{...f.bucket,get:(key:string)=>{
    const stored=f.objects.get(key);return Promise.resolve(stored?{...stored,arrayBuffer:()=>Promise.resolve(Uint8Array.from(upload.bytes).buffer)}:null);
-  }},MEMBER_MEDIA_BUCKET_IDENTITY:"private"} as unknown as Env;
+  }},MEMBER_MEDIA_BUCKET_IDENTITY:"private",APP_ENV:"development",CLASS_OPENING_CHECKLIST_MODE:"CHECKLIST_V1"} as unknown as Env;
   await f.configure([item(a),item(b,"CHECK_PHOTO")]);const opened=await f.build().confirm(principal,await f.input([{itemId:a,checked:true},{itemId:b,checked:true,photo:upload}]));assert.ok(opened);
   const openingReceiptId=opened.receipt.receiptId,photo={mimeType:upload.mimeType,base64:Buffer.from(upload.bytes).toString("base64")};
   const req={...scope,openingReceiptId,expectedVersion:1,requestKey:createCanonicalId(),itemPhotos:[{itemId:b,itemVersion:1,photo}]};
@@ -456,7 +456,7 @@ void test("TOS initial opening transport requires exact current checklist; CHECK
   const f=fixture();try{
    f.sql.exec("ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT DEFAULT 'QA staff'; CREATE TABLE workforce_staff_registration_requests(id TEXT,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT)");
    const requirements=await f.configure(items),requiresPhoto=items.some(i=>i.mode==="CHECK_PHOTO");
-   const env={DB:f.db,...(requiresPhoto?{MEMBER_MEDIA:f.bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"private"}:{})} as unknown as Env;
+   const env={DB:f.db,APP_ENV:"development",CLASS_OPENING_CHECKLIST_MODE:"CHECKLIST_V1",...(requiresPhoto?{MEMBER_MEDIA:f.bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"private"}:{})} as unknown as Env;
    const read=()=>dispatchClassOpening(env,access,principal,"GET","class-opening",scope);
    const confirm=(body:Record<string,unknown>)=>dispatchClassOpening(env,access,principal,"POST","class-opening",{...scope,...body});
    const status=(n:number)=>(e:unknown)=>e instanceof DomainError&&e.httpStatus===n;
@@ -703,4 +703,53 @@ void test("rollout: generic predecessor append is rejected atomically for item-b
   const history=await new ClassChecklistHistoryReader(checklist.db).readAdmitted(center,current.receipt.receiptId);
   assert.ok(history?.kind==="CHECKLIST");assert.equal(history.version,1);
  }finally{legacy.sql.close();checklist.sql.close();}
+});
+
+void test("rollout bridge preserves legacy wire, pauses new checklist writes, reads immutable checklist proof in rollback",async t=>{
+ t.mock.timers.enable({apis:["Date"],now:new Date(at)});
+ t.mock.method(OccurrenceResolver.prototype,"resolve",()=>Promise.resolve(projected));
+ t.mock.method(WorkforceStaffMemberAccessProofProvider.prototype,"getProof",()=>Promise.resolve({active:true,staffMemberId:staff}));
+ t.mock.method(StaffCenterAssignmentReader.prototype,"require",()=>Promise.resolve());
+ let allowed=true;
+ const access={validatePrincipal:()=>Promise.resolve(principal),authorizeSurface:()=>Promise.resolve(),authorize:()=>allowed?Promise.resolve():Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"ACL denied",category:"forbidden",httpStatus:403}))} as unknown as AccessService;
+ for(const configured of [false,true]){
+  const f=fixture();try{
+   f.sql.exec("ALTER TABLE workforce_staff_members ADD COLUMN display_label TEXT DEFAULT 'QA staff'; CREATE TABLE workforce_staff_registration_requests(id TEXT,approved_staff_member_id TEXT,approved_access_user_id TEXT,status TEXT,reviewed_at TEXT,reviewed_by_user_id TEXT,government_id_last4 TEXT,display_label TEXT); CREATE TABLE workforce_staff_registration_documents(registration_request_id TEXT,document_kind TEXT,side TEXT)");
+   const requirements=await f.configure(configured?[item(a)]:[]);
+   const env={DB:f.db,APP_ENV:"development",MEMBER_MEDIA:f.bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"private"} as unknown as Env;
+   const active={...env,CLASS_OPENING_CHECKLIST_MODE:"CHECKLIST_V1"} as Env;
+   const hold={...env,CLASS_OPENING_CHECKLIST_MODE:"unexpected"} as Env;
+   const invoke=(e:Env,method:string,body:Record<string,unknown>={})=>dispatchClassOpening(e,access,principal,method,"class-opening",{...scope,...body});
+   const photo={mimeType:upload.mimeType,base64:Buffer.from(upload.bytes).toString("base64")},req={fingerprint:requirements.fingerprint,answers:configured?[{itemId:a,checked:true}]:[]};
+   const status=(n:number)=>(e:unknown)=>e instanceof DomainError&&e.httpStatus===n;
+   const first=(await invoke(env,"GET"))?.data as Record<string,unknown>;
+   assert.equal(first.canConfirm,!configured);assert.equal("requirements" in first,false);assert.equal("checklist" in first,false);
+   assert.equal(((await invoke(hold,"GET"))?.data as Record<string,unknown>).canConfirm,false);
+   await assert.rejects(invoke(hold,"POST",{photo}),status(409));
+   await assert.rejects(invoke(env,"POST",req),status(409));
+   allowed=false;await assert.rejects(invoke(env,"POST",{photo}),status(403));allowed=true;
+   assert.equal(f.puts(),0);
+   if(!configured){
+    const created=(await invoke(env,"POST",{photo}))?.data as Record<string,unknown>;
+    assert.equal(created.state,"OPENED");assert.equal("checklist" in created,false);
+    assert.deepEqual(f.counts(),[1,0,1,1]);
+    const upgraded=(await invoke(active,"GET"))?.data as Record<string,unknown>;
+    assert.equal(upgraded.checklist,null);assert.equal(upgraded.requirements,null);
+    assert.deepEqual(upgraded.receipt,created.receipt);
+    assert.deepEqual((await invoke(env,"POST",{photo}))?.data,created);
+    assert.equal(f.puts(),1);
+   }else{
+    await assert.rejects(invoke(env,"POST",{photo}),status(409));
+    assert.equal(f.puts(),0);assert.deepEqual(f.counts(),[0,0,0,0]);
+    const opened=(await invoke(active,"POST",req))?.data as Record<string,unknown>;
+    assert.ok(opened.checklist);assert.deepEqual(f.counts(),[1,1,1,0]);
+    const rolled=(await invoke(env,"GET"))?.data as Record<string,unknown>;
+    assert.deepEqual(rolled.checklist,opened.checklist);assert.deepEqual(rolled.receipt,opened.receipt);assert.equal(rolled.requirements,null);assert.equal(rolled.canAppend,false);
+    assert.deepEqual((await invoke(env,"POST",{photo}))?.data,rolled);
+    const receipt=rolled.receipt as {receiptId:string};
+    await assert.rejects(dispatchClassOpening(env,access,principal,"POST","class-opening/append",{...scope,openingReceiptId:receipt.receiptId,expectedVersion:1,requestKey:createCanonicalId(),itemPhotos:[{itemId:a,itemVersion:1,photo}]}),status(409));
+    assert.deepEqual(f.counts(),[1,1,1,0]);assert.equal(f.puts(),0);
+   }
+  }finally{f.sql.close();}
+ }
 });

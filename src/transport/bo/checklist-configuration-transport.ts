@@ -5,6 +5,7 @@ import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {OpeningChecklistConfigurationStore} from "../../modules/delivery/application/opening-checklist-configuration-store";
+import {checklistRuntimeMode} from "../../modules/delivery/application/checklist-runtime-mode";
 import {OpeningChecklistError} from "../../modules/delivery/domain/opening-checklist-contract";
 import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
 import {DomainError} from "../../platform/errors/domain-error";
@@ -57,6 +58,7 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
   if(ho){
    if(req.resource!==undefined||(!read&&!create&&!itemId)||(read&&req.body!==undefined))invalid();
    await admitHo();
+   if(!read&&checklistRuntimeMode(env)!=="CHECKLIST_V1")conflict();
    if(create){
     const body=fields(req.body,["label","mode","status"]),label=body.label,mode=body.mode,status=body.status;
     if(typeof label!=="string"||!label.trim()||label.trim().length>200||[...label].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127)||!(mode==="CHECK"||mode==="CHECK_PHOTO")||!(status==="DRAFT"||status==="PUBLISHED"))invalid();
@@ -86,6 +88,7 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
    }
   };
   await admitBo();
+  if(!read&&checklistRuntimeMode(env)!=="CHECKLIST_V1")conflict();
   const prior=await store.readAssignmentConfiguration(centerId,runningClassId);
   if(read){await admitBo();return ok(prior);}
   const body=fields(req.body,["itemIds","expectedVersion"]);

@@ -17,7 +17,7 @@ import schema from "./fixtures/pap2439-checklist-configuration-schema.sql?raw";
 
 it("separates actual Founder HO catalog and Center-only BO assignment through mounted local sessions",async()=>{
  const db=env.DB,context=createRequestContext("development"),pepper="synthetic-checklist-fixture-pepper",password="QA-Checklist-Fixture-password!",at=new Date().toISOString();
- const e={...env,APP_ENV:"staging",STAFF_PASSWORD_PEPPER:pepper} as Env;
+ const e={...env,APP_ENV:"staging",STAFF_PASSWORD_PEPPER:pepper,CLASS_OPENING_CHECKLIST_MODE:"CHECKLIST_V1"} as Env;
  // The existing SQL-ready candidate is intentionally unnumbered; apply only inside this test DB.
  const queries=schema.replace(/^--.*$/gm,"").split(/(?=^CREATE )/m).map(s=>s.trim()).filter(Boolean);
  expect(queries).toHaveLength(10);
@@ -62,6 +62,10 @@ it("separates actual Founder HO catalog and Center-only BO assignment through mo
  expect((await bo(create,founder.token)).status).not.toBe(201);
  expect((await ho(assignmentRequest)).status).toBe(404);
  expect(await ho(catalog)).toMatchObject({status:200,body:{data:[]}});
+ const bridge={...e,CLASS_OPENING_CHECKLIST_MODE:"BRIDGE"} as Env;
+ expect(await executeHoChecklistPasswordSession(bridge,catalog,founder.token)).toMatchObject({status:200,body:{data:[]}});
+ expect((await executeHoChecklistPasswordSession(bridge,create,founder.token)).status).toBe(409);
+ expect((await executeHoChecklistPasswordSession(bridge,create,manager.token)).status).toBe(403);
  const made=await ho(create);
  expect(made).toMatchObject({status:201,body:{data:{version:1,label:"Prepare learning space"}}});
  const itemId=(made.body as {data:{itemId:string}}).data.itemId;
@@ -70,6 +74,7 @@ it("separates actual Founder HO catalog and Center-only BO assignment through mo
  expect((await bo({...assignmentRequest,resource:{centerId:otherCenter}})).status).toBe(403);
  expect(await bo(assignmentRequest)).toMatchObject({status:200,body:{data:{assignment:{version:0,itemIds:[]}}}});
  const patch={...assignmentRequest,method:"PATCH",body:{itemIds:[itemId],expectedVersion:0}};
+ expect((await executeBoAccessPasswordSession(bridge,patch,manager.token)).status).toBe(409);
  expect(await bo(patch)).toMatchObject({status:200,body:{data:{version:1,itemIds:[itemId]}}});
  expect(await bo(assignmentRequest)).toMatchObject({status:200,body:{data:{assignment:{version:1,itemIds:[itemId]}}}});
  expect((await bo(patch)).status).toBe(409);

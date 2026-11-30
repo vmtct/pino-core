@@ -7,6 +7,8 @@ import {openingReviewAccountRecorded} from "../../modules/delivery/application/o
 import {OccurrenceResolver} from "../../modules/delivery/application/occurrence-resolver";
 import {ClassFirstOpeningStore,type ClassOpeningDenialReason} from "../../modules/delivery/application/class-first-opening-store";
 import {ClassChecklistOpeningCommand} from "../../modules/delivery/application/class-checklist-opening-command";
+import {ClassFirstOpeningCommand} from "../../modules/delivery/application/class-first-opening-command";
+import {checklistRuntimeMode,permitsNewLegacyOpening} from "../../modules/delivery/application/checklist-runtime-mode";
 import {OpeningChecklistConfigurationStore} from "../../modules/delivery/application/opening-checklist-configuration-store";
 import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
 import {OpeningEvidenceCommand} from "../../modules/delivery/application/opening-evidence-command";
@@ -69,7 +71,7 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
     if(scope&&(scope.subjectType!=="CLASS"||scope.centerId!==centerId||opening?.receipt.receiptId!==scope.openingReceiptId))deny();
     return {...a,opening};
   };
-  const mediaPolicy=new ClassChecklistMediaPolicy(env.DB),configuration=new OpeningChecklistConfigurationStore(env.DB);
+  const mediaPolicy=new ClassChecklistMediaPolicy(env.DB),configuration=new OpeningChecklistConfigurationStore(env.DB),mode=checklistRuntimeMode(env);
   const evidence=new OpeningEvidenceCommand(async(actor,scope,operation)=>{
     if(operation==="REVIEW")deny();
     const a=await readScope(actor,operation==="APPEND"?append:view,scope);
@@ -94,16 +96,40 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
       openedByLegalFullName:receipt?names.staff.get(receipt.openedByStaffId)??null:null,
       history:history.map(e=>({eventId:e.event_id,roundId:e.round_id,version:e.version,kind:e.kind,actorLegalFullName:e.actor_staff_id?names.staff.get(e.actor_staff_id)??null:null,...openingReviewAccountRecorded(e),
         occurredAt:e.occurred_at,privateAssetId:e.private_asset_id,privateAssetIds:e.private_asset_ids,note:e.submission_note,verdict:e.verdict,reason:e.reason})),
-      checklist:checklist?.kind==="CHECKLIST"?checklist:null,requirements,
-      canConfirm:!receipt&&await permitted(confirm,Boolean(requirements?.requirements.some(i=>i.mode==="CHECK_PHOTO"))),canAppend:Boolean(receipt)&&await permitted(append)&&(checklist?.kind!=="CHECKLIST"||checklist.original.items.some(i=>i.mode==="CHECK_PHOTO"))};
+      ...(mode==="CHECKLIST_V1"||checklist?.kind==="CHECKLIST"?{checklist:checklist?.kind==="CHECKLIST"?checklist:null,requirements:mode==="CHECKLIST_V1"?requirements:null}:{}),
+      canConfirm:!receipt&&Boolean(requirements)&&(mode==="CHECKLIST_V1"?await permitted(confirm,Boolean(requirements?.requirements.some(i=>i.mode==="CHECK_PHOTO"))):permitsNewLegacyOpening(mode,requirements!.requirements.length)&&await permitted(confirm)),
+      canAppend:Boolean(receipt)&&mode!=="HOLD"&&await permitted(append)&&(checklist?.kind!=="CHECKLIST"||mode==="CHECKLIST_V1"&&checklist.original.items.some(i=>i.mode==="CHECK_PHOTO"))};
   };
   await authorize(principal,view);
   if(path==="class-opening"&&method==="GET")return {data:await snapshot()};
   if(path==="class-opening"){
     const a=await readScope(principal,confirm);
-    // Existing OPEN is immutable. Legacy clients may read their committed receipt
-    // on retry, but may never create a new opening without the checklist contract.
+    // Existing OPEN is immutable. Every mode can read the original receipt
+    // on retry. No legacy write is admitted against active requirements.
     if(a.opening)return {data:await snapshot()};
+    if(mode==="HOLD")conflict();
+    if(mode==="BRIDGE"){
+      if(input.fingerprint!==undefined||input.answers!==undefined)conflict();
+      const requireLegacy=async(occurrence:typeof a.occurrence)=>{
+        const current=await configuration.readRequirements(occurrence);
+        if(!permitsNewLegacyOpening(mode,current.requirements.length))conflict();
+      };
+      await requireLegacy(a.occurrence);
+      const photo=input.photo===undefined?undefined:decodeReceptionPhoto(input.photo);
+      const command=new ClassFirstOpeningCommand(async(actor,occurrence)=>{
+        const current=await authorize(actor,confirm);
+        if(current.occurrence.runningClassVersion!==occurrence.runningClassVersion)conflict();
+        await requireLegacy(current.occurrence);
+      },new OccurrenceResolver(env.DB),store,()=>new Date(),bucket,identity);
+      // Immutable D1 guard independently checks requirements at commit.
+      try{
+        if(!await command.confirm(principal,{centerId,runningClassId,localDate,...(photo?{photo}:{})}))conflict();
+      }catch(error){
+        if(error instanceof Error&&error.message.includes("CHECKLIST_OPEN_SNAPSHOT_REQUIRED"))conflict();
+        throw error;
+      }
+      return {data:await snapshot()};
+    }
     if(input.photo!==undefined)conflict();
     if(typeof input.fingerprint!=="string"||!Array.isArray(input.answers))bad("Checklist fingerprint and answers required");
     const expected=await configuration.readRequirements(a.occurrence);
@@ -133,10 +159,12 @@ export async function dispatchClassOpening(env:Env,access:AccessService,principa
   }
   if(typeof input.expectedVersion!=="number"||!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1)bad("Invalid opening version");
   await readScope(principal,append,scope);
+  if(mode==="HOLD")conflict();
   try{
         if(input.photos!==undefined&&(!Array.isArray(input.photos)||input.photos.length<1||input.photos.length>10||input.photo!==undefined))bad("Invalid correction photos");
     if(input.note!==undefined&&(typeof input.note!=="string"||input.note.trim().length>1000))bad("Invalid correction note");
     if(input.itemPhotos!==undefined){
+      if(mode!=="CHECKLIST_V1")conflict();
       if(input.photo!==undefined||input.photos!==undefined||!Array.isArray(input.itemPhotos)||input.itemPhotos.length<1||input.itemPhotos.length>10)bad("Invalid item correction photos");
       const photos=input.itemPhotos.map((raw:unknown)=>{
         if(!raw||typeof raw!=="object"||Array.isArray(raw))bad("Invalid item correction photo");
