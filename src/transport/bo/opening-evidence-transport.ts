@@ -4,6 +4,8 @@ import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/a
 import {OpeningEvidenceReadService,type OpeningEvidenceList} from "../../modules/delivery/application/opening-evidence-read-service";
 import {OpeningEvidenceEventStore,type EvidenceScope} from "../../modules/delivery/application/opening-evidence-event-store";
 import {readVerifiedOpeningPhoto} from "../../modules/delivery/application/read-verified-opening-photo";
+import {ClassChecklistMediaPolicy} from "../../modules/delivery/application/class-checklist-media-policy";
+import {ClassChecklistHistoryReader} from "../../modules/delivery/application/class-checklist-history-reader";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
@@ -68,14 +70,24 @@ export async function dispatchBoOpeningEvidence(env:Env,access:AccessService,pri
    }
    if(parts[1]!=="CLASS"&&parts[1]!=="RECEPTION")bad();
    const result=await reads.detail({subjectType:parts[1],openingReceiptId:id(parts[2]),centerId},admittedReviewer?.staffId??null,Boolean(admittedReviewer&&admittedReviewer.staffId===null));
-   if(!result)missing();return ok(result);
+   if(!result)missing();
+   if(parts[1]==="CLASS"){
+     const checklist=await new ClassChecklistHistoryReader(env.DB).readAdmitted(centerId,id(parts[2]));
+     if(!checklist)missing();
+     if(checklist.kind==="CHECKLIST"&&checklist.version!==result.row.version)conflict();
+     return ok({...result,checklist:checklist.kind==="CHECKLIST"?checklist:null});
+   }
+   return ok(result);
  }
  if(parts[1]!=="CLASS"&&parts[1]!=="RECEPTION")bad();
  const scope:EvidenceScope={subjectType:parts[1],openingReceiptId:id(parts[2]),centerId};
  if(photo){
-   const record=await events.photoRecordForAuthorizedCenter(scope,id(parts[4]));
+   const assetId=id(parts[4]);
+   const admission=scope.subjectType==="CLASS"?await new ClassChecklistMediaPolicy(env.DB).photoAdmitted({...scope,subjectType:"CLASS"},assetId):null;
+   if(scope.subjectType==="CLASS"&&!admission)missing();
+   const record=await events.photoRecordForAuthorizedCenter(scope,assetId);
    if(!record)missing();
-   const bytes=await readVerifiedOpeningPhoto(record,bucket,identity);if(!bytes)missing();
+   const bytes=await readVerifiedOpeningPhoto(record,bucket,identity,admission?.kind==="CHECKLIST"?admission.binding:undefined);if(!bytes)missing();
    await authorize(view);
    const raw=new Uint8Array(bytes.bytes);let binary="";
    for(let i=0;i<raw.length;i+=8192)binary+=String.fromCharCode(...raw.subarray(i,i+8192));

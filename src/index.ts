@@ -18,6 +18,7 @@ import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequ
 import {executeHoPinoriaItemPasswordSession} from "./transport/ho/ho-pinoria-item-control-plane";
 import {executeHoWorldPasswordSession} from "./transport/ho/ho-world-control-plane";
 import {executeHoEditorialPasswordSession} from "./transport/ho/ho-editorial-control-plane";
+import {executeHoChecklistPasswordSession} from "./transport/ho/ho-checklist-control-plane";
 import {executeTosLearningRequest,executeTosLearningPasswordRequest,executeTosLearningSupportRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
@@ -259,6 +260,13 @@ export class HoWorldControlPlane extends WorkerEntrypoint<Env>{
 export class HoEditorialControlPlane extends WorkerEntrypoint<Env>{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoEditorialPasswordSession(this.env,request,token);
+  }
+}
+
+/** PAP-2439: dedicated private HO Checklist service binding; never public HTTP or generic BO RPC. */
+export class HoChecklistControlPlane extends WorkerEntrypoint<Env>{
+  async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
+    return executeHoChecklistPasswordSession(this.env,request,token);
   }
 }
 

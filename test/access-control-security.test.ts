@@ -220,7 +220,7 @@ describe("Access Control security regressions", () => {
   });
 
   it("PAP-2410 validates large permission selections without exceeding D1 bind limits", async () => {
-    const keys = PERMISSION_REGISTRY.map(definition => definition.key).filter(key => key !== "piner.post.ho_view" && key !== "piner.post.ho_manage").sort();
+    const keys = PERMISSION_REGISTRY.map(definition => definition.key).filter(key => key !== "piner.post.ho_view" && key !== "piner.post.ho_manage" && key !== "delivery.checklist.ho_view" && key !== "delivery.checklist.ho_manage").sort();
     expect(keys.length).toBeGreaterThan(100);
     const roleId = await service.createRole(context(), founder, {
       roleKey: uniqueKey("bounded-registry"), displayName: "Bounded registry",
@@ -276,7 +276,7 @@ describe("Access Control security regressions", () => {
       })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT", httpStatus: 409 });
       expect(await roleUpdatedAt(roleId)).toBe(before);
       expect(await auditCount("ACCESS_ROLE_UPDATED", roleId)).toBe(auditBefore);
-      const largeSelection = PERMISSION_REGISTRY.map(definition => definition.key).filter(key => key !== "piner.post.ho_view" && key !== "piner.post.ho_manage").sort();
+      const largeSelection = PERMISSION_REGISTRY.map(definition => definition.key).filter(key => key !== "piner.post.ho_view" && key !== "piner.post.ho_manage" && key !== "delivery.checklist.ho_view" && key !== "delivery.checklist.ho_manage").sort();
       expect(largeSelection.length).toBeGreaterThan(100);
       expect(largeSelection).toContain(permissionKey);
       await expect(service.updateRole(context(), founder, roleId, {
