@@ -268,6 +268,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(bo.detail(staffContext,boPrincipal,centerId,createCanonicalId<"pinoria_wish_debit">())).rejects.toMatchObject({httpStatus:404});
  await expect(bo.invalidate(staffContext,boPrincipal,reverseKey)).rejects.toMatchObject({httpStatus:403});
  expect(await bo.list(context,principal,centerId,{limit:10})).toMatchObject([{eventId:draw.eventId}]);
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/person-pls-wish/events",resource:{centerId},body:{}})).rejects.toMatchObject({httpStatus:409});
  expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/pls-wish/events",resource:{centerId},body:{limit:10}},principal)).toMatchObject({status:200,body:{data:[{eventId:draw.eventId}]}});
  const rewardPath="pinoria/pls-wish/events/"+draw.eventId+"/reward-media/1",rewardRequest={method:"GET",path:rewardPath,resource:{centerId}};
  const firstReward=event?.outcomes[0];expect(firstReward).toBeDefined();
@@ -647,6 +648,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='DRAIN',epoch=2 WHERE id=1 AND mode='LEGACY' AND epoch=1").run();
  const mounted=(path:string,method:string,body:unknown)=>dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{path,method,body});
  for(const path of ["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reception-count","pinoria/person-pls-wish/eligibility"])await expect(mounted(path,"GET",{})).rejects.toMatchObject({httpStatus:409});
+ for(const path of ["pinoria/pls-wish/events","pinoria/person-pls-wish/events"])await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path,resource:{centerId},body:{}})).rejects.toMatchObject({httpStatus:409});
  const countReceipts=async()=>db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE command_scope='pinoria.pls.toppi_practice.v1'").first();
  const beforeFence=await countReceipts();
  const fencedEarn={studentProfileId:learner,sourceReceiptId:"qa-fenced-new",sourceLearnerRef:"qa-fenced",rewardCode:"PLS" as const,amount:10,earnedAt:at};
@@ -662,6 +664,13 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{centerId,personId})).rejects.toMatchObject({httpStatus:404});
  await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{})).rejects.toMatchObject({httpStatus:400});
  await expect(mounted("pinoria/pls-wish/reception-count","GET",{})).rejects.toMatchObject({httpStatus:400});
+ const nativeEventPath="pinoria/person-pls-wish/events",staffEventPath=nativeEventPath+"/"+nextDraw.eventId;
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/pls-wish/events",resource:{centerId},body:{}})).rejects.toMatchObject({httpStatus:409});
+ expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:nativeEventPath,resource:{centerId},body:{personId,limit:1}})).toMatchObject({status:200,body:{data:[{eventId:nextDraw.eventId,status:"INVALIDATED"}]}});
+ expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:staffEventPath,resource:{centerId},body:{}},principal)).toMatchObject({status:200,body:{data:{eventId:nextDraw.eventId,personId,status:"INVALIDATED"}}});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:nativeEventPath,resource:{centerId},body:{learnerId:learner}})).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"POST",path:staffEventPath+"/invalidate",resource:{centerId},body:{reason:"New attempt"},idempotencyKey:"qa-native-bo-route"})).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:staffEventPath+"/reward-media/1",resource:{centerId}})).rejects.toMatchObject({httpStatus:404});
  expect(await personBalance()).toMatchObject({balance:70});
 
 
