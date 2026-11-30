@@ -1,0 +1,189 @@
+/** PAP-2439 / PAP-761. Actual Core command/store over local SQLite and verified R2 adapter doubles. */
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync,type SQLInputValue} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {parseCanonicalId,createCanonicalId} from "../src/platform/ids/canonical-id";
+import type {ProjectedOccurrence} from "../src/modules/delivery/domain/occurrence";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import {ClassFirstOpeningStore} from "../src/modules/delivery/application/class-first-opening-store";
+import {OpeningChecklistConfigurationStore} from "../src/modules/delivery/application/opening-checklist-configuration-store";
+import {ClassChecklistOpeningCommand,type ChecklistOpeningInput} from "../src/modules/delivery/application/class-checklist-opening-command";
+import {putAdmittedOpeningPhoto,type OpeningPhotoUpload} from "../src/modules/delivery/application/private-opening-photo-producer";
+import {OpeningEvidenceEventStore} from "../src/modules/delivery/application/opening-evidence-event-store";
+
+const id=<T extends string>(n:number)=>parseCanonicalId<T>("00000000-0000-7000-8000-"+String(n).padStart(12,"0"));
+const center=id<"center">(1),other=id<"center">(2),klass=id<"running_class">(3),path=id<"path_program">(4),space=id(5),
+ staff=id<"staff_member">(6),coworker=id<"staff_member">(7),template=id(8),assignment=id(9),assignment2=id(10),user=id(11),a=id(12),b=id(13),c=id(14);
+const day="2026-11-30",at=day+"T00:40:00.000Z",scope={centerId:center,runningClassId:klass,localDate:day};
+const projected={status:"PROJECTED",occurrenceKey:klass+":"+day,runningClassId:klass,centerId:center,localDate:day,
+ pathProgramId:path,timeZone:"Asia/Ho_Chi_Minh",runningClassVersion:1,
+ utcInterval:{startsAt:day+"T00:00:00.000Z",endsAt:day+"T04:00:00.000Z"},localInterval:{startsAt:day+"T07:00",endsAt:day+"T11:00"}} as ProjectedOccurrence;
+const principal={staffMemberId:staff} as AccessPrincipal,coPrincipal={staffMemberId:coworker} as AccessPrincipal;
+const upload:OpeningPhotoUpload={mimeType:"image/png",bytes:Uint8Array.of(137,80,78,71,13,10,26,10,1)};
+const item=(itemId:string,mode:"CHECK"|"CHECK_PHOTO"="CHECK")=>({itemId,label:"Item "+itemId.slice(-2),mode,status:"PUBLISHED" as const});
+type Stmt={statement:string;args:SQLInputValue[]};
+type Stored={size:number;etag:string;version:string;httpMetadata:R2PutOptions["httpMetadata"];customMetadata:Record<string,string>};
+function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT,time_zone TEXT); CREATE TABLE learning_spaces(id TEXT PRIMARY KEY,center_id TEXT,status TEXT); CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT,learning_space_id TEXT,path_program_id TEXT,version INTEGER,status TEXT,weekday_iso INTEGER,window_starts_local TEXT,window_ends_local TEXT); CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY,staff_member_id TEXT,status TEXT); CREATE TABLE workforce_shift_templates(id TEXT PRIMARY KEY,status TEXT,scope_type TEXT,center_id TEXT,start_local_time TEXT,end_local_time TEXT); CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,work_date TEXT,shift_template_id TEXT,status TEXT,coverage_mode TEXT,effective_start_local TEXT,effective_end_local TEXT); CREATE TABLE workforce_running_class_responsibilities(shift_assignment_id TEXT,running_class_id TEXT,status TEXT,role_type TEXT); CREATE TABLE calendar_exclusions(center_id TEXT,status TEXT,starts_on_local_date TEXT,ends_before_local_date TEXT,scope_type TEXT,path_program_id TEXT,running_class_id TEXT);");
+ for(const p of ["../migrations/0180_workforce_reception_ready_receipts.sql","../migrations/0183_delivery_opening_evidence.sql","./fixtures/pap2439-checklist-configuration-schema.sql","./fixtures/pap2439-checklist-opening-schema.sql"])
+  sql.exec(readFileSync(new URL(p,import.meta.url),"utf8"));
+ const run=(statement:string,...args:SQLInputValue[])=>sql.prepare(statement).run(...args);
+ for(const x of [center,other])run("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')",x);
+ run("INSERT INTO learning_spaces VALUES(?,?,'ACTIVE')",space,center);
+ run("INSERT INTO running_classes VALUES(?,?,?,?,1,'ACTIVE',1,'07:00','11:00')",klass,center,space,path);
+ run("INSERT INTO workforce_shift_templates VALUES(?,'ACTIVE','GLOBAL',NULL,'07:00','12:00')",template);
+ for(const [x,s,r] of [[assignment,staff,"TEACHER"],[assignment2,coworker,"TEACHING_ASSISTANT"]] as const){
+  run("INSERT INTO workforce_staff_members VALUES(?,'active')",s);
+  run("INSERT INTO workforce_shift_assignments VALUES(?,?,?,?,?,'ACTIVE','FULL_SHIFT',?,?)",x,s,center,day,template,day+"T07:00",day+"T12:00");
+  run("INSERT INTO workforce_running_class_responsibilities VALUES(?,?,'ACTIVE',?)",x,klass,r);
+ }
+ run("INSERT INTO access_users VALUES(?,?,'active')",user,staff);
+ let beforeCommit:(()=>void)|undefined,afterPut:((n:number)=>void)|undefined,failPut=0,puts=0;
+ const execute=({statement,args}:Stmt)=>{
+  const q=sql.prepare(statement);
+  return statement.trimStart().startsWith("INSERT")?{success:true,meta:{changes:Number(q.run(...args).changes)},results:[]}:
+   {success:true,meta:{changes:0},results:q.all(...args)};
+ };
+ const bind=(statement:string,args:SQLInputValue[])=>({statement,args,first:()=>Promise.resolve(sql.prepare(statement).get(...args)??null),all:()=>Promise.resolve(execute({statement,args}))});
+ const db={prepare(statement:string){return {...bind(statement,[]),bind:(...args:SQLInputValue[])=>bind(statement,args)};},batch(stmts:Stmt[]){
+  if(beforeCommit&&stmts.some(s=>s.statement.startsWith("INSERT INTO delivery_class_opening_receipts"))){const f=beforeCommit;beforeCommit=undefined;f();}
+  sql.exec("BEGIN IMMEDIATE");
+  try{const result=stmts.map(execute);sql.exec("COMMIT");return Promise.resolve(result);}catch(e){sql.exec("ROLLBACK");return Promise.reject(e instanceof Error?e:new Error(String(e)));}
+ }} as unknown as D1Database;
+ const objects=new Map<string,Stored>();
+ const bucket={put:(key:string,bytes:Uint8Array,options:R2PutOptions)=>{
+  puts++;if(puts===failPut||objects.has(key))return Promise.resolve(null);
+  const stored={size:bytes.length,etag:"etag-"+puts,version:"v1",httpMetadata:options.httpMetadata,customMetadata:{...options.customMetadata}};
+  objects.set(key,stored);afterPut?.(puts);return Promise.resolve(stored);
+ },head:(key:string)=>Promise.resolve(objects.get(key)??null)} as unknown as Pick<R2Bucket,"head"|"put">;
+ const configuration=new OpeningChecklistConfigurationStore(db),store=new ClassFirstOpeningStore(db,bucket,"private");
+ const actor={userId:user,changedAt:at};
+ const configure=async(items:ReturnType<typeof item>[])=>{
+  for(const i of items)await configuration.saveItem(i,0,actor);
+  if(items.length)await configuration.saveAssignment(center,klass,items.map(i=>i.itemId),0,actor);
+  return configuration.readRequirements(projected);
+ };
+ const build=(auth:(p:AccessPrincipal,o:ProjectedOccurrence)=>Promise<void>=()=>Promise.resolve(),media=true)=>
+  new ClassChecklistOpeningCommand(auth,{resolve:()=>Promise.resolve(projected)},configuration,
+   media?store:new ClassFirstOpeningStore(db,null,null),()=>new Date(at),media?bucket:null,media?"private":null);
+ const count=(table:string)=>Number(sql.prepare("SELECT COUNT(*) n FROM "+table).get()?.n);
+ const counts=()=>["delivery_class_opening_receipts","delivery_class_checklist_snapshots","delivery_opening_evidence_events","delivery_opening_evidence_photos"].map(count);
+ const input=async(answers:ChecklistOpeningInput["answers"]):Promise<ChecklistOpeningInput>=>({...scope,fingerprint:(await configuration.readRequirements(projected)).fingerprint,answers});
+ return {sql,run,db,configuration,configure,actor,store,bucket,objects,build,counts,input,puts:()=>puts,
+  onCommit:(f:()=>void)=>{beforeCommit=f;},onPut:(f:(n:number)=>void)=>{afterPut=f;},failAt:(n:number)=>{failPut=n;}};
+}
+void test("no requirements needs no R2 binding, exact canonical OPEN and one zero-photo round, replay despite later config",async()=>{
+ const f=fixture();try{
+  const result=await f.build(undefined,false).confirm(principal,await f.input([]));
+  assert.equal(result?.outcome,"CREATED");assert.deepEqual(f.counts(),[1,1,1,0]);assert.equal(f.puts(),0);
+  await f.configure([item(a,"CHECK_PHOTO")]);
+  const replay=await f.build(undefined,false).confirm(coPrincipal,await f.input([]));
+  assert.equal(replay?.outcome,"REPLAYED");assert.deepEqual(replay?.receipt,result?.receipt);assert.deepEqual(f.counts(),[1,1,1,0]);
+ }finally{f.sql.close();}
+});
+void test("CHECK-only requires tick, not photo, and shares ordinary evidence review",async()=>{
+ const f=fixture();try{
+  await f.configure([item(a)]);
+  assert.equal(await f.build(undefined,false).confirm(principal,await f.input([{itemId:a,checked:false}])),null);
+  assert.equal(await f.build(undefined,false).confirm(principal,await f.input([{itemId:a,checked:true,photo:upload}])),null);
+  assert.deepEqual(f.counts(),[0,0,0,0]);
+  const opened=await f.build(undefined,false).confirm(principal,await f.input([{itemId:a,checked:true}]));
+  assert.equal(opened?.outcome,"CREATED");assert.deepEqual(f.counts(),[1,1,1,0]);
+  const evidence=new OpeningEvidenceEventStore(f.db,null,null),eScope={subjectType:"CLASS" as const,openingReceiptId:opened.receipt.receiptId,centerId:center};
+  const actor={staffId:coworker,effectiveCenterId:center};
+  const events=await evidence.historyAdmitted(eScope,actor);assert.equal(events.length,1);assert.deepEqual(events[0]?.private_asset_ids,[]);
+  const approved=await evidence.reviewAdmitted(eScope,actor,{expectedVersion:1,requestKey:createCanonicalId(),occurredAt:at,roundId:events[0].round_id,verdict:"APPROVED"});
+  assert.equal(approved?.event.verdict,"APPROVED");assert.deepEqual(f.counts(),[1,1,2,0]);
+ }finally{f.sql.close();}
+});
+void test("two required item photos have exact independent R2 bindings and one review round",async()=>{
+ const f=fixture();try{
+  await f.configure([item(a),item(b,"CHECK_PHOTO"),item(c,"CHECK_PHOTO")]);
+  const result=await f.build().confirm(principal,await f.input([{itemId:c,checked:true,photo:upload},{itemId:a,checked:true},{itemId:b,checked:true,photo:upload}]));
+  assert.equal(result?.outcome,"CREATED");assert.deepEqual(f.counts(),[1,1,1,2]);assert.equal(f.puts(),2);
+  const objects=[...f.objects.values()];
+  assert.deepEqual(objects.map(o=>o.customMetadata.checklistItemId),[b,c]);
+  assert.ok(objects.every(o=>o.customMetadata.checklistOccurrenceKey===projected.occurrenceKey&&o.customMetadata.checklistItemVersion==="1"&&o.customMetadata.openingReceiptId===result?.receipt.receiptId));
+  const snapshot=JSON.parse(String(f.sql.prepare("SELECT items_json FROM delivery_class_checklist_snapshots").get()?.items_json)) as {itemId:string;privateAssetId:string|null}[];
+  assert.deepEqual(snapshot.map(x=>x.itemId),[a,b,c]);assert.equal(snapshot[0]?.privateAssetId,null);assert.equal(snapshot[1]?.privateAssetId,objects[0]?.customMetadata.privateAssetId);
+  assert.equal(snapshot[2]?.privateAssetId,objects[1]?.customMetadata.privateAssetId);
+  const evidence=new OpeningEvidenceEventStore(f.db,f.bucket,"private"),eScope={subjectType:"CLASS" as const,openingReceiptId:result.receipt.receiptId,centerId:center};
+  const history=await evidence.historyAdmitted(eScope,{staffId:coworker,effectiveCenterId:center});
+  assert.equal(history.length,1);assert.deepEqual(history[0]?.private_asset_ids,snapshot.slice(1).map(x=>x.privateAssetId));
+  const assetId=snapshot[2]?.privateAssetId;assert.ok(assetId);assert.ok(await evidence.photoRecordForAuthorizedCenter(eScope,assetId));
+ }finally{f.sql.close();}
+});
+void test("bad answers, stale fingerprint and wrong Center denied before R2",async()=>{
+ const f=fixture();try{
+  await f.configure([item(a),item(b,"CHECK_PHOTO")]);
+  const cases=[
+   await f.input([{itemId:a,checked:true},{itemId:b,checked:true}]),
+   await f.input([{itemId:a,checked:true},{itemId:a,checked:true}]),
+   await f.input([{itemId:a,checked:true,photo:upload},{itemId:b,checked:true,photo:upload}]),
+   await f.input([{itemId:a,checked:true},{itemId:c,checked:true,photo:upload}]),
+   {...await f.input([{itemId:a,checked:true},{itemId:b,checked:true,photo:upload}]),fingerprint:"old"},
+   {...await f.input([{itemId:a,checked:true},{itemId:b,checked:true,photo:upload}]),centerId:other}
+  ];
+  for(const i of cases)assert.equal(await f.build().confirm(principal,i),null);
+  assert.equal(f.puts(),0);assert.deepEqual(f.counts(),[0,0,0,0]);
+ }finally{f.sql.close();}
+});
+void test("failed second R2 object cannot persist any opening, snapshot or round",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO"),item(c,"CHECK_PHOTO")]);f.failAt(2);
+  assert.equal(await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload},{itemId:c,checked:true,photo:upload}])),null);
+  assert.deepEqual(f.counts(),[0,0,0,0]);assert.equal(f.objects.size,1);
+ }finally{f.sql.close();}
+});
+void test("item binding tamper after producer verification is rejected by store",async()=>{
+ const f=fixture();try{
+  const snapshot=await f.configure([item(b,"CHECK_PHOTO")]),opening=createCanonicalId();
+  const record=await putAdmittedOpeningPhoto({centerId:center,openingReceiptId:opening,staffId:staff,photoReceiptId:createCanonicalId(),privateAssetId:createCanonicalId(),
+   checklistBinding:{occurrenceKey:projected.occurrenceKey,itemId:b,itemVersion:1}},upload,f.bucket,"private",()=>new Date(at));
+  assert.ok(record);f.objects.get(record.objectKey)!.customMetadata.checklistItemVersion="2";
+  const result=await f.store.persistChecklistAdmitted(projected,staff,at,{openingReceiptId:opening,snapshot,fingerprint:snapshot.fingerprint,
+   answers:[{itemId:b,checked:true,photoReceiptId:record.receipt.receiptId}],photos:[{itemId:b,record}]});
+  assert.equal(result,null);assert.deepEqual(f.counts(),[0,0,0,0]);
+ }finally{f.sql.close();}
+});
+void test("catalog edit during upload fails fresh snapshot proof",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO")]);
+  f.onPut(()=>f.run("INSERT INTO delivery_checklist_item_revisions VALUES(?,2,'Changed','CHECK_PHOTO','PUBLISHED',?,?)",b,user,at));
+  assert.equal(await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload}])),null);
+  assert.deepEqual(f.counts(),[0,0,0,0]);
+ }finally{f.sql.close();}
+});
+void test("catalog edit inside D1 admission causes atomic rollback",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO")]);
+  f.onCommit(()=>f.run("INSERT INTO delivery_checklist_item_revisions VALUES(?,2,'Changed','CHECK_PHOTO','PUBLISHED',?,?)",b,user,at));
+  await assert.rejects(f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload}])),/CHECKLIST_OPEN_REQUIREMENTS_STALE/);
+  assert.deepEqual(f.counts(),[0,0,0,0]);
+ }finally{f.sql.close();}
+});
+void test("assignment revoked at D1 commit cannot create an opening",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO")]);
+  f.onCommit(()=>f.run("UPDATE workforce_running_class_responsibilities SET status='INACTIVE' WHERE shift_assignment_id=?",assignment));
+  assert.equal(await f.build().confirm(principal,await f.input([{itemId:b,checked:true,photo:upload}])),null);
+  assert.deepEqual(f.counts(),[0,0,0,0]);
+ }finally{f.sql.close();}
+});
+void test("actual authorization checked twice; denied principal cannot create receipt",async()=>{
+ const f=fixture();try{
+  await f.configure([item(b,"CHECK_PHOTO")]);let calls=0;
+  const command=f.build(()=>{calls++;return calls===2?Promise.reject(new Error("DENIED")):Promise.resolve();});
+  await assert.rejects(command.confirm(principal,await f.input([{itemId:b,checked:true,photo:upload}])),/DENIED/);
+  assert.equal(calls,2);assert.deepEqual(f.counts(),[0,0,0,0]);
+ }finally{f.sql.close();}
+});
+void test("two admitted staff concurrent opening yields one canonical receipt and one review round",async()=>{
+ const f=fixture();try{
+  await f.configure([item(a)]);const input=await f.input([{itemId:a,checked:true}]),command=f.build(undefined,false);
+  const [first,second]=await Promise.all([command.confirm(principal,input),command.confirm(coPrincipal,input)]);
+  assert.deepEqual([first?.outcome,second?.outcome].sort(),["CREATED","REPLAYED"]);assert.deepEqual(first?.receipt,second?.receipt);assert.deepEqual(f.counts(),[1,1,1,0]);
+ }finally{f.sql.close();}
+});

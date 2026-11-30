@@ -3,6 +3,7 @@ import {canonicalLocalDate} from "../domain/calendar-exclusion";
 import {canonicalInstant,type ProjectedOccurrence} from "../domain/occurrence";
 import type {ClassFirstOpeningReceipt} from "../domain/opening-evidence-contract";
 import {verifyPrivateOpeningPhoto,type OpeningPhotoStorageRecord} from "./private-opening-photo";
+import {validateChecklistSubmission,type ChecklistSnapshot,type ChecklistAnswerInput,type VerifiedChecklistPhoto} from "../domain/opening-checklist-contract";
 
 type Row={receipt_id:string;center_id:string;running_class_id:string;local_date:string;opened_by_staff_id:string;opened_at:string};
 export type ClassOpeningResult=Readonly<{outcome:"CREATED"|"REPLAYED";receipt:ClassFirstOpeningReceipt}>;
@@ -147,6 +148,73 @@ export class ClassFirstOpeningStore{
     const [write,proof,read]=await this.db.batch<Row>([insert,evidence,select]);
     if(!write?.success||!proof?.success||!read?.success||![0,1].includes(write.meta.changes)||
       proof.meta.changes!==write.meta.changes)throw new Error("CLASS_OPEN_PERSISTENCE_FAILED");
+    if(write.meta.changes===0&&read.results.length===0)return null;
+    if(read.results.length!==1)throw new Error("CLASS_OPEN_RECEIPT_INVARIANT");
+    const row=read.results[0]!;
+    if(write.meta.changes===1&&row.receipt_id!==id)throw new Error("CLASS_OPEN_RECEIPT_MISMATCH");
+    return result(row,write.meta.changes===1?"CREATED":"REPLAYED");
+  }
+
+  /** M2 checklist path, not exposed by transport yet. The same receipt and
+   * review timeline are used. DB triggers compare current config inside the batch. */
+  async persistChecklistAdmitted(occurrence:ProjectedOccurrence,staffId:string,openedAt:string,
+    request:Readonly<{openingReceiptId:string;snapshot:ChecklistSnapshot;fingerprint:string;
+      answers:readonly ChecklistAnswerInput[];photos:readonly Readonly<{itemId:string;record:OpeningPhotoStorageRecord}>[]}>):Promise<ClassOpeningResult|null>{
+    const args=this.args(occurrence,staffId,openedAt);
+    if(!args)return null;
+    const prior=await this.readAdmitted(occurrence,staffId,openedAt);
+    if(prior)return prior;
+    const {openingReceiptId:id,snapshot}=request;
+    if(!isCanonicalId(id)||snapshot.centerId!==occurrence.centerId||snapshot.runningClassId!==occurrence.runningClassId||
+      snapshot.localDate!==occurrence.localDate||snapshot.occurrenceKey!==occurrence.occurrenceKey||
+      snapshot.runningClassVersion!==occurrence.runningClassVersion)return null;
+    // An ID is issued by the command, never chosen by a browser. Refuse any
+    // existing orphan with that ID instead of repairing it via an opening write.
+    if(await this.db.prepare("SELECT 1 present FROM delivery_class_opening_receipts WHERE receipt_id=?").bind(id).first())return null;
+    if(request.photos.length>10||request.photos.some(p=>!Number.isSafeInteger(p.record.byteSize)||p.record.byteSize<=0||p.record.byteSize>2097152)||
+      request.photos.reduce((n,p)=>n+p.record.byteSize,0)>10485760)return null;
+    const verified:VerifiedChecklistPhoto[]=[];
+    for(const p of request.photos){
+      const item=snapshot.requirements.find(r=>r.itemId===p.itemId);
+      if(item?.mode!=="CHECK_PHOTO")return null;
+      const receipt=await verifyPrivateOpeningPhoto(p.record,{centerId:occurrence.centerId,openingReceiptId:id,staffId,
+        checklistBinding:{occurrenceKey:occurrence.occurrenceKey,itemId:item.itemId,itemVersion:item.itemVersion}},this.bucket,this.bucketIdentity);
+      if(!receipt)return null;
+      verified.push({itemId:p.itemId,receipt});
+    }
+    const submission=validateChecklistSubmission(snapshot,{openingReceiptId:id,staffId,openedAt},
+      {fingerprint:request.fingerprint,answers:request.answers},verified);
+    const items=submission.answers.map((answer,index)=>({...snapshot.requirements[index]!,
+      checked:answer.checked,photoReceiptId:answer.photo?.receiptId??null,privateAssetId:answer.photo?.privateAssetId??null}));
+    const records=submission.answers.flatMap(a=>a.photo?[request.photos.find(p=>p.itemId===a.itemId)!.record]:[]);
+    const [first,...additional]=records.map(p=>({photo_receipt_id:p.receipt.receiptId,private_asset_id:p.receipt.privateAssetId,
+      bucket_identity:p.bucketIdentity,object_key:p.objectKey,mime_type:p.mimeType,byte_size:p.byteSize,
+      etag:p.etag,object_version:p.version,sha256:p.checksumSha256}));
+    const roundId=createCanonicalId(),requestKey=createCanonicalId();
+    const insert=this.db.prepare(
+      "INSERT INTO delivery_class_opening_receipts(receipt_id,center_id,running_class_id,local_date,opened_by_staff_id,opened_at,running_class_version) "+
+      "SELECT ?,v.center_id,v.id,v.work_date,v.staff_member_id,?,v.version FROM ("+eligible+") v WHERE 1 "+
+      "ON CONFLICT(running_class_id,local_date) DO NOTHING").bind(id,openedAt,...args);
+    const snapshotInsert=this.db.prepare(
+      "INSERT INTO delivery_class_checklist_snapshots(opening_receipt_id,center_id,running_class_id,local_date,running_class_version,assignment_version,items_json) "+
+      "SELECT p.receipt_id,p.center_id,p.running_class_id,p.local_date,p.running_class_version,?,? FROM delivery_class_opening_receipts p "+
+      "WHERE p.receipt_id=? AND p.center_id=? AND p.running_class_id=? AND p.local_date=? AND p.opened_by_staff_id=? AND p.opened_at=? "+
+      "AND NOT EXISTS(SELECT 1 FROM delivery_class_checklist_snapshots s WHERE s.opening_receipt_id=p.receipt_id) "+
+      "AND NOT EXISTS(SELECT 1 FROM delivery_opening_evidence_events e WHERE e.class_receipt_id=p.receipt_id)").bind(
+      snapshot.assignmentVersion,JSON.stringify(items),id,occurrence.centerId,occurrence.runningClassId,occurrence.localDate,staffId,openedAt);
+    const evidence=this.db.prepare(
+      "INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,reception_receipt_id,center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,"+
+      "photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256,additional_photos_json,verdict,reason) "+
+      "SELECT ?,'CLASS',p.receipt_id,p.receipt_id,NULL,p.center_id,1,?,'SUBMISSION',?,p.opened_by_staff_id,p.opened_at,?,?,?,?,?,?,?,?,?,?,NULL,NULL "+
+      "FROM delivery_class_opening_receipts p JOIN delivery_class_checklist_snapshots s ON s.opening_receipt_id=p.receipt_id "+
+      "WHERE p.receipt_id=? AND p.center_id=? AND p.running_class_id=? AND p.local_date=? AND p.opened_by_staff_id=? AND p.opened_at=? "+
+      "AND NOT EXISTS(SELECT 1 FROM delivery_opening_evidence_events e WHERE e.class_receipt_id=p.receipt_id)").bind(
+      roundId,requestKey,roundId,first?.photo_receipt_id??null,first?.private_asset_id??null,first?.bucket_identity??null,
+      first?.object_key??null,first?.mime_type??null,first?.byte_size??null,first?.etag??null,first?.object_version??null,
+      first?.sha256??null,JSON.stringify(additional),id,occurrence.centerId,occurrence.runningClassId,occurrence.localDate,staffId,openedAt);
+    const [write,saved,proof,read]=await this.db.batch<Row>([insert,snapshotInsert,evidence,this.db.prepare(readSql).bind(...args)]);
+    if(!write?.success||!saved?.success||!proof?.success||!read?.success||![0,1].includes(write.meta.changes)||
+      saved.meta.changes!==write.meta.changes||proof.meta.changes!==write.meta.changes)throw new Error("CLASS_CHECKLIST_OPEN_PERSISTENCE_FAILED");
     if(write.meta.changes===0&&read.results.length===0)return null;
     if(read.results.length!==1)throw new Error("CLASS_OPEN_RECEIPT_INVARIANT");
     const row=read.results[0]!;
