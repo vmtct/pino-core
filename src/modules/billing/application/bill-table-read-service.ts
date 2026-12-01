@@ -1,4 +1,4 @@
-// PAP-1527 / PAP-1362 / PLT-BILL-HO. Financial projection; no identity lookup.
+// PAP-1527 / PAP-1362 / PLT-BILL-HO. Financial projection with exact authorized linked-record identity labels (PAP-2477).
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
@@ -7,7 +7,7 @@ interface TableRow {
  id:string;center_id:string;payer_parent_user_id:string;status:string;issued_bill_id:string|null;
  created_at:string;updated_at:string;version:number;currency:string;bill_discount_minor:number;
  bill_version:number|null;bill_updated_at:string|null;voided_at:string|null;bill_payer:string|null;
- gross:number;discount:number;line_count:number;student_count:number;students_json:string;
+ gross:number;discount:number;line_count:number;student_count:number;students_json:string;linked_names_json:string;
  collected:number;latest_payment:string|null;transaction_count:number;transaction_versions:number;
  transaction_updated_at:string|null;invalid_ledger:number;foreign_items:number;
 }
@@ -25,7 +25,7 @@ export function billTablePage(path:string):BillTablePageInput {
 
 /** Only billing-owned Draft Center is authoritative; never infer legacy Center from students. */
 export class BillTableReadService {
- constructor(private readonly db:D1Database){}
+ constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
  async page(centerId:CanonicalId<"center">,input:BillTablePageInput){
   if(!Number.isSafeInteger(input.limit)||input.limit<1||input.limit>100)invalid("Bill Table limit must be 1..100");
   const cursor=input.after===null?null:parseCursor(input.after);
@@ -42,6 +42,33 @@ WITH page AS MATERIALIZED (
  UNION ALL
  SELECT d.id,i.student_profile_id,i.quantity,i.unit_price_minor,i.discount_amount_minor
  FROM page d JOIN bill_items i ON i.bill_id=d.issued_bill_id WHERE d.status='ISSUED'
+), bounded_students AS MATERIALIZED (
+ SELECT draft_id,student_profile_id FROM (
+   SELECT draft_id,student_profile_id,ROW_NUMBER() OVER(PARTITION BY draft_id ORDER BY student_profile_id) AS n
+   FROM (SELECT DISTINCT draft_id,student_profile_id FROM lines)
+ ) WHERE n<=100
+), read_clock AS (SELECT ? AS at),
+linked_names AS MATERIALIZED (
+ SELECT d.id draft_id, s.student_profile_id,
+   MAX(p.display_name) payer_label,MAX(st.display_name) student_label
+ FROM page d JOIN bounded_students s ON s.draft_id=d.id
+ JOIN centers c ON c.id=d.center_id AND c.status='active'
+ JOIN parent_user_identity_view p ON p.id=d.payer_parent_user_id AND p.status='ACTIVE'
+ JOIN student_profile_identity_view st ON st.id=s.student_profile_id AND st.status='ACTIVE'
+ CROSS JOIN read_clock t
+ WHERE p.person_id IS NOT NULL AND st.person_id IS NOT NULL
+   AND EXISTS(SELECT 1 FROM guardian_relationships g
+     WHERE g.student_id=s.student_profile_id AND g.parent_user_id=d.payer_parent_user_id
+       AND g.status='ACTIVE' AND g.effective_from<=t.at
+       AND (g.effective_until_exclusive IS NULL OR t.at<g.effective_until_exclusive))
+   AND EXISTS(SELECT 1 FROM student_center_affiliations a
+     WHERE a.student_profile_id=s.student_profile_id AND a.center_id=d.center_id)
+   AND (d.status='DRAFT' OR (d.status='ISSUED' AND EXISTS(
+     SELECT 1 FROM bill_issue_authorizations ia
+       WHERE ia.draft_id=d.id AND ia.bill_id=d.issued_bill_id AND ia.center_id=d.center_id
+   )))
+ GROUP BY d.id,s.student_profile_id
+ HAVING COUNT(*)=1
 ), totals AS (
  SELECT draft_id,COUNT(*) line_count,COUNT(DISTINCT student_profile_id) student_count,
  SUM(quantity*unit_price_minor) gross,SUM(discount_amount_minor) discount
@@ -67,6 +94,7 @@ SELECT d.id,d.center_id,d.payer_parent_user_id,d.status,d.issued_bill_id,
  COALESCE(a.gross,0) gross,COALESCE(a.discount,0) discount,
  (SELECT json_group_array(student_profile_id) FROM
    (SELECT DISTINCT student_profile_id FROM lines WHERE draft_id=d.id ORDER BY student_profile_id LIMIT 100)) students_json,
+ (SELECT json_group_array(json_object('studentProfileId',student_profile_id,'payerLabel',payer_label,'studentLabel',student_label)) FROM linked_names WHERE draft_id=d.id) linked_names_json,
  COALESCE(l.collected,0) collected,l.latest_payment,COALESCE(l.transaction_count,0) transaction_count,
  COALESCE(l.transaction_versions,0) transaction_versions,l.transaction_updated_at,
  COALESCE(l.invalid_ledger,0) invalid_ledger,
@@ -75,7 +103,7 @@ SELECT d.id,d.center_id,d.payer_parent_user_id,d.status,d.issued_bill_id,
 FROM page d LEFT JOIN bills b ON b.id=d.issued_bill_id
  LEFT JOIN totals a ON a.draft_id=d.id LEFT JOIN ledger l ON l.draft_id=d.id
 ORDER BY d.status DESC,d.updated_at DESC,d.id DESC`).bind(centerId,input.after,
- cursor?.status??null,cursor?.updatedAt??null,cursor?.id??null,input.limit+1).all<TableRow>()).results;
+ cursor?.status??null,cursor?.updatedAt??null,cursor?.id??null,input.limit+1,this.clock().toISOString()).all<TableRow>()).results;
   const hasMore=rows.length>input.limit;
   const items=rows.slice(0,input.limit).map(row=>{
    if(row.center_id!==centerId||!['DRAFT','ISSUED'].includes(row.status)||row.foreign_items||
@@ -86,12 +114,17 @@ ORDER BY d.status DESC,d.updated_at DESC,d.id DESC`).bind(centerId,input.after,
    // Incomplete editable Drafts can have an over-discount; never invent a payable amount.
    if(!valid&&row.status==='ISSUED')conflict();
    const studentIds=JSON.parse(row.students_json) as string[];
+   const linkedNames=JSON.parse(row.linked_names_json) as {studentProfileId:string;payerLabel:string|null;studentLabel:string|null}[];
+   const byStudent=new Map(linkedNames.map(item=>[item.studentProfileId,item]));
+   const labels=linkedNames.map(item=>item.payerLabel).filter((label):label is string=>typeof label==='string'&&label.trim().length>0);
+   const payerLabel=labels.length>0&&new Set(labels).size===1?labels[0]:null;
+   const display=(label:string|null|undefined)=>typeof label==='string'&&label.trim()?{state:'AVAILABLE' as const,label}:{state:'REDACTED' as const,label:null};
    return {
     draftId:row.id,billId:row.issued_bill_id,centerId:row.center_id,
     billCode:null,billCodeState:'UNAVAILABLE' as const,
-    payerParentUserId:row.payer_parent_user_id,payerDisplay:{state:'REDACTED' as const,label:null},
+    payerParentUserId:row.payer_parent_user_id,payerDisplay:display(payerLabel),
     distinctStudentCount:row.student_count,
-    students:studentIds.map(studentProfileId=>({studentProfileId,display:{state:'REDACTED' as const,label:null}})),
+    students:studentIds.map(studentProfileId=>({studentProfileId,display:display(byStudent.get(studentProfileId)?.studentLabel)})),
     studentsTruncated:row.student_count>studentIds.length,subscriptionLineCount:row.line_count,
     currency:row.currency,financialSource:row.status==='DRAFT'?'DRAFT_SNAPSHOT':'ISSUED_LEDGER',
     financialState:valid?'AVAILABLE':'UNAVAILABLE',netAmountMinor:valid?net:null,

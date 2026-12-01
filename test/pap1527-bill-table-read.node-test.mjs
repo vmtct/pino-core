@@ -20,6 +20,12 @@ function fixture(){
  CREATE INDEX issued_items ON bill_items(bill_id);
  CREATE TABLE payment_transactions(bill_id TEXT,version INTEGER,updated_at TEXT,status TEXT,voided_at TEXT,transaction_kind TEXT,amount_minor INTEGER,occurred_at TEXT);
  CREATE INDEX transactions ON payment_transactions(bill_id);
+ CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
+ CREATE TABLE parent_user_identity_view(id TEXT,person_id TEXT,display_name TEXT,status TEXT);
+ CREATE TABLE student_profile_identity_view(id TEXT,person_id TEXT,display_name TEXT,status TEXT);
+ CREATE TABLE student_center_affiliations(student_profile_id TEXT PRIMARY KEY,center_id TEXT);
+ CREATE TABLE guardian_relationships(student_id TEXT,parent_user_id TEXT,status TEXT,effective_from TEXT,effective_until_exclusive TEXT);
+ CREATE TABLE bill_issue_authorizations(draft_id TEXT,bill_id TEXT,center_id TEXT);
  CREATE TABLE specialty_bill_items(bill_id TEXT);
  CREATE TABLE open_studio_walkin_bill_items(bill_id TEXT);
  `);
@@ -27,7 +33,7 @@ function fixture(){
  const db={prepare(query){return {bind(...args){return {
   async all(){reads++;return {results:sql.prepare(query).all(...args)};},
  };}};}};
- const service=new BillTableReadService(db);
+ const service=new BillTableReadService(db,()=>new Date('2026-11-20T00:00:00.000Z'));
  const draft=(n=10,c=center,discount=0)=>{sql.prepare('INSERT INTO bill_drafts VALUES(?,?,?,\'DRAFT\',NULL,?,?,1,\'VND\',?)').run(id(n),c,payer,stamp,stamp,discount);return id(n);};
  const line=(d,s=student,price=1000,discount=0)=>sql.prepare('INSERT INTO bill_draft_items VALUES(?,?,1,?,?)').run(d,s,price,discount);
  const issue=d=>{
@@ -122,4 +128,55 @@ test('BO rechecks surface and exact Center grant before reading, including Found
  assert.equal(result.status,200);assert.equal(f.reads(),1);
  await assert.rejects(dispatchBillingTransport({DB:f.db},{},access,{userId:id(8)},
   {method:'GET',path:'billing/bill-table/center/'+center,resource:{centerId:other}}),{code:'PLATFORM_INVALID_INPUT'});
+});
+
+test('linked names within existing authorized Bill scope, no extra identity grant or unlinked contact',async()=>{
+ const f=fixture(),d=f.draft();
+ f.line(d);f.line(d,id(5));f.line(d,id(6));f.line(d,id(7));
+ f.sql.prepare("INSERT INTO centers VALUES(?, 'active')").run(center);
+ f.sql.prepare("INSERT INTO parent_user_identity_view VALUES(?,?,?,'ACTIVE')").run(payer,id(20),'Synthetic payer');
+ for(const [s,label] of [[student,'Synthetic linked student'],[id(5),'Synthetic wrong guardian'],[id(6),'Synthetic other Center'],[id(7),'Synthetic expired relationship']]){
+  f.sql.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,?,'ACTIVE')").run(s,id(30+Number(s.slice(-2))),label);
+  f.sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(s,s===id(6)?other:center);
+  f.sql.prepare("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE',?,?)").run(s,s===id(5)?id(99):payer,'2026-01-01T00:00:00.000Z',s===id(7)?'2026-11-10T00:00:00.000Z':null);
+ }
+ const assertLinked=row=>{
+  assert.deepEqual(row.payerDisplay,{state:'AVAILABLE',label:'Synthetic payer'});
+  assert.deepEqual(row.students.find(s=>s.studentProfileId===student).display,{state:'AVAILABLE',label:'Synthetic linked student'});
+  assert.ok(row.students.filter(s=>s.studentProfileId!==student).every(s=>s.display.state==='REDACTED'&&s.display.label===null));
+ };
+ const read=(await f.page()).items[0];assertLinked(read);assert.equal(f.reads(),1);
+ assert.ok(!JSON.stringify(read).includes('Synthetic wrong guardian'));
+ assert.ok(!JSON.stringify(read).includes('Synthetic other Center'));
+ const calls=[];
+ const access={authorizeSurfaceEntry:async(...args)=>calls.push(args),authorize:async(...args)=>calls.push(args)};
+ const result=await dispatchBillingTransport({DB:f.db},{},access,{userId:id(8)},{method:'GET',path:'billing/bill-table/center/'+center});
+ assertLinked(result.body.data.items[0]);
+ assert.equal(calls.length,2);assert.deepEqual(calls[1].slice(1),['billing.view',{centerId:center}]);
+ const issued=f.issue(d);
+ const denied=(await f.page()).items[0];assert.equal(denied.payerDisplay.state,'REDACTED');
+ assert.ok(denied.students.every(s=>s.display.state==='REDACTED'));
+ f.sql.prepare('INSERT INTO bill_issue_authorizations VALUES(?,?,?)').run(d,issued,other);
+ assert.equal((await f.page()).items[0].payerDisplay.state,'REDACTED');
+ f.sql.prepare('UPDATE bill_issue_authorizations SET center_id=? WHERE draft_id=?').run(center,d);
+ assertLinked((await f.page()).items[0]);
+ f.sql.prepare('UPDATE guardian_relationships SET status=? WHERE student_id=?').run('ENDED',student);
+ assert.equal((await f.page()).items[0].payerDisplay.state,'REDACTED');
+});
+test('ambiguous canonical student identity, inactive Center or inactive payer never discloses a label',async()=>{
+ const f=fixture(),d=f.draft();f.line(d);
+ f.sql.prepare("INSERT INTO centers VALUES(?,'active')").run(center);
+ f.sql.prepare("INSERT INTO parent_user_identity_view VALUES(?,?,?,'ACTIVE')").run(payer,id(20),'Synthetic payer');
+ f.sql.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,?,'ACTIVE')").run(student,id(21),'Synthetic student');
+ f.sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(student,center);
+ f.sql.prepare("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE',?,NULL)").run(student,payer,'2026-01-01T00:00:00.000Z');
+ assert.equal((await f.page()).items[0].students[0].display.state,'AVAILABLE');
+ f.sql.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,?,'ACTIVE')").run(student,id(22),'Ambiguous synthetic name');
+ assert.equal((await f.page()).items[0].students[0].display.state,'REDACTED');
+ f.sql.prepare('DELETE FROM student_profile_identity_view WHERE person_id=?').run(id(22));
+ f.sql.prepare('UPDATE centers SET status=?').run('inactive');
+ assert.equal((await f.page()).items[0].payerDisplay.state,'REDACTED');
+ f.sql.prepare('UPDATE centers SET status=?').run('active');
+ f.sql.prepare('UPDATE parent_user_identity_view SET status=?').run('INACTIVE');
+ assert.equal((await f.page()).items[0].students[0].display.state,'REDACTED');
 });
