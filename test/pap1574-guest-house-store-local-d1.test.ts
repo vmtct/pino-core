@@ -7,19 +7,22 @@ import candidateSql from "../ops/pap1574-guest-house-visit.rehearsal.sql?raw";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
 import {GuestHouseVisitStoreCandidate,type GuestVisitCommand} from "../src/modules/pinoria/infrastructure/guest-house-visit-store-candidate";
+import {GuestHouseVisitReadCandidate} from "../src/modules/pinoria/infrastructure/guest-house-visit-read-candidate";
 it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and Student preservation",async()=>{
  const e=env as typeof env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
  const db=e.MIGRATION_REHEARSAL_DB;
  await applyD1Migrations(db,e.TEST_MIGRATIONS);
  const actor=createCanonicalId<"access_user">(),center=createCanonicalId(),other=createCanonicalId(),person=createCanonicalId(),guest=createCanonicalId(),student=createCanonicalId(),studentPerson=createCanonicalId(),studentVisit=createCanonicalId();
  const at="2026-11-30T08:00:00.000Z",out="2026-11-30T09:00:00.000Z";let now=at;
- const staff=createCanonicalId<"staff_member">(),role=createCanonicalId(),permission=createCanonicalId(),assignment=createCanonicalId();
+ const staff=createCanonicalId<"staff_member">(),role=createCanonicalId(),permission=createCanonicalId(),viewPermission=createCanonicalId(),assignment=createCanonicalId();
  await db.batch([
  db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'Synthetic Reception','active',?,?)").bind(staff,at,at),
  db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(actor,staff,at,at),
  db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,'qa_guest_visit','Synthetic Guest Visit','custom','active',?,?)").bind(role,at,at),
  db.prepare("INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,created_at,updated_at) VALUES(?,'pinoria.guest_house_visit.manage','pinoria','QA Guest Visit','Synthetic local fixture only','mutation','TOS',?,?,?)").bind(permission,JSON.stringify(["CENTER"]),at,at),
  db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) VALUES(?,?,?)").bind(role,permission,at),
+ db.prepare("INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,created_at,updated_at) VALUES(?,'pinoria.guest_house_visit.view','pinoria','QA Guest Read','Synthetic local fixture only','read','TOS',?,?,?)").bind(viewPermission,JSON.stringify(["CENTER"]),at,at),
+ db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) VALUES(?,?,?)").bind(role,viewPermission,at),
  ...[center,other].map(c=>db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'QA','Asia/Ho_Chi_Minh','active',?,?)").bind(c,c,at,at)),
  db.prepare("INSERT INTO persons(id,full_name,gender,mobile,created_at,updated_at,version) VALUES(?,'Synthetic Guest','FEMALE','+84900000091',?,?,1)").bind(person,at,at),
  db.prepare("INSERT INTO persons(id,full_name,created_at,updated_at,version) VALUES(?,'Synthetic Student',?,?,1)").bind(studentPerson,at,at),
@@ -44,6 +47,17 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  const ctx:RequestContext={...createRequestContext("development"),actor:{actorType:"user",actorId:actor,subject:"synthetic"}};
  const store=new GuestHouseVisitStoreCandidate(db,()=>new Date(now));
  const principal={userId:actor,staffMemberId:staff,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"} as const;
+ const reader=new GuestHouseVisitReadCandidate(db);
+ const search=()=>reader.search(ctx,principal,center,"Synthetic Guest");
+ const expectedRead={kind:"ADULT_GUEST",guestProfileId:guest,personId:person,centerId:center,displayName:"Synthetic Guest",guestVersion:1,personVersion:1,entryEligible:true,adultEligibility:"CURRENT_VERIFIED",visitState:"ABSENT",openVisit:null,allowedAction:"CHECK_IN",welcome:"UNAVAILABLE"};
+ expect(await search()).toEqual([expectedRead]);
+ expect(await reader.recent(ctx,principal,center)).toEqual([]);
+ expect(await reader.search(ctx,principal,center,"%")).toEqual([]);
+ await expect(reader.search(ctx,principal,other,"Synthetic Guest")).rejects.toThrow();
+ await revoke();expect(await search()).toEqual([{...expectedRead,allowedAction:null}]);await restore();
+ await db.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id=?").bind(role,viewPermission).run();
+ await expect(search()).rejects.toThrow();
+ await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) VALUES(?,?,?)").bind(role,viewPermission,at).run();
  const entry={action:"CHECK_IN",centerId:center,personId:person,guestId:guest,idempotencyKey:"qa-entry",expectedGuestVersion:1,expectedPersonVersion:1} as const;
  const count=async(t:string)=>(await db.prepare("SELECT count(*) n FROM "+t).first<{n:number}>())?.n;
  const originalAudit=await count("audit_events");
@@ -65,6 +79,9 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  await db.prepare("DROP TRIGGER fail_guest_audit").run();
  const arrival=await store.transition(ctx,principal,entry);
  expect(arrival.version).toBe(1);expect(arrival.replayed).toBe(false);
+ const openRead={...expectedRead,visitState:"OPEN",openVisit:{id:arrival.visitId,checkedInAt:at,version:1},allowedAction:"CHECK_OUT"};
+ expect(await search()).toEqual([openRead]);
+ expect(await reader.recent(ctx,principal,center)).toEqual([openRead]);
  await revoke();await expect(store.transition(ctx,principal,entry)).rejects.toThrow();await restore();
  expect(await store.transition(ctx,principal,entry)).toEqual({...arrival,replayed:true});
  await expect(store.transition(ctx,principal,{...entry,idempotencyKey:"duplicate-entry"})).rejects.toThrow();
@@ -79,6 +96,7 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  expect(await count("audit_events")).toBe((originalAudit??0)+1);
  const departure=await store.transition(ctx,principal,exit);
  expect(departure.version).toBe(2);expect(departure.visitId).toBe(arrival.visitId);
+ expect(await search()).toEqual([expectedRead]);expect(await reader.recent(ctx,principal,center)).toEqual([expectedRead]);
  expect(await store.transition(ctx,principal,exit)).toEqual({...departure,replayed:true});
  expect(await store.transition(ctx,principal,entry)).toEqual({...arrival,replayed:true});
  await expect(store.transition(ctx,principal,{...exit,idempotencyKey:"duplicate-exit"})).rejects.toThrow();
