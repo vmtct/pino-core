@@ -1,4 +1,7 @@
 import {dispatchTosPlsWishRuntime} from "./pls-wish-runtime";
+import {dispatchGuestHouseVisitCandidate,GUEST_HOUSE_VISIT_ROUTE_PREFIX} from "./guest-house-visit-transport-candidate";
+import {guestHouseRuntimeMode} from "../../modules/pinoria/application/guest-house-visit-runtime-mode";
+import {createGuestHouseVisitServiceCandidate} from "../../modules/pinoria/application/guest-house-visit-service-candidate";
 import {createRequestContext} from "../../app/request-context";
 import {AccessService} from "../../modules/access-control/application/access-service";
 import {preflightAccessRuntime} from "../../modules/access-control/application/access-runtime-preflight";
@@ -84,6 +87,13 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
     if(tvVisibility)return{status:tvVisibility.status,body:tvVisibility.body,requestId:context.requestId};
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    // PAP-1574: exact Guest namespace; provider-only mode, default Staging OFF.
+    const guestPath=request.path.replace(/^\/+|\/+$/g,"");
+    if(guestPath===GUEST_HOUSE_VISIT_ROUTE_PREFIX||guestPath.startsWith(GUEST_HOUSE_VISIT_ROUTE_PREFIX+"/")){
+      const mode=guestHouseRuntimeMode(env);
+      const guest=await dispatchGuestHouseVisitCandidate(createGuestHouseVisitServiceCandidate(env.DB,mode),operatorContext,principal,request,mode);
+      if(guest)return{status:guest.status,body:guest.body,requestId:context.requestId};
+    }
     const plsWish=await dispatchTosPlsWishRuntime(env,operatorContext,access,principal,proof,request);
     if(plsWish)return{status:plsWish.status,body:plsWish.body,requestId:context.requestId};
     const pathDiary=await dispatchTosPathDiaryTransport(env,operatorContext,access,principal,request);
