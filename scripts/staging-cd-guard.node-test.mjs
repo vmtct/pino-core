@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { verifyStagingMigrationLedger as verify } from "./staging-cd-guard.mjs";
 
@@ -1915,4 +1915,35 @@ test("PAP-2455 exact Person VIEW origin binding only after real 0215; deny drift
  assert.throws(()=>run(sources,originBindingLedger.slice(0,-1)),exact);
  assert.throws(()=>run(sources,originBindingLedger,"after"),/not all migrations applied/);
  assert.throws(()=>run({...sources,"0217_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...originBindingLedger,originBindingName]),/requires explicit migration admission/);
+});
+
+
+const checklistName="0217_delivery_opening_checklist.sql";
+const checklistSql=readFileSync(new URL("../migrations/"+checklistName,import.meta.url),"utf8");
+const checklistBefore={...originBindingBefore,[originBindingName]:originBindingSql};
+const checklistLedger=Object.keys(checklistBefore);
+test("PAP-2485 exact Checklist structural SQL and predecessor only after applied 0216; deny drift and unrelated SQL",()=>{
+ const sources={...checklistBefore,[checklistName]:checklistSql};
+ const exact=/requires exact PAP-2485 0217 Checklist admission/;
+ assert.equal(createHash("sha256").update(checklistSql).digest("hex"),"e8a3fcccabb3748002da512d45445727fc2260ebb0e0aa0e4fbeccc416b045b9");
+ assert.deepEqual(run(sources,checklistLedger).pending,[checklistName]);
+ assert.equal(run(sources,[...checklistLedger,checklistName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[checklistName]:checklistSql+"\n-- drift"},checklistLedger),exact);
+ assert.throws(()=>run({...sources,[checklistName]:"CREATE TABLE unrelated (id TEXT);"},checklistLedger),exact);
+ assert.throws(()=>run({...sources,[originBindingName]:originBindingSql+"\n-- drift"},checklistLedger),exact);
+ assert.throws(()=>run({...checklistBefore,"0217_renamed.sql":checklistSql},checklistLedger),/requires explicit migration admission/);
+ assert.throws(()=>run(sources,checklistLedger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,checklistLedger,"after"),/not all migrations applied/);
+ assert.throws(()=>run({...sources,"0218_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...checklistLedger,checklistName]),/requires explicit migration admission/);
+});
+test("PAP-2485 actual repository migration manifest and exact predecessor ledger admit only the reviewed 0217 successor",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=checklistName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<checklistName);
+ assert.equal(ledger.at(-1),originBindingName);
+ const receipt=run(sources,ledger);
+ assert.equal(receipt.ledgerHead,originBindingName);
+ assert.deepEqual(receipt.pending,[checklistName]);
+ assert.equal(receipt.result,"PASS");
+ assert.equal(run(sources,[...ledger,checklistName],"after").result,"PASS");
 });
