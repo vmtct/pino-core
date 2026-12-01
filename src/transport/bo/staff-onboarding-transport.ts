@@ -9,6 +9,7 @@ import { StaffRegistrationCenterPolicy } from "../../app/staff-registration-sele
 import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identity-provisioning";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { StaffCurrentProfileReadService } from "../../app/staff-current-profile-read-service";
+import { StaffCurrentContactEditService } from "../../app/staff-current-contact-edit-service";
 import { StaffCenterDirectoryReadService } from "../../app/staff-center-directory-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { StaffPasswordAdminService } from "../../modules/access-control/application/staff-password-admin-service";
@@ -123,6 +124,20 @@ export async function dispatchStaffOnboardingTransport(
     const data = await new StaffCurrentProfileReadService(env.DB, access).get(context, principal, currentProfileMatch[1], request.resource.centerId);
     return { status: 200, body: { data } };
   }
+
+  // PAP-2488: explicit current Staff contact correction, never original evidence or login identity.
+  const contactCorrectionMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/current-contact-correction$/);
+  if (contactCorrectionMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff contact correction route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "POST" || !request.resource || Object.keys(request.resource).length !== 1 ||
+        !Object.hasOwn(request.resource, "centerId") || request.body === undefined || request.idempotencyKey !== undefined)
+      invalid("Staff contact correction requires POST, exact selected Center and explicit CAS body");
+    const data = await new StaffCurrentContactEditService(env.DB, access).update(context, principal,
+      contactCorrectionMatch[1], request.resource.centerId, request.body);
+    return { status: 200, body: { data } };
+  }
+
 
   // PAP-2444: exact original registration read, not a general Staff private export.
   const originalEvidenceMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/registrations\/([0-9a-f-]{36})$/);
