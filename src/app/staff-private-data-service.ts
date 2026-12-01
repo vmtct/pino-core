@@ -83,6 +83,52 @@ export class StaffPrivateDataService {
     return { staffMemberId, governmentId, bank, documents, source: registration ? "APPROVED_REGISTRATION" : "STAFF_RECORD" };
   }
 
+  /** Exact selected record binding. Ambiguous history never auto-selects a submission. */
+  async resolveApprovedRegistrationLink(
+    context: RequestContext, principal: AccessPrincipal,
+    staffMemberId: CanonicalId<"staff_member">, centerId: CanonicalId<"center">,
+  ): Promise<{
+    staffMemberId: CanonicalId<"staff_member">; selectedCenterId: CanonicalId<"center">;
+    status: "AVAILABLE" | "UNAVAILABLE" | "AMBIGUOUS";
+    registrationId: CanonicalId<"workforce_staff_registration_request"> | null;
+    registrationVersion: number | null;
+  }> {
+    if (![staffMemberId, centerId].every(value => typeof value === "string" && isCanonicalId(value)))
+      throw new DomainError({ code: ErrorCode.InvalidInput, message: "Explicit Staff and Center are required", category: "validation", httpStatus: 400 });
+    const denied = () => new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Staff registration link is not authorized", category: "forbidden", httpStatus: 403 });
+    if (principal.externalProvider === "support") throw denied();
+    const authorize = async () => {
+      await this.access.authorizeSurface(principal, "BO", { centerId });
+      await this.access.authorize(principal, "staff.record.view", { centerId, targetStaffMemberId: staffMemberId });
+      await this.authorize(principal, staffMemberId, centerId);
+      if (!await this.db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'").bind(centerId).first()) throw denied();
+    };
+    const read = async () => {
+      const result = await this.db.prepare(
+        "SELECT id,version FROM workforce_staff_registration_requests WHERE approved_staff_member_id=? AND selected_center_id=? AND status='APPROVED' ORDER BY id LIMIT 2"
+      ).bind(staffMemberId, centerId).all<{ id: string; version: number }>();
+      return result.results.map(row => {
+        if (!isCanonicalId(row.id) || !Number.isSafeInteger(row.version) || row.version < 1) storageUnavailable();
+        return { id: parseCanonicalId<"workforce_staff_registration_request">(row.id), version: row.version };
+      });
+    };
+    await authorize();
+    const first = await read();
+    await authorize();
+    const confirmed = await read();
+    if (JSON.stringify(first) !== JSON.stringify(confirmed))
+      throw new DomainError({ code: ErrorCode.Conflict, message: "Staff registration link changed; reload", category: "conflict", httpStatus: 409 });
+    await authorize();
+    const status = first.length === 1 ? "AVAILABLE" : first.length === 0 ? "UNAVAILABLE" : "AMBIGUOUS";
+    const linked = first.length === 1 ? first[0]! : null;
+    const result = {
+      staffMemberId, selectedCenterId: centerId, status,
+      registrationId: linked?.id ?? null, registrationVersion: linked?.version ?? null,
+    } as const;
+    await this.audit(context, principal, "WORKFORCE_STAFF_REGISTRATION_LINK_VIEWED", staffMemberId, centerId,
+      { status, registrationId: result.registrationId, registrationVersion: result.registrationVersion });
+    return result;
+  }
   /** Internal read unit only. A future transport must preserve the same record boundary. */
   async getApprovedRegistrationEvidence(
     context: RequestContext, principal: AccessPrincipal,
