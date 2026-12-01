@@ -39,3 +39,20 @@ test('source evidence workflow is manual-only read-only and distinct from produc
  assert.match(w,/git archive/);assert.match(w,/greenfield-bundle-preflight\.mjs/);assert.match(w,/cmp .*greenfield-source-evidence-final/);
  assert.doesNotMatch(w,/secrets\.|contents: write|issues: write|actions: write|workflow_run:|wrangler |versions deploy|recover-worker-promotion/);
 });
+
+test("PAP-1017 exact process manifest registrations preserve default-deny and reviewer boundary",async()=>{
+ const {findCodexInvocationViolations,PROCESS_LAUNCH_POLICY}=await import("../lib/codex-audit-boundary.mjs");
+ const allowed={"greenfield-source-preflight.mjs":["git","gh"],"greenfield-operator-preflight.mjs":["git","gh"],"greenfield-bundle-preflight.mjs":["git","$NODE"]};
+ for(const [name,executables] of Object.entries(allowed)){
+  const path="scripts/production-authority/"+name;
+  assert.deepEqual(PROCESS_LAUNCH_POLICY[path],{apis:["execFileSync"],executables});
+  const source=readFileSync(new URL("./"+name,import.meta.url),"utf8");
+  assert.deepEqual(findCodexInvocationViolations(path,source),[],path);
+  for(const command of ["bash","powershell","cmd.exe","npx","codex","curl"]){
+   const code='import {execFileSync} from "node:child_process"; execFileSync('+JSON.stringify(command)+', []);';
+   assert.ok(findCodexInvocationViolations(path,code).length>0,command);
+  }
+  assert.ok(findCodexInvocationViolations(path,'import {spawnSync} from "node:child_process";spawnSync("git",[]);').length>0);
+  assert.ok(findCodexInvocationViolations("scripts/production-authority/unregistered-"+name,source).length>0);
+ }
+});
