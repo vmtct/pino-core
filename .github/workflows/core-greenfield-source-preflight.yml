@@ -15,7 +15,7 @@ jobs:
   source-evidence:
     if: github.repository == 'vmtct/pino-core' && github.actor == 'vmtct' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,10 +33,34 @@ jobs:
           set -euo pipefail
           test "$EXPECTED_SHA" = "$GITHUB_SHA"
           node scripts/production-authority/greenfield-source-preflight.mjs "$EXPECTED_SHA" "$PWD" > "$RUNNER_TEMP/greenfield-source-evidence.json"
-          cat "$RUNNER_TEMP/greenfield-source-evidence.json"
+      - name: Archive exact source and install pinned dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/greenfield-source"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/greenfield-source"
+          cd "$RUNNER_TEMP/greenfield-source"
+          npm ci --ignore-scripts
+      - name: Build approved Option A dry-run bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/production-authority/greenfield-bundle-preflight.mjs "$PWD" "$RUNNER_TEMP/greenfield-source" "$RUNNER_TEMP/greenfield-build" "$RUNNER_TEMP/greenfield-source-evidence.json"
+      - name: Recheck exact current source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/production-authority/greenfield-source-preflight.mjs "$GITHUB_SHA" "$PWD" > "$RUNNER_TEMP/greenfield-source-evidence-final.json"
+          cmp "$RUNNER_TEMP/greenfield-source-evidence.json" "$RUNNER_TEMP/greenfield-source-evidence-final.json"
       - uses: actions/upload-artifact@v4
         with:
           name: greenfield-source-evidence-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/greenfield-source-evidence.json
+          path: |
+            ${{ runner.temp }}/greenfield-source-evidence.json
+            ${{ runner.temp }}/greenfield-build/binding-config.json
+            ${{ runner.temp }}/greenfield-build/bundle-evidence.json
+            ${{ runner.temp }}/greenfield-build/bundle/
           if-no-files-found: error
           retention-days: 7

@@ -36,5 +36,6 @@ for(const [label,change] of [
 test('source evidence workflow is manual-only read-only and distinct from production/watchdog',()=>{
  const w=readFileSync(new URL('../../.github/workflows/core-greenfield-source-preflight.yml',import.meta.url),'utf8');
  for(const re of [/name: Core Greenfield Source Preflight/,/workflow_dispatch:/,/github\.actor == 'vmtct'/,/contents: read/,/actions: read/,/pull-requests: read/,/greenfield-source-preflight\.mjs/])assert.match(w,re);
+ assert.match(w,/git archive/);assert.match(w,/greenfield-bundle-preflight\.mjs/);assert.match(w,/cmp .*greenfield-source-evidence-final/);
  assert.doesNotMatch(w,/secrets\.|contents: write|issues: write|actions: write|workflow_run:|wrangler |versions deploy|recover-worker-promotion/);
 });
