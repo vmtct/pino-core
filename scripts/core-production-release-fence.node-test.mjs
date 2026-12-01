@@ -108,3 +108,5 @@ import './production-authority/fresh-d1-binding-plan.node-test.mjs';
 import './production-authority/fresh-d1-recovery-contract.node-test.mjs';
 import './production-authority/fresh-d1-q1-window.node-test.mjs';
 import './production-authority/fresh-d1-operator-journal.node-test.mjs';
+import './production-authority/full-greenfield-storage-review.node-test.mjs';
+import './production-authority/full-greenfield-artifacts-review.node-test.mjs';
