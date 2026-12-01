@@ -66,9 +66,11 @@ for (const [name,mutate] of bad) test(`rejects ${name}`,()=>{const f=fixture();m
 test("invalid expected metadata is rejected",()=>{const f=fixture();assert.throws(()=>assertChecklistBridgeSupplier(f.core,{...coreExpected,sourceSha:"latest"}));});
 
 import {readFileSync} from "node:fs";
-import {assertChecklistStagingModeConfigTransition} from "./pap2484-checklist-cutover-preflight.mjs";
+import {assertChecklistStagingModeConfigTransition,readStagingMode} from "./pap2484-checklist-cutover-preflight.mjs";
 const modeKey="CLASS_OPENING_CHECKLIST_MODE";
-const baseline=()=>JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8"));
+const tracked=()=>JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8"));
+function dormantBaseline(source){readStagingMode(source);const c=structuredClone(source);delete c.env.staging.vars[modeKey];return c;}
+const baseline=()=>dormantBaseline(tracked());
 const setMode=(source,mode)=>{const c=structuredClone(source);c.env.staging.vars[modeKey]=mode;return c;};
 test("actual tracked config: precise Staging-only activation and explicit rollback",()=>{
   const before=baseline(),copy=structuredClone(before),active=setMode(before,"CHECKLIST_V1");
@@ -97,3 +99,4 @@ test("invalid prior mode or unsupported transition rejected",()=>{
  const c=setMode(baseline(),"invalid");assert.throws(()=>assertChecklistStagingModeConfigTransition(c,setMode(c,"CHECKLIST_V1"),"BRIDGE","CHECKLIST_V1"));
 });
 test("explicit HOLD to BRIDGE recovery remains nonauthorizing",()=>{const b=setMode(baseline(),"HOLD");const r=assertChecklistStagingModeConfigTransition(b,setMode(b,"BRIDGE"),"HOLD","BRIDGE");assert.equal(r.authorization,"NOT_EVALUATED");assert.equal(r.to,"BRIDGE")});
+test("tracked valid source modes remain testable without changing real config",()=>{const original=tracked(),copy=structuredClone(original);for(const mode of ["BRIDGE","CHECKLIST_V1","HOLD"]){const source=setMode(original,mode);const before=dormantBaseline(source);assert.equal(readStagingMode(source),mode);assert.equal(readStagingMode(before),"BRIDGE");assert.equal(assertChecklistStagingModeConfigTransition(before,setMode(before,"CHECKLIST_V1"),"BRIDGE","CHECKLIST_V1").to,"CHECKLIST_V1");}assert.deepEqual(original,copy);const invalid=setMode(original,"invalid");assert.throws(()=>dormantBaseline(invalid))});
