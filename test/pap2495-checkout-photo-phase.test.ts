@@ -18,6 +18,7 @@ import {WorkforcePhotoRetentionService} from "../src/modules/workforce/applicati
 import {WorkforcePhotoOrphanService} from "../src/modules/workforce/application/timekeeping-photo-orphan-service";
 import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
+import {executeWorkforceAsPrincipal} from "../src/transport/workforce/workforce-transport";
 
 it("PAP-2495 mounted populated D1 and private R2: independent checkout phase after canonical self close",async()=>{
  const db=env.DB,bucket=env.STAFF_DOCUMENTS,ctx=createRequestContext("development");
@@ -66,12 +67,29 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  await expect(checkout.uploadSelf(ctx,staff,upload)).rejects.toMatchObject({httpStatus:409});
  await expect(checkout.recordMissingSelf(ctx,staff,miss)).rejects.toMatchObject({httpStatus:409});
  await expect(checkout.evidenceStateSelf(staff,sessionId)).rejects.toMatchObject({httpStatus:409});
+ const dispatchPhoto=(method:"GET"|"POST",path:string,body:unknown,principal=staff)=>executeWorkforceAsPrincipal(env,{method,path:"timekeeping/photo/"+path,body},principal);
+ expect((await dispatchPhoto("GET","status",{sessionId,phase:"CHECK_OUT"})).status).toBe(409);
+ expect((await dispatchPhoto("POST","upload",{...upload,phase:"CHECK_OUT"})).status).toBe(409);
+ expect((await dispatchPhoto("POST","missing",{...miss,phase:"CHECK_OUT"})).status).toBe(409);
+ for(const phase of ["CHECKOUT","check_out"," CHECK_OUT",null,{},undefined]){
+  expect((await dispatchPhoto("GET","status",{sessionId,phase})).status).toBe(400);
+  expect((await dispatchPhoto("POST","upload",{...upload,phase})).status).toBe(400);
+  expect((await dispatchPhoto("POST","missing",{...miss,phase})).status).toBe(400);
+ }
+ expect((await dispatchPhoto("GET","status",{phase:"CHECK_OUT",centerId})).status).toBe(400);
+ expect((await dispatchPhoto("POST","upload",{...upload,phase:"CHECK_OUT",centerId})).status).toBe(400);
+ expect((await dispatchPhoto("GET","status",{sessionId})).body).toMatchObject({data:{sessionId,photoEvidenceStatus:"BOUND"}});
  expect((await bucket.list({prefix:"timekeeping-checkout/"})).objects).toHaveLength(0);
  now=new Date("2026-09-06T04:30:00.000Z");
  expect((await clock.checkOutSelf(ctx,staff)).status).toBe("CLOSED");
  const closed=await readClock();
  await expect(checkout.uploadSelf(ctx,other,upload)).rejects.toMatchObject({httpStatus:403});
  expect(await checkout.evidenceStateSelf(staff,sessionId)).toMatchObject({photoEvidenceStatus:"MISSING_EVIDENCE",missingReason:"CAPTURE_PENDING"});
+ const pending=await dispatchPhoto("GET","status",{sessionId,phase:"CHECK_OUT"});
+ expect(pending.status).toBe(200);expect(pending.body).toMatchObject({data:{sessionId,photoEvidenceStatus:"MISSING_EVIDENCE",missingReason:"CAPTURE_PENDING"}});
+ expect((await dispatchPhoto("GET","status",{sessionId,phase:"CHECK_OUT"},other)).status).toBe(403);
+ expect((await dispatchPhoto("POST","upload",{...upload,phase:"CHECK_OUT"},other)).status).toBe(403);
+ expect((await dispatchPhoto("POST","missing",{...miss,phase:"CHECK_OUT"},other)).status).toBe(403);
  const failedBucket={put:()=>Promise.reject(new Error("synthetic local R2 failure"))} as unknown as R2Bucket;
  const failed=new WorkforcePhotoSoftGateService(db,failedBucket,access,()=>now,"CHECK_OUT");
  await expect(failed.uploadSelf(ctx,staff,upload)).rejects.toMatchObject({httpStatus:503});
@@ -83,6 +101,14 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  const bound=await checkout.uploadSelf(ctx,staff,upload);
  expect(bound.photoId).not.toBe(checkIn.photoId);
  expect(await checkout.uploadSelf(ctx,staff,upload)).toEqual(bound);
+ const outReplay=await dispatchPhoto("POST","upload",{...upload,phase:"CHECK_OUT"});
+ expect(outReplay.status).toBe(201);expect(outReplay.body).toMatchObject({data:bound});
+ const inReplay=await dispatchPhoto("POST","upload",{...upload,phase:"CHECK_IN"});
+ expect(inReplay.status).toBe(201);expect(inReplay.body).toMatchObject({data:checkIn});
+ const missingReplay=await dispatchPhoto("POST","missing",{...miss,phase:"CHECK_OUT"});
+ expect(missingReplay.status).toBe(201);expect(missingReplay.body).toMatchObject({data:{sessionId,status:"BOUND"}});
+ const checkoutStatus=await dispatchPhoto("GET","status",{sessionId,phase:"CHECK_OUT"});
+ expect(checkoutStatus.status).toBe(200);expect(checkoutStatus.body).toMatchObject({data:{sessionId,photoEvidenceStatus:"BOUND",missingReason:null}});
  await expect(checkout.uploadSelf(ctx,staff,{...upload,clientUploadKey:"another-checkout-key-01"})).rejects.toMatchObject({httpStatus:409});
  expect(await checkout.evidenceStateSelf(staff,sessionId)).toMatchObject({photoEvidenceStatus:"BOUND",missingReason:null});
  expect(await service.uploadSelf(ctx,staff,upload)).toEqual(checkIn);
