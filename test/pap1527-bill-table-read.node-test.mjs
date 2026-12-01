@@ -2,7 +2,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BillTableReadService,billTablePage} from '../src/modules/billing/application/bill-table-read-service.ts';
+import {BillTableReadService,billTablePage,matchBillLinkedRecord} from '../src/modules/billing/application/bill-table-read-service.ts';
 import {dispatchBillingTransport} from '../src/transport/bo/billing-transport.ts';
 
 const id=n=>`019a0000-0000-7000-8000-${String(n).padStart(12,'0')}`;
@@ -209,4 +209,34 @@ test('internal exact linked record uses one scoped statement; no list scan or fo
  assert.equal(await f.service.linkedRecord(other,{kind:'issued',id:issued}),null);
  f.sql.prepare('UPDATE bill_drafts SET status=?,issued_bill_id=? WHERE id=?').run('ISSUED',issued,unrelated);
  await assert.rejects(f.service.linkedRecord(center,{kind:'issued',id:issued}),{code:'BILLING_FINANCIAL_CONFLICT'});
+});
+
+test('linked snapshot matcher never presents stale, foreign, ambiguous or incomplete labels',async()=>{
+ const f=fixture(),d=f.draft();f.line(d);f.line(d,student);
+ f.sql.prepare("INSERT INTO centers VALUES(?, 'active')").run(center);
+ f.sql.prepare("INSERT INTO parent_user_identity_view VALUES(?,?,?,'ACTIVE')").run(payer,id(20),'Synthetic payer');
+ f.sql.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,?,'ACTIVE')").run(student,id(21),'Synthetic student');
+ f.sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(student,center);
+ f.sql.prepare("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE',?,NULL)").run(student,payer,'2026-01-01T00:00:00.000Z');
+ const snapshot={centerId:center,draftId:d,billId:null,payerParentUserId:payer,draftVersion:1,billVersion:null,studentProfileIds:[student,student]};
+ const receipt=await f.service.linkedRecord(center,{kind:'draft',id:d});
+ assert.equal(matchBillLinkedRecord(receipt,snapshot),receipt);
+ assert.equal(receipt.payerDisplay.state,'AVAILABLE');
+ for(const mismatch of [
+  {centerId:other},{draftId:id(99)},{billId:id(99)},{payerParentUserId:id(99)},
+  {draftVersion:2},{draftVersion:0},{billVersion:1},{studentProfileIds:[]},
+  {studentProfileIds:[id(99)]},{studentProfileIds:[student,id(99)]},
+ ])assert.equal(matchBillLinkedRecord(receipt,{...snapshot,...mismatch}),null);
+ for(const mismatch of [{studentsTruncated:true},{distinctStudentCount:2},{students:[...receipt.students,...receipt.students]},
+  {students:[{...receipt.students[0],studentProfileId:id(99)}]}])
+  assert.equal(matchBillLinkedRecord({...receipt,...mismatch},snapshot),null);
+ assert.equal(matchBillLinkedRecord(null,snapshot),null);
+ const issued=f.issue(d);
+ f.sql.prepare('INSERT INTO bill_issue_authorizations VALUES(?,?,?)').run(d,issued,center);
+ const issuedReceipt=await f.service.linkedRecord(center,{kind:'issued',id:issued});
+ const issuedSnapshot={...snapshot,billId:issued,billVersion:1,draftVersion:2};
+ assert.equal(matchBillLinkedRecord(issuedReceipt,issuedSnapshot),issuedReceipt);
+ assert.equal(matchBillLinkedRecord(issuedReceipt,{...issuedSnapshot,billVersion:2}),null);
+ assert.equal(matchBillLinkedRecord(issuedReceipt,{...issuedSnapshot,billVersion:null}),null);
+ assert.equal(matchBillLinkedRecord(receipt,issuedSnapshot),null);
 });

@@ -176,3 +176,24 @@ function invalid(message:string):never {
 function conflict():never {
  throw new DomainError({code:ErrorCode.BillingFinancialConflict,message:'Bill Table snapshot is inconsistent',category:'conflict',httpStatus:409});
 }
+
+/** Match a linked-record receipt against an independently authorized current
+ * financial snapshot. Never reuse labels from a list, a different Center,
+ * a stale version, a partial student set, or a legacy/unproven record. */
+export type BillLinkedRecord=NonNullable<Awaited<ReturnType<BillTableReadService["linkedRecord"]>>>;
+export interface BillLinkedSnapshot {
+ centerId:string;draftId:string;billId:string|null;payerParentUserId:string;
+ draftVersion:number;billVersion:number|null;studentProfileIds:readonly string[];
+}
+export function matchBillLinkedRecord(receipt:BillLinkedRecord|null,snapshot:BillLinkedSnapshot):BillLinkedRecord|null {
+ if(!receipt||receipt.studentsTruncated||receipt.centerId!==snapshot.centerId||
+    receipt.draftId!==snapshot.draftId||receipt.billId!==snapshot.billId||
+    receipt.payerParentUserId!==snapshot.payerParentUserId||
+    receipt.draftVersion!==snapshot.draftVersion||receipt.billVersion!==snapshot.billVersion||
+    !Number.isSafeInteger(snapshot.draftVersion)||snapshot.draftVersion<1||
+    (snapshot.billId===null?snapshot.billVersion!==null:!Number.isSafeInteger(snapshot.billVersion)||Number(snapshot.billVersion)<1))return null;
+ const expected=new Set(snapshot.studentProfileIds),actual=new Set(receipt.students.map(s=>s.studentProfileId));
+ if(expected.size>100||receipt.distinctStudentCount!==expected.size||actual.size!==expected.size||
+    receipt.students.length!==actual.size||[...actual].some(id=>!expected.has(id)))return null;
+ return receipt;
+}
