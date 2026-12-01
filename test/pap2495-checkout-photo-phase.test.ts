@@ -244,6 +244,49 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(await outReader.metadata(manager,boScope)).toMatchObject({photoEvidenceStatus:"DELETED"});
  expect((await list.list(manager,query)).data).toMatchObject([{checkoutEvidence:{evidenceReceiptState:"DELETED"}}]);
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_CHECKOUT_PHOTO_DELETED'").bind(bound.photoId).first()).toEqual({n:1});
+ // PAP-872: two independently finalized synthetic receipts with an equal deadline.
+ // A permanent first-row failure must not starve the second row in a bounded scan.
+ const fairnessReceipts:{id:string;key:string;session:string;clock:unknown}[]=[];
+ for(const label of ["fairness-a","fairness-b"]){
+  const subject=await actor(label,centerId),assignment=createCanonicalId<"shift_assignment">();
+  await db.prepare("INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)").bind(assignment,subject.staffMemberId,centerId,"2026-09-06",templateId,"2026-09-06T08:00","2026-09-06T12:00",JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:templateId}),founder.userId,at,founder.userId,at,at,at).run();
+  now=new Date("2026-09-06T01:00:00.000Z");
+  const session=await clock.checkInSelf(ctx,subject,centerId,assignment);
+  now=new Date("2026-09-06T04:30:00.000Z");
+  expect((await clock.checkOutSelf(ctx,subject)).status).toBe("CLOSED");
+  const receipt=await checkout.uploadSelf(ctx,subject,{...upload,sessionId:session.id,clientUploadKey:"photo-"+label+"-upload-01"});
+  const photo=await db.prepare("SELECT object_key FROM workforce_checkout_photo_evidence WHERE id=?").bind(receipt.photoId).first<{object_key:string}>();
+  if(!photo)throw Error("Expected fairness receipt");
+  await db.prepare("INSERT INTO workforce_staff_compensation_history(id,staff_member_id,effective_from,amount_minor,currency,note,version,last_mutation_id,created_by_user_id,created_at,updated_by_user_id,updated_at) VALUES(?,?,?,25000,'VND',NULL,1,?,?,?,?,?)").bind(createCanonicalId<"staff_compensation">(),subject.staffMemberId,"2026-09-06",createCanonicalId<"payroll_test_mutation">(),founder.userId,at,founder.userId,at).run();
+  now=new Date("2026-10-01T00:00:00.000Z");
+  const candidate=await payroll.preview(ctx,founder,centerId,period,subject.staffMemberId);
+  const finalized=await payroll.finalize(ctx,founder,centerId,period,subject.staffMemberId,candidate.sourceFingerprint,candidate.warnings,"photo-"+label+"-finalize");
+  expect(finalized.finalizedAt).toBe(now.toISOString());
+  fairnessReceipts.push({id:receipt.photoId,key:photo.object_key,session:session.id,clock:await db.prepare("SELECT * FROM workforce_timekeeping_sessions WHERE id=?").bind(session.id).first()});
+ }
+ fairnessReceipts.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+ const [earlier,later]=fairnessReceipts;
+ if(fairnessReceipts.length!==2||!earlier||!later)throw Error("Expected exactly two fairness receipts");
+ now=new Date("2026-10-16T00:00:00.000Z");
+ const attempted:string[]=[];
+ const failingFirstBucket={delete:async(key:string)=>{attempted.push(key);if(key===earlier.key)throw Error("synthetic first-row failure");await bucket.delete(key);},head:(key:string)=>bucket.head(key)} as unknown as R2Bucket;
+ const fairPurge=new WorkforcePhotoRetentionService(db,failingFirstBucket,()=>now,"CHECK_OUT");
+ const firstDue=await fairPurge.purgeDuePage(ctx,1);
+ expect(firstDue).toEqual({deleted:0,retry:1,next:{dueAt:now.toISOString(),id:earlier.id}});
+ const secondDue=await fairPurge.purgeDuePage(ctx,1,firstDue.next);
+ expect(secondDue).toEqual({deleted:1,retry:0,next:{dueAt:now.toISOString(),id:later.id}});
+ expect(attempted).toEqual([earlier.key,later.key]);
+ expect(await bucket.head(earlier.key)).not.toBeNull();
+ expect(await bucket.head(later.key)).toBeNull();
+ expect(await fairPurge.purgeDuePage(ctx,1,secondDue.next)).toEqual({deleted:0,retry:0,next:null});
+ expect(await purge.purgeDuePage(ctx,1)).toEqual({deleted:1,retry:0,next:{dueAt:now.toISOString(),id:earlier.id}});
+ expect(await purge.purgeDue(ctx)).toEqual({deleted:0,retry:0});
+ for(const receipt of fairnessReceipts){
+  expect(await bucket.head(receipt.key)).toBeNull();
+  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_CHECKOUT_PHOTO_DELETED'").bind(receipt.id).first()).toEqual({n:1});
+  expect(await db.prepare("SELECT * FROM workforce_timekeeping_sessions WHERE id=?").bind(receipt.session).first()).toEqual(receipt.clock);
+ }
+ expect(await bucket.head(oldRow.object_key)).not.toBeNull();
  const orphanId=createCanonicalId<"workforce_checkout_photo_evidence">();
  const orphanKey="timekeeping-checkout/"+centerId+"/"+staff.staffMemberId+"/"+sessionId+"/"+orphanId+".jpg";
  const orphan=await bucket.put(orphanKey,bytes.buffer,{customMetadata:{sha256:row.sha256,photoProtocol:"pap2495-checkout-v1"}});
