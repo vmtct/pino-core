@@ -9,11 +9,12 @@ const sha="a".repeat(40);
 const old=["staff.timekeeping.view"];
 const makeAdmission=(mode="DRY_RUN")=>{
  const now=Date.now();
- return {mode,environment:"staging",account:ACCOUNT,database:DATABASE,binding:"DB",databaseName:"pino-core-staging",worker:"pino-core-staging",sha,actor:"vmtct",admission:ADMISSION,jit:{task:"PAP-2473",resource:`staging:${ACCOUNT}:DB:${DATABASE}`,sha,mode,actor:"vmtct",issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+300000).toISOString(),receipt:"PAP-2473#1"}};
+ return {mode,environment:"staging",account:ACCOUNT,database:DATABASE,binding:"DB",databaseName:"pino-core-staging",worker:"pino-core-staging",sha,actor:"vmtct",admission:ADMISSION,jit:{task:"PAP-2502",resource:`staging:${ACCOUNT}:DB:${DATABASE}`,sha,mode,actor:"vmtct",issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+300000).toISOString(),receipt:"PAP-2502#1"}};
 };
 test("admission rejects wrong environment, scope, actor, source, mode and stale JIT",()=>{
  const a=makeAdmission();validateAdmission(a);
  for(const patch of [{environment:"production"},{account:"wrong"},{database:"wrong"},{binding:"WRONG"},{databaseName:"wrong"},{worker:"wrong"},{sha:"bad"},{actor:"other"},{admission:"generic"},{mode:"other"},{jit:{...a.jit,mode:"APPLY"}},{jit:{...a.jit,expiresAt:"2000-01-01T00:00:00Z"}}])assert.throws(()=>validateAdmission({...a,...patch}),/PAP2473/);
+ for(const jit of [{...a.jit,task:"PAP-2473",receipt:"PAP-2473#1"},{...a.jit,task:"PAP-2473"},{...a.jit,receipt:"PAP-2473#1"},{...a.jit,receipt:"PAP-1609#1"},{...a.jit,receipt:"PAP-2502#invalid"}])assert.throws(()=>validateAdmission({...a,jit}),/FRESH_RESOURCE_JIT_REQUIRED/);
  const env={GITHUB_ACTIONS:"true",GITHUB_ACTOR:"vmtct",GITHUB_TRIGGERING_ACTOR:"vmtct",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"vmtct/pino-core",GITHUB_REF:"refs/heads/main",GITHUB_SHA:sha,CORE_SHA:sha,GH_TOKEN:"synthetic",CF_PROVIDER_READ_TOKEN:"synthetic",CF_D1_TOKEN:"synthetic",PAP2473_MODE:a.mode,PINO_TARGET_ENV:"staging",CLOUDFLARE_ACCOUNT_ID:ACCOUNT,PAP2473_DATABASE_ID:DATABASE,PAP2473_ADMISSION:ADMISSION,PAP2473_RESOURCE_JIT:JSON.stringify(a.jit)};
  assert.equal(validateCliEnvironment(env).sha,sha);
  for(const key of ["GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR","GITHUB_EVENT_NAME","GITHUB_REPOSITORY","GITHUB_REF","GITHUB_SHA","GH_TOKEN","CF_PROVIDER_READ_TOKEN","CF_D1_TOKEN"])assert.throws(()=>validateCliEnvironment({...env,[key]:""}),/PAP2473/);
@@ -71,8 +72,8 @@ test("read-only plan, exact identity and atomic receipts, existing roles and ide
   const tables=["access_roles","access_role_permissions","access_role_assignments"];
   const snapshot=()=>JSON.stringify(tables.map(t=>sql.prepare("SELECT * FROM "+t).all()));
   const pre=snapshot();
-  const dry=await provisionCameraIdentity(db,PERMISSION_REGISTRY,makeAdmission(),read);assert.equal(dry.writes,0);assert.equal(count(sql,"access_permissions"),2);assert.equal(count(sql,"audit_events"),0);
-  const result=await provisionCameraIdentity(db,PERMISSION_REGISTRY,makeAdmission("APPLY"),read);assert.equal(result.writes,3);assert.equal(count(sql,"access_permissions"),3);assert.equal(count(sql,"audit_events"),1);assert.equal(count(sql,"access_permission_registry_revisions"),1);assert.equal(snapshot(),pre);
+  const dry=await provisionCameraIdentity(db,PERMISSION_REGISTRY,makeAdmission(),read);assert.equal(dry.writes,0);assert.equal(dry.task,"PAP-2502");assert.equal(count(sql,"access_permissions"),2);assert.equal(count(sql,"audit_events"),0);
+  const result=await provisionCameraIdentity(db,PERMISSION_REGISTRY,makeAdmission("APPLY"),read);assert.equal(result.writes,3);assert.equal(result.task,"PAP-2502");assert.equal(count(sql,"access_permissions"),3);assert.equal(count(sql,"audit_events"),1);assert.equal(count(sql,"access_permission_registry_revisions"),1);assert.equal(snapshot(),pre);
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM access_permissions WHERE permission_key=?").get("piner.post.diary.compose").n,0);
   await assert.rejects(provisionCameraIdentity(db,PERMISSION_REGISTRY,makeAdmission("APPLY"),read),/ALREADY_PRESENT/);
  }finally{sql.close();}

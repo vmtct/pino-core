@@ -1,4 +1,4 @@
-/** PAP-2473 / PAP-1609. Manual Staging materialization only; never grants access. */
+/** PAP-2502 / PAP-1609 (successor to PAP-2473). Manual Staging materialization only; never grants access. */
 import { createHash } from "node:crypto";
 
 import { readFileSync } from "node:fs";
@@ -38,7 +38,7 @@ export function failureReceipt(error: unknown, phase: FailurePhase) {
   const reason = error instanceof GuardFailure ? error.message :
     error instanceof Error && error.message.startsWith("PRE_GA_D1_REST_") ? "D1_REST_FAILURE" :
       "UNCLASSIFIED_FAILURE";
-  return { task: "PAP-2473", outcome: "STOP_CANONICAL_READBACK_REQUIRED", phase, reason,
+  return { task: "PAP-2502", outcome: "STOP_CANONICAL_READBACK_REQUIRED", phase, reason,
     instruction: "Do not replay. Independently read Staging identity/revision/audit and reconcile unknown outcome; no rollback is inferred." };
 }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -56,9 +56,9 @@ export function validateAdmission(a: Admission, now = Date.now()) {
   check(a.mode === "DRY_RUN" || a.mode === "APPLY", "INVALID_MODE");
   check(/^[a-f0-9]{40}$/.test(a.sha) && a.actor === "vmtct" && a.admission === ADMISSION, "SOURCE_ACTOR_ADMISSION_REQUIRED");
   const j = a.jit, issued = Date.parse(j?.issuedAt), expires = Date.parse(j?.expiresAt);
-  check(j && j.task === "PAP-2473" && j.resource === `staging:${ACCOUNT}:DB:${DATABASE}` &&
+  check(j && j.task === "PAP-2502" && j.resource === `staging:${ACCOUNT}:DB:${DATABASE}` &&
     j.sha === a.sha && j.mode === a.mode && j.actor === a.actor &&
-    /^PAP-2473#[0-9]+$/.test(j.receipt) && Number.isFinite(issued) && Number.isFinite(expires) &&
+    /^PAP-2502#[0-9]+$/.test(j.receipt) && Number.isFinite(issued) && Number.isFinite(expires) &&
     issued <= now && now - issued <= 300_000 && expires > now && expires - issued <= 900_000, "FRESH_RESOURCE_JIT_REQUIRED");
 }
 export function validateCliEnvironment(env: NodeJS.ProcessEnv): Admission {
@@ -132,7 +132,7 @@ export async function provisionCameraIdentity(db: D1Database, source: readonly P
   const audits = await count(db, "audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED'");
   const expectedKeys = [...before, TARGET].sort();
   const revision = await permissionRegistryRevision(source.filter(p => expectedKeys.includes(p.key)));
-  const plan = { task: "PAP-2473", epic: "PAP-1609", mode: a.mode, sourceSha: a.sha,
+  const plan = { task: "PAP-2502", epic: "PAP-1609", mode: a.mode, sourceSha: a.sha,
     target: TARGET, beforeCount: before.length, afterCount: expectedKeys.length,
     preStateHash: hash(JSON.stringify(snapshots.map(s => s.value))), sourceHash: hash(serializePermissionRegistry(source)),
     registryRevision: revision, jitReceipt: a.jit.receipt, productionMutation: false };
@@ -144,7 +144,7 @@ export async function provisionCameraIdentity(db: D1Database, source: readonly P
   const ctx = createRequestContext("staging"), at = new Date().toISOString();
   const id = createCanonicalId<"access_permission">();
   const event = createAuditEvent(ctx, "ACCESS_PERMISSION_REGISTRY_CHANGED", "access_permission_registry", null,
-    { jiraTask: "PAP-2473", epic: "PAP-1609", authority: ADMISSION, sourceSha: a.sha,
+    { jiraTask: "PAP-2502", epic: "PAP-1609", authority: ADMISSION, sourceSha: a.sha,
       addedKeys: [TARGET], registryRevision: revision, githubActor: a.actor, jitReceipt: a.jit.receipt, planHash,
       roleGrantsPerformed: false }, { type: "system", id: null }, at);
   const cas = snapshots.map(s => `(${s.sql}) = ?`).join(" AND ");

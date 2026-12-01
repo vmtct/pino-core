@@ -1,4 +1,4 @@
-name: PAP-2473 Camera Staging Exact-One Permission Identity
+name: PAP-2502 Camera Staging Exact-One Permission Identity
 
 on:
   workflow_dispatch:
@@ -16,11 +16,11 @@ on:
           - APPLY
         default: DRY_RUN
       admission:
-        description: Exact scoped PAP-2473 admission
+        description: Exact scoped Camera identity admission (PAP-2502 successor; existing protocol)
         required: true
         type: string
       resource_jit:
-        description: Fresh PAP-2473 resource JIT JSON for this mode and SHA
+        description: Fresh PAP-2502 resource JIT JSON for this mode and SHA
         required: true
         type: string
 permissions:
@@ -111,4 +111,4 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          echo 'PAP-2473 STOP: independently verify exact identity, registry revision, audit and grant state before any retry.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'PAP-2502 STOP: independently verify exact identity, registry revision, audit and grant state before any retry.' >> "$GITHUB_STEP_SUMMARY"
