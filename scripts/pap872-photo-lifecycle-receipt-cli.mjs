@@ -17,17 +17,23 @@ export function dormantReceipt(args,evidence,config){
  const proof=evaluatePhotoLifecycleReceipt({phase,versionId,sourceSha,runId,config,coreEvidence:evidence.coreEvidence});
  return {kind:"PHOTO_LIFECYCLE_DORMANT_RECEIPT",phase,...proof};
 }
-async function main(){
- const chunks=[];let size=0;
- for await(const chunk of process.stdin){
-  size+=chunk.length;assert.ok(size<=maxBytes,"Receipt too large");chunks.push(chunk);
+export async function runDormantReceiptCli(args,input,readConfig,stdout,stderr){
+ try{
+  const chunks=[];let size=0;
+  for await(const chunk of input){
+   size+=chunk.length;assert.ok(size<=maxBytes,"Receipt too large");chunks.push(chunk);
+  }
+  const raw=new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks));
+  const proof=dormantReceipt(args,JSON.parse(raw),readConfig());
+  stdout(JSON.stringify(proof));
+  return 0;
+ }catch{
+  stderr("PHOTO_LIFECYCLE_RECEIPT_HOLD: invalid invocation, source mode or provider evidence");
+  return 1;
  }
- const raw=new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks));
- const config=JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8"));
- const proof=dormantReceipt(process.argv.slice(2),JSON.parse(raw),config);
- console.log(JSON.stringify(proof));
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{
- console.error("PHOTO_LIFECYCLE_RECEIPT_HOLD: invalid invocation, source mode or provider evidence");
- process.exitCode=1;
-});
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ process.exitCode=await runDormantReceiptCli(process.argv.slice(2),process.stdin,
+  ()=>JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8")),
+  message=>console.log(message),message=>console.error(message));
+}
