@@ -74,8 +74,8 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  let photoAllowed=true;
  // The dedicated authority is injected only in this mounted synthetic test.
  // Actual registry permission and route admission are verified separately.
- const requirePhoto:ConstructorParameters<typeof BoTimekeepingPhotoReader>[3]=async(p,s)=>{if(!photoAllowed||![manager.userId,foreignManager.userId].includes(p.userId)||s.centerId!==centerId)throw Error("Dedicated synthetic photo authority denied");};
- const centerAuthority:ConstructorParameters<typeof BoTimekeepingEvidenceList>[2]=async(p,c)=>{if(!photoAllowed||![manager.userId,foreignManager.userId].includes(p.userId)||c!==centerId)throw Error("Dedicated synthetic list authority denied");};
+ const requirePhoto:ConstructorParameters<typeof BoTimekeepingPhotoReader>[3]= (p,s)=>{if(!photoAllowed||![manager.userId,foreignManager.userId].includes(p.userId)||s.centerId!==centerId)return Promise.reject(Error("Dedicated synthetic photo authority denied"));return Promise.resolve();};
+ const centerAuthority:ConstructorParameters<typeof BoTimekeepingEvidenceList>[2]= (p,c)=>{if(!photoAllowed||![manager.userId,foreignManager.userId].includes(p.userId)||c!==centerId)return Promise.reject(Error("Dedicated synthetic list authority denied"));return Promise.resolve();};
  const inReader=new BoTimekeepingPhotoReader(db,bucket,access,requirePhoto,()=>now);
  const outReader=new BoTimekeepingPhotoReader(db,bucket,access,requirePhoto,()=>now,"CHECK_OUT");
  const list=new BoTimekeepingEvidenceList(db,new WorkforceTimekeepingManagerReadService(db,access),centerAuthority,()=>now);

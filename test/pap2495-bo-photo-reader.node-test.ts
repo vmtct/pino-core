@@ -16,14 +16,14 @@ async function fixture(phase:CameraEvidencePhase){
  let allowed=true,auditOk=true,protocol=phase==="CHECK_OUT"?"pap2495-checkout-v1":"pap1430-v1";
  const reads:string[]=[],audits:unknown[][]=[],guards:string[]=[];
  const db={prepare(sql:string){return {bind(...args:unknown[]){
-  if(sql.includes("INSERT INTO audit_events"))return {run:async()=>{audits.push(args);return {success:auditOk,meta:{changes:auditOk?1:0}};}};
+  if(sql.includes("INSERT INTO audit_events"))return {run:()=>{audits.push(args);return Promise.resolve({success:auditOk,meta:{changes:auditOk?1:0}});}};
   assert.ok(sql.includes(table+"evidence")&&sql.includes(table+"missing_events"));assert.deepEqual(args,[scope.sessionId,scope.staffMemberId,scope.centerId]);
-  return {first:async()=>({...row})};
+  return {first:()=>Promise.resolve({...row})};
  }};}} as unknown as D1Database;
- const object=()=>({size:256,customMetadata:{sha256:sha,photoProtocol:protocol},httpMetadata:{contentType:"image/jpeg"},arrayBuffer:async()=>bytes.buffer});
- const bucket={head:async(key:string)=>{reads.push(key);return object();},get:async(key:string)=>{reads.push(key);return object();}} as unknown as R2Bucket;
- const access={authorizeSurface:async()=>{guards.push("BO");},authorize:async()=>{guards.push("attendance");}} as unknown as ConstructorParameters<typeof BoTimekeepingPhotoReader>[2];
- const authority:ConstructorParameters<typeof BoTimekeepingPhotoReader>[3]=async(p,s)=>{guards.push("photo");if(!allowed||p.userId!==principal.userId||JSON.stringify(s)!==JSON.stringify(scope))throw Error("Synthetic photo authority denied");};
+ const object=()=>({size:256,customMetadata:{sha256:sha,photoProtocol:protocol},httpMetadata:{contentType:"image/jpeg"},arrayBuffer:()=>Promise.resolve(bytes.buffer)});
+ const bucket={head:(key:string)=>{reads.push(key);return Promise.resolve(object());},get:(key:string)=>{reads.push(key);return Promise.resolve(object());}} as unknown as R2Bucket;
+ const access={authorizeSurface:()=>{guards.push("BO");return Promise.resolve();},authorize:()=>{guards.push("attendance");return Promise.resolve();}} as unknown as ConstructorParameters<typeof BoTimekeepingPhotoReader>[2];
+ const authority:ConstructorParameters<typeof BoTimekeepingPhotoReader>[3]= (p,s)=>{guards.push("photo");if(!allowed||p.userId!==principal.userId||JSON.stringify(s)!==JSON.stringify(scope))return Promise.reject(Error("Synthetic photo authority denied"));return Promise.resolve();};
  const reader=new BoTimekeepingPhotoReader(db,bucket,access,authority,()=>new Date("2026-12-01T00:00:00.000Z"),phase);
  return {reader,scope,principal,row,bytes,reads,audits,guards,deny:()=>{allowed=false;},failAudit:()=>{auditOk=false;},wrongProtocol:()=>{protocol="pap1430-v1";}};
 }
