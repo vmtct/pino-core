@@ -10,6 +10,7 @@ interface CandidateRow {
   personVersion: number;
   fullName: string | null;
   mobileLastFour: string | null;
+  mobileDisplay?:string|null;
   birthYear: number | null;
   birthMonth: number | null;
   birthDay: number | null;
@@ -48,6 +49,7 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
   search?: string;
   limit: number;
   includeInheritedParentScope: boolean;
+  includeMobileDisplay?:true;
   now?: Date;
 }) {
   const centerId = parseCanonicalId<"center">(input.centerId);
@@ -64,6 +66,7 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
     ${PERSON_VISIBLE_ACTORS_CTE}
     SELECT p.id AS personId,p.version AS personVersion,p.full_name AS fullName,
       CASE WHEN length(p.mobile) >= 5 THEN substr(p.mobile, -4) END AS mobileLastFour,
+      ${input.includeMobileDisplay?"p.mobile AS mobileDisplay,":""}
       p.birth_year AS birthYear,p.birth_month AS birthMonth,p.birth_day AS birthDay,p.birth_precision AS birthPrecision,
       max(a.role = 'Student') AS student, max(a.role = 'Parent') AS parent,
       max(a.role = 'Guest') AS guest, max(a.role = 'Staff') AS staff
@@ -92,6 +95,7 @@ export async function readPersonAccountPickerPage(db: D1Database, input: {
       displayName: fullName,
       age,
       mobileLastFour: row.mobileLastFour,
+      ...(input.includeMobileDisplay&&typeof row.mobileDisplay==="string"&&/^\+[1-9]\d{6,14}$/.test(row.mobileDisplay)&&row.mobileDisplay.slice(-4)===row.mobileLastFour?{mobileDisplay:row.mobileDisplay}:{}),
       label: `${fullName ?? "—"} - ${age === null ? "—" : `${age}t`} - ${row.mobileLastFour ?? "—"}`,
       roles,
       roleEligibility: roles.some(role => role === "Student" || role === "Parent" || role === "Guest")

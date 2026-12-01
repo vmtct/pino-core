@@ -150,6 +150,18 @@ describe("PAP-2271 Person account picker read model", () => {
     expect(mock.bound()).toContain(1);
   });
 
+  it("PAP-2479 only explicit scoped activation picker reads the full canonical mobile",async()=>{
+    const args={centerId:CENTER_ID as never,readableRoles:new Set(["Parent"] as const),limit:25,includeInheritedParentScope:false};
+    const mock=database([row({mobileDisplay:"+84900008299"})]);
+    const legacy=await readPersonAccountPickerPage(mock.db,args);
+    expect(legacy.items[0]).not.toHaveProperty("mobileDisplay");
+    expect(mock.sql()).not.toContain("p.mobile AS");
+    const scoped=await readPersonAccountPickerPage(mock.db,{...args,includeMobileDisplay:true});
+    expect(mock.sql()).toContain("p.mobile AS mobileDisplay");
+    expect(scoped.items[0]).toMatchObject({mobileDisplay:"+84900008299",mobileLastFour:"8299",label:"Văn Minh Trị - "+scoped.items[0]?.age+"t - 8299"});
+    const invalid=await readPersonAccountPickerPage(database([row({mobileDisplay:"+84900008300"})]).db,{...args,includeMobileDisplay:true});
+    expect(invalid.items[0]).not.toHaveProperty("mobileDisplay");
+  });
   it("rejects overlong search input", async () => {
     const mock = database([]);
     await expect(readPersonAccountPickerPage(mock.db, {
