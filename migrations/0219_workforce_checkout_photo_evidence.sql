@@ -1,4 +1,4 @@
--- PAP-2495 MIG-TBD candidate only; not an allocated or deployable migration.
+-- PAP-2495 MIG-0219 exact additive checkout evidence and lifecycle schema.
 -- Additive CHECK_OUT storage; preserve applied CHECK_IN schema and canonical timekeeping writer.
 PRAGMA foreign_keys = ON;
 CREATE TABLE workforce_checkout_photo_evidence (

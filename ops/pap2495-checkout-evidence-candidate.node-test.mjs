@@ -6,7 +6,7 @@ const id=n=>"019d9881-1025-7000-8000-"+String(n).padStart(12,"0");
 const s=id(1),staff=id(2),center=id(3),other=id(4),otherCenter=id(5),s2=id(6);
 const at="2026-11-29T08:00:00.000Z",closed="2026-11-29T11:00:00.000Z",after="2026-11-29T11:01:00.000Z",later="2026-11-30T11:02:00.000Z";
 const hash="a".repeat(64);
-const sql=readFileSync("ops/pap2495-checkout-evidence-candidate.sql","utf8");
+const sql=readFileSync("migrations/0219_workforce_checkout_photo_evidence.sql","utf8");
 function setup(){
  const db=new DatabaseSync(":memory:");
  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY); CREATE TABLE centers(id TEXT PRIMARY KEY); CREATE TABLE payroll_staff_settlements(id TEXT PRIMARY KEY,staff_member_id TEXT,center_id TEXT,period_start_date TEXT,period_end_date TEXT,status TEXT,finalized_at TEXT); CREATE TABLE workforce_shift_assignments(id TEXT PRIMARY KEY,status TEXT,staff_member_id TEXT,center_id TEXT,work_date TEXT);");

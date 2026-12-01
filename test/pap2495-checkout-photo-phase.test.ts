@@ -1,6 +1,5 @@
-/// <reference types="vite/client" />
-import candidate from "../ops/pap2495-checkout-evidence-candidate.sql?raw";
-import {env} from "cloudflare:test";
+import {applyD1Migrations,env} from "cloudflare:test";
+import type {D1Migration} from "@cloudflare/vitest-pool-workers";
 import {expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
@@ -31,7 +30,13 @@ import type {CameraEvidencePhase} from "../src/modules/workforce/application/tim
 import {WorkforceTimekeepingManagerReadService} from "../src/modules/workforce/application/timekeeping-manager-read-service";
 
 it("PAP-2495 mounted populated D1 and private R2: independent checkout phase after canonical self close",async()=>{
- const db=env.DB,bucket=env.STAFF_DOCUMENTS,ctx=createRequestContext("development");
+ const e=env as typeof env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
+ const db=e.MIGRATION_REHEARSAL_DB,bucket=env.STAFF_DOCUMENTS,ctx=createRequestContext("development");
+ const index=e.TEST_MIGRATIONS.findIndex(m=>m.name==="0219_workforce_checkout_photo_evidence.sql");
+ expect(index).toBeGreaterThan(0);
+ expect(e.TEST_MIGRATIONS[index-1]?.name).toBe("0218_pinoria_guest_house_visit.sql");
+ await applyD1Migrations(db,e.TEST_MIGRATIONS.slice(0,index));
+ const routeEnv={...env,DB:db,APP_ENV:"development" as const} as Env;
  expect(await db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('workforce_checkin_photo_evidence','workforce_checkin_photo_missing_events','workforce_checkin_photo_orphan_claims')").first()).toEqual({n:3});
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
  const boot=await ensureFounderBootstrap(db,ctx,"photo-phase-founder@pino.invalid");
@@ -67,9 +72,9 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  const legacy=await db.prepare("SELECT * FROM workforce_checkin_photo_evidence WHERE timekeeping_session_id=?").bind(sessionId).first();
  const legacyEvents=(await db.prepare("SELECT * FROM workforce_checkin_photo_missing_events WHERE session_id=?").bind(sessionId).all()).results;
  const before=await readClock();
- const statements=candidate.split(/\n(?=CREATE (?:TABLE|INDEX|TRIGGER)\b)/).slice(1).map(v=>v.trim()).filter(Boolean);
- expect(statements).toHaveLength(18);
- await db.batch(statements.map(v=>db.prepare(v)));
+ expect(await db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='workforce_checkout_photo_evidence'").first()).toEqual({n:0});
+ await applyD1Migrations(db,e.TEST_MIGRATIONS.slice(index,index+1));
+ expect(await db.prepare("SELECT count(*) n FROM d1_migrations WHERE name='0219_workforce_checkout_photo_evidence.sql'").first()).toEqual({n:1});
  expect(await readClock()).toEqual(before);
  expect(await db.prepare("SELECT * FROM workforce_checkin_photo_evidence WHERE timekeeping_session_id=?").bind(sessionId).first()).toEqual(legacy);
  expect((await db.prepare("SELECT * FROM workforce_checkin_photo_missing_events WHERE session_id=?").bind(sessionId).all()).results).toEqual(legacyEvents);
@@ -91,7 +96,7 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  const photoRequest={method:"GET",path:photoPath+"/status",resource:{centerId}};
  const listRequest={method:"GET",path:"workforce/timekeeping/photo-evidence?workDate=2026-09-06&limit=1",resource:{centerId}};
  const readerForPhase=(phase:CameraEvidencePhase)=>phase==="CHECK_OUT"?outReader:inReader;
- const actualBo=(request:typeof photoRequest,principal=manager)=>executeBoAccessAsPrincipal(env,request,principal);
+ const actualBo=(request:typeof photoRequest,principal=manager)=>executeBoAccessAsPrincipal(routeEnv,request,principal);
  // Existing attendance authority is insufficient until the dedicated CENTER grant exists.
  expect((await actualBo(photoRequest)).status).toBe(403);
  expect((await actualBo(listRequest)).status).toBe(403);
@@ -103,9 +108,9 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect((await actualBo(listRequest,foreignManager)).status).toBe(403);
  expect((await actualBo(photoRequest,staff)).status).toBe(403);
  expect((await actualBo({...photoRequest,path:photoRequest.path+"?phase=UNKNOWN"})).status).toBe(400);
- await expect(dispatchWorkforceTimekeepingTransport(env,createRequestContext("production"),access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchWorkforceTimekeepingTransport(routeEnv,createRequestContext("production"),access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
  const supportCtx={...ctx,actor:{actorType:"user" as const,actorId:manager.userId,subject:manager.externalSubject,support:{sessionId:createCanonicalId<"support_session">(),mode:"VIEW" as const,subjectUserId:manager.userId,subjectStaffMemberId:manager.staffMemberId}}};
- await expect(dispatchWorkforceTimekeepingTransport(env,supportCtx,access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchWorkforceTimekeepingTransport(routeEnv,supportCtx,access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
  expect(await dispatchBoTimekeepingPhotoCandidate(ctx,manager,photoRequest,readerForPhase)).toMatchObject({status:200,body:{data:{sessionId,photoEvidenceStatus:"BOUND"}}});
  for(const raw of ["phase=check_out","phase=CHECK_OUT&phase=CHECK_IN","key=x","phase=","phase=CHECK_OUT?phase=CHECK_IN"]){
   await expect(dispatchBoTimekeepingPhotoCandidate(ctx,manager,{...photoRequest,path:photoRequest.path+"?"+raw},()=>{throw Error("Invalid phase must not select reader");})).rejects.toMatchObject({httpStatus:400});
@@ -128,7 +133,7 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  await expect(checkout.uploadSelf(ctx,staff,upload)).rejects.toMatchObject({httpStatus:409});
  await expect(checkout.recordMissingSelf(ctx,staff,miss)).rejects.toMatchObject({httpStatus:409});
  await expect(checkout.evidenceStateSelf(staff,sessionId)).rejects.toMatchObject({httpStatus:409});
- const dispatchPhoto=(method:"GET"|"POST",path:string,body:unknown,principal=staff)=>executeWorkforceAsPrincipal(env,{method,path:"timekeeping/photo/"+path,body},principal);
+ const dispatchPhoto=(method:"GET"|"POST",path:string,body:unknown,principal=staff)=>executeWorkforceAsPrincipal(routeEnv,{method,path:"timekeeping/photo/"+path,body},principal);
  expect((await dispatchPhoto("GET","status",{sessionId,phase:"CHECK_OUT"})).status).toBe(409);
  expect((await dispatchPhoto("POST","upload",{...upload,phase:"CHECK_OUT"})).status).toBe(409);
  expect((await dispatchPhoto("POST","missing",{...miss,phase:"CHECK_OUT"})).status).toBe(409);

@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2495: exact additive checkout evidence and lifecycle schema after 0218.
+  "0219_workforce_checkout_photo_evidence.sql": Object.freeze({
+    sha256: "80e9f83467493bb61b94ced1a310cfc74701468d073203e45c5a0176d31f5b14",
+    previousHead: "0218_pinoria_guest_house_visit.sql",
+  }),
   // PAP-2474: exact populated D1-rehearsed Person-bound Guest Visit schema after 0217.
   "0218_pinoria_guest_house_visit.sql": Object.freeze({
     sha256: "f54798183c61da986c0a03f89b47e4919524dedf93e0dc24f8c351a0ad0b760e",
@@ -587,6 +592,11 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2403: exact Mission SQL and predecessor bytes; never generic admission.
     // PAP-2485: admit only the rehearsed 0217 bytes after exact applied 0216.
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
+    if(file==="0219_workforce_checkout_photo_evidence.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0218_pinoria_guest_house_visit.sql"])).digest("hex") === "f54798183c61da986c0a03f89b47e4919524dedf93e0dc24f8c351a0ad0b760e") continue;
+      fail("requires exact PAP-2495 0219 dual-phase Camera admission: "+file);
+    }
     if(file==="0218_pinoria_guest_house_visit.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0217_delivery_opening_checklist.sql"])).digest("hex") === "e8a3fcccabb3748002da512d45445727fc2260ebb0e0aa0e4fbeccc416b045b9") continue;
