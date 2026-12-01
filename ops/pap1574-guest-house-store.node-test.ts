@@ -14,16 +14,25 @@ void test("PAP-1574 actual unmounted storage adapter on populated migrated SQLit
  sql.exec(readFileSync(new URL("./pap1574-guest-house-visit.rehearsal.sql",import.meta.url),"utf8"));
  const actor=createCanonicalId<"access_user">(),center=createCanonicalId(),person=createCanonicalId(),guest=createCanonicalId(),other=createCanonicalId();
  const at="2026-11-30T08:00:00.000Z",out="2026-11-30T09:00:00.000Z";let now=at;
- sql.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(actor,at,at);
+ const staff=createCanonicalId<"staff_member">(),role=createCanonicalId(),permission=createCanonicalId(),assignment=createCanonicalId();
+ sql.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'Synthetic Reception','active',?,?)").run(staff,at,at);
+ sql.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").run(actor,staff,at,at);
+ sql.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,'qa_guest_visit','Synthetic Guest Visit','custom','active',?,?)").run(role,at,at);
+ sql.prepare("INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,created_at,updated_at) VALUES(?,'pinoria.guest_house_visit.manage','pinoria','QA Guest Visit','Synthetic local fixture only','mutation','TOS',?,?,?)").run(permission,JSON.stringify(["CENTER"]),at,at);
+ sql.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) VALUES(?,?,?)").run(role,permission,at);
  for(const c of [center,other])sql.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'QA','Asia/Ho_Chi_Minh','active',?,?)").run(c,c,at,at);
+ sql.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES(?,?,?,'CENTER',?,?,'active',?)").run(assignment,actor,role,center,"2020-01-01T00:00:00.000Z",at);
+ const revoke=()=>{sql.prepare("DELETE FROM access_role_permissions WHERE role_id=? AND permission_id=?").run(role,permission)};
+ const restore=()=>{sql.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) VALUES(?,?,?)").run(role,permission,at)};
  sql.prepare("INSERT INTO persons(id,full_name,gender,mobile,created_at,updated_at,version) VALUES(?,'Synthetic Guest','FEMALE','+84900000091',?,?,1)").run(person,at,at);
  sql.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,category,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,'ADULT',?,?,?,?,?)").run(guest,person,center,at,actor,at,actor,createCanonicalId());
  class Stmt{constructor(readonly query:string,readonly args:unknown[]=[]){}
   bind(...args:unknown[]){return new Stmt(this.query,args)}
   first<T>():Promise<T|null>{return Promise.resolve((sql.prepare(this.query).get(...this.args as never[])??null) as T|null)}
  }
- let loseResponse=false;
+ let loseResponse=false,revokeBeforeBatch=false;
  const db={prepare:(q:string)=>new Stmt(q),batch:(stmts:Stmt[])=>{
+  if(revokeBeforeBatch){revokeBeforeBatch=false;revoke()}
   sql.exec("BEGIN IMMEDIATE");
   try{for(const s of stmts)sql.prepare(s.query).run(...s.args as never[]);sql.exec("COMMIT")}catch(e){sql.exec("ROLLBACK");throw e}
   if(loseResponse){loseResponse=false;throw new Error("synthetic response lost after commit")}
@@ -31,29 +40,33 @@ void test("PAP-1574 actual unmounted storage adapter on populated migrated SQLit
  }} as unknown as D1Database;
  const store=new GuestHouseVisitStoreCandidate(db,()=>new Date(now));
  const ctx:RequestContext={...createRequestContext("development"),actor:{actorType:"user",actorId:actor,subject:"synthetic"}};
+ const principal={userId:actor,staffMemberId:staff,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"} as const;
  const entry={action:"CHECK_IN",centerId:center,personId:person,guestId:guest,idempotencyKey:"qa-entry",expectedGuestVersion:1,expectedPersonVersion:1} as const;
  const count=(t:string)=>sql.prepare("SELECT count(*) n FROM "+t).get()!.n;
  const deny=(e:unknown)=>(e as {httpStatus:number}).httpStatus>=400;
- await assert.rejects(store.transition({...ctx,environment:"staging"},entry),deny);
- await assert.rejects(store.transition(ctx,{...entry,centerId:other}),deny);
- await assert.rejects(store.transition(ctx,{...entry,expectedPersonVersion:2}),deny);
- assert.equal(count("pinoria_guest_house_visits"),0);assert.equal(count("audit_events"),0);
+ await assert.rejects(store.transition({...ctx,environment:"staging"},principal,entry),deny);
+ await assert.rejects(store.transition(ctx,principal,{...entry,centerId:other}),deny);
+ await assert.rejects(store.transition(ctx,principal,{...entry,expectedPersonVersion:2}),deny);
+ await assert.rejects(store.transition(ctx,{...principal,staffMemberId:createCanonicalId<"staff_member">()},entry),deny);
+ revokeBeforeBatch=true;await assert.rejects(store.transition(ctx,principal,entry),deny);restore();
+ assert.equal(count("pinoria_guest_house_visits"),0);assert.equal(count("audit_events"),0);assert.equal(count("pinoria_guest_house_visit_receipts"),0);
  sql.exec("CREATE TRIGGER fail_guest_audit BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END;");
- await assert.rejects(store.transition(ctx,entry),/synthetic audit failure/);
+ await assert.rejects(store.transition(ctx,principal,entry),/synthetic audit failure/);
  assert.equal(count("pinoria_guest_house_visits"),0);assert.equal(count("pinoria_guest_house_visit_receipts"),0);
  sql.exec("DROP TRIGGER fail_guest_audit");
- loseResponse=true;const arrival=await store.transition(ctx,entry);
+ loseResponse=true;const arrival=await store.transition(ctx,principal,entry);
  assert.equal(arrival.replayed,true);assert.equal(arrival.version,1);assert.equal(arrival.occurredAt,at);
  assert.equal(count("pinoria_guest_house_visits"),1);assert.equal(count("audit_events"),1);
- now=out;assert.deepEqual(await store.transition(ctx,entry),arrival);
- await assert.rejects(store.transition(ctx,{...entry,expectedGuestVersion:2}),deny);
- await assert.rejects(store.transition(ctx,{...entry,idempotencyKey:"new-key"}),deny);
+ revoke();await assert.rejects(store.transition(ctx,principal,entry),deny);restore();
+ now=out;assert.deepEqual(await store.transition(ctx,principal,entry),arrival);
+ await assert.rejects(store.transition(ctx,principal,{...entry,expectedGuestVersion:2}),deny);
+ await assert.rejects(store.transition(ctx,principal,{...entry,idempotencyKey:"new-key"}),deny);
  const exit:GuestVisitCommand={action:"CHECK_OUT",centerId:center,personId:person,guestId:guest,idempotencyKey:"qa-exit",expectedVisitId:arrival.visitId,expectedVersion:1,reason:"Guest departed"};
- await assert.rejects(store.transition(ctx,{...exit,expectedVisitId:createCanonicalId()}),deny);
- const departure=await store.transition(ctx,exit);assert.equal(departure.version,2);assert.equal(departure.replayed,false);assert.equal(departure.visitId,arrival.visitId);
- assert.deepEqual(await store.transition(ctx,entry),arrival);
- assert.deepEqual(await store.transition(ctx,exit),{...departure,replayed:true});
- await assert.rejects(store.transition(ctx,{...exit,idempotencyKey:"duplicate-exit"}),deny);
+ await assert.rejects(store.transition(ctx,principal,{...exit,expectedVisitId:createCanonicalId()}),deny);
+ const departure=await store.transition(ctx,principal,exit);assert.equal(departure.version,2);assert.equal(departure.replayed,false);assert.equal(departure.visitId,arrival.visitId);
+ assert.deepEqual(await store.transition(ctx,principal,entry),arrival);
+ assert.deepEqual(await store.transition(ctx,principal,exit),{...departure,replayed:true});
+ await assert.rejects(store.transition(ctx,principal,{...exit,idempotencyKey:"duplicate-exit"}),deny);
  assert.equal(count("pinoria_guest_house_visit_receipts"),2);assert.equal(count("audit_events"),2);
  assert.equal(count("student_visits"),0);
  assert.deepEqual(sql.prepare("PRAGMA foreign_key_check").all(),[]);
