@@ -13,7 +13,7 @@ import {ErrorCode} from "../../../platform/errors/error-codes";
 export const GUEST_HOUSE_VISIT_PERMISSIONS=Object.freeze({READ:"pinoria.guest_house_visit.view",TRANSITION:"pinoria.guest_house_visit.manage",REPLAY:"pinoria.guest_house_visit.manage"} as const);
 export type GuestVisitOperation=keyof typeof GUEST_HOUSE_VISIT_PERMISSIONS;
 type Dependencies={
- access:Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize">;
+ access:Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize"|"hasFounderCenterAuthority">;
  activeCenter:(id:CanonicalId<"center">)=>Promise<boolean>;
  staffProof:(id:CanonicalId<"staff_member">)=>Promise<StaffMemberAccessProof|null>;
  assignments:Pick<StaffCenterAssignmentReader,"require">;
@@ -31,11 +31,16 @@ export class GuestHouseVisitAdmissionCandidate{
   const centerId=parseCanonicalId<"center">(center),at=this.clock().toISOString();
   await this.deps.access.validatePrincipal(principal);
   if(!await this.deps.activeCenter(centerId))throw denied();
+  if(await this.deps.access.hasFounderCenterAuthority(principal,centerId)){
+   await this.deps.access.authorizeSurface(principal,"TOS",{centerId},null,at);
+   return; // Explicit Guest-only Founder opt-in. Store rechecks exact identity, Center and registry metadata atomically.
+  }
   const staffId=principal.staffMemberId;
-  const proof=staffId?await this.deps.staffProof(staffId):null;
-  if(staffId&&(!proof?.active||proof.staffMemberId!==staffId))throw denied();
-  if(staffId)await this.deps.assignments.require(staffId,centerId,at);
-  const resource=staffId?{centerId,targetStaffMemberId:staffId}:{centerId};
+  if(!staffId)throw denied();
+  const proof=await this.deps.staffProof(staffId);
+  if(!proof?.active||proof.staffMemberId!==staffId)throw denied();
+  await this.deps.assignments.require(staffId,centerId,at);
+  const resource={centerId,targetStaffMemberId:staffId};
   await this.deps.access.authorizeSurface(principal,"TOS",resource,proof,at);
   await this.deps.access.authorize(principal,GUEST_HOUSE_VISIT_PERMISSIONS[operation],resource,at);
  }

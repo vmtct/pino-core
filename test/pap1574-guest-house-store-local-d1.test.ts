@@ -114,4 +114,59 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  const after=await counts();
  for(const [table,n] of Object.entries(original))expect(after[table],table).toBe((n??0)+(table==="audit_events"?2:table==="student_profiles"||table==="student_visits"?1:0));
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+ // Founder selected-Center path in the real Workerd D1 binding. The second synthetic
+ // Founder keeps the canonical last-Founder protection intact during revocation.
+ const founder=createCanonicalId<"access_user">(),backup=createCanonicalId<"access_user">(),stranger=createCanonicalId<"access_user">();
+ const founderRole=createCanonicalId(),founderAssignment=createCanonicalId(),backupAssignment=createCanonicalId();
+ await db.batch([
+  ...[founder,backup,stranger].map(id=>db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(id,at,at)),
+  db.prepare("INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at) VALUES(?,'founder','Founder','system','active',?,?)").bind(founderRole,at,at),
+  ...[[founder,founderAssignment],[backup,backupAssignment]].map(([id,a])=>db.prepare("INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,effective_from,status,created_at) VALUES(?,?,?,'GLOBAL',?,'active',?)").bind(a,id,founderRole,"2020-01-01T00:00:00.000Z",at))
+ ]);
+ const founderPrincipal={...principal,userId:founder,staffMemberId:null,externalSubject:"synthetic-founder"};
+ const founderContext:RequestContext={...createRequestContext("development"),actor:{actorType:"user",actorId:founder,subject:"synthetic-founder"}};
+ const strangerPrincipal={...founderPrincipal,userId:stranger,externalSubject:"synthetic-stranger"};
+ const strangerContext:RequestContext={...createRequestContext("development"),actor:{actorType:"user",actorId:stranger,subject:"synthetic-stranger"}};
+ const founderSearch=()=>reader.search(founderContext,founderPrincipal,center,"Synthetic Guest");
+ const founderEntry={...entry,idempotencyKey:"founder-entry"};
+ const removeFounder=()=>db.prepare("UPDATE access_role_assignments SET status='removed' WHERE id=?").bind(founderAssignment).run();
+ const restoreFounder=()=>db.prepare("UPDATE access_role_assignments SET status='active' WHERE id=?").bind(founderAssignment).run();
+ expect(await founderSearch()).toEqual([expectedRead]);
+ expect(await reader.search(founderContext,founderPrincipal,other,"Synthetic Guest")).toEqual([]);
+ await expect(reader.search(strangerContext,strangerPrincipal,center,"Synthetic Guest")).rejects.toThrow();
+ await expect(reader.search(founderContext,{...founderPrincipal,staffMemberId:staff},center,"Synthetic Guest")).rejects.toThrow();
+ await expect(reader.search({...founderContext,environment:"staging"},founderPrincipal,center,"Synthetic Guest")).rejects.toThrow();
+ await db.prepare("UPDATE centers SET status='inactive' WHERE id=?").bind(center).run();
+ await expect(founderSearch()).rejects.toThrow();
+ await db.prepare("UPDATE centers SET status='active' WHERE id=?").bind(center).run();
+ await db.prepare("UPDATE access_permissions SET allowed_scopes_json=? WHERE id=?").bind(JSON.stringify(["GLOBAL"]),viewPermission).run();
+ await expect(founderSearch()).rejects.toThrow();
+ await db.prepare("UPDATE access_permissions SET allowed_scopes_json=? WHERE id=?").bind(JSON.stringify(["CENTER"]),viewPermission).run();
+ await db.prepare("UPDATE access_permissions SET allowed_scopes_json=? WHERE id=?").bind(JSON.stringify(["GLOBAL"]),permission).run();
+ expect(await founderSearch()).toEqual([{...expectedRead,allowedAction:null}]);
+ await expect(store.transition(founderContext,founderPrincipal,founderEntry)).rejects.toThrow();
+ await db.prepare("UPDATE access_permissions SET allowed_scopes_json=? WHERE id=?").bind(JSON.stringify(["CENTER"]),permission).run();
+ now="2026-11-30T10:00:00.000Z";
+ const founderRaceDb={prepare:(q:string)=>db.prepare(q),batch:async(stmts:D1PreparedStatement[])=>{await removeFounder();return db.batch(stmts)}} as unknown as D1Database;
+ const founderRace=new GuestHouseVisitStoreCandidate(founderRaceDb,()=>new Date(now));
+ await expect(founderRace.transition(founderContext,founderPrincipal,founderEntry)).rejects.toThrow();
+ expect(await count("pinoria_guest_house_visit_receipts")).toBe(2);
+ expect(await count("audit_events")).toBe((originalAudit??0)+2);
+ await expect(founderSearch()).rejects.toThrow();
+ await restoreFounder();
+ const founderArrival=await store.transition(founderContext,founderPrincipal,founderEntry);
+ expect(founderArrival.version).toBe(1);expect(founderArrival.replayed).toBe(false);
+ expect(await founderSearch()).toEqual([{...openRead,openVisit:{id:founderArrival.visitId,checkedInAt:now,version:1}}]);
+ await removeFounder();
+ await expect(store.transition(founderContext,founderPrincipal,founderEntry)).rejects.toThrow();
+ await restoreFounder();
+ expect(await store.transition(founderContext,founderPrincipal,founderEntry)).toEqual({...founderArrival,replayed:true});
+ now="2026-11-30T11:00:00.000Z";
+ const founderExit={...exit,idempotencyKey:"founder-exit",expectedVisitId:founderArrival.visitId};
+ const founderDeparture=await store.transition(founderContext,founderPrincipal,founderExit);
+ expect(founderDeparture.version).toBe(2);expect(founderDeparture.visitId).toBe(founderArrival.visitId);
+ expect(await count("pinoria_guest_house_visit_receipts")).toBe(4);
+ expect(await count("audit_events")).toBe((originalAudit??0)+4);
+ expect(await db.prepare("SELECT * FROM student_visits WHERE id=?").bind(studentVisit).first()).toEqual(studentBefore);
+ expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);

@@ -1,11 +1,11 @@
 /** PAP-1574: unmounted, minimal Guest House read projection; local rehearsal only. */
 import type {RequestContext} from "../../../app/request-context";
 import type {AccessPrincipal} from "../../access-control/domain/types";
-import {GUEST_VISIT_STAFF_AUTHORITY_SQL,guestVisitDenied,guestVisitStaffScope} from "./guest-house-visit-authority";
+import {GUEST_VISIT_AUTHORITY_SQL,guestVisitDenied,guestVisitScope} from "./guest-house-visit-authority";
 import {canonicalInstant,invalid} from "../../participation/application/participation-support";
 import {isCanonicalId} from "../../../platform/ids/canonical-id";
 const VIEW_KEY="pinoria.guest_house_visit.view";
-const VIEW_AUTHORITY=GUEST_VISIT_STAFF_AUTHORITY_SQL.replace("p.access_kind='mutation'","p.access_kind='read'");
+const VIEW_AUTHORITY=GUEST_VISIT_AUTHORITY_SQL.replace("p.access_kind='mutation'","p.access_kind='read'");
 const ELIGIBLE=`g.category='ADULT' AND g.guardian_parent_user_id IS NULL AND g.guardian_relationship IS NULL
  AND c.time_zone='Asia/Ho_Chi_Minh'
  AND (g.birth_precision='UNKNOWN' OR
@@ -48,7 +48,7 @@ export class GuestHouseVisitReadCandidate{
   return this.read(context,principal,centerId,null);
  }
  private async read(context:RequestContext,principal:AccessPrincipal,centerId:string,search:{query:string;limit:number}|null){
-  const scope=guestVisitStaffScope(context,principal,centerId);
+  const scope=guestVisitScope(context,principal,centerId);
   const view=[scope.bindings[0],scope.bindings[1],scope.bindings[2],VIEW_KEY] as const;
   const requireView=async()=>{
    const proof=await this.db.prepare("SELECT CASE WHEN "+VIEW_AUTHORITY+" THEN 1 ELSE 0 END allowed").bind(...view).first<{allowed:number}>();
@@ -59,7 +59,7 @@ export class GuestHouseVisitReadCandidate{
    SELECT g.id guest_id,g.person_id,g.center_id,g.name display_name,g.version guest_version,g.person_version,
     v.id visit_id,v.checked_in_at,v.version visit_version,
     CASE WHEN ${ELIGIBLE} THEN 1 ELSE 0 END entry_eligible,
-    CASE WHEN ${GUEST_VISIT_STAFF_AUTHORITY_SQL} THEN 1 ELSE 0 END can_manage,
+    CASE WHEN ${GUEST_VISIT_AUTHORITY_SQL} THEN 1 ELSE 0 END can_manage,
     (SELECT max(h.checked_in_at) FROM pinoria_guest_house_visits h WHERE h.person_id=g.person_id AND h.guest_id=g.id AND h.center_id=g.center_id) last_arrival
    FROM mytime_guest_identity_view g JOIN centers c ON c.id=g.center_id AND c.status='active'
    LEFT JOIN pinoria_guest_house_visits v ON v.person_id=g.person_id AND v.guest_id=g.id AND v.center_id=g.center_id AND v.checked_out_at IS NULL

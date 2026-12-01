@@ -1,8 +1,8 @@
-/** PAP-1574: unmounted development-only Guest storage. Enclosing House service must enforce canonical feature authorization; persistence separately requires current exact Staff scope. */
+/** PAP-1574: unmounted development-only Guest storage. Enclosing House service must enforce canonical feature authorization; persistence separately requires current exact selected-Center authority. */
 import type {RequestContext} from "../../../app/request-context";
 import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import type {AccessPrincipal} from "../../access-control/domain/types";
-import {GUEST_VISIT_STAFF_AUTHORITY_SQL,guestVisitStaffScope,requireGuestVisitStaffAuthority} from "./guest-house-visit-authority";
+import {GUEST_VISIT_AUTHORITY_SQL,guestVisitScope,requireGuestVisitAuthority} from "./guest-house-visit-authority";
 import {createCanonicalId,isCanonicalId,parseCanonicalId} from "../../../platform/ids/canonical-id";
 import {canonicalInstant,conflict,invalid,reason} from "../../participation/application/participation-support";
 type Scope=Readonly<{personId:string;guestId:string;centerId:string;idempotencyKey:string}>;
@@ -26,7 +26,7 @@ async function sha(v:string):Promise<string>{
 export class GuestHouseVisitStoreCandidate{
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
  async transition(context:RequestContext,principal:AccessPrincipal,input:GuestVisitCommand):Promise<GuestVisitReceipt>{
-  const scope=guestVisitStaffScope(context,principal,input.centerId),actor=scope.actorId;
+  const scope=guestVisitScope(context,principal,input.centerId),actor=scope.actorId;
   if(!uuid(input.centerId)||!uuid(input.personId)||!uuid(input.guestId)||typeof input.idempotencyKey!=="string"||!/^[A-Za-z0-9._:-]{1,128}$/.test(input.idempotencyKey))invalid("Invalid Guest Visit command scope");
   if(input.action!=="CHECK_IN"&&input.action!=="CHECK_OUT")invalid("Unknown Guest Visit action");
   const departureReason=input.action==="CHECK_OUT"?reason(input.reason):null;
@@ -36,8 +36,8 @@ export class GuestHouseVisitStoreCandidate{
   const fingerprint=await sha(JSON.stringify(["guest-house-visit-v1",actor,input.centerId,input.personId,input.guestId,input.action,
    input.action==="CHECK_IN"?[input.expectedPersonVersion,input.expectedGuestVersion]:[input.expectedVisitId,input.expectedVersion,departureReason]]));
   const read=async(replayed:boolean):Promise<GuestVisitReceipt|null>=>{
-   const r=await this.db.prepare("SELECT * FROM pinoria_guest_house_visit_receipts WHERE actor_id=? AND center_id=? AND action=? AND key_hash=? AND "+GUEST_VISIT_STAFF_AUTHORITY_SQL).bind(actor,input.centerId,input.action,keyHash,...scope.bindings).first<ReceiptRow>();
-   if(!r){await requireGuestVisitStaffAuthority(this.db,scope);return null;}
+   const r=await this.db.prepare("SELECT * FROM pinoria_guest_house_visit_receipts WHERE actor_id=? AND center_id=? AND action=? AND key_hash=? AND "+GUEST_VISIT_AUTHORITY_SQL).bind(actor,input.centerId,input.action,keyHash,...scope.bindings).first<ReceiptRow>();
+   if(!r){await requireGuestVisitAuthority(this.db,scope);return null;}
    const expectedVersion=input.action==="CHECK_IN"?1:2;
    if(r.fingerprint!==fingerprint||r.actor_id!==actor||r.center_id!==input.centerId||r.person_id!==input.personId||r.guest_id!==input.guestId||r.action!==input.action||r.key_hash!==keyHash||r.committed_version!==expectedVersion||!uuid(r.visit_id)||!uuid(r.audit_event_id)||(input.action==="CHECK_OUT"&&r.visit_id!==input.expectedVisitId))conflict("Guest Visit receipt does not match the command");
    return{personId:r.person_id,guestId:r.guest_id,centerId:r.center_id,visitId:r.visit_id,action:r.action,version:expectedVersion,occurredAt:canonicalInstant(r.occurred_at,"receipt timestamp"),auditEventId:r.audit_event_id,replayed};
@@ -46,7 +46,7 @@ export class GuestHouseVisitStoreCandidate{
   const at=canonicalInstant(this.clock().toISOString(),"server timestamp");
   const visitId=input.action==="CHECK_IN"?createCanonicalId<"pinoria_guest_house_visit">():parseCanonicalId<"pinoria_guest_house_visit">(input.expectedVisitId);
   const committedVersion=input.action==="CHECK_IN"?1:2;
-  const active=GUEST_VISIT_STAFF_AUTHORITY_SQL;
+  const active=GUEST_VISIT_AUTHORITY_SQL;
   const mutation=input.action==="CHECK_IN"?
    this.db.prepare("INSERT INTO pinoria_guest_house_visits(id,person_id,guest_id,center_id,guest_version_at_entry,person_version_at_entry,checked_in_at,checked_in_by_user_id,version) SELECT ?,?,?,?,?,?,?,?,1 WHERE "+active).bind(visitId,input.personId,input.guestId,input.centerId,input.expectedGuestVersion,input.expectedPersonVersion,at,actor,...scope.bindings):
    this.db.prepare("UPDATE pinoria_guest_house_visits SET checked_out_at=?,checked_out_by_user_id=?,checkout_reason=?,version=2 WHERE id=? AND person_id=? AND guest_id=? AND center_id=? AND version=1 AND checked_out_at IS NULL AND "+active).bind(at,actor,departureReason,visitId,input.personId,input.guestId,input.centerId,...scope.bindings);
