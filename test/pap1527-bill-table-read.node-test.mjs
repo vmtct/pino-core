@@ -240,3 +240,26 @@ test('linked snapshot matcher never presents stale, foreign, ambiguous or incomp
  assert.equal(matchBillLinkedRecord(issuedReceipt,{...issuedSnapshot,billVersion:null}),null);
  assert.equal(matchBillLinkedRecord(receipt,issuedSnapshot),null);
 });
+
+test('HO internal exact issued batch uses one bounded statement, never returns unrequested bills',async()=>{
+ const f=fixture(),a=f.draft(10),b=f.draft(11,other),c=f.draft(12),u=f.draft(13);
+ for(const draft of [a,b,c,u])f.line(draft);
+ const ai=f.issue(a),bi=f.issue(b),ci=f.issue(c),ui=f.issue(u);
+ f.sql.prepare("INSERT INTO centers VALUES(?,'active'),(?,'active')").run(center,other);
+ f.sql.prepare("INSERT INTO parent_user_identity_view VALUES(?,?,?,'ACTIVE')").run(payer,id(20),'Synthetic payer');
+ f.sql.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,?,'ACTIVE')").run(student,id(21),'Synthetic student');
+ f.sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(student,center);
+ f.sql.prepare("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE',?,NULL)").run(student,payer,'2026-01-01T00:00:00.000Z');
+ for(const [d,i,scope] of [[a,ai,center],[b,bi,other],[c,ci,center],[u,ui,center]])f.sql.prepare('INSERT INTO bill_issue_authorizations VALUES(?,?,?)').run(d,i,scope);
+ const start=f.reads(),result=await f.service.linkedIssuedRecords([ai,bi,id(999)]);
+ assert.equal(f.reads(),start+1);assert.deepEqual(new Set(result.map(r=>r.billId)),new Set([ai,bi]));
+ assert.equal(result.find(r=>r.billId===ai).payerDisplay.state,'AVAILABLE');
+ assert.equal(result.find(r=>r.billId===bi).payerDisplay.state,'REDACTED');
+ assert.ok(!result.some(r=>r.billId===ci||r.billId===ui));
+ assert.deepEqual(await f.service.linkedIssuedRecords([]),[]);assert.equal(f.reads(),start+1);
+ await assert.rejects(f.service.linkedIssuedRecords([ai,ai]),{code:'PLATFORM_INVALID_INPUT'});
+ await assert.rejects(f.service.linkedIssuedRecords(['bad']));
+ await assert.rejects(f.service.linkedIssuedRecords(Array.from({length:101},(_,i)=>id(2000+i))));
+ f.sql.prepare("UPDATE bill_drafts SET issued_bill_id=? WHERE id=?").run(ai,u);
+ await assert.rejects(f.service.linkedIssuedRecords([ai,bi]),{code:'BILLING_FINANCIAL_CONFLICT'});
+});

@@ -46,16 +46,38 @@ export class BillTableReadService {
    payerDisplay:row.payerDisplay,students:row.students,studentsTruncated:row.studentsTruncated,distinctStudentCount:row.distinctStudentCount,
    draftVersion:row.freshness.draftVersion,billVersion:row.freshness.billVersion};
  }
- private async readPage(centerId:CanonicalId<"center">,input:BillTablePageInput,selector?:LinkedSelector){
+ /** Internal HO-only caller contract: exact already-authorized issued IDs.
+  * Never a directory or unbounded cross-Center list. */
+ async linkedIssuedRecords(ids:readonly CanonicalId<"bill">[]):Promise<BillLinkedRecord[]>{
+  if(!ids.length)return [];
+  if(ids.length>100||new Set(ids).size!==ids.length)invalid("Invalid issued Bill batch");
+  for(const id of ids)parseCanonicalId<"bill">(id);
+  const result=await this.readPage(null,{limit:ids.length,after:null},{kind:"issuedBatch",ids});
+  if(result.hasMore)conflict();
+  const allowed=new Set<string>(ids),seen=new Set<string>();
+  return result.items.map(row=>{
+   if(!row.billId||!allowed.has(row.billId)||seen.has(row.billId))conflict();
+   parseCanonicalId<"center">(row.centerId);parseCanonicalId<"bill_draft">(row.draftId);
+   seen.add(row.billId);
+   return {draftId:row.draftId,billId:row.billId,centerId:row.centerId,payerParentUserId:row.payerParentUserId,
+    payerDisplay:row.payerDisplay,students:row.students,studentsTruncated:row.studentsTruncated,distinctStudentCount:row.distinctStudentCount,
+    draftVersion:row.freshness.draftVersion,billVersion:row.freshness.billVersion};
+  });
+ }
+ private async readPage<T extends CanonicalId<"center">|null>(centerId:T,input:BillTablePageInput,selector?:LinkedSelector|{kind:"issuedBatch";ids:readonly CanonicalId<"bill">[]}){
   if(!Number.isSafeInteger(input.limit)||input.limit<1||input.limit>100)invalid("Bill Table limit must be 1..100");
+  if((centerId===null)!==(selector?.kind==="issuedBatch"))invalid("Invalid Bill read scope");
   const cursor=input.after===null?null:parseCursor(input.after);
   const exact=selector?.kind==="draft"?" AND d.id=?":selector?.kind==="issued"?" AND d.issued_bill_id=? AND d.status='ISSUED'":"";
+  const batch=selector?.kind==="issuedBatch";
+  const predicate=batch?"d.issued_bill_id IN (SELECT value FROM json_each(?)) AND d.status='ISSUED'":"d.center_id=?"+exact;
+  const scopeArgs=batch?[JSON.stringify(selector.ids)]:[centerId,...(selector?[selector.id]:[])];
   // One statement gives a consistent ledger + item + lifecycle snapshot. Indexed
   // lookups are restricted to a page of Draft IDs, never frontend N+1 requests.
   const rows=(await this.db.prepare(`
 WITH page AS MATERIALIZED (
  SELECT d.* FROM bill_drafts d
- WHERE d.center_id=?${exact} AND (? IS NULL OR (d.status,d.updated_at,d.id)<(?,?,?))
+ WHERE ${predicate} AND (? IS NULL OR (d.status,d.updated_at,d.id)<(?,?,?))
  ORDER BY d.status DESC,d.updated_at DESC,d.id DESC LIMIT ?
 ), lines AS MATERIALIZED (
  SELECT d.id draft_id,i.student_profile_id,i.quantity,i.unit_price_minor,i.discount_amount_minor
@@ -123,11 +145,11 @@ SELECT d.id,d.center_id,d.payer_parent_user_id,d.status,d.issued_bill_id,
   OR EXISTS(SELECT 1 FROM open_studio_walkin_bill_items w WHERE w.bill_id=d.issued_bill_id)) foreign_items
 FROM page d LEFT JOIN bills b ON b.id=d.issued_bill_id
  LEFT JOIN totals a ON a.draft_id=d.id LEFT JOIN ledger l ON l.draft_id=d.id
-ORDER BY d.status DESC,d.updated_at DESC,d.id DESC`).bind(centerId,...(selector?[selector.id]:[]),input.after,
+ORDER BY d.status DESC,d.updated_at DESC,d.id DESC`).bind(...scopeArgs,input.after,
  cursor?.status??null,cursor?.updatedAt??null,cursor?.id??null,input.limit+1,this.clock().toISOString()).all<TableRow>()).results;
   const hasMore=rows.length>input.limit;
   const items=rows.slice(0,input.limit).map(row=>{
-   if(row.center_id!==centerId||!['DRAFT','ISSUED'].includes(row.status)||row.foreign_items||
+   if((centerId!==null&&row.center_id!==centerId)||!['DRAFT','ISSUED'].includes(row.status)||row.foreign_items||
       (row.status==='ISSUED'&&(!row.bill_version||!row.line_count||row.bill_payer!==row.payer_parent_user_id)))conflict();
    const net=row.gross-row.discount-row.bill_discount_minor;
    const valid=[row.gross,row.discount,row.bill_discount_minor,net,row.collected].every(Number.isSafeInteger)&&

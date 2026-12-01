@@ -5,6 +5,9 @@ import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {BillingService} from "../src/modules/billing/application/billing-service";
+import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
+import {BillIssueService} from "../src/modules/billing/application/bill-issue-service";
+import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
@@ -92,6 +95,42 @@ describe("PAP-1422 PLT-BILL-HO Founder-only Bill read/void",()=>{
    expect(detail.body).toMatchObject({data:{paymentState:"PARTIALLY_PAID",items:[{quantity:1}],
      transactions:[{transactionKind:"PAYMENT",amountMinor:100000}]}});
    expect(Array.isArray((detail.body as {data:{history:unknown}}).data.history)).toBe(true);
+ });
+ it("PAP-2477 reveals only exact authorized Draft-origin linked names on HO list and Detail",async()=>{
+   const payer=createCanonicalId<"parent_user">(),sub=createCanonicalId<"subscription">();
+   const learner=(await new StudentProfileService(db,()=>new Date(at)).create(context(),{
+     displayName:"HO Linked Learner",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY",
+   })).id;
+   const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12&&p.enabled)!;
+   await db.batch([
+     ...canonicalParentFixtureStatements(db,{parentUserId:payer,fullName:"HO Linked Payer",createdAt:at}).statements,
+     db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+       .bind(createCanonicalId<"guardian_relationship">(),learner,payer,"2026-01-01T00:00:00.000Z",at,at),
+     db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)")
+       .bind(learner,centerId,"PAP2477-HO",at,founderId),
+     db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,1)")
+       .bind(sub,learner,pathId,"2026-11-05","2026-11-05","2027-01-28",2,"ho-linked:"+sub,plan.id,12,1,at,at),
+   ]);
+   const drafts=new BillDraftService(db,()=>new Date(at)),issuer=new BillIssueService(db,()=>new Date(at));
+   const draft=await drafts.create(context(),{centerId,payerParentUserId:payer,billDiscountMinor:0,dueOn:null,note:"Synthetic",actorUserId:founderId,idempotencyKeyHash:proof("1"),requestFingerprint:proof("2")});
+   const ready=await drafts.addLine(context(),draft.id,centerId,{subscriptionId:sub,expectedVersion:draft.version,unitPriceMinor:plan.listPriceMinor,discountAmountMinor:0,descriptionSnapshot:"Synthetic",actorUserId:founderId,idempotencyKeyHash:proof("3"),requestFingerprint:proof("4")});
+   const issued=await issuer.issue(context(),{draftId:draft.id,centerId,expectedVersion:ready.version,actorUserId:founderId,idempotencyKeyHash:proof("5"),requestFingerprint:proof("6")});
+   const key=issued.bill.bill.id;
+   const detail=await call("GET",`billing/bills/${key}`);
+   expect(detail.status).toBe(200);
+   const receipt={draftId:draft.id,billId:key,centerId,payerParentUserId:payer,draftVersion:issued.draft.version,billVersion:issued.bill.bill.version,
+     payerDisplay:{state:"AVAILABLE",label:"HO Linked Payer"},students:[{studentProfileId:learner,display:{state:"AVAILABLE",label:"HO Linked Learner"}}],studentsTruncated:false,distinctStudentCount:1};
+   expect(detail.body).toMatchObject({data:{linkedIdentity:receipt}});
+   const listed=await call("GET","billing/bills");
+   expect(listed.status).toBe(200);
+   const rows=(listed.body as {data:Array<{bill:{id:string};linkedIdentity?:unknown}>}).data;
+   expect(rows.find(r=>r.bill.id===key)?.linkedIdentity).toEqual(receipt);
+   expect(rows.find(r=>r.bill.id===paidBillId)?.linkedIdentity).toBeUndefined();
+   const denied=await call("GET",`billing/bills/${key}`,undefined,nonFounderId);
+   expect(denied.status).toBe(403);expect(JSON.stringify(denied.body)).not.toContain("HO Linked");
+   await db.prepare("UPDATE guardian_relationships SET status='ENDED',effective_until_exclusive=?,updated_at=?,version=version+1 WHERE student_id=? AND parent_user_id=?").bind("2026-11-05T00:00:00.000Z",at,learner,payer).run();
+   const revoked=await call("GET",`billing/bills/${key}`);
+   expect(revoked.status).toBe(200);expect(revoked.body).toMatchObject({data:{linkedIdentity:{payerDisplay:{state:"REDACTED",label:null},students:[{studentProfileId:learner,display:{state:"REDACTED",label:null}}]}}});
  });
  it("refuses paid/partial Bills and invalid or unconfirmed Void without changing audit",async()=>{
    const paid=(await billing.billSummary(paidBillId)).bill;
