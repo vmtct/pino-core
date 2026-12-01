@@ -3,6 +3,7 @@
 import { createRequestContext } from "../../app/request-context";
 import { listAfterschoolMemberStudents } from "../../modules/identity/application/afterschool-member-students";
 import { ParentAuthService } from "../../modules/identity/application/parent-auth-service";
+import { createPinerOwnProfileReader } from "../../modules/identity/application/piner-own-profile-reader";
 import { ParentPinService } from "../../modules/identity/application/parent-pin-service";
 import { ParentStudentAccessService } from "../../modules/identity/application/parent-student-access-service";
 import { PersonIdentityService } from "../../modules/identity/application/person-identity-service";
@@ -25,6 +26,7 @@ type AfterschoolPrivateEnv = Env & {
   AFTERSCHOOL_PIN_BFF_ENABLED?: string;
   AFTERSCHOOL_PIN_BFF_SERVICE_KEY?: string;
   AFTERSCHOOL_PINORIA_READ_ENABLED?: string;
+  AFTERSCHOOL_OWN_PROFILE_READ_ENABLED?: string;
 };
 
 const PATHS: Record<string, { path: string; method: string }> = {
@@ -35,6 +37,7 @@ const PATHS: Record<string, { path: string; method: string }> = {
   "/private/afterschool/session/logout": { path: "/v1/member/session/logout", method: "POST" },
 };
 const noStore = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const ownProfilePath = "/private/afterschool/own-profile";
 
 function denied(code: ErrorCode, message: string, status: number): never {
   throw new DomainError({
@@ -94,8 +97,10 @@ export async function executeAfterschoolPrivateAuthRequest(
     const pinoria = studentId !== undefined && isCanonicalId(studentId)
       && (mediaId === undefined || isCanonicalId(mediaId))
       && env.AFTERSCHOOL_PINORIA_READ_ENABLED === "true";
-    const target = pinoria ? { path: "/v1/member/pinoria", method: "GET" } : PATHS[url.pathname];
-    if (!target || request.method !== target.method || url.search || (pinoria && url.href.endsWith("?"))) {
+    const ownProfile = url.pathname === ownProfilePath && env.AFTERSCHOOL_OWN_PROFILE_READ_ENABLED === "true";
+    const target = ownProfile ? { path: "/v1/member/own-profile", method: "GET" }
+      : pinoria ? { path: "/v1/member/pinoria", method: "GET" } : PATHS[url.pathname];
+    if (!target || request.method !== target.method || url.search || ((pinoria || ownProfile) && url.href.endsWith("?"))) {
       return Response.json({ error: { code: ErrorCode.NotFound, message: "Not found" } },
         { status: 404, headers: noStore });
     }
@@ -117,6 +122,14 @@ export async function executeAfterschoolPrivateAuthRequest(
       if (!Number.isFinite(issued) || !Number.isFinite(expires)
         || expires > issued + AFTERSCHOOL_PIN_SESSION_LIFETIME_MS) {
         denied(ErrorCode.ParentAuthSessionInvalid, "Member authentication required", 401);
+      }
+      // Own account only; never use a selected student or browser-supplied Person ID.
+      // This service-binding operation is deliberately not mapped to a public HTTP route.
+      if (ownProfile) {
+        const profile = await createPinerOwnProfileReader(env.DB, auth, match[1]!, clock)();
+        return profile === null
+          ? Response.json({ error: { code: ErrorCode.NotFound, message: "Not found" } }, { status: 404, headers: noStore })
+          : Response.json({ data: profile }, { headers: noStore });
       }
       if (pinoria && studentId !== undefined) {
         const id = parseCanonicalId<"student_profile">(studentId);
@@ -240,7 +253,8 @@ export async function executeAfterschoolPrivateAuthRequest(
     return new Response(response.body, { status: response.status, headers });
   } catch (cause) {
     const response = toErrorResponse(cause, context.requestId);
-    if (!new URL(request.url).pathname.startsWith("/private/afterschool/pinoria/")) return response;
+    const path = new URL(request.url).pathname;
+    if (path !== ownProfilePath && !path.startsWith("/private/afterschool/pinoria/")) return response;
     const headers = new Headers(response.headers);
     for (const [key, value] of Object.entries(noStore)) headers.set(key, value);
     return new Response(response.body, { status: response.status, headers });
