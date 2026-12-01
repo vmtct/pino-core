@@ -8,6 +8,7 @@ import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { StaffRegistrationCenterPolicy } from "../../app/staff-registration-selected-center-policy";
 import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identity-provisioning";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
+import { StaffCurrentProfileReadService } from "../../app/staff-current-profile-read-service";
 import { StaffCenterDirectoryReadService } from "../../app/staff-center-directory-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { StaffPasswordAdminService } from "../../modules/access-control/application/staff-password-admin-service";
@@ -111,6 +112,18 @@ export async function dispatchStaffOnboardingTransport(
     const data = await privateData.resolveApprovedRegistrationLink(context, principal, staffMemberId, centerId);
     return { status: 200, body: { data } };
   }
+  // PAP-2488: current operational profile is distinct from original registration evidence.
+  const currentProfileMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/current-profile$/);
+  if (currentProfileMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff current profile route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "GET" || !request.resource || Object.keys(request.resource).length !== 1 ||
+      !Object.hasOwn(request.resource, "centerId") || request.body !== undefined || request.idempotencyKey !== undefined)
+      invalid("Staff current profile requires GET and exactly one selected Center");
+    const data = await new StaffCurrentProfileReadService(env.DB, access).get(context, principal, currentProfileMatch[1], request.resource.centerId);
+    return { status: 200, body: { data } };
+  }
+
   // PAP-2444: exact original registration read, not a general Staff private export.
   const originalEvidenceMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/registrations\/([0-9a-f-]{36})$/);
   if (originalEvidenceMatch) {
