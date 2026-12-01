@@ -96,3 +96,4 @@ test("invalid prior mode or unsupported transition rejected",()=>{
  const b=setMode(baseline(),"HOLD");assert.throws(()=>assertChecklistStagingModeConfigTransition(b,setMode(b,"CHECKLIST_V1"),"HOLD","CHECKLIST_V1"));
  const c=setMode(baseline(),"invalid");assert.throws(()=>assertChecklistStagingModeConfigTransition(c,setMode(c,"CHECKLIST_V1"),"BRIDGE","CHECKLIST_V1"));
 });
+test("explicit HOLD to BRIDGE recovery remains nonauthorizing",()=>{const b=setMode(baseline(),"HOLD");const r=assertChecklistStagingModeConfigTransition(b,setMode(b,"BRIDGE"),"HOLD","BRIDGE");assert.equal(r.authorization,"NOT_EVALUATED");assert.equal(r.to,"BRIDGE")});

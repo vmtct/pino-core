@@ -81,7 +81,7 @@ export function assertChecklistTeamCutoverMetadata(coreEvidence, coreExpected, t
 // Pure check of a candidate source configuration, not an activation authority.
 // keep_vars means removing a tracked key is not a reliable remote rollback.
 const modeKey = "CLASS_OPENING_CHECKLIST_MODE";
-function readStagingMode(config) {
+export function readStagingMode(config) {
   assert.ok(config && config.keep_vars === true && config.vars?.APP_ENV === "development" &&
     config.env?.staging?.name === coreName && config.env.staging.vars?.APP_ENV === "staging" &&
     config.env?.production?.name === "pino-core" && config.env.production.vars?.APP_ENV === "production",
@@ -103,7 +103,7 @@ export function assertChecklistStagingModeConfigTransition(before, after, from, 
   assert.equal(readStagingMode(before),from,"Unexpected source predecessor mode");
   assert.equal(readStagingMode(after),to,"Unexpected candidate mode");
   assert.ok((from==="BRIDGE" && to==="CHECKLIST_V1") ||
-    (from==="CHECKLIST_V1" && ["BRIDGE","HOLD"].includes(to)),
+    (from==="CHECKLIST_V1" && ["BRIDGE","HOLD"].includes(to)) || (from==="HOLD" && to==="BRIDGE"),
     "Unsupported Checklist mode transition");
   assert.equal(after.env.staging.vars[modeKey],to,"Explicit Staging mode required");
   const expected = structuredClone(before);
