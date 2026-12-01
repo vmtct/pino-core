@@ -79,7 +79,7 @@ jobs:
                 p.name === s.name) throw new Error("STAGING_BINDING_FENCE_FAILED");
           '
           npm run verify:migrations:portable
-          node --test scripts/staging-cd-guard.node-test.mjs
+          node --test scripts/staging-cd-guard.node-test.mjs scripts/pap2484-checklist-cd-guard.node-test.mjs scripts/pap2484-checklist-cutover-preflight.node-test.mjs
       - name: Snapshot current active staging Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -94,6 +94,7 @@ jobs:
             [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id]
             | if length == 1 then .[0] else error("No single 100-percent version") end end' <<<"$deployments")"
           echo "PREVIOUS_VERSION=$previous" >> "$GITHUB_ENV"
+          node scripts/pap2484-checklist-cd-guard.mjs pre "$previous"
       - name: Prepare D1 Time Travel recovery and apply safe Staging migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
@@ -167,6 +168,9 @@ jobs:
           if ! npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT 1 AS ok" --json > smoke.json; then
             smoke_ok=false
           elif ! jq -e '.[0].success == true and .[0].results[0].ok == 1' smoke.json >/dev/null; then
+            smoke_ok=false
+          fi
+          if ! node scripts/pap2484-checklist-cd-guard.mjs post "$deployed"; then
             smoke_ok=false
           fi
           if [ "$smoke_ok" != true ] || [ "$(active_version)" != "$deployed" ]; then
