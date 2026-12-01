@@ -23,6 +23,8 @@ import {BoTimekeepingPhotoReader} from "../src/modules/workforce/application/bo-
 import {BoTimekeepingEvidenceList} from "../src/modules/workforce/application/bo-timekeeping-evidence-list";
 import {dispatchBoTimekeepingPhotoCandidate} from "../src/transport/bo/workforce-timekeeping-photo-candidate";
 import {dispatchBoTimekeepingEvidenceListCandidate} from "../src/transport/bo/workforce-timekeeping-evidence-list-candidate";
+import {executeBoAccessAsPrincipal} from "../src/transport/bo/bo-transport";
+import {dispatchWorkforceTimekeepingTransport} from "../src/transport/bo/workforce-timekeeping-transport";
 import type {CameraEvidencePhase} from "../src/modules/workforce/application/timekeeping-photo-softgate-service";
 import {WorkforceTimekeepingManagerReadService} from "../src/modules/workforce/application/timekeeping-manager-read-service";
 
@@ -87,6 +89,21 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  const photoRequest={method:"GET",path:photoPath+"/status",resource:{centerId}};
  const listRequest={method:"GET",path:"workforce/timekeeping/photo-evidence?workDate=2026-09-06&limit=1",resource:{centerId}};
  const readerForPhase=(phase:CameraEvidencePhase)=>phase==="CHECK_OUT"?outReader:inReader;
+ const actualBo=(request:typeof photoRequest,principal=manager)=>executeBoAccessAsPrincipal(env,request,principal);
+ // Existing attendance authority is insufficient until the dedicated CENTER grant exists.
+ expect((await actualBo(photoRequest)).status).toBe(403);
+ expect((await actualBo(listRequest)).status).toBe(403);
+ const photoRole=await access.createRole(ctx,founder,{roleKey:"photo-phase-reviewer",displayName:"Phase photo reviewer",permissionKeys:["staff.timekeeping.photo.view"]});
+ await access.assignRole(ctx,founder,{userId:manager.userId,roleId:photoRole,scopeType:"CENTER",scopeId:centerId});
+ await access.assignRole(ctx,founder,{userId:foreignManager.userId,roleId:photoRole,scopeType:"CENTER",scopeId:foreignCenter});
+ expect((await actualBo(photoRequest)).body).toMatchObject({data:{sessionId,photoEvidenceStatus:"BOUND"}});
+ expect((await actualBo(photoRequest,foreignManager)).status).toBe(403);
+ expect((await actualBo(listRequest,foreignManager)).status).toBe(403);
+ expect((await actualBo(photoRequest,staff)).status).toBe(403);
+ expect((await actualBo({...photoRequest,path:photoRequest.path+"?phase=UNKNOWN"})).status).toBe(400);
+ await expect(dispatchWorkforceTimekeepingTransport(env,createRequestContext("production"),access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
+ const supportCtx={...ctx,actor:{actorType:"user" as const,actorId:manager.userId,subject:manager.externalSubject,support:{sessionId:createCanonicalId<"support_session">(),mode:"VIEW" as const,subjectUserId:manager.userId,subjectStaffMemberId:manager.staffMemberId}}};
+ await expect(dispatchWorkforceTimekeepingTransport(env,supportCtx,access,manager,photoRequest)).rejects.toMatchObject({httpStatus:403});
  expect(await dispatchBoTimekeepingPhotoCandidate(ctx,manager,photoRequest,readerForPhase)).toMatchObject({status:200,body:{data:{sessionId,photoEvidenceStatus:"BOUND"}}});
  for(const raw of ["phase=check_out","phase=CHECK_OUT&phase=CHECK_IN","key=x","phase=","phase=CHECK_OUT?phase=CHECK_IN"]){
   await expect(dispatchBoTimekeepingPhotoCandidate(ctx,manager,{...photoRequest,path:photoRequest.path+"?"+raw},()=>{throw Error("Invalid phase must not select reader");})).rejects.toMatchObject({httpStatus:400});
@@ -95,6 +112,7 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  await expect(dispatchBoTimekeepingPhotoCandidate(ctx,manager,{...photoRequest,resource:{centerId,pathId:"unexpected"}},readerForPhase)).rejects.toMatchObject({httpStatus:400});
  const openPage=await list.list(manager,query);
  expect(openPage.data).toMatchObject([{session:{id:sessionId,status:"OPEN"},evidenceReceiptState:"BOUND_RECEIPT",checkoutEvidence:null}]);
+ expect((await actualBo(listRequest)).body).toMatchObject({data:openPage});
  expect(await inReader.metadata(manager,boScope)).toMatchObject({sessionId,photoEvidenceStatus:"BOUND"});
  await expect(outReader.media(ctx,foreignManager,boScope)).rejects.toMatchObject({httpStatus:403});
  await expect(list.list(foreignManager,query)).rejects.toMatchObject({httpStatus:403});
@@ -160,10 +178,14 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(JSON.stringify(page)).not.toContain("timekeeping-checkout/");
  expect(JSON.stringify(page)).not.toContain("timekeeping-checkin/");
  expect(await dispatchBoTimekeepingEvidenceListCandidate(manager,listRequest,list)).toEqual({status:200,body:{data:page}});
+ expect((await actualBo(listRequest)).body).toMatchObject({data:page});
+ expect((await actualBo({...photoRequest,path:photoRequest.path+"?phase=CHECK_OUT"})).body).toMatchObject({data:{sessionId,photoEvidenceStatus:"BOUND"}});
  expect(await dispatchBoTimekeepingPhotoCandidate(ctx,manager,{...photoRequest,path:photoRequest.path+"?phase=CHECK_OUT"},readerForPhase)).toMatchObject({status:200,body:{data:{sessionId,photoEvidenceStatus:"BOUND"}}});
  const bytesBase64=btoa(String.fromCharCode(...bytes));
  for(const suffix of ["","?phase=CHECK_OUT"]){
-  expect(await dispatchBoTimekeepingPhotoCandidate(ctx,manager,{...photoRequest,path:photoPath+"/media"+suffix},readerForPhase)).toEqual({status:200,body:{data:{sessionId,mimeType:"image/jpeg",byteSize:bytes.byteLength,bytesBase64}}});
+  const mediaResponse=await actualBo({...photoRequest,path:photoPath+"/media"+suffix});
+  expect(mediaResponse.status).toBe(200);
+  expect(mediaResponse.body).toEqual({data:{sessionId,mimeType:"image/jpeg",byteSize:bytes.byteLength,bytesBase64}});
  }
  for(const [action,id] of [["WORKFORCE_CHECKIN_PHOTO_READ_AUTHORIZED",checkIn.photoId],["WORKFORCE_CHECKOUT_PHOTO_READ_AUTHORIZED",bound.photoId]]){
   expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE action=? AND subject_id=? AND actor_id=? AND json_extract(payload_json,'$.photoId')=?").bind(action,sessionId,manager.userId,id).first()).toEqual({n:1});
