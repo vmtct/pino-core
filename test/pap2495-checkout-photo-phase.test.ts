@@ -137,6 +137,8 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  now=new Date(orphan.uploaded.getTime()+86400000);
  expect(await legacyCleanup.reconcile(ctx,orphanKey)).toBe("SKIPPED");
  expect(await cleanup.reconcile(ctx,oldRow.object_key)).toBe("SKIPPED");
+ expect(await cleanup.reconcile(ctx,orphanKey.replace(".jpg",".png"))).toBe("SKIPPED");
+ expect(await cleanup.reconcile(ctx,orphanKey.replace("timekeeping-checkout/","timekeeping-checkout-extra/"))).toBe("SKIPPED");
  expect(await cleanup.reconcile(ctx,orphanKey)).toBe("DELETED");
  expect(await cleanup.reconcile(ctx,orphanKey)).toBe("SKIPPED");
  expect(await bucket.head(orphanKey)).toBeNull();

@@ -4,7 +4,7 @@ import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {parseCanonicalId} from "../../../platform/ids/canonical-id";
 const idPattern="[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const keyPattern=new RegExp("^timekeeping-checkin/("+idPattern+")/("+idPattern+")/("+idPattern+")/("+idPattern+")\\.(jpg|webp)$");
-const checkoutKeyPattern=new RegExp(keyPattern.source.replace("timekeeping-checkin/","timekeeping-checkout/"));
+const checkoutKeyPattern=new RegExp(keyPattern.source.replace("timekeeping-checkin","timekeeping-checkout"));
 const graceMs=86400000;
 type Claim={etag:string;sha256:string;uploaded_at:string;deleted_at:string|null};
 /** Internal exact-key reconciler; never deletes unknown legacy keys or registered evidence. */
