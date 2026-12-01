@@ -292,8 +292,11 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(await db.prepare("SELECT count(*) n FROM workforce_photo_lifecycle_cursor").first()).toEqual({n:0});
  const first=await runLeasedPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",()=>now,1);
  expect(first.status).toBe("processed");
- const cursorRow=await db.prepare("SELECT object_cursor,lease_token,lease_until FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_OUT'").first();
- expect(cursorRow).toMatchObject({object_cursor:expect.any(String),lease_token:null,lease_until:null});
+ const cursorRow=await db.prepare("SELECT object_cursor,lease_token,lease_until FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_OUT'").first<{object_cursor:string|null;lease_token:string|null;lease_until:string|null}>();
+ expect(typeof cursorRow?.object_cursor).toBe("string");
+ expect(cursorRow?.object_cursor?.length).toBeGreaterThan(0);
+ expect(cursorRow?.lease_token).toBeNull();
+ expect(cursorRow?.lease_until).toBeNull();
  expect(await db.prepare("SELECT count(*) n FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_IN'").first()).toEqual({n:0});
  await db.prepare("UPDATE workforce_photo_lifecycle_cursor SET lease_token='synthetic-other',lease_until=? WHERE phase='CHECK_OUT'").bind(new Date(now.getTime()+60000).toISOString()).run();
  expect(await runLeasedPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",()=>now,1)).toEqual({status:"busy"});
