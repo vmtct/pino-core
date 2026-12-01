@@ -1,7 +1,8 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
+import { StaffPrivateDataService } from "../src/app/staff-private-data-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
@@ -95,6 +96,69 @@ describe("Workforce Staff private data view", () => {
     expect(wrongTarget.body).toMatchObject({ error: { code: "WORKFORCE_STAFF_DOCUMENT_NOT_FOUND" } });
   });
 
+  it("PAP-2444 exact original approved dossier is independent of current profile and omits unavailable evidence", async () => {
+    const centerA = await center("original-evidence");
+    const centerB = await center("foreign-evidence");
+    const staffId = await staff("Current corrected name");
+    const target = await linkedTargetUser(staffId, centerA);
+    const registration = await approvedRegistration(staffId, target, {
+      governmentIdNumber: "000000000001", bankName: "Vietcombank",
+      bankAccountNumber: "0000000001", bankAccountHolder: "SYNTHETIC ORIGINAL", bankBranch: null,
+    }, centerA);
+    const document = await registrationDocument(registration.requestId, "front", new TextEncoder().encode("synthetic-original-document"));
+    const reader = await actor("original-reader", ["team.bo.access", "staff.record.private.view"], "CENTER", centerA);
+    await assignExistingActorRole(reader, "original-reader", centerB);
+    const service = new StaffPrivateDataService(db, access, KEY, env.STAFF_DOCUMENTS);
+    const context = createRequestContext("development");
+    const evidence = await service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerA);
+    expect(evidence).toMatchObject({
+      registrationId: registration.requestId, staffMemberId: staffId, selectedCenterId: centerA,
+      registrationVersion: 1, consentAccepted: null,
+      original: { legalName: "Registered Staff", gender: null, dateOfBirth: "1990-01-01",
+        currentAddress: "Private address", governmentIdNumber: "000000000001",
+        bankName: "Vietcombank", bankAccountNumber: "0000000001", bankAccountHolder: "SYNTHETIC ORIGINAL", bankBranch: null },
+      documents: [expect.objectContaining({ id: document.id, side: "front", mimeType: "image/png" })],
+    });
+    expect(JSON.stringify(evidence)).not.toContain(document.objectKey);
+    expect(JSON.stringify(evidence)).not.toMatch(/password|ciphertext|objectKey|sha256/);
+    const audit = await db.prepare("SELECT payload_json FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_EVIDENCE_VIEWED' AND subject_id=?")
+      .bind(staffId).first<{ payload_json: string }>();
+    expect(audit?.payload_json).toContain(registration.requestId);
+    expect(audit?.payload_json).not.toContain("SYNTHETIC ORIGINAL");
+    expect(audit?.payload_json).not.toContain("000000000001");
+    await expect(service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerB)).rejects.toMatchObject({ httpStatus: 403 });
+    await expect(service.getApprovedRegistrationEvidence(context, reader, staffId, createCanonicalId<"workforce_staff_registration_request">(), centerA)).rejects.toMatchObject({ httpStatus: 404 });
+    const ordinary = await actor("original-ordinary", ["team.bo.access", "staff.record.view"], "CENTER", centerA);
+    await expect(service.getApprovedRegistrationEvidence(context, ordinary, staffId, registration.requestId, centerA)).rejects.toMatchObject({ httpStatus: 403 });
+  });
+  it("PAP-2444 original dossier rejects missing registration Center and late authorization loss", async () => {
+    const centerId = await center("original-recheck");
+    const staffId = await staff("Recheck synthetic Staff");
+    const userId = await linkedTargetUser(staffId, centerId);
+    const input = { governmentIdNumber: "000000000002", bankName: "Vietcombank",
+      bankAccountNumber: "0000000002", bankAccountHolder: "SYNTHETIC", bankBranch: null };
+    const legacy = await approvedRegistration(staffId, userId, input);
+    const registration = await approvedRegistration(staffId, userId, input, centerId);
+    const reader = await actor("original-recheck-reader", ["team.bo.access", "staff.record.private.view"], "CENTER", centerId);
+    const scopedAccess = new AccessService(db);
+    const service = new StaffPrivateDataService(db, scopedAccess, KEY, env.STAFF_DOCUMENTS);
+    const context = createRequestContext("development");
+    await expect(service.getApprovedRegistrationEvidence(context, reader, staffId, legacy.requestId, centerId)).rejects.toMatchObject({ httpStatus: 404 });
+    await expect(service.getApprovedRegistrationEvidence(context, { ...reader, externalProvider: "support" }, staffId, registration.requestId, centerId)).rejects.toMatchObject({ httpStatus: 403 });
+    const realSurface = scopedAccess.authorizeSurface.bind(scopedAccess);
+    const surface = vi.spyOn(scopedAccess, "authorizeSurface")
+      .mockImplementationOnce(realSurface)
+      .mockRejectedValueOnce(new Error("synthetic late authorization loss"));
+    try {
+      await expect(service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerId)).rejects.toThrow("synthetic late authorization loss");
+      expect(surface).toHaveBeenCalledTimes(2);
+    } finally {
+      surface.mockRestore();
+    }
+    const audit = await db.prepare("SELECT COUNT(*) n FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_EVIDENCE_VIEWED' AND subject_id=?")
+      .bind(staffId).first<{ n: number }>();
+    expect(audit?.n).toBe(0);
+  });
   it("requires exact direct target CENTER assignment for CENTER-scoped private read", async () => {
     const centerA = await center("spv-a");
     const centerB = await center("spv-b");
@@ -155,16 +219,16 @@ async function linkedTargetUser(staffId: CanonicalId<"staff_member">, centerId?:
   return userId;
 }
 
-async function approvedRegistration(staffId: CanonicalId<"staff_member">, accessUserId: CanonicalId<"access_user">, input: { governmentIdNumber: string; bankName: string; bankAccountNumber: string; bankAccountHolder: string; bankBranch: string | null }) {
+async function approvedRegistration(staffId: CanonicalId<"staff_member">, accessUserId: CanonicalId<"access_user">, input: { governmentIdNumber: string; bankName: string; bankAccountNumber: string; bankAccountHolder: string; bankBranch: string | null }, selectedCenterId?: CanonicalId<"center">) {
   const requestId = createCanonicalId<"workforce_staff_registration_request">(), at = new Date().toISOString();
   const ciphertext = await encryptStaffRegistrationPii({
     dateOfBirth: "1990-01-01", currentAddress: "Private address", ...input,
   }, KEY, requestId);
   await db.prepare(`INSERT INTO workforce_staff_registration_requests(
     id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,
-    submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version
-  ) VALUES(?,'APPROVED',?,?,?,?,1,?,?,NULL,?,?,?,?,?,NULL,1)`)
-    .bind(requestId, "Registered Staff", `registered-${requestId.slice(-8)}@pino.invalid`, "0900000000", ciphertext, input.governmentIdNumber.slice(-4), input.bankAccountNumber.slice(-4), at, at, founder.userId, staffId, accessUserId).run();
+    submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version,selected_center_id
+  ) VALUES(?,'APPROVED',?,?,?,?,1,?,?,NULL,?,?,?,?,?,NULL,1,?)`)
+    .bind(requestId, "Registered Staff", `registered-${requestId.slice(-8)}@pino.invalid`, "0900000000", ciphertext, input.governmentIdNumber.slice(-4), input.bankAccountNumber.slice(-4), at, at, founder.userId, staffId, accessUserId, selectedCenterId ?? null).run();
   return { requestId, ciphertext };
 }
 
