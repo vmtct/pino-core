@@ -201,7 +201,7 @@ describe("PAP-1885 guarded BO PIN reset service-binding", () => {
 });
 
 describe("PAP-1885 S3 Afterschool directory", () => {
-  it("returns the selected Center's masked credentials only, with a stable cursor", async () => {
+  it("returns the selected Center verified phone and PIN status only, with a stable cursor", async () => {
     const local = await parent(a);
     const unissued = await parent(a);
     const foreign = await parent(b);
@@ -212,16 +212,17 @@ describe("PAP-1885 S3 Afterschool directory", () => {
     expect(result.status).toBe(200);
     const directory = (result.body as { data: {
       scopeCenterId: string;
-      items: { parentId: string; maskedPhone: string | null; pinStatus: string; centerName: string }[];
+      items: { parentId: string; maskedPhone: string | null; phoneDisplay?:string; pinStatus: string; centerName: string }[];
     } }).data;
     expect(directory.scopeCenterId).toBe(a);
     const account = directory.items.find(item => item.parentId === local.id);
     expect(account?.maskedPhone).toContain("••••");
+    expect(account?.phoneDisplay).toBe(local.phone);
     expect(account?.pinStatus).toBe("TEMPORARY");
     expect(account?.centerName).toBe("Afterschool A");
     expect(directory.items.every(item => item.centerName === "Afterschool A")).toBe(true);
     const serialized = JSON.stringify(result.body);
-    for (const excluded of [foreign.id, unissued.id, local.phone, "Afterschool B", "pin_hash", "pin_salt", '"temporaryPin"']) {
+    for (const excluded of [foreign.id, unissued.id, foreign.phone, unissued.phone, "Afterschool B", "pin_hash", "pin_salt", '"temporaryPin"']) {
       expect(serialized).not.toContain(excluded);
     }
 
@@ -239,6 +240,25 @@ describe("PAP-1885 S3 Afterschool directory", () => {
     expect(secondPage.items[0]?.parentId).not.toBe(firstPage.nextParentId);
   });
 
+  it("PAP-2479 existing authorized scoped picker displays canonical mobile without exposing credentials",async()=>{
+    const local=await parent(a),foreign=await parent(b);
+    const read={method:"GET",path:"identity/afterschool-users/person-options?limit=50&search="+local.phone.slice(-4),resource:{centerId:a}};
+    const result=await call(manager,read);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({data:{scopeCenterId:a,items:[{personId:local.personId,mobileDisplay:local.phone,mobileLastFour:local.phone.slice(-4),roles:["Parent"]}]}});
+    const serialized=JSON.stringify(result.body);
+    for(const excluded of [foreign.personId,foreign.phone,"pin_hash","pin_salt",'"temporaryPin"'])expect(serialized).not.toContain(excluded);
+    const out=await call(manager,{...read,path:"identity/afterschool-users/person-options?limit=50&search="+foreign.phone.slice(-4)});
+    expect(out.status).toBe(200);expect(out.body).toMatchObject({data:{items:[]}});
+    expect((await call(viewer,read)).status).toBe(403);
+    expect((await call(manager,{...read,resource:{centerId:b}})).status).toBe(403);
+    expect(await count(local.id)).toBe(0);
+    const unverified=await parent(a,false);
+    expect((await call(manager,request(unverified.id,a,unverified.phone))).status).toBe(201);
+    const directory=await call(manager,{method:"GET",path:"identity/afterschool-users?limit=50",resource:{centerId:a}});
+    const rows=(directory.body as {data:{items:{parentId:string;phoneDisplay?:string}[]}}).data.items;
+    expect(rows.find(r=>r.parentId===unverified.id)?.phoneDisplay).toBeUndefined();
+  });
   it("rejects the BO directory-only Viewer, a foreign Center and ambiguous pagination", async () => {
     const read = { method: "GET", path: "identity/afterschool-users", resource: { centerId: a } };
     expect((await call(viewer, read)).status).toBe(403);
