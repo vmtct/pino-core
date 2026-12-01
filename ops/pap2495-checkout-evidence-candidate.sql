@@ -82,3 +82,12 @@ WHEN (SELECT COUNT(*) FROM payroll_staff_settlements f JOIN workforce_timekeepin
  OR NEW.delete_after IS NOT (SELECT strftime('%Y-%m-%dT%H:%M:%fZ',f.finalized_at,'+15 days') FROM payroll_staff_settlements f JOIN workforce_timekeeping_sessions s ON s.id=NEW.timekeeping_session_id AND f.staff_member_id=s.staff_member_id AND f.center_id=s.center_id AND s.work_date BETWEEN f.period_start_date AND f.period_end_date WHERE f.status='FINALIZED' LIMIT 1)
  OR EXISTS(SELECT 1 FROM payroll_staff_settlements f JOIN workforce_timekeeping_sessions s ON s.id=NEW.timekeeping_session_id AND f.staff_member_id=s.staff_member_id AND f.center_id=s.center_id AND s.work_date BETWEEN f.period_start_date AND f.period_end_date WHERE f.status='FINALIZED' AND (strftime('%Y-%m-%dT%H:%M:%fZ',f.finalized_at,'+15 days') IS NULL OR strftime('%Y-%m-%dT%H:%M:%fZ',f.finalized_at,'+15 days')<=NEW.bound_at))
 BEGIN SELECT RAISE(ABORT,'PHOTO_RETENTION_STALE'); END;
+
+CREATE TABLE workforce_photo_lifecycle_cursor (
+ phase TEXT PRIMARY KEY NOT NULL CHECK(phase IN ('CHECK_IN','CHECK_OUT')),
+ pending_after TEXT CHECK(pending_after IS NULL OR length(pending_after) BETWEEN 1 AND 512),
+ object_cursor TEXT CHECK(object_cursor IS NULL OR length(object_cursor) BETWEEN 1 AND 4096),
+ lease_token TEXT,
+ lease_until TEXT,
+ CHECK((lease_token IS NULL AND lease_until IS NULL) OR (lease_token IS NOT NULL AND lease_until IS NOT NULL))
+);

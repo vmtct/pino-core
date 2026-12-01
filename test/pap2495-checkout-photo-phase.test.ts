@@ -17,6 +17,7 @@ import {WorkforcePhotoSoftGateService} from "../src/modules/workforce/applicatio
 import {WorkforcePhotoRetentionService} from "../src/modules/workforce/application/timekeeping-photo-retention-service";
 import {WorkforcePhotoOrphanService} from "../src/modules/workforce/application/timekeeping-photo-orphan-service";
 import {runPhotoLifecyclePage} from "../src/modules/workforce/application/timekeeping-photo-lifecycle-page";
+import {PHOTO_LIFECYCLE_CRON,runLeasedPhotoLifecyclePage,runScheduledPhotoLifecycle} from "../src/modules/workforce/application/timekeeping-photo-lifecycle-scheduled";
 import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {executeWorkforceAsPrincipal} from "../src/transport/workforce/workforce-transport";
@@ -67,7 +68,7 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  const legacyEvents=(await db.prepare("SELECT * FROM workforce_checkin_photo_missing_events WHERE session_id=?").bind(sessionId).all()).results;
  const before=await readClock();
  const statements=candidate.split(/\n(?=CREATE (?:TABLE|INDEX|TRIGGER)\b)/).slice(1).map(v=>v.trim()).filter(Boolean);
- expect(statements).toHaveLength(17);
+ expect(statements).toHaveLength(18);
  await db.batch(statements.map(v=>db.prepare(v)));
  expect(await readClock()).toEqual(before);
  expect(await db.prepare("SELECT * FROM workforce_checkin_photo_evidence WHERE timekeeping_session_id=?").bind(sessionId).first()).toEqual(legacy);
@@ -279,5 +280,27 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect((await runPhotoLifecyclePage(ctx,db,bucket,"CHECK_IN",oldPhase.next,1,()=>now)).retention.deleted).toBe(0);
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_CHECKOUT_PHOTO_ORPHAN_DELETED'").bind(recoveryId).first()).toEqual({n:1});
  expect(await readClock()).toEqual(closed);
+ // Durable phase-separated scheduler cursor and lease recovery, local only.
+ const unknownA="timekeeping-checkout/unknown-a",unknownB="timekeeping-checkout/unknown-b";
+ await bucket.put(unknownA,bytes.buffer);await bucket.put(unknownB,bytes.buffer);
+ const scheduledEnv={APP_ENV:"staging",DB:db,STAFF_DOCUMENTS:bucket,STAFF_DOCUMENTS_BUCKET_IDENTITY:"pino-staff-documents-staging"};
+ await runScheduledPhotoLifecycle(PHOTO_LIFECYCLE_CRON,scheduledEnv);
+ expect(await db.prepare("SELECT count(*) n FROM workforce_photo_lifecycle_cursor").first()).toEqual({n:0});
+ await expect(runScheduledPhotoLifecycle(PHOTO_LIFECYCLE_CRON,{...scheduledEnv,WORKFORCE_PHOTO_LIFECYCLE_MODE:"ON",STAFF_DOCUMENTS_BUCKET_IDENTITY:"wrong"})).rejects.toThrow("binding mismatch");
+ await runScheduledPhotoLifecycle(PHOTO_LIFECYCLE_CRON,{...scheduledEnv,APP_ENV:"production",WORKFORCE_PHOTO_LIFECYCLE_MODE:"ON"});
+ await runScheduledPhotoLifecycle("0 0 * * *",{...scheduledEnv,WORKFORCE_PHOTO_LIFECYCLE_MODE:"ON"});
+ expect(await db.prepare("SELECT count(*) n FROM workforce_photo_lifecycle_cursor").first()).toEqual({n:0});
+ const first=await runLeasedPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",()=>now,1);
+ expect(first.status).toBe("processed");
+ const cursorRow=await db.prepare("SELECT object_cursor,lease_token,lease_until FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_OUT'").first();
+ expect(cursorRow).toMatchObject({object_cursor:expect.any(String),lease_token:null,lease_until:null});
+ expect(await db.prepare("SELECT count(*) n FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_IN'").first()).toEqual({n:0});
+ await db.prepare("UPDATE workforce_photo_lifecycle_cursor SET lease_token='synthetic-other',lease_until=? WHERE phase='CHECK_OUT'").bind(new Date(now.getTime()+60000).toISOString()).run();
+ expect(await runLeasedPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",()=>now,1)).toEqual({status:"busy"});
+ expect(await db.prepare("SELECT lease_token FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_OUT'").first()).toEqual({lease_token:"synthetic-other"});
+ now=new Date(now.getTime()+60000);
+ expect((await runLeasedPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",()=>now,1)).status).toBe("processed");
+ expect(await db.prepare("SELECT object_cursor,lease_token,lease_until FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_OUT'").first()).toEqual({object_cursor:null,lease_token:null,lease_until:null});
+ expect(await bucket.head(unknownA)).not.toBeNull();expect(await bucket.head(unknownB)).not.toBeNull();
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
