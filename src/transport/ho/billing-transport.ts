@@ -5,7 +5,8 @@ import type {FounderActorContext,RequestContext} from "../../app/request-context
 import {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
-import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
+import type {BillSummary} from "../../modules/billing/domain/billing";
+import {BillTableReadService,billTablePage,matchBillLinkedRecord} from "../../modules/billing/application/bill-table-read-service";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {isCanonicalId,parseCanonicalId} from "../../platform/ids/canonical-id";
@@ -56,7 +57,7 @@ export async function dispatchFounderBill(
       "(SELECT 1 FROM bill_items bi WHERE bi.bill_id=b.id) "+
       "ORDER BY b.created_at DESC,b.id DESC LIMIT 100").all<BillIdRow>()).results;
     const items=await Promise.all(rows.map(row=>service.billSummary(parseCanonicalId<"bill">(row.id))));
-    return {status:200,body:{data:items}};
+    return {status:200,body:{data:await withLinkedIdentity(env.DB,items)}};
   }
   if(!detail)notAllowed();
   const billId=parseCanonicalId<"bill">(detail[1]!);
@@ -71,7 +72,8 @@ export async function dispatchFounderBill(
         "FROM audit_events WHERE subject_type='bill' AND subject_id=? "+
         "ORDER BY occurred_at DESC,id DESC LIMIT 100").bind(billId).all<BillAuditRow>(),
     ]);
-    return {status:200,body:{data:{...summary,history:audits.results.map(x=>({
+    const [linked]=await withLinkedIdentity(env.DB,[summary]);
+    return {status:200,body:{data:{...linked,history:audits.results.map(x=>({
       occurredAt:x.occurred_at,actorType:x.actor_type,actorId:x.actor_id,
       action:x.action,outcome:x.outcome,payloadJson:x.payload_json,
     }))}}};
@@ -93,6 +95,21 @@ export async function dispatchFounderBill(
     })}};
   }
   notAllowed();
+}
+/** Existing HO global Founder read already authorized the exact summary set.
+ * No additional PII-only permission and no expansion to unrelated identities. */
+async function withLinkedIdentity(db:D1Database,items:readonly BillSummary[]){
+  const candidates=items.filter(item=>!item.specialtyItems.length&&!item.walkinItems.length);
+  const receipts=await new BillTableReadService(db).linkedIssuedRecords(candidates.map(item=>item.bill.id));
+  const byId=new Map(receipts.map(r=>[r.billId,r]));
+  return items.map(summary=>{
+    const receipt=byId.get(summary.bill.id);
+    if(!receipt)return summary;
+    const linkedIdentity=matchBillLinkedRecord(receipt,{centerId:receipt.centerId,draftId:receipt.draftId,
+      billId:summary.bill.id,payerParentUserId:summary.bill.payerParentUserId,draftVersion:receipt.draftVersion,
+      billVersion:summary.bill.version,studentProfileIds:summary.items.map(item=>item.studentProfileId)});
+    return linkedIdentity?{...summary,linkedIdentity}:summary;
+  });
 }
 function deny():never{
   throw new DomainError({code:ErrorCode.AccessPermissionDenied,
