@@ -1,6 +1,7 @@
 /** PAP-1574: local Guest authority, with an explicit canonical Founder selected-Center branch.
  * No live route or permission provisioning is implied. Staff remains CENTER-only.
  */
+import {permitsGuestHouseEnvironment,type GuestHouseRuntimeMode} from "../application/guest-house-visit-runtime-mode";
 import type {RequestContext} from "../../../app/request-context";
 import type {AccessPrincipal} from "../../access-control/domain/types";
 import {isCanonicalId} from "../../../platform/ids/canonical-id";
@@ -32,9 +33,9 @@ export const GUEST_VISIT_AUTHORITY_SQL=`EXISTS (
    )
 )`;
 export const guestVisitDenied=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,category:"forbidden",httpStatus:403,message:"Guest House Visit requires current scoped authority"});
-export function guestVisitScope(context:RequestContext,principal:AccessPrincipal,centerId:string){
+export function guestVisitScope(context:RequestContext,principal:AccessPrincipal,centerId:string,mode:GuestHouseRuntimeMode="DEVELOPMENT"){
  const actor=context.actor;
- if(context.environment!=="development"||actor?.actorType!=="user"||actor.support||
+ if(!permitsGuestHouseEnvironment(context.environment,mode)||actor?.actorType!=="user"||actor.support||
   principal.externalProvider==="support"||actor.actorId!==principal.userId||
   actor.subject!==principal.externalSubject||!principal.externalSubject||
   !isCanonicalId(principal.userId)||!isCanonicalId(context.requestId)||

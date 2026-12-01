@@ -1,6 +1,7 @@
 /** PAP-1574: unmounted Guest House admission preflight.
  * Not a grant, route or commit-time authorization. Unknown registry keys fail closed.
  */
+import {permitsGuestHouseEnvironment,type GuestHouseRuntimeMode} from "./guest-house-visit-runtime-mode";
 import type {RequestContext} from "../../../app/request-context";
 import {AccessService} from "../../access-control/application/access-service";
 import {StaffCenterAssignmentReader} from "../../access-control/application/staff-center-assignment";
@@ -20,9 +21,9 @@ type Dependencies={
 };
 const denied=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,category:"forbidden",httpStatus:403,message:"Guest House Visit requires current scoped authority"});
 export class GuestHouseVisitAdmissionCandidate{
- constructor(private readonly deps:Dependencies,private readonly clock:()=>Date=()=>new Date()){}
+ constructor(private readonly deps:Dependencies,private readonly clock:()=>Date=()=>new Date(),private readonly mode:GuestHouseRuntimeMode="DEVELOPMENT"){}
  async authorize(context:RequestContext,principal:AccessPrincipal,center:string,operation:GuestVisitOperation):Promise<void>{
-  if(context.environment!=="development"||context.actor?.actorType!=="user"||context.actor.support||
+  if(!permitsGuestHouseEnvironment(context.environment,this.mode)||context.actor?.actorType!=="user"||context.actor.support||
    principal.externalProvider==="support"||context.actor.actorId!==principal.userId||
    context.actor.subject!==principal.externalSubject||!principal.externalSubject||
    !isCanonicalId(principal.userId)||!isCanonicalId(context.requestId)||
@@ -45,12 +46,12 @@ export class GuestHouseVisitAdmissionCandidate{
   await this.deps.access.authorize(principal,GUEST_HOUSE_VISIT_PERMISSIONS[operation],resource,at);
  }
 }
-export function createGuestHouseVisitAdmissionCandidate(db:D1Database):GuestHouseVisitAdmissionCandidate{
+export function createGuestHouseVisitAdmissionCandidate(db:D1Database,mode:GuestHouseRuntimeMode="DEVELOPMENT"):GuestHouseVisitAdmissionCandidate{
  const centers=new D1CenterRepository(db),staff=new WorkforceStaffMemberAccessProofProvider(db);
  return new GuestHouseVisitAdmissionCandidate({
   access:new AccessService(db),
   activeCenter:async id=>(await centers.findById(id))?.status==="active",
   staffProof:id=>staff.getProof(id),
   assignments:new StaffCenterAssignmentReader(db),
- });
+ },()=>new Date(),mode);
 }

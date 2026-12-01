@@ -1,4 +1,5 @@
 /** PAP-1574: unmounted development-only Guest storage. Enclosing House service must enforce canonical feature authorization; persistence separately requires current exact selected-Center authority. */
+import type {GuestHouseRuntimeMode} from "../application/guest-house-visit-runtime-mode";
 import type {RequestContext} from "../../../app/request-context";
 import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import type {AccessPrincipal} from "../../access-control/domain/types";
@@ -24,9 +25,9 @@ async function sha(v:string):Promise<string>{
  return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
 }
 export class GuestHouseVisitStoreCandidate{
- constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
+ constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date(),private readonly mode:GuestHouseRuntimeMode="DEVELOPMENT"){}
  async transition(context:RequestContext,principal:AccessPrincipal,input:GuestVisitCommand):Promise<GuestVisitReceipt>{
-  const scope=guestVisitScope(context,principal,input.centerId),actor=scope.actorId;
+  const scope=guestVisitScope(context,principal,input.centerId,this.mode),actor=scope.actorId;
   if(!uuid(input.centerId)||!uuid(input.personId)||!uuid(input.guestId)||typeof input.idempotencyKey!=="string"||!/^[A-Za-z0-9._:-]{1,128}$/.test(input.idempotencyKey))invalid("Invalid Guest Visit command scope");
   if(input.action!=="CHECK_IN"&&input.action!=="CHECK_OUT")invalid("Unknown Guest Visit action");
   const departureReason=input.action==="CHECK_OUT"?reason(input.reason):null;

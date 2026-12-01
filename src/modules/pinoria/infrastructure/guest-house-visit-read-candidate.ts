@@ -1,4 +1,5 @@
 /** PAP-1574: unmounted, minimal Guest House read projection; local rehearsal only. */
+import type {GuestHouseRuntimeMode} from "../application/guest-house-visit-runtime-mode";
 import type {RequestContext} from "../../../app/request-context";
 import type {AccessPrincipal} from "../../access-control/domain/types";
 import {GUEST_VISIT_AUTHORITY_SQL,guestVisitDenied,guestVisitScope} from "./guest-house-visit-authority";
@@ -39,7 +40,7 @@ function project(r:Row):GuestHouseReadRow{
   visitState:openVisit?"OPEN":"ABSENT",openVisit,allowedAction:r.can_manage===1?(openVisit?"CHECK_OUT":"CHECK_IN"):null,welcome:"UNAVAILABLE"};
 }
 export class GuestHouseVisitReadCandidate{
- constructor(private readonly db:D1Database){}
+ constructor(private readonly db:D1Database,private readonly mode:GuestHouseRuntimeMode="DEVELOPMENT"){}
  async search(context:RequestContext,principal:AccessPrincipal,centerId:string,query:string,limit=30){
   if(typeof query!=="string"||!query.trim()||query.trim().length>120||!Number.isSafeInteger(limit)||limit<1||limit>50)invalid("Invalid Guest search");
   return this.read(context,principal,centerId,{query:query.trim(),limit});
@@ -48,7 +49,7 @@ export class GuestHouseVisitReadCandidate{
   return this.read(context,principal,centerId,null);
  }
  private async read(context:RequestContext,principal:AccessPrincipal,centerId:string,search:{query:string;limit:number}|null){
-  const scope=guestVisitScope(context,principal,centerId);
+  const scope=guestVisitScope(context,principal,centerId,this.mode);
   const view=[scope.bindings[0],scope.bindings[1],scope.bindings[2],VIEW_KEY] as const;
   const requireView=async()=>{
    const proof=await this.db.prepare("SELECT CASE WHEN "+VIEW_AUTHORITY+" THEN 1 ELSE 0 END allowed").bind(...view).first<{allowed:number}>();

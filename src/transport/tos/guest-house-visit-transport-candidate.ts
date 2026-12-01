@@ -1,6 +1,7 @@
 /** PAP-1574 / PAP-1568: exact unmounted local Guest transport contract.
  * Existing TOS transport supplies authenticated context; request body never supplies authority or time.
  */
+import {permitsGuestHouseEnvironment,type GuestHouseRuntimeMode} from "../../modules/pinoria/application/guest-house-visit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import type {GuestHouseVisitServiceCandidate} from "../../modules/pinoria/application/guest-house-visit-service-candidate";
@@ -40,11 +41,11 @@ function key(value:unknown):string{
  if(typeof value!=="string"||!/^[A-Za-z0-9._:-]{1,128}$/.test(value))invalid("Guest Idempotency-Key required");
  return value;
 }
-export async function dispatchGuestHouseVisitCandidate(service:Service,context:RequestContext,principal:AccessPrincipal,request:DayOfLearningRequest):Promise<DayOfLearningResult|null>{
+export async function dispatchGuestHouseVisitCandidate(service:Service,context:RequestContext,principal:AccessPrincipal,request:DayOfLearningRequest,mode:GuestHouseRuntimeMode="DEVELOPMENT"):Promise<DayOfLearningResult|null>{
  const path=request.path.replace(/^\/+|\/+$/g,"");
  if(path!==GUEST_HOUSE_VISIT_ROUTE_PREFIX&&!path.startsWith(GUEST_HOUSE_VISIT_ROUTE_PREFIX+"/"))return null;
  const actor=context.actor;
- if(context.environment!=="development"||actor?.actorType!=="user"||actor.support||principal.externalProvider==="support"||
+ if(!permitsGuestHouseEnvironment(context.environment,mode)||actor?.actorType!=="user"||actor.support||principal.externalProvider==="support"||
    actor.actorId!==principal.userId||actor.subject!==principal.externalSubject||!principal.externalSubject)throw guestVisitDenied();
  const method=request.method.toUpperCase(),action=path.slice(GUEST_HOUSE_VISIT_ROUTE_PREFIX.length+1);
  if(!((method==="GET"&&(action==="search"||action==="recent"))||(method==="POST"&&(action==="check-in"||action==="check-out"))))invalid("Unknown Guest Visit action");

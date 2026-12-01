@@ -214,4 +214,29 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  expect(await count("pinoria_guest_house_visit_receipts")).toBe(6);
  expect(await count("audit_events")).toBe((originalAudit??0)+6);
  expect(await db.prepare("SELECT * FROM student_visits WHERE id=?").bind(studentVisit).first()).toEqual(studentBefore);
+ // Synthetic provider configuration only; no live flag or Staging binding.
+ const enabled={...routeEnv,APP_ENV:"staging" as const,GUEST_HOUSE_VISIT_MODE:"GUEST_V1"} as Env;
+ const stageCall=(method:string,action:string,body:Record<string,unknown>,key?:string)=>executeTosLearningAsPrincipal(enabled,request(method,action,body,key),principal);
+ for(const mode of ["HOLD","GUEST_V1 ",""]){
+  const denied=await executeTosLearningAsPrincipal({...enabled,GUEST_HOUSE_VISIT_MODE:mode} as Env,request("POST","check-in",transportEntry,"disabled-mode"),principal);
+  expect(denied.status).toBe(403);
+ }
+ const production=await executeTosLearningAsPrincipal({...enabled,APP_ENV:"production"},request("POST","check-in",transportEntry,"disabled-prod"),principal);
+ expect(production.status).toBe(403);
+ expect((await stageCall("GET","search",{centerId:other,query:"Synthetic Guest"})).status).toBe(403);
+ expect((await stageCall("POST","check-in",{...transportEntry,mode:"GUEST_V1"},"forged-mode")).status).toBe(400);
+ const stageEntry=await stageCall("POST","check-in",transportEntry,"stage-entry");
+ expect(stageEntry.status).toBe(201);
+ const staged=(stageEntry.body as {data:GuestVisitReceipt}).data;
+ expect(staged).toMatchObject({...scoped,action:"CHECK_IN",version:1,replayed:false});
+ const stageExit={...scoped,expectedVisitId:staged.visitId,expectedVersion:1,verifiedAdultExit:true,reason:"Verified adult departure"};
+ const stageDeparture=await stageCall("POST","check-out",stageExit,"stage-exit");
+ expect(stageDeparture.status).toBe(200);
+ const confirmedStageExit=(stageDeparture.body as {data:GuestVisitReceipt}).data;
+ expect(confirmedStageExit).toMatchObject({...scoped,visitId:staged.visitId,action:"CHECK_OUT",version:2,replayed:false});
+ expect((await stageCall("POST","check-out",stageExit,"stage-exit")).body).toEqual({data:{...confirmedStageExit,replayed:true}});
+ expect(await count("pinoria_guest_house_visit_receipts")).toBe(8);
+ expect(await count("audit_events")).toBe((originalAudit??0)+8);
+ expect(await db.prepare("SELECT environment FROM audit_events WHERE id=?").bind(confirmedStageExit.auditEventId).first()).toEqual({environment:"staging"});
+ expect(await db.prepare("SELECT * FROM student_visits WHERE id=?").bind(studentVisit).first()).toEqual(studentBefore);
 },120_000);

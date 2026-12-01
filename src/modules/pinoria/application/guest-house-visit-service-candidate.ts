@@ -1,6 +1,7 @@
 /** PAP-1574: local-only composition of the canonical admission and Guest Visit stores.
  * No transport or registry admission is implied. Persistence rechecks current grants.
  */
+import type {GuestHouseRuntimeMode} from "./guest-house-visit-runtime-mode";
 import type {RequestContext} from "../../../app/request-context";
 import type {AccessPrincipal} from "../../access-control/domain/types";
 import {createGuestHouseVisitAdmissionCandidate,type GuestHouseVisitAdmissionCandidate} from "./guest-house-visit-admission-candidate";
@@ -25,6 +26,6 @@ export class GuestHouseVisitServiceCandidate{
   return this.writes.transition(context,principal,input);
  }
 }
-export function createGuestHouseVisitServiceCandidate(db:D1Database){
- return new GuestHouseVisitServiceCandidate(createGuestHouseVisitAdmissionCandidate(db),new GuestHouseVisitReadCandidate(db),new GuestHouseVisitStoreCandidate(db));
+export function createGuestHouseVisitServiceCandidate(db:D1Database,mode:GuestHouseRuntimeMode="DEVELOPMENT"){
+ return new GuestHouseVisitServiceCandidate(createGuestHouseVisitAdmissionCandidate(db,mode),new GuestHouseVisitReadCandidate(db,mode),new GuestHouseVisitStoreCandidate(db,()=>new Date(),mode));
 }
