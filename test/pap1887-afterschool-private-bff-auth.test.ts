@@ -63,7 +63,7 @@ async function call(
   f: { clock: () => Date },
   r: Request,
   key = KEY,
-  envOverride = authorizedEnv(),
+  envOverride: Parameters<typeof executeAfterschoolPrivateAuthRequest>[0] = authorizedEnv(),
 ) {
   return executeAfterschoolPrivateAuthRequest(envOverride, r, key, f.clock);
 }
@@ -177,6 +177,9 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
         centers: [{ id: centerId, displayName: "Guardian QA Center" }],
       },
     ]);
+    const ownProfile = await call(f, request("/private/afterschool/own-profile", "GET", undefined, session.token), KEY,
+      { ...authorizedEnv(), AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "true" });
+    expect(await data(ownProfile)).toEqual({ displayName: "PAP1887 S2 QA", code: null });
     const pinoriaPath = "/private/afterschool/pinoria/" + student.id;
     const pinoriaEnv = { ...authorizedEnv(), AFTERSCHOOL_PINORIA_READ_ENABLED: "true" as const };
     const pinoriaRead = (path: string, method = "GET", bearer = session.token) =>
@@ -276,6 +279,46 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     }]);
   });
 
+  it("PAP-2459 reads only the own Person through a default-off private operation", async () => {
+    const f = await fixture();
+    const path = "/private/afterschool/own-profile";
+    const profileEnv = { ...authorizedEnv(), AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "true" };
+    const read = (token?: string, target = path, method = "GET", key = KEY, config: Parameters<typeof executeAfterschoolPrivateAuthRequest>[0] = profileEnv) =>
+      call(f, request(target, method, undefined, token), key, config);
+    const denied = await read();
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get("cache-control")).toBe("no-store");
+    const temporary = await data<{ token: string }>(await call(f, request(
+      "/private/afterschool/pin/login", "POST",
+      { identifierType: "PHONE", identifierValue: f.phone, pin: f.issued.temporaryPin },
+    )));
+    expect((await read(temporary.token)).status).toBe(401);
+    const session = await data<{ token: string }>(await call(f, request(
+      "/private/afterschool/pin/change", "POST", { newPin: "486293" }, temporary.token,
+    )));
+    const response = await read(session.token);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await data(response)).toEqual({ displayName: "PAP1887 S2 QA", code: null });
+    expect((await call(f, request(path, "GET", undefined, session.token))).status).toBe(404);
+    expect((await read(session.token, path, "GET", KEY, { ...profileEnv, AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "TRUE" })).status).toBe(404);
+    expect((await read(session.token, path, "GET", "")).status).toBe(401);
+    expect((await read(session.token, path, "GET", KEY, { ...profileEnv, APP_ENV: "production" })).status).toBe(503);
+    for (const target of [path + "?", path + "?personId=" + createCanonicalId(), path + "/" + createCanonicalId(), "/v1/member/own-profile"]) {
+      expect((await read(session.token, target)).status).toBe(404);
+    }
+    expect((await read(session.token, path, "POST")).status).toBe(404);
+    for (const target of [path, "/v1/member/own-profile"]) {
+      await expect(route(request(target, "GET", undefined, session.token), profileEnv, createRequestContext("development"))).rejects.toMatchObject({ httpStatus: 404 });
+    }
+    f.setNow("2026-09-24T00:00:00.000Z");
+    expect((await read(session.token)).status).toBe(401);
+    f.setNow(AT);
+    const logout = request("/private/afterschool/session/logout", "POST", undefined, session.token);
+    logout.headers.set("Idempotency-Key", createCanonicalId());
+    expect(await data(await call(f, logout))).toEqual({ revoked: true });
+    expect((await read(session.token)).status).toBe(401);
+  });
+
   it("rejects legacy 90d bearer from the private session boundary", async () => {
     const f = await fixture();
     const temp = await f.legacy.login(staffContext(), {
@@ -286,6 +329,8 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     const legacy = await f.legacy.changePin(staffContext(), temp.token, "957318", AT);
     expect(legacy.expiresAt).toBe("2026-11-23T00:00:00.000Z");
     expect((await call(f, request("/private/afterschool/session", "GET", undefined, legacy.token))).status).toBe(401);
+    expect((await call(f, request("/private/afterschool/own-profile", "GET", undefined, legacy.token), KEY,
+      { ...authorizedEnv(), AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "true" })).status).toBe(401);
   });
 
   it("default Core public fetch never routes to this private BFF entrypoint", async () => {
