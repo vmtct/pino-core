@@ -6,9 +6,10 @@ import {expect,it} from "vitest";
 import candidateSql from "../ops/pap1574-guest-house-visit.rehearsal.sql?raw";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
-import {GuestHouseVisitStoreCandidate,type GuestVisitCommand} from "../src/modules/pinoria/infrastructure/guest-house-visit-store-candidate";
+import {GuestHouseVisitStoreCandidate,type GuestVisitCommand,type GuestVisitReceipt} from "../src/modules/pinoria/infrastructure/guest-house-visit-store-candidate";
 import {GuestHouseVisitReadCandidate} from "../src/modules/pinoria/infrastructure/guest-house-visit-read-candidate";
 import {createGuestHouseVisitAdmissionCandidate} from "../src/modules/pinoria/application/guest-house-visit-admission-candidate";
+import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and Student preservation",async()=>{
  const e=env as typeof env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
  const db=e.MIGRATION_REHEARSAL_DB;
@@ -181,4 +182,36 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  expect(await count("audit_events")).toBe((originalAudit??0)+4);
  expect(await db.prepare("SELECT * FROM student_visits WHERE id=?").bind(studentVisit).first()).toEqual(studentBefore);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+ // Real authenticated TOS dispatcher with the same isolated migrated binding.
+ const routeEnv={...env,DB:db,APP_ENV:"development" as const} as Env;
+ const base="pinoria/house/guests/";
+ const request=(method:string,action:string,body:Record<string,unknown>,idempotencyKey?:string)=>({
+  method,path:base+action,body,...(idempotencyKey?{idempotencyKey}:{})
+ });
+ const call=(method:string,action:string,body:Record<string,unknown>,key?:string)=>executeTosLearningAsPrincipal(routeEnv,request(method,action,body,key),principal);
+ const scoped={centerId:center,personId:person,guestId:guest};
+ const transportEntry={...scoped,expectedGuestVersion:1,expectedPersonVersion:1};
+ const searched=await call("GET","search",{centerId:center,query:"Synthetic Guest"});
+ expect(searched.status).toBe(200);expect(searched.body).toEqual({data:[expectedRead]});
+ expect((await call("GET","search",{centerId:other,query:"Synthetic Guest"})).status).toBe(403);
+ expect((await call("POST","check-in",{...transportEntry,actorId:founder},"injected")).status).toBe(400);
+ for(const environment of ["staging","production"] as const){
+  const closed=await executeTosLearningAsPrincipal({...routeEnv,APP_ENV:environment},request("POST","check-in",transportEntry,"not-admitted"),principal);
+  expect(closed.status).toBe(403);
+ }
+ const inResult=await call("POST","check-in",transportEntry,"transport-entry");
+ expect(inResult.status).toBe(201);
+ const arrived=(inResult.body as {data:GuestVisitReceipt}).data;
+ expect(arrived).toMatchObject({...scoped,action:"CHECK_IN",version:1,replayed:false});
+ const replay=await call("POST","check-in",transportEntry,"transport-entry");
+ expect(replay.status).toBe(201);expect(replay.body).toEqual({data:{...arrived,replayed:true}});
+ expect((await call("POST","check-in",transportEntry,"second-entry")).status).toBe(409);
+ const transportExit={...scoped,expectedVisitId:arrived.visitId,expectedVersion:1,verifiedAdultExit:true,reason:"Verified adult departure"};
+ expect((await call("POST","check-out",{...transportExit,verifiedAdultExit:false},"unverified")).status).toBe(400);
+ const outResult=await call("POST","check-out",transportExit,"transport-exit");
+ expect(outResult.status).toBe(200);
+ expect(outResult.body).toMatchObject({data:{...scoped,visitId:arrived.visitId,action:"CHECK_OUT",version:2,replayed:false}});
+ expect(await count("pinoria_guest_house_visit_receipts")).toBe(6);
+ expect(await count("audit_events")).toBe((originalAudit??0)+6);
+ expect(await db.prepare("SELECT * FROM student_visits WHERE id=?").bind(studentVisit).first()).toEqual(studentBefore);
 },120_000);
