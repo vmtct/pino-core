@@ -3,10 +3,11 @@ import type {RequestContext} from "../../../app/request-context";
 import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {parseCanonicalId} from "../../../platform/ids/canonical-id";
 
+export type PhotoRetentionCursor={dueAt:string;id:string};
 interface DuePhoto {id:string;object_key:string;status:"BOUND"|"DELETE_PENDING";settlement_id:string;finalized_at:string;due_at:string}
 const dueSql=
 `-- PAP-872: read-only retention eligibility, no deletion authority by itself.
--- Bind one canonical current UTC instant, and a bounded row limit.
+-- Bind one canonical current UTC instant, a phase-local keyset cursor and a bounded row limit.
 WITH candidates AS (
  SELECT p.id,p.object_key,p.status,p.delete_after,p.bound_at,
         s.staff_member_id,s.center_id,s.work_date,
@@ -32,6 +33,7 @@ FROM deadlines
 WHERE due_at IS NOT NULL AND due_at>=bound_at
   AND (delete_after IS NULL OR delete_after=due_at)
   AND due_at<=?
+  AND (? IS NULL OR due_at>? OR (due_at=? AND id>?))
 ORDER BY due_at,id LIMIT ?;
 `;
 export class WorkforcePhotoRetentionService {
@@ -40,12 +42,21 @@ export class WorkforcePhotoRetentionService {
  }
  /** Internal-only bounded executor. No public transport, no scheduler registration. */
  async purgeDue(context:RequestContext,limit=25):Promise<{deleted:number;retry:number}> {
+  const {deleted,retry}=await this.purgeDuePage(context,limit);
+  return {deleted,retry};
+ }
+ /** Scan all due receipts before retrying an earlier permanently failing receipt. */
+ async purgeDuePage(context:RequestContext,limit=25,after:PhotoRetentionCursor|null=null):Promise<{deleted:number;retry:number;next:PhotoRetentionCursor|null}>{
   if(!Number.isInteger(limit)||limit<1||limit>100)throw new Error("Invalid photo purge limit");
+  if(after!==null){
+   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(after.dueAt)||!Number.isFinite(Date.parse(after.dueAt))||new Date(after.dueAt).toISOString()!==after.dueAt)throw new Error("Invalid photo retention cursor");
+   parseCanonicalId(after.id);
+  }
   const checkout=this.phase==="CHECK_OUT";
   const prepare=(sql:string)=>this.db.prepare(checkout?sql.replaceAll("workforce_checkin_photo_evidence","workforce_checkout_photo_evidence"):sql);
   const prefix=checkout?"timekeeping-checkout/":"timekeeping-checkin/";
   const now=this.clock().toISOString();
-  const rows=(await prepare(dueSql).bind(now,limit).all<DuePhoto>()).results;
+  const rows=(await prepare(dueSql).bind(now,after?.dueAt??null,after?.dueAt??null,after?.dueAt??null,after?.id??null,limit).all<DuePhoto>()).results;
   let deleted=0,retry=0;
   for(const row of rows){
    try {
@@ -70,6 +81,7 @@ export class WorkforcePhotoRetentionService {
     deleted+=result[1]?.meta.changes??0;
    }catch{retry++}
   }
-  return {deleted,retry};
+  const last=rows.at(-1);
+  return {deleted,retry,next:rows.length===limit&&last?{dueAt:last.due_at,id:last.id}:null};
  }
 }

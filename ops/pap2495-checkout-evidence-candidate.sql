@@ -87,7 +87,10 @@ CREATE TABLE workforce_photo_lifecycle_cursor (
  phase TEXT PRIMARY KEY NOT NULL CHECK(phase IN ('CHECK_IN','CHECK_OUT')),
  pending_after TEXT CHECK(pending_after IS NULL OR length(pending_after) BETWEEN 1 AND 512),
  object_cursor TEXT CHECK(object_cursor IS NULL OR length(object_cursor) BETWEEN 1 AND 4096),
+ retention_due_after TEXT CHECK(retention_due_after IS NULL OR length(retention_due_after)=24),
+ retention_id_after TEXT CHECK(retention_id_after IS NULL OR (length(retention_id_after)=36 AND lower(retention_id_after)=retention_id_after AND substr(retention_id_after,15,1)='7')),
  lease_token TEXT,
  lease_until TEXT,
+ CHECK((retention_due_after IS NULL AND retention_id_after IS NULL) OR (retention_due_after IS NOT NULL AND retention_id_after IS NOT NULL)),
  CHECK((lease_token IS NULL AND lease_until IS NULL) OR (lease_token IS NOT NULL AND lease_until IS NOT NULL))
 );

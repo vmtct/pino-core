@@ -224,7 +224,11 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  await expect(outReader.media(ctx,manager,boScope)).rejects.toMatchObject({httpStatus:403});
  expect((await list.list(manager,query)).data).toMatchObject([{checkoutEvidence:{evidenceReceiptState:"RETENTION_EXPIRED"}}]);
  const failedPurge=new WorkforcePhotoRetentionService(db,{delete:()=>Promise.reject(new Error("synthetic delete failure"))} as unknown as R2Bucket,()=>now,"CHECK_OUT");
- expect(await failedPurge.purgeDue(ctx)).toEqual({deleted:0,retry:1});
+ const failedPage=await failedPurge.purgeDuePage(ctx,1);
+ expect(failedPage).toEqual({deleted:0,retry:1,next:{dueAt:now.toISOString(),id:bound.photoId}});
+ expect(await purge.purgeDuePage(ctx,1,failedPage.next)).toEqual({deleted:0,retry:0,next:null});
+ // Wrap after the end, so the failed row can be retried without starving the rest of the scan.
+ await expect(purge.purgeDuePage(ctx,1,{dueAt:"invalid",id:bound.photoId})).rejects.toThrow("cursor");
  expect(await db.prepare("SELECT status,delete_after FROM workforce_checkout_photo_evidence WHERE id=?").bind(bound.photoId).first()).toEqual({status:"DELETE_PENDING",delete_after:now.toISOString()});
  expect(await purge.purgeDue(ctx)).toEqual({deleted:1,retry:0});
  expect(await purge.purgeDue(ctx)).toEqual({deleted:0,retry:0});
@@ -305,5 +309,9 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect((await runLeasedPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",()=>now,1)).status).toBe("processed");
  expect(await db.prepare("SELECT object_cursor,lease_token,lease_until FROM workforce_photo_lifecycle_cursor WHERE phase='CHECK_OUT'").first()).toEqual({object_cursor:null,lease_token:null,lease_until:null});
  expect(await bucket.head(unknownA)).not.toBeNull();expect(await bucket.head(unknownB)).not.toBeNull();
+ const phases:string[]=[];
+ const failFirst={list:(options:R2ListOptions)=>{phases.push(options.prefix??"");if(options.prefix==="timekeeping-checkin/")return Promise.reject(Error("synthetic first phase list failure"));return bucket.list(options);},head:(key:string)=>bucket.head(key),delete:(key:string)=>bucket.delete(key)} as unknown as R2Bucket;
+ await expect(runScheduledPhotoLifecycle(PHOTO_LIFECYCLE_CRON,{...scheduledEnv,STAFF_DOCUMENTS:failFirst,WORKFORCE_PHOTO_LIFECYCLE_MODE:"ON"})).rejects.toThrow("Photo lifecycle phase failed");
+ expect(phases).toEqual(["timekeeping-checkin/","timekeeping-checkout/"]);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);

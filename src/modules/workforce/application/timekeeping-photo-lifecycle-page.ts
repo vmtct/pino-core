@@ -1,11 +1,12 @@
 import type {RequestContext} from "../../../app/request-context";
 import type {CameraEvidencePhase} from "./timekeeping-photo-softgate-service";
-import {WorkforcePhotoRetentionService} from "./timekeeping-photo-retention-service";
+import {WorkforcePhotoRetentionService,type PhotoRetentionCursor} from "./timekeeping-photo-retention-service";
 import {WorkforcePhotoOrphanService} from "./timekeeping-photo-orphan-service";
 
 export interface PhotoLifecycleCursor {
   pendingAfter: string | null;
   objectCursor: string | null;
+  retentionAfter?: PhotoRetentionCursor | null;
 }
 
 /** Internal bounded page; caller owns durable cursor and scheduler admission. */
@@ -27,7 +28,8 @@ export async function runPhotoLifecyclePage(
   const at = clock();
   if (!Number.isFinite(at.getTime())) throw new Error("Invalid lifecycle clock");
   const fixedClock = () => at;
-  const retention = await new WorkforcePhotoRetentionService(db,bucket,fixedClock,phase).purgeDue(context,limit);
+  const retentionPage = await new WorkforcePhotoRetentionService(db,bucket,fixedClock,phase).purgeDuePage(context,limit,cursor.retentionAfter??null);
+  const retention = {deleted:retentionPage.deleted,retry:retentionPage.retry};
   const orphan = new WorkforcePhotoOrphanService(db,bucket,fixedClock,phase);
   // Recover permanently fenced claims even when a previous delete succeeded
   // but the audit/tombstone did not. Never depend on the R2 listing for these.
@@ -49,6 +51,6 @@ export async function runPhotoLifecyclePage(
   }
   return {
     retention, orphan:{deleted,retry,skipped},
-    next:{pendingAfter:pending.length === limit ? pending.at(-1)!.object_key : null,objectCursor:page.truncated ? page.cursor : null},
+    next:{pendingAfter:pending.length === limit ? pending.at(-1)!.object_key : null,objectCursor:page.truncated ? page.cursor : null,retentionAfter:retentionPage.next},
   };
 }
