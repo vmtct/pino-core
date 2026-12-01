@@ -8,6 +8,7 @@ import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
 import {GuestHouseVisitStoreCandidate,type GuestVisitCommand} from "../src/modules/pinoria/infrastructure/guest-house-visit-store-candidate";
 import {GuestHouseVisitReadCandidate} from "../src/modules/pinoria/infrastructure/guest-house-visit-read-candidate";
+import {createGuestHouseVisitAdmissionCandidate} from "../src/modules/pinoria/application/guest-house-visit-admission-candidate";
 it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and Student preservation",async()=>{
  const e=env as typeof env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
  const db=e.MIGRATION_REHEARSAL_DB;
@@ -48,6 +49,14 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  const store=new GuestHouseVisitStoreCandidate(db,()=>new Date(now));
  const principal={userId:actor,staffMemberId:staff,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"} as const;
  const reader=new GuestHouseVisitReadCandidate(db);
+ const admission=createGuestHouseVisitAdmissionCandidate(db);
+ for(const op of ["READ","TRANSITION","REPLAY"] as const)await admission.authorize(ctx,principal,center,op);
+ await expect(admission.authorize(ctx,principal,other,"READ")).rejects.toThrow();
+ await revoke();
+ await admission.authorize(ctx,principal,center,"READ");
+ await expect(admission.authorize(ctx,principal,center,"TRANSITION")).rejects.toThrow();
+ await expect(admission.authorize(ctx,principal,center,"REPLAY")).rejects.toThrow();
+ await restore();
  const search=()=>reader.search(ctx,principal,center,"Synthetic Guest");
  const expectedRead={kind:"ADULT_GUEST",guestProfileId:guest,personId:person,centerId:center,displayName:"Synthetic Guest",guestVersion:1,personVersion:1,entryEligible:true,adultEligibility:"CURRENT_VERIFIED",visitState:"ABSENT",openVisit:null,allowedAction:"CHECK_IN",welcome:"UNAVAILABLE"};
  expect(await search()).toEqual([expectedRead]);
@@ -128,6 +137,9 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  const strangerPrincipal={...founderPrincipal,userId:stranger,externalSubject:"synthetic-stranger"};
  const strangerContext:RequestContext={...createRequestContext("development"),actor:{actorType:"user",actorId:stranger,subject:"synthetic-stranger"}};
  const founderSearch=()=>reader.search(founderContext,founderPrincipal,center,"Synthetic Guest");
+ for(const op of ["READ","TRANSITION","REPLAY"] as const)await admission.authorize(founderContext,founderPrincipal,center,op);
+ await expect(admission.authorize(strangerContext,strangerPrincipal,center,"READ")).rejects.toThrow();
+ await expect(admission.authorize({...founderContext,environment:"staging"},founderPrincipal,center,"READ")).rejects.toThrow();
  const founderEntry={...entry,idempotencyKey:"founder-entry"};
  const removeFounder=()=>db.prepare("UPDATE access_role_assignments SET status='removed' WHERE id=?").bind(founderAssignment).run();
  const restoreFounder=()=>db.prepare("UPDATE access_role_assignments SET status='active' WHERE id=?").bind(founderAssignment).run();
