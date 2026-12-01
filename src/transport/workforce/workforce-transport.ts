@@ -19,7 +19,7 @@ import { WorkforceShiftOperationsService } from "../../modules/workforce/applica
 import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/application/effective-work-window-service";
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
-import { WorkforcePhotoSoftGateService } from "../../modules/workforce/application/timekeeping-photo-softgate-service";
+import { WorkforcePhotoSoftGateService, type CameraEvidencePhase } from "../../modules/workforce/application/timekeeping-photo-softgate-service";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
@@ -213,22 +213,22 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "check-in-exceptions/status" && method === "GET") return { data: await checkInExceptions.getSelfState(principal, parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "check-in-exceptions" && method === "POST") return { data: await checkInExceptions.requestSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), reason: stringField(input.reason), replay: await trainingReplay(request, input) }) };
   if (path === "timekeeping/photo/upload" && method === "POST") {
-    requirePhotoFields(input,["sessionId","clientUploadKey","mimeType","bytes"]);
+    const phase=requirePhotoFields(input,["sessionId","clientUploadKey","mimeType","bytes"]);
     if(!(input.bytes instanceof ArrayBuffer))invalid("Photo body must be binary");
-    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).uploadSelf(context,principal,{
+    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access,undefined,phase).uploadSelf(context,principal,{
       sessionId:parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),clientUploadKey:stringField(input.clientUploadKey),
       mimeType:stringField(input.mimeType),bytes:input.bytes
     })};
   }
   if (path === "timekeeping/photo/missing" && method === "POST") {
-    requirePhotoFields(input,["sessionId","clientEventKey","reason"]);
-    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).recordMissingSelf(context,principal,{
+    const phase=requirePhotoFields(input,["sessionId","clientEventKey","reason"]);
+    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access,undefined,phase).recordMissingSelf(context,principal,{
       sessionId:parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)),clientEventKey:stringField(input.clientEventKey),reason:stringField(input.reason)
     })};
   }
   if (path === "timekeeping/photo/status" && method === "GET") {
-    requirePhotoFields(input,["sessionId"]);
-    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access).evidenceStateSelf(principal,parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)))};
+    const phase=requirePhotoFields(input,["sessionId"]);
+    return {data:await new WorkforcePhotoSoftGateService(env.DB,env.STAFF_DOCUMENTS,access,undefined,phase).evidenceStateSelf(principal,parseCanonicalId<"timekeeping_session">(stringField(input.sessionId)))};
   }
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal, input.centerId === undefined ? undefined : parseCanonicalId<"center">(stringField(input.centerId))) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
@@ -396,9 +396,12 @@ function availabilityItems(value: unknown): Array<{ workDate: string; shiftTempl
   if (!Array.isArray(value)) invalid("items must be an array");
   return value.map((item) => { const row = objectBody(item); return { workDate: stringField(row.workDate), shiftTemplateId: parseCanonicalId<"shift_template">(stringField(row.shiftTemplateId)) }; });
 }
-function requirePhotoFields(input:Record<string,unknown>,fields:readonly string[]):void {
-  const actual=Object.keys(input);
-  if(actual.length!==fields.length||actual.some(field=>!fields.includes(field)))invalid("Invalid camera evidence request fields");
+function requirePhotoFields(input:Record<string,unknown>,fields:readonly string[]):CameraEvidencePhase {
+  const actual=Object.keys(input),hasPhase=actual.includes("phase");
+  if(actual.length!==fields.length+(hasPhase?1:0)||fields.some(field=>!actual.includes(field))||actual.some(field=>field!=="phase"&&!fields.includes(field)))invalid("Invalid camera evidence request fields");
+  if(!hasPhase)return "CHECK_IN";
+  if(input.phase!=="CHECK_IN"&&input.phase!=="CHECK_OUT")invalid("Invalid camera evidence phase");
+  return input.phase;
 }
 function objectBody(value: unknown): Record<string, unknown> { if (value === undefined) return {}; if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object"); return value as Record<string, unknown>; }
 function stringField(value: unknown): string { if (typeof value !== "string" || !value.trim()) invalid("Required string is missing"); return value.trim(); }
