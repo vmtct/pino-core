@@ -64,3 +64,35 @@ const bad = [
 ];
 for (const [name,mutate] of bad) test(`rejects ${name}`,()=>{const f=fixture();mutate(f);assert.throws(()=>check(f));});
 test("invalid expected metadata is rejected",()=>{const f=fixture();assert.throws(()=>assertChecklistBridgeSupplier(f.core,{...coreExpected,sourceSha:"latest"}));});
+
+import {readFileSync} from "node:fs";
+import {assertChecklistStagingModeConfigTransition} from "./pap2484-checklist-cutover-preflight.mjs";
+const modeKey="CLASS_OPENING_CHECKLIST_MODE";
+const baseline=()=>JSON.parse(readFileSync(new URL("../wrangler.jsonc",import.meta.url),"utf8"));
+const setMode=(source,mode)=>{const c=structuredClone(source);c.env.staging.vars[modeKey]=mode;return c;};
+test("actual tracked config: precise Staging-only activation and explicit rollback",()=>{
+  const before=baseline(),copy=structuredClone(before),active=setMode(before,"CHECKLIST_V1");
+  assert.deepEqual(assertChecklistStagingModeConfigTransition(before,active,"BRIDGE","CHECKLIST_V1"),
+    {from:"BRIDGE",to:"CHECKLIST_V1",environment:"staging",authorization:"NOT_EVALUATED"});
+  for(const mode of ["BRIDGE","HOLD"]) assert.equal(assertChecklistStagingModeConfigTransition(active,setMode(active,mode),"CHECKLIST_V1",mode).to,mode);
+  assert.deepEqual(before,copy);
+});
+test("explicit BRIDGE predecessor supported",()=>{const b=setMode(baseline(),"BRIDGE");assert.equal(assertChecklistStagingModeConfigTransition(b,setMode(b,"CHECKLIST_V1"),"BRIDGE","CHECKLIST_V1").to,"CHECKLIST_V1");});
+test("omitted flag is not a rollback with keep_vars",()=>{const active=setMode(baseline(),"CHECKLIST_V1"),candidate=structuredClone(active);delete candidate.env.staging.vars[modeKey];assert.throws(()=>assertChecklistStagingModeConfigTransition(active,candidate,"CHECKLIST_V1","BRIDGE"));});
+const badConfigs=[
+  ["production activation",c=>c.env.production.vars[modeKey]="CHECKLIST_V1"],
+  ["development activation",c=>c.vars[modeKey]="CHECKLIST_V1"],
+  ["unexpected extra environment",c=>c.env.other={vars:{[modeKey]:"CHECKLIST_V1"}}],
+  ["wrong Staging DB",c=>c.env.staging.d1_databases.find(b=>b.binding==="DB").database_id="00000000-0000-0000-0000-000000000000"],
+  ["unrelated Staging var",c=>c.env.staging.vars.EXTRA="true"],
+  ["unrelated production var",c=>c.env.production.vars.EXTRA="true"],
+  ["changed keep_vars",c=>c.keep_vars=false],
+  ["invalid mode",c=>c.env.staging.vars[modeKey]="unknown"],
+  ["wrong worker name",c=>c.env.staging.name="pino-core"],
+  ["unrelated config deletion",c=>delete c.env.staging.r2_buckets]
+];
+for(const [name,mutate] of badConfigs) test(`source config rejects ${name}`,()=>{const b=baseline(),candidate=setMode(b,"CHECKLIST_V1");mutate(candidate);assert.throws(()=>assertChecklistStagingModeConfigTransition(b,candidate,"BRIDGE","CHECKLIST_V1"));});
+test("invalid prior mode or unsupported transition rejected",()=>{
+ const b=setMode(baseline(),"HOLD");assert.throws(()=>assertChecklistStagingModeConfigTransition(b,setMode(b,"CHECKLIST_V1"),"HOLD","CHECKLIST_V1"));
+ const c=setMode(baseline(),"invalid");assert.throws(()=>assertChecklistStagingModeConfigTransition(c,setMode(c,"CHECKLIST_V1"),"BRIDGE","CHECKLIST_V1"));
+});

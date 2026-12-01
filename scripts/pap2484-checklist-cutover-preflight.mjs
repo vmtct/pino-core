@@ -77,3 +77,37 @@ export function assertChecklistTeamCutoverMetadata(coreEvidence, coreExpected, t
   return Object.freeze({ coreVersionId: supplier, teamVersionId: teamExpected.versionId,
     state: "BRIDGE_METADATA_VERIFIED", authorization: "NOT_EVALUATED" });
 }
+
+// Pure check of a candidate source configuration, not an activation authority.
+// keep_vars means removing a tracked key is not a reliable remote rollback.
+const modeKey = "CLASS_OPENING_CHECKLIST_MODE";
+function readStagingMode(config) {
+  assert.ok(config && config.keep_vars === true && config.vars?.APP_ENV === "development" &&
+    config.env?.staging?.name === coreName && config.env.staging.vars?.APP_ENV === "staging" &&
+    config.env?.production?.name === "pino-core" && config.env.production.vars?.APP_ENV === "production",
+    "Wrong source environment boundary");
+  for (const [name, env] of [["development",config], ...Object.entries(config.env)]) {
+    if (name !== "staging") assert.ok(!Object.hasOwn(env.vars ?? {},modeKey), "Non-Staging Checklist mode");
+  }
+  const db = config.env.staging.d1_databases?.filter(b=>b.binding==="DB");
+  assert.ok(db?.length === 1 && db[0].database_name===coreName && db[0].database_id===stagingDb,
+    "Wrong source Staging DB");
+  const vars = config.env.staging.vars;
+  if (!Object.hasOwn(vars,modeKey)) return "BRIDGE";
+  const mode = vars[modeKey];
+  assert.ok(["BRIDGE","CHECKLIST_V1","HOLD"].includes(mode), "Invalid source Checklist mode");
+  return mode;
+}
+
+export function assertChecklistStagingModeConfigTransition(before, after, from, to) {
+  assert.equal(readStagingMode(before),from,"Unexpected source predecessor mode");
+  assert.equal(readStagingMode(after),to,"Unexpected candidate mode");
+  assert.ok((from==="BRIDGE" && to==="CHECKLIST_V1") ||
+    (from==="CHECKLIST_V1" && ["BRIDGE","HOLD"].includes(to)),
+    "Unsupported Checklist mode transition");
+  assert.equal(after.env.staging.vars[modeKey],to,"Explicit Staging mode required");
+  const expected = structuredClone(before);
+  expected.env.staging.vars[modeKey] = to;
+  assert.deepEqual(after,expected,"Unrelated source config mutation");
+  return Object.freeze({from,to,environment:"staging",authorization:"NOT_EVALUATED"});
+}
