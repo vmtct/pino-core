@@ -4,6 +4,7 @@ import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {BillDraftService} from "../src/modules/billing/application/bill-draft-service";
+import type {BillLinkedRecord} from "../src/modules/billing/application/bill-table-read-service";
 import {BillIssueService} from "../src/modules/billing/application/bill-issue-service";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
@@ -101,6 +102,33 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
    const draft=await newDraft("a",10000);
    await addLine(draft.id,subIds[0]!,1,"b");
    const ready=await addLine(draft.id,subIds[1]!,2,"c");
+   // Existing read authority only; no secondary PII grant or new identity route.
+   const readChecks:Array<{permission:string;centerId:string|undefined}>=[];
+   const readAccess={
+     authorizeSurfaceEntry:async()=>{},
+     authorize:(_p:AccessPrincipal,permission:string,scope:{centerId?:string})=>{
+       readChecks.push({permission,centerId:scope.centerId});return Promise.resolve();
+     },
+   } as unknown as AccessService;
+   const readPrincipal={userId:actor} as AccessPrincipal;
+   const draftRead=await dispatchBillingTransport({DB:db} as Env,context(),readAccess,readPrincipal,{
+     method:"GET",path:`billing/bill-drafts/${draft.id}`,resource:{centerId:center},
+   });
+   expect(draftRead?.status).toBe(200);
+   expect(draftRead?.body).toMatchObject({data:{id:draft.id,linkedIdentity:{draftId:draft.id,billId:null,
+     centerId:center,payerParentUserId:payer,draftVersion:ready.version,billVersion:null,
+     payerDisplay:{state:"AVAILABLE",label:"Bill Issue Parent"},
+     studentsTruncated:false}}});
+   const linkedDraft=(draftRead?.body.data as {linkedIdentity?:BillLinkedRecord}).linkedIdentity;
+   expect(linkedDraft?.students.map(s=>s.display.label).sort()).toEqual(["Issue Learner 0","Issue Learner 1"]);
+   expect(readChecks).toEqual([{permission:"billing.view",centerId:center}]);
+   const denied={authorizeSurfaceEntry:async()=>{},authorize:()=>Promise.reject(Error("DENIED_BILL_READ"))} as unknown as AccessService;
+   await expect(dispatchBillingTransport({DB:db} as Env,context(),denied,readPrincipal,{
+     method:"GET",path:`billing/bill-drafts/${draft.id}`,
+   })).rejects.toThrow("DENIED_BILL_READ");
+   await expect(dispatchBillingTransport({DB:db} as Env,context(),readAccess,readPrincipal,{
+     method:"GET",path:`billing/bill-drafts/${draft.id}`,resource:{centerId:createCanonicalId<"center">()},
+   })).rejects.toMatchObject({code:ErrorCode.InvalidInput});
    const first=await issuer.issue(context(),input(draft.id,ready.version,"d"));
    expect(first.draft).toMatchObject({status:"ISSUED",version:4,issuedBillId:first.bill.bill.id});
    expect(first.bill.paymentState).toBe("OPEN");
@@ -124,6 +152,15 @@ describe("PAP-1424 exact-price atomic Issue contract",()=>{
      method:"GET",path:`billing/bills/${first.bill.bill.id}`,
    });
    expect(readable?.status).toBe(200);
+   expect(readable?.body).toMatchObject({data:{linkedIdentity:{draftId:draft.id,billId:first.bill.bill.id,
+     centerId:center,payerParentUserId:payer,draftVersion:first.draft.version,billVersion:first.bill.bill.version,
+     payerDisplay:{state:"AVAILABLE",label:"Bill Issue Parent"},
+     distinctStudentCount:2,studentsTruncated:false}}});
+   await expect(dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
+     method:"GET",path:`billing/bills/${first.bill.bill.id}`,resource:{centerId:createCanonicalId<"center">()},
+   })).rejects.toMatchObject({code:ErrorCode.InvalidInput});
+   const linkedIssued=(readable?.body.data as {linkedIdentity?:BillLinkedRecord}).linkedIdentity;
+   expect(linkedIssued?.students.map(s=>s.display.label).sort()).toEqual(["Issue Learner 0","Issue Learner 1"]);
    expect(seen.some(row=>row.permission==="billing.view"&&row.centerId===center)).toBe(true);
    await expect(dispatchBillingTransport({DB:db} as Env,context(),access,principal,{
      method:"POST",path:`billing/bills/${first.bill.bill.id}/transactions`,
