@@ -52,7 +52,7 @@ jobs:
       - run: npm ci
       - run: npm run types
       - run: npm run migrate:local
-      - run: node --test scripts/staging-cd-guard.node-test.mjs scripts/verify-staging-term-week-rhythms.node-test.mjs scripts/core-staging-deployment-attestation.node-test.mjs scripts/pap2484-checklist-cd-guard.node-test.mjs scripts/pap2484-checklist-cutover-preflight.node-test.mjs
+      - run: node --test scripts/staging-cd-guard.node-test.mjs scripts/verify-staging-term-week-rhythms.node-test.mjs scripts/core-staging-deployment-attestation.node-test.mjs scripts/pap2484-checklist-cd-guard.node-test.mjs scripts/pap2484-checklist-cutover-preflight.node-test.mjs scripts/pap1574-guest-cd-guard.node-test.mjs
       - name: PAP-1349 governed comparator Center positive/negative tests
         run: node --import tsx --test ops/pap1349-comparator-center-staging.node-test.ts && node --test scripts/pap1349-comparator-workflow.node-test.mjs
       - name: Assert exact canonical verify partition
