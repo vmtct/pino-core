@@ -1,5 +1,4 @@
--- PAP-1574 / PAP-2474: unnumbered storage rehearsal. Never apply to live D1.
-PRAGMA foreign_keys=ON;
+-- PAP-1574 / PAP-2474: canonical Person-bound adult Guest House Visit and atomic transition receipts.
 CREATE TABLE pinoria_guest_house_visits (
  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
  person_id TEXT NOT NULL REFERENCES persons(id) ON DELETE RESTRICT,

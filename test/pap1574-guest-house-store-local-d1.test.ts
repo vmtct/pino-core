@@ -3,7 +3,6 @@
 import {applyD1Migrations,env} from "cloudflare:test";
 import type {D1Migration} from "@cloudflare/vitest-pool-workers";
 import {expect,it} from "vitest";
-import candidateSql from "../ops/pap1574-guest-house-visit.rehearsal.sql?raw";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
 import {GuestHouseVisitStoreCandidate,type GuestVisitCommand,type GuestVisitReceipt} from "../src/modules/pinoria/infrastructure/guest-house-visit-store-candidate";
@@ -13,7 +12,10 @@ import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport"
 it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and Student preservation",async()=>{
  const e=env as typeof env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
  const db=e.MIGRATION_REHEARSAL_DB;
- await applyD1Migrations(db,e.TEST_MIGRATIONS);
+ const index=e.TEST_MIGRATIONS.findIndex(m=>m.name==="0218_pinoria_guest_house_visit.sql");
+ expect(index).toBeGreaterThan(0);
+ expect(e.TEST_MIGRATIONS[index-1]?.name).toBe("0217_delivery_opening_checklist.sql");
+ await applyD1Migrations(db,e.TEST_MIGRATIONS.slice(0,index));
  const actor=createCanonicalId<"access_user">(),center=createCanonicalId(),other=createCanonicalId(),person=createCanonicalId(),guest=createCanonicalId(),student=createCanonicalId(),studentPerson=createCanonicalId(),studentVisit=createCanonicalId();
  const at="2026-11-30T08:00:00.000Z",out="2026-11-30T09:00:00.000Z";let now=at;
  const staff=createCanonicalId<"staff_member">(),role=createCanonicalId(),permission=createCanonicalId(),viewPermission=createCanonicalId(),assignment=createCanonicalId();
@@ -42,9 +44,7 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  const counts=async()=>Object.fromEntries(await Promise.all(tables.map(async t=>[t,(await db.prepare('SELECT count(*) n FROM "'+t.replaceAll('"','""')+'"').first<{n:number}>())?.n] as const)));
  const original=await counts();
  const studentBefore=await db.prepare("SELECT * FROM student_visits WHERE id=?").bind(studentVisit).first();
- const statements=candidateSql.split(/\r?\n/).filter(line=>!/^\s*(?:--|PRAGMA foreign_keys=ON;)/.test(line)).join("\n").trim().split(/;\s*(?=CREATE\s)/).map(s=>s.trim()).filter(Boolean);
- expect(statements).toHaveLength(13);
- await db.batch(statements.map(s=>db.prepare(s)));
+ await applyD1Migrations(db,[e.TEST_MIGRATIONS[index]!]);
  expect(await counts()).toEqual(original);
  const ctx:RequestContext={...createRequestContext("development"),actor:{actorType:"user",actorId:actor,subject:"synthetic"}};
  const store=new GuestHouseVisitStoreCandidate(db,()=>new Date(now));

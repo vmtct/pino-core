@@ -11,7 +11,6 @@ void test("PAP-1574 actual unmounted storage adapter on populated migrated SQLit
  sql.exec("PRAGMA foreign_keys=ON");
  const dir=new URL("../migrations/",import.meta.url);
  for(const f of readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)).sort())sql.exec(readFileSync(new URL(f,dir),"utf8"));
- sql.exec(readFileSync(new URL("./pap1574-guest-house-visit.rehearsal.sql",import.meta.url),"utf8"));
  const actor=createCanonicalId<"access_user">(),center=createCanonicalId(),person=createCanonicalId(),guest=createCanonicalId(),other=createCanonicalId();
  const at="2026-11-30T08:00:00.000Z",out="2026-11-30T09:00:00.000Z";let now=at;
  const staff=createCanonicalId<"staff_member">(),role=createCanonicalId(),permission=createCanonicalId(),assignment=createCanonicalId();

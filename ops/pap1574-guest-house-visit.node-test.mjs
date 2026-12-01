@@ -20,7 +20,7 @@ function run(fn){
  CREATE TABLE person_student_profile_links(student_profile_id TEXT PRIMARY KEY REFERENCES student_profiles(id),person_id TEXT UNIQUE REFERENCES persons(id));
  CREATE TABLE person_student_profile_explicit_links(student_profile_id TEXT PRIMARY KEY REFERENCES student_profiles(id),person_id TEXT UNIQUE REFERENCES persons(id));
  CREATE VIEW student_profile_identity_view AS SELECT s.id,s.status,l.person_id FROM student_profiles s JOIN person_student_profile_links l ON l.student_profile_id=s.id UNION ALL SELECT s.id,s.status,l.person_id FROM student_profiles s JOIN person_student_profile_explicit_links l ON l.student_profile_id=s.id;`);
- db.exec(readFileSync(new URL("./pap1574-guest-house-visit.rehearsal.sql",import.meta.url),"utf8"));
+ db.exec(readFileSync(new URL("../migrations/0218_pinoria_guest_house_visit.sql",import.meta.url),"utf8"));
  db.prepare("INSERT INTO persons(id,version) VALUES(?,1)").run(p);
  for(const center of [c,other])db.prepare("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')").run(center);
  db.prepare("INSERT INTO access_users VALUES(?)").run(actor);

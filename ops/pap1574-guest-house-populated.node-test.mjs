@@ -12,7 +12,7 @@ test("PAP-1574 populated current schema: additive Guest Visit and receipts prese
  try{
  db.exec("PRAGMA foreign_keys=ON");
  const dir=new URL("../migrations/",import.meta.url);
- const files=readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)).sort();
+ const files=readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)&&n<"0218_pinoria_guest_house_visit.sql").sort();
  for(const f of files){try{db.exec(readFileSync(new URL(f,dir),"utf8"))}catch(e){throw new Error("actual migration failed: "+f,{cause:e})}}
  assert.equal(files.at(-1),"0217_delivery_opening_checklist.sql");
  db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(actor,at,at);
@@ -30,7 +30,7 @@ test("PAP-1574 populated current schema: additive Guest Visit and receipts prese
  const studentBefore=db.prepare("SELECT * FROM student_visits WHERE id=?").get(studentVisit);
  const personBefore=db.prepare("SELECT * FROM persons WHERE id=?").get(person);
  const guestBefore=db.prepare("SELECT * FROM mytime_guest_profiles WHERE id=?").get(guest);
- db.exec(readFileSync(new URL("./pap1574-guest-house-visit.rehearsal.sql",import.meta.url),"utf8"));
+ db.exec(readFileSync(new URL("../migrations/0218_pinoria_guest_house_visit.sql",import.meta.url),"utf8"));
  assert.deepEqual(counts(),original);
  const enter=()=>db.prepare("INSERT INTO pinoria_guest_house_visits VALUES(?,?,?,?,?,?,?,?,NULL,NULL,NULL,1)").run(guestVisit,person,guest,center,1,1,at,actor);
  const audit=(action,aid,version,when,patch={})=>db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,'user',?,?,'pinoria_guest_house_visit',?,'succeeded','development',?,1)").run(aid,when,id(21+version),actor,action==="CHECK_IN"?"PINORIA_GUEST_HOUSE_CHECKED_IN":"PINORIA_GUEST_HOUSE_CHECKED_OUT",guestVisit,JSON.stringify({personId:person,guestId:guest,centerId:center,visitVersion:version,visitOccurredAt:when,...patch}));
