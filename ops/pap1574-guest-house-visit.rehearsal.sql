@@ -21,7 +21,7 @@ CREATE INDEX idx_guest_house_history ON pinoria_guest_house_visits(person_id,cen
 CREATE TRIGGER guest_house_admission_guard BEFORE INSERT ON pinoria_guest_house_visits
 WHEN NEW.version<>1 OR NOT EXISTS(
  SELECT 1 FROM mytime_guest_profiles g JOIN persons p ON p.id=g.person_id
- JOIN centers c ON c.id=g.center_id AND c.status='active'
+ JOIN centers c ON c.id=g.center_id AND c.status='active' AND c.time_zone='Asia/Ho_Chi_Minh'
  WHERE g.id=NEW.guest_id AND g.person_id=NEW.person_id AND g.center_id=NEW.center_id
  AND g.category='ADULT' AND g.guardian_parent_user_id IS NULL AND g.guardian_relationship IS NULL
  AND g.version=NEW.guest_version_at_entry AND p.version=NEW.person_version_at_entry

@@ -52,6 +52,10 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  const expectedRead={kind:"ADULT_GUEST",guestProfileId:guest,personId:person,centerId:center,displayName:"Synthetic Guest",guestVersion:1,personVersion:1,entryEligible:true,adultEligibility:"CURRENT_VERIFIED",visitState:"ABSENT",openVisit:null,allowedAction:"CHECK_IN",welcome:"UNAVAILABLE"};
  expect(await search()).toEqual([expectedRead]);
  expect(await reader.recent(ctx,principal,center)).toEqual([]);
+ await db.prepare("UPDATE centers SET time_zone='UTC' WHERE id=?").bind(center).run();
+ expect(await search()).toEqual([]);
+ await expect(store.transition(ctx,principal,{action:"CHECK_IN",centerId:center,personId:person,guestId:guest,idempotencyKey:"unsupported-zone",expectedGuestVersion:1,expectedPersonVersion:1})).rejects.toThrow();
+ await db.prepare("UPDATE centers SET time_zone='Asia/Ho_Chi_Minh' WHERE id=?").bind(center).run();
  expect(await reader.search(ctx,principal,center,"%")).toEqual([]);
  await expect(reader.search(ctx,principal,other,"Synthetic Guest")).rejects.toThrow();
  await revoke();expect(await search()).toEqual([{...expectedRead,allowedAction:null}]);await restore();
@@ -90,12 +94,16 @@ it("PAP-1574 actual migrated local D1: atomic Guest Visit, exact replay, CAS and
  await db.prepare("INSERT INTO student_profiles(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)").bind(linkedStudent,at,at).run();
  await db.prepare("INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,recorded_by_user_id,check_in_reason,created_at,updated_at,version) VALUES(?,?,?,?,?,'Synthetic conflicting Student',?,?,1)").bind(createCanonicalId(),linkedStudent,center,at,actor,at,at).run();
  await expect(db.prepare("INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)").bind(linkedStudent,person,at).run()).rejects.toThrow(/HOUSE_VISIT_ALREADY_OPEN/);
+ await db.prepare("UPDATE centers SET time_zone='UTC' WHERE id=?").bind(center).run();
+ expect(await search()).toEqual([{...openRead,entryEligible:false,adultEligibility:"ENTRY_VERIFIED"}]);
  now=out;
  const exit:GuestVisitCommand={action:"CHECK_OUT",centerId:center,personId:person,guestId:guest,idempotencyKey:"qa-exit",expectedVisitId:arrival.visitId,expectedVersion:1,reason:"Guest departed"};
  await expect(store.transition(ctx,principal,{...exit,expectedVisitId:createCanonicalId()})).rejects.toThrow();
  expect(await count("audit_events")).toBe((originalAudit??0)+1);
  const departure=await store.transition(ctx,principal,exit);
  expect(departure.version).toBe(2);expect(departure.visitId).toBe(arrival.visitId);
+ expect(await search()).toEqual([]);expect(await reader.recent(ctx,principal,center)).toEqual([]);
+ await db.prepare("UPDATE centers SET time_zone='Asia/Ho_Chi_Minh' WHERE id=?").bind(center).run();
  expect(await search()).toEqual([expectedRead]);expect(await reader.recent(ctx,principal,center)).toEqual([expectedRead]);
  expect(await store.transition(ctx,principal,exit)).toEqual({...departure,replayed:true});
  expect(await store.transition(ctx,principal,entry)).toEqual({...arrival,replayed:true});

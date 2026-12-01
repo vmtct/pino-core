@@ -11,7 +11,7 @@ function run(fn){
  try{
  db.exec(`PRAGMA foreign_keys=ON;
  CREATE TABLE persons(id TEXT PRIMARY KEY,version INTEGER NOT NULL,birth_year INTEGER,birth_month INTEGER,birth_day INTEGER,birth_precision TEXT NOT NULL DEFAULT 'UNKNOWN');
- CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);
+ CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT,time_zone TEXT NOT NULL);
  CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,payload_json TEXT CHECK(json_valid(payload_json)));
  CREATE TABLE mytime_guest_profiles(id TEXT PRIMARY KEY,person_id TEXT UNIQUE REFERENCES persons(id),center_id TEXT REFERENCES centers(id),category TEXT,guardian_parent_user_id TEXT,guardian_relationship TEXT,version INTEGER);
  CREATE TABLE student_profiles(id TEXT PRIMARY KEY,status TEXT);
@@ -22,7 +22,7 @@ function run(fn){
  CREATE VIEW student_profile_identity_view AS SELECT s.id,s.status,l.person_id FROM student_profiles s JOIN person_student_profile_links l ON l.student_profile_id=s.id UNION ALL SELECT s.id,s.status,l.person_id FROM student_profiles s JOIN person_student_profile_explicit_links l ON l.student_profile_id=s.id;`);
  db.exec(readFileSync(new URL("./pap1574-guest-house-visit.rehearsal.sql",import.meta.url),"utf8"));
  db.prepare("INSERT INTO persons(id,version) VALUES(?,1)").run(p);
- for(const center of [c,other])db.prepare("INSERT INTO centers VALUES(?,'active')").run(center);
+ for(const center of [c,other])db.prepare("INSERT INTO centers VALUES(?,'active','Asia/Ho_Chi_Minh')").run(center);
  db.prepare("INSERT INTO access_users VALUES(?)").run(actor);
  db.prepare("INSERT INTO mytime_guest_profiles VALUES(?,?,?,'ADULT',NULL,NULL,1)").run(g,p,c);
  db.prepare("INSERT INTO student_profiles VALUES(?,'ACTIVE')").run(student);
@@ -109,4 +109,11 @@ test("known eighteenth birthday uses local Center date rather than UTC date",()=
  x.db.exec("UPDATE persons SET birth_year=2008,birth_month=12,birth_day=1,birth_precision='FULL_DATE'");
  assert.throws(()=>x.enter(id(10),p,g,c,1,1,"2026-11-30T16:59:59.999Z"),/ADMISSION_CONFLICT/);
  x.enter(id(10),p,g,c,1,1,"2026-11-30T17:00:00.000Z");
+}));
+
+test("unsupported Center timezone denies new Guest entry but preserves checkout of existing fact",()=>run(x=>{
+ x.db.prepare("UPDATE centers SET time_zone='UTC' WHERE id=?").run(c);assert.throws(()=>x.enter(),/ADMISSION_CONFLICT/);
+ x.db.prepare("UPDATE centers SET time_zone='Asia/Ho_Chi_Minh' WHERE id=?").run(c);x.enter();
+ x.db.prepare("UPDATE centers SET time_zone='UTC' WHERE id=?").run(c);assert.equal(x.exit().changes,1);
+ assert.throws(()=>x.enter(id(11)),/ADMISSION_CONFLICT/);
 }));
