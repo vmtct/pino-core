@@ -1,3 +1,4 @@
+import {parentContactDisplay,type ParentContactDisplay} from "./parent-contact-display";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
@@ -8,6 +9,7 @@ export interface ParentDirectoryItem {
   /** Core owned CAS version, never a browser-inferred timestamp. */
   version: number;
   maskedContact: string | null;
+  contactDisplay?:ParentContactDisplay;
   linkedStudentCount: number;
   centers: string[];
   /** Canonical database timestamps; formatted in Vietnam time only by the BO renderer. */
@@ -49,6 +51,7 @@ export class ParentDirectoryReadService {
     offset?: number;
     centerIds?: readonly CanonicalId<"center">[] | null;
     now?: string;
+    contactDisplayCenterId?:CanonicalId<"center">;
   } = {}): Promise<ParentDirectoryPage> {
     const limit = input.limit ?? 100, offset = input.offset ?? 0;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
@@ -56,6 +59,7 @@ export class ParentDirectoryReadService {
       throw new Error("Invalid bounded Parent Directory page");
     }
     const centerIds = input.centerIds ?? null;
+    const displayCenter=centerIds?.length===1&&input.contactDisplayCenterId===centerIds[0]?input.contactDisplayCenterId:undefined;
     // PAP-1752 / Epic PAP-1384 SCH-PARENTS-GUARDIANS:
     // A globally entitled Founder may query any real Center, but an unknown
     // single selected Center must not receive a falsely attested scope receipt.
@@ -95,11 +99,12 @@ export class ParentDirectoryReadService {
     const currentCount = "(SELECT COUNT(DISTINCT gr.student_id) FROM guardian_relationships gr JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")";
     const contact = "(SELECT i.normalized_value FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
     const contactType = "(SELECT i.identifier_type FROM parent_contact_identifiers i WHERE i.parent_user_id=p.id AND i.retired_at IS NULL ORDER BY i.is_primary DESC,i.id LIMIT 1)";
+    const currentCenter=displayCenter?" AND EXISTS(SELECT 1 FROM centers active_center WHERE active_center.id=? AND active_center.status='active')":"";
     const pageRows = (await this.db.prepare(
       "SELECT p.id,p.display_name,p.version,p.created_at,p.updated_at," + currentCount + " linked_student_count," +
       contact + " primary_contact," + contactType + " contact_type FROM parent_user_identity_view p " +
-      "WHERE p.status='ACTIVE'" + parentScope + " ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ? OFFSET ?"
-    ).bind(now, now, ...centerBindings, ...scopeBindings, limit, offset).all<ParentListRow>()).results;
+      "WHERE p.status='ACTIVE'" + parentScope + currentCenter + " ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ? OFFSET ?"
+    ).bind(now, now, ...centerBindings, ...scopeBindings,...(displayCenter?[displayCenter]:[]), limit, offset).all<ParentListRow>()).results;
     const ids = pageRows.map(row => row.id);
     const centers = new Map<string, string[]>();
     if (ids.length) {
@@ -135,11 +140,14 @@ export class ParentDirectoryReadService {
     }
     return {
       total: Number(totalRow?.total ?? 0), limit, offset,
-      items: pageRows.map(row => ({
+      items: pageRows.map(row => {
+        const contactDisplay=displayCenter?parentContactDisplay(row.primary_contact,row.contact_type):undefined;
+        return {
         id: parseCanonicalId<"parent_user">(row.id),
         displayName: row.display_name,
         version: row.version,
         maskedContact: maskParentContact(row.primary_contact, row.contact_type),
+        ...(contactDisplay?{contactDisplay}:{}),
         linkedStudentCount: Number(row.linked_student_count),
         centers: centers.get(row.id) ?? [],
         createdAt: row.created_at,
@@ -149,11 +157,11 @@ export class ParentDirectoryReadService {
         updatedAt: row.updated_at,
         updatedBy: null,
         attention: null,
-      })),
+      };}),
     };
   }
 }
-/** Mask in Core before serialization. Raw identifiers must never enter the BO response. */
+/** Legacy masked projection; the explicitly scoped typed contact display is separate. */
 export function maskParentContact(value: string | null, kind: string | null): string | null {
   if (!value) return null;
   if (kind === "EMAIL") {
