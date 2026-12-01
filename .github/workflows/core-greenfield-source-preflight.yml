@@ -1,0 +1,42 @@
+name: Core Greenfield Source Preflight
+# PAP-1017: evidence producer only. No provider token or Production authority.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current Core main SHA to inspect
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  source-evidence:
+    if: github.repository == 'vmtct/pino-core' && github.actor == 'vmtct' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Collect exact current source evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          node scripts/production-authority/greenfield-source-preflight.mjs "$EXPECTED_SHA" "$PWD" > "$RUNNER_TEMP/greenfield-source-evidence.json"
+          cat "$RUNNER_TEMP/greenfield-source-evidence.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-source-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/greenfield-source-evidence.json
+          if-no-files-found: error
+          retention-days: 7
