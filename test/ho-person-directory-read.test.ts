@@ -20,11 +20,14 @@ describe("PAP-2175 HO Person read",()=>{
    db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,'user',?,'identity.person_created','person',?,'succeeded','development','{}',1)").bind(audit,at,req,actor,guestPerson),
    db.prepare("INSERT INTO mytime_guest_profiles(id,person_id,center_id,category,created_at,created_by_user_id,updated_at,updated_by_user_id,last_audit_event_id) VALUES(?,?,?,'ADULT',?,?,?,?,?)").bind(guest,guestPerson,center,at,actor,at,actor,audit),
   ]);
+  await db.prepare("UPDATE persons SET birth_year=1995,birth_month=5,birth_precision='YEAR_MONTH' WHERE id=?").bind(guestPerson).run();
   const before=await db.prepare("SELECT (SELECT count(*) FROM persons) people,(SELECT count(*) FROM pinoria_selfs) selfs,(SELECT count(*) FROM audit_events) audits").first();
   const svc=new HoPersonDirectoryReadService(db,()=>Promise.resolve(new Map([[actor,"QA Actor"]])));
   const found=await svc.page(personDirectoryQuery({q:"PAP2175 Student"}));expect(found.items).toHaveLength(1);expect(found.items[0]).toMatchObject({id:person,displayName:"PAP2175 Staff",roles:[{kind:"STUDENT",id:student},{kind:"STAFF",id:staff}],avatar:{id:null,status:"SELF_MISSING"}});
-  expect(await svc.detail(guestPerson)).toMatchObject({id:guestPerson,roles:[{kind:"GUEST",id:guest}],createdBy:"QA Actor",updatedBy:"QA Actor"});
-  expect(await svc.detail(orphan)).toMatchObject({roles:[],displayName:null});
+  expect(await svc.detail(guestPerson)).toMatchObject({id:guestPerson,demographics:{fullName:"PAP2175 Guest",mobile:"+84900000001",gender:"FEMALE",birthYear:1995,birthMonth:5,birthDay:null,birthPrecision:"YEAR_MONTH"},roles:[{kind:"GUEST",id:guest}],createdBy:"QA Actor",updatedBy:"QA Actor"});
+  expect(await svc.detail(orphan)).toMatchObject({roles:[],displayName:null,demographics:{fullName:null,mobile:null,gender:null,birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN"}});
+  expect(found.items[0]?.demographics).toEqual({fullName:"PAP2175 Student",mobile:null,gender:null,birthYear:null,birthMonth:null,birthDay:null,birthPrecision:"UNKNOWN"});
+  expect((await svc.page(personDirectoryQuery({q:"PAP2175 Guest"}))).items[0]?.demographics).toEqual((await svc.detail(guestPerson))?.demographics);
   expect(await svc.page(personDirectoryQuery({q:"PAP2175 Unlinked"}))).toMatchObject({items:[]});
   expect((await svc.unlinkedCounts())?.students).toBeGreaterThanOrEqual(1);
   const a=await svc.page(personDirectoryQuery({q:"PAP2175",limit:1}));expect(a.items).toHaveLength(1);expect(a.nextAfter).toBe(a.items[0]?.id);
