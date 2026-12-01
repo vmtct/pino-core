@@ -228,6 +228,52 @@ describe("Workforce Staff private data view", () => {
     await expect(dispatchStaffOnboardingTransport(env, createRequestContext("production"), reader, request)).rejects.toMatchObject({ httpStatus: 404 });
     await expect(dispatchStaffOnboardingTransport(env, createRequestContext("development"), { ...reader, externalProvider: "support" }, request)).rejects.toMatchObject({ httpStatus: 403 });
   });
+  it("PAP-2488 reads current canonical Staff profile only for an authorized active membership and selected Center", async () => {
+    const centerA = await center("current-profile");
+    const centerB = await center("current-profile-other");
+    const staffId = await staff("Synthetic directory label");
+    const personId = createCanonicalId<"person">();
+    const membershipId = createCanonicalId<"staff_center_membership">();
+    const at = new Date().toISOString();
+    await db.batch([
+      db.prepare("UPDATE workforce_staff_members SET email=?,legal_address=?,date_of_birth=?,gender=?,updated_at=? WHERE id=?")
+        .bind("staff@example.invalid", "Synthetic address", "1991-01-01", "Male", at, staffId),
+      db.prepare("INSERT INTO persons(id,full_name,mobile,gender,birth_year,birth_precision,created_at,updated_at,version) VALUES(?,?,?,'FEMALE',2000,'YEAR_ONLY',?,?,1)")
+        .bind(personId, "Synthetic canonical name", "+84900000000", at, at),
+      db.prepare("INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)")
+        .bind(staffId, personId, at),
+      db.prepare("INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) VALUES(?,?,?,'ACTIVE','HO_MANUAL_CREATE',?,?,?,?,?)")
+        .bind(membershipId, staffId, centerA, membershipId, at, founder.userId, at, founder.userId),
+    ]);
+    const reader = await actor("current-profile-reader", ["team.bo.access", "staff.record.view"], "CENTER", centerA);
+    await assignExistingActorRole(reader, "current-profile-reader", centerB);
+    const privateOnly = await actor("current-profile-private", ["team.bo.access", "staff.record.private.view"], "CENTER", centerA);
+    const path = "workforce/staff-records/" + staffId + "/current-profile";
+    const request = { method: "GET", path, resource: { centerId: centerA } };
+    const response = await executeBoAccessAsPrincipal(env, request, reader);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: {
+      staffMemberId: staffId, selectedCenterId: centerA, status: "active",
+      directoryLabel: "Synthetic directory label", email: "staff@example.invalid", currentAddress: "Synthetic address",
+      staffUpdatedAt: at, person: { personId, fullName: "Synthetic canonical name", mobile: "+84900000000",
+        gender: "FEMALE", birthPrecision: "YEAR_ONLY", birthYear: 2000, birthMonth: null, birthDay: null, version: 1 },
+    } });
+    expect(JSON.stringify(response.body)).not.toMatch(/governmentId|bankAccount|document|password|pinHash|1991-01-01/);
+    for (const invalid of [{ ...request, method: "POST" }, { method: "GET", path },
+      { ...request, body: {} }, { ...request, idempotencyKey: "invalid" },
+      { ...request, resource: { centerId: centerA, pathId: centerB } }])
+      expect((await executeBoAccessAsPrincipal(env, invalid, reader)).status).toBe(400);
+    expect((await executeBoAccessAsPrincipal(env, { ...request, resource: { centerId: centerB } }, reader)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env, request, privateOnly)).status).toBe(403);
+    await expect(dispatchStaffOnboardingTransport(env, createRequestContext("production"), reader, request)).rejects.toMatchObject({ httpStatus: 404 });
+    await expect(dispatchStaffOnboardingTransport(env, createRequestContext("development"), { ...reader, externalProvider: "support" }, request)).rejects.toMatchObject({ httpStatus: 403 });
+    const audit = await db.prepare("SELECT payload_json FROM audit_events WHERE action='WORKFORCE_STAFF_CURRENT_PROFILE_VIEWED' AND subject_id=?")
+      .bind(staffId).all<{ payload_json: string }>();
+    expect(audit.results).toHaveLength(1);
+    expect(JSON.parse(audit.results[0]!.payload_json)).toEqual({ centerId: centerA, personLinked: true, actorSubject: reader.externalSubject, actorEmail: reader.email,
+      categories: ["staff_record", "canonical_person_demographics"] });
+  });
+
   it("requires exact direct target CENTER assignment for CENTER-scoped private read", async () => {
     const centerA = await center("spv-a");
     const centerB = await center("spv-b");
