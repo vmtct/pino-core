@@ -180,3 +180,33 @@ test('ambiguous canonical student identity, inactive Center or inactive payer ne
  f.sql.prepare('UPDATE parent_user_identity_view SET status=?').run('INACTIVE');
  assert.equal((await f.page()).items[0].students[0].display.state,'REDACTED');
 });
+
+test('internal exact linked record uses one scoped statement; no list scan or foreign record',async()=>{
+ const f=fixture(),d=f.draft(),wrong=f.draft(11,other),unrelated=f.draft(12);f.line(d);f.line(wrong);f.line(unrelated);
+ f.sql.prepare("INSERT INTO centers VALUES(?, 'active')").run(center);
+ f.sql.prepare("INSERT INTO parent_user_identity_view VALUES(?,?,?,'ACTIVE')").run(payer,id(20),'Synthetic payer');
+ f.sql.prepare("INSERT INTO student_profile_identity_view VALUES(?,?,?,'ACTIVE')").run(student,id(21),'Synthetic student');
+ f.sql.prepare("INSERT INTO student_center_affiliations VALUES(?,?)").run(student,center);
+ f.sql.prepare("INSERT INTO guardian_relationships VALUES(?,?,'ACTIVE',?,NULL)").run(student,payer,'2026-01-01T00:00:00.000Z');
+ const before=f.reads(),draft=await f.service.linkedRecord(center,{kind:'draft',id:d});
+ assert.equal(f.reads(),before+1);assert.equal(draft.draftId,d);assert.equal(draft.billId,null);assert.equal(draft.draftVersion,1);
+ assert.deepEqual(draft.payerDisplay,{state:'AVAILABLE',label:'Synthetic payer'});
+ assert.deepEqual(draft.students,[{studentProfileId:student,display:{state:'AVAILABLE',label:'Synthetic student'}}]);
+ assert.equal(Object.hasOwn(draft,'netAmountMinor'),false);
+ assert.equal(await f.service.linkedRecord(center,{kind:'draft',id:wrong}),null);
+ assert.equal(await f.service.linkedRecord(other,{kind:'draft',id:d}),null);
+ assert.equal(await f.service.linkedRecord(center,{kind:'draft',id:id(999)}),null);
+ assert.equal(await f.service.linkedRecord(center,{kind:'issued',id:d}),null);
+ await assert.rejects(f.service.linkedRecord(center,{kind:'draft',id:'invalid'}));
+ await assert.rejects(f.service.linkedRecord(center,{kind:'invalid',id:d}));
+ const issued=f.issue(d);
+ const legacy=await f.service.linkedRecord(center,{kind:'issued',id:issued});
+ assert.equal(legacy.payerDisplay.state,'REDACTED');
+ f.sql.prepare('INSERT INTO bill_issue_authorizations VALUES(?,?,?)').run(d,issued,center);
+ const record=await f.service.linkedRecord(center,{kind:'issued',id:issued});
+ assert.equal(record.draftId,d);assert.equal(record.billId,issued);assert.equal(record.draftVersion,2);assert.equal(record.billVersion,1);
+ assert.equal(record.payerDisplay.state,'AVAILABLE');
+ assert.equal(await f.service.linkedRecord(other,{kind:'issued',id:issued}),null);
+ f.sql.prepare('UPDATE bill_drafts SET status=?,issued_bill_id=? WHERE id=?').run('ISSUED',issued,unrelated);
+ await assert.rejects(f.service.linkedRecord(center,{kind:'issued',id:issued}),{code:'BILLING_FINANCIAL_CONFLICT'});
+});

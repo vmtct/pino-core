@@ -12,6 +12,7 @@ interface TableRow {
  transaction_updated_at:string|null;invalid_ledger:number;foreign_items:number;
 }
 export interface BillTablePageInput {limit:number;after:string|null}
+type LinkedSelector={kind:"draft";id:CanonicalId<"bill_draft">}|{kind:"issued";id:CanonicalId<"bill">};
 export function billTablePage(path:string):BillTablePageInput {
  const params=new URLSearchParams(path.includes("?")?path.slice(path.indexOf("?")+1):"");
  if([...params.keys()].some(key=>!["limit","after"].includes(key))||
@@ -27,14 +28,34 @@ export function billTablePage(path:string):BillTablePageInput {
 export class BillTableReadService {
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
  async page(centerId:CanonicalId<"center">,input:BillTablePageInput){
+  return this.readPage(centerId,input);
+ }
+ /** Internal only. Caller must prove current record authorization and compare
+  * the exact record/version before emitting labels in an existing read response. */
+ async linkedRecord(centerId:CanonicalId<"center">,selector:LinkedSelector){
+  parseCanonicalId<"center">(centerId);
+  if(selector.kind==="draft")parseCanonicalId<"bill_draft">(selector.id);
+  else if(selector.kind==="issued")parseCanonicalId<"bill">(selector.id);
+  else invalid("Invalid linked Bill selector");
+  const result=await this.readPage(centerId,{limit:2,after:null},selector);
+  if(result.items.length>1||result.hasMore)conflict();
+  const row=result.items[0];
+  if(!row)return null;
+  if(row.centerId!==centerId||(selector.kind==="draft"?row.draftId!==selector.id:row.billId!==selector.id))conflict();
+  return {draftId:row.draftId,billId:row.billId,centerId:row.centerId,payerParentUserId:row.payerParentUserId,
+   payerDisplay:row.payerDisplay,students:row.students,studentsTruncated:row.studentsTruncated,distinctStudentCount:row.distinctStudentCount,
+   draftVersion:row.freshness.draftVersion,billVersion:row.freshness.billVersion};
+ }
+ private async readPage(centerId:CanonicalId<"center">,input:BillTablePageInput,selector?:LinkedSelector){
   if(!Number.isSafeInteger(input.limit)||input.limit<1||input.limit>100)invalid("Bill Table limit must be 1..100");
   const cursor=input.after===null?null:parseCursor(input.after);
+  const exact=selector?.kind==="draft"?" AND d.id=?":selector?.kind==="issued"?" AND d.issued_bill_id=? AND d.status='ISSUED'":"";
   // One statement gives a consistent ledger + item + lifecycle snapshot. Indexed
   // lookups are restricted to a page of Draft IDs, never frontend N+1 requests.
   const rows=(await this.db.prepare(`
 WITH page AS MATERIALIZED (
  SELECT d.* FROM bill_drafts d
- WHERE d.center_id=? AND (? IS NULL OR (d.status,d.updated_at,d.id)<(?,?,?))
+ WHERE d.center_id=?${exact} AND (? IS NULL OR (d.status,d.updated_at,d.id)<(?,?,?))
  ORDER BY d.status DESC,d.updated_at DESC,d.id DESC LIMIT ?
 ), lines AS MATERIALIZED (
  SELECT d.id draft_id,i.student_profile_id,i.quantity,i.unit_price_minor,i.discount_amount_minor
@@ -102,7 +123,7 @@ SELECT d.id,d.center_id,d.payer_parent_user_id,d.status,d.issued_bill_id,
   OR EXISTS(SELECT 1 FROM open_studio_walkin_bill_items w WHERE w.bill_id=d.issued_bill_id)) foreign_items
 FROM page d LEFT JOIN bills b ON b.id=d.issued_bill_id
  LEFT JOIN totals a ON a.draft_id=d.id LEFT JOIN ledger l ON l.draft_id=d.id
-ORDER BY d.status DESC,d.updated_at DESC,d.id DESC`).bind(centerId,input.after,
+ORDER BY d.status DESC,d.updated_at DESC,d.id DESC`).bind(centerId,...(selector?[selector.id]:[]),input.after,
  cursor?.status??null,cursor?.updatedAt??null,cursor?.id??null,input.limit+1,this.clock().toISOString()).all<TableRow>()).results;
   const hasMore=rows.length>input.limit;
   const items=rows.slice(0,input.limit).map(row=>{
