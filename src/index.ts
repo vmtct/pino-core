@@ -58,10 +58,15 @@ import { DisplayPlatformService } from "./modules/display/application/display-pl
 import { bindTvRuntimeObservation, mayPersistTvRuntimeSource } from "./modules/display/domain/tv-runtime-observation";
 
 import {runScheduledPostCleanup} from "./modules/piner-post/application/post-attachment-cleanup-scheduled";
+import {runScheduledPhotoLifecycle} from "./modules/workforce/application/timekeeping-photo-lifecycle-scheduled";
+import {runScheduledMaintenance} from "./app/scheduled-maintenance";
 
 export default {
   async scheduled(controller, env): Promise<void> {
-    await runScheduledPostCleanup(controller.cron, env);
+    await runScheduledMaintenance(
+      () => runScheduledPostCleanup(controller.cron, env),
+      () => runScheduledPhotoLifecycle(controller.cron, env),
+    );
   },
   async fetch(request, env): Promise<Response> {
     return handleRequest(request, env);
