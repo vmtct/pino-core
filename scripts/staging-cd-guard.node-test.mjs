@@ -1947,3 +1947,25 @@ test("PAP-2485 actual repository migration manifest and exact predecessor ledger
  assert.equal(receipt.result,"PASS");
  assert.equal(run(sources,[...ledger,checklistName],"after").result,"PASS");
 });
+
+const guestVisitMigrationName="0218_pinoria_guest_house_visit.sql";
+const guestVisitMigrationSql=readFileSync(new URL("../migrations/"+guestVisitMigrationName,import.meta.url),"utf8");
+test("PAP-2474 exact Guest structural migration and predecessor only after applied 0217",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=guestVisitMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<guestVisitMigrationName);
+ const exact=/requires exact PAP-2474 0218 Guest House Visit admission/;
+ assert.equal(ledger.at(-1),checklistName);
+ assert.equal(createHash("sha256").update(guestVisitMigrationSql).digest("hex"),"f54798183c61da986c0a03f89b47e4919524dedf93e0dc24f8c351a0ad0b760e");
+ assert.equal(run(sources,ledger).result,"PASS");
+ assert.deepEqual(run(sources,ledger).pending,[guestVisitMigrationName]);
+ assert.equal(run(sources,[...ledger,guestVisitMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[guestVisitMigrationName]:guestVisitMigrationSql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[guestVisitMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[checklistName]:checklistSql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0218_renamed.sql":guestVisitMigrationSql};delete renamed[guestVisitMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+ assert.throws(()=>run({...sources,"0219_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...ledger,guestVisitMigrationName]),/requires explicit migration admission/);
+});
