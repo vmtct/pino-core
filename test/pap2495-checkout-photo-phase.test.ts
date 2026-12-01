@@ -16,6 +16,7 @@ import {WorkforceTimekeepingService} from "../src/modules/workforce/application/
 import {WorkforcePhotoSoftGateService} from "../src/modules/workforce/application/timekeeping-photo-softgate-service";
 import {WorkforcePhotoRetentionService} from "../src/modules/workforce/application/timekeeping-photo-retention-service";
 import {WorkforcePhotoOrphanService} from "../src/modules/workforce/application/timekeeping-photo-orphan-service";
+import {runPhotoLifecyclePage} from "../src/modules/workforce/application/timekeeping-photo-lifecycle-page";
 import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {executeWorkforceAsPrincipal} from "../src/transport/workforce/workforce-transport";
@@ -252,6 +253,31 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(await bucket.head(orphanKey)).toBeNull();
  expect(await bucket.head(oldRow.object_key)).not.toBeNull();
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_CHECKOUT_PHOTO_ORPHAN_DELETED'").bind(orphanId).first()).toEqual({n:1});
+ expect(await readClock()).toEqual(closed);
+ // Compose the internal lifecycle page against actual local D1/R2, including a
+ // pending claim whose object is already absent after an interrupted deletion.
+ const recoveryId=createCanonicalId<"workforce_checkout_photo_evidence">();
+ const recoveryKey="timekeeping-checkout/"+centerId+"/"+staff.staffMemberId+"/"+sessionId+"/"+recoveryId+".jpg";
+ const recovery=await bucket.put(recoveryKey,bytes.buffer,{customMetadata:{sha256:row.sha256,photoProtocol:"pap2495-checkout-v1"}});
+ if(!recovery)throw Error("Expected recovery orphan");
+ now=new Date(recovery.uploaded.getTime()+86400000);
+ const interruptedBucket={head:(key:string)=>bucket.head(key),delete:async(key:string)=>{await bucket.delete(key);throw Error("synthetic interruption after delete");}} as unknown as R2Bucket;
+ const interrupted=new WorkforcePhotoOrphanService(db,interruptedBucket,()=>now,"CHECK_OUT");
+ expect(await interrupted.reconcile(ctx,recoveryKey)).toBe("RETRY");
+ expect(await bucket.head(recoveryKey)).toBeNull();
+ expect(await db.prepare("SELECT deleted_at FROM workforce_checkout_photo_orphan_claims WHERE object_key=?").bind(recoveryKey).first()).toEqual({deleted_at:null});
+ await expect(runPhotoLifecyclePage(createRequestContext("production"),db,bucket,"CHECK_OUT")).rejects.toThrow("nonproduction");
+ await expect(runPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",{pendingAfter:oldRow.object_key,objectCursor:null})).rejects.toThrow("cursor");
+ await expect(runPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",undefined,26)).rejects.toThrow("limit");
+ const recovered=await runPhotoLifecyclePage(ctx,db,bucket,"CHECK_OUT",undefined,1,()=>now);
+ expect(recovered.orphan.deleted).toBe(1);
+ expect(await db.prepare("SELECT deleted_at FROM workforce_checkout_photo_orphan_claims WHERE object_key=?").bind(recoveryKey).first()).toEqual({deleted_at:now.toISOString()});
+ expect(await bucket.head(oldRow.object_key)).not.toBeNull();
+ const oldPhase=await runPhotoLifecyclePage(ctx,db,bucket,"CHECK_IN",undefined,1,()=>now);
+ expect(oldPhase.retention).toEqual({deleted:1,retry:0});
+ expect(await bucket.head(oldRow.object_key)).toBeNull();
+ expect((await runPhotoLifecyclePage(ctx,db,bucket,"CHECK_IN",oldPhase.next,1,()=>now)).retention.deleted).toBe(0);
+ expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_CHECKOUT_PHOTO_ORPHAN_DELETED'").bind(recoveryId).first()).toEqual({n:1});
  expect(await readClock()).toEqual(closed);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
