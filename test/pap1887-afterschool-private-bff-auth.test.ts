@@ -282,7 +282,7 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
   it("PAP-2459 reads only the own Person through a default-off private operation", async () => {
     const f = await fixture();
     const path = "/private/afterschool/own-profile";
-    const profileEnv = { ...authorizedEnv(), AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "true" };
+    const profileEnv = { ...authorizedEnv(), AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "true" as const };
     const read = (token?: string, target = path, method = "GET", key = KEY, config: Parameters<typeof executeAfterschoolPrivateAuthRequest>[0] = profileEnv) =>
       call(f, request(target, method, undefined, token), key, config);
     const denied = await read();
@@ -301,6 +301,7 @@ describe("PAP-1887 S2 private Worker BFF PIN ingress", () => {
     expect(await data(response)).toEqual({ displayName: "PAP1887 S2 QA", code: null });
     expect((await call(f, request(path, "GET", undefined, session.token))).status).toBe(404);
     expect((await read(session.token, path, "GET", KEY, { ...profileEnv, AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "TRUE" })).status).toBe(404);
+    expect((await read(session.token, path, "GET", KEY, { ...profileEnv, AFTERSCHOOL_OWN_PROFILE_READ_ENABLED: "false" })).status).toBe(404);
     expect((await read(session.token, path, "GET", "")).status).toBe(401);
     expect((await read(session.token, path, "GET", KEY, { ...profileEnv, APP_ENV: "production" })).status).toBe(503);
     for (const target of [path + "?", path + "?personId=" + createCanonicalId(), path + "/" + createCanonicalId(), "/v1/member/own-profile"]) {
