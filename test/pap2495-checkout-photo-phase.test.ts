@@ -19,6 +19,9 @@ import {WorkforcePhotoOrphanService} from "../src/modules/workforce/application/
 import {PayrollSettlementService} from "../src/modules/workforce/application/payroll-settlement-service";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {executeWorkforceAsPrincipal} from "../src/transport/workforce/workforce-transport";
+import {BoTimekeepingPhotoReader} from "../src/modules/workforce/application/bo-timekeeping-photo-reader";
+import {BoTimekeepingEvidenceList} from "../src/modules/workforce/application/bo-timekeeping-evidence-list";
+import {WorkforceTimekeepingManagerReadService} from "../src/modules/workforce/application/timekeeping-manager-read-service";
 
 it("PAP-2495 mounted populated D1 and private R2: independent checkout phase after canonical self close",async()=>{
  const db=env.DB,bucket=env.STAFF_DOCUMENTS,ctx=createRequestContext("development");
@@ -63,6 +66,29 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(await readClock()).toEqual(before);
  expect(await db.prepare("SELECT * FROM workforce_checkin_photo_evidence WHERE timekeeping_session_id=?").bind(sessionId).first()).toEqual(legacy);
  expect((await db.prepare("SELECT * FROM workforce_checkin_photo_missing_events WHERE session_id=?").bind(sessionId).all()).results).toEqual(legacyEvents);
+ const manager=await actor("photo-phase-manager",centerId),foreignManager=await actor("photo-phase-foreign-manager",foreignCenter);
+ const attendanceRole=await access.createRole(ctx,founder,{roleKey:"photo-phase-attendance",displayName:"Phase photo attendance",permissionKeys:["team.bo.access","staff.timekeeping.view"]});
+ await access.assignRole(ctx,founder,{userId:manager.userId,roleId:attendanceRole,scopeType:"CENTER",scopeId:centerId});
+ await access.assignRole(ctx,founder,{userId:foreignManager.userId,roleId:attendanceRole,scopeType:"CENTER",scopeId:foreignCenter});
+ const boScope={sessionId,centerId,staffMemberId:staff.staffMemberId};
+ let photoAllowed=true;
+ // The dedicated authority is injected only in this mounted synthetic test.
+ // Actual registry permission and route admission are verified separately.
+ const requirePhoto:ConstructorParameters<typeof BoTimekeepingPhotoReader>[3]=async(p,s)=>{if(!photoAllowed||![manager.userId,foreignManager.userId].includes(p.userId)||s.centerId!==centerId)throw Error("Dedicated synthetic photo authority denied");};
+ const centerAuthority:ConstructorParameters<typeof BoTimekeepingEvidenceList>[2]=async(p,c)=>{if(!photoAllowed||![manager.userId,foreignManager.userId].includes(p.userId)||c!==centerId)throw Error("Dedicated synthetic list authority denied");};
+ const inReader=new BoTimekeepingPhotoReader(db,bucket,access,requirePhoto,()=>now);
+ const outReader=new BoTimekeepingPhotoReader(db,bucket,access,requirePhoto,()=>now,"CHECK_OUT");
+ const list=new BoTimekeepingEvidenceList(db,new WorkforceTimekeepingManagerReadService(db,access),centerAuthority,()=>now);
+ const query={centerId,workDate:"2026-09-06",limit:1};
+ const openPage=await list.list(manager,query);
+ expect(openPage.data).toMatchObject([{session:{id:sessionId,status:"OPEN"},evidenceReceiptState:"BOUND_RECEIPT",checkoutEvidence:null}]);
+ expect(await inReader.metadata(manager,boScope)).toMatchObject({sessionId,photoEvidenceStatus:"BOUND"});
+ await expect(outReader.media(ctx,foreignManager,boScope)).rejects.toMatchObject({httpStatus:403});
+ await expect(list.list(foreignManager,query)).rejects.toMatchObject({httpStatus:403});
+ photoAllowed=false;
+ await expect(inReader.media(ctx,manager,boScope)).rejects.toThrow("Dedicated synthetic photo authority denied");
+ await expect(list.list(manager,query)).rejects.toThrow("Dedicated synthetic list authority denied");
+ photoAllowed=true;
  const checkout=new WorkforcePhotoSoftGateService(db,bucket,access,()=>now,"CHECK_OUT");
  await expect(checkout.uploadSelf(ctx,staff,upload)).rejects.toMatchObject({httpStatus:409});
  await expect(checkout.recordMissingSelf(ctx,staff,miss)).rejects.toMatchObject({httpStatus:409});
@@ -97,6 +123,8 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(await checkout.recordMissingSelf(ctx,staff,miss)).toMatchObject({status:"MISSING_EVIDENCE"});
  await expect(checkout.recordMissingSelf(ctx,staff,{...miss,reason:"UPLOAD_FAILED"})).rejects.toMatchObject({httpStatus:409});
  expect(await checkout.evidenceStateSelf(staff,sessionId)).toMatchObject({photoEvidenceStatus:"MISSING_EVIDENCE",missingReason:"CAMERA_UNAVAILABLE"});
+ expect(await outReader.metadata(manager,boScope)).toMatchObject({sessionId,photoEvidenceStatus:"MISSING_EVIDENCE",missingReason:"CAMERA_UNAVAILABLE"});
+ expect((await list.list(manager,query)).data).toMatchObject([{session:{id:sessionId,status:"CLOSED"},evidenceReceiptState:"BOUND_RECEIPT",checkoutEvidence:{evidenceReceiptState:"MISSING_EVIDENCE",missingReason:"CAMERA_UNAVAILABLE",boundAt:null}}]);
  expect(await readClock()).toEqual(closed);
  const bound=await checkout.uploadSelf(ctx,staff,upload);
  expect(bound.photoId).not.toBe(checkIn.photoId);
@@ -112,6 +140,15 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  await expect(checkout.uploadSelf(ctx,staff,{...upload,clientUploadKey:"another-checkout-key-01"})).rejects.toMatchObject({httpStatus:409});
  expect(await checkout.evidenceStateSelf(staff,sessionId)).toMatchObject({photoEvidenceStatus:"BOUND",missingReason:null});
  expect(await service.uploadSelf(ctx,staff,upload)).toEqual(checkIn);
+ const page=await list.list(manager,query);
+ expect(page.data).toMatchObject([{session:{id:sessionId},evidenceReceiptState:"BOUND_RECEIPT",checkInBoundAt:"2026-09-06T01:00:00.000Z",checkoutEvidence:{evidenceReceiptState:"BOUND_RECEIPT",missingReason:null,boundAt:"2026-09-06T04:30:00.000Z"}}]);
+ expect(JSON.stringify(page)).not.toContain("timekeeping-checkout/");
+ expect(JSON.stringify(page)).not.toContain("timekeeping-checkin/");
+ expect((await inReader.media(ctx,manager,boScope)).bytes).toEqual(bytes.buffer);
+ expect((await outReader.media(ctx,manager,boScope)).bytes).toEqual(bytes.buffer);
+ for(const [action,id] of [["WORKFORCE_CHECKIN_PHOTO_READ_AUTHORIZED",checkIn.photoId],["WORKFORCE_CHECKOUT_PHOTO_READ_AUTHORIZED",bound.photoId]]){
+  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE action=? AND subject_id=? AND actor_id=? AND json_extract(payload_json,'$.photoId')=?").bind(action,sessionId,manager.userId,id).first()).toEqual({n:1});
+ }
  expect((await bucket.list({prefix:"timekeeping-checkin/"})).objects).toHaveLength(1);
  expect((await bucket.list({prefix:"timekeeping-checkout/"})).objects).toHaveLength(1);
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE action='WORKFORCE_CHECKOUT_PHOTO_BOUND' AND subject_id=?").bind(bound.photoId).first()).toEqual({n:1});
@@ -141,6 +178,8 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(await purge.purgeDue(ctx)).toEqual({deleted:0,retry:0});
  expect(await bucket.head(row.object_key)).not.toBeNull();
  now=new Date("2026-10-16T00:00:00.000Z");
+ await expect(outReader.media(ctx,manager,boScope)).rejects.toMatchObject({httpStatus:403});
+ expect((await list.list(manager,query)).data).toMatchObject([{checkoutEvidence:{evidenceReceiptState:"RETENTION_EXPIRED"}}]);
  const failedPurge=new WorkforcePhotoRetentionService(db,{delete:()=>Promise.reject(new Error("synthetic delete failure"))} as unknown as R2Bucket,()=>now,"CHECK_OUT");
  expect(await failedPurge.purgeDue(ctx)).toEqual({deleted:0,retry:1});
  expect(await db.prepare("SELECT status,delete_after FROM workforce_checkout_photo_evidence WHERE id=?").bind(bound.photoId).first()).toEqual({status:"DELETE_PENDING",delete_after:now.toISOString()});
@@ -150,6 +189,8 @@ it("PAP-2495 mounted populated D1 and private R2: independent checkout phase aft
  expect(await bucket.head(oldRow.object_key)).not.toBeNull();
  expect(await service.evidenceStateSelf(staff,sessionId)).toMatchObject({photoEvidenceStatus:"BOUND"});
  expect(await checkout.evidenceStateSelf(staff,sessionId)).toMatchObject({photoEvidenceStatus:"DELETED"});
+ expect(await outReader.metadata(manager,boScope)).toMatchObject({photoEvidenceStatus:"DELETED"});
+ expect((await list.list(manager,query)).data).toMatchObject([{checkoutEvidence:{evidenceReceiptState:"DELETED"}}]);
  expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_CHECKOUT_PHOTO_DELETED'").bind(bound.photoId).first()).toEqual({n:1});
  const orphanId=createCanonicalId<"workforce_checkout_photo_evidence">();
  const orphanKey="timekeeping-checkout/"+centerId+"/"+staff.staffMemberId+"/"+sessionId+"/"+orphanId+".jpg";
