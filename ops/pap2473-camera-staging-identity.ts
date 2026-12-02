@@ -1,4 +1,4 @@
-/** PAP-2473 / PAP-1609. Manual Staging materialization only; never grants access. */
+/** PAP-2502 / PAP-1609 (successor to PAP-2473). Manual Staging materialization only; never grants access. */
 import { createHash } from "node:crypto";
 
 import { readFileSync } from "node:fs";
@@ -30,7 +30,7 @@ function check(value: unknown, reason: string): asserts value {
   if (!value) throw new GuardFailure(reason);
 }
 
-type FailurePhase = "ADMISSION" | "LOCAL_CONFIG" | "GITHUB_MAIN" | "GITHUB_CI" | "GITHUB_CD" |
+type FailurePhase = "ADMISSION" | "JIRA_RECEIPT" | "LOCAL_CONFIG" | "GITHUB_MAIN" | "GITHUB_CI" | "GITHUB_CD" |
   "PROVIDER_DEPLOYMENTS" | "PROVIDER_VERSION" | "PROVIDER_SERVING" | "D1_CONSTRUCTION" | "D1_PROVISION";
 
 /** Only internal guard codes and fixed dependency categories; never echo arbitrary messages, stacks or data. */
@@ -38,7 +38,7 @@ export function failureReceipt(error: unknown, phase: FailurePhase) {
   const reason = error instanceof GuardFailure ? error.message :
     error instanceof Error && error.message.startsWith("PRE_GA_D1_REST_") ? "D1_REST_FAILURE" :
       "UNCLASSIFIED_FAILURE";
-  return { task: "PAP-2473", outcome: "STOP_CANONICAL_READBACK_REQUIRED", phase, reason,
+  return { task: "PAP-2502", outcome: "STOP_CANONICAL_READBACK_REQUIRED", phase, reason,
     instruction: "Do not replay. Independently read Staging identity/revision/audit and reconcile unknown outcome; no rollback is inferred." };
 }
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -47,7 +47,9 @@ export interface Admission {
   mode: Mode; environment: string; account: string; database: string; binding: string;
   databaseName: string; worker: string; sha: string; actor: string; admission: string;
   jit: { task: string; resource: string; sha: string; mode: string; actor: string;
-    issuedAt: string; expiresAt: string; receipt: string };
+    issuedAt: string; expiresAt: string; receipt: string; receiptId: string;
+    ciRun: number; cdRun: number; workerVersion: string; handoffRef: string;
+    readback?: JiraReceiptIssue };
 }
 /** Explicit trusted inputs for offline tests. CLI independently obtains live evidence below. */
 export function validateAdmission(a: Admission, now = Date.now()) {
@@ -56,14 +58,49 @@ export function validateAdmission(a: Admission, now = Date.now()) {
   check(a.mode === "DRY_RUN" || a.mode === "APPLY", "INVALID_MODE");
   check(/^[a-f0-9]{40}$/.test(a.sha) && a.actor === "vmtct" && a.admission === ADMISSION, "SOURCE_ACTOR_ADMISSION_REQUIRED");
   const j = a.jit, issued = Date.parse(j?.issuedAt), expires = Date.parse(j?.expiresAt);
-  check(j && j.task === "PAP-2473" && j.resource === `staging:${ACCOUNT}:DB:${DATABASE}` &&
+  check(j && j.task === "PAP-2502" && j.resource === `staging:${ACCOUNT}:DB:${DATABASE}` &&
     j.sha === a.sha && j.mode === a.mode && j.actor === a.actor &&
-    /^PAP-2473#[0-9]+$/.test(j.receipt) && Number.isFinite(issued) && Number.isFinite(expires) &&
+    /^PAP-[1-9][0-9]*$/.test(j.receipt) && j.receipt !== "PAP-2502" &&
+    /^[1-9][0-9]*$/.test(j.receiptId) && Number.isSafeInteger(j.ciRun) && j.ciRun > 0 &&
+    Number.isSafeInteger(j.cdRun) && j.cdRun > 0 && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(j.workerVersion) &&
+    typeof j.handoffRef === "string" && /^[a-zA-Z0-9][a-zA-Z0-9:._/-]{7,199}$/.test(j.handoffRef) &&
+    Number.isFinite(issued) && Number.isFinite(expires) &&
     issued <= now && now - issued <= 300_000 && expires > now && expires - issued <= 900_000, "FRESH_RESOURCE_JIT_REQUIRED");
+}
+// PAP-1051: authenticated GPT dispatcher reads the genuine child via Jira plugin before dispatch.
+// The workflow validates the normalized readback binding, not Jira provenance independently.
+interface JiraReceiptIssue {
+  id: string; key: string; source: "ATLASSIAN_PLUGIN"; readAt: string;
+  fields: { parent?: { key: string }; issuetype?: { subtask: boolean };
+    labels?: string[]; status?: { statusCategory?: { key: string } };
+    created?: string; description?: unknown };
+}
+export function validateJiraReceipt(issue: JiraReceiptIssue, a: Admission, now = Date.now()) {
+  validateAdmission(a, now);
+  const j = a.jit, f = issue?.fields;
+  const readAt = Date.parse(issue?.readAt);
+  check(issue?.source === "ATLASSIAN_PLUGIN" && Number.isFinite(readAt) &&
+    readAt >= Date.parse(j.issuedAt) && readAt <= now && now - readAt <= 300_000, "JIRA_RECEIPT_READBACK_REQUIRED");
+  check(issue.key === j.receipt && issue.id === j.receiptId && f?.parent?.key === "PAP-2502" &&
+    f.issuetype?.subtask === true && f.labels?.includes("acl-admission-receipt") === true &&
+    f.status?.statusCategory?.key === "new", "JIRA_RECEIPT_CHILD_REQUIRED");
+  const created = Date.parse(f.created ?? "");
+  check(Number.isFinite(created) && created <= now && created >= Date.parse(j.issuedAt) - 60_000 &&
+    created <= readAt && created <= Date.parse(j.expiresAt), "JIRA_RECEIPT_CREATED_MISMATCH");
+  // GPT parses the exact single JSON code block returned by the plugin; never infer absent fields.
+  const actual = f.description;
+  const expected = { schema: "PAP_ACL_ADMISSION_RECEIPT_V1", task: j.task, resource: j.resource,
+    environment: a.environment, permission: TARGET, scope: "CENTER", mode: j.mode, actor: j.actor,
+    sha: j.sha, issuedAt: j.issuedAt, expiresAt: j.expiresAt, ciRun: j.ciRun, cdRun: j.cdRun,
+    workerVersion: j.workerVersion, handoffRef: j.handoffRef };
+  check(actual && typeof actual === "object" && !Array.isArray(actual), "JIRA_RECEIPT_BINDING_MISMATCH");
+  const entries = Object.entries(actual);
+  check(entries.length === Object.keys(expected).length && Object.entries(expected).every(([k,v]) =>
+    Object.hasOwn(actual, k) && (actual as Record<string,unknown>)[k] === v), "JIRA_RECEIPT_BINDING_MISMATCH");
 }
 export function validateCliEnvironment(env: NodeJS.ProcessEnv): Admission {
   check(env.GITHUB_ACTIONS === "true" && env.GITHUB_ACTOR === "vmtct" && env.GITHUB_TRIGGERING_ACTOR === "vmtct" &&
-    env.GITHUB_EVENT_NAME === "workflow_dispatch" && env.GITHUB_REPOSITORY === "vmtct/pino-core" &&
+    env.GITHUB_EVENT_NAME === "workflow_dispatch" && env.GITHUB_RUN_ATTEMPT === "1" && env.GITHUB_REPOSITORY === "vmtct/pino-core" &&
     env.GITHUB_REF === "refs/heads/main" && env.GITHUB_SHA === env.CORE_SHA, "MANUAL_GHA_MAIN_REQUIRED");
   check(env.GH_TOKEN?.trim() && env.CF_PROVIDER_READ_TOKEN?.trim() && env.CF_D1_TOKEN?.trim(), "SCOPED_TOKENS_REQUIRED");
   const a: Admission = {
@@ -74,6 +111,8 @@ export function validateCliEnvironment(env: NodeJS.ProcessEnv): Admission {
     jit: JSON.parse(env.PAP2473_RESOURCE_JIT ?? "null") as Admission["jit"],
   };
   validateAdmission(a);
+  check(a.jit.readback, "JIRA_RECEIPT_READBACK_REQUIRED");
+  validateJiraReceipt(a.jit.readback, a);
   return a;
 }
 export function validateCameraDelta(source: readonly PermissionDefinition[], persisted: readonly string[]) {
@@ -132,10 +171,11 @@ export async function provisionCameraIdentity(db: D1Database, source: readonly P
   const audits = await count(db, "audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED'");
   const expectedKeys = [...before, TARGET].sort();
   const revision = await permissionRegistryRevision(source.filter(p => expectedKeys.includes(p.key)));
-  const plan = { task: "PAP-2473", epic: "PAP-1609", mode: a.mode, sourceSha: a.sha,
+  const plan = { task: "PAP-2502", epic: "PAP-1609", mode: a.mode, sourceSha: a.sha,
     target: TARGET, beforeCount: before.length, afterCount: expectedKeys.length,
     preStateHash: hash(JSON.stringify(snapshots.map(s => s.value))), sourceHash: hash(serializePermissionRegistry(source)),
-    registryRevision: revision, jitReceipt: a.jit.receipt, productionMutation: false };
+    registryRevision: revision, jitReceipt: a.jit.receipt, jitReceiptId: a.jit.receiptId,
+    jitCiRun: a.jit.ciRun, jitCdRun: a.jit.cdRun, jitWorkerVersion: a.jit.workerVersion, jitHandoffRef: a.jit.handoffRef, productionMutation: false };
   const planHash = hash(JSON.stringify(plan));
   if (a.mode === "DRY_RUN") return { ...plan, planHash, outcome: "DRY_RUN", writes: 0 };
   // Repeat actual Main/CI/CD/100%-serving proof after pre-read and immediately before batch.
@@ -144,8 +184,9 @@ export async function provisionCameraIdentity(db: D1Database, source: readonly P
   const ctx = createRequestContext("staging"), at = new Date().toISOString();
   const id = createCanonicalId<"access_permission">();
   const event = createAuditEvent(ctx, "ACCESS_PERMISSION_REGISTRY_CHANGED", "access_permission_registry", null,
-    { jiraTask: "PAP-2473", epic: "PAP-1609", authority: ADMISSION, sourceSha: a.sha,
-      addedKeys: [TARGET], registryRevision: revision, githubActor: a.actor, jitReceipt: a.jit.receipt, planHash,
+    { jiraTask: "PAP-2502", epic: "PAP-1609", authority: ADMISSION, sourceSha: a.sha,
+      addedKeys: [TARGET], registryRevision: revision, githubActor: a.actor, jitReceipt: a.jit.receipt, jitReceiptId: a.jit.receiptId,
+      jitHandoffRef: a.jit.handoffRef, planHash,
       roleGrantsPerformed: false }, { type: "system", id: null }, at);
   const cas = snapshots.map(s => `(${s.sql}) = ?`).join(" AND ");
   const counts = `(SELECT COUNT(*) FROM access_permission_registry_revisions)=? AND
@@ -246,13 +287,18 @@ async function run(setPhase: (phase: FailurePhase) => void) {
   const preflight = async () => {
     setPhase("ADMISSION");
     validateCliEnvironment(env);
+    setPhase("JIRA_RECEIPT");
+    check(a.jit.readback, "JIRA_RECEIPT_READBACK_REQUIRED");
+    validateJiraReceipt(a.jit.readback, a);
     // The admitted workflow checks exact clean HEAD immediately before invoking this process; no source writer is retained. Remote main and active version are revalidated here before each DB operation.
     setPhase("GITHUB_MAIN");
     check((await github<{ object: { sha: string } }>("git/ref/heads/main")).object.sha === a.sha, "MAIN_MOVED");
     setPhase("GITHUB_CI");
-    successfulRun((await github<{ workflow_runs: Run[] }>(`actions/workflows/ci.yml/runs?head_sha=${a.sha}&branch=main&per_page=100`)).workflow_runs, a.sha, "CI", "push");
+    const ci = successfulRun((await github<{ workflow_runs: Run[] }>(`actions/workflows/ci.yml/runs?head_sha=${a.sha}&branch=main&per_page=100`)).workflow_runs, a.sha, "CI", "push");
+    check(ci.id === a.jit.ciRun, "JIRA_RECEIPT_CI_MISMATCH");
     setPhase("GITHUB_CD");
     const cd = successfulRun((await github<{ workflow_runs: Run[] }>(`actions/workflows/candidate-staging-deploy.yml/runs?head_sha=${a.sha}&branch=main&per_page=100`)).workflow_runs, a.sha, "Staging CD", "workflow_run");
+    check(cd.id === a.jit.cdRun, "JIRA_RECEIPT_CD_MISMATCH");
     setPhase("PROVIDER_DEPLOYMENTS");
     const d = await provider<{ deployments: Parameters<typeof validateServing>[0] } | Parameters<typeof validateServing>[0]>("deployments?per_page=1");
     const deployments = Array.isArray(d) ? d : d.deployments;
@@ -262,6 +308,7 @@ async function run(setPhase: (phase: FailurePhase) => void) {
     const active = await provider<ActiveVersion>(`versions/${versionId}`);
     setPhase("PROVIDER_SERVING");
     validateServing(deployments, active, a.sha, cd.id);
+    check(active.id === a.jit.workerVersion, "JIRA_RECEIPT_VERSION_MISMATCH");
     setPhase("D1_PROVISION");
   };
   // All environment/config/source proofs precede construction and the first D1 query.
