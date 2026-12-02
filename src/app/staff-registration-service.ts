@@ -32,6 +32,7 @@ export interface StaffRegistrationDocumentInput {
 export interface StaffRegistrationSubmissionInput {
   // Optional on the wire for a clear validation error from older callers; mandatory at runtime.
   selectedCenterId?: string;
+  consentAccepted?: true;
   displayLabel: string;
   email: string;
   password: string;
@@ -187,7 +188,9 @@ export class StaffRegistrationService {
     if (Boolean(input.governmentIdFront) !== Boolean(input.governmentIdBack))
       invalid("If government ID documents are supplied, both sides must be provided");
     const documentsProvided = Boolean(input.governmentIdFront && input.governmentIdBack);
-    const hasSensitiveProfile = Boolean(dateOfBirth || currentAddress || governmentIdNumber || bankName || bankAccountNumber || bankAccountHolder || bankBranch);
+    const consentAccepted = input.consentAccepted;
+    if (consentAccepted !== undefined && consentAccepted !== true) invalid("Explicit affirmative consent is required when supplied");
+    const hasSensitiveProfile = Boolean(consentAccepted || dateOfBirth || currentAddress || governmentIdNumber || bankName || bankAccountNumber || bankAccountHolder || bankBranch);
     if (hasSensitiveProfile && !this.registrationPiiKey)
       fail(ErrorCode.DatabaseUnavailable, "Staff registration secure encryption is unavailable", 503, "infrastructure");
     if (documentsProvided) {
@@ -208,7 +211,7 @@ export class StaffRegistrationService {
     }
     const id = createCanonicalId<"workforce_staff_registration_request">();
     const piiCiphertext = hasSensitiveProfile && this.registrationPiiKey
-      ? await encryptStaffRegistrationPii({ dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id)
+      ? await encryptStaffRegistrationPii({ ...(consentAccepted === true ? { consentAccepted: true as const } : {}), dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id)
       : null;
     if (!documentsProvided) {
       await submitRegistrationWithoutDocuments(this.db, context, id, intake.version, displayLabel, email,
