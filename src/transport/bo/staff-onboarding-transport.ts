@@ -10,6 +10,7 @@ import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identit
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { StaffCurrentProfileReadService } from "../../app/staff-current-profile-read-service";
 import { StaffCurrentContactEditService } from "../../app/staff-current-contact-edit-service";
+import { StaffCurrentPersonEditService } from "../../app/staff-current-person-edit-service";
 import { StaffCenterDirectoryReadService } from "../../app/staff-center-directory-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { StaffPasswordAdminService } from "../../modules/access-control/application/staff-password-admin-service";
@@ -138,6 +139,19 @@ export async function dispatchStaffOnboardingTransport(
     return { status: 200, body: { data } };
   }
 
+
+  // PAP-2517: explicit canonical Person correction through existing Staff edit authority.
+  const personCorrectionMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/current-person-correction$/);
+  if (personCorrectionMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff Person correction route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "POST" || !request.resource || Object.keys(request.resource).length !== 1 ||
+        !Object.hasOwn(request.resource, "centerId") || request.body === undefined || request.idempotencyKey !== undefined)
+      invalid("Staff Person correction requires POST, exact selected Center and explicit Person CAS body");
+    const data = await new StaffCurrentPersonEditService(env.DB, access).update(context, principal,
+      personCorrectionMatch[1], request.resource.centerId, request.body);
+    return { status: 200, body: { data } };
+  }
 
   // PAP-2444: exact original registration read, not a general Staff private export.
   const originalEvidenceMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/registrations\/([0-9a-f-]{36})$/);
