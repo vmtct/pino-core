@@ -2,8 +2,9 @@
 import { isCanonicalId } from "../platform/ids/canonical-id";
 import { DomainError } from "../platform/errors/domain-error";
 import { ErrorCode } from "../platform/errors/error-codes";
+import type {PersonGender,PersonBirthPrecision} from "../modules/identity/domain/person";
 
-type Row={id:string;created_at:string;updated_at:string;version:number;student_id:string|null;student_name:string|null;student_status:string|null;staff_id:string|null;staff_name:string|null;staff_status:string|null;parent_id:string|null;parent_name:string|null;parent_status:string|null;guest_id:string|null;guest_name:string|null;self_id:string|null;self_status:string|null;nickname:string|null;avatar_status:string;created_actor:string|null;updated_actor:string|null};
+type Row={id:string;full_name:string|null;mobile:string|null;gender:PersonGender|null;birth_year:number|null;birth_month:number|null;birth_day:number|null;birth_precision:PersonBirthPrecision;created_at:string;updated_at:string;version:number;student_id:string|null;student_name:string|null;student_status:string|null;staff_id:string|null;staff_name:string|null;staff_status:string|null;parent_id:string|null;parent_name:string|null;parent_status:string|null;guest_id:string|null;guest_name:string|null;self_id:string|null;self_status:string|null;nickname:string|null;avatar_status:string;created_actor:string|null;updated_actor:string|null};
 export type PersonDirectoryQuery={q:string;after:string|null;limit:number};
 function invalid():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Person directory query",category:"validation",httpStatus:400});}
 export function personDirectoryQuery(value:unknown):PersonDirectoryQuery{
@@ -16,7 +17,7 @@ export function personDirectoryQuery(value:unknown):PersonDirectoryQuery{
  if(typeof limit!=="number"||!Number.isSafeInteger(limit)||limit<1||limit>100)invalid();
  return {q:q.trim().replace(/[A-Z]/g,c=>c.toLowerCase()),after,limit};
 }
-const SELECT=`SELECT p.id,p.created_at,p.updated_at,p.version,
+const SELECT=`SELECT p.id,p.full_name,p.mobile,p.gender,p.birth_year,p.birth_month,p.birth_day,p.birth_precision,p.created_at,p.updated_at,p.version,
  s.id student_id,s.display_name student_name,s.status student_status,
  w.id staff_id,w.display_label staff_name,upper(w.status) staff_status,
  pu.id parent_id,pu.display_name parent_name,pu.status parent_status,
@@ -41,7 +42,7 @@ const SELECT=`SELECT p.id,p.created_at,p.updated_at,p.version,
  LEFT JOIN pinoria_self_loadouts lo ON lo.self_id=ps.id`;
 function project(r:Row,names:ReadonlyMap<string,string>){
  const roles=[...(r.student_id?[{kind:"STUDENT",id:r.student_id,displayName:r.student_name,status:r.student_status}]:[]),...(r.staff_id?[{kind:"STAFF",id:r.staff_id,displayName:r.staff_name,status:r.staff_status}]:[]),...(r.parent_id?[{kind:"PARENT",id:r.parent_id,displayName:r.parent_name,status:r.parent_status}]:[]),...(r.guest_id?[{kind:"GUEST",id:r.guest_id,displayName:r.guest_name,status:null}]:[])];
- return {id:r.id,displayName:r.staff_name??r.student_name??r.parent_name??r.guest_name??null,roles,avatar:{id:r.self_id,status:r.avatar_status,selfStatus:r.self_status,nickname:r.nickname},createdAt:r.created_at,updatedAt:r.updated_at,version:r.version,createdBy:r.created_actor?names.get(r.created_actor)??null:null,updatedBy:r.updated_actor?names.get(r.updated_actor)??null:null};
+ return {id:r.id,displayName:r.staff_name??r.student_name??r.parent_name??r.guest_name??null,demographics:{fullName:r.full_name,mobile:r.mobile,gender:r.gender,birthYear:r.birth_year,birthMonth:r.birth_month,birthDay:r.birth_day,birthPrecision:r.birth_precision},roles,avatar:{id:r.self_id,status:r.avatar_status,selfStatus:r.self_status,nickname:r.nickname},createdAt:r.created_at,updatedAt:r.updated_at,version:r.version,createdBy:r.created_actor?names.get(r.created_actor)??null:null,updatedBy:r.updated_actor?names.get(r.updated_actor)??null:null};
 }
 export class HoPersonDirectoryReadService{
  constructor(private readonly db:D1Database,private readonly actorNames:(ids:readonly string[])=>Promise<ReadonlyMap<string,string>>=()=>Promise.resolve(new Map<string,string>())){}
