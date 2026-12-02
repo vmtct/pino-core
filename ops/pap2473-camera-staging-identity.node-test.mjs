@@ -2,22 +2,39 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import { ADMISSION, ACCOUNT, DATABASE, TARGET, failureReceipt, validateAdmission, validateCliEnvironment, validateCameraDelta, successfulRun, validateServing, provisionCameraIdentity } from "./pap2473-camera-staging-identity.ts";
+import { ADMISSION, ACCOUNT, DATABASE, TARGET, failureReceipt, validateAdmission, validateJiraReceipt, validateCliEnvironment, validateCameraDelta, successfulRun, validateServing, provisionCameraIdentity } from "./pap2473-camera-staging-identity.ts";
 import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry.ts";
 
 const sha="a".repeat(40);
 const old=["staff.timekeeping.view"];
 const makeAdmission=(mode="DRY_RUN")=>{
  const now=Date.now();
- return {mode,environment:"staging",account:ACCOUNT,database:DATABASE,binding:"DB",databaseName:"pino-core-staging",worker:"pino-core-staging",sha,actor:"vmtct",admission:ADMISSION,jit:{task:"PAP-2502",resource:`staging:${ACCOUNT}:DB:${DATABASE}`,sha,mode,actor:"vmtct",issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+300000).toISOString(),receipt:"PAP-2502#1"}};
+ return {mode,environment:"staging",account:ACCOUNT,database:DATABASE,binding:"DB",databaseName:"pino-core-staging",worker:"pino-core-staging",sha,actor:"vmtct",admission:ADMISSION,jit:{task:"PAP-2502",resource:`staging:${ACCOUNT}:DB:${DATABASE}`,sha,mode,actor:"vmtct",issuedAt:new Date(now-1000).toISOString(),expiresAt:new Date(now+300000).toISOString(),receipt:"PAP-999999",receiptId:"999999",ciRun:9,cdRun:10,workerVersion:"00000000-0000-4000-8000-000000000001",handoffRef:"gpt:synthetic-receipt"}};
+};
+const makeReadback=a=>{
+ const j=a.jit;
+ const payload={schema:"PAP_ACL_ADMISSION_RECEIPT_V1",task:j.task,resource:j.resource,environment:a.environment,permission:TARGET,scope:"CENTER",mode:j.mode,actor:j.actor,sha:j.sha,issuedAt:j.issuedAt,expiresAt:j.expiresAt,ciRun:j.ciRun,cdRun:j.cdRun,workerVersion:j.workerVersion,handoffRef:j.handoffRef};
+ return {id:j.receiptId,key:j.receipt,source:"ATLASSIAN_PLUGIN",readAt:new Date().toISOString(),fields:{parent:{key:"PAP-2502"},issuetype:{subtask:true},labels:["acl-admission-receipt"],status:{statusCategory:{key:"new"}},created:j.issuedAt,description:payload}};
 };
 test("admission rejects wrong environment, scope, actor, source, mode and stale JIT",()=>{
  const a=makeAdmission();validateAdmission(a);
  for(const patch of [{environment:"production"},{account:"wrong"},{database:"wrong"},{binding:"WRONG"},{databaseName:"wrong"},{worker:"wrong"},{sha:"bad"},{actor:"other"},{admission:"generic"},{mode:"other"},{jit:{...a.jit,mode:"APPLY"}},{jit:{...a.jit,expiresAt:"2000-01-01T00:00:00Z"}}])assert.throws(()=>validateAdmission({...a,...patch}),/PAP2473/);
  for(const jit of [{...a.jit,task:"PAP-2473",receipt:"PAP-2473#1"},{...a.jit,task:"PAP-2473"},{...a.jit,receipt:"PAP-2473#1"},{...a.jit,receipt:"PAP-1609#1"},{...a.jit,receipt:"PAP-2502#invalid"}])assert.throws(()=>validateAdmission({...a,jit}),/FRESH_RESOURCE_JIT_REQUIRED/);
- const env={GITHUB_ACTIONS:"true",GITHUB_ACTOR:"vmtct",GITHUB_TRIGGERING_ACTOR:"vmtct",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"vmtct/pino-core",GITHUB_REF:"refs/heads/main",GITHUB_SHA:sha,CORE_SHA:sha,GH_TOKEN:"synthetic",CF_PROVIDER_READ_TOKEN:"synthetic",CF_D1_TOKEN:"synthetic",PAP2473_MODE:a.mode,PINO_TARGET_ENV:"staging",CLOUDFLARE_ACCOUNT_ID:ACCOUNT,PAP2473_DATABASE_ID:DATABASE,PAP2473_ADMISSION:ADMISSION,PAP2473_RESOURCE_JIT:JSON.stringify(a.jit)};
+ const env={GITHUB_ACTIONS:"true",GITHUB_ACTOR:"vmtct",GITHUB_TRIGGERING_ACTOR:"vmtct",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_RUN_ATTEMPT:"1",GITHUB_REPOSITORY:"vmtct/pino-core",GITHUB_REF:"refs/heads/main",GITHUB_SHA:sha,CORE_SHA:sha,GH_TOKEN:"synthetic",CF_PROVIDER_READ_TOKEN:"synthetic",CF_D1_TOKEN:"synthetic",PAP2473_MODE:a.mode,PINO_TARGET_ENV:"staging",CLOUDFLARE_ACCOUNT_ID:ACCOUNT,PAP2473_DATABASE_ID:DATABASE,PAP2473_ADMISSION:ADMISSION,PAP2473_RESOURCE_JIT:JSON.stringify({...a.jit,readback:makeReadback(a)})};
  assert.equal(validateCliEnvironment(env).sha,sha);
- for(const key of ["GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR","GITHUB_EVENT_NAME","GITHUB_REPOSITORY","GITHUB_REF","GITHUB_SHA","GH_TOKEN","CF_PROVIDER_READ_TOKEN","CF_D1_TOKEN"])assert.throws(()=>validateCliEnvironment({...env,[key]:""}),/PAP2473/);
+ assert.throws(()=>validateCliEnvironment({...env,PAP2473_RESOURCE_JIT:JSON.stringify(a.jit)}),/JIRA_RECEIPT_READBACK_REQUIRED/);
+ assert.throws(()=>validateCliEnvironment({...env,GITHUB_RUN_ATTEMPT:"2"}),/MANUAL_GHA_MAIN_REQUIRED/);
+ for(const key of ["GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR","GITHUB_EVENT_NAME","GITHUB_RUN_ATTEMPT","GITHUB_REPOSITORY","GITHUB_REF","GITHUB_SHA","GH_TOKEN","CF_PROVIDER_READ_TOKEN","CF_D1_TOKEN"])assert.throws(()=>validateCliEnvironment({...env,[key]:""}),/PAP2473/);
+});
+test("normalized plugin receipt child and exact binding are required before admission",()=>{
+ const a=makeAdmission(),j=a.jit;
+ const issue=makeReadback(a),payload=issue.fields.description;
+ const description=p=>p;
+ for(const patch of [{source:"other"},{readAt:"2000-01-01T00:00:00Z"},{readAt:"2099-01-01T00:00:00Z"}])assert.throws(()=>validateJiraReceipt({...issue,...patch},a),/JIRA_RECEIPT_READBACK_REQUIRED/);
+ validateJiraReceipt(issue,a);
+ for(const patch of [{parent:{key:"PAP-1609"}},{issuetype:{subtask:false}},{labels:[]},{status:{statusCategory:{key:"done"}}},{created:"2000-01-01T00:00:00Z"},{description:description({...payload,scope:"GLOBAL"})},{description:description({...payload,mode:"APPLY"})},{description:description({...payload,sha:"b".repeat(40)})},{description:description({...payload,ciRun:99})},{description:description({...payload,cdRun:99})},{description:description({...payload,workerVersion:"00000000-0000-4000-8000-000000000002"})},{description:description({...payload,resource:"wrong"})},{description:description({...payload,actor:"other"})},{description:description({...payload,extra:true})},{description:null}])assert.throws(()=>validateJiraReceipt({...issue,fields:{...issue.fields,...patch}},a),/JIRA_RECEIPT/);
+ for(const patch of [{key:"PAP-999998"},{id:"999998"}])assert.throws(()=>validateJiraReceipt({...issue,...patch},a),/JIRA_RECEIPT_CHILD_REQUIRED/);
+ for(const patch of [{receipt:"PAP-2502"},{receipt:"PAP-2502#1"},{receiptId:"0"},{ciRun:0},{cdRun:0},{workerVersion:"invalid"},{handoffRef:"short"}])assert.throws(()=>validateAdmission({...a,jit:{...j,...patch}}),/FRESH_RESOURCE_JIT_REQUIRED/);
 });
 test("exact delta preserves old keys and denies duplicate, missing, existing or drifted definitions",()=>{
  assert.equal(validateCameraDelta(PERMISSION_REGISTRY,old).key,TARGET);
@@ -91,7 +108,8 @@ test("workflow remains manually scoped and segregates read/write credentials",()
  assert.match(w,/on:\r?\n  workflow_dispatch:/);
  assert.doesNotMatch(w,/^\s{2}(push|pull_request|schedule|workflow_call):/m);
  for(const s of ["pino-core-staging-d1-mutation","pino-core-staging-worker-mutation","CLOUDFLARE_D1_STAGING_READ_TOKEN","CLOUDFLARE_D1_STAGING_WRITE_TOKEN","PAP2473_RESOURCE_JIT","pap2473-camera-staging-identity.node-test.mjs"])assert.ok(w.includes(s),s);
- assert.doesNotMatch(w,/CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN|pino-core-production|sync-permission-registry/);
+ assert.doesNotMatch(w,/CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN|pino-core-production|sync-permission-registry|JIRA_ACL_RECEIPT_READ_EMAIL|JIRA_ACL_RECEIPT_READ_TOKEN/);
+ assert.ok(w.includes('GITHUB_RUN_ATTEMPT'));
 });
 
 test("actual numbered Core schema preserves canonical identities and grants; audit failure rolls back",async()=>{

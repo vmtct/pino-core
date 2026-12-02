@@ -20,7 +20,7 @@ on:
         required: true
         type: string
       resource_jit:
-        description: Fresh PAP-2502 resource JIT JSON for this mode and SHA
+        description: Fresh PAP-2502 ACL child Sub-task JIT JSON with GPT Jira plugin readback
         required: true
         type: string
 permissions:
@@ -52,6 +52,7 @@ jobs:
           test "$GITHUB_ACTOR" = "vmtct"
           test "$GITHUB_TRIGGERING_ACTOR" = "vmtct"
           test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_RUN_ATTEMPT" = "1"
           test "$GITHUB_REPOSITORY" = "vmtct/pino-core"
           test "$GITHUB_REF" = "refs/heads/main"
           test "$GITHUB_SHA" = "$CORE_SHA"
