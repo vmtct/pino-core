@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { StaffRegistrationService } from "../src/app/staff-registration-service";
 import { StaffRegistrationCenterPolicy } from "../src/app/staff-registration-selected-center-policy";
+import { StaffCenterDirectoryReadService } from "../src/app/staff-center-directory-read-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { createRequestContext, asPublicAnonymousRequestContext } from "../src/app/request-context";
@@ -53,7 +54,7 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-founder",email:boot.normalizedEmail};
     const access=new AccessService(db),service=new StaffRegistrationService(db,"local-only-test-password-pepper-at-least-32-chars");
     const policy=new StaffRegistrationCenterPolicy(db,access);
-    const managerRole=await access.createRole(dev(),founder,{roleKey:"local-manager-review",displayName:"Local Manager",permissionKeys:["team.bo.access","staff.registration.view","staff.registration.review"]});
+    const managerRole=await access.createRole(dev(),founder,{roleKey:"local-manager-review",displayName:"Local Manager",permissionKeys:["team.bo.access","staff.registration.view","staff.registration.review","staff.record.view"]});
     const staffRole=await access.createRole(dev(),founder,{roleKey:"local-staff-review",displayName:"Local Staff",permissionKeys:["staff.schedule.view_self","session.roster.view","session.evidence.submit","delivery.class_opening.confirm_self"]});
     const managerId=createCanonicalId<"access_user">();
     raw.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)").run(managerId,at,at);
@@ -84,6 +85,15 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const approval={idempotencyKey:"local-approve-"+requestId,assignments:[{roleId:staffRole,scopeType:"CENTER" as const,scopeId:a}],pinoriaIdentity:{mode:"CREATE_STAFF_ONLY_PERSON" as const},centerReview:{centerId:a,expectedVersion:1}};
     await assert.rejects(service.approve(dev(),manager,requestId,{...approval,assignments:[{...approval.assignments[0]!,scopeType:"GLOBAL",scopeId:null}]}));
     await assert.rejects(service.approve(dev(),manager,requestId,{...approval,assignments:[{...approval.assignments[0]!,roleId:managerRole}]}));
+    // Force an affiliation persistence failure in this isolated in-memory DB: all provisioning must roll back.
+    const count=(table:string)=>raw.prepare("SELECT count(*) n FROM "+table).get()?.n;
+    const tables=["workforce_staff_members","persons","access_users","access_role_assignments","workforce_staff_center_memberships","audit_events"];
+    const before=tables.map(count);
+    raw.exec("CREATE TRIGGER local_affiliation_failure BEFORE INSERT ON workforce_staff_center_memberships BEGIN SELECT RAISE(ABORT, 'LOCAL_AFFILIATION_FAILURE'); END;");
+    await assert.rejects(service.approve(dev(),manager,requestId,approval));
+    assert.deepEqual(tables.map(count),before);
+    assert.equal(raw.prepare("SELECT status FROM workforce_staff_registration_requests WHERE id=?").get(requestId)?.status,"PENDING");
+    raw.exec("DROP TRIGGER local_affiliation_failure");
     const approved=await service.approve(dev(),manager,requestId,approval);
     assert.equal(approved.status,"APPROVED");
     assert.deepEqual(await service.approve(dev(),manager,requestId,approval),approved);
@@ -91,9 +101,20 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     assert.equal(grant?.scope_type,"CENTER");assert.equal(grant?.scope_id,a);assert.equal(grant?.role_id,staffRole);
     const persisted=raw.prepare("SELECT status,selected_center_id,version,reviewed_by_user_id FROM workforce_staff_registration_requests WHERE id=?").get(requestId);
     assert.equal(persisted?.status,"APPROVED");assert.equal(persisted?.selected_center_id,a);assert.equal(persisted?.version,2);assert.equal(persisted?.reviewed_by_user_id,managerId);
+    // PAP-2444: newly approved Staff must have its explicit canonical Workforce affiliation; no legacy backfill.
+    const affiliation=raw.prepare("SELECT count(*) n FROM workforce_staff_center_memberships WHERE staff_member_id=? AND center_id=? AND status=\x27ACTIVE\x27").get(approved.staffMemberId,a);
+    assert.equal(affiliation?.n,1,"PAP-2444 approved Staff must have exactly one current selected-Center affiliation");
+    const membership=raw.prepare("SELECT id,source,source_reference,created_by_user_id,updated_by_user_id,version FROM workforce_staff_center_memberships WHERE staff_member_id=? AND center_id=?").get(approved.staffMemberId,a);
+    assert.equal(membership?.source,"AUTHORIZED_ASSIGNMENT");assert.equal(membership?.source_reference,requestId);
+    assert.equal(membership?.created_by_user_id,managerId);assert.equal(membership?.updated_by_user_id,managerId);assert.equal(membership?.version,1);
+    assert.equal(raw.prepare("SELECT count(*) n FROM workforce_staff_center_memberships WHERE staff_member_id=?").get(approved.staffMemberId)?.n,1);
+    const directory=new StaffCenterDirectoryReadService(db,access);
+    assert.deepEqual((await directory.list(manager,a)).map(x=>x.id),[approved.staffMemberId]);
+    await assert.rejects(directory.list(manager,b));
     assert.equal(raw.prepare("SELECT count(*) n FROM audit_events WHERE subject_id=? AND action='WORKFORCE_STAFF_REGISTRATION_APPROVED'").get(requestId)?.n,1);
     const audit=raw.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='WORKFORCE_STAFF_REGISTRATION_APPROVED'").get(requestId);
-    assert.equal((JSON.parse(String(audit?.payload_json)) as {centerId:string}).centerId,a);
+    const auditPayload=JSON.parse(String(audit?.payload_json)) as {centerId:string;centerMembershipId:string};
+    assert.equal(auditPayload.centerId,a);assert.equal(auditPayload.centerMembershipId,membership?.id);
     await service.submitPublic(publicCtx(),makeSubmission(a,"reject-local@pino.invalid"));
     const rejectId=parseCanonicalId<"workforce_staff_registration_request">((await policy.list(manager,a))[0]!.id);
     const rejection={idempotencyKey:"local-reject-"+rejectId,reason:"QA no longer requires",centerReview:{centerId:a,expectedVersion:1}};
