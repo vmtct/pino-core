@@ -174,3 +174,43 @@ test("full synthetic source census adds only Camera and excludes separate absent
   assert.deepEqual(JSON.parse(sql.prepare("SELECT added_keys_json FROM access_permission_registry_revisions").get().added_keys_json),[TARGET]);
  }finally{sql.close();}
 });
+
+// PAP-2502: retain exact temporal and zero-write fences before any future receipt format change.
+test("admission freshness boundaries and bound JIT fields remain fail closed",()=>{
+ const t=Date.parse("2026-12-02T00:00:00.000Z");
+ const a=makeAdmission();
+ const at=n=>new Date(t+n).toISOString();
+ const valid={...a.jit,issuedAt:at(-300000),expiresAt:at(600000)};
+ validateAdmission({...a,jit:valid},t);
+ for(const patch of [
+  {issuedAt:at(-300001),expiresAt:at(599999)},
+  {issuedAt:at(1),expiresAt:at(600000)},
+  {expiresAt:at(0)},
+  {expiresAt:at(600001)},
+  {issuedAt:"not-a-time"},
+  {expiresAt:"not-a-time"},
+  {resource:"staging:other:DB:other"},
+  {sha:"b".repeat(40)},
+  {actor:"other"}
+ ])assert.throws(()=>validateAdmission({...a,jit:{...valid,...patch}},t),/FRESH_RESOURCE_JIT_REQUIRED/);
+});
+test("invalid admission and failed initial evidence recheck never access storage",async()=>{
+ let accesses=0,rechecks=0;
+ const db=new Proxy({}, {get(){accesses++;throw Error("unexpected storage access");}});
+ const a=makeAdmission("APPLY");
+ await assert.rejects(provisionCameraIdentity(db,PERMISSION_REGISTRY,{...a,jit:{...a.jit,resource:"wrong"}},async()=>{rechecks++;}),/FRESH_RESOURCE_JIT_REQUIRED/);
+ assert.equal(rechecks,0);assert.equal(accesses,0);
+ await assert.rejects(provisionCameraIdentity(db,PERMISSION_REGISTRY,a,async()=>{rechecks++;throw Error("synthetic evidence drift");}),/synthetic evidence drift/);
+ assert.equal(rechecks,1);assert.equal(accesses,0);
+});
+test("failed second evidence recheck after read-only plan never begins a batch",async()=>{
+ const {sql,db}=fixture();try{
+  let rechecks=0,batches=0;
+  const guarded={...db,batch(){batches++;throw Error("unexpected batch");}};
+  await assert.rejects(provisionCameraIdentity(guarded,PERMISSION_REGISTRY,makeAdmission("APPLY"),async()=>{if(++rechecks===2)throw Error("synthetic serving drift");}),/synthetic serving drift/);
+  assert.equal(rechecks,2);assert.equal(batches,0);
+  assert.equal(count(sql,"access_permissions"),2);
+  assert.equal(count(sql,"access_permission_registry_revisions"),0);
+  assert.equal(count(sql,"audit_events"),0);
+ }finally{sql.close();}
+});
