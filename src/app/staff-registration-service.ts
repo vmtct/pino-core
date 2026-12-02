@@ -402,10 +402,19 @@ export class StaffRegistrationService {
       authenticationMethod,
     };
 
+    // PAP-2444: the explicit selected-Center approval creates the separate Workforce affiliation.
+    // Scoped review already forbids linking an existing Staff; never infer a legacy membership from Access.
+    const centerMembership = scoped && !linkingExisting ? {
+      id: createCanonicalId<"staff_center_membership">(), centerId: scoped.centerId,
+    } : null;
     const statements: D1PreparedStatement[] = [
       ...(scoped ? [centerPolicy.prepareReviewCommitGuard(principal, scoped.centerId, requestId, scoped.expectedVersion, {roleId:input.assignments[0]!.roleId, permissionKeys:scopedRoleKeys})] : []),
       ...setupStatements,
       ...identity.statements,
+      ...(centerMembership ? [this.db.prepare(
+        "INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) " +
+        "VALUES(?,?,?,'ACTIVE','AUTHORIZED_ASSIGNMENT',?,?,?,?,?)",
+      ).bind(centerMembership.id,staffMemberId,centerMembership.centerId,requestId,at,principal.userId,at,principal.userId)] : []),
       ...accessStatements,
       ...postAccessStatements,
       this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
@@ -419,7 +428,7 @@ export class StaffRegistrationService {
         "WORKFORCE_STAFF_REGISTRATION_APPROVED",
         "workforce_staff_registration_request",
         requestId,
-        { staffMemberId, userId, assignmentIds, linkingExisting, ...(scoped ? {centerId:scoped.centerId} : {}) },
+        { staffMemberId, userId, assignmentIds, linkingExisting, ...(scoped ? {centerId:scoped.centerId} : {}), ...(centerMembership ? {centerMembershipId:centerMembership.id} : {}) },
         { type: "user", id: principal.userId },
         at,
       )),
