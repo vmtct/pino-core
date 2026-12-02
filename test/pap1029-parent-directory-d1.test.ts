@@ -77,5 +77,21 @@ describe("PAP-1029 real D1 Parent Directory read isolation", () => {
     const privileged = await detailReader.detail({ parentId: parent.id, centerIds: [affiliatedCenter], now: at, auditAuthorized: true });
     expect(privileged?.audit.some(x=>x.action==="GUARDIAN_LINKED")).toBe(true);
     expect(JSON.stringify(privileged)).not.toContain("HIGHLY_SENSITIVE_SENTINEL");
+    // PAP-2476 only an explicitly scoped, already authorized read enables contactDisplay.
+    const authorized = await reader.directory({limit:100,offset:0,now:at,centerIds:[affiliatedCenter],contactDisplayCenterId:affiliatedCenter});
+    expect(authorized.items.find(item=>item.id===parent.id)?.contactDisplay).toEqual({state:"AVAILABLE",type:"PHONE",value:"+84901234567"});
+    expect((await reader.directory({now:at,centerIds:[unrelatedCenter],contactDisplayCenterId:unrelatedCenter})).items).toHaveLength(0);
+    expect(JSON.stringify(await reader.directory({now:at,centerIds:[affiliatedCenter],contactDisplayCenterId:unrelatedCenter}))).not.toContain("+84901234567");
+    expect(JSON.stringify(await reader.directory({now:at,contactDisplayCenterId:affiliatedCenter}))).not.toContain("+84901234567");
+    const fullDetail=await detailReader.detail({parentId:parent.id,centerIds:[affiliatedCenter],now:at,auditAuthorized:false,contactDisplayCenterId:affiliatedCenter});
+    expect(fullDetail?.contacts[0]?.contactDisplay).toEqual({state:"AVAILABLE",type:"PHONE",value:"+84901234567"});
+    expect(fullDetail?.audit).toEqual([]);
+    expect(await detailReader.detail({parentId:parent.id,centerIds:[unrelatedCenter],now:at,auditAuthorized:false,contactDisplayCenterId:unrelatedCenter})).toBeNull();
+    expect(JSON.stringify(await detailReader.detail({parentId:parent.id,centerIds:[affiliatedCenter],now:at,auditAuthorized:false,contactDisplayCenterId:unrelatedCenter}))).not.toContain("+84901234567");
+    expect(JSON.stringify(await detailReader.detail({parentId:parent.id,centerIds:null,now:at,auditAuthorized:false,contactDisplayCenterId:affiliatedCenter}))).not.toContain("+84901234567");
+    await db.prepare("UPDATE parent_contact_identifiers SET retired_at=created_at WHERE parent_user_id=?").bind(parent.id).run();
+    const retired=await detailReader.detail({parentId:parent.id,centerIds:[affiliatedCenter],now:at,auditAuthorized:false,contactDisplayCenterId:affiliatedCenter});
+    expect(retired?.contacts).toEqual([]);
+    expect((await reader.directory({now:at,centerIds:[affiliatedCenter],contactDisplayCenterId:affiliatedCenter})).items.find(item=>item.id===parent.id)?.contactDisplay).toBeUndefined();
   });
 });

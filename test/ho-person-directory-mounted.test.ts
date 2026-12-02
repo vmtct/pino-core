@@ -18,10 +18,10 @@ it("PAP-2178 private HO Person real Founder only, GET and no BO exposure",async(
  const auth=new StaffPasswordService(db,pepper);
  const founder=await auth.login(context,{loginIdentifier:boot.normalizedEmail,password});
  const id=createCanonicalId<"person">();
- await db.prepare("INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)").bind(id,at,at).run();
+ await db.prepare("INSERT INTO persons(id,full_name,mobile,gender,birth_year,birth_month,birth_day,birth_precision,created_at,updated_at,version) VALUES(?,?,?,?,2024,2,29,'FULL_DATE',?,?,1)").bind(id,"QA Canonical Person","+84900000217","MALE",at,at).run();
  const ho=(path:string,method="GET",token=founder.token)=>executeHoWorldPasswordSession(e,{method,path},token);
  const root="identity/persons";
- expect(await ho(root+"/"+id)).toMatchObject({status:200,body:{data:{id,roles:[],avatar:{status:"SELF_MISSING"}}}});
+ expect(await ho(root+"/"+id)).toMatchObject({status:200,body:{data:{id,demographics:{fullName:"QA Canonical Person",mobile:"+84900000217",gender:"MALE",birthYear:2024,birthMonth:2,birthDay:29,birthPrecision:"FULL_DATE"},roles:[],avatar:{status:"SELF_MISSING"}}}});
  const list=await ho(root+"?limit=1");expect(list.status).toBe(200);expect(Array.isArray((list.body as {data:{items:unknown}}).data.items)).toBe(true);
  const counts=await ho(root+"/unlinked-counts");expect(counts.status).toBe(200);const diagnostic=(counts.body as {data:{students:unknown;staff:unknown}}).data;expect(typeof diagnostic.students).toBe("number");expect(typeof diagnostic.staff).toBe("number");
  expect((await ho(root,"POST")).status).toBe(405);
@@ -35,6 +35,7 @@ it("PAP-2178 private HO Person real Founder only, GET and no BO exposure",async(
  await access.assignRole(context,founder.principal,{userId,roleId:role,scopeType:"GLOBAL",scopeId:null});
  const other=await auth.login(context,{loginIdentifier:email,password});
  expect((await ho(root,"GET",other.token)).status).toBe(403);
+ const deniedDetail=await ho(root+"/"+id,"GET",other.token);expect(deniedDetail.status).toBe(403);expect(JSON.stringify(deniedDetail.body)).not.toContain("+84900000217");
  expect((await executeBoAccessPasswordSession(e,{method:"GET",path:root},founder.token)).status).not.toBe(200);
  expect((await executeBoAccessPasswordSession(e,{method:"GET",path:root},other.token)).status).not.toBe(200);
  await auth.revoke(founder.token);
