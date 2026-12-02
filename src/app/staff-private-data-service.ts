@@ -31,7 +31,7 @@ export interface ApprovedStaffRegistrationEvidence {
   selectedCenterId: CanonicalId<"center">;
   submittedAt: string;
   registrationVersion: number;
-  consentAccepted: null;
+  consentAccepted: true | null;
   original: {
     legalName: string; email: string; mobile: string | null;
     dateOfBirth: string | null; gender: null; currentAddress: string | null;
@@ -161,6 +161,7 @@ export class StaffPrivateDataService {
       !Number.isSafeInteger(row.version) || row.version < 1) storageUnavailable();
     const pii = row.pii_ciphertext ? await this.registrationPii(row) : null;
     if (row.pii_ciphertext !== null && (!pii || typeof pii !== "object" || Array.isArray(pii))) storageUnavailable();
+    if (pii && Object.hasOwn(pii, "consentAccepted") && pii.consentAccepted !== true) storageUnavailable();
     const rows = await this.db.prepare(
       "SELECT id,side,mime_type,byte_size,created_at FROM workforce_staff_registration_documents WHERE registration_request_id=? ORDER BY side,id"
     ).bind(registrationId).all<Pick<DocumentRow, "id" | "side" | "mime_type" | "byte_size" | "created_at">>();
@@ -180,7 +181,7 @@ export class StaffPrivateDataService {
     });
     const evidence: ApprovedStaffRegistrationEvidence = {
       registrationId, staffMemberId, selectedCenterId: centerId, submittedAt: row.submitted_at,
-      registrationVersion: row.version, consentAccepted: null,
+      registrationVersion: row.version, consentAccepted: pii?.consentAccepted === true ? true : null,
       original: {
         legalName: row.display_label, email: row.email_normalized, mobile: originalText(row.mobile),
         dateOfBirth: originalText(pii?.dateOfBirth), gender: null, currentAddress: originalText(pii?.currentAddress),

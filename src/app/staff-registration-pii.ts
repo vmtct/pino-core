@@ -2,6 +2,8 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export interface StaffRegistrationSensitiveProfile {
+  /** PAP-2522: explicit original affirmative consent; absent in legacy envelopes. */
+  consentAccepted?: true;
   dateOfBirth: string | null;
   currentAddress: string | null;
   governmentIdNumber: string | null;
