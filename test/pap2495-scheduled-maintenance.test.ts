@@ -1,0 +1,20 @@
+import {expect,it} from "vitest";
+import {runScheduledMaintenance} from "../src/app/scheduled-maintenance";
+it("PAP-2495 scheduled maintenance waits for both independent tasks and preserves errors",async()=>{
+ const calls:string[]=[];
+ const post=()=>{calls.push("post");return Promise.resolve();};
+ const photo=()=>{calls.push("photo");return Promise.resolve();};
+ await runScheduledMaintenance(post,photo);
+ expect(calls).toEqual(["post","photo"]);
+ const failPost=()=>{calls.push("post-fail");return Promise.reject(new Error("post failed"));};
+ await expect(runScheduledMaintenance(failPost,photo)).rejects.toThrow("post failed");
+ expect(calls.slice(-2)).toEqual(["post-fail","photo"]);
+ const failPhoto=()=>{calls.push("photo-fail");return Promise.reject(new Error("photo failed"));};
+ await expect(runScheduledMaintenance(post,failPhoto)).rejects.toThrow("photo failed");
+ expect(calls.slice(-2)).toEqual(["post","photo-fail"]);
+ await expect(runScheduledMaintenance(failPost,failPhoto)).rejects.toThrow("Scheduled post cleanup and photo lifecycle failed");
+ expect(calls.slice(-2)).toEqual(["post-fail","photo-fail"]);
+ const synchronousFailure=()=>{calls.push("sync-fail");throw new Error("sync failure");};
+ await expect(runScheduledMaintenance(synchronousFailure,photo)).rejects.toThrow("sync failure");
+ expect(calls.slice(-2)).toEqual(["sync-fail","photo"]);
+});

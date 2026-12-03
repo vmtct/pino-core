@@ -66,7 +66,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(centerIds!==null&&centerIds.length===0)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Parent detail Center scope is not authorized",category:"forbidden",httpStatus:403});
     await requireScopedFeatureCenters(access,principal,"identity.parent_directory.view",centerIds);
     const auditAuthorized=await canAuthorize(access,principal,"access.audit.view",{});
-    const detail=await new ParentDetailReadService(db).detail({parentId,centerIds,auditAuthorized});
+    const detail=await new ParentDetailReadService(db).detail({parentId,centerIds,auditAuthorized,...(explicitCenterId?{contactDisplayCenterId:explicitCenterId}:{})});
     if(!detail)throw new DomainError({code:ErrorCode.NotFound,message:"Parent detail was not found in authorized scope",category:"not_found",httpStatus:404});
     // Only Core, after all three Center permissions and the actual scoped D1 query,
     // can attest the selected Center. No Team/BO client-generated scope receipt.
@@ -125,7 +125,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const page=await new ParentDirectoryReadService(db).directory({
       limit:pageValue("limit",100,1,100),
       offset:pageValue("offset",0,0,10000),
-      centerIds
+      centerIds,...(explicitCenterId?{contactDisplayCenterId:explicitCenterId}:{})
     });
     // A Core-attested scope receipt is not a browser assertion: Core attaches this only
     // after verifying the effective Center and applying it to the directory SQL.

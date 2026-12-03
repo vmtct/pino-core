@@ -21,6 +21,8 @@ type Access=Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize
 type Row={category:GuestCategory;guardian_parent_user_id:string|null;guardian_relationship:GuestGuardian["relationship"]|null;id:string;person_id:string;person_mobile:string|null;person_version:number;center_id:string;center_name:string;name:string|null;gender:GuestGender|null;phone:string|null;birth_date:string|null;birth_year:number|null;birth_month:number|null;birth_day:number|null;birth_precision:"UNKNOWN"|"YEAR_ONLY"|"YEAR_MONTH"|"FULL_DATE";email:string|null;note:string|null;version:number;created_at:string;updated_at:string;created_by_user_id:string;updated_by_user_id:string};
 type Receipt={fingerprint:string;guest_id:string;committed_version:number};
 export type GuestProjection=GuestFields&{category:GuestCategory;guardian?:{parentUserId:string;relationship:GuestGuardian["relationship"];displayName:string|null;maskedPhone:string;phoneVerified:boolean}|null;id:string;personId:string;centerId:string;centerName:string;version:number;createdAt:string;updatedAt:string;createdBy:string|null;updatedBy:string|null};
+/** Full guardian contact is an additive detail-only projection, never part of write receipts. */
+export type GuestDetailProjection=Omit<GuestProjection,"guardian">&{guardian:(NonNullable<GuestProjection["guardian"]>&{phoneDisplay?:string})|null};
 export type GuestWriteResult={guest:GuestProjection;committedVersion:number;replayed:boolean};
 const SELECT="SELECT g.*,p.mobile AS person_mobile,p.version AS person_version,c.display_name AS center_name FROM mytime_guest_identity_view g JOIN persons p ON p.id=g.person_id JOIN centers c ON c.id=g.center_id AND c.status='active'";
 const ACTIVE="SELECT 1 FROM centers WHERE id=? AND status='active'";
@@ -61,10 +63,10 @@ export class MyTimeGuestService {
    await this.access.authorize(p,permission,{centerId},at);
   }
  }
- private async guardianContact(p:AccessPrincipal,center:string,parent:string){
+ private async guardianContact(p:AccessPrincipal,center:string,parent:string,includePhoneDisplay=false){
   await this.parentAuth(p,center);
   // Same active affiliation OR current Student/placement rule as Parent Directory.
-  // One scoped SELECT for the live contact; never serialize the raw value.
+  // Raw normalized contact is returned only for the admitted Guest detail read.
   const at=this.clock().toISOString(),localDate=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Ho_Chi_Minh",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(at));
   const row=await this.db.prepare(`SELECT p.display_name,i.normalized_value,i.verified_at FROM parent_user_identity_view p
    JOIN centers c ON c.id=? AND c.status='active'
@@ -80,12 +82,23 @@ export class MyTimeGuestService {
    ORDER BY i.is_primary DESC,i.id LIMIT 1`).bind(center,id(parent),at,at,localDate,localDate).first<{display_name:string|null;normalized_value:string;verified_at:string|null}>();
   if(!row)absent();
   await this.parentAuth(p,center);
-  return {displayName:row.display_name,maskedPhone:maskParentContact(row.normalized_value,"PHONE")??"••••",phoneVerified:row.verified_at!==null};
+  return {displayName:row.display_name,maskedPhone:maskParentContact(row.normalized_value,"PHONE")??"••••",phoneVerified:row.verified_at!==null,...(includePhoneDisplay&&/^\+[1-9]\d{6,14}$/.test(row.normalized_value)?{phoneDisplay:row.normalized_value}:{})};
  }
- private async projectDetail(p:AccessPrincipal,center:string,r:Row,names:ReadonlyMap<string,string>):Promise<GuestProjection>{
+ private async projectDetail(p:AccessPrincipal,center:string,r:Row,names:ReadonlyMap<string,string>,includePhoneDisplay=false):Promise<GuestDetailProjection>{
   const base=project(r,names);
   if(r.category!=="MINOR"||!r.guardian_parent_user_id||!r.guardian_relationship)return {...base,guardian:null};
-  try{return {...base,guardian:{parentUserId:r.guardian_parent_user_id,relationship:r.guardian_relationship,...await this.guardianContact(p,center,r.guardian_parent_user_id)}};}
+  try{
+   const contact=await this.guardianContact(p,center,r.guardian_parent_user_id,includePhoneDisplay);
+   if(includePhoneDisplay){
+    const current=await this.row(center,r.id);
+    if(current.version!==r.version||current.person_id!==r.person_id||current.category!==r.category||
+       current.guardian_parent_user_id!==r.guardian_parent_user_id||current.guardian_relationship!==r.guardian_relationship)conflict();
+    // Recheck eligible active Parent/contact and ordinary Parent read authority before returning a full value.
+    const verified=await this.guardianContact(p,center,r.guardian_parent_user_id,true);
+    if(JSON.stringify(verified)!==JSON.stringify(contact))conflict();
+   }
+   return {...base,guardian:{parentUserId:r.guardian_parent_user_id,relationship:r.guardian_relationship,...contact}};
+  }
   catch(e){if(e instanceof DomainError&&[403,404].includes(e.httpStatus))return {...base,guardian:null};throw e;}
  }
  private async projection(ctx:RequestContext,p:AccessPrincipal,center:string,action:Action,rows:Row[],includeGuardian=false){
@@ -100,8 +113,13 @@ export class MyTimeGuestService {
   const page=await this.projection(ctx,p,center,"VIEW",rows.slice(0,limit));
   return {guests:page,nextBeforeId:rows.length>limit?page.at(-1)!.id:null,scopeCenterId:center};
  }
- async detail(ctx:RequestContext,p:AccessPrincipal,center:string,guest:string){
-  id(guest);await this.auth(ctx,p,"VIEW",center);return (await this.projection(ctx,p,center,"VIEW",[await this.row(center,guest)],true))[0]!;
+ async detail(ctx:RequestContext,p:AccessPrincipal,center:string,guest:string):Promise<GuestDetailProjection>{
+  id(guest);await this.auth(ctx,p,"VIEW",center);
+  const row=await this.row(center,guest),names=await this.actorNames([...new Set([row.created_by_user_id,row.updated_by_user_id])]);
+  await this.auth(ctx,p,"VIEW",center);
+  const fresh=await this.row(center,guest),result=await this.projectDetail(p,center,fresh,names,true);
+  await this.auth(ctx,p,"VIEW",center);
+  return result;
  }
  async history(ctx:RequestContext,p:AccessPrincipal,center:string,guest:string){
   id(guest);await this.auth(ctx,p,"VIEW",center);await this.row(center,guest);

@@ -1969,3 +1969,60 @@ test("PAP-2474 exact Guest structural migration and predecessor only after appli
  assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
  assert.throws(()=>run({...sources,"0219_unrelated.sql":"CREATE TRIGGER arbitrary AFTER UPDATE ON unrelated BEGIN SELECT 1; END;"},[...ledger,guestVisitMigrationName]),/requires explicit migration admission/);
 });
+
+const checkoutEvidenceMigrationName="0219_workforce_checkout_photo_evidence.sql";
+test("PAP-2495 exact checkout evidence structural migration and predecessor only after applied 0218",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=checkoutEvidenceMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<checkoutEvidenceMigrationName);
+ const sql=sources[checkoutEvidenceMigrationName],exact=/requires exact PAP-2495 0219 dual-phase Camera admission/;
+ assert.equal(ledger.at(-1),guestVisitMigrationName);
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"80e9f83467493bb61b94ced1a310cfc74701468d073203e45c5a0176d31f5b14");
+ assert.deepEqual(run(sources,ledger).pending,[checkoutEvidenceMigrationName]);
+ assert.equal(run(sources,[...ledger,checkoutEvidenceMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[checkoutEvidenceMigrationName]:sql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[checkoutEvidenceMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[guestVisitMigrationName]:guestVisitMigrationSql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0219_renamed.sql":sql};delete renamed[checkoutEvidenceMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+});
+
+const customStaffMigrationName="0220_staff_custom_role_identity.sql";
+test("PAP-2512 exact custom Staff identity structural migration and predecessor only after applied 0219",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=customStaffMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<customStaffMigrationName);
+ const sql=sources[customStaffMigrationName],exact=/requires exact PAP-2512 0220 custom Staff identity admission/;
+ assert.equal(ledger.at(-1),checkoutEvidenceMigrationName);
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"a5905a0db0366c549410f5f4ae63c95444ed05952d2a9587a18acabff7612e1e");
+ assert.deepEqual(run(sources,ledger).pending,[customStaffMigrationName]);
+ assert.equal(run(sources,[...ledger,customStaffMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[customStaffMigrationName]:sql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[customStaffMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[checkoutEvidenceMigrationName]:sources[checkoutEvidenceMigrationName]+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0220_renamed.sql":sql};delete renamed[customStaffMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+});
+
+const staffBankMigrationName="0221_workforce_staff_current_bank_profile.sql";
+test("PAP-2538 exact Staff bank structural SQL only after applied 0220; reject drift and renamed SQL",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=staffBankMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<staffBankMigrationName);
+ const sql=sources[staffBankMigrationName],exact=/requires exact PAP-2538 0221 Staff bank profile admission/;
+ assert.equal(ledger.at(-1),customStaffMigrationName);
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"965a80a340e1c1cb68d3fe4e3bff83479dcad1a251dcfdc7784903b827131f6b");
+ assert.deepEqual(run(sources,ledger).pending,[staffBankMigrationName]);
+ assert.equal(run(sources,[...ledger,staffBankMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[staffBankMigrationName]:sql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[staffBankMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[customStaffMigrationName]:sources[customStaffMigrationName]+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0221_renamed.sql":sql};delete renamed[staffBankMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+});

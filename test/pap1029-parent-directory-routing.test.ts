@@ -52,9 +52,10 @@ describe("PAP-1029 Parent Directory actual BO transport path", () => {
     expect(result?.status).toBe(200);
     expect(result?.body).toMatchObject({ data: { scopeCenterId: center, limit: 25, offset: 0 } });
     expect(s.calls.every(call => call.params.includes(center))).toBe(true);
-    expect(JSON.stringify(result)).not.toContain("+84901234567");
+    expect(result?.body).toMatchObject({data:{items:[{contactDisplay:{state:"AVAILABLE",type:"PHONE",value:"+84901234567"}}]}});
     const unscoped = await execute(stub(), { method: "GET", path: "identity/parents/directory" });
     expect((unscoped?.body as {data: Record<string, unknown>}).data).not.toHaveProperty("scopeCenterId");
+    expect(JSON.stringify(unscoped)).not.toContain("+84901234567");
 
     const denied = stub();
     denied.access.authorize = (_principal, permission, resource) => {
