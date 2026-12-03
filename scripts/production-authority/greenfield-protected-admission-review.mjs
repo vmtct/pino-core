@@ -1,0 +1,57 @@
+// PAP-1017: protected entrypoint for read-only greenfield release admission.
+// No provider credential, deployment, or write authority is granted here.
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {isDeepStrictEqual as equal} from 'node:util';
+import {GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
+import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
+const repo='vmtct/pino-core',repoId=1332939115;
+const positive=x=>Number.isSafeInteger(x)&&x>0;
+const check=(ok,reason)=>{if(!ok)throw Error(reason);};
+const noAuthority={providerEvidenceVerified:false,releaseAuthorized:false,deployable:false,rollbackAuthorized:false,reopenAuthorized:false,deleteAuthorized:false};
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const safe=e=>/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'PROTECTED_REVIEW_FAILED';
+const hold=reason=>({kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'HOLD',reason,...noAuthority});
+function reviewContext({event,env,api,git}){
+ const issueNumber=event?.issue?.number;
+ check(positive(issueNumber),'ISSUE_NUMBER_INVALID');
+ const repository=api(''),issue=api('issues/'+issueNumber);
+ const ctx=reviewGreenfieldReleaseRequestContext({event,issue,repository,env,checkoutSha:git(['rev-parse','HEAD']).toString('utf8').trim(),currentMain:api('git/ref/heads/main')?.object?.sha,clean:git(['status','--porcelain']).length===0});
+ check(ctx.status==='REQUEST_CONTEXT_REVIEW_ONLY','REQUEST_CONTEXT_HOLD');
+ const id=Number(env.GITHUB_RUN_ID),workflow=api('actions/workflows/core-greenfield-production-release.yml'),run=api('actions/runs/'+id);
+ check(positive(id)&&workflow?.path===GREENFIELD_RELEASE_WORKFLOW&&workflow.state==='active'&&positive(workflow.id),'PROTECTED_WORKFLOW_DRIFT');
+ check(run?.id===id&&run.workflow_id===workflow.id&&run.path===GREENFIELD_RELEASE_WORKFLOW&&run.head_sha===ctx.fields.CORE_SHA&&run.head_branch==='main'&&run.event==='issues'&&run.repository?.id===repoId&&run.repository?.full_name===repo&&run.head_repository?.id===repoId&&run.head_repository?.full_name===repo&&run.actor?.login==='vmtct'&&run.run_attempt===1&&run.status==='in_progress','PROTECTED_RUN_DRIFT');
+ return ctx;
+}
+export function collectProtectedAdmissionReview({event,env,api,git,fetchArchive,now=Date.now()}={}){
+ try{
+  // Refuse locally before API or archive access. Env validation is then bound
+  // again to the independently read repository, event issue and actual run.
+  check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1','PROTECTED_CONTEXT_REQUIRED');
+  check(typeof api==='function'&&typeof git==='function'&&typeof fetchArchive==='function'&&Number.isFinite(now),'INPUT_INVALID');
+  const initial=reviewContext({event,env,api,git});
+  const artifacts=reviewGreenfieldReleaseArtifacts({context:initial,api,git,fetchArchive,now});
+  check(artifacts.status==='REVIEW_CONSUMER_ARTIFACT_ONLY','HOSTED_ARTIFACT_ADMISSION_HOLD');
+  const final=reviewContext({event,env,api,git});
+  check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
+  const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,missingProofs:['exact-release-manifest','trusted-current-provider-inventory-and-candidate-binding','candidate-specific-founder-bootstrap-and-staff-registration','negative-acl-and-provider-contracts','access-evaluator-exact-team-authority','q1-writer-closure-and-recovery','protected-mutation-operator'],...noAuthority};
+  return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
+ }catch(e){return hold(safe(e));}
+}
+function main(){
+ const env=process.env;
+ check(env.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1'&&typeof env.GITHUB_EVENT_PATH==='string'&&env.GITHUB_EVENT_PATH.length>0,'PROTECTED_CONTEXT_REQUIRED');
+ check(process.argv.length===2,'CLI_ARGUMENTS_FORBIDDEN');
+ const event=JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8'));
+ const git=args=>execFileSync('git',args,{maxBuffer:32*1024*1024,timeout:30000,stdio:['ignore','pipe','pipe']});
+ const gh=(path,maxBuffer=32*1024*1024)=>execFileSync('gh',['api','--method','GET','repos/'+repo+(path?'/'+path:'')],{maxBuffer,timeout:60000,stdio:['ignore','pipe','pipe']});
+ const api=path=>JSON.parse(gh(path).toString('utf8'));
+ const fetchArchive=id=>{check(positive(id),'ARTIFACT_ID_INVALID');return gh('actions/artifacts/'+id+'/zip');};
+ const r=collectProtectedAdmissionReview({event,env,api,git,fetchArchive});
+ process.stdout.write(JSON.stringify(r)+'\n');
+ if(r.status==='HOLD')process.exitCode=1;
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){try{main();}catch(e){process.stdout.write(JSON.stringify(hold(safe(e)))+'\n');process.exitCode=1;}}

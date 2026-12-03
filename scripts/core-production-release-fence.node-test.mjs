@@ -116,3 +116,4 @@ import './production-authority/greenfield-operator-preflight.node-test.mjs';
 import './production-authority/greenfield-bundle-preflight.node-test.mjs';
 import './production-authority/greenfield-release-request.node-test.mjs';
 import './production-authority/greenfield-release-artifact-review.node-test.mjs';
+import './production-authority/greenfield-protected-admission-review.node-test.mjs';

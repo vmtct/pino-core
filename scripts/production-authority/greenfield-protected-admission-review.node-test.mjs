@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {collectProtectedAdmissionReview as review} from './greenfield-protected-admission-review.mjs';
+import {GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow} from './greenfield-release-request.mjs';
+const core='a'.repeat(40),repo='vmtct/pino-core',repoId=1332939115;
+const fields={CONFIRM:'RELEASE_FULL_GREENFIELD_OPTION_A',CANDIDATE_DB:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',OLD_DB:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',MEDIA:'pino-media',MEMBER_MEDIA:'pino-member-media-cutover-pap1017',STAFF_DOCUMENTS:'pino-staff-documents-cutover-pap1017',RETAIN_ALL_R2:'YES',LEGACY_IDENTITY_TRANSFER:'NO',CORE_SHA:core,TEAM_SHA:'b'.repeat(40),EVALUATOR_SHA:'c'.repeat(40),PREDECESSOR_VERSION:'11111111-1111-1111-1111-111111111111',PREDECESSOR_DEPLOYMENT:'22222222-2222-2222-2222-222222222222',SOURCE_RUN_ID:'100',SOURCE_ARTIFACT_ID:'101',REVIEW_RUN_ID:'102',REVIEW_ARTIFACT_ID:'103',RELEASE_MANIFEST_SHA256:'d'.repeat(64)};
+function fixture(){
+ const repository={id:repoId,full_name:repo},issue={id:11,number:12,title,state:'open',user:{login:'vmtct'},body:Object.entries(fields).map(([k,v])=>k+': '+v).join('\n')};
+ const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:repo,GITHUB_ACTOR:'vmtct',GITHUB_EVENT_NAME:'issues',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:repo+'/'+workflow+'@refs/heads/main',GITHUB_WORKFLOW_SHA:core,GITHUB_SHA:core,GITHUB_RUN_ID:'500',GITHUB_RUN_ATTEMPT:'1'};
+ const run={id:500,workflow_id:10,path:workflow,head_sha:core,head_branch:'main',event:'issues',repository:{...repository},head_repository:{...repository},actor:{login:'vmtct'},run_attempt:1,status:'in_progress'};
+ const data={'':repository,'issues/12':issue,'git/ref/heads/main':{object:{sha:core}},'actions/workflows/core-greenfield-production-release.yml':{path:workflow,state:'active',id:10},'actions/runs/500':run};
+ const f={event:{action:'opened',sender:{login:'vmtct'},repository:{...repository},issue:structuredClone(issue)},env,data,run,calls:[],archives:[],git:args=>Buffer.from(args[0]==='rev-parse'?core+'\n':'')};
+ f.api=p=>{f.calls.push(p);return data[p];};f.fetchArchive=id=>{f.archives.push(id);return Buffer.from('invalid archive');};
+ return f;
+}
+const noAuthority=r=>{for(const k of ['providerEvidenceVerified','releaseAuthorized','deployable','rollbackAuthorized','reopenAuthorized','deleteAuthorized'])assert.equal(r[k],false,k);};
+test('PAP-1017 local caller denied before API read or archive access',()=>{const f=fixture();delete f.env.GITHUB_ACTIONS;const r=review(f);assert.equal(r.reason,'PROTECTED_CONTEXT_REQUIRED');assert.deepEqual(f.calls,[]);assert.deepEqual(f.archives,[]);noAuthority(r);});
+for(const [name,mutate] of [['edited issue',f=>{f.data['issues/12'].body=f.data['issues/12'].body.replace(fields.TEAM_SHA,'e'.repeat(40));}],['wrong repo',f=>{f.data[''].id=0;}],['stale main',f=>{f.data['git/ref/heads/main'].object.sha='e'.repeat(40);}],['wrong actual workflow',f=>{f.run.workflow_id=999;}],['wrong run actor',f=>{f.run.actor.login='other';}],['prior run',f=>{f.run.status='completed';}],['actual retry',f=>{f.run.run_attempt=2;}],['wrong event',f=>{f.run.event='workflow_dispatch';}]]){
+ test('PAP-1017 protected caller HOLD: '+name,()=>{const f=fixture();mutate(f);const r=review(f);assert.equal(r.status,'HOLD');assert.deepEqual(f.archives,[]);noAuthority(r);});
+}
+test('PAP-1017 exact protected context still cannot skip hosted archive admission',()=>{const f=fixture(),r=review(f);assert.equal(r.reason,'HOSTED_ARTIFACT_ADMISSION_HOLD');assert.deepEqual(f.archives,[101]);noAuthority(r);});
+test('PAP-1017 CLI locally refuses without invoking gh or reading event',()=>{let error;try{execFileSync(process.execPath,['scripts/production-authority/greenfield-protected-admission-review.mjs'],{env:{...process.env,GITHUB_ACTIONS:'false'},stdio:['ignore','pipe','pipe']});}catch(e){error=e;}assert.equal(error?.status,1);const r=JSON.parse(error.stdout.toString());assert.equal(r.reason,'PROTECTED_CONTEXT_REQUIRED');noAuthority(r);});
