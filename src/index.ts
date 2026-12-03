@@ -18,6 +18,7 @@ import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequ
 import {executeHoPinoriaItemPasswordSession} from "./transport/ho/ho-pinoria-item-control-plane";
 import {executeHoWorldPasswordSession} from "./transport/ho/ho-world-control-plane";
 import {executeHoEditorialPasswordSession} from "./transport/ho/ho-editorial-control-plane";
+import {executeHoChecklistPasswordSession} from "./transport/ho/ho-checklist-control-plane";
 import {executeTosLearningRequest,executeTosLearningPasswordRequest,executeTosLearningSupportRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
@@ -57,10 +58,15 @@ import { DisplayPlatformService } from "./modules/display/application/display-pl
 import { bindTvRuntimeObservation, mayPersistTvRuntimeSource } from "./modules/display/domain/tv-runtime-observation";
 
 import {runScheduledPostCleanup} from "./modules/piner-post/application/post-attachment-cleanup-scheduled";
+import {runScheduledPhotoLifecycle} from "./modules/workforce/application/timekeeping-photo-lifecycle-scheduled";
+import {runScheduledMaintenance} from "./app/scheduled-maintenance";
 
 export default {
   async scheduled(controller, env): Promise<void> {
-    await runScheduledPostCleanup(controller.cron, env);
+    await runScheduledMaintenance(
+      () => runScheduledPostCleanup(controller.cron, env),
+      () => runScheduledPhotoLifecycle(controller.cron, env),
+    );
   },
   async fetch(request, env): Promise<Response> {
     return handleRequest(request, env);
@@ -259,6 +265,13 @@ export class HoWorldControlPlane extends WorkerEntrypoint<Env>{
 export class HoEditorialControlPlane extends WorkerEntrypoint<Env>{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoEditorialPasswordSession(this.env,request,token);
+  }
+}
+
+/** PAP-2439: dedicated private HO Checklist service binding; never public HTTP or generic BO RPC. */
+export class HoChecklistControlPlane extends WorkerEntrypoint<Env>{
+  async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
+    return executeHoChecklistPasswordSession(this.env,request,token);
   }
 }
 

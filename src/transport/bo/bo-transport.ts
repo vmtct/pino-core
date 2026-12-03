@@ -53,6 +53,7 @@ import { dispatchPayrollPeriodRollupTransport } from "./payroll-period-rollup-tr
 import { dispatchPayrollAdjustmentTransport } from "./payroll-adjustment-transport";
 import { dispatchDailyPayrollTransport } from "./daily-payroll-transport";
 import {dispatchBoOpeningEvidence} from "./opening-evidence-transport";
+import { dispatchChecklistConfiguration } from "./checklist-configuration-transport";
 import { dispatchBoExtraTimeReview } from "./payroll-extra-time-review-transport";
 import { dispatchBoStudentVisitTransport } from "./student-visit-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
@@ -168,6 +169,8 @@ async function executeBoWithPrincipal(
     }
 
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const checklist = await dispatchChecklistConfiguration(env, actorContext, access, principal, request, "BO", passwordSession);
+    if (checklist) return { ...checklist, requestId: context.requestId };
     const nativeHoRole = await dispatchNativeHoRoleLifecycle(actorContext, access, principal, request, passwordSession);
     if (nativeHoRole) return { ...nativeHoRole, requestId: context.requestId };
     // PAP-2358: record-only admission; optional account policy must be explicitly configured before activation.

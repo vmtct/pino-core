@@ -4,7 +4,7 @@ import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
 import {BillDraftService} from "../../modules/billing/application/bill-draft-service";
 import {BillIssueService} from "../../modules/billing/application/bill-issue-service";
-import {BillTableReadService,billTablePage} from "../../modules/billing/application/bill-table-read-service";
+import {BillTableReadService,billTablePage,matchBillLinkedRecord} from "../../modules/billing/application/bill-table-read-service";
 import type {PaymentMethod,PaymentTransactionKind} from "../../modules/billing/domain/billing";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -152,7 +152,16 @@ export async function dispatchBillingTransport(
     if(!row)notFound();
     const centerId=id<"center">(row.center_id);
     await access.authorize(principal,method==="GET"?"billing.view":"billing.manage",{centerId});
-    if(method==="GET")return ok(await drafts.getByCenter(draftId,centerId));
+    if(method==="GET"){
+      if(request.resource?.centerId&&request.resource.centerId!==centerId)invalid("Bill Draft Center mismatch");
+      const draft=await drafts.getByCenter(draftId,centerId);
+      if(draft.status!=="DRAFT"||draft.issuedBillId!==null)return ok(draft);
+      const linkedIdentity=matchBillLinkedRecord(
+        await new BillTableReadService(env.DB).linkedRecord(centerId,{kind:"draft",id:draftId}),
+        {centerId,draftId,billId:null,payerParentUserId:draft.payerParentUserId,draftVersion:draft.version,
+          billVersion:null,studentProfileIds:draft.items.map(item=>item.studentProfileId)});
+      return ok(linkedIdentity?{...draft,linkedIdentity}:draft);
+    }
     return ok(await drafts.update(context,draftId,centerId,{
       expectedVersion:integer(body.expectedVersion,1),
       billDiscountMinor:integer(body.billDiscountMinor,0),
@@ -200,13 +209,21 @@ export async function dispatchBillingTransport(
     const walkin=await env.DB.prepare("SELECT center_id FROM open_studio_walkin_bill_items WHERE bill_id=?")
       .bind(billId).first<{center_id:string}>();
     // PAP-1424 / PLT-BILL-HO: issued Draft Bills are Center-bound.
-    const issuedDraft=await env.DB.prepare("SELECT center_id FROM bill_drafts WHERE issued_bill_id=? LIMIT 1")
-      .bind(billId).first<{center_id:string}>();
+    const issuedDraft=await env.DB.prepare("SELECT id,center_id,version FROM bill_drafts WHERE issued_bill_id=? LIMIT 1")
+      .bind(billId).first<{id:string;center_id:string;version:number}>();
     const scope=issuedDraft?{centerId:id<"center">(issuedDraft.center_id)}:
       walkin?{centerId:id<"center">(walkin.center_id)}:{};
     if(method==="GET"&&!action){
+      if(issuedDraft&&request.resource?.centerId&&request.resource.centerId!==issuedDraft.center_id)invalid("Bill Center mismatch");
       await access.authorize(principal,"billing.view",scope);
-      return ok(await service.billSummary(billId,body.asOfLocalDate===undefined?undefined:requiredString(body.asOfLocalDate)));
+      const summary=await service.billSummary(billId,body.asOfLocalDate===undefined?undefined:requiredString(body.asOfLocalDate));
+      if(!issuedDraft)return ok(summary);
+      const centerId=id<"center">(issuedDraft.center_id),draftId=id<"bill_draft">(issuedDraft.id);
+      const linkedIdentity=matchBillLinkedRecord(
+        await new BillTableReadService(env.DB).linkedRecord(centerId,{kind:"issued",id:billId}),
+        {centerId,draftId,billId,payerParentUserId:summary.bill.payerParentUserId,draftVersion:issuedDraft.version,
+          billVersion:summary.bill.version,studentProfileIds:summary.items.map(item=>item.studentProfileId)});
+      return ok(linkedIdentity?{...summary,linkedIdentity}:summary);
     }
     if(method==="POST"&&action==="transactions"){
       await access.authorize(principal,"billing.manage",scope);

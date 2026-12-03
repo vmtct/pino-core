@@ -10,7 +10,7 @@ interface AccountRow {
   parentId: string;
   parentName: string | null;
   centerName: string;
-  maskedPhone: string | null;
+  verifiedPhone: string | null;
   pinStatus: "REVOKED" | "EXPIRED" | "LOCKED" | "TEMPORARY" | "ACTIVE";
   temporaryPinExpiresAt: string | null;
   updatedAt: string;
@@ -18,14 +18,15 @@ interface AccountRow {
 
 /**
  * Internal projection. The BO transport must separately authorize the
- * authenticated actor and selected Center before calling it. No contact
- * identifier, credential verifier or session secret enters the result.
+ * authenticated actor and selected Center before calling it. Only the explicit
+ * scoped read opts into the verified unique contact; no verifier or session secret.
  */
 export async function readAfterschoolAccountPage(db: D1Database, input: {
   authorizedCenterId: CenterId;
   afterParentId?: ParentId;
   limit?: number;
   asOf?: Date;
+  includePhoneDisplay?: true;
 }) {
   const centerId = parseCanonicalId<"center">(input.authorizedCenterId);
   const afterParentId = input.afterParentId === undefined ? "" : parseCanonicalId<"parent_user">(input.afterParentId);
@@ -47,9 +48,7 @@ export async function readAfterschoolAccountPage(db: D1Database, input: {
       FROM centers WHERE id = ? AND status = 'active'
     )
     SELECT parent.id AS parentId, parent.display_name AS parentName, scope.center_name AS centerName,
-      (SELECT CASE WHEN length(min(contact.normalized_value)) <= 4 THEN '••••'
-        ELSE substr(min(contact.normalized_value), 1, 2) || '••••' || substr(min(contact.normalized_value), -2)
-        END
+      (SELECT min(contact.normalized_value)
        FROM parent_contact_identifiers contact
        WHERE contact.parent_user_id = parent.id AND contact.identifier_type = 'PHONE'
          AND contact.is_primary = 1 AND contact.retired_at IS NULL AND contact.verified_at IS NOT NULL
@@ -62,7 +61,7 @@ export async function readAfterschoolAccountPage(db: D1Database, input: {
              WHERE verified.parent_user_id = parent.id AND verified.identifier_type = 'PHONE'
                AND verified.is_primary = 1 AND verified.retired_at IS NULL AND verified.verified_at IS NOT NULL
            )
-       )) AS maskedPhone,
+       )) AS verifiedPhone,
       CASE WHEN credential.status = 'REVOKED' THEN 'REVOKED'
         WHEN credential.expires_at <= scope.at THEN 'EXPIRED'
         WHEN credential.locked_until > scope.at THEN 'LOCKED'
@@ -101,7 +100,9 @@ export async function readAfterschoolAccountPage(db: D1Database, input: {
     LIMIT ?
   `).bind(at.toISOString(), localDate, centerId, afterParentId, limit + 1).all<AccountRow>();
 
-  const items = results.slice(0, limit).map(row => ({
+  const items = results.slice(0, limit).map(({verifiedPhone,...row}) => ({
+    maskedPhone:verifiedPhone===null?null:verifiedPhone.length<=4?"••••":verifiedPhone.slice(0,2)+"••••"+verifiedPhone.slice(-2),
+    ...(input.includePhoneDisplay&&typeof verifiedPhone==="string"&&/^\+[1-9]\d{6,14}$/.test(verifiedPhone)?{phoneDisplay:verifiedPhone}:{}),
     ...row,
     parentId: parseCanonicalId<"parent_user">(row.parentId),
     // The credential's issued_at is replaced by reset. Use null until the

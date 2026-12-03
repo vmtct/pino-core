@@ -79,7 +79,7 @@ jobs:
                 p.name === s.name) throw new Error("STAGING_BINDING_FENCE_FAILED");
           '
           npm run verify:migrations:portable
-          node --test scripts/staging-cd-guard.node-test.mjs
+          node --test scripts/staging-cd-guard.node-test.mjs scripts/pap2484-checklist-cd-guard.node-test.mjs scripts/pap2484-checklist-cutover-preflight.node-test.mjs scripts/pap1574-guest-cd-guard.node-test.mjs scripts/pap872-photo-lifecycle-cd-guard.node-test.mjs scripts/pap872-photo-lifecycle-receipt.node-test.mjs scripts/pap872-photo-lifecycle-receipt-cli.node-test.mjs scripts/pap872-photo-lifecycle-provider-evidence.node-test.mjs
       - name: Snapshot current active staging Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -94,6 +94,11 @@ jobs:
             [.result.deployments[0].versions[] | select(.percentage == 100) | .version_id]
             | if length == 1 then .[0] else error("No single 100-percent version") end end' <<<"$deployments")"
           echo "PREVIOUS_VERSION=$previous" >> "$GITHUB_ENV"
+          node scripts/pap2484-checklist-cd-guard.mjs pre "$previous"
+          node scripts/pap872-photo-lifecycle-provider-evidence.mjs pre "$previous" > photo-lifecycle-pre.json
+          guest_pre="$(node scripts/pap1574-guest-cd-guard.mjs pre "$previous")"
+          echo "GUEST_INITIAL_ACTIVATION=$(jq -er 'if .initial==true then "true" elif .initial==false then "false" else error("Guest preflight missing") end' <<<"$guest_pre")" >> "$GITHUB_ENV"
+          echo "GUEST_TEAM_VERSION=$(jq -r '.teamVersionId // ""' <<<"$guest_pre")" >> "$GITHUB_ENV"
       - name: Prepare D1 Time Travel recovery and apply safe Staging migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
@@ -103,6 +108,15 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN"
           db() { npx wrangler d1 execute pino-core-staging --env staging --remote --command "$1" --json; }
+          # PAP-1574: first activation requires the actual scoped QA receipts.
+          case "$GUEST_INITIAL_ACTIVATION" in
+            true)
+              db "$(node scripts/pap1574-guest-cd-guard.mjs qa-sql)" > guest-initial-qa.json
+              node scripts/pap1574-guest-cd-guard.mjs qa guest-initial-qa.json
+              ;;
+            false) ;;
+            *) echo "Guest preflight missing" >&2; exit 1 ;;
+          esac
           db "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" > ledger-before.json
           node scripts/staging-cd-guard.mjs before ledger-before.json migrations migration-before.json
           db "SELECT id,rhythm_key FROM term_weeks ORDER BY id" > rhythm-before.json
@@ -158,6 +172,16 @@ jobs:
               | if length == 1 then .[0] else error("Ambiguous active") end end'
           }
           test "$(active_version)" = "$PREVIOUS_VERSION"
+          if [ -n "$GUEST_TEAM_VERSION" ]; then
+            guest_recheck="$(node scripts/pap1574-guest-cd-guard.mjs pre "$PREVIOUS_VERSION" "$GUEST_TEAM_VERSION")"
+          else
+            guest_recheck="$(node scripts/pap1574-guest-cd-guard.mjs pre "$PREVIOUS_VERSION")"
+          fi
+          test "$(jq -er 'if .initial==true then "true" elif .initial==false then "false" else error("Guest preflight missing") end' <<<"$guest_recheck")" = "$GUEST_INITIAL_ACTIVATION"
+          test "$(jq -r '.teamVersionId // ""' <<<"$guest_recheck")" = "$GUEST_TEAM_VERSION"
+          test "$(active_version)" = "$PREVIOUS_VERSION"
+          node scripts/pap872-photo-lifecycle-provider-evidence.mjs pre "$PREVIOUS_VERSION" > photo-lifecycle-recheck.json
+          diff photo-lifecycle-pre.json photo-lifecycle-recheck.json
           message="staging sha=$CORE_SHA run=$GITHUB_RUN_ID"
           short_sha="${CORE_SHA:0:12}"
           # PAP-2209: bounded readback of the exact newly uploaded version, never a stale receipt.
@@ -167,6 +191,15 @@ jobs:
           if ! npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT 1 AS ok" --json > smoke.json; then
             smoke_ok=false
           elif ! jq -e '.[0].success == true and .[0].results[0].ok == 1' smoke.json >/dev/null; then
+            smoke_ok=false
+          fi
+          if ! node scripts/pap2484-checklist-cd-guard.mjs post "$deployed"; then
+            smoke_ok=false
+          fi
+          if ! node scripts/pap1574-guest-cd-guard.mjs post "$deployed"; then
+            smoke_ok=false
+          fi
+          if ! node scripts/pap872-photo-lifecycle-provider-evidence.mjs post "$deployed" "$CORE_SHA" "$GITHUB_RUN_ID" > photo-lifecycle-post.json; then
             smoke_ok=false
           fi
           if [ "$smoke_ok" != true ] || [ "$(active_version)" != "$deployed" ]; then
@@ -191,4 +224,7 @@ jobs:
             staging-release-receipt.json
             migration-before.json
             migration-after.json
+            photo-lifecycle-pre.json
+            photo-lifecycle-recheck.json
+            photo-lifecycle-post.json
           if-no-files-found: ignore

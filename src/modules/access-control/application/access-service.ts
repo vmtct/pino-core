@@ -384,6 +384,19 @@ export class AccessService {
     await this.authorize(principal, action, {});
   }
 
+  /** PAP-2409: native HO Staff identity remains unavailable until the complete forward-only
+   * custom-role successor is present. Old schema, generic create/duplicate and unrelated
+   * roles retain their existing behavior. No grant or assignment is created here. */
+  private async staffCustomRoleSchemaReady(): Promise<boolean> {
+    const row = await this.db.prepare(
+      "SELECT COUNT(*) AS ready FROM sqlite_master WHERE type='trigger' AND ((tbl_name='access_roles' AND name IN ('access_staff_custom_key_insert','access_staff_custom_key_update','access_staff_custom_key_delete')) OR (tbl_name='access_role_assignments' AND name IN ('access_staff_custom_assignment_insert','access_staff_foundation_assignment_update','access_staff_foundation_assignment_reactivation')))"
+    ).first<{ ready: number }>();
+    const legacy = await this.db.prepare(
+      "SELECT COUNT(*) AS present FROM sqlite_master WHERE type='trigger' AND name IN ('access_staff_foundation_role_insert','access_staff_foundation_role_update','access_staff_foundation_role_delete','access_staff_foundation_permission_insert','access_staff_foundation_permission_update','access_staff_foundation_permission_delete','access_staff_foundation_assignment_insert')"
+    ).first<{ present: number }>();
+    return row?.ready === 6 && legacy?.present === 0;
+  }
+
   /** PAP-2373: native HO identity-only creation. No transport admission here. */
   async createNativeHoCustomRole(
     context: RequestContext,
@@ -402,7 +415,7 @@ export class AccessService {
         !(body.description === null || typeof body.description === "string") ||
         !Array.isArray(body.permissionKeys) || body.permissionKeys.length !== 0) invalid("Exact empty-role identity payload required");
     if (body.roleKey === "founder") protectedFounder();
-    if (isReservedStaffFoundationKey(body.roleKey)) conflict("Staff foundation role key is reserved");
+    if (isReservedStaffFoundationKey(body.roleKey) && !(await this.staffCustomRoleSchemaReady())) conflict("Staff custom-role schema is not admitted");
     const roleKey = body.roleKey;
     const displayName = requiredLabel(body.displayName, 120, "Role display name");
     if (typeof body.description === "string" && body.description.trim().length > 500) invalid("Role description is invalid");
@@ -443,6 +456,7 @@ export class AccessService {
     } catch (cause) {
       const raced = await findReceipt();
       if (raced) return replay(raced);
+      if (roleKey === "staff" && /STAFF_CUSTOM_IDENTITY|STAFF_FOUNDATION_RESERVED/i.test(String(cause))) conflict("Staff role identity already exists or is unavailable");
       if (/unique constraint/i.test(String(cause))) conflict("Role identity already exists");
       throw cause;
     }
@@ -804,6 +818,10 @@ function validatePermissionKeys(keys: readonly string[]): string[] {
   const unique = [...new Set(keys)];
   for (const key of unique) {
     if (!getPermissionDefinition(key)) invalid(`Unknown permission key: ${key}`);
+    // PAP-2439: Checklist HO identities are reserved for the system Founder.
+    if (key === "delivery.checklist.ho_view" || key === "delivery.checklist.ho_manage") {
+      invalid("HO Checklist permissions are reserved for the system Founder role");
+    }
     // PAP-2404: never delegate these two dedicated Founder HO identities to a custom role.
     if (key === "piner.post.ho_view" || key === "piner.post.ho_manage") {
       invalid("HO Editorial permissions are reserved for the system Founder role");

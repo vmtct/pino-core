@@ -8,6 +8,9 @@ import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { StaffRegistrationCenterPolicy } from "../../app/staff-registration-selected-center-policy";
 import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identity-provisioning";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
+import { StaffCurrentProfileReadService } from "../../app/staff-current-profile-read-service";
+import { StaffCurrentContactEditService } from "../../app/staff-current-contact-edit-service";
+import { StaffCurrentPersonEditService } from "../../app/staff-current-person-edit-service";
 import { StaffCenterDirectoryReadService } from "../../app/staff-center-directory-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { StaffPasswordAdminService } from "../../modules/access-control/application/staff-password-admin-service";
@@ -98,6 +101,77 @@ export async function dispatchStaffOnboardingTransport(
     await access.authorizeSurface(principal, "BO", {});
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
     return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
+  }
+  const originalLinkMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/registration-link$/);
+  if (originalLinkMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff registration link route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "GET" || !request.resource || Object.keys(request.resource).length !== 1 ||
+      !Object.hasOwn(request.resource, "centerId") || request.body !== undefined || request.idempotencyKey !== undefined)
+      invalid("Staff registration link requires GET and exactly one selected Center");
+    const staffMemberId = parseId<"staff_member">(originalLinkMatch[1]!);
+    const centerId = parseId<"center">(request.resource.centerId);
+    const data = await privateData.resolveApprovedRegistrationLink(context, principal, staffMemberId, centerId);
+    return { status: 200, body: { data } };
+  }
+  // PAP-2488: current operational profile is distinct from original registration evidence.
+  const currentProfileMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/current-profile$/);
+  if (currentProfileMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff current profile route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "GET" || !request.resource || Object.keys(request.resource).length !== 1 ||
+      !Object.hasOwn(request.resource, "centerId") || request.body !== undefined || request.idempotencyKey !== undefined)
+      invalid("Staff current profile requires GET and exactly one selected Center");
+    const data = await new StaffCurrentProfileReadService(env.DB, access).get(context, principal, currentProfileMatch[1], request.resource.centerId);
+    return { status: 200, body: { data } };
+  }
+
+  // PAP-2488: explicit current Staff contact correction, never original evidence or login identity.
+  const contactCorrectionMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/current-contact-correction$/);
+  if (contactCorrectionMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff contact correction route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "POST" || !request.resource || Object.keys(request.resource).length !== 1 ||
+        !Object.hasOwn(request.resource, "centerId") || request.body === undefined || request.idempotencyKey !== undefined)
+      invalid("Staff contact correction requires POST, exact selected Center and explicit CAS body");
+    const data = await new StaffCurrentContactEditService(env.DB, access).update(context, principal,
+      contactCorrectionMatch[1], request.resource.centerId, request.body);
+    return { status: 200, body: { data } };
+  }
+
+
+  // PAP-2517: explicit canonical Person correction through existing Staff edit authority.
+  const personCorrectionMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/current-person-correction$/);
+  if (personCorrectionMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff Person correction route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "POST" || !request.resource || Object.keys(request.resource).length !== 1 ||
+        !Object.hasOwn(request.resource, "centerId") || request.body === undefined || request.idempotencyKey !== undefined)
+      invalid("Staff Person correction requires POST, exact selected Center and explicit Person CAS body");
+    const data = await new StaffCurrentPersonEditService(env.DB, access).update(context, principal,
+      personCorrectionMatch[1], request.resource.centerId, request.body);
+    return { status: 200, body: { data } };
+  }
+
+  // PAP-2444: exact original registration read, not a general Staff private export.
+  const originalEvidenceMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/registrations\/([0-9a-f-]{36})$/);
+  if (originalEvidenceMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff registration evidence route not found", category: "not_found", httpStatus: 404 });
+    if (method !== "GET" || !request.resource || Object.keys(request.resource).length !== 1 ||
+      !Object.hasOwn(request.resource, "centerId") || request.body !== undefined || request.idempotencyKey !== undefined)
+      invalid("Original Staff registration evidence requires GET and exactly one selected Center");
+    const staffMemberId = parseId<"staff_member">(originalEvidenceMatch[1]!);
+    const registrationId = parseId<"workforce_staff_registration_request">(originalEvidenceMatch[2]!);
+    const centerId = parseId<"center">(request.resource.centerId);
+    const verifyRecord = async () => {
+      await access.authorizeSurface(principal, "BO", { centerId });
+      await access.authorize(principal, "staff.record.view", { centerId, targetStaffMemberId: staffMemberId });
+    };
+    await verifyRecord();
+    const data = await privateData.getApprovedRegistrationEvidence(context, principal, staffMemberId, registrationId, centerId);
+    await verifyRecord();
+    return { status: 200, body: { data } };
   }
   const privateDocumentMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/documents\/([0-9a-f-]{36})$/);
   if (privateDocumentMatch) {

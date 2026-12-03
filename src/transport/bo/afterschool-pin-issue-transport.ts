@@ -273,7 +273,7 @@ async function readPersonPicker(
   const canReadSubscriptionScope = () => canReadPersonAccountParentScope(access, principal, centerId);
   const includeInheritedParentScope = readableRoles.has("Student") && await canReadSubscriptionScope();
   const page = await readPersonAccountPickerPage(env.DB, {
-    centerId, readableRoles, limit, includeInheritedParentScope, search,
+    centerId, readableRoles, limit, includeInheritedParentScope, search, includeMobileDisplay:true,
     ...(cursor === null ? {} : { afterPersonId: parseCanonicalId<"person">(cursor) }),
   });
   await access.validatePrincipal(principal);
@@ -308,10 +308,12 @@ async function readDirectory(
   const afterParentId = query.get("afterParentId");
 
   const page = await readAfterschoolAccountPage(env.DB, {
-    authorizedCenterId: centerId,
+    authorizedCenterId: centerId, includePhoneDisplay:true,
     ...(limit === null ? {} : { limit: Number(limit) }),
     ...(afterParentId === null ? {} : { afterParentId: parseCanonicalId<"parent_user">(afterParentId) }),
   });
+  await access.validatePrincipal(principal);
+  await authorizeDirectory(env, context, access, principal, request);
   return { status: 200, body: { data: { ...page, scopeCenterId: centerId } } };
 }
 

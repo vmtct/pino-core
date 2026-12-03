@@ -1,8 +1,12 @@
+import type {RequestContext} from "../../../app/request-context";
+import {planClassEntryAuditFact,classEntryAuditIdentity} from "../domain/class-entry-audit-fact";
+import {deliveryAudit,conditionalDeliveryAudit} from "./delivery-support";
 import {createCanonicalId,isCanonicalId} from "../../../platform/ids/canonical-id";
 import {canonicalLocalDate} from "../domain/calendar-exclusion";
 import {canonicalInstant,type ProjectedOccurrence} from "../domain/occurrence";
 import type {ClassFirstOpeningReceipt} from "../domain/opening-evidence-contract";
 import {verifyPrivateOpeningPhoto,type OpeningPhotoStorageRecord} from "./private-opening-photo";
+import {validateChecklistSubmission,type ChecklistSnapshot,type ChecklistAnswerInput,type VerifiedChecklistPhoto} from "../domain/opening-checklist-contract";
 
 type Row={receipt_id:string;center_id:string;running_class_id:string;local_date:string;opened_by_staff_id:string;opened_at:string};
 export type ClassOpeningResult=Readonly<{outcome:"CREATED"|"REPLAYED";receipt:ClassFirstOpeningReceipt}>;
@@ -97,6 +101,37 @@ export class ClassFirstOpeningStore{
     }catch{return null;}
     return today===localDate?[runningClassId,centerId,runningClassVersion,pathProgramId,timeZone,localDate,staffId]:null;
   }
+  /** Unmounted audit-only candidate. Caller must have admitted actual operational
+   * entry and verified the actor. Reuse the existing occurrence eligibility at
+   * commit; never create an OPEN, submission, photo, attendance or timekeeping. */
+  async recordConfirmedEntryAdmitted(context:RequestContext,occurrence:ProjectedOccurrence,staffId:string,requestKey:string,at:string){
+    const args=this.args(occurrence,staffId,at);
+    if(!args||context.actor?.actorType!=="user"||context.actor.support)return null;
+    const userId=context.actor.actorId;
+    const fact=planClassEntryAuditFact(occurrence,{staffId,userId,centerId:occurrence.centerId},{action:"CONFIRMED_ENTRY",requestKey},at,false);
+    if(!fact)return null;
+    const hash=async(value:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,"0")).join("");
+    const keyHash=await hash(JSON.stringify([userId,requestKey])),fingerprint=await hash(classEntryAuditIdentity(fact));
+    const commandScope="delivery.class_entry_without_opening";
+    const {requestKey:discard,...payload}=fact;void discard;
+    const event=deliveryAudit(context,fact.kind,"running_class",occurrence.runningClassId,payload,at);
+    const result=JSON.stringify({eventId:event.id,centerId:fact.centerId,runningClassId:fact.runningClassId,localDate:fact.localDate,staffId,actorUserId:userId,occurredAt:at});
+    const identity="EXISTS(SELECT 1 FROM access_users WHERE id=? AND staff_member_id=? AND status='active')";
+    const noOpen="NOT EXISTS(SELECT 1 FROM delivery_class_opening_receipts WHERE running_class_id=? AND center_id=? AND local_date=?)";
+    const insert=conditionalDeliveryAudit(this.db,event,"EXISTS(SELECT 1 FROM ("+eligible+")) AND "+identity+" AND "+noOpen+" AND NOT EXISTS(SELECT 1 FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?)",[...args,userId,staffId,fact.runningClassId,fact.centerId,fact.localDate,commandScope,keyHash]);
+    const receipt=this.db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_events WHERE id=?)").bind(createCanonicalId(),commandScope,keyHash,fingerprint,event.id,result,at,event.id);
+    const read=this.db.prepare("SELECT c.request_fingerprint,c.result_json,a.id,a.actor_id,a.occurred_at,a.payload_json FROM command_receipts c JOIN audit_events a ON a.id=c.subject_id WHERE c.command_scope=? AND c.idempotency_key_hash=? AND a.action=? AND a.subject_type='running_class' AND a.outcome='succeeded' AND a.actor_type='user' AND a.environment=? AND "+identity+" AND EXISTS(SELECT 1 FROM ("+eligible+"))").bind(commandScope,keyHash,fact.kind,context.environment,userId,staffId,...args);
+    const rows=await this.db.batch<{request_fingerprint:string;result_json:string;id:string;actor_id:string;occurred_at:string;payload_json:string}>([insert,receipt,read]);
+    const [w,r,q]=rows;
+    if(!w?.success||!r?.success||!q?.success||w.meta.changes!==r.meta.changes||![0,1].includes(w.meta.changes))throw new Error("CLASS_ENTRY_AUDIT_WRITE_UNCONFIRMED");
+    if(q.results.length===0){if(w.meta.changes)throw new Error("CLASS_ENTRY_AUDIT_READBACK_MISSING");return null;}
+    const row=q.results[0]!,p=JSON.parse(row.payload_json) as Record<string,unknown>;
+    if(q.results.length!==1||row.request_fingerprint!==fingerprint||row.actor_id!==userId||p.actorUserId!==userId||p.staffId!==staffId||p.centerId!==fact.centerId||p.runningClassId!==fact.runningClassId||p.localDate!==fact.localDate||p.kind!==fact.kind||p.occurredAt!==row.occurred_at)throw new Error("CLASS_ENTRY_AUDIT_REPLAY_CONFLICT");
+    canonicalInstant(row.occurred_at);
+    const committed={eventId:row.id,centerId:fact.centerId,runningClassId:fact.runningClassId,localDate:fact.localDate,staffId,actorUserId:userId,occurredAt:row.occurred_at};
+    if(!isCanonicalId(row.id)||JSON.stringify(JSON.parse(row.result_json))!==JSON.stringify(committed))throw new Error("CLASS_ENTRY_AUDIT_RECEIPT_INVALID");
+    return Object.freeze({outcome:w.meta.changes===1?"CREATED" as const:"REPLAYED" as const,event:Object.freeze(committed)});
+  }
   async canPersistAdmitted(occurrence:ProjectedOccurrence,staffId:string,at:string):Promise<boolean>{
     const args=this.args(occurrence,staffId,at);
     return Boolean(args&&await this.db.prepare("SELECT 1 eligible FROM ("+eligible+")").bind(...args).first());
@@ -147,6 +182,73 @@ export class ClassFirstOpeningStore{
     const [write,proof,read]=await this.db.batch<Row>([insert,evidence,select]);
     if(!write?.success||!proof?.success||!read?.success||![0,1].includes(write.meta.changes)||
       proof.meta.changes!==write.meta.changes)throw new Error("CLASS_OPEN_PERSISTENCE_FAILED");
+    if(write.meta.changes===0&&read.results.length===0)return null;
+    if(read.results.length!==1)throw new Error("CLASS_OPEN_RECEIPT_INVARIANT");
+    const row=read.results[0]!;
+    if(write.meta.changes===1&&row.receipt_id!==id)throw new Error("CLASS_OPEN_RECEIPT_MISMATCH");
+    return result(row,write.meta.changes===1?"CREATED":"REPLAYED");
+  }
+
+  /** M2 checklist path, not exposed by transport yet. The same receipt and
+   * review timeline are used. DB triggers compare current config inside the batch. */
+  async persistChecklistAdmitted(occurrence:ProjectedOccurrence,staffId:string,openedAt:string,
+    request:Readonly<{openingReceiptId:string;snapshot:ChecklistSnapshot;fingerprint:string;
+      answers:readonly ChecklistAnswerInput[];photos:readonly Readonly<{itemId:string;record:OpeningPhotoStorageRecord}>[]}>):Promise<ClassOpeningResult|null>{
+    const args=this.args(occurrence,staffId,openedAt);
+    if(!args)return null;
+    const prior=await this.readAdmitted(occurrence,staffId,openedAt);
+    if(prior)return prior;
+    const {openingReceiptId:id,snapshot}=request;
+    if(!isCanonicalId(id)||snapshot.centerId!==occurrence.centerId||snapshot.runningClassId!==occurrence.runningClassId||
+      snapshot.localDate!==occurrence.localDate||snapshot.occurrenceKey!==occurrence.occurrenceKey||
+      snapshot.runningClassVersion!==occurrence.runningClassVersion)return null;
+    // An ID is issued by the command, never chosen by a browser. Refuse any
+    // existing orphan with that ID instead of repairing it via an opening write.
+    if(await this.db.prepare("SELECT 1 present FROM delivery_class_opening_receipts WHERE receipt_id=?").bind(id).first())return null;
+    if(request.photos.length>10||request.photos.some(p=>!Number.isSafeInteger(p.record.byteSize)||p.record.byteSize<=0||p.record.byteSize>2097152)||
+      request.photos.reduce((n,p)=>n+p.record.byteSize,0)>10485760)return null;
+    const verified:VerifiedChecklistPhoto[]=[];
+    for(const p of request.photos){
+      const item=snapshot.requirements.find(r=>r.itemId===p.itemId);
+      if(item?.mode!=="CHECK_PHOTO")return null;
+      const receipt=await verifyPrivateOpeningPhoto(p.record,{centerId:occurrence.centerId,openingReceiptId:id,staffId,
+        checklistBinding:{occurrenceKey:occurrence.occurrenceKey,itemId:item.itemId,itemVersion:item.itemVersion}},this.bucket,this.bucketIdentity);
+      if(!receipt)return null;
+      verified.push({itemId:p.itemId,receipt});
+    }
+    const submission=validateChecklistSubmission(snapshot,{openingReceiptId:id,staffId,openedAt},
+      {fingerprint:request.fingerprint,answers:request.answers},verified);
+    const items=submission.answers.map((answer,index)=>({...snapshot.requirements[index]!,
+      checked:answer.checked,photoReceiptId:answer.photo?.receiptId??null,privateAssetId:answer.photo?.privateAssetId??null}));
+    const records=submission.answers.flatMap(a=>a.photo?[request.photos.find(p=>p.itemId===a.itemId)!.record]:[]);
+    const [first,...additional]=records.map(p=>({photo_receipt_id:p.receipt.receiptId,private_asset_id:p.receipt.privateAssetId,
+      bucket_identity:p.bucketIdentity,object_key:p.objectKey,mime_type:p.mimeType,byte_size:p.byteSize,
+      etag:p.etag,object_version:p.version,sha256:p.checksumSha256}));
+    const roundId=createCanonicalId(),requestKey=createCanonicalId();
+    const insert=this.db.prepare(
+      "INSERT INTO delivery_class_opening_receipts(receipt_id,center_id,running_class_id,local_date,opened_by_staff_id,opened_at,running_class_version) "+
+      "SELECT ?,v.center_id,v.id,v.work_date,v.staff_member_id,?,v.version FROM ("+eligible+") v WHERE 1 "+
+      "ON CONFLICT(running_class_id,local_date) DO NOTHING").bind(id,openedAt,...args);
+    const snapshotInsert=this.db.prepare(
+      "INSERT INTO delivery_class_checklist_snapshots(opening_receipt_id,center_id,running_class_id,local_date,running_class_version,assignment_version,items_json) "+
+      "SELECT p.receipt_id,p.center_id,p.running_class_id,p.local_date,p.running_class_version,?,? FROM delivery_class_opening_receipts p "+
+      "WHERE p.receipt_id=? AND p.center_id=? AND p.running_class_id=? AND p.local_date=? AND p.opened_by_staff_id=? AND p.opened_at=? "+
+      "AND NOT EXISTS(SELECT 1 FROM delivery_class_checklist_snapshots s WHERE s.opening_receipt_id=p.receipt_id) "+
+      "AND NOT EXISTS(SELECT 1 FROM delivery_opening_evidence_events e WHERE e.class_receipt_id=p.receipt_id)").bind(
+      snapshot.assignmentVersion,JSON.stringify(items),id,occurrence.centerId,occurrence.runningClassId,occurrence.localDate,staffId,openedAt);
+    const evidence=this.db.prepare(
+      "INSERT INTO delivery_opening_evidence_events(event_id,subject_type,opening_receipt_id,class_receipt_id,reception_receipt_id,center_id,version,request_key,kind,round_id,actor_staff_id,occurred_at,"+
+      "photo_receipt_id,private_asset_id,bucket_identity,object_key,mime_type,byte_size,etag,object_version,sha256,additional_photos_json,verdict,reason) "+
+      "SELECT ?,'CLASS',p.receipt_id,p.receipt_id,NULL,p.center_id,1,?,'SUBMISSION',?,p.opened_by_staff_id,p.opened_at,?,?,?,?,?,?,?,?,?,?,NULL,NULL "+
+      "FROM delivery_class_opening_receipts p JOIN delivery_class_checklist_snapshots s ON s.opening_receipt_id=p.receipt_id "+
+      "WHERE p.receipt_id=? AND p.center_id=? AND p.running_class_id=? AND p.local_date=? AND p.opened_by_staff_id=? AND p.opened_at=? "+
+      "AND NOT EXISTS(SELECT 1 FROM delivery_opening_evidence_events e WHERE e.class_receipt_id=p.receipt_id)").bind(
+      roundId,requestKey,roundId,first?.photo_receipt_id??null,first?.private_asset_id??null,first?.bucket_identity??null,
+      first?.object_key??null,first?.mime_type??null,first?.byte_size??null,first?.etag??null,first?.object_version??null,
+      first?.sha256??null,JSON.stringify(additional),id,occurrence.centerId,occurrence.runningClassId,occurrence.localDate,staffId,openedAt);
+    const [write,saved,proof,read]=await this.db.batch<Row>([insert,snapshotInsert,evidence,this.db.prepare(readSql).bind(...args)]);
+    if(!write?.success||!saved?.success||!proof?.success||!read?.success||![0,1].includes(write.meta.changes)||
+      saved.meta.changes!==write.meta.changes||proof.meta.changes!==write.meta.changes)throw new Error("CLASS_CHECKLIST_OPEN_PERSISTENCE_FAILED");
     if(write.meta.changes===0&&read.results.length===0)return null;
     if(read.results.length!==1)throw new Error("CLASS_OPEN_RECEIPT_INVARIANT");
     const row=read.results[0]!;
