@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
 import { StaffPrivateDataService } from "../src/app/staff-private-data-service";
+import { AuditRepository } from "../src/platform/audit/audit-repository";
 import { DomainError } from "../src/platform/errors/domain-error";
 import { ErrorCode } from "../src/platform/errors/error-codes";
 import { AccessService } from "../src/modules/access-control/application/access-service";
@@ -180,6 +181,54 @@ describe("Workforce Staff private data view", () => {
       .bind(staffId).first<{ n: number }>();
     expect(audit?.n).toBe(0);
   });
+  it("PAP-2536 rejects exact original dossier or link drift and ordinary authority loss during audit", async () => {
+    const centerId = await center("post-audit-fence");
+    const staffId = await staff("Synthetic post-audit Staff");
+    const target = await linkedTargetUser(staffId, centerId);
+    const input = { governmentIdNumber: "000000000008", bankName: "Vietcombank",
+      bankAccountNumber: "0000000008", bankAccountHolder: "SYNTHETIC POST AUDIT", bankBranch: null };
+    const registration = await approvedRegistration(staffId, target, input, centerId);
+    const reader = await actor("post-audit-reader", ["team.bo.access", "staff.record.view"], "CENTER", centerId);
+    const context = createRequestContext("development");
+    const scopedAccess = new AccessService(db);
+    const service = new StaffPrivateDataService(db, scopedAccess, KEY, env.STAFF_DOCUMENTS);
+    const auditRepository = new AuditRepository(db); const realAppend = auditRepository.prepareAppend.bind(auditRepository);
+    const afterAudit = (action: string, callback: () => Promise<void>) =>
+      vi.spyOn(AuditRepository.prototype, "prepareAppend").mockImplementation(event => {
+        const statement = realAppend(event);
+        if (event.action !== action || event.subjectId !== staffId) return statement;
+        return { run: async () => { const result = await statement.run(); await callback(); return result; } } as D1PreparedStatement;
+      });
+    const drift = () => db.prepare("UPDATE workforce_staff_registration_requests SET version=version+1 WHERE id=?")
+      .bind(registration.requestId).run().then(() => undefined);
+    let spy = afterAudit("WORKFORCE_STAFF_REGISTRATION_LINK_VIEWED", drift);
+    try {
+      await expect(service.resolveApprovedRegistrationLink(context, reader, staffId, centerId)).rejects.toMatchObject({ httpStatus: 409 });
+    } finally { spy.mockRestore(); }
+    spy = afterAudit("WORKFORCE_STAFF_REGISTRATION_EVIDENCE_VIEWED", drift);
+    try {
+      await expect(service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerId)).rejects.toMatchObject({ httpStatus: 409 });
+    } finally { spy.mockRestore(); }
+    const realAuthorize = scopedAccess.authorize.bind(scopedAccess);
+    let revoked = false;
+    const authority = vi.spyOn(scopedAccess, "authorize").mockImplementation(async (...args) => {
+      if (revoked && args[1] === "staff.record.view")
+        throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "synthetic ordinary grant revoked during audit", category: "forbidden", httpStatus: 403 });
+      return realAuthorize(...args);
+    });
+    try {
+      for (const [action, read] of [
+        ["WORKFORCE_STAFF_REGISTRATION_LINK_VIEWED", () => service.resolveApprovedRegistrationLink(context, reader, staffId, centerId)],
+        ["WORKFORCE_STAFF_REGISTRATION_EVIDENCE_VIEWED", () => service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerId)],
+      ] as const) {
+        revoked = false;
+        spy = afterAudit(action, () => { revoked = true; return Promise.resolve(); });
+        try { await expect(read()).rejects.toMatchObject({ httpStatus: 403 }); }
+        finally { spy.mockRestore(); }
+      }
+    } finally { authority.mockRestore(); }
+  });
+
   it("PAP-2444 original registration RPC requires exact record and Center, requires ordinary record authority, separates documents and rejects Production", async () => {
     const centerA = await center("evidence-route");
     const centerB = await center("evidence-route-other");

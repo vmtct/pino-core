@@ -126,6 +126,11 @@ export class StaffPrivateDataService {
     } as const;
     await this.audit(context, principal, "WORKFORCE_STAFF_REGISTRATION_LINK_VIEWED", staffMemberId, centerId,
       { status, registrationId: result.registrationId, registrationVersion: result.registrationVersion });
+    // PAP-2536: the asynchronous audit is not a final record or authority fence.
+    await authorize();
+    if (JSON.stringify(confirmed) !== JSON.stringify(await read()))
+      throw new DomainError({ code: ErrorCode.Conflict, message: "Staff registration link changed; reload", category: "conflict", httpStatus: 409 });
+    await authorize();
     return result;
   }
   /** Internal read unit only. A future transport must preserve the same record boundary. */
@@ -143,11 +148,12 @@ export class StaffPrivateDataService {
     }
     const authorize = () => this.authorizeRegistrationRecord(principal, staffMemberId, centerId);
     await authorize();
-    const row = await this.db.prepare(
+    const read = () => this.db.prepare(
       "SELECT r.id,r.approved_staff_member_id,r.selected_center_id,r.display_label,r.email_normalized,r.mobile,r.submitted_at,r.version,r.pii_ciphertext " +
       "FROM workforce_staff_registration_requests r JOIN centers c ON c.id=r.selected_center_id AND c.status='active' " +
       "WHERE r.id=? AND r.approved_staff_member_id=? AND r.selected_center_id=? AND r.status='APPROVED'"
     ).bind(registrationId, staffMemberId, centerId).first<ApprovedEvidenceRow>();
+    const row = await read();
     if (!row || row.id !== registrationId || row.approved_staff_member_id !== staffMemberId || row.selected_center_id !== centerId) {
       throw new DomainError({ code: ErrorCode.NotFound, message: "Staff registration evidence was not found", category: "not_found", httpStatus: 404 });
     }
@@ -191,13 +197,11 @@ export class StaffPrivateDataService {
     };
     // Re-attest scope and the exact original record after reading sensitive data.
     await authorize();
-    const stillCurrent = await this.db.prepare(
-      "SELECT 1 ok FROM workforce_staff_registration_requests r JOIN centers c ON c.id=r.selected_center_id AND c.status='active' " +
-      "WHERE r.id=? AND r.approved_staff_member_id=? AND r.selected_center_id=? AND r.status='APPROVED' AND r.version=?"
-    ).bind(registrationId, staffMemberId, centerId, row.version).first<{ ok: number }>();
-    if (!stillCurrent) {
-      throw new DomainError({ code: ErrorCode.Conflict, message: "Staff registration evidence changed; reload", category: "conflict", httpStatus: 409 });
-    }
+    const verifyRecord = async () => {
+      if (JSON.stringify(row) !== JSON.stringify(await read()))
+        throw new DomainError({ code: ErrorCode.Conflict, message: "Staff registration evidence changed; reload", category: "conflict", httpStatus: 409 });
+    };
+    await verifyRecord();
     if (evidence.documentMetadataAuthorized && !await this.canReadDocumentMetadata(principal, staffMemberId, centerId)) {
       evidence.documents = [];
       evidence.documentMetadataAuthorized = false;
@@ -206,12 +210,15 @@ export class StaffPrivateDataService {
     await this.audit(context, principal, "WORKFORCE_STAFF_REGISTRATION_EVIDENCE_VIEWED", staffMemberId, centerId,
       { registrationId, registrationVersion: row.version, categories: evidence.documentMetadataAuthorized
         ? ["original_submission", "document_metadata"] : ["original_submission"] });
-    // Audit is an asynchronous write: recheck the ordinary record and document authority before disclosure.
+    // PAP-2536: after asynchronous audit, re-attest the exact original record,
+    // ordinary authority, and independent document permission. Never disclose stale evidence.
     await authorize();
+    await verifyRecord();
     if (evidence.documentMetadataAuthorized && !await this.canReadDocumentMetadata(principal, staffMemberId, centerId)) {
       evidence.documents = [];
       evidence.documentMetadataAuthorized = false;
     }
+    await authorize();
     return evidence;
   }
 
