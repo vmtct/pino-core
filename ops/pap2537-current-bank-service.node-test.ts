@@ -10,6 +10,8 @@ import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
 import { StaffCurrentBankService } from "../src/app/staff-current-bank-service";
+import { dispatchStaffOnboardingTransport } from "../src/transport/bo/staff-onboarding-transport";
+import type { BoAccessRequest } from "../src/transport/bo/bo-transport";
 class Statement {
   constructor(readonly raw: DatabaseSync,readonly query:string,readonly params:SQLInputValue[]=[]) {}
   bind(...params:SQLInputValue[]){return new Statement(this.raw,this.query,params)}
@@ -107,5 +109,39 @@ void test("PAP-2537 local ambiguous approved source never guesses or creates a c
     assert.equal(read.status,"AMBIGUOUS");assert.equal(read.profile,null);assert.equal(read.sourceRegistrationId,null);
     await assert.rejects(f.service.update(ctx(),f.principal,f.staff,f.center,f.command("bankBranch","Synthetic")),{httpStatus:409});
     assert.equal(f.count(),0);assert.equal(f.audits().length,0);
+  }finally{f.raw.close()}
+});
+
+
+void test("PAP-2537 mounted BO bank route is Center-bound, exact-field CAS, metadata receipt only",async()=>{
+  const f=await fixture();
+  try{
+    const env={DB:f.db,STAFF_PASSWORD_PEPPER:"synthetic-local-staff-pepper-only",STAFF_REGISTRATION_PII_KEY:secret} as Env;
+    const root="workforce/staff-records/"+f.staff, resource={centerId:f.center};
+    const get={method:"GET",path:root+"/current-bank-profile",resource};
+    const post={method:"POST",path:root+"/current-bank-correction",resource,body:f.command("bankBranch","Synthetic mounted branch")};
+    const original=f.raw.prepare("SELECT * FROM workforce_staff_registration_requests WHERE id=?").get(f.original.id);
+    for(const bad of [{...get,method:"POST"},{...get,resource:undefined},{...get,body:{}},{...get,idempotencyKey:"extra"},
+      {...post,method:"GET"},{...post,resource:{centerId:f.center,pathId:f.center}},{...post,idempotencyKey:"extra"},
+      {...post,body:{...post.body,unrelated:"extra"}}]){
+      await assert.rejects(dispatchStaffOnboardingTransport(env,ctx(),f.principal,bad as BoAccessRequest),{httpStatus:400});
+    }
+    assert.equal(f.count(),0);assert.equal(f.audits().length,0);
+    await assert.rejects(dispatchStaffOnboardingTransport(env,ctx(),f.principal,{...get,resource:{centerId:f.otherCenter}}),{httpStatus:403});
+    await assert.rejects(dispatchStaffOnboardingTransport(env,ctx(),f.reader,post),{httpStatus:403});
+    await assert.rejects(dispatchStaffOnboardingTransport(env,createRequestContext("production"),f.principal,get),{httpStatus:404});
+    const before=await dispatchStaffOnboardingTransport(env,ctx(),f.reader,get);
+    assert.deepEqual(before,{status:200,body:{data:{staffMemberId:f.staff,selectedCenterId:f.center,sourceRegistrationId:f.original.id,
+      sourceRegistrationVersion:2,status:"AVAILABLE",profileVersion:0,profile}}});
+    const correction=await dispatchStaffOnboardingTransport(env,ctx(),f.principal,post);
+    assert.deepEqual(correction,{status:200,body:{data:{staffMemberId:f.staff,selectedCenterId:f.center,
+      sourceRegistrationId:f.original.id,sourceRegistrationVersion:2,profileVersion:1,field:"bankBranch",changed:true}}});
+    const after=await dispatchStaffOnboardingTransport(env,ctx(),f.reader,get);
+    assert.deepEqual(after,{status:200,body:{data:{staffMemberId:f.staff,selectedCenterId:f.center,sourceRegistrationId:f.original.id,
+      sourceRegistrationVersion:2,status:"AVAILABLE",profileVersion:1,profile:{...profile,bankBranch:"Synthetic mounted branch"}}}});
+    await assert.rejects(dispatchStaffOnboardingTransport(env,ctx(),f.principal,post),{httpStatus:409});
+    assert.equal(f.count(),1);assert.equal(f.audits().length,1);
+    assert.deepEqual(f.raw.prepare("SELECT * FROM workforce_staff_registration_requests WHERE id=?").get(f.original.id),original);
+    assert.doesNotMatch(JSON.stringify(correction),/Synthetic mounted branch|0000000008/);
   }finally{f.raw.close()}
 });

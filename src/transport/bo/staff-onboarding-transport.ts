@@ -11,6 +11,7 @@ import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { StaffCurrentProfileReadService } from "../../app/staff-current-profile-read-service";
 import { StaffCurrentContactEditService } from "../../app/staff-current-contact-edit-service";
 import { StaffCurrentPersonEditService } from "../../app/staff-current-person-edit-service";
+import { StaffCurrentBankService } from "../../app/staff-current-bank-service";
 import { StaffCenterDirectoryReadService } from "../../app/staff-center-directory-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { StaffPasswordAdminService } from "../../modules/access-control/application/staff-password-admin-service";
@@ -152,6 +153,24 @@ export async function dispatchStaffOnboardingTransport(
       personCorrectionMatch[1], request.resource.centerId, request.body);
     return { status: 200, body: { data } };
   }
+
+  // PAP-2537: current encrypted bank snapshot, separate from immutable registration evidence.
+  const currentBankMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/(current-bank-profile|current-bank-correction)$/);
+  if (currentBankMatch) {
+    if (context.environment !== "staging" && context.environment !== "development")
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Staff current bank route not found", category: "not_found", httpStatus: 404 });
+    const read = currentBankMatch[2] === "current-bank-profile";
+    if (method !== (read ? "GET" : "POST") || !request.resource || Object.keys(request.resource).length !== 1 ||
+        !Object.hasOwn(request.resource, "centerId") || (read ? request.body !== undefined : request.body === undefined) ||
+        request.idempotencyKey !== undefined)
+      invalid("Staff current bank requires exact selected Center and explicit operation");
+    const service = new StaffCurrentBankService(env.DB, access, piiEnv.STAFF_REGISTRATION_PII_KEY?.trim() ?? "");
+    const data = read
+      ? await service.get(context, principal, currentBankMatch[1], request.resource.centerId)
+      : await service.update(context, principal, currentBankMatch[1], request.resource.centerId, request.body);
+    return { status: 200, body: { data } };
+  }
+
 
   // PAP-2444: exact original registration read, not a general Staff private export.
   const originalEvidenceMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/registrations\/([0-9a-f-]{36})$/);
