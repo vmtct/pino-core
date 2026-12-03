@@ -1,7 +1,7 @@
 import {verifyCoreProductionReleaseRequest,CORE_PRODUCTION_RELEASE_TITLE} from './release-request.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkQ1Window,reviewQ1Recovery,reviewFreshQ1Request} from './fresh-d1-q1-window.mjs';
+import {checkQ1Window,reviewQ1Recovery,reviewFreshQ1Request,reviewFullGreenfieldQ1Window,reviewFullGreenfieldQ1Recovery,reviewFullGreenfieldQ1Request} from './fresh-d1-q1-window.mjs';
 const u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const h=c=>c.repeat(64);
 const s=c=>c.repeat(40);
@@ -150,3 +150,87 @@ test('legacy request verifier rejects fresh review confirmation even with other 
  const body=['CORE_SHA: '+p.coreSha,'CONFIRM: '+draftRequest.confirm,'PRODUCTION_SECRET_BOOTSTRAP_ISSUE: 123','RELEASE_READINESS_EVIDENCE_HASH: '+h('f'),'MIGRATION_AUTHORITY_BUNDLE_B64: e30='].join('\n');
  assert.throws(()=>verifyCoreProductionReleaseRequest({title:CORE_PRODUCTION_RELEASE_TITLE,body}),e=>e.code==='CORE_RELEASE_REQUEST_CONFIRM_INVALID');
 });
+const gfMode='FULL_GREENFIELD';
+const gfKeys=['schema','bindingPerimeter','founderBootstrap','staffRegistration','negativeAcl','recovery','mediaDelivery','providerContracts'];
+const gfBindings={...p.bindings,'candidate-staff-documents':'new-documents-bucket'};
+const gfWriter=w=>w.category==='MEDIA'?{...w,targets:Object.keys(gfBindings).slice(2)}:w;
+const gp={...p,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,bindings:gfBindings,writers:p.writers.map(gfWriter),
+  evidenceHashes:Object.fromEntries(gfKeys.map(k=>[k,h('e')]))};
+const go={...o,mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',noLegacyIdentityTransfer:true,retainAllR2:true,deletedBucketCount:0,deletedObjectCount:0,bindings:gfBindings,writers:o.writers.map(gfWriter),
+ oldVersionR2:{MEDIA:gfBindings['legacy-media'],STAFF_DOCUMENTS:gfBindings['staff-documents']},
+ candidateVersionR2:{MEDIA:gfBindings['legacy-media'],MEMBER_MEDIA:gfBindings['candidate-member-media'],STAFF_DOCUMENTS:gfBindings['candidate-staff-documents']},
+ evidence:Object.fromEntries(gfKeys.map(k=>[k,{...evidence(k),hash:h('e'),mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'}]))};
+function gfHold(plan,obs,reason){const r=reviewFullGreenfieldQ1Window(plan,obs,now);assert.equal(r.status,'HOLD');assert.ok(r.reasons.includes(reason),r.reasons.join(','));assert.equal(r.releaseAuthorized,false);assert.equal(r.rollbackAuthorized,false);assert.equal(r.reopenAuthorized,false);}
+test('full greenfield has a distinct nonauthorizing review; legacy consumer rejects it',()=>{
+ const r=reviewFullGreenfieldQ1Window(gp,go,now);assert.deepEqual(r,{status:'REVIEW_FULL_GREENFIELD_PROMOTION_ONLY',reasons:[],releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
+ assert.equal(checkQ1Window(gp,go,now).status,'HOLD');
+ gfHold(p,o,'REVIEW_MODE_MISMATCH');
+});
+test('full greenfield requires every old and new bucket to be fenced',()=>{
+ const cut=w=>w.category==='MEDIA'?{...w,targets:w.targets.filter(k=>k!=='candidate-staff-documents')}:w;
+ gfHold({...gp,writers:gp.writers.map(cut)},{...go,writers:go.writers.map(cut)},'MEDIA_COVERAGE');
+});
+test('full greenfield cannot alias fresh private member bucket with retained public media',()=>{
+ const b={...gp.bindings,'candidate-member-media':gp.bindings['legacy-media']};
+ gfHold({...gp,bindings:b},{...go,bindings:b},'RESOURCE_BINDING_DRIFT');
+});
+for(const [name,patch,reason] of [
+ ['wrong review mode',{mode:'FRESH_D1'},'REVIEW_MODE_MISMATCH'],
+ ['legacy identity transfer',{noLegacyIdentityTransfer:false},'GREENFIELD_IDENTITY_SCOPE_UNPROVEN'],
+ ['missing old R2',{oldVersionR2:undefined},'VERSION_R2_BINDING_DRIFT'],
+ ['old version documents drift',{oldVersionR2:{...go.oldVersionR2,STAFF_DOCUMENTS:'other'}},'VERSION_R2_BINDING_DRIFT'],
+ ['candidate changes retained public MEDIA',{candidateVersionR2:{...go.candidateVersionR2,MEDIA:'new-general-bucket'}},'VERSION_R2_BINDING_DRIFT'],
+ ['private documents reuse old R2',{candidateVersionR2:{...go.candidateVersionR2,STAFF_DOCUMENTS:go.oldVersionR2.STAFF_DOCUMENTS}},'VERSION_R2_BINDING_DRIFT'],
+ ['old all-new media profile',{mediaBindingPolicy:'ALL_NEW'},'MEDIA_BINDING_POLICY_DRIFT'],
+ ['candidate missing documents',{candidateVersionR2:{MEDIA:go.candidateVersionR2.MEDIA,MEMBER_MEDIA:go.candidateVersionR2.MEMBER_MEDIA}},'VERSION_R2_BINDING_DRIFT'],
+ ['accepted write',{candidateAcceptedBusinessWrites:1},'WRITE_FREE_STATE_UNPROVEN'],
+ ['fence removed',{fenceStillActive:false},'FENCE_NOT_CONTINUOUS'],
+ ['missing founder proof',{evidence:{...go.evidence,founderBootstrap:undefined}},'EVIDENCE_UNPROVEN:founderBootstrap'],
+ ['missing staff proof',{evidence:{...go.evidence,staffRegistration:undefined}},'EVIDENCE_UNPROVEN:staffRegistration'],
+ ['legacy proof mode',{evidence:{...go.evidence,staffRegistration:{...go.evidence.staffRegistration,mode:'FRESH_D1'}}},'EVIDENCE_MODE_DRIFT:staffRegistration'],
+ ['staff proof during freeze',{evidence:{...go.evidence,staffRegistration:{...go.evidence.staffRegistration,completedAt:t('12')}}},'EVIDENCE_NOT_PRE_FREEZE:staffRegistration'],
+ ['media delivery missing',{evidence:{...go.evidence,mediaDelivery:undefined}},'EVIDENCE_UNPROVEN:mediaDelivery'],
+ ['retention not proven',{retainAllR2:false},'R2_RETENTION_UNPROVEN'],
+ ['bucket deletion',{deletedBucketCount:1},'R2_RETENTION_UNPROVEN'],
+ ['unknown object deletion',{deletedObjectCount:undefined},'R2_RETENTION_UNPROVEN'],
+ ['provider proof missing',{evidence:{...go.evidence,providerContracts:undefined}},'EVIDENCE_UNPROVEN:providerContracts']
+])test('greenfield '+name,()=>gfHold(gp,{...go,...patch},reason));
+const gfPost={...gp,phase:post.phase,promotedAt:post.promotedAt,candidateDeployment:post.candidateDeployment,
+ evidenceHashes:{...gp.evidenceHashes,...Object.fromEntries(postKeys.map(k=>[k,h('f')]))}};
+const gfPostO={...go,phase:postO.phase,promotedAt:postO.promotedAt,activeVersion:postO.activeVersion,activeDeployment:postO.activeDeployment,activeDb:postO.activeDb,candidateTraffic:100,
+ evidence:{...go.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...postO.evidence[k],mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'}]))}};
+test('greenfield frozen post-promotion is review only; legacy recovery remains closed',()=>{
+ assert.deepEqual(reviewFullGreenfieldQ1Window(gfPost,gfPostO,now),{status:'REVIEW_FULL_GREENFIELD_REOPEN_ONLY',reasons:[],releaseAuthorized:false,rollbackAuthorized:false,reopenAuthorized:false});
+ assert.equal(reviewQ1Recovery({...context,plan:gfPost,observation:gfPostO},now).status,'HOLD');
+});
+test('greenfield post-promotion requires exact same-deployment read-only smoke',()=>{
+ gfHold(gfPost,{...gfPostO,evidence:{...gfPostO.evidence,readOnlySmoke:{...gfPostO.evidence.readOnlySmoke,deploymentId:u(9)}}},'POST_PROMOTION_EVIDENCE_DRIFT:readOnlySmoke');
+});
+
+const gPolicy={mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'};
+const gStorage={retainAllR2:true,oldVersionR2:gfPostO.oldVersionR2,candidateVersionR2:gfPostO.candidateVersionR2};
+const gMarker=arm.candidateMarker.replace('PINO_CORE_PRODUCTION_RELEASE:','PINO_CORE_FULL_GREENFIELD_RELEASE:');
+const gRecovery={plan:gfPost,observation:gfPostO,run:{...rr,...gPolicy},armed:{...arm,...gPolicy,...gStorage,kind:'FULL_GREENFIELD_RECOVERY_ARMED',candidateMarker:gMarker},recoveryPlan:{...rp,...gPolicy,...gStorage,candidateMarker:gMarker},recoveryObservation:{...ro,...gPolicy,...gStorage,candidateMarker:gMarker,currentMarker:gMarker,activeVersionR2:gStorage.candidateVersionR2,deletedBucketCount:0,deletedObjectCount:0,writeEvidence:{...ro.writeEvidence,...gPolicy,acceptedMediaWrites:0,unknownWriters:0,acceptedExternalEffects:0,deletedBucketCount:0,deletedObjectCount:0}}};
+test('approved A recovery composition reviews exact frozen attempt and grants no authority',()=>{
+ const r=reviewFullGreenfieldQ1Recovery(gRecovery,now);assert.equal(r.status,'REVIEW_FULL_GREENFIELD_RESTORE_ONLY',r.reason);for(const k of ['releaseAuthorized','rollbackAuthorized','reopenAuthorized'])assert.equal(r[k],false);
+ assert.equal(reviewQ1Recovery(gRecovery,now).status,'HOLD');assert.equal(reviewFullGreenfieldQ1Recovery(context,now).status,'HOLD');
+});
+for(const [name,patch] of [
+ ['legacy armed kind',{armed:{...gRecovery.armed,kind:arm.kind}}],
+ ['legacy marker',{armed:{...gRecovery.armed,candidateMarker:arm.candidateMarker}}],
+ ['old media design',{armed:{...gRecovery.armed,candidateVersionR2:{...gStorage.candidateVersionR2,MEDIA:'new-general-bucket'}}}],
+ ['different run profile',{run:{...gRecovery.run,mediaBindingPolicy:'ALL_NEW'}}],
+ ['active R2 mismatch',{recoveryObservation:{...gRecovery.recoveryObservation,activeVersionR2:gStorage.oldVersionR2}}],
+ ['media writes',{recoveryObservation:{...gRecovery.recoveryObservation,writeEvidence:{...gRecovery.recoveryObservation.writeEvidence,acceptedMediaWrites:1}}}],
+ ['unknown external effects',{recoveryObservation:{...gRecovery.recoveryObservation,writeEvidence:{...gRecovery.recoveryObservation.writeEvidence,acceptedExternalEffects:undefined}}}],
+ ['deleted object',{recoveryObservation:{...gRecovery.recoveryObservation,deletedObjectCount:1}}],
+ ['stale profile proof',{observation:{...gfPostO,evidence:{...gfPostO.evidence,staffRegistration:{...gfPostO.evidence.staffRegistration,mediaBindingPolicy:'ALL_NEW'}}}}],
+ ['reopened fence',{observation:{...gfPostO,fenceStillActive:false}}]
+])test('A recovery holds: '+name,()=>{const r=reviewFullGreenfieldQ1Recovery({...gRecovery,...patch},now);assert.equal(r.status,'HOLD');assert.equal(r.rollbackAuthorized,false);});
+const {oldDb,candidateDb,...baseRequest}=draftRequest;
+const gRequest={...baseRequest,schemaVersion:3,mode:gfMode,confirm:'REVIEW_FULL_GREENFIELD_Q1_ONLY',mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',retainAllR2:true,noLegacyIdentityTransfer:true,bindings:gfBindings,unusedMedia:'unused-new-media',bindingConfigDigest:h('a'),bundleDigest:h('b'),storageEvidenceHash:h('c')};
+const gExpected={...gRequest,currentMain:p.coreSha};
+test('approved A request review is not a legacy release request or authority',()=>{
+ const r=reviewFullGreenfieldQ1Request(gRequest,gExpected);assert.equal(r.status,'REVIEW_FULL_GREENFIELD_REQUEST_ONLY',r.reason);assert.equal(r.releaseAuthorized,false);assert.equal(reviewFreshQ1Request(gRequest,gExpected).status,'HOLD');
+});
+for(const patch of [{mediaBindingPolicy:'ALL_NEW'},{retainAllR2:false},{confirm:'RELEASE_PRODUCTION'},{bindingConfigDigest:h('d')},{bundleDigest:h('d')},{unusedMedia:gfBindings['legacy-media']},{bindings:{...gfBindings,'candidate-staff-documents':gfBindings['staff-documents']}},{bootstrapIssue:124},{extra:true}])test('A request holds on '+JSON.stringify(patch),()=>assert.equal(reviewFullGreenfieldQ1Request({...gRequest,...patch},gExpected).status,'HOLD'));
