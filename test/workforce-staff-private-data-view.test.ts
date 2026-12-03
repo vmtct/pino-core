@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
 import { StaffPrivateDataService } from "../src/app/staff-private-data-service";
+import { DomainError } from "../src/platform/errors/domain-error";
+import { ErrorCode } from "../src/platform/errors/error-codes";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
@@ -107,14 +109,14 @@ describe("Workforce Staff private data view", () => {
       bankAccountNumber: "0000000001", bankAccountHolder: "SYNTHETIC ORIGINAL", bankBranch: null,
     }, centerA);
     const document = await registrationDocument(registration.requestId, "front", new TextEncoder().encode("synthetic-original-document"));
-    const reader = await actor("original-reader", ["team.bo.access", "staff.record.private.view"], "CENTER", centerA);
+    const reader = await actor("original-reader", ["team.bo.access", "staff.record.view", "staff.record.private.view"], "CENTER", centerA);
     await assignExistingActorRole(reader, "original-reader", centerB);
     const service = new StaffPrivateDataService(db, access, KEY, env.STAFF_DOCUMENTS);
     const context = createRequestContext("development");
     const evidence = await service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerA);
     expect(evidence).toMatchObject({
       registrationId: registration.requestId, staffMemberId: staffId, selectedCenterId: centerA,
-      registrationVersion: 1, consentAccepted: null,
+      registrationVersion: 1, consentAccepted: null, documentMetadataAuthorized: true,
       original: { legalName: "Registered Staff", gender: null, dateOfBirth: "1990-01-01",
         currentAddress: "Private address", governmentIdNumber: "000000000001",
         bankName: "Vietcombank", bankAccountNumber: "0000000001", bankAccountHolder: "SYNTHETIC ORIGINAL", bankBranch: null },
@@ -130,7 +132,25 @@ describe("Workforce Staff private data view", () => {
     await expect(service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerB)).rejects.toMatchObject({ httpStatus: 403 });
     await expect(service.getApprovedRegistrationEvidence(context, reader, staffId, createCanonicalId<"workforce_staff_registration_request">(), centerA)).rejects.toMatchObject({ httpStatus: 404 });
     const ordinary = await actor("original-ordinary", ["team.bo.access", "staff.record.view"], "CENTER", centerA);
-    await expect(service.getApprovedRegistrationEvidence(context, ordinary, staffId, registration.requestId, centerA)).rejects.toMatchObject({ httpStatus: 403 });
+    const scalar = await service.getApprovedRegistrationEvidence(context, ordinary, staffId, registration.requestId, centerA);
+    expect(scalar).toMatchObject({ original: evidence.original, documentMetadataAuthorized: false, documents: [] });
+    expect(JSON.stringify(scalar)).not.toContain(document.id);
+    // A late loss of document authority must not remove otherwise authorized scalar evidence.
+    const realAuthorize = access.authorize.bind(access);
+    let documentChecks = 0;
+    const spy = vi.spyOn(access, "authorize").mockImplementation(async (...args) => {
+      if (args[1] === "staff.record.private.view" && ++documentChecks > 1)
+        throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "synthetic revoked document grant", category: "forbidden", httpStatus: 403 });
+      return realAuthorize(...args);
+    });
+    try {
+      const revoked = await service.getApprovedRegistrationEvidence(context, reader, staffId, registration.requestId, centerA);
+      expect(revoked).toMatchObject({ original: evidence.original, documentMetadataAuthorized: false, documents: [] });
+      expect(JSON.stringify(revoked)).not.toContain(document.id);
+    } finally { spy.mockRestore(); }
+    const deniedDocument = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private/documents/${document.id}`, body: { centerId: centerA } }, ordinary);
+    expect(deniedDocument.status).toBe(403);
+    await expect(service.getApprovedRegistrationEvidence(context, ordinary, staffId, registration.requestId, centerB)).rejects.toMatchObject({ httpStatus: 403 });
   });
   it("PAP-2444 original dossier rejects missing registration Center and late authorization loss", async () => {
     const centerId = await center("original-recheck");
@@ -140,7 +160,7 @@ describe("Workforce Staff private data view", () => {
       bankAccountNumber: "0000000002", bankAccountHolder: "SYNTHETIC", bankBranch: null };
     const legacy = await approvedRegistration(staffId, userId, input);
     const registration = await approvedRegistration(staffId, userId, input, centerId);
-    const reader = await actor("original-recheck-reader", ["team.bo.access", "staff.record.private.view"], "CENTER", centerId);
+    const reader = await actor("original-recheck-reader", ["team.bo.access", "staff.record.view", "staff.record.private.view"], "CENTER", centerId);
     const scopedAccess = new AccessService(db);
     const service = new StaffPrivateDataService(db, scopedAccess, KEY, env.STAFF_DOCUMENTS);
     const context = createRequestContext("development");
@@ -160,7 +180,7 @@ describe("Workforce Staff private data view", () => {
       .bind(staffId).first<{ n: number }>();
     expect(audit?.n).toBe(0);
   });
-  it("PAP-2444 original registration RPC requires exact record and Center, preserves both existing grants and rejects Production", async () => {
+  it("PAP-2444 original registration RPC requires exact record and Center, requires ordinary record authority, separates documents and rejects Production", async () => {
     const centerA = await center("evidence-route");
     const centerB = await center("evidence-route-other");
     const staffId = await staff("Synthetic selected record");
@@ -189,8 +209,11 @@ describe("Workforce Staff private data view", () => {
     expect((await executeBoAccessAsPrincipal(env, { ...request, path: path.replace(registration.requestId, createCanonicalId<"workforce_staff_registration_request">()) }, reader)).status).toBe(404);
     const privateOnly = await actor("evidence-route-private", ["team.bo.access", "staff.record.private.view"], "CENTER", centerA);
     const ordinaryOnly = await actor("evidence-route-ordinary", ["team.bo.access", "staff.record.view"], "CENTER", centerA);
-    for (const denied of [privateOnly, ordinaryOnly])
-      expect((await executeBoAccessAsPrincipal(env, request, denied)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env, request, privateOnly)).status).toBe(403);
+    const ordinaryResponse = await executeBoAccessAsPrincipal(env, request, ordinaryOnly);
+    expect(ordinaryResponse.status).toBe(200);
+    expect(ordinaryResponse.body).toMatchObject({ data: { original: { governmentIdNumber: "000000000003", bankAccountNumber: "0000000003" }, documentMetadataAuthorized: false, documents: [] } });
+    expect(JSON.stringify(ordinaryResponse.body)).not.toMatch(/password|ciphertext|objectKey|sha256/);
     await expect(dispatchStaffOnboardingTransport(env, createRequestContext("production"), reader, request)).rejects.toMatchObject({ httpStatus: 404 });
   });
   it("PAP-2444 exact selected Staff registration link never guesses missing or ambiguous history", async () => {
@@ -223,8 +246,11 @@ describe("Workforce Staff private data view", () => {
       expect((await executeBoAccessAsPrincipal(env, invalid, reader)).status).toBe(400);
     const ordinaryOnly = await actor("link-ordinary", ["team.bo.access", "staff.record.view"], "CENTER", centerA);
     const privateOnly = await actor("link-private", ["team.bo.access", "staff.record.private.view"], "CENTER", centerA);
-    for (const denied of [ordinaryOnly, privateOnly])
-      expect((await executeBoAccessAsPrincipal(env, request, denied)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env, request, privateOnly)).status).toBe(403);
+    const ordinaryLink = await executeBoAccessAsPrincipal(env, request, ordinaryOnly);
+    expect(ordinaryLink.status).toBe(200);
+    expect(ordinaryLink.body).toEqual({ data: { ...expected, status: "AMBIGUOUS", registrationId: null, registrationVersion: null } });
+    expect((await executeBoAccessAsPrincipal(env, { ...request, resource: { centerId: centerB } }, ordinaryOnly)).status).toBe(403);
     await expect(dispatchStaffOnboardingTransport(env, createRequestContext("production"), reader, request)).rejects.toMatchObject({ httpStatus: 404 });
     await expect(dispatchStaffOnboardingTransport(env, createRequestContext("development"), { ...reader, externalProvider: "support" }, request)).rejects.toMatchObject({ httpStatus: 403 });
   });

@@ -39,6 +39,8 @@ export interface ApprovedStaffRegistrationEvidence {
     bankAccountNumber: string | null; bankAccountHolder: string | null; bankBranch: string | null;
   };
   documents: StaffPrivateDocumentMetadata[];
+  /** Independent protected document authority; never inferred from ordinary Staff read. */
+  documentMetadataAuthorized: boolean;
 }
 type ApprovedEvidenceRow = {
   id: string; approved_staff_member_id: string; selected_center_id: string;
@@ -98,10 +100,7 @@ export class StaffPrivateDataService {
     const denied = () => new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Staff registration link is not authorized", category: "forbidden", httpStatus: 403 });
     if (principal.externalProvider === "support") throw denied();
     const authorize = async () => {
-      await this.access.authorizeSurface(principal, "BO", { centerId });
-      await this.access.authorize(principal, "staff.record.view", { centerId, targetStaffMemberId: staffMemberId });
-      await this.authorize(principal, staffMemberId, centerId);
-      if (!await this.db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'").bind(centerId).first()) throw denied();
+      await this.authorizeRegistrationRecord(principal, staffMemberId, centerId);
     };
     const read = async () => {
       const result = await this.db.prepare(
@@ -142,10 +141,7 @@ export class StaffPrivateDataService {
     if (principal.externalProvider === "support") {
       throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Staff registration evidence is not available in support mode", category: "forbidden", httpStatus: 403 });
     }
-    const authorize = async () => {
-      await this.access.authorizeSurface(principal, "BO", { centerId });
-      await this.authorize(principal, staffMemberId, centerId);
-    };
+    const authorize = () => this.authorizeRegistrationRecord(principal, staffMemberId, centerId);
     await authorize();
     const row = await this.db.prepare(
       "SELECT r.id,r.approved_staff_member_id,r.selected_center_id,r.display_label,r.email_normalized,r.mobile,r.submitted_at,r.version,r.pii_ciphertext " +
@@ -162,16 +158,18 @@ export class StaffPrivateDataService {
     const pii = row.pii_ciphertext ? await this.registrationPii(row) : null;
     if (row.pii_ciphertext !== null && (!pii || typeof pii !== "object" || Array.isArray(pii))) storageUnavailable();
     if (pii && Object.hasOwn(pii, "consentAccepted") && pii.consentAccepted !== true) storageUnavailable();
-    const rows = await this.db.prepare(
+    // PAP-2486: ordinary record read admits scalar original evidence, never protected documents.
+    const documentMetadataAuthorized = await this.canReadDocumentMetadata(principal, staffMemberId, centerId);
+    const rows = documentMetadataAuthorized ? (await this.db.prepare(
       "SELECT id,side,mime_type,byte_size,created_at FROM workforce_staff_registration_documents WHERE registration_request_id=? ORDER BY side,id"
-    ).bind(registrationId).all<Pick<DocumentRow, "id" | "side" | "mime_type" | "byte_size" | "created_at">>();
+    ).bind(registrationId).all<Pick<DocumentRow, "id" | "side" | "mime_type" | "byte_size" | "created_at">>()).results : [];
     const originalText = (value: unknown): string | null => {
       if (value === null || value === undefined) return null;
       if (typeof value !== "string") storageUnavailable();
       return value;
     };
     const documentSides = new Set<string>();
-    const documents = rows.results.map(document => {
+    const documents = rows.map(document => {
       if (!isCanonicalId(document.id) || (document.side !== "front" && document.side !== "back") ||
         documentSides.has(document.side) || !["image/jpeg", "image/png", "image/webp"].includes(document.mime_type) ||
         !Number.isSafeInteger(document.byte_size) || document.byte_size < 1 || document.byte_size > 5242880 ||
@@ -189,7 +187,7 @@ export class StaffPrivateDataService {
         bankAccountNumber: originalText(pii?.bankAccountNumber), bankAccountHolder: originalText(pii?.bankAccountHolder),
         bankBranch: originalText(pii?.bankBranch),
       },
-      documents,
+      documents, documentMetadataAuthorized,
     };
     // Re-attest scope and the exact original record after reading sensitive data.
     await authorize();
@@ -200,8 +198,20 @@ export class StaffPrivateDataService {
     if (!stillCurrent) {
       throw new DomainError({ code: ErrorCode.Conflict, message: "Staff registration evidence changed; reload", category: "conflict", httpStatus: 409 });
     }
+    if (evidence.documentMetadataAuthorized && !await this.canReadDocumentMetadata(principal, staffMemberId, centerId)) {
+      evidence.documents = [];
+      evidence.documentMetadataAuthorized = false;
+    }
+    await authorize();
     await this.audit(context, principal, "WORKFORCE_STAFF_REGISTRATION_EVIDENCE_VIEWED", staffMemberId, centerId,
-      { registrationId, registrationVersion: row.version, categories: ["original_submission", "document_metadata"] });
+      { registrationId, registrationVersion: row.version, categories: evidence.documentMetadataAuthorized
+        ? ["original_submission", "document_metadata"] : ["original_submission"] });
+    // Audit is an asynchronous write: recheck the ordinary record and document authority before disclosure.
+    await authorize();
+    if (evidence.documentMetadataAuthorized && !await this.canReadDocumentMetadata(principal, staffMemberId, centerId)) {
+      evidence.documents = [];
+      evidence.documentMetadataAuthorized = false;
+    }
     return evidence;
   }
 
@@ -222,6 +232,25 @@ export class StaffPrivateDataService {
     return { metadata: publicDocument(row), bytes };
   }
 
+  private async authorizeRegistrationRecord(principal: AccessPrincipal, staffMemberId: CanonicalId<"staff_member">, centerId: CanonicalId<"center">): Promise<void> {
+    await this.access.authorizeSurface(principal, "BO", { centerId });
+    await this.access.authorize(principal, "staff.record.view", { centerId, targetStaffMemberId: staffMemberId });
+    await this.requireDirectTargetCenter(staffMemberId, centerId);
+    if (!await this.db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'").bind(centerId).first())
+      throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Selected Center is not active", category: "forbidden", httpStatus: 403 });
+  }
+
+  private async canReadDocumentMetadata(principal: AccessPrincipal, staffMemberId: CanonicalId<"staff_member">, centerId: CanonicalId<"center">): Promise<boolean> {
+    try {
+      await this.access.authorize(principal, "staff.record.private.view", { centerId, targetStaffMemberId: staffMemberId });
+      return true;
+    } catch (error) {
+      if (error instanceof DomainError && error.code === ErrorCode.AccessPermissionDenied && error.httpStatus === 403) return false;
+      throw error;
+    }
+  }
+
+  /** The historical mixed capability remains the genuine protected-document gate. */
   async authorize(principal: AccessPrincipal, staffMemberId: CanonicalId<"staff_member">, centerId?: CanonicalId<"center">): Promise<void> {
     const resource = { ...(centerId ? { centerId } : {}), targetStaffMemberId: staffMemberId };
     await this.access.authorize(principal, "staff.record.private.view", resource);
