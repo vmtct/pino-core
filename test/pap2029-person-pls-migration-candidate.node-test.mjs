@@ -8,7 +8,7 @@ import {migrationCandidate} from "../ops/pap2029-person-pls-migration-candidate.
 const migrationDir=new URL("../migrations/",import.meta.url);
 const names=readdirSync(migrationDir).filter(n=>/^\d{4}_.+\.sql$/.test(n)).sort();
 function predecessor(){
- assert.equal(names.at(-1),"0216_person_view_origin_bindings.sql");
+ assert.equal(names.at(-1),"0220_staff_custom_role_identity.sql");
  const db=new DatabaseSync(":memory:");
  try{for(const name of names)db.exec(readFileSync(new URL(name,migrationDir),"utf8"));return db;}
  catch(error){db.close();throw error;}
