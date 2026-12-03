@@ -205,7 +205,37 @@ export async function dispatchStaffOnboardingTransport(
     if (method !== "GET") invalid("Staff private data read requires GET");
     const centerId = optionalCenterId(request.body);
     await access.authorizeSurface(principal, "BO", centerId ? { centerId } : {});
-    return { status: 200, body: { data: await privateData.get(context, principal, parseCanonicalId<"staff_member">(privateMatch[1]!), centerId) } };
+    const staffMemberId = parseCanonicalId<"staff_member">(privateMatch[1]!);
+    const legacy = await privateData.get(context, principal, staffMemberId, centerId);
+    if (context.environment === "staging" || context.environment === "development") {
+      // PAP-2537: a corrected current bank snapshot must not be presented as the old
+      // registration bank by the legacy private route. Preserve its existing independent
+      // authority, and require explicit same-Center current provenance before disclosure.
+      await privateData.authorize(principal, staffMemberId, centerId);
+      const marker = await env.DB.prepare(
+        "SELECT version,source_center_id FROM workforce_staff_bank_profile_versions WHERE staff_member_id=? ORDER BY version DESC LIMIT 1",
+      ).bind(staffMemberId).first<{version:number;source_center_id:string}>();
+      if (marker) {
+        if (!centerId || marker.source_center_id !== centerId)
+          throw new DomainError({code:ErrorCode.Conflict,message:"Current Staff bank requires exact selected Center",category:"conflict",httpStatus:409});
+        const current = await new StaffCurrentBankService(env.DB, access, piiEnv.STAFF_REGISTRATION_PII_KEY?.trim() ?? "").get(context, principal, staffMemberId, centerId);
+        if (current.status !== "AVAILABLE" || !current.profile || current.profileVersion !== marker.version)
+          throw new DomainError({code:ErrorCode.Conflict,message:"Current Staff bank could not be verified; reload",category:"conflict",httpStatus:409});
+        await privateData.authorize(principal, staffMemberId, centerId);
+        const confirmed = await env.DB.prepare(
+          "SELECT version,source_center_id FROM workforce_staff_bank_profile_versions WHERE staff_member_id=? ORDER BY version DESC LIMIT 1",
+        ).bind(staffMemberId).first<{version:number;source_center_id:string}>();
+        if (JSON.stringify(confirmed) !== JSON.stringify(marker))
+          throw new DomainError({code:ErrorCode.Conflict,message:"Current Staff bank changed; reload",category:"conflict",httpStatus:409});
+        await access.authorizeSurface(principal, "BO", { centerId });
+        await access.authorize(principal, "staff.record.view", { centerId, targetStaffMemberId: staffMemberId });
+        await privateData.authorize(principal, staffMemberId, centerId);
+        const bank = current.profile;
+        legacy.bank = bank.bankName || bank.bankAccountNumber || bank.bankAccountHolder || bank.bankBranch
+          ? {name:bank.bankName,accountNumber:bank.bankAccountNumber,accountHolder:bank.bankAccountHolder,branch:bank.bankBranch} : null;
+      }
+    }
+    return { status: 200, body: { data: legacy } };
   }
   const pinoriaMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/pinoria$/);
   if (pinoriaMatch) {

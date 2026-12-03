@@ -59,7 +59,7 @@ async function fixture(){
     const command=(field:string,value:unknown,version=0)=>({field,value,sourceRegistrationId:original.id,expectedSourceRegistrationVersion:2,expectedProfileVersion:version});
     const count=()=>raw.prepare("SELECT COUNT(*) n FROM workforce_staff_bank_profile_versions WHERE staff_member_id=?").get(staff)?.n;
     const audits=()=>raw.prepare("SELECT payload_json FROM audit_events WHERE action='WORKFORCE_STAFF_CURRENT_BANK_CORRECTED' AND subject_id=?").all(staff);
-    return {raw,db,access,founder,center,otherCenter,staff,membership,role,principal,reader,original,registration,command,count,audits,service:new StaffCurrentBankService(db,access,secret)};
+    return {raw,db,access,founder,center,otherCenter,staff,membership,role,targetUser,principal,reader,original,registration,command,count,audits,service:new StaffCurrentBankService(db,access,secret)};
   }catch(e){raw.close();throw e}
 }
 void test("PAP-2537 local migrated bank service: ordinary scoped read, CAS append, immutable registration, clear and negatives",async()=>{
@@ -144,4 +144,30 @@ void test("PAP-2537 mounted BO bank route is Center-bound, exact-field CAS, meta
     assert.deepEqual(f.raw.prepare("SELECT * FROM workforce_staff_registration_requests WHERE id=?").get(f.original.id),original);
     assert.doesNotMatch(JSON.stringify(correction),/Synthetic mounted branch|0000000008/);
   }finally{f.raw.close()}
+});
+
+void test("PAP-2537 legacy private read never presents superseded original bank as current, retains separate grant",async()=>{
+  const f=await fixture();
+  try{
+    const env={DB:f.db,STAFF_PASSWORD_PEPPER:"synthetic-local-staff-pepper-only",STAFF_REGISTRATION_PII_KEY:secret} as Env;
+    const path="workforce/staff-records/"+f.staff+"/private";
+    const scoped={method:"GET",path,body:{centerId:f.center}};
+    // Ordinary read/update is insufficient for this legacy protected route; the native bank route remains ordinary.
+    await assert.rejects(dispatchStaffOnboardingTransport(env,ctx(),f.principal,scoped),{httpStatus:403});
+    const role=await f.access.createRole(ctx(),f.founder,{roleKey:"synthetic-bank-legacy-reader",displayName:"Synthetic legacy read",permissionKeys:["staff.record.private.view"]});
+    await f.access.assignRole(ctx(),f.founder,{userId:f.principal.userId,roleId:role,scopeType:"CENTER",scopeId:f.center});
+    await f.access.assignRole(ctx(),f.founder,{userId:f.targetUser,roleId:f.role,scopeType:"CENTER",scopeId:f.center});
+    const original=await dispatchStaffOnboardingTransport(env,ctx(),f.principal,scoped);
+    const bank=(data:unknown)=>(data as {bank:{name:string|null;accountNumber:string|null;accountHolder:string|null;branch:string|null}|null}).bank;
+    assert.deepEqual(bank(original?.body.data),{name:profile.bankName,accountNumber:profile.bankAccountNumber,accountHolder:profile.bankAccountHolder,branch:null});
+    await f.service.update(ctx(),f.principal,f.staff,f.center,f.command("bankBranch","Current synthetic branch"));
+    const actual=await dispatchStaffOnboardingTransport(env,ctx(),f.principal,scoped);
+    assert.deepEqual(bank(actual?.body.data),{name:profile.bankName,accountNumber:profile.bankAccountNumber,accountHolder:profile.bankAccountHolder,branch:"Current synthetic branch"});
+    await f.service.update(ctx(),f.principal,f.staff,f.center,f.command("bankAccountNumber",null,1));
+    const cleared=await dispatchStaffOnboardingTransport(env,ctx(),f.principal,scoped);
+    assert.equal(bank(cleared?.body.data)?.accountNumber,null);
+    await assert.rejects(dispatchStaffOnboardingTransport(env,ctx(),f.founder,{method:"GET",path}),{httpStatus:409});
+    assert.equal(f.count(),2);assert.equal(f.audits().length,2);
+    assert.equal(f.raw.prepare("SELECT pii_ciphertext FROM workforce_staff_registration_requests WHERE id=?").get(f.original.id)?.pii_ciphertext,f.original.cipher);
+  }finally{f.raw.close();}
 });
