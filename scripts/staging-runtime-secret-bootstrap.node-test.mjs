@@ -463,11 +463,22 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(probe, /REQUIRE_CLEAN_FOUNDER_BOOTSTRAP/);
   assert.match(probe, /STAGING_FOUNDER_NOT_CREATED_BY_REVIEWED_RUNTIME/);
   assert.match(probe, /STAGING_FOUNDER_PASSWORD_NOT_CREATED_BY_REVIEWED_RUNTIME/);
-  assert.match(probe, /if\(process\.env\.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true"\) \{[\s\S]*?passwords\.login\(\{email,password\}\)/);
   assert.match(probe, /STAGING_FOUNDER_BOOTSTRAP_MISSING/);
   const founderResolver = probe.slice(probe.indexOf("async function founderPrincipal"), probe.indexOf("async function ensureManager"));
   assert.equal((founderResolver.match(/passwords\.login/g) ?? []).length, 1);
-  assert.ok(founderResolver.indexOf('if(process.env.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true")') < founderResolver.indexOf("passwords.login"));
+  const loginAt = founderResolver.indexOf("passwords.login");
+  for (const precondition of ["STAGING_FOUNDER_BOOTSTRAP_NOT_CLEAN","STAGING_FOUNDER_BOOTSTRAP_MISSING","STAGING_FOUNDER_EXISTING_CREDENTIAL_REQUIRED"]) {
+    assert.ok(founderResolver.indexOf(precondition) >= 0 && founderResolver.indexOf(precondition) < loginAt);
+  }
+  assert.match(founderResolver, /if\(clean\)\{[\s\S]*?assert\(!before,"STAGING_FOUNDER_BOOTSTRAP_NOT_CLEAN"\);[\s\S]*?\}else\{[\s\S]*?assert\(before,"STAGING_FOUNDER_BOOTSTRAP_MISSING"\);/);
+  assert.match(founderResolver, /login\.founderBootstrapCreated===true/);
+  assert.match(founderResolver, /login\.founderPasswordCredentialCreated===true/);
+  assert.match(founderResolver, /login\.founderBootstrapCreated===false&&login\.founderPasswordCredentialCreated===false/);
+  assert.match(founderResolver, /STAGING_FOUNDER_IDENTITY_DRIFT/);
+  assert.match(probe, /bo\.executeWithStaffPassword\(\{method:"GET",path:"ho\/admission"\},founder\.token\)/);
+  assert.match(probe, /bo\.executeWithStaffPassword\(\{method:"POST",path:`workforce\/staff-registration-requests\/\$\{pending\.id\}\/approve`/);
+  assert.doesNotMatch(probe, /bootstrapRegistration\.approve\(/);
+  assert.doesNotMatch(probe, /STAFF_REGISTRATION_PII_KEY/);
   const index = await readFile("src/index.ts", "utf8");
   assert.match(index, /founderBootstrapCreated:bootstrap\.created/);
   assert.match(index, /founderPasswordCredentialCreated:bootstrap\.passwordCredentialCreated/);

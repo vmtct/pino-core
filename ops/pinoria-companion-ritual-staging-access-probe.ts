@@ -4,8 +4,13 @@ import { ensureRitualStagingOperator } from "./pinoria-companion-ritual-staging-
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import type { BoAccessRequest, BoAccessResponse } from "../src/transport/bo/bo-transport";
 
-interface ProbeEnv { DB: D1Database }
+interface ProbeEnv {
+  DB: D1Database;
+  BO_ACCESS: { executeWithStaffPassword(request: BoAccessRequest, token: string): Promise<BoAccessResponse> };
+  STAFF_PASSWORD: { login(input: { email: string; password: string }): Promise<{ token: string; userId: string; staffMemberId: string | null; email: string }> };
+}
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface RoleRow { id: string; status: string }
 interface PermissionRow { permission_key: string }
@@ -46,6 +51,27 @@ try {
     externalSubject: "pinoria-ritual-staging-access-reconciler",
     email: bootstrap.normalized_email,
   };
+  // New materialization must use the Core-hosted approval path; never export the PII key.
+  // Older runners without an explicitly supplied Founder source can only reconcile an existing operator.
+  const existingOperator = await db.prepare(`SELECT u.id FROM access_users u
+    JOIN access_staff_password_credentials p ON p.user_id=u.id WHERE p.login_identifier=?`).bind(TARGET_EMAIL).first<{ id: string }>();
+  let approveRegistration: Parameters<typeof ensureRitualStagingOperator>[0]["approveRegistration"];
+  if (!existingOperator) {
+    const email = (process.env.PINO_STAGING_FOUNDER_EMAIL ?? "").trim().toLowerCase();
+    const password = process.env.PINO_STAGING_FOUNDER_PASSWORD ?? "";
+    assert(email === bootstrap.normalized_email && password.length >= 10, "STAGING_CANONICAL_FOUNDER_AUTH_SOURCE_REQUIRED");
+    const { BO_ACCESS: bo, STAFF_PASSWORD: passwords } = platform.env;
+    assert(bo && passwords, "STAGING_CANONICAL_APPROVAL_BINDING_REQUIRED");
+    const login = await passwords.login({ email, password });
+    assert(login.userId === founder.userId && login.email === email && login.staffMemberId === null && login.token, "STAGING_FOUNDER_AUTH_DRIFT");
+    assert((await bo.executeWithStaffPassword({ method: "GET", path: "ho/admission" }, login.token)).status === 200, "STAGING_FOUNDER_ADMISSION_FAILED");
+    approveRegistration = async (ctx, actor, requestId, input) => {
+      assert(ctx.environment === "staging" && actor.userId === founder.userId && !input.centerReview && !input.existingStaffMemberId, "STAGING_CANONICAL_APPROVAL_SCOPE_DRIFT");
+      const approved = await bo.executeWithStaffPassword({ method: "POST", path: `workforce/staff-registration-requests/${requestId}/approve`, idempotencyKey: input.idempotencyKey, body: { assignments: input.assignments, pinoriaIdentity: input.pinoriaIdentity } }, login.token);
+      assert(approved.status === 201, "STAGING_CANONICAL_REGISTRATION_APPROVAL_FAILED");
+      return approved.body;
+    };
+  }
   const access = new AccessService(db);
 
   let roleId: CanonicalId<"access_role">;
@@ -77,6 +103,7 @@ try {
     email: TARGET_EMAIL,
     password: TARGET_PASSWORD,
     teamStagingUrl: process.env.TEAM_STAGING_URL ?? "",
+    ...(approveRegistration ? { approveRegistration } : {}),
   });
 
   const userId = parseCanonicalId<"access_user">(target.user_id);

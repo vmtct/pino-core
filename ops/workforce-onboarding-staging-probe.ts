@@ -46,13 +46,14 @@ try{
   const {DB:db,BO_ACCESS:bo,STAFF_PASSWORD:passwords,STAFF_PIN:pins,WORKFORCE:workforce}=platform.env;
   assert(db&&bo&&passwords&&pins&&workforce,"STAGING_BINDING_UNAVAILABLE");
   const founder=await founderPrincipal(db,passwords);
+  assert((await bo.executeWithStaffPassword({method:"GET",path:"ho/admission"},founder.token)).status===200,"STAGING_FOUNDER_ADMISSION_FAILED");
   await ensurePermissionRegistry(db,context);
   const access=new AccessService(db);
   const bootstrapRegistration=new StaffRegistrationService(db);
-  await bootstrapRegistration.setIntakeEnabled(context,founder,true);
-  const managerRoleId=await ensureRole(db,access,founder,MANAGER_ROLE_KEY,"Workforce Onboarding Greenfield Staging Manager",MANAGER_PERMISSIONS);
-  const managerUserId=await ensureManager(db,access,founder,registration,bootstrapRegistration,managerRoleId);
-  const selfRoleId=await ensureRole(db,access,founder,SELF_ROLE_KEY,"Workforce Self-Service Staging",SELF_PERMISSIONS);
+  await bootstrapRegistration.setIntakeEnabled(context,founder.principal,true);
+  const managerRoleId=await ensureRole(db,access,founder.principal,MANAGER_ROLE_KEY,"Workforce Onboarding Greenfield Staging Manager",MANAGER_PERMISSIONS);
+  const managerUserId=await ensureManager(db,access,founder.principal,registration,bootstrapRegistration,managerRoleId,bo,founder.token);
+  const selfRoleId=await ensureRole(db,access,founder.principal,SELF_ROLE_KEY,"Workforce Self-Service Staging",SELF_PERMISSIONS);
   const managerLogin=await passwords.login({email:MANAGER_EMAIL,password:MANAGER_PASSWORD});
   assert(managerLogin.userId===managerUserId&&managerLogin.staffMemberId,"MANAGER_LOGIN_PRINCIPAL_DRIFT");
   const intake=await bo.executeWithStaffPassword({method:"POST",path:"workforce/staff-registration-settings",body:{enabled:true}},managerLogin.token);
@@ -91,21 +92,32 @@ try{
   console.log(JSON.stringify({status:"PASS",managerLogin:true,staffMemberId:staffLogin.staffMemberId,userId:staffLogin.userId,authentication:"LOCAL_PASSWORD",pinConfigured:true,registrationRequestId:requestId,managerRole:MANAGER_ROLE_KEY,selfRole:SELF_ROLE_KEY}));
 }finally{await platform.dispose();}
 
-async function founderPrincipal(db:D1Database,passwords:ProbeEnv["STAFF_PASSWORD"]):Promise<AccessPrincipal>{
-  if(process.env.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true") {
-    const email=requiredEmail(process.env.PINO_STAGING_FOUNDER_EMAIL);
-    const password=requiredPassword(process.env.PINO_STAGING_FOUNDER_PASSWORD);
-    const login=await passwords.login({email,password});
+async function founderPrincipal(db:D1Database,passwords:ProbeEnv["STAFF_PASSWORD"]):Promise<{principal:AccessPrincipal;token:string}>{
+  const clean=process.env.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true";
+  const email=requiredEmail(process.env.PINO_STAGING_FOUNDER_EMAIL);
+  const password=requiredPassword(process.env.PINO_STAGING_FOUNDER_PASSWORD);
+  const before=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
+  if(clean){
+    assert(!before,"STAGING_FOUNDER_BOOTSTRAP_NOT_CLEAN");
+  }else{
+    assert(before,"STAGING_FOUNDER_BOOTSTRAP_MISSING");
+    assert(before.normalized_email===email,"STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT");
+    const existing=await db.prepare("SELECT 1 present FROM access_staff_password_credentials WHERE user_id=? AND login_identifier=?").bind(before.founder_user_id,email).first<{present:number}>();
+    assert(existing,"STAGING_FOUNDER_EXISTING_CREDENTIAL_REQUIRED");
+  }
+  const login=await passwords.login({email,password});
+  if(clean){
     assert(login.founderBootstrapCreated===true,"STAGING_FOUNDER_NOT_CREATED_BY_REVIEWED_RUNTIME");
     assert(login.founderPasswordCredentialCreated===true,"STAGING_FOUNDER_PASSWORD_NOT_CREATED_BY_REVIEWED_RUNTIME");
-    assert(login.staffMemberId===null,"STAGING_FOUNDER_BOOTSTRAP_STAFF_LINK_INVALID");
-    const row=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
-    assert(row&&login.userId===row.founder_user_id&&login.email===row.normalized_email&&row.normalized_email===email,"STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT");
-    return{userId:parseCanonicalId<"access_user">(row.founder_user_id),staffMemberId:null,externalProvider:"local_password",externalSubject:`local-password:${row.founder_user_id}`,email:row.normalized_email};
+  }else{
+    assert(login.founderBootstrapCreated===false&&login.founderPasswordCredentialCreated===false,"STAGING_FOUNDER_UNEXPECTED_BOOTSTRAP");
   }
+  assert(login.staffMemberId===null,"STAGING_FOUNDER_BOOTSTRAP_STAFF_LINK_INVALID");
   const row=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
-  assert(row,"STAGING_FOUNDER_BOOTSTRAP_MISSING");
-  return{userId:parseCanonicalId<"access_user">(row.founder_user_id),staffMemberId:null,externalProvider:"local_password",externalSubject:`local-password:${row.founder_user_id}`,email:row.normalized_email};
+  assert(row&&login.userId===row.founder_user_id&&login.email===row.normalized_email&&row.normalized_email===email,"STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT");
+  assert(clean||before?.founder_user_id===row.founder_user_id,"STAGING_FOUNDER_IDENTITY_DRIFT");
+  assert(login.token,"STAGING_FOUNDER_SESSION_MISSING");
+  return{principal:{userId:parseCanonicalId<"access_user">(row.founder_user_id),staffMemberId:null,externalProvider:"local_password",externalSubject:`local-password:${row.founder_user_id}`,email:row.normalized_email},token:login.token};
 }
 
 async function ensureManager(
@@ -115,6 +127,8 @@ async function ensureManager(
   registration:TeamRegistrationClient,
   bootstrapRegistration:StaffRegistrationService,
   managerRoleId:CanonicalId<"access_role">,
+  bo:ProbeEnv["BO_ACCESS"],
+  founderToken:string,
 ){
   const row=await db.prepare(`SELECT u.id user_id,u.staff_member_id,u.status,w.status staff_status FROM access_staff_password_credentials p JOIN access_users u ON u.id=p.user_id LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id WHERE p.login_identifier=?`).bind(MANAGER_EMAIL).first<{user_id:string;staff_member_id:string|null;status:string;staff_status:string|null}>();
   if(row){
@@ -128,9 +142,11 @@ async function ensureManager(
   assert(submitted.status==="PENDING","STAGING_MANAGER_REGISTRATION_SUBMIT_FAILED");
   const pending=(await bootstrapRegistration.listPending(founder)).find((request)=>request.email===MANAGER_EMAIL);
   assert(pending,"STAGING_MANAGER_PENDING_NOT_FOUND");
-  const approval=await bootstrapRegistration.approve(context,founder,pending.id,{idempotencyKey:`staging-manager-${FIXTURE_KEY}`,assignments:[{roleId:managerRoleId,scopeType:"GLOBAL",scopeId:null}],pinoriaIdentity:{mode:"CREATE_STAFF_ONLY_PERSON"}});
+  // The canonical approval decrypts original evidence only inside the Core runtime.
+  const approval=requireDataRecord(await bo.executeWithStaffPassword({method:"POST",path:`workforce/staff-registration-requests/${pending.id}/approve`,idempotencyKey:`staging-manager-${FIXTURE_KEY}`,body:{assignments:[{roleId:managerRoleId,scopeType:"GLOBAL",scopeId:null}],pinoriaIdentity:{mode:"CREATE_STAFF_ONLY_PERSON"}}},founderToken),201,"STAGING_MANAGER_APPROVAL_FAILED");
   assert(approval.authenticationMethod==="LOCAL_PASSWORD"&&approval.accessState==="PROVISIONED_PASSWORD_READY","STAGING_MANAGER_AUTH_STATE_INVALID");
-  return approval.userId;
+  assert(approval.registrationRequestId===pending.id&&approval.status==="APPROVED","STAGING_MANAGER_APPROVAL_RECEIPT_DRIFT");
+  return parseCanonicalId<"access_user">(canonicalString(approval.userId,"STAGING_MANAGER_APPROVAL_USER_INVALID"));
 }
 async function ensureRole(db:D1Database,access:AccessService,founder:AccessPrincipal,key:string,label:string,permissions:readonly string[]):Promise<CanonicalId<"access_role">>{
   const existing=await db.prepare(`SELECT id,status FROM access_roles WHERE role_key=?`).bind(key).first<RoleRow>();

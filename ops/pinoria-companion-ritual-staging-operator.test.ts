@@ -21,7 +21,9 @@ const client = {
   status: () => service.publicIntakeState(),
   submit: (input: Parameters<StaffRegistrationService["submitPublic"]>[1]) => service.submitPublic(context, input),
 };
-const input = (email: string) => ({ db: env.DB, context, founder, roleId, centerId, email, password, teamStagingUrl: "" });
+const input = (email: string) => ({ db: env.DB, context, founder, roleId, centerId, email, password, teamStagingUrl: "",
+  approveRegistration: (...args: Parameters<StaffRegistrationService["approve"]>) => service.approve(...args),
+});
 
 beforeAll(async () => {
   const bootstrap = await ensureFounderBootstrap(env.DB, context, "ritual-recovery-founder@pino.invalid");
@@ -99,6 +101,16 @@ describe("staging ritual operator recovery using canonical registration", () => 
       await expect(ensureRitualStagingOperator(input("ritual-enable@pino.invalid"), client)).rejects.toThrow("lost enable response");
       expect(await service.publicIntakeState()).toEqual({ enabled: false });
     } finally { toggle.mockRestore(); }
+  });
+
+  it("rejects missing canonical approval before changing intake or submitting", async () => {
+    await service.setIntakeEnabled(context, founder, false);
+    const untouched = { status: vi.fn(), submit: vi.fn() };
+    const args: Parameters<typeof ensureRitualStagingOperator>[0] = input("ritual-no-approval@pino.invalid"); delete args.approveRegistration;
+    await expect(ensureRitualStagingOperator(args, untouched)).rejects.toThrow("STAGING_CANONICAL_REGISTRATION_APPROVAL_REQUIRED");
+    expect(untouched.status).not.toHaveBeenCalled();
+    expect(untouched.submit).not.toHaveBeenCalled();
+    expect(await service.publicIntakeState()).toEqual({ enabled: false });
   });
 
   it("rejects missing credentials and non-staging contexts before changing intake", async () => {
