@@ -20,6 +20,7 @@ export const PROCESS_LAUNCH_POLICY = Object.freeze({
   "scripts/latest-pre-ga-production-reset-authority.mjs": { apis: ["spawnSync"], executables: ["gh"] },
   "scripts/pre-ga-production-local-auth-verification.node-test.mjs": { apis: ["spawnSync"], executables: ["bash"] },
   "scripts/production-authority/greenfield-bundle-preflight.mjs": { apis: ["execFileSync"], executables: ["git", "$NODE"] },
+  "scripts/production-authority/greenfield-hosted-artifact-review.mjs": { apis: ["execFileSync"], executables: ["git", "gh", "tar.exe", "unzip"] },
   "scripts/production-authority/greenfield-operator-preflight.mjs": { apis: ["execFileSync"], executables: ["git", "gh"] },
   "scripts/production-authority/greenfield-source-preflight.mjs": { apis: ["execFileSync"], executables: ["git", "gh"] },
   "scripts/production-authority/migration-authority.mjs": { apis: ["spawnSync"], executables: ["git"] },

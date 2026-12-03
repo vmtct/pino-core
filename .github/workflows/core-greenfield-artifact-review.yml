@@ -1,0 +1,51 @@
+name: Core Greenfield Artifact Review
+# PAP-1017: manual-only review evidence. No provider credentials or release authority.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current Core main SHA
+        required: true
+        type: string
+      producer_run_id:
+        description: Exact successful source preflight run ID
+        required: true
+        type: string
+      artifact_id:
+        description: Exact source preflight artifact ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  artifact-review:
+    if: github.repository == 'vmtct/pino-core' && github.actor == 'vmtct' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Review exact hosted archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          node scripts/production-authority/greenfield-hosted-artifact-review.mjs "$EXPECTED_SHA" "$PRODUCER_RUN_ID" "$ARTIFACT_ID" > "$RUNNER_TEMP/greenfield-artifact-review.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-artifact-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/greenfield-artifact-review.json
+          if-no-files-found: error
+          retention-days: 7
