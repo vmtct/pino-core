@@ -141,7 +141,7 @@ export async function dispatchStaffOnboardingTransport(
   }
 
 
-  // PAP-2517: explicit canonical Person correction through existing Staff edit authority.
+  // PAP-2517/PAP-2534: explicit canonical Person demographics/mobile correction through existing Staff edit authority.
   const personCorrectionMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/current-person-correction$/);
   if (personCorrectionMatch) {
     if (context.environment !== "staging" && context.environment !== "development")
