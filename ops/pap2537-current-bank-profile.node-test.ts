@@ -34,7 +34,7 @@ void test("PAP-2537 local schema rehearsal: append-only exact source, consecutiv
     db.prepare("INSERT INTO centers VALUES(?)").run(binding.sourceCenterId);
     db.prepare("INSERT INTO access_users VALUES(?)").run(id(4));
     db.prepare("INSERT INTO workforce_staff_registration_requests VALUES(?,?,?,'APPROVED',?)").run(binding.sourceRegistrationId,binding.staffMemberId,binding.sourceCenterId,2);
-    db.exec(readFileSync(new URL("./pap2537-current-bank-schema.draft.sql",import.meta.url),"utf8"));
+    db.exec(readFileSync(new URL("../migrations/0221_workforce_staff_current_bank_profile.sql",import.meta.url),"utf8"));
     const insert=db.prepare("INSERT INTO workforce_staff_bank_profile_versions VALUES(?,?,?,?,?,?,1,?,?)");
     const put=async(version:number,staff=binding.staffMemberId,registration=binding.sourceRegistrationId)=>{
       const cipher=await encryptStaffBankProfile(sample,secret,{...binding,staffMemberId:staff,sourceRegistrationId:registration,version});

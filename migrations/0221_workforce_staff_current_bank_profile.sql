@@ -1,5 +1,5 @@
--- PAP-2537 / PAP-2538 MIG-TBD. LOCAL SQL REHEARSAL ONLY.
--- No ordinal allocated. Never run this draft against a shared or live database.
+-- PAP-2537 / PAP-2538 MIG-0221. Canonical encrypted current Staff bank profile.
+-- Forward-only append-only profile; no legacy backfill or original registration changes.
 CREATE TABLE workforce_staff_bank_profile_versions (
   staff_member_id TEXT NOT NULL REFERENCES workforce_staff_members(id) ON DELETE RESTRICT,
   version INTEGER NOT NULL CHECK (version > 0 AND version <= 9007199254740991),
