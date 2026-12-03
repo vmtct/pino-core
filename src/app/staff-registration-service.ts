@@ -19,7 +19,8 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../platfo
 import { D1AtomicWriter } from "../platform/persistence/atomic-writer";
 import { commandReplayEvidence } from "../transport/command-replay-evidence";
 import { prepareStaffPinoriaIdentity, type StaffPinoriaIdentityChoice } from "./staff-pinoria-identity-provisioning";
-import { encryptStaffRegistrationPii } from "./staff-registration-pii";
+import { decryptStaffRegistrationPii, encryptStaffRegistrationPii } from "./staff-registration-pii";
+import type { PersonGender } from "../modules/identity/domain/person";
 import { StaffRegistrationCenterPolicy, registrationCenter } from "./staff-registration-selected-center-policy";
 
 export interface StaffRegistrationDocumentInput {
@@ -33,6 +34,7 @@ export interface StaffRegistrationSubmissionInput {
   // Optional on the wire for a clear validation error from older callers; mandatory at runtime.
   selectedCenterId?: string;
   consentAccepted?: true;
+  gender?: PersonGender | null;
   displayLabel: string;
   email: string;
   password: string;
@@ -170,6 +172,8 @@ export class StaffRegistrationService {
     if (!active) fail(ErrorCode.CenterInactive, "Selected Center is unavailable", 409, "conflict");
     const displayLabel = requiredText(input.displayLabel, "displayLabel", 160);
     const email = normalizeStaffAccessEmail(input.email);
+    const gender = input.gender === undefined ? null : input.gender;
+    if (gender !== null && gender !== "MALE" && gender !== "FEMALE") invalid("Invalid Staff registration gender");
     if (!this.staffPasswordPepper) fail(ErrorCode.AccessStaffPasswordConfigurationUnavailable, "Staff password authentication is unavailable", 503, "infrastructure");
     const passwordMaterial = await prepareStaffPasswordMaterial(email, input.password, this.staffPasswordPepper);
     // FE controls required completion. Core accepts partial PII while validating provided values.
@@ -190,7 +194,7 @@ export class StaffRegistrationService {
     const documentsProvided = Boolean(input.governmentIdFront && input.governmentIdBack);
     const consentAccepted = input.consentAccepted;
     if (consentAccepted !== undefined && consentAccepted !== true) invalid("Explicit affirmative consent is required when supplied");
-    const hasSensitiveProfile = Boolean(consentAccepted || dateOfBirth || currentAddress || governmentIdNumber || bankName || bankAccountNumber || bankAccountHolder || bankBranch);
+    const hasSensitiveProfile = Boolean(consentAccepted || gender || dateOfBirth || currentAddress || governmentIdNumber || bankName || bankAccountNumber || bankAccountHolder || bankBranch);
     if (hasSensitiveProfile && !this.registrationPiiKey)
       fail(ErrorCode.DatabaseUnavailable, "Staff registration secure encryption is unavailable", 503, "infrastructure");
     if (documentsProvided) {
@@ -211,7 +215,7 @@ export class StaffRegistrationService {
     }
     const id = createCanonicalId<"workforce_staff_registration_request">();
     const piiCiphertext = hasSensitiveProfile && this.registrationPiiKey
-      ? await encryptStaffRegistrationPii({ ...(consentAccepted === true ? { consentAccepted: true as const } : {}), dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id)
+      ? await encryptStaffRegistrationPii({ ...(consentAccepted === true ? { consentAccepted: true as const } : {}), gender, dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id)
       : null;
     if (!documentsProvided) {
       await submitRegistrationWithoutDocuments(this.db, context, id, intake.version, displayLabel, email,
@@ -391,9 +395,12 @@ export class StaffRegistrationService {
       authenticationMethod = "LOCAL_PASSWORD";
       accessState = "PROVISIONED_PASSWORD_READY";
     }
+    // PAP-2488: the exact immutable submitted evidence initializes only a newly created Staff Person.
+    const original = await this.pendingOriginalGender(requestId, request.version);
     const identity = await prepareStaffPinoriaIdentity(this.db, context, staffMemberId, input.pinoriaIdentity, at, {
       fullName: request.displayLabel,
       mobile: request.mobile,
+      gender: original.gender,
     });
     const result: StaffRegistrationApprovalResult = {
       registrationRequestId: requestId,
@@ -420,7 +427,7 @@ export class StaffRegistrationService {
       ).bind(centerMembership.id,staffMemberId,centerMembership.centerId,requestId,at,principal.userId,at,principal.userId)] : []),
       ...accessStatements,
       ...postAccessStatements,
-      this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
+      this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at, original),
       this.db.prepare(`UPDATE workforce_staff_registration_requests SET
         status='APPROVED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,
         approved_staff_member_id=?,approved_access_user_id=?,password_hash=NULL,password_salt=NULL,password_kdf=NULL,password_iterations=NULL,password_pepper_version=NULL,version=version+1
@@ -524,6 +531,20 @@ export class StaffRegistrationService {
     return mapPending(row);
   }
 
+  private async pendingOriginalGender(id: CanonicalId<"workforce_staff_registration_request">, version: number): Promise<{ version: number; ciphertext: string | null; gender: PersonGender | null }> {
+    const row = await this.db.prepare("SELECT pii_ciphertext FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING' AND version=?")
+      .bind(id, version).first<{ pii_ciphertext: string | null }>();
+    if (!row) fail(ErrorCode.Conflict, "Staff registration version changed", 409, "conflict");
+    if (row.pii_ciphertext === null) return { version, ciphertext: null, gender: null };
+    if (!this.registrationPiiKey) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure encryption is unavailable", 503, "infrastructure");
+    try {
+      const original = await decryptStaffRegistrationPii(row.pii_ciphertext, this.registrationPiiKey, id);
+      return { version, ciphertext: row.pii_ciphertext, gender: original.gender ?? null };
+    } catch {
+      fail(ErrorCode.DatabaseUnavailable, "Staff registration original evidence is unavailable", 503, "infrastructure");
+    }
+  }
+
   private async pendingPasswordMaterial(id: CanonicalId<"workforce_staff_registration_request">, email: string): Promise<PreparedStaffPasswordMaterial> {
     const row = await this.db.prepare(`SELECT password_hash,password_salt,password_kdf,password_iterations,password_pepper_version FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING'`).bind(id).first<{ password_hash:string|null; password_salt:string|null; password_kdf:string|null; password_iterations:number|null; password_pepper_version:number|null }>();
     if (!row || !row.password_hash || !row.password_salt || row.password_kdf !== "PBKDF2_SHA256" || !row.password_iterations || row.password_pepper_version !== 1) receiptIntegrity();
@@ -539,11 +560,13 @@ export class StaffRegistrationService {
     actorUserId: CanonicalId<"access_user">,
     requestContextId: CanonicalId<"request">,
     at: string,
+    original?: { version: number; ciphertext: string | null },
   ): D1PreparedStatement {
+    const evidenceGuard = original ? " AND version=? AND pii_ciphertext IS ?" : "";
     return this.db.prepare(`INSERT INTO workforce_staff_registration_review_commands(
       id,registration_request_id,command_type,idempotency_key_hash,request_fingerprint,result_json,created_by_user_id,request_id,created_at
-    ) VALUES(?,(SELECT id FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING'),?,?,?,?,?,?,?)`)
-      .bind(createCanonicalId<"workforce_staff_registration_review_command">(), requestId, commandType, idempotencyKeyHash, requestFingerprint, JSON.stringify(result), actorUserId, requestContextId, at);
+    ) VALUES(?,(SELECT id FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING'${evidenceGuard}),?,?,?,?,?,?,?)`)
+      .bind(createCanonicalId<"workforce_staff_registration_review_command">(), requestId, ...(original ? [original.version, original.ciphertext] : []), commandType, idempotencyKeyHash, requestFingerprint, JSON.stringify(result), actorUserId, requestContextId, at);
   }
 
   private async findReceipt(idempotencyKeyHash: string): Promise<ReviewReceiptRow | null> {

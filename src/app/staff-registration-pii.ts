@@ -1,9 +1,13 @@
+import type { PersonGender } from "../modules/identity/domain/person";
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export interface StaffRegistrationSensitiveProfile {
   /** PAP-2522: explicit original affirmative consent; absent in legacy envelopes. */
   consentAccepted?: true;
+  /** PAP-2488: absent in legacy envelopes; never infer a value. */
+  gender?: PersonGender | null;
   dateOfBirth: string | null;
   currentAddress: string | null;
   governmentIdNumber: string | null;
@@ -31,7 +35,11 @@ export async function decryptStaffRegistrationPii(value: string, secret: string,
   const cipher = fromBase64Url(cipherValue);
   if (iv.byteLength !== 12) throw new TypeError("Invalid staff registration PII nonce");
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: asArrayBuffer(iv), additionalData: asArrayBuffer(aad(registrationRequestId)), tagLength: 128 }, key, asArrayBuffer(cipher));
-  return JSON.parse(decoder.decode(plaintext)) as StaffRegistrationSensitiveProfile;
+  const decoded: unknown = JSON.parse(decoder.decode(plaintext));
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) throw new TypeError("Invalid staff registration PII profile");
+  const profile = decoded as StaffRegistrationSensitiveProfile;
+  if (Object.hasOwn(profile, "gender") && profile.gender !== null && profile.gender !== "MALE" && profile.gender !== "FEMALE") throw new TypeError("Invalid staff registration gender");
+  return profile;
 }
 async function importKey(secret: string): Promise<CryptoKey> {
   const secretBytes = encoder.encode(secret);

@@ -17,6 +17,7 @@ export async function ensureRitualStagingOperator(input: {
   email: string;
   password: string;
   teamStagingUrl: string;
+  approveRegistration?: (...args: Parameters<StaffRegistrationService["approve"]>) => Promise<unknown>;
 }, registrationClient?: TeamRegistrationClient) {
   const { db, context, founder, roleId, centerId, password } = input;
   assert(context.environment === "staging", "STAGING_OPERATOR_ENVIRONMENT_REQUIRED");
@@ -25,8 +26,10 @@ export async function ensureRitualStagingOperator(input: {
   let target = await findTarget(db, email);
   const operatorTransition = target ? "EXISTING" : "MATERIALIZED";
   if (!target) {
+    assert(password, "STAGING_STAFF_PASSWORD_REQUIRED");
+    assert(input.approveRegistration, "STAGING_CANONICAL_REGISTRATION_APPROVAL_REQUIRED");
     const registration = registrationClient ?? createTeamRegistrationClient(input.teamStagingUrl);
-    await materializeOperator(db, registration, context, email, password, centerId, founder, roleId);
+    await materializeOperator(db, registration, context, email, password, centerId, founder, roleId, input.approveRegistration);
     target = await findTarget(db, email);
   }
   assert(target, "STAGING_TOS_OPERATOR_MISSING_AFTER_RECONCILE");
@@ -55,6 +58,7 @@ async function materializeOperator(
   centerId: CanonicalId<"center">,
   founder: AccessPrincipal,
   roleId: CanonicalId<"access_role">,
+  approveRegistration: (...args: Parameters<StaffRegistrationService["approve"]>) => Promise<unknown>,
 ): Promise<void> {
   assert(password, "STAGING_STAFF_PASSWORD_REQUIRED");
   const service = new StaffRegistrationService(db);
@@ -70,7 +74,7 @@ async function materializeOperator(
     `).bind(email).first<{id:string;selected_center_id:string|null}>();
     assert(pending, "STAGING_OPERATOR_REGISTRATION_PENDING_MISSING");
     assert(pending.selected_center_id===centerId, "STAGING_OPERATOR_REGISTRATION_CENTER_MISMATCH");
-    await service.approve(
+    await approveRegistration(
       context,
       founder,
       parseCanonicalId<"workforce_staff_registration_request">(pending.id),
