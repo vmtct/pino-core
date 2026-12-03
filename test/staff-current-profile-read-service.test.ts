@@ -38,10 +38,10 @@ describe("PAP-2488 current Staff profile (internal synthetic boundary)", () => {
       directoryLabel: row.display_label, email: row.email, currentAddress: row.legal_address, staffUpdatedAt: at,
       person: { personId: person, fullName: row.full_name, mobile: row.mobile, gender: "FEMALE",
         birthPrecision: "YEAR_ONLY", birthYear: 2000, birthMonth: null, birthDay: null, version: 7 } });
-    expect(f.access.authorize.mock.calls).toEqual(Array.from({ length: 3 }, () =>
+    expect(f.access.authorize.mock.calls).toEqual(Array.from({ length: 5 }, () =>
       [principal, "staff.record.view", { centerId: center, targetStaffMemberId: staff }]));
     expect(f.access.authorizeSurface).toHaveBeenCalledWith(principal, "BO", { centerId: center });
-    expect(f.readBind.mock.calls).toEqual([[staff, center], [staff, center]]);
+    expect(f.readBind.mock.calls).toEqual([[staff, center], [staff, center], [staff, center]]);
     const sql = f.prepare.mock.calls[0]?.[0] ?? "";
     expect(sql).toContain("m.status='ACTIVE'");
     expect(sql).toContain("c.status='active'");
@@ -76,6 +76,34 @@ describe("PAP-2488 current Staff profile (internal synthetic boundary)", () => {
       await expect(f.service.get(context(), principal, staff, center)).rejects.toMatchObject({ httpStatus: status });
       expect(f.run).not.toHaveBeenCalled();
     }
+  });
+  it("rejects authority or exact-record loss during the asynchronous audit", async () => {
+    const revoked = fixture();
+    revoked.run.mockImplementationOnce(() => {
+      revoked.access.authorize.mockRejectedValueOnce(new Error("revoked during audit"));
+      return Promise.resolve({ success: true });
+    });
+    await expect(revoked.service.get(context(), principal, staff, center)).rejects.toThrow("revoked during audit");
+    expect(revoked.first).toHaveBeenCalledTimes(2);
+    for (const [changed, status] of [[null, 403],
+      [{ ...row, membership_version: 2 }, 409],
+      [{ ...row, person_version: 8 }, 409],
+      [{ ...row, legal_address: "Changed after audit" }, 409]] as const) {
+      const f = fixture();
+      f.run.mockImplementationOnce(() => {
+        f.first.mockResolvedValue(changed);
+        return Promise.resolve({ success: true });
+      });
+      await expect(f.service.get(context(), principal, staff, center)).rejects.toMatchObject({ httpStatus: status });
+      expect(f.first).toHaveBeenCalledTimes(3);
+      expect(f.run).toHaveBeenCalledTimes(1);
+    }
+    const revokedAfterRead = fixture();
+    revokedAfterRead.access.authorize.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("revoked after read"));
+    await expect(revokedAfterRead.service.get(context(), principal, staff, center)).rejects.toThrow("revoked after read");
+    expect(revokedAfterRead.first).toHaveBeenCalledTimes(3);
+    expect(revokedAfterRead.run).toHaveBeenCalledTimes(1);
   });
   it("rejects late permission loss, membership replacement, or Person change before return", async () => {
     const revoked = fixture();
