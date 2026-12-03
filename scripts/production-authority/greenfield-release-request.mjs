@@ -1,0 +1,71 @@
+// PAP-1017: target-bound request contract for the future protected Option A operator.
+// This validates request identity and scope only. It cannot authorize a write,
+// attest provider evidence, or substitute for protected runtime gate checks.
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual as equal} from 'node:util';
+export const GREENFIELD_RELEASE_TITLE = '[GPT] Core greenfield production release';
+export const GREENFIELD_RELEASE_WORKFLOW = '.github/workflows/core-greenfield-production-release.yml';
+const REPO = 'vmtct/pino-core', REPO_ID = 1332939115;
+const FIXED = Object.freeze({
+  CONFIRM:'RELEASE_FULL_GREENFIELD_OPTION_A',
+  CANDIDATE_DB:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',
+  OLD_DB:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',
+  MEDIA:'pino-media',
+  MEMBER_MEDIA:'pino-member-media-cutover-pap1017',
+  STAFF_DOCUMENTS:'pino-staff-documents-cutover-pap1017',
+  RETAIN_ALL_R2:'YES',
+  LEGACY_IDENTITY_TRANSFER:'NO',
+});
+const sha=/^[a-f0-9]{40}$/,digest=/^[a-f0-9]{64}$/;
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const positive=/^[1-9][0-9]{0,15}$/;
+const dynamic={
+  CORE_SHA:sha,TEAM_SHA:sha,EVALUATOR_SHA:sha,
+  PREDECESSOR_VERSION:uuid,PREDECESSOR_DEPLOYMENT:uuid,
+  SOURCE_RUN_ID:positive,SOURCE_ARTIFACT_ID:positive,
+  REVIEW_RUN_ID:positive,REVIEW_ARTIFACT_ID:positive,
+  RELEASE_MANIFEST_SHA256:digest,
+};
+const valid=(re,v)=>typeof v==='string'&&re.test(v);
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const check=(ok,reason)=>{if(!ok)throw Error(reason);};
+const noAuthority={releaseAuthorized:false,deployable:false,providerEvidenceVerified:false,rollbackAuthorized:false,reopenAuthorized:false,deleteAuthorized:false};
+const normalize=b=>{
+  check(typeof b==='string'&&b.length>0&&b.length<=8192,'BODY_INVALID');
+  const value=b.replace(/\r\n/g,'\n');
+  check(!value.includes('\r')&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value),'BODY_INVALID');
+  return value.endsWith('\n')?value.slice(0,-1):value;
+};
+export function parseGreenfieldReleaseRequest(title,body){
+  check(title===GREENFIELD_RELEASE_TITLE,'TITLE_INVALID');
+  const normalized=normalize(body),rows=normalized.split('\n'),fields=Object.create(null);
+  const expected=[...Object.keys(FIXED),...Object.keys(dynamic)];
+  check(rows.length===expected.length,'REQUEST_FIELD_SET_INVALID');
+  for(const row of rows){
+    const m=/^([A-Z][A-Z0-9_]*): ([\x21-\x7e]+)$/.exec(row);
+    check(m&&expected.includes(m[1])&&!Object.hasOwn(fields,m[1]),'REQUEST_FIELD_INVALID');
+    fields[m[1]]=m[2];
+  }
+  check(expected.every(k=>Object.hasOwn(fields,k)),'REQUEST_FIELD_MISSING');
+  for(const [key,value] of Object.entries(FIXED))check(fields[key]===value,'TARGET_SCOPE_MISMATCH:'+key);
+  for(const [key,pattern] of Object.entries(dynamic))check(valid(pattern,fields[key]),'REQUEST_VALUE_INVALID:'+key);
+  for(const key of ['SOURCE_RUN_ID','SOURCE_ARTIFACT_ID','REVIEW_RUN_ID','REVIEW_ARTIFACT_ID'])
+    check(Number.isSafeInteger(Number(fields[key])),'REQUEST_ID_RANGE_INVALID:'+key);
+  check(fields.SOURCE_RUN_ID!==fields.REVIEW_RUN_ID&&fields.SOURCE_ARTIFACT_ID!==fields.REVIEW_ARTIFACT_ID,'PRODUCER_CONSUMER_ALIAS');
+  check(fields.PREDECESSOR_VERSION!==fields.PREDECESSOR_DEPLOYMENT,'PREDECESSOR_ID_ALIAS');
+  return {kind:'PINO_GREENFIELD_REQUEST_V1',status:'REQUEST_SHAPE_ONLY',fields:{...fields},bodySha256:hash(normalized),...noAuthority};
+}
+export function reviewGreenfieldReleaseRequestContext({event,issue,repository,env,checkoutSha,currentMain,clean}={}){
+  try{
+    check(repository?.id===REPO_ID&&repository?.full_name===REPO&&event?.repository?.id===REPO_ID&&event?.repository?.full_name===REPO,'REPOSITORY_DRIFT');
+    check(event?.action==='opened'&&event?.sender?.login==='vmtct'&&event?.issue?.user?.login==='vmtct'&&issue?.user?.login==='vmtct','FOUNDER_EVENT_REQUIRED');
+    check(Number.isSafeInteger(issue?.id)&&issue.id>0&&Number.isSafeInteger(issue?.number)&&issue.number>0&&event.issue.id===issue.id&&event.issue.number===issue.number&&event.issue.state==='open'&&issue.state==='open'&&!issue.pull_request&&!event.issue.pull_request,'ISSUE_IDENTITY_DRIFT');
+    const initial=parseGreenfieldReleaseRequest(event.issue.title,event.issue.body);
+    const live=parseGreenfieldReleaseRequest(issue.title,issue.body);
+    check(initial.bodySha256===live.bodySha256&&equal(initial.fields,live.fields),'AUTHORIZATION_BODY_DRIFT');
+    const core=live.fields.CORE_SHA;
+    check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===REPO&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===REPO+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_WORKFLOW_SHA===core&&env.GITHUB_SHA===core&&valid(positive,env.GITHUB_RUN_ID)&&env.GITHUB_RUN_ATTEMPT==='1','PROTECTED_CONTEXT_DRIFT');
+    check(clean===true&&checkoutSha===core&&currentMain===core,'EXACT_MAIN_DRIFT');
+    return {kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'REQUEST_CONTEXT_REVIEW_ONLY',issueNumber:issue.number,issueId:issue.id,runId:env.GITHUB_RUN_ID,bodySha256:live.bodySha256,fields:live.fields,...noAuthority};
+  }catch(e){return {kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'HOLD',reason:typeof e?.message==='string'&&/^[A-Z0-9_:]+$/.test(e.message)?e.message:'CONTEXT_INVALID',...noAuthority};}
+}
