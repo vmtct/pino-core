@@ -1,4 +1,5 @@
 import type { RequestContext } from "./request-context";
+import type { PersonGender } from "../modules/identity/domain/person";
 import { AuditRepository } from "../platform/audit/audit-repository";
 import { DomainError } from "../platform/errors/domain-error";
 import { ErrorCode } from "../platform/errors/error-codes";
@@ -26,7 +27,7 @@ export async function prepareStaffPinoriaIdentity(
   staffMemberId: CanonicalId<"staff_member">,
   choice: StaffPinoriaIdentityChoice,
   at: string,
-  staffProfile?: { fullName: string; mobile: string | null },
+  staffProfile?: { fullName: string; mobile: string | null; gender?: PersonGender | null },
 ): Promise<PreparedStaffPinoriaIdentity> {
   const statements: D1PreparedStatement[] = [];
   const currentStaffLink = await db.prepare(
@@ -94,8 +95,8 @@ export async function prepareStaffPinoriaIdentity(
     if (!fullName) identityNotFound("Staff Member");
     personId = createCanonicalId<"person">();
     statements.push(
-      db.prepare("INSERT INTO persons(id,full_name,mobile,created_at,updated_at,version) VALUES(?,?,?,?,?,1)")
-        .bind(personId, fullName, normalizePersonMobile(staffProfile?.mobile ?? null), at, at),
+      db.prepare("INSERT INTO persons(id,full_name,mobile,gender,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)")
+        .bind(personId, fullName, normalizePersonMobile(staffProfile?.mobile ?? null), staffProfile?.gender ?? null, at, at),
       db.prepare(
         "INSERT INTO person_staff_member_links(staff_member_id,person_id,link_source,created_at) VALUES(?,?,'STAFF_PINORIA_PROVISIONING',?)",
       ).bind(staffMemberId, personId, at),

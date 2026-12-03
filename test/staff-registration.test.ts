@@ -124,7 +124,7 @@ describe("WFM-ONB staff self-registration", () => {
   it("approves a pending request into Staff + local password Access without Cloudflare identity", async () => {
     const service = registration();
     const email = uniqueEmail("approve");
-    await service.submitPublic(publicContext(), submission("Approved Staff", email));
+    await service.submitPublic(publicContext(), {...submission("Approved Staff", email),gender:"FEMALE"});
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();    const idempotencyKey = key();
     const approved = await service.approve(actorContext(), founder, request.id, {
@@ -150,6 +150,7 @@ describe("WFM-ONB staff self-registration", () => {
     expect(login.principal).toMatchObject({ userId: approved.userId, externalProvider: "local_password" });
     const identity = await staffIdentity(approved.staffMemberId);
     expect(identity).toMatchObject({ selfStatus: "ACTIVE" });
+    expect(await db.prepare("SELECT gender FROM persons WHERE id=?").bind(identity!.personId).first("gender")).toBe("FEMALE");
 
     const replay = await service.approve(actorContext(), founder, request.id, {
       idempotencyKey,
@@ -173,7 +174,8 @@ describe("WFM-ONB staff self-registration", () => {
     const studentPerson = await new PersonIdentityService(db).ensureForStudent(actorContext(), student.id);
     const studentSelf = await new PinoriaSelfService(db).ensureForPerson(actorContext(), studentPerson.id);
     const email = uniqueEmail("staff-learner");
-    await service.submitPublic(publicContext(), submission("Staff Learner", email));
+    const originalGender=await db.prepare("SELECT gender FROM persons WHERE id=?").bind(studentPerson.id).first("gender");
+    await service.submitPublic(publicContext(), {...submission("Staff Learner", email),gender:"MALE"});
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const approved = await service.approve(actorContext(), founder, request.id, {
       idempotencyKey: key(),
@@ -185,6 +187,7 @@ describe("WFM-ONB staff self-registration", () => {
       pinoriaSelfId: studentSelf.id,
       selfStatus: "ACTIVE",
     });
+    expect(await db.prepare("SELECT gender FROM persons WHERE id=?").bind(studentPerson.id).first("gender")).toBe(originalGender);
   });
 
   it("explicitly links an existing Access user to an existing StaffMember during approval", async () => {

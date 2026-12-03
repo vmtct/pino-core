@@ -37,8 +37,8 @@ export async function dispatchStaffOnboardingTransport(
     authorize: access.authorize.bind(access),
     authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
   });
-  const registration = new StaffRegistrationService(env.DB, env.STAFF_PASSWORD_PEPPER, undefined, env.STAFF_DOCUMENTS);
   const piiEnv = env as Env & { STAFF_REGISTRATION_PII_KEY?: string };
+  const registration = new StaffRegistrationService(env.DB, env.STAFF_PASSWORD_PEPPER, piiEnv.STAFF_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
   const privateData = new StaffPrivateDataService(env.DB, access, piiEnv.STAFF_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
   if (path === "workforce/staff-registration-settings") {
     if (method === "GET") return { status: 200, body: { data: await registration.getIntakeSettings(principal) } };

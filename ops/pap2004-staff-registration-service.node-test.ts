@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { StaffRegistrationService } from "../src/app/staff-registration-service";
+import { StaffPrivateDataService } from "../src/app/staff-private-data-service";
+import { decryptStaffRegistrationPii, encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
 import { StaffRegistrationCenterPolicy } from "../src/app/staff-registration-selected-center-policy";
 import { StaffCenterDirectoryReadService } from "../src/app/staff-center-directory-read-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
@@ -32,11 +34,14 @@ function inMemory(){
     raw.exec("BEGIN");raw.exec(readFileSync(new URL(f,migrations),"utf8"));raw.exec("COMMIT");
   }
 
+  let beforeBatch: (()=>void)|undefined;
   const db={prepare:(q:string)=>new Statement(raw,q),batch:async (items:Statement[])=>{
+    const hook=beforeBatch; beforeBatch=undefined; hook?.();
     raw.exec("BEGIN");try{const results=[];for(const s of items)results.push(await s.run());raw.exec("COMMIT");return results}catch(e){raw.exec("ROLLBACK");throw e}
   }} as unknown as D1Database;
-  return {raw,db};
+  return {raw,db,injectBeforeNextBatch:(hook:()=>void)=>{beforeBatch=hook}};
 }
+const localPiiKey="synthetic-only-local-registration-pii-key-32-chars";
 const dev=()=>createRequestContext("development");
 const publicCtx=()=>asPublicAnonymousRequestContext(dev());
 const makeSubmission=(selectedCenterId:string|undefined,email:string):StaffRegistrationSubmissionInput=>({
@@ -44,7 +49,7 @@ const makeSubmission=(selectedCenterId:string|undefined,email:string):StaffRegis
   mobile:null,dateOfBirth:null,currentAddress:null,governmentIdNumber:null,bankName:null,bankAccountNumber:null,bankAccountHolder:null,bankBranch:null,governmentIdFront:null,governmentIdBack:null
 });
 void test("actual local service: explicit Center intake, minimal scoped queue, real guarded review and replay",async()=>{
-  const {raw,db}=inMemory();
+  const {raw,db,injectBeforeNextBatch}=inMemory();
   try{
     const at=new Date().toISOString(),a=createCanonicalId<"center">(),b=createCanonicalId<"center">(),inactive=createCanonicalId<"center">();
     for(const [cid,key,status] of [[a,"test-a","active"],[b,"test-b","active"],[inactive,"test-inactive","inactive"]]){
@@ -52,7 +57,7 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     }
     const boot=await ensureFounderBootstrap(db,dev(),"founder-local-only@pino.invalid");
     const founder:AccessPrincipal={userId:boot.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-founder",email:boot.normalizedEmail};
-    const access=new AccessService(db),service=new StaffRegistrationService(db,"local-only-test-password-pepper-at-least-32-chars");
+    const access=new AccessService(db),service=new StaffRegistrationService(db,"local-only-test-password-pepper-at-least-32-chars",localPiiKey);
     const policy=new StaffRegistrationCenterPolicy(db,access);
     const managerRole=await access.createRole(dev(),founder,{roleKey:"local-manager-review",displayName:"Local Manager",permissionKeys:["team.bo.access","staff.registration.view","staff.registration.review","staff.record.view"]});
     const staffRole=await access.createRole(dev(),founder,{roleKey:"local-staff-review",displayName:"Local Staff",permissionKeys:["staff.schedule.view_self","session.roster.view","session.evidence.submit","delivery.class_opening.confirm_self"]});
@@ -65,10 +70,11 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     await assert.rejects(service.submitPublic(publicCtx(),makeSubmission(undefined,"missing@pino.invalid")));
     await assert.rejects(service.submitPublic(publicCtx(),makeSubmission(inactive,"inactive@pino.invalid")));
     assert.equal(raw.prepare("SELECT count(*) n FROM workforce_staff_registration_requests").get()?.n,0);
-    await service.submitPublic(publicCtx(),makeSubmission(a,"applicant-a@pino.invalid"));
-    await service.submitPublic(publicCtx(),makeSubmission(b,"applicant-b@pino.invalid"));
+    for(const gender of ["OTHER","male","",0,false,{},["MALE"]]) await assert.rejects(service.submitPublic(publicCtx(),{...makeSubmission(a,"invalid-gender@pino.invalid"),gender} as unknown as StaffRegistrationSubmissionInput));
+    await service.submitPublic(publicCtx(),{...makeSubmission(a,"applicant-a@pino.invalid"),gender:"MALE"});
+    await service.submitPublic(publicCtx(),{...makeSubmission(b,"applicant-b@pino.invalid"),gender:"FEMALE"});
     // Duplicate email retains existing route, with no cross-Center disclosure or reroute.
-    await service.submitPublic(publicCtx(),makeSubmission(b,"applicant-a@pino.invalid"));
+    await service.submitPublic(publicCtx(),{...makeSubmission(b,"applicant-a@pino.invalid"),gender:"FEMALE"});
     const legacy=createCanonicalId<"workforce_staff_registration_request">();
     raw.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,pending_email_key,submitted_at) VALUES(?,'PENDING','Legacy',?, ?,?)").run(legacy,"legacy@pino.invalid","legacy@pino.invalid",at);
     assert.deepEqual(await policy.listEligibleRoles(manager,a),[{id:staffRole,displayName:"Local Staff"}]);
@@ -76,7 +82,11 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const own=await policy.list(manager,a);
     assert.equal(own.length,1);assert.deepEqual(Object.keys(own[0]!).sort(),["centerId","displayLabel","id","submittedAt","version"]);
     const requestId=parseCanonicalId<"workforce_staff_registration_request">(own[0]!.id);
-    const other=raw.prepare("SELECT id FROM workforce_staff_registration_requests WHERE selected_center_id=?").get(b);
+    const other=raw.prepare("SELECT id,pii_ciphertext FROM workforce_staff_registration_requests WHERE selected_center_id=?").get(b);
+    const originalCipher=String(raw.prepare("SELECT pii_ciphertext FROM workforce_staff_registration_requests WHERE id=?").get(requestId)?.pii_ciphertext);
+    assert.equal((await decryptStaffRegistrationPii(originalCipher,localPiiKey,requestId)).gender,"MALE");
+    assert.equal((await decryptStaffRegistrationPii(String(other?.pii_ciphertext),localPiiKey,String(other?.id))).gender,"FEMALE");
+    await assert.rejects(decryptStaffRegistrationPii(originalCipher,localPiiKey,String(other?.id)));
     await assert.rejects(policy.list(manager,b));
     await assert.rejects(service.listPending(manager));
     await assert.rejects(service.reject(dev(),manager,legacy,{idempotencyKey:"legacy-denied-test",reason:"QA",centerReview:{centerId:a,expectedVersion:1}}));
@@ -89,6 +99,18 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const count=(table:string)=>raw.prepare("SELECT count(*) n FROM "+table).get()?.n;
     const tables=["workforce_staff_members","persons","access_users","access_role_assignments","workforce_staff_center_memberships","audit_events"];
     const before=tables.map(count);
+    // Exact immutable evidence guard: a simulated competing local writer must roll back provisioning.
+    const originalProfile=await decryptStaffRegistrationPii(originalCipher,localPiiKey,requestId);
+    const changedCipher=await encryptStaffRegistrationPii({...originalProfile,gender:"FEMALE"},localPiiKey,requestId);
+    const missingKey=new StaffRegistrationService(db,"local-only-test-password-pepper-at-least-32-chars");
+    await assert.rejects(missingKey.approve(dev(),manager,requestId,approval));
+    assert.deepEqual(tables.map(count),before);
+    injectBeforeNextBatch(()=>{raw.prepare("UPDATE workforce_staff_registration_requests SET pii_ciphertext=? WHERE id=?").run(changedCipher,requestId)});
+    await assert.rejects(service.approve(dev(),manager,requestId,approval));
+    assert.deepEqual(tables.map(count),before);
+    assert.equal(raw.prepare("SELECT status FROM workforce_staff_registration_requests WHERE id=?").get(requestId)?.status,"PENDING");
+    // Restore test fixture only; no external database used.
+    raw.prepare("UPDATE workforce_staff_registration_requests SET pii_ciphertext=? WHERE id=?").run(originalCipher,requestId);
     raw.exec("CREATE TRIGGER local_affiliation_failure BEFORE INSERT ON workforce_staff_center_memberships BEGIN SELECT RAISE(ABORT, 'LOCAL_AFFILIATION_FAILURE'); END;");
     await assert.rejects(service.approve(dev(),manager,requestId,approval));
     assert.deepEqual(tables.map(count),before);
@@ -97,6 +119,11 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const approved=await service.approve(dev(),manager,requestId,approval);
     assert.equal(approved.status,"APPROVED");
     assert.deepEqual(await service.approve(dev(),manager,requestId,approval),approved);
+    const person=raw.prepare("SELECT p.gender FROM persons p JOIN person_staff_member_links l ON l.person_id=p.id WHERE l.staff_member_id=?").get(approved.staffMemberId);
+    assert.equal(person?.gender,"MALE");
+    assert.equal(raw.prepare("SELECT pii_ciphertext FROM workforce_staff_registration_requests WHERE id=?").get(requestId)?.pii_ciphertext,originalCipher);
+    const evidence=await new StaffPrivateDataService(db,access,localPiiKey).getApprovedRegistrationEvidence(dev(),manager,approved.staffMemberId,requestId,a);
+    assert.equal(evidence.original.gender,"MALE"); assert.equal(evidence.documentMetadataAuthorized,false); assert.deepEqual(evidence.documents,[]);
     const grant=raw.prepare("SELECT scope_type,scope_id,role_id FROM access_role_assignments WHERE user_id=?").get(approved.userId);
     assert.equal(grant?.scope_type,"CENTER");assert.equal(grant?.scope_id,a);assert.equal(grant?.role_id,staffRole);
     const persisted=raw.prepare("SELECT status,selected_center_id,version,reviewed_by_user_id FROM workforce_staff_registration_requests WHERE id=?").get(requestId);
@@ -124,4 +151,14 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     await assert.rejects(service.approve(dev(),manager,requestId,approval));
     assert.equal(raw.prepare("PRAGMA foreign_key_check").all().length,0);
   }finally{raw.close()}
+});
+
+void test("PAP-2488 original registration gender envelope accepts legacy null and rejects malformed values",async()=>{
+  const id=createCanonicalId<"workforce_staff_registration_request">();
+  const base={dateOfBirth:null,currentAddress:null,governmentIdNumber:null,bankName:null,bankAccountNumber:null,bankAccountHolder:null,bankBranch:null};
+  const legacy=await encryptStaffRegistrationPii(base,localPiiKey,id);
+  assert.equal((await decryptStaffRegistrationPii(legacy,localPiiKey,id)).gender,undefined);
+  for(const gender of ["MALE","FEMALE",null] as const){const cipher=await encryptStaffRegistrationPii({...base,gender},localPiiKey,id);assert.equal((await decryptStaffRegistrationPii(cipher,localPiiKey,id)).gender,gender);}
+  const invalid=await encryptStaffRegistrationPii({...base,gender:"OTHER" as never},localPiiKey,id);
+  await assert.rejects(decryptStaffRegistrationPii(invalid,localPiiKey,id));
 });

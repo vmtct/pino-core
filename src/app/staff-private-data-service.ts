@@ -1,5 +1,6 @@
 import type { RequestContext } from "./request-context";
 import { decryptStaffRegistrationPii } from "./staff-registration-pii";
+import type { PersonGender } from "../modules/identity/domain/person";
 import type { AccessService } from "../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
 import { createAuditEvent } from "../platform/audit/audit-factory";
@@ -34,7 +35,7 @@ export interface ApprovedStaffRegistrationEvidence {
   consentAccepted: true | null;
   original: {
     legalName: string; email: string; mobile: string | null;
-    dateOfBirth: string | null; gender: null; currentAddress: string | null;
+    dateOfBirth: string | null; gender: PersonGender | null; currentAddress: string | null;
     governmentIdNumber: string | null; bankName: string | null;
     bankAccountNumber: string | null; bankAccountHolder: string | null; bankBranch: string | null;
   };
@@ -188,7 +189,7 @@ export class StaffPrivateDataService {
       registrationVersion: row.version, consentAccepted: pii?.consentAccepted === true ? true : null,
       original: {
         legalName: row.display_label, email: row.email_normalized, mobile: originalText(row.mobile),
-        dateOfBirth: originalText(pii?.dateOfBirth), gender: null, currentAddress: originalText(pii?.currentAddress),
+        dateOfBirth: originalText(pii?.dateOfBirth), gender: pii?.gender ?? null, currentAddress: originalText(pii?.currentAddress),
         governmentIdNumber: originalText(pii?.governmentIdNumber), bankName: originalText(pii?.bankName),
         bankAccountNumber: originalText(pii?.bankAccountNumber), bankAccountHolder: originalText(pii?.bankAccountHolder),
         bankBranch: originalText(pii?.bankBranch),
