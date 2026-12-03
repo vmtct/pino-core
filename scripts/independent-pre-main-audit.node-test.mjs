@@ -577,3 +577,22 @@ test("PRE-MAIN factual safety still rejects dirty candidates and material curren
   assert.ok(failures.includes("CURRENT_MAIN_MATERIAL_DRIFT"));
   assert.equal(snapshot.currentMainDrift.classification.exactFileOverlaps.length, 0);
 });
+
+test("greenfield read-only launcher registrations retain exact executable boundaries", () => {
+  const cases = [
+    ["scripts/production-authority/greenfield-protected-admission-review.mjs", ["git", "gh"]],
+    ["scripts/production-authority/greenfield-protected-admission-review.node-test.mjs", ["$NODE"]],
+    ["scripts/production-authority/greenfield-release-artifact-review.mjs", ["tar.exe", "unzip"]],
+  ];
+  for (const [path, executables] of cases) {
+    const source = readFileSync(path, "utf8");
+    assert.deepEqual(findCodexInvocationViolations(path, source), [], path);
+    assert.ok(findCodexInvocationViolations(path, 'import { execFileSync } from "node:child_process"; execFileSync("powershell.exe", []);').length > 0, path);
+    assert.ok(findCodexInvocationViolations(path, 'import { execFileSync } from "node:child_process"; execFileSync(process.env.REVIEW_TOOL, []);').length > 0, path);
+    assert.ok(findCodexInvocationViolations(path, 'import { spawnSync } from "node:child_process"; spawnSync("git", []);').length > 0, path);
+    for (const exe of executables.filter(x=>x!=="$NODE")) {
+      assert.deepEqual(findCodexInvocationViolations(path, 'import { execFileSync } from "node:child_process"; execFileSync('+JSON.stringify(exe)+', []);'), []);
+    }
+    assert.ok(findCodexInvocationViolations("scripts/unregistered-greenfield-launcher.mjs", source).length > 0);
+  }
+});

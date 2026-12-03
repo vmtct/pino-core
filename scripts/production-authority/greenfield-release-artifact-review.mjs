@@ -28,8 +28,11 @@ function readReviewZip(archive){
   dir=mkdtempSync(join(tmpdir(),'pino-greenfield-review-'));
   const zip=join(dir,'review.zip');writeFileSync(zip,archive,{flag:'wx',mode:0o600});
   const env=win?{SystemRoot:systemRoot,WINDIR:systemRoot}:{LANG:'C',LC_ALL:'C'};
-  const run=(args,maxBuffer)=>execFileSync(win?'C:\\Windows\\System32\\tar.exe':'/usr/bin/unzip',args,{cwd:dir,env,stdio:['ignore','pipe','pipe'],maxBuffer,timeout:15000,windowsHide:win});
-  const list=run(win?['-tf',zip]:['-Z1',zip],4096).toString('utf8').trimEnd().split(/\r?\n/);
+  const run=(args,maxBuffer)=>win
+   ?execFileSync('C:\\Windows\\System32\\tar.exe',args,{cwd:dir,env,stdio:['ignore','pipe','pipe'],maxBuffer,timeout:15000,windowsHide:true})
+   :execFileSync('/usr/bin/unzip',args,{cwd:dir,env,stdio:['ignore','pipe','pipe'],maxBuffer,timeout:15000});
+  const list=run(win?['-tf',zip]:['-Z1',zip],4096).toString('utf8').split(/\r?\n/);
+  if(list.at(-1)==='')list.pop();
   check(equal(list,[member]),'REVIEW_MEMBER_SET_INVALID');
   const bytes=run(win?['-xOf',zip,'--',member]:['-p',zip,member],max);
   check(bytes.length>0&&bytes.length<=max&&readFileSync(zip).equals(archive),'REVIEW_MEMBER_INVALID');
