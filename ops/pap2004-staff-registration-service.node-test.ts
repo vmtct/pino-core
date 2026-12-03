@@ -122,7 +122,7 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const person=raw.prepare("SELECT p.gender FROM persons p JOIN person_staff_member_links l ON l.person_id=p.id WHERE l.staff_member_id=?").get(approved.staffMemberId);
     assert.equal(person?.gender,"MALE");
     assert.equal(raw.prepare("SELECT pii_ciphertext FROM workforce_staff_registration_requests WHERE id=?").get(requestId)?.pii_ciphertext,originalCipher);
-    const evidence=await new StaffPrivateDataService(db,access,localPiiKey).getApprovedRegistrationEvidence(dev(),manager,approved.staffMemberId,requestId,a);
+    const evidence=await new StaffPrivateDataService(db,access,localPiiKey,undefined).getApprovedRegistrationEvidence(dev(),manager,approved.staffMemberId,requestId,a);
     assert.equal(evidence.original.gender,"MALE"); assert.equal(evidence.documentMetadataAuthorized,false); assert.deepEqual(evidence.documents,[]);
     const grant=raw.prepare("SELECT scope_type,scope_id,role_id FROM access_role_assignments WHERE user_id=?").get(approved.userId);
     assert.equal(grant?.scope_type,"CENTER");assert.equal(grant?.scope_id,a);assert.equal(grant?.role_id,staffRole);
