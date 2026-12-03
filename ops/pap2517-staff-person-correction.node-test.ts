@@ -78,6 +78,35 @@ void test("PAP-2517 canonical name, gender and date correction; no directory or 
   assert.equal(f.audits().length,3);
  }finally{f.raw.close();}
 });
+void test("PAP-2534 canonical mobile correction uses existing Person and leaves Staff and Access records unchanged",async()=>{
+ const f=await fixture();
+ try{
+  const original=f.raw.prepare("SELECT * FROM workforce_staff_members WHERE id=?").get(f.staffId);
+  const accessBefore=f.raw.prepare("SELECT * FROM access_users ORDER BY id").all();
+  const registrationsBefore=f.raw.prepare("SELECT * FROM workforce_staff_registration_requests ORDER BY id").all();
+  const edit=f.edit("mobile","0901234567");
+  assert.deepEqual(normalizeStaffPersonEdit(edit,now),{...edit,value:"+84901234567"});
+  for(const value of ["text 0901234567","+840901234567","() -","0901234567\n",123])assert.throws(()=>normalizeStaffPersonEdit(f.edit("mobile",value),now),{httpStatus:400});
+  assert.deepEqual(normalizeStaffPersonEdit(f.edit("mobile",""),now),f.edit("mobile",null));
+  await assert.rejects(f.service.update(ctx(),f.principal,f.staffId,f.otherCenter,edit),{httpStatus:403});
+  const receipt=await f.service.update(ctx(),f.principal,f.staffId,f.centerId,edit);
+  assert.equal(receipt.personVersion,2);assert.equal(receipt.field,"mobile");assert.equal(receipt.changed,true);
+  assert.equal(f.snapshot()?.mobile,"+84901234567");
+  const env={DB:f.db,STAFF_PASSWORD_PEPPER:"synthetic-test-only-32-characters"} as Env;
+  const same=await dispatchStaffOnboardingTransport(env,ctx(),f.principal,{method:"POST",path:"workforce/staff-records/"+f.staffId+"/current-person-correction",resource:{centerId:f.centerId},body:f.edit("mobile","+84901234567",2)});
+  assert.deepEqual(same,{status:200,body:{data:{staffMemberId:f.staffId,selectedCenterId:f.centerId,personId:f.personId,personVersion:2,field:"mobile",changed:false}}});
+  await assert.rejects(f.service.update(ctx(),f.principal,f.staffId,f.centerId,edit),{httpStatus:409});
+  const audit=f.raw.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='identity.person_mobile_updated'").all(f.personId);
+  assert.equal(audit.length,1);assert.ok(!JSON.stringify(audit).includes("901234567"));
+  assert.equal(f.audits().length,0);
+  assert.deepEqual(f.raw.prepare("SELECT * FROM workforce_staff_members WHERE id=?").get(f.staffId),original);
+  assert.deepEqual(f.raw.prepare("SELECT * FROM access_users ORDER BY id").all(),accessBefore);
+  assert.deepEqual(f.raw.prepare("SELECT * FROM workforce_staff_registration_requests ORDER BY id").all(),registrationsBefore);
+  assert.equal((await f.service.update(ctx(),f.principal,f.staffId,f.centerId,f.edit("mobile",null,2))).personVersion,3);
+  assert.equal(f.snapshot()?.mobile,null);
+ }finally{f.raw.close();}
+});
+
 void test("PAP-2517 wrong Center, mismatched linked Person, support, production and malformed input",async()=>{
  const f=await fixture();
  try{
@@ -86,7 +115,7 @@ void test("PAP-2517 wrong Center, mismatched linked Person, support, production 
   await assert.rejects(f.service.update(ctx(),f.principal,f.staffId,f.centerId,{...command,expectedPersonId:createCanonicalId()}),{httpStatus:409});
   await assert.rejects(f.service.update(ctx(),{...f.principal,externalProvider:"support"},f.staffId,f.centerId,command),{httpStatus:403});
   await assert.rejects(f.service.update(createRequestContext("production"),f.principal,f.staffId,f.centerId,command),{httpStatus:404});
-  for(const e of [f.edit("mobile","123"),f.edit("fullName",""),f.edit("gender","UNKNOWN"),f.edit("birthDate","2026-12-03"),f.edit("birthDate","2001-02-29"),{...command,unexpected:true}]){
+  for(const e of [f.edit("mobile","123"),f.edit("mobile",123),f.edit("mobile","0901234567\n"),f.edit("fullName",""),f.edit("gender","UNKNOWN"),f.edit("birthDate","2026-12-03"),f.edit("birthDate","2001-02-29"),{...command,unexpected:true}]){
    assert.throws(()=>normalizeStaffPersonEdit(e,now),{httpStatus:400});
   }
   assert.deepEqual(f.snapshot(),before);assert.equal(f.audits().length,0);
