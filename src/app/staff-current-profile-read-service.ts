@@ -113,6 +113,12 @@ export class StaffCurrentProfileReadService {
     await new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_CURRENT_PROFILE_VIEWED",
       "staff_member", staffMemberId, { centerId: selectedCenterId, personLinked: confirmed.profile.person !== null,
         categories: ["staff_record", "canonical_person_demographics"] }, { type: "user", id: principal.userId }, this.clock().toISOString())).run();
-    return confirmed.profile;
+    // Audit is asynchronous: re-attest the same record/Center and current authority
+    // before disclosing the already-read PII. Do not publish a stale snapshot.
+    await authorize();
+    const afterAudit = await read();
+    if (JSON.stringify(confirmed) !== JSON.stringify(afterAudit)) conflict();
+    await authorize();
+    return afterAudit.profile;
   }
 }
