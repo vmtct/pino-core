@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
-      - name: Review exact hosted journal archive
+      - name: Verify exact source and review bounded hosted journal archive
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA: ${{ inputs.source_sha }}
@@ -43,7 +43,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$GITHUB_TRIGGERING_ACTOR" = vmtct
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$PRODUCER_RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          test "$PRODUCER_RUN_ID" != "$GITHUB_RUN_ID"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(gh api --method GET repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          gh api --method GET "repos/vmtct/pino-core/actions/artifacts/$ARTIFACT_ID/zip" | head -c 131073 > "$RUNNER_TEMP/greenfield-hosted-journal-perimeter-input.zip"
           node scripts/production-authority/greenfield-hosted-journal-perimeter-review.mjs > "$RUNNER_TEMP/greenfield-hosted-journal-perimeter-review.json"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(gh api --method GET repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: greenfield-hosted-journal-perimeter-review-${{ github.run_id }}-${{ github.run_attempt }}
