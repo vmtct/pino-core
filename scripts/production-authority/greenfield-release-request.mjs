@@ -6,8 +6,10 @@ import {isDeepStrictEqual as equal} from 'node:util';
 export const GREENFIELD_RELEASE_TITLE = '[GPT] Core greenfield production release';
 export const GREENFIELD_RELEASE_WORKFLOW = '.github/workflows/core-greenfield-production-release.yml';
 const REPO = 'vmtct/pino-core', REPO_ID = 1332939115;
+export const LEGACY_GREENFIELD_CONFIRM='RELEASE_FULL_GREENFIELD_OPTION_A';
+export const CLEAN_CUTOVER_CONFIRM='RELEASE_GREENFIELD_CLEAN_CUTOVER_OPTION_A';
 const FIXED = Object.freeze({
-  CONFIRM:'RELEASE_FULL_GREENFIELD_OPTION_A',
+  CONFIRM:LEGACY_GREENFIELD_CONFIRM,
   CANDIDATE_DB:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',
   OLD_DB:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',
   MEDIA:'pino-media',
@@ -49,7 +51,7 @@ export function parseGreenfieldReleaseRequest(title,body){
     fields[m[1]]=m[2];
   }
   check(expected.every(k=>Object.hasOwn(fields,k)),'REQUEST_FIELD_MISSING');
-  for(const [key,value] of Object.entries(FIXED))check(fields[key]===value,'TARGET_SCOPE_MISMATCH:'+key);
+  for(const [key,value] of Object.entries(FIXED))check(key==='CONFIRM'?[LEGACY_GREENFIELD_CONFIRM,CLEAN_CUTOVER_CONFIRM].includes(fields[key]):fields[key]===value,'TARGET_SCOPE_MISMATCH:'+key);
   for(const [key,pattern] of Object.entries(dynamic))check(valid(pattern,fields[key]),'REQUEST_VALUE_INVALID:'+key);
   for(const key of Object.keys(dynamic).filter(k=>dynamic[k]===positive))
     check(Number.isSafeInteger(Number(fields[key])),'REQUEST_ID_RANGE_INVALID:'+key);

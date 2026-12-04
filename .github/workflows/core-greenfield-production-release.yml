@@ -1,6 +1,6 @@
 name: Core Greenfield Production Release
-# PAP-1017. Admission-only skeleton until trusted provider, Q1, recovery
-# and post-reopen operators are implemented and separately admitted.
+# PAP-1017. Admission-only skeleton until trusted provider, selected cutover
+# isolation/recovery and post-reopen operators are implemented and admitted.
 # An actual issue event can only produce read-only evidence and HOLD.
 run-name: 'Core greenfield production release #${{ github.event.issue.number }} @ ${{ github.sha }}'
 on:
@@ -46,5 +46,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          echo 'GREENFIELD_RELEASE_HOLD: trusted provider, Q1 closure, recovery and protected mutation operator are not yet integrated.'
+          echo 'GREENFIELD_RELEASE_HOLD: trusted provider, selected cutover isolation, recovery and protected mutation operator are not yet integrated.'
           exit 1

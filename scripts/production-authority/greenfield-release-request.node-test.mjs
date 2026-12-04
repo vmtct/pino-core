@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow,parseGreenfieldReleaseRequest,reviewGreenfieldReleaseRequestContext as review} from './greenfield-release-request.mjs';
+import {CLEAN_CUTOVER_CONFIRM,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow,parseGreenfieldReleaseRequest,reviewGreenfieldReleaseRequestContext as review} from './greenfield-release-request.mjs';
 const core='a'.repeat(40),team='b'.repeat(40),evaluator='c'.repeat(40);
 const fields={
  CONFIRM:'RELEASE_FULL_GREENFIELD_OPTION_A',CANDIDATE_DB:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',
@@ -38,3 +38,5 @@ for(const [name,mutate] of [
 ]){
  test('PAP-1017 request context HOLD: '+name,()=>{const f=fixture();mutate(f);const r=review(f);assert.equal(r.status,'HOLD');assertNoAuthority(r);});
 }
+
+test('clean cutover is an explicit distinct confirmation, never implicit authority',()=>{const clean={...fields,CONFIRM:CLEAN_CUTOVER_CONFIRM};const p=parseGreenfieldReleaseRequest(title,body(clean));assert.deepEqual(p.fields,clean);assertNoAuthority(p);assert.notEqual(p.bodySha256,parseGreenfieldReleaseRequest(title,body()).bodySha256);const f=fixture();f.issue.body=body(clean);f.event.issue.body=f.issue.body;const r=review(f);assert.equal(r.status,'REQUEST_CONTEXT_REVIEW_ONLY');assertNoAuthority(r);assert.throws(()=>parseGreenfieldReleaseRequest(title,body({...clean,CONFIRM:'CLEAN'})));assert.throws(()=>parseGreenfieldReleaseRequest(title,body({...clean,LEGACY_IDENTITY_TRANSFER:'YES'})));});

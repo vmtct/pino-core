@@ -2,6 +2,14 @@
 
 **Production HOLD.** PLT-RELEASE, Founder scope approval #66945; SOP PAP-1054. This is source preparation, not a release request or authority.
 
+## Current approved Greenfield Clean Cutover (2026-12-05)
+
+Founder approved Clean Cutover in PAP-1017; this supersedes conflicting historical Q1/custom journal requirements below. The original review-only Option A contracts and tests are retained, not a second release path. For the new exact immutable plan use the distinct confirmation `RELEASE_GREENFIELD_CLEAN_CUTOVER_OPTION_A`; a prior digest/confirmation does not carry over. No production action is authorized by this scope change.
+
+Critical path: (1) exact main CI/CD + independent source artifact, dependencies and serving identities; (2) fresh target schema/integrity/blank counts/private buckets and positive proof of no legacy writer access (including provider credentials, active and preview bindings), shared public MEDIA/external effects controlled, old D1 and all R2 retained; (3) candidate-specific protected bootstrap, Founder/Center and Staff registration/one BO approval, negative ACL, HO/evaluator and media smoke; (4) exact manifest Founder release gate; (5) exclusive protected cutover with late identity/readback checks and durable evidence; (6) separate authorized reopening and postflight.
+
+Do not require 386-table Q1 triggers or custom S3 journal/credential/recovery automation. Use the existing protected operator boundary, exact target pinning and a minimal evidence-backed manual cutover/recovery procedure instead. Before traffic mutation capture exact predecessor, candidate bindings and observed operational-write state; unknown outcome requires independent readback before any retry. Rollback only if no accepted candidate operational writes are proven and the predecessor is safe; otherwise HOLD and recover forward. Keep protected credential custody, auth/ACL, environment isolation, and PAP-1054 safety controls. The protected release workflow is still admission-only HOLD until the actual target-bound mutation operator and trusted evidence are integrated; never use the old-DB workflow or mark a local fixture as live proof.
+
 ## Effective scope
 
 Fresh Core D1, no legacy identity, credential or business-row migration. Retain public MEDIA (pino-media, assets.pinohouse.art), use two new private buckets for MEMBER_MEDIA and STAFF_DOCUMENTS. Preserve every existing bucket and object, including the unused fresh public-media candidate, and all unrelated consumers and domains. Old D1 retirement requires separate recovery-safe approval. Founder/Center bootstrap, one-step Staff self-registration with bank selector and approved BO review, eligible role and scoped negative authorization checks; no old-login continuity substitution. TOPPI is an independent provider boundary.
