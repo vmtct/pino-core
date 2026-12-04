@@ -129,3 +129,5 @@ import './production-authority/greenfield-protected-workflow.node-test.mjs';
 import './production-authority/greenfield-account-token-inventory.node-test.mjs';
 
 import './production-authority/greenfield-local-journal-store.node-test.mjs';
+
+import './production-authority/legacy-core-recovery-binding-review.node-test.mjs';
