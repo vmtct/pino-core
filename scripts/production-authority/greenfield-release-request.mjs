@@ -24,6 +24,8 @@ const dynamic={
   PREDECESSOR_VERSION:uuid,PREDECESSOR_DEPLOYMENT:uuid,
   SOURCE_RUN_ID:positive,SOURCE_ARTIFACT_ID:positive,
   REVIEW_RUN_ID:positive,REVIEW_ARTIFACT_ID:positive,
+  TEAM_CI_RUN_ID:positive,TEAM_BUILD_RUN_ID:positive,TEAM_STAGING_CD_RUN_ID:positive,EVALUATOR_AUTHORITY_RUN_ID:positive,EVALUATOR_AUTHORITY_ISSUE_NUMBER:positive,EVALUATOR_CI_RUN_ID:positive,
+  TEAM_PREDECESSOR_VERSION:uuid,TEAM_PREDECESSOR_DEPLOYMENT:uuid,TEAM_STAGING_VERSION:uuid,TEAM_STAGING_DEPLOYMENT:uuid,EVALUATOR_VERSION:uuid,EVALUATOR_DEPLOYMENT:uuid,
   RELEASE_MANIFEST_SHA256:digest,
 };
 const valid=(re,v)=>typeof v==='string'&&re.test(v);
@@ -49,7 +51,7 @@ export function parseGreenfieldReleaseRequest(title,body){
   check(expected.every(k=>Object.hasOwn(fields,k)),'REQUEST_FIELD_MISSING');
   for(const [key,value] of Object.entries(FIXED))check(fields[key]===value,'TARGET_SCOPE_MISMATCH:'+key);
   for(const [key,pattern] of Object.entries(dynamic))check(valid(pattern,fields[key]),'REQUEST_VALUE_INVALID:'+key);
-  for(const key of ['SOURCE_RUN_ID','SOURCE_ARTIFACT_ID','REVIEW_RUN_ID','REVIEW_ARTIFACT_ID'])
+  for(const key of Object.keys(dynamic).filter(k=>dynamic[k]===positive))
     check(Number.isSafeInteger(Number(fields[key])),'REQUEST_ID_RANGE_INVALID:'+key);
   check(fields.SOURCE_RUN_ID!==fields.REVIEW_RUN_ID&&fields.SOURCE_ARTIFACT_ID!==fields.REVIEW_ARTIFACT_ID,'PRODUCER_CONSUMER_ALIAS');
   check(fields.PREDECESSOR_VERSION!==fields.PREDECESSOR_DEPLOYMENT,'PREDECESSOR_ID_ALIAS');

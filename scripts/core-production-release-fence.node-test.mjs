@@ -119,3 +119,5 @@ import './production-authority/greenfield-release-artifact-review.node-test.mjs'
 import './production-authority/greenfield-protected-admission-review.node-test.mjs';
 
 import './production-authority/greenfield-release-manifest-review.node-test.mjs';
+
+import './production-authority/greenfield-final-release-manifest.node-test.mjs';
