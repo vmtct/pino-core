@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {reviewHostedGreenfieldRecovery} from './greenfield-hosted-recovery-readback.mjs';
+import {sealGreenfieldJournalReceipt,canonical} from './greenfield-journal-chain.mjs';
 import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal,reviewFullGreenfieldTerminal,reviewFullGreenfieldFrozenTransition,reviewB1Aggregate,reviewQ1JournalRecovery,reviewFullGreenfieldJournalRecovery} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
 const t=s=>'2026-11-29T06:'+s+':00.000Z';
@@ -108,7 +110,7 @@ test('full greenfield retention and delivery proof cannot be omitted even with u
 const gfPost={...gp,phase:post.phase,promotedAt:post.promotedAt,candidateDeployment:post.candidateDeployment,evidenceHashes:{...gp.evidenceHashes,...Object.fromEntries(postKeys.map(k=>[k,h('f')]))}};
 const gfPostO={...go,phase:postO.phase,promotedAt:postO.promotedAt,activeVersion:postO.activeVersion,activeDeployment:postO.activeDeployment,activeDb:postO.activeDb,candidateTraffic:100,evidence:{...go.evidence,...Object.fromEntries(postKeys.map(k=>[k,{...postO.evidence[k],mode:gfMode,mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA'}]))}};
 const gfPostJoint=gfJoint(gfPost,gfPostO,true);
-test('approved A journal recovery binds same attempt and sealed frozen profile without authority',()=>{
+test('approved A journal recovery binds same attempt and sealed frozen profile without authority',async()=>{
  const f=gfPostJoint,c=f.context,mode=gfMode,mediaBindingPolicy='RETAIN_PUBLIC_MEDIA';
  const profile={mode,mediaBindingPolicy},storage={retainAllR2:true,oldVersionR2:gfPostO.oldVersionR2,candidateVersionR2:gfPostO.candidateVersionR2};
  const run={...profile,id:c.runId,attempt:c.runAttempt,authorizationHash:c.authorizationHash,prePromotionEvidenceHash:f.entries[2].fenceEvidenceHash,postPromotionFenceEvidenceHash:f.entries[4].frozenReadbackHash};
@@ -123,6 +125,43 @@ test('approved A journal recovery binds same attempt and sealed frozen profile w
  assert.equal(reviewQ1JournalRecovery(good,now).status,'HOLD');
  assert.equal(reviewFullGreenfieldJournalRecovery(withDigest(recovery,'Q1_JOURNALED_RECOVERY_V1'),now).status,'HOLD');
  for(const x of [{...recovery,run:{...run,attempt:run.attempt+1}},{...recovery,recoveryObservation:{...recoveryObservation,writeEvidence:{...recoveryObservation.writeEvidence,acceptedMediaWrites:1}}},{...recovery,armed:{...armed,mediaBindingPolicy:'ALL_NEW'}}])assert.equal(reviewFullGreenfieldJournalRecovery(withDigest(x),now).status,'HOLD');
+
+ // Use the actual canonical Option A D1 IDs and exact persisted receipt shape.
+ const exact=JSON.parse(JSON.stringify(good).replaceAll(c.oldDb,'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71').replaceAll(c.candidateDb,'b7c0f18c-afc2-4f2c-beed-949838d9bbfd'));
+ const fc=exact.frozen.context,entries=[];
+ for(const [i,e] of exact.frozen.entries.entries()){
+  const fields=i===1?{fenceEvidenceHash:e.fenceEvidenceHash,zeroWrites:true}:i===2?{fenceEvidenceHash:e.fenceEvidenceHash}:i===4?{candidateDeployment:e.candidateDeployment,previousDeployment:e.previousDeployment,frozenReadbackHash:e.frozenReadbackHash,zeroWrites:true}:{};
+  entries.push(sealGreenfieldJournalReceipt(fc,entries,e.phase,e.at,fields));
+ }
+ exact.frozen.entries=entries;
+ const head=entries.at(-1).receiptHash;
+ exact.frozen.readback.latestReceiptHash=head;
+ exact.frozen.readback.currentQ1EvidenceHash=q1FrozenEvidenceDigest(exact.frozen.plan,exact.frozen.observation);
+ exact.frozen.readback.currentRecoveryEvidenceHash=q1FrozenEvidenceDigest(exact.recovery,{kind:'FULL_GREENFIELD_Q1_JOURNALED_RECOVERY_V1',journalHead:head});
+ assert.equal(reviewFullGreenfieldJournalRecovery(exact,now).status,'REVIEW_FULL_GREENFIELD_JOURNALED_RECOVERY_ONLY');
+ const prefix='pap1017-q1-journal/v1/'+fc.windowId+'/';
+ let stored=entries.slice(),reads=0,observations=0;
+ const objects=()=>stored.map((entry,i)=>{const raw=canonical(entry);return {key:prefix+String(i+1).padStart(2,'0')+'.json',etag:entry.receiptHash,size:Buffer.byteLength(raw),text:async()=>raw};});
+ const bucket={async list(){reads++;return {truncated:false,objects:objects()};},async get(key){return objects().find(x=>x.key===key)??null;}};
+ const evidence={readback:exact.frozen.readback,plan:exact.frozen.plan,observation:exact.frozen.observation,recovery:exact.recovery};
+ const input={bucket,context:fc,clock:()=>now,observe:async request=>{observations++;assert.equal(request.head,head);assert.deepEqual(request.context,fc);return evidence;}};
+ const verdict=await reviewHostedGreenfieldRecovery(input);
+ assert.equal(verdict.status,'REVIEW_HOSTED_FULL_GREENFIELD_RECOVERY_ONLY',verdict.reason);
+ assert.equal(verdict.head,head);assert.equal(reads,4);assert.equal(observations,1);
+ for(const k of ['releaseAuthorized','rollbackAuthorized','reopenAuthorized','downstreamPass','clearRecoveryHold','deployable','providerEvidenceVerified','hostedDurabilityVerified'])assert.equal(verdict[k],false);
+ for(const patch of [{entries},{readback:{...evidence.readback,latestReceiptHash:h('a')}},{readback:{...evidence.readback,currentMain:s('b')}},{recovery:{...exact.recovery,run:{...exact.recovery.run,attempt:2}}}]){
+  assert.equal((await reviewHostedGreenfieldRecovery({...input,observe:async()=>({...evidence,...patch})})).status,'HOLD');
+ }
+ assert.equal((await reviewHostedGreenfieldRecovery({...input,observe:async()=>{throw Error('transport failed');}})).status,'HOLD');
+ stored=entries.slice(0,4);const count=observations;
+ assert.equal((await reviewHostedGreenfieldRecovery(input)).reason,'ATTEMPT_OUTCOME_REQUIRES_INDEPENDENT_RECONCILIATION');
+ assert.equal(observations,count);
+ stored=entries.slice();
+ const later=sealGreenfieldJournalReceipt(fc,entries,'REOPEN_AUTHORIZED',entries.at(-1).at,{candidateDeployment:entries[4].candidateDeployment,reopenAuthorizationHash:h('f'),frozenReadbackHash:entries[4].frozenReadbackHash,acknowledgedForwardOnly:true});
+ assert.equal((await reviewHostedGreenfieldRecovery({...input,observe:async()=>{stored.push(later);return evidence;}})).reason,'RECOVERY_JOURNAL_CHANGED_DURING_OBSERVATION');
+ assert.equal((await reviewHostedGreenfieldRecovery(input)).reason,'RECOVERY_JOURNAL_NOT_FROZEN');
+ stored=entries.slice();
+ assert.equal((await reviewHostedGreenfieldRecovery({...input,clock:()=> '2026-11-29T03:31:00.000Z'})).status,'HOLD');
 });
 test('full greenfield promotion cannot authorize reopen or legacy recovery',()=>{
  const r=reviewFullGreenfieldFrozenTransition(gfPostJoint,now);assert.equal(r.status,'REVIEW_FULL_GREENFIELD_REOPEN_ONLY');assert.equal(r.reopenAuthorized,false);assert.equal(r.rollbackAuthorized,false);
