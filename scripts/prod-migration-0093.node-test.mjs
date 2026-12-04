@@ -43,3 +43,17 @@ test('migration authority consumes exactly one terminal successful migrate job',
   assert.equal(verifyMigrationRunJobs({jobs:[{id:93,name:'migrate',status:'completed',conclusion:'success'}]}).job_id,93);
   assert.throws(()=>verifyMigrationRunJobs({jobs:[{name:'migrate',status:'completed',conclusion:'failure'}]}),/not terminal success/);
 });
+
+test('standalone 0093 writer is retired without altering canonical 0094 closure',()=>{
+  assert.match(workflow,/PINO_RETIRED_SUPERSEDED_OPERATOR/);
+  assert.match(workflow,/^    if: \$\{\{ false \}\} # retired standalone migration;/m);
+  assert.equal((workflow.match(/^    if:/gm)??[]).length,1);
+  const successor=fs.readFileSync(new URL('../.github/workflows/core-production-migration-0094.yml',import.meta.url),'utf8');
+  assert.doesNotMatch(successor,/^    if: \$\{\{ false \}\}/m);
+  const canonical=fs.readFileSync(new URL('./production-authority/migration-authority.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(canonical,/'core-production-migration-0093\.yml'\s*:/);
+  const closure=canonical.split('\n').find(line=>line.includes("'core-production-migration-0094.yml':"));
+  assert.ok(closure?.includes('migrations/0093_term_week_workforce_containment_guard.sql'));
+  assert.ok(closure?.includes('scripts/prod-migration-0093.mjs'));
+  assert.ok(!closure?.includes('.github/workflows/core-production-migration-0093.yml'));
+});

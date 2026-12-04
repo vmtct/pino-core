@@ -1,4 +1,5 @@
 name: Core Production Migration 0093
+# PINO_RETIRED_SUPERSEDED_OPERATOR: standalone 0093 superseded by the canonical 0094 closure; historical evidence remains readable.
 run-name: "${{ github.event.issue.title == '[GPT] Core production migration 0093' && github.event.issue.user.login == 'vmtct' && format('Core production migration 0093 #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production migration 0093 #{0} @ {1}', github.event.issue.number, github.sha) }}"
 
 on:
@@ -16,7 +17,7 @@ jobs:
     concurrency:
       group: pino-core-production
       cancel-in-progress: false
-    if: github.event.issue.title == '[GPT] Core production migration 0093' && github.event.issue.user.login == 'vmtct'
+    if: ${{ false }} # retired standalone migration; canonical 0094 closure preserves 0093 evidence
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
