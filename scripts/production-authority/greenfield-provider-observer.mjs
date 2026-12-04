@@ -1,3 +1,5 @@
+export const GREENFIELD_CANDIDATE_BLANK_TABLES=Object.freeze('access_users access_roles access_role_assignments access_staff_password_credentials persons centers workforce_staff_members workforce_staff_registration_requests parent_users student_profiles subscriptions running_classes access_bootstrap_state access_person_view_sessions delivery_opening_evidence_events delivery_checklist_item_revisions delivery_running_class_checklist_revisions delivery_class_checklist_snapshots pinoria_guest_house_visits pinoria_guest_house_visit_receipts'.split(' '));
+export const GREENFIELD_CANDIDATE_READ_SQL='SELECT name FROM d1_migrations ORDER BY id; PRAGMA quick_check; PRAGMA foreign_key_check; '+GREENFIELD_CANDIDATE_BLANK_TABLES.map(n=>'SELECT COUNT(*) AS n FROM '+n).join('; ')+"; SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='delivery_opening_evidence_events_pre_checklist'";
 // PAP-1017 Option A: read-only provider observation, never release authority.
 // request is an already-authorized Cloudflare transport. No credential handling.
 export async function collectGreenfieldProviderObservation({request,accountId,expectedSourceSha}){
@@ -7,8 +9,8 @@ export async function collectGreenfieldProviderObservation({request,accountId,ex
  const baseline={DB:liveDb,MEDIA:'pino-media',STAFF_DOCUMENTS:'pino-staff-documents-prod'};
  const privateNames=['pino-member-media-cutover-pap1017','pino-staff-documents-cutover-pap1017','pino-media-cutover-pap1017'];
  const retained='app-piner mytime pino-asset-publisher-assets pino-asset-publisher-state pino-media pino-media-cutover-pap1017 pino-media-staging pino-member-media-cutover-pap1017 pino-member-media-prod pino-member-media-staging pino-staff-documents-cutover-pap1017 pino-staff-documents-prod pino-staff-documents-staging pino-tos toppi toppi-staging'.split(' ');
- const names='access_users access_roles access_role_assignments access_staff_password_credentials persons centers workforce_staff_members workforce_staff_registration_requests parent_users student_profiles subscriptions running_classes access_bootstrap_state access_person_view_sessions delivery_opening_evidence_events delivery_checklist_item_revisions delivery_running_class_checklist_revisions delivery_class_checklist_snapshots pinoria_guest_house_visits pinoria_guest_house_visit_receipts'.split(' ');
- const sql='SELECT name FROM d1_migrations ORDER BY id; PRAGMA quick_check; PRAGMA foreign_key_check; '+names.map(n=>'SELECT COUNT(*) AS n FROM '+n).join('; ')+"; SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='delivery_opening_evidence_events_pre_checklist'";
+ const names=GREENFIELD_CANDIDATE_BLANK_TABLES;
+ const sql=GREENFIELD_CANDIDATE_READ_SQL;
  const reasons=[],check=(ok,why)=>{if(!ok)reasons.push(why);},require=(ok,why)=>{if(!ok)throw new Error(why);};
  const startedAt=new Date().toISOString(),prefix='/accounts/'+accountId;
  const get=async(path,query)=>{const r=await request({method:'GET',path:prefix+path,...(query?{query}:{})});require(r?.success===true,'PROVIDER_READ_FAILED');return r;};

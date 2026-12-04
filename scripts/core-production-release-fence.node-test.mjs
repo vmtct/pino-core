@@ -112,6 +112,7 @@ import './production-authority/full-greenfield-storage-review.node-test.mjs';
 import './production-authority/full-greenfield-artifacts-review.node-test.mjs';
 import './production-authority/greenfield-source-preflight.node-test.mjs';
 import './production-authority/greenfield-provider-observer.node-test.mjs';
+import './production-authority/greenfield-hosted-clean-target.node-test.mjs';
 import './production-authority/greenfield-operator-preflight.node-test.mjs';
 import './production-authority/greenfield-bundle-preflight.node-test.mjs';
 import './production-authority/greenfield-release-request.node-test.mjs';
