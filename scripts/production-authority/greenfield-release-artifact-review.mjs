@@ -19,7 +19,8 @@ const member='greenfield-artifact-review.json';
 const max=128*1024;
 const failure=e=>({kind:'PINO_GREENFIELD_RELEASE_ARTIFACT_REVIEW_V1',status:'HOLD',reason:/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'ARTIFACT_REVIEW_FAILED',...authority});
 
-function readReviewZip(archive){
+export function readGreenfieldSingleReviewZip(archive,receiptMember=member){
+ check([member,'greenfield-hosted-journal-perimeter.json'].includes(receiptMember),'REVIEW_MEMBER_INVALID');
  let dir;
  try{
   check(Buffer.isBuffer(archive)&&archive.length>=22&&archive.length<=max&&archive.readUInt32LE(0)===0x04034b50,'REVIEW_ZIP_INVALID');
@@ -33,8 +34,8 @@ function readReviewZip(archive){
    :execFileSync('/usr/bin/unzip',args,{cwd:dir,env,stdio:['ignore','pipe','pipe'],maxBuffer,timeout:15000});
   const list=run(win?['-tf',zip]:['-Z1',zip],4096).toString('utf8').split(/\r?\n/);
   if(list.at(-1)==='')list.pop();
-  check(equal(list,[member]),'REVIEW_MEMBER_SET_INVALID');
-  const bytes=run(win?['-xOf',zip,'--',member]:['-p',zip,member],max);
+  check(equal(list,[receiptMember]),'REVIEW_MEMBER_SET_INVALID');
+  const bytes=run(win?['-xOf',zip,'--',receiptMember]:['-p',zip,receiptMember],max);
   check(bytes.length>0&&bytes.length<=max&&readFileSync(zip).equals(archive),'REVIEW_MEMBER_INVALID');
   return bytes;
  }finally{if(dir)rmSync(dir,{recursive:true,force:true});}
@@ -63,7 +64,7 @@ export function reviewGreenfieldConsumerArtifact({sourceSha,runId,artifactId,sou
   check([created,expires,start,end].every(Number.isFinite)&&start<=created&&created<=end&&end<=now&&now<expires,'REVIEW_ARTIFACT_TIME_INVALID');
   check(a.id===artifactId&&a.name==='greenfield-artifact-review-'+runId+'-'+r.run_attempt&&a.expired===false&&a.size_in_bytes===archive.length&&a.digest==='sha256:'+hash(archive)&&a.workflow_run?.id===runId&&a.workflow_run?.repository_id===repoId&&a.workflow_run?.head_repository_id===repoId&&a.workflow_run?.head_sha===sourceSha&&a.workflow_run?.head_branch==='main','REVIEW_ARTIFACT_INVALID');
   check(['id','name','size_in_bytes','digest','expired','created_at','expires_at'].every(k=>list.artifacts[0][k]===a[k])&&equal(list.artifacts[0].workflow_run,a.workflow_run),'REVIEW_ARTIFACT_METADATA_DRIFT');
-  const receipt=JSON.parse(readReviewZip(archive).toString('utf8'));
+  const receipt=JSON.parse(readGreenfieldSingleReviewZip(archive).toString('utf8'));
   const {evidenceHash,...payload}=receipt;
   const expected={...sourceReview,producer:{kind:'HOSTED_ARTIFACT_REVIEW_OBSERVATION',runId:String(runId),attempt:String(r.run_attempt),workflowRef:repo+'/'+workflow+'@refs/heads/main'}};
   check(evidenceHash===hash(JSON.stringify(payload))&&equal(payload,expected),'CONSUMER_RECEIPT_DRIFT');

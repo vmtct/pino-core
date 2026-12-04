@@ -1,0 +1,68 @@
+name: Core Greenfield Journal Perimeter
+# PAP-1017: separately admitted GET-only metadata producer; never release authority.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current Core main SHA
+        required: true
+        type: string
+      confirm:
+        description: Read-only journal bucket perimeter review
+        required: true
+        type: choice
+        options:
+          - REVIEW_JOURNAL_BUCKET_PERIMETER_ONLY
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pino-core-greenfield-journal-perimeter
+  cancel-in-progress: false
+jobs:
+  perimeter:
+    if: github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' && github.actor == 'vmtct' && github.actor_id == '56582243' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_sha == github.sha && inputs.confirm == 'REVIEW_JOURNAL_BUCKET_PERIMETER_ONLY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production-train-pap1017
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Verify exact source before credential use
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(gh api repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Collect projected journal perimeter metadata
+        env:
+          CF_PROD_TRAIN_TOKEN: ${{ secrets.CF_PROD_TRAIN_TOKEN }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+          PERIMETER_CONFIRM: ${{ inputs.confirm }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/production-authority/greenfield-hosted-journal-perimeter.mjs > "$RUNNER_TEMP/greenfield-hosted-journal-perimeter.json"
+      - name: Verify exact source after observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-hosted-journal-perimeter-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/greenfield-hosted-journal-perimeter.json
+          if-no-files-found: error
+          retention-days: 1
