@@ -19,13 +19,13 @@ export function buildGreenfieldSourceManifest({context,artifacts}={}){
  check([s.sourceEvidenceHash,s.bundleEvidenceHash,s.schemaDigest,s.configDigest,s.bundleDigest,a.reviewReceiptHash].every(x=>typeof x==='string'&&digest.test(x))&&[s.archiveDigest,a.reviewArchiveDigest].every(x=>typeof x==='string'&&archive.test(x)),'ARTIFACT_DIGEST_INVALID');
  return {kind:'PINO_GREENFIELD_SOURCE_MANIFEST_V1',status:'SOURCE_MANIFEST_REVIEW_ONLY',source:{core:f.CORE_SHA,team:f.TEAM_SHA,evaluator:f.EVALUATOR_SHA},predecessor:{version:f.PREDECESSOR_VERSION,deployment:f.PREDECESSOR_DEPLOYMENT},target:{oldDb:f.OLD_DB,candidateDb:f.CANDIDATE_DB,media:f.MEDIA,memberMedia:f.MEMBER_MEDIA,staffDocuments:f.STAFF_DOCUMENTS,retainAllR2:true,legacyIdentityTransfer:false},artifacts:{producer:{runId:s.runId,attempt:s.attempt,artifactId:s.artifactId,archiveDigest:s.archiveDigest,sourceEvidenceHash:s.sourceEvidenceHash,bundleEvidenceHash:s.bundleEvidenceHash,schemaDigest:s.schemaDigest,migrationCount:s.migrationCount,configDigest:s.configDigest,bundleDigest:s.bundleDigest},consumer:{runId:a.reviewRunId,attempt:a.reviewAttempt,artifactId:a.reviewArtifactId,archiveDigest:a.reviewArchiveDigest,receiptHash:a.reviewReceiptHash}},missingProofs:[...missingProofs],...noAuthority};
 }
-export function reviewGreenfieldSourceManifest({context,artifacts,manifestBytes}={}){
+export function reviewGreenfieldSourceManifest({context,artifacts,manifestBytes,sourceManifestSha256}={}){
  try{
   check(Buffer.isBuffer(manifestBytes)&&manifestBytes.length>0&&manifestBytes.length<=32768,'MANIFEST_BYTES_INVALID');
   const expected=buildGreenfieldSourceManifest({context,artifacts}),canonical=Buffer.from(JSON.stringify(expected),'utf8');
   check(manifestBytes.equals(canonical)&&equal(JSON.parse(manifestBytes.toString('utf8')),expected),'MANIFEST_CONTENT_DRIFT');
   const manifestSha256=hash(manifestBytes);
-  check(digest.test(context.fields.RELEASE_MANIFEST_SHA256??'')&&manifestSha256===context.fields.RELEASE_MANIFEST_SHA256,'MANIFEST_DIGEST_DRIFT');
+  check(typeof sourceManifestSha256==='string'&&digest.test(sourceManifestSha256)&&manifestSha256===sourceManifestSha256,'SOURCE_MANIFEST_DIGEST_DRIFT');
   return {status:'REVIEW_SOURCE_MANIFEST_ONLY',manifestSha256,missingProofs:[...missingProofs],...noAuthority};
  }catch(e){return {status:'HOLD',reason:/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'MANIFEST_REVIEW_FAILED',...noAuthority};}
 }

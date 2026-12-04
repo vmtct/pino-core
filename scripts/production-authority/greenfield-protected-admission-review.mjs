@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
 import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
+import {reviewGreenfieldReleaseManifest} from './greenfield-final-release-manifest.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -35,9 +36,11 @@ export function collectProtectedAdmissionReview({event,env,api,git,fetchArchive,
   const initial=reviewContext({event,env,api,git});
   const artifacts=reviewGreenfieldReleaseArtifacts({context:initial,api,git,fetchArchive,now});
   check(artifacts.status==='REVIEW_CONSUMER_ARTIFACT_ONLY','HOSTED_ARTIFACT_ADMISSION_HOLD');
+  const manifest=reviewGreenfieldReleaseManifest({context:initial,artifacts});
+  check(manifest.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY','FULL_RELEASE_MANIFEST_HOLD');
   const final=reviewContext({event,env,api,git});
   check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
-  const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,missingProofs:['exact-release-manifest','trusted-current-provider-inventory-and-candidate-binding','candidate-specific-founder-bootstrap-and-staff-registration','negative-acl-and-provider-contracts','access-evaluator-exact-team-authority','q1-writer-closure-and-recovery','protected-mutation-operator'],...noAuthority};
+  const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,manifest,missingProofs:[...manifest.manifest.requiredProofs],...noAuthority};
   return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
  }catch(e){return hold(safe(e));}
 }
