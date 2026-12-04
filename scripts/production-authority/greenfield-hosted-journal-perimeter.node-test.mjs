@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {collectHostedJournalPerimeter as collect,requireHostedJournalPerimeterContext,makeJournalPerimeterGetTransport} from './greenfield-hosted-journal-perimeter.mjs';
+import {collectHostedJournalPerimeter as collect,requireHostedJournalPerimeterContext,makeJournalPerimeterGetTransport,probeHostedJournalRest} from './greenfield-hosted-journal-perimeter.mjs';
 const base='/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/r2/buckets/pino-q1-journal-pap1017';
 const token='fixture-secret-not-a-real-token';
 const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'vmtct/pino-core',GITHUB_REPOSITORY_ID:'1332939115',GITHUB_ACTOR:'vmtct',GITHUB_ACTOR_ID:'56582243',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'vmtct/pino-core/.github/workflows/core-greenfield-journal-perimeter.yml@refs/heads/main',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:'a'.repeat(40),GITHUB_WORKFLOW_SHA:'a'.repeat(40),EXPECTED_SHA:'a'.repeat(40),PERIMETER_CONFIRM:'REVIEW_JOURNAL_BUCKET_PERIMETER_ONLY',GITHUB_RUN_ID:'1234',CF_PROD_TRAIN_TOKEN:token};
@@ -60,4 +60,41 @@ test('separate main-only workflow uses existing protected environment, exact sou
  assert.equal((w.match(/secrets\.CF_PROD_TRAIN_TOKEN/g)??[]).length,1);
  assert.equal((w.match(/gh api repos\/vmtct\/pino-core\/git\/ref\/heads\/main/g)??[]).length,2);
  assert.match(w,/node scripts\/production-authority\/greenfield-hosted-journal-perimeter\.mjs/);
+});
+
+
+test('protected REST probe uses same runner credential and two empty scoped lists without object access',async()=>{
+ const f=fixture(),perimeter=await collect({env,fetchImpl:f.fetchImpl,clock:now});
+ const calls=[];
+ const fetchImpl=async(url,init)=>{
+  calls.push({url,init});
+  if(new URL(url).pathname.endsWith('/objects'))return Response.json({success:true,errors:[],result:[]});
+  return f.fetchImpl(url,init);
+ };
+ const r=await probeHostedJournalRest({env,fetchImpl,clock:now,expectedPolicyDigest:perimeter.observation.policyDigest});
+ assert.equal(r.status,'REVIEW_PROTECTED_REST_EMPTY_WINDOW_ONLY',JSON.stringify(r));assert.equal(r.syntheticExpiredContext,true);
+ assert.equal(r.listReads,2);assert.equal(r.objectReads,0);assert.equal(calls.length,22);
+ const lists=calls.filter(x=>new URL(x.url).pathname.endsWith('/objects'));
+ assert.equal(lists[0].url,lists[1].url);assert.match(new URL(lists[0].url).searchParams.get('prefix'),/^pap1017-q1-journal\/v1\/[a-f0-9-]{36}\/$/);
+ for(const {init} of calls){assert.equal(init.method,'GET');assert.equal(init.redirect,'error');assert.equal(init.headers.Authorization,'Bearer '+token);assert.equal(init.body,undefined);}
+ for(const k of [...flags,'producerAuthenticated','bindingIdentityVerified'])assert.equal(r[k],false);
+ assert.ok(!JSON.stringify(r).includes(token));
+});
+test('protected probe denies collision before any raw object GET and refuses bad policy/context',async()=>{
+ const f=fixture(),perimeter=await collect({env,fetchImpl:f.fetchImpl,clock:now});
+ const calls=[];
+ const fetchImpl=async(url,init)=>{
+  const u=new URL(url);calls.push(url);
+  if(u.pathname.endsWith('/objects'))return Response.json({success:true,errors:[],result:[{key:u.searchParams.get('prefix')+'01.json',etag:'a'.repeat(32),size:10}],result_info:{is_truncated:false}});
+  return f.fetchImpl(url,init);
+ };
+ const r=await probeHostedJournalRest({env,fetchImpl,clock:now,expectedPolicyDigest:perimeter.observation.policyDigest});
+ assert.equal(r.status,'HOLD');assert.ok(!calls.some(x=>new URL(x).pathname.includes('/objects/')));
+ for(const k of [...flags,'producerAuthenticated','bindingIdentityVerified'])assert.equal(r[k],false);
+ const count=calls.length;const e={...env,GITHUB_ACTOR_ID:'1'};Object.defineProperty(e,'CF_PROD_TRAIN_TOKEN',{get(){throw Error('secret must not be read');}});
+ assert.equal((await probeHostedJournalRest({env:e,fetchImpl,clock:now,expectedPolicyDigest:perimeter.observation.policyDigest})).reason,'PROTECTED_JOURNAL_PERIMETER_CONTEXT_REQUIRED');
+ assert.equal((await probeHostedJournalRest({env,fetchImpl,clock:now,expectedPolicyDigest:'not-a-digest'})).reason,'REST_PROBE_POLICY_REQUIRED');
+ assert.equal(calls.length,count);
+ const empty=async(url,init)=>new URL(url).pathname.endsWith('/objects')?Response.json({success:true,errors:[],result:[]}):f.fetchImpl(url,init);
+ assert.equal((await probeHostedJournalRest({env,fetchImpl:empty,clock:now,expectedPolicyDigest:'f'.repeat(64)})).reason,'REST_PROBE_POLICY_DRIFT');
 });
