@@ -133,6 +133,7 @@ import './production-authority/greenfield-hosted-journal-store.node-test.mjs';
 import './production-authority/greenfield-journal-bucket-observer.node-test.mjs';
 import './production-authority/greenfield-hosted-journal-perimeter.node-test.mjs';
 import './production-authority/greenfield-journal-perimeter-artifact-review.node-test.mjs';
+import './production-authority/greenfield-hosted-journal-perimeter-review.node-test.mjs';
 
 import './production-authority/legacy-core-recovery-binding-review.node-test.mjs';
 import './production-authority/legacy-core-inline-recovery.node-test.mjs';
