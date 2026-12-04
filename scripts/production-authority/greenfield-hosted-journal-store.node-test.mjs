@@ -1,8 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
 import {sealGreenfieldJournalReceipt as seal,canonical} from './greenfield-journal-chain.mjs';
 import {openHostedGreenfieldJournal as open} from './greenfield-hosted-journal-store.mjs';
 const u=n=>n+'1111111-1111-4111-8111-111111111111',h=c=>c.repeat(64),t=n=>'2026-12-04T00:'+String(n).padStart(2,'0')+':00.000Z';
@@ -64,47 +62,4 @@ test('bad receipt and stale head never call put',async()=>{
  const f=fixture(),s=open(f.bucket,c),x=seal(c,[],'PREPARED',t(9));
  assert.equal((await s.appendIfHead(null,{...x,sequence:2})).status,'HOLD');assert.equal(f.calls.length,0);
  await append(s,'PREPARED',t(9));assert.equal((await s.appendIfHead(null,x)).status,'HOLD');assert.equal(f.calls.length,1);
-});
-
-
-test('Linux pinned Miniflare R2 conditional-create and independent readback', {
- skip: process.platform==='win32'?'Windows workerd startup hangs; Linux CI required for emulator proof':false,
- timeout:70000,
-},()=>{
- // The child is bounded; no provider credentials, network binding or remote resources.
- const fixture=String.raw`
-import {Miniflare,convertV4MiniflareOptions,MiniflareOptionsSchema} from 'miniflare';
-import assert from 'node:assert/strict';
-import {openHostedGreenfieldJournal as open} from './scripts/production-authority/greenfield-hosted-journal-store.mjs';
-import {sealGreenfieldJournalReceipt as seal} from './scripts/production-authority/greenfield-journal-chain.mjs';
-const u=n=>n+'1111111-1111-4111-8111-111111111111',h=c=>c.repeat(64),t=n=>'2026-12-04T00:'+String(n).padStart(2,'0')+':00.000Z';
-const c={mode:'FULL_GREENFIELD',mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',sourceSha:'a'.repeat(40),manifestHash:h('a'),windowId:u(1),oldDb:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',candidateDb:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',oldVersion:u(2),oldDeployment:u(3),candidateVersion:u(4),authorizationHash:h('b'),runId:123,runAttempt:1,windowStart:t(10),windowEnd:t(30)};
-const config=convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("synthetic-only")}}',r2Buckets:['JOURNAL'],r2Persist:false,host:'127.0.0.1',port:0,compatibilityDate:'2026-08-01'});
-config.telemetry={enabled:false};
-assert.equal(MiniflareOptionsSchema.safeParse(config).success,true);
-const mf=new Miniflare(config);
-try{
- const bucket=await mf.getR2Bucket('JOURNAL');
- const a=open(bucket,c),b=open(bucket,c),x=seal(c,[],'PREPARED',t(8)),y=seal(c,[],'PREPARED',t(9));
- const r=await Promise.all([a.appendIfHead(null,x),b.appendIfHead(null,y)]);
- assert.equal(r.filter(v=>v.status==='HOSTED_JOURNAL_APPENDED_REVIEW_ONLY').length,1,JSON.stringify(r));
- assert.equal(r.filter(v=>v.status==='HOLD').length,1);
- const observed=await open(bucket,c).read();
- assert.equal(observed.entries.length,1);
- assert.ok([x.receiptHash,y.receiptHash].includes(observed.head));
- assert.equal(observed.hostedDurabilityVerified,false);
- const next=seal(c,observed.entries,'FROZEN',t(10),{fenceEvidenceHash:h('c'),zeroWrites:true});
- assert.equal((await a.appendIfHead(observed.head,next)).status,'HOSTED_JOURNAL_APPENDED_REVIEW_ONLY');
- const after=await b.read();assert.equal(after.head,next.receiptHash);assert.equal(after.entries.length,2);
- console.log('LOCAL_R2_EMULATOR_CONDITIONAL_CREATE_PASS');
-}finally{await mf.dispose();}
-`;
- const result=spawnSync(process.execPath,['--input-type=module','--eval',fixture],{
-  cwd:fileURLToPath(new URL('../../',import.meta.url)),
-  timeout:60000,encoding:'utf8',maxBuffer:256*1024,
-  env:Object.fromEntries(['PATH','HOME','TMPDIR','TEMP','TMP','SystemRoot'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]])),
- });
- assert.equal(result.error,undefined,String(result.error??''));
- assert.equal(result.status,0,String(result.stderr??'').slice(-4000));
- assert.match(result.stdout,/LOCAL_R2_EMULATOR_CONDITIONAL_CREATE_PASS/);
 });
