@@ -1,6 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewHostedGreenfieldRecovery,reviewHostedGreenfieldFrozenTransition} from './greenfield-hosted-recovery-readback.mjs';
+import {reviewHostedGreenfieldRecovery,reviewHostedGreenfieldFrozenTransition,reviewRestGreenfieldRecovery,reviewRestGreenfieldFrozenTransition} from './greenfield-hosted-recovery-readback.mjs';
+
+const restFlags=['releaseAuthorized','rollbackAuthorized','reopenAuthorized','deployable','downstreamPass','clearRecoveryHold','providerEvidenceVerified','hostedDurabilityVerified','providerMutationAuthorized','runtimeAdmitted','writerClosureVerified','producerAuthenticated','bindingIdentityVerified'];
+function restHarness(context,getEntries,clock){
+ const prefix='pap1017-q1-journal/v1/'+context.windowId+'/',token='synthetic-review-token',calls=[];
+ let lockId='test-lock';
+ const rows=()=>getEntries().map((entry,i)=>{const raw=canonical(entry);return {key:prefix+String(i+1).padStart(2,'0')+'.json',etag:entry.receiptHash,size:Buffer.byteLength(raw),raw};});
+ const fetchImpl=async (url,options)=>{
+  const u=new URL(url),base='/client/v4/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/r2/buckets/pino-q1-journal-pap1017';
+  assert.equal(u.origin,'https://api.cloudflare.com');assert.ok(u.pathname.startsWith(base));assert.equal(options.method,'GET');assert.equal(options.redirect,'error');assert.equal(options.headers.Authorization,'Bearer '+token);
+  const path=u.pathname.slice(base.length);calls.push(path);
+  let result,result_info;
+  switch(path){
+   case '':result={name:'pino-q1-journal-pap1017',creation_date:'2026-12-04T09:21:42.305Z',jurisdiction:'default',storage_class:'Standard'};break;
+   case '/domains/managed':result={enabled:false,bucketId:'6bc282b12f3145238ce619d9bc35656d'};break;
+   case '/domains/custom':result={domains:[]};break;
+   case '/lifecycle':result={rules:[]};break;
+   case '/lock':result={rules:[{id:lockId,enabled:true,prefix:'pap1017-q1-journal/v1/',condition:{type:'Indefinite'}}]};break;
+   case '/objects':assert.deepEqual([...u.searchParams],[['prefix',prefix],['per_page','10']]);result=rows().map(({raw,...row})=>row);result_info={is_truncated:false};break;
+   default:{
+    assert.ok(path.startsWith('/objects/'+prefix));const row=rows().find(x=>x.key===path.slice('/objects/'.length));
+    if(!row)return new Response(null,{status:404});
+    return new Response(row.raw,{headers:{etag:'"'+row.etag+'"','content-length':String(row.size)}});
+   }
+  }
+  return Response.json({success:true,errors:[],result,...(result_info?{result_info}:{})});
+ };
+ return {input:{context,token,fetchImpl,clock},calls,changePolicy:()=>{lockId='different-valid-lock';}};
+}
+function assertRestHold(result){assert.equal(result.status,'HOLD',JSON.stringify(result));for(const k of restFlags)assert.equal(result[k],false);assert.ok(!JSON.stringify(result).includes('synthetic-review-token'));}
 import {sealGreenfieldJournalReceipt,canonical} from './greenfield-journal-chain.mjs';
 import {reviewQ1Journal,q1JournalReceiptDigest,reviewQ1FrozenTransition,q1FrozenEvidenceDigest,reviewQ1Watchdog,reviewQ1BlankSchema,reviewQ1Terminal,reviewFullGreenfieldTerminal,reviewFullGreenfieldFrozenTransition,reviewB1Aggregate,reviewQ1JournalRecovery,reviewFullGreenfieldJournalRecovery} from './fresh-d1-operator-journal.mjs';
 const h=c=>c.repeat(64),u=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(4)+'-'+String(n).repeat(12);
@@ -162,6 +191,17 @@ test('approved A journal recovery binds same attempt and sealed frozen profile w
  assert.equal((await reviewHostedGreenfieldRecovery(input)).reason,'RECOVERY_JOURNAL_NOT_FROZEN');
  stored=entries.slice();
  assert.equal((await reviewHostedGreenfieldRecovery({...input,clock:()=> '2026-11-29T03:31:00.000Z'})).status,'HOLD');
+
+ // The REST capability is used directly; observer cannot inject another reader.
+ const rest=restHarness(fc,()=>stored,()=>now);
+ const ri={...rest.input,observe:async request=>{assert.equal(request.head,head);return evidence;}};
+ const rr=await reviewRestGreenfieldRecovery(ri);
+ assert.equal(rr.status,'REVIEW_REST_FULL_GREENFIELD_RECOVERY_ONLY',rr.reason);
+ assert.equal(rr.head,head);assert.equal(rest.calls.filter(x=>x==='/objects').length,4);
+ for(const k of restFlags)assert.equal(rr[k],false);
+ assertRestHold(await reviewRestGreenfieldRecovery({...ri,observe:async()=>({...evidence,entries})}));
+ assertRestHold(await reviewRestGreenfieldRecovery({...ri,observe:async()=>{rest.changePolicy();return evidence;}}));
+ assertRestHold(await reviewRestGreenfieldRecovery({...ri,observe:async()=>{throw Error('failure');}}));
 });
 test('hosted frozen transitions require exact persisted phase and independent full Q1 evidence',async()=>{
  function persisted(input){
@@ -198,6 +238,28 @@ test('hosted frozen transitions require exact persisted phase and independent fu
   }
   assert.equal((await reviewHostedGreenfieldFrozenTransition({...x.input,clock:()=> '2026-11-29T03:31:00.000Z'})).status,'HOLD');
  }
+
+ for(const [transition,f,status] of cases){
+  let stored=f.entries.slice(),observations=0;
+  const r=restHarness(f.context,()=>stored,()=>now);
+  const input={...r.input,transition,observe:async request=>{observations++;assert.equal(request.head,f.entries.at(-1).receiptHash);return f.evidence;}};
+  const verdict=await reviewRestGreenfieldFrozenTransition(input);
+  assert.equal(verdict.status,status.replace('REVIEW_HOSTED_','REVIEW_REST_'),verdict.reason);
+  assert.equal(verdict.head,f.entries.at(-1).receiptHash);assert.equal(observations,1);
+  assert.equal(r.calls.filter(x=>x==='/objects').length,4);for(const k of restFlags)assert.equal(verdict[k],false);
+  assertRestHold(await reviewRestGreenfieldFrozenTransition({...input,observe:async()=>({...f.evidence,context:f.context})}));
+  assertRestHold(await reviewRestGreenfieldFrozenTransition({...input,token:'bad token'}));
+  assertRestHold(await reviewRestGreenfieldFrozenTransition({...input,transition:'__proto__'}));
+  assertRestHold(await reviewRestGreenfieldFrozenTransition({...input,observe:async()=>{r.changePolicy();return f.evidence;}}));
+  let tick=0;
+  assertRestHold(await reviewRestGreenfieldFrozenTransition({...input,clock:()=>new Date(Date.parse(now)+(tick++>7?121000:0)).toISOString()}));
+  const wrong=cases.find(x=>x[0]!==transition)[0],n=observations;
+  assertRestHold(await reviewRestGreenfieldFrozenTransition({...input,transition:wrong}));assert.equal(observations,n);
+ }
+ const unresolved=restHarness(promoted.context,()=>promoted.entries.slice(0,4),()=>now);
+ let invoked=false;
+ const unresolvedResult=await reviewRestGreenfieldFrozenTransition({...unresolved.input,transition:'REOPEN_REVIEW',observe:async()=>{invoked=true;return promoted.evidence;}});
+ assertRestHold(unresolvedResult);assert.equal(unresolvedResult.reason,'ATTEMPT_OUTCOME_REQUIRES_INDEPENDENT_RECONCILIATION');assert.equal(invoked,false);
  const invalid=harness(armed,'__proto__');assert.equal((await reviewHostedGreenfieldFrozenTransition(invalid.input)).reason,'HOSTED_TRANSITION_INVALID');assert.deepEqual(invalid.counts(),{observations:0,lists:0});
  const attempt=harness(promoted,'REOPEN_REVIEW');attempt.setEntries(promoted.entries.slice(0,4));assert.equal((await reviewHostedGreenfieldFrozenTransition(attempt.input)).reason,'ATTEMPT_OUTCOME_REQUIRES_INDEPENDENT_RECONCILIATION');assert.equal(attempt.counts().observations,0);
  const drift=harness(promoted,'REOPEN_REVIEW');assert.equal((await reviewHostedGreenfieldFrozenTransition({...drift.input,observe:async()=>{drift.setEntries(authorized.entries);return promoted.evidence;}})).reason,'TRANSITION_JOURNAL_CHANGED_DURING_OBSERVATION');

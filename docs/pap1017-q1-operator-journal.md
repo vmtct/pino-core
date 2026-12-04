@@ -36,3 +36,5 @@ Hosted perimeter review execution: a separate manual exact-main first-attempt ac
 
 
 Provider REST journal reader (source only): fixed GET-only exact dedicated bucket/window list and object paths, bounded metadata and receipt bytes, raw/quoted ETag and byte parity, explicit complete inventory, reused canonical chain validation and fresh stable perimeter brackets. Caller must independently authenticate the original context and proof producer; this adapter has no CLI, new credential, write method, runtime admission or release authority. Synthetic regression only until a protected caller is delivered.
+
+REST recovery composition: the same canonical Q1 frozen-transition and recovery classifiers now consume the bounded provider REST reader directly. Independent evidence is bracketed by complete persisted reads; exact phase/head/entries and perimeter digest must stay unchanged, unknown attempts hold without replay, and total REST composition is bounded to 120 seconds. Original context and proof producer authentication still require the protected caller. No CLI, new credential scope, mutation or runtime/release authority.
