@@ -88,3 +88,17 @@ test('invalid context and credential are rejected before network; stale total re
  const f=fixture();assert.throws(()=>open({...input(f),context:{...context,windowId:'../x'}}));assert.throws(()=>open({...input(f),token:'bad token'}));assert.equal(f.calls.length,0);
  let n=0;assertHold(await open({...input(f),clock:()=>now+(n++>=4?121000:0)}).read());
 });
+
+
+test('observed provider empty envelope without result_info stays review only',async()=>{
+ const f=fixture(q=>{if(q.suffix==='/objects')delete q.data.result_info;});
+ const r=await open(input(f)).read();assert.equal(r.status,'REVIEW_REST_JOURNAL_READBACK_ONLY',JSON.stringify(r));assert.equal(r.head,null);assert.equal(r.entries.length,0);assert.equal(f.calls.filter(x=>x.suffix==='/objects').length,2);for(const k of flags)assert.equal(r[k],false);
+});
+for(const [name,info] of [['null',null],['empty object',{}],['truncated',{is_truncated:true}],['cursor',{is_truncated:false,cursor:'next'}],['delimited',{is_truncated:false,delimited:['other/']}],['array',[]]])
+test('empty inventory rejects explicit incomplete metadata: '+name,async()=>{
+ const f=fixture(q=>{if(q.suffix==='/objects')q.data.result_info=info;});assertHold(await open(input(f)).read());
+});
+test('missing pagination cannot hide late nonempty inventory',async()=>{
+ const f=fixture(q=>{if(q.suffix==='/objects'){delete q.data.result_info;if(q.lists===2)q.data.result=[meta(key(1),canonical(seal(context,[],'PREPARED',t(9))))];}});
+ assertHold(await open(input(f)).read());
+});

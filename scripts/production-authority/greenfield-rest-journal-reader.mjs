@@ -39,7 +39,14 @@ function makeReaderBinding(c,token,fetchImpl){
   async list(arg){
    need(arg&&Object.keys(arg).length===2&&arg.prefix===prefix&&arg.limit===limit,'JOURNAL_REST_LIST_SCOPE');
    const r=JSON.parse((await boundedText(await getPath(listPath,'application/json'),maxList)).text);
-   need(r?.success===true&&Array.isArray(r.errors)&&r.errors.length===0&&Array.isArray(r.result)&&r.result.length<=JOURNAL_PHASE_COUNT&&r.result_info?.is_truncated===false&&(r.result_info.cursor===undefined||r.result_info.cursor===null||r.result_info.cursor==='')&&(r.result_info.delimited===undefined||Array.isArray(r.result_info.delimited)&&r.result_info.delimited.length===0),'JOURNAL_REST_LIST_INCOMPLETE');
+   need(r?.success===true&&Array.isArray(r.errors)&&r.errors.length===0&&Array.isArray(r.result)&&r.result.length<=JOURNAL_PHASE_COUNT,'JOURNAL_REST_LIST_INCOMPLETE');
+   // The actual empty R2 list envelope omits optional result_info. Accept
+   // only an entirely absent property with zero objects; never infer complete
+   // pagination for nonempty lists or accept explicit malformed metadata.
+   const emptyEnvelope=r.result.length===0&&!Object.hasOwn(r,'result_info');
+   const info=r.result_info;
+   const complete=info?.is_truncated===false&&(info.cursor===undefined||info.cursor===null||info.cursor==='')&&(info.delimited===undefined||Array.isArray(info.delimited)&&info.delimited.length===0);
+   need(emptyEnvelope||complete,'JOURNAL_REST_LIST_INCOMPLETE');
    const objects=r.result.map(x=>{
     need(x&&keys.has(x.key)&&typeof x.etag==='string'&&etag.test(x.etag)&&sizeOk(x.size),'JOURNAL_REST_LIST_METADATA_INVALID');
     return {key:x.key,etag:x.etag,size:x.size};
