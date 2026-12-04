@@ -30,12 +30,28 @@ async function verifyRun(api,s,runId,sourceSha,now){
  const runs=list?.workflow_runs;
  need(Array.isArray(runs)&&runs.length===list.total_count&&runs.length>0&&runs.length<=100&&new Set(runs.map(x=>x.id)).size===runs.length&&runs.every(x=>id(x.id)&&x.head_sha===sourceSha&&x.head_branch==='main'&&x.workflow_id===w.id),'RUN_LIST_INCOMPLETE');
  // No fall-back to an older successful run if a newer exact-source run exists.
- const latest=[...runs].sort((a,b)=>b.id-a.id)[0];
- need(latest.id===n&&latest.run_attempt===1&&latest.status==='completed'&&latest.conclusion==='success','LATEST_RUN_DRIFT');
+ const selected=runs.find(x=>x.id===n);
+ need(selected?.run_attempt===1&&selected.status==='completed'&&selected.conclusion==='success'&&selected.event===s.event,'RUN_LIST_PIN_DRIFT');
+ const newer=runs.filter(x=>x.id>n).sort((a,b)=>a.id-b.id),diagnostics=[];
+ // Team Build Guardian is a non-promoting observation workflow. Its push
+ // proof remains pinned; a later same-SHA diagnostic is accepted only when
+ // independently identified and successful, never simply ignored.
+ for(const x of newer){
+  need(s===specs.teamBuild&&x.event==='workflow_dispatch'&&x.run_attempt===1&&x.status==='completed'&&x.conclusion==='success','LATEST_RUN_DRIFT');
+  const diag=await api(s.repo,'actions/runs/'+x.id);
+  need(diag?.id===x.id&&diag.workflow_id===w.id&&diag.path===path&&diag.head_sha===sourceSha&&diag.head_branch==='main'&&diag.event==='workflow_dispatch'&&diag.repository?.id===s.repoId&&diag.repository.full_name===s.repo&&diag.head_repository?.id===s.repoId&&diag.head_repository.full_name===s.repo&&((diag.actor?.login==='github-actions[bot]'&&diag.actor.id===41898282)||(diag.actor?.login==='vmtct'&&diag.actor.id===56582243))&&diag.run_attempt===1&&diag.status==='completed'&&diag.conclusion==='success','BUILD_DIAGNOSTIC_IDENTITY_DRIFT');
+  const ds=Date.parse(diag.created_at),de=Date.parse(diag.updated_at);
+  need(Number.isFinite(ds)&&Number.isFinite(de)&&start<=ds&&ds<=de&&de<=now,'BUILD_DIAGNOSTIC_TIME_DRIFT');
+  const dj=await api(s.repo,'actions/runs/'+x.id+'/attempts/1/jobs?per_page=100'),j=dj?.jobs?.[0];
+  need(dj?.total_count===1&&dj.jobs?.length===1&&j?.name==='status'&&j.run_id===x.id&&j.run_attempt===1&&j.head_sha===sourceSha&&j.status==='completed'&&j.conclusion==='success','BUILD_DIAGNOSTIC_JOB_DRIFT');
+  const steps=j.steps,required=['Checkout inspected source','Require exact current main source','Validate Cloudflare credentials','Verify canonical non-promoting production build boundary','Classify source delta','Collect Cloudflare build and serving truth','Upload diagnostics','Publish summary'];
+  need(Array.isArray(steps)&&new Set(steps.map(z=>z.name)).size===steps.length&&required.every(name=>steps.some(z=>z.name===name&&z.status==='completed'&&z.conclusion==='success'))&&steps.every(z=>z.status==='completed'&&(z.conclusion==='success'||(z.conclusion==='skipped'&&['Fail on Cloudflare build failure','Report runtime commit awaiting governed promotion'].includes(z.name)))),'BUILD_DIAGNOSTIC_STEP_DRIFT');
+  diagnostics.push(x.id);
+ }
  const j=await api(s.repo,'actions/runs/'+n+'/attempts/1/jobs?per_page=100'),jobs=j?.jobs,expected=Object.keys(s.jobs);
  need(Array.isArray(jobs)&&jobs.length===j.total_count&&jobs.length===expected.length&&new Set(jobs.map(x=>x.name)).size===jobs.length&&jobs.every(x=>Object.hasOwn(s.jobs,x.name)&&x.run_id===n&&x.run_attempt===1&&x.head_sha===sourceSha&&x.status==='completed'&&x.conclusion===s.jobs[x.name]),'REQUIRED_JOBS_DRIFT');
  if(s===specs.authority)need(jobs[0].steps?.some(x=>x.name==='Create non-serving secret version and promote with recovery ownership'&&x.status==='completed'&&x.conclusion==='success')&&jobs[0].steps.every(x=>x.status==='completed'&&x.conclusion==='success'),'AUTHORITY_STEP_DRIFT');
- return {id:n,sourceSha,start,end};
+ return {id:n,sourceSha,start,end,diagnostics};
 }
 async function mainAndPr(api,repo,repoId,sourceSha){
  const identity=await api(repo,'');
@@ -93,7 +109,7 @@ export async function collectGreenfieldDependencyReview({manifest,api,request,no
   need(equal(first,second)&&(await api(team,'git/ref/heads/main'))?.object?.sha===t.sha&&(await api(evaluator,'git/ref/heads/main'))?.object?.sha===e.sha,'LATE_DEPENDENCY_DRIFT');
   const end=now();
   need(Number.isFinite(end)&&start<=end&&end-start<=120000,'DEPENDENCY_OBSERVATION_WINDOW_EXPIRED');
-  const data={kind:'PINO_GREENFIELD_DEPENDENCY_REVIEW_V1',status:'REVIEW_DEPENDENCY_OBSERVATIONS_ONLY',manifestSha256:digest(JSON.stringify(manifest)),observedAt:new Date(end).toISOString(),team:{pr:tp.number,ciRun:ci.id,buildRun:build.id,stagingCdRun:cd.id,predecessor:second[0],staging:second[1]},evaluator:{pr:ep.number,ciRun:eci.id,authorityRun:auth.id,authorityReceipt:receipt,serving:second[2]},transportProvenanceAttested:false,actualHoIngressVerified:false,...noAuthority};
+  const data={kind:'PINO_GREENFIELD_DEPENDENCY_REVIEW_V1',status:'REVIEW_DEPENDENCY_OBSERVATIONS_ONLY',manifestSha256:digest(JSON.stringify(manifest)),observedAt:new Date(end).toISOString(),team:{pr:tp.number,ciRun:ci.id,buildRun:build.id,buildDiagnosticRuns:build.diagnostics,stagingCdRun:cd.id,predecessor:second[0],staging:second[1]},evaluator:{pr:ep.number,ciRun:eci.id,authorityRun:auth.id,authorityReceipt:receipt,serving:second[2]},transportProvenanceAttested:false,actualHoIngressVerified:false,...noAuthority};
   return {...data,evidenceHash:digest(JSON.stringify(data))};
  }catch(e){return {status:'HOLD',reason:/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'DEPENDENCY_REVIEW_FAILED',...noAuthority};}
 }

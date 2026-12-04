@@ -27,6 +27,15 @@ function fixture(){
  const f={manifest,accountId:account,now:()=>Date.parse(time(7)),data,provider,api:async(r,p)=>data[key(r,p)],request:async({method,path})=>{assert.equal(method,'GET');return provider[path];}};
  return f;
 }
+function addDiagnostic(f,conclusion='success'){
+ const key=T+'/actions/workflows/cloudflare-build-guardian.yml/runs?head_sha='+ts+'&branch=main&per_page=100',list=f.data[key],r={...f.data[T+'/actions/runs/102'],id:106,event:'workflow_dispatch',actor:{login:'github-actions[bot]',id:41898282},created_at:time(5),updated_at:time(6),conclusion};
+ list.workflow_runs.push({...r});list.total_count++;
+ f.data[T+'/actions/runs/106']=r;
+ f.data[T+'/actions/runs/106/attempts/1/jobs?per_page=100']={total_count:1,jobs:[{name:'status',run_id:106,run_attempt:1,head_sha:ts,status:'completed',conclusion,steps:['Checkout inspected source','Require exact current main source','Validate Cloudflare credentials','Verify canonical non-promoting production build boundary','Classify source delta','Collect Cloudflare build and serving truth','Upload diagnostics','Publish summary'].map(name=>({name,status:'completed',conclusion:'success'}))}]};
+}
+test('keeps pinned push build and independently verifies later successful diagnostics',async()=>{const f=fixture();addDiagnostic(f);const r=await review(f);assert.equal(r.status,'REVIEW_DEPENDENCY_OBSERVATIONS_ONLY',r.reason);assert.equal(r.team.buildRun,102);assert.deepEqual(r.team.buildDiagnosticRuns,[106]);});
+test('newer failing diagnostic does not get ignored',async()=>{const f=fixture();addDiagnostic(f,'failure');const r=await review(f);assert.equal(r.reason,'LATEST_RUN_DRIFT');});
+test('newer diagnostic with missing boundary verification does not get ignored',async()=>{const f=fixture();addDiagnostic(f);f.data[T+'/actions/runs/106/attempts/1/jobs?per_page=100'].jobs[0].steps.pop();const r=await review(f);assert.equal(r.reason,'BUILD_DIAGNOSTIC_STEP_DRIFT');});
 test('exact Team and Evaluator dependencies independently observed, never authority',async()=>{const f=fixture(),r=await review(f);assert.equal(r.status,'REVIEW_DEPENDENCY_OBSERVATIONS_ONLY',r.reason);assert.equal(r.manifestSha256,h(JSON.stringify(f.manifest)));assert.equal(r.evaluator.authorityReceipt.commentId,888);assert.equal(r.transportProvenanceAttested,false);for(const k of Object.keys(noAuthority))assert.equal(r[k],false);});
 for(const [name,mutate] of [
  ['main drift',f=>{f.data[T+'/git/ref/heads/main'].object.sha=es;}],
