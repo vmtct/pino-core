@@ -15,8 +15,11 @@ type Observation<S extends string> = NoAuthority & {
  readonly phase: JournalPhase | null;
  readonly attemptOutcomeUnknown: boolean;
 };
-export interface HostedJournal {
+export interface HostedJournalReader {
  read(): Promise<Hold | Observation<'HOSTED_JOURNAL_READBACK_REVIEW_ONLY'>>;
+}
+export function openHostedGreenfieldJournalReader(bucket: Pick<R2Bucket, 'get' | 'list'>, context: JournalContext): HostedJournalReader;
+export interface HostedJournal extends HostedJournalReader {
  appendIfHead(expectedHead: string | null, receipt: JournalReceipt): Promise<Hold | Observation<'HOSTED_JOURNAL_APPENDED_REVIEW_ONLY'>>;
 }
 export function openHostedGreenfieldJournal(bucket: Pick<R2Bucket, 'get' | 'list' | 'put'>, context: JournalContext): HostedJournal;

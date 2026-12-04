@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {sealGreenfieldJournalReceipt as seal,canonical} from './greenfield-journal-chain.mjs';
-import {openHostedGreenfieldJournal as open} from './greenfield-hosted-journal-store.mjs';
+import {openHostedGreenfieldJournal as open,openHostedGreenfieldJournalReader} from './greenfield-hosted-journal-store.mjs';
 const u=n=>n+'1111111-1111-4111-8111-111111111111',h=c=>c.repeat(64),t=n=>'2026-12-04T00:'+String(n).padStart(2,'0')+':00.000Z';
 const c={mode:'FULL_GREENFIELD',mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',sourceSha:'a'.repeat(40),manifestHash:h('a'),windowId:u(1),oldDb:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',candidateDb:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',oldVersion:u(2),oldDeployment:u(3),candidateVersion:u(4),authorizationHash:h('b'),runId:123,runAttempt:1,windowStart:t(10),windowEnd:t(30)};
 const prefix='pap1017-q1-journal/v1/'+c.windowId+'/',key=n=>prefix+String(n).padStart(2,'0')+'.json';
@@ -62,4 +62,23 @@ test('bad receipt and stale head never call put',async()=>{
  const f=fixture(),s=open(f.bucket,c),x=seal(c,[],'PREPARED',t(9));
  assert.equal((await s.appendIfHead(null,{...x,sequence:2})).status,'HOLD');assert.equal(f.calls.length,0);
  await append(s,'PREPARED',t(9));assert.equal((await s.appendIfHead(null,x)).status,'HOLD');assert.equal(f.calls.length,1);
+});
+
+test('read-only journal capability does not require or expose put',async()=>{
+ const f=fixture(),writer=open(f.bucket,c);
+ await append(writer,'PREPARED',t(9));
+ const reader=openHostedGreenfieldJournalReader({get:f.bucket.get,list:f.bucket.list},c);
+ assert.equal(typeof reader.appendIfHead,'undefined');
+ const r=await reader.read();
+ assert.equal(r.status,'HOSTED_JOURNAL_READBACK_REVIEW_ONLY');
+ assert.equal(r.entries.length,1);assert.equal(f.calls.length,1);
+ assert.equal(r.hostedDurabilityVerified,false);
+ assert.throws(()=>open({get:f.bucket.get,list:f.bucket.list},c));
+});
+test('journal context rejects coercible array identities and hashes',()=>{
+ const f=fixture();
+ for(const k of ['windowId','oldVersion','candidateVersion','sourceSha','manifestHash','authorizationHash']){
+  assert.throws(()=>openHostedGreenfieldJournalReader(f.bucket,{...c,[k]:[c[k]]}));
+ }
+ assert.throws(()=>openHostedGreenfieldJournalReader(f.bucket,Object.assign(Object.create({}),c)));
 });

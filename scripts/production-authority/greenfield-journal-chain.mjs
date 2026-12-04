@@ -16,12 +16,14 @@ const need=(x,r)=>{if(!x)throw Error(r);};
 const time=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(Date.parse(x)).toISOString()===x?Date.parse(x):NaN;
 export const canonical=x=>JSON.stringify(Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])));
 export function validateContext(c){
- need(c?.mode==='FULL_GREENFIELD'&&c.mediaBindingPolicy==='RETAIN_PUBLIC_MEDIA'&&c.oldDb==='2f26900d-ffa0-40aa-9d4e-01b72eb4bd71'&&c.candidateDb==='b7c0f18c-afc2-4f2c-beed-949838d9bbfd','JOURNAL_TARGET_DRIFT');
- need(Object.keys(c).length===contextKeys.length&&contextKeys.every(k=>Object.hasOwn(c,k))&&sha.test(c.sourceSha)&&hash.test(c.manifestHash)&&hash.test(c.authorizationHash)&&Number.isSafeInteger(c.runId)&&c.runId>0&&c.runAttempt===1&&time(c.windowStart)<time(c.windowEnd),'JOURNAL_CONTEXT_INVALID');
+ need(c&&Object.getPrototypeOf(c)===Object.prototype,'JOURNAL_CONTEXT_INVALID');
+ need(c.mode==='FULL_GREENFIELD'&&c.mediaBindingPolicy==='RETAIN_PUBLIC_MEDIA'&&c.oldDb==='2f26900d-ffa0-40aa-9d4e-01b72eb4bd71'&&c.candidateDb==='b7c0f18c-afc2-4f2c-beed-949838d9bbfd','JOURNAL_TARGET_DRIFT');
+ need(Object.keys(c).length===contextKeys.length&&contextKeys.every(k=>Object.hasOwn(c,k))&&typeof c.sourceSha==='string'&&sha.test(c.sourceSha)&&typeof c.manifestHash==='string'&&hash.test(c.manifestHash)&&typeof c.authorizationHash==='string'&&hash.test(c.authorizationHash)&&Number.isSafeInteger(c.runId)&&c.runId>0&&c.runAttempt===1&&time(c.windowStart)<time(c.windowEnd),'JOURNAL_CONTEXT_INVALID');
  const ids=[c.windowId,c.oldVersion,c.oldDeployment,c.candidateVersion,c.oldDb,c.candidateDb];
- need(ids.every(v=>uuid.test(v))&&new Set(ids).size===ids.length,'JOURNAL_IDENTITY_ALIAS');
+ need(ids.every(v=>typeof v==='string'&&uuid.test(v))&&new Set(ids).size===ids.length,'JOURNAL_IDENTITY_ALIAS');
 }
 export function validateChain(c,entries){
+ validateContext(c);
  need(Array.isArray(entries)&&entries.length<=phases.length,'JOURNAL_OVERFLOW');
  let previous=null;
  for(const [i,e] of entries.entries()){

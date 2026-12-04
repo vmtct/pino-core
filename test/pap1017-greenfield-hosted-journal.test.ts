@@ -2,7 +2,7 @@
 // Vitest pool. The explicit test binding identity excludes production resources.
 import { env } from "cloudflare:test";
 import { expect, it } from "vitest";
-import { openHostedGreenfieldJournal as open } from "../scripts/production-authority/greenfield-hosted-journal-store.mjs";
+import { openHostedGreenfieldJournal as open, openHostedGreenfieldJournalReader as openReader } from "../scripts/production-authority/greenfield-hosted-journal-store.mjs";
 import { sealGreenfieldJournalReceipt as seal } from "../scripts/production-authority/greenfield-journal-chain.mjs";
 import type { JournalContext } from "../scripts/production-authority/greenfield-journal-chain.mjs";
 
@@ -38,7 +38,9 @@ it("PAP-1017 local R2 conditional journal has one winner and independent readbac
   expect(observed.releaseAuthorized).toBe(false);
   const next = seal(context, observed.entries, "FROZEN", t(10), {fenceEvidenceHash: h("c"), zeroWrites: true});
   expect((await a.appendIfHead(observed.head, next)).status).toBe("HOSTED_JOURNAL_APPENDED_REVIEW_ONLY");
-  const after = await b.read();
+  const reader = openReader(bucket, context);
+  expect(reader).not.toHaveProperty("appendIfHead");
+  const after = await reader.read();
   if (after.status === "HOLD") throw Error(after.reason);
   expect(after.head).toBe(next.receiptHash);
   expect(after.entries).toHaveLength(2);

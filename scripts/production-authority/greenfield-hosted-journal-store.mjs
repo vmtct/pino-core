@@ -8,9 +8,9 @@ const hold=reason=>({status:'HOLD',reason,...noAuthority});
 const safe=e=>/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'HOSTED_JOURNAL_READ_OR_CAS_FAILED';
 const bytes=s=>new TextEncoder().encode(s).byteLength;
 const maxBytes=32768,maxEntries=JOURNAL_PHASE_COUNT;
-export function openHostedGreenfieldJournal(bucket,context){
+export function openHostedGreenfieldJournalReader(bucket,context){
  validateContext(context);
- need(bucket&&typeof bucket.get==='function'&&typeof bucket.list==='function'&&typeof bucket.put==='function','JOURNAL_BINDING_INVALID');
+ need(bucket&&typeof bucket.get==='function'&&typeof bucket.list==='function','JOURNAL_BINDING_INVALID');
  const c=Object.freeze({...context}),prefix='pap1017-q1-journal/v1/'+c.windowId+'/';
  const key=n=>prefix+String(n).padStart(2,'0')+'.json';
  async function inventory(){
@@ -37,6 +37,13 @@ export function openHostedGreenfieldJournal(bucket,context){
    return {status:'HOSTED_JOURNAL_READBACK_REVIEW_ONLY',entries,head,phase,attemptOutcomeUnknown:['PROMOTION_ATTEMPTED','REOPEN_ATTEMPTED'].includes(phase),...noAuthority};
   }catch(e){return hold(safe(e));}
  }
+ return Object.freeze({read});
+}
+export function openHostedGreenfieldJournal(bucket,context){
+ validateContext(context);
+ need(bucket&&typeof bucket.put==='function','JOURNAL_BINDING_INVALID');
+ const c=Object.freeze({...context}),{read}=openHostedGreenfieldJournalReader(bucket,c);
+ const key=n=>'pap1017-q1-journal/v1/'+c.windowId+'/'+String(n).padStart(2,'0')+'.json';
  async function appendIfHead(expectedHead,receipt){
   let attempted=false;
   try{
