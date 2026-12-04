@@ -45,10 +45,54 @@ export async function collectHostedJournalPerimeter({env,fetchImpl=fetch,clock=D
   return receipt;
  }catch(e){return hold(typeof e?.message==='string'&&['PROTECTED_JOURNAL_PERIMETER_CONTEXT_REQUIRED','JOURNAL_PERIMETER_SECRET_OR_TRANSPORT_INVALID','JOURNAL_PERIMETER_SECRET_PROJECTION'].includes(e.message)?e.message:'HOSTED_JOURNAL_PERIMETER_FAILED');}
 }
+
+// Protected runner capability smoke, not an actual release window. Derive a
+// never-written test scope from the exact protected run. Its deliberately
+// expired synthetic context cannot authorize a Q1 transition.
+export async function probeHostedJournalRest({env,fetchImpl=fetch,clock=Date.now,expectedPolicyDigest}={}){
+ const probeFlags={...noAuthority,producerAuthenticated:false,bindingIdentityVerified:false};
+ const fail=reason=>({kind:'PINO_GREENFIELD_HOSTED_REST_PROBE_V1',status:'HOLD',reason,...probeFlags});
+ try{
+  const source=requireHostedJournalPerimeterContext(env);
+  need(typeof expectedPolicyDigest==='string'&&/^[a-f0-9]{64}$/.test(expectedPolicyDigest),'REST_PROBE_POLICY_REQUIRED');
+  const marker=label=>digest({kind:'PINO_JOURNAL_EXPIRED_SYNTHETIC_PROBE_V1',sourceSha:source.sourceSha,runId:source.runId,label});
+  const uuid=label=>{const s=marker(label).slice(0,32);return [s.slice(0,8),s.slice(8,12),s.slice(12,16),s.slice(16,20),s.slice(20)].join('-');};
+  const context={mode:'FULL_GREENFIELD',mediaBindingPolicy:'RETAIN_PUBLIC_MEDIA',sourceSha:source.sourceSha,
+   manifestHash:marker('synthetic-manifest'),authorizationHash:marker('NOT-AUTHORIZATION'),windowId:uuid('empty-test-window'),
+   oldDb:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',candidateDb:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',
+   oldVersion:uuid('synthetic-old-version'),oldDeployment:uuid('synthetic-old-deployment'),candidateVersion:uuid('synthetic-candidate-version'),
+   runId:Number(source.runId),runAttempt:1,windowStart:'2000-01-01T00:00:00.000Z',windowEnd:'2000-01-01T00:01:00.000Z'};
+  const origin='https://api.cloudflare.com/client/v4';
+  const list=origin+base+'/objects?'+new URLSearchParams({prefix:'pap1017-q1-journal/v1/'+context.windowId+'/',per_page:'10'}).toString();
+  const urls=new Set([...allowed].map(path=>origin+path));urls.add(list);
+  let lists=0;
+  const boundedFetch=async(url,init)=>{
+   // A collision or unexpected list entry must never cause an object GET.
+   need(typeof url==='string'&&urls.has(url)&&init?.method==='GET'&&init.redirect==='error'&&init.body===undefined,'REST_PROBE_PATH_FORBIDDEN');
+   if(url===list){lists++;need(lists<=2,'REST_PROBE_LIST_COUNT');}
+   return fetchImpl(url,init);
+  };
+  // Dynamic import avoids changing the perimeter transport's load order.
+  const {openRestGreenfieldJournalReader}=await import('./greenfield-rest-journal-reader.mjs');
+  const token=env.CF_PROD_TRAIN_TOKEN;
+  const reader=openRestGreenfieldJournalReader({context,token,fetchImpl:boundedFetch,clock});
+  const readback=await reader.read();
+  need(readback.status==='REVIEW_REST_JOURNAL_READBACK_ONLY'&&Array.isArray(readback.entries)&&readback.entries.length===0&&readback.head===null&&readback.phase===null&&readback.attemptOutcomeUnknown===false&&lists===2,'REST_PROBE_EMPTY_SCOPE_UNPROVEN');
+  need(readback.policyDigest===expectedPolicyDigest,'REST_PROBE_POLICY_DRIFT');
+  const result={kind:'PINO_GREENFIELD_HOSTED_REST_PROBE_V1',status:'REVIEW_PROTECTED_REST_EMPTY_WINDOW_ONLY',sourceSha:source.sourceSha,runId:source.runId,syntheticExpiredContext:true,listReads:lists,objectReads:0,policyDigest:readback.policyDigest,...probeFlags};
+  need(!JSON.stringify(result).includes(token),'REST_PROBE_SECRET_PROJECTION');
+  return result;
+ }catch(e){return fail(['PROTECTED_JOURNAL_PERIMETER_CONTEXT_REQUIRED','REST_PROBE_POLICY_REQUIRED','REST_PROBE_EMPTY_SCOPE_UNPROVEN','REST_PROBE_POLICY_DRIFT','REST_PROBE_SECRET_PROJECTION'].includes(e?.message)?e.message:'REST_PROBE_FAILED');}
+}
 async function main(){
  requireHostedJournalPerimeterContext(process.env);
  need(process.argv.length===2,'CLI_ARGUMENTS_FORBIDDEN');
- const result=await collectHostedJournalPerimeter({env:process.env});
+ let result=await collectHostedJournalPerimeter({env:process.env});
+ if(result.status==='REVIEW_HOSTED_JOURNAL_PERIMETER_ONLY'){
+  const probe=await probeHostedJournalRest({env:process.env,expectedPolicyDigest:result.observation.policyDigest});
+  if(probe.status!=='REVIEW_PROTECTED_REST_EMPTY_WINDOW_ONLY')result=hold(probe.reason);
+  else process.stderr.write(JSON.stringify(probe)+'\n');
+ }
  process.stdout.write(JSON.stringify(result)+'\n');
  if(result.status==='HOLD')process.exitCode=1;
 }
