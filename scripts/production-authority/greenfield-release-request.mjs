@@ -60,14 +60,14 @@ export function parseGreenfieldReleaseRequest(title,body){
 export function reviewGreenfieldReleaseRequestContext({event,issue,repository,env,checkoutSha,currentMain,clean}={}){
   try{
     check(repository?.id===REPO_ID&&repository?.full_name===REPO&&event?.repository?.id===REPO_ID&&event?.repository?.full_name===REPO,'REPOSITORY_DRIFT');
-    check(event?.action==='opened'&&event?.sender?.login==='vmtct'&&event?.issue?.user?.login==='vmtct'&&issue?.user?.login==='vmtct','FOUNDER_EVENT_REQUIRED');
+    check(event?.action==='opened'&&event?.sender?.login==='vmtct'&&event.sender.id===56582243&&event?.issue?.user?.login==='vmtct'&&event.issue.user.id===56582243&&issue?.user?.login==='vmtct'&&issue.user.id===56582243,'FOUNDER_EVENT_REQUIRED');
     check(Number.isSafeInteger(issue?.id)&&issue.id>0&&Number.isSafeInteger(issue?.number)&&issue.number>0&&event.issue.id===issue.id&&event.issue.number===issue.number&&event.issue.state==='open'&&issue.state==='open'&&!issue.pull_request&&!event.issue.pull_request,'ISSUE_IDENTITY_DRIFT');
     const initial=parseGreenfieldReleaseRequest(event.issue.title,event.issue.body);
     const live=parseGreenfieldReleaseRequest(issue.title,issue.body);
-    check(initial.bodySha256===live.bodySha256&&equal(initial.fields,live.fields),'AUTHORIZATION_BODY_DRIFT');
+    check(event.issue.body===issue.body&&initial.bodySha256===live.bodySha256&&equal(initial.fields,live.fields),'AUTHORIZATION_BODY_DRIFT');
     const core=live.fields.CORE_SHA;
     check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===REPO&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===REPO+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_WORKFLOW_SHA===core&&env.GITHUB_SHA===core&&valid(positive,env.GITHUB_RUN_ID)&&env.GITHUB_RUN_ATTEMPT==='1','PROTECTED_CONTEXT_DRIFT');
     check(clean===true&&checkoutSha===core&&currentMain===core,'EXACT_MAIN_DRIFT');
-    return {kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'REQUEST_CONTEXT_REVIEW_ONLY',issueNumber:issue.number,issueId:issue.id,runId:env.GITHUB_RUN_ID,bodySha256:live.bodySha256,fields:live.fields,...noAuthority};
+    return {kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'REQUEST_CONTEXT_REVIEW_ONLY',issueNumber:issue.number,issueId:issue.id,runId:env.GITHUB_RUN_ID,bodySha256:live.bodySha256,authorizationBodySha256:hash(issue.body),fields:live.fields,...noAuthority};
   }catch(e){return {kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'HOLD',reason:typeof e?.message==='string'&&/^[A-Z0-9_:]+$/.test(e.message)?e.message:'CONTEXT_INVALID',...noAuthority};}
 }

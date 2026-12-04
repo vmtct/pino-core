@@ -123,3 +123,5 @@ import './production-authority/greenfield-release-manifest-review.node-test.mjs'
 import './production-authority/greenfield-final-release-manifest.node-test.mjs';
 
 import './production-authority/greenfield-dependency-review.node-test.mjs';
+
+import './production-authority/greenfield-protected-workflow.node-test.mjs';

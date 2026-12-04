@@ -1,0 +1,50 @@
+name: Core Greenfield Production Release
+# PAP-1017. Admission-only skeleton until trusted provider, Q1, recovery
+# and post-reopen operators are implemented and separately admitted.
+# An actual issue event can only produce read-only evidence and HOLD.
+run-name: 'Core greenfield production release #${{ github.event.issue.number }} @ ${{ github.sha }}'
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: read
+concurrency:
+  group: pino-core-greenfield-admission-review
+  cancel-in-progress: false
+jobs:
+  admission:
+    if: github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' && github.actor == 'vmtct' && github.event.sender.login == 'vmtct' && github.event.issue.user.login == 'vmtct' && github.event.issue.title == '[GPT] Core greenfield production release' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Review exact protected request and independently recompute archive manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/production-authority/greenfield-protected-admission-review.mjs > "$RUNNER_TEMP/greenfield-protected-admission-review.json"
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-protected-admission-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/greenfield-protected-admission-review.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Hold without protected mutation operator
+        if: always()
+        shell: bash
+        run: |
+          echo 'GREENFIELD_RELEASE_HOLD: trusted provider, Q1 closure, recovery and protected mutation operator are not yet integrated.'
+          exit 1
