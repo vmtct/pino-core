@@ -27,6 +27,8 @@ it("Clean Cutover reuses exact canonical atomic Center batch before public reope
  await expect(db.batch(race.statements)).rejects.toThrow();
  expect(await count("SELECT count(*) n FROM centers")).toBe(1);
  expect((await db.prepare("SELECT center_key FROM centers").first())?.center_key).toBe("can-tho");
+ expect(await db.prepare("SELECT count(*) n FROM command_receipts WHERE command_scope=?").bind(GREENFIELD_CENTER_SCOPE).first("n")).toBe(1);
+ expect(await db.prepare("SELECT count(*) n FROM audit_events WHERE action=?").bind(GREENFIELD_CENTER_AUDIT).first("n")).toBe(1);
  const replay=await prepareGreenfieldInitialCenter(db,cp,co,now);
  expect(replay).toMatchObject({status:"REVIEW_REPLAY_ONLY",centerId:first.centerId,statements:[],writeAuthorized:false});
  await expect(prepareGreenfieldInitialCenter(db,{...cp,isolationReceiptHash:"3".repeat(64)},{...co,isolationReceiptHash:"3".repeat(64)},now)).rejects.toThrow("CENTER_RECEIPT_DRIFT");
