@@ -2,6 +2,7 @@
 // Only an admitted protected runner may supply assertWindow and the credential.
 // This module has no CLI, environment-secret lookup, deployment, or release
 // authority. A snapshot is not continuous isolation or legacy non-access.
+import { createPrivateCenterAttemptStore, type PrivateCenterAttemptBucket } from "./greenfield-private-center-attempt-store";
 import { createPrivateCenterControl } from "./greenfield-private-center-control";
 import type { PrivateCenterWindow } from "./greenfield-private-center-workflow";
 import type { PrivateCenterGrantContext } from "./greenfield-private-center-grant";
@@ -269,11 +270,11 @@ export function createPrivateCenterPhaseObserver(input: {
 // independent phase reads, not caller-supplied observations.
 export function createObservedPrivateCenterControl(input: Omit<Parameters<typeof createPrivateCenterPhaseObserver>[0], "request"> & {
   token: string; workflowId: string; workflowVersionId: string; signingKey: CryptoKey; fetchImpl?: typeof fetch;
-  attemptStore: Parameters<typeof createPrivateCenterControl>[0]["attemptStore"];
+  attemptBucket: PrivateCenterAttemptBucket;
 }) {
   const request = makePrivateCenterTransport(input.token, input.window.instanceId, input.fetchImpl);
   const observe = createPrivateCenterPhaseObserver({ ...input, request });
   return createPrivateCenterControl({ window: input.window, workflowId: input.workflowId,
     workflowVersionId: input.workflowVersionId, signingKey: input.signingKey,
-    request, observe, attemptStore: input.attemptStore, ...(input.clock ? { clock: input.clock } : {}) });
+    request, observe, attemptStore: createPrivateCenterAttemptStore(input.attemptBucket), ...(input.clock ? { clock: input.clock } : {}) });
 }
