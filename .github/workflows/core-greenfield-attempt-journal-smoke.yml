@@ -1,0 +1,54 @@
+name: Core Greenfield Attempt Journal Smoke
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact reviewed Core main SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: pap1017-attempt-journal-smoke
+  cancel-in-progress: false
+jobs:
+  journal-smoke:
+    if: github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' && github.actor_id == '56582243' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production-train-pap1017
+    steps:
+      - name: Check exact main before using the journal credential
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Verify create-once and independent readback of a synthetic marker
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_JOURNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_JOURNAL_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_MAX_ATTEMPTS: '1'
+          AWS_EC2_METADATA_DISABLED: 'true'
+          AWS_PAGER: ''
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ ]]
+          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY"
+          bucket=pino-q1-journal-pap1017
+          key="pap1017-q1-journal/v1/private-center-attempts/smoke/$GITHUB_RUN_ID.json"
+          endpoint=https://952c3c8a236f8e4cbcf6ee10b86ad70c.r2.cloudflarestorage.com
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '{"kind":"synthetic-attempt-smoke","runId":"%s"}\n' "$GITHUB_RUN_ID" > "$tmp/original"
+          printf '{"kind":"must-not-overwrite"}\n' > "$tmp/duplicate"
+          aws --endpoint-url "$endpoint" s3api put-object --bucket "$bucket" --key "$key" --body "$tmp/original" --if-none-match '*' >/dev/null
+          if aws --endpoint-url "$endpoint" s3api put-object --bucket "$bucket" --key "$key" --body "$tmp/duplicate" --if-none-match '*' >"$tmp/duplicate-log" 2>&1; then
+            echo 'Unexpected successful duplicate write' >&2
+            exit 1
+          fi
+          grep -Eq 'PreconditionFailed|ConditionalRequestConflict|Conflict|ObjectLocked|\(409\)|\(412\)' "$tmp/duplicate-log"
+          aws --endpoint-url "$endpoint" s3api get-object --bucket "$bucket" --key "$key" "$tmp/readback" >/dev/null
+          cmp "$tmp/original" "$tmp/readback"
+          printf 'S3_ATTEMPT_SMOKE_PASS run=%s authority=none\n' "$GITHUB_RUN_ID"
