@@ -16,7 +16,14 @@ test('greenfield admission-only workflow has read permissions and no mutation or
  assert.doesNotMatch(workflow,/secrets\.|write-all|:\s*write\b|\bwrangler\b|\bcurl\b|\bgh (api|issue|workflow)\b|\bdeploy\b|\brollback\b/);
  assert.match(workflow,/node scripts\/production-authority\/greenfield-protected-admission-review\.mjs > "\$RUNNER_TEMP\/greenfield-protected-admission-review\.json"/);
  assert.match(workflow,/GH_TOKEN: \$\{\{ github\.token \}\}/);
- assert.equal((workflow.match(/^\s+run: \|$/gm)??[]).length,2);
+ assert.match(workflow,/run: npm ci --ignore-scripts/);
+ const review = workflow.indexOf('Review exact protected request');
+ const rehearsal = workflow.indexOf('Rehearse private Center restart safety with local fixtures');
+ const hold = workflow.indexOf('Hold without protected mutation operator');
+ assert.ok(review >= 0 && review < rehearsal && rehearsal < hold);
+ const step = workflow.slice(rehearsal, hold);
+ for (const file of ['greenfield-private-center-s3-host.node-test.mjs','pap1017-greenfield-private-center-control.test.ts','pap1017-greenfield-private-center-attempt-store.test.ts','pap1017-greenfield-private-center-workflow.test.ts']) assert.ok(step.includes(file), file);
+ assert.doesNotMatch(step,/if:|env:|environment:|secrets\.|GH_TOKEN/);
  assert.match(workflow,/Hold without protected mutation operator\n\s+if: always\(\)\n\s+shell: bash\n\s+run: \|\n\s+echo '[^']+'\n\s+exit 1\s*$/);
 });
 test('greenfield review receipts are separate from existing production recovery writer',()=>{
