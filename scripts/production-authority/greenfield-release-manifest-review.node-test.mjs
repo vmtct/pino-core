@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {buildGreenfieldSourceManifest as build,reviewGreenfieldSourceManifest as review} from './greenfield-release-manifest-review.mjs';
+import {CLEAN_CUTOVER_CONFIRM} from './greenfield-release-request.mjs';
 const noAuthority={releaseAuthorized:false,deployable:false,providerEvidenceVerified:false,rollbackAuthorized:false,reopenAuthorized:false,deleteAuthorized:false};
 const d='d'.repeat(64),h=b=>createHash('sha256').update(b).digest('hex');
 function fixture(){
@@ -17,3 +18,5 @@ for(const [name,mutate] of [['request digest',f=>{f.sourceManifestSha256='0'.rep
  test('PAP-1017 manifest HOLD: '+name,()=>{const f=fixture();mutate(f);const r=review(f);assert.equal(r.status,'HOLD');assertNoAuthority(r);});
 }
 test('PAP-1017 manifest cannot add self-asserted PASS even when rehashed',()=>{const f=fixture(),m=JSON.parse(f.manifestBytes);m.releaseAuthorized=true;f.manifestBytes=Buffer.from(JSON.stringify(m));f.sourceManifestSha256=h(f.manifestBytes);const r=review(f);assert.equal(r.status,'HOLD');assertNoAuthority(r);});
+
+test('clean source manifest review binds distinct mode and explicit isolation proof; prior digest cannot carry over',()=>{const f=fixture();f.context.fields.CONFIRM=CLEAN_CUTOVER_CONFIRM;assert.equal(review(f).status,'HOLD');const m=build(f);assert.equal(m.cutoverMode,'GREENFIELD_CLEAN_CUTOVER');assert.ok(m.missingProofs.includes('isolated-fresh-target-legacy-nonaccess-shared-effects-and-safe-recovery'));f.manifestBytes=Buffer.from(JSON.stringify(m));f.sourceManifestSha256=h(f.manifestBytes);const r=review(f);assert.equal(r.status,'REVIEW_SOURCE_MANIFEST_ONLY',r.reason);assert.deepEqual(r.missingProofs,m.missingProofs);assertNoAuthority(r);});

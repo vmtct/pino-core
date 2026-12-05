@@ -1,0 +1,73 @@
+name: Core Greenfield Clean Cutover Preflight
+# PAP-1017: protected target snapshot only, no release or provider mutation.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact current Core main SHA
+        required: true
+        type: string
+      confirm:
+        description: Read-only fresh target evidence
+        required: true
+        type: choice
+        options:
+          - REVIEW_CLEAN_CUTOVER_TARGET_ONLY
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pino-core-greenfield-clean-target
+  cancel-in-progress: false
+jobs:
+  target-snapshot:
+    if: github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' && github.actor == 'vmtct' && github.actor_id == '56582243' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_sha == github.sha && inputs.confirm == 'REVIEW_CLEAN_CUTOVER_TARGET_ONLY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: production-train-pap1017
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Verify exact source before credential use
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(gh api repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          git ls-tree -r --name-only "$GITHUB_SHA" -- migrations | grep -E '^migrations/[0-9]{4}_[A-Za-z0-9_]+\.sql$' > "$RUNNER_TEMP/greenfield-exact-migration-tree.txt"
+          test -s "$RUNNER_TEMP/greenfield-exact-migration-tree.txt"
+      - name: Collect bounded fresh target snapshot
+        env:
+          CF_PROD_TRAIN_TOKEN: ${{ secrets.CF_PROD_TRAIN_TOKEN }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+          TARGET_CONFIRM: ${{ inputs.confirm }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/production-authority/greenfield-hosted-clean-target.mjs > "$RUNNER_TEMP/greenfield-clean-target.json"
+      - name: Verify exact source after observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(gh api repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA"
+          git ls-tree -r --name-only "$GITHUB_SHA" -- migrations | grep -E '^migrations/[0-9]{4}_[A-Za-z0-9_]+\.sql$' | cmp - "$RUNNER_TEMP/greenfield-exact-migration-tree.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-clean-target-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/greenfield-clean-target.json
+          if-no-files-found: error
+          retention-days: 1
