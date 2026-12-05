@@ -1,0 +1,26 @@
+{
+  "name": "pino-core-pap1017-private-center",
+  "main": "greenfield-private-center-workflow.ts",
+  "account_id": "952c3c8a236f8e4cbcf6ee10b86ad70c",
+  "compatibility_date": "2026-08-13",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "triggers": {
+    "crons": []
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pino-core-cutover-20261127-pap1017",
+      "database_id": "b7c0f18c-afc2-4f2c-beed-949838d9bbfd"
+    }
+  ],
+  "workflows": [
+    {
+      "binding": "CENTER_WORKFLOW",
+      "name": "pino-core-pap1017-private-center",
+      "class_name": "PrivateCenterWorkflow"
+    }
+  ]
+}

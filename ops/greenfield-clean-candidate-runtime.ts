@@ -52,7 +52,7 @@ async function readOnly(db: D1Database, sql: string) {
 
 // Bounded native reads, not a transaction or proof of continuous isolation.
 // Full quick_check remains mandatory in the protected provider snapshot.
-async function verifyCleanCandidateSchema(db: D1Database, exactMigrations: readonly string[]) {
+export async function verifyCleanCandidateSchema(db: D1Database, exactMigrations: readonly string[]) {
   verifyMigrationNames(exactMigrations);
   const ledger = await readOnly(db, "SELECT name FROM d1_migrations ORDER BY id");
   const foreignKeys = await readOnly(db, "PRAGMA foreign_key_check");
