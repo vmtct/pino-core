@@ -1,0 +1,41 @@
+name: Core Greenfield Native Attempt Journal Smoke
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact reviewed Core main SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: pap1017-attempt-journal-smoke
+  cancel-in-progress: false
+jobs:
+  native-journal-smoke:
+    if: github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' && github.actor_id == '56582243' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production-train-pap1017
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Verify the native attempt adapter across process restart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
+          R2_JOURNAL_ACCESS_KEY_ID: ${{ secrets.R2_JOURNAL_ACCESS_KEY_ID }}
+          R2_JOURNAL_SECRET_ACCESS_KEY: ${{ secrets.R2_JOURNAL_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          unset GH_TOKEN
+          node scripts/production-authority/greenfield-native-attempt-smoke.mjs write-loss
+          node scripts/production-authority/greenfield-native-attempt-smoke.mjs restart-readback
