@@ -8,7 +8,8 @@ const name = "pino-core-pap1017-private-center";
 const workflowId = "11111111-2222-3333-4444-555555555555";
 const workflowVersionId = "22222222-3333-4444-5555-666666666666";
 const clock = () => new Date("2026-12-05T00:00:30.000Z");
-async function setup(options: { drift?: boolean; lose?: boolean; wrongPhase?: boolean; wrongKey?: boolean } = {}) {
+async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: boolean; wrongPhase?: boolean;
+  wrongKey?: boolean; failClaim?: boolean } = {}) {
   const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const window: PrivateCenterWindow = {
     instanceId: "pap1017-test-window", migrationDigest: "e".repeat(64),
@@ -28,7 +29,7 @@ async function setup(options: { drift?: boolean; lose?: boolean; wrongPhase?: bo
     traffic: 100, candidateTraffic: 0, candidateServingBindings: 0,
     isolationReceiptHash: p.isolationReceiptHash, observedAt: clock().toISOString(),
   };
-  let created = false, logs = 0, posts = 0;
+  let created = false, prepared = false, logs = 0, posts = 0;
   const request: Parameters<typeof createPrivateCenterControl>[0]["request"] = async a => {
     // Model an asynchronous transport boundary, including overlapping calls.
     await Promise.resolve();
@@ -41,6 +42,12 @@ async function setup(options: { drift?: boolean; lose?: boolean; wrongPhase?: bo
       if (a.path.endsWith("/instances?per_page=100")) return { success: true, result: created ? [row] : [] };
       if (a.path.endsWith("/instances/" + window.instanceId)) {
         logs++;
+        if (prepared) return { success: true, result: { status: "waiting", params: { windowId: p.windowId }, steps: [
+          { type: "waitForEvent", name: "await-prepare", event_type: "PAP1017_PREPARE", finished: true },
+          { type: "step", name: "prepare-center-readonly", success: true, config: { retries: { limit: 0 } },
+            attempts: [{ success: true }], output: JSON.stringify({ status: "PREPARED_READONLY", at: clock().toISOString() }) },
+          { type: "waitForEvent", name: "await-commit", event_type: "PAP1017_COMMIT", finished: false },
+        ] } };
         return { success: true, result: { status: "waiting", params: { windowId: p.windowId }, steps: [{
           type: "waitForEvent", name: "await-prepare",
           event_type: options.wrongPhase || (options.drift && logs > 1) ? "PAP1017_COMMIT" : "PAP1017_PREPARE",
@@ -51,6 +58,7 @@ async function setup(options: { drift?: boolean; lose?: boolean; wrongPhase?: bo
       posts++;
       if (a.path.endsWith("/instances")) {
         expect(a.body).toEqual({ instance_id: window.instanceId, params: JSON.stringify({ windowId: p.windowId }) });
+        if (options.loseCreate) throw Error("lost response");
         created = true;
         return { success: true, result: row };
       }
@@ -58,13 +66,25 @@ async function setup(options: { drift?: boolean; lose?: boolean; wrongPhase?: bo
         if (options.lose) throw Error("lost response");
         return { success: true, result: { instanceId: window.instanceId, timestamp: clock().toISOString() } };
       }
+      if (a.path.endsWith("/events/PAP1017_COMMIT")) {
+        return { success: true, result: { instanceId: window.instanceId, timestamp: clock().toISOString() } };
+      }
     }
     throw Error("unexpected provider request");
   };
   const other = options.wrongKey ? await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]) : k;
-  const control = createPrivateCenterControl({ window, workflowId, workflowVersionId,
-    request, observe: () => Promise.resolve(observation), signingKey: other.privateKey, clock });
-  return { control, posts: () => posts };
+  // Shared test storage represents one durable store across controller lifetimes.
+  const claims = new Set<string>();
+  const restart = () => createPrivateCenterControl({ window, workflowId, workflowVersionId,
+    request, observe: () => Promise.resolve(observation), signingKey: other.privateKey, clock,
+    attemptStore: { claim(key) {
+      if (options.failClaim) return Promise.reject(Error("FIXTURE_ATTEMPT_STORE_UNAVAILABLE"));
+      if (claims.has(key)) return Promise.resolve(false);
+      claims.add(key);
+      return Promise.resolve(true);
+    } },
+  });
+  return { control: restart(), restart, posts: () => posts, observePrepared: () => { prepared = true; } };
 }
 
 it("starts exactly one pinned instance and sends a single signed phase event", async () => {
@@ -93,6 +113,41 @@ it("holds an unknown event outcome and never retries from the same protected con
   expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
   expect(await f.control.advance("PREPARE")).toMatchObject({ status: "HOLD_EVENT_READBACK", attempted: true });
   expect(await f.control.advance("PREPARE")).toMatchObject({ status: "HOLD_BEFORE_EVENT" });
+  expect(f.posts()).toBe(2);
+});
+
+it("holds an ambiguous create result after restart even when instance readback is still empty", async () => {
+  const f = await setup({ loseCreate: true });
+  expect(await f.control.start()).toMatchObject({ status: "HOLD_CREATE_READBACK", attempted: true });
+  expect(await f.restart().start()).toMatchObject({ status: "HOLD_CREATE_READBACK",
+    reason: "PRIVATE_CENTER_ATTEMPT_REQUIRES_READBACK", attempted: false });
+  expect(f.posts()).toBe(1);
+});
+
+it("holds an ambiguous event result across restart while phase readback is unchanged", async () => {
+  const f = await setup({ lose: true });
+  expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+  expect(await f.control.advance("PREPARE")).toMatchObject({ status: "HOLD_EVENT_READBACK", attempted: true });
+  expect(await f.restart().advance("PREPARE")).toMatchObject({ status: "HOLD_EVENT_READBACK",
+    reason: "PRIVATE_CENTER_ATTEMPT_REQUIRES_READBACK", attempted: false });
+  expect(f.posts()).toBe(2);
+  f.observePrepared();
+  expect(await f.restart().advance("COMMIT")).toMatchObject({ status: "PHASE_EVENT_RESPONSE_ONLY", phase: "COMMIT" });
+  expect(f.posts()).toBe(3);
+});
+
+it("refuses provider writes when the durable reservation cannot be established", async () => {
+  const f = await setup({ failClaim: true });
+  expect(await f.control.start()).toMatchObject({ status: "HOLD_BEFORE_CREATE",
+    reason: "FIXTURE_ATTEMPT_STORE_UNAVAILABLE", attempted: false });
+  expect(f.posts()).toBe(0);
+});
+
+it("shares the exact phase reservation between distinct controller instances", async () => {
+  const f = await setup();
+  expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+  const results = await Promise.all([f.control.advance("PREPARE"), f.restart().advance("PREPARE")]);
+  expect(results.map(result => result.status).sort()).toEqual(["HOLD_EVENT_READBACK", "PHASE_EVENT_RESPONSE_ONLY"]);
   expect(f.posts()).toBe(2);
 });
 

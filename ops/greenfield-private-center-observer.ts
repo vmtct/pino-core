@@ -269,10 +269,11 @@ export function createPrivateCenterPhaseObserver(input: {
 // independent phase reads, not caller-supplied observations.
 export function createObservedPrivateCenterControl(input: Omit<Parameters<typeof createPrivateCenterPhaseObserver>[0], "request"> & {
   token: string; workflowId: string; workflowVersionId: string; signingKey: CryptoKey; fetchImpl?: typeof fetch;
+  attemptStore: Parameters<typeof createPrivateCenterControl>[0]["attemptStore"];
 }) {
   const request = makePrivateCenterTransport(input.token, input.window.instanceId, input.fetchImpl);
   const observe = createPrivateCenterPhaseObserver({ ...input, request });
   return createPrivateCenterControl({ window: input.window, workflowId: input.workflowId,
     workflowVersionId: input.workflowVersionId, signingKey: input.signingKey,
-    request, observe, ...(input.clock ? { clock: input.clock } : {}) });
+    request, observe, attemptStore: input.attemptStore, ...(input.clock ? { clock: input.clock } : {}) });
 }
