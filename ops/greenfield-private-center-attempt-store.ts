@@ -17,7 +17,8 @@ export function createPrivateCenterAttemptStore(bucket: PrivateCenterAttemptBuck
         throw Error("PRIVATE_CENTER_ATTEMPT_KEY_INVALID");
       }
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-      const name = "pap1017-private-center-attempts/v1/" +
+      // Use the existing locked namespace, outside UUID-keyed Q1 journal chains.
+      const name = "pap1017-q1-journal/v1/private-center-attempts/" +
         Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
       const written = await bucket.put(name, key, { onlyIf: new Headers({ "If-None-Match": "*" }) });
       if (written === null) return false;

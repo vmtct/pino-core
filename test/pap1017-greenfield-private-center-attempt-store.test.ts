@@ -34,6 +34,9 @@ it("allows one reservation across concurrent hosts and refuses it after restart"
   expect(await createPrivateCenterAttemptStore(bucket).claim(key)).toBe(false);
   expect(await createPrivateCenterAttemptStore(bucket).claim(key.replace("PREPARE", "COMMIT"))).toBe(true);
   expect(objects.size).toBe(2);
+  for (const name of objects.keys()) {
+    expect(name).toMatch(/^pap1017-q1-journal\/v1\/private-center-attempts\/[a-f0-9]{64}$/);
+  }
 });
 
 it("holds across host restart after a lost storage acknowledgement", async () => {
