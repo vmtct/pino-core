@@ -1,0 +1,108 @@
+// PAP-1017: local cryptographic and mocked provider control tests.
+import { expect, it } from "vitest";
+import { createPrivateCenterControl } from "../ops/greenfield-private-center-control";
+import type { PrivateCenterWindow } from "../ops/greenfield-private-center-workflow";
+import type { CleanCutoverCenterObservation } from "../ops/greenfield-initial-center-bootstrap-plan";
+
+const name = "pino-core-pap1017-private-center";
+const workflowId = "11111111-2222-3333-4444-555555555555";
+const workflowVersionId = "22222222-3333-4444-5555-666666666666";
+const clock = () => new Date("2026-12-05T00:00:30.000Z");
+async function setup(options: { drift?: boolean; lose?: boolean; wrongPhase?: boolean; wrongKey?: boolean } = {}) {
+  const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const window: PrivateCenterWindow = {
+    instanceId: "pap1017-test-window", migrationDigest: "e".repeat(64),
+    migrations: ["0001_fixture.sql"], publicKey: await crypto.subtle.exportKey("jwk", k.publicKey),
+    plan: {
+      mode: "GREENFIELD_CLEAN_CUTOVER", sourceSha: "a".repeat(40), manifestHash: "b".repeat(64),
+      authorizationHash: "c".repeat(64), issueNumber: 123, runId: "123456789", runAttempt: 1,
+      candidateDb: "b7c0f18c-afc2-4f2c-beed-949838d9bbfd", oldDb: "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71",
+      oldVersion: "11111111-1111-1111-1111-111111111111", oldDeployment: "22222222-2222-2222-2222-222222222222",
+      windowId: "33333333-3333-3333-3333-333333333333", isolationReceiptHash: "d".repeat(64),
+    },
+  };
+  const p = window.plan;
+  const observation: CleanCutoverCenterObservation = {
+    currentMain: p.sourceSha, manifestHash: p.manifestHash, phase: "ISOLATED_CANDIDATE_BOOTSTRAP",
+    activeDb: p.oldDb, boundDb: p.candidateDb, activeVersion: p.oldVersion, activeDeployment: p.oldDeployment,
+    traffic: 100, candidateTraffic: 0, candidateServingBindings: 0,
+    isolationReceiptHash: p.isolationReceiptHash, observedAt: clock().toISOString(),
+  };
+  let created = false, logs = 0, posts = 0;
+  const request: Parameters<typeof createPrivateCenterControl>[0]["request"] = async a => {
+    // Model an asynchronous transport boundary, including overlapping calls.
+    await Promise.resolve();
+    const row = { id: window.instanceId, workflow_id: workflowId, version_id: workflowVersionId,
+      status: "waiting", trigger_source: "api" };
+    if (a.method === "GET") {
+      if (a.path.endsWith("/" + name)) return { success: true, result: {
+        id: workflowId, name, script_name: name, class_name: "PrivateCenterWorkflow", schedules: [],
+      } };
+      if (a.path.endsWith("/instances?per_page=100")) return { success: true, result: created ? [row] : [] };
+      if (a.path.endsWith("/instances/" + window.instanceId)) {
+        logs++;
+        return { success: true, result: { status: "waiting", params: { windowId: p.windowId }, steps: [{
+          type: "waitForEvent", name: "await-prepare",
+          event_type: options.wrongPhase || (options.drift && logs > 1) ? "PAP1017_COMMIT" : "PAP1017_PREPARE",
+          finished: false, error: null,
+        }] } };
+      }
+    } else {
+      posts++;
+      if (a.path.endsWith("/instances")) {
+        expect(a.body).toEqual({ instance_id: window.instanceId, params: JSON.stringify({ windowId: p.windowId }) });
+        created = true;
+        return { success: true, result: row };
+      }
+      if (a.path.endsWith("/events/PAP1017_PREPARE")) {
+        if (options.lose) throw Error("lost response");
+        return { success: true, result: { instanceId: window.instanceId, timestamp: clock().toISOString() } };
+      }
+    }
+    throw Error("unexpected provider request");
+  };
+  const other = options.wrongKey ? await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]) : k;
+  const control = createPrivateCenterControl({ window, workflowId, workflowVersionId,
+    request, observe: () => Promise.resolve(observation), signingKey: other.privateKey, clock });
+  return { control, posts: () => posts };
+}
+
+it("starts exactly one pinned instance and sends a single signed phase event", async () => {
+  const f = await setup();
+  expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY", releaseAuthorized: false });
+  expect(await f.control.start()).toMatchObject({ status: "HOLD_BEFORE_CREATE" });
+  expect(await f.control.advance("PREPARE")).toMatchObject({ status: "PHASE_EVENT_RESPONSE_ONLY", phase: "PREPARE" });
+  expect(await f.control.advance("PREPARE")).toMatchObject({ status: "HOLD_BEFORE_EVENT" });
+  expect(f.posts()).toBe(2);
+});
+
+it("denies wrong signing key, wrong wait phase and late log drift without sending events", async () => {
+  const wrong = await setup({ wrongKey: true });
+  expect(await wrong.control.start()).toMatchObject({ status: "HOLD_BEFORE_CREATE" });
+  expect(wrong.posts()).toBe(0);
+  for (const options of [{ wrongPhase: true }, { drift: true }]) {
+    const f = await setup(options);
+    expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+    expect(await f.control.advance("PREPARE")).toMatchObject({ status: "HOLD_BEFORE_EVENT" });
+    expect(f.posts()).toBe(1);
+  }
+});
+
+it("holds an unknown event outcome and never retries from the same protected control", async () => {
+  const f = await setup({ lose: true });
+  expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+  expect(await f.control.advance("PREPARE")).toMatchObject({ status: "HOLD_EVENT_READBACK", attempted: true });
+  expect(await f.control.advance("PREPARE")).toMatchObject({ status: "HOLD_BEFORE_EVENT" });
+  expect(f.posts()).toBe(2);
+});
+
+it("serializes overlapping create and phase calls without duplicate provider writes", async () => {
+  const f = await setup();
+  const [first, overlap] = await Promise.all([f.control.start(), f.control.start()]);
+  expect(first).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+  expect(overlap).toMatchObject({ status: "HOLD_BEFORE_CREATE", reason: "PRIVATE_CENTER_CONTROL_BUSY" });
+  const [event, duplicate] = await Promise.all([f.control.advance("PREPARE"), f.control.advance("PREPARE")]);
+  expect(event).toMatchObject({ status: "PHASE_EVENT_RESPONSE_ONLY" });
+  expect(duplicate).toMatchObject({ status: "HOLD_BEFORE_EVENT", reason: "PRIVATE_CENTER_CONTROL_BUSY" });
+  expect(f.posts()).toBe(2);
+});
