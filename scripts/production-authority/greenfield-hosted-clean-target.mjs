@@ -1,8 +1,8 @@
 // PAP-1017: use existing protected Train credential for bounded, read-only fresh-target evidence.
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import {readFileSync,readdirSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {resolve} from 'node:path';
+import {resolve,join,isAbsolute} from 'node:path';
 import {collectGreenfieldProviderObservation,GREENFIELD_CANDIDATE_READ_SQL} from './greenfield-provider-observer.mjs';
 const repo='vmtct/pino-core',account='952c3c8a236f8e4cbcf6ee10b86ad70c',candidate='b7c0f18c-afc2-4f2c-beed-949838d9bbfd';
 const workflow=repo+'/.github/workflows/core-greenfield-clean-cutover-preflight.yml@refs/heads/main',confirm='REVIEW_CLEAN_CUTOVER_TARGET_ONLY',prefix='/accounts/'+account;
@@ -77,11 +77,21 @@ export async function collectHostedCleanTarget({env,fetchImpl=fetch,migrationNam
   return receipt;
  }catch(e){return hold(/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'CLEAN_TARGET_REVIEW_FAILED');}
 }
+export function parseExactMigrationTree(tree,workingNames){
+ need(typeof tree==='string'&&tree.length>0&&tree.length<=1024*1024&&Array.isArray(workingNames),'TARGET_MIGRATION_TREE_INVALID');
+ const paths=tree.trimEnd().split(/\r?\n/);
+ need(paths.every(p=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(p))&&new Set(paths).size===paths.length,'TARGET_MIGRATION_TREE_INVALID');
+ const names=paths.map(p=>p.slice('migrations/'.length)).sort();
+ const actual=workingNames.filter(n=>n.endsWith('.sql')).sort();
+ need(hash(names)===hash(actual),'TARGET_MIGRATION_CHECKOUT_DRIFT');
+ return names;
+}
 async function main(){
  const e=process.env;requireCleanTargetContext(e);need(process.argv.length===2,'CLI_ARGUMENTS_FORBIDDEN');
- const git=args=>execFileSync('git',args,{encoding:'utf8',maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']});
- need(git(['rev-parse','HEAD']).trim()===e.GITHUB_SHA&&!git(['status','--porcelain']).length,'TARGET_CHECKOUT_DRIFT');
- const migrationNames=git(['ls-tree','-r','--name-only',e.GITHUB_SHA,'migrations']).trim().split(/\r?\n/).filter(n=>n.endsWith('.sql')).sort().map(n=>n.slice('migrations/'.length));
+ // Exact checkout and tree capture occur in the trusted workflow before credentials.
+ need(typeof e.RUNNER_TEMP==='string'&&isAbsolute(e.RUNNER_TEMP)&&typeof e.GITHUB_WORKSPACE==='string'&&isAbsolute(e.GITHUB_WORKSPACE)&&resolve(process.cwd())===resolve(e.GITHUB_WORKSPACE),'TARGET_CHECKOUT_CONTEXT_REQUIRED');
+ const tree=readFileSync(join(e.RUNNER_TEMP,'greenfield-exact-migration-tree.txt'),'utf8');
+ const migrationNames=parseExactMigrationTree(tree,readdirSync(join(e.GITHUB_WORKSPACE,'migrations')));
  const r=await collectHostedCleanTarget({env:e,migrationNames});
  process.stdout.write(JSON.stringify(r)+'\n');if(r.status==='HOLD')process.exitCode=1;
 }
