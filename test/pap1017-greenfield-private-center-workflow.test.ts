@@ -11,6 +11,9 @@ import {
   type CleanCutoverCenterObservation, type CleanCutoverCenterPlan,
 } from "../ops/greenfield-initial-center-bootstrap-plan";
 
+import baseConfig from "../ops/wrangler.greenfield-private-center.json";
+import { preparePrivateCenterDeployment } from "../ops/greenfield-private-center-deployment";
+
 const plan: CleanCutoverCenterPlan = {
   mode: "GREENFIELD_CLEAN_CUTOVER", sourceSha: "a".repeat(40),
   manifestHash: "b".repeat(64), authorizationHash: "c".repeat(64),
@@ -106,3 +109,33 @@ it("holds committed state if independent readback observation predates batch", a
   expect(f.writes()).toBe(1);
   expect(await isolated.prepare("SELECT count(*) n FROM centers").first("n")).toBe(1);
 }, 180_000);
+
+it("packages one private Center deployment window without carrying arbitrary input into the binding", async () => {
+  const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const pin: PrivateCenterWindow = {
+    instanceId: instance.instanceId, plan, migrations, migrationDigest: "e".repeat(64),
+    publicKey: await crypto.subtle.exportKey("jwk", key.publicKey),
+  };
+  const config = preparePrivateCenterDeployment(baseConfig, JSON.stringify({
+    ...pin, unexpected: "excluded", plan: { ...plan, unexpected: "excluded" },
+  }));
+  const { define, ...deployment } = config;
+  expect(deployment).toEqual(baseConfig);
+  expect(Object.keys(define)).toEqual(["PINO_PRIVATE_CENTER_WINDOW"]);
+  const windowPayload = JSON.parse(define.PINO_PRIVATE_CENTER_WINDOW) as string;
+  expect(new TextEncoder().encode(windowPayload).byteLength).toBeGreaterThan(5 * 1024);
+  expect(JSON.parse(windowPayload)).toEqual({
+    ...pin,
+    publicKey: { kty: "EC", crv: "P-256", x: pin.publicKey.x, y: pin.publicKey.y },
+  });
+  expect(() => preparePrivateCenterDeployment({ ...baseConfig, workers_dev: true }, JSON.stringify(pin)))
+    .toThrow("PRIVATE_CENTER_CONFIG_DRIFT");
+  expect(() => preparePrivateCenterDeployment({ ...baseConfig, kv_namespaces: [{ binding: "KV" }] }, JSON.stringify(pin)))
+    .toThrow("PRIVATE_CENTER_CONFIG_DRIFT");
+  expect(() => preparePrivateCenterDeployment(baseConfig,
+    JSON.stringify({ ...pin, plan: { ...plan, candidateDb: plan.oldDb } })))
+    .toThrow("PRIVATE_CENTER_CONFIG_TARGET_DRIFT");
+  expect(() => preparePrivateCenterDeployment(baseConfig,
+    JSON.stringify({ ...pin, publicKey: { ...pin.publicKey, d: "private" } })))
+    .toThrow("PRIVATE_CENTER_WINDOW_DRIFT");
+});

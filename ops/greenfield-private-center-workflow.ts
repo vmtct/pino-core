@@ -3,10 +3,7 @@
 // This code cannot establish provider binding identity, non-access, release
 // authority, or remote runtime closure. Never deploy from this source alone.
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import {
-  prepareGreenfieldInitialCenter,
-  type CleanCutoverCenterPlan,
-} from "./greenfield-initial-center-bootstrap-plan";
+import { prepareGreenfieldInitialCenter } from "./greenfield-initial-center-bootstrap-plan";
 import {
   readCleanCandidateBinding,
   verifyCleanCandidateSchema,
@@ -16,17 +13,13 @@ import {
   type SignedCenterGrant,
   type PrivateCenterGrantContext,
 } from "./greenfield-private-center-grant";
+import { parsePrivateCenterWindow } from "./greenfield-private-center-window";
+export type { PrivateCenterWindow } from "./greenfield-private-center-window";
 
 const workflowName = "pino-core-pap1017-private-center";
 type Phase = PrivateCenterGrantContext["phase"];
 type Trigger = { windowId: string };
-export interface PrivateCenterWindow {
-  readonly instanceId: string;
-  readonly plan: CleanCutoverCenterPlan;
-  readonly migrationDigest: string;
-  readonly migrations: readonly string[];
-  readonly publicKey: JsonWebKey;
-}
+
 type PhaseReceipt = {
   status: string;
   at?: string;
@@ -38,7 +31,8 @@ export interface CenterPhaseDriver {
   wait: (phase: Phase) => Promise<SignedCenterGrant>;
   step: (name: string, callback: (attempt: number, count: number, retryLimit: number | undefined) => Promise<PhaseReceipt>) => Promise<PhaseReceipt>;
 }
-type PrivateCenterEnv = { DB: D1Database; PINO_PRIVATE_CENTER_WINDOW: string; CENTER_WORKFLOW?: Workflow };
+declare const PINO_PRIVATE_CENTER_WINDOW: string | undefined;
+type PrivateCenterEnv = { DB: D1Database; CENTER_WORKFLOW?: Workflow };
 
 function need(value: unknown, reason: string): asserts value {
   if (!value) throw Error(reason);
@@ -55,27 +49,6 @@ function firstAttempt(attempt: number, count: number, limit: number | undefined)
   need(attempt === 1 && count === 1 && limit === 0, "PRIVATE_CENTER_STEP_REEXECUTION");
 }
 
-// Only the immutable deployment window, not instance parameters or events,
-// identifies the release plan, target, migration set, or verifier key.
-function parseWindow(raw: string): PrivateCenterWindow {
-  need(typeof raw === "string" && raw.length > 0 && raw.length <= 32768, "PRIVATE_CENTER_WINDOW_MISSING");
-  const pin = JSON.parse(raw) as PrivateCenterWindow;
-  need(pin && typeof pin === "object" && pin.plan && typeof pin.plan === "object" &&
-    /^[A-Za-z0-9_-]{1,100}$/.test(pin.instanceId) &&
-    /^[a-f0-9]{64}$/.test(pin.migrationDigest) &&
-    Array.isArray(pin.migrations) && pin.migrations.length > 0 &&
-    pin.migrations.every(n => typeof n === "string" && /^\d{4}_[A-Za-z0-9_]+\.sql$/.test(n)) &&
-    new Set(pin.migrations).size === pin.migrations.length &&
-    pin.publicKey?.kty === "EC" && pin.publicKey.crv === "P-256" &&
-    typeof pin.publicKey.x === "string" && typeof pin.publicKey.y === "string" &&
-    pin.publicKey.d === undefined, "PRIVATE_CENTER_WINDOW_DRIFT");
-  return Object.freeze({
-    ...pin, plan: Object.freeze({ ...pin.plan }),
-    migrations: Object.freeze(pin.migrations.map((name: unknown) => { need(typeof name === "string", "PRIVATE_CENTER_MIGRATION_SHAPE"); return name; })),
-    publicKey: Object.freeze({ ...pin.publicKey }),
-  });
-}
-
 // Each phase consumes an independently signed observation within its own
 // durable step. Never wait for an event inside a step.do callback. The D1
 // command receipt and atomic guard remain the durable duplicate-write fence.
@@ -90,7 +63,7 @@ export async function runPrivateCenterWindow(
   let outcomeUncertain = false;
   let phase: Phase | "ADMISSION" = "ADMISSION";
   try {
-    const pin = parseWindow(rawWindow);
+    const pin = parsePrivateCenterWindow(rawWindow);
     const p = pin.plan;
     need(instance.instanceId === pin.instanceId && instance.workflowName === workflowName &&
       instance.payload && JSON.stringify(instance.payload) === JSON.stringify({ windowId: p.windowId }),
@@ -183,7 +156,8 @@ export class PrivateCenterWorkflow extends WorkflowEntrypoint<PrivateCenterEnv, 
         retries: { limit: 0, delay: 1000 }, timeout: "30 seconds",
       }, ctx => callback(ctx.attempt, ctx.step.count, ctx.config.retries?.limit)),
     };
-    return runPrivateCenterWindow(this.env.DB, this.env.PINO_PRIVATE_CENTER_WINDOW,
+    const window = typeof PINO_PRIVATE_CENTER_WINDOW === "string" ? PINO_PRIVATE_CENTER_WINDOW : "";
+    return runPrivateCenterWindow(this.env.DB, window,
       { instanceId: event.instanceId, workflowName: event.workflowName, payload: event.payload }, driver);
   }
 }
