@@ -144,3 +144,48 @@ async function prepareCenterBatch(db:D1Database,p:GreenfieldCenterPlan|CleanCuto
  const event=createAuditEvent(createRequestContext("production"),GREENFIELD_CENTER_AUDIT,"center",candidate.id,auditPayload(candidate),{type:"system",id:null},at);
  return {status:"PREPARED_BATCH_ONLY" as const,centerId:candidate.id,statements:[guard,repository.prepareInsert(candidate),new AuditRepository(db).prepareAppend(event)],...noAuthority};
 }
+
+// Internal execution component only. The admitted protected operator must
+// establish the real Founder request, exact manifest, exclusive window,
+// legacy non-access and actual D1 binding before invoking this function.
+// readObservation is the protected caller's live, independent readback,
+// not user input. No route, CLI, provider connection or authority is here.
+export async function executeCleanCutoverCenterBatch(
+ db:D1Database,plan:CleanCutoverCenterPlan,
+ readObservation:()=>Promise<CleanCutoverCenterObservation>,
+ clock:()=>Date=()=>new Date(),
+){
+ const p=Object.freeze({...plan});
+ const noAuthority={releaseAuthorized:false,providerEvidenceVerified:false,reopenAuthorized:false,rollbackAuthorized:false} as const;
+ let attempted=false;
+ let uncertain:boolean;
+ let expectedCenterId:string|undefined;
+ const hold=()=>({status:attempted?"HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const:"HOLD_BEFORE_BATCH" as const,batchAttempted:attempted,outcomeUncertain:attempted,...noAuthority});
+ try{
+  const initial=await readObservation();
+  const prepared=await prepareGreenfieldInitialCenter(db,p,initial,clock());
+  expectedCenterId=prepared.centerId;
+  // Revalidate exact live state immediately before execution, including
+  // the actual candidate binding and exclusive isolation receipt.
+  validateClean(p,await readObservation(),clock());
+  if(prepared.status==="REVIEW_REPLAY_ONLY"){
+   const fk=await db.prepare("PRAGMA foreign_key_check").all();
+   if(fk.success!==true||fk.results.length!==0)return hold();
+   return {status:"EXACT_CENTER_ALREADY_COMMITTED" as const,centerId:expectedCenterId,batchAttempted:false,outcomeUncertain:false,...noAuthority};
+  }
+  need(prepared.statements.length===3,"CENTER_BATCH_SHAPE");
+  attempted=true;
+  try{
+   const result=await db.batch(prepared.statements);
+   uncertain=result.length!==3||result.some(r=>r.success!==true);
+  }catch{uncertain=true;}
+  // A failed or lost provider response may have committed. Never retry,
+  // generate new statements, or promote/reopen on a transport response.
+  const observed=await readObservation();
+  const readback=await prepareGreenfieldInitialCenter(db,p,observed,clock());
+  if(readback.status!=="REVIEW_REPLAY_ONLY"||readback.centerId!==expectedCenterId)return hold();
+  const fk=await db.prepare("PRAGMA foreign_key_check").all();
+  if(fk.success!==true||fk.results.length!==0)return hold();
+  return {status:"EXACT_CENTER_COMMIT_OBSERVED" as const,centerId:expectedCenterId,batchAttempted:true,outcomeUncertain:uncertain,...noAuthority};
+ }catch{return hold();}
+}
