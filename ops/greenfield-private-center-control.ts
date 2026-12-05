@@ -8,6 +8,12 @@ import type { PrivateCenterWindow } from "./greenfield-private-center-workflow";
 import type { CleanCutoverCenterObservation } from "./greenfield-initial-center-bootstrap-plan";
 
 type Phase = PrivateCenterGrantContext["phase"];
+
+export interface PrivateCenterAttemptStore {
+  // Atomically reserve the key and retain it across controller restarts.
+  // Return false for an existing reservation; throw if durability is uncertain.
+  claim(key: string): Promise<boolean>;
+}
 type Reply = { success?: boolean; result?: unknown; result_info?: { cursor?: string | null } };
 type Request = (input: { method: "GET" | "POST"; path: string; body?: unknown }) => Promise<Reply>;
 type LogStep = {
@@ -72,19 +78,21 @@ export function createPrivateCenterControl(input: {
   workflowId: string;
   workflowVersionId: string;
   signingKey: CryptoKey;
+  attemptStore: PrivateCenterAttemptStore;
   request: Request;
   // Not a user-supplied receipt. Implemented by the trusted protected observer.
   observe: (phase: Phase) => Promise<CleanCutoverCenterObservation>;
   clock?: () => Date;
 }) {
   const window = JSON.parse(JSON.stringify(input.window)) as PrivateCenterWindow;
-  const { request, observe, signingKey, workflowId, workflowVersionId } = input;
+  const { request, observe, signingKey, workflowId, workflowVersionId, attemptStore } = input;
   const clock = input.clock ?? (() => new Date());
   need(uuid.test(workflowId) && uuid.test(workflowVersionId) &&
     /^[A-Za-z0-9_-]{1,100}$/.test(window.instanceId) &&
     uuid.test(window.plan.windowId) &&
     signingKey.type === "private" && signingKey.algorithm.name === "ECDSA" &&
-    signingKey.usages.length === 1 && signingKey.usages[0] === "sign",
+    signingKey.usages.length === 1 && signingKey.usages[0] === "sign" &&
+    typeof attemptStore?.claim === "function",
     "PRIVATE_CENTER_CONTROL_PIN_DRIFT");
   const exact = path + "/instances/" + window.instanceId;
   const get = async (p: string) => {
@@ -113,6 +121,12 @@ export function createPrivateCenterControl(input: {
   };
   const publicKey = () => crypto.subtle.importKey("jwk", window.publicKey,
     { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const claimAttempt = async (operation: "CREATE" | Phase) => {
+    const key = JSON.stringify([window.plan.manifestHash, window.plan.windowId, window.instanceId, operation]);
+    const claimed = await attemptStore.claim(key);
+    need(typeof claimed === "boolean", "PRIVATE_CENTER_ATTEMPT_STORE_UNPROVEN");
+    return claimed;
+  };
   // Refuse local repeated calls even after an ambiguous provider response.
   // Durable instance identity, provider readback and external admission are
   // additionally required for crash recovery; never restart an old instance.
@@ -140,6 +154,9 @@ export function createPrivateCenterControl(input: {
           signingKey, new TextEncoder().encode(payload)));
         const signature = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
         await verifyPrivateCenterGrant(context, { payload, signature }, await publicKey(), clock);
+        if (!await claimAttempt("CREATE")) {
+          return { status: "HOLD_CREATE_READBACK", reason: "PRIVATE_CENTER_ATTEMPT_REQUIRES_READBACK", attempted, ...noAuthority };
+        }
         need((await inspect()).length === 0, "PRIVATE_CENTER_START_ALREADY_EXISTS");
         await verifyPrivateCenterGrant(context, { payload, signature }, await publicKey(), clock);
         createAttempted = true;
@@ -180,6 +197,9 @@ export function createPrivateCenterControl(input: {
         const grant = { payload, signature };
         const key = await publicKey();
         await verifyPrivateCenterGrant(context, grant, key, clock);
+        if (!await claimAttempt(phase)) {
+          return { status: "HOLD_EVENT_READBACK", reason: "PRIVATE_CENTER_ATTEMPT_REQUIRES_READBACK", phase, attempted, ...noAuthority };
+        }
         const lateRows = await inspect();
         need(lateRows.length === 1 && lateRows[0]?.status === "waiting", "PRIVATE_CENTER_INSTANCE_NOT_WAITING");
         const late = expectedWait((await get(exact)).result as InstanceLog, phase, window.plan.windowId);
