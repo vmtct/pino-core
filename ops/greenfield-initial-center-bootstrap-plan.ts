@@ -49,6 +49,49 @@ export interface GreenfieldCenterObservation {
  readonly reopenReceiptHash:string;
  readonly observedAt:string;
 }
+// Clean Cutover prepares the Center while the fresh database is still detached
+// from serving Workers. The same canonical batch and receipt are reused.
+// Only a protected caller may establish the exact manifest, Founder authority,
+// exclusive window and isolation evidence; these value checks do not grant it.
+export interface CleanCutoverCenterPlan {
+ readonly mode:"GREENFIELD_CLEAN_CUTOVER";
+ readonly sourceSha:string;
+ readonly manifestHash:string;
+ readonly authorizationHash:string;
+ readonly issueNumber:number;
+ readonly runId:string;
+ readonly runAttempt:1;
+ readonly candidateDb:string;
+ readonly oldDb:string;
+ readonly oldVersion:string;
+ readonly oldDeployment:string;
+ readonly windowId:string;
+ readonly isolationReceiptHash:string;
+}
+export interface CleanCutoverCenterObservation {
+ readonly currentMain:string;
+ readonly manifestHash:string;
+ readonly phase:"ISOLATED_CANDIDATE_BOOTSTRAP";
+ readonly activeDb:string;
+ readonly boundDb:string;
+ readonly activeVersion:string;
+ readonly activeDeployment:string;
+ readonly traffic:number;
+ readonly candidateTraffic:0;
+ readonly candidateServingBindings:0;
+ readonly isolationReceiptHash:string;
+ readonly observedAt:string;
+}
+function validateClean(p:CleanCutoverCenterPlan,o:CleanCutoverCenterObservation,now:Date){
+ need(p.mode==="GREENFIELD_CLEAN_CUTOVER"&&p.candidateDb===candidateDb&&p.oldDb===oldDb,"CENTER_TARGET_DRIFT");
+ need(sha.test(p.sourceSha)&&[p.manifestHash,p.authorizationHash,p.isolationReceiptHash].every(x=>hash.test(x))&&p.authorizationHash!==p.isolationReceiptHash,"CENTER_AUTHORITY_SHAPE");
+ need(Number.isSafeInteger(p.issueNumber)&&p.issueNumber>0&&decimal.test(p.runId)&&Number.isSafeInteger(Number(p.runId))&&p.runAttempt===1,"CENTER_RUN_IDENTITY");
+ need([p.oldVersion,p.oldDeployment,p.windowId].every(x=>uuid.test(x))&&new Set([p.oldVersion,p.oldDeployment,p.windowId]).size===3,"CENTER_DEPLOYMENT_IDENTITY");
+ const at=Date.parse(o.observedAt),n=now.getTime();
+ need(Number.isFinite(at)&&Number.isFinite(n)&&new Date(at).toISOString()===o.observedAt&&at<=n&&n-at<=60000,"CENTER_OBSERVATION_STALE");
+ need(o.currentMain===p.sourceSha&&o.manifestHash===p.manifestHash&&o.phase==="ISOLATED_CANDIDATE_BOOTSTRAP"&&o.activeDb===oldDb&&o.boundDb===candidateDb&&o.activeVersion===p.oldVersion&&o.activeDeployment===p.oldDeployment&&o.traffic===100&&o.candidateTraffic===0&&o.candidateServingBindings===0&&o.isolationReceiptHash===p.isolationReceiptHash,"CENTER_CLEAN_ISOLATION_DRIFT");
+ return {mode:p.mode,sourceSha:p.sourceSha,manifestHash:p.manifestHash,authorizationHash:p.authorizationHash,issueNumber:p.issueNumber,runId:p.runId,runAttempt:p.runAttempt,candidateDb:p.candidateDb,oldDb:p.oldDb,oldVersion:p.oldVersion,oldDeployment:p.oldDeployment,windowId:p.windowId,isolationReceiptHash:p.isolationReceiptHash};
+}
 const digest=async(v:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v))),b=>b.toString(16).padStart(2,"0")).join("");
 function validate(p:GreenfieldCenterPlan,o:GreenfieldCenterObservation,now:Date) {
  need(p.mode==="FULL_GREENFIELD"&&p.candidateDb===candidateDb&&p.oldDb===oldDb,"CENTER_TARGET_DRIFT");
@@ -63,8 +106,17 @@ function validate(p:GreenfieldCenterPlan,o:GreenfieldCenterObservation,now:Date)
 }
 interface ReceiptRow {request_fingerprint:string;subject_id:string;result_json:string}
 interface AuditRow {payload_json:string;environment:string;actor_type:string;actor_id:string|null;outcome:string}
-export async function prepareGreenfieldInitialCenter(db:D1Database,p:GreenfieldCenterPlan,o:GreenfieldCenterObservation,now=new Date()){
- const identity=validate(p,o,now);
+export function prepareGreenfieldInitialCenter(db:D1Database,p:GreenfieldCenterPlan,o:GreenfieldCenterObservation,now?:Date):ReturnType<typeof prepareCenterBatch>;
+export function prepareGreenfieldInitialCenter(db:D1Database,p:CleanCutoverCenterPlan,o:CleanCutoverCenterObservation,now?:Date):ReturnType<typeof prepareCenterBatch>;
+export async function prepareGreenfieldInitialCenter(db:D1Database,p:GreenfieldCenterPlan|CleanCutoverCenterPlan,o:GreenfieldCenterObservation|CleanCutoverCenterObservation,now=new Date()){
+ if(p.mode==="GREENFIELD_CLEAN_CUTOVER"){
+  need(o.phase==="ISOLATED_CANDIDATE_BOOTSTRAP","CENTER_CLEAN_ISOLATION_DRIFT");
+  return prepareCenterBatch(db,p,validateClean(p,o,now),now);
+ }
+ need(o.phase==="REOPENED","CENTER_LIVE_STATE_DRIFT");
+ return prepareCenterBatch(db,p,validate(p,o,now),now);
+}
+async function prepareCenterBatch(db:D1Database,p:GreenfieldCenterPlan|CleanCutoverCenterPlan,identity:ReturnType<typeof validate>|ReturnType<typeof validateClean>,now:Date){
  const idempotencyKeyHash=await digest(GREENFIELD_CENTER_SCOPE+"\n"+p.candidateDb+"\n"+p.manifestHash+"\n"+p.issueNumber);
  const fingerprint=await digest(JSON.stringify(identity));
  const repository=new D1CenterRepository(db);
@@ -91,4 +143,49 @@ export async function prepareGreenfieldInitialCenter(db:D1Database,p:GreenfieldC
   .bind(createCanonicalId<"command_receipt">(now.getTime()),GREENFIELD_CENTER_SCOPE,idempotencyKeyHash,fingerprint,candidate.id,GREENFIELD_CENTER_SCOPE,JSON.stringify(result(candidate)),at);
  const event=createAuditEvent(createRequestContext("production"),GREENFIELD_CENTER_AUDIT,"center",candidate.id,auditPayload(candidate),{type:"system",id:null},at);
  return {status:"PREPARED_BATCH_ONLY" as const,centerId:candidate.id,statements:[guard,repository.prepareInsert(candidate),new AuditRepository(db).prepareAppend(event)],...noAuthority};
+}
+
+// Internal execution component only. The admitted protected operator must
+// establish the real Founder request, exact manifest, exclusive window,
+// legacy non-access and actual D1 binding before invoking this function.
+// readObservation is the protected caller's live, independent readback,
+// not user input. No route, CLI, provider connection or authority is here.
+export async function executeCleanCutoverCenterBatch(
+ db:D1Database,plan:CleanCutoverCenterPlan,
+ readObservation:()=>Promise<CleanCutoverCenterObservation>,
+ clock:()=>Date=()=>new Date(),
+){
+ const p=Object.freeze({...plan});
+ const noAuthority={releaseAuthorized:false,providerEvidenceVerified:false,reopenAuthorized:false,rollbackAuthorized:false} as const;
+ let attempted=false;
+ let uncertain:boolean;
+ let expectedCenterId:string|undefined;
+ const hold=()=>({status:attempted?"HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const:"HOLD_BEFORE_BATCH" as const,batchAttempted:attempted,outcomeUncertain:attempted,...noAuthority});
+ try{
+  const initial=await readObservation();
+  const prepared=await prepareGreenfieldInitialCenter(db,p,initial,clock());
+  expectedCenterId=prepared.centerId;
+  // Revalidate exact live state immediately before execution, including
+  // the actual candidate binding and exclusive isolation receipt.
+  validateClean(p,await readObservation(),clock());
+  if(prepared.status==="REVIEW_REPLAY_ONLY"){
+   const fk=await db.prepare("PRAGMA foreign_key_check").all();
+   if(fk.success!==true||fk.results.length!==0)return hold();
+   return {status:"EXACT_CENTER_ALREADY_COMMITTED" as const,centerId:expectedCenterId,batchAttempted:false,outcomeUncertain:false,...noAuthority};
+  }
+  need(prepared.statements.length===3,"CENTER_BATCH_SHAPE");
+  attempted=true;
+  try{
+   const result=await db.batch(prepared.statements);
+   uncertain=result.length!==3||result.some(r=>r.success!==true);
+  }catch{uncertain=true;}
+  // A failed or lost provider response may have committed. Never retry,
+  // generate new statements, or promote/reopen on a transport response.
+  const observed=await readObservation();
+  const readback=await prepareGreenfieldInitialCenter(db,p,observed,clock());
+  if(readback.status!=="REVIEW_REPLAY_ONLY"||readback.centerId!==expectedCenterId)return hold();
+  const fk=await db.prepare("PRAGMA foreign_key_check").all();
+  if(fk.success!==true||fk.results.length!==0)return hold();
+  return {status:"EXACT_CENTER_COMMIT_OBSERVED" as const,centerId:expectedCenterId,batchAttempted:true,outcomeUncertain:uncertain,...noAuthority};
+ }catch{return hold();}
 }
