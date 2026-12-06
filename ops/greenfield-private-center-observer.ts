@@ -100,7 +100,7 @@ export function createPrivateCenterPhaseObserver(input: {
   request: Request;
   // Must be a protected in-process authority check, never a boolean or
   // caller-supplied artifact: independently recheck actual exclusive window,
-  // operating window with no competing writer, preview/route/service/queue
+  // Founder-assured operating window, preview/route/service/queue
   // perimeter, shared effects and exact approval. Throw on missing or stale evidence.
   assertWindow: (phase: Phase) => Promise<void>;
   currentMain: () => Promise<string>;
