@@ -83,8 +83,7 @@ export function buildGreenfieldBootstrapCenterPlan({admission,isolation}={}){
   windowId:plan.windowId,isolationReceiptHash:isolation.receiptSha256,
  });
 }
-function main(){
- const env=process.env;
+function readHostedReviewInput(env){
  check(env.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1'&&typeof env.GITHUB_EVENT_PATH==='string'&&env.GITHUB_EVENT_PATH.length>0,'PROTECTED_CONTEXT_REQUIRED');
  check(process.argv.length===2,'CLI_ARGUMENTS_FORBIDDEN');
  const event=JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8'));
@@ -92,7 +91,28 @@ function main(){
  const gh=(path,maxBuffer=32*1024*1024)=>execFileSync('gh',['api','--method','GET','repos/'+repo+(path?'/'+path:'')],{maxBuffer,timeout:60000,stdio:['ignore','pipe','pipe']});
  const api=path=>JSON.parse(gh(path).toString('utf8'));
  const fetchArchive=id=>{check(positive(id),'ARTIFACT_ID_INVALID');return gh('actions/artifacts/'+id+'/zip');};
- const r=collectProtectedAdmissionReview({event,env,api,git,fetchArchive});
+ return {event,env,api,git,fetchArchive};
+}
+
+// Both hosted jobs use the same registered Git/GitHub reader. The execution
+// job gets the candidate review and a recheck, never a general command runner.
+export function readHostedBootstrapSource(env){
+ check(env?.GITHUB_JOB==='candidate-bootstrap'&&env.GITHUB_ACTOR_ID==='56582243','PROTECTED_BOOTSTRAP_JOB_REQUIRED');
+ const inputs=readHostedReviewInput(env);
+ check(inputs.event.issue?.title===GREENFIELD_BOOTSTRAP_TITLE,'BOOTSTRAP_TITLE_REQUIRED');
+ const admission=collectProtectedAdmissionReview(inputs);
+ check(admission.status==='REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY','BOOTSTRAP_ADMISSION_HOLD');
+ const migrationTree=inputs.git(['ls-tree','-r','--name-only',admission.request.fields.CORE_SHA,'--','migrations']).toString('utf8')
+   .split('\n').filter(path=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join('\n');
+ const recheckRequest=()=>{
+  const current=reviewContext({...inputs,reviewRequest:reviewGreenfieldBootstrapRequestContext});
+  check(equal(current,admission.request),'BOOTSTRAP_REQUEST_OR_MAIN_DRIFT');
+ };
+ return {admission,migrationTree,recheckRequest};
+}
+
+function main(){
+ const r=collectProtectedAdmissionReview(readHostedReviewInput(process.env));
  process.stdout.write(JSON.stringify(r)+'\n');
  if(r.status==='HOLD')process.exitCode=1;
 }

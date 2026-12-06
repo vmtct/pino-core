@@ -1,23 +1,19 @@
 // PAP-1017: the protected candidate-only Center bootstrap job.
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { GREENFIELD_BOOTSTRAP_TITLE } from './greenfield-release-request.mjs';
-import { buildGreenfieldBootstrapCenterPlan, collectProtectedAdmissionReview } from './greenfield-protected-admission-review.mjs';
+import { buildGreenfieldBootstrapCenterPlan, readHostedBootstrapSource } from './greenfield-protected-admission-review.mjs';
 import { makeCleanTargetTransport, parseExactMigrationTree } from './greenfield-hosted-clean-target.mjs';
 import { collectGreenfieldProviderObservation } from './greenfield-provider-observer.mjs';
 
-const repository = 'vmtct/pino-core';
 const account = '952c3c8a236f8e4cbcf6ee10b86ad70c';
 const candidateDb = 'b7c0f18c-afc2-4f2c-beed-949838d9bbfd';
 const prefix = '/accounts/' + account;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const workerName = /^[a-z0-9_][a-z0-9_-]*$/;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const hashText = value => createHash('sha256').update(value).digest('hex');
 const configPath = fileURLToPath(new URL('../../ops/wrangler.greenfield-clean-candidate.json', import.meta.url));
 const noRelease = { releaseAuthorized: false, reopenAuthorized: false, rollbackAuthorized: false };
 
@@ -219,25 +215,8 @@ async function main() {
   requireProof(env.GITHUB_JOB === 'candidate-bootstrap' && env.GITHUB_ACTOR_ID === '56582243' &&
     pathIsHosted(env.RUNNER_TEMP) && process.cwd() === env.GITHUB_WORKSPACE && process.argv.length === 2,
     'PROTECTED_BOOTSTRAP_JOB_REQUIRED');
-  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  requireProof(event.issue?.title === GREENFIELD_BOOTSTRAP_TITLE, 'BOOTSTRAP_TITLE_REQUIRED');
-  const git = args => execFileSync('git', args, { maxBuffer: 32 * 1024 * 1024, timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] });
-  const gh = path => execFileSync('gh', ['api', '--method', 'GET', 'repos/' + repository + (path ? '/' + path : '')], {
-    maxBuffer: 32 * 1024 * 1024, timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const api = path => JSON.parse(gh(path).toString('utf8'));
-  const admission = collectProtectedAdmissionReview({ event, env, api, git, fetchArchive: id => gh('actions/artifacts/' + id + '/zip') });
-  requireProof(admission.status === 'REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY', 'BOOTSTRAP_ADMISSION_HOLD');
+  const { admission, migrationTree, recheckRequest } = readHostedBootstrapSource(env);
   const plan = admission.bootstrapPlan.plan;
-  const recheckRequest = () => {
-    const issue = api('issues/' + admission.request.issueNumber);
-    requireProof(issue.id === admission.request.issueId && issue.state === 'open' && issue.user?.id === 56582243 &&
-      issue.title === GREENFIELD_BOOTSTRAP_TITLE && typeof issue.body === 'string' &&
-      hashText(issue.body) === admission.request.authorizationBodySha256 &&
-      api('git/ref/heads/main')?.object?.sha === plan.coreSha, 'BOOTSTRAP_REQUEST_OR_MAIN_DRIFT');
-  };
-  const migrationTree = git(['ls-tree', '-r', '--name-only', plan.coreSha, '--', 'migrations']).toString('utf8')
-    .split('\n').filter(path => /^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join('\n');
   const migrations = parseExactMigrationTree(migrationTree, readdirSync('migrations'));
   const { executeCleanCandidateCenterSession } = await import('../../ops/greenfield-clean-candidate-runtime.ts');
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
