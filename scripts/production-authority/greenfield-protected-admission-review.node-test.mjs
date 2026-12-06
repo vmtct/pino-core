@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {collectProtectedAdmissionReview as review} from './greenfield-protected-admission-review.mjs';
+import {createHash} from 'node:crypto';
+import {buildGreenfieldBootstrapCenterPlan,collectProtectedAdmissionReview as review} from './greenfield-protected-admission-review.mjs';
 import {GREENFIELD_BOOTSTRAP_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow,reviewGreenfieldBootstrapRequestContext} from './greenfield-release-request.mjs';
 import {buildGreenfieldBootstrapPlan,reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
 const core='a'.repeat(40),repo='vmtct/pino-core',repoId=1332939115;
@@ -76,5 +77,26 @@ test('PAP-1017 bootstrap plan holds on changed archive bytes, recovery digest or
   assert.equal(report.status,'HOLD');assert.equal(report.reason,reason);
   assert.equal(report.bootstrapAuthorized,false);noAuthority(report);
  }
+});
+test('PAP-1017 projects the exact hosted review and original isolation receipt into the native Center plan',()=>{
+ const {context,artifacts}=bootstrapPlanFixture();
+ const bootstrapPlan=reviewGreenfieldBootstrapPlan({context,artifacts});
+ const seal=evidence=>({...evidence,evidenceHash:createHash('sha256').update(JSON.stringify(evidence)).digest('hex')});
+ const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY',request:context,artifacts,bootstrapPlan,
+  bootstrapAuthorized:false,providerEvidenceVerified:false,releaseAuthorized:false,deployable:false,rollbackAuthorized:false,reopenAuthorized:false,deleteAuthorized:false};
+ const admission=seal(evidence);
+ const isolation={planSha256:bootstrapPlan.planSha256,windowId:bootstrapPlan.plan.windowId,recoveryEvidenceSha256:bootstrapPlan.plan.recoveryEvidenceSha256,receiptSha256:'8'.repeat(64)};
+ const plan=buildGreenfieldBootstrapCenterPlan({admission,isolation});
+ assert.deepEqual(plan,{
+  mode:'GREENFIELD_CLEAN_CUTOVER',sourceSha:core,manifestHash:bootstrapPlan.planSha256,authorizationHash:context.authorizationBodySha256,
+  issueNumber:context.issueNumber,runId:context.runId,runAttempt:1,
+  candidateDb:context.fields.CANDIDATE_DB,oldDb:context.fields.OLD_DB,
+  oldVersion:context.fields.PREDECESSOR_VERSION,oldDeployment:context.fields.PREDECESSOR_DEPLOYMENT,
+  windowId:context.fields.WINDOW_ID,isolationReceiptHash:isolation.receiptSha256,
+ });
+ assert.throws(()=>buildGreenfieldBootstrapCenterPlan({admission:{...admission,evidenceHash:'1'.repeat(64)},isolation}),/BOOTSTRAP_ADMISSION_EVIDENCE_INVALID/);
+ assert.throws(()=>buildGreenfieldBootstrapCenterPlan({admission:seal({...evidence,bootstrapPlan:{...bootstrapPlan,planSha256:'1'.repeat(64)}}),isolation}),/BOOTSTRAP_ADMISSION_PLAN_DRIFT/);
+ assert.throws(()=>buildGreenfieldBootstrapCenterPlan({admission,isolation:{...isolation,recoveryEvidenceSha256:'1'.repeat(64)}}),/BOOTSTRAP_ISOLATION_RECEIPT_DRIFT/);
+ assert.throws(()=>buildGreenfieldBootstrapCenterPlan({admission,isolation:{...isolation,windowId:context.fields.PREDECESSOR_VERSION}}),/BOOTSTRAP_ISOLATION_RECEIPT_DRIFT/);
 });
 test('PAP-1017 CLI locally refuses without invoking gh or reading event',()=>{let error;try{execFileSync(process.execPath,['scripts/production-authority/greenfield-protected-admission-review.mjs'],{env:{...process.env,GITHUB_ACTIONS:'false'},stdio:['ignore','pipe','pipe']});}catch(e){error=e;}assert.equal(error?.status,1);const r=JSON.parse(error.stdout.toString());assert.equal(r.reason,'PROTECTED_CONTEXT_REQUIRED');noAuthority(r);});

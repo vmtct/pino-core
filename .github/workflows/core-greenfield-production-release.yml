@@ -54,6 +54,7 @@ jobs:
           set -euo pipefail
           node --disable-warning=ExperimentalWarning --test scripts/production-authority/greenfield-private-center-s3-host.node-test.mjs
           node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers 2 \
+            test/pap1017-clean-candidate-center-session.test.ts \
             test/pap1017-greenfield-private-center-control.test.ts \
             test/pap1017-greenfield-private-center-attempt-store.test.ts \
             test/pap1017-greenfield-private-center-workflow.test.ts

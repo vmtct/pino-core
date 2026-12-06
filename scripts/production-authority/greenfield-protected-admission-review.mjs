@@ -55,6 +55,34 @@ export function collectProtectedAdmissionReview({event,env,api,git,fetchArchive,
   return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
  }catch(e){return hold(safe(e));}
 }
+
+// Project the exact hosted review into the existing native Center plan. The
+// protected caller verifies the live isolation receipt and execution authority.
+// The receipt hash identifies that same window across readback and restart.
+export function buildGreenfieldBootstrapCenterPlan({admission,isolation}={}){
+ const {evidenceHash,...evidence}=admission??{};
+ check(evidence.kind==='PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1'&&
+   evidence.status==='REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY'&&
+   evidence.bootstrapAuthorized===false&&Object.keys(noAuthority).every(k=>evidence[k]===false)&&
+   evidenceHash===hash(JSON.stringify(evidence)),'BOOTSTRAP_ADMISSION_EVIDENCE_INVALID');
+ const request=evidence.request;
+ const review=reviewGreenfieldBootstrapPlan({context:request,artifacts:evidence.artifacts});
+ check(review.status==='REVIEW_IMMUTABLE_BOOTSTRAP_PLAN_ONLY'&&equal(review,evidence.bootstrapPlan),'BOOTSTRAP_ADMISSION_PLAN_DRIFT');
+ const {plan,planSha256}=review;
+ check(positive(request.issueNumber)&&typeof request.runId==='string'&&/^[1-9][0-9]{0,15}$/.test(request.runId)&&
+   positive(Number(request.runId))&&/^[a-f0-9]{64}$/.test(request.authorizationBodySha256??''),'BOOTSTRAP_ADMISSION_REQUEST_DRIFT');
+ check(isolation?.planSha256===planSha256&&isolation.windowId===plan.windowId&&
+   isolation.recoveryEvidenceSha256===plan.recoveryEvidenceSha256&&
+   typeof isolation.receiptSha256==='string'&&/^[a-f0-9]{64}$/.test(isolation.receiptSha256)&&
+   isolation.receiptSha256!==request.authorizationBodySha256,'BOOTSTRAP_ISOLATION_RECEIPT_DRIFT');
+ return Object.freeze({
+  mode:plan.mode,sourceSha:plan.coreSha,manifestHash:planSha256,authorizationHash:request.authorizationBodySha256,
+  issueNumber:request.issueNumber,runId:request.runId,runAttempt:1,
+  candidateDb:plan.target.candidateDb,oldDb:plan.target.oldDb,
+  oldVersion:plan.predecessor.version,oldDeployment:plan.predecessor.deployment,
+  windowId:plan.windowId,isolationReceiptHash:isolation.receiptSha256,
+ });
+}
 function main(){
  const env=process.env;
  check(env.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1'&&typeof env.GITHUB_EVENT_PATH==='string'&&env.GITHUB_EVENT_PATH.length>0,'PROTECTED_CONTEXT_REQUIRED');
