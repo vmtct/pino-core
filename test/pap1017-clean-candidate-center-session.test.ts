@@ -99,16 +99,16 @@ it("executes the canonical batch on the same migrated binding, holds on failed d
 
 it("holds after restart when a lost response has no durable receipt and never resubmits the batch", async () => {
   let batches = 0, opens = 0, preparesOnRestart = 0;
-  const db = {
+  const db: Pick<D1Database, "prepare" | "batch"> = {
     prepare(sql: string) {
       if (opens > 1 && /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) preparesOnRestart++;
       return env.DB.prepare(sql);
     },
     batch: () => { batches++; return Promise.reject(Error("response lost")); },
-  } as D1Database;
+  };
   const open = () => {
     opens++;
-    return Promise.resolve({ env: { DB: db }, dispose: () => Promise.resolve() });
+    return Promise.resolve({ env: { DB: db as D1Database }, dispose: () => Promise.resolve() });
   };
   const interrupted = await executeCleanCandidateCenterSession(config, migrations, p, open, observe, clock);
   expect(interrupted).toMatchObject({
