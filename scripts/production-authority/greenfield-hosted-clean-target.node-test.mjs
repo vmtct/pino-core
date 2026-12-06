@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {makeCleanTargetTransport,collectHostedCleanTarget,requireCleanTargetContext,parseExactMigrationTree} from './greenfield-hosted-clean-target.mjs';
-import {GREENFIELD_CANDIDATE_READ_SQL} from './greenfield-provider-observer.mjs';
+import {GREENFIELD_CANDIDATE_READ_SQL,GREENFIELD_POST_BOOTSTRAP_READ_SQL,GREENFIELD_POST_BOOTSTRAP_STATE} from './greenfield-provider-observer.mjs';
 const account='952c3c8a236f8e4cbcf6ee10b86ad70c',p='/accounts/'+account,candidate='b7c0f18c-afc2-4f2c-beed-949838d9bbfd',sha='a'.repeat(40),secret='synthetic-secret-token-never-output';
 const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'vmtct/pino-core',GITHUB_REPOSITORY_ID:'1332939115',GITHUB_ACTOR:'vmtct',GITHUB_ACTOR_ID:'56582243',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:'vmtct/pino-core/.github/workflows/core-greenfield-clean-cutover-preflight.yml@refs/heads/main',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:sha,GITHUB_WORKFLOW_SHA:sha,EXPECTED_SHA:sha,TARGET_CONFIRM:'REVIEW_CLEAN_CUTOVER_TARGET_ONLY',GITHUB_RUN_ID:'321',CF_PROD_TRAIN_TOKEN:secret};
 const noAuthority=r=>['releaseAuthorized','deployable','providerMutationAuthorized','providerEvidenceVerified','rollbackAuthorized','reopenAuthorized','deleteAuthorized','legacyNonAccessVerified','continuousIsolationVerified'].every(k=>r[k]===false);
@@ -24,7 +24,7 @@ function fixture(mutate=()=>{}){return async(url,init)=>{const path=new URL(url)
  else if(path.endsWith('/domains/custom'))r=ok({domains:[]});
  else if(path.endsWith('/domains/managed'))r=ok({enabled:false});
  else if(path.endsWith('/time_travel/bookmark'))r=ok({bookmark:'fixture'});
- else if(path.endsWith('/query')){assert.equal(init.method,'POST');const row=results=>({success:true,results,meta:{changes:0,changed_db:false}});r=ok([row([{name:'0001_a.sql'}]),row([{quick_check:'ok'}]),row([]),...Array.from({length:21},()=>row([{n:0}]))]);}
+ else if(path.endsWith('/query')){assert.equal(init.method,'POST');const postBootstrap=JSON.parse(init.body).sql===GREENFIELD_POST_BOOTSTRAP_READ_SQL;const row=results=>({success:true,results,meta:{changes:0,changed_db:false}});r=ok([row([{name:'0001_a.sql'}]),row([{quick_check:'ok'}]),row([]),...Array.from({length:21},(_,index)=>row([{n:postBootstrap ? (postBootstrapCounts[index]??0) : 0}])),...(postBootstrap ? [row([postBootstrapReadback])] : [])]);}
  else throw Error('unexpected fixture path');
  r=structuredClone(r);mutate(path,r);return Response.json(r);
 };}
@@ -34,3 +34,52 @@ test('workflow is explicit manual read-only protected snapshot, no deploy capabi
 
 test('exact checked Git source names reject checkout drift and ambiguous paths',()=>{const tree='migrations/0001_a.sql\nmigrations/0002_b.sql\n';assert.deepEqual(parseExactMigrationTree(tree,['0002_b.sql','0001_a.sql']),['0001_a.sql','0002_b.sql']);for(const [t,n] of [[tree,['0001_a.sql']],[tree,['0001_a.sql','0002_b.sql','0003_c.sql']],[tree+'migrations/0001_a.sql\n',['0001_a.sql','0002_b.sql']],['migrations/../0001_a.sql\n',['0001_a.sql']]])assert.throws(()=>parseExactMigrationTree(t,n));});
 test('workflow captures and rechecks migration tree outside credential step',()=>{const w=readFileSync('.github/workflows/core-greenfield-clean-cutover-preflight.yml','utf8');const before=w.indexOf('git ls-tree'),credential=w.indexOf('CF_PROD_TRAIN_TOKEN:'),after=w.lastIndexOf('git ls-tree');assert.ok(before>=0&&before<credential&&after>credential);assert.ok(w.includes('cmp - "$RUNNER_TEMP/greenfield-exact-migration-tree.txt"'));});
+
+const postBootstrapCounts=[4,4,4,4,3,1,3,3,0,0,0,0,1];
+const postBootstrapReadback={
+  approved_center:1,active_founder:1,retired_fixtures:3,active_grants:1,
+  active_staff:0,open_sessions:0,external_identities:0,
+};
+const postBootstrapEnv={...env,TARGET_CONFIRM:'REVIEW_POST_BOOTSTRAP_TARGET_ONLY'};
+
+test('post-bootstrap target mode accepts the exact retired fixture state',async()=>{
+  const result=await collectHostedCleanTarget({env:postBootstrapEnv,migrationNames:['0001_a.sql'],fetchImpl:fixture()});
+  assert.equal(result.status,'REVIEW_PROTECTED_TARGET_SNAPSHOT_ONLY',result.reason);
+  assert.equal(result.context.confirm,postBootstrapEnv.TARGET_CONFIRM);
+  assert.equal(result.observation.candidateState,GREENFIELD_POST_BOOTSTRAP_STATE);
+  assert.equal(result.observation.postBootstrapChecksVerified,true);
+  assert.equal(result.observation.counts.access_users,4);
+  assert.ok(noAuthority(result));
+});
+
+test('post-bootstrap target mode refuses extra data, another Center, active sessions or identities',async()=>{
+  const drifts=[
+    rows=>{rows[3].results[0].n++;},
+    rows=>{rows.at(-1).results[0].approved_center=0;},
+    rows=>{rows.at(-1).results[0].retired_fixtures=2;},
+    rows=>{rows.at(-1).results[0].open_sessions=1;},
+    rows=>{rows.at(-1).results[0].external_identities=1;},
+    rows=>{rows.at(-1).results.push({...postBootstrapReadback});},
+  ];
+  for(const drift of drifts){
+    const result=await collectHostedCleanTarget({
+      env:postBootstrapEnv,migrationNames:['0001_a.sql'],
+      fetchImpl:fixture((path,response)=>{if(path.endsWith('/query'))drift(response.result);}),
+    });
+    assert.equal(result.status,'HOLD');
+    assert.equal(result.reason,'CANDIDATE_POST_BOOTSTRAP_STATE_DRIFT');
+    assert.ok(noAuthority(result));
+  }
+});
+
+test('transport modes only admit their own fixed read query against the exact candidate',async()=>{
+  const fetchImpl=async()=>Response.json({success:true,result:[]});
+  const blank=makeCleanTargetTransport(secret,fetchImpl);
+  const post=makeCleanTargetTransport(secret,fetchImpl,GREENFIELD_POST_BOOTSTRAP_STATE);
+  const request=sql=>({method:'POST',path:p+'/d1/database/'+candidate+'/query',body:{sql}});
+  await assert.rejects(blank(request(GREENFIELD_POST_BOOTSTRAP_READ_SQL)),/TARGET_PATH_FORBIDDEN/);
+  await assert.rejects(post(request(GREENFIELD_CANDIDATE_READ_SQL)),/TARGET_PATH_FORBIDDEN/);
+  await assert.rejects(post(request(GREENFIELD_POST_BOOTSTRAP_READ_SQL+'; SELECT 1')),/TARGET_PATH_FORBIDDEN/);
+  await post(request(GREENFIELD_POST_BOOTSTRAP_READ_SQL));
+  assert.throws(()=>makeCleanTargetTransport(secret,fetchImpl,'OTHER'),/INVALID_CANDIDATE_OBSERVATION_STATE/);
+});

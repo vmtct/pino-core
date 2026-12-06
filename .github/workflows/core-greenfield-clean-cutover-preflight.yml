@@ -13,6 +13,7 @@ on:
         type: choice
         options:
           - REVIEW_CLEAN_CUTOVER_TARGET_ONLY
+          - REVIEW_POST_BOOTSTRAP_TARGET_ONLY
 permissions:
   contents: read
   actions: read
@@ -21,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   target-snapshot:
-    if: github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' && github.actor == 'vmtct' && github.actor_id == '56582243' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_sha == github.sha && inputs.confirm == 'REVIEW_CLEAN_CUTOVER_TARGET_ONLY'
+    if: github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' && github.actor == 'vmtct' && github.actor_id == '56582243' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_sha == github.sha && (inputs.confirm == 'REVIEW_CLEAN_CUTOVER_TARGET_ONLY' || inputs.confirm == 'REVIEW_POST_BOOTSTRAP_TARGET_ONLY')
     runs-on: ubuntu-latest
     timeout-minutes: 6
     environment: production-train-pap1017
