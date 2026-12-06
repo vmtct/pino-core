@@ -39,7 +39,21 @@ export function buildBootstrapRecoveryEvidence(plan, bookmark) {
 // Extend the existing read-only provider transport only for version inventory
 // and the exact historical candidate bookmark. Writes go through D1.batch.
 function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch) {
-  const read = makeCleanTargetTransport(token, fetchImpl);
+  const fetchProvider = async (url, options) => {
+    let response;
+    try {
+      response = await fetchImpl(url, options);
+    } catch {
+      throw Error('BOOTSTRAP_PROVIDER_TRANSPORT_FAILED');
+    }
+    if (!response.ok) {
+      const status = response.status;
+      throw Error(Number.isInteger(status) && status >= 400 && status <= 599
+        ? 'BOOTSTRAP_PROVIDER_HTTP_' + status : 'BOOTSTRAP_PROVIDER_READ_FAILED');
+    }
+    return response;
+  };
+  const read = makeCleanTargetTransport(token, fetchProvider);
   return async input => {
     const list = input.path.startsWith(prefix + '/workers/scripts/') &&
       /^\/workers\/scripts\/[a-z0-9_][a-z0-9_-]*\/versions$/.test(input.path.slice(prefix.length));
@@ -55,18 +69,17 @@ function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch) {
     } else {
       url.searchParams.set('timestamp', timestamp);
     }
-    const response = await fetchImpl(url, {
+    const response = await fetchProvider(url, {
       method: 'GET', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(15000),
     });
-    requireProof(response.ok, 'BOOTSTRAP_PROVIDER_READ_FAILED');
     return response.json();
   };
 }
 
 const targetBindings = plan => [plan.target.candidateDb, plan.target.memberMedia, plan.target.staffDocuments, 'pino-media-cutover-pap1017'];
 
-export async function observeBootstrapPerimeter({ request, plan }) {
+export async function observeBootstrapPerimeter({ request, plan, versionBindings = new Map() }) {
   const get = async (path, query) => {
     const response = await request({ method: 'GET', path: prefix + path, ...(query ? { query } : {}) });
     requireProof(response?.success === true, 'BOOTSTRAP_PERIMETER_READ_FAILED');
@@ -112,6 +125,21 @@ export async function observeBootstrapPerimeter({ request, plan }) {
   };
 
   const forbidden = targetBindings(plan);
+  const storageForVersion = async (path, id) => {
+    const key = path + '/versions/' + id;
+    if (versionBindings.has(key)) return versionBindings.get(key);
+    const version = (await get(key)).result;
+    const bindings = version?.resources?.bindings;
+    requireProof(version?.id === id && Array.isArray(bindings), 'BOOTSTRAP_VERSION_BINDINGS_UNPROVEN');
+    const storage = bindings.flatMap(binding => {
+      if (binding.type === 'd1') return [binding.id ?? binding.database_id];
+      if (binding.type === 'r2_bucket') return [binding.bucket_name];
+      return [];
+    });
+    requireProof(storage.every(value => typeof value === 'string' && value.length > 0), 'BOOTSTRAP_VERSION_BINDINGS_UNPROVEN');
+    versionBindings.set(key, storage);
+    return storage;
+  };
   const workers = await names();
   requireProof(workers.includes('pino-core'), 'BOOTSTRAP_CORE_WORKER_MISSING');
   for (let i = 0; i < workers.length; i += 4) {
@@ -130,15 +158,8 @@ export async function observeBootstrapPerimeter({ request, plan }) {
       const ids = [...new Set([...deployment.versions.map(row => row.version_id), ...previews])];
       for (let j = 0; j < ids.length; j += 8) {
         await Promise.all(ids.slice(j, j + 8).map(async id => {
-          const version = (await get(path + '/versions/' + id)).result;
-          const bindings = version?.resources?.bindings;
-          requireProof(version?.id === id && Array.isArray(bindings), 'BOOTSTRAP_VERSION_BINDINGS_UNPROVEN');
-          const storage = bindings.flatMap(binding => {
-            if (binding.type === 'd1') return [binding.id ?? binding.database_id];
-            if (binding.type === 'r2_bucket') return [binding.bucket_name];
-            return [];
-          });
-          requireProof(storage.every(value => typeof value === 'string' && !forbidden.includes(value)),
+          const storage = await storageForVersion(path, id);
+          requireProof(storage.every(value => !forbidden.includes(value)),
             'BOOTSTRAP_CANDIDATE_EXPOSED');
           if (worker === 'pino-core' && id === plan.predecessor.version) {
             requireProof(storage.includes(plan.target.oldDb) && storage.includes(plan.target.media), 'BOOTSTRAP_PREDECESSOR_BINDINGS_DRIFT');
@@ -185,8 +206,11 @@ export async function executeProtectedBootstrap({
     observed.baselineServing.deploymentId === plan.predecessor.deployment && observed.baselineServing.versionId === plan.predecessor.version &&
     equal(observed.ledger, migrations), 'BOOTSTRAP_FRESH_TARGET_UNVERIFIED');
 
+  // Only immutable binding configuration is reusable within the attempt.
+  // Refresh serving deployments, preview configuration and membership each time.
+  const versionBindings = new Map();
   const readObservation = async () => {
-    await observeBootstrapPerimeter({ request, plan });
+    await observeBootstrapPerimeter({ request, plan, versionBindings });
     recheckRequest();
     return {
       currentMain: centerPlan.sourceSha, manifestHash: centerPlan.manifestHash, phase: 'ISOLATED_CANDIDATE_BOOTSTRAP',

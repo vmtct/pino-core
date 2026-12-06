@@ -53,9 +53,18 @@ it.sequential("denies wrong target, binding, migration and late observation drif
   expect(schema).toMatchObject({ status: "HOLD_BEFORE_BATCH", sessionClosed: true, batchAttempted: false });
   const late = await executeCleanCandidateCenterSession(config, migrations, p, open,
     () => Promise.resolve(++observations === 1 ? o : { ...o, boundDb: p.oldDb }), clock);
-  expect(late).toMatchObject({ status: "HOLD_BEFORE_BATCH", sessionClosed: true, batchAttempted: false });
-  expect(opens).toBe(3);
-  expect(closes).toBe(3);
+  expect(late).toMatchObject({
+    status: "HOLD_BEFORE_BATCH", sessionClosed: true, batchAttempted: false,
+    batch: { phase: "prewrite-observation", reason: "CENTER_CLEAN_ISOLATION_DRIFT" },
+  });
+  const unavailable = await executeCleanCandidateCenterSession(config, migrations, p, open,
+    () => Promise.reject(Error("provider request failed with private metadata")), clock);
+  expect(unavailable).toMatchObject({
+    status: "HOLD_BEFORE_BATCH", sessionClosed: true, batchAttempted: false,
+    batch: { phase: "initial-observation", reason: "CENTER_OPERATION_FAILED" },
+  });
+  expect(opens).toBe(4);
+  expect(closes).toBe(4);
   expect(await env.DB.prepare("SELECT count(*) n FROM centers").first("n")).toBe(0);
 });
 
