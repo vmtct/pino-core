@@ -1,6 +1,5 @@
 // PAP-1017 · Production Preflight. Only the separately approved candidate
 // Founder-login issue can open the existing single-D1 native session.
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -91,11 +90,34 @@ export function verifyCenterBootstrapEvidence(run, artifact, archive) {
     "FOUNDER_CENTER_ARCHIVE_DRIFT");
 }
 
-function command(program, args, maxBuffer = 1024 * 1024) {
-  return execFileSync(program, args, { maxBuffer, timeout: 30000, stdio: ["ignore", "pipe", "pipe"] });
+function githubReader(token) {
+  requireEvidence(typeof token === "string" && token.length > 0, "FOUNDER_GITHUB_TOKEN_REQUIRED");
+  const base = "https://api.github.com/repos/" + repo + "/";
+  const get = path => fetch(base + path, {
+    headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" },
+    redirect: "manual", signal: AbortSignal.timeout(30000),
+  });
+  return {
+    async api(path) {
+      const response = await get(path);
+      requireEvidence(response.ok, "FOUNDER_GITHUB_READ_FAILED");
+      return response.json();
+    },
+    async archive(path) {
+      const response = await get(path);
+      requireEvidence(response.status === 302, "FOUNDER_ARCHIVE_REDIRECT_REQUIRED");
+      const url = new URL(response.headers.get("location") ?? "");
+      requireEvidence(url.protocol === "https:" && !url.username && !url.password &&
+        (url.hostname.endsWith(".blob.core.windows.net") || url.hostname.endsWith(".githubusercontent.com")),
+        "FOUNDER_ARCHIVE_HOST_INVALID");
+      const bytes = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(30000) });
+      requireEvidence(bytes.ok, "FOUNDER_ARCHIVE_DOWNLOAD_FAILED");
+      return Buffer.from(await bytes.arrayBuffer());
+    },
+  };
 }
 
-async function main(env) {
+export function requireProtectedFounderContext(env) {
   requireEvidence(env.GITHUB_ACTIONS === "true" && env.GITHUB_REPOSITORY === repo &&
     env.GITHUB_REPOSITORY_ID === String(repoId) && env.GITHUB_ACTOR_ID === String(founderId) &&
     env.GITHUB_EVENT_NAME === "issues" && env.GITHUB_REF === "refs/heads/main" &&
@@ -104,37 +126,42 @@ async function main(env) {
     typeof env.GITHUB_WORKSPACE === "string" && resolve(process.cwd()) === resolve(env.GITHUB_WORKSPACE) &&
     typeof env.RUNNER_TEMP === "string" && isAbsolute(env.RUNNER_TEMP) &&
     process.argv.length === 2, "FOUNDER_PROTECTED_CONTEXT_REQUIRED");
+}
+
+async function main(env) {
+  requireProtectedFounderContext(env);
 
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-  const gh = path => command("gh", ["api", "--method", "GET", "repos/" + repo + "/" + path]);
-  const api = path => JSON.parse(gh(path).toString("utf8"));
-  const git = args => command("git", args).toString("utf8");
-  const checkRequest = () => {
+  const checkoutSha = readFileSync(join(env.RUNNER_TEMP, "greenfield-founder-checkout-sha.txt"), "utf8").trim();
+  const clean = readFileSync(join(env.RUNNER_TEMP, "greenfield-founder-checkout-status.txt"), "utf8").length === 0;
+  const { api, archive } = githubReader(env.GH_TOKEN);
+  const checkRequest = async () => {
     requireEvidence(Number.isSafeInteger(event?.issue?.number) && event.issue.number > 0, "FOUNDER_ISSUE_NUMBER_INVALID");
     return verifyFounderLoginIssue({
-      event, issue: api("issues/" + event.issue.number), coreSha: env.GITHUB_SHA,
-      checkoutSha: git(["rev-parse", "HEAD"]).trim(),
-      currentMain: api("git/ref/heads/main")?.object?.sha,
-      clean: git(["status", "--porcelain"]).length === 0,
+      event, issue: await api("issues/" + event.issue.number), coreSha: env.GITHUB_SHA,
+      checkoutSha, currentMain: (await api("git/ref/heads/main"))?.object?.sha, clean,
     });
   };
-  const { plan, planSha256 } = checkRequest();
+  const { plan, planSha256 } = await checkRequest();
   const id = Number(env.GITHUB_RUN_ID);
-  const run = api("actions/runs/" + id);
+  const run = await api("actions/runs/" + id);
   requireEvidence(Number.isSafeInteger(id) && id > 0 && run?.id === id &&
     run.path === workflow && run.head_sha === plan.coreSha && run.head_branch === "main" &&
     run.event === "issues" && run.repository?.id === repoId && run.head_repository?.id === repoId &&
     run.actor?.id === founderId && run.run_attempt === 1 && run.status === "in_progress", "FOUNDER_RUN_DRIFT");
-  const latestCi = api("actions/workflows/333442995/runs?branch=main&event=push&per_page=1&head_sha=" + plan.coreSha)
+  const latestCi = (await api("actions/workflows/333442995/runs?branch=main&event=push&per_page=1&head_sha=" + plan.coreSha))
     ?.workflow_runs?.[0];
   requireEvidence(latestCi?.workflow_id === 333442995 && latestCi.head_sha === plan.coreSha &&
     latestCi.head_branch === "main" && latestCi.event === "push" && latestCi.repository?.id === repoId &&
     latestCi.status === "completed" && latestCi.conclusion === "success", "FOUNDER_MAIN_CI_REQUIRED");
 
   const artifactPath = "actions/artifacts/" + center.artifactId;
-  verifyCenterBootstrapEvidence(api("actions/runs/" + center.runId), api(artifactPath), gh(artifactPath + "/zip"));
+  const [centerRun, centerArtifact, centerArchive] = await Promise.all([
+    api("actions/runs/" + center.runId), api(artifactPath), archive(artifactPath + "/zip"),
+  ]);
+  verifyCenterBootstrapEvidence(centerRun, centerArtifact, centerArchive);
   const migrations = parseExactMigrationTree(
-    git(["ls-tree", "-r", "--name-only", plan.coreSha, "--", "migrations"])
+    readFileSync(join(env.RUNNER_TEMP, "greenfield-founder-migrations.txt"), "utf8")
       .split(/\r?\n/).filter(path => /^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join("\n"),
     readdirSync("migrations"),
   );
@@ -142,7 +169,7 @@ async function main(env) {
   const versionBindings = new Map();
   const recheckAdmission = async () => {
     await observeBootstrapPerimeter({ request, plan, versionBindings });
-    requireEvidence(checkRequest().planSha256 === planSha256, "FOUNDER_REQUEST_DRIFT");
+    requireEvidence((await checkRequest()).planSha256 === planSha256, "FOUNDER_REQUEST_DRIFT");
   };
   const config = JSON.parse(readFileSync(configPath, "utf8"));
   const { executeCandidateFounderLogin } = await import("../../ops/greenfield-candidate-founder-session.ts");

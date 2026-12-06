@@ -34,6 +34,14 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Verify the candidate Founder approval contract
         run: node --test scripts/production-authority/greenfield-protected-founder-login.node-test.mjs
+      - name: Capture the exact clean checkout and migration tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > "$RUNNER_TEMP/greenfield-founder-checkout-sha.txt"
+          git status --porcelain > "$RUNNER_TEMP/greenfield-founder-checkout-status.txt"
+          test ! -s "$RUNNER_TEMP/greenfield-founder-checkout-status.txt"
+          git ls-tree -r --name-only "$GITHUB_SHA" -- migrations > "$RUNNER_TEMP/greenfield-founder-migrations.txt"
       - name: Execute exact isolated candidate Founder login
         env:
           GH_TOKEN: ${{ github.token }}

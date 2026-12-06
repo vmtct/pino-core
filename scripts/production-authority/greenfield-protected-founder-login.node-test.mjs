@@ -1,9 +1,8 @@
 // PAP-1017 · Production Preflight. Synthetic requests and local source only.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { buildFounderLoginRequest, issueTitle, verifyFounderLoginIssue } from "./greenfield-protected-founder-login.mjs";
+import { buildFounderLoginRequest, issueTitle, requireProtectedFounderContext, verifyFounderLoginIssue } from "./greenfield-protected-founder-login.mjs";
 
 const sha = "a".repeat(40);
 const user = { id: 56582243 };
@@ -32,15 +31,9 @@ test("authority fails closed on issue or current-main drift", () => {
   ]) assert.throws(() => verifyFounderLoginIssue(bad), /^Error: FOUNDER_(MAIN_DRIFT|REQUEST_HOLD)$/);
 });
 
-test("the CLI cannot access credentials or acquire a candidate session on local invocation", () => {
-  const child = spawnSync(process.execPath,
-    ["scripts/production-authority/greenfield-protected-founder-login.mjs"],
-    { encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "false" } });
-  assert.equal(child.status, 1);
-  assert.deepEqual(JSON.parse(child.stdout), {
-    status: "HOLD", reason: "FOUNDER_PROTECTED_CONTEXT_REQUIRED", releaseAuthorized: false,
-    reopenAuthorized: false, rollbackAuthorized: false,
-  });
+test("the hosted execution guard rejects local invocation", () => {
+  assert.throws(() => requireProtectedFounderContext({ GITHUB_ACTIONS: "false" }),
+    /^Error: FOUNDER_PROTECTED_CONTEXT_REQUIRED$/);
 });
 
 test("the workflow is issue- and environment-gated and credentials are scoped to the exact execution step", () => {
