@@ -1,6 +1,7 @@
 // PAP-1017: local cryptographic and mocked provider control tests.
 import { expect, it } from "vitest";
 import { createPrivateCenterControl } from "../ops/greenfield-private-center-control";
+import { drivePrivateCenterWindow } from "../ops/greenfield-private-center-hosted-control";
 import type { PrivateCenterWindow } from "../ops/greenfield-private-center-workflow";
 import type { CleanCutoverCenterObservation } from "../ops/greenfield-initial-center-bootstrap-plan";
 
@@ -9,7 +10,7 @@ const workflowId = "11111111-2222-3333-4444-555555555555";
 const workflowVersionId = "22222222-3333-4444-5555-666666666666";
 const clock = () => new Date("2026-12-05T00:00:30.000Z");
 async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: boolean; wrongPhase?: boolean;
-  wrongKey?: boolean; failClaim?: boolean; closeWindowAfterClaim?: number; observedCenterId?: string } = {}) {
+  wrongKey?: boolean; failClaim?: boolean; closeWindowAfterClaim?: number; observedCenterId?: string; drive?: boolean } = {}) {
   const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const window: PrivateCenterWindow = {
     instanceId: "pap1017-test-window", migrationDigest: "e".repeat(64),
@@ -29,7 +30,7 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
     traffic: 100, candidateTraffic: 0, candidateServingBindings: 0,
     isolationReceiptHash: p.isolationReceiptHash, observedAt: clock().toISOString(),
   };
-  let created = false, prepared = false, complete = false, logs = 0, posts = 0;
+  let created = false, prepared = false, committed = false, complete = false, logs = 0, posts = 0;
   const request: Parameters<typeof createPrivateCenterControl>[0]["request"] = async a => {
     // Model an asynchronous transport boundary, including overlapping calls.
     await Promise.resolve();
@@ -51,7 +52,13 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
           { type: "waitForEvent", name: "await-prepare", event_type: "PAP1017_PREPARE", finished: true },
           { type: "step", name: "prepare-center-readonly", success: true, config: { retries: { limit: 0 } },
             attempts: [{ success: true }], output: JSON.stringify({ status: "PREPARED_READONLY", at: clock().toISOString() }) },
-          { type: "waitForEvent", name: "await-commit", event_type: "PAP1017_COMMIT", finished: false },
+          { type: "waitForEvent", name: "await-commit", event_type: "PAP1017_COMMIT", finished: committed },
+          ...(committed ? [
+            { type: "step", name: "commit-center-once", success: true, config: { retries: { limit: 0 } },
+              attempts: [{ success: true }], output: JSON.stringify({ status: "BATCH_ATTEMPT_OBSERVED",
+                at: clock().toISOString(), centerId: "center-fixture", batchAttempted: true }) },
+            { type: "waitForEvent", name: "await-readback", event_type: "PAP1017_READBACK", finished: false },
+          ] : []),
         ] } };
         return { success: true, result: { status: "waiting", params: { windowId: p.windowId }, steps: [{
           type: "waitForEvent", name: "await-prepare",
@@ -69,9 +76,15 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
       }
       if (a.path.endsWith("/events/PAP1017_PREPARE")) {
         if (options.lose) throw Error("lost response");
+        if (options.drive) prepared = true;
         return { success: true, result: { instanceId: window.instanceId, timestamp: clock().toISOString() } };
       }
       if (a.path.endsWith("/events/PAP1017_COMMIT")) {
+        if (options.drive) committed = true;
+        return { success: true, result: { instanceId: window.instanceId, timestamp: clock().toISOString() } };
+      }
+      if (options.drive && a.path.endsWith("/events/PAP1017_READBACK")) {
+        complete = true;
         return { success: true, result: { instanceId: window.instanceId, timestamp: clock().toISOString() } };
       }
     }
@@ -97,6 +110,25 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
   return { control: restart(), restart, posts: () => posts, observePrepared: () => { prepared = true; },
     observeComplete: () => { complete = true; } };
 }
+
+it("drives only verified phases and ends with independent Center readback", async () => {
+  const f = await setup({ drive: true });
+  expect(await drivePrivateCenterWindow(f.control, () => Promise.resolve())).toMatchObject({
+    status: "EXACT_CENTER_COMMIT_READBACK_ONLY", centerId: "center-fixture", releaseAuthorized: false,
+  });
+  expect(f.posts()).toBe(4);
+});
+
+it("halts the hosted run when a phase send outcome is ambiguous", async () => {
+  const f = await setup({ drive: true, lose: true });
+  expect(await drivePrivateCenterWindow(f.control, () => Promise.resolve())).toMatchObject({
+    status: "HOLD_EVENT_READBACK", phase: "PREPARE", attempted: true,
+  });
+  expect(await drivePrivateCenterWindow(f.restart(), () => Promise.resolve())).toMatchObject({
+    status: "HOLD_BEFORE_CREATE",
+  });
+  expect(f.posts()).toBe(2);
+});
 
 it("reads a completed Center commit after restart without sending another request to write", async () => {
   const f = await setup();

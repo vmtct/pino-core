@@ -1,7 +1,7 @@
 // PAP-1017: host-side phase control for the native private Center Workflow.
 // Internal to the protected operator; no CLI, credentials, deployment or
 // release admission. The caller MUST independently prove the exact authorized
-// window, deployment/perimeter and continuous legacy-writer isolation before
+// window, deployment/perimeter and operational exclusivity before
 // providing the observation function or invoking these operations.
 import { encodePrivateCenterGrant, verifyPrivateCenterGrant, type PrivateCenterGrantContext } from "./greenfield-private-center-grant";
 import type { PrivateCenterWindow } from "./greenfield-private-center-workflow";
@@ -135,6 +135,22 @@ export function createPrivateCenterControl(input: {
   let inFlight = false;
   const sent = new Set<Phase>();
   return {
+    async readWorkflowState() {
+      try {
+        const rows = await inspect();
+        const row = rows[0];
+        if (!row || row.status === "queued" || row.status === "running") return { state: "PENDING" as const };
+        if (row.status === "complete") return { state: "COMPLETE" as const };
+        need(row.status === "waiting", "PRIVATE_CENTER_WORKFLOW_STATE_UNEXPECTED");
+        const log = (await get(exact)).result as InstanceLog;
+        const phase = Array.isArray(log?.steps) ? phases[(log.steps.length - 1) / 2] : undefined;
+        need(phase, "PRIVATE_CENTER_PHASE_DRIFT");
+        expectedWait(log, phase, window.plan.windowId);
+        return { state: "WAITING" as const, phase };
+      } catch (e) {
+        return { state: "HOLD" as const, reason: safe(e) };
+      }
+    },
     async readCompletedCenter() {
       try {
         const rows = await inspect();
