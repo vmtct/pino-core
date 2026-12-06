@@ -120,7 +120,7 @@ export async function prepareGreenfieldInitialCenter(db:D1Database,p:GreenfieldC
  need(o.phase==="REOPENED","CENTER_LIVE_STATE_DRIFT");
  return prepareCenterBatch(db,p,validate(p,o,now),now);
 }
-async function prepareCenterBatch(db:D1Database,p:GreenfieldCenterPlan|CleanCutoverCenterPlan,identity:ReturnType<typeof validate>|ReturnType<typeof validateClean>,now:Date){
+async function prepareCenterBatch(db:D1Database,p:GreenfieldCenterPlan|CleanCutoverCenterPlan,identity:ReturnType<typeof validate>|ReturnType<typeof validateClean>,now:Date,mode:"prepare"|"readback"="prepare"){
  const idempotencyKeyHash=await digest(GREENFIELD_CENTER_SCOPE+"\n"+p.candidateDb+"\n"+p.manifestHash+"\n"+p.issueNumber);
  const fingerprint=await digest(JSON.stringify(identity));
  const repository=new D1CenterRepository(db);
@@ -135,6 +135,7 @@ async function prepareCenterBatch(db:D1Database,p:GreenfieldCenterPlan|CleanCuto
   need(audits.results.length===1&&audits.results[0]?.payload_json===JSON.stringify(auditPayload(center))&&audits.results[0]?.environment==="production"&&audits.results[0]?.actor_type==="system"&&audits.results[0]?.actor_id===null&&audits.results[0]?.outcome==="succeeded","CENTER_AUDIT_DRIFT");
   return {status:"REVIEW_REPLAY_ONLY" as const,centerId:center.id,statements:[],...noAuthority};
  }
+ need(mode==="prepare","CENTER_RECEIPT_MISSING");
  need(!center,"CENTER_EXISTING_WITHOUT_EXACT_RECEIPT");
  const count=await db.prepare("SELECT count(*) n FROM centers").first<{n:number}>();
  need(count?.n===0,"CENTER_DATABASE_NOT_EMPTY");
@@ -151,7 +152,7 @@ async function prepareCenterBatch(db:D1Database,p:GreenfieldCenterPlan|CleanCuto
 
 // Internal execution component only. The admitted protected operator must
 // establish the real Founder request, exact manifest, exclusive window,
-// legacy non-access and actual D1 binding before invoking this function.
+// candidate isolation and actual D1 binding before invoking this function.
 // readObservation is the protected caller's live, independent readback,
 // not user input. No route, CLI, provider connection or authority is here.
 export async function executeCleanCutoverCenterBatch(
@@ -186,10 +187,34 @@ export async function executeCleanCutoverCenterBatch(
   // A failed or lost provider response may have committed. Never retry,
   // generate new statements, or promote/reopen on a transport response.
   const observed=await readObservation();
-  const readback=await prepareGreenfieldInitialCenter(db,p,observed,clock());
+  const at=clock();
+  const readback=await prepareCenterBatch(db,p,validateClean(p,observed,at),at,"readback");
   if(readback.status!=="REVIEW_REPLAY_ONLY"||readback.centerId!==expectedCenterId)return hold();
   const fk=await db.prepare("PRAGMA foreign_key_check").all();
   if(fk.success!==true||fk.results.length!==0)return hold();
   return {status:"EXACT_CENTER_COMMIT_OBSERVED" as const,centerId:expectedCenterId,batchAttempted:true,outcomeUncertain:uncertain,...noAuthority};
  }catch{return hold();}
+}
+
+// An interrupted run may have committed even if no response arrived. A fresh
+// session can reconcile the original plan without preparing another batch.
+export async function recoverCleanCutoverCenterBatch(
+ db:D1Database,plan:CleanCutoverCenterPlan,
+ readObservation:()=>Promise<CleanCutoverCenterObservation>,
+ clock:()=>Date=()=>new Date(),
+){
+ const p=Object.freeze({...plan});
+ const evidence={batchAttempted:false,releaseAuthorized:false,providerEvidenceVerified:false,reopenAuthorized:false,rollbackAuthorized:false} as const;
+ try{
+  const initial=await readObservation();
+  const at=clock();
+  const receipt=await prepareCenterBatch(db,p,validateClean(p,initial,at),at,"readback");
+  need(receipt.status==="REVIEW_REPLAY_ONLY","CENTER_RECEIPT_MISSING");
+  const fk=await db.prepare("PRAGMA foreign_key_check").all();
+  need(fk.success===true&&fk.results.length===0,"CENTER_FOREIGN_KEY_DRIFT");
+  validateClean(p,await readObservation(),clock());
+  return {status:"EXACT_CENTER_ALREADY_COMMITTED" as const,centerId:receipt.centerId,outcomeUncertain:false,...evidence};
+ }catch{
+  return {status:"HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const,outcomeUncertain:true,...evidence};
+ }
 }

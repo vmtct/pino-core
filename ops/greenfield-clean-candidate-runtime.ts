@@ -4,6 +4,7 @@
 // binding identity, isolation, Founder authority and exclusive release window.
 import {
   executeCleanCutoverCenterBatch,
+  recoverCleanCutoverCenterBatch,
   type CleanCutoverCenterPlan,
   type CleanCutoverCenterObservation,
 } from "./greenfield-initial-center-bootstrap-plan";
@@ -105,7 +106,8 @@ export async function probeCleanCandidateRuntime(
 // opener and live observations must be independently admitted by a trusted
 // caller. Neither a supplied plan nor this result authorizes live execution.
 // Do not impose a blank-Center probe on exact receipt recovery/replay.
-export async function executeCleanCandidateCenterSession(
+async function runCleanCandidateCenterSession(
+  operation: "bootstrap" | "recover",
   config: unknown,
   exactMigrations: readonly string[],
   plan: CleanCutoverCenterPlan,
@@ -137,7 +139,7 @@ export async function executeCleanCandidateCenterSession(
     return {
       status: "HOLD_CANDIDATE_RUNTIME_OPEN" as const,
       batch: null, sessionClosed: false, batchAttempted: false,
-      outcomeUncertain: false, ...noAuthority,
+      outcomeUncertain: operation === "recover", ...noAuthority,
     };
   }
   let batch: Awaited<ReturnType<typeof executeCleanCutoverCenterBatch>> | null = null;
@@ -147,7 +149,8 @@ export async function executeCleanCandidateCenterSession(
     const db = requireSingleBinding(runtime);
     await verifyCleanCandidateSchema(db, names);
     enteredExecutor = true;
-    batch = await executeCleanCutoverCenterBatch(db, p, readObservation, clock);
+    const runBatch = operation === "recover" ? recoverCleanCutoverCenterBatch : executeCleanCutoverCenterBatch;
+    batch = await runBatch(db, p, readObservation, clock);
   } catch {
     // Never automatically open another session or retry an uncertain batch.
   } finally {
@@ -163,8 +166,11 @@ export async function executeCleanCandidateCenterSession(
       enteredExecutor ? "HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const : "HOLD_BEFORE_BATCH" as const;
   return {
     status, batch, sessionClosed,
-    batchAttempted: batch ? batch.batchAttempted : enteredExecutor ? null : false,
-    outcomeUncertain: batch ? batch.outcomeUncertain : enteredExecutor,
+    batchAttempted: operation === "recover" ? false : batch ? batch.batchAttempted : enteredExecutor ? null : false,
+    outcomeUncertain: batch ? batch.outcomeUncertain : operation === "recover" || enteredExecutor,
     ...noAuthority,
   };
 }
+
+export const executeCleanCandidateCenterSession = runCleanCandidateCenterSession.bind(null, "bootstrap");
+export const recoverCleanCandidateCenterSession = runCleanCandidateCenterSession.bind(null, "recover");

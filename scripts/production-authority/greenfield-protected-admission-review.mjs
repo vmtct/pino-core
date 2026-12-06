@@ -1,4 +1,4 @@
-// PAP-1017: protected entrypoint for read-only greenfield release admission.
+// PAP-1017: protected entrypoint for read-only greenfield bootstrap and release admission.
 // No provider credential, deployment, or write authority is granted here.
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -6,9 +6,10 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
+import {GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
 import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
 import {reviewGreenfieldReleaseManifest} from './greenfield-final-release-manifest.mjs';
+import {reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -16,11 +17,11 @@ const noAuthority={providerEvidenceVerified:false,releaseAuthorized:false,deploy
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const safe=e=>/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'PROTECTED_REVIEW_FAILED';
 const hold=reason=>({kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'HOLD',reason,...noAuthority});
-function reviewContext({event,env,api,git}){
+function reviewContext({event,env,api,git,reviewRequest}){
  const issueNumber=event?.issue?.number;
  check(positive(issueNumber),'ISSUE_NUMBER_INVALID');
  const repository=api(''),issue=api('issues/'+issueNumber);
- const ctx=reviewGreenfieldReleaseRequestContext({event,issue,repository,env,checkoutSha:git(['rev-parse','HEAD']).toString('utf8').trim(),currentMain:api('git/ref/heads/main')?.object?.sha,clean:git(['status','--porcelain']).length===0});
+ const ctx=reviewRequest({event,issue,repository,env,checkoutSha:git(['rev-parse','HEAD']).toString('utf8').trim(),currentMain:api('git/ref/heads/main')?.object?.sha,clean:git(['status','--porcelain']).length===0});
  check(ctx.status==='REQUEST_CONTEXT_REVIEW_ONLY','REQUEST_CONTEXT_HOLD');
  const id=Number(env.GITHUB_RUN_ID),workflow=api('actions/workflows/core-greenfield-production-release.yml'),run=api('actions/runs/'+id);
  check(positive(id)&&workflow?.path===GREENFIELD_RELEASE_WORKFLOW&&workflow.state==='active'&&positive(workflow.id),'PROTECTED_WORKFLOW_DRIFT');
@@ -33,19 +34,56 @@ export function collectProtectedAdmissionReview({event,env,api,git,fetchArchive,
   // again to the independently read repository, event issue and actual run.
   check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1','PROTECTED_CONTEXT_REQUIRED');
   check(typeof api==='function'&&typeof git==='function'&&typeof fetchArchive==='function'&&Number.isFinite(now),'INPUT_INVALID');
-  const initial=reviewContext({event,env,api,git});
+  const isBootstrap=event?.issue?.title===GREENFIELD_BOOTSTRAP_TITLE;
+  const reviewRequest=isBootstrap?reviewGreenfieldBootstrapRequestContext:reviewGreenfieldReleaseRequestContext;
+  const initial=reviewContext({event,env,api,git,reviewRequest});
   const artifacts=reviewGreenfieldReleaseArtifacts({context:initial,api,git,fetchArchive,now});
   check(artifacts.status==='REVIEW_CONSUMER_ARTIFACT_ONLY','HOSTED_ARTIFACT_ADMISSION_HOLD');
+  if(isBootstrap){
+   const bootstrapPlan=reviewGreenfieldBootstrapPlan({context:initial,artifacts});
+   check(bootstrapPlan.status==='REVIEW_IMMUTABLE_BOOTSTRAP_PLAN_ONLY','BOOTSTRAP_PLAN_HOLD');
+   const final=reviewContext({event,env,api,git,reviewRequest});
+   check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
+   const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,bootstrapPlan,bootstrapAuthorized:false,...noAuthority};
+   return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
+  }
   const manifest=reviewGreenfieldReleaseManifest({context:initial,artifacts});
   check(manifest.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY','FULL_RELEASE_MANIFEST_HOLD');
-  const final=reviewContext({event,env,api,git});
+  const final=reviewContext({event,env,api,git,reviewRequest});
   check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
   const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,manifest,missingProofs:[...manifest.manifest.requiredProofs],...noAuthority};
   return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
  }catch(e){return hold(safe(e));}
 }
-function main(){
- const env=process.env;
+
+// Project the exact hosted review into the existing native Center plan. The
+// protected caller verifies the live isolation receipt and execution authority.
+// The receipt hash identifies that same window across readback and restart.
+export function buildGreenfieldBootstrapCenterPlan({admission,isolation}={}){
+ const {evidenceHash,...evidence}=admission??{};
+ check(evidence.kind==='PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1'&&
+   evidence.status==='REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY'&&
+   evidence.bootstrapAuthorized===false&&Object.keys(noAuthority).every(k=>evidence[k]===false)&&
+   evidenceHash===hash(JSON.stringify(evidence)),'BOOTSTRAP_ADMISSION_EVIDENCE_INVALID');
+ const request=evidence.request;
+ const review=reviewGreenfieldBootstrapPlan({context:request,artifacts:evidence.artifacts});
+ check(review.status==='REVIEW_IMMUTABLE_BOOTSTRAP_PLAN_ONLY'&&equal(review,evidence.bootstrapPlan),'BOOTSTRAP_ADMISSION_PLAN_DRIFT');
+ const {plan,planSha256}=review;
+ check(positive(request.issueNumber)&&typeof request.runId==='string'&&/^[1-9][0-9]{0,15}$/.test(request.runId)&&
+   positive(Number(request.runId))&&/^[a-f0-9]{64}$/.test(request.authorizationBodySha256??''),'BOOTSTRAP_ADMISSION_REQUEST_DRIFT');
+ check(isolation?.planSha256===planSha256&&isolation.windowId===plan.windowId&&
+   isolation.recoveryEvidenceSha256===plan.recoveryEvidenceSha256&&
+   typeof isolation.receiptSha256==='string'&&/^[a-f0-9]{64}$/.test(isolation.receiptSha256)&&
+   isolation.receiptSha256!==request.authorizationBodySha256,'BOOTSTRAP_ISOLATION_RECEIPT_DRIFT');
+ return Object.freeze({
+  mode:plan.mode,sourceSha:plan.coreSha,manifestHash:planSha256,authorizationHash:request.authorizationBodySha256,
+  issueNumber:request.issueNumber,runId:request.runId,runAttempt:1,
+  candidateDb:plan.target.candidateDb,oldDb:plan.target.oldDb,
+  oldVersion:plan.predecessor.version,oldDeployment:plan.predecessor.deployment,
+  windowId:plan.windowId,isolationReceiptHash:isolation.receiptSha256,
+ });
+}
+function readHostedReviewInput(env){
  check(env.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1'&&typeof env.GITHUB_EVENT_PATH==='string'&&env.GITHUB_EVENT_PATH.length>0,'PROTECTED_CONTEXT_REQUIRED');
  check(process.argv.length===2,'CLI_ARGUMENTS_FORBIDDEN');
  const event=JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,'utf8'));
@@ -53,7 +91,28 @@ function main(){
  const gh=(path,maxBuffer=32*1024*1024)=>execFileSync('gh',['api','--method','GET','repos/'+repo+(path?'/'+path:'')],{maxBuffer,timeout:60000,stdio:['ignore','pipe','pipe']});
  const api=path=>JSON.parse(gh(path).toString('utf8'));
  const fetchArchive=id=>{check(positive(id),'ARTIFACT_ID_INVALID');return gh('actions/artifacts/'+id+'/zip');};
- const r=collectProtectedAdmissionReview({event,env,api,git,fetchArchive});
+ return {event,env,api,git,fetchArchive};
+}
+
+// Both hosted jobs use the same registered Git/GitHub reader. The execution
+// job gets the candidate review and a recheck, never a general command runner.
+export function readHostedBootstrapSource(env){
+ check(env?.GITHUB_JOB==='candidate-bootstrap'&&env.GITHUB_ACTOR_ID==='56582243','PROTECTED_BOOTSTRAP_JOB_REQUIRED');
+ const inputs=readHostedReviewInput(env);
+ check(inputs.event.issue?.title===GREENFIELD_BOOTSTRAP_TITLE,'BOOTSTRAP_TITLE_REQUIRED');
+ const admission=collectProtectedAdmissionReview(inputs);
+ check(admission.status==='REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY','BOOTSTRAP_ADMISSION_HOLD');
+ const migrationTree=inputs.git(['ls-tree','-r','--name-only',admission.request.fields.CORE_SHA,'--','migrations']).toString('utf8')
+   .split('\n').filter(path=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join('\n');
+ const recheckRequest=()=>{
+  const current=reviewContext({...inputs,reviewRequest:reviewGreenfieldBootstrapRequestContext});
+  check(equal(current,admission.request),'BOOTSTRAP_REQUEST_OR_MAIN_DRIFT');
+ };
+ return {admission,migrationTree,recheckRequest};
+}
+
+function main(){
+ const r=collectProtectedAdmissionReview(readHostedReviewInput(process.env));
  process.stdout.write(JSON.stringify(r)+'\n');
  if(r.status==='HOLD')process.exitCode=1;
 }
