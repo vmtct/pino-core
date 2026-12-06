@@ -37,6 +37,7 @@ const bootstrapDynamic=Object.freeze({
   CORE_SHA:sha,PREDECESSOR_VERSION:uuid,PREDECESSOR_DEPLOYMENT:uuid,WINDOW_ID:uuid,
   SOURCE_RUN_ID:positive,SOURCE_ARTIFACT_ID:positive,REVIEW_RUN_ID:positive,REVIEW_ARTIFACT_ID:positive,
   BOOTSTRAP_PLAN_SHA256:digest,RECOVERY_EVIDENCE_SHA256:digest,
+  RECOVERY_POINT_TIMESTAMP:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
 });
 const valid=(re,v)=>typeof v==='string'&&re.test(v);
 const hash=v=>createHash('sha256').update(v).digest('hex');

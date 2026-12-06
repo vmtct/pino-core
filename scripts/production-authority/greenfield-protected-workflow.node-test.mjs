@@ -11,9 +11,10 @@ test('greenfield protected workflow has only the exact opened issue/main/actor f
  assert.match(workflow,/persist-credentials: false/);
  assert.match(workflow,/cancel-in-progress: false/);
 });
-test('greenfield admission-only workflow has read permissions and no mutation or provider credential path',()=>{
+test('greenfield admission job has read permissions and no provider credential path',()=>{
  assert.match(workflow,/^permissions:\n  contents: read\n  actions: read\n  pull-requests: read\n  issues: read$/m);
- assert.doesNotMatch(workflow,/secrets\.|write-all|:\s*write\b|\bwrangler\b|\bcurl\b|\bgh (api|issue|workflow)\b|\bdeploy\b|\brollback\b/);
+ const admission = workflow.slice(0,workflow.indexOf('\n  candidate-bootstrap:'));
+ assert.doesNotMatch(admission,/secrets\.|write-all|:\s*write\b|\bwrangler\b|\bcurl\b|\bgh (api|issue|workflow)\b|\bdeploy\b|\brollback\b/);
  assert.match(workflow,/node scripts\/production-authority\/greenfield-protected-admission-review\.mjs > "\$RUNNER_TEMP\/greenfield-protected-admission-review\.json"/);
  assert.match(workflow,/GH_TOKEN: \$\{\{ github\.token \}\}/);
  assert.match(workflow,/run: npm ci --ignore-scripts/);
@@ -24,7 +25,15 @@ test('greenfield admission-only workflow has read permissions and no mutation or
  const step = workflow.slice(rehearsal, hold);
  for (const file of ['greenfield-private-center-s3-host.node-test.mjs','pap1017-greenfield-private-center-control.test.ts','pap1017-greenfield-private-center-attempt-store.test.ts','pap1017-greenfield-private-center-workflow.test.ts']) assert.ok(step.includes(file), file);
  assert.doesNotMatch(step,/if:|env:|environment:|secrets\.|GH_TOKEN/);
- assert.match(workflow,/Hold without protected mutation operator\n\s+if: always\(\)\n\s+shell: bash\n\s+run: \|\n\s+echo '[^']+'\n\s+exit 1\s*$/);
+ assert.match(admission,/Hold without protected mutation operator\n\s+if: always\(\) && github\.event\.issue\.title == '\[GPT\] Core greenfield production release'\n\s+shell: bash\n\s+run: \|\n\s+echo '[^']+'\n\s+exit 1\s*$/);
+});
+test('only the candidate bootstrap job can acquire Cloudflare credentials and execute',()=>{
+ const bootstrap = workflow.slice(workflow.indexOf('\n  candidate-bootstrap:'));
+ assert.match(bootstrap,/needs: admission\n\s+if: github\.event\.issue\.title == '\[GPT\] Core greenfield isolated bootstrap' && github\.run_attempt == 1\n\s+environment: production-train-pap1017/);
+ assert.match(bootstrap,/CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CF_PROD_TRAIN_TOKEN \}\}/);
+ assert.match(bootstrap,/node --import tsx scripts\/production-authority\/greenfield-protected-bootstrap\.mjs/);
+ assert.match(bootstrap,/name: greenfield-candidate-bootstrap-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+ assert.doesNotMatch(bootstrap,/write-all|:\s*write\b|\bwrangler deploy\b|\brollback\b|\bd1 .*restore\b/);
 });
 test('greenfield review receipts are separate from existing production recovery writer',()=>{
  assert.match(workflow,/name: greenfield-protected-admission-review-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);

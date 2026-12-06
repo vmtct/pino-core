@@ -29,6 +29,7 @@ export function buildGreenfieldBootstrapPlan({ fields, artifacts } = {}) {
     artifacts: pinGreenfieldSourceArtifacts(fields, artifacts),
     operationalExclusivityAssurance: fields.OPERATIONAL_EXCLUSIVITY_ASSURANCE,
     recoveryEvidenceSha256: fields.RECOVERY_EVIDENCE_SHA256,
+    recoveryPointTimestamp: fields.RECOVERY_POINT_TIMESTAMP,
   };
   const planSha256 = createHash('sha256').update(JSON.stringify(plan)).digest('hex');
   return { plan, planSha256, ...noAuthority };
