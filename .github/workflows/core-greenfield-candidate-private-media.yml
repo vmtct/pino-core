@@ -1,0 +1,57 @@
+name: Core Greenfield Candidate Private Media Rehearsal
+# PAP-1017 · Production Preflight. Separate exact Founder issue, candidate private R2 only.
+run-name: 'Core candidate private media rehearsal #${{ github.event.issue.number }} @ ${{ github.sha }}'
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+jobs:
+  candidate-private-media:
+    if: >-
+      github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' &&
+      github.actor_id == '56582243' && github.event.sender.id == 56582243 &&
+      github.event.issue.user.id == 56582243 &&
+      github.event.issue.title == '[GPT] Core greenfield candidate private media rehearsal' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: production-train-pap1017
+    concurrency:
+      group: pino-core-greenfield-admission-review
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Install locked runtime dependencies
+        run: npm ci --ignore-scripts
+      - name: Verify the candidate private media approval contract
+        run: node --test scripts/production-authority/greenfield-protected-private-media.node-test.mjs
+      - name: Capture the exact clean checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > "$RUNNER_TEMP/greenfield-private-media-checkout-sha.txt"
+          git status --porcelain > "$RUNNER_TEMP/greenfield-private-media-checkout-status.txt"
+          test ! -s "$RUNNER_TEMP/greenfield-private-media-checkout-status.txt"
+      - name: Execute exact isolated candidate private media rehearsal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PROD_TRAIN_TOKEN }}
+          WRANGLER_LOG: error
+        run: node --import tsx scripts/production-authority/greenfield-protected-private-media.mjs
+      - name: Preserve isolated private media receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-candidate-private-media-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/greenfield-candidate-private-media.json
+          if-no-files-found: error
+          retention-days: 7
