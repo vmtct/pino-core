@@ -109,6 +109,7 @@ export async function executeCandidateFounderLogin(input: FounderCandidateInput)
     const auth = new StaffPasswordService(db, pepper);
     const login = await auth.login(context, { loginIdentifier: email, password });
     let permissionCount: number;
+    let revoked = false;
     try {
       phase = "founder-readback";
       const { principal } = await auth.status(login.token);
@@ -121,15 +122,16 @@ export async function executeCandidateFounderLogin(input: FounderCandidateInput)
     } finally {
       try {
         await auth.revoke(login.token);
+        revoked = true;
       } catch {
         phase = "logout";
-        throw Error("CANDIDATE_FOUNDER_LOGOUT_FAILED");
       }
     }
+    phase = "logout";
+    requireEvidence(revoked);
     const activeSessions = await db.prepare(
       "SELECT COUNT(*) n FROM access_staff_sessions WHERE user_id=? AND revoked_at IS NULL",
     ).bind(bootstrap.founderUserId).first<number>("n");
-    phase = "logout";
     requireEvidence(activeSessions === 0);
     proof = { centerId, permissionCount };
   } catch {

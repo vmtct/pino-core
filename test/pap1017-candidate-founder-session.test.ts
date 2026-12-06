@@ -32,8 +32,8 @@ const founder = { email: "fixture-founder@example.test", password: "Fixture-Foun
 let centerId: string;
 beforeAll(async () => {
   const seeded = await executeCleanCandidateCenterSession(config, migrations, plan,
-    async () => ({ env: { DB: env.DB }, dispose: async () => {} }),
-    async () => observation, clock);
+    () => Promise.resolve({ env: { DB: env.DB }, dispose: () => Promise.resolve() }),
+    () => Promise.resolve(observation), clock);
   if (seeded.batch?.status !== "EXACT_CENTER_COMMIT_OBSERVED" || !seeded.batch.centerId) {
     throw Error("Expected canonical Center fixture");
   }
@@ -41,12 +41,12 @@ beforeAll(async () => {
 });
 
 it.sequential("holds before writing if candidate approval changes after verified Center readback", async () => {
-  const dispose = vi.fn(async () => {});
-  const recheckAdmission = vi.fn(async () => {});
+  const dispose = vi.fn(() => Promise.resolve());
+  const recheckAdmission = vi.fn(() => Promise.resolve());
   recheckAdmission.mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error("fixture authorization withdrawn"));
   const report = await executeCandidateFounderLogin({
     config, migrations, centerId, founder, recheckAdmission,
-    open: async () => ({ env: { DB: env.DB }, dispose }),
+    open: () => Promise.resolve({ env: { DB: env.DB }, dispose }),
   });
   expect(report).toMatchObject({
     status: "HOLD", phase: "prewrite-admission", writeAttempted: false,
@@ -57,11 +57,11 @@ it.sequential("holds before writing if candidate approval changes after verified
 });
 
 it.sequential("denies a mismatched Center and never opens a differently configured database", async () => {
-  const dispose = vi.fn(async () => {});
-  const open = vi.fn(async () => ({ env: { DB: env.DB }, dispose }));
+  const dispose = vi.fn(() => Promise.resolve());
+  const open = vi.fn(() => Promise.resolve({ env: { DB: env.DB }, dispose }));
   const base = {
     config, migrations, centerId: "01a24af6-57f8-7589-98fb-5197c33f3506",
-    founder, recheckAdmission: async () => {}, open,
+    founder, recheckAdmission: () => Promise.resolve(), open,
   };
   const wrongConfig = { ...config, workers_dev: true };
   expect(await executeCandidateFounderLogin({ ...base, config: wrongConfig })).toMatchObject({
@@ -78,15 +78,16 @@ it.sequential("denies a mismatched Center and never opens a differently configur
 });
 
 it.sequential("authenticates the new Founder, verifies Center and permissions, revokes the session, and blocks a second write", async () => {
-  const dispose = vi.fn(async () => {});
+  const dispose = vi.fn(() => Promise.resolve());
   const args = {
-    config, migrations, centerId, founder, recheckAdmission: async () => {},
-    open: async () => ({ env: { DB: env.DB }, dispose }),
+    config, migrations, centerId, founder, recheckAdmission: () => Promise.resolve(),
+    open: () => Promise.resolve({ env: { DB: env.DB }, dispose }),
   };
   const report = await executeCandidateFounderLogin(args);
-  expect(report.status, JSON.stringify(report)).toBe("CANDIDATE_FOUNDER_LOGIN_VERIFIED");
+  if (report.status !== "CANDIDATE_FOUNDER_LOGIN_VERIFIED") throw Error(JSON.stringify(report));
+  expect(report.permissionCount).toBeGreaterThan(0);
   expect(report).toMatchObject({
-    status: "CANDIDATE_FOUNDER_LOGIN_VERIFIED", centerId, permissionCount: expect.any(Number),
+    status: "CANDIDATE_FOUNDER_LOGIN_VERIFIED", centerId,
     writeAttempted: true, sessionClosed: true, outcomeUncertain: false, releaseAuthorized: false,
   });
   const evidence = JSON.stringify(report);
