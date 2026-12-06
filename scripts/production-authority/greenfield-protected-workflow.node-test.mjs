@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import { makeExecutionReadTransport } from './greenfield-protected-bootstrap.mjs';
 import {GREENFIELD_RELEASE_WORKFLOW as path,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_BOOTSTRAP_TITLE as bootstrapTitle} from './greenfield-release-request.mjs';
 const workflow=readFileSync(path,'utf8');
 test('greenfield protected workflow has only the exact opened issue/main/actor first-attempt route',()=>{
@@ -40,4 +41,41 @@ test('greenfield review receipts are separate from existing production recovery 
  const watchdog=readFileSync('.github/workflows/production-release-recovery-watchdog.yml','utf8');
  assert.match(watchdog,/workflows: \["Core Production Release"\]/);
  assert.doesNotMatch(watchdog,/Core Greenfield Production Release/);
+});
+
+const providerAccount = '/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c';
+const providerReads = [
+  { method: 'GET', path: providerAccount + '/workers/scripts' },
+  { method: 'GET', path: providerAccount + '/workers/scripts/pino-core/versions', query: { page: 1 } },
+  { method: 'GET', path: providerAccount + '/workers/scripts/pino-core/deployments' },
+];
+
+test('protected execution paces concurrent reads across both provider routes', async () => {
+  let time = 0;
+  const starts = [];
+  const request = makeExecutionReadTransport('synthetic-token', null, async (_url, options) => {
+    assert.equal(options.signal.aborted, false);
+    starts.push(time);
+    return Response.json({ success: true });
+  }, { now: () => time, wait: async ms => { time += ms; } });
+
+  await Promise.all(providerReads.map(read => request(read)));
+  assert.deepEqual(starts, [0, 325, 650]);
+});
+
+test('protected execution stops queued and subsequent requests on HTTP 429', async () => {
+  let time = 0;
+  let sends = 0;
+  const request = makeExecutionReadTransport('synthetic-token', null, async () => {
+    sends++;
+    return new Response(null, { status: 429, headers: { 'Retry-After': '300' } });
+  }, { now: () => time, wait: async ms => { time += ms; } });
+
+  const results = await Promise.allSettled(providerReads.map(read => request(read)));
+  for (const result of results) {
+    assert.equal(result.status, 'rejected');
+    assert.equal(result.reason.message, 'BOOTSTRAP_PROVIDER_HTTP_429');
+  }
+  await assert.rejects(request(providerReads[0]), /BOOTSTRAP_PROVIDER_HTTP_429/);
+  assert.equal(sends, 1);
 });

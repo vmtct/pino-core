@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { buildGreenfieldBootstrapCenterPlan, readHostedBootstrapSource } from './greenfield-protected-admission-review.mjs';
 import { makeCleanTargetTransport, parseExactMigrationTree } from './greenfield-hosted-clean-target.mjs';
 import { collectGreenfieldProviderObservation } from './greenfield-provider-observer.mjs';
@@ -38,16 +39,35 @@ export function buildBootstrapRecoveryEvidence(plan, bookmark) {
 
 // Extend the existing read-only provider transport only for version inventory
 // and the exact historical candidate bookmark. Writes go through D1.batch.
-function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch) {
+export function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch, {
+  now = () => performance.now(), wait = delay,
+} = {}) {
+  // All execution reads share one start rate, including concurrent perimeter
+  // scans. 325ms leaves headroom below the Cloudflare 1,200-per-five-minute limit.
+  const intervalMs = 325;
+  let nextStart = 0;
+  let queue = Promise.resolve();
+  let rateLimited = false;
   const fetchProvider = async (url, options) => {
+    const slot = queue.then(async () => {
+      if (rateLimited) return;
+      const remaining = Math.ceil(nextStart - now());
+      if (remaining > 0) await wait(remaining);
+      nextStart = now() + intervalMs;
+    });
+    queue = slot;
+    await slot;
+    if (rateLimited) throw Error('BOOTSTRAP_PROVIDER_HTTP_429');
     let response;
     try {
-      response = await fetchImpl(url, options);
+      // The network timeout starts when the request is issued.
+      response = await fetchImpl(url, { ...options, signal: AbortSignal.timeout(15000) });
     } catch {
       throw Error('BOOTSTRAP_PROVIDER_TRANSPORT_FAILED');
     }
     if (!response.ok) {
       const status = response.status;
+      if (status === 429) rateLimited = true;
       throw Error(Number.isInteger(status) && status >= 400 && status <= 599
         ? 'BOOTSTRAP_PROVIDER_HTTP_' + status : 'BOOTSTRAP_PROVIDER_READ_FAILED');
     }
