@@ -68,7 +68,10 @@ test('PAP-1017 protected bootstrap executes one candidate session only after liv
  const admission={...evidence,evidenceHash:createHash('sha256').update(JSON.stringify(evidence)).digest('hex')};
  const {plan}=bootstrapPlan;
  const migrations=['0001_fixture.sql'];
- let executions=0,opens=0,reads=0,invalidRecovery=false,exposed=false;
+ let executions=0,opens=0,reads=0,invalidRecovery=false,exposed=false,latePreview=false;
+ const newVersion='00000000-0000-0000-0000-000000000099';
+ const versionReads=new Map();
+ let previewReads=0;
  const request=async ({method,path,query})=>{
   assert.equal(method,'GET');
   reads++;
@@ -79,10 +82,15 @@ test('PAP-1017 protected bootstrap executes one candidate session only after liv
   } else if(path.endsWith('/workers/scripts')) result=[{id:'pino-core'},{id:'preview-worker'}];
   else if(path.endsWith('/deployments')) result={deployments:[{id:plan.predecessor.deployment,versions:[{version_id:plan.predecessor.version,percentage:100}]}]};
   else if(path.endsWith('/subdomain')) result={enabled:false,previews_enabled:path.includes('/preview-worker/')};
-  else if(path.endsWith('/versions')) result={items:[{id:plan.windowId,metadata:{hasPreview:true}}]};
+  else if(path.endsWith('/versions')) {
+   previewReads++;
+   result={items:[{id:plan.windowId,metadata:{hasPreview:true}}]};
+   if(latePreview&&opens>1)result.items.push({id:newVersion,metadata:{hasPreview:true}});
+  }
   else if(path.includes('/versions/')) {
+   versionReads.set(path,(versionReads.get(path)??0)+1);
    const id=path.split('/').at(-1);
-   const bindings=[{type:'d1',id:exposed&&id===plan.windowId?plan.target.candidateDb:plan.target.oldDb},{type:'r2_bucket',bucket_name:plan.target.media}];
+   const bindings=[{type:'d1',id:(exposed&&id===plan.windowId)||id===newVersion?plan.target.candidateDb:plan.target.oldDb},{type:'r2_bucket',bucket_name:plan.target.media}];
    result={id,resources:{bindings}};
   } else assert.fail('Unexpected provider request');
   return {success:true,result};
@@ -103,6 +111,8 @@ test('PAP-1017 protected bootstrap executes one candidate session only after liv
  assert.equal(result.reopenAuthorized,false);
  assert.equal(executions,1);
  assert.equal(opens,1);
+ assert.deepEqual([...versionReads.values()],[1,1,1]);
+ assert.equal(previewReads,4);
  const before=reads;
  await assert.rejects(executeProtectedBootstrap({...args,recheckRequest:()=>{throw Error('REQUEST_DRIFT');}}),/REQUEST_DRIFT/);
  assert.equal(reads,before);
@@ -113,6 +123,12 @@ test('PAP-1017 protected bootstrap executes one candidate session only after liv
  await assert.rejects(executeProtectedBootstrap(args),/BOOTSTRAP_CANDIDATE_EXPOSED/);
  assert.equal(opens,1);
  assert.equal(executions,1);
+ exposed=false;
+ latePreview=true;
+ await assert.rejects(executeProtectedBootstrap(args),/BOOTSTRAP_CANDIDATE_EXPOSED/);
+ assert.equal(opens,2);
+ assert.equal(executions,2);
+ assert.equal([...versionReads.entries()].find(([path])=>path.endsWith(newVersion))?.[1],1);
 });
 test('PAP-1017 recomputes the exact bootstrap plan independently of issue ordering',()=>{
  const f=bootstrapPlanFixture();

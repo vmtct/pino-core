@@ -150,6 +150,12 @@ async function prepareCenterBatch(db:D1Database,p:GreenfieldCenterPlan|CleanCuto
  return {status:"PREPARED_BATCH_ONLY" as const,centerId:candidate.id,statements:[guard,repository.prepareInsert(candidate),new AuditRepository(db).prepareAppend(event)],...noAuthority};
 }
 
+function bootstrapHoldReason(error:unknown){
+ const reason=error instanceof Error?error.message:"";
+ if(/^(?:CENTER|BOOTSTRAP|TARGET|PROTECTED)_[A-Z0-9_]{1,64}$/.test(reason))return reason;
+ return "CENTER_OPERATION_FAILED";
+}
+
 // Internal execution component only. The admitted protected operator must
 // establish the real Founder request, exact manifest, exclusive window,
 // candidate isolation and actual D1 binding before invoking this function.
@@ -163,37 +169,43 @@ export async function executeCleanCutoverCenterBatch(
  const p=Object.freeze({...plan});
  const noAuthority={releaseAuthorized:false,providerEvidenceVerified:false,reopenAuthorized:false,rollbackAuthorized:false} as const;
  let attempted=false;
- let uncertain:boolean;
- let expectedCenterId:string|undefined;
- const hold=()=>({status:attempted?"HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const:"HOLD_BEFORE_BATCH" as const,batchAttempted:attempted,outcomeUncertain:attempted,...noAuthority});
+ let phase="initial-observation";
+ const hold=(reason:string)=>({status:attempted?"HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const:"HOLD_BEFORE_BATCH" as const,batchAttempted:attempted,outcomeUncertain:attempted,phase,reason,...noAuthority});
  try{
   const initial=await readObservation();
+  phase="prepare";
   const prepared=await prepareGreenfieldInitialCenter(db,p,initial,clock());
-  expectedCenterId=prepared.centerId;
   // Revalidate exact live state immediately before execution, including
   // the actual candidate binding and exclusive isolation receipt.
+  phase="prewrite-observation";
   validateClean(p,await readObservation(),clock());
   if(prepared.status==="REVIEW_REPLAY_ONLY"){
+   phase="replay-integrity";
    const fk=await db.prepare("PRAGMA foreign_key_check").all();
-   if(fk.success!==true||fk.results.length!==0)return hold();
-   return {status:"EXACT_CENTER_ALREADY_COMMITTED" as const,centerId:expectedCenterId,batchAttempted:false,outcomeUncertain:false,...noAuthority};
+   need(fk.success===true&&fk.results.length===0,"CENTER_FOREIGN_KEY_DRIFT");
+   return {status:"EXACT_CENTER_ALREADY_COMMITTED" as const,centerId:prepared.centerId,batchAttempted:false,outcomeUncertain:false,...noAuthority};
   }
+  phase="prepare";
   need(prepared.statements.length===3,"CENTER_BATCH_SHAPE");
   attempted=true;
+  let uncertain:boolean;
   try{
    const result=await db.batch(prepared.statements);
    uncertain=result.length!==3||result.some(r=>r.success!==true);
   }catch{uncertain=true;}
   // A failed or lost provider response may have committed. Never retry,
   // generate new statements, or promote/reopen on a transport response.
+  phase="commit-observation";
   const observed=await readObservation();
+  phase="commit-readback";
   const at=clock();
   const readback=await prepareCenterBatch(db,p,validateClean(p,observed,at),at,"readback");
-  if(readback.status!=="REVIEW_REPLAY_ONLY"||readback.centerId!==expectedCenterId)return hold();
+  need(readback.status==="REVIEW_REPLAY_ONLY"&&readback.centerId===prepared.centerId,"CENTER_READBACK_DRIFT");
+  phase="commit-integrity";
   const fk=await db.prepare("PRAGMA foreign_key_check").all();
-  if(fk.success!==true||fk.results.length!==0)return hold();
-  return {status:"EXACT_CENTER_COMMIT_OBSERVED" as const,centerId:expectedCenterId,batchAttempted:true,outcomeUncertain:uncertain,...noAuthority};
- }catch{return hold();}
+  need(fk.success===true&&fk.results.length===0,"CENTER_FOREIGN_KEY_DRIFT");
+  return {status:"EXACT_CENTER_COMMIT_OBSERVED" as const,centerId:prepared.centerId,batchAttempted:true,outcomeUncertain:uncertain,...noAuthority};
+ }catch(error){return hold(bootstrapHoldReason(error));}
 }
 
 // An interrupted run may have committed even if no response arrived. A fresh
@@ -205,16 +217,20 @@ export async function recoverCleanCutoverCenterBatch(
 ){
  const p=Object.freeze({...plan});
  const evidence={batchAttempted:false,releaseAuthorized:false,providerEvidenceVerified:false,reopenAuthorized:false,rollbackAuthorized:false} as const;
+ let phase="initial-observation";
  try{
   const initial=await readObservation();
+  phase="commit-readback";
   const at=clock();
   const receipt=await prepareCenterBatch(db,p,validateClean(p,initial,at),at,"readback");
   need(receipt.status==="REVIEW_REPLAY_ONLY","CENTER_RECEIPT_MISSING");
+  phase="commit-integrity";
   const fk=await db.prepare("PRAGMA foreign_key_check").all();
   need(fk.success===true&&fk.results.length===0,"CENTER_FOREIGN_KEY_DRIFT");
+  phase="commit-observation";
   validateClean(p,await readObservation(),clock());
   return {status:"EXACT_CENTER_ALREADY_COMMITTED" as const,centerId:receipt.centerId,outcomeUncertain:false,...evidence};
- }catch{
-  return {status:"HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const,outcomeUncertain:true,...evidence};
+ }catch(error){
+  return {status:"HOLD_BATCH_OUTCOME_REQUIRES_READBACK" as const,outcomeUncertain:true,phase,reason:bootstrapHoldReason(error),...evidence};
  }
 }
