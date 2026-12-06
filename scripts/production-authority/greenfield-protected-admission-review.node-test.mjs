@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {collectProtectedAdmissionReview as review} from './greenfield-protected-admission-review.mjs';
-import {GREENFIELD_BOOTSTRAP_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow} from './greenfield-release-request.mjs';
+import {GREENFIELD_BOOTSTRAP_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow,reviewGreenfieldBootstrapRequestContext} from './greenfield-release-request.mjs';
+import {buildGreenfieldBootstrapPlan,reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
 const core='a'.repeat(40),repo='vmtct/pino-core',repoId=1332939115;
 const fields={CONFIRM:'RELEASE_FULL_GREENFIELD_OPTION_A',CANDIDATE_DB:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',OLD_DB:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',MEDIA:'pino-media',MEMBER_MEDIA:'pino-member-media-cutover-pap1017',STAFF_DOCUMENTS:'pino-staff-documents-cutover-pap1017',RETAIN_ALL_R2:'YES',LEGACY_IDENTITY_TRANSFER:'NO',CORE_SHA:core,TEAM_SHA:'b'.repeat(40),EVALUATOR_SHA:'c'.repeat(40),PREDECESSOR_VERSION:'11111111-1111-1111-1111-111111111111',PREDECESSOR_DEPLOYMENT:'22222222-2222-2222-2222-222222222222',SOURCE_RUN_ID:'100',SOURCE_ARTIFACT_ID:'101',REVIEW_RUN_ID:'102',REVIEW_ARTIFACT_ID:'103',TEAM_CI_RUN_ID:'201',TEAM_BUILD_RUN_ID:'202',TEAM_STAGING_CD_RUN_ID:'203',EVALUATOR_AUTHORITY_RUN_ID:'204',EVALUATOR_AUTHORITY_ISSUE_NUMBER:'205',EVALUATOR_CI_RUN_ID:'206',TEAM_PREDECESSOR_VERSION:'31111111-1111-4111-8111-111111111111',TEAM_PREDECESSOR_DEPLOYMENT:'41111111-1111-4111-8111-111111111111',TEAM_STAGING_VERSION:'51111111-1111-4111-8111-111111111111',TEAM_STAGING_DEPLOYMENT:'61111111-1111-4111-8111-111111111111',EVALUATOR_VERSION:'71111111-1111-4111-8111-111111111111',EVALUATOR_DEPLOYMENT:'81111111-1111-4111-8111-111111111111',RELEASE_MANIFEST_SHA256:'d'.repeat(64)};
 const bootstrapFields={
@@ -35,6 +36,45 @@ test('PAP-1017 bootstrap title and exact live issue cannot be substituted for re
  changedTitle.data['issues/12'].title=title;
  for(const f of [wrongBody,changedTitle]){
   const r=review(f);assert.equal(r.status,'HOLD');assert.equal(r.reason,'REQUEST_CONTEXT_HOLD');assert.deepEqual(f.archives,[]);noAuthority(r);
+ }
+});
+function bootstrapPlanFixture(){
+ const {BOOTSTRAP_PLAN_SHA256: _oldDigest,...pins}=bootstrapFields;
+ const hash='d'.repeat(64);
+ const artifacts={
+  kind:'PINO_GREENFIELD_RELEASE_ARTIFACT_REVIEW_V1',status:'REVIEW_CONSUMER_ARTIFACT_ONLY',sourceSha:core,apiProvenanceAttested:false,
+  sourceEvidence:{runId:100,artifactId:101,attempt:1,archiveDigest:'sha256:'+hash,sourceEvidenceHash:hash,bundleEvidenceHash:hash,schemaDigest:hash,migrationCount:216,configDigest:hash,bundleDigest:hash},
+  reviewRunId:102,reviewArtifactId:103,reviewAttempt:1,reviewArchiveDigest:'sha256:'+hash,reviewReceiptHash:hash,
+  providerEvidenceVerified:false,releaseAuthorized:false,deployable:false,rollbackAuthorized:false,reopenAuthorized:false,deleteAuthorized:false,
+ };
+ const {planSha256}=buildGreenfieldBootstrapPlan({fields:pins,artifacts});
+ const f=fixture(GREENFIELD_BOOTSTRAP_TITLE,{...pins,BOOTSTRAP_PLAN_SHA256:planSha256});
+ const context=reviewGreenfieldBootstrapRequestContext({event:f.event,issue:f.data['issues/12'],repository:f.data[''],env:f.env,checkoutSha:core,currentMain:core,clean:true});
+ return {pins,artifacts,context,planSha256};
+}
+test('PAP-1017 recomputes the exact bootstrap plan independently of issue ordering',()=>{
+ const f=bootstrapPlanFixture();
+ const unordered=Object.fromEntries(Object.entries(f.pins).reverse());
+ assert.equal(buildGreenfieldBootstrapPlan({fields:unordered,artifacts:f.artifacts}).planSha256,f.planSha256);
+ const report=reviewGreenfieldBootstrapPlan(f);
+ assert.equal(report.status,'REVIEW_IMMUTABLE_BOOTSTRAP_PLAN_ONLY',report.reason);
+ assert.equal(report.plan.windowId,f.pins.WINDOW_ID);
+ assert.equal(report.plan.recoveryEvidenceSha256,f.pins.RECOVERY_EVIDENCE_SHA256);
+ assert.equal(report.plan.artifacts.producer.artifactId,101);
+ assert.equal(report.bootstrapAuthorized,false);noAuthority(report);
+});
+test('PAP-1017 bootstrap plan holds on changed archive bytes, recovery digest or review context',()=>{
+ for(const [mutate,reason] of [
+  [f=>{f.artifacts.sourceEvidence.bundleDigest='1'.repeat(64);},'BOOTSTRAP_PLAN_DIGEST_DRIFT'],
+  [f=>{f.context.fields.RECOVERY_EVIDENCE_SHA256='1'.repeat(64);},'BOOTSTRAP_PLAN_DIGEST_DRIFT'],
+  [f=>{f.artifacts.reviewArtifactId=104;},'ARTIFACT_ID_DRIFT'],
+  [f=>{f.context.kind='PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1';},'BOOTSTRAP_REQUEST_CONTEXT_INVALID'],
+  [f=>{f.context.fields.WINDOW_ID=f.context.fields.PREDECESSOR_VERSION;},'BOOTSTRAP_WINDOW_ID_ALIAS'],
+ ]){
+  const f=bootstrapPlanFixture();mutate(f);
+  const report=reviewGreenfieldBootstrapPlan(f);
+  assert.equal(report.status,'HOLD');assert.equal(report.reason,reason);
+  assert.equal(report.bootstrapAuthorized,false);noAuthority(report);
  }
 });
 test('PAP-1017 CLI locally refuses without invoking gh or reading event',()=>{let error;try{execFileSync(process.execPath,['scripts/production-authority/greenfield-protected-admission-review.mjs'],{env:{...process.env,GITHUB_ACTIONS:'false'},stdio:['ignore','pipe','pipe']});}catch(e){error=e;}assert.equal(error?.status,1);const r=JSON.parse(error.stdout.toString());assert.equal(r.reason,'PROTECTED_CONTEXT_REQUIRED');noAuthority(r);});

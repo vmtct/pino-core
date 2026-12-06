@@ -9,6 +9,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
 import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
 import {reviewGreenfieldReleaseManifest} from './greenfield-final-release-manifest.mjs';
+import {reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -39,9 +40,11 @@ export function collectProtectedAdmissionReview({event,env,api,git,fetchArchive,
   const artifacts=reviewGreenfieldReleaseArtifacts({context:initial,api,git,fetchArchive,now});
   check(artifacts.status==='REVIEW_CONSUMER_ARTIFACT_ONLY','HOSTED_ARTIFACT_ADMISSION_HOLD');
   if(isBootstrap){
+   const bootstrapPlan=reviewGreenfieldBootstrapPlan({context:initial,artifacts});
+   check(bootstrapPlan.status==='REVIEW_IMMUTABLE_BOOTSTRAP_PLAN_ONLY','BOOTSTRAP_PLAN_HOLD');
    const final=reviewContext({event,env,api,git,reviewRequest});
    check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
-   const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,bootstrapAuthorized:false,...noAuthority};
+   const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,bootstrapPlan,bootstrapAuthorized:false,...noAuthority};
    return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
   }
   const manifest=reviewGreenfieldReleaseManifest({context:initial,artifacts});
