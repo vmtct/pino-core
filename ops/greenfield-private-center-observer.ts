@@ -1,7 +1,7 @@
 // PAP-1017: independent provider reads wired into the private phase controller.
 // Only an admitted protected runner may supply assertWindow and the credential.
 // This module has no CLI, environment-secret lookup, deployment, or release
-// authority. A snapshot is not continuous isolation or legacy non-access.
+// authority. A snapshot alone does not establish an exclusive operating window.
 import { createPrivateCenterAttemptStore, type PrivateCenterAttemptBucket } from "./greenfield-private-center-attempt-store";
 import { createPrivateCenterControl } from "./greenfield-private-center-control";
 import type { PrivateCenterWindow } from "./greenfield-private-center-workflow";
@@ -100,8 +100,8 @@ export function createPrivateCenterPhaseObserver(input: {
   request: Request;
   // Must be a protected in-process authority check, never a boolean or
   // caller-supplied artifact: independently recheck actual exclusive window,
-  // credential non-access, preview/route/service/queue perimeter, shared
-  // effects and current exact approval. Throw on missing or stale evidence.
+  // operating window with no competing writer, preview/route/service/queue
+  // perimeter, shared effects and exact approval. Throw on missing or stale evidence.
   assertWindow: (phase: Phase) => Promise<void>;
   currentMain: () => Promise<string>;
   clock?: () => Date;
