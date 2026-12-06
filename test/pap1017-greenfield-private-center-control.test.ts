@@ -9,7 +9,7 @@ const workflowId = "11111111-2222-3333-4444-555555555555";
 const workflowVersionId = "22222222-3333-4444-5555-666666666666";
 const clock = () => new Date("2026-12-05T00:00:30.000Z");
 async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: boolean; wrongPhase?: boolean;
-  wrongKey?: boolean; failClaim?: boolean; closeWindowAfterClaim?: number } = {}) {
+  wrongKey?: boolean; failClaim?: boolean; closeWindowAfterClaim?: number; observedCenterId?: string } = {}) {
   const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const window: PrivateCenterWindow = {
     instanceId: "pap1017-test-window", migrationDigest: "e".repeat(64),
@@ -29,12 +29,12 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
     traffic: 100, candidateTraffic: 0, candidateServingBindings: 0,
     isolationReceiptHash: p.isolationReceiptHash, observedAt: clock().toISOString(),
   };
-  let created = false, prepared = false, logs = 0, posts = 0;
+  let created = false, prepared = false, complete = false, logs = 0, posts = 0;
   const request: Parameters<typeof createPrivateCenterControl>[0]["request"] = async a => {
     // Model an asynchronous transport boundary, including overlapping calls.
     await Promise.resolve();
     const row = { id: window.instanceId, workflow_id: workflowId, version_id: workflowVersionId,
-      status: "waiting", trigger_source: "api" };
+      status: complete ? "complete" : "waiting", trigger_source: "api" };
     if (a.method === "GET") {
       if (a.path.endsWith("/" + name)) return { success: true, result: {
         id: workflowId, name, script_name: name, class_name: "PrivateCenterWorkflow", schedules: [],
@@ -42,6 +42,11 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
       if (a.path.endsWith("/instances?per_page=100")) return { success: true, result: created ? [row] : [] };
       if (a.path.endsWith("/instances/" + window.instanceId)) {
         logs++;
+        if (complete) return { success: true, result: {
+          status: "complete", params: { windowId: p.windowId },
+          output: JSON.stringify({ status: "EXACT_CENTER_COMMIT_OBSERVED", phase: "READBACK",
+            centerId: "center-fixture", batchAttempted: true, outcomeUncertain: true }),
+        } };
         if (prepared) return { success: true, result: { status: "waiting", params: { windowId: p.windowId }, steps: [
           { type: "waitForEvent", name: "await-prepare", event_type: "PAP1017_PREPARE", finished: true },
           { type: "step", name: "prepare-center-readonly", success: true, config: { retries: { limit: 0 } },
@@ -76,7 +81,9 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
   // Shared test storage represents one durable store across controller lifetimes.
   const claims = new Set<string>();
   const restart = () => createPrivateCenterControl({ window, workflowId, workflowVersionId,
-    request, observe: () => Promise.resolve(observation), signingKey: other.privateKey, clock,
+    request, observe: phase => Promise.resolve(phase === "READBACK"
+      ? { ...observation, centerId: options.observedCenterId ?? "center-fixture" }
+      : observation), signingKey: other.privateKey, clock,
     assertWindow: () => claims.size === options.closeWindowAfterClaim
       ? Promise.reject(Error("FIXTURE_WINDOW_CLOSED"))
       : Promise.resolve(),
@@ -87,8 +94,29 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
       return Promise.resolve(true);
     } },
   });
-  return { control: restart(), restart, posts: () => posts, observePrepared: () => { prepared = true; } };
+  return { control: restart(), restart, posts: () => posts, observePrepared: () => { prepared = true; },
+    observeComplete: () => { complete = true; } };
 }
+
+it("reads a completed Center commit after restart without sending another request to write", async () => {
+  const f = await setup();
+  expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+  expect(await f.restart().readCompletedCenter()).toMatchObject({ status: "HOLD_COMPLETION_READBACK",
+    reason: "PRIVATE_CENTER_READBACK_NOT_COMPLETE" });
+  f.observeComplete();
+  expect(await f.restart().readCompletedCenter()).toMatchObject({ status: "EXACT_CENTER_COMMIT_READBACK_ONLY",
+    centerId: "center-fixture", outcomeUncertain: true, releaseAuthorized: false, closureVerified: false });
+  expect(f.posts()).toBe(1);
+});
+
+it("holds when the completed Workflow Center differs from the independent D1 receipt", async () => {
+  const f = await setup({ observedCenterId: "different-center" });
+  expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+  f.observeComplete();
+  expect(await f.restart().readCompletedCenter()).toMatchObject({ status: "HOLD_COMPLETION_READBACK",
+    reason: "PRIVATE_CENTER_COMPLETION_RECEIPT_DRIFT" });
+  expect(f.posts()).toBe(1);
+});
 
 it("starts exactly one pinned instance and sends a single signed phase event", async () => {
   const f = await setup();

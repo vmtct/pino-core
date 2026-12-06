@@ -211,9 +211,11 @@ export function createPrivateCenterPhaseObserver(input: {
         a.payload_json === JSON.stringify({ ...expected, idempotencyKeyHash: key, requestFingerprint: fingerprint }) &&
         a.environment === "production" && a.actor_type === "system" && a.actor_id === null && a.outcome === "succeeded",
       "PRIVATE_CENTER_RECEIPT_DRIFT");
+      return id;
     }
+    return undefined;
   };
-  return async (phase: Phase): Promise<CleanCutoverCenterObservation> => {
+  return async (phase: Phase): Promise<CleanCutoverCenterObservation & { centerId?: string }> => {
     need(["PREPARE", "COMMIT", "READBACK"].includes(phase), "PRIVATE_CENTER_PHASE_INVALID");
     const start = clock().getTime();
     await assertWindow(phase);
@@ -247,7 +249,7 @@ export function createPrivateCenterPhaseObserver(input: {
         Array.isArray(custom?.domains) && custom.domains.length === 0 && managed?.enabled === false,
       "PRIVATE_CENTER_R2_DRIFT");
     }));
-    await readD1(phase);
+    const centerId = await readD1(phase);
     need(JSON.stringify(first) === JSON.stringify(await names()), "PRIVATE_CENTER_CENSUS_DRIFT");
     checkPin(name, await serving(name));
     checkPin("pino-core", await serving("pino-core"));
@@ -262,7 +264,7 @@ export function createPrivateCenterPhaseObserver(input: {
       phase: "ISOLATED_CANDIDATE_BOOTSTRAP", activeDb: old, boundDb: candidate,
       activeVersion: p.oldVersion, activeDeployment: p.oldDeployment, traffic: 100,
       candidateTraffic: 0, candidateServingBindings: 0, isolationReceiptHash: p.isolationReceiptHash,
-      observedAt: now.toISOString() };
+      observedAt: now.toISOString(), ...(centerId === undefined ? {} : { centerId }) };
   };
 }
 

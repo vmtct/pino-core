@@ -81,7 +81,7 @@ export function createPrivateCenterControl(input: {
   attemptStore: PrivateCenterAttemptStore;
   request: Request;
   // Not a user-supplied receipt. Implemented by the trusted protected observer.
-  observe: (phase: Phase) => Promise<CleanCutoverCenterObservation>;
+  observe: (phase: Phase) => Promise<CleanCutoverCenterObservation & { centerId?: string }>;
   assertWindow: (phase: Phase) => Promise<void>;
   clock?: () => Date;
 }) {
@@ -135,6 +135,30 @@ export function createPrivateCenterControl(input: {
   let inFlight = false;
   const sent = new Set<Phase>();
   return {
+    async readCompletedCenter() {
+      try {
+        const rows = await inspect();
+        need(rows.length === 1 && rows[0]?.status === "complete", "PRIVATE_CENTER_READBACK_NOT_COMPLETE");
+        const log = (await get(exact)).result as InstanceLog;
+        need(log?.status === "complete" && log.error == null &&
+          JSON.stringify(log.params) === JSON.stringify({ windowId: window.plan.windowId }) &&
+          typeof log.output === "string" && log.output.length <= 8192,
+          "PRIVATE_CENTER_COMPLETION_DRIFT");
+        const output = JSON.parse(log.output) as {
+          status?: string; phase?: string; centerId?: string; batchAttempted?: boolean; outcomeUncertain?: boolean;
+        };
+        need(output?.status === "EXACT_CENTER_COMMIT_OBSERVED" && output.phase === "READBACK" &&
+          output.batchAttempted === true && typeof output.outcomeUncertain === "boolean" &&
+          typeof output.centerId === "string" && output.centerId.length > 0,
+          "PRIVATE_CENTER_COMPLETION_DRIFT");
+        const observation = await observe("READBACK");
+        need(observation.centerId === output.centerId, "PRIVATE_CENTER_COMPLETION_RECEIPT_DRIFT");
+        return { status: "EXACT_CENTER_COMMIT_READBACK_ONLY" as const,
+          centerId: output.centerId, outcomeUncertain: output.outcomeUncertain, ...noAuthority };
+      } catch (e) {
+        return { status: "HOLD_COMPLETION_READBACK" as const, reason: safe(e), ...noAuthority };
+      }
+    },
     async start() {
       let attempted = false;
       let ownsFlight = false;
