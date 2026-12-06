@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { expect, it } from "vitest";
 import type { D1Migration } from "@cloudflare/vitest-pool-workers";
 import config from "../ops/wrangler.greenfield-clean-candidate.json";
-import { executeCleanCandidateCenterSession } from "../ops/greenfield-clean-candidate-runtime";
+import { executeCleanCandidateCenterSession, recoverCleanCandidateCenterSession } from "../ops/greenfield-clean-candidate-runtime";
 import {
   GREENFIELD_CENTER_SCOPE, GREENFIELD_CENTER_AUDIT,
   type CleanCutoverCenterPlan, type CleanCutoverCenterObservation,
@@ -80,7 +80,7 @@ it("executes the canonical batch on the same migrated binding, holds on failed d
   });
   expect(batches).toBe(1);
   // Fixture-only explicit recovery check, not an automatic reopen or retry.
-  const replay = await executeCleanCandidateCenterSession(config, migrations, p, open(false), observe, clock);
+  const replay = await recoverCleanCandidateCenterSession(config, migrations, p, open(false), observe, clock);
   expect(replay).toMatchObject({
     status: "EXACT_CENTER_ALREADY_COMMITTED", sessionClosed: true, batchAttempted: false,
     writeAuthorized: false, reopenAuthorized: false,
@@ -95,4 +95,32 @@ it("executes the canonical batch on the same migrated binding, holds on failed d
     open(false), () => Promise.resolve({ ...o, manifestHash: "f".repeat(64) }), clock);
   expect(bad).toMatchObject({ status: "HOLD_BEFORE_BATCH", batchAttempted: false, sessionClosed: true });
   expect(batches).toBe(1);
+});
+
+it("holds after restart when a lost response has no durable receipt and never resubmits the batch", async () => {
+  let batches = 0, opens = 0, preparesOnRestart = 0;
+  const db = {
+    prepare(sql: string) {
+      if (opens > 1 && /^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) preparesOnRestart++;
+      return env.DB.prepare(sql);
+    },
+    batch: () => { batches++; return Promise.reject(Error("response lost")); },
+  } as D1Database;
+  const open = () => {
+    opens++;
+    return Promise.resolve({ env: { DB: db }, dispose: () => Promise.resolve() });
+  };
+  const interrupted = await executeCleanCandidateCenterSession(config, migrations, p, open, observe, clock);
+  expect(interrupted).toMatchObject({
+    status: "HOLD_BATCH_OUTCOME_REQUIRES_READBACK", batchAttempted: true, outcomeUncertain: true,
+  });
+  const restarted = await recoverCleanCandidateCenterSession(config, migrations, p, open, observe, clock);
+  expect(restarted).toMatchObject({
+    status: "HOLD_BATCH_OUTCOME_REQUIRES_READBACK", batchAttempted: false, outcomeUncertain: true,
+    sessionClosed: true, releaseAuthorized: false, reopenAuthorized: false,
+  });
+  expect(opens).toBe(2);
+  expect(batches).toBe(1);
+  expect(preparesOnRestart).toBe(0);
+  expect(await env.DB.prepare("SELECT count(*) n FROM centers").first("n")).toBe(0);
 });
