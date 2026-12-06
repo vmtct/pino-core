@@ -1,4 +1,4 @@
-// PAP-1017: protected entrypoint for read-only greenfield release admission.
+// PAP-1017: protected entrypoint for read-only greenfield bootstrap and release admission.
 // No provider credential, deployment, or write authority is granted here.
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
+import {GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
 import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
 import {reviewGreenfieldReleaseManifest} from './greenfield-final-release-manifest.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
@@ -16,11 +16,11 @@ const noAuthority={providerEvidenceVerified:false,releaseAuthorized:false,deploy
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const safe=e=>/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'PROTECTED_REVIEW_FAILED';
 const hold=reason=>({kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'HOLD',reason,...noAuthority});
-function reviewContext({event,env,api,git}){
+function reviewContext({event,env,api,git,reviewRequest}){
  const issueNumber=event?.issue?.number;
  check(positive(issueNumber),'ISSUE_NUMBER_INVALID');
  const repository=api(''),issue=api('issues/'+issueNumber);
- const ctx=reviewGreenfieldReleaseRequestContext({event,issue,repository,env,checkoutSha:git(['rev-parse','HEAD']).toString('utf8').trim(),currentMain:api('git/ref/heads/main')?.object?.sha,clean:git(['status','--porcelain']).length===0});
+ const ctx=reviewRequest({event,issue,repository,env,checkoutSha:git(['rev-parse','HEAD']).toString('utf8').trim(),currentMain:api('git/ref/heads/main')?.object?.sha,clean:git(['status','--porcelain']).length===0});
  check(ctx.status==='REQUEST_CONTEXT_REVIEW_ONLY','REQUEST_CONTEXT_HOLD');
  const id=Number(env.GITHUB_RUN_ID),workflow=api('actions/workflows/core-greenfield-production-release.yml'),run=api('actions/runs/'+id);
  check(positive(id)&&workflow?.path===GREENFIELD_RELEASE_WORKFLOW&&workflow.state==='active'&&positive(workflow.id),'PROTECTED_WORKFLOW_DRIFT');
@@ -33,12 +33,20 @@ export function collectProtectedAdmissionReview({event,env,api,git,fetchArchive,
   // again to the independently read repository, event issue and actual run.
   check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_RUN_ATTEMPT==='1','PROTECTED_CONTEXT_REQUIRED');
   check(typeof api==='function'&&typeof git==='function'&&typeof fetchArchive==='function'&&Number.isFinite(now),'INPUT_INVALID');
-  const initial=reviewContext({event,env,api,git});
+  const isBootstrap=event?.issue?.title===GREENFIELD_BOOTSTRAP_TITLE;
+  const reviewRequest=isBootstrap?reviewGreenfieldBootstrapRequestContext:reviewGreenfieldReleaseRequestContext;
+  const initial=reviewContext({event,env,api,git,reviewRequest});
   const artifacts=reviewGreenfieldReleaseArtifacts({context:initial,api,git,fetchArchive,now});
   check(artifacts.status==='REVIEW_CONSUMER_ARTIFACT_ONLY','HOSTED_ARTIFACT_ADMISSION_HOLD');
+  if(isBootstrap){
+   const final=reviewContext({event,env,api,git,reviewRequest});
+   check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
+   const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_BOOTSTRAP_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,bootstrapAuthorized:false,...noAuthority};
+   return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
+  }
   const manifest=reviewGreenfieldReleaseManifest({context:initial,artifacts});
   check(manifest.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY','FULL_RELEASE_MANIFEST_HOLD');
-  const final=reviewContext({event,env,api,git});
+  const final=reviewContext({event,env,api,git,reviewRequest});
   check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
   const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,manifest,missingProofs:[...manifest.manifest.requiredProofs],...noAuthority};
   return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};

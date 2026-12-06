@@ -4,6 +4,8 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 export const GREENFIELD_RELEASE_TITLE = '[GPT] Core greenfield production release';
+export const GREENFIELD_BOOTSTRAP_TITLE = '[GPT] Core greenfield isolated bootstrap';
+export const GREENFIELD_BOOTSTRAP_CONFIRM = 'BOOTSTRAP_GREENFIELD_CANDIDATE_ONLY';
 export const GREENFIELD_RELEASE_WORKFLOW = '.github/workflows/core-greenfield-production-release.yml';
 const REPO = 'vmtct/pino-core', REPO_ID = 1332939115;
 export const LEGACY_GREENFIELD_CONFIRM='RELEASE_FULL_GREENFIELD_OPTION_A';
@@ -30,6 +32,12 @@ const dynamic={
   TEAM_PREDECESSOR_VERSION:uuid,TEAM_PREDECESSOR_DEPLOYMENT:uuid,TEAM_STAGING_VERSION:uuid,TEAM_STAGING_DEPLOYMENT:uuid,EVALUATOR_VERSION:uuid,EVALUATOR_DEPLOYMENT:uuid,
   RELEASE_MANIFEST_SHA256:digest,
 };
+const bootstrapFixed=Object.freeze({...FIXED,CONFIRM:GREENFIELD_BOOTSTRAP_CONFIRM,OPERATIONAL_EXCLUSIVITY_ASSURANCE:'FOUNDER'});
+const bootstrapDynamic=Object.freeze({
+  CORE_SHA:sha,PREDECESSOR_VERSION:uuid,PREDECESSOR_DEPLOYMENT:uuid,WINDOW_ID:uuid,
+  SOURCE_RUN_ID:positive,SOURCE_ARTIFACT_ID:positive,REVIEW_RUN_ID:positive,REVIEW_ARTIFACT_ID:positive,
+  BOOTSTRAP_PLAN_SHA256:digest,RECOVERY_EVIDENCE_SHA256:digest,
+});
 const valid=(re,v)=>typeof v==='string'&&re.test(v);
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -40,10 +48,10 @@ const normalize=b=>{
   check(!value.includes('\r')&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value),'BODY_INVALID');
   return value.endsWith('\n')?value.slice(0,-1):value;
 };
-export function parseGreenfieldReleaseRequest(title,body){
-  check(title===GREENFIELD_RELEASE_TITLE,'TITLE_INVALID');
+function parseRequest(title,body,{expectedTitle,fixed,patterns,confirmations,kind}){
+  check(title===expectedTitle,'TITLE_INVALID');
   const normalized=normalize(body),rows=normalized.split('\n'),fields=Object.create(null);
-  const expected=[...Object.keys(FIXED),...Object.keys(dynamic)];
+  const expected=[...Object.keys(fixed),...Object.keys(patterns)];
   check(rows.length===expected.length,'REQUEST_FIELD_SET_INVALID');
   for(const row of rows){
     const m=/^([A-Z][A-Z0-9_]*): ([\x21-\x7e]+)$/.exec(row);
@@ -51,25 +59,47 @@ export function parseGreenfieldReleaseRequest(title,body){
     fields[m[1]]=m[2];
   }
   check(expected.every(k=>Object.hasOwn(fields,k)),'REQUEST_FIELD_MISSING');
-  for(const [key,value] of Object.entries(FIXED))check(key==='CONFIRM'?[LEGACY_GREENFIELD_CONFIRM,CLEAN_CUTOVER_CONFIRM].includes(fields[key]):fields[key]===value,'TARGET_SCOPE_MISMATCH:'+key);
-  for(const [key,pattern] of Object.entries(dynamic))check(valid(pattern,fields[key]),'REQUEST_VALUE_INVALID:'+key);
-  for(const key of Object.keys(dynamic).filter(k=>dynamic[k]===positive))
+  for(const [key,value] of Object.entries(fixed))check(key==='CONFIRM'?confirmations.includes(fields[key]):fields[key]===value,'TARGET_SCOPE_MISMATCH:'+key);
+  for(const [key,pattern] of Object.entries(patterns))check(valid(pattern,fields[key]),'REQUEST_VALUE_INVALID:'+key);
+  for(const key of Object.keys(patterns).filter(k=>patterns[k]===positive))
     check(Number.isSafeInteger(Number(fields[key])),'REQUEST_ID_RANGE_INVALID:'+key);
   check(fields.SOURCE_RUN_ID!==fields.REVIEW_RUN_ID&&fields.SOURCE_ARTIFACT_ID!==fields.REVIEW_ARTIFACT_ID,'PRODUCER_CONSUMER_ALIAS');
   check(fields.PREDECESSOR_VERSION!==fields.PREDECESSOR_DEPLOYMENT,'PREDECESSOR_ID_ALIAS');
-  return {kind:'PINO_GREENFIELD_REQUEST_V1',status:'REQUEST_SHAPE_ONLY',fields:{...fields},bodySha256:hash(normalized),...noAuthority};
+  return {kind,status:'REQUEST_SHAPE_ONLY',fields:{...fields},bodySha256:hash(normalized),...noAuthority};
 }
-export function reviewGreenfieldReleaseRequestContext({event,issue,repository,env,checkoutSha,currentMain,clean}={}){
+export function parseGreenfieldReleaseRequest(title,body){
+  return parseRequest(title,body,{expectedTitle:GREENFIELD_RELEASE_TITLE,fixed:FIXED,patterns:dynamic,
+    confirmations:[LEGACY_GREENFIELD_CONFIRM,CLEAN_CUTOVER_CONFIRM],kind:'PINO_GREENFIELD_REQUEST_V1'});
+}
+
+export function parseGreenfieldBootstrapRequest(title,body){
+  return {...parseRequest(title,body,{expectedTitle:GREENFIELD_BOOTSTRAP_TITLE,fixed:bootstrapFixed,
+    patterns:bootstrapDynamic,confirmations:[GREENFIELD_BOOTSTRAP_CONFIRM],kind:'PINO_GREENFIELD_BOOTSTRAP_REQUEST_V1'}),
+    bootstrapAuthorized:false};
+}
+
+function reviewRequestContext({event,issue,repository,env,checkoutSha,currentMain,clean}={},parse,kind){
   try{
     check(repository?.id===REPO_ID&&repository?.full_name===REPO&&event?.repository?.id===REPO_ID&&event?.repository?.full_name===REPO,'REPOSITORY_DRIFT');
     check(event?.action==='opened'&&event?.sender?.login==='vmtct'&&event.sender.id===56582243&&event?.issue?.user?.login==='vmtct'&&event.issue.user.id===56582243&&issue?.user?.login==='vmtct'&&issue.user.id===56582243,'FOUNDER_EVENT_REQUIRED');
     check(Number.isSafeInteger(issue?.id)&&issue.id>0&&Number.isSafeInteger(issue?.number)&&issue.number>0&&event.issue.id===issue.id&&event.issue.number===issue.number&&event.issue.state==='open'&&issue.state==='open'&&!issue.pull_request&&!event.issue.pull_request,'ISSUE_IDENTITY_DRIFT');
-    const initial=parseGreenfieldReleaseRequest(event.issue.title,event.issue.body);
-    const live=parseGreenfieldReleaseRequest(issue.title,issue.body);
+    const initial=parse(event.issue.title,event.issue.body);
+    const live=parse(issue.title,issue.body);
     check(event.issue.body===issue.body&&initial.bodySha256===live.bodySha256&&equal(initial.fields,live.fields),'AUTHORIZATION_BODY_DRIFT');
     const core=live.fields.CORE_SHA;
     check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===REPO&&env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_EVENT_NAME==='issues'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_WORKFLOW_REF===REPO+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_WORKFLOW_SHA===core&&env.GITHUB_SHA===core&&valid(positive,env.GITHUB_RUN_ID)&&env.GITHUB_RUN_ATTEMPT==='1','PROTECTED_CONTEXT_DRIFT');
     check(clean===true&&checkoutSha===core&&currentMain===core,'EXACT_MAIN_DRIFT');
-    return {kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'REQUEST_CONTEXT_REVIEW_ONLY',issueNumber:issue.number,issueId:issue.id,runId:env.GITHUB_RUN_ID,bodySha256:live.bodySha256,authorizationBodySha256:hash(issue.body),fields:live.fields,...noAuthority};
-  }catch(e){return {kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'HOLD',reason:typeof e?.message==='string'&&/^[A-Z0-9_:]+$/.test(e.message)?e.message:'CONTEXT_INVALID',...noAuthority};}
+    return {kind,status:'REQUEST_CONTEXT_REVIEW_ONLY',issueNumber:issue.number,issueId:issue.id,runId:env.GITHUB_RUN_ID,bodySha256:live.bodySha256,authorizationBodySha256:hash(issue.body),fields:live.fields,...noAuthority};
+  }catch(e){return {kind,status:'HOLD',reason:typeof e?.message==='string'&&/^[A-Z0-9_:]+$/.test(e.message)?e.message:'CONTEXT_INVALID',...noAuthority};}
+}
+
+export function reviewGreenfieldReleaseRequestContext(input){
+  return reviewRequestContext(input,parseGreenfieldReleaseRequest,'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1');
+}
+
+// Review the Founder event only. A protected bootstrap host must independently
+// verify the plan, artifacts, recovery evidence and live target before a write.
+export function reviewGreenfieldBootstrapRequestContext(input){
+  return {...reviewRequestContext(input,parseGreenfieldBootstrapRequest,'PINO_GREENFIELD_BOOTSTRAP_CONTEXT_REVIEW_V1'),
+    bootstrapAuthorized:false};
 }

@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {GREENFIELD_RELEASE_WORKFLOW as path,GREENFIELD_RELEASE_TITLE as title} from './greenfield-release-request.mjs';
+import {GREENFIELD_RELEASE_WORKFLOW as path,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_BOOTSTRAP_TITLE as bootstrapTitle} from './greenfield-release-request.mjs';
 const workflow=readFileSync(path,'utf8');
 test('greenfield protected workflow has only the exact opened issue/main/actor first-attempt route',()=>{
  assert.match(workflow,/^on:\s*\n\s*issues:\s*\n\s*types: \[opened\]$/m);
  assert.doesNotMatch(workflow,/^\s+(workflow_dispatch|workflow_run|push|pull_request|schedule):/m);
- for(const gate of ["github.repository == 'vmtct/pino-core'","github.repository_id == '1332939115'","github.actor == 'vmtct'","github.event.sender.login == 'vmtct'","github.event.issue.user.login == 'vmtct'","github.event.issue.title == '"+title+"'","github.ref == 'refs/heads/main'","github.run_attempt == 1"])assert.ok(workflow.includes(gate),gate);
+ for(const gate of ["github.repository == 'vmtct/pino-core'","github.repository_id == '1332939115'","github.actor == 'vmtct'","github.event.sender.login == 'vmtct'","github.event.issue.user.login == 'vmtct'","(github.event.issue.title == '"+title+"' || github.event.issue.title == '"+bootstrapTitle+"') &&","github.ref == 'refs/heads/main'","github.run_attempt == 1"])assert.ok(workflow.includes(gate),gate);
  assert.match(workflow,/ref: \$\{\{ github\.sha \}\}/);
  assert.match(workflow,/persist-credentials: false/);
  assert.match(workflow,/cancel-in-progress: false/);

@@ -2,11 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {collectProtectedAdmissionReview as review} from './greenfield-protected-admission-review.mjs';
-import {GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow} from './greenfield-release-request.mjs';
+import {GREENFIELD_BOOTSTRAP_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow} from './greenfield-release-request.mjs';
 const core='a'.repeat(40),repo='vmtct/pino-core',repoId=1332939115;
 const fields={CONFIRM:'RELEASE_FULL_GREENFIELD_OPTION_A',CANDIDATE_DB:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',OLD_DB:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',MEDIA:'pino-media',MEMBER_MEDIA:'pino-member-media-cutover-pap1017',STAFF_DOCUMENTS:'pino-staff-documents-cutover-pap1017',RETAIN_ALL_R2:'YES',LEGACY_IDENTITY_TRANSFER:'NO',CORE_SHA:core,TEAM_SHA:'b'.repeat(40),EVALUATOR_SHA:'c'.repeat(40),PREDECESSOR_VERSION:'11111111-1111-1111-1111-111111111111',PREDECESSOR_DEPLOYMENT:'22222222-2222-2222-2222-222222222222',SOURCE_RUN_ID:'100',SOURCE_ARTIFACT_ID:'101',REVIEW_RUN_ID:'102',REVIEW_ARTIFACT_ID:'103',TEAM_CI_RUN_ID:'201',TEAM_BUILD_RUN_ID:'202',TEAM_STAGING_CD_RUN_ID:'203',EVALUATOR_AUTHORITY_RUN_ID:'204',EVALUATOR_AUTHORITY_ISSUE_NUMBER:'205',EVALUATOR_CI_RUN_ID:'206',TEAM_PREDECESSOR_VERSION:'31111111-1111-4111-8111-111111111111',TEAM_PREDECESSOR_DEPLOYMENT:'41111111-1111-4111-8111-111111111111',TEAM_STAGING_VERSION:'51111111-1111-4111-8111-111111111111',TEAM_STAGING_DEPLOYMENT:'61111111-1111-4111-8111-111111111111',EVALUATOR_VERSION:'71111111-1111-4111-8111-111111111111',EVALUATOR_DEPLOYMENT:'81111111-1111-4111-8111-111111111111',RELEASE_MANIFEST_SHA256:'d'.repeat(64)};
-function fixture(){
- const repository={id:repoId,full_name:repo},issue={id:11,number:12,title,state:'open',user:{login:'vmtct',id:56582243},body:Object.entries(fields).map(([k,v])=>k+': '+v).join('\n')};
+const bootstrapFields={
+ ...Object.fromEntries(['CANDIDATE_DB','OLD_DB','MEDIA','MEMBER_MEDIA','STAFF_DOCUMENTS','RETAIN_ALL_R2','LEGACY_IDENTITY_TRANSFER','CORE_SHA','PREDECESSOR_VERSION','PREDECESSOR_DEPLOYMENT','SOURCE_RUN_ID','SOURCE_ARTIFACT_ID','REVIEW_RUN_ID','REVIEW_ARTIFACT_ID'].map(k=>[k,fields[k]])),
+ CONFIRM:GREENFIELD_BOOTSTRAP_CONFIRM,OPERATIONAL_EXCLUSIVITY_ASSURANCE:'FOUNDER',
+ WINDOW_ID:'91111111-1111-4111-8111-111111111111',BOOTSTRAP_PLAN_SHA256:'e'.repeat(64),RECOVERY_EVIDENCE_SHA256:'f'.repeat(64),
+};
+function fixture(requestTitle=title,requestFields=fields){
+ const repository={id:repoId,full_name:repo},issue={id:11,number:12,title:requestTitle,state:'open',user:{login:'vmtct',id:56582243},body:Object.entries(requestFields).map(([k,v])=>k+': '+v).join('\n')};
  const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:repo,GITHUB_ACTOR:'vmtct',GITHUB_EVENT_NAME:'issues',GITHUB_REF:'refs/heads/main',GITHUB_WORKFLOW_REF:repo+'/'+workflow+'@refs/heads/main',GITHUB_WORKFLOW_SHA:core,GITHUB_SHA:core,GITHUB_RUN_ID:'500',GITHUB_RUN_ATTEMPT:'1'};
  const run={id:500,workflow_id:10,path:workflow,head_sha:core,head_branch:'main',event:'issues',repository:{...repository},head_repository:{...repository},actor:{login:'vmtct'},run_attempt:1,status:'in_progress'};
  const data={'':repository,'issues/12':issue,'git/ref/heads/main':{object:{sha:core}},'actions/workflows/core-greenfield-production-release.yml':{path:workflow,state:'active',id:10},'actions/runs/500':run};
@@ -20,4 +25,16 @@ for(const [name,mutate] of [['edited issue',f=>{f.data['issues/12'].body=f.data[
  test('PAP-1017 protected caller HOLD: '+name,()=>{const f=fixture();mutate(f);const r=review(f);assert.equal(r.status,'HOLD');assert.deepEqual(f.archives,[]);noAuthority(r);});
 }
 test('PAP-1017 exact protected context still cannot skip hosted archive admission',()=>{const f=fixture(),r=review(f);assert.equal(r.reason,'HOSTED_ARTIFACT_ADMISSION_HOLD');assert.deepEqual(f.archives,[101]);noAuthority(r);});
+test('PAP-1017 exact bootstrap context requires the same independently read hosted archives',()=>{
+ const f=fixture(GREENFIELD_BOOTSTRAP_TITLE,bootstrapFields),r=review(f);
+ assert.equal(r.status,'HOLD');assert.equal(r.reason,'HOSTED_ARTIFACT_ADMISSION_HOLD');assert.deepEqual(f.archives,[101]);noAuthority(r);
+});
+test('PAP-1017 bootstrap title and exact live issue cannot be substituted for release or an edited issue',()=>{
+ const wrongBody=fixture(GREENFIELD_BOOTSTRAP_TITLE,fields);
+ const changedTitle=fixture(GREENFIELD_BOOTSTRAP_TITLE,bootstrapFields);
+ changedTitle.data['issues/12'].title=title;
+ for(const f of [wrongBody,changedTitle]){
+  const r=review(f);assert.equal(r.status,'HOLD');assert.equal(r.reason,'REQUEST_CONTEXT_HOLD');assert.deepEqual(f.archives,[]);noAuthority(r);
+ }
+});
 test('PAP-1017 CLI locally refuses without invoking gh or reading event',()=>{let error;try{execFileSync(process.execPath,['scripts/production-authority/greenfield-protected-admission-review.mjs'],{env:{...process.env,GITHUB_ACTIONS:'false'},stdio:['ignore','pipe','pipe']});}catch(e){error=e;}assert.equal(error?.status,1);const r=JSON.parse(error.stdout.toString());assert.equal(r.reason,'PROTECTED_CONTEXT_REQUIRED');noAuthority(r);});
