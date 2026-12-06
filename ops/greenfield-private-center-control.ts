@@ -82,17 +82,18 @@ export function createPrivateCenterControl(input: {
   request: Request;
   // Not a user-supplied receipt. Implemented by the trusted protected observer.
   observe: (phase: Phase) => Promise<CleanCutoverCenterObservation>;
+  assertWindow: (phase: Phase) => Promise<void>;
   clock?: () => Date;
 }) {
   const window = JSON.parse(JSON.stringify(input.window)) as PrivateCenterWindow;
-  const { request, observe, signingKey, workflowId, workflowVersionId, attemptStore } = input;
+  const { request, observe, assertWindow, signingKey, workflowId, workflowVersionId, attemptStore } = input;
   const clock = input.clock ?? (() => new Date());
   need(uuid.test(workflowId) && uuid.test(workflowVersionId) &&
     /^[A-Za-z0-9_-]{1,100}$/.test(window.instanceId) &&
     uuid.test(window.plan.windowId) &&
     signingKey.type === "private" && signingKey.algorithm.name === "ECDSA" &&
     signingKey.usages.length === 1 && signingKey.usages[0] === "sign" &&
-    typeof attemptStore?.claim === "function",
+    typeof attemptStore?.claim === "function" && typeof assertWindow === "function",
     "PRIVATE_CENTER_CONTROL_PIN_DRIFT");
   const exact = path + "/instances/" + window.instanceId;
   const get = async (p: string) => {
@@ -158,6 +159,7 @@ export function createPrivateCenterControl(input: {
           return { status: "HOLD_CREATE_READBACK", reason: "PRIVATE_CENTER_ATTEMPT_REQUIRES_READBACK", attempted, ...noAuthority };
         }
         need((await inspect()).length === 0, "PRIVATE_CENTER_START_ALREADY_EXISTS");
+        await assertWindow("PREPARE");
         await verifyPrivateCenterGrant(context, { payload, signature }, await publicKey(), clock);
         createAttempted = true;
         attempted = true;
@@ -204,6 +206,7 @@ export function createPrivateCenterControl(input: {
         need(lateRows.length === 1 && lateRows[0]?.status === "waiting", "PRIVATE_CENTER_INSTANCE_NOT_WAITING");
         const late = expectedWait((await get(exact)).result as InstanceLog, phase, window.plan.windowId);
         need(late.fingerprint === before.fingerprint, "PRIVATE_CENTER_LATE_PHASE_DRIFT");
+        await assertWindow(phase);
         await verifyPrivateCenterGrant(context, grant, key, clock);
         sent.add(phase);
         attempted = true;

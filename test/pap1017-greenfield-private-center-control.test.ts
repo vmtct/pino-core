@@ -9,7 +9,7 @@ const workflowId = "11111111-2222-3333-4444-555555555555";
 const workflowVersionId = "22222222-3333-4444-5555-666666666666";
 const clock = () => new Date("2026-12-05T00:00:30.000Z");
 async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: boolean; wrongPhase?: boolean;
-  wrongKey?: boolean; failClaim?: boolean } = {}) {
+  wrongKey?: boolean; failClaim?: boolean; closeWindowAfterClaim?: number } = {}) {
   const k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const window: PrivateCenterWindow = {
     instanceId: "pap1017-test-window", migrationDigest: "e".repeat(64),
@@ -77,6 +77,9 @@ async function setup(options: { drift?: boolean; lose?: boolean; loseCreate?: bo
   const claims = new Set<string>();
   const restart = () => createPrivateCenterControl({ window, workflowId, workflowVersionId,
     request, observe: () => Promise.resolve(observation), signingKey: other.privateKey, clock,
+    assertWindow: () => claims.size === options.closeWindowAfterClaim
+      ? Promise.reject(Error("FIXTURE_WINDOW_CLOSED"))
+      : Promise.resolve(),
     attemptStore: { claim(key) {
       if (options.failClaim) return Promise.reject(Error("FIXTURE_ATTEMPT_STORE_UNAVAILABLE"));
       if (claims.has(key)) return Promise.resolve(false);
@@ -141,6 +144,26 @@ it("refuses provider writes when the durable reservation cannot be established",
   expect(await f.control.start()).toMatchObject({ status: "HOLD_BEFORE_CREATE",
     reason: "FIXTURE_ATTEMPT_STORE_UNAVAILABLE", attempted: false });
   expect(f.posts()).toBe(0);
+});
+
+it("holds if the protected window closes after reserving creation", async () => {
+  const f = await setup({ closeWindowAfterClaim: 1 });
+  expect(await f.control.start()).toMatchObject({ status: "HOLD_BEFORE_CREATE",
+    reason: "FIXTURE_WINDOW_CLOSED", attempted: false });
+  expect(await f.restart().start()).toMatchObject({ status: "HOLD_CREATE_READBACK",
+    reason: "PRIVATE_CENTER_ATTEMPT_REQUIRES_READBACK", attempted: false });
+  expect(f.posts()).toBe(0);
+});
+
+it("holds if the protected window closes after reserving the COMMIT event", async () => {
+  const f = await setup({ closeWindowAfterClaim: 2 });
+  expect(await f.control.start()).toMatchObject({ status: "INSTANCE_CREATE_RESPONSE_ONLY" });
+  f.observePrepared();
+  expect(await f.control.advance("COMMIT")).toMatchObject({ status: "HOLD_BEFORE_EVENT",
+    reason: "FIXTURE_WINDOW_CLOSED", attempted: false });
+  expect(await f.restart().advance("COMMIT")).toMatchObject({ status: "HOLD_EVENT_READBACK",
+    reason: "PRIVATE_CENTER_ATTEMPT_REQUIRES_READBACK", attempted: false });
+  expect(f.posts()).toBe(1);
 });
 
 it("shares the exact phase reservation between distinct controller instances", async () => {

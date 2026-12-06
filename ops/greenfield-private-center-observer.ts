@@ -274,7 +274,12 @@ export function createObservedPrivateCenterControl(input: Omit<Parameters<typeof
 }) {
   const request = makePrivateCenterTransport(input.token, input.window.instanceId, input.fetchImpl);
   const observe = createPrivateCenterPhaseObserver({ ...input, request });
+  const expectedSource = input.window.plan.sourceSha;
+  const assertWindow: typeof input.assertWindow = async phase => {
+    need(await input.currentMain() === expectedSource, "PRIVATE_CENTER_SOURCE_DRIFT");
+    await input.assertWindow(phase);
+  };
   return createPrivateCenterControl({ window: input.window, workflowId: input.workflowId,
     workflowVersionId: input.workflowVersionId, signingKey: input.signingKey,
-    request, observe, attemptStore: createPrivateCenterAttemptStore(input.attemptBucket), ...(input.clock ? { clock: input.clock } : {}) });
+    request, observe, assertWindow, attemptStore: createPrivateCenterAttemptStore(input.attemptBucket), ...(input.clock ? { clock: input.clock } : {}) });
 }
