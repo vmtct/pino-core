@@ -12,6 +12,8 @@ import { parseExactMigrationTree } from "./greenfield-hosted-clean-target.mjs";
 import { verifyCandidateRehearsalIssue, verifyCandidateRehearsalRun, founderId, repo, repoId, workflowPath }
   from "./greenfield-candidate-rehearsal-admission.mjs";
 
+import { verifyCandidateSourceStatus } from "./greenfield-candidate-rehearsal-source.mjs";
+
 function requireEvidence(value, reason) {
   if (!value) throw Error(reason);
 }
@@ -60,8 +62,10 @@ async function run(env) {
     const dir = label === "core" ? process.cwd() : join(env.RUNNER_TEMP, "candidate-rehearsal-sources", label);
     const sha = plan[label + "Sha"];
     const lockDigest = createHash("sha256").update(readFileSync(join(dir, "package-lock.json"))).digest("hex");
+    const status = git(["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"], dir);
+    const generatedAssetSha256 = verifyCandidateSourceStatus(dir, status, label === "team");
     requireEvidence(manifest[label]?.sha === sha && manifest[label]?.lockSha256 === lockDigest && git(["rev-parse", "HEAD"], dir).trim() === sha &&
-      git(["status", "--porcelain"], dir).length === 0, "CANDIDATE_REHEARSAL_BUNDLE_SOURCE_DRIFT");
+      manifest[label]?.generatedAssetSha256 === generatedAssetSha256, "CANDIDATE_REHEARSAL_BUNDLE_SOURCE_DRIFT");
     verifiedBundles[label] = {
       path: join(env.RUNNER_TEMP, "candidate-rehearsal-bundles", label + ".mjs"), sha256: manifest[label].sha256,
     };
