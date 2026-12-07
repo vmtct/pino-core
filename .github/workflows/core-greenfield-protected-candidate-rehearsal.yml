@@ -1,0 +1,90 @@
+name: Core Greenfield Protected Candidate Rehearsal
+# PAP-1017 · Production Preflight. Exact Founder issue, candidate-only write scope.
+run-name: 'Protected candidate rehearsal #${{ github.event.issue.number }} @ ${{ github.sha }}'
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+  actions: read
+  issues: read
+jobs:
+  protected-candidate-rehearsal:
+    if: >-
+      github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' &&
+      github.actor_id == '56582243' && github.event.sender.id == 56582243 &&
+      github.event.issue.user.id == 56582243 &&
+      github.event.issue.title == '[GPT] Core greenfield protected candidate rehearsal' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: production-train-pap1017
+    concurrency:
+      group: pino-core-greenfield-admission-review
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Test exact candidate admission and proxy
+        run: >-
+          node --test
+          scripts/production-authority/greenfield-candidate-rehearsal-admission.node-test.mjs
+          scripts/production-authority/greenfield-candidate-rehearsal-storage.node-test.mjs
+          scripts/production-authority/greenfield-private-ho-ingress-probe.node-test.mjs
+      - name: Checkout pinned public Worker sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/candidate-rehearsal-sources"
+          mkdir -p "$root"
+          checkout() {
+            git init -q "$root/$1"
+            git -C "$root/$1" fetch --no-tags --depth=1 "https://github.com/vmtct/$2.git" "$3"
+            git -C "$root/$1" checkout --detach FETCH_HEAD
+            test "$(git -C "$root/$1" rev-parse HEAD)" = "$3"
+          }
+          checkout team pino-team-os db65bbf1a5fff635acead1a90d2cb7106f7e2e04
+          checkout evaluator pino-access-evaluator 55709b2dd68b0eb88d2a17c230e8e366f2cc27ec
+          npm ci --ignore-scripts
+          (cd "$root/team" && npm ci --ignore-scripts)
+          (cd "$root/evaluator" && npm ci --ignore-scripts)
+      - name: Build and hash exact runner-local Worker bundles
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/production-authority/greenfield-candidate-rehearsal-build.mjs --prepare-team
+          bundle="$RUNNER_TEMP/candidate-rehearsal-bundles"
+          (
+            cd "$RUNNER_TEMP/candidate-rehearsal-sources/team"
+            npm exec --offline -- opennextjs-cloudflare build
+            npm exec --offline -- wrangler deploy --dry-run --config "$bundle/team-dry-run.json" --outdir "$bundle/team-dry-run"
+          )
+          node scripts/production-authority/greenfield-candidate-rehearsal-build.mjs
+      - name: Execute candidate-only rehearsal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PROD_TRAIN_TOKEN }}
+          FOUNDER_EMAIL: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+          FOUNDER_PASSWORD: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD }}
+          STAFF_PASSWORD_PEPPER: ${{ secrets.PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER }}
+          STAFF_REGISTRATION_PII_KEY: ${{ secrets.PINO_PRODUCTION_SOURCE_STAFF_REGISTRATION_PII_KEY }}
+          WRANGLER_LOG: error
+          WRANGLER_SEND_METRICS: 'false'
+        run: node scripts/production-authority/greenfield-protected-candidate-rehearsal.mjs
+      - name: Preserve protected candidate rehearsal receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-protected-candidate-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/greenfield-protected-candidate-rehearsal.json
+            ${{ runner.temp }}/candidate-rehearsal-bundles/manifest.json
+          if-no-files-found: error
+          retention-days: 7
