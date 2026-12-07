@@ -17,7 +17,7 @@ test("passes precisely the three candidate bindings to the proxy and runner", as
       events.push("open");
       assert.deepEqual(Object.keys(bindings), ["DB", "MEMBER_MEDIA", "STAFF_DOCUMENTS"]);
       assert.deepEqual(await options.auth(), {
-        accountId: "952c3c8a236f8e4cbcf6ee10b86ad70c", apiToken: fixtures.apiToken,
+        accountId: "952c3c8a236f8e4cbcf6ee10b86ad70c", apiToken: { apiToken: fixtures.apiToken },
       });
       assert.equal(bindings.DB.database_id, "b7c0f18c-afc2-4f2c-beed-949838d9bbfd");
       assert.equal(bindings.MEMBER_MEDIA.bucket_name, "pino-member-media-cutover-pap1017");
