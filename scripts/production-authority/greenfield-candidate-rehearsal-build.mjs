@@ -5,24 +5,30 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { buildCandidateRehearsalRequest } from "./greenfield-candidate-rehearsal-admission.mjs";
 
+import { verifyCandidateSourceStatus } from "./greenfield-candidate-rehearsal-source.mjs";
+
 const { plan } = buildCandidateRehearsalRequest(process.env.GITHUB_SHA);
 const out = join(process.env.RUNNER_TEMP, "candidate-rehearsal-bundles");
 const sources = join(process.env.RUNNER_TEMP, "candidate-rehearsal-sources");
 const inputs = { core: process.cwd(), team: join(sources, "team"), evaluator: join(sources, "evaluator") };
 const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8" });
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-function verifySources() {
+function verifySources(teamBuilt) {
+  let generatedAssetSha256;
   for (const [name, cwd] of Object.entries(inputs)) {
-    if (git(cwd, ["rev-parse", "HEAD"]).trim() !== plan[name + "Sha"] ||
-      git(cwd, ["status", "--porcelain"]).length !== 0) throw Error("CANDIDATE_REHEARSAL_SOURCE_DRIFT");
+    if (git(cwd, ["rev-parse", "HEAD"]).trim() !== plan[name + "Sha"]) throw Error("CANDIDATE_REHEARSAL_SOURCE_DRIFT");
+    const status = git(cwd, ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"]);
+    const verified = verifyCandidateSourceStatus(cwd, status, teamBuilt && name === "team");
+    if (verified) generatedAssetSha256 = verified;
   }
+  return generatedAssetSha256;
 }
 
-verifySources();
 const [phase, ...extra] = process.argv.slice(2);
 if (extra.length || (phase && phase !== "--prepare-team")) {
   throw Error("CANDIDATE_REHEARSAL_BUILD_PHASE_INVALID");
 }
+verifySources(phase !== "--prepare-team");
 if (phase === "--prepare-team") {
   await prepareTeam();
 } else {
@@ -51,11 +57,12 @@ async function buildBundles() {
   }
   await copyFile(join(out, "team-dry-run", "worker.ho-production.js"), join(out, "team.mjs"));
 
-  verifySources();
+  const generatedAssetSha256 = verifySources(true);
   const manifest = {};
   for (const [label, checkout] of Object.entries(inputs)) {
     manifest[label] = { sha: plan[label + "Sha"], lockSha256: digest(await readFile(join(checkout, "package-lock.json"))),
-      sha256: digest(await readFile(join(out, label + ".mjs"))) };
+      sha256: digest(await readFile(join(out, label + ".mjs"))),
+      ...(label === "team" ? { generatedAssetSha256 } : {}) };
   }
   await writeFile(join(out, "manifest.json"), JSON.stringify(manifest) + "\n", { flag: "wx" });
 }
