@@ -32,6 +32,11 @@ const dynamic={
   TEAM_PREDECESSOR_VERSION:uuid,TEAM_PREDECESSOR_DEPLOYMENT:uuid,TEAM_STAGING_VERSION:uuid,TEAM_STAGING_DEPLOYMENT:uuid,EVALUATOR_VERSION:uuid,EVALUATOR_DEPLOYMENT:uuid,
   RELEASE_MANIFEST_SHA256:digest,
 };
+const cleanProofPatterns=Object.freeze({
+  CANDIDATE_REHEARSAL_ISSUE_NUMBER:positive,CANDIDATE_REHEARSAL_RUN_ID:positive,CANDIDATE_REHEARSAL_ARTIFACT_ID:positive,
+  CANDIDATE_REHEARSAL_ARCHIVE_SHA256:digest,CANDIDATE_REHEARSAL_PLAN_SHA256:digest,
+  TARGET_SNAPSHOT_RUN_ID:positive,TARGET_SNAPSHOT_ARTIFACT_ID:positive,TARGET_SNAPSHOT_ARCHIVE_SHA256:digest,
+});
 const bootstrapFixed=Object.freeze({...FIXED,CONFIRM:GREENFIELD_BOOTSTRAP_CONFIRM,OPERATIONAL_EXCLUSIVITY_ASSURANCE:'FOUNDER'});
 const bootstrapDynamic=Object.freeze({
   CORE_SHA:sha,PREDECESSOR_VERSION:uuid,PREDECESSOR_DEPLOYMENT:uuid,WINDOW_ID:uuid,
@@ -80,9 +85,26 @@ export function validateGreenfieldBootstrapPlanFields(fields){
   validateRequestFields(fields,{fixed:bootstrapFixed,patterns,confirmations:[GREENFIELD_BOOTSTRAP_CONFIRM]});
   check(new Set([fields.PREDECESSOR_VERSION,fields.PREDECESSOR_DEPLOYMENT,fields.WINDOW_ID]).size===3,'BOOTSTRAP_WINDOW_ID_ALIAS');
 }
+export function pinGreenfieldCandidateAcceptance(fields){
+  check(fields?.CONFIRM===CLEAN_CUTOVER_CONFIRM,'CANDIDATE_ACCEPTANCE_MODE_INVALID');
+  for(const [key,pattern] of Object.entries(cleanProofPatterns)){
+    check(valid(pattern,fields[key])&&(pattern!==positive||Number.isSafeInteger(Number(fields[key]))),'CANDIDATE_ACCEPTANCE_PIN_INVALID:'+key);
+  }
+  const runs=['SOURCE_RUN_ID','REVIEW_RUN_ID','TEAM_CI_RUN_ID','TEAM_BUILD_RUN_ID','TEAM_STAGING_CD_RUN_ID','EVALUATOR_AUTHORITY_RUN_ID','EVALUATOR_CI_RUN_ID','CANDIDATE_REHEARSAL_RUN_ID','TARGET_SNAPSHOT_RUN_ID'].map(k=>fields[k]);
+  const artifacts=['SOURCE_ARTIFACT_ID','REVIEW_ARTIFACT_ID','CANDIDATE_REHEARSAL_ARTIFACT_ID','TARGET_SNAPSHOT_ARTIFACT_ID'].map(k=>fields[k]);
+  check(runs.every(v=>valid(positive,v)&&Number.isSafeInteger(Number(v)))&&new Set(runs).size===runs.length&&
+    artifacts.every(v=>valid(positive,v)&&Number.isSafeInteger(Number(v)))&&new Set(artifacts).size===artifacts.length,'CANDIDATE_ACCEPTANCE_ID_ALIAS');
+  return {rehearsal:{issueNumber:Number(fields.CANDIDATE_REHEARSAL_ISSUE_NUMBER),runId:Number(fields.CANDIDATE_REHEARSAL_RUN_ID),
+    artifactId:Number(fields.CANDIDATE_REHEARSAL_ARTIFACT_ID),archiveSha256:fields.CANDIDATE_REHEARSAL_ARCHIVE_SHA256,planSha256:fields.CANDIDATE_REHEARSAL_PLAN_SHA256,fixtureGeneration:'retained-v2'},
+    targetSnapshot:{runId:Number(fields.TARGET_SNAPSHOT_RUN_ID),artifactId:Number(fields.TARGET_SNAPSHOT_ARTIFACT_ID),
+      archiveSha256:fields.TARGET_SNAPSHOT_ARCHIVE_SHA256,mode:'REVIEW_POST_REHEARSAL_V2_TARGET_ONLY'}};
+}
 export function parseGreenfieldReleaseRequest(title,body){
-  return parseRequest(title,body,{expectedTitle:GREENFIELD_RELEASE_TITLE,fixed:FIXED,patterns:dynamic,
-    confirmations:[LEGACY_GREENFIELD_CONFIRM,CLEAN_CUTOVER_CONFIRM],kind:'PINO_GREENFIELD_REQUEST_V1'});
+  const clean=normalize(body).split('\n').includes('CONFIRM: '+CLEAN_CUTOVER_CONFIRM);
+  const result=parseRequest(title,body,{expectedTitle:GREENFIELD_RELEASE_TITLE,fixed:FIXED,patterns:clean?{...dynamic,...cleanProofPatterns}:dynamic,
+    confirmations:[clean?CLEAN_CUTOVER_CONFIRM:LEGACY_GREENFIELD_CONFIRM],kind:'PINO_GREENFIELD_REQUEST_V1'});
+  if(clean)pinGreenfieldCandidateAcceptance(result.fields);
+  return result;
 }
 
 export function parseGreenfieldBootstrapRequest(title,body){

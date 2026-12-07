@@ -12,7 +12,7 @@ const marker={tag:'pap1017-'+core.slice(0,12)+'-'+runId,message:'PINO_GREENFIELD
 const d1=(id)=>({type:'d1',name:'DB',id});
 const r2=(name,bucket_name)=>({type:'r2_bucket',name,bucket_name});
 const base=[d1(target.oldDb),r2('MEDIA',target.media),r2('STAFF_DOCUMENTS','pino-staff-documents-prod')];
-const next=[d1(target.candidateDb),r2('MEDIA',target.media),r2('MEMBER_MEDIA',target.memberMedia),r2('STAFF_DOCUMENTS',target.staffDocuments)];
+const next=[d1(target.candidateDb),r2('MEDIA',target.media),r2('MEMBER_MEDIA',target.memberMedia),r2('STAFF_DOCUMENTS',target.staffDocuments),{type:'plain_text',name:'APP_ENV',text:'production'},{type:'plain_text',name:'MEMBER_MEDIA_BUCKET_IDENTITY',text:target.memberMedia},{type:'plain_text',name:'PINO_GREENFIELD_INGRESS_MODE',text:'HOLD'}];
 function transport({alter=x=>x,late=false}={}){
  let calls=[],depReads=0;
  const request=async input=>{
@@ -39,6 +39,8 @@ for(const [name,alter] of [
  ['wrong source marker',(r,p)=>p.endsWith(candidate)?{...r,annotations:{...r.annotations,'workers/message':'wrong'}}:r],
  ['legacy D1 binding',(r,p)=>p.endsWith(candidate)?{...r,resources:{bindings:[d1(target.oldDb),...next.slice(1)]}}:r],
  ['extra storage alias',(r,p)=>p.endsWith(candidate)?{...r,resources:{bindings:[...next,r2('EXTRA','pino-media')]}}:r],
+ ['open candidate',(r,p)=>p.endsWith(candidate)?{...r,resources:{bindings:next.map(b=>b.name==='PINO_GREENFIELD_INGRESS_MODE'?{...b,text:'OPEN'}:b)}}:r],
+ ['missing HOLD',(r,p)=>p.endsWith(candidate)?{...r,resources:{bindings:next.filter(b=>b.name!=='PINO_GREENFIELD_INGRESS_MODE')}}:r],
  ['wrong bucket',(r,p)=>p.endsWith(candidate)?{...r,resources:{bindings:next.map(b=>b.name==='MEMBER_MEDIA'?r2('MEMBER_MEDIA','pino-member-media-prod'):b)}}:r],
  ['preview enabled',(r,p)=>p.endsWith('/subdomain')?{...r,previews_enabled:true}:r],
  ['old storage drift',(r,p)=>p.endsWith(old)?{...r,resources:{bindings:[...base,r2('UNEXPECTED','pino-media')]}}:r],

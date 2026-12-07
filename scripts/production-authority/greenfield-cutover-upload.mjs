@@ -25,7 +25,7 @@ export function prepareCutoverUpload({manifest,manifestSha256,runId,review,confi
  let config;
  try{config=JSON.parse(configBytes.toString('utf8'));}catch{throw Error('CUTOVER_CONFIG_PARSE_FAILED');}
  const p=config?.env?.production,t=source.target;
- check(p?.name==='pino-core'&&p.workers_dev===false&&p.preview_urls===false&&p.vars?.APP_ENV==='production'&&p.vars?.MEMBER_MEDIA_BUCKET_IDENTITY===t.memberMedia&&config.keep_vars===true,'CONFIG_PERIMETER_DRIFT');
+ check(p?.name==='pino-core'&&p.workers_dev===false&&p.preview_urls===false&&p.vars?.APP_ENV==='production'&&p.vars?.MEMBER_MEDIA_BUCKET_IDENTITY===t.memberMedia&&p.vars?.PINO_GREENFIELD_INGRESS_MODE==='HOLD'&&config.keep_vars===true,'CONFIG_PERIMETER_DRIFT');
  // No route, domain or scheduled trigger mutation in this version-only step.
  const empty=value=>value===undefined||(Array.isArray(value)&&value.length===0);
  for(const v of [config,p])check(empty(v.routes)&&v.route===undefined&&v.triggers===undefined,'CONFIG_ROUTE_OR_TRIGGER_DRIFT');

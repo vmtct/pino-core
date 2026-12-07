@@ -53,6 +53,11 @@ export async function executeNonServingCandidateUpload({admission,configBytes,bu
    const recomputed=reviewGreenfieldReleaseManifest({context,artifacts});
    check(recomputed.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY'&&equal(recomputed,review),'IMMUTABLE_MANIFEST_DRIFT');
    const {manifest,manifestSha256}=review,runId=Number(context.runId);
+   const pins=manifest.candidateAcceptance;
+   check(pins?.rehearsal.issueNumber===candidateRehearsal.issueNumber&&pins.rehearsal.runId===candidateRehearsal.runId&&
+     pins.rehearsal.artifactId===candidateRehearsal.artifactId&&pins.rehearsal.planSha256===candidateRehearsal.planSha256&&
+     'sha256:'+pins.rehearsal.archiveSha256===candidateRehearsal.archiveDigest&&pins.targetSnapshot.runId===targetSnapshot.runId&&
+     pins.targetSnapshot.artifactId===targetSnapshot.artifactId&&pins.targetSnapshot.archiveSha256===targetSnapshot.archiveSha256,'APPROVED_CANDIDATE_ACCEPTANCE_DRIFT');
    check(targetSnapshot.sourceSha===manifest.sourceManifest.source.core&&targetSnapshot.candidateDbId===manifest.sourceManifest.target.candidateDb&&
      context.authorizationBodySha256?.match(/^[a-f0-9]{64}$/)&&Number.isSafeInteger(context.issueNumber)&&context.issueNumber>0,'APPROVAL_OR_SNAPSHOT_DRIFT');
    check(typeof recheckAdmission==='function'&&typeof request==='function'&&typeof now==='function'&&

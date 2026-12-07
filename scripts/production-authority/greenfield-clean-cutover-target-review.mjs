@@ -1,5 +1,6 @@
 import {reviewGreenfieldPostBootstrapSnapshot} from './greenfield-post-bootstrap-snapshot-review.mjs';
 import {GREENFIELD_POST_REHEARSAL_V2_STATE} from './greenfield-provider-observer.mjs';
+import {pinGreenfieldCandidateAcceptance} from './greenfield-release-request.mjs';
 import {collectGreenfieldSourceEvidence} from './greenfield-source-preflight.mjs';
 
 const observationWorkflow = 'core-greenfield-clean-cutover-preflight.yml';
@@ -32,14 +33,17 @@ export function collectCleanCutoverTargetReview({context, artifacts, api, git, f
   const sourceSha = fields.CORE_SHA;
   check(sha.test(sourceSha ?? '') && artifacts.sourceSha === sourceSha &&
     positive(exactSource?.runId) && positive(exactSource.attempt), 'POST_BOOTSTRAP_SOURCE_PIN_INVALID');
+  const approved=pinGreenfieldCandidateAcceptance(fields).targetSnapshot;
   const runId = latestTargetRun(api, sourceSha);
+  check(runId===approved.runId,'POST_REHEARSAL_APPROVED_RUN_DRIFT');
   const listing = api('actions/runs/' + runId + '/artifacts?per_page=100');
   const artifact = listing?.artifacts?.[0];
   const archiveSha256 = typeof artifact?.digest === 'string' && artifact.digest.startsWith('sha256:')
     ? artifact.digest.slice(7)
     : '';
   check(listing?.total_count === 1 && listing.artifacts.length === 1 &&
-    positive(artifact?.id) && artifact.expired === false && digest.test(archiveSha256),
+    positive(artifact?.id) && artifact.expired === false && digest.test(archiveSha256) &&
+    artifact.id===approved.artifactId && archiveSha256===approved.archiveSha256,
   'POST_BOOTSTRAP_SNAPSHOT_ARTIFACT_INVALID');
   const source = collectGreenfieldSourceEvidence({
     sourceSha, api, git,

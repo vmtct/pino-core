@@ -11,7 +11,7 @@ function fixture(){
 }
 test('bundle preparation changes only approved production storage delta',()=>{
  const f=fixture(),r=prepare(f),o=JSON.parse(r.config.toString()),p=o.env.production;
- assert.deepEqual(o.env.staging,f.baseline.env.staging);assert.deepEqual(p.secrets,f.baseline.env.production.secrets);assert.equal(p.d1_databases[0].database_id,'b7c0f18c-afc2-4f2c-beed-949838d9bbfd');assert.equal(p.r2_buckets[0].bucket_name,'pino-media');assert.equal(p.r2_buckets[1].bucket_name,'pino-staff-documents-cutover-pap1017');assert.equal(p.r2_buckets[2].bucket_name,'pino-member-media-cutover-pap1017');assert.equal(p.vars.MEMBER_MEDIA_BUCKET_IDENTITY,p.r2_buckets[2].bucket_name);assert.equal(r.expectedWrangler,'4.124.0');assert.equal(r.bindingConfigDigest,hash(r.config));
+ assert.deepEqual(o.env.staging,f.baseline.env.staging);assert.deepEqual(p.secrets,f.baseline.env.production.secrets);assert.equal(p.d1_databases[0].database_id,'b7c0f18c-afc2-4f2c-beed-949838d9bbfd');assert.equal(p.r2_buckets[0].bucket_name,'pino-media');assert.equal(p.r2_buckets[1].bucket_name,'pino-staff-documents-cutover-pap1017');assert.equal(p.r2_buckets[2].bucket_name,'pino-member-media-cutover-pap1017');assert.equal(p.vars.MEMBER_MEDIA_BUCKET_IDENTITY,p.r2_buckets[2].bucket_name);assert.equal(p.vars.PINO_GREENFIELD_INGRESS_MODE,'HOLD');assert.equal(f.baseline.env.production.vars.PINO_GREENFIELD_INGRESS_MODE,undefined);assert.equal(r.expectedWrangler,'4.124.0');assert.equal(r.bindingConfigDigest,hash(r.config));
 });
 for(const [name,change] of [
  ['source receipt hash',f=>{f.sourceEvidence.evidenceHash='b'.repeat(64);}],

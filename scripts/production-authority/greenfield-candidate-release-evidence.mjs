@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {buildCandidateRehearsalRequest,issueTitle,workflowPath,repo,repoId,founderId} from './greenfield-candidate-rehearsal-admission.mjs';
+import {pinGreenfieldCandidateAcceptance} from './greenfield-release-request.mjs';
 import {readGreenfieldRehearsalReviewZip} from './greenfield-release-artifact-review.mjs';
 
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -51,14 +52,17 @@ export function collectCandidateRehearsalReview({context,targetSnapshot,api,fetc
   const f=context?.fields,sourceSha=f?.CORE_SHA;
   check(context?.status==='REQUEST_CONTEXT_REVIEW_ONLY'&&context.releaseAuthorized===false&&typeof api==='function'&&
    typeof fetchArchive==='function'&&Number.isFinite(now),'INPUT_INVALID');
+  const approved=pinGreenfieldCandidateAcceptance(f);
   const expected=buildCandidateRehearsalRequest(sourceSha),{plan}=expected;
+  check(expected.planSha256===approved.rehearsal.planSha256,'APPROVED_PLAN_DRIFT');
   check(plan.fixtureGeneration==='retained-v2'&&plan.teamSha===f.TEAM_SHA&&plan.evaluatorSha===f.EVALUATOR_SHA&&
    plan.target.candidateDb===f.CANDIDATE_DB&&plan.target.oldDb===f.OLD_DB&&plan.target.media===f.MEDIA&&
    plan.target.memberMedia===f.MEMBER_MEDIA&&plan.target.staffDocuments===f.STAFF_DOCUMENTS&&
    plan.predecessor.version===f.PREDECESSOR_VERSION&&plan.predecessor.deployment===f.PREDECESSOR_DEPLOYMENT,'RELEASE_PIN_DRIFT');
   check(targetSnapshot?.status==='REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY'&&targetSnapshot.sourceSha===sourceSha&&
    targetSnapshot.candidateDbId===plan.target.candidateDb&&targetSnapshot.releaseAuthorized===false&&
-   targetSnapshot.providerMutationAuthorized===false&&positive(targetSnapshot.runId)&&positive(targetSnapshot.artifactId),'SNAPSHOT_PIN_DRIFT');
+   targetSnapshot.providerMutationAuthorized===false&&targetSnapshot.runId===approved.targetSnapshot.runId&&
+   targetSnapshot.artifactId===approved.targetSnapshot.artifactId&&targetSnapshot.archiveSha256===approved.targetSnapshot.archiveSha256,'SNAPSHOT_PIN_DRIFT');
   const listingPath='actions/workflows/'+file+'/runs?head_sha='+sourceSha+'&branch=main&event=issues&per_page=100';
   const latest=()=>{
    const listing=api(listingPath),rows=listing?.workflow_runs;
@@ -68,13 +72,13 @@ export function collectCandidateRehearsalReview({context,targetSnapshot,api,fetc
    return [...rows].sort((a,b)=>b.id-a.id)[0];
   };
   const initial=latest(),runId=initial.id,w=api('actions/workflows/'+file),run=api('actions/runs/'+runId);
-  check(w?.path===workflowPath&&w.state==='active'&&positive(w.id)&&initial.workflow_id===w.id&&
+  check(runId===approved.rehearsal.runId&&w?.path===workflowPath&&w.state==='active'&&positive(w.id)&&initial.workflow_id===w.id&&
    success(initial)&&initial.run_attempt===1&&run?.id===runId&&run.workflow_id===w.id&&run.path===workflowPath&&
    run.head_sha===sourceSha&&run.head_branch==='main'&&run.event==='issues'&&run.run_attempt===1&&success(run)&&
    repository(run.repository)&&repository(run.head_repository)&&actor(run.actor)&&actor(run.triggering_actor),'RUN_HOLD');
   const issuePrefix=/^Protected candidate rehearsal #([1-9]\d*) @ ([a-f0-9]{40})$/.exec(run.display_title??'');
   const issueNumber=Number(issuePrefix?.[1]);
-  check(positive(issueNumber)&&issuePrefix[2]===sourceSha,'ISSUE_LINK_HOLD');
+  check(positive(issueNumber)&&issueNumber===approved.rehearsal.issueNumber&&issuePrefix[2]===sourceSha,'ISSUE_LINK_HOLD');
   const verifyIssue=()=>{
    const issue=api('issues/'+issueNumber);
    check(issue?.number===issueNumber&&positive(issue.id)&&!issue.pull_request&&actor(issue.user)&&
@@ -90,11 +94,12 @@ export function collectCandidateRehearsalReview({context,targetSnapshot,api,fetc
   const start=Date.parse(run.created_at),end=Date.parse(run.updated_at),observed=Date.parse(targetSnapshot.observedAt);
   check([start,end,observed].every(Number.isFinite)&&start<=end&&end<=observed&&observed<=now&&targetSnapshot.runId!==runId,'SNAPSHOT_CHRONOLOGY_HOLD');
   const list=api('actions/runs/'+runId+'/artifacts?per_page=100'),listed=list?.artifacts?.[0],artifactId=listed?.id;
-  check(list?.total_count===1&&list.artifacts?.length===1&&positive(artifactId)&&artifactId!==targetSnapshot.artifactId,'ARTIFACT_SET_HOLD');
+  check(list?.total_count===1&&list.artifacts?.length===1&&positive(artifactId)&&artifactId===approved.rehearsal.artifactId&&artifactId!==targetSnapshot.artifactId,'ARTIFACT_SET_HOLD');
   const a=api('actions/artifacts/'+artifactId),archive=fetchArchive(artifactId);
   check(Buffer.isBuffer(archive)&&archive.length>=22&&archive.length<=128*1024,'ARCHIVE_SIZE_HOLD');
   const expectedRefs={id:runId,repository_id:repoId,head_repository_id:repoId,head_branch:'main',head_sha:sourceSha};
   const archiveDigest='sha256:'+hash(archive);
+  check(archiveDigest==='sha256:'+approved.rehearsal.archiveSha256,'APPROVED_ARCHIVE_DRIFT');
   for(const item of [a,listed])check(item?.id===artifactId&&item.name==='greenfield-protected-candidate-rehearsal-'+runId+'-1'&&
     item.expired===false&&item.size_in_bytes===archive.length&&item.digest===archiveDigest&&
     Object.entries(expectedRefs).every(([key,value])=>item.workflow_run?.[key]===value),'ARTIFACT_DRIFT');

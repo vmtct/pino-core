@@ -1,5 +1,5 @@
 import { handleRequest } from "./app/create-app";
-import { WorkerEntrypoint } from "cloudflare:workers";
+import { GreenfieldGuardedEntrypoint, greenfieldIngressHeld, greenfieldIngressHoldResponse } from "./app/greenfield-ingress-hold";
 export { WebsiteSyntheticIntakeControlPlane } from "./transport/acquisition/synthetic-website-control-plane";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
@@ -63,17 +63,19 @@ import {runScheduledMaintenance} from "./app/scheduled-maintenance";
 
 export default {
   async scheduled(controller, env): Promise<void> {
+    if (greenfieldIngressHeld(env)) return;
     await runScheduledMaintenance(
       () => runScheduledPostCleanup(controller.cron, env),
       () => runScheduledPhotoLifecycle(controller.cron, env),
     );
   },
   async fetch(request, env): Promise<Response> {
+    if (greenfieldIngressHeld(env)) return greenfieldIngressHoldResponse();
     return handleRequest(request, env);
   },
 } satisfies ExportedHandler<Env>;
 
-export class FounderControlPlane extends WorkerEntrypoint<Env> {
+export class FounderControlPlane extends GreenfieldGuardedEntrypoint {
   async execute(request: FounderRequest, identity: VerifiedAccessIdentity): Promise<FounderResponse> {
     const principal = await new AccessService(this.env.DB).resolvePrincipal(identity);
     return this.executeAsFounder(request, principal);
@@ -127,7 +129,7 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
   }
 }
 
-export class AiDataProposalControlPlane extends WorkerEntrypoint<Env> {
+export class AiDataProposalControlPlane extends GreenfieldGuardedEntrypoint {
   async snapshot(input: AiDataSnapshotRequest) {
     return new AiDataSnapshotService(this.env.DB).capture(input);
   }
@@ -137,25 +139,25 @@ export class AiDataProposalControlPlane extends WorkerEntrypoint<Env> {
   }
 }
 
-export class WorkforceNetworkPresenceControlPlane extends WorkerEntrypoint<Env> {
+export class WorkforceNetworkPresenceControlPlane extends GreenfieldGuardedEntrypoint {
   async heartbeat(request: CenterNetworkHeartbeatRequest): Promise<CenterNetworkHeartbeatResponse> { return executeCenterNetworkHeartbeat(this.env, request); }
 }
 
 /** PAP-1887 / Epic PAP-1832: private service-binding-only BFF PIN boundary.
  * Not dispatched by the default public Worker fetch or Core HTTP router. */
-export class AfterschoolPinBffControlPlane extends WorkerEntrypoint<Env> {
+export class AfterschoolPinBffControlPlane extends GreenfieldGuardedEntrypoint {
   async executePrivate(request: Request, capability: string): Promise<Response> {
     return executeAfterschoolPrivateAuthRequest(this.env, request, capability);
   }
 }
 
-export class PrivatePortfolioReaderControlPlane extends WorkerEntrypoint<Env> {
+export class PrivatePortfolioReaderControlPlane extends GreenfieldGuardedEntrypoint {
   execute(request: Request, capability: string): Promise<Response> {
     return executePrivatePortfolioRequest(this.env, request, capability);
   }
 }
 
-export class PublicOpenStudioControlPlane extends WorkerEntrypoint<Env> {
+export class PublicOpenStudioControlPlane extends GreenfieldGuardedEntrypoint {
   override async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (!((request.method === "GET" && path === "/v1/open-studio/listings") || (request.method === "POST" && path === "/v1/open-studio/public-acquisitions"))) {
@@ -170,7 +172,7 @@ export class PublicOpenStudioControlPlane extends WorkerEntrypoint<Env> {
   }
 }
 
-export class PublicWebCmsControlPlane extends WorkerEntrypoint<Env> {
+export class PublicWebCmsControlPlane extends GreenfieldGuardedEntrypoint {
   override async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (request.method !== "GET" || !/^\/v1\/web-cms\/bundles\/(PINOHOUSE|TOPPI|AFTERWORK)$/.test(path)) {
@@ -194,7 +196,7 @@ function assertExpectedCoreVersion(env: Env, transport: WorkforceTransportContex
   if (!metadata?.id || metadata.id !== expected) throw new Error("CORE_STAGING_VERSION_MISMATCH");
 }
 
-export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
+export class WorkforceControlPlane extends GreenfieldGuardedEntrypoint {
   async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { assertExpectedCoreVersion(this.env, transport); return executeWorkforceRequest(this.env, request, identity, transport); }
   async executeWithStaffPassword(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforcePasswordRequest(this.env,request,token,transport);}
   async executeWithSupportSession(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforceSupportRequest(this.env,request,token,transport);}
@@ -214,7 +216,7 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
   }
 }
 
-export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
+export class StaffRegistrationControlPlane extends GreenfieldGuardedEntrypoint {
   async listCenters(): Promise<Array<{id:string;displayName:string}>> {
     return new StaffRegistrationService(this.env.DB).listPublicRegistrationCenters();
   }
@@ -238,7 +240,7 @@ export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
   }
 }
 
-export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
+export class BoAccessControlPlane extends GreenfieldGuardedEntrypoint {
   async execute(request: BoAccessRequest, identity: VerifiedAccessIdentity): Promise<BoAccessResponse> {
     return executeBoAccessRequest(this.env, request, identity);
   }
@@ -248,40 +250,40 @@ export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
 }
 
 /** Private HO Item service binding, inaccessible via Core HTTP or BO RPC. */
-export class HoPinoriaItemControlPlane extends WorkerEntrypoint<Env>{
+export class HoPinoriaItemControlPlane extends GreenfieldGuardedEntrypoint{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoPinoriaItemPasswordSession(this.env,request,token);
   }
 }
 
 /** PAP-2097 World Definition private HO binding, never public HTTP. */
-export class HoWorldControlPlane extends WorkerEntrypoint<Env>{
+export class HoWorldControlPlane extends GreenfieldGuardedEntrypoint{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoWorldPasswordSession(this.env,request,token);
   }
 }
 
 /** PAP-2404: private HO Editorial service binding; never public HTTP or generic BO RPC. */
-export class HoEditorialControlPlane extends WorkerEntrypoint<Env>{
+export class HoEditorialControlPlane extends GreenfieldGuardedEntrypoint{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoEditorialPasswordSession(this.env,request,token);
   }
 }
 
 /** PAP-2439: dedicated private HO Checklist service binding; never public HTTP or generic BO RPC. */
-export class HoChecklistControlPlane extends WorkerEntrypoint<Env>{
+export class HoChecklistControlPlane extends GreenfieldGuardedEntrypoint{
   async executeWithStaffPassword(request:BoAccessRequest,token:string):Promise<BoAccessResponse>{
     return executeHoChecklistPasswordSession(this.env,request,token);
   }
 }
 
-export class TosLearningControlPlane extends WorkerEntrypoint<Env>{
+export class TosLearningControlPlane extends GreenfieldGuardedEntrypoint{
   async execute(request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{return executeTosLearningRequest(this.env,request,identity);}
   async executeWithStaffPassword(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningPasswordRequest(this.env,request,token);}
   async executeWithSupportSession(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningSupportRequest(this.env,request,token);}
 }
 
-export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
+export class StaffPasswordControlPlane extends GreenfieldGuardedEntrypoint{
   async establishFromCloudflare(identity:VerifiedAccessIdentity,input:{password:string}){
     const context=createRequestContext(this.env.APP_ENV);
     const principal=await new AccessService(this.env.DB).resolvePrincipal(identity);
@@ -333,7 +335,7 @@ export async function readTvRuntimePresentationStatus(db:D1Database,token:string
   const activePresentationId=await new PinoriaTvPresentationService(db).activePresentationId(centerId);
   return{data:{activePresentationId}};
 }
-export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
+export class DisplayRuntimeControlPlane extends GreenfieldGuardedEntrypoint{
   async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
   /** PAP-659 authenticated session-bound diagnostic intake; never claim playback ACK. */
   async validateRuntimeObservation(token:string,displayId:string,report:unknown){return this.guard(async()=>{
@@ -446,7 +448,7 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   }
 }
 
-export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
+export class PinoriaTvControlPlane extends GreenfieldGuardedEntrypoint{
   async snapshot(centerId:string){return new PinoriaHouseService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
   async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
@@ -459,30 +461,30 @@ export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
   async completeWishReveal(centerId:string,revealId:string){return new PinoriaWishTvRevealService(this.env.DB).complete(parseCanonicalId<"center">(centerId),parseCanonicalId<"pinoria_wish_outbox_event">(revealId));}
 }
 
-export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {
+export class ZaloOaOperationsControlPlane extends GreenfieldGuardedEntrypoint {
   async execute(request: ZaloOaOperatorRequest): Promise<ZaloOaOperatorResponse> {
     return executeZaloOaOperatorRequest(this.env, request);
   }
 }
 
-export class ParentMemberControlPlane extends WorkerEntrypoint<Env> {
+export class ParentMemberControlPlane extends GreenfieldGuardedEntrypoint {
   override async fetch(request: Request): Promise<Response> {
     return executeParentMemberHttpRequest(this.env, request);
   }
 }
 
-export class PinerHandoffControlPlane extends WorkerEntrypoint<Env> {
+export class PinerHandoffControlPlane extends GreenfieldGuardedEntrypoint {
   async issueToppiParentHandoff(request: PinerHandoffIssueRequest): Promise<PinerHandoffIssuance> { return issueToppiParentHandoff(this.env, request); }
   async redeemPinerHandoff(request: PinerHandoffRedeemRequest): Promise<PinerHandoffRedemption> { return redeemPinerHandoff(this.env, request); }
 }
 
-export class FamilyProgramSummaryControlPlane extends WorkerEntrypoint<Env> {
+export class FamilyProgramSummaryControlPlane extends GreenfieldGuardedEntrypoint {
   async readStudentProgramSummary(request: FamilyProgramSummaryReadRequest): Promise<FamilyProgramSummaryProjection> {
     return executeFamilyProgramSummaryRead(this.env, request);
   }
 }
 
-export class ToppiRewardControlPlane extends WorkerEntrypoint<Env> {
+export class ToppiRewardControlPlane extends GreenfieldGuardedEntrypoint {
   async ingestPracticePlsReward(input: {
     studentProfileId: string;
     sourceReceiptId: string;

@@ -41,6 +41,9 @@ export async function observeNonServingCandidateVersion({request,manifest,manife
      check(subdomain?.enabled===false&&subdomain.previews_enabled===false,'CUTOVER_PREVIEW_PERIMETER_DRIFT');
      checkStorage(oldVersion,predecessor.version,{DB:target.oldDb,MEDIA:target.media,STAFF_DOCUMENTS:'pino-staff-documents-prod'});
      checkStorage(newVersion,versionId,{DB:target.candidateDb,MEDIA:target.media,MEMBER_MEDIA:target.memberMedia,STAFF_DOCUMENTS:target.staffDocuments});
+     const bindings=newVersion.resources.bindings;
+     const variable=(name,text)=>bindings.some(b=>b.name===name&&b.type==='plain_text'&&b.text===text);
+     check(variable('APP_ENV','production')&&variable('MEMBER_MEDIA_BUCKET_IDENTITY',target.memberMedia)&&variable('PINO_GREENFIELD_INGRESS_MODE','HOLD'),'CUTOVER_VERSION_INGRESS_HOLD_DRIFT');
      check(newVersion.annotations?.['workers/tag']===marker.tag&&newVersion.annotations?.['workers/message']===marker.message,'CUTOVER_VERSION_MARKER_DRIFT');
    };
    await verifyCore();
@@ -48,7 +51,7 @@ export async function observeNonServingCandidateVersion({request,manifest,manife
    // candidate exposed through another active Worker also invalidates readback.
    await observeBootstrapPerimeter({request,plan:{predecessor,target}});
    await verifyCore();
-   return {kind:'PINO_GREENFIELD_CUTOVER_VERSION_READBACK_V1',status:'NON_SERVING_CANDIDATE_VERSION_VERIFIED',coreSha:source.core,manifestSha256,runId,predecessor,candidateVersion:versionId,candidateTraffic:0,marker,storage:{DB:target.candidateDb,MEDIA:target.media,MEMBER_MEDIA:target.memberMedia,STAFF_DOCUMENTS:target.staffDocuments},liveAndPreviewPerimeterObserved:true,...noAuthority};
+   return {kind:'PINO_GREENFIELD_CUTOVER_VERSION_READBACK_V1',status:'NON_SERVING_CANDIDATE_VERSION_VERIFIED',coreSha:source.core,manifestSha256,runId,predecessor,candidateVersion:versionId,candidateTraffic:0,ingressMode:'HOLD',marker,storage:{DB:target.candidateDb,MEDIA:target.media,MEMBER_MEDIA:target.memberMedia,STAFF_DOCUMENTS:target.staffDocuments},liveAndPreviewPerimeterObserved:true,...noAuthority};
  }catch(e){
    return {kind:'PINO_GREENFIELD_CUTOVER_VERSION_READBACK_V1',status:'HOLD',reason:typeof e?.message==='string'&&/^(CUTOVER|BOOTSTRAP)_[A-Z0-9_]+$/.test(e.message)?e.message:'CUTOVER_VERSION_READBACK_FAILED',...noAuthority};
  }

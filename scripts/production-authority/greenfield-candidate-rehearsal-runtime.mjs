@@ -77,7 +77,8 @@ export async function runCandidateRehearsalRuntime({
             ...workerDefaults, ...storage, name: "candidate-core", script: core,
             bindings: {
               ...evaluatorRehearsal.coreBindings,
-              APP_ENV: "production", CENTER_ID: centerId, MIGRATION_NAMES: migrations, RUN_NONCE: nonce, FIXTURE_GENERATION: fixtureGeneration,
+              // Explicit OPEN is confined to this nonce-gated, runner-local candidate runtime.
+              APP_ENV: "production", MEMBER_MEDIA_BUCKET_IDENTITY: "pino-member-media-cutover-pap1017", PINO_GREENFIELD_INGRESS_MODE: "OPEN", CENTER_ID: centerId, MIGRATION_NAMES: migrations, RUN_NONCE: nonce, FIXTURE_GENERATION: fixtureGeneration,
               FOUNDER_EMAIL: founder.email, FOUNDER_PASSWORD: founder.password,
               STAFF_PASSWORD_PEPPER: founder.pepper, STAFF_REGISTRATION_PII_KEY: founder.registrationKey,
             },

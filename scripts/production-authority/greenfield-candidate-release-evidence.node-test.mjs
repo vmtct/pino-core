@@ -34,8 +34,8 @@ function zip(entries){
 function fixture(change=()=>{},extra=[]){
  const p=payload();change(p);
  const archive=zip([['greenfield-protected-candidate-rehearsal.json',p.receipt],['candidate-rehearsal-bundles/manifest.json',p.bundles],...extra]);
- const context={status:'REQUEST_CONTEXT_REVIEW_ONLY',releaseAuthorized:false,fields:{CORE_SHA:core,TEAM_SHA:plan.teamSha,EVALUATOR_SHA:plan.evaluatorSha,CANDIDATE_DB:plan.target.candidateDb,OLD_DB:plan.target.oldDb,MEDIA:plan.target.media,MEMBER_MEDIA:plan.target.memberMedia,STAFF_DOCUMENTS:plan.target.staffDocuments,PREDECESSOR_VERSION:plan.predecessor.version,PREDECESSOR_DEPLOYMENT:plan.predecessor.deployment}};
- const targetSnapshot={status:'REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY',sourceSha:core,candidateDbId:plan.target.candidateDb,runId:26,artifactId:27,observedAt:'2026-12-07T10:05:00Z',releaseAuthorized:false,providerMutationAuthorized:false};
+ const context={status:'REQUEST_CONTEXT_REVIEW_ONLY',releaseAuthorized:false,fields:{CONFIRM:'RELEASE_GREENFIELD_CLEAN_CUTOVER_OPTION_A',SOURCE_RUN_ID:'100',SOURCE_ARTIFACT_ID:'101',REVIEW_RUN_ID:'102',REVIEW_ARTIFACT_ID:'103',TEAM_CI_RUN_ID:'201',TEAM_BUILD_RUN_ID:'202',TEAM_STAGING_CD_RUN_ID:'203',EVALUATOR_AUTHORITY_RUN_ID:'204',EVALUATOR_CI_RUN_ID:'206',CANDIDATE_REHEARSAL_ISSUE_NUMBER:String(issueNumber),CANDIDATE_REHEARSAL_RUN_ID:String(runId),CANDIDATE_REHEARSAL_ARTIFACT_ID:String(artifactId),CANDIDATE_REHEARSAL_ARCHIVE_SHA256:hash(archive),CANDIDATE_REHEARSAL_PLAN_SHA256:planSha256,TARGET_SNAPSHOT_RUN_ID:'26',TARGET_SNAPSHOT_ARTIFACT_ID:'27',TARGET_SNAPSHOT_ARCHIVE_SHA256:dig,CORE_SHA:core,TEAM_SHA:plan.teamSha,EVALUATOR_SHA:plan.evaluatorSha,CANDIDATE_DB:plan.target.candidateDb,OLD_DB:plan.target.oldDb,MEDIA:plan.target.media,MEMBER_MEDIA:plan.target.memberMedia,STAFF_DOCUMENTS:plan.target.staffDocuments,PREDECESSOR_VERSION:plan.predecessor.version,PREDECESSOR_DEPLOYMENT:plan.predecessor.deployment}};
+ const targetSnapshot={status:'REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY',sourceSha:core,candidateDbId:plan.target.candidateDb,runId:26,artifactId:27,archiveSha256:dig,observedAt:'2026-12-07T10:05:00Z',releaseAuthorized:false,providerMutationAuthorized:false};
  const run={id:runId,workflow_id:7,path:workflowPath,head_sha:core,head_branch:'main',event:'issues',run_attempt:1,status:'completed',conclusion:'success',repository,head_repository:repository,actor,triggering_actor:actor,display_title:'Protected candidate rehearsal #25 @ '+core,created_at:'2026-12-07T10:00:00Z',updated_at:'2026-12-07T10:04:00Z'};
  const issue={id:2025,number:issueNumber,user:actor,title:issueTitle,body:expected.body};
  const job={name:'protected-candidate-rehearsal',run_id:runId,run_attempt:1,head_sha:core,status:'completed',conclusion:'success',steps:['Run actions/checkout@v4','Run actions/setup-node@v4','Test exact candidate admission and proxy','Checkout pinned public Worker sources','Build and hash exact runner-local Worker bundles','Execute candidate-only rehearsal','Preserve protected candidate rehearsal receipt'].map(name=>({name,status:'completed',conclusion:'success'}))};
@@ -61,6 +61,9 @@ for(const [name,change] of [
 ])test('payload HOLD: '+name,()=>assert.throws(()=>reviewCandidateRehearsalPayload((()=>{const p=payload();change(p);return p;})()),/CANDIDATE_RELEASE_/));
 for(const [name,change] of [
  ['run failed',f=>{f.run.conclusion='failure';}],
+ ['approved QA archive drift',f=>{f.context.fields.CANDIDATE_REHEARSAL_ARCHIVE_SHA256='e'.repeat(64);}],
+ ['approved snapshot archive drift',f=>{f.targetSnapshot.archiveSha256='e'.repeat(64);}],
+ ['approved issue drift',f=>{f.context.fields.CANDIDATE_REHEARSAL_ISSUE_NUMBER='999';}],
  ['stale snapshot',f=>{f.targetSnapshot.observedAt='2026-12-07T10:03:00Z';}],
  ['wrong snapshot',f=>{f.targetSnapshot.status='REVIEW_POST_BOOTSTRAP_SNAPSHOT_ONLY';}],
  ['edited issue',f=>{f.issue.body+=' changed';}],

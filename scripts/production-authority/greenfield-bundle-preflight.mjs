@@ -20,14 +20,14 @@ export function prepareGreenfieldBundle({sourceEvidence,baselineConfig,migration
  const manifest=migrations.map(m=>({name:m.name,sha256:hash(m.bytes)})),names=manifest.map(m=>m.name);
  require(new Set(names).size===names.length&&names.join('|')===[...names].sort().join('|')&&names.at(-1)===e.migrationHead&&hash(JSON.stringify(manifest))===e.schemaDigest,'SCHEMA_BYTE_DRIFT');
  const c=JSON.parse(baselineConfig.toString('utf8')),p=c?.env?.production;
- require(p?.name==='pino-core'&&p.workers_dev===false&&p.preview_urls===false&&p.vars?.APP_ENV==='production'&&!Object.hasOwn(p.vars,'MEMBER_MEDIA_BUCKET_IDENTITY'),'BASELINE_PERIMETER_DRIFT');
+ require(p?.name==='pino-core'&&p.workers_dev===false&&p.preview_urls===false&&p.vars?.APP_ENV==='production'&&!Object.hasOwn(p.vars,'MEMBER_MEDIA_BUCKET_IDENTITY')&&!Object.hasOwn(p.vars,'PINO_GREENFIELD_INGRESS_MODE'),'BASELINE_PERIMETER_DRIFT');
  require(Array.isArray(p.d1_databases)&&p.d1_databases.length===1&&p.d1_databases[0].binding==='DB'&&p.d1_databases[0].database_id===baseline.DB&&p.d1_databases[0].migrations_dir==='migrations','BASELINE_D1_DRIFT');
  require(Array.isArray(p.r2_buckets)&&p.r2_buckets.length===2&&p.r2_buckets.filter(x=>x.binding==='MEDIA'&&x.bucket_name===baseline.MEDIA).length===1&&p.r2_buckets.filter(x=>x.binding==='STAFF_DOCUMENTS'&&x.bucket_name===baseline.STAFF_DOCUMENTS).length===1,'BASELINE_R2_DRIFT');
  const exact=JSON.parse(lock.toString('utf8')).packages?.['node_modules/wrangler']?.version;
  require(valid(/^\d+\.\d+\.\d+$/,exact),'PINNED_WRANGLER_MISSING');
  p.d1_databases[0].database_id=target.DB;p.d1_databases[0].database_name=target.databaseName;
  p.r2_buckets.find(x=>x.binding==='STAFF_DOCUMENTS').bucket_name=target.STAFF_DOCUMENTS;
- p.r2_buckets.push({binding:'MEMBER_MEDIA',bucket_name:target.MEMBER_MEDIA});p.vars.MEMBER_MEDIA_BUCKET_IDENTITY=target.MEMBER_MEDIA;
+ p.r2_buckets.push({binding:'MEMBER_MEDIA',bucket_name:target.MEMBER_MEDIA});p.vars.MEMBER_MEDIA_BUCKET_IDENTITY=target.MEMBER_MEDIA;p.vars.PINO_GREENFIELD_INGRESS_MODE="HOLD";
  const config=Buffer.from(JSON.stringify(c,null,2)+'\n');
  return {config,expectedWrangler:exact,sourceSha:e.sourceSha,sourceEvidenceHash:evidenceHash,baselineConfigDigest:e.baselineConfigDigest,bindingConfigDigest:hash(config),schemaDigest:e.schemaDigest,migrationCount:names.length,lockDigest:hash(lock),producer:e.producer};
 }
