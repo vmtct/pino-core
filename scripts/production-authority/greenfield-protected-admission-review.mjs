@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {CLEAN_CUTOVER_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE,GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
+import {CLEAN_CUTOVER_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE,GREENFIELD_RELEASE_WORKFLOW,parseGreenfieldReleaseRequest,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
 import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
 import {collectGreenfieldSourceEvidence} from './greenfield-source-preflight.mjs';
 import {readGreenfieldHostedUploadBytes} from './greenfield-hosted-artifact-review.mjs';
@@ -14,6 +14,7 @@ import {reviewGreenfieldReleaseManifest} from './greenfield-final-release-manife
 import {reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
 import {collectCleanCutoverTargetReview} from './greenfield-clean-cutover-target-review.mjs';
 import {collectCandidateRehearsalReview} from './greenfield-candidate-release-evidence.mjs';
+import {REOPEN_TITLE,reviewReopenContext,reviewOriginalHeldCutover,prepareReopenConfig} from './greenfield-reopen-admission.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -157,8 +158,47 @@ export function readHostedCutoverSource(env){
  return {admission,...bytes,recheckAdmission,dependencyApi:inputs.dependencyApi,migrationTree,stagingRunId:exactSource.cd.runId};
 }
 
+// Original release and current reopening event are independently read from
+// GitHub. The source bytes are never accepted from a caller or issue body.
+export function collectReopenAdmission({event,env,api,git,fetchArchive,now=Date.now()}={}){
+ const context=reviewReopenContext({event,env,api,git});
+ check(context.status==='REVIEW_SEPARATE_REOPEN_REQUEST_ONLY','REOPEN_REQUEST_CONTEXT_HOLD');
+ const f=context.fields,issue=api('issues/'+f.RELEASE_ISSUE_NUMBER),parsed=parseGreenfieldReleaseRequest(issue.title,issue.body);
+ check(positive(issue.id)&&issue.number===Number(f.RELEASE_ISSUE_NUMBER)&&parsed.fields.CONFIRM===CLEAN_CUTOVER_CONFIRM&&parsed.fields.CORE_SHA===f.CORE_SHA&&
+  parsed.fields.RELEASE_MANIFEST_SHA256===f.RELEASE_MANIFEST_SHA256&&hash(issue.body)===f.RELEASE_BODY_SHA256,'REOPEN_ORIGINAL_REQUEST_DRIFT');
+ const original={kind:'PINO_GREENFIELD_REQUEST_CONTEXT_REVIEW_V1',status:'REQUEST_CONTEXT_REVIEW_ONLY',issueNumber:issue.number,issueId:issue.id,runId:f.RELEASE_RUN_ID,
+  bodySha256:parsed.bodySha256,authorizationBodySha256:hash(issue.body),fields:parsed.fields,...noAuthority};
+ const artifacts=reviewGreenfieldReleaseArtifacts({context:original,api,git,fetchArchive,now});
+ check(artifacts.status==='REVIEW_CONSUMER_ARTIFACT_ONLY','REOPEN_SOURCE_ARTIFACT_HOLD');
+ const bytes=readGreenfieldHostedUploadBytes({context:original,artifacts,api,git,archive:fetchArchive(artifacts.sourceEvidence.artifactId),now});
+ const held=reviewOriginalHeldCutover({context,api,git,fetchArchive,artifacts,...bytes,now});
+ check(held.status==='REVIEW_EXACT_HELD_CUTOVER_ONLY'&&equal(held.original,original),'REOPEN_HELD_RECEIPT_HOLD');
+ const prepared=prepareReopenConfig({manifest:held.manifest,manifestSha256:held.manifestSha256,runId:held.heldRunId,review:artifacts,...bytes});
+ check(prepared.configSha256===context.fields.OPEN_CONFIG_SHA256,'REOPEN_OPEN_CONFIG_DRIFT');
+ const final=reviewReopenContext({event,env,api,git});check(equal(final,context),'REOPEN_LATE_CONTEXT_DRIFT');
+ const p=artifacts.sourceEvidence;
+ const exactSource=collectGreenfieldSourceEvidence({sourceSha:f.CORE_SHA,api,git,producer:{kind:'HOSTED_WORKFLOW_OBSERVATION',runId:String(p.runId),attempt:String(p.attempt),workflowRef:repo+'/.github/workflows/core-greenfield-source-preflight.yml@refs/heads/main'}});
+ check(exactSource.evidenceHash===p.sourceEvidenceHash,'REOPEN_EXACT_SOURCE_DRIFT');
+ const migrationTree=git(['ls-tree','-r','--name-only',f.CORE_SHA,'--','migrations']).toString('utf8').split(/\r?\n/).filter(path=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join('\n');
+ const payload={kind:'PINO_GREENFIELD_PROTECTED_REOPEN_ADMISSION_V1',status:'REVIEW_PROTECTED_REOPEN_CONTEXT_AND_HELD_RECEIPT_ONLY',context,held,artifacts,...noAuthority};
+ return {admission:{...payload,evidenceHash:hash(JSON.stringify(payload))},heldConfigBytes:bytes.configBytes,configBytes:prepared.configBytes,bundleBytes:bytes.bundleBytes,sourceMapBytes:bytes.sourceMapBytes,migrationTree,stagingRunId:exactSource.cd.runId};
+}
+export function readHostedReopenSource(env){
+ check(['admission','protected-reopen'].includes(env?.GITHUB_JOB)&&env.GITHUB_ACTOR_ID==='56582243'&&env.GITHUB_REPOSITORY_ID===String(repoId)&&env.GITHUB_SHA===env.GITHUB_WORKFLOW_SHA&&
+  typeof env.GITHUB_WORKSPACE==='string'&&resolve(env.GITHUB_WORKSPACE)===resolve(process.cwd()),'PROTECTED_REOPEN_JOB_REQUIRED');
+ const inputs=readHostedReviewInput(env,{isolatedRead:true});
+ check(inputs.event.issue?.title===REOPEN_TITLE,'REOPEN_TITLE_REQUIRED');
+ const archiveCache=new Map(),fetchArchive=id=>{if(!archiveCache.has(id))archiveCache.set(id,inputs.fetchArchive(id));return Buffer.from(archiveCache.get(id));};
+ const collect=()=>collectReopenAdmission({...inputs,fetchArchive,now:Date.now()});
+ const source=collect(),initial=structuredClone(source.admission);
+ const recheckAdmission=()=>{const next=collect();check(equal(source.admission,initial)&&equal(next.admission,initial)&&next.configBytes.equals(source.configBytes)&&next.bundleBytes.equals(source.bundleBytes)&&next.sourceMapBytes.equals(source.sourceMapBytes),'REOPEN_PROTECTED_EVIDENCE_DRIFT');return next.admission;};
+ recheckAdmission();return {...source,dependencyApi:inputs.dependencyApi,recheckAdmission};
+}
+
 function main(){
- const r=collectProtectedAdmissionReview(readHostedReviewInput(process.env));
+ const env=process.env;
+ const inputs=readHostedReviewInput(env,{isolatedRead:true});
+ const r=inputs.event.issue?.title===REOPEN_TITLE?readHostedReopenSource(env).admission:collectProtectedAdmissionReview(inputs);
  process.stdout.write(JSON.stringify(r)+'\n');
  if(r.status==='HOLD')process.exitCode=1;
 }

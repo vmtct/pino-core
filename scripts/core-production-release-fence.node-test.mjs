@@ -149,3 +149,4 @@ import './production-authority/greenfield-cutover-live-proof.node-test.mjs';
 import './production-authority/greenfield-protected-cutover-host.node-test.mjs';
 import './production-authority/greenfield-ingress-service-binding.node-test.mjs';
 import './production-authority/greenfield-held-cutover-recovery.node-test.mjs';
+import './production-authority/greenfield-reopen-admission.node-test.mjs';

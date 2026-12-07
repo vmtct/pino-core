@@ -8,6 +8,7 @@ import {join,isAbsolute,resolve} from 'node:path';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {GREENFIELD_RELEASE_WORKFLOW} from './greenfield-release-request.mjs';
 import {prepareCutoverUpload} from './greenfield-cutover-upload.mjs';
+import {reopenAdmissionIdentity,prepareReopenUpload} from './greenfield-reopen-admission.mjs';
 
 const repo='vmtct/pino-core',account='952c3c8a236f8e4cbcf6ee10b86ad70c',expectedWrangler='4.124.0';
 const check=(ok,reason)=>{if(!ok)throw Error('CUTOVER_'+reason);};
@@ -29,6 +30,15 @@ export function requireProtectedUploadContext(env,admission){
  return {coreSha:env.GITHUB_SHA,runId:Number(env.GITHUB_RUN_ID),manifestSha256:review.manifestSha256,
    issueNumber:context.issueNumber,authorizationBodySha256:context.authorizationBodySha256};
 }
+export function requireProtectedReopenUploadContext(env,admission){
+ const identity=reopenAdmissionIdentity(admission);
+ check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_REPOSITORY_ID==='1332939115'&&
+  env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_ACTOR_ID==='56582243'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_EVENT_NAME==='issues'&&
+  env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_JOB==='protected-reopen'&&env.GITHUB_RUN_ATTEMPT==='1'&&
+  env.GITHUB_SHA===identity.coreSha&&env.GITHUB_WORKFLOW_SHA===identity.coreSha&&env.GITHUB_RUN_ID===String(identity.runId)&&
+  isAbsolute(env.RUNNER_TEMP??'')&&isAbsolute(env.GITHUB_WORKSPACE??''),'REOPEN_PROTECTED_CONTEXT_REQUIRED');
+ return identity;
+}
 function plainFile(path,max){
  const stat=lstatSync(path);
  check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0&&stat.size<=max,'UPLOAD_FILE_INVALID');
@@ -44,8 +54,9 @@ function isolatedEnvironment(env,home,token){
 // from trusted GitHub, check candidate QA/shared-effects and late provider
 // perimeter, then use executeNonServingCandidateUpload. Never use as a
 // standalone credential-bearing tool.
-export function makeProtectedWranglerUploadDriver({env=process.env,admission}={}){
- const identity=requireProtectedUploadContext(env,admission);
+function makeProtectedWranglerDriver({env=process.env,admission,heldConfigBytes,mode}={}){
+ const reopen=mode==='reopen';
+ const identity=reopen?requireProtectedReopenUploadContext(env,admission):requireProtectedUploadContext(env,admission);
  check(realpathSync(process.cwd())===realpathSync(env.GITHUB_WORKSPACE),'UPLOAD_CHECKOUT_DRIFT');
  const token=env.CLOUDFLARE_API_TOKEN;
  check(typeof token==='string'&&token.length>0&&token.length<=8192&&!/[\x00-\x20\x7f]/.test(token),'UPLOAD_CREDENTIAL_INVALID');
@@ -54,7 +65,7 @@ export function makeProtectedWranglerUploadDriver({env=process.env,admission}={}
  const cli=join(env.GITHUB_WORKSPACE,'node_modules','wrangler','bin','wrangler.js');
  check(lstatSync(cli).isFile()&&!lstatSync(cli).isSymbolicLink(),'UPLOAD_WRANGLER_CLI_INVALID');
  // Unique fixed path by exact protected run. Existing record refuses restart.
- const attemptFile=join(env.RUNNER_TEMP,'greenfield-cutover-upload-attempt-'+identity.runId+'.json');
+ const attemptFile=join(env.RUNNER_TEMP,'greenfield-'+(reopen?'reopen':'cutover')+'-upload-attempt-'+identity.runId+'.json');
  check(!existsSync(attemptFile),'UPLOAD_ALREADY_ARMED');
  let dir,home,outputFile,preparedRef,mapSha256,armedBytes,armed=false,submitted=false;
  const call=(args,credentials,output)=> {
@@ -72,7 +83,7 @@ export function makeProtectedWranglerUploadDriver({env=process.env,admission}={}
  return {
    async prepare({prepared,configBytes,bundleBytes,sourceMapBytes}){
      check(!dir&&!armed&&!submitted&&prepared?.coreSha===identity.coreSha&&prepared?.manifestSha256===identity.manifestSha256&&prepared?.runId===identity.runId,'UPLOAD_PREPARATION_DRIFT');
-     const canonical=prepareCutoverUpload({manifest:admission.manifest.manifest,manifestSha256:identity.manifestSha256,runId:identity.runId,review:admission.artifacts,configBytes,bundleBytes});
+     const canonical=reopen?prepareReopenUpload({admission,heldConfigBytes,configBytes,bundleBytes}):prepareCutoverUpload({manifest:admission.manifest.manifest,manifestSha256:identity.manifestSha256,runId:identity.runId,review:admission.artifacts,configBytes,bundleBytes});
      check(equal(canonical,prepared)&&Buffer.isBuffer(sourceMapBytes)&&sourceMapBytes.length>0&&sourceMapBytes.length<=32*1024*1024,'UPLOAD_PREPARATION_DRIFT');
      mapSha256=hash(sourceMapBytes);
      // Reconstruct fixed commands, not caller-selected arguments.
@@ -109,3 +120,6 @@ export function makeProtectedWranglerUploadDriver({env=process.env,admission}={}
    },
  };
 }
+
+export function makeProtectedWranglerUploadDriver({env=process.env,admission}={}){return makeProtectedWranglerDriver({env,admission,mode:'cutover'});}
+export function makeProtectedWranglerReopenDriver({env=process.env,admission,heldConfigBytes}={}){return makeProtectedWranglerDriver({env,admission,heldConfigBytes,mode:'reopen'});}

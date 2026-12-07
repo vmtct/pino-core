@@ -52,6 +52,11 @@ export function readGreenfieldRehearsalReviewZip(archive){
  return readFixedReviewZip(archive,['greenfield-protected-candidate-rehearsal.json','candidate-rehearsal-bundles/manifest.json']);
 }
 
+export function readGreenfieldHeldCutoverZip(archive,runId){
+ check(positive(runId),'CUTOVER_RECEIPT_RUN_INVALID');
+ return readFixedReviewZip(archive,['greenfield-protected-cutover.json',...['preflight','upload-arm','upload','promotion'].map(stage=>'greenfield-cutover-'+runId+'-'+stage+'.json')]);
+}
+
 /** Validate immutable metadata and exact independently recomputed receipt.
  * An injected API or synthetic archive is not proof of protected provenance.
  */
