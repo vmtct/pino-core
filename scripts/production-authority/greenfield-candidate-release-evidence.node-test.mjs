@@ -100,3 +100,46 @@ for(const [name,change] of [
  assert.equal(collectCandidateRehearsalReview(f).reason,'CANDIDATE_RELEASE_RUN_HOLD');
 });
 test('unexpected ZIP member refused',()=>assert.equal(collectCandidateRehearsalReview(fixture(()=>{},[['unexpected.json',{}]])).status,'HOLD'));
+
+test('fresh release snapshot can requalify rehearsal after verifier-only commits',()=>{
+ const f=parityFixture();
+ const r=collectCandidateRehearsalReview(f);
+ assert.equal(r.status,'REVIEW_EXACT_CANDIDATE_REHEARSAL_ONLY',r.reason);
+ assert.equal(r.coreSha,f.context.fields.CORE_SHA);
+ assert.equal(r.rehearsalCoreSha,core);
+});
+for(const [name,edit] of [
+ ['runtime byte drift',f=>{f.tree.tree[1].sha='9'.repeat(40);}],
+ ['incomplete tree',f=>{f.tree.truncated=true;}],
+ ['candidate workflow drift',f=>{f.tree.tree.push({path:workflowPath,type:'blob',mode:'100644',sha:'9'.repeat(40)});}],
+ ['unrelated history',f=>{f.range.merge_base_commit.sha='9'.repeat(40);}],
+ ['newer failed rehearsal',f=>{f.listingNew.workflow_runs.push({...f.run,id:101,head_sha:f.context.fields.CORE_SHA,conclusion:'failure'});f.listingNew.total_count++;}],
+ ['old snapshot substituted',f=>{f.targetSnapshot.sourceSha=core;}],
+])test('cross-source requalification HOLD: '+name,()=>{
+ const f=parityFixture();edit(f);
+ assert.equal(collectCandidateRehearsalReview(f).status,'HOLD');
+});
+function parityFixture(){
+ const f=fixture(),next='f'.repeat(40),oldTree='1'.repeat(40),newTree='2'.repeat(40);
+ const path='scripts/production-authority/greenfield-candidate-release-evidence.mjs';
+ const before=[
+  {path,type:'blob',mode:'100644',sha:'3'.repeat(40)},
+  {path:'src/index.ts',type:'blob',mode:'100644',sha:'4'.repeat(40)},
+ ];
+ const tree={sha:newTree,truncated:false,tree:structuredClone(before)};
+ tree.tree[0].sha='5'.repeat(40);
+ const range={status:'ahead',merge_base_commit:{sha:core},behind_by:0,ahead_by:1,total_commits:1,commits:[{sha:next}]};
+ const listingNew={total_count:0,workflow_runs:[]};
+ f.context.fields.CORE_SHA=next;
+ f.targetSnapshot.sourceSha=next;
+ Object.assign(f.data,{
+  ['compare/'+core+'...'+next]:range,
+  ['git/commits/'+core]:{sha:core,tree:{sha:oldTree}},
+  ['git/commits/'+next]:{sha:next,tree:{sha:newTree}},
+  ['git/trees/'+oldTree+'?recursive=1']:{sha:oldTree,truncated:false,tree:before},
+  ['git/trees/'+newTree+'?recursive=1']:tree,
+  ['actions/workflows/'+file+'/runs?head_sha='+next+'&branch=main&event=issues&per_page=100']:listingNew,
+  'git/ref/heads/main':{object:{sha:next}},
+ });
+ return {...f,tree,range,listingNew};
+}
