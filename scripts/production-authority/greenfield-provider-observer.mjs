@@ -152,3 +152,21 @@ export async function collectGreenfieldProviderObservation({request,accountId,ex
   return {status:reasons.length?'HOLD':'PROVIDER_SNAPSHOT_ONLY',reasons,...evidence};
  }catch(e){return fail(typeof e?.message==='string'&&/^[A-Z0-9_]+$/.test(e.message)?e.message:'PROVIDER_OBSERVATION_FAILED');}
 }
+
+// Exact candidate-only readback reused after promotion, when the predecessor
+// is no longer serving. Same fixed SQL and retained-v2 counts as the snapshot.
+export function reviewGreenfieldV2CandidateRows(q,migrationNames){
+ const names=GREENFIELD_CANDIDATE_BLANK_TABLES;
+ const require=(ok,reason)=>{if(!ok)throw Error(reason);};
+ require(Array.isArray(migrationNames)&&migrationNames.length>0&&new Set(migrationNames).size===migrationNames.length&&migrationNames.every(n=>/^\d{4}_[A-Za-z0-9_]+\.sql$/.test(n)),'CANDIDATE_MIGRATION_PIN_INVALID');
+ require(q?.success===true&&Array.isArray(q.result)&&q.result.length===names.length+5&&q.result.every(x=>x.success===true&&Array.isArray(x.results)&&x.meta?.changes===0&&x.meta?.changed_db===false),'CANDIDATE_READ_ONLY_QUERY_UNPROVEN');
+ const ledger=q.result[0].results.map(x=>x.name);
+ require(ledger.length===migrationNames.length&&ledger.every((name,i)=>name===migrationNames[i]),'CANDIDATE_LEDGER_DRIFT');
+ require(q.result[1].results.length===1&&q.result[1].results[0].quick_check==='ok'&&q.result[2].results.length===0,'CANDIDATE_INTEGRITY_HOLD');
+ const count=i=>{const rows=q.result[i].results;require(rows.length===1&&Number.isSafeInteger(rows[0].n)&&rows[0].n>=0,'INVALID_COUNT');return rows[0].n;};
+ const counts=Object.fromEntries(names.map((n,i)=>[n,count(i+3)]));
+ require(names.every(n=>counts[n]===(postRehearsalV2Counts[n]??0))&&count(names.length+3)===0,'CANDIDATE_V2_COUNTS_DRIFT');
+ const rows=q.result[names.length+4].results,checks=rows[0],expected=Object.entries(postRehearsalV2Checks);
+ require(rows.length===1&&checks&&Object.keys(checks).length===expected.length&&expected.every(([k,v])=>checks[k]===v),'CANDIDATE_V2_CHECKS_DRIFT');
+ return {candidateState:GREENFIELD_POST_REHEARSAL_V2_STATE,ledger,counts,checks,quickCheck:'ok',foreignKeyViolations:0,temporaryRebuildTables:0};
+}

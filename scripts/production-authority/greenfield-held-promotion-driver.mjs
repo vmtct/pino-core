@@ -1,0 +1,94 @@
+// PAP-1017 Production Preflight. Narrow protected transport for one held
+// promotion. Persist the exact recovery identity in the approved GitHub issue
+// before any traffic change; no retry, force, settings change or rollback.
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual as equal} from 'node:util';
+import {requireProtectedUploadContext} from './greenfield-cutover-wrangler-driver.mjs';
+import {buildHeldPromotionProviderRequest} from './greenfield-held-promotion.mjs';
+import {GREENFIELD_RELEASE_TITLE} from './greenfield-release-request.mjs';
+const repo='vmtct/pino-core',github='https://api.github.com/repos/'+repo;
+const cf='https://api.cloudflare.com/client/v4';
+const hash=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(x)).digest('hex');
+const hex=/^[a-f0-9]{64}$/;
+const check=(ok,reason)=>{if(!ok)throw Error('CUTOVER_'+reason);};
+const credential=v=>typeof v==='string'&&v.length>0&&v.length<=8192&&!/[\x00-\x20\x7f]/.test(v);
+const bot=c=>c?.user?.id===41898282&&c.user.login==='github-actions[bot]'&&c.user.type==='Bot';
+const header='PINO_GREENFIELD_HELD_PROMOTION: **RECOVERY_ARMED**';
+function receiptBody(attempt,sha){
+ check(hex.test(sha)&&sha===hash(attempt),'PROMOTION_ARM_DIGEST_DRIFT');
+ return header+'\n\nAttempt SHA-256: '+sha+'\n\n'+JSON.stringify(attempt);
+}
+async function jsonResponse(response){
+ check(response?.ok===true&&response.body&&typeof response.body.getReader==='function','PROMOTION_HTTP_HOLD');
+ const reader=response.body.getReader(),chunks=[];let size=0;
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;check(size<=4*1024*1024,'PROMOTION_RESPONSE_TOO_LARGE');chunks.push(Buffer.from(value));}}
+ finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+ return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+export function makeProtectedHeldPromotionDriver({env=process.env,admission,request,fetchImpl=fetch}={}){
+ const identity=requireProtectedUploadContext(env,admission);
+ const ghToken=env.GH_TOKEN,cfToken=env.CLOUDFLARE_API_TOKEN;
+ check(credential(ghToken)&&credential(cfToken)&&typeof request==='function'&&typeof fetchImpl==='function','PROMOTION_PROTECTED_CREDENTIALS_REQUIRED');
+ const issueUrl=github+'/issues/'+identity.issueNumber,commentUrl=issueUrl+'/comments';
+ let persistAttempted=false,submitted=false,armedAttempt=null,armedReceipt=null;
+ const call=async(url,method,token,body)=>{
+  try{return await jsonResponse(await fetchImpl(url,{method,headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)}));}
+  catch{throw Error('CUTOVER_PROMOTION_PROTECTED_TRANSPORT_HOLD');}
+ };
+ const gh=(url,method='GET',body)=>call(url,method,ghToken,body);
+ const issue=async()=>{
+  const i=await gh(issueUrl);
+  check(i?.number===identity.issueNumber&&i.id===admission.request.issueId&&i.state==='open'&&!i.pull_request&&
+   i.user?.id===56582243&&i.user.login==='vmtct'&&i.title===GREENFIELD_RELEASE_TITLE&&
+   hash(i.body)===identity.authorizationBodySha256&&Number.isSafeInteger(i.comments)&&i.comments>=0&&i.comments<100,'PROMOTION_ISSUE_DRIFT');
+  return i;
+ };
+ const comments=async()=>{
+  const i=await issue(),list=await gh(commentUrl+'?per_page=100');
+  check(Array.isArray(list)&&list.length===i.comments&&new Set(list.map(c=>c.id)).size===list.length,'PROMOTION_COMMENT_CENSUS_HOLD');
+  return list;
+ };
+ const validateAttempt=attempt=>{
+  check(attempt&&Object.entries(identity).every(([key,value])=>attempt[key]===value)&&
+   equal(attempt.predecessor,admission.manifest.manifest.sourceManifest.predecessor),'PROMOTION_ATTEMPT_CONTEXT_DRIFT');
+  return buildHeldPromotionProviderRequest(attempt);
+ };
+ const validateComment=(c,expected,id)=>check(c?.id===id&&Number.isSafeInteger(id)&&id>0&&bot(c)&&c.issue_url===issueUrl&&
+  c.body===expected&&typeof c.created_at==='string'&&Number.isFinite(Date.parse(c.created_at))&&c.created_at===c.updated_at,'PROMOTION_DURABLE_COMMENT_DRIFT');
+ const readArm=async(attempt,receipt)=>{
+  await issue();
+  const expected=receiptBody(attempt,receipt.attemptSha256),id=receipt.commentId;
+  check(receipt.issueNumber===identity.issueNumber&&receipt.bodySha256===hash(expected),'PROMOTION_DURABLE_RECEIPT_DRIFT');
+  const list=await comments(),arms=list.filter(c=>c.body?.startsWith(header));
+  check(arms.length===1,'PROMOTION_DURABLE_COMMENT_AMBIGUOUS');
+  validateComment(arms[0],expected,id);
+  validateComment(await gh(github+'/issues/comments/'+id),expected,id);
+ };
+ return {
+  async persist(attempt,sha){
+   validateAttempt(attempt);check(!persistAttempted&&!submitted,'PROMOTION_ALREADY_ARMED');
+   const body=receiptBody(attempt,sha),list=await comments();
+   check(list.every(c=>!c.body?.startsWith(header)),'PROMOTION_ALREADY_ARMED');
+   persistAttempted=true;
+   const c=await gh(commentUrl,'POST',{body});
+   validateComment(c,body,c?.id);
+   const receipt={status:'DURABLE_PROMOTION_ATTEMPT_VERIFIED',attemptSha256:sha,issueNumber:identity.issueNumber,commentId:c.id,bodySha256:hash(body)};
+   await readArm(attempt,receipt);
+   armedAttempt=structuredClone(attempt);armedReceipt=structuredClone(receipt);
+   return receipt;
+  },
+  async submit(input,attempt,receipt){
+   const expected=validateAttempt(attempt);
+   check(persistAttempted&&!submitted&&equal(armedAttempt,attempt)&&equal(armedReceipt,receipt)&&equal(expected,input),'PROMOTION_SUBMISSION_REFUSED');
+   await readArm(attempt,receipt);
+   const deployment=await request({method:'GET',path:expected.path});
+   const current=deployment?.result?.deployments?.[0];
+   check(deployment?.success===true&&current?.id===attempt.predecessor.deployment&&
+    equal(current.versions,[{version_id:attempt.predecessor.version,percentage:100}]),'PROMOTION_LAST_PREDECESSOR_DRIFT');
+   // Only one fixed deployment POST. Do not use Wrangler versions deploy:
+   // it may patch non-versioned settings following the traffic mutation.
+   submitted=true;
+   return call(cf+expected.path,'POST',cfToken,expected.body);
+  }
+ };
+}

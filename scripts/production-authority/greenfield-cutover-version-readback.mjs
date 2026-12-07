@@ -28,16 +28,19 @@ function checkStorage(detail,id,expected){
  const rows=all.filter(b=>b.type==='d1'||b.type==='r2_bucket');
  check(rows.length===Object.keys(expected).length&&rows.every(b=>Object.hasOwn(expected,b.name)&&b.type===(b.name==='DB'?'d1':'r2_bucket')&&(b.type==='d1'?(b.id??b.database_id):b.bucket_name)===expected[b.name]),'CUTOVER_VERSION_STORAGE_DRIFT');
 }
-export async function observeNonServingCandidateVersion({request,manifest,manifestSha256,runId,versionId}={}){
+async function observeCandidateVersion({request,manifest,manifestSha256,runId,versionId,deploymentId=null,deploymentMarker=null}={}){
  try{
    const {source,predecessor,target}=manifestContext({manifest,manifestSha256,runId});
    const marker=buildCandidateVersionMarker({manifest,manifestSha256,runId});
    check(typeof request==='function'&&valid(uuid,versionId)&&versionId!==predecessor.version,'CUTOVER_VERSION_INVALID');
+   const serving=deploymentId!==null;
+   check(serving?(valid(uuid,deploymentId)&&deploymentId!==predecessor.deployment&&typeof deploymentMarker==='string'&&deploymentMarker.startsWith('PINO_GREENFIELD_HELD_PROMOTION:'+source.core+':'+manifestSha256+':'+runId+':')&&valid(uuid,deploymentMarker.split(':').at(-1))):deploymentMarker===null,'CUTOVER_DEPLOYMENT_ID_INVALID');
+   const expected=serving?{deployment:deploymentId,version:versionId}:predecessor;
    const get=async suffix=>{const r=await request({method:'GET',path:prefix+suffix});check(r?.success===true,'CUTOVER_PROVIDER_READ_FAILED');return r.result;};
    const verifyCore=async()=>{
      const [deployments,subdomain,oldVersion,newVersion]=await Promise.all([get('/deployments'),get('/subdomain'),get('/versions/'+predecessor.version),get('/versions/'+versionId)]);
      const current=deployments?.deployments?.[0];
-     check(current?.id===predecessor.deployment&&Array.isArray(current.versions)&&current.versions.length===1&&current.versions[0].version_id===predecessor.version&&current.versions[0].percentage===100,'CUTOVER_PREDECESSOR_DRIFT');
+     check(current?.id===expected.deployment&&Array.isArray(current.versions)&&current.versions.length===1&&current.versions[0].version_id===expected.version&&current.versions[0].percentage===100&&(!serving||current.annotations?.['workers/message']===deploymentMarker),'CUTOVER_SERVING_DEPLOYMENT_DRIFT');
      check(subdomain?.enabled===false&&subdomain.previews_enabled===false,'CUTOVER_PREVIEW_PERIMETER_DRIFT');
      checkStorage(oldVersion,predecessor.version,{DB:target.oldDb,MEDIA:target.media,STAFF_DOCUMENTS:'pino-staff-documents-prod'});
      checkStorage(newVersion,versionId,{DB:target.candidateDb,MEDIA:target.media,MEMBER_MEDIA:target.memberMedia,STAFF_DOCUMENTS:target.staffDocuments});
@@ -49,10 +52,16 @@ export async function observeNonServingCandidateVersion({request,manifest,manife
    await verifyCore();
    // Use the existing bounded, independently read live/preview census. A
    // candidate exposed through another active Worker also invalidates readback.
-   await observeBootstrapPerimeter({request,plan:{predecessor,target}});
+   await observeBootstrapPerimeter({request,plan:{predecessor,target},...(serving?{heldServing:expected}:{})});
    await verifyCore();
-   return {kind:'PINO_GREENFIELD_CUTOVER_VERSION_READBACK_V1',status:'NON_SERVING_CANDIDATE_VERSION_VERIFIED',coreSha:source.core,manifestSha256,runId,predecessor,candidateVersion:versionId,candidateTraffic:0,ingressMode:'HOLD',marker,storage:{DB:target.candidateDb,MEDIA:target.media,MEMBER_MEDIA:target.memberMedia,STAFF_DOCUMENTS:target.staffDocuments},liveAndPreviewPerimeterObserved:true,...noAuthority};
+   return {kind:'PINO_GREENFIELD_CUTOVER_VERSION_READBACK_V1',status:serving?'SERVING_HELD_CANDIDATE_VERIFIED':'NON_SERVING_CANDIDATE_VERSION_VERIFIED',coreSha:source.core,manifestSha256,runId,predecessor,candidateVersion:versionId,candidateTraffic:serving?100:0,...(serving?{deploymentId,deploymentMarker}:{}),ingressMode:'HOLD',marker,storage:{DB:target.candidateDb,MEDIA:target.media,MEMBER_MEDIA:target.memberMedia,STAFF_DOCUMENTS:target.staffDocuments},liveAndPreviewPerimeterObserved:true,...noAuthority};
  }catch(e){
    return {kind:'PINO_GREENFIELD_CUTOVER_VERSION_READBACK_V1',status:'HOLD',reason:typeof e?.message==='string'&&/^(CUTOVER|BOOTSTRAP)_[A-Z0-9_]+$/.test(e.message)?e.message:'CUTOVER_VERSION_READBACK_FAILED',...noAuthority};
  }
+}
+
+export async function observeNonServingCandidateVersion(input){return observeCandidateVersion({...input,deploymentId:null,deploymentMarker:null});}
+export async function observeServingHeldCandidateVersion(input){
+ if(!valid(uuid,input?.deploymentId)||typeof input?.deploymentMarker!=='string')return {status:'HOLD',reason:'CUTOVER_DEPLOYMENT_ID_INVALID',...noAuthority};
+ return observeCandidateVersion(input);
 }

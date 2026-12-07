@@ -79,3 +79,19 @@ test('protected execution stops queued and subsequent requests on HTTP 429', asy
   await assert.rejects(request(providerReads[0]), /BOOTSTRAP_PROVIDER_HTTP_429/);
   assert.equal(sends, 1);
 });
+
+test('cutover transport adds only exact v2 read query and bounded all-zone route reads; no provider mutation',async()=>{
+ let time=0;const calls=[];
+ const {GREENFIELD_POST_REHEARSAL_V2_READ_SQL}=await import('./greenfield-provider-observer.mjs');
+ const request=makeExecutionReadTransport('synthetic-token',null,async(url,options)=>{calls.push({url:String(url),method:options.method,body:options.body});return Response.json({success:true});},{now:()=>time,wait:async ms=>{time+=ms;},candidateState:'POST_REHEARSAL_V2',cutoverRoutes:true});
+ const zones={method:'GET',path:'/zones',query:{'account.id':'952c3c8a236f8e4cbcf6ee10b86ad70c',page:1,per_page:50}};
+ const domains={method:'GET',path:providerAccount+'/workers/domains'};
+ const route={method:'GET',path:'/zones/48b2809afabf3d65d30f80f346126213/workers/routes'};
+ const read={method:'POST',path:providerAccount+'/d1/database/b7c0f18c-afc2-4f2c-beed-949838d9bbfd/query',body:{sql:GREENFIELD_POST_REHEARSAL_V2_READ_SQL}};
+ await Promise.all([request(zones),request(domains),request(route),request(read)]);
+ assert.equal(calls.length,4);assert.ok(calls[0].url.includes('account.id=952c3c8a236f8e4cbcf6ee10b86ad70c'));assert.equal(calls.filter(x=>x.method==='POST').length,1);
+ for(const denied of [{...zones,query:{...zones.query,page:2}},{...route,method:'POST'},{...read,body:{sql:'DELETE FROM access_users'}},{method:'POST',path:providerAccount+'/workers/scripts/pino-core/deployments',body:{}},{...domains,path:providerAccount+'/workers/domains/unknown'}])await assert.rejects(request(denied));
+ assert.equal(calls.length,4);
+ const old=makeExecutionReadTransport('synthetic-token',null,async()=>{throw Error('unexpected network');});
+ await assert.rejects(old(zones));await assert.rejects(old(domains));await assert.rejects(old(read));
+});
