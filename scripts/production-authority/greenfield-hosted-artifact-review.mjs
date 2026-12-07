@@ -64,7 +64,7 @@ export function reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,g
 // Read the archive through a fixed OS-provided ZIP reader, without extracting
 // paths to the filesystem. This removes the caller-supplied member trust gap.
 // GitHub API transport and release admission remain separate authority checks.
-export function reviewGreenfieldHostedZip({sourceSha,runId,artifactId,api,git,archive,now=Date.now()}={}){
+function reviewGreenfieldHostedZipInternal({sourceSha,runId,artifactId,api,git,archive,now=Date.now()}={},includeUploadBytes=false){
  let dir;
  try{
   check(Buffer.isBuffer(archive)&&archive.length>=22&&archive.length<=32*1024*1024&&archive.readUInt32LE(0)===0x04034b50,'ARCHIVE_FORMAT_INVALID');
@@ -91,9 +91,26 @@ export function reviewGreenfieldHostedZip({sourceSha,runId,artifactId,api,git,ar
   }
   check(readFileSync(file).equals(archive),'ARCHIVE_READBACK_DRIFT');
   const result=reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,git,archive,members,now});
-  return result.status==='REVIEW_HOSTED_ARTIFACT_ONLY'?{...result,archiveExtractionVerified:true}:result;
+  if(result.status!=='REVIEW_HOSTED_ARTIFACT_ONLY')return result;
+  const review={...result,archiveExtractionVerified:true};
+  return includeUploadBytes?{review,configBytes:members.get(keys[1]),bundleBytes:members.get(keys[4]),sourceMapBytes:members.get(keys[5])}:review;
  }catch(e){return report(sourceSha,'HOLD',/^[A-Z][A-Z0-9_]*$/.test(e?.message??'')?e.message:'ZIP_EXTRACTION_FAILED');}
  finally{if(dir)rmSync(dir,{recursive:true,force:true});}
+}
+
+export function reviewGreenfieldHostedZip(input){return reviewGreenfieldHostedZipInternal(input);}
+
+// Expose only the three independently verified upload members, never arbitrary
+// paths or unreviewed extraction. Bind again to the exact consumer review.
+export function readGreenfieldHostedUploadBytes({context,artifacts,api,git,archive,now=Date.now()}={}){
+ const f=context?.fields,s=artifacts?.sourceEvidence;
+ check(context?.status==='REQUEST_CONTEXT_REVIEW_ONLY'&&context.releaseAuthorized===false&&
+   artifacts?.status==='REVIEW_CONSUMER_ARTIFACT_ONLY'&&artifacts.releaseAuthorized===false&&artifacts.deployable===false&&
+   artifacts.sourceSha===f?.CORE_SHA&&s&&String(s.runId)===f.SOURCE_RUN_ID&&String(s.artifactId)===f.SOURCE_ARTIFACT_ID&&
+   Buffer.isBuffer(archive)&&'sha256:'+hash(archive)===s.archiveDigest,'UPLOAD_ARCHIVE_PIN_INVALID');
+ const result=reviewGreenfieldHostedZipInternal({sourceSha:f.CORE_SHA,runId:s.runId,artifactId:s.artifactId,api,git,archive,now},true);
+ check(result.review?.status==='REVIEW_HOSTED_ARTIFACT_ONLY'&&result.review.archiveExtractionVerified===true&&equal(result.review.evidence,s),'UPLOAD_ARCHIVE_REVIEW_DRIFT');
+ return {configBytes:result.configBytes,bundleBytes:result.bundleBytes,sourceMapBytes:result.sourceMapBytes};
 }
 
 // Hosted consumer produces review evidence only. It cannot grant provider or
