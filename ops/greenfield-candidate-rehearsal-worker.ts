@@ -72,12 +72,12 @@ export default {
         },
         privateHoTeam: env.PRIVATE_TEAM,
         recheckAdmission,
-        open: async () => ({ env: { DB: env.DB }, dispose }),
+        open: () => Promise.resolve({ env: { DB: env.DB }, dispose }),
       },
       media: {
         config: mediaConfig,
         recheckAdmission,
-        open: async () => ({ env: { MEMBER_MEDIA: env.MEMBER_MEDIA, STAFF_DOCUMENTS: env.STAFF_DOCUMENTS }, dispose }),
+        open: () => Promise.resolve({ env: { MEMBER_MEDIA: env.MEMBER_MEDIA, STAFF_DOCUMENTS: env.STAFF_DOCUMENTS }, dispose }),
       },
     });
     return Response.json(result, { headers: { "cache-control": "no-store" } });
