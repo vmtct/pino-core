@@ -106,7 +106,7 @@ async function run(env) {
   const { runCandidateRehearsalRuntime } = await import("./greenfield-candidate-rehearsal-runtime.mjs");
   const result = await runCandidateRehearsalRuntime({
     bundles: verifiedBundles, teamCheckout: join(env.RUNNER_TEMP, "candidate-rehearsal-sources", "team"),
-    centerId: plan.founderReceipt.id, migrations, recheckAdmission, apiToken: env.CLOUDFLARE_API_TOKEN,
+    centerId: plan.founderReceipt.id, fixtureGeneration: plan.fixtureGeneration, migrations, recheckAdmission, apiToken: env.CLOUDFLARE_API_TOKEN,
     founder: { email: env.FOUNDER_EMAIL, password: env.FOUNDER_PASSWORD, pepper: env.STAFF_PASSWORD_PEPPER,
       registrationKey: env.STAFF_REGISTRATION_PII_KEY },
   });

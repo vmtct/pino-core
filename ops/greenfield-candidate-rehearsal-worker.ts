@@ -36,6 +36,7 @@ interface RehearsalEnv {
   EVALUATOR_FIXTURE_SUBJECT: string;
   RUN_NONCE: string;
   CENTER_ID: string;
+  FIXTURE_GENERATION: "retained-v2";
   MIGRATION_NAMES: string[];
   FOUNDER_EMAIL: string;
   FOUNDER_PASSWORD: string;
@@ -47,7 +48,7 @@ export default {
   async fetch(request: Request, env: RehearsalEnv): Promise<Response> {
     const url = new URL(request.url);
     if (request.method !== "POST" || url.pathname !== "/run-candidate-rehearsal" || url.search ||
-      !env.RUN_NONCE || request.headers.get("x-candidate-rehearsal-nonce") !== env.RUN_NONCE) {
+      env.FIXTURE_GENERATION !== "retained-v2" || !env.RUN_NONCE || request.headers.get("x-candidate-rehearsal-nonce") !== env.RUN_NONCE) {
       return new Response(null, { status: 404 });
     }
 
@@ -64,6 +65,7 @@ export default {
         config: d1Config,
         migrations: env.MIGRATION_NAMES,
         centerId: env.CENTER_ID,
+        fixtureGeneration: env.FIXTURE_GENERATION,
         founder: {
           email: env.FOUNDER_EMAIL,
           password: env.FOUNDER_PASSWORD,

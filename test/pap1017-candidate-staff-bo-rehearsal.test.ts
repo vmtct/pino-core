@@ -69,4 +69,20 @@ it("runs candidate identity and private media, cleans fixtures, and refuses repl
     status: "HOLD", phase: "candidate-readback", writeAttempted: false, sessionClosed: true,
   });
   expect(dispose).toHaveBeenCalledTimes(3);
+
+  // The protected combined rehearsal follows the previously accepted standalone
+  // fixtures. Retain them, create only the fixed next generation, refuse a third.
+  const replay = { ...args, fixtureGeneration: "retained-v2" as const, privateHoTeam: team };
+  const next = await executeCandidateIdentityAndMediaRehearsal({ identity: replay, media });
+  expect(next.status, JSON.stringify(next)).toBe("CANDIDATE_IDENTITY_AND_PRIVATE_MEDIA_VERIFIED");
+  expect(await db.prepare("SELECT COUNT(*) n FROM access_users WHERE status='suspended'").first("n")).toBe(6);
+  expect(await db.prepare("SELECT COUNT(*) n FROM access_roles WHERE status='archived'").first("n")).toBe(6);
+  expect(await db.prepare("SELECT COUNT(*) n FROM access_staff_sessions WHERE revoked_at IS NULL").first("n")).toBe(0);
+  expect(await db.prepare("SELECT COUNT(*) n FROM access_role_assignments WHERE status='active'").first("n")).toBe(1);
+  expect(await db.prepare("SELECT COUNT(*) n FROM workforce_staff_members WHERE status='active'").first("n")).toBe(0);
+  expect((await buckets.MEMBER_MEDIA.list()).objects).toEqual([]);
+  expect((await buckets.STAFF_DOCUMENTS.list()).objects).toEqual([]);
+  expect(await executeCandidateIdentityAndMediaRehearsal({ identity: replay, media })).toMatchObject({
+    status: "HOLD", stage: "identity", writeAttempted: false,
+  });
 }, 60000);

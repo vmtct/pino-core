@@ -18,9 +18,9 @@ async function readExactBundle(bundle) {
 }
 
 export async function runCandidateRehearsalRuntime({
-  bundles, teamCheckout, founder, centerId, migrations, apiToken, recheckAdmission,
+  bundles, teamCheckout, founder, centerId, fixtureGeneration, migrations, apiToken, recheckAdmission,
 }) {
-  if (!founder?.email?.trim() || !centerId || !Array.isArray(migrations) || migrations.length === 0 ||
+  if (fixtureGeneration !== "retained-v2" || !founder?.email?.trim() || !centerId || !Array.isArray(migrations) || migrations.length === 0 ||
     typeof teamCheckout !== "string" || !isAbsolute(teamCheckout)) {
     throw Error("CANDIDATE_REHEARSAL_INPUT_REQUIRED");
   }
@@ -77,7 +77,7 @@ export async function runCandidateRehearsalRuntime({
             ...workerDefaults, ...storage, name: "candidate-core", script: core,
             bindings: {
               ...evaluatorRehearsal.coreBindings,
-              APP_ENV: "production", CENTER_ID: centerId, MIGRATION_NAMES: migrations, RUN_NONCE: nonce,
+              APP_ENV: "production", CENTER_ID: centerId, MIGRATION_NAMES: migrations, RUN_NONCE: nonce, FIXTURE_GENERATION: fixtureGeneration,
               FOUNDER_EMAIL: founder.email, FOUNDER_PASSWORD: founder.password,
               STAFF_PASSWORD_PEPPER: founder.pepper, STAFF_REGISTRATION_PII_KEY: founder.registrationKey,
             },

@@ -1,1 +1,2 @@
 export const GREENFIELD_POST_BOOTSTRAP_READ_SQL: string;
+export const GREENFIELD_POST_REHEARSAL_V2_READ_SQL: string;

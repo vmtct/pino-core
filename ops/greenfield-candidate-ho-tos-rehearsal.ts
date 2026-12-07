@@ -9,6 +9,8 @@ import { executeHoWorldPasswordSession } from "../src/transport/ho/ho-world-cont
 import { executeTosLearningPasswordRequest } from "../src/transport/tos/tos-transport";
 import { verifyCleanCandidateConfig, verifyCleanCandidateSchema } from "./greenfield-clean-candidate-runtime";
 
+import { candidateFixtureKey, v1Fixtures, v2Fixtures, verifyRetiredCandidateFixtures, type CandidateFixtureGeneration } from "./greenfield-candidate-fixture-generation";
+
 type CandidateConfig = ReturnType<typeof verifyCleanCandidateConfig>;
 type CandidateSession = { env: { DB: D1Database }; dispose: () => Promise<void> };
 type Fixture = { userId: CanonicalId<"access_user">; staffMemberId: CanonicalId<"staff_member"> };
@@ -18,11 +20,11 @@ interface CandidateHoTosInput {
   migrations: readonly string[];
   centerId: string;
   founder: { email: string; password: string; pepper: string; registrationKey: string };
+  fixtureGeneration?: CandidateFixtureGeneration;
   recheckAdmission: () => Promise<void>;
   open: (config: CandidateConfig) => Promise<CandidateSession>;
 }
 
-const fixtureEmail = "pap1017-ho-tos-rehearsal@pino.invalid";
 const cleanupReason = "PAP-1017 synthetic candidate HO/TOS rehearsal complete";
 const noRelease = { releaseAuthorized: false, reopenAuthorized: false, rollbackAuthorized: false } as const;
 
@@ -61,6 +63,11 @@ export async function executeCandidateHoTosRehearsal(input: CandidateHoTosInput)
   let verified = false;
   try {
     const config = verifyCleanCandidateConfig(input.config);
+    candidateFixtureKey("", input.fixtureGeneration);
+    const key = (base: string) => candidateFixtureKey(base, input.fixtureGeneration);
+    const retained = input.fixtureGeneration === "retained-v2";
+    const priorCount = retained ? 5 : 2;
+    const fixtureEmail = key("pap1017-ho-tos-rehearsal") + "@pino.invalid";
     const centerId = parseCanonicalId<"center">(input.centerId);
     const { email, password, pepper, registrationKey } = input.founder;
     requireProof(typeof registrationKey === "string" && registrationKey.length >= 32);
@@ -72,7 +79,8 @@ export async function executeCandidateHoTosRehearsal(input: CandidateHoTosInput)
     const db = runtime.env.DB;
     phase = "candidate-readback";
     await verifyCleanCandidateSchema(db, input.migrations);
-    await verifyStaffBoHandoff(db, centerId, material.loginIdentifier);
+    if (retained) await verifyRetiredCandidateFixtures(db, centerId, material.loginIdentifier, [...v1Fixtures, ...v2Fixtures.slice(0, 2)]);
+    else await verifyStaffBoHandoff(db, centerId, material.loginIdentifier);
     const context = createRequestContext("production");
     const access = new AccessService(db);
     const auth = new StaffPasswordService(db, pepper);
@@ -80,7 +88,8 @@ export async function executeCandidateHoTosRehearsal(input: CandidateHoTosInput)
     requireProof(!(await registration.intakeState()).enabled);
     phase = "prewrite-admission";
     await input.recheckAdmission();
-    await verifyStaffBoHandoff(db, centerId, material.loginIdentifier);
+    if (retained) await verifyRetiredCandidateFixtures(db, centerId, material.loginIdentifier, [...v1Fixtures, ...v2Fixtures.slice(0, 2)]);
+    else await verifyStaffBoHandoff(db, centerId, material.loginIdentifier);
     requireProof(!(await registration.intakeState()).enabled);
 
     phase = "founder-login";
@@ -97,7 +106,7 @@ export async function executeCandidateHoTosRehearsal(input: CandidateHoTosInput)
 
       phase = "fixture-setup";
       staffRole = await access.createRole(context, founder, {
-        roleKey: "pap1017-ho-tos-rehearsal-staff",
+        roleKey: key("pap1017-ho-tos-rehearsal-staff"),
         displayName: "PAP-1017 HO/TOS Rehearsal Staff",
         permissionKeys: ["staff.schedule.view_self", "student.arrival.manage"],
       });
@@ -113,7 +122,7 @@ export async function executeCandidateHoTosRehearsal(input: CandidateHoTosInput)
       const request = (await registration.listPending(founder)).find(row => row.email === fixtureEmail);
       requireProof(request);
       const approved = await registration.approve(context, founder, request.id, {
-        idempotencyKey: "pap1017-ho-tos-rehearsal-staff",
+        idempotencyKey: key("pap1017-ho-tos-rehearsal-staff"),
         assignments: [{ roleId: staffRole, scopeType: "CENTER", scopeId: centerId }],
         pinoriaIdentity: { mode: "CREATE_STAFF_ONLY_PERSON" },
       });
@@ -172,8 +181,8 @@ export async function executeCandidateHoTosRehearsal(input: CandidateHoTosInput)
         const activeStaff = await db.prepare("SELECT COUNT(*) n FROM workforce_staff_members WHERE status='active'").first<number>("n");
         const suspendedUsers = await db.prepare("SELECT COUNT(*) n FROM access_users WHERE status='suspended'").first<number>("n");
         const archivedRoles = await db.prepare("SELECT COUNT(*) n FROM access_roles WHERE status='archived'").first<number>("n");
-        requireProof(activeStaff === 0 && suspendedUsers === 2 + Number(Boolean(fixture)) &&
-          archivedRoles === 2 + Number(Boolean(staffRole)));
+        requireProof(activeStaff === 0 && suspendedUsers === priorCount + Number(Boolean(fixture)) &&
+          archivedRoles === priorCount + Number(Boolean(staffRole)));
       } catch {
         failure = "fixture-cleanup";
       }
@@ -182,6 +191,7 @@ export async function executeCandidateHoTosRehearsal(input: CandidateHoTosInput)
         await auth.revoke(founderLogin.token);
         const active = await db.prepare("SELECT COUNT(*) n FROM access_staff_sessions WHERE revoked_at IS NULL").first<number>("n");
         requireProof(active === 0);
+        if (verified && retained) await verifyRetiredCandidateFixtures(db, centerId, material.loginIdentifier, [...v1Fixtures, ...v2Fixtures]);
       } catch {
         failure = "session-revocation";
       }

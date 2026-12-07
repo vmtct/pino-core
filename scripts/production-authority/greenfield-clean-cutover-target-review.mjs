@@ -1,4 +1,5 @@
 import {reviewGreenfieldPostBootstrapSnapshot} from './greenfield-post-bootstrap-snapshot-review.mjs';
+import {GREENFIELD_POST_REHEARSAL_V2_STATE} from './greenfield-provider-observer.mjs';
 import {collectGreenfieldSourceEvidence} from './greenfield-source-preflight.mjs';
 
 const observationWorkflow = 'core-greenfield-clean-cutover-preflight.yml';
@@ -57,10 +58,10 @@ export function collectCleanCutoverTargetReview({context, artifacts, api, git, f
   check(migrationNames.length === source.migrationCount, 'POST_BOOTSTRAP_MIGRATION_TREE_DRIFT');
   const pin = {
     sourceSha, runId, artifactId: artifact.id, archiveSha256, candidateDbId: fields.CANDIDATE_DB,
-    stagingRunId: source.cd.runId, migrationNames,
+    stagingRunId: source.cd.runId, migrationNames, candidateState: GREENFIELD_POST_REHEARSAL_V2_STATE,
   };
   const result = reviewGreenfieldPostBootstrapSnapshot({pin, api, archive: fetchArchive(artifact.id), now});
-  check(result.status === 'REVIEW_POST_BOOTSTRAP_SNAPSHOT_ONLY', result.reason ?? 'POST_BOOTSTRAP_SNAPSHOT_HOLD');
+  check(result.status === 'REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY', result.reason ?? 'POST_BOOTSTRAP_SNAPSHOT_HOLD');
   check(latestTargetRun(api, sourceSha) === runId, 'POST_BOOTSTRAP_SNAPSHOT_LATE_RUN_DRIFT');
   return result;
 }

@@ -52,6 +52,20 @@ export const GREENFIELD_POST_BOOTSTRAP_READ_SQL = GREENFIELD_CANDIDATE_READ_SQL 
   (SELECT COUNT(*) FROM workforce_staff_members WHERE status='active') active_staff,
   (SELECT COUNT(*) FROM access_staff_sessions WHERE revoked_at IS NULL) open_sessions,
   (SELECT COUNT(*) FROM access_user_external_identities) external_identities`;
+// Explicit second-generation readback. The original POST_BOOTSTRAP SQL and
+// exact three-fixture state remain unchanged for historical admission.
+export const GREENFIELD_POST_REHEARSAL_V2_STATE = 'POST_REHEARSAL_V2';
+const postRehearsalV2Counts = Object.freeze({...postBootstrapCounts, access_users:7, access_roles:7, access_role_assignments:7, access_staff_password_credentials:7, persons:6, workforce_staff_members:6, workforce_staff_registration_requests:6});
+const postRehearsalV2Checks = Object.freeze({...postBootstrapChecks, retired_fixtures:6});
+export const GREENFIELD_POST_REHEARSAL_V2_READ_SQL = GREENFIELD_POST_BOOTSTRAP_READ_SQL
+  .replace('SELECT COUNT(*) FROM access_users u\n    JOIN access_staff_password_credentials c', 'SELECT COUNT(DISTINCT c.login_identifier) FROM access_users u\n    JOIN access_staff_password_credentials c')
+  .replace("JOIN access_roles r ON r.id=a.role_id\n    WHERE u.status='suspended'", "JOIN access_roles r ON r.id=a.role_id\n    JOIN workforce_staff_registration_requests q ON q.approved_access_user_id=u.id AND q.approved_staff_member_id=s.id AND q.email_normalized=c.login_identifier AND q.status='APPROVED'\n    WHERE u.status='suspended'")
+  .replace('      END) retired_fixtures,', [
+    "        WHEN 'pap1017-rehearsal-manager-v2@pino.invalid' THEN 'pap1017-rehearsal-manager-v2'",
+    "        WHEN 'pap1017-rehearsal-staff-v2@pino.invalid' THEN 'pap1017-rehearsal-staff-v2'",
+    "        WHEN 'pap1017-ho-tos-rehearsal-v2@pino.invalid' THEN 'pap1017-ho-tos-rehearsal-staff-v2'",
+    '      END) retired_fixtures,',
+  ].join('\n'));
 // PAP-1017 Option A: read-only provider observation, never release authority.
 // request is an already-authorized Cloudflare transport. No credential handling.
 export async function collectGreenfieldProviderObservation({request,accountId,expectedSourceSha,candidateState='BLANK'}){
@@ -62,9 +76,11 @@ export async function collectGreenfieldProviderObservation({request,accountId,ex
  const privateNames=['pino-member-media-cutover-pap1017','pino-staff-documents-cutover-pap1017','pino-media-cutover-pap1017'];
  const retained='app-piner mytime pino-asset-publisher-assets pino-asset-publisher-state pino-media pino-media-cutover-pap1017 pino-media-staging pino-member-media-cutover-pap1017 pino-member-media-prod pino-member-media-staging pino-staff-documents-cutover-pap1017 pino-staff-documents-prod pino-staff-documents-staging pino-tos toppi toppi-staging'.split(' ');
  const names=GREENFIELD_CANDIDATE_BLANK_TABLES;
- if(candidateState!=='BLANK'&&candidateState!==GREENFIELD_POST_BOOTSTRAP_STATE)return fail('INVALID_CANDIDATE_OBSERVATION_STATE');
- const postBootstrap=candidateState===GREENFIELD_POST_BOOTSTRAP_STATE;
- const sql=postBootstrap?GREENFIELD_POST_BOOTSTRAP_READ_SQL:GREENFIELD_CANDIDATE_READ_SQL;
+ if(!['BLANK',GREENFIELD_POST_BOOTSTRAP_STATE,GREENFIELD_POST_REHEARSAL_V2_STATE].includes(candidateState))return fail('INVALID_CANDIDATE_OBSERVATION_STATE');
+ const v2=candidateState===GREENFIELD_POST_REHEARSAL_V2_STATE;
+ const postBootstrap=candidateState!=='BLANK';
+ const sql=v2?GREENFIELD_POST_REHEARSAL_V2_READ_SQL:postBootstrap?GREENFIELD_POST_BOOTSTRAP_READ_SQL:GREENFIELD_CANDIDATE_READ_SQL;
+ const expectedCounts=v2?postRehearsalV2Counts:postBootstrapCounts;
  const reasons=[],check=(ok,why)=>{if(!ok)reasons.push(why);},require=(ok,why)=>{if(!ok)throw new Error(why);};
  const startedAt=new Date().toISOString(),prefix='/accounts/'+accountId;
  const get=async(path,query)=>{const r=await request({method:'GET',path:prefix+path,...(query?{query}:{})});require(r?.success===true,'PROVIDER_READ_FAILED');return r;};
@@ -117,10 +133,10 @@ export async function collectGreenfieldProviderObservation({request,accountId,ex
   if(postBootstrap){
    const rows=q.result[names.length+4].results;
    const [observed]=rows;
-   const expected=Object.entries(postBootstrapChecks);
+   const expected=Object.entries(v2?postRehearsalV2Checks:postBootstrapChecks);
    const stateMatches=rows.length===1&&observed&&Object.keys(observed).length===expected.length&&
      expected.every(([key,value])=>observed[key]===value);
-   check(integrity&&names.every(name=>counts[name]===(postBootstrapCounts[name]??0))&&stateMatches,
+   check(integrity&&names.every(name=>counts[name]===(expectedCounts[name]??0))&&stateMatches,
      'CANDIDATE_POST_BOOTSTRAP_STATE_DRIFT');
    postBootstrapReadback={candidateState,postBootstrapChecksVerified:Boolean(stateMatches)};
   }else check(integrity&&Object.values(counts).every(x=>x===0),'CANDIDATE_NOT_BLANK_OR_INTEGRAL');

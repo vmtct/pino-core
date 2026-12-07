@@ -3,10 +3,11 @@ import {createHash} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {resolve,join,isAbsolute} from 'node:path';
-import {collectGreenfieldProviderObservation,GREENFIELD_CANDIDATE_READ_SQL,GREENFIELD_POST_BOOTSTRAP_READ_SQL,GREENFIELD_POST_BOOTSTRAP_STATE} from './greenfield-provider-observer.mjs';
+import {collectGreenfieldProviderObservation,GREENFIELD_CANDIDATE_READ_SQL,GREENFIELD_POST_BOOTSTRAP_READ_SQL,GREENFIELD_POST_BOOTSTRAP_STATE,GREENFIELD_POST_REHEARSAL_V2_READ_SQL,GREENFIELD_POST_REHEARSAL_V2_STATE} from './greenfield-provider-observer.mjs';
 const repo='vmtct/pino-core',account='952c3c8a236f8e4cbcf6ee10b86ad70c',candidate='b7c0f18c-afc2-4f2c-beed-949838d9bbfd';
 const workflow=repo+'/.github/workflows/core-greenfield-clean-cutover-preflight.yml@refs/heads/main',confirm='REVIEW_CLEAN_CUTOVER_TARGET_ONLY',prefix='/accounts/'+account;
 const postBootstrapConfirm='REVIEW_POST_BOOTSTRAP_TARGET_ONLY';
+const postRehearsalV2Confirm='REVIEW_POST_REHEARSAL_V2_TARGET_ONLY';
 const sha=/^[a-f0-9]{40}$/,uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,worker=/^[a-z0-9_][a-z0-9_-]*$/;
 const privateBuckets=['pino-member-media-cutover-pap1017','pino-staff-documents-cutover-pap1017','pino-media-cutover-pap1017'];
 const noAuthority=Object.freeze({releaseAuthorized:false,deployable:false,providerMutationAuthorized:false,providerEvidenceVerified:false,rollbackAuthorized:false,reopenAuthorized:false,deleteAuthorized:false,legacyNonAccessVerified:false,continuousIsolationVerified:false});
@@ -14,13 +15,13 @@ const need=(v,r)=>{if(!v)throw Error(r);};
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const hold=reason=>({kind:'PINO_GREENFIELD_CLEAN_TARGET_V1',status:'HOLD',reason,...noAuthority});
 export function requireCleanTargetContext(e){
- need(e?.GITHUB_ACTIONS==='true'&&e.GITHUB_REPOSITORY===repo&&e.GITHUB_REPOSITORY_ID==='1332939115'&&e.GITHUB_ACTOR==='vmtct'&&e.GITHUB_ACTOR_ID==='56582243'&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_WORKFLOW_REF===workflow&&e.GITHUB_RUN_ATTEMPT==='1'&&sha.test(e.GITHUB_SHA??'')&&e.GITHUB_WORKFLOW_SHA===e.GITHUB_SHA&&e.EXPECTED_SHA===e.GITHUB_SHA&&(e.TARGET_CONFIRM===confirm||e.TARGET_CONFIRM===postBootstrapConfirm)&&/^[1-9][0-9]{0,15}$/.test(e.GITHUB_RUN_ID??'')&&Number.isSafeInteger(Number(e.GITHUB_RUN_ID)),'PROTECTED_TARGET_CONTEXT_REQUIRED');
+ need(e?.GITHUB_ACTIONS==='true'&&e.GITHUB_REPOSITORY===repo&&e.GITHUB_REPOSITORY_ID==='1332939115'&&e.GITHUB_ACTOR==='vmtct'&&e.GITHUB_ACTOR_ID==='56582243'&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&e.GITHUB_REF==='refs/heads/main'&&e.GITHUB_WORKFLOW_REF===workflow&&e.GITHUB_RUN_ATTEMPT==='1'&&sha.test(e.GITHUB_SHA??'')&&e.GITHUB_WORKFLOW_SHA===e.GITHUB_SHA&&e.EXPECTED_SHA===e.GITHUB_SHA&&[confirm,postBootstrapConfirm,postRehearsalV2Confirm].includes(e.TARGET_CONFIRM)&&/^[1-9][0-9]{0,15}$/.test(e.GITHUB_RUN_ID??'')&&Number.isSafeInteger(Number(e.GITHUB_RUN_ID)),'PROTECTED_TARGET_CONTEXT_REQUIRED');
  return {repository:repo,workflowRef:workflow,sourceSha:e.GITHUB_SHA,runId:e.GITHUB_RUN_ID,runAttempt:1,accountId:account,confirm:e.TARGET_CONFIRM};
 }
 function exactQuery(a,b){return Object.keys(a??{}).length===Object.keys(b).length&&Object.keys(b).every(k=>a?.[k]===b[k]);}
 export function makeCleanTargetTransport(token,fetchImpl=fetch,candidateState='BLANK'){
- need(candidateState==='BLANK'||candidateState===GREENFIELD_POST_BOOTSTRAP_STATE,'INVALID_CANDIDATE_OBSERVATION_STATE');
- const expectedSql=candidateState===GREENFIELD_POST_BOOTSTRAP_STATE?GREENFIELD_POST_BOOTSTRAP_READ_SQL:GREENFIELD_CANDIDATE_READ_SQL;
+ need(['BLANK',GREENFIELD_POST_BOOTSTRAP_STATE,GREENFIELD_POST_REHEARSAL_V2_STATE].includes(candidateState),'INVALID_CANDIDATE_OBSERVATION_STATE');
+ const expectedSql=candidateState===GREENFIELD_POST_REHEARSAL_V2_STATE?GREENFIELD_POST_REHEARSAL_V2_READ_SQL:candidateState===GREENFIELD_POST_BOOTSTRAP_STATE?GREENFIELD_POST_BOOTSTRAP_READ_SQL:GREENFIELD_CANDIDATE_READ_SQL;
  need(typeof token==='string'&&token.length>0&&token.length<=8192&&!/[\x00-\x20\x7f]/.test(token)&&typeof fetchImpl==='function','TARGET_CREDENTIAL_OR_TRANSPORT_INVALID');
  return async a=>{
   need(a&&typeof a.path==='string'&&a.path.startsWith(prefix+'/')&&Object.keys(a).every(k=>['method','path','query','body'].includes(k)),'TARGET_PATH_FORBIDDEN');
@@ -67,7 +68,7 @@ async function inventory(request){
 export async function collectHostedCleanTarget({env,fetchImpl=fetch,migrationNames,clock=Date.now}={}){
  try{
   const context=requireCleanTargetContext(env),token=env.CF_PROD_TRAIN_TOKEN;
-  const candidateState=context.confirm===postBootstrapConfirm?GREENFIELD_POST_BOOTSTRAP_STATE:'BLANK';
+  const candidateState=context.confirm===postRehearsalV2Confirm?GREENFIELD_POST_REHEARSAL_V2_STATE:context.confirm===postBootstrapConfirm?GREENFIELD_POST_BOOTSTRAP_STATE:'BLANK';
   const request=makeCleanTargetTransport(token,fetchImpl,candidateState);
   need(Array.isArray(migrationNames)&&migrationNames.length>0&&migrationNames.every(n=>/^\d{4}_[A-Za-z0-9_]+\.sql$/.test(n))&&new Set(migrationNames).size===migrationNames.length,'EXACT_MIGRATION_NAMES_REQUIRED');
   const start=clock(),p=await collectGreenfieldProviderObservation({request,accountId:account,expectedSourceSha:context.sourceSha,candidateState});
