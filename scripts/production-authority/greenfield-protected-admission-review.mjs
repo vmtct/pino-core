@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {CLEAN_CUTOVER_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE,GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
 import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
+import {collectGreenfieldSourceEvidence} from './greenfield-source-preflight.mjs';
 import {readGreenfieldHostedUploadBytes} from './greenfield-hosted-artifact-review.mjs';
 import {reviewGreenfieldReleaseManifest} from './greenfield-final-release-manifest.mjs';
 import {reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
@@ -101,8 +102,13 @@ function readHostedReviewInput(env,{isolatedRead=false}={}){
  const git=args=>execFileSync('git',args,{...childOptions,maxBuffer:32*1024*1024,timeout:30000,stdio:['ignore','pipe','pipe']});
  const gh=(path,maxBuffer=32*1024*1024)=>execFileSync('gh',['api','--method','GET','repos/'+repo+(path?'/'+path:'')],{...childOptions,maxBuffer,timeout:60000,stdio:['ignore','pipe','pipe']});
  const api=path=>JSON.parse(gh(path).toString('utf8'));
+ const dependencyApi=(target,path)=>{
+  check(isolatedRead&&['vmtct/pino-team-os','vmtct/pino-access-evaluator'].includes(target)&&typeof path==='string'&&
+   /^(?:|git\/ref\/heads\/main|actions\/workflows\/[a-z0-9-]+\.yml(?:\/runs\?head_sha=[a-f0-9]{40}&branch=main&per_page=100)?|actions\/runs\/[1-9]\d*(?:\/attempts\/1\/jobs\?per_page=100)?|commits\/[a-f0-9]{40}\/pulls\?per_page=100|issues\/[1-9]\d*(?:\/comments\?per_page=100)?)$/.test(path),'CUTOVER_DEPENDENCY_API_PATH_FORBIDDEN');
+  return JSON.parse(execFileSync('gh',['api','--method','GET','repos/'+target+(path?'/'+path:'')],{...childOptions,maxBuffer:4*1024*1024,timeout:30000,stdio:['ignore','pipe','pipe']}).toString('utf8'));
+ };
  const fetchArchive=id=>{check(positive(id),'ARTIFACT_ID_INVALID');return gh('actions/artifacts/'+id+'/zip');};
- return {event,env,api,git,fetchArchive};
+ return {event,env,api,git,fetchArchive,dependencyApi};
 }
 
 // Both hosted jobs use the same registered Git/GitHub reader. The execution
@@ -141,10 +147,14 @@ export function readHostedCutoverSource(env){
   admission.targetSnapshot?.status==='REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY','CUTOVER_ADMISSION_HOLD');
  const {request:context,artifacts}=admission;
  const bytes=readGreenfieldHostedUploadBytes({context,artifacts,api:inputs.api,git:inputs.git,archive:fetchArchive(artifacts.sourceEvidence.artifactId)});
+ const p=artifacts.sourceEvidence;
+ const exactSource=collectGreenfieldSourceEvidence({sourceSha:context.fields.CORE_SHA,api:inputs.api,git:inputs.git,producer:{kind:'HOSTED_WORKFLOW_OBSERVATION',runId:String(p.runId),attempt:String(p.attempt),workflowRef:repo+'/.github/workflows/core-greenfield-source-preflight.yml@refs/heads/main'}});
+ check(exactSource.evidenceHash===p.sourceEvidenceHash,'CUTOVER_SOURCE_EVIDENCE_DRIFT');
+ const migrationTree=inputs.git(['ls-tree','-r','--name-only',context.fields.CORE_SHA,'--','migrations']).toString('utf8').split('\n').filter(path=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join('\n');
  const original=structuredClone(admission);
  const recheckAdmission=()=>{const next=collect();check(equal(admission,original)&&equal(next,original),'CUTOVER_PROTECTED_EVIDENCE_DRIFT');return next;};
  recheckAdmission();
- return {admission,...bytes,recheckAdmission};
+ return {admission,...bytes,recheckAdmission,dependencyApi:inputs.dependencyApi,migrationTree,stagingRunId:exactSource.cd.runId};
 }
 
 function main(){

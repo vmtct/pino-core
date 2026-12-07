@@ -14,6 +14,7 @@ const check=(ok,reason)=>{if(!ok)throw Error('CUTOVER_'+reason);};
 const credential=v=>typeof v==='string'&&v.length>0&&v.length<=8192&&!/[\x00-\x20\x7f]/.test(v);
 const bot=c=>c?.user?.id===41898282&&c.user.login==='github-actions[bot]'&&c.user.type==='Bot';
 const header='PINO_GREENFIELD_HELD_PROMOTION: **RECOVERY_ARMED**';
+const uploadHeader='PINO_GREENFIELD_NON_SERVING_UPLOAD: **RECOVERY_ARMED**';
 function receiptBody(attempt,sha){
  check(hex.test(sha)&&sha===hash(attempt),'PROMOTION_ARM_DIGEST_DRIFT');
  return header+'\n\nAttempt SHA-256: '+sha+'\n\n'+JSON.stringify(attempt);
@@ -30,7 +31,7 @@ export function makeProtectedHeldPromotionDriver({env=process.env,admission,requ
  const ghToken=env.GH_TOKEN,cfToken=env.CLOUDFLARE_API_TOKEN;
  check(credential(ghToken)&&credential(cfToken)&&typeof request==='function'&&typeof fetchImpl==='function','PROMOTION_PROTECTED_CREDENTIALS_REQUIRED');
  const issueUrl=github+'/issues/'+identity.issueNumber,commentUrl=issueUrl+'/comments';
- let persistAttempted=false,submitted=false,armedAttempt=null,armedReceipt=null;
+ let persistAttempted=false,submitted=false,armedAttempt=null,armedReceipt=null,uploadAttempted=false;
  const call=async(url,method,token,body)=>{
   try{return await jsonResponse(await fetchImpl(url,{method,headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)}));}
   catch{throw Error('CUTOVER_PROMOTION_PROTECTED_TRANSPORT_HOLD');}
@@ -64,7 +65,30 @@ export function makeProtectedHeldPromotionDriver({env=process.env,admission,requ
   validateComment(arms[0],expected,id);
   validateComment(await gh(github+'/issues/comments/'+id),expected,id);
  };
+ const validateUpload=attempt=>{
+  const expected=admission.manifest.manifest.sourceManifest.artifacts.producer;
+  check(attempt&&Object.entries(identity).every(([key,value])=>attempt[key]===value)&&attempt.bundleSha256===expected.bundleDigest&&
+   attempt.configSha256===expected.configDigest&&hex.test(attempt.sourceMapSha256??'')&&
+   attempt.marker?.message==='PINO_GREENFIELD_CANDIDATE:'+identity.coreSha+':'+identity.manifestSha256+':'+identity.runId&&
+   attempt.marker?.tag==='pap1017-'+identity.coreSha.slice(0,12)+'-'+identity.runId&&Number.isFinite(Date.parse(attempt.armedAt)),'UPLOAD_ARM_CONTEXT_DRIFT');
+ };
+ const uploadBody=(attempt,sha)=>{validateUpload(attempt);check(hex.test(sha)&&hash(attempt)===sha,'UPLOAD_ARM_DIGEST_DRIFT');return uploadHeader+'\n\nAttempt SHA-256: '+sha+'\n\n'+JSON.stringify(attempt);};
+ const readUpload=async(attempt,receipt)=>{
+  const expected=uploadBody(attempt,receipt.attemptSha256),list=await comments(),arms=list.filter(c=>c.body?.startsWith(uploadHeader));
+  check(receipt.issueNumber===identity.issueNumber&&receipt.bodySha256===hash(expected)&&arms.length===1,'UPLOAD_DURABLE_ARM_DRIFT');
+  validateComment(arms[0],expected,receipt.commentId);
+  validateComment(await gh(github+'/issues/comments/'+receipt.commentId),expected,receipt.commentId);
+ };
  return {
+  async persistUploadAttempt(attempt,sha){
+   const body=uploadBody(attempt,sha),list=await comments();
+   check(!uploadAttempted&&!persistAttempted&&!submitted&&list.every(c=>!c.body?.startsWith(uploadHeader)&&!c.body?.startsWith(header)),'UPLOAD_ALREADY_ARMED');
+   uploadAttempted=true;
+   const c=await gh(commentUrl,'POST',{body});validateComment(c,body,c?.id);
+   const receipt={status:'DURABLE_UPLOAD_ATTEMPT_VERIFIED',attemptSha256:sha,issueNumber:identity.issueNumber,commentId:c.id,bodySha256:hash(body)};
+   await readUpload(attempt,receipt);return receipt;
+  },
+  async verifyUploadAttempt(attempt,receipt){check(uploadAttempted&&receipt?.status==='DURABLE_UPLOAD_ATTEMPT_VERIFIED','UPLOAD_ARM_REQUIRED');await readUpload(attempt,receipt);},
   async persist(attempt,sha){
    validateAttempt(attempt);check(!persistAttempted&&!submitted,'PROMOTION_ALREADY_ARMED');
    const body=receiptBody(attempt,sha),list=await comments();

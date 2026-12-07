@@ -1,6 +1,6 @@
 name: Core Greenfield Production Release
 # PAP-1017. The separate bootstrap request permits the protected candidate
-# Center batch. The production release request remains on HOLD.
+# Center batch. Exact clean cutover can promote only a held candidate.
 run-name: 'Core greenfield production release #${{ github.event.issue.number }} @ ${{ github.sha }}'
 on:
   issues:
@@ -58,12 +58,12 @@ jobs:
             test/pap1017-greenfield-private-center-control.test.ts \
             test/pap1017-greenfield-private-center-attempt-store.test.ts \
             test/pap1017-greenfield-private-center-workflow.test.ts
-      - name: Hold without protected mutation operator
-        if: always() && github.event.issue.title == '[GPT] Core greenfield production release'
+      - name: Verify cutover host and ingress contract without credentials
+        if: github.event.issue.title == '[GPT] Core greenfield production release'
         shell: bash
         run: |
-          echo 'GREENFIELD_RELEASE_HOLD: trusted provider, selected cutover isolation, recovery and protected mutation operator are not yet integrated.'
-          exit 1
+          set -euo pipefail
+          node --test scripts/production-authority/greenfield-protected-cutover-host.node-test.mjs scripts/production-authority/greenfield-held-promotion.node-test.mjs scripts/production-authority/greenfield-ingress-service-binding.node-test.mjs
   candidate-bootstrap:
     needs: admission
     if: github.event.issue.title == '[GPT] Core greenfield isolated bootstrap' && github.run_attempt == 1
@@ -97,3 +97,43 @@ jobs:
           path: ${{ runner.temp }}/greenfield-candidate-bootstrap.json
           if-no-files-found: error
           retention-days: 7
+  protected-cutover:
+    needs: admission
+    if: github.event.issue.title == '[GPT] Core greenfield production release' && github.run_attempt == 1
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: write
+    environment: production-train-pap1017
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Install locked runtime dependencies
+        run: npm ci --ignore-scripts
+      - name: Execute exact held clean cutover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PROD_TRAIN_TOKEN }}
+          WRANGLER_LOG: error
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/production-authority/greenfield-protected-cutover-host.mjs
+      - name: Preserve cutover and recovery receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-protected-cutover-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/greenfield-protected-cutover.json
+            ${{ runner.temp }}/greenfield-cutover-${{ github.run_id }}-*.json
+          if-no-files-found: error
+          retention-days: 30

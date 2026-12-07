@@ -70,16 +70,23 @@ test('protected transport persists independently read bot receipt before exactly
  const fetchImpl=async (url,options)=>{
   calls.push([url,options.method]);assert.equal(options.redirect,'error');
   const body=options.body?JSON.parse(options.body):null;
-  if(url===cfUrl){assert.equal(options.headers.Authorization,'Bearer SYNTHETIC_CF');assert.equal(options.method,'POST');assert.equal(comments.length,1);assert.equal(body.strategy,'percentage');assert.deepEqual(body.versions,[{version_id:candidate,percentage:100}]);assert.equal(Object.keys(body).length,3);return Response.json({success:true,result:{id:newDeployment,...body}});}
+  if(url===cfUrl){assert.equal(options.headers.Authorization,'Bearer SYNTHETIC_CF');assert.equal(options.method,'POST');assert.equal(comments.length,2);assert.equal(body.strategy,'percentage');assert.deepEqual(body.versions,[{version_id:candidate,percentage:100}]);assert.equal(Object.keys(body).length,3);return Response.json({success:true,result:{id:newDeployment,...body}});}
   assert.equal(options.headers.Authorization,'Bearer SYNTHETIC_GH');
   if(url===issueUrl){assert.equal(options.method,'GET');return Response.json({id:700,number:7,state:'open',user:{id:56582243,login:'vmtct'},title:'[GPT] Core greenfield production release',body:issueBody,comments:comments.length});}
   if(url===commentUrl+'?per_page=100')return Response.json(comments);
-  if(url===commentUrl){assert.equal(options.method,'POST');const c={id:99,body:body.body,user:{id:41898282,login:'github-actions[bot]',type:'Bot'},issue_url:issueUrl,created_at:'2026-12-07T12:00:00Z',updated_at:'2026-12-07T12:00:00Z'};comments.push(c);return Response.json(c,{status:201});}
-  if(url==='https://api.github.com/repos/vmtct/pino-core/issues/comments/99')return Response.json(comments[0]);
+  if(url===commentUrl){assert.equal(options.method,'POST');const c={id:98+comments.length,body:body.body,user:{id:41898282,login:'github-actions[bot]',type:'Bot'},issue_url:issueUrl,created_at:'2026-12-07T12:00:00Z',updated_at:'2026-12-07T12:00:00Z'};comments.push(c);return Response.json(c,{status:201});}
+  if(url==='https://api.github.com/repos/vmtct/pino-core/issues/comments/98')return Response.json(comments[0]);
+  if(url==='https://api.github.com/repos/vmtct/pino-core/issues/comments/99')return Response.json(comments[1]);
   throw Error('unexpected '+url);
  };
  const driver=makeProtectedHeldPromotionDriver({env,admission:f.admission,request:f.request,fetchImpl});
  const attempt={...buildHeldPromotionAttempt(f),liveProof:{candidateDataSha256:d,routesSha256:d,dependencySha256:d}},sha=h(attempt);
+ const uploadAttempt={...f.upload.attempt,bundleSha256:d,configSha256:d,sourceMapSha256:d,armedAt:'2026-12-07T12:00:00Z'};
+ const arm=await driver.persistUploadAttempt(uploadAttempt,h(uploadAttempt));
+ assert.equal(arm.commentId,98);assert.equal(arm.status,'DURABLE_UPLOAD_ATTEMPT_VERIFIED');
+ await driver.verifyUploadAttempt(uploadAttempt,arm);
+ await assert.rejects(driver.verifyUploadAttempt({...uploadAttempt,configSha256:'e'.repeat(64)},arm),/UPLOAD_ARM_CONTEXT_DRIFT/);
+ await assert.rejects(driver.persistUploadAttempt(uploadAttempt,h(uploadAttempt)),/UPLOAD_ALREADY_ARMED/);
  const receipt=await driver.persist(attempt,sha);
  assert.equal(receipt.commentId,99);assert.equal(receipt.issueNumber,7);assert.equal(calls.filter(x=>x[0]===cfUrl).length,0);
  await assert.rejects(driver.submit({...buildHeldPromotionProviderRequest(attempt),path:'/accounts/wrong'},attempt,receipt),/SUBMISSION_REFUSED/);
@@ -87,6 +94,7 @@ test('protected transport persists independently read bot receipt before exactly
  await assert.rejects(driver.submit(buildHeldPromotionProviderRequest(attempt),attempt,receipt),/SUBMISSION_REFUSED/);
  const restarted=makeProtectedHeldPromotionDriver({env,admission:f.admission,request:f.request,fetchImpl});
  await assert.rejects(restarted.persist(attempt,sha),/ALREADY_ARMED/);
+ await assert.rejects(restarted.persistUploadAttempt(uploadAttempt,h(uploadAttempt)),/ALREADY_ARMED/);
  assert.equal(calls.filter(x=>x[0]===cfUrl).length,1);
- assert.equal(calls.filter(x=>x[0]===commentUrl&&x[1]==='POST').length,1);
+ assert.equal(calls.filter(x=>x[0]===commentUrl&&x[1]==='POST').length,2);
 });
