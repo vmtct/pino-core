@@ -113,3 +113,13 @@ for (const [name, change, reason] of [
     assert.equal(r.releaseAuthorized, false);
   });
 }
+
+test('post-rehearsal v2 snapshot requires explicit exact mode; old receipt cannot substitute',()=>{
+  const f=snapshotFixture(r=>{r.context.confirm='REVIEW_POST_REHEARSAL_V2_TARGET_ONLY';r.observation.candidateState='POST_REHEARSAL_V2';});
+  assert.equal(reviewPostBootstrapSnapshot(f).status,'HOLD');
+  f.pin.candidateState='POST_REHEARSAL_V2';
+  const r=reviewPostBootstrapSnapshot(f);
+  assert.equal(r.status,'REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY',r.reason);
+  const old=snapshotFixture();old.pin.candidateState='POST_REHEARSAL_V2';
+  assert.equal(reviewPostBootstrapSnapshot(old).status,'HOLD');
+});

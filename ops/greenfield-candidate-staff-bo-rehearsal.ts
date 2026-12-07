@@ -11,6 +11,8 @@ import { verifyCleanCandidateConfig, verifyCleanCandidateSchema } from "./greenf
 
 import { probePrivateHoIngress, type PrivateHoTeamBinding } from "../scripts/production-authority/greenfield-private-ho-ingress-probe.mjs";
 
+import { candidateFixtureKey, v1Fixtures, v2Fixtures, verifyRetiredCandidateFixtures, type CandidateFixtureGeneration } from "./greenfield-candidate-fixture-generation";
+
 type Config = ReturnType<typeof verifyCleanCandidateConfig>;
 type Session = { env: { DB: D1Database }; dispose: () => Promise<void> };
 type StaffIds = { userId: CanonicalId<"access_user">; staffMemberId: CanonicalId<"staff_member"> };
@@ -20,6 +22,7 @@ interface RehearsalInput {
   centerId: string;
   founder: { email: string; password: string; pepper: string; registrationKey: string };
   privateHoTeam?: PrivateHoTeamBinding;
+  fixtureGeneration?: CandidateFixtureGeneration;
   recheckAdmission: () => Promise<void>;
   open: (config: Config) => Promise<Session>;
 }
@@ -64,6 +67,10 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
   let founderSessionRevoked = false;
   try {
     const config = verifyCleanCandidateConfig(input.config);
+    candidateFixtureKey("", input.fixtureGeneration);
+    const key = (base: string) => candidateFixtureKey(base, input.fixtureGeneration);
+    const retained = input.fixtureGeneration === "retained-v2";
+    const priorCount = retained ? v1Fixtures.length : 0;
     const centerId = parseCanonicalId<"center">(input.centerId);
     const { email, password, pepper, registrationKey } = input.founder;
     requireProof(typeof registrationKey === "string" && registrationKey.length >= 32);
@@ -75,7 +82,8 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
     const db = runtime.env.DB;
     phase = "candidate-readback";
     await verifyCleanCandidateSchema(db, input.migrations);
-    await initialReadback(db, centerId, material.loginIdentifier);
+    if (retained) await verifyRetiredCandidateFixtures(db, centerId, material.loginIdentifier, v1Fixtures);
+    else await initialReadback(db, centerId, material.loginIdentifier);
     const context = createRequestContext("production");
     const access = new AccessService(db);
     const auth = new StaffPasswordService(db, pepper);
@@ -84,7 +92,8 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
     requireProof(!intake.enabled);
     phase = "prewrite-admission";
     await input.recheckAdmission();
-    await initialReadback(db, centerId, material.loginIdentifier);
+    if (retained) await verifyRetiredCandidateFixtures(db, centerId, material.loginIdentifier, v1Fixtures);
+    else await initialReadback(db, centerId, material.loginIdentifier);
     phase = "founder-login";
     writeAttempted = true;
     const founderLogin = await auth.login(context, { loginIdentifier: email, password });
@@ -98,17 +107,17 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
         await access.hasFounderCenterAuthority(founder, centerId));
       phase = "fixture-setup";
       const managerRole = await access.createRole(context, founder, {
-        roleKey: "pap1017-rehearsal-manager", displayName: "PAP-1017 Rehearsal Manager",
+        roleKey: key("pap1017-rehearsal-manager"), displayName: "PAP-1017 Rehearsal Manager",
         permissionKeys: ["team.bo.access", "staff.registration.view", "staff.registration.review", "staff.record.view"],
       });
       roles.push(managerRole);
       const staffRole = await access.createRole(context, founder, {
-        roleKey: "pap1017-rehearsal-staff", displayName: "PAP-1017 Rehearsal Staff",
+        roleKey: key("pap1017-rehearsal-staff"), displayName: "PAP-1017 Rehearsal Staff",
         permissionKeys: ["staff.schedule.view_self", "staff.profile.view_self"],
       });
       roles.push(staffRole);
-      const managerEmail = "pap1017-rehearsal-manager@pino.invalid";
-      const staffEmail = "pap1017-rehearsal-staff@pino.invalid";
+      const managerEmail = key("pap1017-rehearsal-manager") + "@pino.invalid";
+      const staffEmail = key("pap1017-rehearsal-staff") + "@pino.invalid";
       const managerPassword = crypto.randomUUID();
       const staffPassword = crypto.randomUUID();
       const submit = (login: string, fixturePassword: string, displayLabel: string) => registration.submitPublic(
@@ -126,7 +135,7 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
       const managerRequest = (await registration.listPending(founder)).find(r => r.email === managerEmail);
       requireProof(managerRequest);
       const manager = await registration.approve(context, founder, managerRequest.id, {
-        idempotencyKey: "pap1017-rehearsal-manager",
+        idempotencyKey: key("pap1017-rehearsal-manager"),
         assignments: [{ roleId: managerRole, scopeType: "CENTER", scopeId: centerId }],
         pinoriaIdentity: identity,
       });
@@ -151,10 +160,10 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
       phase = "manager-bo-approval";
       const route = {
         method: "POST", path: "workforce/staff-registration-requests/" + requestId + "/approve", resource,
-        idempotencyKey: "pap1017-rehearsal-staff",
+        idempotencyKey: key("pap1017-rehearsal-staff"),
         body: { expectedVersion: item.version, assignments: [{ roleId: staffRole, scopeType: "CENTER", scopeId: centerId }], pinoriaIdentity: identity },
       };
-      const denied = await bo({ ...route, idempotencyKey: "pap1017-rehearsal-denied-role",
+      const denied = await bo({ ...route, idempotencyKey: key("pap1017-rehearsal-denied-role"),
         body: { ...route.body, assignments: [{ roleId: managerRole, scopeType: "CENTER", scopeId: centerId }] } });
       requireProof(denied.status === 403);
       const approval = await bo(route);
@@ -208,8 +217,8 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
           "(SELECT COUNT(*) FROM access_role_assignments a JOIN access_users u ON a.user_id=u.id",
           "WHERE a.status='active' AND u.status='suspended') dangling_assignments",
         ].join(" ")).first<Record<string, number>>();
-        requireProof(remaining && remaining.active_staff === 0 && remaining.suspended_users === fixtures.length &&
-          remaining.archived_roles === roles.length && remaining.dangling_assignments === 0);
+        requireProof(remaining && remaining.active_staff === 0 && remaining.suspended_users === priorCount + fixtures.length &&
+          remaining.archived_roles === priorCount + roles.length && remaining.dangling_assignments === 0);
       } catch {
         failure = "fixture-cleanup";
       }
@@ -223,6 +232,7 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
         await auth.revoke(founderLogin.token);
         const active = await db.prepare("SELECT COUNT(*) n FROM access_staff_sessions WHERE revoked_at IS NULL").first<number>("n");
         founderSessionRevoked = active === 0;
+        if (verified && retained) await verifyRetiredCandidateFixtures(db, centerId, material.loginIdentifier, [...v1Fixtures, ...v2Fixtures.slice(0, 2)]);
       } catch {
         failure = "session-revocation";
       }

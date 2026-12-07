@@ -15,11 +15,14 @@ test("binds the exact candidate resources, source, receipts and Production HOLD 
   assert.deepEqual(verifyCandidateRehearsalIssue(admission), approved);
   assert.equal(approved.plan.releaseAuthorized, false);
   assert.match(approved.body, /PRODUCTION: HOLD/);
+  assert.equal(approved.plan.fixtureGeneration, "retained-v2");
+  assert.match(approved.body, /FIXTURE_GENERATION: retained-v2/);
   assert.notEqual(buildCandidateRehearsalRequest("b".repeat(40)).planSha256, approved.planSha256);
   for (const change of [
     { clean: false },
     { currentMain: "b".repeat(40) },
     { issue: { ...issue, body: issue.body + "\n" } },
+    { issue: { ...issue, body: issue.body.replace("FIXTURE_GENERATION: retained-v2", "FIXTURE_GENERATION: v3") } },
     { issue: { ...issue, state: "closed" } },
     { event: { ...event, sender: { ...auth, id: 2 } } },
     { event: { ...event, issue: { ...issue, pull_request: {} } } },

@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {requireCleanTargetContext} from './greenfield-hosted-clean-target.mjs';
-import {GREENFIELD_POST_BOOTSTRAP_STATE} from './greenfield-provider-observer.mjs';
+import {GREENFIELD_POST_BOOTSTRAP_STATE,GREENFIELD_POST_REHEARSAL_V2_STATE} from './greenfield-provider-observer.mjs';
 import {readGreenfieldSingleReviewZip} from './greenfield-release-artifact-review.mjs';
 
 const repo = 'vmtct/pino-core';
@@ -10,7 +10,8 @@ const actor = 'vmtct';
 const actorId = 56582243;
 const file = 'core-greenfield-clean-cutover-preflight.yml';
 const workflow = '.github/workflows/' + file;
-const mode = 'REVIEW_POST_BOOTSTRAP_TARGET_ONLY';
+const postBootstrapMode = 'REVIEW_POST_BOOTSTRAP_TARGET_ONLY';
+const postRehearsalMode = 'REVIEW_POST_REHEARSAL_V2_TARGET_ONLY';
 const member = 'greenfield-clean-target.json';
 const sha = /^[a-f0-9]{40}$/;
 const digest = /^[a-f0-9]{64}$/;
@@ -88,7 +89,10 @@ function reviewArchive(api, run, pin, archive, now) {
 // Intended for a caller with independently pinned inputs and a trusted GitHub read transport.
 export function reviewGreenfieldPostBootstrapSnapshot({pin, api, archive, now = Date.now()} = {}) {
   try {
-    const {sourceSha, runId, artifactId, archiveSha256, candidateDbId, stagingRunId, migrationNames} = pin ?? {};
+    const {sourceSha, runId, artifactId, archiveSha256, candidateDbId, stagingRunId, migrationNames, candidateState = GREENFIELD_POST_BOOTSTRAP_STATE} = pin ?? {};
+    const v2 = candidateState === GREENFIELD_POST_REHEARSAL_V2_STATE;
+    check(v2 || candidateState === GREENFIELD_POST_BOOTSTRAP_STATE, 'SNAPSHOT_INPUT_INVALID');
+    const mode = v2 ? postRehearsalMode : postBootstrapMode;
     check(sha.test(sourceSha ?? '') && positive(runId) && positive(artifactId) &&
       digest.test(archiveSha256 ?? '') && uuid.test(candidateDbId ?? '') && positive(stagingRunId) &&
       Array.isArray(migrationNames) && migrationNames.length > 0 &&
@@ -112,7 +116,7 @@ export function reviewGreenfieldPostBootstrapSnapshot({pin, api, archive, now = 
     const p = receipt.observation;
     check(p?.status === 'PROVIDER_SNAPSHOT_ONLY' && equal(p.reasons, []) &&
       p.accountId === context.accountId && p.expectedSourceSha === sourceSha && p.candidateDbId === candidateDbId &&
-      p.candidateState === GREENFIELD_POST_BOOTSTRAP_STATE && p.postBootstrapChecksVerified === true &&
+      p.candidateState === candidateState && p.postBootstrapChecksVerified === true &&
       p.quickCheck === 'ok' && p.foreignKeyViolations === 0 && p.temporaryRebuildTables === 0 &&
       equal(p.ledger, migrationNames), 'SNAPSHOT_TARGET_STATE_INVALID');
     const staging = p.stagingServing;
@@ -123,7 +127,7 @@ export function reviewGreenfieldPostBootstrapSnapshot({pin, api, archive, now = 
       census.activeVersionCount >= census.workerCount && equal(census.targetRefs, []) &&
       equal(p.workerSettingsTargetRefs, []) && digest.test(census.inventoryDigest ?? ''), 'SNAPSHOT_PERIMETER_INVALID');
     return {
-      status: 'REVIEW_POST_BOOTSTRAP_SNAPSHOT_ONLY', sourceSha, runId, artifactId, archiveSha256,
+      status: v2 ? 'REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY' : 'REVIEW_POST_BOOTSTRAP_SNAPSHOT_ONLY', sourceSha, runId, artifactId, archiveSha256,
       evidenceHash: receipt.evidenceHash, observedAt: receipt.observedAt, candidateDbId,
       migrationCount: migrationNames.length, ...authority,
     };

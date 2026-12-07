@@ -8,7 +8,7 @@ import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/cent
 import { parseCanonicalId } from "../src/platform/ids/canonical-id";
 import { executeCandidateStaffBoRehearsal } from "../ops/greenfield-candidate-staff-bo-rehearsal";
 import { executeCandidateHoTosRehearsal } from "../ops/greenfield-candidate-ho-tos-rehearsal";
-import { GREENFIELD_POST_BOOTSTRAP_READ_SQL } from "../scripts/production-authority/greenfield-provider-observer.mjs";
+import { GREENFIELD_POST_BOOTSTRAP_READ_SQL, GREENFIELD_POST_REHEARSAL_V2_READ_SQL } from "../scripts/production-authority/greenfield-provider-observer.mjs";
 import config from "../ops/wrangler.greenfield-clean-candidate.json";
 
 it("matches the fixed read-only SQL against the canonical post-bootstrap candidate footprint", async () => {
@@ -56,4 +56,15 @@ it("matches the fixed read-only SQL against the canonical post-bootstrap candida
     approved_center: 1, active_founder: 1, retired_fixtures: 3, active_grants: 1,
     active_staff: 0, open_sessions: 0, external_identities: 0,
   }]);
+  const replay = { ...input, fixtureGeneration: "retained-v2" as const };
+  expect(await executeCandidateStaffBoRehearsal(replay)).toMatchObject({status:"CANDIDATE_STAFF_BO_REHEARSAL_VERIFIED"});
+  expect(await executeCandidateHoTosRehearsal(replay)).toMatchObject({status:"CANDIDATE_CORE_HO_TOS_REHEARSAL_VERIFIED"});
+  const v2Statements = GREENFIELD_POST_REHEARSAL_V2_READ_SQL.split(";").map(statement => statement.trim());
+  expect(v2Statements.every(statement => /^(?:SELECT|PRAGMA)\s/.test(statement))).toBe(true);
+  const counts = [7,7,7,7,6,1,6,6,0,0,0,0,1];
+  for(const [index,expected] of counts.entries()){
+    expect(await db.prepare(v2Statements[index+3]!).first("n")).toBe(expected);
+  }
+  const v2Readback = await db.prepare(v2Statements.at(-1)!).all();
+  expect(v2Readback.results).toEqual([{approved_center:1,active_founder:1,retired_fixtures:6,active_grants:1,active_staff:0,open_sessions:0,external_identities:0}]);
 }, 60000);

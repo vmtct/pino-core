@@ -36,6 +36,7 @@ export function buildCandidateRehearsalRequest(coreSha) {
       candidateDbId: predecessor.target.candidateDb,
     },
     fixturePolicy: predecessor.fixturePolicy,
+    fixtureGeneration: "retained-v2",
     productionHold: true,
     releaseAuthorized: false,
   };
@@ -52,6 +53,7 @@ export function buildCandidateRehearsalRequest(coreSha) {
     "FOUNDER_LOGIN_RUN_ID: " + plan.founderReceipt.runId,
     "POST_BOOTSTRAP_SNAPSHOT_RUN_ID: " + plan.snapshot.runId,
     "FIXTURE_POLICY: " + plan.fixturePolicy,
+    "FIXTURE_GENERATION: " + plan.fixtureGeneration,
     "PRODUCTION: HOLD",
     "PLAN_SHA256: " + planSha256,
   ].join("\n");
