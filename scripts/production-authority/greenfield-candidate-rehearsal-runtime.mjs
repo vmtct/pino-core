@@ -1,8 +1,8 @@
 // PAP-1017 · Production Preflight. Called only by the separate protected admission workflow.
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { prepareCandidateEvaluatorRehearsal } from "./greenfield-candidate-rehearsal-evaluator.mjs";
 import { withCandidateRehearsalStorage } from "./greenfield-candidate-rehearsal-storage.mjs";
 
@@ -28,8 +28,19 @@ export async function runCandidateRehearsalRuntime({
     readExactBundle(bundles.core), readExactBundle(bundles.team), readExactBundle(bundles.evaluator),
   ]);
   // The verified Team lock supplies a Workerd version supporting all three compatibility dates.
-  const requireTeam = createRequire(join(teamCheckout, "package.json"));
-  const { Miniflare, convertV4MiniflareOptions } = requireTeam("miniflare");
+  const miniflareDir = join(teamCheckout, "node_modules", "miniflare");
+  const entry = "./dist/src/index.js";
+  const [lock, installed] = await Promise.all([
+    readFile(join(teamCheckout, "package-lock.json"), "utf8").then(JSON.parse),
+    readFile(join(miniflareDir, "package.json"), "utf8").then(JSON.parse),
+  ]);
+  const pin = lock.packages?.["node_modules/miniflare"];
+  if (!pin?.integrity || installed.name !== "miniflare" ||
+    installed.version !== pin.version || installed.main !== entry) {
+    throw Error("CANDIDATE_REHEARSAL_RUNTIME_PACKAGE_DRIFT");
+  }
+  const { default: { Miniflare, convertV4MiniflareOptions } } =
+    await import(pathToFileURL(join(miniflareDir, entry)).href);
   const nonce = randomUUID();
   const workerDefaults = {
     modules: true, compatibilityDate: "2026-08-13", compatibilityFlags: ["nodejs_compat"],
