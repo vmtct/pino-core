@@ -25,7 +25,7 @@ export async function withCandidateRehearsalStorage({
     DB: { type: "d1", database_id: candidateDb, database_name: "pino-core-cutover-20261127-pap1017", remote: true },
     MEMBER_MEDIA: { type: "r2_bucket", bucket_name: candidateBuckets.MEMBER_MEDIA, remote: true },
     STAFF_DOCUMENTS: { type: "r2_bucket", bucket_name: candidateBuckets.STAFF_DOCUMENTS, remote: true },
-  }, { auth: async () => ({ accountId, apiToken }) });
+  }, { auth: async () => ({ accountId, apiToken: { apiToken } }) });
   try {
     await proxy.ready;
     const remoteProxyConnectionString = proxy.remoteProxyConnectionString;
