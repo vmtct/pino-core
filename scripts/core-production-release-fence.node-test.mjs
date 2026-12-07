@@ -139,3 +139,14 @@ import './production-authority/greenfield-rest-journal-reader.node-test.mjs';
 
 import './production-authority/legacy-core-recovery-binding-review.node-test.mjs';
 import './production-authority/legacy-core-inline-recovery.node-test.mjs';
+
+import './production-authority/greenfield-cutover-upload.node-test.mjs';
+import './production-authority/greenfield-cutover-upload-execution.node-test.mjs';
+import './production-authority/greenfield-cutover-version-readback.node-test.mjs';
+import './production-authority/greenfield-candidate-release-evidence.node-test.mjs';
+import './production-authority/greenfield-held-promotion.node-test.mjs';
+import './production-authority/greenfield-cutover-live-proof.node-test.mjs';
+import './production-authority/greenfield-protected-cutover-host.node-test.mjs';
+import './production-authority/greenfield-ingress-service-binding.node-test.mjs';
+import './production-authority/greenfield-held-cutover-recovery.node-test.mjs';
+import './production-authority/greenfield-reopen-admission.node-test.mjs';

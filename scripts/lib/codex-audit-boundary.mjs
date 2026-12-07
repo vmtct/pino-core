@@ -22,6 +22,7 @@ export const PROCESS_LAUNCH_POLICY = Object.freeze({
   "scripts/production-authority/greenfield-bundle-preflight.mjs": { apis: ["execFileSync"], executables: ["git", "$NODE"] },
   "scripts/production-authority/greenfield-candidate-rehearsal-build.mjs": { apis: ["execFileSync"], executables: ["git"] },
   "scripts/production-authority/greenfield-protected-candidate-rehearsal.mjs": { apis: ["execFileSync"], executables: ["git"] },
+  "scripts/production-authority/greenfield-cutover-wrangler-driver.mjs": { apis: ["execFileSync"], executables: ["$NODE"] },
   "scripts/production-authority/greenfield-hosted-artifact-review.mjs": { apis: ["execFileSync"], executables: ["git", "gh", "tar.exe", "unzip"] },
   "scripts/production-authority/greenfield-operator-preflight.mjs": { apis: ["execFileSync"], executables: ["git", "gh"] },
   "scripts/production-authority/greenfield-protected-admission-review.mjs": { apis: ["execFileSync"], executables: ["git", "gh"] },

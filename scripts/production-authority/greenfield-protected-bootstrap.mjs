@@ -7,7 +7,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildGreenfieldBootstrapCenterPlan, readHostedBootstrapSource } from './greenfield-protected-admission-review.mjs';
 import { makeCleanTargetTransport, parseExactMigrationTree } from './greenfield-hosted-clean-target.mjs';
-import { collectGreenfieldProviderObservation } from './greenfield-provider-observer.mjs';
+import { collectGreenfieldProviderObservation, GREENFIELD_POST_REHEARSAL_V2_STATE } from './greenfield-provider-observer.mjs';
 
 const account = '952c3c8a236f8e4cbcf6ee10b86ad70c';
 const candidateDb = 'b7c0f18c-afc2-4f2c-beed-949838d9bbfd';
@@ -40,7 +40,7 @@ export function buildBootstrapRecoveryEvidence(plan, bookmark) {
 // Extend the existing read-only provider transport only for version inventory
 // and the exact historical candidate bookmark. Writes go through D1.batch.
 export function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch, {
-  now = () => performance.now(), wait = delay,
+  now = () => performance.now(), wait = delay, candidateState = "BLANK", cutoverRoutes = false,
 } = {}) {
   // All execution reads share one start rate, including concurrent perimeter
   // scans. 325ms leaves headroom below the Cloudflare 1,200-per-five-minute limit.
@@ -73,12 +73,16 @@ export function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch, 
     }
     return response;
   };
-  const read = makeCleanTargetTransport(token, fetchProvider);
+  requireProof(cutoverRoutes === false || (cutoverRoutes === true && candidateState === GREENFIELD_POST_REHEARSAL_V2_STATE), "CUTOVER_ROUTE_TRANSPORT_CONTEXT_REQUIRED");
+  const read = makeCleanTargetTransport(token, fetchProvider, candidateState);
   return async input => {
     const list = input.path.startsWith(prefix + '/workers/scripts/') &&
       /^\/workers\/scripts\/[a-z0-9_][a-z0-9_-]*\/versions$/.test(input.path.slice(prefix.length));
     const bookmark = input.path === prefix + '/d1/database/' + candidateDb + '/time_travel/bookmark' && input.query?.timestamp === timestamp;
-    if (!list && !bookmark) return read(input);
+    const zones = cutoverRoutes && input.path === "/zones" && equal(input.query, {"account.id":account,page:1,per_page:50});
+    const domain = cutoverRoutes && input.path === prefix + "/workers/domains" && input.query === undefined;
+    const route = cutoverRoutes && /^\/zones\/[a-f0-9]{32}\/workers\/routes$/.test(input.path) && input.query === undefined;
+    if (!list && !bookmark && !zones && !domain && !route) return read(input);
     requireProof(input.method === 'GET' && input.body === undefined, 'BOOTSTRAP_PROVIDER_PATH_FORBIDDEN');
     const url = new URL('https://api.cloudflare.com/client/v4' + input.path);
     if (list) {
@@ -86,8 +90,10 @@ export function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch, 
       requireProof(Number.isSafeInteger(page) && page >= 1 && page <= 100, 'BOOTSTRAP_VERSION_PAGE_INVALID');
       url.searchParams.set('page', String(page));
       url.searchParams.set('per_page', '50');
-    } else {
+    } else if (bookmark) {
       url.searchParams.set('timestamp', timestamp);
+    } else if (zones) {
+      for (const [key,value] of Object.entries(input.query)) url.searchParams.set(key,String(value));
     }
     const response = await fetchProvider(url, {
       method: 'GET', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
@@ -99,7 +105,9 @@ export function makeExecutionReadTransport(token, timestamp, fetchImpl = fetch, 
 
 const targetBindings = plan => [plan.target.candidateDb, plan.target.memberMedia, plan.target.staffDocuments, 'pino-media-cutover-pap1017'];
 
-export async function observeBootstrapPerimeter({ request, plan, versionBindings = new Map() }) {
+export async function observeBootstrapPerimeter({ request, plan, versionBindings = new Map(), heldServing = null }) {
+  if (heldServing !== null) requireProof(uuid.test(heldServing?.version ?? "") && uuid.test(heldServing?.deployment ?? "") && heldServing.version !== plan.predecessor.version && heldServing.deployment !== plan.predecessor.deployment, "BOOTSTRAP_HELD_SERVING_IDENTITY_INVALID");
+  const expectedServing = heldServing ?? plan.predecessor;
   const get = async (path, query) => {
     const response = await request({ method: 'GET', path: prefix + path, ...(query ? { query } : {}) });
     requireProof(response?.success === true, 'BOOTSTRAP_PERIMETER_READ_FAILED');
@@ -170,8 +178,8 @@ export async function observeBootstrapPerimeter({ request, plan, versionBindings
       requireProof(typeof subdomain?.enabled === 'boolean' && typeof subdomain.previews_enabled === 'boolean',
         'BOOTSTRAP_PREVIEW_CONFIG_UNPROVEN');
       if (worker === 'pino-core') {
-        requireProof(!subdomain.enabled && !subdomain.previews_enabled && deployment.id === plan.predecessor.deployment &&
-          deployment.versions.length === 1 && deployment.versions[0].version_id === plan.predecessor.version,
+        requireProof(!subdomain.enabled && !subdomain.previews_enabled && deployment.id === expectedServing.deployment &&
+          deployment.versions.length === 1 && deployment.versions[0].version_id === expectedServing.version,
         'BOOTSTRAP_PREDECESSOR_DRIFT');
       }
       const previews = subdomain.previews_enabled ? await previewVersions(path) : [];
@@ -179,8 +187,9 @@ export async function observeBootstrapPerimeter({ request, plan, versionBindings
       for (let j = 0; j < ids.length; j += 8) {
         await Promise.all(ids.slice(j, j + 8).map(async id => {
           const storage = await storageForVersion(path, id);
-          requireProof(storage.every(value => !forbidden.includes(value)),
-            'BOOTSTRAP_CANDIDATE_EXPOSED');
+          if (heldServing !== null && worker === "pino-core" && id === heldServing.version) {
+            requireProof(equal([...storage].sort(), [plan.target.candidateDb, plan.target.media, plan.target.memberMedia, plan.target.staffDocuments].sort()), "BOOTSTRAP_HELD_CANDIDATE_BINDINGS_DRIFT");
+          } else requireProof(storage.every(value => !forbidden.includes(value)), "BOOTSTRAP_CANDIDATE_EXPOSED");
           if (worker === 'pino-core' && id === plan.predecessor.version) {
             requireProof(storage.includes(plan.target.oldDb) && storage.includes(plan.target.media), 'BOOTSTRAP_PREDECESSOR_BINDINGS_DRIFT');
           }
