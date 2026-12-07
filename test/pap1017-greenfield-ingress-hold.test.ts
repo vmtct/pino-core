@@ -15,13 +15,13 @@ const guarded = Object.entries(core).filter(([, value]) =>
 describe("PAP-1017 exact held Core candidate ingress", () => {
   it("only permits the exact candidate OPEN configuration; legacy and Staging stay unchanged", () => {
     expect(greenfieldIngressHeld(env)).toBe(false);
-    expect(greenfieldIngressHeld({ APP_ENV: "production" } as unknown as Env)).toBe(false);
+    expect(greenfieldIngressHeld({ APP_ENV: "production" })).toBe(false);
     for (const mode of [undefined, "", "HOLD", "open", "invalid"]) {
       expect(greenfieldIngressHeld(scope(mode))).toBe(true);
     }
     expect(greenfieldIngressHeld(scope("OPEN"))).toBe(false);
-    expect(greenfieldIngressHeld({ APP_ENV: "staging", MEMBER_MEDIA_BUCKET_IDENTITY: candidate, PINO_GREENFIELD_INGRESS_MODE: "OPEN" } as unknown as Env)).toBe(true);
-    expect(greenfieldIngressHeld({ APP_ENV: "production", MEMBER_MEDIA_BUCKET_IDENTITY: "other", PINO_GREENFIELD_INGRESS_MODE: "OPEN" } as unknown as Env)).toBe(true);
+    expect(greenfieldIngressHeld({ APP_ENV: "staging", MEMBER_MEDIA_BUCKET_IDENTITY: candidate, PINO_GREENFIELD_INGRESS_MODE: "OPEN" })).toBe(true);
+    expect(greenfieldIngressHeld({ APP_ENV: "production", MEMBER_MEDIA_BUCKET_IDENTITY: "other", PINO_GREENFIELD_INGRESS_MODE: "OPEN" })).toBe(true);
   });
 
   it("every exported named RPC entrypoint is held before dispatch", () => {
@@ -47,7 +47,9 @@ describe("PAP-1017 exact held Core candidate ingress", () => {
   it("HTTP and scheduled handlers deny before touching DB, R2 or external effects", async () => {
     const held = new Proxy(scope("HOLD"), {
       get(target, key) {
-        if (["APP_ENV", "MEMBER_MEDIA_BUCKET_IDENTITY", "PINO_GREENFIELD_INGRESS_MODE"].includes(String(key))) return Reflect.get(target, key);
+        if (key === "APP_ENV" || key === "MEMBER_MEDIA_BUCKET_IDENTITY" || key === "PINO_GREENFIELD_INGRESS_MODE") {
+          return (target as Env & { PINO_GREENFIELD_INGRESS_MODE?: string })[key];
+        }
         throw new Error("unexpected binding access");
       },
     });
