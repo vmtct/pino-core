@@ -20,7 +20,7 @@ const max=128*1024;
 const failure=e=>({kind:'PINO_GREENFIELD_RELEASE_ARTIFACT_REVIEW_V1',status:'HOLD',reason:/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'ARTIFACT_REVIEW_FAILED',...authority});
 
 export function readGreenfieldSingleReviewZip(archive,receiptMember=member){
- check([member,'greenfield-hosted-journal-perimeter.json'].includes(receiptMember),'REVIEW_MEMBER_INVALID');
+ check([member,'greenfield-hosted-journal-perimeter.json','greenfield-clean-target.json'].includes(receiptMember),'REVIEW_MEMBER_INVALID');
  let dir;
  try{
   check(Buffer.isBuffer(archive)&&archive.length>=22&&archive.length<=max&&archive.readUInt32LE(0)===0x04034b50,'REVIEW_ZIP_INVALID');

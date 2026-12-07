@@ -6,10 +6,11 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
+import {CLEAN_CUTOVER_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_WORKFLOW,reviewGreenfieldBootstrapRequestContext,reviewGreenfieldReleaseRequestContext} from './greenfield-release-request.mjs';
 import {reviewGreenfieldReleaseArtifacts} from './greenfield-release-artifact-review.mjs';
 import {reviewGreenfieldReleaseManifest} from './greenfield-final-release-manifest.mjs';
 import {reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
+import {collectCleanCutoverTargetReview} from './greenfield-clean-cutover-target-review.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -49,9 +50,12 @@ export function collectProtectedAdmissionReview({event,env,api,git,fetchArchive,
   }
   const manifest=reviewGreenfieldReleaseManifest({context:initial,artifacts});
   check(manifest.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY','FULL_RELEASE_MANIFEST_HOLD');
+  const targetSnapshot=initial.fields.CONFIRM===CLEAN_CUTOVER_CONFIRM
+   ?collectCleanCutoverTargetReview({context:initial,artifacts,api,git,fetchArchive,now})
+   :null;
   const final=reviewContext({event,env,api,git,reviewRequest});
   check(equal(initial,final),'LATE_REQUEST_CONTEXT_DRIFT');
-  const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,manifest,missingProofs:[...manifest.manifest.requiredProofs],...noAuthority};
+  const evidence={kind:'PINO_GREENFIELD_PROTECTED_ADMISSION_REVIEW_V1',status:'REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY',request:final,artifacts,manifest,...(targetSnapshot?{targetSnapshot}:{}),missingProofs:[...manifest.manifest.requiredProofs],...noAuthority};
   return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
  }catch(e){return hold(safe(e));}
 }
