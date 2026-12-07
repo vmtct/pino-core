@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {buildGreenfieldBootstrapCenterPlan,collectProtectedAdmissionReview as review} from './greenfield-protected-admission-review.mjs';
+import {buildGreenfieldBootstrapCenterPlan,readHostedCutoverSource,collectProtectedAdmissionReview as review} from './greenfield-protected-admission-review.mjs';
 import {GREENFIELD_BOOTSTRAP_CONFIRM,GREENFIELD_BOOTSTRAP_TITLE,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_RELEASE_WORKFLOW as workflow,reviewGreenfieldBootstrapRequestContext} from './greenfield-release-request.mjs';
 import {buildGreenfieldBootstrapPlan,reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
 import {buildBootstrapRecoveryEvidence,executeProtectedBootstrap} from './greenfield-protected-bootstrap.mjs';
 const core='a'.repeat(40),repo='vmtct/pino-core',repoId=1332939115;
+
+test('protected cutover source loader refuses wrong job and local execution before reading event or credentials',()=>{
+ for(const env of [{},{GITHUB_JOB:'candidate-bootstrap',GITHUB_ACTOR_ID:'56582243'},{GITHUB_JOB:'protected-cutover',GITHUB_ACTOR_ID:'56582243',GITHUB_REPOSITORY_ID:String(repoId),GITHUB_WORKFLOW_SHA:core,GITHUB_SHA:core,GITHUB_WORKSPACE:process.cwd()}])assert.throws(()=>readHostedCutoverSource(env),/PROTECTED_(?:CUTOVER_JOB|CONTEXT)_REQUIRED/);
+});
 const fields={CONFIRM:'RELEASE_FULL_GREENFIELD_OPTION_A',CANDIDATE_DB:'b7c0f18c-afc2-4f2c-beed-949838d9bbfd',OLD_DB:'2f26900d-ffa0-40aa-9d4e-01b72eb4bd71',MEDIA:'pino-media',MEMBER_MEDIA:'pino-member-media-cutover-pap1017',STAFF_DOCUMENTS:'pino-staff-documents-cutover-pap1017',RETAIN_ALL_R2:'YES',LEGACY_IDENTITY_TRANSFER:'NO',CORE_SHA:core,TEAM_SHA:'b'.repeat(40),EVALUATOR_SHA:'c'.repeat(40),PREDECESSOR_VERSION:'11111111-1111-1111-1111-111111111111',PREDECESSOR_DEPLOYMENT:'22222222-2222-2222-2222-222222222222',SOURCE_RUN_ID:'100',SOURCE_ARTIFACT_ID:'101',REVIEW_RUN_ID:'102',REVIEW_ARTIFACT_ID:'103',TEAM_CI_RUN_ID:'201',TEAM_BUILD_RUN_ID:'202',TEAM_STAGING_CD_RUN_ID:'203',EVALUATOR_AUTHORITY_RUN_ID:'204',EVALUATOR_AUTHORITY_ISSUE_NUMBER:'205',EVALUATOR_CI_RUN_ID:'206',TEAM_PREDECESSOR_VERSION:'31111111-1111-4111-8111-111111111111',TEAM_PREDECESSOR_DEPLOYMENT:'41111111-1111-4111-8111-111111111111',TEAM_STAGING_VERSION:'51111111-1111-4111-8111-111111111111',TEAM_STAGING_DEPLOYMENT:'61111111-1111-4111-8111-111111111111',EVALUATOR_VERSION:'71111111-1111-4111-8111-111111111111',EVALUATOR_DEPLOYMENT:'81111111-1111-4111-8111-111111111111',RELEASE_MANIFEST_SHA256:'d'.repeat(64)};
 const bootstrapFields={
  ...Object.fromEntries(['CANDIDATE_DB','OLD_DB','MEDIA','MEMBER_MEDIA','STAFF_DOCUMENTS','RETAIN_ALL_R2','LEGACY_IDENTITY_TRANSFER','CORE_SHA','PREDECESSOR_VERSION','PREDECESSOR_DEPLOYMENT','SOURCE_RUN_ID','SOURCE_ARTIFACT_ID','REVIEW_RUN_ID','REVIEW_ARTIFACT_ID'].map(k=>[k,fields[k]])),

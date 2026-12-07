@@ -42,7 +42,14 @@ export async function executeNonServingCandidateUpload({admission,configBytes,bu
      admission.releaseAuthorized===false&&admission.deployable===false&&admission.providerEvidenceVerified===false&&
      admission.targetSnapshot?.status==='REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY'&&
      admission.targetSnapshot.releaseAuthorized===false&&admission.targetSnapshot.deployable===false&&admission.targetSnapshot.providerMutationAuthorized===false,'PROTECTED_ADMISSION_INVALID');
-   const {request:context,artifacts,manifest:review,targetSnapshot}=admission;
+   const {request:context,artifacts,manifest:review,targetSnapshot,candidateRehearsal}=admission;
+   check(candidateRehearsal?.kind==='PINO_GREENFIELD_CANDIDATE_RELEASE_EVIDENCE_V1'&&candidateRehearsal.status==='REVIEW_EXACT_CANDIDATE_REHEARSAL_ONLY'&&
+     candidateRehearsal.fixtureGeneration==='retained-v2'&&candidateRehearsal.coreSha===context.fields.CORE_SHA&&
+     candidateRehearsal.teamSha===context.fields.TEAM_SHA&&candidateRehearsal.evaluatorSha===context.fields.EVALUATOR_SHA&&
+     candidateRehearsal.snapshotRunId===targetSnapshot.runId&&candidateRehearsal.snapshotArtifactId===targetSnapshot.artifactId&&
+     candidateRehearsal.releaseAuthorized===false&&candidateRehearsal.providerEvidenceVerified===false&&
+     Number.isSafeInteger(candidateRehearsal.runId)&&candidateRehearsal.runId>0&&Number.isSafeInteger(candidateRehearsal.artifactId)&&candidateRehearsal.artifactId>0&&
+     /^[a-f0-9]{64}$/.test(candidateRehearsal.planSha256??'')&&/^sha256:[a-f0-9]{64}$/.test(candidateRehearsal.archiveDigest??''),'CANDIDATE_QA_EVIDENCE_HOLD');
    const recomputed=reviewGreenfieldReleaseManifest({context,artifacts});
    check(recomputed.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY'&&equal(recomputed,review),'IMMUTABLE_MANIFEST_DRIFT');
    const {manifest,manifestSha256}=review,runId=Number(context.runId);

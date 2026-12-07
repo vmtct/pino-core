@@ -19,8 +19,7 @@ const member='greenfield-artifact-review.json';
 const max=128*1024;
 const failure=e=>({kind:'PINO_GREENFIELD_RELEASE_ARTIFACT_REVIEW_V1',status:'HOLD',reason:/^[A-Z0-9_]+$/.test(e?.message??'')?e.message:'ARTIFACT_REVIEW_FAILED',...authority});
 
-export function readGreenfieldSingleReviewZip(archive,receiptMember=member){
- check([member,'greenfield-hosted-journal-perimeter.json','greenfield-clean-target.json'].includes(receiptMember),'REVIEW_MEMBER_INVALID');
+function readFixedReviewZip(archive,expectedMembers){
  let dir;
  try{
   check(Buffer.isBuffer(archive)&&archive.length>=22&&archive.length<=max&&archive.readUInt32LE(0)===0x04034b50,'REVIEW_ZIP_INVALID');
@@ -34,11 +33,23 @@ export function readGreenfieldSingleReviewZip(archive,receiptMember=member){
    :execFileSync('/usr/bin/unzip',args,{cwd:dir,env,stdio:['ignore','pipe','pipe'],maxBuffer,timeout:15000});
   const list=run(win?['-tf',zip]:['-Z1',zip],4096).toString('utf8').split(/\r?\n/);
   if(list.at(-1)==='')list.pop();
-  check(equal(list,[receiptMember]),'REVIEW_MEMBER_SET_INVALID');
-  const bytes=run(win?['-xOf',zip,'--',receiptMember]:['-p',zip,receiptMember],max);
-  check(bytes.length>0&&bytes.length<=max&&readFileSync(zip).equals(archive),'REVIEW_MEMBER_INVALID');
-  return bytes;
+  check(equal([...list].sort(),[...expectedMembers].sort()),'REVIEW_MEMBER_SET_INVALID');
+  const members=new Map();let total=0;
+  for(const name of expectedMembers){
+   const bytes=run(win?['-xOf',zip,'--',name]:['-p',zip,name],max);
+   total+=bytes.length;check(bytes.length>0&&total<=max,'REVIEW_MEMBER_INVALID');members.set(name,bytes);
+  }
+  check(readFileSync(zip).equals(archive),'REVIEW_ARCHIVE_DRIFT');
+  return members;
  }finally{if(dir)rmSync(dir,{recursive:true,force:true});}
+}
+
+export function readGreenfieldSingleReviewZip(archive,receiptMember=member){
+ check([member,'greenfield-hosted-journal-perimeter.json','greenfield-clean-target.json'].includes(receiptMember),'REVIEW_MEMBER_INVALID');
+ return readFixedReviewZip(archive,[receiptMember]).get(receiptMember);
+}
+export function readGreenfieldRehearsalReviewZip(archive){
+ return readFixedReviewZip(archive,['greenfield-protected-candidate-rehearsal.json','candidate-rehearsal-bundles/manifest.json']);
 }
 
 /** Validate immutable metadata and exact independently recomputed receipt.
