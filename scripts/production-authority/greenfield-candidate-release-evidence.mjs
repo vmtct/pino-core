@@ -18,6 +18,22 @@ const noRelease=r=>['releaseAuthorized','reopenAuthorized','rollbackAuthorized']
 const file='core-greenfield-protected-candidate-rehearsal.yml';
 const receiptMember='greenfield-protected-candidate-rehearsal.json';
 const manifestMember='candidate-rehearsal-bundles/manifest.json';
+const rehearsalRunTitle=/^Protected candidate rehearsal #([1-9]\d*) @ ([a-f0-9]{40})$/;
+
+function unrelatedSkippedRun(run,sourceSha,api){
+ if(run.status!=='completed'||run.conclusion!=='skipped'||run.run_attempt!==1)return false;
+ const match=rehearsalRunTitle.exec(run.display_title??'');
+ const number=Number(match?.[1]);
+ if(!positive(number)||match[2]!==sourceSha)return false;
+ const issue=api('issues/'+number);
+ if(issue?.number!==number||!positive(issue.id)||issue.pull_request||
+  typeof issue.title!=='string'||!issue.title||issue.title===issueTitle)return false;
+ const jobs=api('actions/runs/'+run.id+'/attempts/1/jobs?per_page=100');
+ const job=jobs?.jobs?.[0];
+ return jobs?.total_count===1&&jobs.jobs?.length===1&&job?.name==='protected-candidate-rehearsal'&&
+  job.run_id===run.id&&job.run_attempt===1&&job.head_sha===sourceSha&&
+  job.status==='completed'&&job.conclusion==='skipped'&&Array.isArray(job.steps)&&job.steps.length===0;
+}
 const requiredSteps=['Run actions/checkout@v4','Run actions/setup-node@v4','Test exact candidate admission and proxy','Checkout pinned public Worker sources','Build and hash exact runner-local Worker bundles','Execute candidate-only rehearsal','Preserve protected candidate rehearsal receipt'];
 
 export function reviewCandidateRehearsalPayload({receipt,bundles,expected}={}){
@@ -69,14 +85,18 @@ export function collectCandidateRehearsalReview({context,targetSnapshot,api,fetc
    check(Array.isArray(rows)&&rows.length>0&&rows.length<=100&&rows.length===listing.total_count&&
     rows.every(r=>positive(r.id)&&r.head_sha===sourceSha&&r.head_branch==='main'&&r.event==='issues')&&
     new Set(rows.map(r=>r.id)).size===rows.length,'RUN_LIST_HOLD');
-   return [...rows].sort((a,b)=>b.id-a.id)[0];
+   // The issues-opened workflow creates a skipped run even for the release issue.
+   const latestRelevant=[...rows].sort((a,b)=>b.id-a.id)
+    .find(run=>!unrelatedSkippedRun(run,sourceSha,api));
+   check(latestRelevant,'NO_REHEARSAL_RUN');
+   return latestRelevant;
   };
   const initial=latest(),runId=initial.id,w=api('actions/workflows/'+file),run=api('actions/runs/'+runId);
   check(runId===approved.rehearsal.runId&&w?.path===workflowPath&&w.state==='active'&&positive(w.id)&&initial.workflow_id===w.id&&
    success(initial)&&initial.run_attempt===1&&run?.id===runId&&run.workflow_id===w.id&&run.path===workflowPath&&
    run.head_sha===sourceSha&&run.head_branch==='main'&&run.event==='issues'&&run.run_attempt===1&&success(run)&&
    repository(run.repository)&&repository(run.head_repository)&&actor(run.actor)&&actor(run.triggering_actor),'RUN_HOLD');
-  const issuePrefix=/^Protected candidate rehearsal #([1-9]\d*) @ ([a-f0-9]{40})$/.exec(run.display_title??'');
+  const issuePrefix=rehearsalRunTitle.exec(run.display_title??'');
   const issueNumber=Number(issuePrefix?.[1]);
   check(positive(issueNumber)&&issueNumber===approved.rehearsal.issueNumber&&issuePrefix[2]===sourceSha,'ISSUE_LINK_HOLD');
   const verifyIssue=()=>{

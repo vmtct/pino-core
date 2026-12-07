@@ -73,4 +73,30 @@ for(const [name,change] of [
  ['digest mismatch',f=>{f.a.digest='sha256:'+dig;}],
  ['late main drift',f=>{f.data['git/ref/heads/main'].object.sha='b'.repeat(40);}],
 ])test('provenance HOLD: '+name,()=>{const f=fixture();change(f);const r=collectCandidateRehearsalReview(f);assert.equal(r.status,'HOLD');assert.equal(r.releaseAuthorized,false);});
+function addSkippedIssueRun(f){
+ const id=99,number=98;
+ f.listing.workflow_runs.unshift({...f.run,id,display_title:'Protected candidate rehearsal #98 @ '+core,conclusion:'skipped'});
+ f.listing.total_count++;
+ f.data['issues/'+number]={id:2098,number,user:actor,title:'[GPT] Core greenfield production release'};
+ const job={...f.job,run_id:id,conclusion:'skipped',steps:[]};
+ f.data['actions/runs/'+id+'/attempts/1/jobs?per_page=100']={total_count:1,jobs:[job]};
+ return {issue:f.data['issues/'+number],job,run:f.listing.workflow_runs[0]};
+}
+test('release and reopen issues that never executed the rehearsal do not supersede the pinned run',()=>{
+ for(const title of ['[GPT] Core greenfield production release','[GPT] Core greenfield production reopen']){
+  const f=fixture();addSkippedIssueRun(f).issue.title=title;
+  const r=collectCandidateRehearsalReview(f);
+  assert.equal(r.status,'REVIEW_EXACT_CANDIDATE_REHEARSAL_ONLY',r.reason);
+  assert.equal(r.runId,runId);
+ }
+});
+for(const [name,change] of [
+ ['skipped candidate issue',x=>{x.issue.title=issueTitle;}],
+ ['unverified issue',x=>{x.issue.number=123;}],
+ ['job has steps',x=>{x.job.steps=[{name:'candidate step'}];}],
+ ['run failed',x=>{x.run.conclusion='failure';}],
+])test('newer run remains authoritative when '+name,()=>{
+ const f=fixture();change(addSkippedIssueRun(f));
+ assert.equal(collectCandidateRehearsalReview(f).reason,'CANDIDATE_RELEASE_RUN_HOLD');
+});
 test('unexpected ZIP member refused',()=>assert.equal(collectCandidateRehearsalReview(fixture(()=>{},[['unexpected.json',{}]])).status,'HOLD'));
