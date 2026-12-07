@@ -9,6 +9,8 @@ import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonica
 import { executeBoAccessPasswordSession } from "../src/transport/bo/bo-transport";
 import { verifyCleanCandidateConfig, verifyCleanCandidateSchema } from "./greenfield-clean-candidate-runtime";
 
+import { probePrivateHoIngress, type PrivateHoTeamBinding } from "../scripts/production-authority/greenfield-private-ho-ingress-probe.mjs";
+
 type Config = ReturnType<typeof verifyCleanCandidateConfig>;
 type Session = { env: { DB: D1Database }; dispose: () => Promise<void> };
 type StaffIds = { userId: CanonicalId<"access_user">; staffMemberId: CanonicalId<"staff_member"> };
@@ -17,6 +19,7 @@ interface RehearsalInput {
   migrations: readonly string[];
   centerId: string;
   founder: { email: string; password: string; pepper: string; registrationKey: string };
+  privateHoTeam?: PrivateHoTeamBinding;
   recheckAdmission: () => Promise<void>;
   open: (config: Config) => Promise<Session>;
 }
@@ -169,6 +172,16 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
       const membership = await db.prepare("SELECT COUNT(*) n FROM workforce_staff_center_memberships WHERE staff_member_id=? AND center_id=? AND status='ACTIVE'")
         .bind(staff.staffMemberId, centerId).first<number>("n");
       requireProof(membership === 1);
+      if (input.privateHoTeam) {
+        phase = "private-ho-ingress";
+        await input.recheckAdmission();
+        await probePrivateHoIngress(input.privateHoTeam, {
+          founderSession: founderLogin.token,
+          managerSession: managerLogin.token,
+          founderId: founder.userId,
+          centerId,
+        });
+      }
       verified = true;
     } catch {
       failure = phase;
@@ -231,5 +244,6 @@ export async function executeCandidateStaffBoRehearsal(input: RehearsalInput) {
       outcomeUncertain: writeAttempted, sessionClosed, ...noRelease };
   }
   return { status: "CANDIDATE_STAFF_BO_REHEARSAL_VERIFIED" as const, centerId: input.centerId,
-    writeAttempted, outcomeUncertain: false, sessionClosed, fixtureRecordsRetained: true, ...noRelease };
+    writeAttempted, outcomeUncertain: false, sessionClosed, fixtureRecordsRetained: true,
+    ...(input.privateHoTeam ? { privateHoIngressVerified: true as const } : {}), ...noRelease };
 }

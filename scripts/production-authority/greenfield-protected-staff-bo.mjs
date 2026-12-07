@@ -94,7 +94,7 @@ export function verifyFounderLoginEvidence(run, artifact, archive) {
     "STAFF_BO_FOUNDER_ARCHIVE_DRIFT");
 }
 
-function githubReader(token) {
+export function githubReader(token) {
   requireEvidence(typeof token === "string" && token.length > 0, "STAFF_BO_GITHUB_TOKEN_REQUIRED");
   const base = "https://api.github.com/repos/" + repo + "/";
   const get = path => fetch(base + path, {
