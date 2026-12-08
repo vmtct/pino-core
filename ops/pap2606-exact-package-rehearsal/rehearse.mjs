@@ -44,9 +44,18 @@ const teamCode=readFileSync(join(pkg,'worker.ho-production.js'),'utf8');
 const config=JSON.parse(readFileSync(join(pkg,'wrangler.candidate.json'),'utf8'));
 const assetFiles=new Map(packageReceipt.package.files.filter(f=>f.path.startsWith('assets/')).map(f=>['/'+f.path.slice(7),f]));
 const mime={'.js':'text/javascript','.css':'text/css','.json':'application/json','.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.woff':'font/woff','.jpg':'image/jpeg','.webp':'image/webp'};
+let nonGetAssetResponse=405;
+let assignmentAssetCalls=0;
 const assetFetch=async request=>{
  const method=request.method.toUpperCase();
- if(method!=='GET'&&method!=='HEAD')return new Response(null,{status:405});
+ if(method!=='GET'&&method!=='HEAD'){
+  if(method==='POST'&&new URL(request.url).pathname==='/api/bo/workforce/planning/assignment'){
+   assignmentAssetCalls++;
+   if(nonGetAssetResponse===404)assert.ok(!assetFiles.has(new URL(request.url).pathname),'write path unexpectedly packaged as asset');
+   return new Response(null,{status:nonGetAssetResponse,headers:{'x-local-asset-model':String(nonGetAssetResponse)}});
+  }
+  return new Response(null,{status:405});
+ }
  const p=new URL(request.url).pathname;
  const f=assetFiles.get(p);
  if(!f)return new Response(null,{status:404});
@@ -109,7 +118,21 @@ try{
  await status('managerForeignGlobalWeeksDenied',await call(base+'global-weeks?centerId='+f.foreign,f.manager),403);
  await status('hoDenied',await call(context,f.founder,'ho.pinohouse.art'),404);
  await status('tosCrossHostDenied',await call(weekly,f.manager,'tos.pinohouse.art'),404);
- await status('managerWriteDenied',await call(base+'assignment',f.manager,'bo.pinohouse.art',{method:'POST',headers:{'content-type':'application/json','idempotency-key':randomUUID()},body:JSON.stringify({centerId:f.center,termWeekId:f.week,staffMemberId:f.staffId,shiftTemplateId:f.template,workDate:'2037-10-06'})}),403);
+ // Exercise both canonical asset-first branches using the same immutable Worker.
+ // The emulated 405 is NOT evidence of ACL denial; a 404 asset miss must
+ // reach the real BFF + Core and independently prove a 403 on valid IDs.
+ const write=()=>call(base+'assignment',f.manager,'bo.pinohouse.art',{method:'POST',headers:{'content-type':'application/json','idempotency-key':randomUUID()},body:JSON.stringify({centerId:f.center,termWeekId:f.week,staffMemberId:f.staffId,shiftTemplateId:f.template,workDate:'2037-10-06'})});
+ const preserved=await write();
+ await status('asset405Preserved',preserved,405);
+ assert.equal(preserved.headers.get('x-local-asset-model'),'405');
+ assert.equal(assignmentAssetCalls,1);
+ assert.equal(await db.prepare('SELECT COUNT(*) n FROM workforce_shift_assignments').first('n'),0,'asset method response mutated fixture');
+ nonGetAssetResponse=404;
+ const denied=await write();
+ await status('managerWriteDenied',denied,403);
+ assert.equal(assignmentAssetCalls,2);
+ assert.equal(denied.headers.get('x-local-asset-model'),null,'403 must come from application not asset emulator');
+ nonGetAssetResponse=405;
  assert.equal(await db.prepare('SELECT COUNT(*) n FROM workforce_shift_assignments').first('n'),0,'unauthorized write changed fixture');checks.noAssignmentWrite='PASS';
  assert.equal(git(core,'status','--porcelain'),'');assert.equal(git(root,'status','--porcelain'),'');
  for(const route of ['/bo/workforce-availability','/bo/workforce-assignments']){
@@ -131,7 +154,7 @@ try{
  await status('packageAsset',provenance,200);
  assert.equal(createHash('sha256').update(Buffer.from(await provenance.arrayBuffer())).digest('hex'),assetFiles.get('/pap659-build-provenance.json').sha256);
  assert.equal(verifyUploadPackage(pkg,packageReceipt.package),packageReceipt.package.packageManifestSha256);
- const receipt={kind:'TEAM_WAVE_LOCAL_EXACT_BUNDLE_REHEARSAL',status:'LOCAL_EXACT_BUNDLE_PASS',workerSha256:packageReceipt.package.workerSha256,packageManifestSha256:packageReceipt.package.packageManifestSha256,localDryRunManifestSha256:packageReceipt.localDryRunManifestSha256,source,tree,coreSource:coreSha,coreTree,configSha256:CONFIG_SHA,checks,syntheticD1:true,actualCandidateBundle:true,providerBindingProof:false,browserVisualAcceptance:false,providerMutation:false,releaseAuthorized:false};
+ const receipt={kind:'TEAM_WAVE_LOCAL_EXACT_BUNDLE_REHEARSAL',status:'LOCAL_EXACT_BUNDLE_PASS',workerSha256:packageReceipt.package.workerSha256,packageManifestSha256:packageReceipt.package.packageManifestSha256,localDryRunManifestSha256:packageReceipt.localDryRunManifestSha256,source,tree,coreSource:coreSha,coreTree,configSha256:CONFIG_SHA,checks,syntheticD1:true,actualCandidateBundle:true,assetProviderSemanticsVerified:false,providerBindingProof:false,browserVisualAcceptance:false,providerMutation:false,releaseAuthorized:false};
  writeFileSync(join(out,'receipt.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});
  console.log(JSON.stringify(receipt));
 }finally{await runtime.dispose();}
