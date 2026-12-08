@@ -70,6 +70,24 @@ jobs:
           mkdir node_modules/.pap2606-proof
           cp ../proof/ops/pap2606-exact-package-rehearsal/* node_modules/.pap2606-proof/
           node node_modules/.pap2606-proof/rehearse.mjs "$GITHUB_WORKSPACE/core" "$RUNNER_TEMP/team-wave-rehearsal" "$RUNNER_TEMP/team-wave-evidence"
+      - name: Seal same rehearsed upload package (private repository only)
+        working-directory: team
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = vmtct/pino-core
+          test "$GITHUB_REF" = refs/heads/dev/pap2606-exact-package-rehearsal-20261208
+          mkdir "$RUNNER_TEMP/team-wave-sealed" "$RUNNER_TEMP/team-wave-reopen"
+          cp ../proof/ops/pap2606-exact-package-rehearsal/seal.mjs node_modules/.pap2606-proof/
+          node node_modules/.pap2606-proof/seal.mjs "$RUNNER_TEMP/team-wave-evidence" "$RUNNER_TEMP/team-wave-rehearsal/receipt.json" "$RUNNER_TEMP/team-wave-sealed" "$RUNNER_TEMP/team-wave-reopen"
+      - name: Retain immutable upload bytes in private Core (never release authority)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pap2606-private-rehearsed-upload-package
+          path: |
+            ${{ runner.temp }}/team-wave-sealed/upload-package.tar.gz
+            ${{ runner.temp }}/team-wave-sealed/seal.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain sanitized receipts only (no Core code, Worker or assets)
         if: always()
         uses: actions/upload-artifact@v4
