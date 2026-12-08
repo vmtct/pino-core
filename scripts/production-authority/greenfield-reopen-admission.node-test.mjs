@@ -200,3 +200,80 @@ test('actual protected OPEN command and durable promotion adapters refuse old co
   await assert.rejects(restarted.persistUploadAttempt(armed,h(armed)),/UPLOAD_ALREADY_ARMED/);
  }finally{process.chdir(cwd);rmSync(root,{recursive:true,force:true});}
 });
+
+
+// A failed receipt is not a successful held release. Independently reconcile
+// the exact durable promotion before even preparing OPEN.
+async function pendingReconciliationFixture(){
+ const x=await reopenFixture(),{admission}=x.source,{held,context}=admission;
+ const oldControl='a'.repeat(40),newControl='b'.repeat(40);
+ Object.assign(context.fields,{CONTROL_SHA:newControl,RECOVERY_CONTROL_SHA:oldControl,RECOVERY_ISSUE_NUMBER:'9',RECOVERY_RUN_ID:'125'});
+ held.recoveryIssueNumber=9;held.recoveryRunId=125;
+ held.status='REVIEW_EXACT_ARMED_HELD_PROMOTION_ONLY';held.reconciliationRequired=true;
+ const original=held.receipt,prior=original.promotion;
+ const {heldVersion,heldDeployment,...remaining}=original;
+ held.receipt={...remaining,status:'HOLD',phase:'promotion',reason:'CUTOVER_PROMOTION_PROVIDER_RECEIPT_HOLD',
+  upload:{...original.upload,knownVersion:candidate},
+  promotion:{...prior,status:'HOLD',reason:'CUTOVER_PROMOTION_PROVIDER_RECEIPT_HOLD',armed:true,promotionAttempted:true,
+   outcomeUncertain:true,knownDeployment:null,readback:null}};
+ held.receipt.preflight.staging.sourceSha=oldControl;
+ const {evidenceHash,...payload}=admission;admission.evidenceHash=h(payload);
+ x.source.stagingSourceSha=newControl;x.source.stagingRunId=512;
+ const underlying=x.request,worker='/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/workers/scripts/pino-core',
+ predecessor=held.manifest.sourceManifest.predecessor;
+ const drift={marker:false,previous:false,duplicate:false};
+ x.request=async a=>{
+  if(a.path===worker+'/versions'){
+   const marker=held.receipt.upload.attempt.marker,annotations={'workers/tag':marker.tag,'workers/message':marker.message};
+   const items=[{id:candidate,annotations}];
+   if(drift.duplicate)items.push({id:openVersion,annotations});
+   return {success:true,result:{items},result_info:{total_count:items.length}};
+  }
+  const r=await underlying(a);
+  if(a.path===worker+'/deployments'&&!x.state.open){
+   const active=r.result.deployments[0];
+   const previous={id:predecessor.deployment,versions:[{version_id:predecessor.version,percentage:100}]};
+   if(drift.marker)active.annotations={'workers/message':'incorrect'};
+   if(drift.previous)previous.id=openDeployment;
+   return {success:true,result:{deployments:[active,previous]}};
+  }
+  if(a.path===worker+'-staging/deployments')r.result.deployments[0].annotations['workers/message']='staging sha='+newControl+' run=512';
+  if(a.path===worker+'-staging/versions/'+held.receipt.preflight.staging.version)r.result.annotations['workers/message']='staging sha='+newControl+' run=512';
+  return r;
+ };
+ const observations=new Map();
+ x.record=async(name,value)=>{x.events.push('record-'+name);observations.set(name,structuredClone(value));};
+ return {...x,drift,observations};
+}
+test('failed held receipt uses exact independent protected reconciliation before any OPEN write',async()=>{
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs'),f=await pendingReconciliationFixture();
+ const r=await executeProtectedReopen(f);
+ assert.equal(r.status,'OPEN_SERVING_AWAITING_AUTHENTICATED_POSTFLIGHT',r.reason);
+ const proof=f.observations.get('preflight').heldPromotionReconciliation;
+ assert.equal(proof.status,'EXACT_HELD_SERVING_CANDIDATE_OBSERVED');
+ assert.equal(proof.versionId,candidate);assert.equal(proof.observedDeployment,deployment);
+ assert.equal(proof.productionHold,true);assert.equal(proof.reopenAuthorized,false);assert.equal(proof.retryAuthorized,false);
+ assert.equal(f.source.admission.held.receipt.status,'HOLD');
+ assert.equal(f.events[0],'record-preflight');assert.equal(f.state.promoted,1);
+});
+test('failed held receipt with wrong marker, predecessor or duplicate version never prepares OPEN',async()=>{
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs');
+ for(const key of ['marker','previous','duplicate']){
+  const f=await pendingReconciliationFixture();f.drift[key]=true;
+  const r=await executeProtectedReopen(f);
+  assert.equal(r.status,'HOLD',key);assert.equal(r.reason,'REOPEN_HELD_PROMOTION_RECONCILIATION_HOLD',key);
+  assert.equal(f.state.uploaded,0);assert.equal(f.state.promoted,0);assert.deepEqual(f.events,[]);
+ }
+});
+test('partial successful deployment POST is verified through fresh independent provider state, never replayed',async()=>{
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs'),f=await reopenFixture(),submit=f.promotionDriver.submit;
+ f.promotionDriver.submit=async(...a)=>{const r=await submit(...a);return {success:true,result:{id:r.result.id}};};
+ const r=await executeProtectedReopen(f);
+ assert.equal(r.status,'OPEN_SERVING_AWAITING_AUTHENTICATED_POSTFLIGHT',r.reason);assert.equal(f.state.promoted,1);
+});
+test('contradictory successful deployment POST must HOLD after exactly one promotion attempt',async()=>{
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs'),f=await reopenFixture(),submit=f.promotionDriver.submit;
+ f.promotionDriver.submit=async(...a)=>{await submit(...a);return {success:true,result:{id:deployment}};};
+ const r=await executeProtectedReopen(f);
+ assert.equal(r.status,'HOLD');assert.equal(r.reason,'REOPEN_OPEN_PROMOTION_RECEIPT_HOLD');assert.equal(f.state.promoted,1);
+});

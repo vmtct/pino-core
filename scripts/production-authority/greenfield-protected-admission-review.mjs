@@ -188,15 +188,17 @@ export function collectReopenAdmission({event,env,api,git,fetchArchive,now=Date.
  return {admission:{...payload,evidenceHash:hash(JSON.stringify(payload))},heldConfigBytes:bytes.configBytes,configBytes:prepared.configBytes,bundleBytes:bytes.bundleBytes,sourceMapBytes:bytes.sourceMapBytes,migrationTree,stagingRunId:exactSource.cd.runId};
 }
 function collectRecoveredReopenSource({context,event,env,api,git,fetchArchive,now}){
- const f=context.fields,{receipt,artifactId,digest,original,arms}=readRecoveredHeldCutover({context,api,fetchArchive,now});
+ const f=context.fields,{receipt,artifactId,digest,original,arms,reconciliationRequired}=readRecoveredHeldCutover({context,api,fetchArchive,now});
  const {artifacts,request,manifest:review}=original.admission;
  const control=collectGreenfieldSourceEvidence({sourceSha:f.CONTROL_SHA,api,git});
- check(receipt.preflight.staging.runId===control.cd.runId,'REOPEN_CONTROL_STAGING_DRIFT');
+ check(reconciliationRequired?receipt.preflight.staging.sourceSha===f.RECOVERY_CONTROL_SHA&&receipt.preflight.staging.runId!==control.cd.runId:
+  receipt.preflight.staging.runId===control.cd.runId,'REOPEN_CONTROL_STAGING_DRIFT');
  const bytes=readGreenfieldHostedUploadBytes({context:request,artifacts,api,git,archive:fetchArchive(artifacts.sourceEvidence.artifactId),now,currentMainSha:f.CONTROL_SHA});
  check(hash(bytes.sourceMapBytes)===original.uploadArm.attempt.sourceMapSha256,'REOPEN_ORIGINAL_SOURCE_MAP_DRIFT');
  const runId=Number(f.RELEASE_RUN_ID),prepared=prepareReopenConfig({...review,runId,review:artifacts,...bytes});
  check(prepared.configSha256===f.OPEN_CONFIG_SHA256,'REOPEN_OPEN_CONFIG_DRIFT');
- const held={kind:'PINO_GREENFIELD_ORIGINAL_HELD_REVIEW_V1',status:'REVIEW_EXACT_HELD_CUTOVER_ONLY',coreSha:f.CORE_SHA,original:request,
+ const held={kind:'PINO_GREENFIELD_ORIGINAL_HELD_REVIEW_V1',status:reconciliationRequired?'REVIEW_EXACT_ARMED_HELD_PROMOTION_ONLY':'REVIEW_EXACT_HELD_CUTOVER_ONLY',
+  ...(reconciliationRequired?{reconciliationRequired:true}:{}),coreSha:f.CORE_SHA,original:request,
   manifest:review.manifest,manifestSha256:review.manifestSha256,heldVersion:f.HELD_VERSION,heldDeployment:f.HELD_DEPLOYMENT,
   heldArtifactId:artifactId,heldArchiveDigest:digest,heldRunId:runId,recoveryRunId:Number(f.RECOVERY_RUN_ID),recoveryIssueNumber:Number(f.RECOVERY_ISSUE_NUMBER),
   openConfigSha256:prepared.configSha256,heldConfigSha256:prepared.heldConfigSha256,receipt,arms,productionHold:true,...noAuthority};

@@ -14,6 +14,7 @@ import {makeProtectedWranglerReopenDriver,requireProtectedReopenUploadContext} f
 import {makeProtectedReopenPromotionDriver} from './greenfield-held-promotion-driver.mjs';
 import {parseCandidateUploadReceipt} from './greenfield-cutover-upload-execution.mjs';
 import {observeServingHeldCandidateVersion} from './greenfield-cutover-version-readback.mjs';
+import {reviewHeldCutoverRecovery} from './greenfield-held-cutover-recovery.mjs';
 import {collectCutoverLiveProof,observeCutoverRoutes} from './greenfield-cutover-live-proof.mjs';
 import {collectGreenfieldDependencyReview} from './greenfield-dependency-review.mjs';
 import {verifyLiveCutoverStage,verifyCutoverSecretNames} from './greenfield-protected-cutover-host.mjs';
@@ -103,16 +104,28 @@ export async function executeProtectedReopen({source,request,uploadDriver,promot
   const prepared=prepareReopenUpload({admission,heldConfigBytes,configBytes,bundleBytes}),snapshot=structuredClone(admission);
   const recheck=async()=>check(equal(admission,snapshot)&&equal(await recheckAdmission(),snapshot),'OPEN_ADMISSION_LATE_DRIFT');
   const prior=held.receipt.preflight,priorPromotion=held.receipt.promotion.attempt;
+  const reconciliationRequired=held.reconciliationRequired===true;
+  let heldPromotionReconciliation=null;
   const before=async()=>{
    await recheck();
-   const readback=await observeServingHeldCandidateVersion({request,manifest,manifestSha256:i.manifestSha256,runId:held.heldRunId,versionId:held.heldVersion,deploymentId:held.heldDeployment,deploymentMarker:priorPromotion.marker});
+   let readback;
+   if(reconciliationRequired&&!heldPromotionReconciliation){
+    const observed=await reviewHeldCutoverRecovery({request,manifest,manifestSha256:i.manifestSha256,runId:held.heldRunId,
+     uploadAttempt:held.receipt.upload.attempt,promotionAttempt:priorPromotion});
+    check(observed.status==='EXACT_HELD_SERVING_CANDIDATE_OBSERVED'&&observed.versionId===held.heldVersion&&observed.observedDeployment===held.heldDeployment&&
+     observed.uploadAttemptSha256===held.arms.upload.receipt.attemptSha256&&observed.promotionAttemptSha256===held.arms.promotion.receipt.attemptSha256&&
+     observed.productionHold===true&&observed.releaseAuthorized===false&&observed.reopenAuthorized===false&&observed.retryAuthorized===false,'HELD_PROMOTION_RECONCILIATION_HOLD');
+    heldPromotionReconciliation=observed;readback=observed.readback;
+   }else readback=await observeServingHeldCandidateVersion({request,manifest,manifestSha256:i.manifestSha256,runId:held.heldRunId,versionId:held.heldVersion,deploymentId:held.heldDeployment,deploymentMarker:priorPromotion.marker});
+   if(heldPromotionReconciliation)check(equal(readback,heldPromotionReconciliation.readback),'HELD_RECONCILED_READBACK_DRIFT');
    check(readback.status==='SERVING_HELD_CANDIDATE_VERIFIED','HELD_SERVING_READBACK_HOLD');
    ingress='HOLD_VERIFIED';
    const stage=await verifyLiveCutoverStage({request,sourceSha:source.stagingSourceSha??i.coreSha,stagingRunId});
    const secrets=await verifyCutoverSecretNames({request,versionId:held.heldVersion,configBytes:heldConfigBytes});
    const p=await collectCutoverLiveProof({attempt:priorPromotion,manifest,request,api:dependencyApi,migrationNames,readback,now});
-   check(equal(stage,prior.staging)&&equal(secrets.requiredNames,prior.runtimeSecretNames)&&p.candidateDataSha256===prior.candidateDataSha256&&p.routesSha256===prior.routesSha256&&p.dependencySha256===prior.dependencySha256,'HELD_LIVE_EVIDENCE_DRIFT');
-   await recheck();return {stage,proof:p,secrets:secrets.requiredNames};
+   const stageMatch=reconciliationRequired?stage.sourceSha===admission.context.fields.CONTROL_SHA&&stage.runId===stagingRunId&&stage.traffic===100:equal(stage,prior.staging);
+   check(stageMatch&&equal(secrets.requiredNames,prior.runtimeSecretNames)&&p.candidateDataSha256===prior.candidateDataSha256&&p.routesSha256===prior.routesSha256&&p.dependencySha256===prior.dependencySha256,'HELD_LIVE_EVIDENCE_DRIFT');
+   await recheck();return {stage,proof:p,secrets:secrets.requiredNames,...(heldPromotionReconciliation?{heldPromotionReconciliation}:{})};
   };
   const preflight=await before();await record('preflight',preflight);
   phase='upload';
@@ -136,8 +149,14 @@ export async function executeProtectedReopen({source,request,uploadDriver,promot
   check(equal(await before(),preflight)&&equal(await observeOpenCandidateVersion({admission,prepared,request,versionId:knownVersion}),readback),'OPEN_LAST_READBACK_DRIFT');
   promotionAttempted=true;ingress='UNKNOWN_AFTER_PROMOTION_ATTEMPT';
   const r=await promotionDriver.submit(buildReopenPromotionProviderRequest(pAttempt),pAttempt,durable);
-  check(r?.success===true&&uuid.test(r.result?.id??'')&&r.result.id!==held.heldDeployment&&equal(r.result.versions,[{version_id:knownVersion,percentage:100}])&&r.result.annotations?.['workers/message']===pAttempt.marker,'OPEN_PROMOTION_RECEIPT_HOLD');
-  knownDeployment=r.result.id;
+  // A provider POST can return an incomplete success representation. Never
+  // infer traffic from it: require the exact marker and version in a new GET.
+  check(r?.success===true,'OPEN_PROMOTION_RECEIPT_HOLD');
+  const observed=(await read(request,worker+'/deployments')).result?.deployments?.[0];
+  check(uuid.test(observed?.id??'')&&observed.id!==held.heldDeployment&&equal(observed.versions,[{version_id:knownVersion,percentage:100}])&&
+   observed.annotations?.['workers/message']===pAttempt.marker&&(!r.result?.id||r.result.id===observed.id)&&
+   (!r.result?.versions||equal(r.result.versions,observed.versions))&&(!r.result?.annotations?.['workers/message']||r.result.annotations['workers/message']===pAttempt.marker),'OPEN_PROMOTION_RECEIPT_HOLD');
+  knownDeployment=observed.id;
   const serving=await observeOpenCandidateVersion({admission,prepared,request,versionId:knownVersion,deploymentId:knownDeployment,deploymentMarker:pAttempt.marker});
   ingress='OPEN_VERIFIED';promotion={status:'SERVING_OPEN_VERSION_VERIFIED',attempt:pAttempt,armReceipt:durable,readback:serving};await record('promotion',promotion);
   phase='postflight';
@@ -145,7 +164,7 @@ export async function executeProtectedReopen({source,request,uploadDriver,promot
   const dep=await collectGreenfieldDependencyReview({manifest,api:dependencyApi,request,accountId:account,now});
   const {observedAt,evidenceHash,...stable}=dep;
   check(dep.status==='REVIEW_DEPENDENCY_OBSERVATIONS_ONLY'&&hash(stable)===prior.dependencySha256&&postflight.routesSha256===prior.routesSha256&&
-   equal(await verifyLiveCutoverStage({request,sourceSha:source.stagingSourceSha??i.coreSha,stagingRunId}),prior.staging),'OPEN_POSTFLIGHT_DRIFT');
+   equal(await verifyLiveCutoverStage({request,sourceSha:source.stagingSourceSha??i.coreSha,stagingRunId}),preflight.stage),'OPEN_POSTFLIGHT_DRIFT');
   check(equal(await observeOpenCandidateVersion({admission,prepared,request,versionId:knownVersion,deploymentId:knownDeployment,deploymentMarker:pAttempt.marker}),serving),'OPEN_POSTFLIGHT_SERVING_DRIFT');
   await recheck();await record('postflight',postflight);
   return out('OPEN_SERVING_AWAITING_AUTHENTICATED_POSTFLIGHT');
