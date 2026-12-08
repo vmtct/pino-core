@@ -26,8 +26,11 @@ async function jsonResponse(response){
  finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-function makeProtectedPromotionDriver({env=process.env,admission,request,fetchImpl=fetch,mode,recoveryContext,recheckContext,originalUploadArm}={}){
- const reopen=mode==='reopen',recover=mode==='recovery';
+function makeProtectedPromotionDriver({env=process.env,admission,request,fetchImpl=fetch,mode,recoveryContext,recheckContext,originalUploadArm,openRecovery,recheckOpenRecovery}={}){
+ const reopen=mode==='reopen',recover=mode==='recovery',recoverOpen=reopen&&Boolean(admission?.context?.fields?.OPEN_CONTROL_SHA);
+ check(recoverOpen===Boolean(openRecovery)&&(!recoverOpen||typeof recheckOpenRecovery==='function'&&openRecovery.status==='REVIEW_EXACT_ARMED_OPEN_ONLY'&&
+  openRecovery.promotionArm?.receipt?.attemptSha256===admission.context.fields.OPEN_PROMOTION_ARM_SHA256&&
+  openRecovery.upload?.receipt?.versionId===admission.context.fields.OPEN_VERSION),'OPEN_RECOVERY_PROMOTION_CONTEXT_REQUIRED');
  const original=admission?.request;
  if(recover)check(env?.GITHUB_JOB==='protected-recovery'&&typeof recheckContext==='function'&&recoveryContext&&originalUploadArm&&
   recoveryContext.fields?.HELD_VERSION&&recoveryContext.runId===Number(env.GITHUB_RUN_ID)&&
@@ -66,6 +69,9 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
   return list;
  };
  const validateAttempt=attempt=>{
+  if(recoverOpen)check(attempt?.candidateVersion===openRecovery.upload.receipt.versionId&&attempt.uploadSha256===hash(openRecovery.upload)&&
+   attempt.uploadReceiptSha256===openRecovery.upload.receipt.receiptSha256&&equal(attempt.recoveryOf,{issueNumber:Number(context.fields.OPEN_ISSUE_NUMBER),
+    runId:Number(context.fields.OPEN_RUN_ID),promotionArmSha256:context.fields.OPEN_PROMOTION_ARM_SHA256}),'OPEN_RECOVERY_ATTEMPT_DRIFT');
   check(attempt&&Object.entries(identity).every(([key,value])=>attempt[key]===value)&&
    equal(attempt.predecessor,predecessor)&&(!recover||attempt.candidateVersion===recoveryContext.fields.HELD_VERSION&&
     equal(attempt.recoveryAuthority,{issueNumber:recoveryContext.issueNumber,runId:recoveryContext.runId,bodySha256:recoveryContext.bodySha256})),
@@ -97,7 +103,7 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
  };
  return {
   async persistUploadAttempt(attempt,sha){
-   check(!recover,'RECOVERY_CANNOT_ARM_UPLOAD');
+   check(!recover&&!recoverOpen,'RECOVERY_CANNOT_ARM_UPLOAD');
    const body=uploadBody(attempt,sha),list=await comments();
    check(!uploadAttempted&&!persistAttempted&&!submitted&&list.every(c=>!c.body?.startsWith(uploadHeader)&&!c.body?.startsWith(header)),'UPLOAD_ALREADY_ARMED');
    uploadAttempted=true;
@@ -105,11 +111,12 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
    const receipt={status:'DURABLE_UPLOAD_ATTEMPT_VERIFIED',attemptSha256:sha,issueNumber:identity.issueNumber,commentId:c.id,bodySha256:hash(body)};
    await readUpload(attempt,receipt);return receipt;
   },
-  async verifyUploadAttempt(attempt,receipt){check(uploadAttempted&&receipt?.status==='DURABLE_UPLOAD_ATTEMPT_VERIFIED','UPLOAD_ARM_REQUIRED');await readUpload(attempt,receipt);},
+  async verifyUploadAttempt(attempt,receipt){check(!recoverOpen&&uploadAttempted&&receipt?.status==='DURABLE_UPLOAD_ATTEMPT_VERIFIED','UPLOAD_ARM_REQUIRED');await readUpload(attempt,receipt);},
   async persist(attempt,sha){
-   validateAttempt(attempt);check(!persistAttempted&&!submitted&&(!reopen||uploadAttempted),'PROMOTION_ALREADY_ARMED');
+   validateAttempt(attempt);check(!persistAttempted&&!submitted&&(!reopen||uploadAttempted||recoverOpen),'PROMOTION_ALREADY_ARMED');
    const body=receiptBody(header,attempt,sha),list=await comments();
-   check(list.every(c=>!c.body?.startsWith(header)&&(!recover||!c.body?.startsWith(heldHeader))),'PROMOTION_ALREADY_ARMED');
+   check(list.every(c=>!c.body?.startsWith(header)&&(!recover||!c.body?.startsWith(heldHeader))&&(!recoverOpen||!c.body?.startsWith(uploadHeader))),'PROMOTION_ALREADY_ARMED');
+   if(recoverOpen)check(equal(await recheckOpenRecovery(),openRecovery),'OPEN_RECOVERY_EVIDENCE_DRIFT');
    if(recover){
     check(equal(await recheckContext(),recoveryContext),'RECOVERY_PROMOTION_CONTEXT_DRIFT');
     await readUpload(originalUploadArm.attempt,originalUploadArm.receipt);
@@ -126,6 +133,7 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
    const expected=validateAttempt(attempt);
    check(persistAttempted&&!submitted&&equal(armedAttempt,attempt)&&equal(armedReceipt,receipt)&&equal(expected,input),'PROMOTION_SUBMISSION_REFUSED');
    await readArm(attempt,receipt);
+   if(recoverOpen)check(equal(await recheckOpenRecovery(),openRecovery),'OPEN_RECOVERY_EVIDENCE_DRIFT');
    if(recover){
     check(equal(await recheckContext(),recoveryContext),'RECOVERY_PROMOTION_CONTEXT_DRIFT');
     await readUpload(originalUploadArm.attempt,originalUploadArm.receipt);
@@ -144,4 +152,4 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
 
 export function makeProtectedRecoveredPromotionDriver(options={}){return makeProtectedPromotionDriver({...options,mode:'recovery'});}
 export function makeProtectedHeldPromotionDriver({env=process.env,admission,request,fetchImpl=fetch}={}){return makeProtectedPromotionDriver({env,admission,request,fetchImpl,mode:'cutover'});}
-export function makeProtectedReopenPromotionDriver({env=process.env,admission,request,fetchImpl=fetch}={}){return makeProtectedPromotionDriver({env,admission,request,fetchImpl,mode:'reopen'});}
+export function makeProtectedReopenPromotionDriver({env=process.env,admission,request,fetchImpl=fetch,openRecovery,recheckOpenRecovery}={}){return makeProtectedPromotionDriver({env,admission,request,fetchImpl,mode:'reopen',openRecovery,recheckOpenRecovery});}

@@ -11,6 +11,7 @@ import {readGreenfieldHeldCutoverZip} from './greenfield-release-artifact-review
 import {verifyRecoveryControl} from './greenfield-held-recovery-admission.mjs';
 export const REOPEN_TITLE='[GPT] Core greenfield production reopen';
 export const REOPEN_CONFIRM='REOPEN_GREENFIELD_HELD_CANDIDATE_ONLY';
+export const OPEN_RECOVERY_CONFIRM='PROMOTE_EXISTING_GREENFIELD_OPEN_ONLY';
 const repo='vmtct/pino-core',repoId=1332939115,founderId=56582243;
 const sha=/^[a-f0-9]{40}$/,hex=/^[a-f0-9]{64}$/,uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,positive=/^[1-9][0-9]{0,15}$/;
 const h=b=>createHash('sha256').update(Buffer.isBuffer(b)||typeof b==='string'?b:JSON.stringify(b)).digest('hex');
@@ -24,24 +25,28 @@ const fields=Object.freeze({CONFIRM:null,CORE_SHA:sha,RELEASE_ISSUE_NUMBER:posit
 const recoveryFields=Object.freeze({...fields,CONTROL_SHA:sha,RECOVERY_ISSUE_NUMBER:positive,RECOVERY_RUN_ID:positive});
 // A later control-only commit must explicitly pin the failed recovery's own source.
 const reconciliationFields=Object.freeze({...recoveryFields,RECOVERY_CONTROL_SHA:sha});
+const openRecoveryFields=Object.freeze({...reconciliationFields,OPEN_CONTROL_SHA:sha,OPEN_ISSUE_NUMBER:positive,OPEN_RUN_ID:positive,OPEN_BODY_SHA256:hex,OPEN_ADMISSION_ARTIFACT_ID:positive,OPEN_ADMISSION_ARCHIVE_SHA256:hex,OPEN_EXECUTION_ARTIFACT_ID:positive,OPEN_EXECUTION_ARCHIVE_SHA256:hex,OPEN_VERSION:uuid,OPEN_PROMOTION_ARM_SHA256:hex});
 const success=r=>r?.status==='completed'&&r.conclusion==='success';
 const denied=v=>v?.releaseAuthorized===false&&v.reopenAuthorized===false&&v.rollbackAuthorized===false;
 export function parseReopenRequest(title,body){
  check(title===REOPEN_TITLE&&typeof body==='string'&&body.length<=4096,'REQUEST_TITLE_OR_BODY');
  const normalized=body.replace(/\r\n/g,'\n').replace(/\n$/,'');
  const rows=normalized.split('\n'),result=Object.create(null);
- const shape=rows.length===Object.keys(reconciliationFields).length?reconciliationFields:rows.length===Object.keys(recoveryFields).length?recoveryFields:fields;
+ const shape=rows.length===Object.keys(openRecoveryFields).length?openRecoveryFields:rows.length===Object.keys(reconciliationFields).length?reconciliationFields:rows.length===Object.keys(recoveryFields).length?recoveryFields:fields;
  check(rows.length===Object.keys(shape).length,'REQUEST_FIELD_SET');
  for(const row of rows){
   const m=/^([A-Z_0-9]+): ([\x21-\x7e]+)$/.exec(row);
   check(m&&Object.hasOwn(shape,m[1])&&!Object.hasOwn(result,m[1]),'REQUEST_FIELD_INVALID');
   const pattern=shape[m[1]],v=m[2];
-  check(pattern?pattern.test(v)&&(pattern!==positive||n(Number(v))):v===REOPEN_CONFIRM,'REQUEST_VALUE_INVALID');
+  check(pattern?pattern.test(v)&&(pattern!==positive||n(Number(v))):v===(shape===openRecoveryFields?OPEN_RECOVERY_CONFIRM:REOPEN_CONFIRM),'REQUEST_VALUE_INVALID');
   result[m[1]]=v;
  }
  check(result.HELD_VERSION!==result.HELD_DEPLOYMENT&&(!result.CONTROL_SHA||result.CONTROL_SHA!==result.CORE_SHA&&
   result.RECOVERY_RUN_ID!==result.RELEASE_RUN_ID&&result.RECOVERY_ISSUE_NUMBER!==result.RELEASE_ISSUE_NUMBER)&&
   (!result.RECOVERY_CONTROL_SHA||result.RECOVERY_CONTROL_SHA!==result.CORE_SHA&&result.RECOVERY_CONTROL_SHA!==result.CONTROL_SHA),'REQUEST_ID_ALIAS');
+ check(!result.OPEN_CONTROL_SHA||new Set([result.CORE_SHA,result.RECOVERY_CONTROL_SHA,result.OPEN_CONTROL_SHA,result.CONTROL_SHA]).size===4&&
+  new Set([result.RELEASE_RUN_ID,result.RECOVERY_RUN_ID,result.OPEN_RUN_ID]).size===3&&new Set([result.RELEASE_ISSUE_NUMBER,result.RECOVERY_ISSUE_NUMBER,result.OPEN_ISSUE_NUMBER]).size===3&&
+  new Set([result.HELD_ARTIFACT_ID,result.OPEN_ADMISSION_ARTIFACT_ID,result.OPEN_EXECUTION_ARTIFACT_ID]).size===3&&result.OPEN_VERSION!==result.HELD_VERSION&&result.OPEN_VERSION!==result.HELD_DEPLOYMENT,'OPEN_RECOVERY_ID_ALIAS');
  return {kind:'PINO_GREENFIELD_REOPEN_REQUEST_V1',status:'REQUEST_SHAPE_ONLY',fields:{...result},bodySha256:h(body),...flags};
 }
 // Same independently verified bundle and config; only the immutable ingress
@@ -75,6 +80,9 @@ export function reviewReopenContext({event,env,api,git}={}){
    verifyRecoveryControl({api,git,coreSha:f.CORE_SHA,controlSha:control});
    if(f.RECOVERY_CONTROL_SHA)check(git(['merge-base',f.RECOVERY_CONTROL_SHA,control]).toString('utf8').trim()===f.RECOVERY_CONTROL_SHA&&
     git(['merge-base',f.CORE_SHA,f.RECOVERY_CONTROL_SHA]).toString('utf8').trim()===f.CORE_SHA,'RECOVERY_CONTROL_ANCESTRY_DRIFT');
+   if(f.OPEN_CONTROL_SHA)check(issueNo!==Number(f.OPEN_ISSUE_NUMBER)&&runId!==Number(f.OPEN_RUN_ID)&&
+    git(['merge-base',f.OPEN_CONTROL_SHA,control]).toString('utf8').trim()===f.OPEN_CONTROL_SHA&&
+    git(['merge-base',f.RECOVERY_CONTROL_SHA,f.OPEN_CONTROL_SHA]).toString('utf8').trim()===f.RECOVERY_CONTROL_SHA,'OPEN_RECOVERY_ANCESTRY_DRIFT');
   }
   const workflow=api('actions/workflows/core-greenfield-production-release.yml'),run=api('actions/runs/'+runId);
   check(workflow?.path===GREENFIELD_RELEASE_WORKFLOW&&workflow.state==='active'&&n(workflow.id)&&run?.workflow_id===workflow.id&&

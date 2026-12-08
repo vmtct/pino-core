@@ -24,7 +24,7 @@ const paths=new Set([
   'greenfield-cutover-upload-execution','greenfield-cutover-wrangler-driver','greenfield-held-promotion','greenfield-held-promotion-driver',
   'greenfield-held-recovery-admission','greenfield-held-recovery-evidence','greenfield-hosted-artifact-review',
   'greenfield-protected-admission-review','greenfield-protected-cutover-host','greenfield-protected-reopen-host','greenfield-protected-workflow',
-  'greenfield-release-artifact-review','greenfield-reopen-admission','greenfield-source-preflight',
+  'greenfield-release-artifact-review','greenfield-reopen-admission','greenfield-open-recovery-evidence','greenfield-source-preflight',
  ].flatMap(name=>[name+'.mjs',name+'.node-test.mjs']).map(name=>'scripts/production-authority/'+name),
 ]);
 

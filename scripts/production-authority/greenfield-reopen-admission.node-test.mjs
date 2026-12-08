@@ -277,3 +277,130 @@ test('contradictory successful deployment POST must HOLD after exactly one promo
  const r=await executeProtectedReopen(f);
  assert.equal(r.status,'HOLD');assert.equal(r.reason,'REOPEN_OPEN_PROMOTION_RECEIPT_HOLD');assert.equal(f.state.promoted,1);
 });
+
+// Model the real timeout boundary: only preflight, upload arm and upload
+// survived in the original ZIP; the promotion arm is a durable bot comment.
+async function interruptedOpenFixture(){
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs');
+ const {OPEN_RECOVERY_CONFIRM,parseReopenRequest}=await import('./greenfield-reopen-admission.mjs');
+ const x=await pendingReconciliationFixture(),original=x.source.admission,oldContext=original.context,oldId=oldContext.issueNumber,oldRun=oldContext.runId,oldControl=oldContext.fields.CONTROL_SHA;
+ const oldBody=body(oldContext.fields),url='https://api.github.com/repos/'+repo+'/issues/'+oldId,time=new Date(x.now()).toISOString();
+ oldContext.bodySha256=h(oldBody);
+ {const {evidenceHash,...payload}=original;original.evidenceHash=h(payload);}
+ const comments=[],arm=(header,attempt,status)=>{
+  const digest=h(attempt),text=header+'\n\nAttempt SHA-256: '+digest+'\n\n'+JSON.stringify(attempt);
+  const c={id:201+comments.length,body:text,issue_url:url,user:{id:41898282,login:'github-actions[bot]',type:'Bot'},created_at:time,updated_at:time};
+  comments.push(c);return {status,attemptSha256:digest,issueNumber:oldId,commentId:c.id,bodySha256:h(text)};
+ };
+ x.uploadDriver.arm=async attempt=>{x.events.push('upload-arm');const receipt=arm('PINO_GREENFIELD_OPEN_UPLOAD: **RECOVERY_ARMED**',attempt,'DURABLE_UPLOAD_ATTEMPT_VERIFIED');x.observations.set('upload-arm',{attempt,receipt});return receipt;};
+ let promotionAttempt,promotionReceipt;
+ const originalSubmit=x.promotionDriver.submit;
+ x.promotionDriver.persist=async attempt=>{promotionAttempt=structuredClone(attempt);promotionReceipt=arm('PINO_GREENFIELD_OPEN_PROMOTION: **RECOVERY_ARMED**',attempt,'DURABLE_PROMOTION_ATTEMPT_VERIFIED');return promotionReceipt;};
+ x.promotionDriver.submit=async()=>{throw Error('simulated timeout before observed provider effect');};
+ const first=await executeProtectedReopen(x);
+ assert.equal(first.status,'HOLD');assert.equal(x.state.uploaded,1);assert.equal(x.state.promoted,0);assert.equal(first.ingressState,'UNKNOWN_AFTER_PROMOTION_ATTEMPT');
+ const old=structuredClone(original),oldArchive=zip([['greenfield-protected-admission-review.json',old]]);
+ const archive=zip(['preflight','upload-arm','upload'].map(k=>['greenfield-reopen-'+oldRun+'-'+k+'.json',x.observations.get(k)]));
+ const oldIssue={id:old.context.issueId,number:oldId,title:REOPEN_TITLE,body:oldBody,user:actor,state:'open',comments:2};
+ const run={id:oldRun,workflow_id:11,path:GREENFIELD_RELEASE_WORKFLOW,head_sha:oldControl,head_branch:'main',event:'issues',run_attempt:1,status:'completed',conclusion:'cancelled',
+  actor,triggering_actor:actor,repository,head_repository:repository,created_at:new Date(x.now()-60000).toISOString(),updated_at:new Date(x.now()+60000).toISOString(),display_title:'Core greenfield production release #'+oldId+' @ '+oldControl};
+ const job=(name,steps,conclusion)=>({name,run_id:oldRun,run_attempt:1,head_sha:oldControl,status:'completed',conclusion,steps:steps.map(([name,conclusion])=>({name,status:'completed',conclusion}))});
+ const jobs=[job('admission',[['Review exact protected request and independently verify hosted archives','success'],['Verify cutover host and ingress contract without credentials','success']],'success'),
+  job('protected-reopen',[['Install locked runtime dependencies','success'],['Execute separately authorized reopening','cancelled'],['Preserve reopening and postflight receipts','success']],'cancelled'),
+  ...['protected-cutover','candidate-bootstrap','protected-recovery'].map(k=>job(k,[],'skipped'))];
+ const meta=(id,name,bytes)=>({id,name,expired:false,size_in_bytes:bytes.length,digest:'sha256:'+h(bytes),created_at:time,expires_at:new Date(x.now()+86400000).toISOString(),
+  workflow_run:{id:oldRun,repository_id:repoId,head_repository_id:repoId,head_branch:'main',head_sha:oldControl}});
+ const a=meta(701,'greenfield-protected-admission-review-'+oldRun+'-1',oldArchive),b=meta(702,'greenfield-protected-reopen-'+oldRun+'-1',archive);
+ const data={['issues/'+oldId]:oldIssue,['actions/runs/'+oldRun]:run,'actions/workflows/core-greenfield-production-release.yml':{id:11,path:GREENFIELD_RELEASE_WORKFLOW,state:'active'},
+  ['actions/runs/'+oldRun+'/attempts/1/jobs?per_page=100']:{total_count:5,jobs},['actions/runs/'+oldRun+'/artifacts?per_page=100']:{total_count:2,artifacts:[a,b]},
+  'actions/artifacts/701':a,'actions/artifacts/702':b,['issues/'+oldId+'/comments?per_page=100']:comments,'issues/comments/201':comments[0],'issues/comments/202':comments[1]};
+ const control='d'.repeat(40),fields={...old.context.fields,CONFIRM:OPEN_RECOVERY_CONFIRM,CONTROL_SHA:control,OPEN_CONTROL_SHA:oldControl,OPEN_ISSUE_NUMBER:String(oldId),OPEN_RUN_ID:String(oldRun),
+  OPEN_BODY_SHA256:h(oldBody),OPEN_ADMISSION_ARTIFACT_ID:'701',OPEN_ADMISSION_ARCHIVE_SHA256:h(oldArchive),OPEN_EXECUTION_ARTIFACT_ID:'702',OPEN_EXECUTION_ARCHIVE_SHA256:h(archive),
+  OPEN_VERSION:openVersion,OPEN_PROMOTION_ARM_SHA256:h(promotionAttempt)};
+ const current=structuredClone(old);
+ current.context={...current.context,...parseReopenRequest(REOPEN_TITLE,body(fields)),kind:current.context.kind,status:current.context.status,issueNumber:10,issueId:1000,runId:126};
+ {const {evidenceHash,...payload}=current;current.evidenceHash=h(payload);}
+ const api=p=>structuredClone(data[p]),fetchArchive=id=>Buffer.from(id===701?oldArchive:id===702?archive:Buffer.alloc(0));
+ x.source.admission=current;x.source.recheckAdmission=async()=>current;x.source.stagingSourceSha=control;x.source.stagingRunId=513;
+ const {readFailedOpenReopen}=await import('./greenfield-open-recovery-evidence.mjs');
+ const evidenceArgs={source:x.source,api,fetchArchive,now:x.now()+120000};
+ x.source.openRecovery=readFailedOpenReopen(evidenceArgs);
+ const request=x.request,worker='/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/workers/scripts/pino-core';
+ const drift={duplicate:false,priorPromotion:false};
+ x.request=async a=>{
+  const r=await request(a);
+  if(a.path===worker+'/versions'){
+   const m=x.source.openRecovery.upload.attempt.marker,annotations={'workers/tag':m.tag,'workers/message':m.message};
+   r.result.items.push({id:openVersion,annotations});if(drift.duplicate)r.result.items.push({id:'11111111-1111-4111-8111-111111111111',annotations});
+   r.result_info.total_count=r.result.items.length;
+  }
+  if(a.path===worker+'/deployments'&&!x.state.open&&drift.priorPromotion)r.result.deployments.unshift({id:openDeployment,versions:[{version_id:openVersion,percentage:100}],annotations:{'workers/message':promotionAttempt.marker}});
+  if(a.path===worker+'-staging/deployments')r.result.deployments[0].annotations['workers/message']='staging sha='+control+' run=513';
+  if(a.path===worker+'-staging/versions/'+current.held.receipt.preflight.staging.version)r.result.annotations['workers/message']='staging sha='+control+' run=513';
+  return r;
+ };
+ x.events.length=0;x.observations.clear();
+ x.promotionDriver={persist:async(a,sha)=>{x.events.push('recovery-promotion-arm');return {status:'DURABLE_PROMOTION_ATTEMPT_VERIFIED',attemptSha256:sha,issueNumber:10,commentId:301,bodySha256:'b'.repeat(64)};},
+  submit:originalSubmit};
+ delete x.uploadDriver;
+ return {...x,drift,data,evidenceArgs,old,fields,control,oldIssue,oldRun,promotionAttempt,promotionReceipt};
+}
+
+test('interrupted OPEN evidence recovers only the already-uploaded version through a distinct authority and one new promotion',async()=>{
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs'),x=await interruptedOpenFixture();
+ const r=await executeProtectedReopen(x);
+ assert.equal(r.status,'OPEN_SERVING_AWAITING_AUTHENTICATED_POSTFLIGHT',r.reason);
+ assert.equal(r.knownVersion,openVersion);assert.equal(r.knownDeployment,openDeployment);
+ assert.equal(r.uploadAttempted,false);assert.equal(x.state.uploaded,1);assert.equal(x.state.promoted,1);
+ assert.equal(r.promotion.attempt.recoveryOf.promotionArmSha256,x.promotionReceipt.attemptSha256);
+ assert.equal(x.observations.get('recovery').status,'EXACT_INTERRUPTED_OPEN_NON_SERVING_OBSERVED');
+ assert.deepEqual(x.events,['record-preflight','record-recovery','record-upload','recovery-promotion-arm','promote','record-promotion','record-postflight']);
+});
+test('interrupted OPEN review denies changed archives, edited bot arm, non-terminal or retried job, and altered old request',async()=>{
+ const {readFailedOpenReopen}=await import('./greenfield-open-recovery-evidence.mjs');
+ for(const change of [x=>{x.data['actions/artifacts/702'].digest='sha256:'+'0'.repeat(64);},
+  x=>{x.data['issues/comments/202'].updated_at='2099-01-01T00:00:00Z';},x=>{x.data['actions/runs/'+x.oldRun].run_attempt=2;},
+  x=>{x.data['actions/runs/'+x.oldRun].status='in_progress';},x=>{x.oldIssue.body+='\nOTHER: YES';}]){
+  const x=await interruptedOpenFixture();change(x);assert.throws(()=>readFailedOpenReopen(x.evidenceArgs),/REOPEN_RECOVERY_/);
+ }
+});
+test('interrupted OPEN recovery refuses duplicate version, prior promotion or binding drift without upload or promotion',async()=>{
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs');
+ for(const modify of [x=>{x.drift.duplicate=true;},x=>{x.drift.priorPromotion=true;},x=>{x.state.bindingDrift=true;},x=>{x.uploadDriver={};},
+  x=>{x.source.openRecovery.promotionArm.attempt.uploadSha256='a'.repeat(64);}]){
+  const x=await interruptedOpenFixture();modify(x);const r=await executeProtectedReopen(x);
+  assert.equal(r.status,'HOLD',r.reason);assert.equal(x.state.uploaded,1);assert.equal(x.state.promoted,0);
+ }
+});
+test('promotion-only actual protected driver refuses upload, rechecks historical evidence and cannot arm twice',async()=>{
+ const {makeProtectedReopenPromotionDriver}=await import('./greenfield-held-promotion-driver.mjs');
+ const {makeProtectedWranglerReopenDriver}=await import('./greenfield-cutover-wrangler-driver.mjs');
+ const {executeProtectedReopen}=await import('./greenfield-protected-reopen-host.mjs'),x=await interruptedOpenFixture();
+ const admission=x.source.admission,issue={id:admission.context.issueId,number:10,title:REOPEN_TITLE,body:body(x.fields),user:actor,state:'open'};
+ const env={...process.env,...x.f.env,GITHUB_JOB:'protected-reopen',GITHUB_RUN_ID:'126',GITHUB_SHA:x.control,GITHUB_WORKFLOW_SHA:x.control,
+  GITHUB_WORKSPACE:process.cwd(),RUNNER_TEMP:process.cwd(),CLOUDFLARE_API_TOKEN:'SYNTHETIC_CF_ONLY',GH_TOKEN:'SYNTHETIC_GH_ONLY'};
+ const url='https://api.github.com/repos/'+repo+'/issues/10',cf='https://api.cloudflare.com/client/v4/accounts/952c3c8a236f8e4cbcf6ee10b86ad70c/workers/scripts/pino-core/deployments';
+ const comments=[],calls=[];let rechecks=0;
+ const fetchImpl=async(u,o)=>{
+  calls.push([u,o.method]);const b=o.body?JSON.parse(o.body):null;
+  if(u===cf){assert.equal(o.method,'POST');assert.equal(o.headers.Authorization,'Bearer SYNTHETIC_CF_ONLY');assert.equal(comments.length,1);
+   return Response.json(await x.promotionDriver.submit({method:'POST',path:u.slice('https://api.cloudflare.com/client/v4'.length),body:b},JSON.parse(comments[0].body.split('\n\n').at(-1))));}
+  assert.equal(o.headers.Authorization,'Bearer SYNTHETIC_GH_ONLY');
+  if(u===url)return Response.json({...issue,comments:comments.length});
+  if(u===url+'/comments?per_page=100')return Response.json(comments);
+  if(u===url+'/comments'){assert.equal(o.method,'POST');const c={id:901,body:b.body,issue_url:url,user:{id:41898282,login:'github-actions[bot]',type:'Bot'},created_at:'2026-12-07T12:00:00Z',updated_at:'2026-12-07T12:00:00Z'};comments.push(c);return Response.json(c,{status:201});}
+  if(u.endsWith('/issues/comments/901'))return Response.json(comments[0]);
+  throw Error('unexpected '+u);
+ };
+ const options={env,admission,request:x.request,fetchImpl,openRecovery:x.source.openRecovery,recheckOpenRecovery:()=>{rechecks++;return x.source.openRecovery;}};
+ assert.throws(()=>makeProtectedWranglerReopenDriver({env,admission,heldConfigBytes:x.source.heldConfigBytes}),/OPEN_RECOVERY_CANNOT_UPLOAD/);
+ assert.throws(()=>makeProtectedReopenPromotionDriver({...options,openRecovery:undefined}),/OPEN_RECOVERY_PROMOTION_CONTEXT_REQUIRED/);
+ const p=makeProtectedReopenPromotionDriver(options);
+ await assert.rejects(p.persistUploadAttempt(x.source.openRecovery.uploadArm.attempt,x.source.openRecovery.uploadArm.receipt.attemptSha256),/RECOVERY_CANNOT_ARM_UPLOAD/);
+ const result=await executeProtectedReopen({...x,promotionDriver:p});
+ assert.equal(result.status,'OPEN_SERVING_AWAITING_AUTHENTICATED_POSTFLIGHT',result.reason);
+ assert.equal(rechecks,2);assert.equal(comments.length,1);assert.ok(comments[0].body.startsWith('PINO_GREENFIELD_OPEN_PROMOTION: **RECOVERY_ARMED**'));
+ assert.equal(calls.filter(([u,m])=>u===cf&&m==='POST').length,1);assert.equal(x.state.uploaded,1);
+ const restarted=makeProtectedReopenPromotionDriver(options);
+ await assert.rejects(restarted.persist(result.promotion.attempt,h(result.promotion.attempt)),/PROMOTION_ALREADY_ARMED/);
+});

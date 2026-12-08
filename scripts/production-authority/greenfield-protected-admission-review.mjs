@@ -18,6 +18,7 @@ import {REOPEN_TITLE,reviewReopenContext,reviewOriginalHeldCutover,prepareReopen
 import {RECOVERY_TITLE,collectHeldRecoverySource,reviewHeldRecoveryContext} from './greenfield-held-recovery-admission.mjs';
 import {readOriginalCutoverArms} from './greenfield-reopen-admission.mjs';
 import {readRecoveredHeldCutover} from './greenfield-held-recovery-evidence.mjs';
+import {readFailedOpenReopen} from './greenfield-open-recovery-evidence.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -166,7 +167,11 @@ export function readHostedCutoverSource(env){
 export function collectReopenAdmission({event,env,api,git,fetchArchive,now=Date.now()}={}){
  const context=reviewReopenContext({event,env,api,git});
  check(context.status==='REVIEW_SEPARATE_REOPEN_REQUEST_ONLY','REOPEN_REQUEST_CONTEXT_HOLD');
- if(context.fields.CONTROL_SHA)return collectRecoveredReopenSource({context,event,env,api,git,fetchArchive,now});
+ if(context.fields.CONTROL_SHA){
+  const source=collectRecoveredReopenSource({context,event,env,api,git,fetchArchive,now});
+  if(context.fields.OPEN_CONTROL_SHA)source.openRecovery=readFailedOpenReopen({source,api,fetchArchive,now});
+  return source;
+ }
  const f=context.fields,issue=api('issues/'+f.RELEASE_ISSUE_NUMBER),parsed=parseGreenfieldReleaseRequest(issue.title,issue.body);
  check(positive(issue.id)&&issue.number===Number(f.RELEASE_ISSUE_NUMBER)&&parsed.fields.CONFIRM===CLEAN_CUTOVER_CONFIRM&&parsed.fields.CORE_SHA===f.CORE_SHA&&
   parsed.fields.RELEASE_MANIFEST_SHA256===f.RELEASE_MANIFEST_SHA256&&hash(issue.body)===f.RELEASE_BODY_SHA256,'REOPEN_ORIGINAL_REQUEST_DRIFT');
@@ -218,7 +223,23 @@ export function readHostedReopenSource(env){
  const archiveCache=new Map(),fetchArchive=id=>{if(!archiveCache.has(id))archiveCache.set(id,inputs.fetchArchive(id));return Buffer.from(archiveCache.get(id));};
  const collect=()=>collectReopenAdmission({...inputs,fetchArchive,now:Date.now()});
  const source=collect(),initial=structuredClone(source.admission);
- const recheckAdmission=()=>{const next=collect();check(equal(source.admission,initial)&&equal(next.admission,initial)&&next.configBytes.equals(source.configBytes)&&next.bundleBytes.equals(source.bundleBytes)&&next.sourceMapBytes.equals(source.sourceMapBytes),'REOPEN_PROTECTED_EVIDENCE_DRIFT');return next.admission;};
+ const initialRecovery=structuredClone(source.openRecovery??null),pins=[source.heldConfigBytes,source.configBytes,source.bundleBytes,source.sourceMapBytes].map(hash);
+ const recheckAdmission=()=>{
+  if(initialRecovery){
+   // The immutable original archives were independently verified at admission.
+   // Revalidate the current main/Founder context, both interrupted-run archives
+   // and bot arms, and byte pins. Do not repeatedly rebuild the historical
+   // source/CI evidence on every live readback.
+   check(equal(source.admission,initial)&&equal(source.openRecovery,initialRecovery)&&
+    equal([source.heldConfigBytes,source.configBytes,source.bundleBytes,source.sourceMapBytes].map(hash),pins)&&
+    equal(reviewReopenContext(inputs),initial.context)&&
+    equal(readFailedOpenReopen({source,api:inputs.api,fetchArchive,now:Date.now()}),initialRecovery),'REOPEN_PROTECTED_EVIDENCE_DRIFT');
+   return source.admission;
+  }
+  const next=collect();
+  check(equal(source.admission,initial)&&equal(next.admission,initial)&&next.configBytes.equals(source.configBytes)&&next.bundleBytes.equals(source.bundleBytes)&&next.sourceMapBytes.equals(source.sourceMapBytes),'REOPEN_PROTECTED_EVIDENCE_DRIFT');
+  return next.admission;
+ };
  recheckAdmission();return {...source,dependencyApi:inputs.dependencyApi,recheckAdmission};
 }
 
@@ -246,7 +267,7 @@ function main(){
  const title=inputs.event.issue?.title;
  const r=title===RECOVERY_TITLE?{kind:'PINO_GREENFIELD_HOSTED_RECOVERY_ADMISSION_V1',status:'RECOVERY_CONTEXT_VERIFIED_ONLY',
   context:readHostedRecoverySource(env).context,releaseAuthorized:false,reopenAuthorized:false}:
-  title===REOPEN_TITLE?readHostedReopenSource(env).admission:collectProtectedAdmissionReview(inputs);
+  title===REOPEN_TITLE?(()=>{const source=readHostedReopenSource(env);return source.openRecovery?{kind:'PINO_GREENFIELD_OPEN_RECOVERY_ADMISSION_V1',status:'REVIEW_INTERRUPTED_OPEN_RECOVERY_ONLY',admission:source.admission,interruptedOpenEvidence:source.openRecovery,...noAuthority}:source.admission;})():collectProtectedAdmissionReview(inputs);
  process.stdout.write(JSON.stringify(r)+'\n');
  if(r.status==='HOLD')process.exitCode=1;
 }
