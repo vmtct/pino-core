@@ -1,0 +1,84 @@
+name: PAP-2606 private exact Team package rehearsal
+on:
+  push:
+    branches: [dev/pap2606-exact-package-rehearsal-20261208]
+    paths:
+      - '.github/workflows/pap2606-exact-package-rehearsal.yml'
+      - 'ops/pap2606-exact-package-rehearsal/**'
+permissions:
+  contents: read
+concurrency:
+  group: pap2606-private-local-only-rehearsal
+  cancel-in-progress: false
+jobs:
+  local-only:
+    if: github.repository == 'vmtct/pino-core' && github.ref == 'refs/heads/dev/pap2606-exact-package-rehearsal-20261208' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: f8165c268f55d5133c0013d65e71f3db36f6f760
+      CORE_SHA: 63eaab0c0c613908047c197d00ff9e6414d5ce5b
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: proof
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/checkout@v4
+        with:
+          ref: 63eaab0c0c613908047c197d00ff9e6414d5ce5b
+          path: core
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/checkout@v4
+        with:
+          repository: vmtct/pino-team-os
+          ref: f8165c268f55d5133c0013d65e71f3db36f6f760
+          path: team
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+      - name: Pin both sources and install exact locked dependencies
+        run: |
+          set -euo pipefail
+          test "$(git -C core rev-parse HEAD)" = "$CORE_SHA"
+          test "$(git -C core rev-parse HEAD^{tree})" = ad34efc0cb1f1edd79b4416fabfffb9bbd65814a
+          test "$(git -C team rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C team rev-parse HEAD^{tree})" = 4a136a011310040f1a3ae8c4a61d2dc68fe4e214
+          test -z "$(git -C core status --porcelain)"
+          test -z "$(git -C team status --porcelain)"
+          (cd core && npm ci --no-audit --no-fund)
+          (cd team && npm ci --no-audit --no-fund)
+      - name: Build and capture actual candidate bytes in this runner only
+        working-directory: team
+        run: |
+          set -euo pipefail
+          node scripts/check-bo-public-views-reproducible.mjs
+          npm run build
+          npx --no-install opennextjs-cloudflare build
+          node scripts/pap659-package-provenance.mjs .next .open-next/assets
+          node scripts/team-wave-local-package-proof.mjs "$RUNNER_TEMP/team-wave-evidence"
+      - name: Rehearse actual packaged Worker and private Core locally
+        working-directory: team
+        run: |
+          set -euo pipefail
+          mkdir node_modules/.pap2606-proof
+          cp ../proof/ops/pap2606-exact-package-rehearsal/* node_modules/.pap2606-proof/
+          node node_modules/.pap2606-proof/rehearse.mjs "$GITHUB_WORKSPACE/core" "$RUNNER_TEMP/team-wave-rehearsal" "$RUNNER_TEMP/team-wave-evidence"
+      - name: Retain sanitized receipts only (no Core code, Worker or assets)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pap2606-private-exact-bundle-receipts
+          path: |
+            ${{ runner.temp }}/team-wave-evidence/receipt.json
+            ${{ runner.temp }}/team-wave-evidence/bundle-manifest.json
+            ${{ runner.temp }}/team-wave-evidence/upload-package-proof.json
+            ${{ runner.temp }}/team-wave-rehearsal/receipt.json
+          if-no-files-found: warn
+          retention-days: 7

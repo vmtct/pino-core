@@ -1,0 +1,47 @@
+// PAP-2606 synthetic-only setup adapter. Bundled against exact Core in local
+// workerd; never included in any uploaded Worker.
+import {createRequestContext} from './src/app/request-context';
+import {ensureFounderLocalPasswordBootstrap} from './src/modules/access-control/application/bootstrap';
+import {ensurePermissionRegistry} from './src/modules/access-control/application/permission-registry-sync';
+import {AccessService} from './src/modules/access-control/application/access-service';
+import {StaffPasswordService,prepareStaffPasswordMaterial,prepareNewStaffPasswordCredential} from './src/modules/access-control/application/staff-password-service';
+import {ensureInitialCenter} from './src/modules/center/application/bootstrap';
+import {D1CenterRepository} from './src/modules/center/infrastructure/d1/center-repository';
+import {CenterService} from './src/modules/center/application/center-service';
+import {OperatingCycleService} from './src/modules/operating-cycle/application/operating-cycle-service';
+import {D1OperatingCycleRepository} from './src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository';
+import {createCanonicalId} from './src/platform/ids/canonical-id';
+export {BoAccessControlPlane,WorkforceControlPlane,StaffPasswordControlPlane} from './src/index';
+export default {
+ async fetch(request,env){
+  if(request.method!=='POST'||new URL(request.url).pathname!=='/seed'||!env.RUN_NONCE||request.headers.get('x-rehearsal-nonce')!==env.RUN_NONCE)return new Response(null,{status:404});
+  if(env.APP_ENV!=='production'||env.PINO_GREENFIELD_INGRESS_MODE!=='OPEN'||env.REHEARSAL_ONLY!=='local-synthetic')throw Error('FIXTURE_RUNTIME_NOT_ISOLATED');
+  const db=env.DB,ctx=createRequestContext('production'),pepper=env.STAFF_PASSWORD_PEPPER,auth=new StaffPasswordService(db,pepper),access=new AccessService(db);
+  const count=await db.prepare('SELECT COUNT(*) n FROM access_bootstrap_state').first('n');
+  if(count!==0)throw Error('FIXTURE_D1_NOT_EMPTY');
+  const email='founder@pino.invalid',password=crypto.randomUUID()+crypto.randomUUID();
+  await ensureFounderLocalPasswordBootstrap(db,ctx,email,password,pepper);
+  await ensurePermissionRegistry(db,ctx);
+  const founder=await auth.login(ctx,{loginIdentifier:email,password});
+  const repo=new D1CenterRepository(db),center=await ensureInitialCenter(repo),foreign=createCanonicalId();
+  const at=new Date().toISOString();
+  await repo.insertIfMissing({...center,id:foreign,key:'rehearsal-foreign',displayName:'Rehearsal Foreign Center',createdAt:at,updatedAt:at});
+  async function user(label,permissions){
+   const login=label+'@pino.invalid',pw=crypto.randomUUID()+crypto.randomUUID(),id=createCanonicalId(),staff=createCanonicalId();
+   const material=await prepareStaffPasswordMaterial(login,pw,pepper);
+   await db.batch([db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)").bind(staff,label,login,at,at),
+   db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(id,staff,at,at),
+   prepareNewStaffPasswordCredential(db,id,material,at)]);
+   if(permissions.length){const role=await access.createRole(ctx,founder.principal,{roleKey:'rehearsal-'+label,displayName:'Rehearsal '+label,permissionKeys:permissions});await access.assignRole(ctx,founder.principal,{userId:id,roleId:role,scopeType:'CENTER',scopeId:center.id});}
+   return auth.login(ctx,{loginIdentifier:login,password:pw});
+  }
+  const manager=await user('manager',['team.bo.access','workforce.plan.view']);
+  const staff=await user('staff',['workforce.availability.submit']);
+  const cycles=new OperatingCycleService(new D1OperatingCycleRepository(db),new CenterService(repo));
+  const term=await cycles.createTerm({centerId:center.id,code:'REHEARSAL',displayName:'Rehearsal term',startDate:'2037-10-01',endDate:'2037-10-31'});
+  const week=await cycles.createTermWeek({termId:term.id,code:'W01',ordinal:1,startDate:'2037-10-05',endDate:'2037-10-11',rhythmKey:'BUILD'});
+  const template=createCanonicalId();
+  await db.prepare("INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'Rehearsal shift','17:30','21:00','ACTIVE',?,?)").bind(template,center.id,'rehearsal-shift',at,at).run();
+  return Response.json({center:center.id,foreign,week:week.id,founder:founder.token,manager:manager.token,staff:staff.token,staffId:staff.principal.staffMemberId,template},{headers:{'cache-control':'no-store'}});
+ }
+};
