@@ -57,8 +57,8 @@ test('post-promotion data drift or unrelated candidate exposure cannot assert re
  for(const mutate of [f=>{f.readPostProof=async()=>({...f.live(),candidateDataSha256:'e'.repeat(64)});},f=>{const read=f.request;f.request=async x=>{const r=await read(x);if(f.submitted()&&x.path.endsWith('/subdomain'))r.result.previews_enabled=true;return r;};}]){const f=fixture();mutate(f);const r=await executeHeldCandidatePromotion(f);assert.equal(r.status,'HOLD');assert.equal(r.promotionAttempted,true);assert.equal(r.outcomeUncertain,true);assert.equal(r.rollbackAuthorized,false);assert.equal(f.submitted(),1);}
 });
 
-test('protected transport persists independently read bot receipt before exactly one narrow deployment POST',async()=>{
- const {makeProtectedHeldPromotionDriver}=await import('./greenfield-held-promotion-driver.mjs');
+for(const recovering of [false,true])test('protected transport persists exactly one narrow deployment POST, recovery='+recovering,async()=>{
+ const {makeProtectedHeldPromotionDriver,makeProtectedRecoveredPromotionDriver}=await import('./greenfield-held-promotion-driver.mjs');
  const f=fixture(),issueBody='synthetic exact founder request';
  f.admission.request.issueId=700;
  f.admission.request.authorizationBodySha256=h(issueBody);
@@ -79,22 +79,33 @@ test('protected transport persists independently read bot receipt before exactly
   if(url==='https://api.github.com/repos/vmtct/pino-core/issues/comments/99')return Response.json(comments[1]);
   throw Error('unexpected '+url);
  };
- const driver=makeProtectedHeldPromotionDriver({env,admission:f.admission,request:f.request,fetchImpl});
- const attempt={...buildHeldPromotionAttempt(f),liveProof:{candidateDataSha256:d,routesSha256:d,dependencySha256:d}},sha=h(attempt);
+ const normalDriver=makeProtectedHeldPromotionDriver({env,admission:f.admission,request:f.request,fetchImpl});
  const uploadAttempt={...f.upload.attempt,bundleSha256:d,configSha256:d,sourceMapSha256:d,armedAt:'2026-12-07T12:00:00Z'};
- const arm=await driver.persistUploadAttempt(uploadAttempt,h(uploadAttempt));
+ const arm=await normalDriver.persistUploadAttempt(uploadAttempt,h(uploadAttempt));
  assert.equal(arm.commentId,98);assert.equal(arm.status,'DURABLE_UPLOAD_ATTEMPT_VERIFIED');
- await driver.verifyUploadAttempt(uploadAttempt,arm);
- await assert.rejects(driver.verifyUploadAttempt({...uploadAttempt,configSha256:'e'.repeat(64)},arm),/UPLOAD_ARM_CONTEXT_DRIFT/);
- await assert.rejects(driver.persistUploadAttempt(uploadAttempt,h(uploadAttempt)),/UPLOAD_ALREADY_ARMED/);
+ await normalDriver.verifyUploadAttempt(uploadAttempt,arm);
+ await assert.rejects(normalDriver.verifyUploadAttempt({...uploadAttempt,configSha256:'e'.repeat(64)},arm),/UPLOAD_ARM_CONTEXT_DRIFT/);
+ await assert.rejects(normalDriver.persistUploadAttempt(uploadAttempt,h(uploadAttempt)),/UPLOAD_ALREADY_ARMED/);
+ const recoveryAuthority={issueNumber:17,runId:124,bodySha256:d};
+ const recoveryContext={...recoveryAuthority,fields:{HELD_VERSION:candidate,CONTROL_SHA:core}};
+ const recoveryEnv={...env,GITHUB_JOB:'protected-recovery',GITHUB_RUN_ID:'124'};
+ const options={env:recoveryEnv,admission:f.admission,request:f.request,fetchImpl,recoveryContext,
+  recheckContext:async()=>recoveryContext,originalUploadArm:{attempt:uploadAttempt,receipt:arm}};
+ const driver=recovering?makeProtectedRecoveredPromotionDriver(options):normalDriver;
+ if(recovering){
+  f.upload={...f.upload,kind:'PINO_GREENFIELD_RECONCILED_UPLOAD_V1',status:'NON_SERVING_RECOVERED_UPLOAD_VERIFIED',
+   receipt:{...f.upload.receipt,kind:'PINO_GREENFIELD_READ_ONLY_RECOVERY_RECEIPT_V1',originalArchiveSha256:d}};
+  await assert.rejects(driver.persistUploadAttempt(uploadAttempt,h(uploadAttempt)),/RECOVERY_CANNOT_ARM_UPLOAD/);
+ }
+ const attempt={...buildHeldPromotionAttempt({...f,...(recovering?{recoveryAuthority}:{})}),liveProof:{candidateDataSha256:d,routesSha256:d,dependencySha256:d}},sha=h(attempt);
  const receipt=await driver.persist(attempt,sha);
  assert.equal(receipt.commentId,99);assert.equal(receipt.issueNumber,7);assert.equal(calls.filter(x=>x[0]===cfUrl).length,0);
  await assert.rejects(driver.submit({...buildHeldPromotionProviderRequest(attempt),path:'/accounts/wrong'},attempt,receipt),/SUBMISSION_REFUSED/);
  const out=await driver.submit(buildHeldPromotionProviderRequest(attempt),attempt,receipt);assert.equal(out.result.id,newDeployment);
  await assert.rejects(driver.submit(buildHeldPromotionProviderRequest(attempt),attempt,receipt),/SUBMISSION_REFUSED/);
- const restarted=makeProtectedHeldPromotionDriver({env,admission:f.admission,request:f.request,fetchImpl});
+ const restarted=recovering?makeProtectedRecoveredPromotionDriver(options):makeProtectedHeldPromotionDriver({env,admission:f.admission,request:f.request,fetchImpl});
  await assert.rejects(restarted.persist(attempt,sha),/ALREADY_ARMED/);
- await assert.rejects(restarted.persistUploadAttempt(uploadAttempt,h(uploadAttempt)),/ALREADY_ARMED/);
+ await assert.rejects(restarted.persistUploadAttempt(uploadAttempt,h(uploadAttempt)),recovering?/RECOVERY_CANNOT_ARM_UPLOAD/:/ALREADY_ARMED/);
  assert.equal(calls.filter(x=>x[0]===cfUrl).length,1);
  assert.equal(calls.filter(x=>x[0]===commentUrl&&x[1]==='POST').length,2);
 });

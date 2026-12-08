@@ -35,7 +35,7 @@ export function requireProtectedReopenUploadContext(env,admission){
  check(env?.GITHUB_ACTIONS==='true'&&env.GITHUB_REPOSITORY===repo&&env.GITHUB_REPOSITORY_ID==='1332939115'&&
   env.GITHUB_ACTOR==='vmtct'&&env.GITHUB_ACTOR_ID==='56582243'&&env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_EVENT_NAME==='issues'&&
   env.GITHUB_WORKFLOW_REF===repo+'/'+GREENFIELD_RELEASE_WORKFLOW+'@refs/heads/main'&&env.GITHUB_JOB==='protected-reopen'&&env.GITHUB_RUN_ATTEMPT==='1'&&
-  env.GITHUB_SHA===identity.coreSha&&env.GITHUB_WORKFLOW_SHA===identity.coreSha&&env.GITHUB_RUN_ID===String(identity.runId)&&
+  env.GITHUB_SHA===(admission.context.fields.CONTROL_SHA??identity.coreSha)&&env.GITHUB_WORKFLOW_SHA===env.GITHUB_SHA&&env.GITHUB_RUN_ID===String(identity.runId)&&
   isAbsolute(env.RUNNER_TEMP??'')&&isAbsolute(env.GITHUB_WORKSPACE??''),'REOPEN_PROTECTED_CONTEXT_REQUIRED');
  return identity;
 }

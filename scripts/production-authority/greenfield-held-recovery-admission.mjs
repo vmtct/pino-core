@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {GREENFIELD_RELEASE_WORKFLOW} from './greenfield-release-request.mjs';
 import {readFailedHeldCutover} from './greenfield-held-recovery-evidence.mjs';
+import {collectGreenfieldSourceEvidence} from './greenfield-source-preflight.mjs';
 import {readGreenfieldHostedUploadBytes} from './greenfield-hosted-artifact-review.mjs';
 
 export const RECOVERY_TITLE='[GPT] Core greenfield production recover held candidate';
@@ -20,9 +21,9 @@ const check=(ok,reason)=>{if(!ok)throw new Error('CUTOVER_RECOVERY_'+reason);};
 const paths=new Set([
  GREENFIELD_RELEASE_WORKFLOW,
  ...[
-  'greenfield-cutover-upload-execution','greenfield-held-promotion','greenfield-held-promotion-driver',
+  'greenfield-cutover-upload-execution','greenfield-cutover-wrangler-driver','greenfield-held-promotion','greenfield-held-promotion-driver',
   'greenfield-held-recovery-admission','greenfield-held-recovery-evidence','greenfield-hosted-artifact-review',
-  'greenfield-protected-admission-review','greenfield-protected-cutover-host','greenfield-protected-reopen-host',
+  'greenfield-protected-admission-review','greenfield-protected-cutover-host','greenfield-protected-reopen-host','greenfield-protected-workflow',
   'greenfield-release-artifact-review','greenfield-reopen-admission','greenfield-source-preflight',
  ].flatMap(name=>[name+'.mjs',name+'.node-test.mjs']).map(name=>'scripts/production-authority/'+name),
 ]);
@@ -48,7 +49,7 @@ export function verifyRecoveryControl({api,git,coreSha,controlSha}){
  check(sha.test(coreSha)&&sha.test(controlSha)&&controlSha!==coreSha&&api('git/ref/heads/main')?.object?.sha===controlSha&&
   git(['rev-parse','HEAD']).toString('utf8').trim()===controlSha&&git(['status','--porcelain']).length===0&&
   git(['merge-base',coreSha,controlSha]).toString('utf8').trim()===coreSha,'CONTROL_SOURCE_DRIFT');
- const changed=git(['diff','--name-only','-z',coreSha,controlSha]).toString('utf8').split('\0').filter(Boolean);
+ const changed=git(['diff','--no-renames','--name-only','-z',coreSha,controlSha]).toString('utf8').split('\0').filter(Boolean);
  check(changed.length>0&&changed.every(file=>paths.has(file)),'CONTROL_RUNTIME_DRIFT');
 }
 
@@ -90,5 +91,6 @@ export function collectHeldRecoverySource({event,env,api,git,fetchArchive,now=Da
  const tree=git(['ls-tree','-r','--name-only',f.CORE_SHA,'--','migrations']).toString('utf8');
  const migrationTree=tree.split(/\r?\n/).filter(path=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join('\n');
  check(equal(context,reviewHeldRecoveryContext({event,env,api,git})),'LATE_CONTEXT_DRIFT');
- return {admission,context,...bytes,migrationTree,stagingRunId:original.preflight.staging.runId,recovery:{original,versionId:f.HELD_VERSION}};
+ const control=collectGreenfieldSourceEvidence({sourceSha:f.CONTROL_SHA,api,git});
+ return {admission,context,...bytes,migrationTree,stagingSourceSha:f.CONTROL_SHA,stagingRunId:control.cd.runId,recovery:{original,versionId:f.HELD_VERSION}};
 }

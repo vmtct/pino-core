@@ -13,7 +13,7 @@ const path='/accounts/'+account+'/workers/scripts/pino-core/deployments';
 const flags=Object.freeze({reopenAuthorized:false,rollbackAuthorized:false,deleteAuthorized:false,deployable:false,releaseAuthorized:false});
 const check=(ok,reason)=>{if(!ok)throw Error('CUTOVER_'+reason);};
 const validUuid=v=>typeof v==='string'&&uuid.test(v);
-export function buildHeldPromotionAttempt({admission,upload,nonce}={}){
+export function buildHeldPromotionAttempt({admission,upload,nonce,recoveryAuthority}={}){
  const {request:context,artifacts,manifest:review}=admission??{};
  const {evidenceHash,...payload}=admission??{};
  check(admission?.status==='REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY'&&evidenceHash===digest(payload)&&
@@ -21,8 +21,10 @@ export function buildHeldPromotionAttempt({admission,upload,nonce}={}){
   review.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY'&&review.manifest.mode==='GREENFIELD_CLEAN_CUTOVER','PROMOTION_ADMISSION_DRIFT');
  const {manifest,manifestSha256}=review,runId=Number(context.runId),predecessor=manifest.sourceManifest.predecessor;
  const versionId=upload?.knownVersion,rb=upload?.readback,marker=buildCandidateVersionMarker({manifest,manifestSha256,runId});
- const initial=upload?.kind==='PINO_GREENFIELD_NON_SERVING_UPLOAD_V1'&&upload.status==='NON_SERVING_UPLOAD_VERIFIED';
- const recovered=upload?.kind==='PINO_GREENFIELD_RECONCILED_UPLOAD_V1'&&upload.status==='NON_SERVING_RECOVERED_UPLOAD_VERIFIED'&&
+ const initial=recoveryAuthority===undefined&&upload?.kind==='PINO_GREENFIELD_NON_SERVING_UPLOAD_V1'&&upload.status==='NON_SERVING_UPLOAD_VERIFIED';
+ const recovered=Number.isSafeInteger(recoveryAuthority?.issueNumber)&&recoveryAuthority.issueNumber>0&&recoveryAuthority.issueNumber!==context.issueNumber&&
+  Number.isSafeInteger(recoveryAuthority?.runId)&&recoveryAuthority.runId>0&&recoveryAuthority.runId!==runId&&hex.test(recoveryAuthority?.bodySha256??'')&&
+  upload?.kind==='PINO_GREENFIELD_RECONCILED_UPLOAD_V1'&&upload.status==='NON_SERVING_RECOVERED_UPLOAD_VERIFIED'&&
   upload.receipt?.kind==='PINO_GREENFIELD_READ_ONLY_RECOVERY_RECEIPT_V1'&&hex.test(upload.receipt.originalArchiveSha256??'');
  check((initial||recovered)&&
   upload.uploadAttempted===true&&upload.outcomeUncertain===false&&upload.releaseAuthorized===false&&upload.reopenAuthorized===false&&
@@ -35,7 +37,7 @@ export function buildHeldPromotionAttempt({admission,upload,nonce}={}){
  return {kind:'PINO_GREENFIELD_HELD_PROMOTION_ATTEMPT_V1',coreSha:context.fields.CORE_SHA,manifestSha256,
   issueNumber:context.issueNumber,authorizationBodySha256:context.authorizationBodySha256,runId,predecessor,
   candidateVersion:versionId,ingressMode:'HOLD',uploadReceiptSha256:upload.receipt.receiptSha256,uploadSha256:digest(upload),
-  marker:'PINO_GREENFIELD_HELD_PROMOTION:'+context.fields.CORE_SHA+':'+manifestSha256+':'+runId+':'+nonce,...flags};
+  ...(recovered?{recoveryAuthority}:{}),marker:'PINO_GREENFIELD_HELD_PROMOTION:'+context.fields.CORE_SHA+':'+manifestSha256+':'+runId+':'+nonce,...flags};
 }
 export function buildHeldPromotionProviderRequest(attempt){
  check(attempt?.kind==='PINO_GREENFIELD_HELD_PROMOTION_ATTEMPT_V1'&&validUuid(attempt.candidateVersion)&&attempt.ingressMode==='HOLD'&&
@@ -57,12 +59,12 @@ function checkLive(proof,attempt){
 // Local/fake transport is exercised by tests. In the hosted implementation the
 // persist callback must write/independently verify a durable GitHub receipt BEFORE the
 // driver may submit. No retries or automatic rollback, even after lost response.
-export async function executeHeldCandidatePromotion({admission,upload,nonce,request,recheckAdmission,collectLiveProof,readPostProof,persist,submit}={}){
+export async function executeHeldCandidatePromotion({admission,upload,nonce,request,recheckAdmission,collectLiveProof,readPostProof,persist,submit,recoveryAuthority}={}){
  let attempted=false,armed=false,attempt=null,armReceipt=null,knownDeployment=null,readback=null;
  const hold=reason=>({kind:'PINO_GREENFIELD_HELD_PROMOTION_V1',status:'HOLD',reason,attempt,armReceipt,promotionAttempted:attempted,armed,
   outcomeUncertain:armed||attempted,knownDeployment,readback,productionHold:true,...flags});
  try{
-  attempt=buildHeldPromotionAttempt({admission,upload,nonce});
+  attempt=buildHeldPromotionAttempt({admission,upload,nonce,recoveryAuthority});
   check([request,recheckAdmission,collectLiveProof,readPostProof,persist,submit].every(v=>typeof v==='function'),'PROMOTION_DRIVER_INVALID');
   const manifest=admission.manifest.manifest,manifestSha256=attempt.manifestSha256,runId=attempt.runId,versionId=attempt.candidateVersion;
   const initial=structuredClone(admission),sameAdmission=async()=>check(equal(initial,admission)&&equal(await recheckAdmission(),initial),'PROMOTION_ADMISSION_LATE_DRIFT');

@@ -7,6 +7,7 @@ import {requireProtectedUploadContext,requireProtectedReopenUploadContext} from 
 import {buildHeldPromotionProviderRequest} from './greenfield-held-promotion.mjs';
 import {GREENFIELD_RELEASE_TITLE} from './greenfield-release-request.mjs';
 import {REOPEN_TITLE,buildReopenVersionMarker,buildReopenPromotionProviderRequest} from './greenfield-reopen-admission.mjs';
+import {RECOVERY_PROMOTION_ARM_HEADER} from './greenfield-held-recovery-evidence.mjs';
 const repo='vmtct/pino-core',github='https://api.github.com/repos/'+repo;
 const cf='https://api.cloudflare.com/client/v4';
 const hash=x=>createHash('sha256').update(typeof x==='string'?x:JSON.stringify(x)).digest('hex');
@@ -25,11 +26,20 @@ async function jsonResponse(response){
  finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-function makeProtectedPromotionDriver({env=process.env,admission,request,fetchImpl=fetch,mode}={}){
- const reopen=mode==='reopen',identity=reopen?requireProtectedReopenUploadContext(env,admission):requireProtectedUploadContext(env,admission);
+function makeProtectedPromotionDriver({env=process.env,admission,request,fetchImpl=fetch,mode,recoveryContext,recheckContext,originalUploadArm}={}){
+ const reopen=mode==='reopen',recover=mode==='recovery';
+ const original=admission?.request;
+ if(recover)check(env?.GITHUB_JOB==='protected-recovery'&&typeof recheckContext==='function'&&recoveryContext&&originalUploadArm&&
+  recoveryContext.fields?.HELD_VERSION&&recoveryContext.runId===Number(env.GITHUB_RUN_ID)&&
+  recoveryContext.fields?.CONTROL_SHA===env.GITHUB_SHA,'RECOVERY_PROMOTION_CONTEXT_REQUIRED');
+ const identity=reopen?requireProtectedReopenUploadContext(env,admission):recover?{
+  coreSha:original?.fields?.CORE_SHA,manifestSha256:admission?.manifest?.manifestSha256,runId:Number(original?.runId),
+  issueNumber:original?.issueNumber,authorizationBodySha256:original?.authorizationBodySha256,
+ }:requireProtectedUploadContext(env,admission);
  const context=reopen?admission.context:admission.request,manifest=reopen?admission.held.manifest:admission.manifest.manifest;
  const predecessor=reopen?{version:admission.held.heldVersion,deployment:admission.held.heldDeployment}:manifest.sourceManifest.predecessor;
- const header=reopen?'PINO_GREENFIELD_OPEN_PROMOTION: **RECOVERY_ARMED**':'PINO_GREENFIELD_HELD_PROMOTION: **RECOVERY_ARMED**';
+ const heldHeader='PINO_GREENFIELD_HELD_PROMOTION: **RECOVERY_ARMED**';
+ const header=reopen?'PINO_GREENFIELD_OPEN_PROMOTION: **RECOVERY_ARMED**':recover?RECOVERY_PROMOTION_ARM_HEADER:heldHeader;
  const uploadHeader=reopen?'PINO_GREENFIELD_OPEN_UPLOAD: **RECOVERY_ARMED**':'PINO_GREENFIELD_NON_SERVING_UPLOAD: **RECOVERY_ARMED**';
  const approvalTitle=reopen?REOPEN_TITLE:GREENFIELD_RELEASE_TITLE;
  const uploadMarker=reopen?buildReopenVersionMarker(admission):{message:'PINO_GREENFIELD_CANDIDATE:'+identity.coreSha+':'+identity.manifestSha256+':'+identity.runId,tag:'pap1017-'+identity.coreSha.slice(0,12)+'-'+identity.runId};
@@ -57,7 +67,9 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
  };
  const validateAttempt=attempt=>{
   check(attempt&&Object.entries(identity).every(([key,value])=>attempt[key]===value)&&
-   equal(attempt.predecessor,predecessor),'PROMOTION_ATTEMPT_CONTEXT_DRIFT');
+   equal(attempt.predecessor,predecessor)&&(!recover||attempt.candidateVersion===recoveryContext.fields.HELD_VERSION&&
+    equal(attempt.recoveryAuthority,{issueNumber:recoveryContext.issueNumber,runId:recoveryContext.runId,bodySha256:recoveryContext.bodySha256})),
+   'PROMOTION_ATTEMPT_CONTEXT_DRIFT');
   return reopen?buildReopenPromotionProviderRequest(attempt):buildHeldPromotionProviderRequest(attempt);
  };
  const validateComment=(c,expected,id)=>check(c?.id===id&&Number.isSafeInteger(id)&&id>0&&bot(c)&&c.issue_url===issueUrl&&
@@ -85,6 +97,7 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
  };
  return {
   async persistUploadAttempt(attempt,sha){
+   check(!recover,'RECOVERY_CANNOT_ARM_UPLOAD');
    const body=uploadBody(attempt,sha),list=await comments();
    check(!uploadAttempted&&!persistAttempted&&!submitted&&list.every(c=>!c.body?.startsWith(uploadHeader)&&!c.body?.startsWith(header)),'UPLOAD_ALREADY_ARMED');
    uploadAttempted=true;
@@ -96,7 +109,11 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
   async persist(attempt,sha){
    validateAttempt(attempt);check(!persistAttempted&&!submitted&&(!reopen||uploadAttempted),'PROMOTION_ALREADY_ARMED');
    const body=receiptBody(header,attempt,sha),list=await comments();
-   check(list.every(c=>!c.body?.startsWith(header)),'PROMOTION_ALREADY_ARMED');
+   check(list.every(c=>!c.body?.startsWith(header)&&(!recover||!c.body?.startsWith(heldHeader))),'PROMOTION_ALREADY_ARMED');
+   if(recover){
+    check(equal(await recheckContext(),recoveryContext),'RECOVERY_PROMOTION_CONTEXT_DRIFT');
+    await readUpload(originalUploadArm.attempt,originalUploadArm.receipt);
+   }
    persistAttempted=true;
    const c=await gh(commentUrl,'POST',{body});
    validateComment(c,body,c?.id);
@@ -109,6 +126,10 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
    const expected=validateAttempt(attempt);
    check(persistAttempted&&!submitted&&equal(armedAttempt,attempt)&&equal(armedReceipt,receipt)&&equal(expected,input),'PROMOTION_SUBMISSION_REFUSED');
    await readArm(attempt,receipt);
+   if(recover){
+    check(equal(await recheckContext(),recoveryContext),'RECOVERY_PROMOTION_CONTEXT_DRIFT');
+    await readUpload(originalUploadArm.attempt,originalUploadArm.receipt);
+   }
    const deployment=await request({method:'GET',path:expected.path});
    const current=deployment?.result?.deployments?.[0];
    check(deployment?.success===true&&current?.id===attempt.predecessor.deployment&&
@@ -121,5 +142,6 @@ function makeProtectedPromotionDriver({env=process.env,admission,request,fetchIm
  };
 }
 
+export function makeProtectedRecoveredPromotionDriver(options={}){return makeProtectedPromotionDriver({...options,mode:'recovery'});}
 export function makeProtectedHeldPromotionDriver({env=process.env,admission,request,fetchImpl=fetch}={}){return makeProtectedPromotionDriver({env,admission,request,fetchImpl,mode:'cutover'});}
 export function makeProtectedReopenPromotionDriver({env=process.env,admission,request,fetchImpl=fetch}={}){return makeProtectedPromotionDriver({env,admission,request,fetchImpl,mode:'reopen'});}

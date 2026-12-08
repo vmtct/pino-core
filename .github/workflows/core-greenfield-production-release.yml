@@ -19,7 +19,7 @@ jobs:
     if: >-
       github.repository == 'vmtct/pino-core' && github.repository_id == '1332939115' &&
       github.actor == 'vmtct' && github.event.sender.login == 'vmtct' && github.event.issue.user.login == 'vmtct' &&
-      (github.event.issue.title == '[GPT] Core greenfield production release' || github.event.issue.title == '[GPT] Core greenfield isolated bootstrap' || github.event.issue.title == '[GPT] Core greenfield production reopen') &&
+      (github.event.issue.title == '[GPT] Core greenfield production release' || github.event.issue.title == '[GPT] Core greenfield isolated bootstrap' || github.event.issue.title == '[GPT] Core greenfield production reopen' || github.event.issue.title == '[GPT] Core greenfield production recover held candidate') &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -60,11 +61,11 @@ jobs:
             test/pap1017-greenfield-private-center-attempt-store.test.ts \
             test/pap1017-greenfield-private-center-workflow.test.ts
       - name: Verify cutover host and ingress contract without credentials
-        if: github.event.issue.title == '[GPT] Core greenfield production release' || github.event.issue.title == '[GPT] Core greenfield production reopen'
+        if: github.event.issue.title == '[GPT] Core greenfield production release' || github.event.issue.title == '[GPT] Core greenfield production reopen' || github.event.issue.title == '[GPT] Core greenfield production recover held candidate'
         shell: bash
         run: |
           set -euo pipefail
-          node --test scripts/production-authority/greenfield-protected-cutover-host.node-test.mjs scripts/production-authority/greenfield-held-promotion.node-test.mjs scripts/production-authority/greenfield-ingress-service-binding.node-test.mjs scripts/production-authority/greenfield-reopen-admission.node-test.mjs
+          node --test scripts/production-authority/greenfield-protected-cutover-host.node-test.mjs scripts/production-authority/greenfield-held-promotion.node-test.mjs scripts/production-authority/greenfield-ingress-service-binding.node-test.mjs scripts/production-authority/greenfield-reopen-admission.node-test.mjs scripts/production-authority/greenfield-held-recovery-admission.node-test.mjs
   candidate-bootstrap:
     needs: admission
     if: github.event.issue.title == '[GPT] Core greenfield isolated bootstrap' && github.run_attempt == 1
@@ -138,6 +139,41 @@ jobs:
             ${{ runner.temp }}/greenfield-cutover-${{ github.run_id }}-*.json
           if-no-files-found: error
           retention-days: 30
+  protected-recovery:
+    needs: admission
+    if: github.event.issue.title == '[GPT] Core greenfield production recover held candidate' && github.run_attempt == 1
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: write
+    environment: production-train-pap1017
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Promote exact recovered held candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PROD_TRAIN_TOKEN }}
+        run: node scripts/production-authority/greenfield-protected-cutover-host.mjs
+      - name: Preserve recovered held receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: greenfield-protected-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/greenfield-protected-recovery.json
+            ${{ runner.temp }}/greenfield-recovery-${{ github.run_id }}-*.json
+          if-no-files-found: error
+          retention-days: 30
   protected-reopen:
     needs: admission
     if: github.event.issue.title == '[GPT] Core greenfield production reopen' && github.run_attempt == 1
@@ -153,6 +189,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:

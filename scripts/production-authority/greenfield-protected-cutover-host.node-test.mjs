@@ -28,7 +28,7 @@ test('verified recovery reuses the existing held version and will not invoke upl
  f.request=async input=>input.path.endsWith('/pino-core/versions')
   ? {success:true,result:{items:[{id:candidate,annotations:{'workers/tag':originalAttempt.marker.tag,'workers/message':originalAttempt.marker.message}}]}}
   : request(input);
- f.recovery={original,versionId:candidate};
+ f.recovery={original,versionId:candidate,authority:{issueNumber:17,runId:124,bodySha256:'a'.repeat(64)}};
  const r=await executeProtectedCutoverHost(f);
  assert.equal(r.status,'SERVING_HELD_AWAITING_SEPARATE_REOPEN_APPROVAL',r.reason);
  assert.equal(r.upload.status,'NON_SERVING_RECOVERED_UPLOAD_VERIFIED');

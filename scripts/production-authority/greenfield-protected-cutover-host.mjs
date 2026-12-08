@@ -6,14 +6,14 @@ import {writeFileSync,readdirSync,existsSync} from 'node:fs';
 import {join,resolve,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual as equal} from 'node:util';
-import {readHostedCutoverSource} from './greenfield-protected-admission-review.mjs';
+import {readHostedCutoverSource,readHostedRecoverySource} from './greenfield-protected-admission-review.mjs';
 import {parseExactMigrationTree} from './greenfield-hosted-clean-target.mjs';
 import {makeExecutionReadTransport,observeBootstrapPerimeter} from './greenfield-protected-bootstrap.mjs';
 import {makeProtectedWranglerUploadDriver,requireProtectedUploadContext} from './greenfield-cutover-wrangler-driver.mjs';
 import {executeNonServingCandidateUpload} from './greenfield-cutover-upload-execution.mjs';
 import {executeHeldCandidatePromotion} from './greenfield-held-promotion.mjs';
 import {reviewHeldCutoverRecovery} from './greenfield-held-cutover-recovery.mjs';
-import {makeProtectedHeldPromotionDriver} from './greenfield-held-promotion-driver.mjs';
+import {makeProtectedHeldPromotionDriver,makeProtectedRecoveredPromotionDriver} from './greenfield-held-promotion-driver.mjs';
 import {observeCutoverCandidateData,observeCutoverRoutes,collectCutoverLiveProof} from './greenfield-cutover-live-proof.mjs';
 import {collectGreenfieldDependencyReview} from './greenfield-dependency-review.mjs';
 const account='952c3c8a236f8e4cbcf6ee10b86ad70c',prefix='/accounts/'+account+'/workers/scripts/';
@@ -58,7 +58,7 @@ export async function executeProtectedCutoverHost({source,request,uploadDriver,p
  let phase='preflight',preflight=null,upload=null,promotion=null;
  const result=(status,extra={})=>({kind:'PINO_GREENFIELD_PROTECTED_CUTOVER_V1',status,phase,preflight,upload,promotion,...extra,...flags});
  try{
-  const {admission,configBytes,bundleBytes,sourceMapBytes,recheckAdmission,dependencyApi,migrationNames,stagingRunId}=source??{};
+  const {admission,configBytes,bundleBytes,sourceMapBytes,recheckAdmission,dependencyApi,migrationNames,stagingRunId,stagingSourceSha}=source??{};
   const manifest=admission?.manifest?.manifest,manifestSha256=admission?.manifest?.manifestSha256,coreSha=manifest?.sourceManifest?.source?.core;
   check(admission?.status==='REVIEW_PROTECTED_CONTEXT_AND_ARTIFACTS_ONLY'&&hex.test(manifestSha256??'')&&h(manifest)===manifestSha256&&
    admission.candidateRehearsal?.status==='REVIEW_EXACT_CANDIDATE_REHEARSAL_ONLY'&&admission.targetSnapshot?.status==='REVIEW_POST_REHEARSAL_V2_SNAPSHOT_ONLY'&&
@@ -68,7 +68,7 @@ export async function executeProtectedCutoverHost({source,request,uploadDriver,p
    [request,recheckAdmission,dependencyApi,record].every(fn=>typeof fn==='function'),'HOST_INPUT_HOLD');
   const snapshot=structuredClone(admission);
   const recheck=async()=>{const next=await recheckAdmission();check(equal(snapshot,admission)&&equal(next,snapshot),'HOST_ADMISSION_DRIFT');return next;};
-  const stage=()=>verifyLiveCutoverStage({request,sourceSha:coreSha,stagingRunId});
+  const stage=()=>verifyLiveCutoverStage({request,sourceSha:recovery?(stagingSourceSha??coreSha):coreSha,stagingRunId});
   const dependencies=async()=>{
    const dep=await collectGreenfieldDependencyReview({manifest,api:dependencyApi,request,accountId:account,now});
    const {evidenceHash,observedAt,...stable}=dep;
@@ -89,7 +89,7 @@ export async function executeProtectedCutoverHost({source,request,uploadDriver,p
   phase='upload';
   if(recovery){
    const {original,versionId}=recovery;
-   check(!uploadDriver&&equal(original.admission,admission)&&equal(original.preflight,preflight)&&
+   check(!uploadDriver&&equal(original.admission,admission)&&equal(original.preflight,{...preflight,staging:original.preflight.staging})&&
     hex.test(original.cutoverArchiveSha256??'')&&uuid.test(versionId??''),'RECOVERY_ORIGINAL_PREFLIGHT_DRIFT');
    const attempt=original.uploadArm.attempt,runId=Number(admission.request.runId);
    const observation=await reviewHeldCutoverRecovery({manifest,manifestSha256,runId,uploadAttempt:attempt,request});
@@ -113,13 +113,15 @@ export async function executeProtectedCutoverHost({source,request,uploadDriver,p
    check(p.candidateDataSha256===preflight.candidateDataSha256&&p.routesSha256===preflight.routesSha256&&p.dependencySha256===preflight.dependencySha256,'HOST_LIVE_PRE_UPLOAD_DRIFT');
    return p;
   };
-  promotion=await executeHeldCandidatePromotion({admission,upload,nonce,request,recheckAdmission:recheck,collectLiveProof:proof,readPostProof:proof,persist:promotionDriver.persist,submit:promotionDriver.submit});
+  promotion=await executeHeldCandidatePromotion({admission,upload,nonce,request,recheckAdmission:recheck,collectLiveProof:proof,readPostProof:proof,
+   persist:promotionDriver.persist,submit:promotionDriver.submit,recoveryAuthority:recovery?.authority});
   await record('promotion',promotion);
   if(promotion.status!=='SERVING_HELD_CANDIDATE_VERIFIED')return result('HOLD',{reason:promotion.reason??'CUTOVER_PROMOTION_HOLD'});
   return result('SERVING_HELD_AWAITING_SEPARATE_REOPEN_APPROVAL',{heldDeployment:promotion.knownDeployment,heldVersion:upload.knownVersion});
  }catch(e){return result('HOLD',{reason:reason(e),mutationOutcomeUncertain:phase!=='preflight'});}
 }
 async function main(env){
+ if(env.GITHUB_JOB==='protected-recovery')return mainRecovery(env);
  requireHostedCutoverEnv(env);
  check(process.argv.length===2,'HOST_ARGUMENTS_FORBIDDEN');
  const source=readHostedCutoverSource(env),identity=requireProtectedUploadContext(env,source.admission);
@@ -145,12 +147,29 @@ async function main(env){
  };
  return executeProtectedCutoverHost({source,request,uploadDriver,promotionDriver,record});
 }
+async function mainRecovery(env){
+ check(process.argv.length===2&&isAbsolute(env.RUNNER_TEMP??''),'RECOVERY_HOST_ENV_REQUIRED');
+ const source=readHostedRecoverySource(env),{context,admission}=source;
+ source.migrationNames=parseExactMigrationTree(source.migrationTree,readdirSync('migrations'));
+ const request=makeExecutionReadTransport(env.CLOUDFLARE_API_TOKEN,null,fetch,{candidateState:'POST_REHEARSAL_V2',cutoverRoutes:true});
+ const {recheckContext}=source,
+  promotionDriver=makeProtectedRecoveredPromotionDriver({env,admission,request,recoveryContext:context,recheckContext,
+   originalUploadArm:source.recovery.original.uploadArm});
+ const record=async(name,value)=>{
+  check(['preflight','upload','promotion'].includes(name),'RECOVERY_CHECKPOINT_NAME_INVALID');
+  writeFileSync(join(env.RUNNER_TEMP,'greenfield-recovery-'+context.runId+'-'+name+'.json'),JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});
+ };
+ check(!existsSync(join(env.RUNNER_TEMP,'greenfield-protected-recovery.json')),'HOST_RECEIPT_ALREADY_EXISTS');
+ const {issueNumber,runId,bodySha256}=context;
+ return executeProtectedCutoverHost({source,request,promotionDriver,record,recovery:{...source.recovery,authority:{issueNumber,runId,bodySha256}}});
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const env=process.env;let report;
- try{requireHostedCutoverEnv(env);report=await main(env);}catch(e){report={kind:'PINO_GREENFIELD_PROTECTED_CUTOVER_V1',status:'HOLD',reason:reason(e),...flags};}
+ try{report=await main(env);}catch(e){report={kind:'PINO_GREENFIELD_PROTECTED_CUTOVER_V1',status:'HOLD',reason:reason(e),...flags};}
  // Never print raw transport errors, provider bodies, headers or secrets.
- if(env.GITHUB_ACTIONS==='true'&&env.GITHUB_JOB==='protected-cutover'&&isAbsolute(env.RUNNER_TEMP??'')){
-  try{writeFileSync(join(env.RUNNER_TEMP,'greenfield-protected-cutover.json'),JSON.stringify(report)+'\n',{flag:'wx',mode:0o600});}catch{report={status:'HOLD',reason:'CUTOVER_RECEIPT_WRITE_HOLD',...flags};}
+ if(env.GITHUB_ACTIONS==='true'&&['protected-cutover','protected-recovery'].includes(env.GITHUB_JOB)&&isAbsolute(env.RUNNER_TEMP??'')){
+  const name=env.GITHUB_JOB==='protected-recovery'?'greenfield-protected-recovery.json':'greenfield-protected-cutover.json';
+  try{writeFileSync(join(env.RUNNER_TEMP,name),JSON.stringify(report)+'\n',{flag:'wx',mode:0o600});}catch{report={status:'HOLD',reason:'CUTOVER_RECEIPT_WRITE_HOLD',...flags};}
  }
  process.stdout.write(JSON.stringify(report)+'\n');if(report.status!=='SERVING_HELD_AWAITING_SEPARATE_REOPEN_APPROVAL')process.exitCode=1;
 }

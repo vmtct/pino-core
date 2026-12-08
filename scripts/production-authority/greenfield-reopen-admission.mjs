@@ -8,6 +8,7 @@ import {prepareCutoverUpload} from './greenfield-cutover-upload.mjs';
 import {buildCandidateVersionMarker} from './greenfield-cutover-version-readback.mjs';
 import {readGreenfieldHeldCutoverZip} from './greenfield-release-artifact-review.mjs';
 
+import {verifyRecoveryControl} from './greenfield-held-recovery-admission.mjs';
 export const REOPEN_TITLE='[GPT] Core greenfield production reopen';
 export const REOPEN_CONFIRM='REOPEN_GREENFIELD_HELD_CANDIDATE_ONLY';
 const repo='vmtct/pino-core',repoId=1332939115,founderId=56582243;
@@ -20,21 +21,24 @@ const repository=r=>r?.full_name===repo&&r.id===repoId;
 const bot=u=>u?.login==='github-actions[bot]'&&u.id===41898282&&u.type==='Bot';
 const flags=Object.freeze({productionHold:true,releaseAuthorized:false,reopenAuthorized:false,rollbackAuthorized:false,deleteAuthorized:false,deployable:false});
 const fields=Object.freeze({CONFIRM:null,CORE_SHA:sha,RELEASE_ISSUE_NUMBER:positive,RELEASE_RUN_ID:positive,RELEASE_BODY_SHA256:hex,RELEASE_MANIFEST_SHA256:hex,HELD_ARTIFACT_ID:positive,HELD_ARCHIVE_SHA256:hex,HELD_VERSION:uuid,HELD_DEPLOYMENT:uuid,OPEN_CONFIG_SHA256:hex});
+const recoveryFields=Object.freeze({...fields,CONTROL_SHA:sha,RECOVERY_ISSUE_NUMBER:positive,RECOVERY_RUN_ID:positive});
 const success=r=>r?.status==='completed'&&r.conclusion==='success';
 const denied=v=>v?.releaseAuthorized===false&&v.reopenAuthorized===false&&v.rollbackAuthorized===false;
 export function parseReopenRequest(title,body){
  check(title===REOPEN_TITLE&&typeof body==='string'&&body.length<=4096,'REQUEST_TITLE_OR_BODY');
  const normalized=body.replace(/\r\n/g,'\n').replace(/\n$/,'');
  const rows=normalized.split('\n'),result=Object.create(null);
- check(rows.length===Object.keys(fields).length,'REQUEST_FIELD_SET');
+ const shape=rows.length===Object.keys(recoveryFields).length?recoveryFields:fields;
+ check(rows.length===Object.keys(shape).length,'REQUEST_FIELD_SET');
  for(const row of rows){
   const m=/^([A-Z_0-9]+): ([\x21-\x7e]+)$/.exec(row);
-  check(m&&Object.hasOwn(fields,m[1])&&!Object.hasOwn(result,m[1]),'REQUEST_FIELD_INVALID');
-  const pattern=fields[m[1]],v=m[2];
+  check(m&&Object.hasOwn(shape,m[1])&&!Object.hasOwn(result,m[1]),'REQUEST_FIELD_INVALID');
+  const pattern=shape[m[1]],v=m[2];
   check(pattern?pattern.test(v)&&(pattern!==positive||n(Number(v))):v===REOPEN_CONFIRM,'REQUEST_VALUE_INVALID');
   result[m[1]]=v;
  }
- check(result.HELD_VERSION!==result.HELD_DEPLOYMENT,'REQUEST_ID_ALIAS');
+ check(result.HELD_VERSION!==result.HELD_DEPLOYMENT&&(!result.CONTROL_SHA||result.CONTROL_SHA!==result.CORE_SHA&&
+  result.RECOVERY_RUN_ID!==result.RELEASE_RUN_ID&&result.RECOVERY_ISSUE_NUMBER!==result.RELEASE_ISSUE_NUMBER),'REQUEST_ID_ALIAS');
  return {kind:'PINO_GREENFIELD_REOPEN_REQUEST_V1',status:'REQUEST_SHAPE_ONLY',fields:{...result},bodySha256:h(body),...flags};
 }
 // Same independently verified bundle and config; only the immutable ingress
@@ -60,13 +64,18 @@ export function reviewReopenContext({event,env,api,git}={}){
   const parsed=parseReopenRequest(event.issue.title,event.issue.body),f=parsed.fields,issue=api('issues/'+issueNo),runId=Number(env.GITHUB_RUN_ID);
   check(repository(api(''))&&issue?.id===event.issue.id&&issue.number===issueNo&&actor(issue.user)&&issue.state==='open'&&event.issue.state==='open'&&
    !issue.pull_request&&!event.issue.pull_request&&issue.title===REOPEN_TITLE&&issue.body===event.issue.body&&issueNo!==Number(f.RELEASE_ISSUE_NUMBER)&&runId!==Number(f.RELEASE_RUN_ID),'FOUNDER_ISSUE_DRIFT');
-  check(env.GITHUB_SHA===f.CORE_SHA&&env.GITHUB_WORKFLOW_SHA===f.CORE_SHA&&git(['rev-parse','HEAD']).toString('utf8').trim()===f.CORE_SHA&&
-   git(['status','--porcelain']).length===0&&api('git/ref/heads/main')?.object?.sha===f.CORE_SHA,'MAIN_DRIFT');
+  const control=f.CONTROL_SHA??f.CORE_SHA;
+  check(env.GITHUB_SHA===control&&env.GITHUB_WORKFLOW_SHA===control&&git(['rev-parse','HEAD']).toString('utf8').trim()===control&&
+   git(['status','--porcelain']).length===0&&api('git/ref/heads/main')?.object?.sha===control,'MAIN_DRIFT');
+  if(f.CONTROL_SHA){
+   check(issueNo!==Number(f.RECOVERY_ISSUE_NUMBER)&&runId!==Number(f.RECOVERY_RUN_ID),'RECOVERY_CONTEXT_ALIAS');
+   verifyRecoveryControl({api,git,coreSha:f.CORE_SHA,controlSha:control});
+  }
   const workflow=api('actions/workflows/core-greenfield-production-release.yml'),run=api('actions/runs/'+runId);
   check(workflow?.path===GREENFIELD_RELEASE_WORKFLOW&&workflow.state==='active'&&n(workflow.id)&&run?.workflow_id===workflow.id&&
-   run.id===runId&&run.path===GREENFIELD_RELEASE_WORKFLOW&&run.head_sha===f.CORE_SHA&&run.head_branch==='main'&&run.event==='issues'&&run.run_attempt===1&&
+   run.id===runId&&run.path===GREENFIELD_RELEASE_WORKFLOW&&run.head_sha===control&&run.head_branch==='main'&&run.event==='issues'&&run.run_attempt===1&&
    run.status==='in_progress'&&actor(run.actor)&&actor(run.triggering_actor)&&repository(run.repository)&&repository(run.head_repository)&&
-   run.display_title==='Core greenfield production release #'+issueNo+' @ '+f.CORE_SHA,'REOPEN_RUN_DRIFT');
+   run.display_title==='Core greenfield production release #'+issueNo+' @ '+control,'REOPEN_RUN_DRIFT');
   return {...parsed,kind:'PINO_GREENFIELD_REOPEN_CONTEXT_V1',status:'REVIEW_SEPARATE_REOPEN_REQUEST_ONLY',issueNumber:issueNo,issueId:issue.id,runId,...flags};
  }catch(e){return {kind:'PINO_GREENFIELD_REOPEN_CONTEXT_V1',status:'HOLD',reason:/^REOPEN_[A-Z0-9_]+$/.test(e?.message??'')?e.message:'REOPEN_CONTEXT_HOLD',...flags};}
 }
@@ -112,7 +121,7 @@ export function readOriginalCutoverArms({api,issue,run,manifest,manifestSha256}=
 export function reviewOriginalHeldCutover({context,api,git,fetchArchive,artifacts,configBytes,bundleBytes,now=Date.now()}={}){
  try{
   const f=context?.fields;
-  check(context?.status==='REVIEW_SEPARATE_REOPEN_REQUEST_ONLY'&&context.reopenAuthorized===false&&Number.isFinite(now)&&typeof api==='function'&&typeof git==='function'&&typeof fetchArchive==='function','ORIGINAL_INPUT_HOLD');
+  check(!f?.CONTROL_SHA&&context?.status==='REVIEW_SEPARATE_REOPEN_REQUEST_ONLY'&&context.reopenAuthorized===false&&Number.isFinite(now)&&typeof api==='function'&&typeof git==='function'&&typeof fetchArchive==='function','ORIGINAL_INPUT_HOLD');
   const runId=Number(f.RELEASE_RUN_ID),issueNumber=Number(f.RELEASE_ISSUE_NUMBER),artifactId=Number(f.HELD_ARTIFACT_ID);
   const issue=api('issues/'+issueNumber),w=api('actions/workflows/core-greenfield-production-release.yml'),run=api('actions/runs/'+runId);
   check(issue?.number===issueNumber&&n(issue.id)&&actor(issue.user)&&!issue.pull_request&&issue.title===GREENFIELD_RELEASE_TITLE&&h(issue.body)===f.RELEASE_BODY_SHA256,'ORIGINAL_ISSUE_DRIFT');
@@ -128,8 +137,8 @@ export function reviewOriginalHeldCutover({context,api,git,fetchArchive,artifact
   const arms=readOriginalCutoverArms({api,issue,run,manifest,manifestSha256});
   check(arms.promotion&&arms.promotion.attempt.candidateVersion===f.HELD_VERSION,'ORIGINAL_PROMOTION_ARM_HOLD');
   const jobs=api('actions/runs/'+runId+'/attempts/1/jobs?per_page=100'),rows=jobs?.jobs;
-  check(Array.isArray(rows)&&jobs?.total_count===rows.length&&rows.length>=2&&rows.length<=4&&new Set(rows.map(j=>j.name)).size===rows.length&&rows.every(j=>j.run_id===runId&&j.run_attempt===1&&j.head_sha===f.CORE_SHA&&
-   (['admission','protected-cutover'].includes(j.name)||['candidate-bootstrap','protected-reopen'].includes(j.name)&&j.status==='completed'&&j.conclusion==='skipped')),'ORIGINAL_JOB_SET_HOLD');
+  check(Array.isArray(rows)&&jobs?.total_count===rows.length&&rows.length>=2&&rows.length<=5&&new Set(rows.map(j=>j.name)).size===rows.length&&rows.every(j=>j.run_id===runId&&j.run_attempt===1&&j.head_sha===f.CORE_SHA&&
+   (['admission','protected-cutover'].includes(j.name)||['candidate-bootstrap','protected-reopen','protected-recovery'].includes(j.name)&&j.status==='completed'&&j.conclusion==='skipped')),'ORIGINAL_JOB_SET_HOLD');
   for(const [name,required] of [['admission',['Review exact protected request and independently verify hosted archives','Verify cutover host and ingress contract without credentials']],['protected-cutover',['Install locked runtime dependencies','Execute exact held clean cutover','Preserve cutover and recovery receipts']]]){
    const j=rows.filter(x=>x.name===name);
    check(j.length===1&&success(j[0])&&Array.isArray(j[0].steps)&&required.every(s=>j[0].steps.filter(x=>x.name===s&&success(x)).length===1),'ORIGINAL_JOB_HOLD');
@@ -174,6 +183,7 @@ export function reopenAdmissionIdentity(admission){
   held.heldRunId===Number(f.RELEASE_RUN_ID)&&held.original.issueNumber===Number(f.RELEASE_ISSUE_NUMBER)&&
   held.original.authorizationBodySha256===f.RELEASE_BODY_SHA256&&held.heldArtifactId===Number(f.HELD_ARTIFACT_ID)&&
   held.heldArchiveDigest==='sha256:'+f.HELD_ARCHIVE_SHA256&&held.heldVersion===f.HELD_VERSION&&held.heldDeployment===f.HELD_DEPLOYMENT&&
+  (!f.CONTROL_SHA||held.recoveryRunId===Number(f.RECOVERY_RUN_ID)&&held.recoveryIssueNumber===Number(f.RECOVERY_ISSUE_NUMBER))&&
   held.openConfigSha256===f.OPEN_CONFIG_SHA256&&held.receipt?.status==='SERVING_HELD_AWAITING_SEPARATE_REOPEN_APPROVAL'&&
   held.receipt.heldVersion===held.heldVersion&&held.receipt.heldDeployment===held.heldDeployment&&
   n(context.runId)&&context.runId!==held.heldRunId&&n(context.issueNumber)&&context.issueNumber!==held.original.issueNumber&&hex.test(context.bodySha256??'')&&
