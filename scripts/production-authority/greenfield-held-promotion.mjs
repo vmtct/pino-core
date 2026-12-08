@@ -21,7 +21,10 @@ export function buildHeldPromotionAttempt({admission,upload,nonce}={}){
   review.status==='REVIEW_IMMUTABLE_RELEASE_PLAN_ONLY'&&review.manifest.mode==='GREENFIELD_CLEAN_CUTOVER','PROMOTION_ADMISSION_DRIFT');
  const {manifest,manifestSha256}=review,runId=Number(context.runId),predecessor=manifest.sourceManifest.predecessor;
  const versionId=upload?.knownVersion,rb=upload?.readback,marker=buildCandidateVersionMarker({manifest,manifestSha256,runId});
- check(upload?.kind==='PINO_GREENFIELD_NON_SERVING_UPLOAD_V1'&&upload.status==='NON_SERVING_UPLOAD_VERIFIED'&&
+ const initial=upload?.kind==='PINO_GREENFIELD_NON_SERVING_UPLOAD_V1'&&upload.status==='NON_SERVING_UPLOAD_VERIFIED';
+ const recovered=upload?.kind==='PINO_GREENFIELD_RECONCILED_UPLOAD_V1'&&upload.status==='NON_SERVING_RECOVERED_UPLOAD_VERIFIED'&&
+  upload.receipt?.kind==='PINO_GREENFIELD_READ_ONLY_RECOVERY_RECEIPT_V1'&&hex.test(upload.receipt.originalArchiveSha256??'');
+ check((initial||recovered)&&
   upload.uploadAttempted===true&&upload.outcomeUncertain===false&&upload.releaseAuthorized===false&&upload.reopenAuthorized===false&&
   validUuid(versionId)&&versionId!==predecessor.version&&upload.receipt?.versionId===versionId&&hex.test(upload.receipt?.receiptSha256??'')&&
   upload.attempt?.manifestSha256===manifestSha256&&upload.attempt.runId===runId&&upload.attempt.coreSha===context.fields.CORE_SHA&&

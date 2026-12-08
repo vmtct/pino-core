@@ -12,6 +12,7 @@ import {makeExecutionReadTransport,observeBootstrapPerimeter} from './greenfield
 import {makeProtectedWranglerUploadDriver,requireProtectedUploadContext} from './greenfield-cutover-wrangler-driver.mjs';
 import {executeNonServingCandidateUpload} from './greenfield-cutover-upload-execution.mjs';
 import {executeHeldCandidatePromotion} from './greenfield-held-promotion.mjs';
+import {reviewHeldCutoverRecovery} from './greenfield-held-cutover-recovery.mjs';
 import {makeProtectedHeldPromotionDriver} from './greenfield-held-promotion-driver.mjs';
 import {observeCutoverCandidateData,observeCutoverRoutes,collectCutoverLiveProof} from './greenfield-cutover-live-proof.mjs';
 import {collectGreenfieldDependencyReview} from './greenfield-dependency-review.mjs';
@@ -53,7 +54,7 @@ export async function verifyCutoverSecretNames({request,versionId,configBytes}){
  check(new Set(names).size===names.length&&required.every(n=>names.includes(n)),'REQUIRED_RUNTIME_SECRET_MISSING');
  return {requiredNames:[...required].sort(),presentNames:names};
 }
-export async function executeProtectedCutoverHost({source,request,uploadDriver,promotionDriver,record,nonce=randomUUID(),now=Date.now}={}){
+export async function executeProtectedCutoverHost({source,request,uploadDriver,promotionDriver,record,recovery,nonce=randomUUID(),now=Date.now}={}){
  let phase='preflight',preflight=null,upload=null,promotion=null;
  const result=(status,extra={})=>({kind:'PINO_GREENFIELD_PROTECTED_CUTOVER_V1',status,phase,preflight,upload,promotion,...extra,...flags});
  try{
@@ -86,9 +87,23 @@ export async function executeProtectedCutoverHost({source,request,uploadDriver,p
   preflight={status:'CUTOVER_LIVE_PRE_UPLOAD_VERIFIED',coreSha,manifestSha256,staging:stageBefore,candidateDataSha256:h(data),routesSha256:h(routes),dependencySha256,runtimeSecretNames:secrets.requiredNames};
   await record('preflight',preflight);
   phase='upload';
-  upload=await executeNonServingCandidateUpload({admission,configBytes,bundleBytes,sourceMapBytes,request,recheckAdmission:recheck,driver:uploadDriver,now});
+  if(recovery){
+   const {original,versionId}=recovery;
+   check(!uploadDriver&&equal(original.admission,admission)&&equal(original.preflight,preflight)&&
+    hex.test(original.cutoverArchiveSha256??'')&&uuid.test(versionId??''),'RECOVERY_ORIGINAL_PREFLIGHT_DRIFT');
+   const attempt=original.uploadArm.attempt,runId=Number(admission.request.runId);
+   const observation=await reviewHeldCutoverRecovery({manifest,manifestSha256,runId,uploadAttempt:attempt,request});
+   check(observation.status==='EXACT_NON_SERVING_CANDIDATE_OBSERVED'&&observation.versionId===versionId&&
+    observation.uploadAttemptSha256===original.uploadArm.receipt.attemptSha256,'RECOVERY_CANDIDATE_HOLD');
+   const evidence={kind:'PINO_GREENFIELD_READ_ONLY_RECOVERY_RECEIPT_V1',versionId,originalArchiveSha256:original.cutoverArchiveSha256,
+    originalArm:original.uploadArm.receipt,observation};
+   upload={kind:'PINO_GREENFIELD_RECONCILED_UPLOAD_V1',status:'NON_SERVING_RECOVERED_UPLOAD_VERIFIED',uploadAttempted:true,
+    outcomeUncertain:false,knownVersion:versionId,attempt,receipt:{...evidence,receiptSha256:h(evidence)},readback:observation.readback,...flags};
+  }else{
+   upload=await executeNonServingCandidateUpload({admission,configBytes,bundleBytes,sourceMapBytes,request,recheckAdmission:recheck,driver:uploadDriver,now});
+  }
   await record('upload',upload);
-  if(upload.status!=='NON_SERVING_UPLOAD_VERIFIED')return result('HOLD',{reason:upload.reason??'CUTOVER_UPLOAD_HOLD'});
+  if(!['NON_SERVING_UPLOAD_VERIFIED','NON_SERVING_RECOVERED_UPLOAD_VERIFIED'].includes(upload.status))return result('HOLD',{reason:upload.reason??'CUTOVER_UPLOAD_HOLD'});
   check(equal(secrets,await verifyCutoverSecretNames({request,versionId:upload.knownVersion,configBytes})),'HOST_CANDIDATE_SECRET_NAME_DRIFT');
   phase='promotion';
   const proof=async(attempt,readback)=>{
