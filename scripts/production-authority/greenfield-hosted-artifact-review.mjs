@@ -21,7 +21,7 @@ const keys=['greenfield-source-evidence.json','greenfield-build/binding-config.j
 const noAuthority=r=>['releaseAuthorized','deployable','providerEvidenceVerified','rollbackAuthorized'].every(k=>r?.[k]===false);
 const seal=r=>{const {evidenceHash,...payload}=r;return typeof evidenceHash==='string'&&digest.test(evidenceHash)&&hash(JSON.stringify(payload))===evidenceHash;};
 const report=(sourceSha,status,reason,evidence)=>({kind:'PINO_GREENFIELD_HOSTED_ARTIFACT_REVIEW_V1',sourceSha,status,reason,...(evidence?{evidence}:{}),apiProvenanceAttested:false,archiveExtractionVerified:false,hostedAdmissionVerified:false,providerEvidenceVerified:false,releaseAuthorized:false,deployable:false,rollbackAuthorized:false,reopenAuthorized:false,deleteAuthorized:false});
-export function reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,git,archive,members,now=Date.now()}={}){
+export function reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,git,archive,members,now=Date.now(),currentMainSha=sourceSha}={}){
  try{
   check(typeof sourceSha==='string'&&sha.test(sourceSha)&&positive(runId)&&positive(artifactId)&&typeof api==='function'&&typeof git==='function'&&Number.isFinite(now),'INPUT_INVALID');
   check(Buffer.isBuffer(archive)&&archive.length>0&&archive.length<=32*1024*1024,'ARCHIVE_SIZE_INVALID');
@@ -46,7 +46,7 @@ export function reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,g
   check(['id','name','size_in_bytes','digest','expired','created_at','expires_at'].every(k=>list.artifacts[0][k]===a[k])&&equal(list.artifacts[0].workflow_run,a.workflow_run),'ARTIFACT_METADATA_DRIFT');
   const s=JSON.parse(members.get(keys[0]).toString('utf8')),b=JSON.parse(members.get(keys[2]).toString('utf8'));
   const producer={kind:'HOSTED_WORKFLOW_OBSERVATION',runId:String(runId),attempt:String(r.run_attempt),workflowRef:repo+'/'+workflow+'@refs/heads/main'};
-  const current=collectGreenfieldSourceEvidence({sourceSha,api,git,producer});
+  const current=collectGreenfieldSourceEvidence({sourceSha,api,git,producer,currentMainSha});
   check(seal(s)&&noAuthority(s)&&equal(current,s),'SOURCE_EVIDENCE_DRIFT');
   const names=git(['ls-tree','-r','--name-only',sourceSha,'migrations']).toString('utf8').trim().split(/\r?\n/).filter(x=>x.endsWith('.sql')).sort();
   const lock=git(['show',sourceSha+':package-lock.json']);
@@ -56,7 +56,7 @@ export function reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,g
   check(seal(b)&&noAuthority(b)&&b.kind==='PINO_GREENFIELD_BUNDLE_PREFLIGHT_V1'&&b.status==='DRY_RUN_ONLY'&&Object.entries(expected).every(([k,v])=>equal(b[k],v))&&b.nodeVersion==='v24.19.0'&&b.wranglerVersion===prepared.expectedWrangler&&members.get(keys[1]).equals(config),'BUNDLE_EVIDENCE_DRIFT');
   const outputs=keys.slice(3).map(k=>{const bytes=members.get(k);return {name:k.split('/').at(-1),bytes:bytes.length,sha256:hash(bytes)};});
   check(equal(b.outputs,outputs),'BUNDLE_OUTPUT_DRIFT');
-  check(api('git/ref/heads/main')?.object?.sha===sourceSha,'LATE_MAIN_DRIFT');
+  check(api('git/ref/heads/main')?.object?.sha===currentMainSha,'LATE_MAIN_DRIFT');
   return report(sourceSha,'REVIEW_HOSTED_ARTIFACT_ONLY','SUPPLIED_HOSTED_OBSERVATIONS_AND_BYTES_MATCH',{runId,attempt:r.run_attempt,artifactId,archiveDigest:a.digest,sourceEvidenceHash:s.evidenceHash,bundleEvidenceHash:b.evidenceHash,schemaDigest:s.schemaDigest,migrationCount:s.migrationCount,configDigest:b.bindingConfigDigest,bundleDigest:outputs[1].sha256});
  }catch(e){return report(sourceSha,'HOLD',/^[A-Z][A-Z0-9_]*$/.test(e?.message??'')?e.message:'SOURCE_OR_ARTIFACT_REVIEW_FAILED');}
 }
@@ -64,7 +64,7 @@ export function reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,g
 // Read the archive through a fixed OS-provided ZIP reader, without extracting
 // paths to the filesystem. This removes the caller-supplied member trust gap.
 // GitHub API transport and release admission remain separate authority checks.
-function reviewGreenfieldHostedZipInternal({sourceSha,runId,artifactId,api,git,archive,now=Date.now()}={},includeUploadBytes=false){
+function reviewGreenfieldHostedZipInternal({sourceSha,runId,artifactId,api,git,archive,now=Date.now(),currentMainSha=sourceSha}={},includeUploadBytes=false){
  let dir;
  try{
   check(Buffer.isBuffer(archive)&&archive.length>=22&&archive.length<=32*1024*1024&&archive.readUInt32LE(0)===0x04034b50,'ARCHIVE_FORMAT_INVALID');
@@ -90,7 +90,7 @@ function reviewGreenfieldHostedZipInternal({sourceSha,runId,artifactId,api,git,a
    total+=bytes.length;check(bytes.length>0&&total<=64*1024*1024,'ZIP_MEMBER_SIZE_INVALID');members.set(k,bytes);
   }
   check(readFileSync(file).equals(archive),'ARCHIVE_READBACK_DRIFT');
-  const result=reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,git,archive,members,now});
+  const result=reviewGreenfieldHostedArtifact({sourceSha,runId,artifactId,api,git,archive,members,now,currentMainSha});
   if(result.status!=='REVIEW_HOSTED_ARTIFACT_ONLY')return result;
   const review={...result,archiveExtractionVerified:true};
   return includeUploadBytes?{review,configBytes:members.get(keys[1]),bundleBytes:members.get(keys[4]),sourceMapBytes:members.get(keys[5])}:review;
@@ -102,13 +102,13 @@ export function reviewGreenfieldHostedZip(input){return reviewGreenfieldHostedZi
 
 // Expose only the three independently verified upload members, never arbitrary
 // paths or unreviewed extraction. Bind again to the exact consumer review.
-export function readGreenfieldHostedUploadBytes({context,artifacts,api,git,archive,now=Date.now()}={}){
+export function readGreenfieldHostedUploadBytes({context,artifacts,api,git,archive,now=Date.now(),currentMainSha=context?.fields?.CORE_SHA}={}){
  const f=context?.fields,s=artifacts?.sourceEvidence;
  check(context?.status==='REQUEST_CONTEXT_REVIEW_ONLY'&&context.releaseAuthorized===false&&
    artifacts?.status==='REVIEW_CONSUMER_ARTIFACT_ONLY'&&artifacts.releaseAuthorized===false&&artifacts.deployable===false&&
    artifacts.sourceSha===f?.CORE_SHA&&s&&String(s.runId)===f.SOURCE_RUN_ID&&String(s.artifactId)===f.SOURCE_ARTIFACT_ID&&
    Buffer.isBuffer(archive)&&'sha256:'+hash(archive)===s.archiveDigest,'UPLOAD_ARCHIVE_PIN_INVALID');
- const result=reviewGreenfieldHostedZipInternal({sourceSha:f.CORE_SHA,runId:s.runId,artifactId:s.artifactId,api,git,archive,now},true);
+ const result=reviewGreenfieldHostedZipInternal({sourceSha:f.CORE_SHA,runId:s.runId,artifactId:s.artifactId,api,git,archive,now,currentMainSha},true);
  check(result.review?.status==='REVIEW_HOSTED_ARTIFACT_ONLY'&&result.review.archiveExtractionVerified===true&&equal(result.review.evidence,s),'UPLOAD_ARCHIVE_REVIEW_DRIFT');
  return {configBytes:result.configBytes,bundleBytes:result.bundleBytes,sourceMapBytes:result.sourceMapBytes};
 }

@@ -23,9 +23,9 @@ function canonicalRun(api,sha,file,events,jobs){
  check(jobs.every(name=>j.jobs.filter(x=>x.name===name&&x.run_id===r.id&&x.run_attempt===r.run_attempt&&x.head_sha===sha&&x.status==='completed'&&x.conclusion==='success').length===1),'JOB_NOT_SUCCESS:'+file);
  return {workflowId:w.id,path,runId:r.id,attempt:r.run_attempt,event:r.event,jobs};
 }
-export function collectGreenfieldSourceEvidence({sourceSha,api,git,producer={kind:'LOCAL_READBACK'}}){
+export function collectGreenfieldSourceEvidence({sourceSha,api,git,producer={kind:'LOCAL_READBACK'},currentMainSha=sourceSha}){
  check(typeof sourceSha==='string'&&SHA.test(sourceSha),'INVALID_SOURCE_SHA');
- check(api('git/ref/heads/main')?.object?.sha===sourceSha,'CURRENT_MAIN_DRIFT');
+ check(api('git/ref/heads/main')?.object?.sha===currentMainSha,'CURRENT_MAIN_DRIFT');
  const prs=api('commits/'+sourceSha+'/pulls?per_page=100');
  check(Array.isArray(prs)&&prs.length<100,'PR_PROVENANCE_INCOMPLETE');
  const matched=prs.filter(p=>p.merge_commit_sha===sourceSha&&p.base?.ref==='main'&&p.base?.repo?.full_name===REPO&&typeof p.merged_at==='string'&&positive(p.number));
@@ -35,7 +35,7 @@ export function collectGreenfieldSourceEvidence({sourceSha,api,git,producer={kin
  check(files.length>0&&files.every(n=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(n))&&new Set(files).size===files.length,'MIGRATION_TREE_DRIFT');
  const ordered=files.sort().map(path=>({name:path.slice('migrations/'.length),sha256:hash(git(['show',sourceSha+':'+path]))}));
  const baselineConfigDigest=hash(git(['show',sourceSha+':wrangler.jsonc']));
- check(api('git/ref/heads/main')?.object?.sha===sourceSha,'LATE_MAIN_DRIFT');
+ check(api('git/ref/heads/main')?.object?.sha===currentMainSha,'LATE_MAIN_DRIFT');
  const evidence={kind:'PINO_GREENFIELD_SOURCE_PREFLIGHT_V1',repository:REPO,sourceSha,mergedPr:matched[0].number,ci,cd,baselineConfigDigest,schemaDigest:hash(JSON.stringify(ordered)),migrationCount:ordered.length,migrationHead:ordered.at(-1).name,producer,status:'SOURCE_EVIDENCE_ONLY',providerEvidenceVerified:false,releaseAuthorized:false,deployable:false,rollbackAuthorized:false};
  return {...evidence,evidenceHash:hash(JSON.stringify(evidence))};
 }
