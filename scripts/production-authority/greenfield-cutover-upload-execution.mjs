@@ -18,9 +18,15 @@ export function parseCandidateUploadReceipt(bytes,{predecessorVersion,startedAt,
  let rows;
  try{rows=bytes.toString('utf8').trimEnd().split(/\r?\n/).map(line=>JSON.parse(line));}
  catch{throw Error('CUTOVER_UPLOAD_OUTPUT_INVALID');}
- const uploads=rows.filter(row=>row?.type==='version-upload');
- check(uploads.length===1&&rows.length===1,'UPLOAD_OUTPUT_AMBIGUOUS');
- const row=uploads[0],timestamp=Date.parse(row.timestamp);
+ const row=rows.at(-1),session=rows.length===2?rows[0]:null;
+ check(row?.type==='version-upload'&&(rows.length===1||(rows.length===2&&session?.type==='wrangler-session')),'UPLOAD_OUTPUT_AMBIGUOUS');
+ const timestamp=Date.parse(row.timestamp);
+ if(session){
+  const sessionTime=Date.parse(session.timestamp);
+  check(session.version===1&&typeof session.wrangler_version==='string'&&/^\d+\.\d+\.\d+$/.test(session.wrangler_version)&&
+   Array.isArray(session.command_line_args)&&session.command_line_args[0]==='versions'&&session.command_line_args[1]==='upload'&&
+   Number.isFinite(sessionTime)&&startedAt<=sessionTime&&sessionTime<=timestamp,'UPLOAD_SESSION_DRIFT');
+ }
  check(row.version===1&&row.worker_name==='pino-core'&&row.wrangler_environment==='production'&&
    row.worker_name_overridden===false&&uuid.test(row.version_id??'')&&row.version_id!==predecessorVersion&&
    row.preview_url==null&&row.preview_alias_url==null&&Number.isFinite(timestamp)&&

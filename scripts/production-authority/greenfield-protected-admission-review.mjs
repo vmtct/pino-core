@@ -15,6 +15,9 @@ import {reviewGreenfieldBootstrapPlan} from './greenfield-bootstrap-plan.mjs';
 import {collectCleanCutoverTargetReview} from './greenfield-clean-cutover-target-review.mjs';
 import {collectCandidateRehearsalReview} from './greenfield-candidate-release-evidence.mjs';
 import {REOPEN_TITLE,reviewReopenContext,reviewOriginalHeldCutover,prepareReopenConfig} from './greenfield-reopen-admission.mjs';
+import {RECOVERY_TITLE,collectHeldRecoverySource,reviewHeldRecoveryContext} from './greenfield-held-recovery-admission.mjs';
+import {readOriginalCutoverArms} from './greenfield-reopen-admission.mjs';
+import {readRecoveredHeldCutover} from './greenfield-held-recovery-evidence.mjs';
 const repo='vmtct/pino-core',repoId=1332939115;
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const check=(ok,reason)=>{if(!ok)throw Error(reason);};
@@ -163,6 +166,7 @@ export function readHostedCutoverSource(env){
 export function collectReopenAdmission({event,env,api,git,fetchArchive,now=Date.now()}={}){
  const context=reviewReopenContext({event,env,api,git});
  check(context.status==='REVIEW_SEPARATE_REOPEN_REQUEST_ONLY','REOPEN_REQUEST_CONTEXT_HOLD');
+ if(context.fields.CONTROL_SHA)return collectRecoveredReopenSource({context,event,env,api,git,fetchArchive,now});
  const f=context.fields,issue=api('issues/'+f.RELEASE_ISSUE_NUMBER),parsed=parseGreenfieldReleaseRequest(issue.title,issue.body);
  check(positive(issue.id)&&issue.number===Number(f.RELEASE_ISSUE_NUMBER)&&parsed.fields.CONFIRM===CLEAN_CUTOVER_CONFIRM&&parsed.fields.CORE_SHA===f.CORE_SHA&&
   parsed.fields.RELEASE_MANIFEST_SHA256===f.RELEASE_MANIFEST_SHA256&&hash(issue.body)===f.RELEASE_BODY_SHA256,'REOPEN_ORIGINAL_REQUEST_DRIFT');
@@ -183,6 +187,27 @@ export function collectReopenAdmission({event,env,api,git,fetchArchive,now=Date.
  const payload={kind:'PINO_GREENFIELD_PROTECTED_REOPEN_ADMISSION_V1',status:'REVIEW_PROTECTED_REOPEN_CONTEXT_AND_HELD_RECEIPT_ONLY',context,held,artifacts,...noAuthority};
  return {admission:{...payload,evidenceHash:hash(JSON.stringify(payload))},heldConfigBytes:bytes.configBytes,configBytes:prepared.configBytes,bundleBytes:bytes.bundleBytes,sourceMapBytes:bytes.sourceMapBytes,migrationTree,stagingRunId:exactSource.cd.runId};
 }
+function collectRecoveredReopenSource({context,event,env,api,git,fetchArchive,now}){
+ const f=context.fields,{receipt,artifactId,digest,original,arms}=readRecoveredHeldCutover({context,api,fetchArchive,now});
+ const {artifacts,request,manifest:review}=original.admission;
+ const control=collectGreenfieldSourceEvidence({sourceSha:f.CONTROL_SHA,api,git});
+ check(receipt.preflight.staging.runId===control.cd.runId,'REOPEN_CONTROL_STAGING_DRIFT');
+ const bytes=readGreenfieldHostedUploadBytes({context:request,artifacts,api,git,archive:fetchArchive(artifacts.sourceEvidence.artifactId),now,currentMainSha:f.CONTROL_SHA});
+ check(hash(bytes.sourceMapBytes)===original.uploadArm.attempt.sourceMapSha256,'REOPEN_ORIGINAL_SOURCE_MAP_DRIFT');
+ const runId=Number(f.RELEASE_RUN_ID),prepared=prepareReopenConfig({...review,runId,review:artifacts,...bytes});
+ check(prepared.configSha256===f.OPEN_CONFIG_SHA256,'REOPEN_OPEN_CONFIG_DRIFT');
+ const held={kind:'PINO_GREENFIELD_ORIGINAL_HELD_REVIEW_V1',status:'REVIEW_EXACT_HELD_CUTOVER_ONLY',coreSha:f.CORE_SHA,original:request,
+  manifest:review.manifest,manifestSha256:review.manifestSha256,heldVersion:f.HELD_VERSION,heldDeployment:f.HELD_DEPLOYMENT,
+  heldArtifactId:artifactId,heldArchiveDigest:digest,heldRunId:runId,recoveryRunId:Number(f.RECOVERY_RUN_ID),recoveryIssueNumber:Number(f.RECOVERY_ISSUE_NUMBER),
+  openConfigSha256:prepared.configSha256,heldConfigSha256:prepared.heldConfigSha256,receipt,arms,productionHold:true,...noAuthority};
+ check(equal(context,reviewReopenContext({event,env,api,git})),'REOPEN_LATE_CONTEXT_DRIFT');
+ const migrationTree=git(['ls-tree','-r','--name-only',f.CORE_SHA,'--','migrations']).toString('utf8').split(/\r?\n/)
+  .filter(path=>/^migrations\/\d{4}_[A-Za-z0-9_]+\.sql$/.test(path)).join('\n');
+ const payload={kind:'PINO_GREENFIELD_PROTECTED_REOPEN_ADMISSION_V1',status:'REVIEW_PROTECTED_REOPEN_CONTEXT_AND_HELD_RECEIPT_ONLY',context,held,artifacts,...noAuthority};
+ return {admission:{...payload,evidenceHash:hash(JSON.stringify(payload))},heldConfigBytes:bytes.configBytes,configBytes:prepared.configBytes,
+  bundleBytes:bytes.bundleBytes,sourceMapBytes:bytes.sourceMapBytes,migrationTree,stagingSourceSha:f.CONTROL_SHA,stagingRunId:control.cd.runId};
+}
+
 export function readHostedReopenSource(env){
  check(['admission','protected-reopen'].includes(env?.GITHUB_JOB)&&env.GITHUB_ACTOR_ID==='56582243'&&env.GITHUB_REPOSITORY_ID===String(repoId)&&env.GITHUB_SHA===env.GITHUB_WORKFLOW_SHA&&
   typeof env.GITHUB_WORKSPACE==='string'&&resolve(env.GITHUB_WORKSPACE)===resolve(process.cwd()),'PROTECTED_REOPEN_JOB_REQUIRED');
@@ -195,10 +220,31 @@ export function readHostedReopenSource(env){
  recheckAdmission();return {...source,dependencyApi:inputs.dependencyApi,recheckAdmission};
 }
 
+export function readHostedRecoverySource(env){
+ check(['admission','protected-recovery'].includes(env?.GITHUB_JOB)&&env.GITHUB_ACTOR_ID==='56582243'&&env.GITHUB_REPOSITORY_ID===String(repoId)&&
+  typeof env.GITHUB_WORKSPACE==='string'&&resolve(env.GITHUB_WORKSPACE)===resolve(process.cwd()),'PROTECTED_RECOVERY_JOB_REQUIRED');
+ const inputs=readHostedReviewInput(env,{isolatedRead:true});
+ const source=collectHeldRecoverySource(inputs),initial=structuredClone(source.admission),context=structuredClone(source.context);
+ const {original}=source.recovery,originalIssue=initial.request.issueNumber,originalRun=Number(initial.request.runId);
+ const recheckContext=()=>reviewHeldRecoveryContext(inputs);
+ const recheckAdmission=()=>{
+  check(equal(recheckContext(),context)&&equal(initial,source.admission),'RECOVERY_PROTECTED_EVIDENCE_DRIFT');
+  const issue=inputs.api('issues/'+originalIssue),run=inputs.api('actions/runs/'+originalRun);
+  const arms=readOriginalCutoverArms({api:inputs.api,issue,run,...initial.manifest});
+  check(!arms.promotion&&equal(arms.upload,original.uploadArm)&&run.conclusion==='failure','RECOVERY_ORIGINAL_ARM_DRIFT');
+  return source.admission;
+ };
+ recheckAdmission();
+ return {...source,dependencyApi:inputs.dependencyApi,recheckContext,recheckAdmission};
+}
+
 function main(){
  const env=process.env;
  const inputs=readHostedReviewInput(env,{isolatedRead:true});
- const r=inputs.event.issue?.title===REOPEN_TITLE?readHostedReopenSource(env).admission:collectProtectedAdmissionReview(inputs);
+ const title=inputs.event.issue?.title;
+ const r=title===RECOVERY_TITLE?{kind:'PINO_GREENFIELD_HOSTED_RECOVERY_ADMISSION_V1',status:'RECOVERY_CONTEXT_VERIFIED_ONLY',
+  context:readHostedRecoverySource(env).context,releaseAuthorized:false,reopenAuthorized:false}:
+  title===REOPEN_TITLE?readHostedReopenSource(env).admission:collectProtectedAdmissionReview(inputs);
  process.stdout.write(JSON.stringify(r)+'\n');
  if(r.status==='HOLD')process.exitCode=1;
 }

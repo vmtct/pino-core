@@ -4,11 +4,12 @@ import {readFileSync} from 'node:fs';
 import { makeExecutionReadTransport } from './greenfield-protected-bootstrap.mjs';
 import {GREENFIELD_RELEASE_WORKFLOW as path,GREENFIELD_RELEASE_TITLE as title,GREENFIELD_BOOTSTRAP_TITLE as bootstrapTitle} from './greenfield-release-request.mjs';
 import {REOPEN_TITLE as reopenTitle} from './greenfield-reopen-admission.mjs';
+import {RECOVERY_TITLE as recoveryTitle} from './greenfield-held-recovery-admission.mjs';
 const workflow=readFileSync(path,'utf8');
 test('greenfield protected workflow has only the exact opened issue/main/actor first-attempt route',()=>{
  assert.match(workflow,/^on:\s*\n\s*issues:\s*\n\s*types: \[opened\]$/m);
  assert.doesNotMatch(workflow,/^\s+(workflow_dispatch|workflow_run|push|pull_request|schedule):/m);
- for(const gate of ["github.repository == 'vmtct/pino-core'","github.repository_id == '1332939115'","github.actor == 'vmtct'","github.event.sender.login == 'vmtct'","github.event.issue.user.login == 'vmtct'","(github.event.issue.title == '"+title+"' || github.event.issue.title == '"+bootstrapTitle+"' || github.event.issue.title == '"+reopenTitle+"') &&","github.ref == 'refs/heads/main'","github.run_attempt == 1"])assert.ok(workflow.includes(gate),gate);
+ for(const gate of ["github.repository == 'vmtct/pino-core'","github.repository_id == '1332939115'","github.actor == 'vmtct'","github.event.sender.login == 'vmtct'","github.event.issue.user.login == 'vmtct'","(github.event.issue.title == '"+title+"' || github.event.issue.title == '"+bootstrapTitle+"' || github.event.issue.title == '"+reopenTitle+"' || github.event.issue.title == '"+recoveryTitle+"') &&","github.ref == 'refs/heads/main'","github.run_attempt == 1"])assert.ok(workflow.includes(gate),gate);
  assert.match(workflow,/ref: \$\{\{ github\.sha \}\}/);
  assert.match(workflow,/persist-credentials: false/);
  assert.match(workflow,/cancel-in-progress: false/);
@@ -33,7 +34,13 @@ test('greenfield admission job has read permissions and no provider credential p
 });
 test('only exact protected bootstrap, held-cutover and distinct reopen jobs can acquire Cloudflare credentials',()=>{
  const bootstrap=workflow.slice(workflow.indexOf('\n  candidate-bootstrap:'),workflow.indexOf('\n  protected-cutover:'));
- const cutover=workflow.slice(workflow.indexOf('\n  protected-cutover:'),workflow.indexOf('\n  protected-reopen:'));
+ const cutover=workflow.slice(workflow.indexOf('\n  protected-cutover:'),workflow.indexOf('\n  protected-recovery:'));
+ const recovery=workflow.slice(workflow.indexOf('\n  protected-recovery:'),workflow.indexOf('\n  protected-reopen:'));
+ assert.ok(recovery.includes("if: github.event.issue.title == '"+recoveryTitle+"' && github.run_attempt == 1"));
+ assert.match(recovery,/needs: admission/);
+ assert.match(recovery,/environment: production-train-pap1017/);
+ assert.match(recovery,/name: Promote exact recovered held candidate/);
+ assert.doesNotMatch(recovery,/versions upload|wrangler|rollback/);
  const reopen=workflow.slice(workflow.indexOf('\n  protected-reopen:'));
  assert.match(bootstrap,/needs: admission\n\s+if: github\.event\.issue\.title == '\[GPT\] Core greenfield isolated bootstrap' && github\.run_attempt == 1\n\s+environment: production-train-pap1017/);
  assert.ok(bootstrap.includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PROD_TRAIN_TOKEN }}'));
@@ -52,7 +59,7 @@ test('only exact protected bootstrap, held-cutover and distinct reopen jobs can 
  assert.match(reopen,/node scripts\/production-authority\/greenfield-protected-reopen-host\.mjs/);
  assert.ok(reopen.includes('name: greenfield-protected-reopen-${{ github.run_id }}-${{ github.run_attempt }}'));
  assert.doesNotMatch(reopen,/write-all|contents: write|actions: write|\bwrangler deploy\b|\brollback\b|\bd1 .*restore\b/);
- assert.equal((workflow.match(/secrets\.CF_PROD_TRAIN_TOKEN/g)||[]).length,3);
+ assert.equal((workflow.match(/secrets\.CF_PROD_TRAIN_TOKEN/g)||[]).length,4);
 });
 test('greenfield review receipts are separate from existing production recovery writer',()=>{
  assert.match(workflow,/name: greenfield-protected-admission-review-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);

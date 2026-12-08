@@ -66,6 +66,13 @@ test('provider readback failure after upload is HOLD with known version, no blin
 test('strict Wrangler output requires exact production worker, one record, bounded timestamp and no preview',()=>{
  const parse=b=>parseCandidateUploadReceipt(b,{predecessorVersion:old,startedAt,completedAt:startedAt});
  assert.equal(parse(output()).versionId,candidate);
+ const session=Buffer.from(JSON.stringify({type:'wrangler-session',version:1,wrangler_version:'4.124.0',
+  command_line_args:['versions','upload','bundle/index.js'],timestamp:new Date(startedAt).toISOString()})+'\n');
+ const realShape=Buffer.concat([session,output()]);
+ assert.equal(parse(realShape).receiptSha256,h(realShape));
+ for(const bytes of [Buffer.concat([output(),session]),Buffer.concat([session,session,output()]),
+  Buffer.concat([session,output(),output()]),Buffer.concat([Buffer.from('{"type":"wrangler-session"}\n'),output()])])
+  assert.throws(()=>parse(bytes),/^Error: CUTOVER_/);
  for(const bytes of [output({version_id:old}),output({worker_name:'pino-core-staging'}),output({preview_url:'https://fixture.invalid'}),output({worker_name_overridden:true}),output({timestamp:'2026-12-06T00:00:00Z'}),Buffer.concat([output(),output()]),Buffer.from('not-json')])assert.throws(()=>parse(bytes),/^Error: CUTOVER_/);
 });
 

@@ -14,3 +14,25 @@ test('untrusted host env refuses before I/O; local call cannot execute protected
 test('stage and private data drift stop before any upload or promotion',async()=>{for(const key of ['privateDrift','stageDrift']){const f=fixture();f.state[key]=true;const r=await executeProtectedCutoverHost(f);assert.equal(r.status,'HOLD');assert.equal(f.state.upload,0);assert.equal(f.state.promotion,0);}});
 test('missing candidate runtime secret name prevents promotion after non-serving upload',async()=>{const f=fixture();f.state.secretMissing=true;const r=await executeProtectedCutoverHost(f);assert.equal(r.reason,'CUTOVER_REQUIRED_RUNTIME_SECRET_MISSING');assert.equal(f.state.upload,1);assert.equal(f.state.promotion,0);});
 test('lost upload or missing checkpoint cannot advance promotion',async()=>{for(const mutate of [f=>{f.uploadDriver.submit=async()=>{throw Error('lost');};},f=>{f.record=async name=>{if(name==='upload')throw Error('checkpoint lost');};}]){const f=fixture();mutate(f);const r=await executeProtectedCutoverHost(f);assert.equal(r.status,'HOLD');assert.equal(f.state.promotion,0);}});
+
+test('verified recovery reuses the existing held version and will not invoke upload',async()=>{
+ const initial=fixture();
+ const originalReceipt=await executeProtectedCutoverHost(initial);
+ const originalAttempt=originalReceipt.upload.attempt;
+ const f=fixture();
+ const original={admission:f.source.admission,preflight:originalReceipt.preflight,cutoverArchiveSha256:'a'.repeat(64),
+  uploadArm:{attempt:originalAttempt,receipt:{attemptSha256:createHash('sha256').update(JSON.stringify(originalAttempt)).digest('hex')}}};
+ f.state.upload=1;
+ delete f.uploadDriver;
+ const request=f.request;
+ f.request=async input=>input.path.endsWith('/pino-core/versions')
+  ? {success:true,result:{items:[{id:candidate,annotations:{'workers/tag':originalAttempt.marker.tag,'workers/message':originalAttempt.marker.message}}]}}
+  : request(input);
+ f.recovery={original,versionId:candidate,authority:{issueNumber:17,runId:124,bodySha256:'a'.repeat(64)}};
+ const r=await executeProtectedCutoverHost(f);
+ assert.equal(r.status,'SERVING_HELD_AWAITING_SEPARATE_REOPEN_APPROVAL',r.reason);
+ assert.equal(r.upload.status,'NON_SERVING_RECOVERED_UPLOAD_VERIFIED');
+ assert.equal(r.upload.receipt.originalArchiveSha256,original.cutoverArchiveSha256);
+ assert.deepEqual(f.events,['record-preflight','record-upload','promotion-arm','promotion','record-promotion']);
+ assert.equal(f.state.upload,1);
+});

@@ -45,7 +45,7 @@ function readFixedReviewZip(archive,expectedMembers){
 }
 
 export function readGreenfieldSingleReviewZip(archive,receiptMember=member){
- check([member,'greenfield-hosted-journal-perimeter.json','greenfield-clean-target.json'].includes(receiptMember),'REVIEW_MEMBER_INVALID');
+ check([member,'greenfield-protected-admission-review.json','greenfield-hosted-journal-perimeter.json','greenfield-clean-target.json'].includes(receiptMember),'REVIEW_MEMBER_INVALID');
  return readFixedReviewZip(archive,[receiptMember]).get(receiptMember);
 }
 export function readGreenfieldRehearsalReviewZip(archive){
@@ -55,6 +55,16 @@ export function readGreenfieldRehearsalReviewZip(archive){
 export function readGreenfieldHeldCutoverZip(archive,runId){
  check(positive(runId),'CUTOVER_RECEIPT_RUN_INVALID');
  return readFixedReviewZip(archive,['greenfield-protected-cutover.json',...['preflight','upload-arm','upload','promotion'].map(stage=>'greenfield-cutover-'+runId+'-'+stage+'.json')]);
+}
+
+export function readGreenfieldFailedCutoverZip(archive,runId){
+ check(positive(runId),'CUTOVER_RECEIPT_RUN_INVALID');
+ return readFixedReviewZip(archive,['greenfield-protected-cutover.json',...['preflight','upload-arm','upload'].map(stage=>'greenfield-cutover-'+runId+'-'+stage+'.json')]);
+}
+
+export function readGreenfieldRecoveredCutoverZip(archive,runId){
+ check(positive(runId),'CUTOVER_RECEIPT_RUN_INVALID');
+ return readFixedReviewZip(archive,['greenfield-protected-recovery.json',...['preflight','upload','promotion'].map(stage=>'greenfield-recovery-'+runId+'-'+stage+'.json')]);
 }
 
 /** Validate immutable metadata and exact independently recomputed receipt.

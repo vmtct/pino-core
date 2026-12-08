@@ -108,7 +108,7 @@ export async function executeProtectedReopen({source,request,uploadDriver,promot
    const readback=await observeServingHeldCandidateVersion({request,manifest,manifestSha256:i.manifestSha256,runId:held.heldRunId,versionId:held.heldVersion,deploymentId:held.heldDeployment,deploymentMarker:priorPromotion.marker});
    check(readback.status==='SERVING_HELD_CANDIDATE_VERIFIED','HELD_SERVING_READBACK_HOLD');
    ingress='HOLD_VERIFIED';
-   const stage=await verifyLiveCutoverStage({request,sourceSha:i.coreSha,stagingRunId});
+   const stage=await verifyLiveCutoverStage({request,sourceSha:source.stagingSourceSha??i.coreSha,stagingRunId});
    const secrets=await verifyCutoverSecretNames({request,versionId:held.heldVersion,configBytes:heldConfigBytes});
    const p=await collectCutoverLiveProof({attempt:priorPromotion,manifest,request,api:dependencyApi,migrationNames,readback,now});
    check(equal(stage,prior.staging)&&equal(secrets.requiredNames,prior.runtimeSecretNames)&&p.candidateDataSha256===prior.candidateDataSha256&&p.routesSha256===prior.routesSha256&&p.dependencySha256===prior.dependencySha256,'HELD_LIVE_EVIDENCE_DRIFT');
@@ -145,7 +145,7 @@ export async function executeProtectedReopen({source,request,uploadDriver,promot
   const dep=await collectGreenfieldDependencyReview({manifest,api:dependencyApi,request,accountId:account,now});
   const {observedAt,evidenceHash,...stable}=dep;
   check(dep.status==='REVIEW_DEPENDENCY_OBSERVATIONS_ONLY'&&hash(stable)===prior.dependencySha256&&postflight.routesSha256===prior.routesSha256&&
-   equal(await verifyLiveCutoverStage({request,sourceSha:i.coreSha,stagingRunId}),prior.staging),'OPEN_POSTFLIGHT_DRIFT');
+   equal(await verifyLiveCutoverStage({request,sourceSha:source.stagingSourceSha??i.coreSha,stagingRunId}),prior.staging),'OPEN_POSTFLIGHT_DRIFT');
   check(equal(await observeOpenCandidateVersion({admission,prepared,request,versionId:knownVersion,deploymentId:knownDeployment,deploymentMarker:pAttempt.marker}),serving),'OPEN_POSTFLIGHT_SERVING_DRIFT');
   await recheck();await record('postflight',postflight);
   return out('OPEN_SERVING_AWAITING_AUTHENTICATED_POSTFLIGHT');
