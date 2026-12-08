@@ -22,13 +22,15 @@ const bot=u=>u?.login==='github-actions[bot]'&&u.id===41898282&&u.type==='Bot';
 const flags=Object.freeze({productionHold:true,releaseAuthorized:false,reopenAuthorized:false,rollbackAuthorized:false,deleteAuthorized:false,deployable:false});
 const fields=Object.freeze({CONFIRM:null,CORE_SHA:sha,RELEASE_ISSUE_NUMBER:positive,RELEASE_RUN_ID:positive,RELEASE_BODY_SHA256:hex,RELEASE_MANIFEST_SHA256:hex,HELD_ARTIFACT_ID:positive,HELD_ARCHIVE_SHA256:hex,HELD_VERSION:uuid,HELD_DEPLOYMENT:uuid,OPEN_CONFIG_SHA256:hex});
 const recoveryFields=Object.freeze({...fields,CONTROL_SHA:sha,RECOVERY_ISSUE_NUMBER:positive,RECOVERY_RUN_ID:positive});
+// A later control-only commit must explicitly pin the failed recovery's own source.
+const reconciliationFields=Object.freeze({...recoveryFields,RECOVERY_CONTROL_SHA:sha});
 const success=r=>r?.status==='completed'&&r.conclusion==='success';
 const denied=v=>v?.releaseAuthorized===false&&v.reopenAuthorized===false&&v.rollbackAuthorized===false;
 export function parseReopenRequest(title,body){
  check(title===REOPEN_TITLE&&typeof body==='string'&&body.length<=4096,'REQUEST_TITLE_OR_BODY');
  const normalized=body.replace(/\r\n/g,'\n').replace(/\n$/,'');
  const rows=normalized.split('\n'),result=Object.create(null);
- const shape=rows.length===Object.keys(recoveryFields).length?recoveryFields:fields;
+ const shape=rows.length===Object.keys(reconciliationFields).length?reconciliationFields:rows.length===Object.keys(recoveryFields).length?recoveryFields:fields;
  check(rows.length===Object.keys(shape).length,'REQUEST_FIELD_SET');
  for(const row of rows){
   const m=/^([A-Z_0-9]+): ([\x21-\x7e]+)$/.exec(row);
@@ -38,7 +40,8 @@ export function parseReopenRequest(title,body){
   result[m[1]]=v;
  }
  check(result.HELD_VERSION!==result.HELD_DEPLOYMENT&&(!result.CONTROL_SHA||result.CONTROL_SHA!==result.CORE_SHA&&
-  result.RECOVERY_RUN_ID!==result.RELEASE_RUN_ID&&result.RECOVERY_ISSUE_NUMBER!==result.RELEASE_ISSUE_NUMBER),'REQUEST_ID_ALIAS');
+  result.RECOVERY_RUN_ID!==result.RELEASE_RUN_ID&&result.RECOVERY_ISSUE_NUMBER!==result.RELEASE_ISSUE_NUMBER)&&
+  (!result.RECOVERY_CONTROL_SHA||result.RECOVERY_CONTROL_SHA!==result.CORE_SHA&&result.RECOVERY_CONTROL_SHA!==result.CONTROL_SHA),'REQUEST_ID_ALIAS');
  return {kind:'PINO_GREENFIELD_REOPEN_REQUEST_V1',status:'REQUEST_SHAPE_ONLY',fields:{...result},bodySha256:h(body),...flags};
 }
 // Same independently verified bundle and config; only the immutable ingress
@@ -70,6 +73,8 @@ export function reviewReopenContext({event,env,api,git}={}){
   if(f.CONTROL_SHA){
    check(issueNo!==Number(f.RECOVERY_ISSUE_NUMBER)&&runId!==Number(f.RECOVERY_RUN_ID),'RECOVERY_CONTEXT_ALIAS');
    verifyRecoveryControl({api,git,coreSha:f.CORE_SHA,controlSha:control});
+   if(f.RECOVERY_CONTROL_SHA)check(git(['merge-base',f.RECOVERY_CONTROL_SHA,control]).toString('utf8').trim()===f.RECOVERY_CONTROL_SHA&&
+    git(['merge-base',f.CORE_SHA,f.RECOVERY_CONTROL_SHA]).toString('utf8').trim()===f.CORE_SHA,'RECOVERY_CONTROL_ANCESTRY_DRIFT');
   }
   const workflow=api('actions/workflows/core-greenfield-production-release.yml'),run=api('actions/runs/'+runId);
   check(workflow?.path===GREENFIELD_RELEASE_WORKFLOW&&workflow.state==='active'&&n(workflow.id)&&run?.workflow_id===workflow.id&&
@@ -176,16 +181,21 @@ export function reviewOriginalHeldCutover({context,api,git,fetchArchive,artifact
 export function reopenAdmissionIdentity(admission){
  const {evidenceHash,...payload}=admission??{};
  const {context,held,artifacts}=payload,f=context?.fields;
+ const pending=Boolean(f?.RECOVERY_CONTROL_SHA),receipt=held?.receipt,promotion=receipt?.promotion;
+ const receiptMatch=pending?held?.reconciliationRequired===true&&receipt?.status==='HOLD'&&receipt.phase==='promotion'&&
+  receipt.reason==='CUTOVER_PROMOTION_PROVIDER_RECEIPT_HOLD'&&promotion?.status==='HOLD'&&promotion.armed===true&&
+  promotion.promotionAttempted===true&&promotion.outcomeUncertain===true&&promotion.knownDeployment===null&&promotion.readback===null&&
+  promotion.attempt?.candidateVersion===held.heldVersion&&receipt.upload?.knownVersion===held.heldVersion:
+  receipt?.status==='SERVING_HELD_AWAITING_SEPARATE_REOPEN_APPROVAL'&&receipt.heldVersion===held.heldVersion&&receipt.heldDeployment===held.heldDeployment;
  check(admission?.kind==='PINO_GREENFIELD_PROTECTED_REOPEN_ADMISSION_V1'&&admission.status==='REVIEW_PROTECTED_REOPEN_CONTEXT_AND_HELD_RECEIPT_ONLY'&&
   evidenceHash===h(payload)&&denied(admission)&&context?.status==='REVIEW_SEPARATE_REOPEN_REQUEST_ONLY'&&denied(context)&&
-  held?.status==='REVIEW_EXACT_HELD_CUTOVER_ONLY'&&denied(held)&&held.productionHold===true&&
+  held?.status===(pending?'REVIEW_EXACT_ARMED_HELD_PROMOTION_ONLY':'REVIEW_EXACT_HELD_CUTOVER_ONLY')&&denied(held)&&held.productionHold===true&&
   held.coreSha===f.CORE_SHA&&held.manifestSha256===f.RELEASE_MANIFEST_SHA256&&h(held.manifest)===held.manifestSha256&&
   held.heldRunId===Number(f.RELEASE_RUN_ID)&&held.original.issueNumber===Number(f.RELEASE_ISSUE_NUMBER)&&
   held.original.authorizationBodySha256===f.RELEASE_BODY_SHA256&&held.heldArtifactId===Number(f.HELD_ARTIFACT_ID)&&
   held.heldArchiveDigest==='sha256:'+f.HELD_ARCHIVE_SHA256&&held.heldVersion===f.HELD_VERSION&&held.heldDeployment===f.HELD_DEPLOYMENT&&
   (!f.CONTROL_SHA||held.recoveryRunId===Number(f.RECOVERY_RUN_ID)&&held.recoveryIssueNumber===Number(f.RECOVERY_ISSUE_NUMBER))&&
-  held.openConfigSha256===f.OPEN_CONFIG_SHA256&&held.receipt?.status==='SERVING_HELD_AWAITING_SEPARATE_REOPEN_APPROVAL'&&
-  held.receipt.heldVersion===held.heldVersion&&held.receipt.heldDeployment===held.heldDeployment&&
+  held.openConfigSha256===f.OPEN_CONFIG_SHA256&&receiptMatch&&
   n(context.runId)&&context.runId!==held.heldRunId&&n(context.issueNumber)&&context.issueNumber!==held.original.issueNumber&&hex.test(context.bodySha256??'')&&
   equal(reviewGreenfieldReleaseManifest({context:held.original,artifacts}).manifest,held.manifest),'ADMISSION_DRIFT');
  return {coreSha:f.CORE_SHA,manifestSha256:held.manifestSha256,runId:context.runId,issueNumber:context.issueNumber,authorizationBodySha256:context.bodySha256};

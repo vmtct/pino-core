@@ -40,3 +40,14 @@ test('separate OPEN request must identify the exact recovery run and current con
  const {CONTROL_SHA,...missing}=open;
  assert.throws(()=>parseReopenRequest(REOPEN_TITLE,stringify(missing)),/REOPEN_REQUEST_FIELD_SET/);
 });
+
+
+test('failed recovery reconciliation explicitly pins historical and new control sources',()=>{
+ const open={CONFIRM:REOPEN_CONFIRM,CORE_SHA:core,RELEASE_ISSUE_NUMBER:'1',RELEASE_RUN_ID:'2',RELEASE_BODY_SHA256:hex,
+  RELEASE_MANIFEST_SHA256:hex,HELD_ARTIFACT_ID:'5',HELD_ARCHIVE_SHA256:hex,HELD_VERSION:f.HELD_VERSION,
+  HELD_DEPLOYMENT:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',OPEN_CONFIG_SHA256:hex,CONTROL_SHA:'d'.repeat(40),
+  RECOVERY_ISSUE_NUMBER:'6',RECOVERY_RUN_ID:'7',RECOVERY_CONTROL_SHA:control};
+ const stringify=fields=>Object.entries(fields).map(([k,v])=>k+': '+v).join('\n');
+ assert.deepEqual(parseReopenRequest(REOPEN_TITLE,stringify(open)).fields,open);
+ for(const alias of [core,open.CONTROL_SHA])assert.throws(()=>parseReopenRequest(REOPEN_TITLE,stringify({...open,RECOVERY_CONTROL_SHA:alias})),/REOPEN_REQUEST_ID_ALIAS/);
+});
