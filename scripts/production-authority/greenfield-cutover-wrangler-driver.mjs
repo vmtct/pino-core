@@ -122,4 +122,7 @@ function makeProtectedWranglerDriver({env=process.env,admission,heldConfigBytes,
 }
 
 export function makeProtectedWranglerUploadDriver({env=process.env,admission}={}){return makeProtectedWranglerDriver({env,admission,mode:'cutover'});}
-export function makeProtectedWranglerReopenDriver({env=process.env,admission,heldConfigBytes}={}){return makeProtectedWranglerDriver({env,admission,heldConfigBytes,mode:'reopen'});}
+export function makeProtectedWranglerReopenDriver({env=process.env,admission,heldConfigBytes}={}){
+ check(!admission?.context?.fields?.OPEN_CONTROL_SHA,'OPEN_RECOVERY_CANNOT_UPLOAD');
+ return makeProtectedWranglerDriver({env,admission,heldConfigBytes,mode:'reopen'});
+}
