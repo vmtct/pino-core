@@ -63,9 +63,17 @@ const {readD1Migrations}=await import(pathToFileURL(join(poolDir,poolEntry)).hre
 const migrations=await readD1Migrations(join(core,'migrations'));
 const {Miniflare,convertV4MiniflareOptions}=mf,nonce=randomUUID();
 const opts={modules:true,compatibilityFlags:['nodejs_compat'],outboundService:'deny-network'};
+/* Miniflare getWorker().fetch() replaces Host with its loopback listener,
+ * even if the caller supplies a Host header. Model the real edge Host on a
+ * local-only service binding hop, and independently verify the bridge.
+ * Never apply this adapter to production runtime or an uploaded package. */
+const bridgeScript='export default {fetch(r,e){const u=new URL(r.url);if(u.protocol!=="https:"||!["bo.pinohouse.art","tos.pinohouse.art","ho.pinohouse.art","join.pinohouse.art"].includes(u.hostname)||u.port)return new Response(null,{status:400});const h=new Headers(r.headers);h.set("host",u.host);h.delete("x-forwarded-host");return e.TARGET.fetch(new Request(r,{headers:h}));}}';
 const runtime=new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',port:0,workers:[
  {...opts,name:'core-fixture',script:coreCode,compatibilityDate:'2026-08-13',d1Databases:{DB:'team-wave-disposable-local'},r2Buckets:['MEMBER_MEDIA','STAFF_DOCUMENTS','MEDIA'],bindings:{APP_ENV:'production',MEMBER_MEDIA_BUCKET_IDENTITY:'pino-member-media-cutover-pap1017',PINO_GREENFIELD_INGRESS_MODE:'OPEN',REHEARSAL_ONLY:'local-synthetic',RUN_NONCE:nonce,STAFF_PASSWORD_PEPPER:randomUUID()+randomUUID()}},
  {...opts,name:'team-fixture',script:teamCode,compatibilityDate:'2026-08-11',bindings:config.vars,serviceBindings:{ASSETS:assetFetch,PINO_STAFF_PASSWORD_CORE:{name:'core-fixture',entrypoint:'StaffPasswordControlPlane'},PINO_BO_CORE:{name:'core-fixture',entrypoint:'BoAccessControlPlane'},PINO_WORKFORCE_CORE:{name:'core-fixture',entrypoint:'WorkforceControlPlane'}}},
+ {...opts,name:'host-bridge',compatibilityDate:'2026-08-11',script:bridgeScript,serviceBindings:{TARGET:'team-fixture'}},
+ {...opts,name:'host-echo-bridge',compatibilityDate:'2026-08-11',script:bridgeScript,serviceBindings:{TARGET:'host-echo'}},
+ {...opts,name:'host-echo',compatibilityDate:'2026-08-11',script:'export default {fetch(r){return Response.json({url:r.url,host:r.headers.get("host")})}}'},
  {...opts,name:'deny-network',outboundService:undefined,script:'export default {fetch(){return new Response(null,{status:502})}}'}
 ]}));
 const checks={};
@@ -73,7 +81,14 @@ try{
  const db=await runtime.getD1Database('DB','core-fixture');
  for(const m of migrations){if(m.queries.length)await db.batch(m.queries.map(q=>db.prepare(q)));}
  console.log('LOCAL_D1_MIGRATIONS_PASS '+migrations.length);
- const cw=await runtime.getWorker('core-fixture'),tw=await runtime.getWorker('team-fixture');
+ const cw=await runtime.getWorker('core-fixture'),tw=await runtime.getWorker('host-bridge'),echo=await runtime.getWorker('host-echo-bridge');
+ for(const host of ['bo.pinohouse.art','tos.pinohouse.art','ho.pinohouse.art','join.pinohouse.art']){
+  const url='https://'+host+'/api/bo/context';
+  const response=await echo.fetch(url);
+  assert.equal(response.status,200,'edge host bridge');
+  assert.deepEqual(await response.json(),{url,host},'edge host bridge mismatch');
+ }
+ checks.edgeHostBridge='PASS';console.log('edgeHostBridge PASS');
  const seed=await cw.fetch('http://127.0.0.1/seed',{method:'POST',headers:{'x-rehearsal-nonce':nonce}});
  assert.equal(seed.status,200,'fixture provisioning');const f=await seed.json();
  assert.ok(f.founder&&f.manager&&f.staff&&f.center&&f.foreign&&f.week);
