@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      SOURCE_SHA: 81e8e60cf8d5e2951df02af8deb442ab45d7abfc
+      SOURCE_SHA: d695408cc9460febd7c61afbaec2de0a84c900fa
       CORE_SHA: 63eaab0c0c613908047c197d00ff9e6414d5ce5b
       CI: 'true'
       NEXT_TELEMETRY_DISABLED: '1'
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: vmtct/pino-team-os
-          ref: 81e8e60cf8d5e2951df02af8deb442ab45d7abfc
+          ref: d695408cc9460febd7c61afbaec2de0a84c900fa
           path: team
           persist-credentials: false
           fetch-depth: 1
@@ -49,7 +49,7 @@ jobs:
           test "$(git -C core rev-parse HEAD)" = "$CORE_SHA"
           test "$(git -C core rev-parse HEAD^{tree})" = ad34efc0cb1f1edd79b4416fabfffb9bbd65814a
           test "$(git -C team rev-parse HEAD)" = "$SOURCE_SHA"
-          test "$(git -C team rev-parse HEAD^{tree})" = 6f55e9ffe5ee74af2c5514103a9915b7e7d13991
+          test "$(git -C team rev-parse HEAD^{tree})" = 7d3f6576c4dd5a67dea8712460e1fbfdb6e24670
           test -z "$(git -C core status --porcelain)"
           test -z "$(git -C team status --porcelain)"
           (cd core && npm ci --no-audit --no-fund)
