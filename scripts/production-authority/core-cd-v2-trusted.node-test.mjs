@@ -107,8 +107,9 @@ test('late native artifact metadata drift stops',async()=>{
  const x=fixture(),read=x.readGithub;let n=0;x.readGithub=async path=>{const r=await read(path);if(path.endsWith('/artifacts?per_page=100')&&++n===2)r.artifacts[0].digest='sha256:'+H('f');return r;};hold(await reviewTrustedArtifactTransport(x));
 });
 test('no-rebuild module parts exactly preserved, never sendable',()=>{
- const x=fixture();for(const target of ['STAGING','NON_SERVING_PRODUCTION']){const r=prepareNoRebuildModuleParts({manifest:x.manifest,packBytes:x.packBytes,target});assert.equal(r.status,'MODULE_PARTS_ONLY_NOT_SENDABLE');closed(r);assert.equal(r.sendable,false);assert.equal(r.metadataQualified,false);assert.deepEqual(r.parts.map(x=>[x.name,hashBytes(x.bytes)]),x.manifest.artifact.modules.map(x=>[x.name,x.sha256]));assert.ok(r.path.endsWith(target==='STAGING'?'/pino-core-staging/versions':'/pino-core/versions'));}
- hold(prepareNoRebuildModuleParts({manifest:x.manifest,packBytes:Buffer.concat([x.packBytes,Buffer.from(' ')]),target:'STAGING'}));
+ const x=fixture();for(const target of ['NON_SERVING_PRODUCTION']){const r=prepareNoRebuildModuleParts({manifest:x.manifest,packBytes:x.packBytes,target});assert.equal(r.status,'MODULE_PARTS_ONLY_NOT_SENDABLE');closed(r);assert.equal(r.sendable,false);assert.equal(r.metadataQualified,false);assert.deepEqual(r.parts.map(x=>[x.name,hashBytes(x.bytes)]),x.manifest.artifact.modules.map(x=>[x.name,x.sha256]));assert.ok(r.path.endsWith(target==='STAGING'?'/pino-core-staging/versions':'/pino-core/versions'));}
+ hold(prepareNoRebuildModuleParts({manifest:x.manifest,packBytes:x.packBytes,target:'STAGING'}));
+hold(prepareNoRebuildModuleParts({manifest:x.manifest,packBytes:Buffer.concat([x.packBytes,Buffer.from(' ')]),target:'NON_SERVING_PRODUCTION'}));
  hold(prepareNoRebuildModuleParts({manifest:x.manifest,packBytes:x.packBytes,target:'SERVING_PRODUCTION'}));
 });
 const owner={operationId:U(12),sourceSha:S(),candidateSha256:H(),authoritySha256:H('b'),closureProofSha256:H('c'),predecessorVersionId:U(1),predecessorDeploymentId:U(2),actions:['UPLOAD_NON_SERVING','PROMOTE_EXACT','VERIFY_POSTFLIGHT'],expiresAt:END};
@@ -162,3 +163,154 @@ test('producer canonical receipt -> native GET transport -> trusted consumer exa
  assert.equal(r.packArtifactId,400);assert.equal(r.receiptArtifactId,401);
  assert.ok(calls.every(c=>c.method==='GET'));assert.equal(calls.filter(c=>c.origin==='https://synthetic.blob.core.windows.net'&&!c.authorized).length,2);
 });
+
+import {reviewPreStagingBuildIntent,prepareStagingUploadIntent,prepareExactVersionUpload,reviewStagingFinalLink} from './core-cd-v2-upload-intent.mjs';
+function effectiveFixture(configBytes,environment,target,now=NOW){
+ const c=JSON.parse(configBytes),e=c.env[environment],stage=environment==='staging';
+ const rows=[{name:'DB',type:'d1',database_id:e.d1_databases[0].database_id},...e.r2_buckets.map(x=>({name:x.binding,type:'r2_bucket',bucket_name:x.bucket_name})),{name:'CF_VERSION_METADATA',type:'version_metadata'},...Object.entries(e.vars).map(([name,text])=>({name,type:'plain_text',text})),...e.secrets.required.map(name=>({name,type:'secret_text'}))];
+ if(stage){
+  rows.push({...e.ratelimits[0],type:'ratelimit'},...['AFTERSCHOOL_PIN_BFF_SERVICE_KEY','PINER_AUTH_CORE_SERVICE_KEY','PINER_ZBS_AUTH_TEST_PHONE','PRIVATE_PORTFOLIO_READER_SERVICE_KEY','STAFF_CENTER_REGISTRATION_SIGNING_KEY'].map(name=>({name,type:'secret_text'})));
+ }else rows.push({name:'ZALO_APP_ID',type:'plain_text'});
+ return {accountId:BASELINE.accountId,worker:target.worker,serving:{versionId:target.predecessorVersionId,deploymentId:target.predecessorDeploymentId,trafficPercent:100},observedAt:now,complete:true,versionBindings:clone(rows),settingsBindings:clone(rows).reverse(),compatibilityDate:c.compatibility_date,compatibilityFlags:c.compatibility_flags,usageModel:'standard',workersDev:false,previewUrls:false,cronSchedules:e.triggers?.crons??[],scriptSettingsSha256:H('7')};
+}
+function stagingIntentFixture(){
+ const x=fixture(),m=x.manifest,lockfileBytes=Buffer.from('synthetic pinned lockfile'),pack=buildRuntimePack({sourceSha:m.source.sha,lockfileSha256:hashBytes(lockfileBytes),toolchain:m.artifact.toolchain,mainModule:'index.js',modules:modules()});
+ m.artifact.lockfileSha256=hashBytes(lockfileBytes);
+ const build={kind:'PINO_PRE_STAGING_BUILD_INTENT_V1',source:clone(m.source),ci:clone(m.ci),cd:{workflow:m.staging.run.workflow,workflowId:m.staging.run.workflowId,runId:m.staging.run.runId,attempt:1,sourceSha:m.source.sha,event:'workflow_run',triggeringCiRunId:m.ci.runId},target:{accountId:BASELINE.accountId,worker:'pino-core-staging',environment:'staging',predecessorVersionId:U(30),predecessorDeploymentId:U(31)},inputs:{configSha256:hashBytes(x.stagingConfigBytes),lockfileSha256:hashBytes(lockfileBytes),toolchain:clone(m.artifact.toolchain)},guards:{migrationAdmissionSha256:H('5'),guardAdmissionSha256:H('6')},issuedAt:m.issuedAt,expiresAt:m.expiresAt};
+ const observation=effectiveFixture(x.stagingConfigBytes,'staging',build.target);
+ const buildObservation={currentMainSha:build.source.sha,currentControlSha:build.source.controlSha,mergedPr:build.source.mergePr,ci:{identity:clone(build.ci),status:'completed',conclusion:'success'},cd:{identity:clone(build.cd),status:'in_progress'},serving:clone(observation.serving),...build.guards,observedAt:NOW};
+ const receipt={kind:'PINO_CORE_STAGING_RUNTIME_ARTIFACT_V1',sourceSha:m.source.sha,workflowId:m.staging.run.workflowId,runId:m.staging.run.runId,attempt:1,artifactId:400,archiveSha256:pack.archiveSha256,bundleSha256:pack.bundleSha256,versionId:m.staging.versionId,deploymentId:m.staging.deploymentId,stagingConfigSha256:build.inputs.configSha256};
+ m.staging.run.receiptSha256=hashCanonical(receipt);
+ const input={environment:'staging',build,buildObservation,packBytes:pack.bytes,lockfileBytes,configBytes:x.stagingConfigBytes,observation,now:NOW};
+ return {input,manifest:m,receipt,productionConfigBytes:x.productionConfigBytes,pack};
+}
+function makeStageIntent(x){
+ const r=prepareStagingUploadIntent(x.input);assert.equal(r.status,'STAGING_UPLOAD_INTENT_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);x.input.uploadIntent=r.intent;return r;
+}
+test('pre-Staging build requires no completed Staging run, version or receipt',()=>{
+ const {input}=stagingIntentFixture(),r=reviewPreStagingBuildIntent({intent:input.build,observation:input.buildObservation,now:NOW});
+ assert.equal(r.status,'PRE_STAGING_BUILD_INTENT_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.buildIntentSha256,hashCanonical(input.build));
+});
+test('two-phase Staging request preserves exact bytes and all 33 typed bindings without authority',()=>{
+ const x=stagingIntentFixture(),u=makeStageIntent(x),r=prepareExactVersionUpload(x.input);
+ assert.equal(r.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);assert.equal(r.transportAuthenticated,false);assert.equal(r.providerMetadataQualified,false);
+ assert.deepEqual(r.request,{method:'POST',path:'/accounts/'+BASELINE.accountId+'/workers/workers/pino-core-staging/versions',query:{deploy:false},bodySha256:hashBytes(r.bodyBytes)});
+ assert.equal(r.requestSha256,hashCanonical(r.request));assert.equal(r.admissionSha256,u.intentSha256);
+ const b=JSON.parse(r.bodyBytes);assert.equal(b.bindings.length,33);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,16);
+ assert.ok(b.bindings.filter(x=>x.type==='inherit').every(y=>y.version_id===x.input.build.target.predecessorVersionId&&Object.keys(y).length===3));
+ assert.deepEqual(b.modules.map(y=>[y.name,y.content_type,hashBytes(Buffer.from(y.content_base64,'base64'))]),x.pack.index.modules.map(y=>[y.name,y.contentType,y.sha256]));
+ assert.equal(b.main_module,'index.js');assert.equal(b.bindings.find(y=>y.name==='DB').database_id,'a1eb92f1-66b8-4f03-a01b-73dfec1480f4');assert.equal(b.bindings.find(y=>y.name==='WEBSITE_SYNTHETIC_RATE_LIMIT').simple.limit,10);
+ const link=reviewStagingFinalLink({build:x.input.build,uploadIntent:u.intent,manifest:x.manifest,receipt:x.receipt,packBytes:x.input.packBytes});assert.equal(link.status,'STAGING_FINAL_LINK_REVIEW_ONLY',link.reason);closed(link);
+});
+test('production request has 19 bindings and exact predecessor inheritance, no Staging transfer',()=>{
+ const x=stagingIntentFixture(),m=x.manifest,r=prepareExactVersionUpload({environment:'production',manifest:m,packBytes:x.input.packBytes,configBytes:x.productionConfigBytes,observation:effectiveFixture(x.productionConfigBytes,'production',m.target),now:NOW});
+ assert.equal(r.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);assert.equal(r.request.query.deploy,false);assert.ok(r.request.path.endsWith('/workers/pino-core/versions'));
+ const b=JSON.parse(r.bodyBytes);assert.equal(b.bindings.length,19);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,8);assert.ok(b.bindings.filter(x=>x.type==='inherit').every(x=>x.version_id===m.target.predecessorVersionId));assert.equal(b.bindings.find(x=>x.name==='ZALO_APP_ID').type,'inherit');assert.equal(b.bindings.find(x=>x.name==='DB').database_id,BASELINE.d1.id);assert.ok(!b.bindings.some(x=>x.name==='AFTERSCHOOL_PIN_BFF_SERVICE_KEY'));
+});
+for(const [name,mut] of [
+ ['wrong main',x=>x.input.buildObservation.currentMainSha=S('f')],
+ ['wrong control',x=>x.input.buildObservation.currentControlSha=S('f')],
+ ['wrong merged PR',x=>x.input.buildObservation.mergedPr=999],
+ ['failed CI',x=>x.input.buildObservation.ci.conclusion='failure'],
+ ['missing CI job',x=>x.input.build.ci.jobIds.pop()],
+ ['wrong CD trigger',x=>x.input.build.cd.triggeringCiRunId=999],
+ ['completed CD cannot be pre-Staging',x=>x.input.buildObservation.cd.status='completed'],
+ ['CD rerun',x=>x.input.build.cd.attempt=2],
+ ['guard digest drift',x=>x.input.buildObservation.guardAdmissionSha256=H('f')],
+ ['stale build evidence',x=>x.input.buildObservation.observedAt='2026-12-11T08:20:00.000Z'],
+ ['expired intent',x=>x.input.now=END],
+ ['wrong environment',x=>x.input.build.target.environment='production'],
+ ['wrong lockfile bytes',x=>x.input.lockfileBytes=Buffer.from('different')],
+ ['wrong config bytes',x=>x.input.configBytes=Buffer.concat([x.input.configBytes,Buffer.from(' ')])],
+ ['noncanonical pack bytes',x=>x.input.packBytes=Buffer.concat([x.input.packBytes,Buffer.from(' ')])],
+ ['unobserved binding',x=>x.input.observation.versionBindings.pop()],
+ ['extra binding',x=>x.input.observation.settingsBindings.push({name:'UNREVIEWED',type:'secret_text'})],
+ ['secret value input forbidden',x=>x.input.observation.versionBindings.find(y=>y.type==='secret_text').text='synthetic-never-serialize'],
+ ['wrong D1',x=>x.input.observation.versionBindings.find(y=>y.name==='DB').database_id=BASELINE.d1.id],
+ ['predecessor drift',x=>x.input.observation.serving.versionId=U(99)],
+ ['preview on',x=>x.input.observation.previewUrls=true],
+ ['unexpected cron',x=>x.input.observation.cronSchedules.push('* * * * *')],
+ ['wrong compatibility flags',x=>x.input.observation.compatibilityFlags=[]],
+ ['incomplete readback',x=>x.input.observation.complete=false],
+])test('pre-Staging upload HOLD: '+name,()=>{const x=stagingIntentFixture();mut(x);hold(prepareStagingUploadIntent(x.input))});
+for(const [name,mut] of [
+ ['intent pack hash drift',x=>x.input.uploadIntent.packSha256=H('f')],
+ ['script settings drift',x=>x.input.observation.scriptSettingsSha256=H('f')],
+ ['final manifest not a Staging prerequisite',x=>x.input.manifest=x.manifest],
+ ['alias target after seal',x=>x.input.build.target.predecessorVersionId=U(99)],
+])test('sealed Staging upload HOLD: '+name,()=>{const x=stagingIntentFixture();makeStageIntent(x);mut(x);hold(prepareExactVersionUpload(x.input))});
+for(const [name,mut] of [
+ ['missing final receipt identity',x=>delete x.receipt.artifactId],
+ ['fake final CD run',x=>x.manifest.staging.run.runId=999],
+ ['receipt byte hash mismatch',x=>x.receipt.archiveSha256=H('f')],
+ ['earlier intent module index drift',x=>x.input.uploadIntent.moduleIndexSha256=H('f')],
+ ['final version aliases predecessor',x=>x.manifest.staging.versionId=x.input.build.target.predecessorVersionId],
+])test('final link HOLD: '+name,()=>{const x=stagingIntentFixture();makeStageIntent(x);mut(x);hold(reviewStagingFinalLink({build:x.input.build,uploadIntent:x.input.uploadIntent,manifest:x.manifest,receipt:x.receipt,packBytes:x.input.packBytes}))});
+test('production rejects a Staging-only binding and wrong config',()=>{
+ const x=stagingIntentFixture(),m=x.manifest,o=effectiveFixture(x.productionConfigBytes,'production',m.target),input={environment:'production',manifest:m,packBytes:x.input.packBytes,configBytes:x.productionConfigBytes,observation:o,now:NOW};
+ o.versionBindings.push({name:'PINER_AUTH_CORE_SERVICE_KEY',type:'secret_text'});hold(prepareExactVersionUpload(input));input.observation=effectiveFixture(x.productionConfigBytes,'production',m.target);input.configBytes=x.input.configBytes;hold(prepareExactVersionUpload(input));
+});
+
+import {prepareExactUploadArm,prepareExactUploadClaim} from './core-cd-v2-submission.mjs';
+import {reviewProtectedAdmission,reviewEffectReadback} from './core-cd-v2-protected.mjs';
+import {createDisposableWriterJournal} from './core-cd-v2-local-journal.mjs';
+function exactSubmissionFixture(){
+ const x=stagingIntentFixture(),m=x.manifest,candidateSha256=hashCanonical(m);
+ const authority={kind:'PINO_CORE_CD_V2_AUTHORITY_V1',repository:m.source.repository,actor:'vmtct',issueNumber:123,sourceSha:m.source.sha,candidateSha256,issuedAt:'2026-12-11T08:10:00.000Z',expiresAt:END,allowedActions:[...m.allowedActions]};
+ const proofDigests=Object.fromEntries(['artifact','baseline','dependencies','featureAcceptance','migrationQualification','security','writerClosure','window','protectedEnvironment'].map(k=>[k,H('8')]));
+ const machineRecord={kind:'PINO_CORE_CD_V2_MACHINE_ADMISSION_V1',repository:m.source.repository,workflow:'.github/workflows/core-production-cd.yml',environment:'core-production-cd-v2',runId:99,attempt:1,operationId:U(55),sourceSha:m.source.sha,controlSha:m.source.controlSha,candidateSha256,authoritySha256:hashCanonical(authority),proofSetSha256:hashCanonical(proofDigests),effects:[...m.allowedActions],issuedAt:'2026-12-11T08:20:00.000Z',expiresAt:END,humanReviewDisposition:'N/A_BY_SOLO_FOUNDER'};
+ const admissionInput={manifest:m,independentlyReconstructedManifest:clone(m),currentMainSha:m.source.sha,currentControlSha:m.source.controlSha,authority,machineRecord,proofDigests,now:NOW};
+ const metadataObservation=effectiveFixture(x.productionConfigBytes,'production',m.target);
+ const observation={accountId:m.target.accountId,worker:m.target.worker,databaseId:BASELINE.d1.id,observedAt:NOW,serving:clone(metadataObservation.serving),windowProofSha256:proofDigests.window,writerClosureSha256:proofDigests.writerClosure,bindingContractSha256:m.target.bindingContractSha256,integritySha256:H('9'),securitySha256:proofDigests.security,dependenciesSha256:proofDigests.dependencies,providerRefusal:false};
+ const authorityStatus={candidateSha256,authoritySha256:machineRecord.authoritySha256,currentMainSha:m.source.sha,currentControlSha:m.source.controlSha,observedAt:NOW,status:'ACTIVE',providerStop:false,nativeAuthorityReadbackSha256:H('7')};
+ return {admissionInput,metadataObservation,observation,authorityStatus,packBytes:x.input.packBytes,configBytes:x.productionConfigBytes,now:NOW};
+}
+function withSubmission(fn){
+ const h=createDisposableWriterJournal();let j,k;try{j=h.open();k=h.open();const f=exactSubmissionFixture(),a=reviewProtectedAdmission(f.admissionInput);
+ assert.equal(a.status,'PROTECTED_ADMISSION_SHAPE_REVIEW_ONLY',a.reason);
+ const acquired=j.apply({kind:'ACQUIRE',expectedRevision:0,now:NOW,owner:a.owner,independentIdleProofSha256:H()});assert.equal(acquired.status,'LOCAL_ATOMIC_CAS_COMMITTED',acquired.reason);
+ const p=prepareExactUploadArm({...f,state:acquired.state});assert.equal(p.status,'EXACT_UPLOAD_ARM_PREPARED_ONLY',p.reason);closed(p);
+ const armed=j.apply(p.event);assert.equal(armed.status,'LOCAL_ATOMIC_CAS_COMMITTED',armed.reason);closed(armed);assert.equal(armed.state.armed.nativeRequestSha256,p.nativeRequestSha256);assert.equal(armed.state.armed.claim,null);
+ return fn({h,j,k,f,p,state:armed.state});
+ }finally{j?.close();k?.close();h.cleanup();}
+}
+const claimInput=({f,p,state},id=U(56))=>({...f,request:p.request,state,expectedRevision:state.revision,claimId:id});
+function exactApplied({f,p,state}){
+ const m=f.admissionInput.manifest,proof={action:'UPLOAD_NON_SERVING',requestSha256:p.requestSha256,result:'APPLIED',observedAt:NOW,evidenceSha256:H(),accountId:m.target.accountId,worker:m.target.worker,versionId:U(77),trafficPercent:0,bundleSha256:m.artifact.bundleSha256,configSha256:m.artifact.productionConfigSha256,perimeterSha256:H(),serving:clone(f.observation.serving)};
+ return reviewEffectReadback({manifest:m,state,request:p.request,observation:proof,now:NOW});
+}
+test('exact upload arm cannot claim an APPLIED effect without one-use submission claim',()=>withSubmission(x=>{
+ const r=exactApplied(x);assert.equal(r.status,'EFFECT_SHAPE_RECONCILED_ONLY',r.reason);
+ hold(x.j.apply(r.event));assert.equal(x.k.read().state.armed.claim,null);
+}));
+test('two contenders get one durable CAS claim; restart and duplicate cannot resubmit',()=>withSubmission(x=>{
+ const left=prepareExactUploadClaim(claimInput(x,U(56))),right=prepareExactUploadClaim(claimInput(x,U(57)));
+ for(const r of [left,right]){assert.equal(r.status,'EXACT_UPLOAD_CLAIM_PREPARED_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);}
+ const won=x.j.apply(left.event);assert.equal(won.status,'LOCAL_ATOMIC_CAS_COMMITTED',won.reason);closed(won);
+ hold(x.k.apply(right.event));hold(x.k.apply(left.event));
+ const other=x.h.open();try{const read=other.read();assert.equal(read.state.armed.claim.claimId,U(56));assert.equal(read.state.armed.nativeRequestSha256,x.p.nativeRequestSha256);assert.deepEqual(read.state,won.state);hold(prepareExactUploadClaim(claimInput({...x,state:read.state},U(58))));}finally{other.close();}
+ const readback=exactApplied({...x,state:won.state});assert.equal(readback.status,'EFFECT_SHAPE_RECONCILED_ONLY',readback.reason);const result=x.k.apply(readback.event);assert.equal(result.status,'LOCAL_ATOMIC_CAS_COMMITTED',result.reason);assert.equal(result.state.steps[0].result,'APPLIED');
+}));
+for(const [name,mut] of [
+ ['stale writer revision',a=>a.expectedRevision--],
+ ['revoked authority',a=>a.authorityStatus={...a.authorityStatus,status:'REVOKED'}],
+ ['provider STOP',a=>a.authorityStatus={...a.authorityStatus,providerStop:true}],
+ ['expired authority',a=>a.now=END],
+ ['wrong authority digest',a=>a.authorityStatus={...a.authorityStatus,authoritySha256:H('f')}],
+ ['changed serialized bytes',a=>a.packBytes=Buffer.concat([a.packBytes,Buffer.from('x')])],
+ ['script settings drift',a=>a.metadataObservation={...a.metadataObservation,scriptSettingsSha256:H('f')}],
+ ['late writer closure drift',a=>a.observation={...a.observation,writerClosureSha256:H('f')}],
+ ['late provider refusal',a=>a.observation={...a.observation,providerRefusal:true}],
+ ['late guard stale',a=>a.observation={...a.observation,observedAt:'2026-12-11T08:20:00.000Z'}],
+ ['semantic request drift',a=>a.request={...a.request,scope:{...a.request.scope,trafficPercent:100}}],
+ ['claim identity invalid',a=>a.claimId='latest'],
+])test('exact submission claim HOLD: '+name,()=>withSubmission(x=>{const a=claimInput(x);mut(a);hold(prepareExactUploadClaim(a));assert.equal(x.k.read().state.armed.claim,null)}));
+test('lost claim or send acknowledgement retains UNKNOWN and forbids retry even after expiry',()=>withSubmission(x=>{
+ const r=prepareExactUploadClaim(claimInput(x));assert.equal(r.status,'EXACT_UPLOAD_CLAIM_PREPARED_ONLY',r.reason);const committed=x.j.apply(r.event);assert.equal(committed.status,'LOCAL_ATOMIC_CAS_COMMITTED',committed.reason);
+ const u=reviewEffectReadback({manifest:x.f.admissionInput.manifest,state:committed.state,request:x.p.request,observation:null,now:END});hold(u);assert.equal(u.event.result,'UNKNOWN');const recon=x.k.apply(u.event);assert.equal(recon.status,'LOCAL_ATOMIC_CAS_COMMITTED',recon.reason);
+ const restart=x.h.open();try{const s=restart.read().state;assert.equal(s.phase,'RECONCILING');assert.equal(s.armed.claim.claimId,U(56));hold(prepareExactUploadClaim(claimInput({...x,state:s},U(57))));hold(restart.apply({...r.event,expectedRevision:s.revision,claimId:U(57)}));}finally{restart.close();}
+}));
+test('crash before claim remains non-sendable; UNKNOWN cannot be armed or claimed again',()=>withSubmission(x=>{
+ const u=reviewEffectReadback({manifest:x.f.admissionInput.manifest,state:x.state,request:x.p.request,observation:null,now:NOW});hold(u);const recon=x.k.apply(u.event);assert.equal(recon.status,'LOCAL_ATOMIC_CAS_COMMITTED',recon.reason);
+ assert.equal(recon.state.phase,'RECONCILING');assert.equal(recon.state.armed.claim,null);hold(prepareExactUploadClaim(claimInput({...x,state:recon.state})));hold(prepareExactUploadArm({...x.f,state:recon.state}));
+}));

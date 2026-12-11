@@ -28,7 +28,15 @@ function validateState(s){
    if(p.result==='NOT_APPLIED')check(i===s.steps.length-1,'WRITER_ABORTED_SEQUENCE');
   }
   if(['ARMED','RECONCILING'].includes(s.phase)){
-   exactKeys(s.armed,['action','requestSha256','armJournalSha256'],'WRITER_ARM_SHAPE');
+   const exact=Object.hasOwn(s.armed,'nativeRequestSha256');
+   exactKeys(s.armed,exact?['action','requestSha256','armJournalSha256','nativeRequestSha256','effectiveBindingSha256','scriptSettingsSha256','claim']:['action','requestSha256','armJournalSha256'],'WRITER_ARM_SHAPE');
+   if(exact){
+    check(s.armed.action==='UPLOAD_NON_SERVING'&&[s.armed.nativeRequestSha256,s.armed.effectiveBindingSha256,s.armed.scriptSettingsSha256].every(digest),'WRITER_EXACT_ARM_DIGESTS');
+    if(s.armed.claim!==null){
+     exactKeys(s.armed.claim,['claimId','claimedAt','authorityReadbackSha256'],'WRITER_CLAIM_SHAPE');
+     check(uuid(s.armed.claim.claimId)&&Number.isFinite(time(s.armed.claim.claimedAt))&&time(s.armed.claim.claimedAt)<time(s.owner.expiresAt)&&digest(s.armed.claim.authorityReadbackSha256),'WRITER_CLAIM_INVALID');
+    }
+   }
    check(s.armed.action===s.owner.actions[s.steps.length]&&digest(s.armed.requestSha256)&&digest(s.armed.armJournalSha256)&&!s.steps.some(p=>p.result==='NOT_APPLIED'),'WRITER_ARMED_STATE_INVALID');
   }else check(s.armed===null,'WRITER_UNEXPECTED_ARM');
  }
@@ -46,16 +54,24 @@ function transition(s,e){
   n.phase='OWNED';n.owner=structuredClone(e.owner);
  }else{
   check(s.owner!==null&&e.operationId===s.owner.operationId&&e.authoritySha256===s.owner.authoritySha256,'WRITER_OWNER_MISMATCH');
-  if(e.kind==='ARM'){
-   exactKeys(e,['kind','expectedRevision','now','operationId','authoritySha256','action','requestSha256','armJournalSha256','freshPredecessorProofSha256'],'WRITER_ARM_EVENT');
+  if(e.kind==='ARM'||e.kind==='ARM_EXACT_UPLOAD'){
+   const exact=e.kind==='ARM_EXACT_UPLOAD';
+   exactKeys(e,['kind','expectedRevision','now','operationId','authoritySha256','action','requestSha256','armJournalSha256','freshPredecessorProofSha256',...(exact?['nativeRequestSha256','effectiveBindingSha256','scriptSettingsSha256']:[])],'WRITER_ARM_EVENT');
+   if(exact)check(e.action==='UPLOAD_NON_SERVING'&&[e.nativeRequestSha256,e.effectiveBindingSha256,e.scriptSettingsSha256].every(digest),'WRITER_EXACT_ARM_REQUIRED');
    check(s.phase==='OWNED'&&s.steps.every(p=>p.result==='APPLIED')&&e.action===s.owner.actions[s.steps.length]&&[e.requestSha256,e.armJournalSha256,e.freshPredecessorProofSha256].every(digest),'WRITER_ARM_ORDER_OR_PROOF');
    check(time(e.now)<time(s.owner.expiresAt),'WRITER_AUTHORITY_EXPIRED');
-   n.phase='ARMED';n.armed={action:e.action,requestSha256:e.requestSha256,armJournalSha256:e.armJournalSha256};
+   n.phase='ARMED';n.armed={action:e.action,requestSha256:e.requestSha256,armJournalSha256:e.armJournalSha256,...(exact?{nativeRequestSha256:e.nativeRequestSha256,effectiveBindingSha256:e.effectiveBindingSha256,scriptSettingsSha256:e.scriptSettingsSha256,claim:null}:{})};
+  }else if(e.kind==='CLAIM_EXACT_UPLOAD'){
+   exactKeys(e,['kind','expectedRevision','now','operationId','authoritySha256','requestSha256','nativeRequestSha256','claimId','authorityReadbackSha256'],'WRITER_CLAIM_EVENT');
+   check(s.phase==='ARMED'&&s.armed?.action==='UPLOAD_NON_SERVING'&&s.armed.claim===null&&e.requestSha256===s.armed.requestSha256&&e.nativeRequestSha256===s.armed.nativeRequestSha256&&uuid(e.claimId)&&digest(e.authorityReadbackSha256),'WRITER_CLAIM_CAS_OR_USED');
+   check(time(e.now)<time(s.owner.expiresAt),'WRITER_AUTHORITY_EXPIRED');
+   n.armed.claim={claimId:e.claimId,claimedAt:e.now,authorityReadbackSha256:e.authorityReadbackSha256};
   }else if(e.kind==='RECONCILE'){
    exactKeys(e,['kind','expectedRevision','now','operationId','authoritySha256','requestSha256','result','effectProofSha256'],'WRITER_RECONCILE_EVENT');
    check(['ARMED','RECONCILING'].includes(s.phase)&&e.requestSha256===s.armed.requestSha256&&['APPLIED','NOT_APPLIED','UNKNOWN'].includes(e.result)&&digest(e.effectProofSha256),'WRITER_RECONCILE_SCOPE');
    // An ambiguous or expired operation remains occupied; never retry or unlock
    // on elapsed time, cancellation, or a missing response.
+   if(Object.hasOwn(s.armed,'nativeRequestSha256')&&e.result==='APPLIED')check(s.armed.claim!==null,'WRITER_UNCLAIMED_EXACT_EFFECT');
    if(e.result==='UNKNOWN')n.phase='RECONCILING';
    else{n.steps.push({action:s.armed.action,requestSha256:s.armed.requestSha256,result:e.result,effectProofSha256:e.effectProofSha256});n.armed=null;n.phase='OWNED';}
   }else if(e.kind==='RELEASE'){

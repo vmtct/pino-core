@@ -103,10 +103,10 @@ export async function reviewTrustedArtifactTransport(input){
 export function prepareNoRebuildModuleParts({manifest:m,packBytes,target}={}){
  try{
   const v=validateCandidate(m),p=parseRuntimePack(packBytes);
-  check(['STAGING','NON_SERVING_PRODUCTION'].includes(target),'MODULE_TARGET');
+  check(target==='NON_SERVING_PRODUCTION','USE_TWO_PHASE_STAGING_INTENT');
   check(p.sourceSha===m.source.sha&&p.lockfileSha256===m.artifact.lockfileSha256&&same(p.toolchain,m.artifact.toolchain)&&p.bundleSha256===m.artifact.bundleSha256&&same(p.index.modules.map(x=>({name:x.name,sha256:x.sha256})),m.artifact.modules),'UPLOAD_MODULE_SET_DRIFT');
   check(!p.modules.some(x=>['metadata','_headers','_redirects'].includes(x.name.toLowerCase())),'RESERVED_UPLOAD_MODULE');
-  const worker=target==='STAGING'?'pino-core-staging':m.target.worker;
+  const worker=m.target.worker;
   return {status:'MODULE_PARTS_ONLY_NOT_SENDABLE',candidateSha256:v.candidateSha256,bundleSha256:p.bundleSha256,mainModule:p.mainModule,method:'POST',path:'/accounts/'+m.target.accountId+'/workers/scripts/'+worker+'/versions',query:{bindings_inherit:'strict'},parts:p.modules.map(x=>({name:x.name,contentType:x.contentType,bytes:Buffer.from(x.bytes)})),metadataQualified:false,sendable:false,...noAuthority};
  }catch(e){return {status:'HOLD',reason:e.message,metadataQualified:false,sendable:false,...noAuthority};}
 }
