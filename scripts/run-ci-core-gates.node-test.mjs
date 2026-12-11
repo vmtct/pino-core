@@ -33,3 +33,25 @@ test("rejects changed or duplicated npm test sentinel", () => {
   assert.throws(() => extractCoreVerificationGates("npm test && npm run lint && npm test"), /Fail-closed/);
   assert.throws(() => extractCoreVerificationGates(null), /Missing/);
 });
+
+test("PAP-2697: canonical CI includes every CD V2 suite exactly once", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const suites = [
+    "scripts/production-authority/core-cd-v2.node-test.mjs",
+    "scripts/production-authority/core-cd-v2-integrated.node-test.mjs",
+    "scripts/production-authority/core-cd-v2-trusted.node-test.mjs",
+    "scripts/production-authority/core-cd-v2-execution.node-test.mjs",
+  ];
+  const gate = ["node --test --test-concurrency=1", ...suites].join(" ");
+  const commands = extractCoreVerificationGates(pkg.scripts.verify).split(" && ");
+  assert.deepEqual(
+    commands.filter((command) => command.includes("core-cd-v2")),
+    [gate],
+    "PAP-2697 CD V2 suites must be one mandatory canonical gate",
+  );
+  assert.equal(commands.at(-1), gate, "CD V2 gate must precede the final Vitest sentinel");
+  for (const suite of suites) {
+    assert.equal(pkg.scripts.verify.split(suite).length - 1, 1, suite);
+    assert.ok(readFileSync(new URL("../" + suite, import.meta.url), "utf8").length > 0, suite);
+  }
+});
