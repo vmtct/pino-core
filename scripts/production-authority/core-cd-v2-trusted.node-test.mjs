@@ -135,3 +135,30 @@ test('writer model rejects CAS mismatch, wrong owner, expired arm and out-of-ord
  let s=initialWriterState();hold(reviewWriterStateTransition(s,{...acquire(s),expectedRevision:1}));s=step(s,acquire(s));
  for(const e of [{...arm(s),operationId:U(13)},{...arm(s),authoritySha256:H('f')},{...arm(s),now:END},arm(s,'PROMOTE_EXACT'),{...arm(s),armJournalSha256:''},release(s,'COMPLETE')])hold(reviewWriterStateTransition(s,e));
 });
+
+import {createNativeReadTransport} from './core-cd-v2-native-read.mjs';
+import {prepareStagingRuntimeReceipt} from './core-cd-v2-producer.mjs';
+test('producer canonical receipt -> native GET transport -> trusted consumer exact artifact chain',async()=>{
+ const x=fixture(),m=x.manifest,serving={versionId:m.staging.versionId,deploymentId:m.staging.deploymentId,trafficPercent:100};
+ const producer=prepareStagingRuntimeReceipt({packBytes:x.packBytes,artifactId:400,workflowId:m.staging.run.workflowId,runId:m.staging.run.runId,attempt:1,stagingConfigBytes:x.stagingConfigBytes,readback:{worker:'pino-core-staging',...serving,mainModule:'index.js',modules:modules(),before:serving,after:serving,complete:true}});
+ assert.equal(producer.status,'STAGING_RUNTIME_RECEIPT_PREPARED_ONLY',producer.reason);
+ assert.equal(producer.receiptSha256,m.staging.run.receiptSha256);
+ assert.deepEqual(extractSingleArtifactZip(x.zips[401],opts(x.zips[401],'runtime-receipt.json')),producer.bytes);
+ const calls=[];
+ const fetchImpl=async(url,init)=>{
+  const u=new URL(url);calls.push({origin:u.origin,path:u.pathname,method:init.method,authorized:!!init.headers.Authorization});
+  if(u.origin==='https://api.github.com'){
+   const zipMatch=/^\/repos\/vmtct\/pino-core\/actions\/artifacts\/(\d+)\/zip$/.exec(u.pathname);
+   if(zipMatch)return new Response(null,{status:302,headers:{location:'https://synthetic.blob.core.windows.net/'+zipMatch[1]+'?synthetic=1'}});
+   const key=(u.pathname+u.search).replace('/repos/vmtct/pino-core/','');assert.ok(Object.hasOwn(x.data,key),key);
+   return new Response(JSON.stringify(x.data[key]),{status:200,headers:{'content-type':'application/json'}});
+  }
+  if(u.origin==='https://synthetic.blob.core.windows.net'){assert.equal(init.headers.Authorization,undefined);return new Response(x.zips[Number(u.pathname.slice(1))],{status:200});}
+  assert.equal(u.origin,'https://api.cloudflare.com');return new Response(JSON.stringify(u.pathname.endsWith('/deployments')?x.deployment:x.version),{status:200,headers:{'content-type':'application/json'}});
+ };
+ const n=createNativeReadTransport({githubReadToken:'synthetic-github-reader',cloudflareReadToken:'synthetic-cloudflare-reader',fetchImpl});
+ const r=await reviewTrustedArtifactTransport({...x,...n});
+ assert.equal(r.status,'TRUSTED_TRANSPORT_CONTRACT_MATCH_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.transportAuthenticated,false);
+ assert.equal(r.packArtifactId,400);assert.equal(r.receiptArtifactId,401);
+ assert.ok(calls.every(c=>c.method==='GET'));assert.equal(calls.filter(c=>c.origin==='https://synthetic.blob.core.windows.net'&&!c.authorized).length,2);
+});

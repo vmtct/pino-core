@@ -1,22 +1,29 @@
-// PAP-2697 WP-05: real atomic CAS and durable restart behavior on an owned
-// disposable local SQLite database. This is NOT a hosted distributed lock.
-// No live database path is accepted and no provider calls are possible.
+// PAP-2697: atomic CAS and durable restart behavior on owned synthetic SQLite.
+// Not a hosted distributed lock, operational receipt store or live DB adapter.
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {check,canonicalJson,hashCanonical,same,noAuthority} from './core-cd-v2-canonical.mjs';
 import {initialWriterState,reviewWriterStateTransition} from './core-cd-v2-writer-state.mjs';
-const MAX_EVENTS=8192;
+const MAX_EVENTS=8192,MAX_DETAIL_BYTES=1024*1024;
 const flags={...noAuthority,globalLockAcquired:false,effectAuthorized:false,hostedPersistence:false};
-export function createDisposableWriterJournal(){
+export function createDisposableWriterJournal({verifyEventEvidence=null}={}){
+ check(verifyEventEvidence===null||typeof verifyEventEvidence==='function','JOURNAL_EVIDENCE_VERIFIER');
  const dir=mkdtempSync(join(tmpdir(),'pino-cd-v2-synthetic-')),path=join(dir,'control.sqlite');
  let closed=false,connections=0;
  const initialize=new DatabaseSync(path);
  try{
-  initialize.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; CREATE TABLE head(slot INTEGER PRIMARY KEY CHECK(slot=1),revision INTEGER NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL); CREATE TABLE events(revision INTEGER PRIMARY KEY,event TEXT NOT NULL,prior_digest TEXT NOT NULL,next_digest TEXT NOT NULL);');
-  const s=initialWriterState();initialize.prepare('INSERT INTO head VALUES (1,?,?,?)').run(s.revision,canonicalJson(s),hashCanonical(s));
+  initialize.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; CREATE TABLE head(slot INTEGER PRIMARY KEY CHECK(slot=1),revision INTEGER NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,chain TEXT NOT NULL); CREATE TABLE events(revision INTEGER PRIMARY KEY,event TEXT NOT NULL,evidence TEXT NOT NULL,prior_digest TEXT NOT NULL,next_digest TEXT NOT NULL,chain TEXT NOT NULL);');
+  const s=initialWriterState();initialize.prepare('INSERT INTO head VALUES (1,?,?,?,?)').run(s.revision,canonicalJson(s),hashCanonical(s),hashCanonical({genesis:s}));
  }finally{initialize.close();}
+ function validateEvidence(state,event,details,history){
+  const b=canonicalJson(details);check(Buffer.byteLength(b)<=MAX_DETAIL_BYTES,'JOURNAL_EVIDENCE_SIZE');
+  if(verifyEventEvidence)check(verifyEventEvidence(state,event,details,history)===true,'JOURNAL_EVIDENCE_NOT_VERIFIED');
+  else check(details===null,'JOURNAL_UNEXPECTED_EVIDENCE');
+  return b;
+ }
+ const chainEntry=(previous,event,details,prior,next)=>hashCanonical({previous,event,details,prior,next});
  function open(){
   check(!closed,'JOURNAL_CLEANED');
   const db=new DatabaseSync(path);connections++;
@@ -24,42 +31,45 @@ export function createDisposableWriterJournal(){
   let ended=false;
   function replay(){
    check(!ended,'JOURNAL_CONNECTION_CLOSED');
-   const h=db.prepare('SELECT revision,body,digest FROM head WHERE slot=1').get();
+   const h=db.prepare('SELECT revision,body,digest,chain FROM head WHERE slot=1').get();
    const count=db.prepare('SELECT count(*) AS n FROM events').get().n;
    check(h&&h.revision===count&&count<=MAX_EVENTS,'JOURNAL_COUNT_DRIFT');
-   let s=initialWriterState();
-   for(const row of db.prepare('SELECT revision,event,prior_digest,next_digest FROM events ORDER BY revision').all()){
+   let s=initialWriterState(),chain=hashCanonical({genesis:s});const history=[];
+   for(const row of db.prepare('SELECT revision,event,evidence,prior_digest,next_digest,chain FROM events ORDER BY revision').all()){
     check(row.revision===s.revision+1&&row.prior_digest===hashCanonical(s),'JOURNAL_CHAIN_DRIFT');
-    const ev=JSON.parse(row.event);check(canonicalJson(ev)===row.event,'JOURNAL_EVENT_ENCODING');
+    const ev=JSON.parse(row.event),details=JSON.parse(row.evidence);
+    check(canonicalJson(ev)===row.event&&validateEvidence(s,ev,details,history)===row.evidence,'JOURNAL_EVENT_ENCODING');
     const r=reviewWriterStateTransition(s,ev);
-    check(r.status==='WRITER_STATE_TRANSITION_MODEL_ONLY'&&hashCanonical(r.next)===row.next_digest,'JOURNAL_EVENT_REPLAY_DRIFT');s=r.next;
+    check(r.status==='WRITER_STATE_TRANSITION_MODEL_ONLY'&&hashCanonical(r.next)===row.next_digest,'JOURNAL_EVENT_REPLAY_DRIFT');
+    chain=chainEntry(chain,ev,details,row.prior_digest,row.next_digest);
+    check(row.chain===chain,'JOURNAL_EVIDENCE_CHAIN_DRIFT');
+    history.push({event:ev,details});s=r.next;
    }
-   check(h.body===canonicalJson(s)&&h.digest===hashCanonical(s)&&h.revision===s.revision,'JOURNAL_HEAD_DRIFT');
-   return s;
+   check(h.body===canonicalJson(s)&&h.digest===hashCanonical(s)&&h.revision===s.revision&&h.chain===chain,'JOURNAL_HEAD_DRIFT');
+   return {state:s,history,chain};
   }
   function read(){
-   db.exec('BEGIN');
-   try{const s=replay();db.exec('COMMIT');return {status:'LOCAL_DURABLE_STATE_VERIFIED',state:s,stateSha256:hashCanonical(s),...flags};}
-   catch(e){db.exec('ROLLBACK');return {status:'HOLD',reason:e.message,...flags};}
+   let active=false;
+   try{check(!ended,'JOURNAL_CONNECTION_CLOSED');db.exec('BEGIN');active=true;const r=replay();db.exec('COMMIT');active=false;return {status:'LOCAL_DURABLE_STATE_VERIFIED',state:r.state,stateSha256:hashCanonical(r.state),history:r.history,chainSha256:r.chain,...flags};}
+   catch(e){if(active)try{db.exec('ROLLBACK');}catch{}return {status:'HOLD',reason:e.message,...flags};}
   }
-  function apply(event){
+  function apply(event,details=null){
    let active=false;
    try{
     check(!ended,'JOURNAL_CONNECTION_CLOSED');
     db.exec('BEGIN IMMEDIATE');active=true;
-    const prior=replay();
+    const previous=replay(),prior=previous.state;
     check(prior.revision<MAX_EVENTS,'JOURNAL_EVENT_LIMIT');
+    const evidence=validateEvidence(prior,event,details,previous.history);
     const r=reviewWriterStateTransition(prior,event);
     if(r.status!=='WRITER_STATE_TRANSITION_MODEL_ONLY')throw Error(r.reason);
-    const next=r.next,oldDigest=hashCanonical(prior),newDigest=hashCanonical(next);
-    const u=db.prepare('UPDATE head SET revision=?,body=?,digest=? WHERE slot=1 AND revision=? AND digest=?').run(next.revision,canonicalJson(next),newDigest,prior.revision,oldDigest);
+    const next=r.next,oldDigest=hashCanonical(prior),newDigest=hashCanonical(next),chain=chainEntry(previous.chain,event,details,oldDigest,newDigest);
+    const u=db.prepare('UPDATE head SET revision=?,body=?,digest=?,chain=? WHERE slot=1 AND revision=? AND digest=? AND chain=?').run(next.revision,canonicalJson(next),newDigest,chain,prior.revision,oldDigest,previous.chain);
     check(u.changes===1,'JOURNAL_CAS_LOST');
-    db.prepare('INSERT INTO events VALUES (?,?,?,?)').run(next.revision,canonicalJson(event),oldDigest,newDigest);
-    check(same(replay(),next),'JOURNAL_TRANSACTION_READBACK_DRIFT');
+    db.prepare('INSERT INTO events VALUES (?,?,?,?,?,?)').run(next.revision,canonicalJson(event),evidence,oldDigest,newDigest,chain);
+    const observed=replay();check(same(observed.state,next)&&observed.chain===chain&&same(observed.history.at(-1),{event,details}),'JOURNAL_TRANSACTION_READBACK_DRIFT');
     db.exec('COMMIT');active=false;
-    // A response lost after this commit must be resolved via independent read;
-    // a caller must not repeat an effect just because this return is absent.
-    return {status:'LOCAL_ATOMIC_CAS_COMMITTED',state:next,stateSha256:newDigest,...flags};
+    return {status:'LOCAL_ATOMIC_CAS_COMMITTED',state:next,stateSha256:newDigest,chainSha256:chain,...flags};
    }catch(e){
     if(active)try{db.exec('ROLLBACK');}catch{}
     return {status:'HOLD',reason:e.message,...flags};

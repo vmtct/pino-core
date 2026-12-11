@@ -154,3 +154,99 @@ test('terminal completion binds authenticated postflight and cleanup proof',()=>
  hold(prepareProtectedTerminal({...input,postflightProof:{...postflightProof,negativeAclSha256:H('f')}}));
  const r=prepareProtectedTerminal(input);assert.equal(r.status,'TERMINAL_EVENT_PREPARED_ONLY',r.reason);closed(r);state=seal(j,state,r.event);assert.equal(state.phase,'IDLE');
 }));
+
+import {createSyntheticProtectedHost} from './core-cd-v2-host.mjs';
+import {createNativeReadTransport} from './core-cd-v2-native-read.mjs';
+import {captureBuildOncePack,prepareStagingRuntimeReceipt} from './core-cd-v2-producer.mjs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const nativeTokens={githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token'};
+const jsonResponse=o=>new Response(JSON.stringify(o),{status:200,headers:{'content-type':'application/json'}});
+test('native read transport pins exact GET origin and does not forward bearer on artifact redirect',async()=>{
+ const calls=[],fetchImpl=async(url,init)=>{
+  calls.push({url,init});
+  if(url.endsWith('/zip'))return new Response(null,{status:302,headers:{location:'https://synthetic.blob.core.windows.net/path?synthetic=1'}});
+  if(url.startsWith('https://synthetic.blob.core.windows.net/'))return new Response(Buffer.from('synthetic archive'),{status:200});
+  return jsonResponse({success:true});
+ };
+ const n=createNativeReadTransport({...nativeTokens,fetchImpl});
+ closed(n);assert.equal(n.protectedHostVerified,false);
+ await n.readGithub('/repos/vmtct/pino-core/git/ref/heads/main');
+ await n.readGithub('/repos/vmtct/pino-core/actions/workflows/ci.yml');
+ await n.readGithub('/repos/vmtct/pino-core/actions/runs/123/attempts/1/jobs?per_page=100');
+ await n.readCloudflare({method:'GET',path:'/accounts/'+BASELINE.accountId+'/workers/workers/pino-core-staging/versions/'+U(3),query:{include:'modules'}});
+ assert.deepEqual(await n.downloadZip(123),Buffer.from('synthetic archive'));
+ assert.ok(calls.every(c=>c.init.method==='GET'&&c.init.redirect==='manual'));
+ assert.equal(calls[0].init.headers.Authorization,'Bearer '+nativeTokens.githubReadToken);
+ assert.equal(calls[3].init.headers.Authorization,'Bearer '+nativeTokens.cloudflareReadToken);
+ assert.equal(calls.at(-1).init.headers.Authorization,undefined);
+ const count=calls.length;
+ for(const path of ['/repos/vmtct/pino-core/actions/workflows/evil.yml','/repos/other/project/git/ref/heads/main','/repos/vmtct/pino-core/actions/runs/123/../../secrets','https://evil.invalid','/repos/vmtct/pino-core/actions/runs/123?token=x'])await assert.rejects(()=>n.readGithub(path));
+ await assert.rejects(()=>n.readCloudflare({method:'POST',path:'/accounts/'+BASELINE.accountId+'/workers/scripts/pino-core/versions',query:{include:'modules'}}));
+ assert.equal(calls.length,count);
+});
+test('native transport fails closed on provider refusal or unapproved redirect without replay',async()=>{
+ let nCalls=0;const n=createNativeReadTransport({...nativeTokens,fetchImpl:async()=>{nCalls++;return new Response('denied',{status:403});}});
+ await assert.rejects(()=>n.readGithub('/repos/vmtct/pino-core/git/ref/heads/main'),/NATIVE_GET_NOT_200/);assert.equal(nCalls,1);
+ for(const loc of ['http://synthetic.blob.core.windows.net/a','https://blob.core.windows.net.evil.invalid/a','https://user@synthetic.blob.core.windows.net/a','https://evil.invalid/a']){
+  let count=0;const x=createNativeReadTransport({...nativeTokens,fetchImpl:async()=>{count++;return new Response(null,{status:302,headers:{location:loc}});}});
+  await assert.rejects(()=>x.downloadZip(123));assert.equal(count,1);
+ }
+});
+test('build-once capture and native receipt preparation use exactly captured bytes',()=>{
+ const root=mkdtempSync(join(tmpdir(),'pino-cd-v2-build-'));
+ try{
+  mkdirSync(join(root,'modules'));const moduleBytes=Buffer.from('export default {};'),wasm=Buffer.from([0,97,115,109,1,0,0,0]);
+  writeFileSync(join(root,'index.js'),moduleBytes);writeFileSync(join(root,'modules','a.wasm'),wasm);
+  const declaredModules=[{name:'index.js',contentType:'application/javascript+module'},{name:'modules/a.wasm',contentType:'application/wasm'}];
+  const input={buildRoot:root,declaredModules,sourceSha:S(),lockfileBytes:Buffer.from('synthetic lock'),toolchain:{node:'24.19.0',wrangler:'4.124.0'},mainModule:'index.js'};
+  const p=captureBuildOncePack(input);assert.equal(p.status,'BUILD_ONCE_PACK_CAPTURED_REVIEW_ONLY',p.reason);closed(p);
+  const rb={worker:'pino-core-staging',versionId:U(3),deploymentId:U(4),trafficPercent:100,mainModule:'index.js',modules:[{...declaredModules[0],bytes:moduleBytes},{...declaredModules[1],bytes:wasm}],before:pin(U(3),U(4)),after:pin(U(3),U(4)),complete:true};
+  const q={packBytes:p.bytes,artifactId:123,workflowId:456,runId:789,attempt:1,stagingConfigBytes:Buffer.from('synthetic staging config'),readback:rb};
+  const r=prepareStagingRuntimeReceipt(q);assert.equal(r.status,'STAGING_RUNTIME_RECEIPT_PREPARED_ONLY',r.reason);closed(r);assert.equal(r.receipt.artifactId,123);assert.equal(r.receipt.bundleSha256,p.bundleSha256);assert.equal(hashBytes(r.bytes),r.receiptSha256);
+  hold(prepareStagingRuntimeReceipt({...q,readback:{...rb,after:pin(U(30),U(4))}}));
+  hold(prepareStagingRuntimeReceipt({...q,readback:{...rb,modules:[{...rb.modules[0],bytes:Buffer.from('changed')},rb.modules[1]]}}));
+  writeFileSync(join(root,'unlisted.txt'),'unexpected');hold(captureBuildOncePack(input));
+  rmSync(join(root,'unlisted.txt'));hold(captureBuildOncePack({...input,declaredModules:[...declaredModules,{name:'../escape.js',contentType:'application/javascript+module'}]}));
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+function authorityStatus(a,status='ACTIVE'){return {candidateSha256:a.machineRecord.candidateSha256,authoritySha256:hashCanonical(a.authority),currentMainSha:a.currentMainSha,currentControlSha:a.currentControlSha,observedAt:BEFORE,status,providerStop:false,nativeAuthorityReadbackSha256:H()};}
+const useHost=fn=>{const h=createSyntheticProtectedHost();let j,k;try{j=h.open();k=h.open();return fn(h,j,k);}finally{j?.close();k?.close();h.cleanup();}};
+function hostStart(a,j){
+ const r=j.submit({kind:'ACQUIRE',admission:a,authorityStatus:authorityStatus(a),idleProofSha256:H()},NOW,0);
+ assert.equal(r.status,'SYNTHETIC_CONTROL_COMMITTED',r.reason);closed(r);return r.state;
+}
+function hostArm(a,j,s,action,obs=observation(a),as=authorityStatus(a)){
+ return j.prepareArm({admission:a,authorityStatus:as,observation:obs,action,now:NOW,expectedRevision:s.revision});
+}
+for(const tier of ['R1','R2'])test('integrated '+tier+' host retains complete intent/readback evidence through restart',()=>useHost((h,j,k)=>{
+ const a=admitted(tier);let s=hostStart(a,j);assert.equal(k.read().releasePhase,'ADMITTED_SYNTHETIC_ONLY');
+ for(const action of a.manifest.allowedActions){
+  const p=hostArm(a,j,s,action,observation(a,action==='VERIFY_POSTFLIGHT'?pin(U(9),U(10)):pin()));
+  assert.equal(p.status,'SYNTHETIC_CONTROL_COMMITTED',p.reason);closed(p);s=p.state;
+  const r=k.read();assert.equal(r.history.at(-1).details.kind,'ARM');assert.deepEqual(r.history.at(-1).details.request,p.request);assert.equal(r.state.armed.requestSha256,hashCanonical(p.request));
+  const proof=effect(a,{request:p.request,requestSha256:hashCanonical(p.request)});
+  const q=k.submit({kind:'RECONCILE',request:p.request,observation:proof,observer:'SYNTHETIC_INDEPENDENT_READBACK'},NOW,s.revision);
+  assert.equal(q.status,'SYNTHETIC_CONTROL_COMMITTED',q.reason);s=q.state;
+  assert.deepEqual(j.read().history.at(-1).details.observation,proof);
+ }
+ const t=j.submit({kind:'RELEASE',terminal:'COMPLETE',observation:terminalObservation(s,pin(U(9),U(10)),H())},NOW,s.revision);
+ assert.equal(t.status,'SYNTHETIC_CONTROL_COMMITTED',t.reason);assert.equal(t.releasePhase,'RELEASED_SYNTHETIC_ONLY');closed(t);
+ const other=h.open();try{assert.equal(other.read().chainSha256,t.chainSha256);assert.equal(other.read().history.length,2+a.manifest.allowedActions.length*2);}finally{other.close();}
+}));
+test('host rejects revoked/superseded authority and stale CAS, preserves UNKNOWN across reopen',()=>useHost((h,j,k)=>{
+ const a=admitted('R1');let s=hostStart(a,j);
+ for(const status of ['REVOKED','SUPERSEDED','UNKNOWN'])hold(hostArm(a,j,s,'UPLOAD_NON_SERVING',observation(a),authorityStatus(a,status)));
+ const stop={...authorityStatus(a),providerStop:true};hold(hostArm(a,j,s,'UPLOAD_NON_SERVING',observation(a),stop));
+ const p=hostArm(a,j,s,'UPLOAD_NON_SERVING');assert.equal(p.status,'SYNTHETIC_CONTROL_COMMITTED',p.reason);hold(hostArm(a,k,s,'UPLOAD_NON_SERVING'));s=p.state;
+ const forged={...p.request,scope:{...p.request.scope,trafficPercent:100}};hold(k.submit({kind:'RECONCILE',request:forged,observation:null,observer:'SYNTHETIC_INDEPENDENT_READBACK'},NOW,s.revision));
+ const q=k.submit({kind:'RECONCILE',request:p.request,observation:null,observer:'SYNTHETIC_INDEPENDENT_READBACK'},NOW,s.revision);
+ assert.equal(q.status,'SYNTHETIC_EFFECT_UNKNOWN_HOLD',q.reason);assert.equal(q.releasePhase,'RECONCILING');closed(q);s=q.state;
+ hold(hostArm(a,j,s,'UPLOAD_NON_SERVING'));hold(j.submit({kind:'RELEASE',terminal:'ABORTED',observation:terminalObservation(s)},NOW,s.revision));
+ const other=h.open();try{assert.equal(other.read().releasePhase,'RECONCILING');assert.deepEqual(other.read().history.at(-2).details.request,p.request);}finally{other.close();}
+ // Recovery readback can resolve the prior effect, but never grants new arm.
+ const proof=effect(a,{request:p.request,requestSha256:hashCanonical(p.request)});
+ const rr=k.submit({kind:'RECONCILE',request:p.request,observation:proof,observer:'SYNTHETIC_INDEPENDENT_READBACK'},NOW,s.revision);
+ assert.equal(rr.status,'SYNTHETIC_CONTROL_COMMITTED',rr.reason);hold(hostArm(a,j,rr.state,'PROMOTE_EXACT',observation(a),authorityStatus(a,'REVOKED')));
+}));
