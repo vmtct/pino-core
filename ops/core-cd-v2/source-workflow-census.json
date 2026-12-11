@@ -1,0 +1,1442 @@
+{
+  "kind": "PINO_CORE_CD_V2_SOURCE_CENSUS_V1",
+  "sourceSha": "d19408beaf13deaa66b873160b38f27dbabd7eb2",
+  "rows": [
+    {
+      "name": "a-d-core-production-release.yml",
+      "sha256": "6efafd799f2b10e1f6d580b74214e05eea537b6f841005f0887da64d64091b43",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "RETIRED_REVIEW"
+    },
+    {
+      "name": "arrival-v0-live-candidate-readonly.yml",
+      "sha256": "4835db3a1da956e62da601d2c3424bf8c87e125b593be4011f89caeef62d9302",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "arrival-v0-live-test.yml",
+      "sha256": "cc78d43392b7096d29c9a5be3fa614b7b97ea4f5084e3066db2261c27eb82001",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "OLD_D1"
+      ],
+      "reviewClass": "RETIRED_REVIEW"
+    },
+    {
+      "name": "candidate-staging-deploy.yml",
+      "sha256": "c1e478d9b1a53c663c1da65e0095dde6b2ec99c3bb05ca9d79d46ad8ef41ba35",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "candidate-staging-migration-rehearsal.yml",
+      "sha256": "c4c585e5e97774fdc7860d21f1f231299bab706e27399cf3d3a839430bf3d327",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "ci.yml",
+      "sha256": "ad86aa9d132e336c14285173c0adabb6582cc413edf8fc64a5d6745c5cefe5c8",
+      "tags": [
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "core-greenfield-account-inventory.yml",
+      "sha256": "9578c185ad8802bc555d2664399071e7ef99c6d8131a6e4d7966c9599a4b111f",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-artifact-review.yml",
+      "sha256": "da74ffb0f1f1cc2a6b4a336c7319d1841709c806dc9e960a045b88798f8c1ca3",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-attempt-journal-native-smoke.yml",
+      "sha256": "41877e1566adb676192cdac811d28f632bba0f6cc3d462f5aad3beb597a2c5da",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-attempt-journal-smoke.yml",
+      "sha256": "fc9d4555171abb0f3dc68ec6e9f183efd1101cfddd46a0cd52ebbdb995c51307",
+      "tags": [
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-candidate-founder-login.yml",
+      "sha256": "ae899761d1e58cd8bbbda0a14ac9d206ad6713913052dcf3d7f5e7636b49cd8f",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-candidate-ho-tos.yml",
+      "sha256": "db6ded8938e4285e941a3a7922dc7bc46db0e7e9e79604b264696b6e968f9906",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-candidate-private-media.yml",
+      "sha256": "d5eff7f4c30b3afa324afb7a8f9ea3f57142d07d6288284cbac00585376a8c87",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-candidate-staff-bo.yml",
+      "sha256": "ef398d8bba8a4dcc1c5de4308d7ab9242e0bcf22e67325a35b303b8490c048ac",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-clean-cutover-preflight.yml",
+      "sha256": "db5529578f01fe7736b9a398d9dfe9c7d0faf9b1b8c342d8f44f4c02104096cf",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-journal-perimeter-review.yml",
+      "sha256": "017343c069197222e0a147a784318ee8b598da332b627f45e2f92f4c44c24ac2",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-journal-perimeter.yml",
+      "sha256": "27aff0cf0943b1903bcda8241f8d9efc355f225e1bee480899d6685ca5a03155",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-production-release.yml",
+      "sha256": "bded12185fd93f728c9496f177cd3a16073e3e4761261784c389f77895db3459",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-protected-candidate-rehearsal.yml",
+      "sha256": "4f43eb0a4b121459116ac965496ec34f1b6cee29d2b0b28082db3645a37d2da5",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-greenfield-source-preflight.yml",
+      "sha256": "1b6fb2ec213978ef9c9fc2adeb4e669d4175c2b17bb8aada345276b35e54df5e",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STRUCTURAL_SEPARATE"
+    },
+    {
+      "name": "core-production-d1-0101-readonly.yml",
+      "sha256": "048dda08dc7e3117a2ccbcd5c0ca494200c9a7580aad73011d270d8fcdca3e24",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "core-production-migration-0078.yml",
+      "sha256": "4b0181748fed8764cec34bcc505ea47121fe29fb44b0725968d80255121b2186",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0088.yml",
+      "sha256": "d11d4088407fcaf1fb2824f5df10b5db92081d79619690ff8bf4578620e23be8",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0089.yml",
+      "sha256": "1be671c8f22fece3d98f2d81dcedc78650ba89e711a2f432539e30a9a2856143",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0090.yml",
+      "sha256": "44c9006021c624b4552e8cd0775be21afbe9dd7f8ace1e984c02e8e4fbf6798d",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0091.yml",
+      "sha256": "8d04b0ccdff9eb42b634dff5df5595232dffb6816d04b0d4652aed3919180522",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0092.yml",
+      "sha256": "08895576a65a5505043539e4d90cca01ad1cae319bd0d06744dee7aaf3aa0592",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0093.yml",
+      "sha256": "55d2dda5fa044f5a13f296f665e6218f6c83730ca4057bded812977b59855bb8",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0094.yml",
+      "sha256": "52688fdb0fbd15779bc61b9187ca4e70b037e66394be2c99c621603c4490755f",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0099.yml",
+      "sha256": "b0b433df0ef2737a37bd7298f4c49760b87469b7285ab9df87a9a52cbcdfb2b9",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0100.yml",
+      "sha256": "42753c2eccb7f282978ac051b4ef99cb785d9ee7b1b8982f64335708001cb227",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0101.yml",
+      "sha256": "757b63cc9e698f50f5bd499d94b55a17a3ea67f792cd9885f0bcbbe5f724a06e",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0102.yml",
+      "sha256": "3a27b12504b9d1449642ecce9586a66449bf9eee41ad0bde9d67100e8a0928fc",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0103.yml",
+      "sha256": "06883cb2f5e79ef3613db8e5a42ac11c02651c3445ba64da927db83304db3efe",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0104.yml",
+      "sha256": "bcf581c042c73e69d88755d329d7345f69f00b195765e5848f7f2cfe8d9ac0c8",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migration-0105.yml",
+      "sha256": "200196280c642a04ed1ff59a4f25461655584e72c6d96bb470fe041fc0457743",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0060-0077.yml",
+      "sha256": "da24b1f472cd0aa8db5bec56ff60d12abccf482c267729a01c8f1fb0ac0f0dfa",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0081-0085.yml",
+      "sha256": "20394ae637e08a06d18e10633e72b1b71aab7dd3ef8ff5ad7fc2ebe2e17054f1",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0086-0087.yml",
+      "sha256": "07f2e8a3cb72da13a983fb713fe0b41362384ecc1d63214b99513a1d810f8352",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0095-0098.yml",
+      "sha256": "93c725260c4342294ccc61a517d49e2b3f3f0740248704859a681cf26a1808e0",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0106-0113.yml",
+      "sha256": "c40fb1a99912a2ae2fe8f5c58b0162a1e1169ab6414768a896661e4c1693d865",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0114-0123.yml",
+      "sha256": "6753c5c2d11c7e7b719b7f0d439c2ee9764b93656586688dbaee5cf7d8a5bac8",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0124-0133.yml",
+      "sha256": "3a41801b60ae68e2c60481e3c99c69e2c53714fcd0c98d818a5449eaee762606",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-migrations-0135-0136.yml",
+      "sha256": "32a47d5a3c9e9590d0be63a55ae57ab7bdbefa12d452b0e645bedbfb9229727b",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-production-release.yml",
+      "sha256": "aa324ccc9d88a40923b822d5641b910f22a8a6b22537a5a2c0fbc314a0d1d963",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "core-staging-migrations-0086-0087.yml",
+      "sha256": "c5bc80ae805f81e9e9a66625fd2fbe286885b2a54f100c25c8efff7e19fd2eba",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "delivery-syllabus-cross-runtime-staging-e2e.yml",
+      "sha256": "602b7a6638a19a386106e4339cfd7377d1478e9420de2871876f4e432fbc087b",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "delivery-syllabus-staging-fixture.yml",
+      "sha256": "e1c87a9187c2a2d76cb25436e2bf6e7e77a6eaae71314fd3e375a8f01c93dc21",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "notion-wave1a-apply-staging-migrations.yml",
+      "sha256": "396cb4d5aa56357e1e66d56ea1538435d4337dd4e3d5e4e11f86d6c165680a0c",
+      "tags": [
+        "EFFECT",
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "notion-wave1a-staging-migrations-readonly.yml",
+      "sha256": "73fe2a9a4b20bf7193d109c5c54bf8fa41299e51dcf8f410f1048b7299b644be",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "notion-wave1a-staging-readonly.yml",
+      "sha256": "ab8fbc89fc1384b75464bc395ae5d7335001678349c89c78958e42d2227cf539",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "notion-wave1a-target-readonly.yml",
+      "sha256": "a75aa62c58b9936ba932f96d521fd0026795d4c5085571f8e1324a709e8e6ad2",
+      "tags": [
+        "EFFECT",
+        "OLD_D1"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "open-studio-control-loop-staging-fixture.yml",
+      "sha256": "9784d9d3c17fca865005d3f67d88912dc736fae00dfc254cc9f6cbfb90581387",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "open-studio-core-staging-deploy.yml",
+      "sha256": "28a649203dc106bd0e63059969fbf3f314142575e99280ef73a67dd9c9557991",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "open-studio-staging-center-role-grants.yml",
+      "sha256": "7f39bde08a53d781e666697d01aaf0333d975b0187a88867976ea9976b0ae7c9",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "open-studio-staging-permission-reconcile.yml",
+      "sha256": "783d2317f9c61e45179ebbfbea958c6dd76e2fbe0976fcd16c4e2632af1cb521",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1031-salary-staging-extra-time.yml",
+      "sha256": "3af2b529c3711ebb243a8a52cbd9201ceb50da016bd7955f8cd5b31b8ed0a32f",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1173-salary-staging-actors.yml",
+      "sha256": "14df4821ea996f21859adaa5f4d28d65004d960d6cecf7b269dd144d1e958be8",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1173-salary-staging-timekeeping.yml",
+      "sha256": "82cbffd092d06c7347acff840679544776a262ce54577a2e802bef314bae3d58",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1250-staging-frontdesk-pass-acl.yml",
+      "sha256": "49a39683fbcd16335fdba9f53692a87cfa49e325b6e5090c245632ee4cf86229",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1349-staging-comparator.yml",
+      "sha256": "1126baff2d3377de2039c5b2783e86b71a2e2d4332a21f9869632197cdbc2447",
+      "tags": [
+        "INDIRECT",
+        "OLD_D1"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "pap1466-staging-permission-reconcile.yml",
+      "sha256": "883872935334dc108c06fa32dc431ec9cfd171f6a4bb3f957b25731edfc693cc",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1525-staging-permission-reconcile.yml",
+      "sha256": "269d8402835406c34876be49071c3097d3a9fd00fa8927c4841ca8cac6474951",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1551-parent-create-manager-staging-role-grant.yml",
+      "sha256": "1af492432a4137e9f1a37ba2498f67df5a1b130f3bf866ed0a697e870466baea",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1574-guest-house-staging-identities.yml",
+      "sha256": "8187eb9cb3f98aa235cb294f0e07b1a5e6a3e47b28cf35ae59c42b874b06dc1c",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1626-self-staging-permission-reconcile.yml",
+      "sha256": "20cf16e8a2b505542fbb8c7872428a5b4840ceeb2e8998aca72e6d6009582a2b",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1627-staging-permission-reconcile.yml",
+      "sha256": "10e560662f4f206b1c3a844de8120c38f4e9654b0bebb9fe6ce0f22560aa5d68",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1689-fsg2-one-person-staging-fixture.yml",
+      "sha256": "551ca1504260d441ad6de8620025f7314fec89089d480b9d6463223d388b4eee",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1721-existing-qa-student-person-fixture.yml",
+      "sha256": "2a48079c75d1a8011f0cf7188ff3f1c7835951a3c90f03dc00739cc1b597999a",
+      "tags": [],
+      "reviewClass": "UNCLASSIFIED_REVIEW"
+    },
+    {
+      "name": "pap1748-one-qa-avatar-person-staging-fixture.yml",
+      "sha256": "5783e0b903f84a910525adcf0b014756bf0e8520ae81329da5bb0dcd4091e352",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1751-staging-center-visibility-grant.yml",
+      "sha256": "94a710f6335c93197a4522d3afb11d97e063eefa81278feb372009a4c387cbd3",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1751-staging-permission-reconcile.yml",
+      "sha256": "87419a42d9061cc37fd3088e2d27e49fdf20c3de409977474109f6e229c87813",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1793-parent-edit-manager-staging-role-grant.yml",
+      "sha256": "65eaa85bd39e4da37d289190d102d6740eaa4dcc1887e4a47a670d82d7ea3677",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1793-staging-permission-reconcile.yml",
+      "sha256": "2626717f7ab3d5f811a8dcc3f43dedeebe0a170c9f4cf540efa34535cd91209d",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1825-one-qa-avatar-person-staging-fixture.yml",
+      "sha256": "15969b068205ea6fa455603ca19fa5e65621e15757de82717bfc06e71cfdd2ea",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1892-avatar-staging-exactone-permission.yml",
+      "sha256": "dd292d5ed0f9511d1c101b7aacb832f1271595f7300c7cecd7a1724ecce57e1c",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1899-student-staging-exactone-permission.yml",
+      "sha256": "a3e3d22fadfcc4ac9da872a5d931e221ebd272baff65c6c9b0e5a053e706e6bb",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1919-staging-center-viewer-grant.yml",
+      "sha256": "5c6384db0b5c5a964498738ec2d5c0b0249a5baaadb88d61cb1c8a6bac234fd0",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1919-tv-staging-exactone-permission.yml",
+      "sha256": "000a679f1796a30bbf60fdfb9a472941d858cf20eba90aa1d1a941dd96bf3a12",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1993-opening-evidence-staging-identities.yml",
+      "sha256": "4b4d5924f24dafd4a7d888a4bdb9d9a214d8184c90b2d5dcf6fff557b7129a79",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap1996-two-person-staging-fixture.yml",
+      "sha256": "58324b7c708efafac61919d59c448d27d80b2394560c6db0ea8fec3fedd2ba00",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2008-staff-registration-manager-staging-role-grant.yml",
+      "sha256": "c8a03981f9b662617de5786b3e637224458dc76f67deb92a921632d79dafbf18",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2008-staff-registration-staging-identities.yml",
+      "sha256": "f4b7db41a07faa7f1a8a2b0fe925abc8d8d078034f58739ba5f2622490b5fe86",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2033-wish-center-staging.yml",
+      "sha256": "ca206bed8a148574b54bab045be14aef4119f4fc97a2b9d1f2ca40284b0cbb95",
+      "tags": [
+        "EFFECT",
+        "OLD_D1"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "pap2033-wish-learner-staging.yml",
+      "sha256": "d8c2819d2ae71fc54aa224f9bf850026858c7496c6afb71438161bc8bcd0017f",
+      "tags": [
+        "EFFECT",
+        "OLD_D1"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "pap2033-wish-staging-identities.yml",
+      "sha256": "9c31cbcf610b558d704945ca18640a0481bcbdbe838782b978342ff11b65c433",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2041-dressing-staging-identity.yml",
+      "sha256": "cb217efee1a705aae025bd4cba074675b5d8147e659715beae7a1aeaaaad57f7",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2043-custom-value-manager-staging-role-grant.yml",
+      "sha256": "2d8cbef38a3ae0c5b7f5523a25226f366910a4ad39c4eb679eb2d9b5244b13f1",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2043-custom-value-staging-identities.yml",
+      "sha256": "bc70577727ee87b0d5b38628dd9f824e1c3a4bf95bf21fdb7c6b34b3e4703493",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2052-afterschool-pin-staging-identities.yml",
+      "sha256": "b93ee27b047d8f4e8971d0324f40e27181148e052fc1b811be8cddca1bec3d78",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2062-verify-qa-phone.yml",
+      "sha256": "6a3f5c6d6fdf37554da19b287218bc00768a7adeef61a5ef7997becbbcc87344",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "UNCLASSIFIED_REVIEW"
+    },
+    {
+      "name": "pap2068-one-person-staging-fixture.yml",
+      "sha256": "af842a97423cef792396852c524ebddc77dade11742968cff4740d98f876dab2",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2094-one-person-staging-fixture.yml",
+      "sha256": "64b029fcf454f3dc4042c6b75af2cb743b98a3061196eedd6b0e383815fbbf30",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2152-post-draft-staging-identities.yml",
+      "sha256": "c825582565d22ff4aad3345716b7a20405d395cff5e982388cc34f54e982aa42",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2166-mytime-guest-staging-identities.yml",
+      "sha256": "3a15ac906f9f583a2fb6f4c68d182ec1f5c9b863a6a884c50586ce759387a74f",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2171-mytime-workshop-staging-identities.yml",
+      "sha256": "f923b58729e7a473b965af054b7b095795e8032ec4a476759987a3db1c009eb5",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2178-ho-person-staging-identities.yml",
+      "sha256": "9dadba05ce8284a5d752fd82b5542f9b4db6189192ccf1aa9fe416a5ca86fc66",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2404-editorial-staging-identities.yml",
+      "sha256": "55b4f700a22eb42a2c3af646b2b753426d357756426067ca90e24cb018fc35ea",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2431-reception-ready-staging-scope.yml",
+      "sha256": "93dcfa8b095f4c646202e890f53cf1fe215a8c5dcff5fa5a6c2410614ca7d85c",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2446-post-submit-staging-identity.yml",
+      "sha256": "b007b193a55509975a2b21d2aaaf27241110a0a476126250d1734fc44db293db",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2473-camera-staging-identity.yml",
+      "sha256": "8f7e473f651371f4d4e54b40dda40826b57a5d4789e8dbfb080f5d13fb97d92b",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap2494-checklist-staging-identities.yml",
+      "sha256": "eb90a75b0b373acedaff1bbcee04a2e40a520ea0f023346a89416b05e859ac73",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap719-core-staging-one-shot.yml",
+      "sha256": "b7aafda0342ff1faf968ae8dabc221d0e46ac676d41628730d572bb34fb3ae67",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pap901-staging-core-once.yml",
+      "sha256": "ddb9b250f26fabc9fbb2040d9c93e7a29d2abd295cbedffc6de853eac25d9ba3",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "payroll-staging-permission-reconcile.yml",
+      "sha256": "59699a70245b13ea3be154acabd94f0f53b6c41350cc10d396ce280a8956841f",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "piner-open-studio-live-staging-e2e.yml",
+      "sha256": "a9804d183fbdb3be27e6ea960d5937a8631dffaacceb3b16fb64c601bc2923ff",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pinoria-companion-readiness-staging-access.yml",
+      "sha256": "b2138ceea9bcab1763cce47f6aaf40391b96a84277d85f178daf8c84c2cd3495",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pinoria-companion-readiness-staging-fixture.yml",
+      "sha256": "2b41560ebc0175784e977222bec4e7007ac1a38739d6387a740f3632cffd1ca5",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pinoria-companion-ritual-staging-access.yml",
+      "sha256": "3ab2f74845f28a616d817654ccb764249b0e2ddd854818ae61ff79f215b4aa53",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pinoria-unified-presence-cross-runtime-staging-e2e.yml",
+      "sha256": "387667aec2090f0923d64d421fa36f1c7513abad41f95abbf8249f0039234808",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pinoria-wardrobe-staging-fixture.yml",
+      "sha256": "d66682da3144020436c9dc3f02d2586f00566f0b6143f51ff599beeb5a8487f8",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pinoria-wish-release-phase-staging-evidence.yml",
+      "sha256": "3993a9d0ac8bb3b3f4b9375217f112c6960c7f4efcd94c3d37935ff1eb4b8de1",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pinoria-wish-zero-seed-staging-reconcile.yml",
+      "sha256": "eda4f62621820c15eca7f6f48e59ba4fb5d49f79e84497d1702e41011d61f5b6",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "pre-ga-production-local-auth-verification.yml",
+      "sha256": "47786ca878ee3cb51220003e98bca5b859e373e98e9c2ec0767e1aa6ff44ef5a",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "pre-ga-production-reset.yml",
+      "sha256": "cecd5d3ec78e36b470e8079e068724f59d511b7ca819075ac56db1cb251ee868",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "RETIRED_REVIEW"
+    },
+    {
+      "name": "pre-ga-recovery-watchdog.yml",
+      "sha256": "d72e70a60284918f3745b36b5eae242aaea6b03f33c755c4aa94b7d3ec1b97ca",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "RETIRED_REVIEW"
+    },
+    {
+      "name": "pre-ga-staging-reset-rehearsal.yml",
+      "sha256": "c065df71db438157e28568c88d8c8fb1dea24f31e5030b4fa2653240bd023ab0",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "prod-d1-token-readonly-probe.yml",
+      "sha256": "a7716ec510d165ccbe03cdb174e88759a7143efeebe27175db8b62cade7fd2d5",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-delivery-prerequisite-readiness-probe.yml",
+      "sha256": "78e9d0ad06f195481e836445764e4c3559a9e0d879dd4e6047a15ca2ed0c88c4",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-delivery-seed-context-readonly-probe.yml",
+      "sha256": "8c1c4caefac54a03a0e4ff73469560b2e677913a45bdd7bf6abed8049d7dd8c6",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-e4-staff-first-login-readonly-probe.yml",
+      "sha256": "c16c4d4bb69c50060ce70046cd8af447f58487dbd356a81c0dd5111aae93dd3d",
+      "tags": [],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-f2-learning-operator-readonly-reconcile.yml",
+      "sha256": "72ac808645e9ca312bab7d72cd2ed7cd320f09cd4e095a2fce604e3a33380f7d",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-f3-calendar-readiness-probe.yml",
+      "sha256": "d5793f2df77e51331ad7682a0edbe4576899b2d76954f3de499b596c0ab19299",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-f3-materialization-readonly-reconcile.yml",
+      "sha256": "e7abbcac48e4d5db180f9d0484ee69ddb57da66bb16fbad427d3949605bbaf56",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-f3-reviewed-seed-readonly-reconcile.yml",
+      "sha256": "e6c068501870b6b60f9de9f875f3785ff9bf9fa795ca31a0d075ce23231e2d6c",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-f4-access-entitlement-readonly-probe.yml",
+      "sha256": "51cf1a0795674df546d6da169902be2907e8f4af617f3283f15695729cbf5804",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-f4-enrollment-readonly-reconciliation.yml",
+      "sha256": "a425dfd52e2e6409f616df996a16c120ae5557d522e955eaecc603f9602cb958",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-f4-future-reservation-readonly-probe.yml",
+      "sha256": "8b3300c261493d8dfdcfa71b36d16931183ebedd9899fac2b3a8b68f3efd33ad",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-founder-cloudflare-identity-reconcile.yml",
+      "sha256": "29c968356dc443ac22150f99b5f9e9ba641f0ae8e3decd22e13aeae6ef3a4b1e",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-pinoria-wish-schema-0046-0049.yml",
+      "sha256": "2b711850cfd57dac8ce69d2a7d45f8f609ace07147ee33f877876b909ba4313a",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-session-attendance-readiness-probe.yml",
+      "sha256": "0872131a21f95c84bec710147c469dc4c7153ed8a07412d97d44520c9f5ee7d4",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-syllabus-26c-readonly-probe.yml",
+      "sha256": "7d13af18c5bafe1d544a0a996761d42c4d30c8450fb35cb2517108c05dcb934b",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-syllabus-26c-reconciliation-v2.yml",
+      "sha256": "4ef7c0b33f7ebce8bdef46841aa46e40cefe0c73341643f964c32a73fe643f81",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-syllabus-26c-reconciliation.yml",
+      "sha256": "55c374e83cece16f779a6a58238dc9cab176f238f72e4b9511d955cc0878a58c",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-syllabus-26c-session-linkage-readonly-probe.yml",
+      "sha256": "c7f2d4cefd3025e1dd79c211ebb9e4298185ac17619800140aeeedafc8007621",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-syllabus-26c-session-linkage-reconciliation.yml",
+      "sha256": "2c1209b55b4554dbf639a7b93df23f860395fe1a1cfef56ad471b291f640588c",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-syllabus-delivery-window-schema.yml",
+      "sha256": "2fd900bb972b2bfc1df8a75c740a604713e435853a8b8e6bd1b1fa5f6690c100",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-toppi-enrollment-schema-0044.yml",
+      "sha256": "976f13cafbf0d47bba079444acc55039faa118e5acc9bfbf924836097e9d87fa",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-ward-catalog-scope-current-runtime-reconcile.yml",
+      "sha256": "c836abcb830abba471a7b1348c2631785cf0c06ac3e8896db39d0d8e6c7bf7db",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-ward-permission-current-runtime-reconcile.yml",
+      "sha256": "e84aa3b2cd9a29ffc7e04b169708153fe9d216e59fed113f784abe8cdf2719c8",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-week36-off-reconciliation.yml",
+      "sha256": "4f6fdf6cfbc6afb194a011f721c9148d5b213f63d512a5d4c2902409d288e74f",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-week36-reconciliation-readiness-probe.yml",
+      "sha256": "fb73c9c9730e834a93b38b332dd64e0c5a5247d2000b8272ab9d63a78b4e70dc",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-workforce-aggregate-readonly-probe.yml",
+      "sha256": "69e4d61a3345e1f89d03b35f25c8c64758339a5a3c37d39e7755b7875f3b7fbb",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-workforce-role-resolver.yml",
+      "sha256": "337fa347b644ba942c84f6767071f5a2cd6d4f42d92e91ffbfc7d7b93606a263",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "prod-workforce-schema-0046-0059.yml",
+      "sha256": "bbbb10ee29811d86a847d9544a0d9d0aa813325c967defaf81089604539ce11a",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "production-core-provenance-receipt.yml",
+      "sha256": "bf803e158b98abf886d6e2aaeaef5d26fcac37960210cc73904d75efe9a7214a",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "PRODUCTION_REVIEW"
+    },
+    {
+      "name": "production-live-durable-latch.yml",
+      "sha256": "dfd1499783cf9dcfda535ece496e65d89b5ff883ab111ed7f230fb858aea2a2c",
+      "tags": [
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "production-release-recovery-watchdog.yml",
+      "sha256": "f5392831876c74958e487bfe16e0e0d9c4477411c60ca63641bef5a162626181",
+      "tags": [
+        "EFFECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "LEGACY_QUARANTINE"
+    },
+    {
+      "name": "production-runtime-secret-bootstrap.yml",
+      "sha256": "0bf690085eb88a4856e9cc9bdfaeec682b5e19c8b32b02cde343a95d7e91400b",
+      "tags": [
+        "EFFECT",
+        "INDIRECT",
+        "PRODUCTION"
+      ],
+      "reviewClass": "CREDENTIAL_SEPARATE"
+    },
+    {
+      "name": "staging-founder-auth-recovery.yml",
+      "sha256": "2339a3fdbe95086926f8b3f4a56762bac61c6e3ec21c0957075aa9a404a9905a",
+      "tags": [
+        "EFFECT",
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-founder-auth-secret-bootstrap.yml",
+      "sha256": "143cfe2ff3e9fbc531ab788c397f68a676bd10e3a1a1e40e5a25706fde3936d3",
+      "tags": [
+        "EFFECT",
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-initial-center-bootstrap.yml",
+      "sha256": "460ae352b51996206af63e7a1ca57ae250c0f96a7d15a15de14ac8ddcd92fd8e",
+      "tags": [
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-platform-readonly-observe.yml",
+      "sha256": "38faab9900b3e5d5c26eb0a5ba1deaa2397847fd7cc824a6d8a4fe1acef2e83d",
+      "tags": [
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-pls-drift-reconcile.yml",
+      "sha256": "b45a3b56baa434ef529c6abf67ef51f87f3948e5c62cb540dcf8918b0068c3aa",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-reset-reseed.yml",
+      "sha256": "4c11c052c97cad26f1af25711304bb0b59db8c0624e4a9a0ef519f20924e718b",
+      "tags": [
+        "EFFECT",
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-runtime-secret-bootstrap.yml",
+      "sha256": "d47bfdfb03cd9ef43aefa640751b5a3fab3dd6a08fa726f986d20844ba5fa39e",
+      "tags": [
+        "EFFECT",
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-staff-password-secret-bootstrap.yml",
+      "sha256": "219219be2c43bb062d089e7be6eec186e8e6efdf4688cef31bd98c5f15f30fce",
+      "tags": [
+        "EFFECT",
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "staging-staff-pin-secret-bootstrap.yml",
+      "sha256": "08f9a30472e50d4e5f62c03214800743db49eecf6f088a73bb02949a9eccd7d6",
+      "tags": [
+        "EFFECT",
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "train2-wfm-onb-core-production-release.yml",
+      "sha256": "e98c0c83f06b00ab39005d0ca5f434db40b37c044dcf107986f263b8e9c35982",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "RETIRED_REVIEW"
+    },
+    {
+      "name": "wfm-onb-core-production-candidate-release.yml",
+      "sha256": "38214efd44ac71a62e861099132b873d18108a56af163fdc2a6b6af53c70827f",
+      "tags": [
+        "EFFECT",
+        "OLD_D1",
+        "PRODUCTION"
+      ],
+      "reviewClass": "RETIRED_REVIEW"
+    },
+    {
+      "name": "wfm-onb-production-candidate-verify.yml",
+      "sha256": "05eb56d95d8ac1d784fae12ddd614c5ebaec2c72a644a339e1f04e5baafff6fd",
+      "tags": [],
+      "reviewClass": "UNCLASSIFIED_REVIEW"
+    },
+    {
+      "name": "workforce-bo-acceptance-staging-fixture.yml",
+      "sha256": "8f6f453ff792b10434681b7011a9da3c150060d766315f257b0f6d85a461635a",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-exception-cross-runtime-staging-e2e.yml",
+      "sha256": "4550d911baad3cb6e5fbf0629e9e0d79519a92ce3874ad976147700de017684b",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-exception-staging-fixture.yml",
+      "sha256": "c0552cc6e43963156d7b51d1bb97ab9c58926faf8e6681bfc9abdc256cf1c5ba",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-onboarding-staging-verify.yml",
+      "sha256": "3f171fb07b467460730d5aea930e5e4fa8c5ded53cdda81ea8871c179f7d7f1f",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-planning-staging-fixture.yml",
+      "sha256": "45542cad271e517a287c9abaa98734f6c22286a73dbee0e6231addae4bef365d",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-staff-checkin-core-happy-staging-e2e.yml",
+      "sha256": "54a389a6de9dbd3eecd2be0912285fa515098416c7a4f0b8886c6918668f5626",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-staff-checkin-cross-runtime-staging-e2e.yml",
+      "sha256": "1fa18fa0de51853ed3596cad97ea9c4fe9c58db1c88004a8d1e5bfec75580474",
+      "tags": [
+        "EFFECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-staff-checkin-staging-fixture.yml",
+      "sha256": "75d0bce1e218fda409b3c2e19222e958be610251a5c0bcf00861c9d3c0c79a5e",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "workforce-tos-staging-policy.yml",
+      "sha256": "f48df2c0337e4b2126d687dc922f152a14de97f89dfc636e319739e6cb9998b9",
+      "tags": [],
+      "reviewClass": "STAGING_CI_REVIEW"
+    },
+    {
+      "name": "zalo-oa-staging-bootstrap.yml",
+      "sha256": "085419cbdd48369f06935bc99a004304d2ebae2b3ae03b7557f94b49dffbb07e",
+      "tags": [
+        "INDIRECT"
+      ],
+      "reviewClass": "STAGING_CI_REVIEW"
+    }
+  ]
+}
