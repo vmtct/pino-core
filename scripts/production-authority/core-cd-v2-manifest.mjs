@@ -1,3 +1,4 @@
+import {assertMigrationOrder} from './core-cd-v2-migration-order.mjs';
 // PAP-2697 WP-02: immutable regular-CD candidate, offline structural review.
 // This library cannot acquire authority, access a provider, dispatch or deploy.
 import { BASELINE } from './core-cd-v2-baseline.mjs';
@@ -27,9 +28,9 @@ function namedDigest(x,pattern,code){
   strict(x,'name sha256',code);
   check(typeof x.name==='string'&&pattern(x.name),code);hash(x.sha256);
 }
-function migrationFiles(xs){
+function migrationFiles(xs,historical=false){
   list(xs,x=>namedDigest(x,n=>/^\d{4}_[A-Za-z0-9_-]+\.sql$/.test(n),'MIGRATION_FILE_INVALID'),'MIGRATION_LIST_REQUIRED');
-  check(sorted(xs.map(x=>x.name))&&unique(xs.map(x=>x.name.slice(0,4))),'MIGRATION_ORDER_OR_DUPLICATE');
+  assertMigrationOrder(xs,{historical});
 }
 export function validateCandidate(m) {
   strict(m,'kind schemaVersion source ci staging artifact target migrations features dependencies risk allowedActions issuedAt expiresAt','MANIFEST_SHAPE');
@@ -62,9 +63,10 @@ export function validateCandidate(m) {
   check(unique([t.predecessorVersionId,t.predecessorDeploymentId,m.staging.versionId,m.staging.deploymentId]),'ENVIRONMENT_VERSION_ALIAS');
   strict(m.migrations,'before delta beforeHead classification qualificationSha256','MIGRATION_SHAPE');
   const mg=m.migrations;
-  migrationFiles(mg.before);migrationFiles(mg.delta);
+  migrationFiles(mg.before,true);migrationFiles(mg.delta);
   check(mg.before.length>0&&mg.beforeHead===mg.before.at(-1).name,'MIGRATION_PREDECESSOR_HEAD');
-  migrationFiles([...mg.before,...mg.delta]);
+  migrationFiles([...mg.before,...mg.delta],true);
+  check(mg.delta.every(x=>x.name.slice(0,4)>mg.beforeHead.slice(0,4)),'NEW_MIGRATION_PREFIX_NOT_FORWARD');
   strict(m.features,'included activeHolds accepted securityEvidenceSha256','FEATURE_SHAPE');
   const f=m.features;
   for(const xs of [f.included,f.activeHolds])check(Array.isArray(xs)&&xs.every(label)&&sorted(xs),'FEATURE_IDS_INVALID');
