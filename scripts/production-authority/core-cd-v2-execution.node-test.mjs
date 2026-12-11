@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {BASELINE} from './core-cd-v2-baseline.mjs';
 import {hashBytes,hashCanonical,canonicalJson,noAuthority} from './core-cd-v2-canonical.mjs';
 import {validateCandidate} from './core-cd-v2-manifest.mjs';
@@ -111,16 +110,19 @@ test('wrong uploaded bytes or nonzero traffic yields UNKNOWN not retry authority
  const a=admitted('R1');let {state}=start(a,j);const p=intent(a,state,'UPLOAD_NON_SERVING');state=seal(j,state,p.event);
  for(const mutate of [o=>o.bundleSha256=H('c'),o=>o.trafficPercent=100,o=>o.versionId=U(1),o=>o.serving=pin(U(30)),o=>delete o.perimeterSha256]){const o=effect(a,p);mutate(o);const r=reviewEffectReadback({manifest:a.manifest,state,request:p.request,observation:o,now:NOW});hold(r);assert.equal(r.event.result,'UNKNOWN');}
 }));
-test('no historical SQL replays: exact source index of pinned main tree',()=>{
- const ref='d19408beaf13deaa66b873160b38f27dbabd7eb2';
- const paths=execFileSync('git',['ls-tree','-r','--name-only',ref,'--','migrations'],{encoding:'utf8'}).trim().split(/\r?\n/).filter(x=>x.endsWith('.sql'));
- const req=Buffer.from(paths.map(x=>ref+':'+x).join('\n')+'\n');
- const bytes=execFileSync('git',['cat-file','--batch'],{input:req,maxBuffer:32*1024*1024});
- let off=0;const source=paths.map(path=>{
-  const end=bytes.indexOf(10,off),header=bytes.subarray(off,end).toString('ascii').split(' ');assert.equal(header[1],'blob');const n=Number(header[2]);assert.ok(Number.isSafeInteger(n)&&n>0);
-  off=end+1;const content=bytes.subarray(off,off+n);off+=n;assert.equal(bytes[off++],10);return {name:path.split('/').at(-1),bytes:content};
+test('no historical SQL replays: checked-out bytes match pinned Git history index',()=>{
+ // Independently derived from all 219 Git blobs of main d19408be.
+ // Read raw checked-out bytes only. No child-process capability, line-ending
+ // normalization, Git config changes, or execution of historical migrations.
+ const root=new URL('../../migrations/',import.meta.url);
+ const source=readdirSync(root,{withFileTypes:true}).filter(e=>e.name.endsWith('.sql')).map(e=>{
+  assert.ok(e.isFile(),'migration must be a regular file');
+  return {name:e.name,bytes:readFileSync(new URL(e.name,root))};
  });
- assert.equal(off,bytes.length);const index=sourceMigrationIndex(source);assert.equal(index.length,219);assert.equal(index.at(-1).name,'0221_workforce_staff_current_bank_profile.sql');
+ const index=sourceMigrationIndex(source),historical=index.slice(0,219);
+ assert.equal(historical.length,219);
+ assert.equal(historical.at(-1).name,'0221_workforce_staff_current_bank_profile.sql');
+ assert.equal(hashCanonical(historical),'4d5be49e4dda077d4843f9528dd8e95ae30409d53a62aeeae78e131b95ac3cc3');
 });
 
 import {HISTORICAL_0095,assertMigrationOrder} from './core-cd-v2-migration-order.mjs';
@@ -158,7 +160,7 @@ test('terminal completion binds authenticated postflight and cleanup proof',()=>
 import {createSyntheticProtectedHost} from './core-cd-v2-host.mjs';
 import {createNativeReadTransport} from './core-cd-v2-native-read.mjs';
 import {captureBuildOncePack,prepareStagingRuntimeReceipt} from './core-cd-v2-producer.mjs';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const nativeTokens={githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token'};
