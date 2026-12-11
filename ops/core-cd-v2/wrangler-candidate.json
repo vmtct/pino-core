@@ -1,0 +1,168 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pino-core-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-13",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "keep_vars": true,
+  "vars": {
+    "APP_ENV": "development",
+    "PINER_HANDOFF_BASE_URL": "https://piner.dev.invalid"
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pino-core-dev",
+      "database_id": "cc5a7721-f035-40eb-835c-163409f11490",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "pino-media"
+    },
+    {
+      "binding": "STAFF_DOCUMENTS",
+      "bucket_name": "pino-staff-documents-dev"
+    }
+  ],
+  "env": {
+    "staging": {
+      "name": "pino-core-staging",
+      "ratelimits": [
+        {
+          "name": "WEBSITE_SYNTHETIC_RATE_LIMIT",
+          "namespace_id": "2424",
+          "simple": {
+            "limit": 10,
+            "period": 60
+          }
+        }
+      ],
+      "triggers": {
+        "crons": [
+          "*/15 * * * *"
+        ]
+      },
+      "workers_dev": false,
+      "preview_urls": false,
+      "version_metadata": {
+        "binding": "CF_VERSION_METADATA"
+      },
+      "vars": {
+        "APP_ENV": "staging",
+        "WEBSITE_SYNTHETIC_ENABLED": "false",
+        "AFTERSCHOOL_PIN_BFF_ENABLED": "true",
+        "AFTERSCHOOL_PINORIA_READ_ENABLED": "true",
+        "PRIVATE_PORTFOLIO_READER_ENABLED": "true",
+        "PINER_HANDOFF_BASE_URL": "https://pino-web-piner-f0-preview.minhtri-van42.workers.dev",
+        "PARENT_OTP_PROVIDER": "speedsms",
+        "MEMBER_MEDIA_BUCKET_IDENTITY": "pino-member-media-staging",
+        "ZALO_APP_ID": "2596807513116390609",
+        "ZALO_PARENT_OTP_TEMPLATE_ID": "627390",
+        "CENTER_NETWORK_AGENT_CENTER_KEY": "can-tho"
+      },
+      "secrets": {
+        "required": [
+          "ZALO_APP_SECRET",
+          "ZALO_TOKEN_ENCRYPTION_KEY",
+          "SPEEDSMS_ACCESS_TOKEN",
+          "PARENT_PIN_PEPPER",
+          "STAFF_PIN_PEPPER",
+          "STAFF_PASSWORD_PEPPER",
+          "PINO_BOOTSTRAP_FOUNDER_EMAIL",
+          "PINO_BOOTSTRAP_FOUNDER_PASSWORD",
+          "STAFF_REGISTRATION_PII_KEY",
+          "PRACTICE_PUBLICATION_HMAC_KEY_V1",
+          "CENTER_NETWORK_AGENT_TOKEN"
+        ]
+      },
+      "observability": {
+        "enabled": true,
+        "head_sampling_rate": 1
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "pino-core-staging",
+          "database_id": "a1eb92f1-66b8-4f03-a01b-73dfec1480f4",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA",
+          "bucket_name": "pino-media-staging"
+        },
+        {
+          "binding": "STAFF_DOCUMENTS",
+          "bucket_name": "pino-staff-documents-staging"
+        },
+        {
+          "binding": "MEMBER_MEDIA",
+          "bucket_name": "pino-member-media-staging"
+        }
+      ]
+    },
+    "production": {
+      "name": "pino-core",
+      "workers_dev": false,
+      "preview_urls": false,
+      "version_metadata": {
+        "binding": "CF_VERSION_METADATA"
+      },
+      "vars": {
+        "APP_ENV": "production",
+        "PINER_HANDOFF_BASE_URL": "https://piner.pinohouse.art",
+        "PARENT_OTP_PROVIDER": "zalo",
+        "ZALO_PARENT_OTP_TEMPLATE_ID": "627390",
+        "PINO_GREENFIELD_INGRESS_MODE": "OPEN",
+        "MEMBER_MEDIA_BUCKET_IDENTITY": "pino-member-media-cutover-pap1017"
+      },
+      "secrets": {
+        "required": [
+          "PARENT_PIN_PEPPER",
+          "STAFF_PIN_PEPPER",
+          "STAFF_PASSWORD_PEPPER",
+          "PINO_BOOTSTRAP_FOUNDER_EMAIL",
+          "PINO_BOOTSTRAP_FOUNDER_PASSWORD",
+          "STAFF_REGISTRATION_PII_KEY",
+          "PRACTICE_PUBLICATION_HMAC_KEY_V1"
+        ]
+      },
+      "observability": {
+        "enabled": true,
+        "head_sampling_rate": 0.1
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "pino-core-cutover-20261127-pap1017",
+          "database_id": "b7c0f18c-afc2-4f2c-beed-949838d9bbfd",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA",
+          "bucket_name": "pino-media"
+        },
+        {
+          "binding": "STAFF_DOCUMENTS",
+          "bucket_name": "pino-staff-documents-cutover-pap1017"
+        },
+        {
+          "binding": "MEMBER_MEDIA",
+          "bucket_name": "pino-member-media-cutover-pap1017"
+        }
+      ]
+    }
+  }
+}
