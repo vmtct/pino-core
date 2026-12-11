@@ -137,3 +137,12 @@ export function reviewStagingFinalLink({build,uploadIntent,manifest,receipt,pack
   return {status:'STAGING_FINAL_LINK_REVIEW_ONLY',candidateSha256:v.candidateSha256,...flags};
  }catch(e){return {status:'HOLD',reason:e.message,...flags};}
 }
+
+export function reviewProductionUploadMetadata({manifest,configBytes,observation,now}={}){
+ try{
+  validateCandidate(manifest);
+  check(Buffer.isBuffer(configBytes)&&hashBytes(configBytes)===manifest.artifact.productionConfigSha256,'READBACK_PROD_CONFIG_DIGEST');
+  const r=targetMetadata({environment:'production',configBytes,target:manifest.target,observation,now});
+  return {status:'PRODUCTION_UPLOAD_METADATA_REVIEW_ONLY',effectiveBindingSha256:r.effectiveBindingSha256,scriptSettingsSha256:r.scriptSettingsSha256,...flags};
+ }catch(e){return {status:'HOLD',reason:e.message,...flags};}
+}

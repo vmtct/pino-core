@@ -1,0 +1,131 @@
+// PAP-2702/PAP-2703: strict synthetic R1 upload host. No transport, no live
+// authority, no hosted durability. This fixture owns immutable pack bytes and
+// reconstructs journal events rather than accepting a caller's event or PASS.
+import {check,digest,uuid,hashBytes,hashCanonical,exactKeys,same,noAuthority} from './core-cd-v2-canonical.mjs';
+import {parseRuntimePack,decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
+import {reviewProtectedAdmission,reviewEffectReadback} from './core-cd-v2-protected.mjs';
+import {prepareExactUploadArm,prepareExactUploadClaim} from './core-cd-v2-submission.mjs';
+import {reviewProductionUploadMetadata} from './core-cd-v2-upload-intent.mjs';
+import {createDisposableWriterJournal} from './core-cd-v2-local-journal.mjs';
+const flags={...noAuthority,sendable:false,effectAuthorized:false,hostedAdmissionVerified:false,globalLockAcquired:false,hostedPersistence:false};
+const t=x=>typeof x==='string'?Date.parse(x):NaN;
+const fresh=(at,now)=>t(at)<=t(now)&&t(now)-t(at)<=120000;
+const fail=reason=>({status:'HOLD',reason,...flags});
+const keys=(o,s,c)=>exactKeys(o,s.split(' '),c);
+const unknownReasons=['LOST_CLAIM_ACK','LOST_SEND_ACK','OPERATOR_LOSS','INCOMPLETE_NATIVE_READBACK','PROVIDER_STOP'];
+export function createSyntheticExactUploadHost({packBytes,configBytes}={}){
+ check(Buffer.isBuffer(packBytes)&&Buffer.isBuffer(configBytes),'STRICT_HOST_INPUT_BYTES');
+ const pack=Buffer.from(packBytes),config=Buffer.from(configBytes),p=parseRuntimePack(pack),packSha256=hashBytes(pack),configSha256=hashBytes(config);
+ function active(admission,now,o){
+  const a=reviewProtectedAdmission({...admission,now});
+  check(a.status==='PROTECTED_ADMISSION_SHAPE_REVIEW_ONLY'&&admission.manifest.risk.tier==='R1','STRICT_R1_ADMISSION_REQUIRED');
+  keys(o,'candidateSha256 authoritySha256 currentMainSha currentControlSha observedAt status providerStop nativeAuthorityReadbackSha256','STRICT_AUTHORITY_SHAPE');
+  check(o.candidateSha256===a.owner.candidateSha256&&o.authoritySha256===a.owner.authoritySha256&&o.currentMainSha===admission.currentMainSha&&o.currentControlSha===admission.currentControlSha&&o.status==='ACTIVE'&&o.providerStop===false&&fresh(o.observedAt,now)&&digest(o.nativeAuthorityReadbackSha256),'STRICT_AUTHORITY_DRIFT');
+  const m=admission.manifest;
+  check(m.artifact.productionConfigSha256===configSha256&&m.artifact.bundleSha256===p.bundleSha256&&m.source.sha===p.sourceSha&&m.artifact.lockfileSha256===p.lockfileSha256&&same(m.artifact.toolchain,p.toolchain)&&same(m.artifact.modules,p.index.modules.map(({name,sha256})=>({name,sha256}))),'STRICT_IMMUTABLE_INPUT_DRIFT');
+  return a;
+ }
+ function compactEvidence(m,versionId,moduleIndex,metadata){
+  const request={method:'GET',path:'/accounts/'+m.target.accountId+'/workers/workers/'+m.target.worker+'/versions/'+versionId,query:{include:'modules'}};
+  return hashCanonical({request,versionId,moduleIndex,predecessor:metadata.serving,metadata});
+ }
+ function prior(history,state){
+  const h=history.filter(x=>(x.event.owner?.operationId??x.event.operationId)===state.owner.operationId);
+  const acquisition=h.find(x=>x.event.kind==='ACQUIRE'),arm=h.find(x=>x.event.kind==='ARM_EXACT_UPLOAD');
+  check(acquisition&&acquisition.details.packSha256===packSha256&&acquisition.details.configSha256===configSha256,'STRICT_ACQUISITION_EVIDENCE');
+  return {admission:acquisition.details.admission,arm};
+ }
+ function compute(state,d,history,now){
+  if(d.kind==='ACQUIRE'){
+   keys(d,'kind admission authorityStatus idleProofSha256 packSha256 configSha256','STRICT_ACQUIRE_SHAPE');
+   check(state.phase==='IDLE'&&digest(d.idleProofSha256)&&d.packSha256===packSha256&&d.configSha256===configSha256,'STRICT_IDLE_OR_ARTIFACT_DRIFT');
+   const a=active(d.admission,now,d.authorityStatus);
+   return {event:{kind:'ACQUIRE',expectedRevision:state.revision,now,owner:a.owner,independentIdleProofSha256:d.idleProofSha256}};
+  }
+  check(state.owner,'STRICT_OWNER_REQUIRED');
+  const prev=prior(history,state),admissionInput={...prev.admission,now};
+  if(d.kind==='ARM'){
+   keys(d,'kind authorityStatus observation metadataObservation request nativeRequest','STRICT_ARM_SHAPE');
+   const q=prepareExactUploadArm({admissionInput,state,observation:d.observation,metadataObservation:d.metadataObservation,authorityStatus:d.authorityStatus,now,packBytes:pack,configBytes:config});
+   check(q.status==='EXACT_UPLOAD_ARM_PREPARED_ONLY'&&same(q.request,d.request)&&same(q.nativeRequest,d.nativeRequest),'STRICT_ARM_REDERIVATION:'+String(q.reason??'DRIFT'));
+   return {event:q.event};
+  }
+  check(prev.arm&&state.armed?.requestSha256===hashCanonical(prev.arm.details.request),'STRICT_PERSISTED_ARM_REQUIRED');
+  const request=prev.arm.details.request;
+  if(d.kind==='CLAIM'){
+   keys(d,'kind claimId authorityStatus observation metadataObservation','STRICT_CLAIM_SHAPE');
+   const q=prepareExactUploadClaim({admissionInput,state,request,expectedRevision:state.revision,claimId:d.claimId,authorityStatus:d.authorityStatus,observation:d.observation,metadataObservation:d.metadataObservation,packBytes:pack,configBytes:config,now});
+   check(q.status==='EXACT_UPLOAD_CLAIM_PREPARED_ONLY','STRICT_CLAIM_REDERIVATION:'+String(q.reason??'HOLD'));
+   return {event:q.event};
+  }
+  if(d.kind==='UNKNOWN'){
+   keys(d,'kind reason','STRICT_UNKNOWN_SHAPE');check(unknownReasons.includes(d.reason),'STRICT_UNKNOWN_REASON');
+   const q=reviewEffectReadback({manifest:admissionInput.manifest,state,request,observation:null,now});
+   check(q.event?.result==='UNKNOWN','STRICT_UNKNOWN_UNAVAILABLE');
+   return {event:q.event};
+  }
+  if(d.kind==='APPLIED'){
+   keys(d,'kind observer candidateVersionId moduleIndex metadata nativeEvidenceSha256 observedAt','STRICT_APPLIED_SHAPE');
+   check(d.observer==='SYNTHETIC_INDEPENDENT_READBACK'&&state.armed.claim!==null&&uuid(d.candidateVersionId)&&same(d.moduleIndex,p.index)&&digest(d.nativeEvidenceSha256)&&fresh(d.observedAt,now),'STRICT_EFFECT_EVIDENCE_DRIFT');
+   const m=admissionInput.manifest;
+   check(d.nativeEvidenceSha256===compactEvidence(m,d.candidateVersionId,d.moduleIndex,d.metadata),'STRICT_COMPACT_EVIDENCE_DRIFT');
+   const r=reviewProductionUploadMetadata({manifest:m,configBytes:config,observation:d.metadata,now});
+   check(r.status==='PRODUCTION_UPLOAD_METADATA_REVIEW_ONLY'&&r.effectiveBindingSha256===state.armed.effectiveBindingSha256&&r.scriptSettingsSha256===state.armed.scriptSettingsSha256,'STRICT_EFFECT_METADATA_DRIFT');
+   const o={action:'UPLOAD_NON_SERVING',requestSha256:state.armed.requestSha256,result:'APPLIED',observedAt:d.observedAt,evidenceSha256:hashCanonical(d),accountId:m.target.accountId,worker:m.target.worker,versionId:d.candidateVersionId,trafficPercent:0,bundleSha256:p.bundleSha256,configSha256,perimeterSha256:r.scriptSettingsSha256,serving:d.metadata.serving};
+   const q=reviewEffectReadback({manifest:m,state,request,observation:o,now});
+   check(q.status==='EFFECT_SHAPE_RECONCILED_ONLY'&&q.event?.result==='APPLIED','STRICT_EFFECT_UNQUALIFIED');
+   return {event:q.event};
+  }
+  throw Error('STRICT_ACTION_NOT_IMPLEMENTED');
+ }
+ const store=createDisposableWriterJournal({verifyEventEvidence:(s,e,d,h)=>same(compute(s,d,h,e.now).event,e)});
+ function open(){
+  const j=store.open();
+  function read(){return {...j.read(),...flags};}
+  function apply(details,now,revision){
+   try{
+    const before=read();check(before.status==='LOCAL_DURABLE_STATE_VERIFIED'&&before.state.revision===revision,'STRICT_CAS_STALE');
+    const q=compute(before.state,details,before.history,now),r=j.apply(q.event,details);
+    check(r.status==='LOCAL_ATOMIC_CAS_COMMITTED','STRICT_JOURNAL:'+String(r.reason??'HOLD'));
+    const after=read();check(after.status==='LOCAL_DURABLE_STATE_VERIFIED'&&after.state.revision===revision+1&&after.chainSha256===r.chainSha256&&same(after.history.at(-1),{event:q.event,details}),'STRICT_COMMIT_READBACK');
+    return {status:q.event.result==='UNKNOWN'?'STRICT_SYNTHETIC_UNKNOWN_HOLD':'STRICT_SYNTHETIC_COMMITTED',state:after.state,chainSha256:after.chainSha256,...flags};
+   }catch(e){return fail(e.message);}
+  }
+  function acquire({admission,authorityStatus,idleProofSha256,now,expectedRevision}={}){
+   return apply({kind:'ACQUIRE',admission,authorityStatus,idleProofSha256,packSha256,configSha256},now,expectedRevision);
+  }
+  function arm({authorityStatus,observation,metadataObservation,now,expectedRevision}={}){
+   try{
+    const r=read();check(r.status==='LOCAL_DURABLE_STATE_VERIFIED'&&r.state.revision===expectedRevision&&r.state.owner,'STRICT_CAS_STALE');
+    const a=prior(r.history,r.state).admission;
+    const q=prepareExactUploadArm({admissionInput:{...a,now},state:r.state,authorityStatus,observation,metadataObservation,packBytes:pack,configBytes:config,now});
+    check(q.status==='EXACT_UPLOAD_ARM_PREPARED_ONLY','STRICT_ARM:'+String(q.reason??'HOLD'));
+    return apply({kind:'ARM',authorityStatus,observation,metadataObservation,request:q.request,nativeRequest:q.nativeRequest},now,expectedRevision);
+   }catch(e){return fail(e.message);}
+  }
+  function claim({claimId,authorityStatus,observation,metadataObservation,now,expectedRevision}={}){
+   return apply({kind:'CLAIM',claimId,authorityStatus,observation,metadataObservation},now,expectedRevision);
+  }
+  function unknown({reason,now,expectedRevision}={}){return apply({kind:'UNKNOWN',reason},now,expectedRevision);}
+  function reconcileApplied({candidateVersionId,metadataVersionId,request,versionResponse,deploymentsBefore,deploymentsAfter,metadata,observedAt,now,expectedRevision}={}){
+   const r=read();
+   if(r.status!=='LOCAL_DURABLE_STATE_VERIFIED'||r.state.revision!==expectedRevision||!r.state.owner||!r.state.armed)return fail('STRICT_CAS_STALE');
+   try{
+    check(r.state.armed.claim!==null&&metadataVersionId===candidateVersionId,'STRICT_UNCLAIMED_OR_METADATA_VERSION_DRIFT');
+    const m=prior(r.history,r.state).admission.manifest;
+    const q=decodeExactVersionModuleReadback({manifest:m,mode:'NON_SERVING_PRODUCTION',candidateVersionId,request,versionResponse,deploymentsBefore,deploymentsAfter});
+    check(q.status==='CF_EXACT_VERSION_MODULES_MATCH_REVIEW_ONLY'&&q.bundleSha256===p.bundleSha256&&same(q.observedPredecessor,metadata.serving),'STRICT_RAW_VERSION_DRIFT');
+    const md=reviewProductionUploadMetadata({manifest:m,configBytes:config,observation:metadata,now});
+    check(md.status==='PRODUCTION_UPLOAD_METADATA_REVIEW_ONLY'&&md.effectiveBindingSha256===r.state.armed.effectiveBindingSha256&&md.scriptSettingsSha256===r.state.armed.scriptSettingsSha256&&fresh(observedAt,now),'STRICT_RAW_METADATA_DRIFT');
+    // Journal only compact canonical typed proof. The raw bytes were checked
+    // at this boundary; hosted immutable raw evidence custody is still needed.
+    const nativeEvidenceSha256=compactEvidence(m,candidateVersionId,p.index,metadata);
+    return apply({kind:'APPLIED',observer:'SYNTHETIC_INDEPENDENT_READBACK',candidateVersionId,moduleIndex:p.index,metadata,nativeEvidenceSha256,observedAt},now,expectedRevision);
+   }catch{
+    return unknown({reason:'INCOMPLETE_NATIVE_READBACK',now,expectedRevision});
+   }
+  }
+  return Object.freeze({read,acquire,arm,claim,unknown,reconcileApplied,close:j.close});
+ }
+ return Object.freeze({open,cleanup:store.cleanup});
+}

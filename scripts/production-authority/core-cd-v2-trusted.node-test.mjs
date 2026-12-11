@@ -314,3 +314,70 @@ test('crash before claim remains non-sendable; UNKNOWN cannot be armed or claime
  const u=reviewEffectReadback({manifest:x.f.admissionInput.manifest,state:x.state,request:x.p.request,observation:null,now:NOW});hold(u);const recon=x.k.apply(u.event);assert.equal(recon.status,'LOCAL_ATOMIC_CAS_COMMITTED',recon.reason);
  assert.equal(recon.state.phase,'RECONCILING');assert.equal(recon.state.armed.claim,null);hold(prepareExactUploadClaim(claimInput({...x,state:recon.state})));hold(prepareExactUploadArm({...x.f,state:recon.state}));
 }));
+
+import {createSyntheticExactUploadHost} from './core-cd-v2-strict-host.mjs';
+function strictFixture(fn){
+ const f=exactSubmissionFixture(),h=createSyntheticExactUploadHost({packBytes:f.packBytes,configBytes:f.configBytes});let j,k;
+ try{
+  j=h.open();k=h.open();
+  const a=j.acquire({admission:f.admissionInput,authorityStatus:f.authorityStatus,idleProofSha256:H(),now:NOW,expectedRevision:0});
+  assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);
+  const armInput={authorityStatus:f.authorityStatus,observation:f.observation,metadataObservation:f.metadataObservation,now:NOW,expectedRevision:a.state.revision};
+  const armed=j.arm(armInput);assert.equal(armed.status,'STRICT_SYNTHETIC_COMMITTED',armed.reason);closed(armed);
+  return fn({f,h,j,k,a,armed,claimInput:{...armInput,expectedRevision:armed.state.revision,claimId:U(87)}});
+ }finally{j?.close();k?.close();h.cleanup();}
+}
+function claimStrict(x){
+ const r=x.j.claim(x.claimInput);assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);assert.equal(r.sendable,false);return r;
+}
+function nativeUploadReadback(x,revision,now=NOW){
+ const m=x.f.admissionInput.manifest,versionId=U(89),serving=x.f.metadataObservation.serving;
+ const deployments={success:true,errors:[],result:{deployments:[{id:serving.deploymentId,versions:[{version_id:serving.versionId,percentage:100}]}]}};
+ return {candidateVersionId:versionId,metadataVersionId:versionId,request:{method:'GET',path:'/accounts/'+m.target.accountId+'/workers/workers/'+m.target.worker+'/versions/'+versionId,query:{include:'modules'}},versionResponse:{success:true,errors:[],result:{id:versionId,main_module:'index.js',modules:modules().map(y=>({name:y.name,content_type:y.contentType,content_base64:y.bytes.toString('base64')}))}},deploymentsBefore:clone(deployments),deploymentsAfter:clone(deployments),metadata:{...clone(x.f.metadataObservation),observedAt:now},observedAt:now,now,expectedRevision:revision};
+}
+test('strict upload host reconstructs persisted ARM/CLAIM and raw module readback; no generic event or send surface',()=>strictFixture(x=>{
+ assert.deepEqual(Object.keys(x.j).sort(),['acquire','arm','claim','close','read','reconcileApplied','unknown']);
+ const r=claimStrict(x);hold(x.k.claim({...x.claimInput,claimId:U(88)}));hold(x.k.claim({...x.claimInput,expectedRevision:r.state.revision,claimId:U(88)}));
+ const other=x.h.open();try{
+  const a=other.read();assert.equal(a.status,'LOCAL_DURABLE_STATE_VERIFIED',a.reason);assert.deepEqual(a.state,r.state);assert.equal(a.history.at(-2).event.kind,'ARM_EXACT_UPLOAD');assert.equal(a.history.at(-1).event.kind,'CLAIM_EXACT_UPLOAD');assert.equal(a.state.armed.claim.claimId,U(87));
+  const q=other.reconcileApplied(nativeUploadReadback(x,r.state.revision));assert.equal(q.status,'STRICT_SYNTHETIC_COMMITTED',q.reason);closed(q);assert.equal(q.state.steps[0].result,'APPLIED');assert.equal(q.state.armed,null);
+  const after=x.k.read();assert.equal(after.history.at(-1).details.kind,'APPLIED');assert.equal(after.history.at(-1).details.moduleIndex.modules.length,2);assert.ok(!Object.hasOwn(after.history.at(-1).details,'versionResponse'));assert.deepEqual(after.state,q.state);
+  hold(other.claim({...x.claimInput,expectedRevision:q.state.revision}));hold(other.arm({...x.claimInput,expectedRevision:q.state.revision}));
+ }finally{other.close();}
+}));
+test('strict host cannot reconcile an unclaimed upload as APPLIED',()=>strictFixture(x=>{
+ const r=x.k.reconcileApplied(nativeUploadReadback(x,x.armed.state.revision));assert.equal(r.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',r.reason);assert.equal(r.state.phase,'RECONCILING');assert.equal(r.state.armed.claim,null);closed(r);hold(x.j.claim({...x.claimInput,expectedRevision:r.state.revision}));
+}));
+for(const [name,mut] of [
+ ['wrong exact version request',r=>r.request.path=r.request.path.replace(/\/versions\/.+$/,'/versions/latest')],
+ ['wrong returned version',r=>r.versionResponse.result.id=U(90)],
+ ['changed module bytes',r=>r.versionResponse.result.modules[0].content_base64=Buffer.from('bad').toString('base64')],
+ ['incomplete module inventory',r=>r.versionResponse.result.modules.pop()],
+ ['unexpected asset',r=>r.versionResponse.result.assets={synthetic:true}],
+ ['serving deployment drift',r=>r.deploymentsAfter.result.deployments[0].id=U(91)],
+ ['nonzero traffic',r=>r.deploymentsAfter.result.deployments[0].versions[0].percentage=50],
+ ['binding drift',r=>r.metadata.versionBindings.pop()],
+ ['metadata version mismatch',r=>r.metadataVersionId=U(90)],
+ ['script settings drift',r=>r.metadata.scriptSettingsSha256=H('f')],
+ ['preview enabled',r=>r.metadata.previewUrls=true],
+ ['stale observation',r=>r.observedAt='2026-12-11T08:20:00.000Z'],
+])test('strict host native readback UNKNOWN: '+name,()=>strictFixture(x=>{
+ const c=claimStrict(x),input=nativeUploadReadback(x,c.state.revision);mut(input);const r=x.k.reconcileApplied(input);
+ assert.equal(r.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',r.reason);assert.equal(r.state.phase,'RECONCILING');closed(r);
+ const other=x.h.open();try{assert.deepEqual(other.read().state,r.state);hold(other.claim({...x.claimInput,expectedRevision:r.state.revision,claimId:U(88)}));}finally{other.close();}
+}));
+test('strict host lost response can reconcile after expiry without reauthorizing send',()=>strictFixture(x=>{
+ const c=claimStrict(x),u=x.k.unknown({reason:'LOST_SEND_ACK',now:END,expectedRevision:c.state.revision});assert.equal(u.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',u.reason);assert.equal(u.state.phase,'RECONCILING');
+ hold(x.j.claim({...x.claimInput,now:END,expectedRevision:u.state.revision,claimId:U(88)}));
+ const r=x.j.reconcileApplied(nativeUploadReadback(x,u.state.revision,END));assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);assert.equal(r.state.steps[0].result,'APPLIED');
+}));
+test('strict host rejects stale claim revision and late authority or native metadata drift',()=>strictFixture(x=>{
+ for(const mutate of [a=>a.expectedRevision--,a=>a.authorityStatus.status='REVOKED',a=>a.observation.providerRefusal=true,a=>a.metadataObservation.scriptSettingsSha256=H('f')]){
+  const a=clone(x.claimInput);mutate(a);hold(x.k.claim(a));
+  assert.equal(x.j.read().state.armed.claim,null);
+ }
+}));
+test('strict host does not accept changed immutable inputs',()=>{
+ const f=exactSubmissionFixture(),h=createSyntheticExactUploadHost({packBytes:f.packBytes,configBytes:Buffer.concat([f.configBytes,Buffer.from(' ')])});const j=h.open();
+ try{hold(j.acquire({admission:f.admissionInput,authorityStatus:f.authorityStatus,idleProofSha256:H(),now:NOW,expectedRevision:0}));assert.equal(j.read().state.phase,'IDLE');}finally{j.close();h.cleanup();}
+});
