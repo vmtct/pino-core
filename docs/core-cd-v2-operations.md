@@ -174,3 +174,27 @@ authenticated evidence; an independently enforced protected bootstrap/cleanup
 path is still mandatory. The planned environment is core-cdv2-m4-bootstrap,
 not an existing or activated environment. Do not reuse the production-train
 environment or substitute caller assertions for actual cleanup custody.
+
+### M4A native bootstrap adapter (offline broker qualification)
+
+The fixed native inventory collector reads the complete first Workers page,
+exact-name D1 page and default-jurisdiction R2 page (no cursor). A count,
+page, identity, native envelope, or private empty Worker discrepancy HOLDs.
+This is intentionally bounded; a full page or missing completeness is not
+proof of absence. D1 table emptiness and R2 object/domain emptiness are
+separate postflight checks, not inferred from a create response.
+
+The isolated adapter qualifies the exact three POST effects against a bound
+injected broker: before each effect collect native inventory; require an
+independently persisted claim/readback before the one attempt; retain a
+response digest, provider Ray ID and assigned resource identity; require
+receipt readback and new inventory identity before proceeding. Failure,
+denial, lost response, or identity drift retains the armed resource and
+stops; no retry, fallback, cleanup or runtime upload. This is source-only
+fixture qualification, not a real broker, credential, journal, or hosted
+admission. No executable workflow is registered. The dedicated main-only
+GitHub environment is protected but empty. Bootstrap D1/R2/Worker create
+permissions are account-scoped; isolate them in a short-lived privileged
+bootstrap/cleanup broker, never the runtime writer. Individual Worker
+permissions apply only after the assigned Worker identity exists. Prove
+the independent custody and effective scope before hosted activation.
