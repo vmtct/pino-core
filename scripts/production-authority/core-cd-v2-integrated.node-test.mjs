@@ -30,9 +30,18 @@ function workflowFixtures(){
 test('pinned workflow census exactly regenerates all source files',()=>{
  const dir=new URL('../../.github/workflows/',import.meta.url);
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
- const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files);
+ // Preserve the historical pinned baseline; explicitly admit only the exact
+ // newly prepared, credential-bearing read-only control as a source delta.
+ // This does not update the historical source SHA or confer runtime authority.
+ const addedName='core-cdv2-m4-bootstrap.yml';
+ assert.equal(files.length,172);
+ const added=files.filter(f=>f.name===addedName);
+ assert.equal(added.length,1);
+ const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>f.name!==addedName));
  assert.equal(inv.rows.length,171);
  assert.deepEqual(inv,JSON.parse(read('ops/core-cd-v2/source-workflow-census.json')));
+ const delta=buildWorkflowInventory(S(),added).rows[0];
+ assert.deepEqual(delta,{name:addedName,sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'});
  assert.ok(inv.rows.find(x=>x.name==='core-production-release.yml').tags.includes('OLD_D1'));
  assert.ok(inv.rows.find(x=>x.name==='production-runtime-secret-bootstrap.yml').reviewClass==='CREDENTIAL_SEPARATE');
  assert.ok(inv.rows.find(x=>x.name==='core-greenfield-production-release.yml').reviewClass==='STRUCTURAL_SEPARATE');

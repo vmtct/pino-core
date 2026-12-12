@@ -198,3 +198,27 @@ permissions are account-scoped; isolate them in a short-lived privileged
 bootstrap/cleanup broker, never the runtime writer. Individual Worker
 permissions apply only after the assigned Worker identity exists. Prove
 the independent custody and effective scope before hosted activation.
+
+### M4A native protected custody preflight (isolated source, no effects)
+A manual-only main workflow uses the empty dedicated environment and
+SHA-pinned checkout/setup/upload actions, a read-only GitHub token, exact
+native run/attempt/actor/workflow/source and all seven CI job identities,
+and a short-lived protected preflight authority variable. The two new
+account tokens must be independently issued and provisioned into the
+environment only after exact source merge/activation admission. The read-only
+token reads both actual account token policies; the write token is only
+verified with GET /tokens/verify. The preflight requires exact account
+resource, permitted groups and bounded expiry; neither token may be an
+existing Production credential. Fresh native absence and existing Worker,
+D1 and R2 identity pins are bracketed. Only sanitized digest evidence is
+uploaded, not raw metadata, secret values or token IDs. This workflow never
+sends a mutation, grants cleanup or confers hosted create authority. Actual
+GitHub-hosted API permissions/response shapes and independent custody still
+require native qualification. A subsequent separately admitted broker must
+consume that exact native receipt and durably claim each effect before send.
+
+Historical source census remains pinned to the 171 files at the original
+main SHA; the 172nd file is an explicitly hash-pinned, credential-separate
+preflight control. Source tests require the original census to match
+byte-for-byte and reject every unexpected additional workflow or change.
+This is a source delta, not a refreshed provider workflow inventory.
