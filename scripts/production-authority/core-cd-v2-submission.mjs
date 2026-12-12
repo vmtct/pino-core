@@ -15,7 +15,7 @@ function authority(input,state,now,authorityStatus){
  return a;
 }
 function exactUpload(input){
- const r=prepareExactVersionUpload({environment:'production',manifest:input.admissionInput.manifest,packBytes:input.packBytes,configBytes:input.configBytes,observation:input.metadataObservation,now:input.now});
+ const r=prepareExactVersionUpload({environment:'production',manifest:input.admissionInput.manifest,packBytes:input.packBytes,configBytes:input.configBytes,observation:input.metadataObservation,now:input.now,attribution:{operationId:input.state.owner.operationId,authoritySha256:input.state.owner.authoritySha256}});
  check(r.status==='EXACT_VERSION_UPLOAD_REVIEW_ONLY'&&r.request.query.deploy===false&&hashBytes(r.bodyBytes)===r.request.bodySha256&&hashCanonical(r.request)===r.requestSha256,'SUBMISSION_NATIVE_REQUEST:'+String(r.reason??'HOLD'));
  return r;
 }

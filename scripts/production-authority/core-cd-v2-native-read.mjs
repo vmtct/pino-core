@@ -39,6 +39,12 @@ function requestPath(req){
  check(m&&uuid(m[1])&&req.query.include==='modules','CF_EXACT_VERSION_QUERY');
  return req.path+'?include=modules';
 }
+function productionInventoryPath(req){
+ exactKeys(req,['method','path','query'],'CF_UPLOAD_INVENTORY_REQUEST_SHAPE');
+ const path='/accounts/'+BASELINE.accountId+'/workers/workers/'+BASELINE.worker+'/versions';
+ check(req.method==='GET'&&req.path===path&&same(req.query,{page:1,per_page:100}),'CF_UPLOAD_INVENTORY_GET_ONLY');
+ return path+'?page=1&per_page=100';
+}
 function productionModulesPath(req){
  exactKeys(req,['method','path','query'],'CF_UPLOAD_MODULE_REQUEST_SHAPE');
  const prefix='/accounts/'+BASELINE.accountId+'/workers/workers/'+BASELINE.worker+'/versions/';
@@ -83,6 +89,7 @@ export function createNativeReadTransport({githubReadToken,cloudflareReadToken,f
  }
  async function readCloudflareMetadata(req){return rawCloudflare(metadataPath(req),2*1024*1024);}
  async function readCloudflareUploadModules(req){return rawCloudflare(productionModulesPath(req),maxJson);}
+ async function readCloudflareUploadInventory(req){return rawCloudflare(productionInventoryPath(req),2*1024*1024);}
  async function downloadZip(artifactId){
   check(positive(artifactId),'ARTIFACT_ID_REQUIRED');
   let r=await request(ghBase+repo+'/actions/artifacts/'+artifactId+'/zip',{...headers(gh,true),Accept:'application/octet-stream'});
@@ -96,5 +103,5 @@ export function createNativeReadTransport({githubReadToken,cloudflareReadToken,f
   check(r.status===200,'ARTIFACT_DOWNLOAD_NOT_200');
   return boundedBody(r,maxZip);
  }
- return Object.freeze({readGithub,readCloudflare,readCloudflareMetadata,readCloudflareUploadModules,downloadZip,...noAuthority,protectedHostVerified:false});
+ return Object.freeze({readGithub,readCloudflare,readCloudflareMetadata,readCloudflareUploadModules,readCloudflareUploadInventory,downloadZip,...noAuthority,protectedHostVerified:false});
 }

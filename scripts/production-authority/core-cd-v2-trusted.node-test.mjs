@@ -785,3 +785,82 @@ test('collected host module GET aperture rejects other workers, latest, extra qu
  for(const r of [{method:'POST',path,query:{include:'modules'}},{method:'GET',path:path.replace(U(89),'latest'),query:{include:'modules'}},{method:'GET',path:path.replace(BASELINE.worker,'pino-team-os'),query:{include:'modules'}},{method:'GET',path,query:{include:'modules',extra:1}}])await assert.rejects(()=>x.transport.readCloudflareUploadModules(r));
  assert.equal(x.calls.length,0);
 }));
+
+
+import {reviewNativeUploadCreationAttribution} from './core-cd-v2-native-metadata.mjs';
+import {nativeUploadOperationTag} from './core-cd-v2-upload-intent.mjs';
+const listInventory=(target,rows,observedAt)=>({request:{method:'GET',path:'/accounts/'+target.accountId+'/workers/workers/'+target.worker+'/versions',query:{page:1,per_page:100}},observedAt,bytes:Buffer.from(JSON.stringify({...metadataEnvelope(rows),result_info:{page:1,per_page:100,count:rows.length,total_count:rows.length}}))});
+function changeInventory(r,mut){const e=JSON.parse(r.bytes);mut(e.result,e.result_info,e);r.bytes=Buffer.from(JSON.stringify(e));}
+function attributionFixture(fn){
+ return nativeHostFixture(x=>{
+  const claim=nativeHostClaim(x),state=claim.state,m=x.f.admissionInput.manifest,attribution={operationId:state.owner.operationId,authoritySha256:state.owner.authoritySha256};
+  const tag=nativeUploadOperationTag({target:m.target,candidateSha256:state.owner.candidateSha256,...attribution});
+  const now='2026-12-11T08:30:10.000Z',effect=nativeEffectFixture(x,state.revision,now);
+  for(const role of ['candidate','modules']){
+   const row=effect.records[role],env=JSON.parse(row.bytes);
+   env.result.annotations['workers/tag']=tag;env.result.created_on='2026-12-11T08:30:05.123456Z';
+   row.bytes=Buffer.from(JSON.stringify(env));
+  }
+  const prev=JSON.parse(x.claimInput.records.predecessor.bytes).result,next=JSON.parse(effect.records.candidate.bytes).result;
+  const claimInventory=listInventory(m.target,[prev],NOW),effectInventory=listInventory(m.target,[next,prev],now);
+  const input={manifest:m,state,packBytes:x.f.packBytes,configBytes:x.f.configBytes,claimRecords:x.claimInput.records,claimInventory,effectRecords:effect.records,effectInventory,candidateVersionId:effect.candidateVersionId,now};
+  return fn({x,input,tag,attribution,prev,next});
+ });
+}
+test('native creation attribution binds unique operation tag to exact claimed request and one new inventory row',()=>attributionFixture(({x,input,tag,attribution})=>{
+ const q=reviewNativeUploadCreationAttribution(input);
+ assert.equal(q.status,'NATIVE_UPLOAD_CREATION_SHAPE_REVIEW_ONLY',q.reason);closed(q);
+ assert.equal(q.operationId,input.state.owner.operationId);assert.equal(q.claimId,input.state.armed.claim.claimId);
+ assert.equal(q.candidateVersionId,input.candidateVersionId);assert.equal(q.priorCount,1);assert.equal(q.afterCount,2);
+ for(const field of ['creationAttributionVerified','providerAuditVerified','exclusiveWriterVerified','sendable','transportAuthenticated','rawEvidenceCustodyVerified'])assert.equal(q[field],false,field);
+ const md=reviewedNative({environment:'production',target:input.manifest.target,configBytes:input.configBytes,records:input.claimRecords,now:NOW});
+ const u=prepareExactVersionUpload({environment:'production',manifest:input.manifest,configBytes:input.configBytes,packBytes:input.packBytes,observation:md.observation,now:NOW,attribution});
+ assert.equal(u.requestSha256,input.state.armed.nativeRequestSha256);assert.deepEqual(JSON.parse(u.bodyBytes).annotations,{'workers/tag':tag});assert.equal(tag.length,74);
+ assert.ok(!JSON.stringify(q).includes('synthetic-runtime-managed-value'));
+ const other=prepareExactVersionUpload({environment:'production',manifest:input.manifest,configBytes:input.configBytes,packBytes:input.packBytes,observation:md.observation,now:NOW,attribution:{...attribution,operationId:U(78)}});
+ assert.notEqual(other.requestSha256,u.requestSha256);
+}));
+for(const [name,mut] of [
+ ['unclaimed upload',({input})=>input.state.armed.claim=null],
+ ['claimed native request drift',({input})=>input.state.armed.nativeRequestSha256=H('f')],
+ ['preexisting version with exact payload',({input,next,prev})=>{input.claimInventory=listInventory(input.manifest.target,[next,prev],NOW)}],
+ ['preexisting correlation tag',({input,tag})=>changeInventory(input.claimInventory,rows=>rows[0].annotations['workers/tag']=tag)],
+ ['partial before inventory',({input})=>changeInventory(input.claimInventory,(_r,p)=>p.total_count=101)],
+ ['partial after inventory',({input})=>changeInventory(input.effectInventory,(_r,p)=>p.total_count=101)],
+ ['additional version',({input,next})=>changeInventory(input.effectInventory,(rows,p)=>{rows.unshift({...next,id:U(91),number:3});p.count++;p.total_count++})],
+ ['changed historical version',({input})=>changeInventory(input.effectInventory,rows=>rows[1].annotations['workers/message']='drift')],
+ ['duplicate ID',({input})=>changeInventory(input.effectInventory,rows=>rows[1].id=rows[0].id)],
+ ['wrong inventory worker',({input})=>input.claimInventory.request.path=input.claimInventory.request.path.replace('/pino-core/','/pino-team-os/')],
+ ['inventory outside bracket',({input})=>input.claimInventory.observedAt='2026-12-11T08:30:01.000Z'],
+ ['wrong creation time',({input})=>{
+   for(const r of ['candidate','modules'])alterNative({records:input.effectRecords},r,v=>v.created_on='2026-12-11T08:29:59.999999Z');
+   changeInventory(input.effectInventory,rows=>rows[0].created_on='2026-12-11T08:29:59.999999Z');
+ }],
+ ['wrong correlation tag',({input})=>{
+   for(const r of ['candidate','modules'])alterNative({records:input.effectRecords},r,v=>v.annotations['workers/tag']='other');
+   changeInventory(input.effectInventory,rows=>rows[0].annotations['workers/tag']='other');
+ }],
+ ['candidate raw mismatch',({input})=>changeInventory(input.effectInventory,rows=>rows[0].author_id='different')],
+ ['wrong creation origin',({input})=>{
+   for(const r of ['candidate','modules'])alterNative({records:input.effectRecords},r,v=>v.annotations['workers/triggered_by']='other');
+   changeInventory(input.effectInventory,rows=>rows[0].annotations['workers/triggered_by']='other');
+ }],
+ ['version number jump',({input})=>{
+   for(const r of ['candidate','modules'])alterNative({records:input.effectRecords},r,v=>v.number=4);
+   changeInventory(input.effectInventory,rows=>rows[0].number=4);
+ }],
+ ['duplicate raw inventory key',({input})=>input.claimInventory.bytes=Buffer.from(input.claimInventory.bytes.toString().replace('"count":1','"count":1,"count":1'))]
+])test('native creation attribution HOLD: '+name,()=>attributionFixture(x=>{
+ mut(x);hold(reviewNativeUploadCreationAttribution(x.input));
+}));
+test('native creation inventory transport has exact bounded GET aperture only',async()=>{
+ const calls=[],t=createNativeReadTransport({githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token',fetchImpl:async(url,init)=>{
+  calls.push({url,method:init.method,redirect:init.redirect});
+  return new Response('{"synthetic":true}',{status:200,headers:{'content-type':'application/json'}});
+ }});
+ const request={method:'GET',path:'/accounts/'+BASELINE.accountId+'/workers/workers/'+BASELINE.worker+'/versions',query:{page:1,per_page:100}};
+ for(const r of [{...request,method:'POST'},{...request,query:{page:2,per_page:100}},{...request,query:{page:1,per_page:2}},{...request,path:request.path.replace('/pino-core/','/pino-team-os/')}])await assert.rejects(()=>t.readCloudflareUploadInventory(r));
+ assert.equal(calls.length,0);
+ assert.equal((await t.readCloudflareUploadInventory(request)).toString(),'{"synthetic":true}');
+ assert.deepEqual(calls,[{url:'https://api.cloudflare.com/client/v4'+request.path+'?page=1&per_page=100',method:'GET',redirect:'manual'}]);
+});

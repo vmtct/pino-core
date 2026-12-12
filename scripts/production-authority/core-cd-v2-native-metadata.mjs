@@ -4,7 +4,8 @@
 import {check,plain,uuid,digest,positive,exactKeys,hashCanonical,same,unique,noAuthority} from './core-cd-v2-canonical.mjs';
 import {BASELINE} from './core-cd-v2-baseline.mjs';
 import {decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
-import {reviewNativeTargetMetadata} from './core-cd-v2-upload-intent.mjs';
+import {reviewNativeTargetMetadata,prepareExactVersionUpload,nativeUploadOperationTag} from './core-cd-v2-upload-intent.mjs';
+import {validateCandidate} from './core-cd-v2-manifest.mjs';
 const flags={...noAuthority,sendable:false,transportAuthenticated:false,rawEvidenceCustodyVerified:false};
 const NUM=Symbol('native-decimal'),MAX=2*1024*1024;
 const keys=(v,s,e)=>exactKeys(v,s.split(' '),e);
@@ -282,4 +283,51 @@ export async function collectNativeUploadSnapshot({environment,target,configByte
 export async function collectNativeUploadMetadata(input={}){
  const r=await collectNativeUploadSnapshot(input);
  return r.status==='NATIVE_RAW_SNAPSHOT_REVIEW_ONLY'?r.proof:r;
+}
+
+
+// PAP-2702/PAP-2703: native creation attribution is a separate, source-only
+// proof contract. A complete bounded inventory is required. A first page of
+// a larger inventory must HOLD, never serve as proof of absence.
+function creationInventory(rec,target,earliest,latest){
+ keys(rec,'request bytes observedAt','NATIVE_CREATION_INVENTORY_RECORD');
+ const request={method:'GET',path:'/accounts/'+target.accountId+'/workers/workers/'+target.worker+'/versions',query:{page:1,per_page:100}};
+ check(same(rec.request,request)&&iso(rec.observedAt)&&Date.parse(rec.observedAt)>=Date.parse(earliest)&&Date.parse(rec.observedAt)<=Date.parse(latest),'NATIVE_CREATION_INVENTORY_SCOPE');
+ const env=parse(rec.bytes),p=env.result_info;
+ keys(env,'success errors messages result result_info','NATIVE_CREATION_INVENTORY_ENVELOPE');
+ keys(p,'page per_page count total_count','NATIVE_CREATION_INVENTORY_PAGE');
+ check(env.success===true&&Array.isArray(env.errors)&&!env.errors.length&&Array.isArray(env.messages)&&!env.messages.length&&Array.isArray(env.result)&&env.result.length>0&&env.result.length<=100&&integer(p.page)===1&&integer(p.per_page)===100&&integer(p.count)===env.result.length&&integer(p.total_count)===env.result.length,'NATIVE_CREATION_INVENTORY_INCOMPLETE');
+ const rows=env.result;
+ for(const row of rows)version(row,row.id);
+ check(unique(rows.map(r=>r.id))&&unique(rows.map(r=>integer(r.number)))&&rows.every((r,i)=>i===0||integer(rows[i-1].number)>integer(r.number)),'NATIVE_CREATION_INVENTORY_ORDER');
+ return rows;
+}
+export function reviewNativeUploadCreationAttribution({manifest,state,packBytes,configBytes,claimRecords,claimInventory,effectRecords,effectInventory,candidateVersionId,now}={}){
+ try{
+  const v=validateCandidate(manifest),target=manifest.target,owner=state?.owner,arm=state?.armed,claim=arm?.claim;
+  check(['ARMED','RECONCILING'].includes(state?.phase)&&owner?.candidateSha256===v.candidateSha256&&uuid(owner.operationId)&&digest(owner.authoritySha256)&&arm?.action==='UPLOAD_NON_SERVING'&&digest(arm.nativeRequestSha256)&&digest(arm.effectiveBindingSha256)&&digest(arm.scriptSettingsSha256)&&uuid(claim?.claimId)&&digest(claim.authorityReadbackSha256)&&iso(claim.claimedAt)&&iso(owner.expiresAt)&&Date.parse(claim.claimedAt)<Date.parse(owner.expiresAt)&&iso(now)&&Date.parse(now)>=Date.parse(claim.claimedAt),'NATIVE_CREATION_EXACT_CLAIM');
+  const at=claim.claimedAt;
+  const c=reviewNativeUploadMetadata({environment:'production',target,configBytes,records:claimRecords,now:at});
+  check(c.status==='NATIVE_METADATA_SHAPE_REVIEW_ONLY'&&c.observation.scriptSettingsSha256===arm.scriptSettingsSha256,'NATIVE_CREATION_CLAIM_METADATA');
+  const attribution={operationId:owner.operationId,authoritySha256:owner.authoritySha256};
+  const u=prepareExactVersionUpload({environment:'production',manifest,packBytes,configBytes,observation:c.observation,now:at,attribution});
+  check(u.status==='EXACT_VERSION_UPLOAD_REVIEW_ONLY'&&u.requestSha256===arm.nativeRequestSha256&&u.effectiveBindingSha256===arm.effectiveBindingSha256&&u.scriptSettingsSha256===arm.scriptSettingsSha256,'NATIVE_CREATION_REQUEST_DRIFT');
+  const tag=nativeUploadOperationTag({target,candidateSha256:v.candidateSha256,...attribution});
+  check(Date.parse(effectRecords.before.observedAt)>=Date.parse(at)&&sameNativePredecessorMetadata(claimRecords,effectRecords),'NATIVE_CREATION_PREDECESSOR_DRIFT');
+  const e=reviewNativeUploadEffect({environment:'production',target,configBytes,manifest,records:effectRecords,now,candidateVersionId,expectedScriptSettingsSha256:arm.scriptSettingsSha256});
+  check(e.status==='NATIVE_UPLOAD_EFFECT_SHAPE_REVIEW_ONLY','NATIVE_CREATION_EFFECT_METADATA');
+  const before=creationInventory(claimInventory,target,claimRecords.before.observedAt,claimRecords.after.observedAt);
+  const after=creationInventory(effectInventory,target,effectRecords.before.observedAt,effectRecords.after.observedAt);
+  const prior=before.find(r=>r.id===target.predecessorVersionId);
+  const rawPrior=parse(claimRecords.predecessor.bytes).result,rawCandidate=parse(effectRecords.candidate.bytes).result;
+  check(prior&&eq(prior,rawPrior)&&!before.some(r=>r.id===candidateVersionId||r.annotations['workers/tag']===tag),'NATIVE_CREATION_PREEXISTING_OR_PREDECESSOR');
+  check(after.length===before.length+1&&after[0].id===candidateVersionId&&eq(after[0],rawCandidate)&&integer(after[0].number)===integer(before[0].number)+1&&before.every((r,i)=>eq(r,after[i+1])),'NATIVE_CREATION_NOT_UNIQUE_ADDITION');
+  check(after[0].annotations['workers/tag']===tag&&after.filter(r=>r.annotations['workers/tag']===tag).length===1&&after[0].annotations['workers/triggered_by']==='version_upload','NATIVE_CREATION_TAG_OR_ORIGIN');
+  const created=Date.parse(after[0].created_on);
+  check(created>Date.parse(at)&&created<=Date.parse(effectInventory.observedAt)&&created<=Date.parse(effectRecords.candidate.observedAt),'NATIVE_CREATION_TIME_NOT_PROVEN');
+  // A normalized inventory is not a provider audit or independent exclusive
+  // writer proof. Do not use this shape review alone as a durable APPLIED.
+  const evidence={kind:'PINO_NATIVE_UPLOAD_CREATION_SHAPE_V1',operationId:owner.operationId,claimId:claim.claimId,claimedAt:at,candidateSha256:v.candidateSha256,nativeRequestSha256:u.requestSha256,candidateVersionId,createdOn:after[0].created_on,tag,priorCount:before.length,afterCount:after.length,claimMetadataSha256:c.evidenceSha256,effectMetadataSha256:e.evidenceSha256,beforeInventorySha256:hashCanonical(typed(before)),afterInventorySha256:hashCanonical(typed(after)),claimInventoryAt:claimInventory.observedAt,effectInventoryAt:effectInventory.observedAt};
+  return {status:'NATIVE_UPLOAD_CREATION_SHAPE_REVIEW_ONLY',evidenceSha256:hashCanonical(evidence),operationId:owner.operationId,claimId:claim.claimId,candidateVersionId,priorCount:before.length,afterCount:after.length,providerAuditVerified:false,exclusiveWriterVerified:false,creationAttributionVerified:false,...flags};
+ }catch(e){return {status:'HOLD',reason:e instanceof Error&&/^[A-Z0-9_:-]+$/.test(e.message)?e.message:'NATIVE_CREATION_ATTRIBUTION_INVALID',providerAuditVerified:false,exclusiveWriterVerified:false,creationAttributionVerified:false,...flags};}
 }

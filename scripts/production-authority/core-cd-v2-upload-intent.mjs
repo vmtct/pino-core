@@ -100,6 +100,13 @@ export function prepareStagingUploadIntent(input){
  try{const {intent}=stageIntent(input);return {status:'STAGING_UPLOAD_INTENT_REVIEW_ONLY',intent,intentSha256:hashCanonical(intent),...flags};}
  catch(e){return {status:'HOLD',reason:e.message,...flags};}
 }
+// A unique operation-bound tag is part of the exact serialized body, never
+// a label attached after the claim. It is correlation, not an authorization
+// credential or sufficient evidence that a provider actually applied a write.
+export function nativeUploadOperationTag({target,candidateSha256,operationId,authoritySha256}={}){
+ check(target?.accountId===BASELINE.accountId&&target.worker===BASELINE.worker&&uuid(target.predecessorVersionId)&&uuid(target.predecessorDeploymentId)&&uuid(operationId)&&digest(candidateSha256)&&digest(authoritySha256),'UPLOAD_ATTRIBUTION_IDENTITY');
+ return 'pino-cdv2-'+hashCanonical({kind:'PINO_CORE_CDV2_UPLOAD_TAG_V1',target,candidateSha256,operationId,authoritySha256});
+}
 export function prepareExactVersionUpload(input={}){
  try{
   const {environment,manifest,uploadIntent,packBytes,configBytes,observation,now}=input;let p,md,target,admissionSha256;
@@ -116,6 +123,11 @@ export function prepareExactVersionUpload(input={}){
    target=m.target;md=targetMetadata({environment,configBytes,target,observation,now});admissionSha256=v.candidateSha256;
   }
   const body={main_module:p.mainModule,modules:p.modules.map(x=>({name:x.name,content_type:x.contentType,content_base64:x.bytes.toString('base64')})),bindings:md.bindings,compatibility_date:md.compatibilityDate,compatibility_flags:md.compatibilityFlags,usage_model:md.usageModel};
+  if(input.attribution!==undefined){
+   check(environment==='production','UPLOAD_ATTRIBUTION_PRODUCTION_ONLY');
+   keys(input.attribution,'operationId authoritySha256','UPLOAD_ATTRIBUTION_SHAPE');
+   body.annotations={'workers/tag':nativeUploadOperationTag({target,candidateSha256:admissionSha256,...input.attribution})};
+  }
   const bodyBytes=Buffer.from(canonicalJson(body)),bodySha256=hashBytes(bodyBytes);
   const request={method:'POST',path:'/accounts/'+target.accountId+'/workers/workers/'+target.worker+'/versions',query:{deploy:false},bodySha256};
   return {status:'EXACT_VERSION_UPLOAD_REVIEW_ONLY',request,requestSha256:hashCanonical(request),bodyBytes,admissionSha256,packSha256:p.archiveSha256,bundleSha256:p.bundleSha256,effectiveBindingSha256:md.effectiveBindingSha256,scriptSettingsSha256:md.scriptSettingsSha256,...flags};
