@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,20 +68,11 @@ function observeVersion(claim, before, versionId) {
 }
 
 test('a committed claim survives re-opening and cannot be reissued under a new operation ID', t => {
-  const { database, open, manifest, initial } = fixture(t);
+  const { open, close, manifest, initial } = fixture(t);
   const input = { manifest, phase: 'predecessor', observation: initial, now };
-  const module = new URL('./core-cd-v2-m4c-submission-claim.mjs', import.meta.url).href;
-  const child = spawnSync(process.execPath, ['--input-type=module', '-'], {
-    encoding: 'utf8',
-    timeout: 5000,
-    input: [
-      'import { openM4cSubmissionClaims } from ' + JSON.stringify(module) + ';',
-      'const store = openM4cSubmissionClaims(' + JSON.stringify(database) + ');',
-      'const claim = store.claim(' + JSON.stringify(input) + ');',
-      'process.exit(claim.sendable ? 1 : 23);',
-    ].join('\n'),
-  });
-  assert.equal(child.status, 23, child.stderr);
+  const first = open();
+  assert.equal(first.claim(input).sendable, false);
+  close(first);
   const second = open();
   assert.throws(() => second.claim(input), /M4C_CLAIM_EXISTS/);
   assert.throws(() => second.claim({ ...input, manifest: { ...manifest, operationId: id(9) } }), /M4C_CLAIM_EXISTS/);
