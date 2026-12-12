@@ -105,3 +105,31 @@ export function createNativeReadTransport({githubReadToken,cloudflareReadToken,f
  }
  return Object.freeze({readGithub,readCloudflare,readCloudflareMetadata,readCloudflareUploadModules,readCloudflareUploadInventory,downloadZip,...noAuthority,protectedHostVerified:false});
 }
+
+
+// Dedicated, bounded audit aperture. A read credential is supplied only by a
+// future admitted host; this factory has no credential discovery or sender.
+const auditIso=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+export function nativeUploadAuditRequest({claimedAt,receivedAt}={}){
+ check(auditIso(claimedAt)&&auditIso(receivedAt)&&Date.parse(receivedAt)>Date.parse(claimedAt)&&Date.parse(receivedAt)-Date.parse(claimedAt)<120000,'CF_UPLOAD_AUDIT_WINDOW');
+ return {method:'GET',path:'/accounts/'+BASELINE.accountId+'/logs/audit',query:{since:claimedAt,before:new Date(Date.parse(receivedAt)+1).toISOString(),raw_method:['POST'],limit:100,direction:'asc'}};
+}
+export function createNativeAuditReadTransport({cloudflareAuditReadToken,fetchImpl=globalThis.fetch,timeoutMs=30000}={}){
+ const token=cleanToken(cloudflareAuditReadToken);
+ check(typeof fetchImpl==='function'&&Number.isSafeInteger(timeoutMs)&&timeoutMs>=100&&timeoutMs<=60000,'AUDIT_READ_TRANSPORT_CONFIGURATION');
+ async function readCloudflareUploadAudit(req){
+  exactKeys(req,['method','path','query'],'CF_UPLOAD_AUDIT_REQUEST_SHAPE');
+  exactKeys(req.query,['since','before','raw_method','limit','direction'],'CF_UPLOAD_AUDIT_QUERY_SHAPE');
+  check(auditIso(req.query.before),'CF_UPLOAD_AUDIT_BEFORE');
+  const expected=nativeUploadAuditRequest({claimedAt:req.query.since,receivedAt:new Date(Date.parse(req.query.before)-1).toISOString()});
+  check(same(req,expected),'CF_UPLOAD_AUDIT_GET_ONLY');
+  const query=new URLSearchParams([['since',req.query.since],['before',req.query.before],['raw_method','POST'],['limit','100'],['direction','asc']]);
+  let r;
+  try{r=await fetchImpl(cfBase+req.path+'?'+query.toString(),{method:'GET',headers:headers(token,false),redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(timeoutMs)});}
+  catch{throw Error('NATIVE_AUDIT_READ_TRANSPORT_FAILED_STOP');}
+  check(r.status===200,'NATIVE_AUDIT_GET_NOT_200');
+  check(/^(?:application\/(?:json|[a-z0-9.+-]+\+json))(?:\s*;|$)/i.test(r.headers.get('content-type')??''),'NATIVE_AUDIT_JSON_CONTENT_TYPE');
+  return boundedBody(r,2*1024*1024);
+ }
+ return Object.freeze({readCloudflareUploadAudit,...noAuthority,protectedHostVerified:false});
+}

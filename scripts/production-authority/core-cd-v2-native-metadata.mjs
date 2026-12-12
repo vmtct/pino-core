@@ -6,6 +6,7 @@ import {BASELINE} from './core-cd-v2-baseline.mjs';
 import {decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
 import {reviewNativeTargetMetadata,prepareExactVersionUpload,nativeUploadOperationTag} from './core-cd-v2-upload-intent.mjs';
 import {validateCandidate} from './core-cd-v2-manifest.mjs';
+import {nativeUploadAuditRequest} from './core-cd-v2-native-read.mjs';
 const flags={...noAuthority,sendable:false,transportAuthenticated:false,rawEvidenceCustodyVerified:false};
 const NUM=Symbol('native-decimal'),MAX=2*1024*1024;
 const keys=(v,s,e)=>exactKeys(v,s.split(' '),e);
@@ -363,4 +364,73 @@ export function reviewNativeUploadCreationAttribution({manifest,state,packBytes,
   const evidence={kind:'PINO_NATIVE_UPLOAD_CREATION_SHAPE_V1',operationId:owner.operationId,claimId:claim.claimId,claimedAt:at,candidateSha256:v.candidateSha256,nativeRequestSha256:u.requestSha256,candidateVersionId,createdOn:after[0].created_on,tag,priorCount:before.length,afterCount:after.length,claimMetadataSha256:c.evidenceSha256,effectMetadataSha256:e.evidenceSha256,beforeInventorySha256:hashCanonical(typed(before)),afterInventorySha256:hashCanonical(typed(after)),claimInventoryAt:claimInventory.observedAt,effectInventoryAt:effectInventory.observedAt};
   return {status:'NATIVE_UPLOAD_CREATION_SHAPE_REVIEW_ONLY',evidenceSha256:hashCanonical(evidence),operationId:owner.operationId,claimId:claim.claimId,candidateVersionId,priorCount:before.length,afterCount:after.length,providerAuditVerified:false,exclusiveWriterVerified:false,creationAttributionVerified:false,...flags};
  }catch(e){return {status:'HOLD',reason:e instanceof Error&&/^[A-Z0-9_:-]+$/.test(e.message)?e.message:'NATIVE_CREATION_ATTRIBUTION_INVALID',providerAuditVerified:false,exclusiveWriterVerified:false,creationAttributionVerified:false,...flags};}
+}
+
+
+// Audit v2 can correlate a response UUID and Ray ID with a broker receipt,
+// but the observed historical upload record contains no request body. This
+// standalone fixture reviewer never authenticates the receipt or grants send.
+const hex32=v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v);
+const ray=v=>typeof v==='string'&&/^[a-f0-9]{16}$/.test(v);
+const auditFlags={...flags,providerAuditVerified:false,exclusiveWriterVerified:false,creationAttributionVerified:false,sendReceiptAuthenticated:false};
+export function reviewNativeUploadAuditAttribution({creationInput,syntheticReceipt,syntheticBroker,auditRecord}={}){
+ try{
+  const c=reviewNativeUploadCreationAttribution(creationInput);
+  check(c.status==='NATIVE_UPLOAD_CREATION_SHAPE_REVIEW_ONLY','NATIVE_AUDIT_CREATION_PROOF');
+  const {manifest,state,packBytes,configBytes,claimRecords,effectRecords,candidateVersionId,now}=creationInput;
+  const target=manifest.target,owner=state.owner,claim=state.armed.claim,r=syntheticReceipt,b=syntheticBroker;
+  keys(b,'kind actorId tokenId','NATIVE_AUDIT_SYNTHETIC_BROKER_SHAPE');
+  check(b.kind==='PINO_SYNTHETIC_BROKER_IDENTITY_V1'&&hex32(b.actorId)&&hex32(b.tokenId),'NATIVE_AUDIT_BROKER_IDENTITY');
+  keys(r,'kind operationId claimId authoritySha256 candidateSha256 nativeRequestSha256 bodySha256 sentAt receivedAt cfRayId responseVersionId statusCode','NATIVE_AUDIT_RECEIPT_SHAPE');
+  const md=reviewNativeUploadMetadata({environment:'production',target,configBytes,records:claimRecords,now:claim.claimedAt});
+  check(md.status==='NATIVE_METADATA_SHAPE_REVIEW_ONLY','NATIVE_AUDIT_CLAIM_METADATA');
+  const u=prepareExactVersionUpload({environment:'production',manifest,packBytes,configBytes,observation:md.observation,now:claim.claimedAt,attribution:{operationId:owner.operationId,authoritySha256:owner.authoritySha256}});
+  check(u.status==='EXACT_VERSION_UPLOAD_REVIEW_ONLY'&&r.kind==='PINO_SYNTHETIC_UPLOAD_RESPONSE_RECEIPT_V1'&&r.operationId===owner.operationId&&r.claimId===claim.claimId&&r.authoritySha256===owner.authoritySha256&&r.candidateSha256===owner.candidateSha256&&r.nativeRequestSha256===state.armed.nativeRequestSha256&&r.nativeRequestSha256===u.requestSha256&&r.bodySha256===u.request.bodySha256&&r.responseVersionId===candidateVersionId&&r.statusCode===200&&ray(r.cfRayId),'NATIVE_AUDIT_RECEIPT_IDENTITY');
+  const candidate=parse(effectRecords.candidate.bytes).result;
+  const start=Date.parse(r.sentAt),finish=Date.parse(r.receivedAt),created=Date.parse(candidate.created_on),claimed=Date.parse(claim.claimedAt);
+  check(iso(r.sentAt)&&iso(r.receivedAt)&&start>claimed&&start<Date.parse(owner.expiresAt)&&created>=start&&created<=finish&&finish>=start&&finish<=Date.parse(effectRecords.candidate.observedAt),'NATIVE_AUDIT_RECEIPT_CLOCK');
+  const request=nativeUploadAuditRequest({claimedAt:claim.claimedAt,receivedAt:r.receivedAt});
+  keys(auditRecord,'request bytes observedAt','NATIVE_AUDIT_RECORD_SHAPE');
+  check(same(auditRecord.request,request)&&iso(auditRecord.observedAt)&&Date.parse(auditRecord.observedAt)>=Date.parse(request.query.before)&&Date.parse(auditRecord.observedAt)<=Date.parse(now),'NATIVE_AUDIT_REQUEST_OR_CLOCK');
+  const env=parse(auditRecord.bytes);
+  keys(env,'success errors result result_info','NATIVE_AUDIT_ENVELOPE');
+  keys(env.result_info,'count','NATIVE_AUDIT_PAGE');
+  check(env.success===true&&Array.isArray(env.errors)&&env.errors.length===0&&Array.isArray(env.result)&&env.result.length>0&&env.result.length<100&&integer(env.result_info.count)===env.result.length,'NATIVE_AUDIT_INCOMPLETE');
+  const rows=env.result,legacy='/accounts/'+target.accountId+'/workers/scripts/'+target.worker+'/versions',path=u.request.path;
+  check(unique(rows.map(x=>x.id)),'NATIVE_AUDIT_DUPLICATE_ID');
+  let last=claimed;
+  for(const x of rows){
+   check(plain(x)&&uuid(x.id)&&plain(x.account)&&x.account.id===target.accountId&&plain(x.action)&&providerTime(x.action.time)&&plain(x.raw)&&x.raw.method==='POST'&&typeof x.raw.uri==='string'&&x.raw.uri.startsWith('/accounts/'+target.accountId+'/')&&plain(x.resource)&&typeof x.resource.id==='string'&&typeof x.resource.product==='string','NATIVE_AUDIT_ROW_SCOPE');
+   const t=Date.parse(x.action.time);
+   check(t>=last&&t<Date.parse(request.query.before),'NATIVE_AUDIT_ROW_CLOCK');last=t;
+  }
+  // Use the complete time-bounded POST window rather than trusting raw_uri
+  // filter behavior. Another Core version mutation or duplicate Ray is HOLD.
+  const workerPaths=[path.slice(0,-'/versions'.length),legacy.slice(0,-'/versions'.length)];
+  const matches=rows.filter(x=>{const uri=x.raw.uri.split('?')[0];return x.resource.id===target.worker||workerPaths.some(p=>uri===p||uri.startsWith(p+'/'))||x.resource.response?.id===candidateVersionId||x.raw.cf_ray_id===r.cfRayId;});
+  check(matches.length===1,'NATIVE_AUDIT_NOT_UNIQUE');
+  const a=matches[0];
+  keys(a,'id account action actor raw resource','NATIVE_AUDIT_MATCH_SHAPE');
+  keys(a.account,'id name','NATIVE_AUDIT_ACCOUNT_SHAPE');
+  keys(a.action,'description result time type','NATIVE_AUDIT_ACTION_SHAPE');
+  keys(a.actor,'context id ip_address token type','NATIVE_AUDIT_ACTOR_SHAPE');
+  keys(a.actor.token,'id name','NATIVE_AUDIT_TOKEN_SHAPE');
+  keys(a.raw,'cf_ray_id method status_code uri user_agent','NATIVE_AUDIT_RAW_SHAPE');
+  keys(a.resource,'id product response scope type','NATIVE_AUDIT_RESOURCE_SHAPE');
+  check(a.action.type==='create'&&a.action.result==='success'&&typeof a.action.description==='string'&&Date.parse(a.action.time)>=start&&Date.parse(a.action.time)<=created&&a.actor.context==='api_token'&&a.actor.type==='account'&&a.actor.id===b.actorId&&a.actor.token.id===b.tokenId&&typeof a.actor.token.name==='string'&&typeof a.actor.ip_address==='string','NATIVE_AUDIT_ACTOR_OR_ACTION');
+  const uriQueryRecorded=a.raw.uri===path+'?deploy=false';
+  check((uriQueryRecorded||a.raw.uri===path)&&a.raw.cf_ray_id===r.cfRayId&&integer(a.raw.status_code)===r.statusCode&&typeof a.raw.user_agent==='string'&&a.resource.id===target.worker&&a.resource.product==='workers'&&a.resource.type==='scripts.versions'&&a.resource.scope==='accounts','NATIVE_AUDIT_REQUEST_OR_TARGET');
+  const v=a.resource.response;
+  keys(v,'id metadata number resources','NATIVE_AUDIT_RESPONSE_SHAPE');
+  check(v.id===candidateVersionId&&integer(v.number)===integer(candidate.number),'NATIVE_AUDIT_RESPONSE_VERSION');
+  const m=v.metadata;
+  keys(m,'author_email author_id created_on modified_on source','NATIVE_AUDIT_RESPONSE_METADATA_SHAPE');
+  check(typeof m.author_email==='string'&&m.author_email.length<=320&&m.author_id===candidate.author_id&&m.created_on===candidate.created_on&&providerTime(m.modified_on)&&Date.parse(m.modified_on)>=created&&m.source===candidate.source,'NATIVE_AUDIT_RESPONSE_METADATA_DRIFT');
+  keys(v.resources,'bindings script script_runtime','NATIVE_AUDIT_RESPONSE_RESOURCES');
+  keys(v.resources.script,'etag last_deployed_from','NATIVE_AUDIT_RESPONSE_SCRIPT');
+  keys(v.resources.script_runtime,'compatibility_date usage_model','NATIVE_AUDIT_RESPONSE_RUNTIME');
+  check(Array.isArray(v.resources.bindings)&&v.resources.bindings.length<=128&&typeof v.resources.script.etag==='string'&&typeof v.resources.script.last_deployed_from==='string'&&v.resources.script_runtime.compatibility_date===candidate.compatibility_date&&v.resources.script_runtime.usage_model===candidate.usage_model,'NATIVE_AUDIT_RESPONSE_RUNTIME_DRIFT');
+  const evidence={kind:'PINO_NATIVE_UPLOAD_AUDIT_SHAPE_V1',creationEvidenceSha256:c.evidenceSha256,syntheticReceiptSha256:hashCanonical(r),syntheticBrokerSha256:hashCanonical(b),auditRequest:request,auditRawSha256:hashBytes(auditRecord.bytes),auditObservedAt:auditRecord.observedAt,auditId:a.id,candidateVersionId,uriQueryRecorded};
+  return {status:'NATIVE_UPLOAD_AUDIT_SHAPE_REVIEW_ONLY',evidenceSha256:hashCanonical(evidence),candidateVersionId,operationId:owner.operationId,claimId:claim.claimId,uriQueryRecorded,requestBodyRecorded:false,...auditFlags};
+ }catch(e){return {status:'HOLD',reason:e instanceof Error&&/^[A-Z0-9_:-]+$/.test(e.message)?e.message:'NATIVE_AUDIT_ATTRIBUTION_INVALID',...auditFlags};}
 }

@@ -953,3 +953,82 @@ for(const [name,mut] of [
  ['invalid historical author field',input=>{changeInventory(input.claimInventory,rows=>rows[1].author_email={invalid:true});changeInventory(input.effectInventory,rows=>rows[2].author_email={invalid:true});}],
  ['unknown historical field',input=>{changeInventory(input.claimInventory,rows=>rows[1].unsupported=true);changeInventory(input.effectInventory,rows=>rows[2].unsupported=true);}]
 ])test('native creation inventory HOLD: '+name,()=>historicalInventoryVariant(input=>{mut(input);hold(reviewNativeUploadCreationAttribution(input));}));
+
+
+import {reviewNativeUploadAuditAttribution} from './core-cd-v2-native-metadata.mjs';
+import {nativeUploadAuditRequest,createNativeAuditReadTransport} from './core-cd-v2-native-read.mjs';
+function auditAttributionFixture(fn){
+ return attributionFixture(({input,next,attribution})=>{
+  const md=reviewedNative({environment:'production',target:input.manifest.target,configBytes:input.configBytes,records:input.claimRecords,now:NOW});
+  const u=prepareExactVersionUpload({environment:'production',manifest:input.manifest,packBytes:input.packBytes,configBytes:input.configBytes,observation:md.observation,now:NOW,attribution});
+  const {owner,armed}=input.state;
+  const broker={kind:'PINO_SYNTHETIC_BROKER_IDENTITY_V1',actorId:'a'.repeat(32),tokenId:'b'.repeat(32)};
+  const receipt={kind:'PINO_SYNTHETIC_UPLOAD_RESPONSE_RECEIPT_V1',operationId:owner.operationId,claimId:armed.claim.claimId,authoritySha256:owner.authoritySha256,candidateSha256:owner.candidateSha256,nativeRequestSha256:armed.nativeRequestSha256,bodySha256:u.request.bodySha256,sentAt:'2026-12-11T08:30:01.000Z',receivedAt:'2026-12-11T08:30:06.000Z',cfRayId:'a1'.repeat(8),responseVersionId:input.candidateVersionId,statusCode:200};
+  const event={id:U(95),account:{id:BASELINE.accountId,name:'synthetic-account'},action:{description:'Create Worker Version',type:'create',result:'success',time:'2026-12-11T08:30:03.000Z'},actor:{context:'api_token',type:'account',id:broker.actorId,ip_address:'192.0.2.1',token:{id:broker.tokenId,name:'synthetic-private-token-name'}},raw:{cf_ray_id:receipt.cfRayId,method:'POST',status_code:200,uri:u.request.path+'?deploy=false',user_agent:'synthetic-broker'},resource:{id:input.manifest.target.worker,product:'workers',scope:'accounts',type:'scripts.versions',response:{id:input.candidateVersionId,number:next.number,metadata:{author_email:'synthetic-audit@example.invalid',author_id:next.author_id,created_on:next.created_on,modified_on:next.created_on,source:next.source},resources:{bindings:[],script:{etag:'synthetic-etag',last_deployed_from:'synthetic'},script_runtime:{compatibility_date:next.compatibility_date,usage_model:next.usage_model}}}}};
+  const other={id:U(96),account:{id:BASELINE.accountId,name:'synthetic-account'},action:{time:'2026-12-11T08:30:02.000Z'},raw:{method:'POST',uri:'/accounts/'+BASELINE.accountId+'/workers/scripts/other-worker/versions',cf_ray_id:'c1'.repeat(8)},resource:{id:'other-worker',product:'workers'}};
+  const req=nativeUploadAuditRequest({claimedAt:armed.claim.claimedAt,receivedAt:receipt.receivedAt});
+  const auditRecord={request:req,observedAt:input.now,bytes:Buffer.from(JSON.stringify({success:true,errors:[],result:[other,event],result_info:{count:2}}))};
+  return fn({creationInput:input,syntheticReceipt:receipt,syntheticBroker:broker,auditRecord});
+ });
+}
+function mutateAudit(x,fn){const e=JSON.parse(x.auditRecord.bytes);fn(e,e.result.at(-1));x.auditRecord.bytes=Buffer.from(JSON.stringify(e));}
+test('native upload audit correlates exact claimed request, Ray, broker identity and unique creation evidence without authority',()=>auditAttributionFixture(x=>{
+ const q=reviewNativeUploadAuditAttribution(x);assert.equal(q.status,'NATIVE_UPLOAD_AUDIT_SHAPE_REVIEW_ONLY',q.reason);closed(q);assert.equal(q.uriQueryRecorded,true);assert.equal(q.requestBodyRecorded,false);
+ for(const k of ['providerAuditVerified','sendReceiptAuthenticated','exclusiveWriterVerified','creationAttributionVerified','transportAuthenticated','rawEvidenceCustodyVerified','sendable'])assert.equal(q[k],false,k);
+ assert.equal(q.candidateVersionId,x.creationInput.candidateVersionId);assert.match(q.evidenceSha256,/^[0-9a-f]{64}$/);
+ for(const text of ['synthetic-audit@example.invalid','synthetic-private-token-name','192.0.2.1',x.syntheticBroker.tokenId,x.syntheticReceipt.cfRayId])assert.ok(!JSON.stringify(q).includes(text));
+ mutateAudit(x,(_e,a)=>a.raw.uri=a.raw.uri.split('?')[0]);
+ const pathOnly=reviewNativeUploadAuditAttribution(x);assert.equal(pathOnly.status,'NATIVE_UPLOAD_AUDIT_SHAPE_REVIEW_ONLY',pathOnly.reason);assert.equal(pathOnly.uriQueryRecorded,false);assert.equal(pathOnly.providerAuditVerified,false);assert.notEqual(pathOnly.evidenceSha256,q.evidenceSha256);
+}));
+for(const [name,mut] of [
+ ['missing receipt',x=>delete x.syntheticReceipt],
+ ['unbound body digest',x=>x.syntheticReceipt.bodySha256=H('f')],
+ ['wrong claim',x=>x.syntheticReceipt.claimId=U(98)],
+ ['wrong authority',x=>x.syntheticReceipt.authoritySha256=H('f')],
+ ['wrong response UUID',x=>x.syntheticReceipt.responseVersionId=U(98)],
+ ['receipt before claim',x=>x.syntheticReceipt.sentAt='2026-12-11T08:29:59.000Z'],
+ ['receipt after observation',x=>x.syntheticReceipt.receivedAt='2026-12-11T08:30:11.000Z'],
+ ['wrong audit Ray',x=>mutateAudit(x,(_e,a)=>a.raw.cf_ray_id='de'.repeat(8))],
+ ['wrong audit token',x=>mutateAudit(x,(_e,a)=>a.actor.token.id='d'.repeat(32))],
+ ['wrong audit actor',x=>mutateAudit(x,(_e,a)=>a.actor.id='e'.repeat(32))],
+ ['flat token alias',x=>mutateAudit(x,(_e,a)=>{a.actor.token_id=a.actor.token.id;delete a.actor.token;})],
+ ['legacy upload URI',x=>mutateAudit(x,(_e,a)=>a.raw.uri=a.raw.uri.replace('/workers/workers/','/workers/scripts/'))],
+ ['wrong deploy query',x=>mutateAudit(x,(_e,a)=>a.raw.uri=a.raw.uri.replace('deploy=false','deploy=true'))],
+ ['wrong response version',x=>mutateAudit(x,(_e,a)=>a.resource.response.id=U(98))],
+ ['wrong response number',x=>mutateAudit(x,(_e,a)=>a.resource.response.number++)],
+ ['wrong version metadata author',x=>mutateAudit(x,(_e,a)=>a.resource.response.metadata.author_id='wrong')],
+ ['wrong runtime',x=>mutateAudit(x,(_e,a)=>a.resource.response.resources.script_runtime.usage_model='other')],
+ ['action before send',x=>mutateAudit(x,(_e,a)=>a.action.time='2026-12-11T08:30:00.500Z')],
+ ['action after creation',x=>mutateAudit(x,(_e,a)=>a.action.time='2026-12-11T08:30:05.999Z')],
+ ['wrong action result',x=>mutateAudit(x,(_e,a)=>a.action.result='failure')],
+ ['wrong HTTP status',x=>mutateAudit(x,(_e,a)=>a.raw.status_code=201)],
+ ['partial cursor',x=>mutateAudit(x,e=>e.result_info.cursor='next-page')],
+ ['duplicate audit event',x=>mutateAudit(x,(e,a)=>{e.result.push({...a,id:U(97)});e.result_info.count++;})],
+ ['duplicate audit identity',x=>mutateAudit(x,(e,a)=>{e.result.push(a);e.result_info.count++;})],
+ ['duplicate Ray on unrelated event',x=>mutateAudit(x,(e,a)=>e.result[0].raw.cf_ray_id=a.raw.cf_ray_id)],
+ ['concurrent Core deployment POST',x=>mutateAudit(x,(e,a)=>e.result[0].raw.uri=a.raw.uri.split('?')[0].replace('/versions','/deployments'))],
+ ['full page without cursor is not complete',x=>mutateAudit(x,e=>{const other=e.result[0];e.result=[...Array.from({length:99},(_,i)=>({...other,id:U(100+i)})),e.result[1]];e.result_info.count=100;})],
+ ['empty audit',x=>mutateAudit(x,e=>{e.result=[];e.result_info.count=0;})],
+ ['incomplete count',x=>mutateAudit(x,e=>e.result_info.count=3)],
+ ['wrong audit account',x=>mutateAudit(x,(_e,a)=>a.account.id='f'.repeat(32))],
+ ['wrong query scope',x=>x.auditRecord.request.query.raw_uri=['other']],
+ ['stale audit observation',x=>x.auditRecord.observedAt=NOW],
+ ['duplicate raw key',x=>x.auditRecord.bytes=Buffer.from(x.auditRecord.bytes.toString().replace('"count":2','"count":2,"count":2'))]
+])test('native upload audit HOLD: '+name,()=>auditAttributionFixture(x=>{mut(x);hold(reviewNativeUploadAuditAttribution(x));}));
+test('native upload audit GET transport accepts only exact bounded account/time query',async()=>{
+ const calls=[],t=createNativeAuditReadTransport({cloudflareAuditReadToken:'synthetic-audit-read-token',fetchImpl:async(url,init)=>{
+  const u=new URL(url);calls.push({origin:u.origin,path:u.pathname,query:Object.fromEntries(u.searchParams),method:init.method,redirect:init.redirect});assert.equal(init.headers.Authorization,'Bearer synthetic-audit-read-token');
+  return new Response('{"success":true}',{status:200,headers:{'content-type':'application/json'}});
+ }});
+ const req=nativeUploadAuditRequest({claimedAt:NOW,receivedAt:'2026-12-11T08:30:06.000Z'});
+ for(const r of [{...req,method:'POST'},{...req,path:req.path.replace('/logs/audit','/audit_logs')},{...req,query:{...req.query,cursor:'next'}},{...req,query:{...req.query,limit:101}},{...req,query:{...req.query,raw_method:['GET']}},{...req,query:{...req.query,before:'2026-12-11T08:33:00.000Z'}}])await assert.rejects(()=>t.readCloudflareUploadAudit(r));
+ assert.equal(calls.length,0);assert.equal((await t.readCloudflareUploadAudit(req)).toString(),'{"success":true}');
+ assert.deepEqual(calls,[{origin:'https://api.cloudflare.com',path:'/client/v4'+req.path,query:{since:NOW,before:req.query.before,raw_method:'POST',limit:'100',direction:'asc'},method:'GET',redirect:'manual'}]);
+});
+test('native upload audit transport stops on denial without retry or redirect',async()=>{
+ const req=nativeUploadAuditRequest({claimedAt:NOW,receivedAt:'2026-12-11T08:30:06.000Z'});
+ for(const status of [403,429,302,500]){
+  let n=0;const t=createNativeAuditReadTransport({cloudflareAuditReadToken:'synthetic-audit-read-token',fetchImpl:async()=>{n++;return new Response('',{status,headers:{location:'https://example.invalid'}});}});
+  await assert.rejects(()=>t.readCloudflareUploadAudit(req),/NATIVE_AUDIT_GET_NOT_200/);assert.equal(n,1);
+ }
+});
