@@ -174,15 +174,15 @@ async function executeBoWithPrincipal(
     if (nativeHoRole) return { ...nativeHoRole, requestId: context.requestId };
     // PAP-2358: record-only admission; optional account policy must be explicitly configured before activation.
     if (path === "ho/workforce/manual-staff/directory" || path.startsWith("ho/workforce/manual-staff/directory/")) {
-      const directory = await dispatchHoManualStaffDirectory(actorContext, access, principal, request, passwordSession, createHoManualStaffDirectoryReader(env.DB));
+      const directory = await dispatchHoManualStaffDirectory(actorContext, access, principal, request, passwordSession, createHoManualStaffDirectoryReader(env.DB), env);
       if (directory) return { ...directory, requestId: context.requestId };
     }
     if (path === "ho/workforce/manual-staff/create/receipt") {
-      const receipt = await dispatchHoManualStaffReceipt(actorContext, access, principal, request, passwordSession, createHoManualStaffReceiptReader(env.DB));
+      const receipt = await dispatchHoManualStaffReceipt(actorContext, access, principal, request, passwordSession, createHoManualStaffReceiptReader(env.DB), env);
       if (receipt) return { ...receipt, requestId: context.requestId };
     }
     if(path === "ho/workforce/manual-staff/create") {
-      const staff = await dispatchHoManualStaffCreate(actorContext, access, principal, request, passwordSession, createHoManualStaffCommand(env.DB));
+      const staff = await dispatchHoManualStaffCreate(actorContext, access, principal, request, passwordSession, createHoManualStaffCommand(env.DB), env);
       if(staff) return {...staff,requestId:context.requestId};
     }
     if(path==="access/support-sessions"&&request.method.toUpperCase()==="POST"){

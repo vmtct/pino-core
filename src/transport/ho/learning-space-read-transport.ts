@@ -1,3 +1,4 @@
+import {admitsHoM11Compatibility} from "./m11-production-compatibility";
 /** PAP-2370: exact private HO Learning Space read admission. No public/BO alias. */
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -22,7 +23,7 @@ async function admit(access:Access,principal:AccessPrincipal){
 export async function dispatchHoLearningSpaceRead(env:Pick<Env,"DB">,context:RequestContext,access:Access,principal:AccessPrincipal,request:BoAccessRequest,passwordSession:boolean,injected?:Reads){
  const raw=request.path.replace(/^\/+/, ""),path=raw.split("?")[0];
  if(path!==ROOT&&!path?.startsWith(ROOT+"/"))return null;
- if(context.environment!=="staging"||!passwordSession||principal.externalProvider!=="local_password")missing();
+ if(!admitsHoM11Compatibility(context,principal,passwordSession,env))missing();
  await admit(access,principal);
  if(request.method!=="GET")throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Learning Space read requires GET",category:"validation",httpStatus:405});
  if(request.resource!==undefined||request.body!=null||request.idempotencyKey!==undefined)invalid();
