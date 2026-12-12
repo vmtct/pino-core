@@ -492,3 +492,118 @@ test('native collector stops at first failed GET, no redirect, fallback or retry
  const n=createNativeReadTransport({githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token',fetchImpl:async()=>{count++;return new Response('denied',{status:403});}});
  hold(await collectNativeUploadMetadata({...input,...n,clock:()=>NOW}));assert.equal(count,1);
 });
+
+
+import {createSyntheticNativeExactUploadHost} from './core-cd-v2-strict-host.mjs';
+import {reviewNativeUploadEffect} from './core-cd-v2-native-metadata.mjs';
+function nativeHostFixture(fn,{arm=true}={}){
+ const f=exactSubmissionFixture(),h=createSyntheticNativeExactUploadHost({packBytes:f.packBytes,configBytes:f.configBytes});
+ const x=nativeMetadataFixture(),records=x.input.records;let j,k;
+ try{
+  j=h.open();k=h.open();
+  const a=j.acquire({admission:f.admissionInput,authorityStatus:f.authorityStatus,idleProofSha256:H(),now:NOW,expectedRevision:0});
+  assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);
+  const armInput={authorityStatus:f.authorityStatus,observation:f.observation,records,now:NOW,expectedRevision:a.state.revision};
+  const armed=arm?j.arm(armInput):null;
+  if(arm){assert.equal(armed.status,'STRICT_SYNTHETIC_COMMITTED',armed.reason);closed(armed);}
+  return fn({f,h,j,k,a,armed,armInput,claimInput:{...armInput,records:nativeMetadataFixture().input.records,expectedRevision:armed?.state.revision,claimId:U(87)}});
+ }finally{j?.close();k?.close();h.cleanup();}
+}
+function nativeHostClaim(x){
+ const r=x.j.claim(x.claimInput);assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);assert.equal(r.sendable,false);return r;
+}
+function nativeEffectFixture(x,revision,now=NOW){
+ const input=nativeMetadataFixture().input,policy=reviewedNative(input).observation.scriptSettingsSha256;
+ candidateNative(input,policy);
+ const r=input.records.candidate,v=JSON.parse(r.bytes);
+ v.result.modules=modules().map(y=>({name:y.name,content_type:y.contentType,content_base64:y.bytes.toString('base64')}));
+ input.records.modules={request:{...r.request,query:{include:'modules'}},bytes:Buffer.from(JSON.stringify(v)),observedAt:now};
+ for(const row of Object.values(input.records))row.observedAt=now;
+ return {candidateVersionId:input.candidateVersionId,records:input.records,now,expectedRevision:revision};
+}
+function nativeEffectReview(x,r){
+ return reviewNativeUploadEffect({environment:'production',target:x.f.admissionInput.manifest.target,configBytes:x.f.configBytes,manifest:x.f.admissionInput.manifest,candidateVersionId:r.candidateVersionId,expectedScriptSettingsSha256:x.armed.state.armed.scriptSettingsSha256,records:r.records,now:r.now});
+}
+test('native host derives ARM and CLAIM from private raw snapshots; replay ignores subsequent caller mutation',()=>nativeHostFixture(x=>{
+ assert.deepEqual(Object.keys(x.j).sort(),['acquire','arm','claim','close','read','reconcileApplied','unknown']);
+ const first=x.j.read(),d=first.history.at(-1).details;
+ assert.equal(d.kind,'ARM');assert.match(d.rawEvidenceId,/^[a-f0-9-]{36}$/);
+ assert.ok(!Object.hasOwn(d,'metadataObservation')&&!Object.hasOwn(d,'records'));
+ x.armInput.records.predecessor.bytes.fill(0);
+ assert.deepEqual(x.k.read().state,x.armed.state);
+ const r=nativeHostClaim(x);
+ x.claimInput.records.settings.bytes.fill(0);
+ const other=x.h.open();try{
+  assert.deepEqual(other.read().state,r.state);
+  const a=other.read(),claim=a.history.at(-1).details;
+  assert.notEqual(claim.rawEvidenceId,d.rawEvidenceId);
+  assert.ok(!JSON.stringify(a.history).includes('synthetic-runtime-managed-value'));
+  assert.equal(a.state.armed.claim.claimId,U(87));
+  hold(x.k.claim({...x.claimInput,expectedRevision:r.state.revision,claimId:U(88)}));
+ }finally{other.close();}
+}));
+test('native host refuses caller-normalized ARM even if ordinary fixture observation is correct',()=>nativeHostFixture(x=>{
+ const {records,...input}=x.armInput;hold(x.j.arm({...input,metadataObservation:x.f.metadataObservation}));assert.equal(x.k.read().state.phase,'OWNED');
+},{arm:false}));
+test('native host refuses caller-normalized CLAIM even if ordinary fixture observation is correct',()=>nativeHostFixture(x=>{
+ const {records,...input}=x.claimInput;hold(x.j.claim({...input,metadataObservation:x.f.metadataObservation}));assert.equal(x.k.read().state.armed.claim,null);
+}));
+test('native host independently compares predecessor across ARM/CLAIM even if every new raw view agrees',()=>nativeHostFixture(x=>{
+ const i={records:x.claimInput.records};
+ alterNative(i,'predecessor',r=>{r.bindings.find(b=>b.name==='ZALO_APP_ID').text='new-value';r.env.ZALO_APP_ID.text='new-value';});
+ alterNative(i,'settings',r=>r.bindings.find(b=>b.name==='ZALO_APP_ID').text='new-value');
+ const standalone=nativeMetadataFixture().input;standalone.records=i.records;reviewedNative(standalone);
+ hold(x.j.claim(x.claimInput));assert.equal(x.k.read().state.armed.claim,null);
+}));
+test('native host rejects CLAIM read epoch predating actual ARM even when fresh by ordinary age',()=>nativeHostFixture(x=>{
+ for(const r of Object.values(x.claimInput.records))r.observedAt='2026-12-11T08:29:59.000Z';
+ hold(x.j.claim(x.claimInput));assert.equal(x.k.read().state.armed.claim,null);
+}));
+test('native host validates exact candidate module response with all metadata in one bracket and replays APPLIED',()=>nativeHostFixture(x=>{
+ const claim=nativeHostClaim(x),r=nativeEffectFixture(x,claim.state.revision);
+ const proof=nativeEffectReview(x,r);assert.equal(proof.status,'NATIVE_UPLOAD_EFFECT_SHAPE_REVIEW_ONLY',proof.reason);closed(proof);
+ const a=x.k.reconcileApplied(r);assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);
+ assert.equal(a.state.steps[0].result,'APPLIED');assert.equal(a.state.armed,null);
+ r.records.modules.bytes.fill(0);r.records.candidate.bytes.fill(0);
+ const after=x.j.read(),d=after.history.at(-1).details;assert.deepEqual(after.state,a.state);
+ assert.equal(d.observer,'SYNTHETIC_RAW_READBACK');assert.equal(d.nativeEvidenceSha256,proof.evidenceSha256);
+ assert.ok(!Object.hasOwn(d,'metadata')&&!Object.hasOwn(d,'records')&&!JSON.stringify(after.history).includes('synthetic-runtime-managed-value'));
+ hold(x.j.reconcileApplied({...r,expectedRevision:a.state.revision}));
+}));
+test('native host can reconcile exact APPLIED after authority expiry without another claim or send',()=>nativeHostFixture(x=>{
+ const c=nativeHostClaim(x),r=nativeEffectFixture(x,c.state.revision,'2026-12-11T09:01:00.000Z');
+ const a=x.k.reconcileApplied(r);assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);assert.equal(a.state.steps[0].result,'APPLIED');
+}));
+test('native host unclaimed raw effect becomes UNKNOWN not APPLIED',()=>nativeHostFixture(x=>{
+ const r=x.k.reconcileApplied(nativeEffectFixture(x,x.armed.state.revision));
+ assert.equal(r.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',r.reason);closed(r);assert.equal(r.state.phase,'RECONCILING');assert.equal(r.state.armed.claim,null);
+}));
+for(const [name,mutate] of [
+ ['wrong module metadata ID',r=>alterNative(r,'modules',v=>v.id=U(90))],
+ ['candidate module metadata conflict',r=>alterNative(r,'modules',v=>v.annotations['workers/message']='different')],
+ ['wrong module request',r=>r.records.modules.request.query={include:'modules,sourcemaps'}],
+ ['module bytes drift',r=>alterNative(r,'modules',v=>v.modules[0].content_base64=Buffer.from('bad').toString('base64'))],
+ ['module inventory incomplete',r=>alterNative(r,'modules',v=>v.modules.pop())],
+ ['unknown module payload',r=>alterNative(r,'modules',v=>v.assets={})],
+ ['duplicate raw module field',r=>{const a=r.records.modules;a.bytes=Buffer.from(a.bytes.toString().replace('"main_module":"index.js"','"main_module":"bad","main_module":"index.js"'));}],
+ ['missing module record',r=>delete r.records.modules],
+ ['split traffic',r=>alterNative(r,'after',v=>v.deployments[0].versions[0].percentage=99)],
+ ['script policy decimal drift',r=>{const a=r.records.settings;a.bytes=Buffer.from(a.bytes.toString().replace('"head_sampling_rate":0.1','"head_sampling_rate":0.10000000000000000001'));}],
+ ['stale effect epoch',r=>{for(const row of Object.values(r.records))row.observedAt='2026-12-11T08:29:59.000Z';}],
+ ['module response provider error',r=>alterNative(r,'modules',(v,o)=>{o.success=false;o.errors=[{code:10000}];})],
+ ['coordinated runtime-managed predecessor and candidate mutation',r=>{
+  for(const role of ['predecessor','candidate','modules'])alterNative(r,role,v=>{v.bindings.find(b=>b.name==='ZALO_APP_ID').text='changed-all';v.env.ZALO_APP_ID.text='changed-all';});
+  alterNative(r,'settings',v=>v.bindings.find(b=>b.name==='ZALO_APP_ID').text='changed-all');
+ }]
+])test('native host UNKNOWN: '+name,()=>nativeHostFixture(x=>{
+ const c=nativeHostClaim(x),r=nativeEffectFixture(x,c.state.revision);mutate(r);
+ const a=x.k.reconcileApplied(r);assert.equal(a.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',a.reason);closed(a);assert.equal(a.state.phase,'RECONCILING');assert.equal(a.state.steps.length,0);assert.equal(a.state.armed.claim.claimId,U(87));
+ hold(x.j.claim({...x.claimInput,expectedRevision:a.state.revision,claimId:U(88)}));
+}));
+test('native host UNKNOWN can later reconcile correct raw APPLIED but never reissue claim',()=>nativeHostFixture(x=>{
+ const c=nativeHostClaim(x),bad=nativeEffectFixture(x,c.state.revision);delete bad.records.modules;
+ const u=x.k.reconcileApplied(bad);assert.equal(u.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',u.reason);
+ hold(x.j.claim({...x.claimInput,expectedRevision:u.state.revision,claimId:U(88)}));
+ const good=nativeEffectFixture(x,u.state.revision,'2026-12-11T08:30:01.000Z'),a=x.k.reconcileApplied(good);
+ assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);assert.equal(a.state.steps[0].result,'APPLIED');
+}));

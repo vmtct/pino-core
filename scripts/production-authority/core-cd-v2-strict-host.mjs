@@ -1,7 +1,9 @@
 // PAP-2702/PAP-2703: strict synthetic R1 upload host. No transport, no live
 // authority, no hosted durability. This fixture owns immutable pack bytes and
 // reconstructs journal events rather than accepting a caller's event or PASS.
-import {check,digest,uuid,hashBytes,hashCanonical,exactKeys,same,noAuthority} from './core-cd-v2-canonical.mjs';
+import {randomUUID} from 'node:crypto';
+import {check,plain,digest,uuid,hashBytes,hashCanonical,exactKeys,same,noAuthority} from './core-cd-v2-canonical.mjs';
+import {reviewNativeUploadMetadata,reviewNativeUploadEffect,sameNativePredecessorMetadata} from './core-cd-v2-native-metadata.mjs';
 import {parseRuntimePack,decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
 import {reviewProtectedAdmission,reviewEffectReadback} from './core-cd-v2-protected.mjs';
 import {prepareExactUploadArm,prepareExactUploadClaim} from './core-cd-v2-submission.mjs';
@@ -13,9 +15,46 @@ const fresh=(at,now)=>t(at)<=t(now)&&t(now)-t(at)<=120000;
 const fail=reason=>({status:'HOLD',reason,...flags});
 const keys=(o,s,c)=>exactKeys(o,s.split(' '),c);
 const unknownReasons=['LOST_CLAIM_ACK','LOST_SEND_ACK','OPERATOR_LOSS','INCOMPLETE_NATIVE_READBACK','PROVIDER_STOP'];
-export function createSyntheticExactUploadHost({packBytes,configBytes}={}){
+export function createSyntheticExactUploadHost(input={}){return createHost(input,false);}
+export function createSyntheticNativeExactUploadHost(input={}){return createHost(input,true);}
+function createHost({packBytes,configBytes}={},nativeMode){
  check(Buffer.isBuffer(packBytes)&&Buffer.isBuffer(configBytes),'STRICT_HOST_INPUT_BYTES');
  const pack=Buffer.from(packBytes),config=Buffer.from(configBytes),p=parseRuntimePack(pack),packSha256=hashBytes(pack),configSha256=hashBytes(config);
+ // Fixture-only private, bounded, instance-lifetime raw evidence custody.
+ // The journal records opaque references and sanitized evidence digests,
+ // not raw response bodies or runtime-managed text. Replay revalidates
+ // the exact captured bytes; real protected durable custody is still gated.
+ const rawVault=new Map();let rawSize=0;
+ const snapshotDigest=records=>hashCanonical(Object.keys(records).sort().map(role=>({role,request:records[role].request,observedAt:records[role].observedAt,sha256:hashBytes(records[role].bytes)})));
+ function capture(records){
+  check(nativeMode&&plain(records)&&Object.keys(records).length>=6&&Object.keys(records).length<=8&&rawVault.size<128,'STRICT_RAW_EVIDENCE_CAPACITY');
+  let size=0;const copy={};
+  for(const [role,r] of Object.entries(records)){
+   check(['before','predecessor','candidate','modules','settings','subdomain','schedules','after'].includes(role),'STRICT_RAW_ROLE');
+   keys(r,'request bytes observedAt','STRICT_RAW_RECORD');keys(r.request,'method path query','STRICT_RAW_REQUEST');
+   check(Buffer.isBuffer(r.bytes)&&r.bytes.length>0&&r.bytes.length<=(role==='modules'?64*1024*1024:2*1024*1024),'STRICT_RAW_SIZE');
+   size+=r.bytes.length;check(rawSize+size<=96*1024*1024,'STRICT_RAW_VAULT_LIMIT');
+   copy[role]={request:structuredClone(r.request),bytes:Buffer.from(r.bytes),observedAt:r.observedAt};
+  }
+  const id=randomUUID();check(!rawVault.has(id),'STRICT_RAW_REFERENCE_COLLISION');
+  rawVault.set(id,{records:copy,digest:snapshotDigest(copy)});rawSize+=size;return id;
+ }
+ function stored(id){
+  check(uuid(id),'STRICT_RAW_REFERENCE');
+  const item=rawVault.get(id);check(item&&snapshotDigest(item.records)===item.digest,'STRICT_RAW_CUSTODY_MISSING_OR_DRIFT');
+  return item.records;
+ }
+ function derive(id,m,now,{candidateVersionId=null,expectedPolicy=null,earlier=[]}={}){
+  const records=stored(id),input={environment:'production',target:m.target,configBytes:config,records,now,candidateVersionId,expectedScriptSettingsSha256:expectedPolicy};
+  const effect=candidateVersionId!==null;
+  const q=effect?reviewNativeUploadEffect({...input,manifest:m}):reviewNativeUploadMetadata(input);
+  check(q.status===(effect?'NATIVE_UPLOAD_EFFECT_SHAPE_REVIEW_ONLY':'NATIVE_METADATA_SHAPE_REVIEW_ONLY')&&digest(q.evidenceSha256),'STRICT_NATIVE_PROOF:'+String(q.reason??'HOLD'));
+  for(const previous of earlier){
+   check(previous&&uuid(previous.details.rawEvidenceId)&&previous.details.rawEvidenceId!==id&&t(records.before.observedAt)>=t(previous.event.now)&&sameNativePredecessorMetadata(stored(previous.details.rawEvidenceId),records),'STRICT_RAW_PREDECESSOR_OR_READ_EPOCH_DRIFT');
+  }
+  if(effect)check(q.metadataVersionId===candidateVersionId&&q.bundleSha256===p.bundleSha256,'STRICT_NATIVE_EFFECT_IDENTITY');
+  return q;
+ }
  function active(admission,now,o){
   const a=reviewProtectedAdmission({...admission,now});
   check(a.status==='PROTECTED_ADMISSION_SHAPE_REVIEW_ONLY'&&admission.manifest.risk.tier==='R1','STRICT_R1_ADMISSION_REQUIRED');
@@ -31,9 +70,9 @@ export function createSyntheticExactUploadHost({packBytes,configBytes}={}){
  }
  function prior(history,state){
   const h=history.filter(x=>(x.event.owner?.operationId??x.event.operationId)===state.owner.operationId);
-  const acquisition=h.find(x=>x.event.kind==='ACQUIRE'),arm=h.find(x=>x.event.kind==='ARM_EXACT_UPLOAD');
+  const acquisition=h.find(x=>x.event.kind==='ACQUIRE'),arm=h.find(x=>x.event.kind==='ARM_EXACT_UPLOAD'),claim=h.find(x=>x.event.kind==='CLAIM_EXACT_UPLOAD');
   check(acquisition&&acquisition.details.packSha256===packSha256&&acquisition.details.configSha256===configSha256,'STRICT_ACQUISITION_EVIDENCE');
-  return {admission:acquisition.details.admission,arm};
+  return {admission:acquisition.details.admission,arm,claim};
  }
  function compute(state,d,history,now){
   if(d.kind==='ACQUIRE'){
@@ -45,16 +84,20 @@ export function createSyntheticExactUploadHost({packBytes,configBytes}={}){
   check(state.owner,'STRICT_OWNER_REQUIRED');
   const prev=prior(history,state),admissionInput={...prev.admission,now};
   if(d.kind==='ARM'){
-   keys(d,'kind authorityStatus observation metadataObservation request nativeRequest','STRICT_ARM_SHAPE');
-   const q=prepareExactUploadArm({admissionInput,state,observation:d.observation,metadataObservation:d.metadataObservation,authorityStatus:d.authorityStatus,now,packBytes:pack,configBytes:config});
+   keys(d,nativeMode?'kind authorityStatus observation rawEvidenceId metadataEvidenceSha256 request nativeRequest':'kind authorityStatus observation metadataObservation request nativeRequest','STRICT_ARM_SHAPE');
+   const md=nativeMode?derive(d.rawEvidenceId,admissionInput.manifest,now):null;
+   if(nativeMode)check(md.evidenceSha256===d.metadataEvidenceSha256,'STRICT_ARM_RAW_EVIDENCE_DRIFT');
+   const q=prepareExactUploadArm({admissionInput,state,observation:d.observation,metadataObservation:nativeMode?md.observation:d.metadataObservation,authorityStatus:d.authorityStatus,now,packBytes:pack,configBytes:config});
    check(q.status==='EXACT_UPLOAD_ARM_PREPARED_ONLY'&&same(q.request,d.request)&&same(q.nativeRequest,d.nativeRequest),'STRICT_ARM_REDERIVATION:'+String(q.reason??'DRIFT'));
    return {event:q.event};
   }
   check(prev.arm&&state.armed?.requestSha256===hashCanonical(prev.arm.details.request),'STRICT_PERSISTED_ARM_REQUIRED');
   const request=prev.arm.details.request;
   if(d.kind==='CLAIM'){
-   keys(d,'kind claimId authorityStatus observation metadataObservation','STRICT_CLAIM_SHAPE');
-   const q=prepareExactUploadClaim({admissionInput,state,request,expectedRevision:state.revision,claimId:d.claimId,authorityStatus:d.authorityStatus,observation:d.observation,metadataObservation:d.metadataObservation,packBytes:pack,configBytes:config,now});
+   keys(d,nativeMode?'kind claimId authorityStatus observation rawEvidenceId metadataEvidenceSha256':'kind claimId authorityStatus observation metadataObservation','STRICT_CLAIM_SHAPE');
+   const md=nativeMode?derive(d.rawEvidenceId,admissionInput.manifest,now,{earlier:[prev.arm]}):null;
+   if(nativeMode)check(md.evidenceSha256===d.metadataEvidenceSha256,'STRICT_CLAIM_RAW_EVIDENCE_DRIFT');
+   const q=prepareExactUploadClaim({admissionInput,state,request,expectedRevision:state.revision,claimId:d.claimId,authorityStatus:d.authorityStatus,observation:d.observation,metadataObservation:nativeMode?md.observation:d.metadataObservation,packBytes:pack,configBytes:config,now});
    check(q.status==='EXACT_UPLOAD_CLAIM_PREPARED_ONLY','STRICT_CLAIM_REDERIVATION:'+String(q.reason??'HOLD'));
    return {event:q.event};
   }
@@ -65,13 +108,23 @@ export function createSyntheticExactUploadHost({packBytes,configBytes}={}){
    return {event:q.event};
   }
   if(d.kind==='APPLIED'){
-   keys(d,'kind observer candidateVersionId moduleIndex metadata nativeEvidenceSha256 observedAt','STRICT_APPLIED_SHAPE');
-   check(d.observer==='SYNTHETIC_INDEPENDENT_READBACK'&&state.armed.claim!==null&&uuid(d.candidateVersionId)&&same(d.moduleIndex,p.index)&&digest(d.nativeEvidenceSha256)&&fresh(d.observedAt,now),'STRICT_EFFECT_EVIDENCE_DRIFT');
    const m=admissionInput.manifest;
-   check(d.nativeEvidenceSha256===compactEvidence(m,d.candidateVersionId,d.moduleIndex,d.metadata),'STRICT_COMPACT_EVIDENCE_DRIFT');
-   const r=reviewProductionUploadMetadata({manifest:m,configBytes:config,observation:d.metadata,now});
+   let metadata,observedAt;
+   check(state.armed.claim!==null&&uuid(d.candidateVersionId),'STRICT_EFFECT_CLAIM_REQUIRED');
+   if(nativeMode){
+    keys(d,'kind observer candidateVersionId rawEvidenceId nativeEvidenceSha256','STRICT_NATIVE_APPLIED_SHAPE');
+    const proof=derive(d.rawEvidenceId,m,now,{candidateVersionId:d.candidateVersionId,expectedPolicy:state.armed.scriptSettingsSha256,earlier:[prev.arm,prev.claim]});
+    check(d.observer==='SYNTHETIC_RAW_READBACK'&&d.nativeEvidenceSha256===proof.evidenceSha256,'STRICT_NATIVE_EFFECT_EVIDENCE_DRIFT');
+    metadata=proof.observation;observedAt=metadata.observedAt;
+   }else{
+    keys(d,'kind observer candidateVersionId moduleIndex metadata nativeEvidenceSha256 observedAt','STRICT_APPLIED_SHAPE');
+    check(d.observer==='SYNTHETIC_INDEPENDENT_READBACK'&&same(d.moduleIndex,p.index)&&digest(d.nativeEvidenceSha256)&&fresh(d.observedAt,now),'STRICT_EFFECT_EVIDENCE_DRIFT');
+    check(d.nativeEvidenceSha256===compactEvidence(m,d.candidateVersionId,d.moduleIndex,d.metadata),'STRICT_COMPACT_EVIDENCE_DRIFT');
+    metadata=d.metadata;observedAt=d.observedAt;
+   }
+   const r=reviewProductionUploadMetadata({manifest:m,configBytes:config,observation:metadata,now});
    check(r.status==='PRODUCTION_UPLOAD_METADATA_REVIEW_ONLY'&&r.effectiveBindingSha256===state.armed.effectiveBindingSha256&&r.scriptSettingsSha256===state.armed.scriptSettingsSha256,'STRICT_EFFECT_METADATA_DRIFT');
-   const o={action:'UPLOAD_NON_SERVING',requestSha256:state.armed.requestSha256,result:'APPLIED',observedAt:d.observedAt,evidenceSha256:hashCanonical(d),accountId:m.target.accountId,worker:m.target.worker,versionId:d.candidateVersionId,trafficPercent:0,bundleSha256:p.bundleSha256,configSha256,perimeterSha256:r.scriptSettingsSha256,serving:d.metadata.serving};
+   const o={action:'UPLOAD_NON_SERVING',requestSha256:state.armed.requestSha256,result:'APPLIED',observedAt,evidenceSha256:hashCanonical(d),accountId:m.target.accountId,worker:m.target.worker,versionId:d.candidateVersionId,trafficPercent:0,bundleSha256:p.bundleSha256,configSha256,perimeterSha256:r.scriptSettingsSha256,serving:metadata.serving};
    const q=reviewEffectReadback({manifest:m,state,request,observation:o,now});
    check(q.status==='EFFECT_SHAPE_RECONCILED_ONLY'&&q.event?.result==='APPLIED','STRICT_EFFECT_UNQUALIFIED');
    return {event:q.event};
@@ -125,7 +178,40 @@ export function createSyntheticExactUploadHost({packBytes,configBytes}={}){
     return unknown({reason:'INCOMPLETE_NATIVE_READBACK',now,expectedRevision});
    }
   }
-  return Object.freeze({read,acquire,arm,claim,unknown,reconcileApplied,close:j.close});
+  function armNative({authorityStatus,observation,records,now,expectedRevision}={}){
+   try{
+    const r=read();check(r.status==='LOCAL_DURABLE_STATE_VERIFIED'&&r.state.revision===expectedRevision&&r.state.owner&&r.state.phase==='OWNED','STRICT_CAS_STALE');
+    const a=prior(r.history,r.state).admission,rawEvidenceId=capture(records),md=derive(rawEvidenceId,a.manifest,now);
+    const q=prepareExactUploadArm({admissionInput:{...a,now},state:r.state,authorityStatus,observation,metadataObservation:md.observation,packBytes:pack,configBytes:config,now});
+    check(q.status==='EXACT_UPLOAD_ARM_PREPARED_ONLY','STRICT_NATIVE_ARM:'+String(q.reason??'HOLD'));
+    return apply({kind:'ARM',authorityStatus,observation,rawEvidenceId,metadataEvidenceSha256:md.evidenceSha256,request:q.request,nativeRequest:q.nativeRequest},now,expectedRevision);
+   }catch(e){return fail(e.message);}
+  }
+  function claimNative({claimId,authorityStatus,observation,records,now,expectedRevision}={}){
+   try{
+    const r=read();check(r.status==='LOCAL_DURABLE_STATE_VERIFIED'&&r.state.revision===expectedRevision&&r.state.owner&&r.state.phase==='ARMED'&&r.state.armed.claim===null,'STRICT_CAS_STALE');
+    const prev=prior(r.history,r.state),rawEvidenceId=capture(records),md=derive(rawEvidenceId,prev.admission.manifest,now,{earlier:[prev.arm]});
+    return apply({kind:'CLAIM',claimId,authorityStatus,observation,rawEvidenceId,metadataEvidenceSha256:md.evidenceSha256},now,expectedRevision);
+   }catch(e){return fail(e.message);}
+  }
+  function reconcileNative({candidateVersionId,records,now,expectedRevision}={}){
+   const r=read();
+   if(r.status!=='LOCAL_DURABLE_STATE_VERIFIED'||r.state.revision!==expectedRevision||!r.state.owner||!r.state.armed)return fail('STRICT_CAS_STALE');
+   try{
+    check(r.state.armed.claim!==null&&uuid(candidateVersionId),'STRICT_NATIVE_EFFECT_CLAIM');
+    const prev=prior(r.history,r.state),rawEvidenceId=capture(records);
+    const proof=derive(rawEvidenceId,prev.admission.manifest,now,{candidateVersionId,expectedPolicy:r.state.armed.scriptSettingsSha256,earlier:[prev.arm,prev.claim]});
+    return apply({kind:'APPLIED',observer:'SYNTHETIC_RAW_READBACK',candidateVersionId,rawEvidenceId,nativeEvidenceSha256:proof.evidenceSha256},now,expectedRevision);
+   }catch{
+    return unknown({reason:'INCOMPLETE_NATIVE_READBACK',now,expectedRevision});
+   }
+  }
+  return Object.freeze({read,acquire,arm:nativeMode?armNative:arm,claim:nativeMode?claimNative:claim,unknown,reconcileApplied:nativeMode?reconcileNative:reconcileApplied,close:j.close});
  }
- return Object.freeze({open,cleanup:store.cleanup});
+ function cleanup(){
+  store.cleanup();
+  for(const item of rawVault.values())for(const row of Object.values(item.records))row.bytes.fill(0);
+  rawVault.clear();rawSize=0;
+ }
+ return Object.freeze({open,cleanup});
 }

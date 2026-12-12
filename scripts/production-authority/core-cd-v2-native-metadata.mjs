@@ -3,6 +3,7 @@
 // exact decimal semantics without weakening the integer-only manifest encoder.
 import {check,plain,uuid,digest,positive,exactKeys,hashCanonical,same,unique,noAuthority} from './core-cd-v2-canonical.mjs';
 import {BASELINE} from './core-cd-v2-baseline.mjs';
+import {decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
 import {reviewNativeTargetMetadata} from './core-cd-v2-upload-intent.mjs';
 const flags={...noAuthority,sendable:false,transportAuthenticated:false,rawEvidenceCustodyVerified:false};
 const NUM=Symbol('native-decimal'),MAX=2*1024*1024;
@@ -32,8 +33,8 @@ function rate(x){
  check(d==='0'||order<0||(order===0&&x[NUM]==='1e0'),'NATIVE_RATE_RANGE');
  return x;
 }
-function parse(bytes){
- check(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=MAX,'NATIVE_METADATA_BYTES');
+function parse(bytes,limit=MAX){
+ check(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=limit,'NATIVE_METADATA_BYTES');
  const s=bytes.toString('utf8');check(Buffer.from(s,'utf8').equals(bytes),'NATIVE_METADATA_UTF8');
  let i=0,nodes=0;
  const ws=()=>{while(i<s.length&&/[ \t\r\n]/.test(s[i]))i++;};
@@ -133,20 +134,22 @@ function schedules(s){
  const a=s.schedules.map(x=>{keys(x,'created_on cron modified_on','NATIVE_SCHEDULE_ROW');check(providerTime(x.created_on)&&providerTime(x.modified_on)&&typeof x.cron==='string'&&x.cron.length>0,'NATIVE_SCHEDULE_VALUE');return x;});
  check(unique(a.map(x=>x.cron)),'NATIVE_DUPLICATE_SCHEDULE');return a.sort((a,b)=>a.cron<b.cron?-1:a.cron>b.cron?1:0);
 }
-function review(input){
+function review(input,manifest=null){
+ const effect=manifest!==null;
  const {environment,target,configBytes,candidateVersionId=null,expectedScriptSettingsSha256=null,records,now}=input;
  const stage=environment==='staging',worker=stage?'pino-core-staging':BASELINE.worker;
  check((stage||environment==='production')&&target.accountId===BASELINE.accountId&&target.worker===worker&&uuid(target.predecessorVersionId)&&uuid(target.predecessorDeploymentId)&&target.predecessorVersionId!==target.predecessorDeploymentId&&iso(now),'NATIVE_METADATA_TARGET');
  const candidate=candidateVersionId!==null;
  check(candidate?(uuid(candidateVersionId)&&![target.predecessorVersionId,target.predecessorDeploymentId].includes(candidateVersionId)&&digest(expectedScriptSettingsSha256)):expectedScriptSettingsSha256===null,'NATIVE_CANDIDATE_OR_POLICY_PIN');
- keys(records,candidate?'before predecessor candidate settings subdomain schedules after':'before predecessor settings subdomain schedules after','NATIVE_RECORD_SET');
+ check(!effect||(candidate&&!stage&&same(manifest.target,target)),'NATIVE_EFFECT_TARGET');
+ keys(records,effect?'before predecessor candidate modules settings subdomain schedules after':candidate?'before predecessor candidate settings subdomain schedules after':'before predecessor settings subdomain schedules after','NATIVE_RECORD_SET');
  const base='/accounts/'+target.accountId+'/workers/',script=base+'scripts/'+worker,vers=base+'workers/'+worker+'/versions/';
  const provenance=[];let last=0;
  function read(role,path,query={}){
   const rec=records[role];keys(rec,'request bytes observedAt','NATIVE_RECORD_SHAPE');keys(rec.request,'method path query','NATIVE_REQUEST_SHAPE');
   check(same(rec.request,{method:'GET',path,query})&&iso(rec.observedAt)&&Date.parse(rec.observedAt)>=last&&Date.parse(rec.observedAt)<=Date.parse(now)&&Date.parse(now)-Date.parse(rec.observedAt)<=120000,'NATIVE_REQUEST_OR_CLOCK');
   last=Date.parse(rec.observedAt);
-  const env=parse(rec.bytes),dep=role==='before'||role==='after';
+  const env=parse(rec.bytes,role==='modules'?64*1024*1024:MAX),dep=role==='before'||role==='after';
   keys(env,dep?'success errors messages result result_info':'success errors messages result','NATIVE_ENVELOPE');
   check(env.success===true&&Array.isArray(env.errors)&&env.errors.length===0&&Array.isArray(env.messages)&&env.messages.length===0&&plain(env.result),'NATIVE_GET_FAILED');
   if(dep){const p=env.result_info;keys(p,'page per_page count total_count total_pages','NATIVE_DEPLOYMENT_PAGE');keys(env.result,'deployments','NATIVE_DEPLOYMENT_LIST');
@@ -158,7 +161,15 @@ function review(input){
  const expected={versionId:target.predecessorVersionId,deploymentId:target.predecessorDeploymentId,trafficPercent:100};
  check(same(serving,expected),'NATIVE_PREDECESSOR_DRIFT');
  const prev=version(read('predecessor',vers+target.predecessorVersionId),target.predecessorVersionId);
- const current=candidate?version(read('candidate',vers+candidateVersionId),candidateVersionId):prev;
+ const candidateRaw=candidate?read('candidate',vers+candidateVersionId):null;
+ const current=candidate?version(candidateRaw,candidateVersionId):prev;
+ let moduleResponse=null;
+ if(effect){
+  const raw=read('modules',vers+candidateVersionId,{include:'modules'});
+  const {modules,...metadata}=raw;
+  check(Array.isArray(modules)&&eq(metadata,candidateRaw),'NATIVE_MODULE_METADATA_CONFLICT');
+  moduleResponse={success:true,errors:[],result:{id:raw.id,main_module:raw.main_module,modules}};
+ }
  const st=settings(read('settings',script+'/settings'));
  const sub=read('subdomain',script+'/subdomain');keys(sub,'enabled previews_enabled','NATIVE_SUBDOMAIN_SHAPE');check(sub.enabled===false&&sub.previews_enabled===false,'NATIVE_PUBLIC_PERIMETER');
  const cron=schedules(read('schedules',script+'/schedules'));
@@ -175,15 +186,40 @@ function review(input){
  const observation={accountId:target.accountId,worker,serving,observedAt:records.after.observedAt,complete:true,versionBindings:redact(current.bindings),settingsBindings:redact(st.bindings),compatibilityDate:current.compatibilityDate,compatibilityFlags:current.compatibilityFlags,usageModel:current.usageModel,workersDev:sub.enabled,previewUrls:sub.previews_enabled,cronSchedules:cron.map(x=>x.cron),scriptSettingsSha256};
  const q=reviewNativeTargetMetadata({environment,target,configBytes,observation,now});
  check(q.status==='NATIVE_TARGET_METADATA_REVIEW_ONLY','NATIVE_EFFECTIVE_CONTRACT:'+String(q.reason??'HOLD'));
- const evidence={kind:'PINO_NATIVE_METADATA_SHAPE_V1',environment,versionId:current.id,provenance,serving,effectiveBindingSha256:q.effectiveBindingSha256,scriptSettingsSha256,observationSha256:hashCanonical(observation)};
- return {status:'NATIVE_METADATA_SHAPE_REVIEW_ONLY',metadataVersionId:current.id,observation,evidenceSha256:hashCanonical(evidence),...flags};
+ let bundleSha256=null;
+ if(effect){
+  // Both deployments and the complete metadata in the module response
+  // have already been checked from this one ordered raw bracket.
+  const envelope={success:true,errors:[],result:{deployments:[{id:serving.deploymentId,versions:[{version_id:serving.versionId,percentage:serving.trafficPercent}]}]}};
+  const p=decodeExactVersionModuleReadback({manifest,mode:'NON_SERVING_PRODUCTION',candidateVersionId,request:records.modules.request,versionResponse:moduleResponse,deploymentsBefore:envelope,deploymentsAfter:envelope});
+  check(p.status==='CF_EXACT_VERSION_MODULES_MATCH_REVIEW_ONLY'&&same(p.observedPredecessor,serving),'NATIVE_EFFECT_MODULE_DRIFT');
+  bundleSha256=p.bundleSha256;
+ }
+ const evidence={kind:effect?'PINO_NATIVE_UPLOAD_EFFECT_SHAPE_V1':'PINO_NATIVE_METADATA_SHAPE_V1',environment,versionId:current.id,provenance,serving,effectiveBindingSha256:q.effectiveBindingSha256,scriptSettingsSha256,observationSha256:hashCanonical(observation),...(effect?{bundleSha256}:{})};
+ return {status:effect?'NATIVE_UPLOAD_EFFECT_SHAPE_REVIEW_ONLY':'NATIVE_METADATA_SHAPE_REVIEW_ONLY',metadataVersionId:current.id,observation,evidenceSha256:hashCanonical(evidence),...(effect?{bundleSha256}:{}),...flags};
 }
 export function reviewNativeUploadMetadata(input={}){
  try{return review(input);}catch(e){return {status:'HOLD',reason:e instanceof Error&&/^[A-Z0-9_:-]+$/.test(e.message)?e.message:'NATIVE_METADATA_INVALID',...flags};}
 }
 
 
- // Only the protected host may supply the actual authenticated read transport
+ // This comparison is used only after both snapshots pass the full decoder.
+// The immutable predecessor's raw semantic metadata (including runtime-managed
+// plain text, never returned) must not change between arm, claim and readback.
+export function sameNativePredecessorMetadata(first,second){
+ try{
+  const a=parse(first?.predecessor?.bytes),b=parse(second?.predecessor?.bytes);
+  return a.success===true&&b.success===true&&eq(a.result,b.result);
+ }catch{return false;}
+}
+export function reviewNativeUploadEffect({manifest,...input}={}){
+ try{
+  check(manifest&&input.candidateVersionId!==null&&input.candidateVersionId!==undefined,'NATIVE_EFFECT_INPUT');
+  return review(input,manifest);
+ }catch(e){return {status:'HOLD',reason:e instanceof Error&&/^[A-Z0-9_:-]+$/.test(e.message)?e.message:'NATIVE_EFFECT_INVALID',...flags};}
+}
+
+// Only the protected host may supply the actual authenticated read transport
  // and trusted clock; a synthetic callback does not prove credential custody.
 export async function collectNativeUploadMetadata({environment,target,configBytes,candidateVersionId=null,expectedScriptSettingsSha256=null,readCloudflareMetadata,clock}={}){
  try{
