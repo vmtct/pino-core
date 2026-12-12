@@ -695,3 +695,90 @@ test('restartable custody never reinitializes a missing journal or opens an arbi
   assert.equal(existsSync(path),false);
  }finally{renameSync(saved,path);attached.detach();}
 }));
+
+
+import {createSyntheticCollectedNativeUploadHost} from './core-cd-v2-strict-host.mjs';
+async function collectedFixture(fn){
+ const f=exactSubmissionFixture(),fixtureKey=randomBytes(32),calls=[];
+ let now=NOW,queue=[],deny=-1,phaseCalls=0;
+ const set=(records,{effect=false,denyAt=-1}={})=>{
+  queue=(effect?['before','predecessor','candidate','modules','settings','subdomain','schedules','after']:['before','predecessor','settings','subdomain','schedules','after']).map(k=>records[k]);
+  phaseCalls=0;deny=denyAt;
+ };
+ const transport=createNativeReadTransport({githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token',fetchImpl:async(url,init)=>{
+  const u=new URL(url),i=phaseCalls++,rec=queue[i];calls.push({path:u.pathname.replace('/client/v4',''),query:u.search,method:init.method,redirect:init.redirect});
+  assert.equal(u.origin,'https://api.cloudflare.com');assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');
+  assert.ok(rec,'unexpected native read');assert.equal(u.pathname.replace('/client/v4',''),rec.request.path);assert.deepEqual(Object.fromEntries(u.searchParams),Object.fromEntries(Object.entries(rec.request.query).map(([k,v])=>[k,String(v)])));
+  if(i===deny)return new Response('denied',{status:403});
+  return new Response(rec.bytes,{status:200,headers:{'content-type':'application/json'}});
+ }});
+ const make=(descriptor=null)=>createSyntheticCollectedNativeUploadHost({packBytes:f.packBytes,configBytes:f.configBytes,fixtureKey,descriptor,readTransport:transport,clock:()=>now});
+ const h=make();let j,k;
+ try{
+  j=h.open();k=h.open();
+  const a=j.acquire({admission:f.admissionInput,authorityStatus:f.authorityStatus,idleProofSha256:H(),expectedRevision:0});
+  assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);
+  const armInput={authorityStatus:f.authorityStatus,observation:f.observation,expectedRevision:a.state.revision};
+  const arm=async()=>{set(nativeMetadataFixture().input.records);const r=await j.arm(armInput);assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);return r;};
+  const claim=async(armed)=>{set(nativeMetadataFixture().input.records);const r=await j.claim({...armInput,claimId:U(87),expectedRevision:armed.state.revision});assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);return r;};
+  return await fn({f,h,j,k,a,armInput,arm,claim,set,calls,transport,make,setTime:v=>now=v,count:()=>phaseCalls});
+ }finally{j?.close();k?.close();h.cleanup();fixtureKey.fill(0);}
+}
+test('collected host owns raw native GET bracket, caller cannot inject records, request path or clock',async()=>collectedFixture(async x=>{
+ hold(await x.j.arm({...x.armInput,records:nativeMetadataFixture().input.records}));
+ hold(await x.j.arm({...x.armInput,now:NOW}));assert.equal(x.calls.length,0);
+ const arm=await x.arm();assert.equal(x.count(),6);
+ const c=await x.claim(arm);assert.equal(x.count(),6);assert.equal(c.state.armed.claim.claimId,U(87));assert.equal(c.sendable,false);
+ const effect=nativeEffectFixture(x,c.state.revision);
+ x.set(effect.records,{effect:true});
+ hold(await x.j.reconcileApplied({...effect}));assert.equal(x.count(),0);
+ const r=await x.j.reconcileApplied({candidateVersionId:effect.candidateVersionId,expectedRevision:c.state.revision});
+ assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);assert.equal(x.count(),8);
+ assert.equal(x.calls.length,20);assert.equal(x.calls.filter(c=>c.query==='?include=modules').length,1);
+ const history=x.k.read();assert.equal(history.state.steps[0].result,'APPLIED');
+ assert.ok(!JSON.stringify(history).includes('synthetic-runtime-managed-value'));
+}));
+test('collected host stops before second GET on wrong serving predecessor',async()=>collectedFixture(async x=>{
+ const i=nativeMetadataFixture().input;alterNative(i,'before',r=>r.deployments[0].id=U(99));x.set(i.records);
+ hold(await x.j.arm(x.armInput));assert.equal(x.count(),1);assert.equal(x.k.read().state.phase,'OWNED');
+}));
+test('collected host stops immediately on wrong predecessor schema',async()=>collectedFixture(async x=>{
+ const i=nativeMetadataFixture().input;alterNative(i,'predecessor',r=>r.unqualified=true);x.set(i.records);
+ hold(await x.j.arm(x.armInput));assert.equal(x.count(),2);
+}));
+test('collected host validates current authority before any read',async()=>collectedFixture(async x=>{
+ hold(await x.j.arm({...x.armInput,authorityStatus:{...x.f.authorityStatus,status:'REVOKED'}}));assert.equal(x.calls.length,0);
+}));
+test('collected host latches provider STOP before ARM without more native GETs',async()=>collectedFixture(async x=>{
+ x.set(nativeMetadataFixture().input.records,{denyAt:1});
+ hold(await x.j.arm(x.armInput));assert.equal(x.count(),2);
+ hold(await x.k.arm(x.armInput));assert.equal(x.count(),2);
+}));
+test('collected host persists provider STOP at CLAIM without a claim or resend',async()=>collectedFixture(async x=>{
+ const a=await x.arm();x.set(nativeMetadataFixture().input.records,{denyAt:2});
+ const input={...x.armInput,expectedRevision:a.state.revision,claimId:U(87)};
+ const u=await x.j.claim(input);assert.equal(u.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',u.reason);assert.equal(u.state.armed.claim,null);assert.equal(x.count(),3);
+ const attached=x.make(x.h.descriptor),j=attached.open();try{
+  hold(await j.claim({...input,expectedRevision:u.state.revision}));assert.equal(x.count(),3);assert.equal(j.read().history.at(-1).details.reason,'PROVIDER_STOP');
+ }finally{j.close();attached.detach();}
+}));
+test('collected host provider STOP during effect proof is durable UNKNOWN, never reopens GET sequence',async()=>collectedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),effect=nativeEffectFixture(x,c.state.revision);x.set(effect.records,{effect:true,denyAt:3});
+ const u=await x.j.reconcileApplied({candidateVersionId:effect.candidateVersionId,expectedRevision:c.state.revision});
+ assert.equal(u.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',u.reason);assert.equal(x.count(),4);assert.equal(u.state.phase,'RECONCILING');
+ const attached=x.make(x.h.descriptor),j=attached.open();try{
+  hold(await j.reconcileApplied({candidateVersionId:effect.candidateVersionId,expectedRevision:u.state.revision}));assert.equal(x.count(),4);
+ }finally{j.close();attached.detach();}
+}));
+test('collected host stops on conflicting module metadata before settings and preserves UNKNOWN',async()=>collectedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),effect=nativeEffectFixture(x,c.state.revision);
+ alterNative(effect,'modules',r=>r.annotations['workers/message']='different');
+ x.set(effect.records,{effect:true});
+ const u=await x.j.reconcileApplied({candidateVersionId:effect.candidateVersionId,expectedRevision:c.state.revision});
+ assert.equal(u.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',u.reason);assert.equal(x.count(),4);
+}));
+test('collected host module GET aperture rejects other workers, latest, extra query and writes locally',async()=>collectedFixture(async x=>{
+ const path='/accounts/'+BASELINE.accountId+'/workers/workers/'+BASELINE.worker+'/versions/'+U(89);
+ for(const r of [{method:'POST',path,query:{include:'modules'}},{method:'GET',path:path.replace(U(89),'latest'),query:{include:'modules'}},{method:'GET',path:path.replace(BASELINE.worker,'pino-team-os'),query:{include:'modules'}},{method:'GET',path,query:{include:'modules',extra:1}}])await assert.rejects(()=>x.transport.readCloudflareUploadModules(r));
+ assert.equal(x.calls.length,0);
+}));

@@ -39,6 +39,13 @@ function requestPath(req){
  check(m&&uuid(m[1])&&req.query.include==='modules','CF_EXACT_VERSION_QUERY');
  return req.path+'?include=modules';
 }
+function productionModulesPath(req){
+ exactKeys(req,['method','path','query'],'CF_UPLOAD_MODULE_REQUEST_SHAPE');
+ const prefix='/accounts/'+BASELINE.accountId+'/workers/workers/'+BASELINE.worker+'/versions/';
+ const id=typeof req.path==='string'&&req.path.startsWith(prefix)?req.path.slice(prefix.length):'';
+ check(req.method==='GET'&&uuid(id)&&same(req.query,{include:'modules'}),'CF_UPLOAD_MODULE_EXACT_GET_ONLY');
+ return req.path+'?include=modules';
+}
 function metadataPath(req){
  exactKeys(req,['method','path','query'],'CF_METADATA_REQUEST_SHAPE');
  check(req.method==='GET'&&typeof req.path==='string','CF_METADATA_GET_ONLY');
@@ -66,14 +73,16 @@ export function createNativeReadTransport({githubReadToken,cloudflareReadToken,f
   return bodyJson(await request(ghBase+path,headers(gh,true)));
  }
  async function readCloudflare(req){return bodyJson(await request(cfBase+requestPath(req),headers(cf,false)));}
- async function readCloudflareMetadata(req){
-  const r=await request(cfBase+metadataPath(req),headers(cf,false));
+ async function rawCloudflare(path,limit){
+  const r=await request(cfBase+path,headers(cf,false));
   check(r.status===200,'NATIVE_GET_NOT_200');
   check(/^(?:application\/(?:json|[a-z0-9.+-]+\+json))(?:\s*;|$)/i.test(r.headers.get('content-type')??''),'NATIVE_JSON_CONTENT_TYPE');
   // Preserve raw JSON number lexemes and duplicate-key evidence; never return
   // an automatically parsed metadata object to the strict decoder.
-  return boundedBody(r,2*1024*1024);
+  return boundedBody(r,limit);
  }
+ async function readCloudflareMetadata(req){return rawCloudflare(metadataPath(req),2*1024*1024);}
+ async function readCloudflareUploadModules(req){return rawCloudflare(productionModulesPath(req),maxJson);}
  async function downloadZip(artifactId){
   check(positive(artifactId),'ARTIFACT_ID_REQUIRED');
   let r=await request(ghBase+repo+'/actions/artifacts/'+artifactId+'/zip',{...headers(gh,true),Accept:'application/octet-stream'});
@@ -87,5 +96,5 @@ export function createNativeReadTransport({githubReadToken,cloudflareReadToken,f
   check(r.status===200,'ARTIFACT_DOWNLOAD_NOT_200');
   return boundedBody(r,maxZip);
  }
- return Object.freeze({readGithub,readCloudflare,readCloudflareMetadata,downloadZip,...noAuthority,protectedHostVerified:false});
+ return Object.freeze({readGithub,readCloudflare,readCloudflareMetadata,readCloudflareUploadModules,downloadZip,...noAuthority,protectedHostVerified:false});
 }

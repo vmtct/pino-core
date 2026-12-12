@@ -221,3 +221,85 @@ function createHost({packBytes,configBytes}={},nativeMode,restart=null){
  }
  return Object.freeze(restart?{open,cleanup,detach:store.detach,descriptor:store.descriptor}:{open,cleanup});
 }
+
+
+import {collectNativeUploadSnapshot} from './core-cd-v2-native-metadata.mjs';
+// Closed synthetic orchestration surface. Raw response bytes enter custody
+// only through the internal collector; public operations have no raw-proof,
+// request-path, per-call clock or generic transport arguments.
+export function createSyntheticCollectedNativeUploadHost({packBytes,configBytes,fixtureKey,descriptor=null,readTransport,clock}={}){
+ check(typeof clock==='function'&&typeof readTransport?.readCloudflareMetadata==='function'&&typeof readTransport?.readCloudflareUploadModules==='function','COLLECTED_HOST_TRANSPORT');
+ const config=Buffer.from(configBytes);
+ const readCloudflareMetadata=readTransport.readCloudflareMetadata.bind(readTransport);
+ const readCloudflareUploadModules=readTransport.readCloudflareUploadModules.bind(readTransport);
+ const h=createSyntheticRestartableNativeUploadHost({packBytes,configBytes:config,fixtureKey,descriptor});
+ let transportStopped=false;
+ function time(){
+  const now=clock();check(typeof now==='string'&&Number.isFinite(t(now))&&new Date(now).toISOString()===now,'COLLECTED_HOST_CLOCK');
+  return now;
+ }
+ function open(){
+  const j=h.open();
+  const read=()=>j.read();
+  function pin(expectedRevision,phases){
+   const r=read();
+   check(r.status==='LOCAL_DURABLE_STATE_VERIFIED'&&r.state.revision===expectedRevision&&phases.includes(r.state.phase),'COLLECTED_HOST_CAS_OR_PHASE');
+   check(!transportStopped&&!r.history.some(x=>x.details.kind==='UNKNOWN'&&x.details.reason==='PROVIDER_STOP'),'COLLECTED_HOST_PROVIDER_STOP');
+   return r;
+  }
+  function guard(r,input,now){
+   const entry=r.history.find(x=>x.event.kind==='ACQUIRE'&&x.event.owner.operationId===r.state.owner?.operationId);
+   check(entry,'COLLECTED_HOST_ACQUISITION');
+   const admission=entry.details.admission;
+   if(input){
+    const a=reviewProtectedAdmission({...admission,now}),o=input.authorityStatus;
+    check(a.status==='PROTECTED_ADMISSION_SHAPE_REVIEW_ONLY'&&same(a.owner,r.state.owner)&&o?.status==='ACTIVE'&&o.providerStop===false&&o.candidateSha256===a.owner.candidateSha256&&o.authoritySha256===a.owner.authoritySha256&&o.currentMainSha===admission.currentMainSha&&o.currentControlSha===admission.currentControlSha&&fresh(o.observedAt,now)&&digest(o.nativeAuthorityReadbackSha256),'COLLECTED_HOST_AUTHORITY_DRIFT');
+   }
+   return admission.manifest;
+  }
+  async function snapshot(manifest,extra={}){
+   const q=await collectNativeUploadSnapshot({environment:'production',target:manifest.target,configBytes:config,readCloudflareMetadata,readCloudflareUploadModules,clock:time,...extra});
+   if(q.providerStop)transportStopped=true;
+   return q;
+  }
+  function acquire(input={}){
+   try{keys(input,'admission authorityStatus idleProofSha256 expectedRevision','COLLECTED_HOST_ACQUIRE_SHAPE');pin(input.expectedRevision,['IDLE']);return j.acquire({...input,now:time()});}catch(e){return fail(e.message);}
+  }
+  async function arm(input={}){
+   try{
+    keys(input,'authorityStatus observation expectedRevision','COLLECTED_HOST_ARM_SHAPE');
+    const r=pin(input.expectedRevision,['OWNED']),m=guard(r,input,time()),q=await snapshot(m);
+    check(q.status==='NATIVE_RAW_SNAPSHOT_REVIEW_ONLY',q.reason);
+    check(!transportStopped,'COLLECTED_HOST_PROVIDER_STOP');
+    return j.arm({...input,records:q.records,now:q.observedAt});
+   }catch(e){return fail(e.message);}
+  }
+  async function claim(input={}){
+   try{
+    keys(input,'claimId authorityStatus observation expectedRevision','COLLECTED_HOST_CLAIM_SHAPE');
+    const r=pin(input.expectedRevision,['ARMED']);
+    check(r.state.armed?.claim===null,'COLLECTED_HOST_ALREADY_CLAIMED');
+    const m=guard(r,input,time()),q=await snapshot(m);
+    if(transportStopped)return j.unknown({reason:'PROVIDER_STOP',expectedRevision:input.expectedRevision,now:time()});
+    check(q.status==='NATIVE_RAW_SNAPSHOT_REVIEW_ONLY',q.reason);
+    return j.claim({...input,records:q.records,now:q.observedAt});
+   }catch(e){return fail(e.message);}
+  }
+  async function reconcileApplied(input={}){
+   try{
+    keys(input,'candidateVersionId expectedRevision','COLLECTED_HOST_EFFECT_SHAPE');
+    const r=pin(input.expectedRevision,['ARMED','RECONCILING']);
+    if(!r.state.armed?.claim)return j.unknown({reason:'INCOMPLETE_NATIVE_READBACK',expectedRevision:input.expectedRevision,now:time()});
+    const m=guard(r,null,time());
+    const q=await snapshot(m,{manifest:m,candidateVersionId:input.candidateVersionId,expectedScriptSettingsSha256:r.state.armed.scriptSettingsSha256});
+    if(q.status!=='NATIVE_RAW_SNAPSHOT_REVIEW_ONLY'||transportStopped)return j.unknown({reason:transportStopped?'PROVIDER_STOP':'INCOMPLETE_NATIVE_READBACK',expectedRevision:input.expectedRevision,now:time()});
+    return j.reconcileApplied({...input,records:q.records,now:q.observedAt});
+   }catch(e){return fail(e.message);}
+  }
+  function unknown(input={}){
+   try{keys(input,'reason expectedRevision','COLLECTED_HOST_UNKNOWN_SHAPE');return j.unknown({...input,now:time()});}catch(e){return fail(e.message);}
+  }
+  return Object.freeze({read,acquire,arm,claim,unknown,reconcileApplied,close:j.close});
+ }
+ return Object.freeze({open,cleanup:h.cleanup,detach:h.detach,descriptor:h.descriptor});
+}

@@ -221,24 +221,65 @@ export function reviewNativeUploadEffect({manifest,...input}={}){
 
 // Only the protected host may supply the actual authenticated read transport
  // and trusted clock; a synthetic callback does not prove credential custody.
-export async function collectNativeUploadMetadata({environment,target,configBytes,candidateVersionId=null,expectedScriptSettingsSha256=null,readCloudflareMetadata,clock}={}){
+// Raw snapshot handoff is for the internal custody boundary only. The public
+// metadata review below deliberately strips raw bytes. This is not provider
+// authentication, durable storage, or authority to send any effect.
+export async function collectNativeUploadSnapshot({environment,target,configBytes,candidateVersionId=null,expectedScriptSettingsSha256=null,manifest=null,readCloudflareMetadata,readCloudflareUploadModules,clock}={}){
+ let providerStop=false;
  try{
   const worker=environment==='staging'?'pino-core-staging':BASELINE.worker;
   check(['staging','production'].includes(environment)&&target?.accountId===BASELINE.accountId&&target.worker===worker&&uuid(target.predecessorVersionId)&&uuid(target.predecessorDeploymentId)&&target.predecessorVersionId!==target.predecessorDeploymentId&&typeof readCloudflareMetadata==='function'&&typeof clock==='function','NATIVE_COLLECTOR_ADMISSION');
   check(candidateVersionId===null?expectedScriptSettingsSha256===null:uuid(candidateVersionId)&&![target.predecessorVersionId,target.predecessorDeploymentId].includes(candidateVersionId)&&digest(expectedScriptSettingsSha256),'NATIVE_COLLECTOR_CANDIDATE');
   const base='/accounts/'+target.accountId+'/workers/',script=base+'scripts/'+worker,vers=base+'workers/'+worker+'/versions/';
-  const requests=[['before',script+'/deployments',{per_page:2}],['predecessor',vers+target.predecessorVersionId,{}],...(candidateVersionId===null?[]:[['candidate',vers+candidateVersionId,{}]]),['settings',script+'/settings',{}],['subdomain',script+'/subdomain',{}],['schedules',script+'/schedules',{}],['after',script+'/deployments',{per_page:2}]];
-  const records={};
+  const effect=manifest!==null;
+  check(!effect||(environment==='production'&&same(manifest.target,target)&&candidateVersionId!==null&&typeof readCloudflareUploadModules==='function'),'NATIVE_COLLECTOR_EFFECT_SCOPE');
+  const requests=[['before',script+'/deployments',{per_page:2}],['predecessor',vers+target.predecessorVersionId,{}],...(candidateVersionId===null?[]:[['candidate',vers+candidateVersionId,{}]]),...(effect?[['modules',vers+candidateVersionId,{include:'modules'}]]:[]),['settings',script+'/settings',{}],['subdomain',script+'/subdomain',{}],['schedules',script+'/schedules',{}],['after',script+'/deployments',{per_page:2}]];
+  const records={},expected={versionId:target.predecessorVersionId,deploymentId:target.predecessorDeploymentId,trafficPercent:100};
   const started=clock();check(iso(started),'NATIVE_COLLECTOR_CLOCK');
+  let last=Date.parse(started),before=null,prev=null,current=null,currentRaw=null;
   for(const [role,path,query] of requests){
    const request={method:'GET',path,query};
    // Stop the sequence on first denied or malformed response. No retry.
-   const bytes=await readCloudflareMetadata(request),observedAt=clock();
-   check(iso(observedAt)&&Date.parse(observedAt)>=Date.parse(started)&&Date.parse(observedAt)-Date.parse(started)<=120000,'NATIVE_COLLECTOR_WINDOW');
-   const envelope=parse(bytes);
-   check(envelope.success===true&&Array.isArray(envelope.errors)&&envelope.errors.length===0&&Array.isArray(envelope.messages)&&envelope.messages.length===0,'NATIVE_COLLECTOR_PROVIDER_STOP');
+   let bytes;
+   try{bytes=await (role==='modules'?readCloudflareUploadModules:readCloudflareMetadata)(request);}
+   catch{providerStop=true;throw Error('NATIVE_COLLECTOR_PROVIDER_STOP');}
+   const observedAt=clock();
+   check(iso(observedAt)&&Date.parse(observedAt)>=last&&Date.parse(observedAt)-Date.parse(started)<=120000,'NATIVE_COLLECTOR_WINDOW');
+   last=Date.parse(observedAt);
+   const envelope=parse(bytes,role==='modules'?64*1024*1024:MAX),dep=role==='before'||role==='after';
+   if(envelope.success!==true||!Array.isArray(envelope.errors)||envelope.errors.length||!Array.isArray(envelope.messages)||envelope.messages.length){providerStop=true;throw Error('NATIVE_COLLECTOR_PROVIDER_STOP');}
+   keys(envelope,dep?'success errors messages result result_info':'success errors messages result','NATIVE_COLLECTOR_ENVELOPE');
+   const r=envelope.result;check(plain(r),'NATIVE_COLLECTOR_RESULT');
+   if(dep){
+    keys(r,'deployments','NATIVE_COLLECTOR_DEPLOYMENT_LIST');
+    const p=envelope.result_info;keys(p,'page per_page count total_count total_pages','NATIVE_COLLECTOR_DEPLOYMENT_PAGE');
+    check(Array.isArray(r.deployments)&&r.deployments.length>0&&r.deployments.length<=2&&integer(p.page)===1&&integer(p.per_page)===2&&integer(p.count)===r.deployments.length&&integer(p.total_count)>=r.deployments.length&&integer(p.total_pages)===Math.ceil(integer(p.total_count)/2),'NATIVE_COLLECTOR_DEPLOYMENT_PAGE_DRIFT');
+    check(same(deployment(r.deployments[0]),expected),'NATIVE_COLLECTOR_SERVING_DRIFT');
+    if(role==='before')before=r;else check(eq(before,r),'NATIVE_COLLECTOR_BRACKET_DRIFT');
+   }else if(role==='predecessor'){prev=version(r,target.predecessorVersionId);current=prev;}
+   else if(role==='candidate'){
+    current=version(r,candidateVersionId);currentRaw=r;
+    check(same(prev.bindings,current.bindings)&&prev.compatibilityDate===current.compatibilityDate&&same(prev.compatibilityFlags,current.compatibilityFlags)&&prev.usageModel===current.usageModel,'NATIVE_COLLECTOR_CANDIDATE_DRIFT');
+   }else if(role==='modules'){
+    const {modules,...metadata}=r;
+    check(Array.isArray(modules)&&eq(metadata,currentRaw),'NATIVE_COLLECTOR_MODULE_METADATA_DRIFT');
+    const e={success:true,errors:[],result:{deployments:[{id:expected.deploymentId,versions:[{version_id:expected.versionId,percentage:100}]}]}};
+    const q=decodeExactVersionModuleReadback({manifest,mode:'NON_SERVING_PRODUCTION',candidateVersionId,request,versionResponse:{success:true,errors:[],result:{id:r.id,main_module:r.main_module,modules}},deploymentsBefore:e,deploymentsAfter:e});
+    check(q.status==='CF_EXACT_VERSION_MODULES_MATCH_REVIEW_ONLY','NATIVE_COLLECTOR_MODULE_DRIFT');
+   }else if(role==='settings'){
+    const s=settings(r);
+    check(same(prev.bindings,s.bindings)&&prev.compatibilityDate===s.compatibilityDate&&same(prev.compatibilityFlags,s.compatibilityFlags)&&prev.usageModel===s.usageModel&&(eq(s.annotations,prev.annotations)||eq(s.annotations,current.annotations)),'NATIVE_COLLECTOR_SETTINGS_DRIFT');
+   }else if(role==='subdomain'){
+    keys(r,'enabled previews_enabled','NATIVE_COLLECTOR_SUBDOMAIN');check(r.enabled===false&&r.previews_enabled===false,'NATIVE_COLLECTOR_PUBLIC_PERIMETER');
+   }else if(role==='schedules')schedules(r);
    records[role]={request,bytes:Buffer.from(bytes),observedAt};
   }
-  return reviewNativeUploadMetadata({environment,target,configBytes,candidateVersionId,expectedScriptSettingsSha256,records,now:clock()});
- }catch{return {status:'HOLD',reason:'NATIVE_METADATA_COLLECTION_STOP',...flags};}
+  const now=clock();check(iso(now)&&Date.parse(now)>=last&&Date.parse(now)-Date.parse(started)<=120000,'NATIVE_COLLECTOR_FINAL_CLOCK');
+  const proof=review({environment,target,configBytes,candidateVersionId,expectedScriptSettingsSha256,records,now},manifest);
+  return {status:'NATIVE_RAW_SNAPSHOT_REVIEW_ONLY',proof,records,observedAt:now,...flags};
+ }catch{return {status:'HOLD',reason:providerStop?'NATIVE_COLLECTOR_PROVIDER_STOP':'NATIVE_METADATA_COLLECTION_STOP',providerStop,...flags};}
+}
+export async function collectNativeUploadMetadata(input={}){
+ const r=await collectNativeUploadSnapshot(input);
+ return r.status==='NATIVE_RAW_SNAPSHOT_REVIEW_ONLY'?r.proof:r;
 }
