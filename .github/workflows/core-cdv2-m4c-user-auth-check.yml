@@ -1,0 +1,103 @@
+name: Core CD V2 M4C user token authentication check
+run-name: CDV2 M4C user auth check ${{ inputs.operation_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation_id:
+        description: Exact approved read-only verification operation
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  verify-user-token-authentication:
+    if: >-
+      github.repository == 'vmtct/pino-core' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'vmtct' &&
+      github.triggering_actor == 'vmtct' &&
+      github.run_attempt == '1' &&
+      inputs.operation_id == 'c3b9e134-2ce4-4e5c-a690-b414c148a9b1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: core-cdv2-m4c-rehearsal
+    steps:
+      - name: Verify two existing user API credentials
+        shell: bash
+        env:
+          OPERATION_ID: ${{ inputs.operation_id }}
+          M4C_READER_TOKEN: ${{ secrets.CDV2_M4C_READER_TOKEN }}
+          M4C_WRITER_TOKEN: ${{ secrets.CDV2_M4C_WRITER_TOKEN }}
+        run: |
+          node <<'NODE'
+          const {request} = require('node:https');
+          function verify(token) {
+            return new Promise(resolve => {
+              let settled = false, timer;
+              const finish = value => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(value);
+              };
+              const req = request({
+                hostname: 'api.cloudflare.com', port: 443,
+                path: '/client/v4/user/tokens/verify', method: 'GET',
+                headers: {authorization: 'Bearer ' + token, accept: 'application/json'},
+                agent: false, rejectUnauthorized: true
+              }, res => {
+                res.on('error', () => finish(null));
+                if (res.statusCode !== 200) {
+                  finish(null); res.destroy(); return;
+                }
+                const chunks = [];
+                let length = 0;
+                res.on('data', chunk => {
+                  if (settled) return;
+                  length += chunk.length;
+                  if (length > 16384) { finish(null); res.destroy(); return; }
+                  chunks.push(chunk);
+                });
+                res.on('end', () => {
+                  if (settled) return;
+                  try {
+                    const x = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                    const r = x?.result;
+                    if (x?.success !== true || r?.status !== 'active' ||
+                        typeof r.id !== 'string' || !/^[a-f0-9]{32}$/.test(r.id) ||
+                        (r.expires_on !== undefined && !(Date.parse(r.expires_on) > Date.now())) ||
+                        (r.not_before !== undefined && !(Date.parse(r.not_before) <= Date.now()))) {
+                      finish(null); return;
+                    }
+                    finish(r.id);
+                  } catch { finish(null); }
+                });
+              });
+              timer = setTimeout(() => { finish(null); req.destroy(); }, 10000);
+              req.on('error', () => finish(null));
+              req.end();
+            });
+          }
+          async function main() {
+            const {OPERATION_ID, M4C_READER_TOKEN: reader, M4C_WRITER_TOKEN: writer} = process.env;
+            if (OPERATION_ID !== 'c3b9e134-2ce4-4e5c-a690-b414c148a9b1' ||
+                !reader || !writer || reader === writer) {
+              console.log('AUTH_PREFLIGHT_FAIL'); process.exitCode = 1; return;
+            }
+            const readerId = await verify(reader);
+            if (!readerId) {
+              console.log('READER_AUTH_FAIL; WRITER_NOT_RUN'); process.exitCode = 1; return;
+            }
+            console.log('READER_AUTH_ACTIVE');
+            const writerId = await verify(writer);
+            if (!writerId || writerId === readerId) {
+              console.log('WRITER_AUTH_OR_DISTINCT_ID_FAIL'); process.exitCode = 1; return;
+            }
+            console.log('WRITER_AUTH_ACTIVE');
+            console.log('BOTH_USER_TOKEN_AUTHENTICATION_PASS');
+          }
+          main().catch(() => { console.log('AUTH_CHECK_FAIL'); process.exitCode = 1; });
+          NODE
