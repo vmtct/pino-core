@@ -9,6 +9,8 @@ import { initializeM4cSubmissionClaims, openM4cSubmissionClaims } from './core-c
 import { createM4cClaimedOperator } from './core-cd-v2-m4c-claimed-operator.mjs';
 import { createM4cNativeInventoryReader } from './core-cd-v2-m4c-native-inventory.mjs';
 import { createM4cProtectedCloudflareOperator } from './core-cd-v2-m4c-protected-cloudflare.mjs';
+import { createM4cNativeAdmissionVerifier } from './core-cd-v2-m4c-native-admission.mjs';
+import { CONTROL } from './core-cd-v2-m4a-native-preflight.mjs';
 
 const now = '2026-12-12T09:01:00.000Z';
 const phases = ['predecessor', 'distractor', 'candidate'];
@@ -374,4 +376,105 @@ test('native inventory stops on incomplete, public or changed provider evidence'
   let reads = 0;
   changed.responses.set(changed.routes, () => changed.envelope([{ script: ++reads === 1 ? 'other-worker' : manifest.target.workerName }]));
   await assert.rejects(changed.readInventory(manifest.target), /ROUTE_PERIMETER/);
+});
+
+function admissionFixture(t, change = {}) {
+  const { database, manifest, initial, open } = fixture(t);
+  const phase = 'predecessor';
+  const claim = open().claim({ manifest, phase, observation: initial, now });
+  const workflow = '.github/workflows/core-cdv2-m4c-rehearsal.yml';
+  const authority = {
+    kind: 'PINO_CDV2_M4C_HOST_AUTHORITY_V1', operationId: manifest.operationId,
+    manifestSha256: hashCanonical(manifest), decisionSha256: manifest.decisionSha256, sourceSha: manifest.sourceSha,
+    controlSha: 'b'.repeat(40), ciRunId: 1, workflowId: 2, runId: 3, environment: 'fixture-m4c', environmentId: 4,
+    branchRuleId: 5, claimStore: database, readerIdentitySha256: '1'.repeat(64), writerIdentitySha256: '2'.repeat(64),
+    cleanupSha256: '3'.repeat(64), writerLeaseSha256: '4'.repeat(64), issuedAt: manifest.issuedAt, expiresAt: manifest.expiresAt,
+  };
+  const runner = {
+    actions: true, repository: CONTROL.repo, repositoryId: CONTROL.repoId, ref: 'refs/heads/main',
+    sha: authority.controlSha, workflowSha: authority.controlSha, workflowRef: CONTROL.repo + '/' + workflow + '@refs/heads/main',
+    runId: authority.runId, attempt: 1, actor: CONTROL.founder, triggeringActor: CONTROL.founder,
+    event: 'workflow_dispatch', operationId: authority.operationId, ...change.runner,
+  };
+  const repository = { id: CONTROL.repoId };
+  const run = {
+    id: 3, workflow_id: 2, run_attempt: 1, head_sha: authority.controlSha, head_branch: 'main',
+    path: workflow, status: 'in_progress', event: 'workflow_dispatch', display_title: 'CDV2 M4C rehearsal ' + manifest.operationId,
+    created_at: '2026-12-12T09:00:30Z', repository, head_repository: repository,
+    actor: { login: CONTROL.founder }, triggering_actor: { login: CONTROL.founder },
+  };
+  const jobs = [
+    'Fast feedback (lint, typecheck, reviewer boundary)', 'Core governance, migrations and typecheck',
+    ...[1, 2, 3, 4].map(shard => 'Core Vitest shard ' + shard + '/4'), 'validate',
+  ].map(name => ({ name, status: 'completed', conclusion: 'success' }));
+  const native = new Map([
+    ['/git/ref/heads/main', { object: { sha: authority.controlSha } }],
+    ['/actions/runs/3', run],
+    ['/actions/workflows/2/runs', { total_count: 1, workflow_runs: [run] }],
+    ['/environments/fixture-m4c', {
+      id: 4, name: authority.environment, can_admins_bypass: false,
+      deployment_branch_policy: { custom_branch_policies: true, protected_branches: false },
+    }],
+    ['/environments/fixture-m4c/deployment-branch-policies', { total_count: 1, branch_policies: [{ id: 5, name: 'main', type: 'branch' }] }],
+    ['/actions/runs/1', {
+      id: 1, workflow_id: CONTROL.ciWorkflowId, run_attempt: 1, head_sha: authority.sourceSha, status: 'completed',
+      conclusion: 'success', repository, head_repository: repository,
+    }],
+    ['/actions/runs/1/attempts/1/jobs', { total_count: jobs.length, jobs }],
+    ...Object.entries(change.native ?? {}),
+  ]);
+  const calls = [];
+  const verify = createM4cNativeAdmissionVerifier({
+    authority, runner, clock: () => now,
+    readGitHub: request => {
+      assert.equal(request.method, 'GET');
+      const prefix = '/repos/' + CONTROL.repo;
+      assert.ok(request.path.startsWith(prefix));
+      const path = request.path.slice(prefix.length);
+      calls.push(path);
+      assert.ok(native.has(path), path);
+      return native.get(path);
+    },
+    readCustody: input => {
+      calls.push('custody');
+      assert.deepEqual(input.target, manifest.target);
+      return {
+        operationId: manifest.operationId, manifestSha256: authority.manifestSha256,
+        intentSha256: claim.intentSha256, claimStore: database,
+        readerIdentitySha256: authority.readerIdentitySha256, writerIdentitySha256: authority.writerIdentitySha256,
+        cleanupSha256: authority.cleanupSha256, writerLeaseSha256: authority.writerLeaseSha256,
+        observedAt: now, providerStop: false, ...change.custody,
+      };
+    },
+  });
+  return { calls, verify, input: { manifest, phase, intent: claim.intent, intentSha256: claim.intentSha256, claimStore: database } };
+}
+
+test('native admission binds the protected run, exact CI, credential roles, cleanup and lease to the intent', async t => {
+  const { calls, verify, input } = admissionFixture(t);
+  const evidence = await verify(input);
+  assert.equal(evidence.intentSha256, input.intentSha256);
+  assert.match(evidence.evidenceSha256, /^[a-f0-9]{64}$/);
+  assert.equal(calls.length, 8);
+  assert.equal(calls.at(-1), 'custody');
+});
+
+test('native admission stops a rerun, stale control source or claim-store substitution before custody', async t => {
+  for (const [change, mutate, error] of [
+    [{ runner: { attempt: 2 } }, x => x, /RUNNER_IDENTITY/],
+    [{ native: { '/git/ref/heads/main': { object: { sha: '9'.repeat(40) } } } }, x => x, /CONTROL_HEAD_DRIFT/],
+    [{}, x => ({ ...x, claimStore: x.claimStore + '.new' }), /NATIVE_EXACT_INTENT/],
+  ]) {
+    const { calls, verify, input } = admissionFixture(t, change);
+    await assert.rejects(verify(mutate(input)), error);
+    assert.ok(!calls.includes('custody'));
+  }
+});
+
+test('native admission rejects provider STOP or a changed credential role after valid CI', async t => {
+  for (const custody of [{ providerStop: true }, { readerIdentitySha256: '2'.repeat(64) }]) {
+    const { calls, verify, input } = admissionFixture(t, { custody });
+    await assert.rejects(verify(input), /CUSTODY_DRIFT_OR_STOP/);
+    assert.equal(calls.at(-1), 'custody');
+  }
 });
