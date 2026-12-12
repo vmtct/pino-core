@@ -1,7 +1,7 @@
 // PAP-2702: strict synthetic native metadata decoding; no transport or authority.
 // Consume bounded raw UTF-8 JSON (not caller-normalized observations). Preserve
 // exact decimal semantics without weakening the integer-only manifest encoder.
-import {check,plain,uuid,digest,positive,exactKeys,hashCanonical,same,unique,noAuthority} from './core-cd-v2-canonical.mjs';
+import {check,plain,uuid,digest,positive,exactKeys,hashCanonical,hashBytes,same,unique,noAuthority} from './core-cd-v2-canonical.mjs';
 import {BASELINE} from './core-cd-v2-baseline.mjs';
 import {decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
 import {reviewNativeTargetMetadata,prepareExactVersionUpload,nativeUploadOperationTag} from './core-cd-v2-upload-intent.mjs';
@@ -225,7 +225,7 @@ export function reviewNativeUploadEffect({manifest,...input}={}){
 // Raw snapshot handoff is for the internal custody boundary only. The public
 // metadata review below deliberately strips raw bytes. This is not provider
 // authentication, durable storage, or authority to send any effect.
-export async function collectNativeUploadSnapshot({environment,target,configBytes,candidateVersionId=null,expectedScriptSettingsSha256=null,manifest=null,readCloudflareMetadata,readCloudflareUploadModules,clock}={}){
+export async function collectNativeUploadSnapshot({environment,target,configBytes,candidateVersionId=null,expectedScriptSettingsSha256=null,manifest=null,readCloudflareMetadata,readCloudflareUploadModules,readCloudflareUploadInventory,includeInventory=false,clock}={}){
  let providerStop=false;
  try{
   const worker=environment==='staging'?'pino-core-staging':BASELINE.worker;
@@ -233,8 +233,9 @@ export async function collectNativeUploadSnapshot({environment,target,configByte
   check(candidateVersionId===null?expectedScriptSettingsSha256===null:uuid(candidateVersionId)&&![target.predecessorVersionId,target.predecessorDeploymentId].includes(candidateVersionId)&&digest(expectedScriptSettingsSha256),'NATIVE_COLLECTOR_CANDIDATE');
   const base='/accounts/'+target.accountId+'/workers/',script=base+'scripts/'+worker,vers=base+'workers/'+worker+'/versions/';
   const effect=manifest!==null;
+  check(typeof includeInventory==='boolean'&&(!includeInventory||(environment==='production'&&typeof readCloudflareUploadInventory==='function'&&(candidateVersionId===null||effect))),'NATIVE_COLLECTOR_INVENTORY_SCOPE');
   check(!effect||(environment==='production'&&same(manifest.target,target)&&candidateVersionId!==null&&typeof readCloudflareUploadModules==='function'),'NATIVE_COLLECTOR_EFFECT_SCOPE');
-  const requests=[['before',script+'/deployments',{per_page:2}],['predecessor',vers+target.predecessorVersionId,{}],...(candidateVersionId===null?[]:[['candidate',vers+candidateVersionId,{}]]),...(effect?[['modules',vers+candidateVersionId,{include:'modules'}]]:[]),['settings',script+'/settings',{}],['subdomain',script+'/subdomain',{}],['schedules',script+'/schedules',{}],['after',script+'/deployments',{per_page:2}]];
+  const requests=[['before',script+'/deployments',{per_page:2}],['predecessor',vers+target.predecessorVersionId,{}],...(candidateVersionId===null?[]:[['candidate',vers+candidateVersionId,{}]]),...(effect?[['modules',vers+candidateVersionId,{include:'modules'}]]:[]),['settings',script+'/settings',{}],['subdomain',script+'/subdomain',{}],['schedules',script+'/schedules',{}],...(includeInventory?[['inventory',vers.slice(0,-1),{page:1,per_page:100}]]:[]),['after',script+'/deployments',{per_page:2}]];
   const records={},expected={versionId:target.predecessorVersionId,deploymentId:target.predecessorDeploymentId,trafficPercent:100};
   const started=clock();check(iso(started),'NATIVE_COLLECTOR_CLOCK');
   let last=Date.parse(started),before=null,prev=null,current=null,currentRaw=null;
@@ -242,13 +243,22 @@ export async function collectNativeUploadSnapshot({environment,target,configByte
    const request={method:'GET',path,query};
    // Stop the sequence on first denied or malformed response. No retry.
    let bytes;
-   try{bytes=await (role==='modules'?readCloudflareUploadModules:readCloudflareMetadata)(request);}
+   try{bytes=await (role==='modules'?readCloudflareUploadModules:role==='inventory'?readCloudflareUploadInventory:readCloudflareMetadata)(request);}
    catch{providerStop=true;throw Error('NATIVE_COLLECTOR_PROVIDER_STOP');}
    const observedAt=clock();
    check(iso(observedAt)&&Date.parse(observedAt)>=last&&Date.parse(observedAt)-Date.parse(started)<=120000,'NATIVE_COLLECTOR_WINDOW');
    last=Date.parse(observedAt);
    const envelope=parse(bytes,role==='modules'?64*1024*1024:MAX),dep=role==='before'||role==='after';
    if(envelope.success!==true||!Array.isArray(envelope.errors)||envelope.errors.length||!Array.isArray(envelope.messages)||envelope.messages.length){providerStop=true;throw Error('NATIVE_COLLECTOR_PROVIDER_STOP');}
+   if(role==='inventory'){
+    const rec={request,bytes:Buffer.from(bytes),observedAt};
+    const rows=creationInventory(rec,target,records.schedules.observedAt,observedAt);
+    const prior=parse(records.predecessor.bytes).result;
+    check(rows.some(v=>v.id===target.predecessorVersionId&&eq(v,prior)),'NATIVE_COLLECTOR_INVENTORY_PREDECESSOR');
+    if(effect)check(rows[0].id===candidateVersionId&&eq(rows[0],currentRaw),'NATIVE_COLLECTOR_INVENTORY_CANDIDATE');
+    else check(rows.length<100,'NATIVE_COLLECTOR_INVENTORY_NO_ROOM');
+    records[role]=rec;continue;
+   }
    keys(envelope,dep?'success errors messages result result_info':'success errors messages result','NATIVE_COLLECTOR_ENVELOPE');
    const r=envelope.result;check(plain(r),'NATIVE_COLLECTOR_RESULT');
    if(dep){
@@ -276,7 +286,8 @@ export async function collectNativeUploadSnapshot({environment,target,configByte
    records[role]={request,bytes:Buffer.from(bytes),observedAt};
   }
   const now=clock();check(iso(now)&&Date.parse(now)>=last&&Date.parse(now)-Date.parse(started)<=120000,'NATIVE_COLLECTOR_FINAL_CLOCK');
-  const proof=review({environment,target,configBytes,candidateVersionId,expectedScriptSettingsSha256,records,now},manifest);
+  const {inventory,...metadata}=records;
+  const proof=review({environment,target,configBytes,candidateVersionId,expectedScriptSettingsSha256,records:metadata,now},manifest);
   return {status:'NATIVE_RAW_SNAPSHOT_REVIEW_ONLY',proof,records,observedAt:now,...flags};
  }catch{return {status:'HOLD',reason:providerStop?'NATIVE_COLLECTOR_PROVIDER_STOP':'NATIVE_METADATA_COLLECTION_STOP',providerStop,...flags};}
 }
@@ -298,9 +309,31 @@ function creationInventory(rec,target,earliest,latest){
  keys(p,'page per_page count total_count','NATIVE_CREATION_INVENTORY_PAGE');
  check(env.success===true&&Array.isArray(env.errors)&&!env.errors.length&&Array.isArray(env.messages)&&!env.messages.length&&Array.isArray(env.result)&&env.result.length>0&&env.result.length<=100&&integer(p.page)===1&&integer(p.per_page)===100&&integer(p.count)===env.result.length&&integer(p.total_count)===env.result.length,'NATIVE_CREATION_INVENTORY_INCOMPLETE');
  const rows=env.result;
- for(const row of rows)version(row,row.id);
+ for(const row of rows){
+  // Native historical list rows may carry author_email; only this observed
+  // optional field is admitted. Validate it without returning or logging it.
+  // Full lossless row equality below still includes it; never strip it from
+  // the inventory proof or accept it as a substitute for author_id.
+  const {author_email,...metadata}=row;
+  check(!Object.hasOwn(row,'author_email')||(typeof author_email==='string'&&author_email.length<=320&&/^[^\s@]+@[^\s@]+$/.test(author_email)),'NATIVE_CREATION_INVENTORY_AUTHOR_SHAPE');
+  version(metadata,row.id);
+ }
  check(unique(rows.map(r=>r.id))&&unique(rows.map(r=>integer(r.number)))&&rows.every((r,i)=>i===0||integer(rows[i-1].number)>integer(r.number)),'NATIVE_CREATION_INVENTORY_ORDER');
  return rows;
+}
+// A claim must have room for a complete post-effect inventory, and its
+// deterministic request tag must not already exist. This proof is replayed
+// from the same encrypted snapshot as the exact native claim metadata.
+export function reviewNativeUploadClaimInventory({manifest,state,records,inventory}={}){
+ try{
+  const v=validateCandidate(manifest),target=manifest.target,owner=state?.owner;
+  check(state.phase==='ARMED'&&state.armed?.claim===null&&owner?.candidateSha256===v.candidateSha256,'NATIVE_CREATION_PRECLAIM_STATE');
+  const tag=nativeUploadOperationTag({target,candidateSha256:v.candidateSha256,operationId:owner.operationId,authoritySha256:owner.authoritySha256});
+  const rows=creationInventory(inventory,target,records.schedules.observedAt,records.after.observedAt);
+  const prior=parse(records.predecessor.bytes).result;
+  check(rows.length<100&&rows.some(r=>r.id===target.predecessorVersionId&&eq(r,prior))&&!rows.some(r=>r.annotations['workers/tag']===tag),'NATIVE_CREATION_PRECLAIM_INVENTORY');
+  return {status:'NATIVE_CREATION_CLAIM_INVENTORY_SHAPE_ONLY',evidenceSha256:hashCanonical({kind:'PINO_CREATION_CLAIM_INVENTORY_V1',request:inventory.request,observedAt:inventory.observedAt,rawSha256:hashBytes(inventory.bytes),tag,operationId:owner.operationId}),...flags};
+ }catch{return {status:'HOLD',reason:'NATIVE_CREATION_CLAIM_INVENTORY_INVALID',...flags};}
 }
 export function reviewNativeUploadCreationAttribution({manifest,state,packBytes,configBytes,claimRecords,claimInventory,effectRecords,effectInventory,candidateVersionId,now}={}){
  try{
@@ -316,8 +349,8 @@ export function reviewNativeUploadCreationAttribution({manifest,state,packBytes,
   check(Date.parse(effectRecords.before.observedAt)>=Date.parse(at)&&sameNativePredecessorMetadata(claimRecords,effectRecords),'NATIVE_CREATION_PREDECESSOR_DRIFT');
   const e=reviewNativeUploadEffect({environment:'production',target,configBytes,manifest,records:effectRecords,now,candidateVersionId,expectedScriptSettingsSha256:arm.scriptSettingsSha256});
   check(e.status==='NATIVE_UPLOAD_EFFECT_SHAPE_REVIEW_ONLY','NATIVE_CREATION_EFFECT_METADATA');
-  const before=creationInventory(claimInventory,target,claimRecords.before.observedAt,claimRecords.after.observedAt);
-  const after=creationInventory(effectInventory,target,effectRecords.before.observedAt,effectRecords.after.observedAt);
+  const before=creationInventory(claimInventory,target,claimRecords.schedules.observedAt,claimRecords.after.observedAt);
+  const after=creationInventory(effectInventory,target,effectRecords.schedules.observedAt,effectRecords.after.observedAt);
   const prior=before.find(r=>r.id===target.predecessorVersionId);
   const rawPrior=parse(claimRecords.predecessor.bytes).result,rawCandidate=parse(effectRecords.candidate.bytes).result;
   check(prior&&eq(prior,rawPrior)&&!before.some(r=>r.id===candidateVersionId||r.annotations['workers/tag']===tag),'NATIVE_CREATION_PREEXISTING_OR_PREDECESSOR');

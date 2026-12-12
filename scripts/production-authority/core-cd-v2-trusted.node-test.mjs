@@ -704,8 +704,14 @@ import {createSyntheticCollectedNativeUploadHost} from './core-cd-v2-strict-host
 async function collectedFixture(fn){
  const f=exactSubmissionFixture(),fixtureKey=randomBytes(32),calls=[];
  let now=NOW,queue=[],deny=-1,phaseCalls=0;
- const set=(records,{effect=false,denyAt=-1}={})=>{
-  queue=(effect?['before','predecessor','candidate','modules','settings','subdomain','schedules','after']:['before','predecessor','settings','subdomain','schedules','after']).map(k=>records[k]);
+ const set=(records,{effect=false,claim=false,denyAt=-1,inventory=null}={})=>{
+  const target=f.admissionInput.manifest.target;
+  if(effect||claim){
+   const prior=JSON.parse(records.predecessor.bytes).result;
+   const rows=effect?[JSON.parse(records.candidate.bytes).result,prior]:[prior];
+   inventory=inventory??listInventory(target,rows,now);
+  }
+  queue=[...(effect?['before','predecessor','candidate','modules','settings','subdomain','schedules']:['before','predecessor','settings','subdomain','schedules']).map(k=>records[k]),...(inventory?[inventory]:[]),records.after];
   phaseCalls=0;deny=denyAt;
  };
  const transport=createNativeReadTransport({githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token',fetchImpl:async(url,init)=>{
@@ -723,23 +729,37 @@ async function collectedFixture(fn){
   assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);
   const armInput={authorityStatus:f.authorityStatus,observation:f.observation,expectedRevision:a.state.revision};
   const arm=async()=>{set(nativeMetadataFixture().input.records);const r=await j.arm(armInput);assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);return r;};
-  const claim=async(armed)=>{set(nativeMetadataFixture().input.records);const r=await j.claim({...armInput,claimId:U(87),expectedRevision:armed.state.revision});assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);return r;};
-  return await fn({f,h,j,k,a,armInput,arm,claim,set,calls,transport,make,setTime:v=>now=v,count:()=>phaseCalls});
+  const claim=async(armed)=>{set(nativeMetadataFixture().input.records,{claim:true});const r=await j.claim({...armInput,claimId:U(87),expectedRevision:armed.state.revision});assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);return r;};
+  const effect=claimed=>{
+   now='2026-12-11T08:30:10.000Z';
+   const e=nativeEffectFixture({f},claimed.state.revision,now),owner=claimed.state.owner;
+   const tag=nativeUploadOperationTag({target:f.admissionInput.manifest.target,candidateSha256:owner.candidateSha256,operationId:owner.operationId,authoritySha256:owner.authoritySha256});
+   for(const role of ['candidate','modules'])alterNative(e,role,v=>{v.annotations['workers/tag']=tag;v.created_on='2026-12-11T08:30:05.123456Z';});
+   return e;
+  };
+  const legacy=(descriptor=h.descriptor)=>createSyntheticRestartableNativeUploadHost({packBytes:f.packBytes,configBytes:f.configBytes,fixtureKey,descriptor});
+  return await fn({f,h,j,k,a,armInput,arm,claim,effect,set,calls,transport,make,legacy,setTime:v=>now=v,count:()=>phaseCalls});
  }finally{j?.close();k?.close();h.cleanup();fixtureKey.fill(0);}
 }
 test('collected host owns raw native GET bracket, caller cannot inject records, request path or clock',async()=>collectedFixture(async x=>{
  hold(await x.j.arm({...x.armInput,records:nativeMetadataFixture().input.records}));
  hold(await x.j.arm({...x.armInput,now:NOW}));assert.equal(x.calls.length,0);
  const arm=await x.arm();assert.equal(x.count(),6);
- const c=await x.claim(arm);assert.equal(x.count(),6);assert.equal(c.state.armed.claim.claimId,U(87));assert.equal(c.sendable,false);
- const effect=nativeEffectFixture(x,c.state.revision);
+ const c=await x.claim(arm);assert.equal(x.count(),7);assert.equal(c.state.armed.claim.claimId,U(87));assert.equal(c.sendable,false);
+ const effect=x.effect(c);
  x.set(effect.records,{effect:true});
  hold(await x.j.reconcileApplied({...effect}));assert.equal(x.count(),0);
  const r=await x.j.reconcileApplied({candidateVersionId:effect.candidateVersionId,expectedRevision:c.state.revision});
- assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);assert.equal(x.count(),8);
- assert.equal(x.calls.length,20);assert.equal(x.calls.filter(c=>c.query==='?include=modules').length,1);
+ assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);assert.equal(x.count(),9);
+ assert.equal(x.calls.length,22);assert.equal(x.calls.filter(c=>c.query==='?include=modules').length,1);
  const history=x.k.read();assert.equal(history.state.steps[0].result,'APPLIED');
+ assert.match(history.history.find(e=>e.details.kind==='CLAIM').details.inventoryEvidenceSha256,/^[a-f0-9]{64}$/);
+ assert.match(history.history.at(-1).details.creationEvidenceSha256,/^[a-f0-9]{64}$/);
+ assert.equal(x.calls.filter(c=>c.query==='?page=1&per_page=100').length,2);
  assert.ok(!JSON.stringify(history).includes('synthetic-runtime-managed-value'));
+ const attached=x.make(x.h.descriptor),j=attached.open();try{assert.deepEqual(j.read().state,history.state);}finally{j.close();attached.detach();}
+ assert.throws(()=>x.legacy(),/SYNTHETIC_RESTART_ARTIFACT_DRIFT/);
+ assert.throws(()=>x.legacy({...x.h.descriptor,kind:'PINO_SYNTHETIC_RESTART_CUSTODY_V1'}),/SYNTHETIC_RESTART_IDENTITY_OR_KEY_DRIFT/);
 }));
 test('collected host stops before second GET on wrong serving predecessor',async()=>collectedFixture(async x=>{
  const i=nativeMetadataFixture().input;alterNative(i,'before',r=>r.deployments[0].id=U(99));x.set(i.records);
@@ -766,7 +786,7 @@ test('collected host persists provider STOP at CLAIM without a claim or resend',
  }finally{j.close();attached.detach();}
 }));
 test('collected host provider STOP during effect proof is durable UNKNOWN, never reopens GET sequence',async()=>collectedFixture(async x=>{
- const a=await x.arm(),c=await x.claim(a),effect=nativeEffectFixture(x,c.state.revision);x.set(effect.records,{effect:true,denyAt:3});
+ const a=await x.arm(),c=await x.claim(a),effect=x.effect(c);x.set(effect.records,{effect:true,denyAt:3});
  const u=await x.j.reconcileApplied({candidateVersionId:effect.candidateVersionId,expectedRevision:c.state.revision});
  assert.equal(u.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',u.reason);assert.equal(x.count(),4);assert.equal(u.state.phase,'RECONCILING');
  const attached=x.make(x.h.descriptor),j=attached.open();try{
@@ -774,7 +794,7 @@ test('collected host provider STOP during effect proof is durable UNKNOWN, never
  }finally{j.close();attached.detach();}
 }));
 test('collected host stops on conflicting module metadata before settings and preserves UNKNOWN',async()=>collectedFixture(async x=>{
- const a=await x.arm(),c=await x.claim(a),effect=nativeEffectFixture(x,c.state.revision);
+ const a=await x.arm(),c=await x.claim(a),effect=x.effect(c);
  alterNative(effect,'modules',r=>r.annotations['workers/message']='different');
  x.set(effect.records,{effect:true});
  const u=await x.j.reconcileApplied({candidateVersionId:effect.candidateVersionId,expectedRevision:c.state.revision});
@@ -864,3 +884,72 @@ test('native creation inventory transport has exact bounded GET aperture only',a
  assert.equal((await t.readCloudflareUploadInventory(request)).toString(),'{"synthetic":true}');
  assert.deepEqual(calls,[{url:'https://api.cloudflare.com/client/v4'+request.path+'?page=1&per_page=100',method:'GET',redirect:'manual'}]);
 });
+
+
+test('collected inventory rejects a preexisting operation tag before claim',async()=>collectedFixture(async x=>{
+ const a=await x.arm(),r=nativeMetadataFixture().input.records,target=x.f.admissionInput.manifest.target,owner=a.state.owner;
+ const tag=nativeUploadOperationTag({target,candidateSha256:owner.candidateSha256,operationId:owner.operationId,authoritySha256:owner.authoritySha256});
+ const v=JSON.parse(r.predecessor.bytes).result;const existing={...v,id:U(96),number:2,annotations:{...v.annotations,'workers/tag':tag}};
+ x.set(r,{claim:true,inventory:listInventory(target,[existing,v],NOW)});
+ hold(await x.j.claim({...x.armInput,claimId:U(87),expectedRevision:a.state.revision}));
+ assert.equal(x.k.read().state.armed.claim,null);
+}));
+test('collected inventory refuses incomplete claim list before final deployment bracket',async()=>collectedFixture(async x=>{
+ const a=await x.arm(),r=nativeMetadataFixture().input.records,target=x.f.admissionInput.manifest.target;
+ const v=JSON.parse(r.predecessor.bytes).result,inventory=listInventory(target,[v],NOW);changeInventory(inventory,(_r,p)=>p.total_count=101);
+ x.set(r,{claim:true,inventory});hold(await x.j.claim({...x.armInput,claimId:U(87),expectedRevision:a.state.revision}));
+ assert.equal(x.count(),6);assert.equal(x.k.read().state.armed.claim,null);
+}));
+test('collected inventory denial at claim persists provider STOP before final bracket',async()=>collectedFixture(async x=>{
+ const a=await x.arm();x.set(nativeMetadataFixture().input.records,{claim:true,denyAt:5});
+ const q=await x.j.claim({...x.armInput,claimId:U(87),expectedRevision:a.state.revision});
+ assert.equal(q.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',q.reason);assert.equal(x.count(),6);assert.equal(q.state.armed.claim,null);
+ assert.equal(x.k.read().history.at(-1).details.reason,'PROVIDER_STOP');
+}));
+test('collected inventory exact payload but wrong creation tag is UNKNOWN',async()=>collectedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),e=x.effect(c);
+ for(const role of ['candidate','modules'])alterNative(e,role,v=>v.annotations['workers/tag']='preexisting-other-operation');
+ x.set(e.records,{effect:true});
+ const q=await x.j.reconcileApplied({candidateVersionId:e.candidateVersionId,expectedRevision:c.state.revision});
+ assert.equal(q.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',q.reason);assert.equal(q.state.phase,'RECONCILING');assert.equal(q.state.steps.length,0);
+}));
+test('collected inventory multiple new versions cannot reconcile and no claim can be replayed',async()=>collectedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),e=x.effect(c),target=x.f.admissionInput.manifest.target;
+ const v=JSON.parse(e.records.predecessor.bytes).result,n=JSON.parse(e.records.candidate.bytes).result;
+ const extra={...n,id:U(96),number:n.number+1,annotations:{...n.annotations,'workers/tag':'other'}};
+ x.set(e.records,{effect:true,inventory:listInventory(target,[extra,n,v],e.now)});
+ const q=await x.j.reconcileApplied({candidateVersionId:e.candidateVersionId,expectedRevision:c.state.revision});
+ assert.equal(q.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',q.reason);assert.equal(q.state.steps.length,0);
+ const before=x.calls.length;hold(await x.j.claim({...x.armInput,claimId:U(88),expectedRevision:q.state.revision}));assert.equal(x.calls.length,before);
+}));
+test('collected inventory durable replay rejects missing claim snapshot even after APPLIED',async()=>collectedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),e=x.effect(c);x.set(e.records,{effect:true});
+ const q=await x.j.reconcileApplied({candidateVersionId:e.candidateVersionId,expectedRevision:c.state.revision});
+ assert.equal(q.status,'STRICT_SYNTHETIC_COMMITTED',q.reason);
+ const r=x.k.read(),id=r.history.find(e=>e.details.kind==='CLAIM').details.rawEvidenceId;
+ const db=new DatabaseSync(join(x.h.descriptor.directory,'control.sqlite'));try{assert.equal(db.prepare('DELETE FROM raw_evidence WHERE id=?').run(id).changes,1);}finally{db.close();}
+ const attached=x.make(x.h.descriptor),j=attached.open();try{hold(j.read());}finally{j.close();attached.detach();}
+}));
+
+
+function historicalInventoryVariant(fn){
+ return attributionFixture(({input})=>{
+  alterNative({records:input.claimRecords},'predecessor',v=>v.number=2);
+  alterNative({records:input.effectRecords},'predecessor',v=>v.number=2);
+  for(const role of ['candidate','modules'])alterNative({records:input.effectRecords},role,v=>v.number=3);
+  const prior=JSON.parse(input.claimRecords.predecessor.bytes).result,n=JSON.parse(input.effectRecords.candidate.bytes).result;
+  const old={...prior,id:U(96),number:1,author_email:'historical-synthetic@example.invalid'};
+  input.claimInventory=listInventory(input.manifest.target,[prior,old],NOW);
+  input.effectInventory=listInventory(input.manifest.target,[n,prior,old],input.now);
+  return fn(input);
+ });
+}
+test('native creation inventory permits observed historical author email variant without emitting values',()=>historicalInventoryVariant(input=>{
+ const q=reviewNativeUploadCreationAttribution(input);assert.equal(q.status,'NATIVE_UPLOAD_CREATION_SHAPE_REVIEW_ONLY',q.reason);closed(q);
+ assert.equal(q.priorCount,2);assert.equal(q.afterCount,3);assert.ok(!JSON.stringify(q).includes('historical-synthetic'));
+}));
+for(const [name,mut] of [
+ ['historical author drift',input=>changeInventory(input.effectInventory,rows=>rows[2].author_email='different-synthetic@example.invalid')],
+ ['invalid historical author field',input=>{changeInventory(input.claimInventory,rows=>rows[1].author_email={invalid:true});changeInventory(input.effectInventory,rows=>rows[2].author_email={invalid:true});}],
+ ['unknown historical field',input=>{changeInventory(input.claimInventory,rows=>rows[1].unsupported=true);changeInventory(input.effectInventory,rows=>rows[2].unsupported=true);}]
+])test('native creation inventory HOLD: '+name,()=>historicalInventoryVariant(input=>{mut(input);hold(reviewNativeUploadCreationAttribution(input));}));

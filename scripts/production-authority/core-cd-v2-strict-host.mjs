@@ -3,7 +3,7 @@
 // reconstructs journal events rather than accepting a caller's event or PASS.
 import {randomUUID} from 'node:crypto';
 import {check,plain,digest,uuid,hashBytes,hashCanonical,exactKeys,same,noAuthority} from './core-cd-v2-canonical.mjs';
-import {reviewNativeUploadMetadata,reviewNativeUploadEffect,sameNativePredecessorMetadata} from './core-cd-v2-native-metadata.mjs';
+import {reviewNativeUploadMetadata,reviewNativeUploadEffect,sameNativePredecessorMetadata,reviewNativeUploadClaimInventory,reviewNativeUploadCreationAttribution} from './core-cd-v2-native-metadata.mjs';
 import {parseRuntimePack,decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
 import {reviewProtectedAdmission,reviewEffectReadback} from './core-cd-v2-protected.mjs';
 import {prepareExactUploadArm,prepareExactUploadClaim} from './core-cd-v2-submission.mjs';
@@ -21,6 +21,7 @@ export function createSyntheticRestartableNativeUploadHost({fixtureKey,descripto
  return createHost(input,true,{fixtureKey,descriptor});
 }
 function createHost({packBytes,configBytes}={},nativeMode,restart=null){
+ const creation=restart?.profile==='creation';
  check(Buffer.isBuffer(packBytes)&&Buffer.isBuffer(configBytes),'STRICT_HOST_INPUT_BYTES');
  const pack=Buffer.from(packBytes),config=Buffer.from(configBytes),p=parseRuntimePack(pack),packSha256=hashBytes(pack),configSha256=hashBytes(config);
  // Fixture-only private, bounded, instance-lifetime raw evidence custody.
@@ -49,8 +50,10 @@ function createHost({packBytes,configBytes}={},nativeMode,restart=null){
   const item=rawVault.get(id);check(item&&snapshotDigest(item.records)===item.digest,'STRICT_RAW_CUSTODY_MISSING_OR_DRIFT');
   return item.records;
  }
- function derive(id,m,now,{candidateVersionId=null,expectedPolicy=null,earlier=[]}={}){
-  const records=stored(id),input={environment:'production',target:m.target,configBytes:config,records,now,candidateVersionId,expectedScriptSettingsSha256:expectedPolicy};
+ function derive(id,m,now,{candidateVersionId=null,expectedPolicy=null,earlier=[],inventoryRequired=false}={}){
+  const raw=stored(id),{inventory,...records}=raw;
+  check(Object.hasOwn(raw,'inventory')===inventoryRequired,'STRICT_RAW_INVENTORY_MODE');
+  const input={environment:'production',target:m.target,configBytes:config,records,now,candidateVersionId,expectedScriptSettingsSha256:expectedPolicy};
   const effect=candidateVersionId!==null;
   const q=effect?reviewNativeUploadEffect({...input,manifest:m}):reviewNativeUploadMetadata(input);
   check(q.status===(effect?'NATIVE_UPLOAD_EFFECT_SHAPE_REVIEW_ONLY':'NATIVE_METADATA_SHAPE_REVIEW_ONLY')&&digest(q.evidenceSha256),'STRICT_NATIVE_PROOF:'+String(q.reason??'HOLD'));
@@ -59,6 +62,14 @@ function createHost({packBytes,configBytes}={},nativeMode,restart=null){
   }
   if(effect)check(q.metadataVersionId===candidateVersionId&&q.bundleSha256===p.bundleSha256,'STRICT_NATIVE_EFFECT_IDENTITY');
   return q;
+ }
+ function creationProof(claim,rawEvidenceId,manifest,state,candidateVersionId,now){
+  check(claim&&digest(claim.details.inventoryEvidenceSha256),'STRICT_CREATION_CLAIM_CUSTODY');
+  const {inventory:claimInventory,...claimRecords}=stored(claim.details.rawEvidenceId);
+  const {inventory:effectInventory,...effectRecords}=stored(rawEvidenceId);
+  const q=reviewNativeUploadCreationAttribution({manifest,state,packBytes:pack,configBytes:config,claimRecords,claimInventory,effectRecords,effectInventory,candidateVersionId,now});
+  check(q.status==='NATIVE_UPLOAD_CREATION_SHAPE_REVIEW_ONLY'&&digest(q.evidenceSha256),'STRICT_CREATION:'+String(q.reason??'HOLD'));
+  return q.evidenceSha256;
  }
  function active(admission,now,o){
   const a=reviewProtectedAdmission({...admission,now});
@@ -99,9 +110,14 @@ function createHost({packBytes,configBytes}={},nativeMode,restart=null){
   check(prev.arm&&state.armed?.requestSha256===hashCanonical(prev.arm.details.request),'STRICT_PERSISTED_ARM_REQUIRED');
   const request=prev.arm.details.request;
   if(d.kind==='CLAIM'){
-   keys(d,nativeMode?'kind claimId authorityStatus observation rawEvidenceId metadataEvidenceSha256':'kind claimId authorityStatus observation metadataObservation','STRICT_CLAIM_SHAPE');
-   const md=nativeMode?derive(d.rawEvidenceId,admissionInput.manifest,now,{earlier:[prev.arm]}):null;
+   keys(d,nativeMode?('kind claimId authorityStatus observation rawEvidenceId metadataEvidenceSha256'+(creation?' inventoryEvidenceSha256':'')):'kind claimId authorityStatus observation metadataObservation','STRICT_CLAIM_SHAPE');
+   const md=nativeMode?derive(d.rawEvidenceId,admissionInput.manifest,now,{earlier:[prev.arm],inventoryRequired:creation}):null;
    if(nativeMode)check(md.evidenceSha256===d.metadataEvidenceSha256,'STRICT_CLAIM_RAW_EVIDENCE_DRIFT');
+   if(creation){
+    const {inventory,...records}=stored(d.rawEvidenceId);
+    const q=reviewNativeUploadClaimInventory({manifest:admissionInput.manifest,state,records,inventory});
+    check(q.status==='NATIVE_CREATION_CLAIM_INVENTORY_SHAPE_ONLY'&&q.evidenceSha256===d.inventoryEvidenceSha256,'STRICT_CLAIM_INVENTORY_DRIFT');
+   }
    const q=prepareExactUploadClaim({admissionInput,state,request,expectedRevision:state.revision,claimId:d.claimId,authorityStatus:d.authorityStatus,observation:d.observation,metadataObservation:nativeMode?md.observation:d.metadataObservation,packBytes:pack,configBytes:config,now});
    check(q.status==='EXACT_UPLOAD_CLAIM_PREPARED_ONLY','STRICT_CLAIM_REDERIVATION:'+String(q.reason??'HOLD'));
    return {event:q.event};
@@ -117,8 +133,9 @@ function createHost({packBytes,configBytes}={},nativeMode,restart=null){
    let metadata,observedAt;
    check(state.armed.claim!==null&&uuid(d.candidateVersionId),'STRICT_EFFECT_CLAIM_REQUIRED');
    if(nativeMode){
-    keys(d,'kind observer candidateVersionId rawEvidenceId nativeEvidenceSha256','STRICT_NATIVE_APPLIED_SHAPE');
-    const proof=derive(d.rawEvidenceId,m,now,{candidateVersionId:d.candidateVersionId,expectedPolicy:state.armed.scriptSettingsSha256,earlier:[prev.arm,prev.claim]});
+    keys(d,'kind observer candidateVersionId rawEvidenceId nativeEvidenceSha256'+(creation?' creationEvidenceSha256':''),'STRICT_NATIVE_APPLIED_SHAPE');
+    const proof=derive(d.rawEvidenceId,m,now,{candidateVersionId:d.candidateVersionId,expectedPolicy:state.armed.scriptSettingsSha256,earlier:[prev.arm,prev.claim],inventoryRequired:creation});
+    if(creation)check(creationProof(prev.claim,d.rawEvidenceId,m,state,d.candidateVersionId,now)===d.creationEvidenceSha256,'STRICT_EFFECT_CREATION_DRIFT');
     check(d.observer==='SYNTHETIC_RAW_READBACK'&&d.nativeEvidenceSha256===proof.evidenceSha256,'STRICT_NATIVE_EFFECT_EVIDENCE_DRIFT');
     metadata=proof.observation;observedAt=metadata.observedAt;
    }else{
@@ -196,8 +213,15 @@ function createHost({packBytes,configBytes}={},nativeMode,restart=null){
   function claimNative({claimId,authorityStatus,observation,records,now,expectedRevision}={}){
    try{
     const r=read();check(r.status==='LOCAL_DURABLE_STATE_VERIFIED'&&r.state.revision===expectedRevision&&r.state.owner&&r.state.phase==='ARMED'&&r.state.armed.claim===null,'STRICT_CAS_STALE');
-    const prev=prior(r.history,r.state),rawEvidenceId=capture(records),md=derive(rawEvidenceId,prev.admission.manifest,now,{earlier:[prev.arm]});
-    return apply({kind:'CLAIM',claimId,authorityStatus,observation,rawEvidenceId,metadataEvidenceSha256:md.evidenceSha256},now,expectedRevision);
+    const prev=prior(r.history,r.state),rawEvidenceId=capture(records),md=derive(rawEvidenceId,prev.admission.manifest,now,{earlier:[prev.arm],inventoryRequired:creation});
+    let inventoryEvidenceSha256;
+    if(creation){
+     const {inventory,...metadata}=stored(rawEvidenceId);
+     const q=reviewNativeUploadClaimInventory({manifest:prev.admission.manifest,state:r.state,records:metadata,inventory});
+     check(q.status==='NATIVE_CREATION_CLAIM_INVENTORY_SHAPE_ONLY','STRICT_CLAIM_INVENTORY');
+     inventoryEvidenceSha256=q.evidenceSha256;
+    }
+    return apply({kind:'CLAIM',claimId,authorityStatus,observation,rawEvidenceId,metadataEvidenceSha256:md.evidenceSha256,...(creation?{inventoryEvidenceSha256}:{})},now,expectedRevision);
    }catch(e){return fail(e.message);}
   }
   function reconcileNative({candidateVersionId,records,now,expectedRevision}={}){
@@ -206,8 +230,9 @@ function createHost({packBytes,configBytes}={},nativeMode,restart=null){
    try{
     check(r.state.armed.claim!==null&&uuid(candidateVersionId),'STRICT_NATIVE_EFFECT_CLAIM');
     const prev=prior(r.history,r.state),rawEvidenceId=capture(records);
-    const proof=derive(rawEvidenceId,prev.admission.manifest,now,{candidateVersionId,expectedPolicy:r.state.armed.scriptSettingsSha256,earlier:[prev.arm,prev.claim]});
-    return apply({kind:'APPLIED',observer:'SYNTHETIC_RAW_READBACK',candidateVersionId,rawEvidenceId,nativeEvidenceSha256:proof.evidenceSha256},now,expectedRevision);
+    const proof=derive(rawEvidenceId,prev.admission.manifest,now,{candidateVersionId,expectedPolicy:r.state.armed.scriptSettingsSha256,earlier:[prev.arm,prev.claim],inventoryRequired:creation});
+    const creationEvidenceSha256=creation?creationProof(prev.claim,rawEvidenceId,prev.admission.manifest,r.state,candidateVersionId,now):null;
+    return apply({kind:'APPLIED',observer:'SYNTHETIC_RAW_READBACK',candidateVersionId,rawEvidenceId,nativeEvidenceSha256:proof.evidenceSha256,...(creation?{creationEvidenceSha256}:{})},now,expectedRevision);
    }catch{
     return unknown({reason:'INCOMPLETE_NATIVE_READBACK',now,expectedRevision});
    }
@@ -228,11 +253,12 @@ import {collectNativeUploadSnapshot} from './core-cd-v2-native-metadata.mjs';
 // only through the internal collector; public operations have no raw-proof,
 // request-path, per-call clock or generic transport arguments.
 export function createSyntheticCollectedNativeUploadHost({packBytes,configBytes,fixtureKey,descriptor=null,readTransport,clock}={}){
- check(typeof clock==='function'&&typeof readTransport?.readCloudflareMetadata==='function'&&typeof readTransport?.readCloudflareUploadModules==='function','COLLECTED_HOST_TRANSPORT');
+ check(typeof clock==='function'&&typeof readTransport?.readCloudflareMetadata==='function'&&typeof readTransport?.readCloudflareUploadModules==='function'&&typeof readTransport?.readCloudflareUploadInventory==='function','COLLECTED_HOST_TRANSPORT');
  const config=Buffer.from(configBytes);
  const readCloudflareMetadata=readTransport.readCloudflareMetadata.bind(readTransport);
  const readCloudflareUploadModules=readTransport.readCloudflareUploadModules.bind(readTransport);
- const h=createSyntheticRestartableNativeUploadHost({packBytes,configBytes:config,fixtureKey,descriptor});
+ const readCloudflareUploadInventory=readTransport.readCloudflareUploadInventory.bind(readTransport);
+ const h=createHost({packBytes,configBytes:config},true,{fixtureKey,descriptor,profile:'creation'});
  let transportStopped=false;
  function time(){
   const now=clock();check(typeof now==='string'&&Number.isFinite(t(now))&&new Date(now).toISOString()===now,'COLLECTED_HOST_CLOCK');
@@ -258,7 +284,7 @@ export function createSyntheticCollectedNativeUploadHost({packBytes,configBytes,
    return admission.manifest;
   }
   async function snapshot(manifest,extra={}){
-   const q=await collectNativeUploadSnapshot({environment:'production',target:manifest.target,configBytes:config,readCloudflareMetadata,readCloudflareUploadModules,clock:time,...extra});
+   const q=await collectNativeUploadSnapshot({environment:'production',target:manifest.target,configBytes:config,readCloudflareMetadata,readCloudflareUploadModules,readCloudflareUploadInventory,clock:time,...extra});
    if(q.providerStop)transportStopped=true;
    return q;
   }
@@ -279,7 +305,7 @@ export function createSyntheticCollectedNativeUploadHost({packBytes,configBytes,
     keys(input,'claimId authorityStatus observation expectedRevision','COLLECTED_HOST_CLAIM_SHAPE');
     const r=pin(input.expectedRevision,['ARMED']);
     check(r.state.armed?.claim===null,'COLLECTED_HOST_ALREADY_CLAIMED');
-    const m=guard(r,input,time()),q=await snapshot(m);
+    const m=guard(r,input,time()),q=await snapshot(m,{includeInventory:true});
     if(transportStopped)return j.unknown({reason:'PROVIDER_STOP',expectedRevision:input.expectedRevision,now:time()});
     check(q.status==='NATIVE_RAW_SNAPSHOT_REVIEW_ONLY',q.reason);
     return j.claim({...input,records:q.records,now:q.observedAt});
@@ -291,7 +317,7 @@ export function createSyntheticCollectedNativeUploadHost({packBytes,configBytes,
     const r=pin(input.expectedRevision,['ARMED','RECONCILING']);
     if(!r.state.armed?.claim)return j.unknown({reason:'INCOMPLETE_NATIVE_READBACK',expectedRevision:input.expectedRevision,now:time()});
     const m=guard(r,null,time());
-    const q=await snapshot(m,{manifest:m,candidateVersionId:input.candidateVersionId,expectedScriptSettingsSha256:r.state.armed.scriptSettingsSha256});
+    const q=await snapshot(m,{manifest:m,candidateVersionId:input.candidateVersionId,expectedScriptSettingsSha256:r.state.armed.scriptSettingsSha256,includeInventory:true});
     if(q.status!=='NATIVE_RAW_SNAPSHOT_REVIEW_ONLY'||transportStopped)return j.unknown({reason:transportStopped?'PROVIDER_STOP':'INCOMPLETE_NATIVE_READBACK',expectedRevision:input.expectedRevision,now:time()});
     return j.reconcileApplied({...input,records:q.records,now:q.observedAt});
    }catch(e){return fail(e.message);}

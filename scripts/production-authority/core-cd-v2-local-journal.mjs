@@ -10,7 +10,8 @@ import {initialWriterState,reviewWriterStateTransition} from './core-cd-v2-write
 const MAX_EVENTS=8192,MAX_DETAIL_BYTES=1024*1024;
 const flags={...noAuthority,globalLockAcquired:false,effectAuthorized:false,hostedPersistence:false};
 const RESTART_KIND='PINO_SYNTHETIC_RESTART_CUSTODY_V1',MAX_RAW=96*1024*1024,MAX_SNAPSHOTS=128;
-const roles=['before','predecessor','candidate','modules','settings','subdomain','schedules','after'];
+const CREATION_KIND='PINO_SYNTHETIC_CREATION_CUSTODY_V2';
+const roles=['before','predecessor','candidate','modules','settings','subdomain','schedules','inventory','after'];
 const mac=(key,value)=>createHmac('sha256',key).update(canonicalJson(value),'utf8').digest('hex');
 const secureEqual=(a,b)=>digest(a)&&digest(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 function ownedFixtureDirectory(dir){
@@ -20,7 +21,7 @@ function ownedFixtureDirectory(dir){
  return root;
 }
 function rawRows(records){
- check(plain(records)&&Object.keys(records).length>=6&&Object.keys(records).length<=8,'SYNTHETIC_RAW_RECORD_SET');
+ check(plain(records)&&Object.keys(records).length>=6&&Object.keys(records).length<=9,'SYNTHETIC_RAW_RECORD_SET');
  let size=0;
  const rows=Object.keys(records).sort().map(role=>{
   const r=records[role];check(roles.includes(role),'SYNTHETIC_RAW_ROLE');
@@ -39,9 +40,9 @@ export function createDisposableWriterJournal({verifyEventEvidence=null}={}){
 // Explicitly synthetic local fixture only. The caller supplies the same
 // synthetic key and immutable artifact pins on restart; no credential lookup,
 // live data, hosted storage or general-purpose arbitrary-path opening.
-export function createSyntheticRestartableWriterJournal({verifyEventEvidence=null,fixtureKey,descriptor=null,packSha256,configSha256}={}){
- check(Buffer.isBuffer(fixtureKey)&&fixtureKey.length===32&&digest(packSha256)&&digest(configSha256),'SYNTHETIC_RESTART_INPUT');
- return writerJournal({verifyEventEvidence,restart:{fixtureKey,descriptor,packSha256,configSha256}});
+export function createSyntheticRestartableWriterJournal({verifyEventEvidence=null,fixtureKey,descriptor=null,packSha256,configSha256,profile='metadata'}={}){
+ check(Buffer.isBuffer(fixtureKey)&&fixtureKey.length===32&&digest(packSha256)&&digest(configSha256)&&['metadata','creation'].includes(profile),'SYNTHETIC_RESTART_INPUT');
+ return writerJournal({verifyEventEvidence,restart:{fixtureKey,descriptor,packSha256,configSha256,kind:profile==='creation'?CREATION_KIND:RESTART_KIND}});
 }
 function writerJournal({verifyEventEvidence,restart=null}){
  check(verifyEventEvidence===null||typeof verifyEventEvidence==='function','JOURNAL_EVIDENCE_VERIFIER');
@@ -50,14 +51,14 @@ function writerJournal({verifyEventEvidence,restart=null}){
  if(persistent){
   if(creating){
    dir=realpathSync(mkdtempSync(join(realpathSync(tmpdir()),'pino-cd-v2-restart-')));
-   descriptor={kind:RESTART_KIND,directory:dir,fixtureId:randomUUID(),packSha256:restart.packSha256,configSha256:restart.configSha256};
+   descriptor={kind:restart.kind,directory:dir,fixtureId:randomUUID(),packSha256:restart.packSha256,configSha256:restart.configSha256};
   }else{
    const d=restart.descriptor;exactKeys(d,['kind','directory','fixtureId','packSha256','configSha256'],'SYNTHETIC_RESTART_DESCRIPTOR');
-   check(d.kind===RESTART_KIND&&uuid(d.fixtureId)&&d.packSha256===restart.packSha256&&d.configSha256===restart.configSha256,'SYNTHETIC_RESTART_ARTIFACT_DRIFT');
+   check(d.kind===restart.kind&&uuid(d.fixtureId)&&d.packSha256===restart.packSha256&&d.configSha256===restart.configSha256,'SYNTHETIC_RESTART_ARTIFACT_DRIFT');
    dir=ownedFixtureDirectory(d.directory);descriptor={...d};
   }
   ownedFixtureDirectory(dir);
-  context={kind:RESTART_KIND,fixtureId:descriptor.fixtureId,packSha256:descriptor.packSha256,configSha256:descriptor.configSha256};
+  context={kind:descriptor.kind,fixtureId:descriptor.fixtureId,packSha256:descriptor.packSha256,configSha256:descriptor.configSha256};
   chainKey=Buffer.from(mac(restart.fixtureKey,{context,purpose:'journal-chain'}),'hex');
   rawKey=Buffer.from(mac(restart.fixtureKey,{context,purpose:'raw-evidence'}),'hex');
  }else dir=mkdtempSync(join(tmpdir(),'pino-cd-v2-synthetic-'));
