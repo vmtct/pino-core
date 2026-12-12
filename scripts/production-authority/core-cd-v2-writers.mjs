@@ -4,7 +4,7 @@ import { check, sha, digest, positive, exactKeys, hashBytes, hashCanonical, same
 const filename = n => typeof n==='string' && /^[A-Za-z0-9_.-]+\.ya?ml$/.test(n) && !n.startsWith('.');
 const retired=new Set(['a-d-core-production-release.yml','train2-wfm-onb-core-production-release.yml','wfm-onb-core-production-candidate-release.yml','pre-ga-production-reset.yml','pre-ga-recovery-watchdog.yml','arrival-v0-live-test.yml']);
 const historical=new Set(['core-production-release.yml','production-release-recovery-watchdog.yml','pre-ga-production-local-auth-verification.yml','production-live-durable-latch.yml']);
-const credential=new Set(['production-runtime-secret-bootstrap.yml','core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml']);
+const credential=new Set(['production-runtime-secret-bootstrap.yml','core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml']);
 const signals=Object.freeze({
  OLD_D1:/pino-core-prod\b|2f26900d-ffa0-40aa-9d4e-01b72eb4bd71/i,
  FRESH_D1:/b7c0f18c-afc2-4f2c-beed-949838d9bbfd|pino-core-cutover-20261127-pap1017/i,

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
+import {EventEmitter} from 'node:events';
 import {readFileSync,readdirSync} from 'node:fs';
 import {buildWorkflowInventory,reviewCoordinatedTransition,WRITER_LOCK_DOMAIN,EXTERNAL_WRITER_DOMAINS} from './core-cd-v2-writers.mjs';
 import {buildRuntimePack,parseRuntimePack,reviewRuntimeArtifact,reviewNonServingRuntimeBytes} from './core-cd-v2-artifact.mjs';
@@ -31,8 +33,8 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const dir=new URL('../../.github/workflows/',import.meta.url);
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
  // Preserve the historical baseline and pin the separate credential workflows.
- const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml']);
- assert.equal(files.length,173);
+ const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml']);
+ assert.equal(files.length,174);
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
@@ -40,6 +42,7 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
   {name:'core-cdv2-m4-bootstrap.yml',sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-rehearsal.yml',sha256:'66aa1239acc94e94fcb08bfcfe466ad8ef4db101ea36eb1ce7fe2b7fd0a908d9',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
+  {name:'core-cdv2-m4c-user-auth-check.yml',sha256:'1554e851ce914db9c2bb16e1cb2e27232f88a46885f3b60256437a01db13efb2',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
  ]);
  assert.ok(inv.rows.find(x=>x.name==='core-production-release.yml').tags.includes('OLD_D1'));
  assert.ok(inv.rows.find(x=>x.name==='production-runtime-secret-bootstrap.yml').reviewClass==='CREDENTIAL_SEPARATE');
@@ -189,4 +192,55 @@ test('zero-traffic candidate readback rejects already-serving version',()=>{
  x.request.path=x.request.path.replace(U(9),x.candidateVersionId);
  x.versionResponse.result.id=x.candidateVersionId;
  hold(decodeExactVersionModuleReadback(x));
+});
+
+// PAP-2702: exercise the exact inline, protected, read-only authentication check
+// with a fake HTTPS transport. No real credential or network call is used.
+const authWorkflowName='core-cdv2-m4c-user-auth-check.yml';
+const authCode=()=> {
+ const source=read('.github/workflows/'+authWorkflowName).toString('utf8');
+ const match=source.match(/\n          node <<'NODE'\n([\s\S]+?)\n          NODE\n/);
+ assert.ok(match);return match[1].split('\n').map(line=>line.replace(/^ {10}/,'')).join('\n');
+};
+async function simulateUserAuth({responses=[],env={}}={}){
+ const calls=[],logs=[];
+ const proc={env:{OPERATION_ID:'c3b9e134-2ce4-4e5c-a690-b414c148a9b1',M4C_READER_TOKEN:'fixture-reader',M4C_WRITER_TOKEN:'fixture-writer',...env},exitCode:0};
+ const request=(options,callback)=>{
+  calls.push(options);const req=new EventEmitter();
+  req.destroy=()=>{};req.end=()=>{
+   const next=responses[calls.length-1];
+   if(!next||next.error){req.emit('error',new Error('fixture network failure'));return}
+   const res=new EventEmitter();res.statusCode=next.status;res.destroy=()=>{};
+   callback(res);
+   if(next.status===200){res.emit('data',Buffer.from(next.raw??JSON.stringify(next.body)));res.emit('end')}
+  };return req;
+ };
+ await runInNewContext(authCode(),{require:n=>{assert.equal(n,'node:https');return {request}},process:proc,console:{log:s=>logs.push(s)},Buffer,setTimeout,clearTimeout});
+ return {calls,logs,exitCode:proc.exitCode};
+}
+const activeUserToken=id=>({status:200,body:{success:true,result:{id:id.repeat(32),status:'active'}}});
+test('user token verification only sends two fixed TLS GETs, reports no IDs or credentials',async()=>{
+ const r=await simulateUserAuth({responses:[activeUserToken('a'),activeUserToken('b')]});
+ assert.equal(r.exitCode,0);assert.equal(r.calls.length,2);
+ for(const [i,c] of r.calls.entries()){
+  assert.equal(c.hostname,'api.cloudflare.com');assert.equal(c.port,443);assert.equal(c.method,'GET');
+  assert.equal(c.path,'/client/v4/user/tokens/verify');assert.equal(c.agent,false);assert.equal(c.rejectUnauthorized,true);
+  assert.equal(c.headers.authorization,'Bearer fixture-'+(i===0?'reader':'writer'));
+ }
+ assert.deepEqual(r.logs,['READER_AUTH_ACTIVE','WRITER_AUTH_ACTIVE','BOTH_USER_TOKEN_AUTHENTICATION_PASS']);
+});
+test('user token verification rejects wrong operation, missing or duplicate credentials before network',async()=>{
+ for(const env of [{OPERATION_ID:'other'},{M4C_READER_TOKEN:''},{M4C_WRITER_TOKEN:'fixture-reader'}]){
+  const r=await simulateUserAuth({env});assert.equal(r.exitCode,1);assert.equal(r.calls.length,0);assert.deepEqual(r.logs,['AUTH_PREFLIGHT_FAIL']);
+ }
+});
+test('reader refusal, redirect, invalid response, expired or oversized response stops without retry',async()=>{
+ for(const failure of [{status:401},{status:403},{status:429},{status:301},{error:true},{status:200,raw:'bad'},{status:200,raw:'x'.repeat(16385)},{status:200,body:{success:false,result:{id:'a'.repeat(32),status:'active'}}},{status:200,body:{success:true,result:{id:'a'.repeat(32),status:'expired'}}},{status:200,body:{success:true,result:{id:'a'.repeat(32),status:'active',expires_on:'2020-01-01T00:00:00Z'}}}]){
+  const r=await simulateUserAuth({responses:[failure]});assert.equal(r.exitCode,1);assert.equal(r.calls.length,1);assert.deepEqual(r.logs,['READER_AUTH_FAIL; WRITER_NOT_RUN']);
+ }
+});
+test('writer refusal or duplicate returned identity fails closed without retry or raw response disclosure',async()=>{
+ for(const writer of [{status:403},activeUserToken('a')]){
+  const r=await simulateUserAuth({responses:[activeUserToken('a'),writer]});assert.equal(r.exitCode,1);assert.equal(r.calls.length,2);assert.deepEqual(r.logs,['READER_AUTH_ACTIVE','WRITER_AUTH_OR_DISTINCT_ID_FAIL']);
+ }
 });
