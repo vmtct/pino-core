@@ -1,7 +1,7 @@
 // PAP-2697 WP06: bounded native GET transport factory. Source only.
 // No implicit credential discovery, writes, dispatch, retries or mutation.
 // Factory invocation with real credentials needs protected host admission.
-import {check,positive,uuid,noAuthority} from './core-cd-v2-canonical.mjs';
+import {check,positive,uuid,exactKeys,same,noAuthority} from './core-cd-v2-canonical.mjs';
 import {BASELINE} from './core-cd-v2-baseline.mjs';
 const ghBase='https://api.github.com',cfBase='https://api.cloudflare.com/client/v4';
 const repo='/repos/vmtct/pino-core';
@@ -39,6 +39,20 @@ function requestPath(req){
  check(m&&uuid(m[1])&&req.query.include==='modules','CF_EXACT_VERSION_QUERY');
  return req.path+'?include=modules';
 }
+function metadataPath(req){
+ exactKeys(req,['method','path','query'],'CF_METADATA_REQUEST_SHAPE');
+ check(req.method==='GET'&&typeof req.path==='string','CF_METADATA_GET_ONLY');
+ const prefix='/accounts/'+BASELINE.accountId+'/workers/';
+ const suffix=req.path.startsWith(prefix)?req.path.slice(prefix.length):'';
+ if(/^scripts\/pino-core(?:-staging)?\/deployments$/.test(suffix)){
+  check(same(req.query,{per_page:2}),'CF_METADATA_DEPLOYMENT_QUERY');return req.path+'?per_page=2';
+ }
+ if(/^scripts\/pino-core(?:-staging)?\/(?:settings|subdomain|schedules)$/.test(suffix)){
+  check(same(req.query,{}),'CF_METADATA_SCRIPT_QUERY');return req.path;
+ }
+ const m=/^workers\/pino-core(?:-staging)?\/versions\/([0-9a-f-]+)$/.exec(suffix);
+ check(m&&uuid(m[1])&&same(req.query,{}),'CF_METADATA_EXACT_VERSION_ONLY');return req.path;
+}
 export function createNativeReadTransport({githubReadToken,cloudflareReadToken,fetchImpl=globalThis.fetch,timeoutMs=30000}={}){
  const gh=cleanToken(githubReadToken),cf=cleanToken(cloudflareReadToken);
  check(typeof fetchImpl==='function'&&Number.isSafeInteger(timeoutMs)&&timeoutMs>=100&&timeoutMs<=60000,'READ_TRANSPORT_CONFIGURATION');
@@ -52,6 +66,14 @@ export function createNativeReadTransport({githubReadToken,cloudflareReadToken,f
   return bodyJson(await request(ghBase+path,headers(gh,true)));
  }
  async function readCloudflare(req){return bodyJson(await request(cfBase+requestPath(req),headers(cf,false)));}
+ async function readCloudflareMetadata(req){
+  const r=await request(cfBase+metadataPath(req),headers(cf,false));
+  check(r.status===200,'NATIVE_GET_NOT_200');
+  check(/^(?:application\/(?:json|[a-z0-9.+-]+\+json))(?:\s*;|$)/i.test(r.headers.get('content-type')??''),'NATIVE_JSON_CONTENT_TYPE');
+  // Preserve raw JSON number lexemes and duplicate-key evidence; never return
+  // an automatically parsed metadata object to the strict decoder.
+  return boundedBody(r,2*1024*1024);
+ }
  async function downloadZip(artifactId){
   check(positive(artifactId),'ARTIFACT_ID_REQUIRED');
   let r=await request(ghBase+repo+'/actions/artifacts/'+artifactId+'/zip',{...headers(gh,true),Accept:'application/octet-stream'});
@@ -65,5 +87,5 @@ export function createNativeReadTransport({githubReadToken,cloudflareReadToken,f
   check(r.status===200,'ARTIFACT_DOWNLOAD_NOT_200');
   return boundedBody(r,maxZip);
  }
- return Object.freeze({readGithub,readCloudflare,downloadZip,...noAuthority,protectedHostVerified:false});
+ return Object.freeze({readGithub,readCloudflare,readCloudflareMetadata,downloadZip,...noAuthority,protectedHostVerified:false});
 }

@@ -381,3 +381,114 @@ test('strict host does not accept changed immutable inputs',()=>{
  const f=exactSubmissionFixture(),h=createSyntheticExactUploadHost({packBytes:f.packBytes,configBytes:Buffer.concat([f.configBytes,Buffer.from(' ')])});const j=h.open();
  try{hold(j.acquire({admission:f.admissionInput,authorityStatus:f.authorityStatus,idleProofSha256:H(),now:NOW,expectedRevision:0}));assert.equal(j.read().state.phase,'IDLE');}finally{j.close();h.cleanup();}
 });
+
+
+import {reviewNativeUploadMetadata,collectNativeUploadMetadata} from './core-cd-v2-native-metadata.mjs';
+const metadataEnvelope=result=>({success:true,errors:[],messages:[],result});
+function nativeMetadataFixture(environment='production'){
+ const x=stagingIntentFixture(),stage=environment==='staging',configBytes=stage?x.input.configBytes:x.productionConfigBytes,target=stage?x.input.build.target:x.manifest.target;
+ const o=effectiveFixture(configBytes,environment,target),bindings=o.versionBindings.map(b=>({...b,...(b.type==='d1'?{id:b.database_id}:{}),...(!stage&&b.name==='ZALO_APP_ID'?{text:'synthetic-runtime-managed-value'}:{})}));
+ const ann={'workers/message':'synthetic predecessor','workers/tag':'synthetic-tag','workers/triggered_by':'version_upload'},when='2026-12-11T07:00:00.123456Z';
+ const v={id:target.predecessorVersionId,annotations:ann,author_id:'synthetic-author',bindings,env:Object.fromEntries(bindings.map(({name,...b})=>[name,b])),compatibility_date:o.compatibilityDate,compatibility_flags:o.compatibilityFlags,created_on:when,main_module:'index.js',number:1,source:'api',startup_time_ms:1,urls:[],usage_model:'standard'};
+ const s={annotations:ann,bindings:clone(bindings).reverse(),compatibility_date:o.compatibilityDate,compatibility_flags:o.compatibilityFlags,usage_model:'standard',placement:{},logpush:false,tags:['synthetic-tag'],tail_consumers:[],observability:{enabled:true,head_sampling_rate:0.1,redact_query_string:false,logs:{enabled:true,head_sampling_rate:0.1,persist:true,invocation_logs:true},traces:{enabled:false,persist:true,head_sampling_rate:0.1}}};
+ const dep={...metadataEnvelope({deployments:[{id:target.predecessorDeploymentId,annotations:{'workers/message':'synthetic deployment'},created_on:when,source:'api',strategy:'percentage',versions:[{version_id:target.predecessorVersionId,percentage:100}]}]}),result_info:{page:1,per_page:2,count:1,total_count:1,total_pages:1}};
+ const base='/accounts/'+target.accountId+'/workers/',script=base+'scripts/'+target.worker,vers=base+'workers/'+target.worker+'/versions/';
+ const rec=(path,result,query={})=>({request:{method:'GET',path,query},bytes:Buffer.from(JSON.stringify(result)),observedAt:NOW});
+ const records={before:rec(script+'/deployments',dep,{per_page:2}),predecessor:rec(vers+target.predecessorVersionId,metadataEnvelope(v)),settings:rec(script+'/settings',metadataEnvelope(s)),subdomain:rec(script+'/subdomain',metadataEnvelope({enabled:false,previews_enabled:false})),schedules:rec(script+'/schedules',metadataEnvelope({schedules:o.cronSchedules.map(cron=>({cron,created_on:when,modified_on:when}))})),after:rec(script+'/deployments',dep,{per_page:2})};
+ return {x,input:{environment,target,configBytes,records,now:NOW}};
+}
+function alterNative(input,role,fn){
+ const r=input.records[role],o=JSON.parse(r.bytes);fn(o.result,o);r.bytes=Buffer.from(JSON.stringify(o));return input;
+}
+function candidateNative(input,policy){
+ const id=U(89),r=input.records.predecessor,version=JSON.parse(r.bytes);
+ version.result.id=id;version.result.number=2;version.result.annotations={'workers/message':'synthetic candidate','workers/tag':'new-synthetic-tag','workers/triggered_by':'version_upload'};
+ input.records.candidate={...r,request:{...r.request,path:r.request.path.replace(input.target.predecessorVersionId,id)},bytes:Buffer.from(JSON.stringify(version))};
+ input.candidateVersionId=id;input.expectedScriptSettingsSha256=policy;
+ return input;
+}
+function reviewedNative(input){const r=reviewNativeUploadMetadata(input);assert.equal(r.status,'NATIVE_METADATA_SHAPE_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.rawEvidenceCustodyVerified,false);return r;}
+test('native raw metadata derives complete production binding and decimal policy observation without runtime-managed value exposure',()=>{
+ const {x,input}=nativeMetadataFixture(),r=reviewedNative(input),m=x.manifest;
+ assert.equal(r.metadataVersionId,m.target.predecessorVersionId);assert.equal(r.observation.versionBindings.length,19);assert.equal(r.observation.settingsBindings.length,19);
+ assert.ok(!JSON.stringify(r).includes('synthetic-runtime-managed-value'));
+ assert.deepEqual(r.observation.versionBindings.find(b=>b.name==='ZALO_APP_ID'),{name:'ZALO_APP_ID',type:'plain_text'});
+ assert.ok(!Object.hasOwn(r.observation.versionBindings.find(b=>b.type==='d1'),'id'));
+ const u=prepareExactVersionUpload({environment:'production',manifest:m,packBytes:x.input.packBytes,configBytes:input.configBytes,observation:r.observation,now:NOW});
+ assert.equal(u.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',u.reason);closed(u);assert.equal(u.scriptSettingsSha256,r.observation.scriptSettingsSha256);
+});
+test('native raw Staging binding and schedule contract feeds pre-Staging upload intent',()=>{
+ const {x,input}=nativeMetadataFixture('staging'),r=reviewedNative(input);
+ assert.equal(r.observation.versionBindings.length,33);assert.equal(r.observation.cronSchedules.length,1);
+ x.input.observation=r.observation;makeStageIntent(x);const u=prepareExactVersionUpload(x.input);assert.equal(u.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',u.reason);closed(u);
+});
+test('native decimal policy distinguishes precise decimals but treats equivalent lexemes identically',()=>{
+ const {input}=nativeMetadataFixture(),base=reviewedNative(input).observation.scriptSettingsSha256;
+ const rec=input.records.settings,s=rec.bytes.toString();
+ for(const value of ['0.100','1e-1','1.000e-1']){
+  rec.bytes=Buffer.from(s.replaceAll('"head_sampling_rate":0.1','"head_sampling_rate":'+value));
+  assert.equal(reviewedNative(input).observation.scriptSettingsSha256,base);
+ }
+ rec.bytes=Buffer.from(s.replace('"head_sampling_rate":0.1','"head_sampling_rate":0.10000000000000000000000001'));
+ assert.notEqual(reviewedNative(input).observation.scriptSettingsSha256,base);
+ for(const value of ['1.00000000000000000000001','-0','1e999','0.000000000000000000000000000000000000000000001e-999']){
+  rec.bytes=Buffer.from(s.replace('"head_sampling_rate":0.1','"head_sampling_rate":'+value));hold(reviewNativeUploadMetadata(input));
+ }
+ assert.throws(()=>canonicalJson({fraction:0.1}),/CANONICAL_INTEGER_REQUIRED/);
+});
+test('native non-serving candidate independently binds actual candidate ID and stable script policy, not version annotations',()=>{
+ const {input}=nativeMetadataFixture(),policy=reviewedNative(input).observation.scriptSettingsSha256;
+ candidateNative(input,policy);
+ const r=reviewedNative(input);assert.equal(r.metadataVersionId,U(89));assert.equal(r.observation.scriptSettingsSha256,policy);
+ alterNative(input,'settings',s=>s.annotations=JSON.parse(input.records.candidate.bytes).result.annotations);
+ assert.equal(reviewedNative(input).observation.scriptSettingsSha256,policy);
+ alterNative(input,'settings',s=>s.observability.logs.invocation_logs=false);hold(reviewNativeUploadMetadata(input));
+});
+for(const [name,mut] of [
+ ['D1 alias mismatch',i=>alterNative(i,'predecessor',r=>r.bindings.find(b=>b.type==='d1').id=U(90))],
+ ['missing D1 canonical ID',i=>alterNative(i,'predecessor',r=>delete r.bindings.find(b=>b.type==='d1').database_id)],
+ ['duplicate env conflict',i=>alterNative(i,'predecessor',r=>r.env.APP_ENV.text='staging')],
+ ['duplicate binding',i=>alterNative(i,'predecessor',r=>r.bindings.push(r.bindings[0]))],
+ ['runtime-managed text mismatch',i=>alterNative(i,'settings',r=>r.bindings.find(b=>b.name==='ZALO_APP_ID').text='other-synthetic')],
+ ['secret value returned',i=>alterNative(i,'predecessor',r=>r.bindings.find(b=>b.type==='secret_text').text='forbidden-synthetic')],
+ ['unknown version field',i=>alterNative(i,'predecessor',r=>r.assets={})],
+ ['unknown script field',i=>alterNative(i,'settings',r=>r.limits={cpu_ms:1})],
+ ['unknown nested script setting',i=>alterNative(i,'settings',r=>r.observability.logs.extra=true)],
+ ['unknown R2 jurisdiction',i=>alterNative(i,'predecessor',r=>r.bindings.find(b=>b.type==='r2_bucket').jurisdiction='eu')],
+ ['unknown script annotation',i=>alterNative(i,'settings',r=>r.annotations={'workers/message':'unknown synthetic version'})],
+ ['wrong version ID',i=>alterNative(i,'predecessor',r=>r.id=U(90))],
+ ['actual preview URLs',i=>alterNative(i,'predecessor',r=>r.urls=['https://synthetic.invalid'])],
+ ['preview enabled',i=>alterNative(i,'subdomain',r=>r.previews_enabled=true)],
+ ['wrong exact request',i=>i.records.predecessor.request.path=i.records.predecessor.request.path.replace(i.target.predecessorVersionId,'latest')],
+ ['wrong target path',i=>i.records.settings.request.path=i.records.settings.request.path.replace('pino-core','pino-core-staging')],
+ ['wrong method',i=>i.records.settings.request.method='POST'],
+ ['incomplete deployment page',i=>alterNative(i,'before',(r,o)=>o.result_info.count=2)],
+ ['deployment bracket drift',i=>alterNative(i,'after',r=>r.deployments[0].id=U(90))],
+ ['traffic split',i=>alterNative(i,'before',r=>r.deployments[0].versions[0].percentage=99)],
+ ['stale native record',i=>i.records.before.observedAt='2026-12-11T08:00:00.000Z'],
+ ['duplicate JSON member',i=>{const r=i.records.settings;r.bytes=Buffer.from(r.bytes.toString().replace('"logpush":false','"logpush":true,"logpush":false'));}],
+ ['invalid UTF-8',i=>i.records.settings.bytes=Buffer.from([0xff])],
+ ['provider refusal',i=>alterNative(i,'settings',(r,o)=>{o.success=false;o.errors=[{code:10000}];})]
+])test('native metadata HOLD: '+name,()=>{const {input}=nativeMetadataFixture();mut(input);const r=reviewNativeUploadMetadata(input);hold(r);assert.ok(!JSON.stringify(r).includes('forbidden-synthetic'));});
+test('native Staging rate limit mitigation drift is not silently normalized',()=>{
+ const {input}=nativeMetadataFixture('staging');alterNative(input,'predecessor',r=>r.bindings.find(b=>b.type==='ratelimit').simple.mitigation_timeout=60);hold(reviewNativeUploadMetadata(input));
+});
+test('native candidate cannot pass with changed runtime-managed value even if both candidate binding representations agree',()=>{
+ const {input}=nativeMetadataFixture(),policy=reviewedNative(input).observation.scriptSettingsSha256;
+ candidateNative(input,policy);alterNative(input,'candidate',r=>{r.bindings.find(b=>b.name==='ZALO_APP_ID').text='changed';r.env.ZALO_APP_ID.text='changed';});hold(reviewNativeUploadMetadata(input));
+});
+test('native raw metadata GET collector preserves lexical JSON and binds exact fixed provider requests',async()=>{
+ const {input}=nativeMetadataFixture(),calls=[],all=Object.values(input.records),transport=createNativeReadTransport({githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token',fetchImpl:async(url,init)=>{
+  const u=new URL(url);calls.push({url,method:init.method,redirect:init.redirect,auth:init.headers.Authorization});
+  const p=u.pathname.replace('/client/v4',''),rec=all.find(x=>x.request.path===p);assert.ok(rec);assert.equal(u.origin,'https://api.cloudflare.com');return new Response(rec.bytes,{status:200,headers:{'content-type':'application/json'}});
+ }});
+ const r=await collectNativeUploadMetadata({...input,...transport,clock:()=>NOW});assert.equal(r.status,'NATIVE_METADATA_SHAPE_REVIEW_ONLY',r.reason);closed(r);
+ assert.equal(calls.length,6);assert.ok(calls.every(c=>c.method==='GET'&&c.redirect==='manual'&&c.auth==='Bearer synthetic-cf-read-token'));
+ for(const req of [{method:'POST',path:all[1].request.path,query:{}},{method:'GET',path:all[1].request.path.replace(input.target.predecessorVersionId,'latest'),query:{}},{method:'GET',path:all[2].request.path,query:{include:'secret'}},{method:'GET',path:'/accounts/'+BASELINE.accountId+'/workers/scripts/pino-team-os/settings',query:{}}])await assert.rejects(()=>transport.readCloudflareMetadata(req));
+ assert.equal(calls.length,6);
+});
+test('native collector stops at first failed GET, no redirect, fallback or retry',async()=>{
+ const {input}=nativeMetadataFixture();let count=0;
+ const n=createNativeReadTransport({githubReadToken:'synthetic-gh-read-token',cloudflareReadToken:'synthetic-cf-read-token',fetchImpl:async()=>{count++;return new Response('denied',{status:403});}});
+ hold(await collectNativeUploadMetadata({...input,...n,clock:()=>NOW}));assert.equal(count,1);
+});

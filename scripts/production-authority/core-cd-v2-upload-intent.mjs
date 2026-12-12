@@ -146,3 +146,10 @@ export function reviewProductionUploadMetadata({manifest,configBytes,observation
   return {status:'PRODUCTION_UPLOAD_METADATA_REVIEW_ONLY',effectiveBindingSha256:r.effectiveBindingSha256,scriptSettingsSha256:r.scriptSettingsSha256,...flags};
  }catch(e){return {status:'HOLD',reason:e.message,...flags};}
 }
+
+export function reviewNativeTargetMetadata({environment,target,configBytes,observation,now}={}){
+ try{
+  const r=targetMetadata({environment,target,configBytes,observation,now});
+  return {status:'NATIVE_TARGET_METADATA_REVIEW_ONLY',effectiveBindingSha256:r.effectiveBindingSha256,scriptSettingsSha256:r.scriptSettingsSha256,...flags};
+ }catch(e){return {status:'HOLD',reason:e.message,...flags};}
+}
