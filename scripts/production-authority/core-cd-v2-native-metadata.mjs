@@ -136,6 +136,12 @@ function schedules(s){
  const a=s.schedules.map(x=>{keys(x,'created_on cron modified_on','NATIVE_SCHEDULE_ROW');check(providerTime(x.created_on)&&providerTime(x.modified_on)&&typeof x.cron==='string'&&x.cron.length>0,'NATIVE_SCHEDULE_VALUE');return x;});
  check(unique(a.map(x=>x.cron)),'NATIVE_DUPLICATE_SCHEDULE');return a.sort((a,b)=>a.cron<b.cron?-1:a.cron>b.cron?1:0);
 }
+export {
+ parse as decodeNativeMetadata,
+ integer as decodeNativeInteger,
+ version as decodeNativeWorkerVersion,
+ deployment as decodeNativeWorkerDeployment,
+};
 function review(input,manifest=null){
  const effect=manifest!==null;
  const {environment,target,configBytes,candidateVersionId=null,expectedScriptSettingsSha256=null,records,now}=input;

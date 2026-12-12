@@ -27,6 +27,7 @@ async function bodyJson(r){
  const o=JSON.parse(t);check(o&&typeof o==='object'&&!Array.isArray(o),'NATIVE_JSON_OBJECT_REQUIRED');
  return o;
 }
+export { cleanToken as validateNativeReadToken, boundedBody as readBoundedNativeBody };
 function headers(token,github){return {Authorization:'Bearer '+token,Accept:'application/json',...(github?{'X-GitHub-Api-Version':'2022-11-28'}:{})};}
 function requestPath(req){
  check(req?.method==='GET'&&typeof req.path==='string'&&req.query&&Object.keys(req.query).length===1,'CF_READ_REQUEST_SHAPE');
