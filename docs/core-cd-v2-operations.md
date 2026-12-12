@@ -222,3 +222,5 @@ main SHA; the 172nd file is an explicitly hash-pinned, credential-separate
 preflight control. Source tests require the original census to match
 byte-for-byte and reject every unexpected additional workflow or change.
 This is a source delta, not a refreshed provider workflow inventory.
+
+Canonical CI must include all six CD V2 test suites exactly once; the gate test also enumerates the source directory and rejects an unregistered new CD V2 suite. This preserves the mandatory CI validate status and final Vitest sentinel.

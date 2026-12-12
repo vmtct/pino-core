@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { extractCoreVerificationGates } from "./run-ci-core-gates.mjs";
 
@@ -41,7 +41,17 @@ test("PAP-2697: canonical CI includes every CD V2 suite exactly once", () => {
     "scripts/production-authority/core-cd-v2-integrated.node-test.mjs",
     "scripts/production-authority/core-cd-v2-trusted.node-test.mjs",
     "scripts/production-authority/core-cd-v2-execution.node-test.mjs",
+    "scripts/production-authority/core-cd-v2-bootstrap-adapter.node-test.mjs",
+    "scripts/production-authority/core-cd-v2-m4a-native-preflight.node-test.mjs",
   ];
+  // Require every CD V2 suite in the source directory, not just a fixed list
+  // that can silently become stale when a new protected control is added.
+  const directory = new URL("../scripts/production-authority/", import.meta.url);
+  const discovered = readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^core-cd-v2.*\.node-test\.mjs$/.test(entry.name))
+    .map((entry) => "scripts/production-authority/" + entry.name)
+    .sort();
+  assert.deepEqual([...suites].sort(), discovered, "CD V2 canonical test census drift");
   const gate = ["node --test --test-concurrency=1", ...suites].join(" ");
   const commands = extractCoreVerificationGates(pkg.scripts.verify).split(" && ");
   assert.deepEqual(
