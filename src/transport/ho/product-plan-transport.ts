@@ -1,3 +1,4 @@
+import {admitsHoM11Compatibility} from "./m11-production-compatibility";
 /** PAP-2364: exact private HO Product Plans admission. Not mounted on BO. */
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -54,7 +55,7 @@ export function parseCatalogPatch(value:unknown):{expectedVersion:number;patch:C
 export async function dispatchHoProductPlan(env:Pick<Env,"DB">,context:RequestContext,access:Access,principal:AccessPrincipal,request:BoAccessRequest,passwordSession:boolean,injected?:Catalog){
   const raw=request.path.replace(/^\/+/,""),path=raw.split("?")[0];
   if(path!==ROOT&&!path?.startsWith(ROOT+"/"))return null;
-  if(context.environment!=="staging"||!passwordSession||principal.externalProvider!=="local_password")missing();
+  if(!admitsHoM11Compatibility(context,principal,passwordSession,env))missing();
   const actor=context.actor;
   if(actor?.actorType!=="user"||actor.actorId!==principal.userId||actor.support)denied();
   async function admit(write:boolean){

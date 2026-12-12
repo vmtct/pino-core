@@ -1,3 +1,4 @@
+import {admitsHoM11Compatibility} from "../ho/m11-production-compatibility";
 // PAP-2358 · WFM-STAFF. Private native HO read transport; unmounted.
 import type {RequestContext} from "../../app/request-context";
 import {HoManualStaffDirectoryReadService,type HoManualStaffDirectoryRow,type HoManualStaffDetail} from "../../app/ho-manual-staff-directory-read-service";
@@ -11,10 +12,10 @@ type Authority=Pick<AccessService,"authorizeSurface"|"authorizeFounderHo">;
 type Reader=Pick<HoManualStaffDirectoryReadService,"list"|"detail">;
 const base="ho/workforce/manual-staff/directory";
 export async function dispatchHoManualStaffDirectory(context:RequestContext,access:Authority,principal:AccessPrincipal,
- request:BoAccessRequest,passwordSession:boolean,reader:Reader):Promise<{status:200;body:{data:HoManualStaffDirectoryRow[]|HoManualStaffDetail|null}}|null>{
+ request:BoAccessRequest,passwordSession:boolean,reader:Reader,trustedEnv?:unknown):Promise<{status:200;body:{data:HoManualStaffDirectoryRow[]|HoManualStaffDetail|null}}|null>{
  const path=request.path;
  if(path!==base&&!path.startsWith(base+"/"))return null;
- if(context.environment!=="staging"||!passwordSession||principal.externalProvider!=="local_password")
+ if(!admitsHoM11Compatibility(context,principal,passwordSession,trustedEnv))
    throw new DomainError({code:ErrorCode.NotFound,message:"HO Staff directory not found",category:"not_found",httpStatus:404});
  await access.authorizeSurface(principal,"BO",{});
  await access.authorizeFounderHo(principal);

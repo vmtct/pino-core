@@ -1,3 +1,4 @@
+import {admitsHoM11Compatibility} from "../ho/m11-production-compatibility";
 // PAP-2358 · WFM-STAFF. Private unmounted historical receipt route.
 import type { RequestContext } from "../../app/request-context";
 import { ManualStaffReceiptReadService, type ManualStaffReadback } from "../../app/manual-staff-receipt-read-service";
@@ -9,10 +10,10 @@ import type { BoAccessRequest } from "./bo-transport";
 type Authority=Pick<AccessService,"authorizeSurface"|"authorizeFounderHo">;
 type Reader=Pick<ManualStaffReceiptReadService,"read">;
 export async function dispatchHoManualStaffReceipt(
-  context:RequestContext,access:Authority,principal:AccessPrincipal,request:BoAccessRequest,passwordSession:boolean,service:Reader
+  context:RequestContext,access:Authority,principal:AccessPrincipal,request:BoAccessRequest,passwordSession:boolean,service:Reader,trustedEnv?:unknown
 ):Promise<{status:200;body:{data:ManualStaffReadback}}|null>{
   if(request.path.replace(/^\/+|\/+$/g,"")!=="ho/workforce/manual-staff/create/receipt")return null;
-  if(context.environment!=="staging"||!passwordSession||principal.externalProvider!=="local_password")
+  if(!admitsHoM11Compatibility(context,principal,passwordSession,trustedEnv))
     throw new DomainError({code:ErrorCode.NotFound,message:"Manual Staff operation not found",category:"not_found",httpStatus:404});
   await access.authorizeSurface(principal,"BO",{});
   await access.authorizeFounderHo(principal);
