@@ -30,11 +30,11 @@ function fixture(t) {
     for (const conn of connections) conn.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const open = () => {
-    const conn = openM4cSubmissionClaims(database);
+  const track = conn => {
     connections.push(conn);
     return conn;
   };
+  const open = () => track(openM4cSubmissionClaims(database));
   const close = conn => {
     connections.splice(connections.indexOf(conn), 1);
     conn.close();
@@ -55,7 +55,7 @@ function fixture(t) {
     perimeter: { workersDev: false, previews: false, routeCount: 0, domainCount: 0, scheduleCount: 0 },
     versions: [], serving: null, readbackSha256: 'e'.repeat(64),
   };
-  return { database, open, close, manifest, initial };
+  return { database, open, close, track, manifest, initial };
 }
 
 function observeVersion(claim, before, versionId) {
@@ -321,12 +321,12 @@ function protectedTransport(native, onPost, allowNonServing = false) {
 }
 
 test('protected transport uses the reader for inventory and loads the writer only after the durable claim', async t => {
-  const { database, open, manifest, initial } = fixture(t);
+  const { database, open, track, manifest, initial } = fixture(t);
   const native = nativeReader(manifest);
   let admitted = false;
   let gets = 0, posts = 0;
   const connection = open();
-  const operator = createM4cProtectedCloudflareOperator({
+  const operator = track(createM4cProtectedCloudflareOperator({
     target: manifest.target, readerToken, claimDatabase: database, r2CreatedAt: native.create, clock: () => now,
     verifyNativeAdmission: ({ intentSha256, claimStore }) => {
       assert.match(claimStore, /claims\.sqlite$/);
@@ -343,8 +343,7 @@ test('protected transport uses the reader for inventory and loads the writer onl
       exposeNativeVersion(native, body, model, id(3));
       return jsonResponse(native.envelope({ id: id(3) }), 201);
     }),
-  });
-  t.after(() => operator.close());
+  }));
   await assert.rejects(operator.submit({ manifest, phase: 'predecessor' }), /NATIVE_ADMISSION_REQUIRED/);
   assert.deepEqual([gets, posts], [0, 0]);
   admitted = true;
@@ -353,16 +352,15 @@ test('protected transport uses the reader for inventory and loads the writer onl
 });
 
 test('a native writer refusal preserves the claim and stops a repeat submission', async t => {
-  const { database, manifest } = fixture(t);
+  const { database, track, manifest } = fixture(t);
   const native = nativeReader(manifest);
   let posts = 0;
-  const operator = createM4cProtectedCloudflareOperator({
+  const operator = track(createM4cProtectedCloudflareOperator({
     target: manifest.target, readerToken, claimDatabase: database, r2CreatedAt: native.create, clock: () => now,
     verifyNativeAdmission: ({ intentSha256 }) => ({ intentSha256, evidenceSha256: 'f'.repeat(64) }),
     getWriterToken: () => writerToken,
     fetchImpl: protectedTransport(native, () => { posts++; return jsonResponse({ success: false }, 403); }),
-  });
-  t.after(() => operator.close());
+  }));
   const input = { manifest, phase: 'predecessor' };
   await assert.rejects(operator.submit(input), /SUBMISSION_PROVIDER_STOP_RECONCILE_ONLY/);
   await assert.rejects(operator.submit(input), /M4C_CLAIM_EXISTS/);
@@ -385,7 +383,7 @@ test('native inventory stops on incomplete, public or changed provider evidence'
 });
 
 function admissionFixture(t, change = {}) {
-  const { database, manifest, initial } = fixture(t);
+  const { database, track, manifest, initial } = fixture(t);
   const phase = 'predecessor';
   const bootstrapReceipt = { identities: {
     worker: { id: manifest.target.workerId, name: manifest.target.workerName },
@@ -458,7 +456,7 @@ function admissionFixture(t, change = {}) {
     };
   };
   const verify = createM4cNativeAdmissionVerifier({ authority, runner, clock: () => now, readGitHub, readCustody });
-  return { calls, verify, bootstrapReceipt, authority, runner, native, initial, readGitHub, readCustody,
+  return { calls, verify, bootstrapReceipt, authority, runner, native, initial, readGitHub, readCustody, track,
     input: { manifest, phase, intent: claim.intent, intentSha256: claim.intentSha256, claimStore: database },
   };
 }
@@ -532,9 +530,8 @@ test('the protected runner verifies bootstrap and native run before opening eith
 });
 
 test('the composed runner rechecks the native run and custody before a single admitted effect', async t => {
-  const { access, calls, options, native, authority } = runnerFixture(t);
-  const runner = await createM4cProtectedRunner(options);
-  t.after(() => runner.close());
+  const { access, calls, options, native, authority, track } = runnerFixture(t);
+  const runner = track(await createM4cProtectedRunner(options));
   assert.deepEqual(access, { reader: 1, writer: 0, post: 0 });
   assert.ok(!calls.includes('custody'));
   native.set('/git/ref/heads/main', { object: { sha: '9'.repeat(40) } });
