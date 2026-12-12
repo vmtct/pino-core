@@ -48,7 +48,9 @@ export function prepareOperatorAbiStep({manifest:m,phase,observation,now}={}){
 }
 export function reviewOperatorAbiReadback({manifest:m,phase,before,after,intentSha256,now}={}){
  try{
-  manifest(m,now);const p=plan(m,phase,before,before.observedAt);
+  // Re-derive the original authorized intent at its preflight time.
+  // Independent readback must remain possible after the send window closes.
+  const p=plan(m,phase,before,before.observedAt);
   check(p.intentSha256===intentSha256&&time(after.observedAt)>=time(before.observedAt),'OP_ABI_INTENT_DRIFT');
   const index=phases.indexOf(phase),old=inventory(m,before,index,before.observedAt),current=inventory(m,after,index+1,now);
   check(same(current.slice(0,index),old),'OP_ABI_PRIOR_VERSION_DRIFT');
