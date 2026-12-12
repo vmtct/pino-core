@@ -1172,3 +1172,70 @@ test('audited host independently latched STOP survives external checkpoint reatt
   const q=attachedAnchor.read();hold(attachedAnchor.advance({previous:q.head,next:{...q.head,revision:q.head.revision-1}}));assert.equal(x.anchor.read().providerStop,true);
  }finally{attachedAnchor.detach();}
 }));
+
+import {m4BootstrapScope,reviewM4BootstrapPlan,reviewM4BootstrapReadback} from './core-cd-v2-m4-bootstrap.mjs';
+function bootstrapFixture(){
+ const scope=m4BootstrapScope(),scopeSha256=hashCanonical(scope);
+ const decision={kind:'PINO_CORE_CD_V2_M4_BOOTSTRAP_DECISION_V1',operationId:U(120),sourceSha:S(),controlSha:S('b'),scopeSha256,issuedAt:'2026-12-11T08:00:00.000Z',expiresAt:END};
+ const inventory={accountId:scope.accountId,name:scope.name,observedAt:NOW,workers:{complete:true,count:34,matched:0,jurisdiction:null},d1:{complete:true,count:0,matched:0,jurisdiction:null},r2:{complete:true,count:18,matched:0,jurisdiction:'default'},servingPinsSha256:H('f')};
+ const proofDigests={nativeInventory:hashCanonical(inventory),bootstrapIdentity:H('a'),cleanupIdentity:H('b'),protectedEnvironment:H('c'),window:H('d'),writerClosure:H('e'),servingPins:H('f')};
+ const custody={bootstrapIdentitySha256:proofDigests.bootstrapIdentity,cleanupIdentitySha256:proofDigests.cleanupIdentity,writerClosureSha256:proofDigests.writerClosure,protectedEnvironmentSha256:proofDigests.protectedEnvironment,windowSha256:proofDigests.window,runtimeWriterProvisioned:false,providerStop:false,existingCredentialsChanged:false};
+ const machine={kind:'PINO_CORE_CD_V2_M4_BOOTSTRAP_MACHINE_V1',repository:scope.repository,environment:scope.environment,runId:123,attempt:1,operationId:decision.operationId,sourceSha:decision.sourceSha,controlSha:decision.controlSha,decisionSha256:hashCanonical(decision),scopeSha256,proofSetSha256:hashCanonical(proofDigests),custodySha256:hashCanonical(custody),issuedAt:'2026-12-11T08:29:00.000Z',expiresAt:END,humanReviewDisposition:'N/A_BY_SOLO_FOUNDER'};
+ return {decision,machine,inventory,custody,proofDigests,now:NOW};
+}
+function bootstrapReadbackFixture(){
+ const planInput=bootstrapFixture(),reviewed=reviewM4BootstrapPlan(planInput),scope=m4BootstrapScope();
+ return {planInput,now:NOW,readback:{kind:'PINO_CORE_CD_V2_M4_BOOTSTRAP_SYNTHETIC_READBACK_V1',accountId:scope.accountId,name:scope.name,observedAt:NOW,machineSha256:reviewed.machineSha256,worker:{id:'1'.repeat(32),name:scope.name,deployed:false,versionCount:0,workersDev:false,previews:false,routeCount:0,domainCount:0,scheduleCount:0,bindingCount:0},d1:{id:U(121),name:scope.name,userTableCount:0,existingAlias:false},r2:{name:scope.name,jurisdiction:'default',objectCount:0,managedDomainEnabled:false,customDomainCount:0,existingAlias:false},servingBeforeSha256:H('f'),servingAfterSha256:H('f'),createdByOperation:true,providerStop:false}};
+}
+const bootstrapClosed=r=>{closed(r);for(const k of ['sendable','effectAuthorized','hostedAdmissionVerified','cleanupAuthorized'])assert.equal(r[k],false,k);};
+test('M4 empty bootstrap shape review pins exact three one-attempt creates, never grants authority',()=>{
+ const r=reviewM4BootstrapPlan(bootstrapFixture());assert.equal(r.status,'M4_BOOTSTRAP_SHAPE_REVIEW_ONLY',r.reason);bootstrapClosed(r);
+ assert.deepEqual(r.scope.effects.map(e=>[e.resource,e.method,e.maxAttempts]),[['worker','POST',1],['d1','POST',1],['r2','POST',1]]);
+ assert.deepEqual(r.scope.effects[0].body.subdomain,{enabled:false,previews_enabled:false});
+ assert.equal(r.scope.runtimeUpload,false);assert.equal(r.scope.credentialMutation,false);assert.equal(r.scope.existingResourceMutation,false);
+});
+for(const [n,mut] of [
+ ['scope drift',x=>x.decision.scopeSha256=H('a')],
+ ['expired approval',x=>x.now=END],
+ ['invalid timestamp',x=>x.decision.issuedAt='2026-02-30T00:00:00.000Z'],
+ ['wrong run attempt',x=>x.machine.attempt=2],
+ ['wrong environment',x=>x.machine.environment='production'],
+ ['wrong actor record',x=>x.machine.humanReviewDisposition='PASS'],
+ ['wrong source',x=>x.machine.sourceSha=S('f')],
+ ['missing cleanup proof',x=>delete x.proofDigests.cleanupIdentity],
+ ['provider STOP',x=>x.custody.providerStop=true],
+ ['runtime writer already provisioned',x=>x.custody.runtimeWriterProvisioned=true],
+ ['credential change',x=>x.custody.existingCredentialsChanged=true],
+ ['incomplete inventory',x=>x.inventory.workers.complete=false],
+ ['preexisting worker',x=>x.inventory.workers.matched=1],
+ ['preexisting D1',x=>x.inventory.d1.matched=1],
+ ['preexisting R2',x=>x.inventory.r2.matched=1],
+ ['stale census',x=>x.inventory.observedAt='2026-12-11T08:27:00.000Z'],
+ ['wrong jurisdiction',x=>x.inventory.r2.jurisdiction='eu'],
+ ['extra effect',x=>x.decision.extraEffect='UPLOAD'],
+ ['inventory digest mismatch',x=>x.inventory.workers.count=35]
+])test('M4 bootstrap HOLD: '+n,()=>{const x=bootstrapFixture();mut(x);const r=reviewM4BootstrapPlan(x);hold(r);bootstrapClosed(r);});
+test('M4 private empty readback shape matches exact assigned identities without cleanup authority',()=>{
+ const r=reviewM4BootstrapReadback(bootstrapReadbackFixture());assert.equal(r.status,'M4_BOOTSTRAP_READBACK_SHAPE_REVIEW_ONLY',r.reason);bootstrapClosed(r);assert.match(r.resourceIdentitySha256,/^[a-f0-9]{64}$/);
+});
+for(const [n,mut] of [
+ ['unproven origin',x=>x.readback.createdByOperation=false],
+ ['provider STOP',x=>x.readback.providerStop=true],
+ ['serving drift',x=>x.readback.servingAfterSha256=H('a')],
+ ['public workers.dev',x=>x.readback.worker.workersDev=true],
+ ['preview',x=>x.readback.worker.previews=true],
+ ['deployed',x=>x.readback.worker.deployed=true],
+ ['version',x=>x.readback.worker.versionCount=1],
+ ['binding',x=>x.readback.worker.bindingCount=1],
+ ['route',x=>x.readback.worker.routeCount=1],
+ ['D1 alias',x=>x.readback.d1.id=BASELINE.d1.id],
+ ['nonempty D1',x=>x.readback.d1.userTableCount=1],
+ ['public R2',x=>x.readback.r2.managedDomainEnabled=true],
+ ['custom R2 domain',x=>x.readback.r2.customDomainCount=1],
+ ['nonempty R2',x=>x.readback.r2.objectCount=1],
+ ['wrong machine record',x=>x.readback.machineSha256=H('a')],
+ ['forged before and after pins',x=>{x.readback.servingBeforeSha256=H('a');x.readback.servingAfterSha256=H('a');}],
+ ['forged plan decision',x=>x.planInput.decision.sourceSha=S('f')],
+ ['expired machine',x=>x.now=END],
+ ['unknown create outcome',x=>delete x.readback.worker]
+])test('M4 readback HOLD: '+n,()=>{const x=bootstrapReadbackFixture();mut(x);const r=reviewM4BootstrapReadback(x);hold(r);bootstrapClosed(r);});

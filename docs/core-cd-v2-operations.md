@@ -156,3 +156,21 @@ Open preconditions: actual native new-route ABI, protected external checkpoint
 and key custody, effective live writer/credential closure, real build-once
 producer integration and protected rehearsal admission. Local synthetic
 qualification is not a substitute for any of these.
+
+
+### M4A empty resource bootstrap contract (source-only)
+The isolated bootstrap scope now has a pure deterministic review contract:
+one create-only empty Worker, D1 and default-jurisdiction R2, all named
+pino-core-cdv2-m4-20261212; at most one attempt per resource. The review pins
+the exact scope, Founder decision, proof digests, native machine-record shape,
+fresh complete absence, serving pins, custody and expiry. It rejects any
+pre-existing resource, STOP, runtime writer already provisioned or credential
+change. A separate synthetic readback shape requires assigned IDs, no versions,
+traffic, routes, previews, schedules, bindings or public storage, empty D1/R2,
+operation provenance and unchanged serving pins. No request sender, cleanup
+request or credential access exists. All authorization flags remain false.
+The machine record and custody digests are synthetic shape inputs, not actual
+authenticated evidence; an independently enforced protected bootstrap/cleanup
+path is still mandatory. The planned environment is core-cdv2-m4-bootstrap,
+not an existing or activated environment. Do not reuse the production-train
+environment or substitute caller assertions for actual cleanup custody.
