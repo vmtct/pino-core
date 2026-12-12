@@ -1,3 +1,4 @@
+import {admitsHoM11Compatibility} from "../ho/m11-production-compatibility";
 // PAP-2358 · HO Manual Staff Creation / WFM-STAFF.
 // Private exact command; actual session provenance is passed by existing BO RPC, not the caller.
 import type { RequestContext } from "../../app/request-context";
@@ -12,10 +13,10 @@ type Authority=Pick<AccessService,"authorizeSurface"|"authorizeFounderHo">;
 type Command=Pick<ManualStaffRecordService,"execute">;
 export async function dispatchHoManualStaffCreate(
   context:RequestContext, access:Authority, principal:AccessPrincipal,
-  request:BoAccessRequest, passwordSession:boolean, service:Command,
+  request:BoAccessRequest, passwordSession:boolean, service:Command, trustedEnv?:unknown,
 ):Promise<{status:201;body:{data:ManualStaffRecordResult}}|null>{
   if(request.path.replace(/^\/+|\/+$/g,"")!=="ho/workforce/manual-staff/create")return null;
-  if(context.environment!=="staging"||!passwordSession||principal.externalProvider!=="local_password")
+  if(!admitsHoM11Compatibility(context,principal,passwordSession,trustedEnv))
     throw new DomainError({code:ErrorCode.NotFound,message:"Manual Staff operation not found",category:"not_found",httpStatus:404});
   await access.authorizeSurface(principal,"BO",{});
   await access.authorizeFounderHo(principal);

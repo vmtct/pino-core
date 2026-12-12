@@ -1,3 +1,4 @@
+import {admitsHoM11Compatibility} from "./m11-production-compatibility";
 /** PAP-2370: strict private HO commands. Mount only on authenticated HO binding. */
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
@@ -28,7 +29,7 @@ export async function dispatchHoLearningSpaceWrite(env:Pick<Env,"DB">,context:Re
  const path=request.path.replace(/^\/+/, "");
  if(path!==ROOT&&!path.startsWith(ROOT+"/"))return null;
  if(request.method==="GET")return null;
- if(context.environment!=="staging"||!passwordSession||principal.externalProvider!=="local_password")missing();
+ if(!admitsHoM11Compatibility(context,principal,passwordSession,env))missing();
  await access.authorizeSurfaceEntry(principal,"BO");
  await access.authorizeFounderHo(principal);
  await access.authorize(principal,PERMISSION,{});
