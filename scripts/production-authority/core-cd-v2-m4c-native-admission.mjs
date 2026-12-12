@@ -51,16 +51,17 @@ export function createM4cNativeAdmissionVerifier({ authority, runner, readGitHub
     return readGitHub({ method: 'GET', path: repository + path, query });
   }
 
-  return async function verifyNativeAdmission({ manifest, phase, intent, intentSha256, claimStore }) {
+  function verifyScope(manifest, claimStore) {
+    check(manifest?.operationId === a.operationId && manifest.sourceSha === a.sourceSha &&
+      manifest.decisionSha256 === a.decisionSha256 && hashCanonical(manifest) === a.manifestSha256 &&
+      claimStore === a.claimStore, 'M4C_NATIVE_EXACT_INTENT');
+  }
+
+  async function verifyRun({ manifest, claimStore }) {
     const start = clock();
     active(start);
     validateRunner();
-    check(manifest?.operationId === a.operationId && manifest.sourceSha === a.sourceSha &&
-      manifest.decisionSha256 === a.decisionSha256 && hashCanonical(manifest) === a.manifestSha256 &&
-      intent?.manifestSha256 === a.manifestSha256 && intent.phase === phase &&
-      ['predecessor', 'distractor', 'candidate'].includes(phase) && digest(intentSha256) &&
-      hashCanonical(intent) === intentSha256 && claimStore === a.claimStore, 'M4C_NATIVE_EXACT_INTENT');
-
+    verifyScope(manifest, claimStore);
     const main = await github('/git/ref/heads/main');
     check(main?.object?.sha === a.controlSha, 'M4C_CONTROL_HEAD_DRIFT');
     const run = await github('/actions/runs/' + a.runId);
@@ -98,7 +99,17 @@ export function createM4cNativeAdmissionVerifier({ authority, runner, readGitHub
     check(jobs?.total_count === jobNames.length && jobs.jobs?.length === jobNames.length &&
       same(jobs.jobs.map(row => row.name).sort(), jobNames) &&
       jobs.jobs.every(row => row.status === 'completed' && row.conclusion === 'success'), 'M4C_NATIVE_SOURCE_JOBS_DRIFT');
+    const end = clock();
+    active(end);
+    check(start <= end && Date.parse(end) - Date.parse(start) <= 120000, 'M4C_NATIVE_AUTHORITY_FRESHNESS');
+    return start;
+  }
 
+  async function verifyNativeAdmission({ manifest, phase, intent, intentSha256, claimStore }) {
+    check(intent?.manifestSha256 === a.manifestSha256 && intent.phase === phase &&
+      ['predecessor', 'distractor', 'candidate'].includes(phase) && digest(intentSha256) &&
+      hashCanonical(intent) === intentSha256, 'M4C_NATIVE_EXACT_INTENT');
+    const start = await verifyRun({ manifest, claimStore });
     const custody = await readCustody({ operationId: a.operationId, manifestSha256: a.manifestSha256,
       intentSha256, target: structuredClone(manifest.target), claimStore });
     exactKeys(custody, [
@@ -116,5 +127,7 @@ export function createM4cNativeAdmissionVerifier({ authority, runner, readGitHub
     check(iso(custody.observedAt) && start <= custody.observedAt && custody.observedAt <= end &&
       Date.parse(end) - Date.parse(start) <= 120000, 'M4C_NATIVE_AUTHORITY_FRESHNESS');
     return { intentSha256, evidenceSha256: hashCanonical({ authoritySha256, intentSha256, custody }) };
-  };
+  }
+
+  return Object.assign(verifyNativeAdmission, { verifyRun });
 }

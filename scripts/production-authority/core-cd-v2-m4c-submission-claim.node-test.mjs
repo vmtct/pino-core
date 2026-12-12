@@ -10,6 +10,8 @@ import { createM4cClaimedOperator } from './core-cd-v2-m4c-claimed-operator.mjs'
 import { createM4cNativeInventoryReader } from './core-cd-v2-m4c-native-inventory.mjs';
 import { createM4cProtectedCloudflareOperator } from './core-cd-v2-m4c-protected-cloudflare.mjs';
 import { createM4cNativeAdmissionVerifier } from './core-cd-v2-m4c-native-admission.mjs';
+import { createM4cProtectedRunner } from './core-cd-v2-m4c-protected-runner.mjs';
+import { prepareOperatorAbiStep } from './core-cd-v2-m4b-operator-abi.mjs';
 import { CONTROL } from './core-cd-v2-m4a-native-preflight.mjs';
 
 const now = '2026-12-12T09:01:00.000Z';
@@ -379,9 +381,15 @@ test('native inventory stops on incomplete, public or changed provider evidence'
 });
 
 function admissionFixture(t, change = {}) {
-  const { database, manifest, initial, open } = fixture(t);
+  const { database, manifest, initial } = fixture(t);
   const phase = 'predecessor';
-  const claim = open().claim({ manifest, phase, observation: initial, now });
+  const bootstrapReceipt = { identities: {
+    worker: { id: manifest.target.workerId, name: manifest.target.workerName },
+    d1: { id: manifest.target.d1Id, name: manifest.target.d1Name },
+    r2: { name: manifest.target.r2Name, jurisdiction: 'default', createdAt: '2026-12-12T08:50:00.000Z' },
+  } };
+  manifest.bootstrapReceiptSha256 = hashCanonical(bootstrapReceipt);
+  const claim = prepareOperatorAbiStep({ manifest, phase, observation: initial, now });
   const workflow = '.github/workflows/core-cdv2-m4c-rehearsal.yml';
   const authority = {
     kind: 'PINO_CDV2_M4C_HOST_AUTHORITY_V1', operationId: manifest.operationId,
@@ -424,30 +432,30 @@ function admissionFixture(t, change = {}) {
     ...Object.entries(change.native ?? {}),
   ]);
   const calls = [];
-  const verify = createM4cNativeAdmissionVerifier({
-    authority, runner, clock: () => now,
-    readGitHub: request => {
-      assert.equal(request.method, 'GET');
-      const prefix = '/repos/' + CONTROL.repo;
-      assert.ok(request.path.startsWith(prefix));
-      const path = request.path.slice(prefix.length);
-      calls.push(path);
-      assert.ok(native.has(path), path);
-      return native.get(path);
-    },
-    readCustody: input => {
-      calls.push('custody');
-      assert.deepEqual(input.target, manifest.target);
-      return {
-        operationId: manifest.operationId, manifestSha256: authority.manifestSha256,
-        intentSha256: claim.intentSha256, claimStore: database,
-        readerIdentitySha256: authority.readerIdentitySha256, writerIdentitySha256: authority.writerIdentitySha256,
-        cleanupSha256: authority.cleanupSha256, writerLeaseSha256: authority.writerLeaseSha256,
-        observedAt: now, providerStop: false, ...change.custody,
-      };
-    },
-  });
-  return { calls, verify, input: { manifest, phase, intent: claim.intent, intentSha256: claim.intentSha256, claimStore: database } };
+  const readGitHub = request => {
+    assert.equal(request.method, 'GET');
+    const prefix = '/repos/' + CONTROL.repo;
+    assert.ok(request.path.startsWith(prefix));
+    const path = request.path.slice(prefix.length);
+    calls.push(path);
+    assert.ok(native.has(path), path);
+    return native.get(path);
+  };
+  const readCustody = input => {
+    calls.push('custody');
+    assert.deepEqual(input.target, manifest.target);
+    return {
+      operationId: manifest.operationId, manifestSha256: authority.manifestSha256,
+      intentSha256: input.intentSha256, claimStore: database,
+      readerIdentitySha256: authority.readerIdentitySha256, writerIdentitySha256: authority.writerIdentitySha256,
+      cleanupSha256: authority.cleanupSha256, writerLeaseSha256: authority.writerLeaseSha256,
+      observedAt: now, providerStop: false, ...change.custody,
+    };
+  };
+  const verify = createM4cNativeAdmissionVerifier({ authority, runner, clock: () => now, readGitHub, readCustody });
+  return { calls, verify, bootstrapReceipt, authority, runner, native, initial, readGitHub, readCustody,
+    input: { manifest, phase, intent: claim.intent, intentSha256: claim.intentSha256, claimStore: database },
+  };
 }
 
 test('native admission binds the protected run, exact CI, credential roles, cleanup and lease to the intent', async t => {
@@ -471,10 +479,63 @@ test('native admission stops a rerun, stale control source or claim-store substi
   }
 });
 
-test('native admission rejects provider STOP or a changed credential role after valid CI', async t => {
-  for (const custody of [{ providerStop: true }, { readerIdentitySha256: '2'.repeat(64) }]) {
+test('native admission rejects provider STOP, a changed role, or a different intent after valid CI', async t => {
+  for (const custody of [{ providerStop: true }, { readerIdentitySha256: '2'.repeat(64) }, { intentSha256: '0'.repeat(64) }]) {
     const { calls, verify, input } = admissionFixture(t, { custody });
     await assert.rejects(verify(input), /CUSTODY_DRIFT_OR_STOP/);
     assert.equal(calls.at(-1), 'custody');
   }
+});
+
+function runnerFixture(t, change = {}) {
+  const f = admissionFixture(t, change);
+  const native = nativeReader(f.input.manifest);
+  const access = { reader: 0, writer: 0, post: 0 };
+  const options = {
+    manifest: f.input.manifest, bootstrapReceipt: f.bootstrapReceipt, authority: f.authority, runner: f.runner,
+    claimDatabase: f.input.claimStore, clock: () => now, githubToken: 'fixture-github-read',
+    readCustody: f.readCustody,
+    getReaderToken: () => { access.reader++; return readerToken; },
+    getWriterToken: () => { access.writer++; return writerToken; },
+    githubFetch: (rawUrl, request) => {
+      const url = new URL(rawUrl);
+      assert.equal(url.origin, 'https://api.github.com');
+      assert.equal(request.redirect, 'error');
+      assert.equal(request.headers.Authorization, 'Bearer fixture-github-read');
+      return jsonResponse(f.readGitHub({ method: request.method, path: url.pathname }));
+    },
+    cloudflareFetch: protectedTransport(native, body => {
+      access.post++;
+      assert.equal(f.calls.at(-1), 'custody');
+      const model = observeVersion({ body, intent: { request: { query: { deploy: true } } } }, f.initial, id(3));
+      exposeNativePredecessor(native, body, model, id(3));
+      return jsonResponse(native.envelope({ id: id(3) }), 201);
+    }),
+  };
+  return { ...f, access, options };
+}
+
+test('the protected runner verifies bootstrap and native run before opening either Cloudflare credential', async t => {
+  const denied = runnerFixture(t, { native: { '/git/ref/heads/main': { object: { sha: '9'.repeat(40) } } } });
+  await assert.rejects(createM4cProtectedRunner(denied.options), /CONTROL_HEAD_DRIFT/);
+  assert.deepEqual(denied.access, { reader: 0, writer: 0, post: 0 });
+  const tampered = structuredClone(denied.options.bootstrapReceipt);
+  tampered.identities.r2.createdAt = '2026-12-12T08:51:00.000Z';
+  const callsBefore = denied.calls.length;
+  await assert.rejects(createM4cProtectedRunner({ ...denied.options, bootstrapReceipt: tampered }), /BOOTSTRAP_RECEIPT_DRIFT/);
+  assert.equal(denied.calls.length, callsBefore);
+});
+
+test('the composed runner rechecks the native run and custody before a single admitted effect', async t => {
+  const { access, calls, options, native, authority } = runnerFixture(t);
+  const runner = await createM4cProtectedRunner(options);
+  t.after(() => runner.close());
+  assert.deepEqual(access, { reader: 1, writer: 0, post: 0 });
+  assert.ok(!calls.includes('custody'));
+  native.set('/git/ref/heads/main', { object: { sha: '9'.repeat(40) } });
+  await assert.rejects(runner.submit('predecessor'), /CONTROL_HEAD_DRIFT/);
+  assert.deepEqual(access, { reader: 1, writer: 0, post: 0 });
+  native.set('/git/ref/heads/main', { object: { sha: authority.controlSha } });
+  assert.equal((await runner.submit('predecessor')).versionId, id(3));
+  assert.deepEqual(access, { reader: 1, writer: 1, post: 1 });
 });
