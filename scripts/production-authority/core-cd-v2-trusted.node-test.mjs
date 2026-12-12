@@ -611,7 +611,6 @@ test('native host UNKNOWN can later reconcile correct raw APPLIED but never reis
 
 import {createSyntheticRestartableNativeUploadHost} from './core-cd-v2-strict-host.mjs';
 import {randomBytes} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {join} from 'node:path';
 import {existsSync,renameSync} from 'node:fs';
@@ -629,25 +628,29 @@ function restartFixture(fn){
   return fn({f,h,j,a,armed,claimInput,fixtureKey,reopen});
  }finally{j?.close();h.cleanup();fixtureKey.fill(0);}
 }
-function restartChild(x,action,input){
- const hostUrl=new URL('./core-cd-v2-strict-host.mjs',import.meta.url).href;
- const code='import {readFileSync,writeFileSync} from "node:fs";import {createSyntheticRestartableNativeUploadHost} from '+JSON.stringify(hostUrl)+';'+
- 'const x=JSON.parse(readFileSync(0,"utf8"));const h=createSyntheticRestartableNativeUploadHost({descriptor:x.descriptor,fixtureKey:Buffer.from(x.fixtureKey,"base64"),packBytes:Buffer.from(x.pack,"base64"),configBytes:Buffer.from(x.config,"base64")});const j=h.open();'+
- 'for(const r of Object.values(x.input.records??{}))r.bytes=Buffer.from(r.bytes,"base64");const prior=j.read();const result=j[x.action](x.input);const after=j.read();'+
- 'writeFileSync(1,JSON.stringify({prior:prior.status,priorState:prior.state,result,after:after.status,afterState:after.state}));process.exit(0);';
- const payload={descriptor:x.h.descriptor,fixtureKey:x.fixtureKey.toString('base64'),pack:x.f.packBytes.toString('base64'),config:x.f.configBytes.toString('base64'),action,input:{...input,...(input.records?{records:Object.fromEntries(Object.entries(input.records).map(([k,r])=>[k,{...r,bytes:r.bytes.toString('base64')}]))}:{})}};
- const r=spawnSync(process.execPath,['--input-type=module','-e',code],{input:JSON.stringify(payload),encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024,windowsHide:true});
- assert.equal(r.error,undefined);assert.equal(r.status,0,r.stderr?.slice(0,500));return JSON.parse(r.stdout);
+// Canonical CI exercises new host instances and database connections without
+// introducing any self-launching process capability. An actual process crash
+// remains a separate offline qualification, not a claim about this test.
+function restartAttachment(x,action,input){
+ const h=x.reopen(),j=h.open();
+ try{
+  const prior=j.read();
+  assert.equal(prior.status,'LOCAL_DURABLE_STATE_VERIFIED',prior.reason);
+  assert.ok(['claim','reconcileApplied'].includes(action));
+  const result=action==='claim'?j.claim(input):j.reconcileApplied(input);
+  const after=j.read();
+  return {prior:prior.status,priorState:prior.state,result,after:after.status,afterState:after.state};
+ }finally{j.close();h.detach();}
 }
-test('restartable native custody authenticates raw evidence and journal in distinct processes after abrupt exit',()=>restartFixture(x=>{
+test('restartable native custody authenticates raw evidence and journal through independent host reattachments',()=>restartFixture(x=>{
  const first=x.j.read();assert.equal(first.status,'LOCAL_DURABLE_STATE_VERIFIED');x.j.close();x.h.detach();
- const claim=restartChild(x,'claim',x.claimInput);
+ const claim=restartAttachment(x,'claim',x.claimInput);
  assert.equal(claim.prior,'LOCAL_DURABLE_STATE_VERIFIED');assert.deepEqual(claim.priorState,x.armed.state);
  assert.equal(claim.result.status,'STRICT_SYNTHETIC_COMMITTED',claim.result.reason);closed(claim.result);assert.equal(claim.afterState.armed.claim.claimId,U(87));
- const retry=restartChild(x,'claim',{...x.claimInput,expectedRevision:claim.afterState.revision,claimId:U(88)});
+ const retry=restartAttachment(x,'claim',{...x.claimInput,expectedRevision:claim.afterState.revision,claimId:U(88)});
  hold(retry.result);assert.deepEqual(retry.afterState,claim.afterState);
  const effect=nativeEffectFixture(x,claim.afterState.revision,'2026-12-11T09:01:00.000Z');
- const applied=restartChild(x,'reconcileApplied',effect);assert.equal(applied.result.status,'STRICT_SYNTHETIC_COMMITTED',applied.result.reason);closed(applied.result);
+ const applied=restartAttachment(x,'reconcileApplied',effect);assert.equal(applied.result.status,'STRICT_SYNTHETIC_COMMITTED',applied.result.reason);closed(applied.result);
  assert.equal(applied.afterState.steps[0].result,'APPLIED');
  const reopened=x.reopen(),j=reopened.open();try{
   const terminal=j.read();assert.equal(terminal.status,'LOCAL_DURABLE_STATE_VERIFIED',terminal.reason);assert.deepEqual(terminal.state,applied.afterState);
