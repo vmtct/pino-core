@@ -1,0 +1,193 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,readdirSync} from 'node:fs';
+import {buildWorkflowInventory,reviewCoordinatedTransition,WRITER_LOCK_DOMAIN,EXTERNAL_WRITER_DOMAINS} from './core-cd-v2-writers.mjs';
+import {buildRuntimePack,parseRuntimePack,reviewRuntimeArtifact,reviewNonServingRuntimeBytes} from './core-cd-v2-artifact.mjs';
+import {BASELINE} from './core-cd-v2-baseline.mjs';
+import {hashCanonical,hashBytes,canonicalJson,noAuthority} from './core-cd-v2-canonical.mjs';
+const read=p=>readFileSync(new URL('../../'+p,import.meta.url));
+const S=(s='a')=>s.repeat(40), H=(s='a')=>s.repeat(64);
+const U=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const closed=r=>Object.entries(noAuthority).forEach(([k,v])=>assert.equal(r[k],v,k));
+const hold=r=>{assert.equal(r.status,'HOLD');closed(r)};
+const clone=x=>structuredClone(x);
+function workflowFixtures(){
+ const files=[
+  {name:'ci.yml',bytes:Buffer.from('on: push\n')},
+  {name:'core-greenfield-production-release.yml',bytes:Buffer.from('environment: production-train\n')},
+  {name:'core-production-release.yml',bytes:Buffer.from('wrangler versions deploy --env production\n')},
+  {name:'production-runtime-secret-bootstrap.yml',bytes:Buffer.from('wrangler secret put --env production\n')},
+  {name:'retired-unknown.yml',bytes:Buffer.from('on: workflow_dispatch\n')},
+ ];
+ const inventory=buildWorkflowInventory(S(),files), independentInventory=clone(inventory);
+ const providerWorkflowList={complete:true,rows:inventory.rows.map((r,i)=>({id:i+1,name:r.name,state:r.name==='core-production-release.yml'?'disabled_manually':'active'}))};
+ const dispositions=['READ_ONLY','SEPARATE_PROTECTED','DISABLED','SEPARATE_PROTECTED','FENCED'];
+ const coverage=(id,disposition)=>({id,disposition,proofSha256:H('b'),lockDomain:['FENCED','SEPARATE_PROTECTED'].includes(disposition)?WRITER_LOCK_DOMAIN:null});
+ const predecessor={deploymentId:U(1),versionId:U(2)};
+ const plan={kind:'PINO_CORE_CD_V2_TRANSITION_PLAN_V1',sourceSha:S(),sourceInventorySha256:hashCanonical(inventory),workflowCoverage:providerWorkflowList.rows.map((r,i)=>coverage(r.name,dispositions[i])),externalCoverage:EXTERNAL_WRITER_DOMAINS.map(id=>coverage(id,'FENCED')),providerInventorySha256:hashCanonical(providerWorkflowList),candidateConfigSha256:H(),lockDomain:WRITER_LOCK_DOMAIN,newLane:{path:'.github/workflows/core-production-cd.yml',lockDomain:WRITER_LOCK_DOMAIN,mode:'EXACT_FOUNDER_PROTECTED',protectedEnvironment:'core-production-cd-v2',workflowSha256:H('c')},predecessor,changeWindowEvidenceSha256:H('d'),guardPlanSha256:H('e')};
+ return {inventory,independentInventory,providerWorkflowList,plan,observedPredecessor:clone(predecessor),expectedConfigSha256:H()};
+}
+test('pinned workflow census exactly regenerates all source files',()=>{
+ const dir=new URL('../../.github/workflows/',import.meta.url);
+ const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
+ // Preserve the historical pinned baseline; explicitly admit only the exact
+ // newly prepared, credential-bearing read-only control as a source delta.
+ // This does not update the historical source SHA or confer runtime authority.
+ const addedName='core-cdv2-m4-bootstrap.yml';
+ assert.equal(files.length,172);
+ const added=files.filter(f=>f.name===addedName);
+ assert.equal(added.length,1);
+ const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>f.name!==addedName));
+ assert.equal(inv.rows.length,171);
+ assert.deepEqual(inv,JSON.parse(read('ops/core-cd-v2/source-workflow-census.json')));
+ const delta=buildWorkflowInventory(S(),added).rows[0];
+ assert.deepEqual(delta,{name:addedName,sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'});
+ assert.ok(inv.rows.find(x=>x.name==='core-production-release.yml').tags.includes('OLD_D1'));
+ assert.ok(inv.rows.find(x=>x.name==='production-runtime-secret-bootstrap.yml').reviewClass==='CREDENTIAL_SEPARATE');
+ assert.ok(inv.rows.find(x=>x.name==='core-greenfield-production-release.yml').reviewClass==='STRUCTURAL_SEPARATE');
+});
+test('source census deterministic and rejects aliases',()=>{
+ const a={name:'x.yml',bytes:Buffer.from('x')}, b={name:'y.yml',bytes:Buffer.from('y')};
+ assert.deepEqual(buildWorkflowInventory(S(),[a,b]),buildWorkflowInventory(S(),[b,a]));
+ for(const files of [[a,a],[a,{...a,name:'X.yml'}],[{...a,name:'../x.yml'}],[{...a,bytes:Buffer.from([255])}]])assert.throws(()=>buildWorkflowInventory(S(),files));
+});
+test('coordinated plan is review only; actual lock and release remain false',()=>{
+ const r=reviewCoordinatedTransition(workflowFixtures());assert.equal(r.status,'COORDINATED_TRANSITION_SHAPE_REVIEW_ONLY');closed(r);assert.equal(r.transitionAuthorized,false);assert.equal(r.globalLockAcquired,false);
+});
+for(const [name,mut] of [
+ ['source drift',x=>x.independentInventory.rows[0].sha256=H('f')],
+ ['missing independent source',x=>delete x.independentInventory],
+ ['incomplete provider list',x=>x.providerWorkflowList.complete=false],
+ ['missing source workflow in provider',x=>{x.providerWorkflowList.rows.pop();x.plan.providerInventorySha256=hashCanonical(x.providerWorkflowList)}],
+ ['duplicate provider id',x=>{x.providerWorkflowList.rows[1].id=x.providerWorkflowList.rows[0].id;x.plan.providerInventorySha256=hashCanonical(x.providerWorkflowList)}],
+ ['active legacy labelled disabled',x=>{x.providerWorkflowList.rows[2].state='active';x.plan.providerInventorySha256=hashCanonical(x.providerWorkflowList)}],
+ ['legacy labelled read-only',x=>{x.plan.workflowCoverage[2].disposition='READ_ONLY';x.plan.workflowCoverage[2].lockDomain=null}],
+ ['structural labelled staging',x=>{x.plan.workflowCoverage[1].disposition='STAGING_ISOLATED';x.plan.workflowCoverage[1].lockDomain=null}],
+ ['missing workflow disposition',x=>x.plan.workflowCoverage.pop()],
+ ['unknown disposition',x=>x.plan.workflowCoverage[4].disposition='UNKNOWN'],
+ ['missing external writer',x=>x.plan.externalCoverage.pop()],
+ ['different writer lock',x=>x.plan.workflowCoverage[1].lockDomain='legacy-lock'],
+ ['different external writer lock',x=>x.plan.externalCoverage[0].lockDomain='other'],
+ ['wrong canonical lock',x=>x.plan.lockDomain='wrong'],
+ ['wrong protected environment',x=>x.plan.newLane.protectedEnvironment='production'],
+ ['alternate new workflow',x=>x.plan.newLane.path='.github/workflows/other.yml'],
+ ['wrong config digest',x=>x.plan.candidateConfigSha256=H('c')],
+ ['changed predecessor',x=>x.observedPredecessor.versionId=U(8)],
+ ['unbound provider list',x=>x.plan.providerInventorySha256=H('f')],
+ ['missing guard plan',x=>delete x.plan.guardPlanSha256],
+ ['historic active writer',x=>{const rows=x.providerWorkflowList.rows;rows.push({id:100,name:'zzz-history.yml',state:'active'});x.plan.providerInventorySha256=hashCanonical(x.providerWorkflowList);x.plan.workflowCoverage.push({id:'zzz-history.yml',disposition:'FENCED',proofSha256:H(),lockDomain:WRITER_LOCK_DOMAIN})}],
+])test('transition HOLD: '+name,()=>{const x=workflowFixtures();mut(x);hold(reviewCoordinatedTransition(x))});
+const modules=()=>[{name:'index.js',contentType:'application/javascript+module',bytes:Buffer.from('export default {};')},{name:'data/x.wasm',contentType:'application/wasm',bytes:Buffer.from([0,97,115,109,1,0,0,0])}];
+const build=(ms=modules(),mainModule='index.js')=>buildRuntimePack({sourceSha:S(),lockfileSha256:H('d'),toolchain:{node:'24.19.0',wrangler:'4.124.0'},mainModule,modules:ms});
+function fixture(){
+ const bundle=build();
+ const stagingConfigBytes=read('wrangler.jsonc'), productionConfigBytes=read('ops/core-cd-v2/wrangler-candidate.json');
+ const receipt={kind:'PINO_CORE_STAGING_RUNTIME_ARTIFACT_V1',sourceSha:S(),workflowId:3,runId:13,attempt:1,artifactId:400,archiveSha256:bundle.archiveSha256,bundleSha256:bundle.bundleSha256,versionId:U(3),deploymentId:U(4),stagingConfigSha256:hashBytes(stagingConfigBytes)};
+ const run=(workflow,n,receiptSha256)=>({workflow,workflowId:n,runId:n+10,attempt:1,sourceSha:S(),jobIds:[n+100,n+101],receiptSha256});
+ const manifest={kind:'PINO_CORE_CD_V2_CANDIDATE_V1',schemaVersion:1,source:{repository:'vmtct/pino-core',ref:'refs/heads/main',sha:S(),mergePr:10,mergeCommit:S(),controlSha:S('b')},ci:run('.github/workflows/ci.yml',1,H('b')),staging:{run:run('.github/workflows/candidate-staging-deploy.yml',3,hashCanonical(receipt)),versionId:U(3),deploymentId:U(4),qualifiedBundleSha256:bundle.bundleSha256,configSha256:receipt.stagingConfigSha256,acceptanceSha256:H('d'),securitySha256:H('e')},artifact:{bundleSha256:bundle.bundleSha256,modules:bundle.index.modules.map(x=>({name:x.name,sha256:x.sha256})),lockfileSha256:H('d'),toolchain:{node:'24.19.0',wrangler:'4.124.0'},productionConfigSha256:hashBytes(productionConfigBytes)},target:{accountId:BASELINE.accountId,worker:BASELINE.worker,environment:BASELINE.environment,predecessorVersionId:U(1),predecessorDeploymentId:U(2),bindingContractSha256:hashCanonical(BASELINE)},migrations:{before:[{name:'0001_first.sql',sha256:H()}],delta:[],beforeHead:'0001_first.sql',classification:'NONE',qualificationSha256:null},features:{included:['FEATURE-1'],activeHolds:['FEATURE-2'],accepted:[{id:'FEATURE-1',sourceSha:S(),evidenceSha256:H('b')}],securityEvidenceSha256:H('e')},dependencies:[{id:'team',repository:'vmtct/pino-team-os',versionId:U(5),deploymentId:U(6),contractSha256:H('d')}],risk:{tier:'R1',safetyClass:'B',signals:['BOUNDED_RUNTIME_MUTATION'],structuralChange:false,qualificationSha256:H('f')},allowedActions:['UPLOAD_NON_SERVING','PROMOTE_EXACT','VERIFY_POSTFLIGHT'],issuedAt:'2026-12-11T08:00:00.000Z',expiresAt:'2026-12-11T09:00:00.000Z'};
+ const stagingReadback={accountId:BASELINE.accountId,worker:'pino-core-staging',versionId:U(3),deploymentId:U(4),trafficPercent:100,mainModule:'index.js',modules:modules(),complete:true};
+ return {manifest,archiveBytes:bundle.bytes,artifactReceipt:receipt,stagingReadback,productionConfigBytes,stagingConfigBytes};
+}
+test('runtime pack deterministically binds exact module bytes, types and entrypoint',()=>{
+ const a=build(),b=build(modules().reverse());
+ assert.ok(a.bytes.equals(b.bytes));assert.equal(a.bundleSha256,b.bundleSha256);
+ const p=parseRuntimePack(a.bytes);assert.equal(p.archiveSha256,a.archiveSha256);closed(p);
+ const c=modules();c[0].bytes=Buffer.from('changed');assert.notEqual(build(c).bundleSha256,a.bundleSha256);
+ const d=modules();d[1].contentType='application/octet-stream';assert.notEqual(build(d).bundleSha256,a.bundleSha256);
+});
+for(const [name,mut] of [
+ ['relative traversal',ms=>ms[1].name='../x'],
+ ['backslash',ms=>ms[1].name='a\\x'],
+ ['absolute path',ms=>ms[1].name='/x'],
+ ['case alias',ms=>ms[1].name='INDEX.JS'],
+ ['reserved filename',ms=>ms[1].name='CON.txt'],
+ ['path prefix alias',ms=>ms[1].name='index.js/a'],
+ ['invalid type',ms=>ms[1].contentType='text/html'],
+ ['main missing',ms=>ms[0].name='other.js'],
+ ['wrong main type',ms=>ms[0].contentType='text/plain']
+])test('runtime pack rejects '+name,()=>{const ms=modules();mut(ms);assert.throws(()=>build(ms))});
+test('pack parser rejects alternate JSON/base64 and duplicate keys',()=>{
+ const a=build().bytes, obj=JSON.parse(a);
+ const bad=clone(obj);bad.modules[0].base64+='\n';
+ const dupe=a.toString('utf8').replace('"kind":"PINO_CORE_RUNTIME_BUNDLE_V1"','"kind":"PINO_CORE_RUNTIME_BUNDLE_V1","kind":"PINO_CORE_RUNTIME_BUNDLE_V1"');
+ for(const b of [Buffer.concat([a,Buffer.from('\n')]),Buffer.from(canonicalJson(bad)),Buffer.from(dupe),Buffer.from(JSON.stringify(Object.fromEntries(Object.entries(obj).reverse())))])assert.throws(()=>parseRuntimePack(b));
+});
+test('staging runtime artifact exact byte proof is review-only',()=>{
+ const r=reviewRuntimeArtifact(fixture());assert.equal(r.status,'RUNTIME_BYTES_MATCH_OFFLINE_ONLY');closed(r);
+});
+for(const [name,mut] of [
+ ['archive bytes altered',x=>x.archiveBytes=Buffer.concat([x.archiveBytes,Buffer.from('\n')])],
+ ['artifact ID not bound',x=>x.artifactReceipt.artifactId=401],
+ ['wrong source',x=>x.artifactReceipt.sourceSha=S('c')],
+ ['wrong attempt',x=>x.artifactReceipt.attempt=2],
+ ['wrong archive digest',x=>x.artifactReceipt.archiveSha256=H('e')],
+ ['wrong bundle digest',x=>x.artifactReceipt.bundleSha256=H('f')],
+ ['wrong workflow',x=>x.artifactReceipt.workflowId=9],
+ ['wrong stage serving',x=>x.stagingReadback.versionId=U(9)],
+ ['split stage traffic',x=>x.stagingReadback.trafficPercent=99],
+ ['missing complete readback',x=>x.stagingReadback.complete=false],
+ ['wrong stage worker',x=>x.stagingReadback.worker='pino-core'],
+ ['stage bytes differ',x=>x.stagingReadback.modules[0].bytes=Buffer.from('different')],
+ ['missing module',x=>x.stagingReadback.modules.pop()],
+ ['extra module',x=>x.stagingReadback.modules.push({name:'extra.txt',contentType:'text/plain',bytes:Buffer.from('extra')})],
+ ['production config bytes differ',x=>x.productionConfigBytes=Buffer.concat([x.productionConfigBytes,Buffer.from(' ')])],
+ ['staging config bytes differ',x=>x.stagingConfigBytes=Buffer.concat([x.stagingConfigBytes,Buffer.from(' ')])],
+])test('artifact HOLD: '+name,()=>{const x=fixture();mut(x);hold(reviewRuntimeArtifact(x))});
+function nonServing(){
+ const x=fixture();
+ return {manifest:x.manifest,archiveBytes:x.archiveBytes,candidateReadback:{accountId:BASELINE.accountId,worker:BASELINE.worker,versionId:U(9),trafficPercent:0,mainModule:'index.js',modules:modules(),complete:true},observedPredecessor:{versionId:U(1),deploymentId:U(2),trafficPercent:100}};
+}
+test('non-serving runtime byte comparison remains review-only',()=>{const r=reviewNonServingRuntimeBytes(nonServing());assert.equal(r.status,'NON_SERVING_BYTES_MATCH_OFFLINE_ONLY');closed(r)});
+for(const [name,mut] of [
+ ['already serving',x=>x.candidateReadback.trafficPercent=100],
+ ['predecessor reused',x=>x.candidateReadback.versionId=U(1)],
+ ['wrong worker',x=>x.candidateReadback.worker='pino-core-staging'],
+ ['wrong module bytes',x=>x.candidateReadback.modules[0].bytes=Buffer.from('altered')],
+ ['predecessor changed',x=>x.observedPredecessor.versionId=U(10)],
+ ['incomplete readback',x=>x.candidateReadback.complete=false],
+])test('non-serving artifact HOLD: '+name,()=>{const x=nonServing();mut(x);hold(reviewNonServingRuntimeBytes(x))});
+
+import {decodeExactVersionModuleReadback} from './core-cd-v2-artifact.mjs';
+function rawCf(mode='STAGING'){
+ const {manifest}=fixture(),stage=mode==='STAGING';
+ const versionId=stage?manifest.staging.versionId:U(9);
+ const worker=stage?'pino-core-staging':'pino-core';
+ const pin=stage?{versionId:manifest.staging.versionId,deploymentId:manifest.staging.deploymentId}:{versionId:manifest.target.predecessorVersionId,deploymentId:manifest.target.predecessorDeploymentId};
+ const ok=result=>({success:true,errors:[],result});
+ const deploymentsBefore=ok({deployments:[{id:pin.deploymentId,versions:[{version_id:pin.versionId,percentage:100}]}]});
+ const versionResponse=ok({id:versionId,main_module:'index.js',modules:modules().map(m=>({name:m.name,content_type:m.contentType,content_base64:m.bytes.toString('base64')}))});
+ return {manifest,mode,candidateVersionId:stage?null:versionId,request:{method:'GET',path:'/accounts/'+BASELINE.accountId+'/workers/workers/'+worker+'/versions/'+versionId,query:{include:'modules'}},versionResponse,deploymentsBefore,deploymentsAfter:clone(deploymentsBefore)};
+}
+test('exact Cloudflare version response is decoded and bound to both review paths',()=>{
+ const s=decodeExactVersionModuleReadback(rawCf());
+ assert.equal(s.status,'CF_EXACT_VERSION_MODULES_MATCH_REVIEW_ONLY');closed(s);
+ assert.equal(reviewRuntimeArtifact({...fixture(),stagingReadback:s.readback}).status,'RUNTIME_BYTES_MATCH_OFFLINE_ONLY');
+ const n=decodeExactVersionModuleReadback(rawCf('NON_SERVING_PRODUCTION'));
+ assert.equal(n.status,'CF_EXACT_VERSION_MODULES_MATCH_REVIEW_ONLY');closed(n);
+ assert.equal(reviewNonServingRuntimeBytes({...nonServing(),candidateReadback:n.readback,observedPredecessor:n.observedPredecessor}).status,'NON_SERVING_BYTES_MATCH_OFFLINE_ONLY');
+});
+for(const [name,mut] of [
+ ['latest alias',x=>x.request.path=x.request.path.replace(x.manifest.staging.versionId,'latest')],
+ ['UUID prefix',x=>x.request.path=x.request.path.replace(x.manifest.staging.versionId,x.manifest.staging.versionId.slice(0,8))],
+ ['wrong worker endpoint',x=>x.request.path=x.request.path.replace('pino-core-staging','pino-core')],
+ ['source map query',x=>x.request.query.include='modules,sourcemaps'],
+ ['legacy content endpoint',x=>x.request.path='/workers/scripts/pino-core-staging/content/v2'],
+ ['provider failure',x=>x.versionResponse.success=false],
+ ['provider errors',x=>x.versionResponse.errors=[{code:1000}]],
+ ['wrong returned version',x=>x.versionResponse.result.id=U(8)],
+ ['missing module payload',x=>delete x.versionResponse.result.modules],
+ ['asset payload unqualified',x=>x.versionResponse.result.assets={config:{}}],
+ ['noncanonical base64',x=>x.versionResponse.result.modules[0].content_base64+='\n'],
+ ['missing module',x=>x.versionResponse.result.modules.pop()],
+ ['wrong content bytes',x=>x.versionResponse.result.modules[0].content_base64=Buffer.from('changed').toString('base64')],
+ ['late serving drift',x=>x.deploymentsAfter.result.deployments[0].id=U(10)],
+ ['late split traffic',x=>x.deploymentsAfter.result.deployments[0].versions[0].percentage=90],
+ ['empty deployment response',x=>x.deploymentsBefore.result.deployments=[]],
+])test('exact provider content HOLD: '+name,()=>{const x=rawCf();mut(x);hold(decodeExactVersionModuleReadback(x))});
+test('zero-traffic candidate readback rejects already-serving version',()=>{
+ const x=rawCf('NON_SERVING_PRODUCTION');
+ x.candidateVersionId=x.manifest.target.predecessorVersionId;
+ x.request.path=x.request.path.replace(U(9),x.candidateVersionId);
+ x.versionResponse.result.id=x.candidateVersionId;
+ hold(decodeExactVersionModuleReadback(x));
+});

@@ -1,0 +1,49 @@
+name: Core CD V2 M4A protected bootstrap preflight
+run-name: CDV2 M4A preflight ${{ inputs.operation_id }}
+
+# PAP-2702: manual, read-only custody verification. No provider effect.
+on:
+  workflow_dispatch:
+    inputs:
+      operation_id:
+        description: Exact approved M4A preflight operation UUID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: core-cdv2-m4-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  custody-preflight:
+    if: github.repository == 'vmtct/pino-core' && github.ref == 'refs/heads/main' && github.actor == 'vmtct' && github.triggering_actor == 'vmtct' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    environment: core-cdv2-m4-bootstrap
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.19.0'
+      - name: Verify exact native custody and absence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CDV2_M4A_PREFLIGHT_AUTHORITY: ${{ vars.CDV2_M4A_PREFLIGHT_AUTHORITY }}
+          CDV2_M4A_READER_TOKEN: ${{ secrets.CDV2_M4A_READER_TOKEN }}
+          CDV2_M4A_BOOTSTRAP_TOKEN: ${{ secrets.CDV2_M4A_BOOTSTRAP_TOKEN }}
+        run: node scripts/production-authority/core-cd-v2-m4a-native-preflight.mjs
+      - name: Retain sanitized native custody receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cdv2-m4a-preflight-${{ inputs.operation_id }}
+          path: ${{ runner.temp }}/m4a-preflight.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 30
