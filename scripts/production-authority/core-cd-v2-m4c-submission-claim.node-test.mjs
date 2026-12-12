@@ -8,6 +8,7 @@ import { m4BootstrapScope } from './core-cd-v2-m4-bootstrap.mjs';
 import { initializeM4cSubmissionClaims, openM4cSubmissionClaims } from './core-cd-v2-m4c-submission-claim.mjs';
 import { createM4cClaimedOperator } from './core-cd-v2-m4c-claimed-operator.mjs';
 import { createM4cNativeInventoryReader } from './core-cd-v2-m4c-native-inventory.mjs';
+import { createM4cProtectedCloudflareOperator } from './core-cd-v2-m4c-protected-cloudflare.mjs';
 
 const now = '2026-12-12T09:01:00.000Z';
 const phases = ['predecessor', 'distractor', 'candidate'];
@@ -236,7 +237,7 @@ function nativeReader(manifest, overrides = {}) {
     },
     ...overrides,
   });
-  return { readInventory, calls, responses, worker, script, routes, bucket, envelope, page };
+  return { readInventory, calls, responses, worker, script, routes, bucket, envelope, page, create };
 }
 
 test('native inventory brackets the exact disposable perimeter using GET only', async t => {
@@ -252,13 +253,7 @@ test('native inventory brackets the exact disposable perimeter using GET only', 
   assert.equal(calls.length, previous);
 });
 
-test('native inventory hashes exact module bytes and reads the serving predecessor', async t => {
-  const { manifest, open, initial } = fixture(t);
-  const claims = open();
-  const { readInventory, responses, worker, script, envelope, page } = nativeReader(manifest);
-  const claim = claims.claim({ manifest, phase: 'predecessor', observation: initial, now });
-  const deployedId = id(3);
-  const model = observeVersion(claim, initial, deployedId);
+function exposeNativePredecessor({ responses, worker, script, envelope, page }, body, model, deployedId) {
   const row = model.versions[0];
   const previous = responses.get(worker);
   responses.set(worker, envelope({ ...previous.result, deployed_on: now }));
@@ -266,17 +261,104 @@ test('native inventory hashes exact module bytes and reads the serving predecess
   responses.set(worker + '/versions/' + deployedId, envelope({
     id: deployedId, main_module: 'index.js', created_on: now, number: 1, source: 'api', author_id: 'fixture',
     startup_time_ms: 0, urls: [], usage_model: 'standard', compatibility_date: '2026-12-12', compatibility_flags: [],
-    annotations: { 'workers/tag': row.tag }, bindings: row.bindings, modules: claim.body.modules,
+    annotations: { 'workers/tag': row.tag }, bindings: row.bindings, modules: body.modules,
     env: Object.fromEntries(row.bindings.map(({ name, ...binding }) => [name, binding])),
   }));
   responses.set(script + '/deployments', envelope({ deployments: [{
     id: id(8), created_on: now, source: 'api', strategy: 'percentage', annotations: {},
     versions: [{ version_id: deployedId, percentage: 100 }],
   }] }, page([deployedId], 10)));
-  const after = await readInventory(manifest.target);
+}
+
+test('native inventory hashes exact module bytes and reads the serving predecessor', async t => {
+  const { manifest, open, initial } = fixture(t);
+  const claims = open();
+  const native = nativeReader(manifest);
+  const claim = claims.claim({ manifest, phase: 'predecessor', observation: initial, now });
+  const deployedId = id(3);
+  const model = observeVersion(claim, initial, deployedId);
+  exposeNativePredecessor(native, claim.body, model, deployedId);
+  const after = await native.readInventory(manifest.target);
   assert.deepEqual(after.versions, model.versions);
   assert.deepEqual(after.serving, model.serving);
   assert.equal(claims.reconcile({ manifest, phase: 'predecessor', after, now }).versionId, deployedId);
+});
+
+const readerToken = 'fixture-reader-role';
+const writerToken = 'fixture-writer-role';
+const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+
+function protectedTransport(native, onPost) {
+  return (rawUrl, request) => {
+    const url = new URL(rawUrl);
+    assert.equal(url.origin, 'https://api.cloudflare.com');
+    assert.ok(url.pathname.startsWith('/client/v4/'));
+    assert.equal(request.redirect, 'error');
+    const path = url.pathname.slice('/client/v4'.length);
+    if (request.method === 'POST') {
+      assert.equal(path, native.worker + '/versions');
+      assert.equal(url.search, '?deploy=true');
+      assert.equal(request.headers.Authorization, 'Bearer ' + writerToken);
+      return onPost(JSON.parse(request.body));
+    }
+    assert.equal(request.method, 'GET');
+    assert.equal(request.headers.Authorization, 'Bearer ' + readerToken);
+    assert.equal(request.body, undefined);
+    const response = native.responses.get(path);
+    assert.ok(response, path);
+    return jsonResponse(typeof response === 'function' ? response() : response);
+  };
+}
+
+test('protected transport uses the reader for inventory and loads the writer only after the durable claim', async t => {
+  const { database, open, manifest, initial } = fixture(t);
+  const native = nativeReader(manifest);
+  let admitted = false;
+  let gets = 0, posts = 0;
+  const connection = open();
+  const operator = createM4cProtectedCloudflareOperator({
+    target: manifest.target, readerToken, claimDatabase: database, r2CreatedAt: native.create, clock: () => now,
+    verifyNativeAdmission: ({ intentSha256, claimStore }) => {
+      assert.match(claimStore, /claims\.sqlite$/);
+      return { intentSha256: admitted ? intentSha256 : '0'.repeat(64), evidenceSha256: 'f'.repeat(64) };
+    },
+    getWriterToken: () => {
+      gets++;
+      assert.throws(() => connection.claim({ manifest, phase: 'predecessor', observation: initial, now }), /M4C_CLAIM_EXISTS/);
+      return writerToken;
+    },
+    fetchImpl: protectedTransport(native, body => {
+      posts++;
+      const model = observeVersion({ body, intent: { request: { query: { deploy: true } } } }, initial, id(3));
+      exposeNativePredecessor(native, body, model, id(3));
+      return jsonResponse(native.envelope({ id: id(3) }), 201);
+    }),
+  });
+  t.after(() => operator.close());
+  await assert.rejects(operator.submit({ manifest, phase: 'predecessor' }), /NATIVE_ADMISSION_REQUIRED/);
+  assert.deepEqual([gets, posts], [0, 0]);
+  admitted = true;
+  assert.equal((await operator.submit({ manifest, phase: 'predecessor' })).versionId, id(3));
+  assert.deepEqual([gets, posts], [1, 1]);
+});
+
+test('a native writer refusal preserves the claim and stops a repeat submission', async t => {
+  const { database, manifest } = fixture(t);
+  const native = nativeReader(manifest);
+  let posts = 0;
+  const operator = createM4cProtectedCloudflareOperator({
+    target: manifest.target, readerToken, claimDatabase: database, r2CreatedAt: native.create, clock: () => now,
+    verifyNativeAdmission: ({ intentSha256 }) => ({ intentSha256, evidenceSha256: 'f'.repeat(64) }),
+    getWriterToken: () => writerToken,
+    fetchImpl: protectedTransport(native, () => { posts++; return jsonResponse({ success: false }, 403); }),
+  });
+  t.after(() => operator.close());
+  const input = { manifest, phase: 'predecessor' };
+  await assert.rejects(operator.submit(input), /SUBMISSION_PROVIDER_STOP_RECONCILE_ONLY/);
+  await assert.rejects(operator.submit(input), /M4C_CLAIM_EXISTS/);
+  assert.equal(posts, 1);
 });
 
 test('native inventory stops on incomplete, public or changed provider evidence', async t => {

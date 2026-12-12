@@ -41,7 +41,8 @@ export function createM4cClaimedOperator({ claims, readInventory, verifyNativeAd
         intentSha256: claimed.intentSha256, admissionSha256: claimed.admissionSha256,
       });
       check(uuid(response?.versionId), 'M4C_SENDER_RESPONSE_INVALID');
-    } catch {
+    } catch (error) {
+      if (error?.message === 'M4C_PROVIDER_STOP') throw Error('M4C_SUBMISSION_PROVIDER_STOP_RECONCILE_ONLY');
       throw Error('M4C_SUBMISSION_UNCONFIRMED_RECONCILE_ONLY');
     }
     return readback(scope, phase, response.versionId);
