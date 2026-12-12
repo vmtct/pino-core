@@ -7,6 +7,7 @@ import { hashBytes, hashCanonical } from './core-cd-v2-canonical.mjs';
 import { m4BootstrapScope } from './core-cd-v2-m4-bootstrap.mjs';
 import { initializeM4cSubmissionClaims, openM4cSubmissionClaims } from './core-cd-v2-m4c-submission-claim.mjs';
 import { createM4cClaimedOperator } from './core-cd-v2-m4c-claimed-operator.mjs';
+import { createM4cNativeInventoryReader } from './core-cd-v2-m4c-native-inventory.mjs';
 
 const now = '2026-12-12T09:01:00.000Z';
 const phases = ['predecessor', 'distractor', 'candidate'];
@@ -197,4 +198,98 @@ test('a response UUID mismatch leaves the phase blocked until independent reconc
   await assert.rejects(operator.submit({ manifest, phase: 'predecessor' }), /RESPONSE_READBACK_MISMATCH/);
   await assert.rejects(operator.submit({ manifest, phase: 'distractor' }), /PRIOR_READBACK_MISSING/);
   assert.equal((await operator.reconcile({ manifest, phase: 'predecessor' })).versionId, id(3));
+});
+
+function nativeReader(manifest, overrides = {}) {
+  const { target } = manifest;
+  const account = '/accounts/' + target.accountId;
+  const worker = account + '/workers/workers/' + target.workerId;
+  const script = account + '/workers/scripts/' + target.workerName;
+  const bucket = account + '/r2/buckets/' + target.r2Name;
+  const zone = 'a'.repeat(32);
+  const routes = '/zones/' + zone + '/workers/routes';
+  const create = '2026-12-12T08:50:00.000Z';
+  const calls = [];
+  const envelope = (result, result_info) => ({ success: true, errors: [], result, ...(result_info && { result_info }) });
+  const page = (rows, per_page) => ({ page: 1, per_page, count: rows.length, total_count: rows.length });
+  const responses = new Map([
+    [worker, envelope({ id: target.workerId, name: target.workerName, deployed_on: null, subdomain: { enabled: false, previews_enabled: false } })],
+    [account + '/d1/database/' + target.d1Id, envelope({ uuid: target.d1Id, name: target.d1Name })],
+    [bucket, envelope({ name: target.r2Name, jurisdiction: 'default', creation_date: create })],
+    [bucket + '/domains/managed', envelope({ enabled: false })],
+    [bucket + '/domains/custom', envelope({ domains: [] })],
+    [worker + '/versions', envelope([], page([], 10))],
+    [script + '/deployments', envelope({ deployments: [] }, page([], 10))],
+    [script + '/schedules', envelope({ schedules: [] })],
+    [account + '/workers/domains', envelope([], page([], 0))],
+    ['/zones', envelope([{ id: zone, account: { id: target.accountId } }], page([zone], 50))],
+    [routes, envelope([{ script: 'other-worker' }])],
+  ]);
+  const readInventory = createM4cNativeInventoryReader({
+    target, r2CreatedAt: create, clock: () => now,
+    read: request => {
+      assert.equal(request.method, 'GET');
+      calls.push(request);
+      const value = responses.get(request.path);
+      assert.ok(value, request.path);
+      return Buffer.from(JSON.stringify(typeof value === 'function' ? value() : value));
+    },
+    ...overrides,
+  });
+  return { readInventory, calls, responses, worker, script, routes, bucket, envelope, page };
+}
+
+test('native inventory brackets the exact disposable perimeter using GET only', async t => {
+  const { manifest, open } = fixture(t);
+  const { readInventory, calls } = nativeReader(manifest);
+  const before = await readInventory(manifest.target);
+  assert.equal(before.complete, true);
+  assert.equal(before.serving, null);
+  assert.equal(calls.length, 22);
+  assert.equal(open().claim({ manifest, phase: 'predecessor', observation: before, now }).intent.attemptBudget, 1);
+  const previous = calls.length;
+  await assert.rejects(readInventory({ ...manifest.target, workerName: 'pino-core' }), /TARGET_DRIFT/);
+  assert.equal(calls.length, previous);
+});
+
+test('native inventory hashes exact module bytes and reads the serving predecessor', async t => {
+  const { manifest, open, initial } = fixture(t);
+  const claims = open();
+  const { readInventory, responses, worker, script, envelope, page } = nativeReader(manifest);
+  const claim = claims.claim({ manifest, phase: 'predecessor', observation: initial, now });
+  const deployedId = id(3);
+  const model = observeVersion(claim, initial, deployedId);
+  const row = model.versions[0];
+  const previous = responses.get(worker);
+  responses.set(worker, envelope({ ...previous.result, deployed_on: now }));
+  responses.set(worker + '/versions', envelope([{ id: deployedId }], page([deployedId], 10)));
+  responses.set(worker + '/versions/' + deployedId, envelope({
+    id: deployedId, main_module: 'index.js', created_on: now, number: 1, source: 'api', author_id: 'fixture',
+    startup_time_ms: 0, urls: [], usage_model: 'standard', compatibility_date: '2026-12-12', compatibility_flags: [],
+    annotations: { 'workers/tag': row.tag }, bindings: row.bindings, modules: claim.body.modules,
+    env: Object.fromEntries(row.bindings.map(({ name, ...binding }) => [name, binding])),
+  }));
+  responses.set(script + '/deployments', envelope({ deployments: [{
+    id: id(8), created_on: now, source: 'api', strategy: 'percentage', annotations: {},
+    versions: [{ version_id: deployedId, percentage: 100 }],
+  }] }, page([deployedId], 10)));
+  const after = await readInventory(manifest.target);
+  assert.deepEqual(after.versions, model.versions);
+  assert.deepEqual(after.serving, model.serving);
+  assert.equal(claims.reconcile({ manifest, phase: 'predecessor', after, now }).versionId, deployedId);
+});
+
+test('native inventory stops on incomplete, public or changed provider evidence', async t => {
+  const { manifest } = fixture(t);
+  const partial = nativeReader(manifest);
+  partial.responses.set(partial.worker + '/versions', partial.envelope([], { ...partial.page([], 10), total_count: 1 }));
+  await assert.rejects(partial.readInventory(manifest.target), /INCOMPLETE_PAGE/);
+  assert.equal(partial.calls.at(-1).path, partial.worker + '/versions');
+  const exposed = nativeReader(manifest);
+  exposed.responses.set(exposed.bucket + '/domains/managed', exposed.envelope({ enabled: true }));
+  await assert.rejects(exposed.readInventory(manifest.target), /R2_PERIMETER/);
+  const changed = nativeReader(manifest);
+  let reads = 0;
+  changed.responses.set(changed.routes, () => changed.envelope([{ script: ++reads === 1 ? 'other-worker' : manifest.target.workerName }]));
+  await assert.rejects(changed.readInventory(manifest.target), /ROUTE_PERIMETER/);
 });
