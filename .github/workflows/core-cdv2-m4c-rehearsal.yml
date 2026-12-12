@@ -1,0 +1,42 @@
+name: Core CD V2 M4C setup check
+run-name: CDV2 M4C setup check ${{ inputs.operation_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation_id:
+        description: UUID of the proposed M4C operation
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify-credential-bindings:
+    if: >-
+      github.repository == 'vmtct/pino-core' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'vmtct' &&
+      github.triggering_actor == 'vmtct' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: core-cdv2-m4c-rehearsal
+    steps:
+      - name: Verify environment secret names are bound
+        shell: bash
+        env:
+          OPERATION_ID: ${{ inputs.operation_id }}
+          READER_BOUND: ${{ secrets.CDV2_M4C_READER_TOKEN != '' }}
+          WRITER_BOUND: ${{ secrets.CDV2_M4C_WRITER_TOKEN != '' }}
+        run: |
+          if [[ ! "$OPERATION_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+            echo 'A lowercase operation UUID is required.'
+            exit 1
+          fi
+          if [[ "$READER_BOUND" != true || "$WRITER_BOUND" != true ]]; then
+            echo 'Both M4C environment credential bindings are required.'
+            exit 1
+          fi
+          echo 'M4C credential binding presence verified.'

@@ -224,3 +224,21 @@ byte-for-byte and reject every unexpected additional workflow or change.
 This is a source delta, not a refreshed provider workflow inventory.
 
 Canonical CI must include all six CD V2 test suites exactly once; the gate test also enumerates the source directory and rejects an unregistered new CD V2 suite. This preserves the mandatory CI validate status and final Vitest sentinel.
+
+### MVP operator-assisted M4B / M4C (source-only)
+
+Use the approved existing Cloudflare account and separately created private
+empty disposable trio. GitHub remains a credential-free build/verification lane;
+no account-scoped bootstrap writer in public CI or Train policy changes.
+Manual bootstrap does not pass automated bootstrap, native protected preflight,
+independent cleanup, external CAS/STOP or unattended writer qualification.
+The inert ABI plan requires exact disposable identity, source and bounded
+admission, fresh complete private inventory and single-attempt steps: one
+private 404-only predecessor, one non-serving distractor, one non-serving
+candidate with explicit predecessor UUID inheritance of a non-secret marker.
+Only the synthetic D1/R2 bindings are used. Verify native module bytes,
+bindings, serving and perimeter independently after each effect. No sender,
+credential, cleanup or Production authority is provided by this module.
+Actual secret inheritance, independent cleanup, external recovery, build-once
+Staging artifact and M5 authority remain separate gates. Do not retry an
+ambiguous effect; retain custody pending native reconciliation.

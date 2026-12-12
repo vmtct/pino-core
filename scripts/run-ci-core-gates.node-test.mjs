@@ -43,6 +43,8 @@ test("PAP-2697: canonical CI includes every CD V2 suite exactly once", () => {
     "scripts/production-authority/core-cd-v2-execution.node-test.mjs",
     "scripts/production-authority/core-cd-v2-bootstrap-adapter.node-test.mjs",
     "scripts/production-authority/core-cd-v2-m4a-native-preflight.node-test.mjs",
+    "scripts/production-authority/core-cd-v2-m4b-operator-abi.node-test.mjs",
+    "scripts/production-authority/core-cd-v2-m4c-submission-claim.node-test.mjs",
   ];
   // Require every CD V2 suite in the source directory, not just a fixed list
   // that can silently become stale when a new protected control is added.
