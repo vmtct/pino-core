@@ -10,8 +10,8 @@ import {initialWriterState,reviewWriterStateTransition} from './core-cd-v2-write
 const MAX_EVENTS=8192,MAX_DETAIL_BYTES=1024*1024;
 const flags={...noAuthority,globalLockAcquired:false,effectAuthorized:false,hostedPersistence:false};
 const RESTART_KIND='PINO_SYNTHETIC_RESTART_CUSTODY_V1',MAX_RAW=96*1024*1024,MAX_SNAPSHOTS=128;
-const CREATION_KIND='PINO_SYNTHETIC_CREATION_CUSTODY_V2';
-const roles=['before','predecessor','candidate','modules','settings','subdomain','schedules','inventory','after'];
+const CREATION_KIND='PINO_SYNTHETIC_CREATION_CUSTODY_V2',AUDIT_KIND='PINO_SYNTHETIC_AUDIT_CUSTODY_V3';
+const roles=['before','predecessor','candidate','modules','settings','subdomain','schedules','inventory','after','audit','responseReceipt'];
 const mac=(key,value)=>createHmac('sha256',key).update(canonicalJson(value),'utf8').digest('hex');
 const secureEqual=(a,b)=>digest(a)&&digest(b)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'));
 function ownedFixtureDirectory(dir){
@@ -20,14 +20,16 @@ function ownedFixtureDirectory(dir){
  check(root===dir&&st.isDirectory()&&!st.isSymbolicLink()&&dirname(root)===realpathSync(tmpdir())&&/^pino-cd-v2-restart-[a-zA-Z0-9]{6}$/.test(basename(root)),'SYNTHETIC_RESTART_DIRECTORY');
  return root;
 }
-function rawRows(records){
- check(plain(records)&&Object.keys(records).length>=6&&Object.keys(records).length<=9,'SYNTHETIC_RAW_RECORD_SET');
+function rawRows(records,audit=false){
+ check(plain(records),'SYNTHETIC_RAW_RECORD_SET');
+ const names=Object.keys(records),receipt=names.length===1&&names[0]==='responseReceipt';
+ check(receipt?audit:(names.length>=6&&names.length<=(audit?10:9)&&!names.includes('responseReceipt')&&(!names.includes('audit')||audit)),'SYNTHETIC_RAW_RECORD_SET');
  let size=0;
  const rows=Object.keys(records).sort().map(role=>{
   const r=records[role];check(roles.includes(role),'SYNTHETIC_RAW_ROLE');
   exactKeys(r,['request','bytes','observedAt'],'SYNTHETIC_RAW_RECORD');
   exactKeys(r.request,['method','path','query'],'SYNTHETIC_RAW_REQUEST');
-  check(r.request.method==='GET'&&typeof r.request.path==='string'&&r.request.path.length<=1024&&plain(r.request.query)&&typeof r.observedAt==='string'&&r.observedAt.length<=64,'SYNTHETIC_RAW_PROVENANCE');
+  check(r.request.method===(receipt?'POST':'GET')&&typeof r.request.path==='string'&&r.request.path.length<=1024&&plain(r.request.query)&&typeof r.observedAt==='string'&&r.observedAt.length<=64,'SYNTHETIC_RAW_PROVENANCE');
   check(Buffer.isBuffer(r.bytes)&&r.bytes.length>0&&r.bytes.length<=(role==='modules'?64*1024*1024:2*1024*1024),'SYNTHETIC_RAW_SIZE');
   size+=r.bytes.length;check(size<=MAX_RAW,'SYNTHETIC_RAW_LIMIT');
   return {role,request:r.request,observedAt:r.observedAt,base64:r.bytes.toString('base64')};
@@ -40,25 +42,25 @@ export function createDisposableWriterJournal({verifyEventEvidence=null}={}){
 // Explicitly synthetic local fixture only. The caller supplies the same
 // synthetic key and immutable artifact pins on restart; no credential lookup,
 // live data, hosted storage or general-purpose arbitrary-path opening.
-export function createSyntheticRestartableWriterJournal({verifyEventEvidence=null,fixtureKey,descriptor=null,packSha256,configSha256,profile='metadata'}={}){
- check(Buffer.isBuffer(fixtureKey)&&fixtureKey.length===32&&digest(packSha256)&&digest(configSha256)&&['metadata','creation'].includes(profile),'SYNTHETIC_RESTART_INPUT');
- return writerJournal({verifyEventEvidence,restart:{fixtureKey,descriptor,packSha256,configSha256,kind:profile==='creation'?CREATION_KIND:RESTART_KIND}});
+export function createSyntheticRestartableWriterJournal({verifyEventEvidence=null,fixtureKey,descriptor=null,packSha256,configSha256,profile='metadata',brokerSha256=null,checkpointId=null}={}){
+ check(Buffer.isBuffer(fixtureKey)&&fixtureKey.length===32&&digest(packSha256)&&digest(configSha256)&&['metadata','creation','audit'].includes(profile)&&(profile==='audit'?digest(brokerSha256)&&uuid(checkpointId):brokerSha256===null&&checkpointId===null),'SYNTHETIC_RESTART_INPUT');
+ return writerJournal({verifyEventEvidence,restart:{fixtureKey,descriptor,packSha256,configSha256,kind:profile==='audit'?AUDIT_KIND:profile==='creation'?CREATION_KIND:RESTART_KIND,brokerSha256,checkpointId}});
 }
 function writerJournal({verifyEventEvidence,restart=null}){
  check(verifyEventEvidence===null||typeof verifyEventEvidence==='function','JOURNAL_EVIDENCE_VERIFIER');
- const persistent=restart!==null,creating=!persistent||restart.descriptor===null;
+ const persistent=restart!==null,creating=!persistent||restart.descriptor===null,audit=restart?.kind===AUDIT_KIND;
  let descriptor=null,context=null,chainKey=null,rawKey=null,dir;
  if(persistent){
   if(creating){
    dir=realpathSync(mkdtempSync(join(realpathSync(tmpdir()),'pino-cd-v2-restart-')));
-   descriptor={kind:restart.kind,directory:dir,fixtureId:randomUUID(),packSha256:restart.packSha256,configSha256:restart.configSha256};
+   descriptor={kind:restart.kind,directory:dir,fixtureId:randomUUID(),packSha256:restart.packSha256,configSha256:restart.configSha256,...(audit?{brokerSha256:restart.brokerSha256,checkpointId:restart.checkpointId}:{})};
   }else{
-   const d=restart.descriptor;exactKeys(d,['kind','directory','fixtureId','packSha256','configSha256'],'SYNTHETIC_RESTART_DESCRIPTOR');
-   check(d.kind===restart.kind&&uuid(d.fixtureId)&&d.packSha256===restart.packSha256&&d.configSha256===restart.configSha256,'SYNTHETIC_RESTART_ARTIFACT_DRIFT');
+   const d=restart.descriptor;exactKeys(d,['kind','directory','fixtureId','packSha256','configSha256',...(audit?['brokerSha256','checkpointId']:[])],'SYNTHETIC_RESTART_DESCRIPTOR');
+   check(d.kind===restart.kind&&uuid(d.fixtureId)&&d.packSha256===restart.packSha256&&d.configSha256===restart.configSha256&&(!audit||d.brokerSha256===restart.brokerSha256&&d.checkpointId===restart.checkpointId),'SYNTHETIC_RESTART_ARTIFACT_DRIFT');
    dir=ownedFixtureDirectory(d.directory);descriptor={...d};
   }
   ownedFixtureDirectory(dir);
-  context={kind:descriptor.kind,fixtureId:descriptor.fixtureId,packSha256:descriptor.packSha256,configSha256:descriptor.configSha256};
+  context={kind:descriptor.kind,fixtureId:descriptor.fixtureId,packSha256:descriptor.packSha256,configSha256:descriptor.configSha256,...(audit?{brokerSha256:descriptor.brokerSha256,checkpointId:descriptor.checkpointId}:{})};
   chainKey=Buffer.from(mac(restart.fixtureKey,{context,purpose:'journal-chain'}),'hex');
   rawKey=Buffer.from(mac(restart.fixtureKey,{context,purpose:'raw-evidence'}),'hex');
  }else dir=mkdtempSync(join(tmpdir(),'pino-cd-v2-synthetic-'));
@@ -178,7 +180,7 @@ function writerJournal({verifyEventEvidence,restart=null}){
     const raw=Buffer.from(r.base64,'base64');check(raw.toString('base64')===r.base64,'SYNTHETIC_RAW_BASE64');
     records[r.role]={request:r.request,observedAt:r.observedAt,bytes:raw};
    }
-   const checked=rawRows(records);
+   const checked=rawRows(records,audit);
    check(checked.size===row.raw_size&&same(checked.rows,rows),'SYNTHETIC_RAW_PAYLOAD_DRIFT');
    return records;
   }finally{bytes.fill(0);}
@@ -192,7 +194,7 @@ function writerJournal({verifyEventEvidence,restart=null}){
  }
  function captureRaw(records){
   check(persistent&&!closed,'SYNTHETIC_RAW_CAPTURE_ADMISSION');existingJournal();
-  const {rows,size}=rawRows(records),id=randomUUID(),nonce=randomBytes(12);
+  const {rows,size}=rawRows(records,audit),id=randomUUID(),nonce=randomBytes(12);
   const payload=Buffer.from(canonicalJson(rows),'utf8');
   check(payload.length<=Math.ceil(MAX_RAW/3)*4+65536,'SYNTHETIC_RAW_ENVELOPE_LIMIT');
   const c=createCipheriv('aes-256-gcm',rawKey,nonce);c.setAAD(aad(id,size));
@@ -205,13 +207,13 @@ function writerJournal({verifyEventEvidence,restart=null}){
    check(totals.n<MAX_SNAPSHOTS&&totals.bytes+size<=MAX_RAW,'SYNTHETIC_RAW_VAULT_LIMIT');
    db.prepare('INSERT INTO raw_evidence VALUES (?,?,?,?,?)').run(id,nonce,tag,ciphertext,size);
    const observed=decodeRaw(db.prepare('SELECT nonce,tag,ciphertext,raw_size FROM raw_evidence WHERE id=?').get(id),id);
-   check(same(rawRows(observed).rows,rows),'SYNTHETIC_RAW_WRITE_READBACK');
+   check(same(rawRows(observed,audit).rows,rows),'SYNTHETIC_RAW_WRITE_READBACK');
    db.exec('COMMIT');tx=false;
   }catch(e){if(tx)try{db.exec('ROLLBACK');}catch{}throw e;}
   finally{db.close();}
   // A committed orphan snapshot is safe if the later journal CAS loses;
   // never erase or reuse its identity to make a failed event look committed.
-  check(same(rawRows(readRaw(id)).rows,rows),'SYNTHETIC_RAW_COMMIT_READBACK');
+  check(same(rawRows(readRaw(id),audit).rows,rows),'SYNTHETIC_RAW_COMMIT_READBACK');
   return id;
  }
  function detach(){
@@ -224,4 +226,90 @@ function writerJournal({verifyEventEvidence,restart=null}){
   if(!removed){if(persistent)ownedFixtureDirectory(dir);detach();rmSync(dir,{recursive:true,force:false});removed=true;}
  }
  return Object.freeze(persistent?{open,cleanup,detach,descriptor:Object.freeze({...descriptor}),captureRaw,readRaw}:{open,cleanup});
+}
+
+
+// Separate synthetic control store. Never initialize a checkpoint from a
+// reattached journal, never accept a backward revision, never clear STOP.
+// The local fixture is not an independently protected hosted authority.
+const CHECKPOINT_KIND='PINO_SYNTHETIC_MONOTONIC_CHECKPOINT_V1';
+export function createSyntheticMonotonicCheckpoint({fixtureKey,descriptor=null}={}){
+ check(Buffer.isBuffer(fixtureKey)&&fixtureKey.length===32,'SYNTHETIC_CHECKPOINT_KEY');
+ const creating=descriptor===null;
+ let d;
+ if(creating)d={kind:CHECKPOINT_KIND,directory:realpathSync(mkdtempSync(join(realpathSync(tmpdir()),'pino-cd-v2-restart-'))),anchorId:randomUUID()};
+ else{
+  exactKeys(descriptor,['kind','directory','anchorId'],'SYNTHETIC_CHECKPOINT_DESCRIPTOR');
+  check(descriptor.kind===CHECKPOINT_KIND&&uuid(descriptor.anchorId),'SYNTHETIC_CHECKPOINT_ID');
+  d={...descriptor};ownedFixtureDirectory(d.directory);
+ }
+ const context={kind:d.kind,anchorId:d.anchorId},key=Buffer.from(mac(fixtureKey,{context,purpose:'monotonic-checkpoint'}),'hex'),path=join(d.directory,'checkpoint.sqlite');
+ const sign=body=>mac(key,{context,body}),identity=canonicalJson(context);
+ let closed=false;
+ function verifyIdentity(db){
+  const x=db.prepare('SELECT body,mac FROM identity WHERE slot=1').get();
+  check(x&&x.body===identity&&secureEqual(x.mac,sign(context)),'SYNTHETIC_CHECKPOINT_IDENTITY');
+ }
+ function validateHead(h){
+  exactKeys(h,['journalIdentitySha256','revision','stateSha256','chainSha256'],'SYNTHETIC_CHECKPOINT_HEAD');
+  check([h.journalIdentitySha256,h.stateSha256,h.chainSha256].every(digest)&&Number.isSafeInteger(h.revision)&&h.revision>=0,'SYNTHETIC_CHECKPOINT_HEAD_VALUE');
+ }
+ function existing(){
+  check(!closed,'SYNTHETIC_CHECKPOINT_CLOSED');ownedFixtureDirectory(d.directory);
+  check(existsSync(path)&&lstatSync(path).isFile()&&!lstatSync(path).isSymbolicLink(),'SYNTHETIC_CHECKPOINT_MISSING');
+ }
+ if(creating){
+  check(!existsSync(path),'SYNTHETIC_CHECKPOINT_CREATE_ONLY');
+  const db=new DatabaseSync(path);
+  try{
+   db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE identity(slot INTEGER PRIMARY KEY CHECK(slot=1),body TEXT NOT NULL,mac TEXT NOT NULL); CREATE TABLE checkpoint(slot INTEGER PRIMARY KEY CHECK(slot=1),body TEXT NOT NULL,mac TEXT NOT NULL);');
+   db.prepare('INSERT INTO identity VALUES(1,?,?)').run(identity,sign(context));
+  }finally{db.close();}
+ }else{
+  existing();const db=new DatabaseSync(path,{readOnly:true});try{verifyIdentity(db);}finally{db.close();}
+ }
+ function current(db){
+  const x=db.prepare('SELECT body,mac FROM checkpoint WHERE slot=1').get();
+  if(!x)return null;
+  const body=JSON.parse(x.body);exactKeys(body,['head','providerStop'],'SYNTHETIC_CHECKPOINT_BODY');validateHead(body.head);
+  check(typeof body.providerStop==='boolean'&&canonicalJson(body)===x.body&&secureEqual(x.mac,sign(body)),'SYNTHETIC_CHECKPOINT_MAC');
+  return body;
+ }
+ const result=body=>({status:'SYNTHETIC_CHECKPOINT_VERIFIED',...body,...flags,externalCheckpointVerified:false});
+ function read(){
+  try{existing();const db=new DatabaseSync(path,{readOnly:true});
+   try{verifyIdentity(db);const body=current(db);check(body,'SYNTHETIC_CHECKPOINT_UNINITIALIZED');return result(body);}finally{db.close();}
+  }catch(e){return {status:'HOLD',reason:e.message,...flags,externalCheckpointVerified:false};}
+ }
+ function change(kind,input){
+  let db,tx=false;
+  try{
+   existing();db=new DatabaseSync(path);db.exec('PRAGMA synchronous=FULL; PRAGMA busy_timeout=1000; BEGIN IMMEDIATE');tx=true;verifyIdentity(db);
+   const before=current(db);let next;
+   if(kind==='initialize'){
+    validateHead(input);check(creating&&before===null&&input.revision===0,'SYNTHETIC_CHECKPOINT_INITIALIZATION');
+    next={head:input,providerStop:false};db.prepare('INSERT INTO checkpoint VALUES(1,?,?)').run(canonicalJson(next),sign(next));
+   }else{
+    check(before,'SYNTHETIC_CHECKPOINT_UNINITIALIZED');
+    if(kind==='advance'){
+     exactKeys(input,['previous','next'],'SYNTHETIC_CHECKPOINT_CAS_SHAPE');
+     validateHead(input.previous);validateHead(input.next);
+     check(same(before.head,input.previous)&&input.next.journalIdentitySha256===before.head.journalIdentitySha256&&input.next.revision===before.head.revision+1&&input.next.stateSha256!==before.head.stateSha256&&input.next.chainSha256!==before.head.chainSha256,'SYNTHETIC_CHECKPOINT_CAS_OR_ROLLBACK');
+     next={head:input.next,providerStop:before.providerStop};
+    }else{
+     exactKeys(input,['journalIdentitySha256'],'SYNTHETIC_CHECKPOINT_STOP_SHAPE');
+     check(input.journalIdentitySha256===before.head.journalIdentitySha256,'SYNTHETIC_CHECKPOINT_STOP_IDENTITY');
+     next={head:before.head,providerStop:true};
+    }
+    const u=db.prepare('UPDATE checkpoint SET body=?,mac=? WHERE slot=1 AND body=? AND mac=?').run(canonicalJson(next),sign(next),canonicalJson(before),sign(before));check(u.changes===1,'SYNTHETIC_CHECKPOINT_CAS_LOST');
+   }
+   check(same(current(db),next),'SYNTHETIC_CHECKPOINT_TRANSACTION_READBACK');db.exec('COMMIT');tx=false;
+   const observed=read();check(observed.status==='SYNTHETIC_CHECKPOINT_VERIFIED'&&same(observed.head,next.head)&&observed.providerStop===next.providerStop,'SYNTHETIC_CHECKPOINT_COMMIT_READBACK');
+   return observed;
+  }catch(e){if(tx)try{db.exec('ROLLBACK');}catch{}return {status:'HOLD',reason:e.message,...flags,externalCheckpointVerified:false};}
+  finally{db?.close();}
+ }
+ function detach(){if(!closed){closed=true;key.fill(0);}}
+ function cleanup(){check(creating,'SYNTHETIC_CHECKPOINT_CLEANUP_NOT_CREATOR');ownedFixtureDirectory(d.directory);detach();rmSync(d.directory,{recursive:true,force:false});}
+ return Object.freeze({descriptor:Object.freeze({...d}),read,initialize:h=>change('initialize',h),advance:i=>change('advance',i),latchStop:i=>change('stop',i),detach,cleanup});
 }

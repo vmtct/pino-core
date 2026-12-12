@@ -373,6 +373,21 @@ export function reviewNativeUploadCreationAttribution({manifest,state,packBytes,
 const hex32=v=>typeof v==='string'&&/^[a-f0-9]{32}$/.test(v);
 const ray=v=>typeof v==='string'&&/^[a-f0-9]{16}$/.test(v);
 const auditFlags={...flags,providerAuditVerified:false,exclusiveWriterVerified:false,creationAttributionVerified:false,sendReceiptAuthenticated:false};
+// Independently rederive a response receipt before effect/audit collection.
+export function reviewSyntheticUploadResponseReceipt({manifest,state,packBytes,configBytes,claimRecords,syntheticReceipt:r,now}={}){
+ try{
+  const v=validateCandidate(manifest),target=manifest.target,owner=state?.owner,arm=state?.armed,claim=arm?.claim;
+  check(['ARMED','RECONCILING'].includes(state?.phase)&&owner?.candidateSha256===v.candidateSha256&&arm?.action==='UPLOAD_NON_SERVING'&&uuid(owner.operationId)&&digest(owner.authoritySha256)&&uuid(claim?.claimId)&&iso(claim.claimedAt)&&iso(owner.expiresAt)&&iso(now),'NATIVE_RECEIPT_EXACT_CLAIM');
+  keys(r,'kind operationId claimId authoritySha256 candidateSha256 nativeRequestSha256 bodySha256 sentAt receivedAt cfRayId responseVersionId statusCode','NATIVE_AUDIT_RECEIPT_SHAPE');
+  const md=reviewNativeUploadMetadata({environment:'production',target,configBytes,records:claimRecords,now:claim.claimedAt});
+  check(md.status==='NATIVE_METADATA_SHAPE_REVIEW_ONLY','NATIVE_AUDIT_CLAIM_METADATA');
+  const u=prepareExactVersionUpload({environment:'production',manifest,packBytes,configBytes,observation:md.observation,now:claim.claimedAt,attribution:{operationId:owner.operationId,authoritySha256:owner.authoritySha256}});
+  check(u.status==='EXACT_VERSION_UPLOAD_REVIEW_ONLY'&&r.kind==='PINO_SYNTHETIC_UPLOAD_RESPONSE_RECEIPT_V1'&&r.operationId===owner.operationId&&r.claimId===claim.claimId&&r.authoritySha256===owner.authoritySha256&&r.candidateSha256===owner.candidateSha256&&r.nativeRequestSha256===arm.nativeRequestSha256&&r.nativeRequestSha256===u.requestSha256&&r.bodySha256===u.request.bodySha256&&u.effectiveBindingSha256===arm.effectiveBindingSha256&&u.scriptSettingsSha256===arm.scriptSettingsSha256&&uuid(r.responseVersionId)&&r.responseVersionId!==target.predecessorVersionId&&r.statusCode===200&&ray(r.cfRayId),'NATIVE_AUDIT_RECEIPT_IDENTITY');
+  check(iso(r.sentAt)&&iso(r.receivedAt)&&Date.parse(r.sentAt)>Date.parse(claim.claimedAt)&&Date.parse(r.sentAt)<Date.parse(owner.expiresAt)&&Date.parse(r.receivedAt)>=Date.parse(r.sentAt)&&Date.parse(r.receivedAt)<=Date.parse(now),'NATIVE_AUDIT_RECEIPT_CLOCK');
+  const auditRequest=nativeUploadAuditRequest({claimedAt:claim.claimedAt,receivedAt:r.receivedAt});
+  return {status:'SYNTHETIC_UPLOAD_RESPONSE_SHAPE_ONLY',evidenceSha256:hashCanonical(r),request:{method:u.request.method,path:u.request.path,query:u.request.query},auditRequest,candidateVersionId:r.responseVersionId,...auditFlags};
+ }catch(e){return {status:'HOLD',reason:e instanceof Error&&/^[A-Z0-9_:-]+$/.test(e.message)?e.message:'NATIVE_RECEIPT_INVALID',...auditFlags};}
+}
 export function reviewNativeUploadAuditAttribution({creationInput,syntheticReceipt,syntheticBroker,auditRecord}={}){
  try{
   const c=reviewNativeUploadCreationAttribution(creationInput);
@@ -381,11 +396,8 @@ export function reviewNativeUploadAuditAttribution({creationInput,syntheticRecei
   const target=manifest.target,owner=state.owner,claim=state.armed.claim,r=syntheticReceipt,b=syntheticBroker;
   keys(b,'kind actorId tokenId','NATIVE_AUDIT_SYNTHETIC_BROKER_SHAPE');
   check(b.kind==='PINO_SYNTHETIC_BROKER_IDENTITY_V1'&&hex32(b.actorId)&&hex32(b.tokenId),'NATIVE_AUDIT_BROKER_IDENTITY');
-  keys(r,'kind operationId claimId authoritySha256 candidateSha256 nativeRequestSha256 bodySha256 sentAt receivedAt cfRayId responseVersionId statusCode','NATIVE_AUDIT_RECEIPT_SHAPE');
-  const md=reviewNativeUploadMetadata({environment:'production',target,configBytes,records:claimRecords,now:claim.claimedAt});
-  check(md.status==='NATIVE_METADATA_SHAPE_REVIEW_ONLY','NATIVE_AUDIT_CLAIM_METADATA');
-  const u=prepareExactVersionUpload({environment:'production',manifest,packBytes,configBytes,observation:md.observation,now:claim.claimedAt,attribution:{operationId:owner.operationId,authoritySha256:owner.authoritySha256}});
-  check(u.status==='EXACT_VERSION_UPLOAD_REVIEW_ONLY'&&r.kind==='PINO_SYNTHETIC_UPLOAD_RESPONSE_RECEIPT_V1'&&r.operationId===owner.operationId&&r.claimId===claim.claimId&&r.authoritySha256===owner.authoritySha256&&r.candidateSha256===owner.candidateSha256&&r.nativeRequestSha256===state.armed.nativeRequestSha256&&r.nativeRequestSha256===u.requestSha256&&r.bodySha256===u.request.bodySha256&&r.responseVersionId===candidateVersionId&&r.statusCode===200&&ray(r.cfRayId),'NATIVE_AUDIT_RECEIPT_IDENTITY');
+  const u=reviewSyntheticUploadResponseReceipt({manifest,state,packBytes,configBytes,claimRecords,syntheticReceipt:r,now});
+  check(u.status==='SYNTHETIC_UPLOAD_RESPONSE_SHAPE_ONLY'&&u.candidateVersionId===candidateVersionId,'NATIVE_AUDIT_RECEIPT_REDERIVATION');
   const candidate=parse(effectRecords.candidate.bytes).result;
   const start=Date.parse(r.sentAt),finish=Date.parse(r.receivedAt),created=Date.parse(candidate.created_on),claimed=Date.parse(claim.claimedAt);
   check(iso(r.sentAt)&&iso(r.receivedAt)&&start>claimed&&start<Date.parse(owner.expiresAt)&&created>=start&&created<=finish&&finish>=start&&finish<=Date.parse(effectRecords.candidate.observedAt),'NATIVE_AUDIT_RECEIPT_CLOCK');

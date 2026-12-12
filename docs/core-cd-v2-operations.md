@@ -81,3 +81,78 @@ The collected fixture now requires the separate GET-only version-list adapter. A
 Audit Logs V2 was observed read-only on the historic Core version 84 upload. The exact URI-filtered query returned no rows, while a bounded POST-only window returned two rows and one exact response-version match. The native event has account/action/actor/raw/resource sections, actor.token.id (nested), raw.cf_ray_id, relative URI and 200 status; resource.response contains version UUID/number, metadata and resources, but no request body. Audit action time precedes provider version creation; response metadata author_id matches the version (not the account actor ID). No raw email, token ID, IP, binding values or audit payload is emitted.
 
 The source-only V2 audit read transport is separate from the metadata reader, accepts only the exact account audit GET and canonical bounded POST time window (less than 120 seconds, 100 rows, 2 MiB); no arbitrary filter/URL, cursor, redirect, retry, write or credential discovery. The verifier rederives the immutable creation proof and exact claimed request, requires a separately supplied synthetic broker identity pin and synthetic response receipt with operation/claim/authority/candidate/request/body digest, sent/received interval, exact response UUID and Ray ID. It rejects missing receipt, partial/duplicate audit window, ambiguous Core events, wrong actor/token/Ray, legacy URI, wrong query, inconsistent response/creation metadata/runtime or stale time. A path-only native audit URI is explicitly marked query not recorded; the exact request query and body are present only in the synthetic receipt's locally rederived claim. It must not be substituted for authenticated transport evidence. The observed historical endpoint was the legacy scripts route; exact new workers-route audit echo is still unqualified. Actual token custody, receipt persistence/authentication, lost-response recovery, audit completeness/latency and external writer/anti-rollback proof remain separately required. Neither this reviewer nor the historical synthetic APPLIED event authorizes sending or promotion. No real audit credential is provisioned.
+
+
+### Audited receipt custody V3 (synthetic, no sender)
+
+The audited fixture uses a new authenticated journal descriptor kind and broker-identity digest pinned in its key context. A separate, one-use CAS response event follows the exact claim; it references a distinct AES-GCM encrypted response snapshot whose local POST request metadata and body digest are reconstructed from the pinned claim. Receipt values (including Ray ID) are not returned in journal history. Response retrieval is a fixture-only callback bound at construction, not a provider send; failure to find the receipt leaves UNKNOWN. Effect collection is not admitted without the persisted response, exact candidate UUID and matching revision. After the complete metadata/inventory bracket, the bound GET-only audit reader collects the bounded window. APPLIED in V3 requires creation evidence and audit correlation, stored together in encrypted custody. Replay rederives the receipt, the claim/effect/inventory and audit proofs; broker-identity change, missing evidence and descriptor downgrade HOLD. All real authority flags remain false.
+
+Provider denial before ARM now commits STOP_BEFORE_ARM in the audited profile; STOPPED retains the operation owner, disallows ARM/RELEASE and survives reattachment. Audit denial after claim commits UNKNOWN/PROVIDER_STOP. The V3 fixture is also bound to a separate synthetic monotonic checkpoint database and independent key. It verifies the exact head/chain/state digest at admission, advances by one CAS after local event commit, verifies the external readback and refuses any local/anchor mismatch without automatic catch-up. Provider STOP is independently latched before attempting the local STOP event. A valid rollback of the local head with its original HMAC cannot match the newer checkpoint. A lost checkpoint acknowledgement leaves HOLD, not an executable claim. This remains a local synthetic two-store model on one host: simultaneous rollback of both stores, hostile OS/key custody, authenticated external service, real clock and an already in-flight provider request are not solved by this fixture. Prior metadata/creation fixture profiles are historical tests, not hosted send paths. The provider's historical audit did not capture request bytes; receipt authenticity, actual exclusive credential and new-route upload response/audit behavior need independent protected qualification. A lost real transport response without a separately authenticated receipt is not proven APPLIED by this design.
+
+
+## M4 gate plan: isolated native provider ABI and protected control rehearsal
+
+PAP-2697 M4 is a plan/evidence gate, not a deployment. Preserve the production
+train, all currently serving deployments, live ACL, Core OPEN, existing
+credentials and every HOLD. No merge or new workflow activation is inferred.
+
+1. Proposed disposable resource names, observed absent in the read-only
+   account inventory on 12 Dec 2026: Worker, D1 and R2 named
+   `pino-core-cdv2-m4-20261212`. The resource name is not an assigned
+   provider identity; recheck create-only absence immediately before separate
+   bootstrap admission. Create only these resources, then independently bind
+   Worker tag/ID, D1 UUID and R2 name/jurisdiction to a new exact rehearsal
+   manifest. No existing D1/R2 binding, production data, copied secrets,
+   public route, custom domain, workers.dev or preview URL. Bootstrap must
+   prove private perimeter before any executable version. No deletion of a
+   resource that preexisted or whose provenance is uncertain.
+2. Use a separate protected identity for bootstrap/cleanup, a short-lived
+   Writer scoped to the exact assigned disposable Worker only, and a separate
+   read-only audit/metadata identity. Do not infer provider enforcement from
+   a permission-group label. Prove effective token/resource scope and
+   independent cleanup custody; do not disable any existing token or change
+   policy in this admission. Use a distinct protected checkpoint store
+   outside the executor's rollback domain and verify exact create/CAS/
+   readback/STOP behavior. Existing account-level writer inventory means
+   global live Core exclusivity is not yet proved. If any required scope or
+   independent protection cannot be verified, HOLD.
+3. First qualify native ABI with deterministic synthetic modules and bindings:
+   establish a synthetic predecessor serving only in the private disposable
+   Worker, create a non-serving distractor with a distinct synthetic binding
+   value, then one candidate upload to the exact native workers/{worker_id}
+   versions endpoint with deploy=false and explicit predecessor UUID
+   inheritance. Require fresh exact predecessor, complete inventories,
+   request and response digests, receipt/Ray/actor/token, exact candidate
+   module bytes, typed binding parity and unchanged 100-percent predecessor
+   and private perimeter. Verify actual provider audit timing/shape;
+   historical scripts-route audit is not evidence of the new route. Do not
+   assume secret-value equality from redacted metadata; if it cannot be
+   proved by an independently approved private synthetic check, HOLD. The
+   candidate never receives traffic. This narrow ABI qualification does not
+   claim actual production-artifact or Staging acceptance.
+4. Full control rehearsal then requires exact source/CI provenance and a
+   separately qualified build-once Staging artifact. Bind immutable pack,
+   source/lock/toolchain, config and synthetic fixture manifest; no real
+   production config or credentials in the disposable target. Rehearse
+   claim/CAS, checkpoint before effect, receipt lost before/after response,
+   cancellation, provider STOP and independent recovery using only synthetic
+   data. Exercise actual process termination/reattachment by an external
+   orchestrator, not a self-launching repository test. R1 no-migration first;
+   R2 separate disposable D1 transaction/recovery qualification. Independently
+   inspect no-serving candidate and unchanged predecessor; no promotion.
+5. Use an exact bounded attempt budget, no blind retry, no fallback from
+   a refused native effect. Cleanup only exact resources created under this
+   admission with independent cleanup identity and fresh readback, revoke
+   only newly created temporary credentials, retain sanitized native evidence
+   and verify all existing serving pins. Any UNKNOWN retains custody until
+   independently resolved. Prepare exact M4 execution manifest only after
+   assigned resource identities, authenticated actor/credential custody,
+   protected environment, artifact and cleanup prerequisites are proved.
+   Founder verifies source/run, all target UUIDs, no live bindings/ingress,
+   exact effects/budget, custody and cleanup before granting hosted admission.
+   M5 Production authority is a distinct future gate.
+
+Open preconditions: actual native new-route ABI, protected external checkpoint
+and key custody, effective live writer/credential closure, real build-once
+producer integration and protected rehearsal admission. Local synthetic
+qualification is not a substitute for any of these.

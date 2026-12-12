@@ -15,7 +15,7 @@ function validateOwner(o){
 function validateState(s){
  exactKeys(s,['domain','revision','phase','owner','armed','steps','retired'],'WRITER_STATE_SHAPE');
  check(s.domain===WRITER_LOCK_DOMAIN&&Number.isSafeInteger(s.revision)&&s.revision>=0&&s.revision<Number.MAX_SAFE_INTEGER&&Array.isArray(s.steps)&&Array.isArray(s.retired)&&s.retired.length<=1024&&new Set(s.retired).size===s.retired.length&&s.retired.every(uuid),'WRITER_STATE_INVALID');
- check(['IDLE','OWNED','ARMED','RECONCILING'].includes(s.phase),'WRITER_PHASE_INVALID');
+ check(['IDLE','OWNED','ARMED','RECONCILING','STOPPED'].includes(s.phase),'WRITER_PHASE_INVALID');
  if(s.phase==='IDLE')check(s.owner===null&&s.armed===null&&s.steps.length===0,'WRITER_IDLE_DRIFT');
  else{
   validateOwner(s.owner);
@@ -33,7 +33,9 @@ function validateState(s){
    if(exact){
     check(s.armed.action==='UPLOAD_NON_SERVING'&&[s.armed.nativeRequestSha256,s.armed.effectiveBindingSha256,s.armed.scriptSettingsSha256].every(digest),'WRITER_EXACT_ARM_DIGESTS');
     if(s.armed.claim!==null){
-     exactKeys(s.armed.claim,['claimId','claimedAt','authorityReadbackSha256'],'WRITER_CLAIM_SHAPE');
+     const response=Object.hasOwn(s.armed.claim,'responseReceiptSha256');
+     exactKeys(s.armed.claim,['claimId','claimedAt','authorityReadbackSha256',...(response?['responseReceiptSha256']:[])],'WRITER_CLAIM_SHAPE');
+     if(response)check(digest(s.armed.claim.responseReceiptSha256),'WRITER_RESPONSE_RECEIPT_DIGEST');
      check(uuid(s.armed.claim.claimId)&&Number.isFinite(time(s.armed.claim.claimedAt))&&time(s.armed.claim.claimedAt)<time(s.owner.expiresAt)&&digest(s.armed.claim.authorityReadbackSha256),'WRITER_CLAIM_INVALID');
     }
    }
@@ -66,6 +68,15 @@ function transition(s,e){
    check(s.phase==='ARMED'&&s.armed?.action==='UPLOAD_NON_SERVING'&&s.armed.claim===null&&e.requestSha256===s.armed.requestSha256&&e.nativeRequestSha256===s.armed.nativeRequestSha256&&uuid(e.claimId)&&digest(e.authorityReadbackSha256),'WRITER_CLAIM_CAS_OR_USED');
    check(time(e.now)<time(s.owner.expiresAt),'WRITER_AUTHORITY_EXPIRED');
    n.armed.claim={claimId:e.claimId,claimedAt:e.now,authorityReadbackSha256:e.authorityReadbackSha256};
+  }else if(e.kind==='RECORD_EXACT_UPLOAD_RESPONSE'){
+   exactKeys(e,['kind','expectedRevision','now','operationId','authoritySha256','requestSha256','nativeRequestSha256','claimId','responseReceiptSha256'],'WRITER_RESPONSE_EVENT');
+   const c=s.armed?.claim;
+   check(['ARMED','RECONCILING'].includes(s.phase)&&s.armed?.action==='UPLOAD_NON_SERVING'&&c&&c.claimId===e.claimId&&!Object.hasOwn(c,'responseReceiptSha256')&&e.requestSha256===s.armed.requestSha256&&e.nativeRequestSha256===s.armed.nativeRequestSha256&&digest(e.responseReceiptSha256)&&time(e.now)>=time(c.claimedAt),'WRITER_RESPONSE_CAS_OR_USED');
+   n.armed.claim.responseReceiptSha256=e.responseReceiptSha256;
+  }else if(e.kind==='STOP_BEFORE_ARM'){
+   exactKeys(e,['kind','expectedRevision','now','operationId','authoritySha256','reason'],'WRITER_PRE_ARM_STOP_EVENT');
+   check(s.phase==='OWNED'&&s.armed===null&&e.reason==='PROVIDER_STOP','WRITER_PRE_ARM_STOP_SCOPE');
+   n.phase='STOPPED';
   }else if(e.kind==='RECONCILE'){
    exactKeys(e,['kind','expectedRevision','now','operationId','authoritySha256','requestSha256','result','effectProofSha256'],'WRITER_RECONCILE_EVENT');
    check(['ARMED','RECONCILING'].includes(s.phase)&&e.requestSha256===s.armed.requestSha256&&['APPLIED','NOT_APPLIED','UNKNOWN'].includes(e.result)&&digest(e.effectProofSha256),'WRITER_RECONCILE_SCOPE');

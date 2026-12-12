@@ -701,9 +701,10 @@ test('restartable custody never reinitializes a missing journal or opens an arbi
 
 
 import {createSyntheticCollectedNativeUploadHost} from './core-cd-v2-strict-host.mjs';
-async function collectedFixture(fn){
+async function collectedFixture(fn,{audited=false}={}){
  const f=exactSubmissionFixture(),fixtureKey=randomBytes(32),calls=[];
- let now=NOW,queue=[],deny=-1,phaseCalls=0;
+ let now=NOW,queue=[],deny=-1,phaseCalls=0,auditCalls=0,receiptCalls=0,auditFixture=null,auditDenied=false,receiptLost=false,checkpointFailed=false;
+ const anchorKey=audited?randomBytes(32):null,anchor=audited?createSyntheticMonotonicCheckpoint({fixtureKey:anchorKey}):null;
  const set=(records,{effect=false,claim=false,denyAt=-1,inventory=null}={})=>{
   const target=f.admissionInput.manifest.target;
   if(effect||claim){
@@ -721,7 +722,21 @@ async function collectedFixture(fn){
   if(i===deny)return new Response('denied',{status:403});
   return new Response(rec.bytes,{status:200,headers:{'content-type':'application/json'}});
  }});
- const make=(descriptor=null)=>createSyntheticCollectedNativeUploadHost({packBytes:f.packBytes,configBytes:f.configBytes,fixtureKey,descriptor,readTransport:transport,clock:()=>now});
+ const syntheticBroker={kind:'PINO_SYNTHETIC_BROKER_IDENTITY_V1',actorId:'04a82c1e79b64d0fa315c6e2f904bd87',tokenId:'1f95c38d7b204a6e83d19f2c647ab501'};
+ const auditTransport=createNativeAuditReadTransport({cloudflareAuditReadToken:'synthetic-audit-read-token',fetchImpl:async(url,init)=>{
+  auditCalls++;const u=new URL(url),rec=auditFixture?.auditRecord;
+  assert.ok(rec);assert.equal(u.pathname.replace('/client/v4',''),rec.request.path);assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');
+  assert.deepEqual(Object.fromEntries(u.searchParams),Object.fromEntries(Object.entries(rec.request.query).map(([k,v])=>[k,String(v)])));
+  if(auditDenied)return new Response('denied',{status:403});
+  return new Response(rec.bytes,{status:200,headers:{'content-type':'application/json'}});
+ }});
+ const readSyntheticReceipt=async ctx=>{
+  receiptCalls++;if(receiptLost)throw Error('synthetic receipt not found');
+  const r=auditFixture?.syntheticReceipt;assert.ok(r);assert.deepEqual(ctx,{operationId:r.operationId,claimId:r.claimId,nativeRequestSha256:r.nativeRequestSha256});return structuredClone(r);
+ };
+ const common=descriptor=>({packBytes:f.packBytes,configBytes:f.configBytes,fixtureKey,descriptor,readTransport:transport,clock:()=>now});
+ const checkpoint=audited?{...anchor,advance:input=>checkpointFailed?{status:'HOLD',reason:'synthetic unavailable'}:anchor.advance(input)}:null;
+ const make=(descriptor=null,broker=syntheticBroker,cp=checkpoint)=>audited?createSyntheticAuditedNativeUploadHost({...common(descriptor),syntheticBroker:broker,auditReadTransport:auditTransport,readSyntheticReceipt,checkpoint:cp}):createSyntheticCollectedNativeUploadHost(common(descriptor));
  const h=make();let j,k;
  try{
   j=h.open();k=h.open();
@@ -738,8 +753,16 @@ async function collectedFixture(fn){
    return e;
   };
   const legacy=(descriptor=h.descriptor)=>createSyntheticRestartableNativeUploadHost({packBytes:f.packBytes,configBytes:f.configBytes,fixtureKey,descriptor});
-  return await fn({f,h,j,k,a,armInput,arm,claim,effect,set,calls,transport,make,legacy,setTime:v=>now=v,count:()=>phaseCalls});
- }finally{j?.close();k?.close();h.cleanup();fixtureKey.fill(0);}
+  const setupAudit=claimed=>{
+   const e=effect(claimed),manifest=f.admissionInput.manifest,claimRecords=nativeMetadataFixture().input.records,prev=JSON.parse(claimRecords.predecessor.bytes).result,next=JSON.parse(e.records.candidate.bytes).result;
+   const creationInput={manifest,state:claimed.state,packBytes:f.packBytes,configBytes:f.configBytes,claimRecords,claimInventory:listInventory(manifest.target,[prev],NOW),effectRecords:e.records,effectInventory:listInventory(manifest.target,[next,prev],e.now),candidateVersionId:e.candidateVersionId,now:e.now};
+   auditFixture=buildAuditFixture(creationInput,next,{operationId:claimed.state.owner.operationId,authoritySha256:claimed.state.owner.authoritySha256});
+   now='2026-12-11T08:30:06.500Z';
+   return auditFixture;
+  };
+  const downgrade=descriptor=>createSyntheticCollectedNativeUploadHost(common(descriptor));
+  return await fn({f,h,j,k,a,armInput,arm,claim,effect,set,calls,transport,make,legacy,downgrade,setupAudit,setAuditDenied:v=>auditDenied=v,setReceiptLost:v=>receiptLost=v,anchor,anchorKey,setCheckpointFailed:v=>checkpointFailed=v,auditCalls:()=>auditCalls,receiptCalls:()=>receiptCalls,setTime:v=>now=v,count:()=>phaseCalls});
+ }finally{j?.close();k?.close();h.cleanup();anchor?.cleanup();anchorKey?.fill(0);fixtureKey.fill(0);}
 }
 test('collected host owns raw native GET bracket, caller cannot inject records, request path or clock',async()=>collectedFixture(async x=>{
  hold(await x.j.arm({...x.armInput,records:nativeMetadataFixture().input.records}));
@@ -957,19 +980,18 @@ for(const [name,mut] of [
 
 import {reviewNativeUploadAuditAttribution} from './core-cd-v2-native-metadata.mjs';
 import {nativeUploadAuditRequest,createNativeAuditReadTransport} from './core-cd-v2-native-read.mjs';
-function auditAttributionFixture(fn){
- return attributionFixture(({input,next,attribution})=>{
+function auditAttributionFixture(fn){return attributionFixture(({input,next,attribution})=>fn(buildAuditFixture(input,next,attribution)));}
+function buildAuditFixture(input,next,attribution){
   const md=reviewedNative({environment:'production',target:input.manifest.target,configBytes:input.configBytes,records:input.claimRecords,now:NOW});
   const u=prepareExactVersionUpload({environment:'production',manifest:input.manifest,packBytes:input.packBytes,configBytes:input.configBytes,observation:md.observation,now:NOW,attribution});
   const {owner,armed}=input.state;
-  const broker={kind:'PINO_SYNTHETIC_BROKER_IDENTITY_V1',actorId:'a'.repeat(32),tokenId:'b'.repeat(32)};
+  const broker={kind:'PINO_SYNTHETIC_BROKER_IDENTITY_V1',actorId:'04a82c1e79b64d0fa315c6e2f904bd87',tokenId:'1f95c38d7b204a6e83d19f2c647ab501'};
   const receipt={kind:'PINO_SYNTHETIC_UPLOAD_RESPONSE_RECEIPT_V1',operationId:owner.operationId,claimId:armed.claim.claimId,authoritySha256:owner.authoritySha256,candidateSha256:owner.candidateSha256,nativeRequestSha256:armed.nativeRequestSha256,bodySha256:u.request.bodySha256,sentAt:'2026-12-11T08:30:01.000Z',receivedAt:'2026-12-11T08:30:06.000Z',cfRayId:'a1'.repeat(8),responseVersionId:input.candidateVersionId,statusCode:200};
   const event={id:U(95),account:{id:BASELINE.accountId,name:'synthetic-account'},action:{description:'Create Worker Version',type:'create',result:'success',time:'2026-12-11T08:30:03.000Z'},actor:{context:'api_token',type:'account',id:broker.actorId,ip_address:'192.0.2.1',token:{id:broker.tokenId,name:'synthetic-private-token-name'}},raw:{cf_ray_id:receipt.cfRayId,method:'POST',status_code:200,uri:u.request.path+'?deploy=false',user_agent:'synthetic-broker'},resource:{id:input.manifest.target.worker,product:'workers',scope:'accounts',type:'scripts.versions',response:{id:input.candidateVersionId,number:next.number,metadata:{author_email:'synthetic-audit@example.invalid',author_id:next.author_id,created_on:next.created_on,modified_on:next.created_on,source:next.source},resources:{bindings:[],script:{etag:'synthetic-etag',last_deployed_from:'synthetic'},script_runtime:{compatibility_date:next.compatibility_date,usage_model:next.usage_model}}}}};
   const other={id:U(96),account:{id:BASELINE.accountId,name:'synthetic-account'},action:{time:'2026-12-11T08:30:02.000Z'},raw:{method:'POST',uri:'/accounts/'+BASELINE.accountId+'/workers/scripts/other-worker/versions',cf_ray_id:'c1'.repeat(8)},resource:{id:'other-worker',product:'workers'}};
   const req=nativeUploadAuditRequest({claimedAt:armed.claim.claimedAt,receivedAt:receipt.receivedAt});
   const auditRecord={request:req,observedAt:input.now,bytes:Buffer.from(JSON.stringify({success:true,errors:[],result:[other,event],result_info:{count:2}}))};
-  return fn({creationInput:input,syntheticReceipt:receipt,syntheticBroker:broker,auditRecord});
- });
+  return {creationInput:input,syntheticReceipt:receipt,syntheticBroker:broker,auditRecord};
 }
 function mutateAudit(x,fn){const e=JSON.parse(x.auditRecord.bytes);fn(e,e.result.at(-1));x.auditRecord.bytes=Buffer.from(JSON.stringify(e));}
 test('native upload audit correlates exact claimed request, Ray, broker identity and unique creation evidence without authority',()=>auditAttributionFixture(x=>{
@@ -1032,3 +1054,121 @@ test('native upload audit transport stops on denial without retry or redirect',a
   await assert.rejects(()=>t.readCloudflareUploadAudit(req),/NATIVE_AUDIT_GET_NOT_200/);assert.equal(n,1);
  }
 });
+
+
+import {createSyntheticAuditedNativeUploadHost} from './core-cd-v2-strict-host.mjs';
+const auditedFixture=fn=>collectedFixture(fn,{audited:true});
+async function recordAudited(x,c){
+ const f=x.setupAudit(c);
+ const r=await x.j.recordResponse({expectedRevision:c.state.revision});
+ assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);closed(r);
+ assert.match(r.state.armed.claim.responseReceiptSha256,/^[0-9a-f]{64}$/);
+ return {r,f};
+}
+async function applyAudited(x,r,f,j=x.j){
+ const e=f.creationInput;
+ x.setTime(e.now);x.set(e.effectRecords,{effect:true});
+ return j.reconcileApplied({candidateVersionId:e.candidateVersionId,expectedRevision:r.state.revision});
+}
+test('audited host persists response before audit and rederives both on restart, rejecting replay and downgrade',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a);
+ hold(await x.j.recordResponse({expectedRevision:c.state.revision,syntheticReceipt:{}}));assert.equal(x.receiptCalls(),0);
+ const {r,f}=await recordAudited(x,c);assert.equal(x.receiptCalls(),1);assert.equal(x.auditCalls(),0);
+ const response=x.k.read();assert.equal(response.history.at(-1).details.kind,'RESPONSE');
+ assert.equal(response.history.at(-1).details.responseReceiptSha256,r.state.armed.claim.responseReceiptSha256);
+ hold(await x.k.recordResponse({expectedRevision:r.state.revision}));assert.equal(x.receiptCalls(),1);
+ const d=x.h.descriptor;
+ assert.equal(d.kind,'PINO_SYNTHETIC_AUDIT_CUSTODY_V3');assert.match(d.brokerSha256,/^[a-f0-9]{64}$/);
+ assert.throws(()=>x.make(d,{...f.syntheticBroker,tokenId:'d'.repeat(32)}),/SYNTHETIC_RESTART_ARTIFACT_DRIFT/);
+ assert.throws(()=>x.downgrade(d),/SYNTHETIC_RESTART_DESCRIPTOR/);
+ const {brokerSha256,checkpointId,...old}=d;
+ assert.throws(()=>x.downgrade({...old,kind:'PINO_SYNTHETIC_CREATION_CUSTODY_V2'}),/SYNTHETIC_RESTART_IDENTITY_OR_KEY_DRIFT/);
+ const attached=x.make(d),j=attached.open();
+ try{
+  assert.deepEqual(j.read().state,r.state);
+  const q=await applyAudited(x,r,f,j);assert.equal(q.status,'STRICT_SYNTHETIC_COMMITTED',q.reason);closed(q);
+  const history=x.k.read();assert.equal(history.state.steps[0].result,'APPLIED');assert.match(history.history.at(-1).details.auditEvidenceSha256,/^[a-f0-9]{64}$/);
+  assert.equal(x.auditCalls(),1);assert.equal(x.receiptCalls(),1);
+  for(const [label,secret] of [['ray',f.syntheticReceipt.cfRayId],['token',f.syntheticBroker.tokenId],['actor',f.syntheticBroker.actorId],['email','synthetic-audit@example.invalid'],['token-name','synthetic-private-token-name']])assert.ok(!JSON.stringify(history).includes(secret),'raw '+label+' in sanitized journal');
+ }finally{j.close();attached.detach();}
+ const attached2=x.make(d),j2=attached2.open();try{assert.equal(j2.read().state.steps[0].result,'APPLIED');assert.equal(x.auditCalls(),1);}finally{j2.close();attached2.detach();}
+}));
+test('audited host refuses APPLIED before durable receipt without any provider read',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),e=x.effect(c),n=x.calls.length;
+ const r=await x.j.reconcileApplied({candidateVersionId:e.candidateVersionId,expectedRevision:c.state.revision});
+ assert.equal(r.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',r.reason);assert.equal(r.state.phase,'RECONCILING');assert.equal(x.calls.length,n);assert.equal(x.auditCalls(),0);
+}));
+test('audited host lost receipt read leaves UNKNOWN; later verified receipt can reconcile without claim retry',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),f=x.setupAudit(c);
+ x.setReceiptLost(true);const lost=await x.j.recordResponse({expectedRevision:c.state.revision});assert.equal(lost.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',lost.reason);assert.equal(lost.state.armed.claim.claimId,c.state.armed.claim.claimId);
+ assert.equal(x.k.read().history.at(-1).details.reason,'LOST_SEND_ACK');x.setReceiptLost(false);
+ const r=await x.k.recordResponse({expectedRevision:lost.state.revision});assert.equal(r.status,'STRICT_SYNTHETIC_COMMITTED',r.reason);
+ const q=await applyAudited(x,r,f);assert.equal(q.status,'STRICT_SYNTHETIC_COMMITTED',q.reason);
+ assert.equal(x.k.read().history.filter(v=>v.details.kind==='CLAIM').length,1);
+}));
+test('audited host receipt body mismatch cannot commit a response event',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),f=x.setupAudit(c);
+ f.syntheticReceipt.bodySha256=H('f');hold(await x.j.recordResponse({expectedRevision:c.state.revision}));assert.equal(x.k.read().state.revision,c.state.revision);assert.equal(x.auditCalls(),0);
+}));
+test('audited host candidate UUID disagreement leaves UNKNOWN without audit or metadata GET',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),{r}=await recordAudited(x,c),n=x.calls.length;
+ const q=await x.j.reconcileApplied({candidateVersionId:U(98),expectedRevision:r.state.revision});
+ assert.equal(q.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',q.reason);assert.equal(x.calls.length,n);assert.equal(x.auditCalls(),0);
+}));
+test('audited host ambiguous audit evidence is UNKNOWN and never releases or repeats the claim',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),{r,f}=await recordAudited(x,c);
+ mutateAudit(f,(_e,a)=>a.raw.cf_ray_id='de'.repeat(8));
+ const q=await applyAudited(x,r,f);assert.equal(q.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',q.reason);assert.equal(q.state.steps.length,0);assert.equal(x.auditCalls(),1);
+ const n=x.calls.length;hold(await x.j.claim({...x.armInput,claimId:U(88),expectedRevision:q.state.revision}));assert.equal(x.calls.length,n);
+}));
+test('audited host audit provider STOP is durable and prevents later audit or metadata reads',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),{r,f}=await recordAudited(x,c);x.setAuditDenied(true);
+ const q=await applyAudited(x,r,f);assert.equal(q.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',q.reason);assert.equal(x.k.read().history.at(-1).details.reason,'PROVIDER_STOP');
+ const n=x.calls.length,attached=x.make(x.h.descriptor),j=attached.open();
+ try{hold(await j.reconcileApplied({candidateVersionId:f.creationInput.candidateVersionId,expectedRevision:q.state.revision}));assert.equal(x.auditCalls(),1);assert.equal(x.calls.length,n);}finally{j.close();attached.detach();}
+}));
+test('audited host pre-ARM provider denial durably STOPs even after restart',async()=>auditedFixture(async x=>{
+ x.set(nativeMetadataFixture().input.records,{denyAt:0});
+ const q=await x.j.arm(x.armInput);assert.equal(q.status,'STRICT_SYNTHETIC_UNKNOWN_HOLD',q.reason);assert.equal(q.state.phase,'STOPPED');assert.equal(x.count(),1);
+ const n=x.calls.length,attached=x.make(x.h.descriptor),j=attached.open();
+ try{assert.equal(j.read().state.phase,'STOPPED');hold(await j.arm({...x.armInput,expectedRevision:q.state.revision}));assert.equal(x.calls.length,n);}finally{j.close();attached.detach();}
+}));
+test('audited host fails replay if encrypted durable response snapshot disappears after APPLIED',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),{r,f}=await recordAudited(x,c);const q=await applyAudited(x,r,f);assert.equal(q.status,'STRICT_SYNTHETIC_COMMITTED',q.reason);
+ const id=x.k.read().history.find(e=>e.details.kind==='RESPONSE').details.rawEvidenceId;
+ const db=new DatabaseSync(join(x.h.descriptor.directory,'control.sqlite'));try{assert.equal(db.prepare('DELETE FROM raw_evidence WHERE id=?').run(id).changes,1);}finally{db.close();}
+ const attached=x.make(x.h.descriptor),j=attached.open();try{hold(j.read());}finally{j.close();attached.detach();}
+}));
+test('audited host fails replay if encrypted combined effect/audit snapshot disappears after APPLIED',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),{r,f}=await recordAudited(x,c);const q=await applyAudited(x,r,f);assert.equal(q.status,'STRICT_SYNTHETIC_COMMITTED',q.reason);
+ const id=x.k.read().history.at(-1).details.rawEvidenceId;
+ const db=new DatabaseSync(join(x.h.descriptor.directory,'control.sqlite'));try{assert.equal(db.prepare('DELETE FROM raw_evidence WHERE id=?').run(id).changes,1);}finally{db.close();}
+ const attached=x.make(x.h.descriptor),j=attached.open();try{hold(j.read());}finally{j.close();attached.detach();}
+}));
+
+
+import {createSyntheticMonotonicCheckpoint} from './core-cd-v2-local-journal.mjs';
+test('audited host detects a valid whole journal head rollback against separate monotonic checkpoint',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a),path=join(x.h.descriptor.directory,'control.sqlite'),db=new DatabaseSync(path);
+ let before;try{before=db.prepare('SELECT revision,body,digest,chain FROM head WHERE slot=1').get();}finally{db.close();}
+ const {r}=await recordAudited(x,c);
+ const restore=new DatabaseSync(path);try{
+  restore.exec('BEGIN IMMEDIATE');restore.prepare('DELETE FROM events WHERE revision>?').run(before.revision);
+  restore.prepare('UPDATE head SET revision=?,body=?,digest=?,chain=? WHERE slot=1').run(before.revision,before.body,before.digest,before.chain);restore.exec('COMMIT');
+ }finally{restore.close();}
+ const n=x.calls.length;hold(x.k.read());hold(await x.j.recordResponse({expectedRevision:c.state.revision}));assert.equal(x.calls.length,n);assert.equal(x.anchor.read().head.revision,r.state.revision);
+}));
+test('audited host local commit without external checkpoint acknowledgement is HOLD on reattachment',async()=>auditedFixture(async x=>{
+ const a=await x.arm(),c=await x.claim(a);x.setupAudit(c);x.setCheckpointFailed(true);
+ const q=await x.j.recordResponse({expectedRevision:c.state.revision});hold(q);assert.equal(x.anchor.read().head.revision,c.state.revision);
+ x.setCheckpointFailed(false);const attached=x.make(x.h.descriptor),j=attached.open();try{hold(j.read());const n=x.calls.length;hold(await j.recordResponse({expectedRevision:c.state.revision+1}));assert.equal(x.calls.length,n);}finally{j.close();attached.detach();}
+}));
+test('audited host independently latched STOP survives external checkpoint reattachment',async()=>auditedFixture(async x=>{
+ const attachedAnchor=createSyntheticMonotonicCheckpoint({fixtureKey:x.anchorKey,descriptor:x.anchor.descriptor});
+ try{
+  const p=attachedAnchor.read();assert.equal(p.providerStop,false);assert.equal(attachedAnchor.latchStop({journalIdentitySha256:p.head.journalIdentitySha256}).providerStop,true);
+  hold(await x.j.arm(x.armInput));assert.equal(x.calls.length,0);
+  const attached=x.make(x.h.descriptor,undefined,attachedAnchor),j=attached.open();try{assert.equal(j.read().syntheticProviderStop,true);hold(await j.arm(x.armInput));assert.equal(x.calls.length,0);}finally{j.close();attached.detach();}
+  const q=attachedAnchor.read();hold(attachedAnchor.advance({previous:q.head,next:{...q.head,revision:q.head.revision-1}}));assert.equal(x.anchor.read().providerStop,true);
+ }finally{attachedAnchor.detach();}
+}));
