@@ -2,16 +2,104 @@
 // There is no workflow activation, credential discovery, or implicit claim
 // store initialization. The host supplies separately admitted credential
 // access and independent live custody evidence.
-import { realpathSync } from 'node:fs';
-import { check, hashCanonical, plain } from './core-cd-v2-canonical.mjs';
+import { KeyObject, verify } from 'node:crypto';
+import { lstatSync, realpathSync } from 'node:fs';
+import { canonicalJson, check, digest, exactKeys, hashCanonical, noAuthority, plain } from './core-cd-v2-canonical.mjs';
 import { CONTROL, nativeRequestUrl } from './core-cd-v2-m4a-native-preflight.mjs';
-import { createM4cNativeAdmissionVerifier } from './core-cd-v2-m4c-native-admission.mjs';
+import { createM4cNativeAdmissionVerifier, verifyM4cCustodyEvidence } from './core-cd-v2-m4c-native-admission.mjs';
 import { createM4cProtectedCloudflareOperator } from './core-cd-v2-m4c-protected-cloudflare.mjs';
 import { readBoundedNativeBody, validateNativeReadToken } from './core-cd-v2-native-read.mjs';
 
 const repo = '/repos/' + CONTROL.repo;
 const origin = 'https://api.github.com';
 const limit = 2 * 1024 * 1024;
+const custodyKind = 'PINO_CDV2_M4C_SIGNED_CUSTODY_V1';
+
+export function identifyM4cClaimStore(claimDatabase) {
+  const claimStore = realpathSync(claimDatabase);
+  const stats = lstatSync(claimDatabase, { bigint: true });
+  check(stats.isFile() && stats.ino > 0n, 'M4C_HOST_CLAIM_STORE_DRIFT');
+  const claimStoreIdentitySha256 = hashCanonical({
+    path: claimStore, device: stats.dev.toString(), inode: stats.ino.toString(), createdAtNs: stats.birthtimeNs.toString(),
+  });
+  return { claimStore, claimStoreIdentitySha256 };
+}
+
+/**
+ * Entry point for the protected host. The admission digest and custody public
+ * key come from trusted host configuration. The independent custodian attests
+ * the writer lease, cleanup grant and durable journal at each checkpoint.
+ */
+export async function runM4cProtectedHost({
+  admission, trustedAdmissionSha256, custodyPublicKey, readSignedCustody,
+  runner, claimDatabase, githubToken, getReaderToken, getWriterToken,
+  githubFetch, cloudflareFetch, clock = () => new Date().toISOString(),
+}) {
+  const pinned = structuredClone(admission);
+  exactKeys(pinned, ['manifest', 'bootstrapReceipt', 'authority', 'claimStoreIdentitySha256'], 'M4C_HOST_ADMISSION_SHAPE');
+  check(digest(trustedAdmissionSha256) && hashCanonical(pinned) === trustedAdmissionSha256, 'M4C_HOST_ADMISSION_DIGEST');
+  check(custodyPublicKey instanceof KeyObject && custodyPublicKey.type === 'public' &&
+    custodyPublicKey.asymmetricKeyType === 'ed25519' && typeof readSignedCustody === 'function', 'M4C_HOST_CUSTODY_TRUST');
+  check(typeof getReaderToken === 'function' && typeof getWriterToken === 'function', 'M4C_HOST_CREDENTIAL_BINDINGS');
+  const { manifest, bootstrapReceipt, authority, claimStoreIdentitySha256 } = pinned;
+  const claimStore = authority?.claimStore;
+  function verifyJournal() {
+    const actual = identifyM4cClaimStore(claimDatabase);
+    check(actual.claimStore === claimStore &&
+      actual.claimStoreIdentitySha256 === claimStoreIdentitySha256, 'M4C_HOST_CLAIM_STORE_DRIFT');
+  }
+  verifyJournal();
+
+  async function readCustody(request) {
+    verifyJournal();
+    const start = clock();
+    const receipt = structuredClone(await readSignedCustody({ ...request, claimStoreIdentitySha256 }));
+    exactKeys(receipt, ['kind', 'claimStoreIdentitySha256', 'evidence', 'signature'], 'M4C_HOST_CUSTODY_ENVELOPE');
+    const { signature, ...payload } = receipt;
+    check(payload.kind === custodyKind && payload.claimStoreIdentitySha256 === claimStoreIdentitySha256 &&
+      typeof signature === 'string' && /^[A-Za-z0-9_-]{86}$/.test(signature), 'M4C_HOST_CUSTODY_ENVELOPE');
+    const bytes = Buffer.from(signature, 'base64url');
+    check(bytes.toString('base64url') === signature &&
+      verify(null, Buffer.from(canonicalJson(payload)), custodyPublicKey, bytes), 'M4C_HOST_CUSTODY_SIGNATURE');
+    const end = clock();
+    verifyM4cCustodyEvidence(payload.evidence, { authority, intentSha256: request.intentSha256, claimStore, start, end });
+    verifyJournal();
+    return payload.evidence;
+  }
+
+  const operator = await createM4cProtectedRunner({
+    manifest, bootstrapReceipt, authority, runner, claimDatabase, githubToken, githubFetch, cloudflareFetch, clock,
+    readCustody,
+    async getReaderToken() {
+      await readCustody({
+        operationId: authority.operationId, manifestSha256: authority.manifestSha256,
+        intentSha256: null, target: structuredClone(manifest.target), claimStore,
+      });
+      const token = await getReaderToken();
+      verifyJournal();
+      return token;
+    },
+    async getWriterToken() {
+      verifyJournal();
+      const token = await getWriterToken();
+      verifyJournal();
+      return token;
+    },
+  });
+  try {
+    const readbacks = [];
+    for (const phase of ['predecessor', 'distractor', 'candidate']) {
+      const { versionId, predecessorVersionId, readbackSha256, admissionSha256 } = await operator.submit(phase);
+      readbacks.push({ phase, versionId, predecessorVersionId, admissionSha256, readbackSha256 });
+    }
+    return {
+      status: 'M4C_READBACK_COMPLETE_CLEANUP_PENDING', operationId: authority.operationId,
+      manifestSha256: authority.manifestSha256, readbacks, ...noAuthority,
+    };
+  } finally {
+    operator.close();
+  }
+}
 
 export async function createM4cProtectedRunner({
   manifest, bootstrapReceipt, authority, runner, claimDatabase, githubToken,

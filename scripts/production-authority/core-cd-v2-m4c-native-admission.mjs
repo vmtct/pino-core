@@ -15,6 +15,20 @@ const jobNames = [
 ].sort();
 const iso = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 
+export function verifyM4cCustodyEvidence(custody, { authority, intentSha256, claimStore, start, end }) {
+  exactKeys(custody, [
+    'operationId', 'manifestSha256', 'intentSha256', 'claimStore', 'readerIdentitySha256',
+    'writerIdentitySha256', 'cleanupSha256', 'writerLeaseSha256', 'observedAt', 'providerStop',
+  ], 'M4C_NATIVE_CUSTODY_SHAPE');
+  check(custody.operationId === authority.operationId && custody.manifestSha256 === authority.manifestSha256 &&
+    custody.intentSha256 === intentSha256 && custody.claimStore === claimStore &&
+    custody.readerIdentitySha256 === authority.readerIdentitySha256 &&
+    custody.writerIdentitySha256 === authority.writerIdentitySha256 && custody.cleanupSha256 === authority.cleanupSha256 &&
+    custody.writerLeaseSha256 === authority.writerLeaseSha256 && custody.providerStop === false, 'M4C_NATIVE_CUSTODY_DRIFT_OR_STOP');
+  check([start, end, custody.observedAt].every(iso) && start <= custody.observedAt && custody.observedAt <= end &&
+    end < authority.expiresAt && Date.parse(end) - Date.parse(start) <= 120000, 'M4C_NATIVE_AUTHORITY_FRESHNESS');
+}
+
 export function createM4cNativeAdmissionVerifier({ authority, runner, readGitHub, readCustody, clock = () => new Date().toISOString() }) {
   const a = structuredClone(authority);
   const r = structuredClone(runner);
@@ -86,6 +100,11 @@ export function createM4cNativeAdmissionVerifier({ authority, runner, readGitHub
     check(environment?.id === a.environmentId && environment.name === a.environment &&
       environment.can_admins_bypass === false && environment.deployment_branch_policy?.custom_branch_policies === true &&
       environment.deployment_branch_policy?.protected_branches === false, 'M4C_NATIVE_ENVIRONMENT_DRIFT');
+    check(Array.isArray(environment.protection_rules), 'M4C_NATIVE_REQUIRED_REVIEWER_DRIFT');
+    const reviewerRules = environment.protection_rules.filter(rule => rule?.type === 'required_reviewers');
+    const reviewers = reviewerRules?.[0]?.reviewers;
+    check(reviewerRules?.length === 1 && reviewers?.length === 1 &&
+      reviewers[0].type === 'User' && reviewers[0].reviewer?.login === CONTROL.founder, 'M4C_NATIVE_REQUIRED_REVIEWER_DRIFT');
     const branches = await github(environmentPath + '/deployment-branch-policies', { per_page: 100 });
     const rule = branches?.branch_policies?.[0];
     check(branches?.total_count === 1 && Array.isArray(branches.branch_policies) && branches.branch_policies.length === 1 &&
@@ -112,20 +131,9 @@ export function createM4cNativeAdmissionVerifier({ authority, runner, readGitHub
     const start = await verifyRun({ manifest, claimStore });
     const custody = await readCustody({ operationId: a.operationId, manifestSha256: a.manifestSha256,
       intentSha256, target: structuredClone(manifest.target), claimStore });
-    exactKeys(custody, [
-      'operationId', 'manifestSha256', 'intentSha256', 'claimStore', 'readerIdentitySha256',
-      'writerIdentitySha256', 'cleanupSha256', 'writerLeaseSha256', 'observedAt', 'providerStop',
-    ], 'M4C_NATIVE_CUSTODY_SHAPE');
-    check(custody.operationId === a.operationId && custody.manifestSha256 === a.manifestSha256 &&
-      custody.intentSha256 === intentSha256 && custody.claimStore === claimStore &&
-      custody.readerIdentitySha256 === a.readerIdentitySha256 && custody.writerIdentitySha256 === a.writerIdentitySha256 &&
-      custody.cleanupSha256 === a.cleanupSha256 && custody.writerLeaseSha256 === a.writerLeaseSha256 &&
-      custody.providerStop === false, 'M4C_NATIVE_CUSTODY_DRIFT_OR_STOP');
-
     const end = clock();
     active(end);
-    check(iso(custody.observedAt) && start <= custody.observedAt && custody.observedAt <= end &&
-      Date.parse(end) - Date.parse(start) <= 120000, 'M4C_NATIVE_AUTHORITY_FRESHNESS');
+    verifyM4cCustodyEvidence(custody, { authority: a, intentSha256, claimStore, start, end });
     return { intentSha256, evidenceSha256: hashCanonical({ authoritySha256, intentSha256, custody }) };
   }
 

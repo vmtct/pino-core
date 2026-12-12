@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { hashBytes, hashCanonical } from './core-cd-v2-canonical.mjs';
+import { canonicalJson, hashBytes, hashCanonical } from './core-cd-v2-canonical.mjs';
 import { m4BootstrapScope } from './core-cd-v2-m4-bootstrap.mjs';
 import { initializeM4cSubmissionClaims, openM4cSubmissionClaims } from './core-cd-v2-m4c-submission-claim.mjs';
 import { createM4cClaimedOperator } from './core-cd-v2-m4c-claimed-operator.mjs';
 import { createM4cNativeInventoryReader } from './core-cd-v2-m4c-native-inventory.mjs';
 import { createM4cProtectedCloudflareOperator } from './core-cd-v2-m4c-protected-cloudflare.mjs';
 import { createM4cNativeAdmissionVerifier } from './core-cd-v2-m4c-native-admission.mjs';
-import { createM4cProtectedRunner } from './core-cd-v2-m4c-protected-runner.mjs';
+import { createM4cProtectedRunner, identifyM4cClaimStore, runM4cProtectedHost } from './core-cd-v2-m4c-protected-runner.mjs';
 import { prepareOperatorAbiStep } from './core-cd-v2-m4b-operator-abi.mjs';
 import { CONTROL } from './core-cd-v2-m4a-native-preflight.mjs';
 
@@ -257,21 +258,24 @@ test('native inventory brackets the exact disposable perimeter using GET only', 
   assert.equal(calls.length, previous);
 });
 
-function exposeNativePredecessor({ responses, worker, script, envelope, page }, body, model, deployedId) {
-  const row = model.versions[0];
-  const previous = responses.get(worker);
-  responses.set(worker, envelope({ ...previous.result, deployed_on: now }));
-  responses.set(worker + '/versions', envelope([{ id: deployedId }], page([deployedId], 10)));
-  responses.set(worker + '/versions/' + deployedId, envelope({
-    id: deployedId, main_module: 'index.js', created_on: now, number: 1, source: 'api', author_id: 'fixture',
+function exposeNativeVersion({ responses, worker, script, envelope, page }, body, model, versionId) {
+  const row = model.versions.at(-1);
+  const listed = model.versions.map(({ id }) => ({ id }));
+  responses.set(worker + '/versions', envelope(listed, page(listed, 10)));
+  responses.set(worker + '/versions/' + versionId, envelope({
+    id: versionId, main_module: 'index.js', created_on: now, number: listed.length, source: 'api', author_id: 'fixture',
     startup_time_ms: 0, urls: [], usage_model: 'standard', compatibility_date: '2026-12-12', compatibility_flags: [],
     annotations: { 'workers/tag': row.tag }, bindings: row.bindings, modules: body.modules,
     env: Object.fromEntries(row.bindings.map(({ name, ...binding }) => [name, binding])),
   }));
-  responses.set(script + '/deployments', envelope({ deployments: [{
-    id: id(8), created_on: now, source: 'api', strategy: 'percentage', annotations: {},
-    versions: [{ version_id: deployedId, percentage: 100 }],
-  }] }, page([deployedId], 10)));
+  if (model.serving?.versionId === versionId) {
+    const previous = responses.get(worker);
+    responses.set(worker, envelope({ ...previous.result, deployed_on: now }));
+    responses.set(script + '/deployments', envelope({ deployments: [{
+      id: id(8), created_on: now, source: 'api', strategy: 'percentage', annotations: {},
+      versions: [{ version_id: versionId, percentage: 100 }],
+    }] }, page([versionId], 10)));
+  }
 }
 
 test('native inventory hashes exact module bytes and reads the serving predecessor', async t => {
@@ -281,7 +285,7 @@ test('native inventory hashes exact module bytes and reads the serving predecess
   const claim = claims.claim({ manifest, phase: 'predecessor', observation: initial, now });
   const deployedId = id(3);
   const model = observeVersion(claim, initial, deployedId);
-  exposeNativePredecessor(native, claim.body, model, deployedId);
+  exposeNativeVersion(native, claim.body, model, deployedId);
   const after = await native.readInventory(manifest.target);
   assert.deepEqual(after.versions, model.versions);
   assert.deepEqual(after.serving, model.serving);
@@ -294,7 +298,7 @@ const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), 
   status, headers: { 'Content-Type': 'application/json' },
 });
 
-function protectedTransport(native, onPost) {
+function protectedTransport(native, onPost, allowNonServing = false) {
   return (rawUrl, request) => {
     const url = new URL(rawUrl);
     assert.equal(url.origin, 'https://api.cloudflare.com');
@@ -303,9 +307,9 @@ function protectedTransport(native, onPost) {
     const path = url.pathname.slice('/client/v4'.length);
     if (request.method === 'POST') {
       assert.equal(path, native.worker + '/versions');
-      assert.equal(url.search, '?deploy=true');
+      assert.ok(url.search === '?deploy=true' || (allowNonServing && url.search === '?deploy=false'));
       assert.equal(request.headers.Authorization, 'Bearer ' + writerToken);
-      return onPost(JSON.parse(request.body));
+      return onPost(JSON.parse(request.body), url.searchParams.get('deploy') === 'true');
     }
     assert.equal(request.method, 'GET');
     assert.equal(request.headers.Authorization, 'Bearer ' + readerToken);
@@ -336,7 +340,7 @@ test('protected transport uses the reader for inventory and loads the writer onl
     fetchImpl: protectedTransport(native, body => {
       posts++;
       const model = observeVersion({ body, intent: { request: { query: { deploy: true } } } }, initial, id(3));
-      exposeNativePredecessor(native, body, model, id(3));
+      exposeNativeVersion(native, body, model, id(3));
       return jsonResponse(native.envelope({ id: id(3) }), 201);
     }),
   });
@@ -422,6 +426,7 @@ function admissionFixture(t, change = {}) {
     ['/environments/fixture-m4c', {
       id: 4, name: authority.environment, can_admins_bypass: false,
       deployment_branch_policy: { custom_branch_policies: true, protected_branches: false },
+      protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: CONTROL.founder } }] }],
     }],
     ['/environments/fixture-m4c/deployment-branch-policies', { total_count: 1, branch_policies: [{ id: 5, name: 'main', type: 'branch' }] }],
     ['/actions/runs/1', {
@@ -508,11 +513,11 @@ function runnerFixture(t, change = {}) {
       access.post++;
       assert.equal(f.calls.at(-1), 'custody');
       const model = observeVersion({ body, intent: { request: { query: { deploy: true } } } }, f.initial, id(3));
-      exposeNativePredecessor(native, body, model, id(3));
+      exposeNativeVersion(native, body, model, id(3));
       return jsonResponse(native.envelope({ id: id(3) }), 201);
     }),
   };
-  return { ...f, access, options };
+  return { ...f, access, options, cloudflare: native };
 }
 
 test('the protected runner verifies bootstrap and native run before opening either Cloudflare credential', async t => {
@@ -538,4 +543,107 @@ test('the composed runner rechecks the native run and custody before a single ad
   native.set('/git/ref/heads/main', { object: { sha: authority.controlSha } });
   assert.equal((await runner.submit('predecessor')).versionId, id(3));
   assert.deepEqual(access, { reader: 1, writer: 1, post: 1 });
+});
+
+function hostFixture(t) {
+  const f = runnerFixture(t);
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const { claimStoreIdentitySha256 } = identifyM4cClaimStore(f.options.claimDatabase);
+  const admission = {
+    manifest: f.options.manifest, bootstrapReceipt: f.bootstrapReceipt, authority: f.authority, claimStoreIdentitySha256,
+  };
+  const checkpoints = [];
+  const options = {
+    runner: f.runner, claimDatabase: f.options.claimDatabase, githubToken: f.options.githubToken,
+    getReaderToken: f.options.getReaderToken, getWriterToken: f.options.getWriterToken,
+    githubFetch: f.options.githubFetch, clock: f.options.clock,
+    admission, trustedAdmissionSha256: hashCanonical(admission), custodyPublicKey: publicKey,
+    readSignedCustody(request) {
+      checkpoints.push(request.intentSha256);
+      const payload = {
+        kind: 'PINO_CDV2_M4C_SIGNED_CUSTODY_V1', claimStoreIdentitySha256: request.claimStoreIdentitySha256,
+        evidence: f.readCustody(request),
+      };
+      const signature = sign(null, Buffer.from(canonicalJson(payload)), privateKey).toString('base64url');
+      return { ...payload, signature };
+    },
+  };
+  return { ...f, host: options, checkpoints };
+}
+
+test('the host checks its signed custody before credentials and records exactly three ordered native readbacks', async t => {
+  const { host, cloudflare, initial, access, checkpoints } = hostFixture(t);
+  const { getReaderToken } = host;
+  host.getReaderToken = () => {
+    assert.deepEqual(checkpoints, [null]);
+    return getReaderToken();
+  };
+  let observation = initial;
+  const deployFlags = [];
+  host.cloudflareFetch = protectedTransport(cloudflare, (body, deploy) => {
+    access.post++;
+    assert.equal(checkpoints.length, access.post + 1);
+    assert.match(checkpoints.at(-1), /^[a-f0-9]{64}$/);
+    deployFlags.push(deploy);
+    const versionId = id(access.post + 2);
+    observation = observeVersion({ body, intent: { request: { query: { deploy } } } }, observation, versionId);
+    exposeNativeVersion(cloudflare, body, observation, versionId);
+    return jsonResponse(cloudflare.envelope({ id: versionId }), 201);
+  }, true);
+  const receipt = await runM4cProtectedHost(host);
+  assert.deepEqual(deployFlags, [true, false, false]);
+  assert.deepEqual(access, { reader: 1, writer: 3, post: 3 });
+  assert.equal(receipt.status, 'M4C_READBACK_COMPLETE_CLEANUP_PENDING');
+  assert.equal(receipt.releaseAuthorized, false);
+  assert.deepEqual(receipt.readbacks.map(row => [row.phase, row.versionId, row.predecessorVersionId]),
+    phases.map((phase, index) => [phase, id(index + 3), id(3)]));
+});
+
+test('the host rejects a changed admission, wrong signer or replaced journal before credentials open', async t => {
+  const { host, access } = hostFixture(t);
+  host.cloudflareFetch = () => assert.fail('An inadmissible host must not call Cloudflare');
+  await assert.rejects(runM4cProtectedHost({ ...host, trustedAdmissionSha256: '0'.repeat(64) }), /HOST_ADMISSION_DIGEST/);
+  const wrongKey = generateKeyPairSync('ed25519').publicKey;
+  await assert.rejects(runM4cProtectedHost({ ...host, custodyPublicKey: wrongKey }), /HOST_CUSTODY_SIGNATURE/);
+  const { readSignedCustody } = host;
+  host.readSignedCustody = request => {
+    const receipt = readSignedCustody(request);
+    renameSync(host.claimDatabase, host.claimDatabase + '.original');
+    initializeM4cSubmissionClaims(host.claimDatabase);
+    return receipt;
+  };
+  await assert.rejects(runM4cProtectedHost(host), /HOST_CLAIM_STORE_DRIFT/);
+  await assert.rejects(runM4cProtectedHost(host), /HOST_CLAIM_STORE_DRIFT/);
+  assert.deepEqual(access, { reader: 0, writer: 0, post: 0 });
+});
+
+test('a replayed custody receipt cannot authorize a phase or open the writer', async t => {
+  const { host, options, access } = hostFixture(t);
+  const { readSignedCustody } = host;
+  let preflight;
+  host.readSignedCustody = request => {
+    if (request.intentSha256 === null) preflight = readSignedCustody(request);
+    return preflight;
+  };
+  host.cloudflareFetch = options.cloudflareFetch;
+  await assert.rejects(runM4cProtectedHost(host), /CUSTODY_DRIFT_OR_STOP/);
+  assert.deepEqual(access, { reader: 1, writer: 0, post: 0 });
+});
+
+test('the host stops after an unconfirmed send and a restart cannot send it again', async t => {
+  const { host, cloudflare, access } = hostFixture(t);
+  host.cloudflareFetch = protectedTransport(cloudflare, () => {
+    access.post++;
+    throw new Error('Fixture response was lost');
+  });
+  await assert.rejects(runM4cProtectedHost(host), /SUBMISSION_UNCONFIRMED_RECONCILE_ONLY/);
+  await assert.rejects(runM4cProtectedHost(host), /M4C_CLAIM_EXISTS/);
+  assert.deepEqual(access, { reader: 2, writer: 1, post: 1 });
+});
+
+test('the host fails before credentials if the native Founder reviewer is removed', async t => {
+  const { host, native, authority, access } = hostFixture(t);
+  native.get('/environments/' + authority.environment).protection_rules = [];
+  await assert.rejects(runM4cProtectedHost(host), /NATIVE_REQUIRED_REVIEWER_DRIFT/);
+  assert.deepEqual(access, { reader: 0, writer: 0, post: 0 });
 });
