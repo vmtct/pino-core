@@ -8,7 +8,7 @@ import {parseRuntimePack,decodeExactVersionModuleReadback} from './core-cd-v2-ar
 import {reviewProtectedAdmission,reviewEffectReadback} from './core-cd-v2-protected.mjs';
 import {prepareExactUploadArm,prepareExactUploadClaim} from './core-cd-v2-submission.mjs';
 import {reviewProductionUploadMetadata} from './core-cd-v2-upload-intent.mjs';
-import {createDisposableWriterJournal} from './core-cd-v2-local-journal.mjs';
+import {createDisposableWriterJournal,createSyntheticRestartableWriterJournal} from './core-cd-v2-local-journal.mjs';
 const flags={...noAuthority,sendable:false,effectAuthorized:false,hostedAdmissionVerified:false,globalLockAcquired:false,hostedPersistence:false};
 const t=x=>typeof x==='string'?Date.parse(x):NaN;
 const fresh=(at,now)=>t(at)<=t(now)&&t(now)-t(at)<=120000;
@@ -17,7 +17,10 @@ const keys=(o,s,c)=>exactKeys(o,s.split(' '),c);
 const unknownReasons=['LOST_CLAIM_ACK','LOST_SEND_ACK','OPERATOR_LOSS','INCOMPLETE_NATIVE_READBACK','PROVIDER_STOP'];
 export function createSyntheticExactUploadHost(input={}){return createHost(input,false);}
 export function createSyntheticNativeExactUploadHost(input={}){return createHost(input,true);}
-function createHost({packBytes,configBytes}={},nativeMode){
+export function createSyntheticRestartableNativeUploadHost({fixtureKey,descriptor=null,...input}={}){
+ return createHost(input,true,{fixtureKey,descriptor});
+}
+function createHost({packBytes,configBytes}={},nativeMode,restart=null){
  check(Buffer.isBuffer(packBytes)&&Buffer.isBuffer(configBytes),'STRICT_HOST_INPUT_BYTES');
  const pack=Buffer.from(packBytes),config=Buffer.from(configBytes),p=parseRuntimePack(pack),packSha256=hashBytes(pack),configSha256=hashBytes(config);
  // Fixture-only private, bounded, instance-lifetime raw evidence custody.
@@ -27,6 +30,7 @@ function createHost({packBytes,configBytes}={},nativeMode){
  const rawVault=new Map();let rawSize=0;
  const snapshotDigest=records=>hashCanonical(Object.keys(records).sort().map(role=>({role,request:records[role].request,observedAt:records[role].observedAt,sha256:hashBytes(records[role].bytes)})));
  function capture(records){
+  if(restart)return store.captureRaw(records);
   check(nativeMode&&plain(records)&&Object.keys(records).length>=6&&Object.keys(records).length<=8&&rawVault.size<128,'STRICT_RAW_EVIDENCE_CAPACITY');
   let size=0;const copy={};
   for(const [role,r] of Object.entries(records)){
@@ -40,6 +44,7 @@ function createHost({packBytes,configBytes}={},nativeMode){
   rawVault.set(id,{records:copy,digest:snapshotDigest(copy)});rawSize+=size;return id;
  }
  function stored(id){
+  if(restart)return store.readRaw(id);
   check(uuid(id),'STRICT_RAW_REFERENCE');
   const item=rawVault.get(id);check(item&&snapshotDigest(item.records)===item.digest,'STRICT_RAW_CUSTODY_MISSING_OR_DRIFT');
   return item.records;
@@ -131,7 +136,8 @@ function createHost({packBytes,configBytes}={},nativeMode){
   }
   throw Error('STRICT_ACTION_NOT_IMPLEMENTED');
  }
- const store=createDisposableWriterJournal({verifyEventEvidence:(s,e,d,h)=>same(compute(s,d,h,e.now).event,e)});
+ const verifyEventEvidence=(s,e,d,h)=>same(compute(s,d,h,e.now).event,e);
+ const store=restart?createSyntheticRestartableWriterJournal({...restart,packSha256,configSha256,verifyEventEvidence}):createDisposableWriterJournal({verifyEventEvidence});
  function open(){
   const j=store.open();
   function read(){return {...j.read(),...flags};}
@@ -213,5 +219,5 @@ function createHost({packBytes,configBytes}={},nativeMode){
   for(const item of rawVault.values())for(const row of Object.values(item.records))row.bytes.fill(0);
   rawVault.clear();rawSize=0;
  }
- return Object.freeze({open,cleanup});
+ return Object.freeze(restart?{open,cleanup,detach:store.detach,descriptor:store.descriptor}:{open,cleanup});
 }

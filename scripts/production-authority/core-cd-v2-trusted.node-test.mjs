@@ -607,3 +607,91 @@ test('native host UNKNOWN can later reconcile correct raw APPLIED but never reis
  const good=nativeEffectFixture(x,u.state.revision,'2026-12-11T08:30:01.000Z'),a=x.k.reconcileApplied(good);
  assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);assert.equal(a.state.steps[0].result,'APPLIED');
 }));
+
+
+import {createSyntheticRestartableNativeUploadHost} from './core-cd-v2-strict-host.mjs';
+import {randomBytes} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {join} from 'node:path';
+import {existsSync,renameSync} from 'node:fs';
+function restartFixture(fn){
+ const f=exactSubmissionFixture(),fixtureKey=randomBytes(32),h=createSyntheticRestartableNativeUploadHost({packBytes:f.packBytes,configBytes:f.configBytes,fixtureKey});
+ let j;
+ try{
+  j=h.open();
+  const a=j.acquire({admission:f.admissionInput,authorityStatus:f.authorityStatus,idleProofSha256:H(),now:NOW,expectedRevision:0});
+  assert.equal(a.status,'STRICT_SYNTHETIC_COMMITTED',a.reason);closed(a);
+  const armInput={authorityStatus:f.authorityStatus,observation:f.observation,records:nativeMetadataFixture().input.records,now:NOW,expectedRevision:a.state.revision};
+  const armed=j.arm(armInput);assert.equal(armed.status,'STRICT_SYNTHETIC_COMMITTED',armed.reason);closed(armed);
+  const claimInput={...armInput,records:nativeMetadataFixture().input.records,expectedRevision:armed.state.revision,claimId:U(87)};
+  const reopen=(overrides={})=>createSyntheticRestartableNativeUploadHost({packBytes:f.packBytes,configBytes:f.configBytes,fixtureKey,descriptor:h.descriptor,...overrides});
+  return fn({f,h,j,a,armed,claimInput,fixtureKey,reopen});
+ }finally{j?.close();h.cleanup();fixtureKey.fill(0);}
+}
+function restartChild(x,action,input){
+ const hostUrl=new URL('./core-cd-v2-strict-host.mjs',import.meta.url).href;
+ const code='import {readFileSync,writeFileSync} from "node:fs";import {createSyntheticRestartableNativeUploadHost} from '+JSON.stringify(hostUrl)+';'+
+ 'const x=JSON.parse(readFileSync(0,"utf8"));const h=createSyntheticRestartableNativeUploadHost({descriptor:x.descriptor,fixtureKey:Buffer.from(x.fixtureKey,"base64"),packBytes:Buffer.from(x.pack,"base64"),configBytes:Buffer.from(x.config,"base64")});const j=h.open();'+
+ 'for(const r of Object.values(x.input.records??{}))r.bytes=Buffer.from(r.bytes,"base64");const prior=j.read();const result=j[x.action](x.input);const after=j.read();'+
+ 'writeFileSync(1,JSON.stringify({prior:prior.status,priorState:prior.state,result,after:after.status,afterState:after.state}));process.exit(0);';
+ const payload={descriptor:x.h.descriptor,fixtureKey:x.fixtureKey.toString('base64'),pack:x.f.packBytes.toString('base64'),config:x.f.configBytes.toString('base64'),action,input:{...input,...(input.records?{records:Object.fromEntries(Object.entries(input.records).map(([k,r])=>[k,{...r,bytes:r.bytes.toString('base64')}]))}:{})}};
+ const r=spawnSync(process.execPath,['--input-type=module','-e',code],{input:JSON.stringify(payload),encoding:'utf8',timeout:30000,maxBuffer:4*1024*1024,windowsHide:true});
+ assert.equal(r.error,undefined);assert.equal(r.status,0,r.stderr?.slice(0,500));return JSON.parse(r.stdout);
+}
+test('restartable native custody authenticates raw evidence and journal in distinct processes after abrupt exit',()=>restartFixture(x=>{
+ const first=x.j.read();assert.equal(first.status,'LOCAL_DURABLE_STATE_VERIFIED');x.j.close();x.h.detach();
+ const claim=restartChild(x,'claim',x.claimInput);
+ assert.equal(claim.prior,'LOCAL_DURABLE_STATE_VERIFIED');assert.deepEqual(claim.priorState,x.armed.state);
+ assert.equal(claim.result.status,'STRICT_SYNTHETIC_COMMITTED',claim.result.reason);closed(claim.result);assert.equal(claim.afterState.armed.claim.claimId,U(87));
+ const retry=restartChild(x,'claim',{...x.claimInput,expectedRevision:claim.afterState.revision,claimId:U(88)});
+ hold(retry.result);assert.deepEqual(retry.afterState,claim.afterState);
+ const effect=nativeEffectFixture(x,claim.afterState.revision,'2026-12-11T09:01:00.000Z');
+ const applied=restartChild(x,'reconcileApplied',effect);assert.equal(applied.result.status,'STRICT_SYNTHETIC_COMMITTED',applied.result.reason);closed(applied.result);
+ assert.equal(applied.afterState.steps[0].result,'APPLIED');
+ const reopened=x.reopen(),j=reopened.open();try{
+  const terminal=j.read();assert.equal(terminal.status,'LOCAL_DURABLE_STATE_VERIFIED',terminal.reason);assert.deepEqual(terminal.state,applied.afterState);
+  assert.ok(!JSON.stringify(terminal.history).includes('synthetic-runtime-managed-value'));
+  assert.throws(()=>reopened.cleanup(),/CLEANUP_NOT_CREATOR|JOURNAL_CONNECTIONS_OPEN/);
+ }finally{j.close();reopened.detach();}
+}));
+test('restartable native custody rejects wrong key and immutable artifact pins before replay',()=>restartFixture(x=>{
+ assert.throws(()=>x.reopen({fixtureKey:randomBytes(32)}),/IDENTITY_OR_KEY_DRIFT/);
+ assert.throws(()=>x.reopen({configBytes:Buffer.concat([x.f.configBytes,Buffer.from('\n')])}),/RESTART_ARTIFACT_DRIFT/);
+ assert.throws(()=>x.reopen({descriptor:{...x.h.descriptor,fixtureId:U(123)}}),/IDENTITY_OR_KEY_DRIFT/);
+ const r=x.reopen(),j=r.open();try{assert.deepEqual(j.read().state,x.armed.state);}finally{j.close();r.detach();}
+}));
+test('restartable raw custody is encrypted at rest and references are not plaintext evidence',()=>restartFixture(x=>{
+ const path=join(x.h.descriptor.directory,'control.sqlite'),r=x.j.read(),id=r.history.at(-1).details.rawEvidenceId;
+ const db=new DatabaseSync(path,{readOnly:true});try{
+  const row=db.prepare('SELECT id,nonce,tag,ciphertext,raw_size FROM raw_evidence WHERE id=?').get(id);
+  assert.equal(row.id,id);assert.equal(row.nonce.length,12);assert.equal(row.tag.length,16);assert.ok(row.raw_size>0);
+  assert.ok(!Buffer.from(row.ciphertext).includes(Buffer.from('synthetic-runtime-managed-value')));
+  assert.ok(!JSON.stringify(r.history).includes('synthetic-runtime-managed-value'));
+ }finally{db.close();}
+ for(const f of [path,path+'-wal'])if(existsSync(f)){const bytes=readFileSync(f);assert.ok(!bytes.includes(Buffer.from('synthetic-runtime-managed-value')));assert.ok(!bytes.includes(x.fixtureKey));}
+}));
+for(const [name,mutation] of [
+ ['missing raw record',(db,id)=>db.prepare('DELETE FROM raw_evidence WHERE id=?').run(id)],
+ ['raw ciphertext tamper',(db,id)=>db.prepare('UPDATE raw_evidence SET ciphertext=zeroblob(length(ciphertext)) WHERE id=?').run(id)],
+ ['raw authenticated size tamper',(db,id)=>db.prepare('UPDATE raw_evidence SET raw_size=raw_size+1 WHERE id=?').run(id)],
+ ['raw nonce substitution',(db,id)=>db.prepare('UPDATE raw_evidence SET nonce=zeroblob(12) WHERE id=?').run(id)],
+ ['journal chain tamper',(db,id)=>db.prepare('UPDATE events SET chain=? WHERE revision=2').run(H('b'))]
+])test('restartable custody fails closed after '+name,()=>restartFixture(x=>{
+ const before=x.j.read(),id=before.history.at(-1).details.rawEvidenceId;x.j.close();
+ const db=new DatabaseSync(join(x.h.descriptor.directory,'control.sqlite'));try{assert.equal(mutation(db,id).changes,1);}finally{db.close();}
+ const r=x.reopen(),j=r.open();try{hold(j.read());hold(j.claim(x.claimInput));}finally{j.close();r.detach();}
+}));
+test('restartable custody never reinitializes a missing journal or opens an arbitrary directory',()=>restartFixture(x=>{
+ const d={...x.h.descriptor,directory:join(x.h.descriptor.directory,'missing')};
+ assert.throws(()=>x.reopen({descriptor:d}),/SYNTHETIC_RESTART_DIRECTORY/);
+ const r=x.reopen();try{assert.throws(()=>r.cleanup(),/SYNTHETIC_RESTART_CLEANUP_NOT_CREATOR/);}finally{r.detach();}
+ x.j.close();
+ const attached=x.reopen(),path=join(x.h.descriptor.directory,'control.sqlite'),saved=path+'.synthetic-held';
+ renameSync(path,saved);
+ try{
+  assert.throws(()=>x.reopen(),/SYNTHETIC_RESTART_JOURNAL_MISSING/);
+  assert.throws(()=>attached.open(),/SYNTHETIC_RESTART_JOURNAL_MISSING/);
+  assert.equal(existsSync(path),false);
+ }finally{renameSync(saved,path);attached.detach();}
+}));
