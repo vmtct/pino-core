@@ -21,7 +21,7 @@ export function createM4cClaimedOperator({ claims, readInventory, verifyNativeAd
     const plan = prepareOperatorAbiStep({ manifest: scope, phase, observation, now: clock() });
     check(plan.status === 'OPERATOR_ABI_REVIEW_ONLY', plan.reason ?? 'M4C_INTENT_UNQUALIFIED');
     const admission = await verifyNativeAdmission(structuredClone({
-      manifest: scope, phase, intent: plan.intent, intentSha256: plan.intentSha256,
+      manifest: scope, phase, intent: plan.intent, intentSha256: plan.intentSha256, observation,
     }));
     check(admission?.intentSha256 === plan.intentSha256 && digest(admission.evidenceSha256), 'M4C_EXACT_NATIVE_ADMISSION_REQUIRED');
 

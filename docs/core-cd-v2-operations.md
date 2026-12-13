@@ -242,3 +242,29 @@ credential, cleanup or Production authority is provided by this module.
 Actual secret inheritance, independent cleanup, external recovery, build-once
 Staging artifact and M5 authority remain separate gates. Do not retry an
 ambiguous effect; retain custody pending native reconciliation.
+
+### M4C Founder-held custody signer (source-only)
+
+Founder approved the sole-Founder cleanup model and isolated signer preparation
+on 2026-12-13. The existing user tokens passed authentication in run 48997073962;
+that receipt contains no policy IDs or scope proof. The current broad writer is
+not admitted for a disposable mutation. Reader route coverage is not proven.
+
+The issuer is constructed with immutable authority, a separately held Ed25519
+private key, a fixed independent observer, and a separate durable SQLite
+checkpoint store. It checks the exact original plan against a fresh independent
+inventory and reserves each phase before signing. The runner's claim store and
+one-use submission budget are unchanged. This is not a blind signing endpoint.
+The policy reviewer uses actual token detail/verification responses and the
+independently observed permission-group catalog, never token names alone.
+Exact resource-selector encoding and complete zone inventory must be observed;
+unknown provider resource encodings HOLD. Existing tokens are not modified.
+
+The signer implementation is not itself proof of independent custody. Before
+real deployment, establish a Founder-controlled separate security principal
+and host/store access boundary (i3 is a proposed host, not an attested boundary);
+verify cleanup grant/credential, actual writer exclusivity, native permission
+readback, durable journal identity, external STOP and authenticated transport.
+No private key may be generated or exported into the executor's custody.
+No live signer endpoint, protected rehearsal activation, token access or
+provider mutation follows from source tests.

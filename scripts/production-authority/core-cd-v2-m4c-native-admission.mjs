@@ -4,6 +4,7 @@
 // access a Cloudflare token value.
 import { check, digest, exactKeys, hashCanonical, positive, same, sha, uuid } from './core-cd-v2-canonical.mjs';
 import { CONTROL } from './core-cd-v2-m4a-native-preflight.mjs';
+import { prepareOperatorAbiStep } from './core-cd-v2-m4b-operator-abi.mjs';
 
 const workflow = '.github/workflows/core-cdv2-m4c-rehearsal.yml';
 const repository = '/repos/' + CONTROL.repo;
@@ -124,13 +125,15 @@ export function createM4cNativeAdmissionVerifier({ authority, runner, readGitHub
     return start;
   }
 
-  async function verifyNativeAdmission({ manifest, phase, intent, intentSha256, claimStore }) {
+  async function verifyNativeAdmission({ manifest, phase, intent, intentSha256, claimStore, observation }) {
     check(intent?.manifestSha256 === a.manifestSha256 && intent.phase === phase &&
       ['predecessor', 'distractor', 'candidate'].includes(phase) && digest(intentSha256) &&
       hashCanonical(intent) === intentSha256, 'M4C_NATIVE_EXACT_INTENT');
+    const reconstructed = prepareOperatorAbiStep({ manifest, phase, observation, now: clock() });
+    check(reconstructed.status === 'OPERATOR_ABI_REVIEW_ONLY' && reconstructed.intentSha256 === intentSha256 && same(reconstructed.intent, intent), 'M4C_NATIVE_EXACT_OBSERVATION');
     const start = await verifyRun({ manifest, claimStore });
     const custody = await readCustody({ operationId: a.operationId, manifestSha256: a.manifestSha256,
-      intentSha256, target: structuredClone(manifest.target), claimStore });
+      intentSha256, target: structuredClone(manifest.target), claimStore, phase, intent: structuredClone(intent), observation: structuredClone(observation) });
     const end = clock();
     active(end);
     verifyM4cCustodyEvidence(custody, { authority: a, intentSha256, claimStore, start, end });

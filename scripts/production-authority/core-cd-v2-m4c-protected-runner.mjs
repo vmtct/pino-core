@@ -73,7 +73,7 @@ export async function runM4cProtectedHost({
     async getReaderToken() {
       await readCustody({
         operationId: authority.operationId, manifestSha256: authority.manifestSha256,
-        intentSha256: null, target: structuredClone(manifest.target), claimStore,
+        intentSha256: null, target: structuredClone(manifest.target), claimStore, phase: null, intent: null, observation: null,
       });
       const token = await getReaderToken();
       verifyJournal();
