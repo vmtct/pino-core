@@ -64,6 +64,7 @@ import { dispatchPinoriaSelfItemReadTransport } from "./pinoria-self-item-read-t
 import { dispatchPinoriaSelfItemCommandTransport } from "./pinoria-self-item-command-transport";
 import { dispatchPinoriaSelfLoadoutTransport } from "./pinoria-self-loadout-transport";
 import { dispatchBoOpenStudioWalkin } from "./open-studio-walkin-transport";
+import {dispatchStaffMissionRuntime} from "../staff-mission-candidate";
 import { dispatchStagingCenterAffiliationFixture } from "./staging-center-affiliation-fixture-transport";
 import { dispatchSubscriptionSpecialtyGrantTransport } from "./subscription-specialty-grant-transport";
 
@@ -240,6 +241,8 @@ async function executeBoWithPrincipal(
     if (mytimeGuest) return {status:mytimeGuest.status,body:mytimeGuest.body,requestId:context.requestId};
     const postDraft = await dispatchBoPostDraft(env,actorContext,access,principal,request);
     if (postDraft) return {status:postDraft.status,body:postDraft.body,requestId:context.requestId};
+    const staffMission=await dispatchStaffMissionRuntime(env.DB,actorContext,principal,"BO",request);
+    if(staffMission)return{status:staffMission.status,body:staffMission.body,requestId:context.requestId};
     const plsWishEvent=await dispatchBoPlsWishEvent(env,actorContext,access,principal,request);
     if(plsWishEvent)return{status:plsWishEvent.status,body:plsWishEvent.body,requestId:context.requestId};
     const afterschoolPin = await dispatchAfterschoolPinIssueTransport(env,actorContext,access,principal,request);

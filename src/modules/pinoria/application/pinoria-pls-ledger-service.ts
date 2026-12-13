@@ -2,8 +2,10 @@ import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+
+import {NativeToppiPlsCandidate} from "../../wish/application/person-pls-native-toppi-candidate";
 
 const PLS_SCOPE = "pinoria.pls.toppi_practice.v1";
 
@@ -52,6 +54,10 @@ export class PinoriaPlsLedgerService {
 
   async ingest(context: RequestContext, input: IngestToppiPlsRewardInput): Promise<PinoriaPlsReceiptProjection> {
     validateInput(input);
+    if(await this.cutoverMode()==="PERSON"){
+      const receipt=await new NativeToppiPlsCandidate(this.db,this.clock).ingest(context,input);
+      return {ledgerId:parseCanonicalId<"pinoria_pls_ledger">(receipt.receiptId),studentProfileId:input.studentProfileId,rewardCode:"PLS",amount:receipt.amount,balanceAfter:receipt.earnedAfter,sourceReceiptId:receipt.sourceReceiptId,replayed:receipt.replayed};
+    }
     const replayEvidence = await evidence(input);
     const existing = await this.findReceipt(replayEvidence.idempotencyKeyHash);
     if (existing) return this.replay(existing, replayEvidence.requestFingerprint, input);
@@ -124,11 +130,37 @@ export class PinoriaPlsLedgerService {
     return projection(parseStored(committed), false);
   }
 
-  async balance(studentProfileId: CanonicalId<"student_profile">): Promise<PinoriaPlsBalanceProjection> {
+  async cutoverMode():Promise<"ABSENT"|"LEGACY"|"DRAIN"|"PERSON">{
+    return (await this.cutoverState()).mode;
+  }
+
+  async cutoverState():Promise<{mode:"ABSENT"|"LEGACY"|"DRAIN"|"PERSON";epoch:number}>{
+    const table=await this.db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='candidate_person_pls_cutover_control'").first<{n:number}>();
+    if(table?.n===0)return {mode:"ABSENT",epoch:0};
+    if(table?.n!==1)throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");
+    const row=await this.db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control WHERE id=1").first<{mode:string;epoch:number}>();
+    if(!row||!Number.isSafeInteger(row.epoch)||row.epoch<1)throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");
+    if(row.mode==="LEGACY"||row.mode==="DRAIN"||row.mode==="PERSON")return {mode:row.mode,epoch:row.epoch};
+    throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");
+  }
+
+  async balance(studentProfileId: CanonicalId<"student_profile">,environment?:string): Promise<PinoriaPlsBalanceProjection> {
+    const mode=await this.cutoverMode();
+    if(mode==="DRAIN")throw Error("PLS_CUTOVER_DRAIN");
+    if(mode==="PERSON"){
+      if(environment!=="development"&&environment!=="staging")throw Error("PLS_PERSON_READ_ENVIRONMENT_DENIED");
+      const row=await this.db.prepare(`SELECT b.balance FROM student_profile_identity_view s JOIN candidate_person_pls_balances b ON b.person_id=s.person_id
+       WHERE s.id=? AND s.status='ACTIVE' AND EXISTS(SELECT 1 FROM candidate_person_pls_cutover_control WHERE id=1 AND mode='PERSON')
+       AND (SELECT COUNT(*) FROM (SELECT student_profile_id,person_id FROM person_student_profile_links UNION ALL SELECT student_profile_id,person_id FROM person_student_profile_explicit_links) l WHERE l.student_profile_id=s.id)=1
+       AND EXISTS(SELECT 1 FROM (SELECT student_profile_id,person_id FROM person_student_profile_links UNION ALL SELECT student_profile_id,person_id FROM person_student_profile_explicit_links) l WHERE l.student_profile_id=s.id AND l.person_id=s.person_id)`).bind(studentProfileId).first<{balance:number}>();
+      if(!row||!Number.isSafeInteger(row.balance))throw Error("PLS_PERSON_BALANCE_UNAVAILABLE");
+      return {studentProfileId,rewardCode:"PLS",balance:row.balance};
+    }
     await this.requireActiveStudent(studentProfileId);
     const row = await this.db.prepare(`
       SELECT balance FROM pinoria_pls_balances WHERE student_profile_id=?
     `).bind(studentProfileId).first<{ balance: number }>();
+    if(await this.cutoverMode()!==mode)throw Error("PLS_CUTOVER_READ_CHANGED");
     return { studentProfileId, rewardCode: "PLS", balance: Number(row?.balance ?? 0) };
   }
 

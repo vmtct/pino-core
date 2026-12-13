@@ -56,7 +56,7 @@ export async function dispatchTosTvPublishedPolicyRead(
     : await readPublishedTvPolicy(reader, query.policyRef, centerId, false);
   if (snapshot || events) {
     const presence = new PinoriaPresenceService(env.DB);
-    const data = snapshot ? await presence.snapshot(centerId) : await presence.events(centerId, after as number, 100);
+    const data = snapshot ? await presence.snapshot(centerId,env.APP_ENV) : await presence.events(centerId, after as number, 100);
     return { status: 200, body: { data } };
   }
   return { status: 200, body: { data: policy } };
