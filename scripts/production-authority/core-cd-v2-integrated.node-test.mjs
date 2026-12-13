@@ -33,14 +33,15 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const dir=new URL('../../.github/workflows/',import.meta.url);
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
  // Preserve the historical baseline and pin the separate credential workflows.
- const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml']);
- assert.equal(files.length,174);
+ const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml']);
+ assert.equal(files.length,175);
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
  assert.deepEqual(inv,JSON.parse(read('ops/core-cd-v2/source-workflow-census.json')));
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
   {name:'core-cdv2-m4-bootstrap.yml',sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'},
+  {name:'core-cdv2-m4c-policy-review.yml',sha256:'2155e66ee8aadf3709a3c1495f7aca005120bfaad1dc2d8c47f7b062c1da6890',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-rehearsal.yml',sha256:'66aa1239acc94e94fcb08bfcfe466ad8ef4db101ea36eb1ce7fe2b7fd0a908d9',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-user-auth-check.yml',sha256:'1554e851ce914db9c2bb16e1cb2e27232f88a46885f3b60256437a01db13efb2',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
  ]);
@@ -243,4 +244,54 @@ test('writer refusal or duplicate returned identity fails closed without retry o
  for(const writer of [{status:403},activeUserToken('a')]){
   const r=await simulateUserAuth({responses:[activeUserToken('a'),writer]});assert.equal(r.exitCode,1);assert.equal(r.calls.length,2);assert.deepEqual(r.logs,['READER_AUTH_ACTIVE','WRITER_AUTH_OR_DISTINCT_ID_FAIL']);
  }
+});
+
+// PAP-2702: bounded recovery of the prior OAuth token-list denial using the
+// independently provisioned policy-read-only credential. Offline fake HTTPS.
+import {createHash} from 'node:crypto';
+const policyWorkflowName='core-cdv2-m4c-policy-review.yml';
+const policyOperation='3e3a88ea-81ac-4c9a-bc63-4f7d5f4c7813';
+const policyNames=['cdv2-m4c-policy-reader-20261213','cdv2-m4c-reader-20261212-i5','cdv2-m4c-writer-20261212-i5'];
+const policyCode=()=>{const source=read('.github/workflows/'+policyWorkflowName).toString('utf8');const match=source.match(/\n          node <<'NODE'\n([\s\S]+?)\n          NODE\n/);assert.ok(match);return match[1].split('\n').map(s=>s.replace(/^ {10}/,'')).join('\n')};
+function policyFixture(){
+ const group=(c,name)=>({id:c.repeat(32),name});
+ const catalog=[group('a','API Tokens Read'),group('b','Workers Metadata Read-Only'),group('c','Workers Editor')];
+ const names=policyNames;
+ const tokens=names.map((name,i)=>({id:String(i+1).repeat(32),name,status:'active',expires_on:'2099-12-19T16:59:59Z',policies:[{id:String(i+4).repeat(32),effect:'allow',permission_groups:[catalog[i]],resources:i===0?{['com.cloudflare.api.user.'+'a'.repeat(32)]:'*'}:{'com.cloudflare.api.account.*':'*'}}],token_prefix:'fixture-prefix',token_suffix:'fixture-suffix'}));
+ const ok=(result,info)=>({status:200,body:{success:true,errors:[],result,...(info?{result_info:info}:{})}});
+ return [ok({id:tokens[0].id,status:'active'}),ok(tokens,{page:1,count:3,total_count:3,per_page:100}),ok(tokens[0]),ok(catalog),ok(tokens[1]),ok(tokens[2])];
+}
+async function simulatePolicyReview({responses=policyFixture(),env={}}={}){
+ const calls=[],logs=[],proc={env:{OPERATION_ID:policyOperation,M4C_POLICY_READER_TOKEN:'fixture-policy-reader',...env},exitCode:0};
+ const request=(options,callback)=>{calls.push(options);const req=new EventEmitter();req.destroy=()=>{};req.end=()=>{
+   const next=responses[calls.length-1];if(!next||next.error){req.emit('error',new Error('fixture'));return}
+   const res=new EventEmitter();res.statusCode=next.status;res.destroy=()=>{};callback(res);
+   if(next.status===200){res.emit('data',Buffer.from(next.raw??JSON.stringify(next.body)));res.emit('end')}
+  };return req};
+ await runInNewContext(policyCode(),{require:n=>n==='node:https'?{request}:n==='node:crypto'?{createHash}:assert.fail(n),process:proc,console:{log:s=>logs.push(s)},Buffer,setTimeout,clearTimeout});
+ return {calls,logs,exitCode:proc.exitCode};
+}
+test('policy recovery is six fixed GETs under a distinct protected policy credential, metadata only',async()=>{
+ const r=await simulatePolicyReview();assert.equal(r.exitCode,0);assert.equal(r.calls.length,6);
+ const p='/client/v4/user/tokens';assert.deepEqual(r.calls.map(x=>x.path),[p+'/verify',p+'?page=1&per_page=100&include_expired=false',p+'/'+'1'.repeat(32),p+'/permission_groups',p+'/'+'2'.repeat(32),p+'/'+'3'.repeat(32)]);
+ for(const c of r.calls){assert.equal(c.method,'GET');assert.equal(c.hostname,'api.cloudflare.com');assert.equal(c.port,443);assert.equal(c.agent,false);assert.equal(c.rejectUnauthorized,true);assert.equal(c.headers.authorization,'Bearer fixture-policy-reader')}
+ const j=JSON.parse(r.logs.find(x=>x.startsWith('NAMED_TOKEN_POLICY_REVIEW ')).slice('NAMED_TOKEN_POLICY_REVIEW '.length));
+ assert.equal(j.requests,6);assert.equal(j.runtimeSecretIdentityBound,false);assert.equal(j.hostedPermissionQualified,false);assert.equal(j.mutationAuthorized,false);
+ assert.equal(j.tokens[1].policies[0].resources[0].keyWildcard,true);assert.deepEqual(j.tokens[1].policies[0].groups,['Workers Editor']);
+ assert.ok(!r.logs.join(' ').includes('fixture-'));assert.ok(!r.logs.join(' ').includes('2'.repeat(32)));assert.ok(!r.logs.join(' ').includes('3'.repeat(32)));
+});
+test('policy recovery refuses wrong operation or empty credential before opening a request',async()=>{
+ for(const env of [{OPERATION_ID:'wrong'},{M4C_POLICY_READER_TOKEN:''}]){const r=await simulatePolicyReview({env});assert.equal(r.exitCode,1);assert.equal(r.calls.length,0)}
+});
+test('policy recovery stops on repeated denial without another attempt or target detail read',async()=>{
+ const responses=policyFixture();responses[1]={status:403};const r=await simulatePolicyReview({responses});
+ assert.equal(r.exitCode,1);assert.equal(r.calls.length,2);assert.deepEqual(r.logs,['POLICY_READER_AUTH_ACTIVE','POLICY_PROVIDER_DENIED']);
+});
+test('policy recovery refuses incomplete list, wrong own identity, extra own permissions and unknown group',async()=>{
+ for(const [idx,mutate,count] of [
+  [1,x=>x.body.result_info.total_count=4,2],
+  [0,x=>x.body.result.id='9'.repeat(32),2],
+  [2,x=>x.body.result.policies[0].permission_groups.push({id:'b'.repeat(32),name:'Workers Metadata Read-Only'}),4],
+  [4,x=>x.body.result.policies[0].permission_groups[0]={id:'e'.repeat(32),name:'Workers Metadata Read-Only'},5]
+ ]){const responses=policyFixture();mutate(responses[idx]);const r=await simulatePolicyReview({responses});assert.equal(r.exitCode,1);assert.equal(r.calls.length,count);assert.ok(!r.logs.some(x=>x.startsWith('NAMED_TOKEN_POLICY_REVIEW ')))}
 });
