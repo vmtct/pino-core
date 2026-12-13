@@ -1,5 +1,8 @@
+import { once } from 'node:events';
+import { createServer as createNetServer } from 'node:net';
+import { createM4cCustodyHttpsServer, createM4cCustodyHttpsClient, runM4cProtectedHostWithCustodyTransport } from './core-cd-v2-m4c-custody-transport.mjs';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign, verify } from 'node:crypto';
+import { generateKeyPairSync, sign, verify, X509Certificate } from 'node:crypto';
 import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -747,7 +750,70 @@ test('Founder custody signer checks exact native Worker selectors and independen
  }finally{checkpoints.close()}
 });
 
-test('real custody issuer composes with the protected host for three exact synthetic effects', async t=>{
+// Minimal fixture-only X.509 construction using Node Crypto. Ephemeral keys
+// stay in this process; no external tools, certificates, files or launch rights.
+function fixtureTlsMaterials(){
+ const der=(tag,...parts)=>{
+  const body=Buffer.concat(parts);
+  const size=body.length;
+  const length=size<128?Buffer.from([size]):size<=255?Buffer.from([129,size]):Buffer.from([130,size>>8,size&255]);
+  return Buffer.concat([Buffer.from([tag]),length,body]);
+ };
+ const seq=(...p)=>der(0x30,...p), oid=hex=>der(0x06,Buffer.from(hex,'hex'));
+ const integer=n=>der(0x02,Buffer.from([n]));
+ const bool=der(0x01,Buffer.from([255]));
+ const oct=b=>der(0x04,b);
+ const bits=(unused,b)=>der(0x03,Buffer.from([unused]),b);
+ const name=cn=>seq(der(0x31,seq(oid('550403'),der(0x0c,Buffer.from(cn)))));
+ const alg=seq(oid('2a8648ce3d040302')); // ECDSA with SHA-256
+ const time=ms=>der(0x18,Buffer.from(new Date(ms).toISOString().replace(/[-:]/g,'').replace('T','').replace(/\.\d{3}Z$/,'Z')));
+ const extension=(id,value,critical=false)=>seq(oid(id),...(critical?[bool]:[]),oct(value));
+ const start=Date.now()-86400000,end=start+3*86400000;
+ const caKeys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+ const caName=name('PINO Offline Fixture CA');
+ function cert(keys,subject,serial,usage){
+  const extensions=[
+   extension('551d13',usage==='ca'?seq(bool):seq(),true),
+   extension('551d0f',usage==='ca'?bits(1,Buffer.from([0x06])):bits(7,Buffer.from([0x80])),true),
+   ...(usage==='ca'?[]:[extension('551d25',seq(oid(usage==='server'?'2b06010505070301':'2b06010505070302')))]),
+   ...(usage==='server'?[extension('551d11',seq(der(0x87,Buffer.from([127,0,0,1]))))]:[])
+  ];
+  const tbs=seq(der(0xa0,integer(2)),integer(serial),alg,caName,seq(time(start),time(end)),subject,
+   keys.publicKey.export({type:'spki',format:'der'}),der(0xa3,seq(...extensions)));
+  const signed=seq(tbs,alg,bits(0,sign('sha256',tbs,caKeys.privateKey)));
+  return '-----BEGIN CERTIFICATE-----\n'+signed.toString('base64').match(/.{1,64}/g).join('\n')+'\n-----END CERTIFICATE-----\n';
+ }
+ const ca=cert(caKeys,caName,1,'ca');
+ function leaf(cn,serial,usage){
+  const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  return {key:keys.privateKey.export({type:'pkcs8',format:'pem'}),cert:cert(keys,name(cn),serial,usage),ca};
+ }
+ return {serverTls:leaf('server',2,'server'),clientTls:leaf('client',3,'client'),otherTls:leaf('other',4,'client')};
+}
+
+async function createM4cTlsFixture(t,{admission,signer}){
+ const {serverTls,clientTls,otherTls}=fixtureTlsMaterials();
+ const certDigest=tls=>hashBytes(new X509Certificate(tls.cert).raw);
+ const temporary=createNetServer();
+ temporary.listen(0,'127.0.0.1');await once(temporary,'listening');
+ const port=temporary.address().port;
+ await new Promise((resolve,reject)=>temporary.close(e=>e?reject(e):resolve()));
+ const trustedAdmissionSha256=hashCanonical(admission);
+ const link={kind:'PINO_CDV2_M4C_CUSTODY_LINK_V1',admissionSha256:trustedAdmissionSha256,
+    controlSha:admission.authority.controlSha,operationId:admission.authority.operationId,
+    signerPublicKeySha256:hashBytes(signer.publicKey.export({type:'spki',format:'der'})),
+    clientCertificateSha256:certDigest(clientTls),serverCertificateSha256:certDigest(serverTls),
+    endpoint:'https://127.0.0.1:'+port+'/v1/m4c/custody'};
+ const trustedLinkSha256=hashCanonical(link);
+ const common={admission,trustedAdmissionSha256,link,trustedLinkSha256};
+ const server=createM4cCustodyHttpsServer({...common,signer,tls:serverTls});
+ server.listen(port,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(()=>resolve());}));
+ return {link,trustedLinkSha256,tls:clientTls,otherTls,certDigest,
+   client:(changes={})=>createM4cCustodyHttpsClient({...common,custodyPublicKey:signer.publicKey,tls:clientTls,...changes})};
+}
+
+async function exerciseRealCustodyIssuer(t,overTls){
  const f=hostFixture(t),{host,cloudflare,initial,access,authority}=f;
  const target=host.admission.manifest.target,account=target.accountId,worker=target.workerId,zone='a'.repeat(32);
  const expiresAt='2026-12-12T10:00:00.000Z';
@@ -786,15 +852,60 @@ test('real custody issuer composes with the protected host for three exact synth
    return jsonResponse(cloudflare.envelope({id:versionId}),201);
   },true)};
  try {
-  const result=await runM4cProtectedHost(wired);
+  let run=()=>runM4cProtectedHost(wired);
+  if(overTls){
+   const transport=await createM4cTlsFixture(t,{admission,signer:{publicKey,async issue(q){
+     const receipt=await signer.issue(q);signatures.push(q.phase);return receipt;
+   }}});
+   const transportHost={...wired}; delete transportHost.readSignedCustody;
+   run=()=>runM4cProtectedHostWithCustodyTransport({host:transportHost,...transport});
+  }
+  const result=await run();
   assert.deepEqual(signatures,[null,'predecessor','distractor','candidate']);
   assert.deepEqual(deploys,[true,false,false]);
   assert.deepEqual(access,{reader:1,writer:3,post:3});
   assert.equal(result.status,'M4C_READBACK_COMPLETE_CLEANUP_PENDING');
   assert.equal(result.releaseAuthorized,false);
-  await assert.rejects(runM4cProtectedHost(wired),/INDEPENDENT_INVENTORY|ALREADY_CLAIMED/);
+  await assert.rejects(run(),overTls?/M4C_LINK_STOP_RECONCILE_ONLY/:/INDEPENDENT_INVENTORY|ALREADY_CLAIMED/);
   assert.equal(access.post,3);
  }finally{checkpoints.close()}
+}
+
+test('real custody issuer composes with the protected host for three exact synthetic effects', t=>exerciseRealCustodyIssuer(t,false));
+test('real custody issuer over mutually authenticated TLS composes for exactly three synthetic effects', t=>exerciseRealCustodyIssuer(t,true));
+
+test('custody transport rejects wrong peer pins, drift, and replay without opening provider credentials',async t=>{
+ const f=hostFixture(t),{host,access}=f;
+ const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+ const admission=host.admission;
+ let issued=0;
+ const signer={publicKey,async issue(q){
+  issued++;
+  const payload={kind:'PINO_CDV2_M4C_SIGNED_CUSTODY_V1',
+   claimStoreIdentitySha256:q.claimStoreIdentitySha256,evidence:f.readCustody(q)};
+  return {...payload,signature:sign(null,Buffer.from(canonicalJson(payload)),privateKey).toString('base64url')};
+ }};
+ const tls=await createM4cTlsFixture(t,{admission,signer});
+ const q={operationId:admission.authority.operationId,manifestSha256:admission.authority.manifestSha256,
+   intentSha256:null,target:admission.manifest.target,claimStore:admission.authority.claimStore,
+   claimStoreIdentitySha256:admission.claimStoreIdentitySha256,phase:null,intent:null,observation:null};
+ const badServer={...tls.link,serverCertificateSha256:'0'.repeat(64)};
+ let c=tls.client({link:badServer,trustedLinkSha256:hashCanonical(badServer)});
+ await assert.rejects(c(q),/STOP_RECONCILE_ONLY/);await assert.rejects(c(q),/M4C_LINK_STOPPED/);
+ const badClient={...tls.link,clientCertificateSha256:tls.certDigest(tls.otherTls)};
+ c=tls.client({link:badClient,trustedLinkSha256:hashCanonical(badClient),tls:tls.otherTls});
+ await assert.rejects(c(q),/STOP_RECONCILE_ONLY/);
+ c=tls.client();await assert.rejects(c({...q,operationId:id(999)}),/STOP_RECONCILE_ONLY/);
+ c=tls.client();await assert.rejects(c({...q,phase:'candidate'}),/STOP_RECONCILE_ONLY/);
+ assert.equal(issued,0);
+ assert.throws(()=>tls.client({trustedLinkSha256:'0'.repeat(64)}),/LINK_PIN_DRIFT/);
+ assert.throws(()=>tls.client({custodyPublicKey:generateKeyPairSync('ed25519').publicKey}),/LINK_PIN_DRIFT/);
+ assert.throws(()=>runM4cProtectedHostWithCustodyTransport({host,...tls}),/NO_CALLBACK_FALLBACK/);
+ c=tls.client();
+ const r=await c(q);assert.equal(r.evidence.operationId,q.operationId);
+ await assert.rejects(c(q),/STOP_RECONCILE_ONLY/);await assert.rejects(c(q),/M4C_LINK_STOPPED/);
+ assert.equal(issued,1);
+ assert.deepEqual(access,{reader:0,writer:0,post:0});
 });
 
 test('Founder policy metadata reader pins all GETs to the account and stops after denial', async()=>{
