@@ -46,7 +46,7 @@ export const PERMISSION_REGISTRY = [
   permission("identity.mytime_guest.view", "identity", "View MyTime Guests", "Read Guest profiles in an explicitly authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("identity.mytime_guest.create", "identity", "Create MyTime Guest", "Create one canonical Person-linked Guest in the selected Center with atomic audit and replay.", "mutation", "BO", CENTER_SCOPES),
   permission("identity.mytime_guest.edit", "identity", "Edit MyTime Guest", "Patch Guest descriptive fields in the selected Center with CAS and audit, without changing identity or Center.", "mutation", "BO", CENTER_SCOPES),
-  permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read a center-scoped, masked Parent Directory without revealing raw contact identifiers or modifying Guardian links.", "read", "BO", CENTER_SCOPES),
+  permission("identity.parent_directory.view", "identity", "View Parent Directory", "Read the authorized Parent Directory and contact display in an explicitly selected Center; does not modify Guardian links or credentials.", "read", "BO", CENTER_SCOPES),
   // PAP-2211: account lifecycle is separate from PIN issue/reset and credential provisioning.
   permission("identity.person_account.view", "identity", "View Person Accounts", "Read Person-linked Piner account lifecycle, actor roles and login-readiness flags in an authorized Center.", "read", "BO", CENTER_SCOPES),
   permission("identity.person_account.create", "identity", "Create Person Account", "Create an ACTIVE Piner account for an explicitly Person-linked eligible Student, Parent or Guest in the selected Center; does not issue credentials or sessions.", "mutation", "BO", CENTER_SCOPES),
@@ -101,7 +101,7 @@ export const PERMISSION_REGISTRY = [
   permission("staff.registration.view", "staff", "View Center Staff registration", "Read pending registration routing and minimal applicant projection within an explicitly authorized Center.", "read", "BO", CENTER_ONLY),
   permission("staff.registration.review", "staff", "Review Center Staff registration", "Review an applicant routed to the selected Center; no general Access administration.", "mutation", "BO", CENTER_ONLY),
   permission("staff.record.view", "staff", "View staff records", "View an authorized staff operational record.", "read", "BO", ALL_SCOPES),
-  permission("staff.record.private.view", "staff", "View private staff data", "View authorized Staff CCCD, Bank information, and protected CCCD documents.", "read", "BO", CENTER_SCOPES),
+  permission("staff.record.private.view", "staff", "View private staff data", "Read protected Staff identity and bank data, CCCD documents and authorized compensation records under existing subject and scope guards; does not grant mutation or general payroll access.", "read", "BO", CENTER_SCOPES),
   permission("staff.record.create", "staff", "Create staff records", "Create a native canonical StaffMember record.", "mutation", "BO", ALL_SCOPES),
   permission("staff.record.update", "staff", "Update staff records", "Update authorized staff operational and profile fields.", "mutation", "BO", ALL_SCOPES),
   permission("staff.compensation.manage", "staff", "Manage Staff compensation", "Manage HO-owned effective-dated private Staff wage rates; distinct from generic Staff record mutation or BO payroll settlement.", "mutation", "BO", CENTER_SCOPES),
