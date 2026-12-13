@@ -22,6 +22,9 @@ const roles = Object.freeze({
  zone: ['Zone Read','Workers Routes Read'],
  writer: ['Individual Workers Editor']
 });
+const accountScope = 'com.cloudflare.api.account';
+const workerScope = 'com.cloudflare.edge.worker.script';
+const zoneScope = 'com.cloudflare.api.account.zone';
 const sorted = x => [...x].sort();
 function identity(verified, policy, now, expiresAt) {
  check(tokenId(verified?.id) && verified.status === 'active' && policy?.id === verified.id &&
@@ -35,24 +38,15 @@ function identity(verified, policy, now, expiresAt) {
  check(Array.isArray(policy.policies) && policy.policies.length > 0, 'M4C_TOKEN_POLICIES');
  return verified.id;
 }
-// Provider resource encodings are accepted only after independent observation.
-// This intentionally supports a narrow explicit-ID form; unknown shapes HOLD.
-// A wildcard value is allowed only beneath an already exact resource selector.
-function explicitSelector(resources, id, parentId) {
- check(plain(resources) && Object.keys(resources).length === 1,'M4C_POLICY_RESOURCE_SHAPE');
- // Deliberately narrow shape review, not a claim that Cloudflare serializes
- // individual Worker selectors this way. Native evidence must qualify it.
- const key=parentId?'com.cloudflare.api.account.'+parentId+'.worker.'+id:'com.cloudflare.api.account.zone.'+id;
- check(same(resources,{[key]:'*'}),'M4C_POLICY_RESOURCE_SCOPE');
-}
-function reviewGroups(policy, groups, catalog) {
+function reviewGroups(policy, groups, scope, catalog) {
  check(policy?.effect === 'allow' && Array.isArray(policy.permission_groups) &&
    policy.permission_groups.length === groups.length, 'M4C_POLICY_GROUPS');
  const names = policy.permission_groups.map(g => {
    check(tokenId(g?.id) && catalog.has(g.id), 'M4C_POLICY_GROUP_UNKNOWN');
-   const name=catalog.get(g.id);
-   check(g.name == null || g.name === name,'M4C_POLICY_GROUP_DRIFT');
-   return name;
+   const entry=catalog.get(g.id);
+   check(g.name == null || g.name === entry.name,'M4C_POLICY_GROUP_DRIFT');
+   check(Array.isArray(entry.scopes)&&same(entry.scopes,[scope]),'M4C_POLICY_GROUP_CATALOG_SCOPE');
+   return entry.name;
  });
  check(unique(names) && same(sorted(names),sorted(groups)), 'M4C_POLICY_GROUP_SCOPE');
 }
@@ -65,26 +59,30 @@ export function reviewM4cEffectivePermissions({ target, reader, writer, groupCat
    'M4C_POLICY_TARGET');
  check(Array.isArray(groupCatalog) && groupCatalog.every(g=>tokenId(g?.id)&&typeof g.name==='string') &&
    unique(groupCatalog.map(g=>g.id)), 'M4C_POLICY_CATALOG');
- const catalog = new Map(groupCatalog.map(g=>[g.id,g.name]));
+ const catalog = new Map(groupCatalog.map(g=>[g.id,g]));
  const rid=identity(reader.verified,reader.policy,now,expiresAt);
  const wid=identity(writer.verified,writer.policy,now,expiresAt);
  check(rid!==wid,'M4C_TOKEN_COLLISION');
  // Every grant is independently read from the provider; additional grants,
  // unknown roles and broad account-level writer policies are disqualifying.
+ const accountKey=accountScope+'.'+target.accountId;
+ // Cloudflare's exact Worker selector nests the immutable Worker ID under its account.
+ const workerSelector={[accountKey]:{[workerScope+'.'+target.workerId]:'*'}};
  check(writer.policy.policies.length===1,'M4C_WRITER_POLICY_COUNT');
  const wp=writer.policy.policies[0];
- reviewGroups(wp,roles.writer,catalog);
- explicitSelector(wp.resources,target.workerId,target.accountId);
+ reviewGroups(wp,roles.writer,workerScope,catalog);
+ check(plain(wp.resources)&&Object.keys(wp.resources).length===1,'M4C_POLICY_RESOURCE_SHAPE');
+ check(same(wp.resources,workerSelector),'M4C_POLICY_RESOURCE_SCOPE');
  const rp=reader.policy.policies;
  check(rp.length===2+zoneIds.length,'M4C_READER_POLICY_COUNT');
- const scoped=(selector,groupNames)=>{
+ const scoped=(selector,groupNames,scope)=>{
    const matches=rp.filter(p=>same(p.resources,selector));
    check(matches.length===1,'M4C_READER_RESOURCE_SCOPE');
-   reviewGroups(matches[0],groupNames,catalog);
+   reviewGroups(matches[0],groupNames,scope,catalog);
  };
- scoped({['com.cloudflare.api.account.'+target.accountId]:'*'},roles.account);
- scoped({['com.cloudflare.api.account.'+target.accountId+'.worker.'+target.workerId]:'*'},roles.worker);
- for(const zone of zoneIds) scoped({['com.cloudflare.api.account.zone.'+zone]:'*'},roles.zone);
+ scoped({[accountKey]:'*'},roles.account,accountScope);
+ scoped(workerSelector,roles.worker,workerScope);
+ for(const zone of zoneIds) scoped({[zoneScope+'.'+zone]:'*'},roles.zone,zoneScope);
  // Stable, canonical identity covers security-relevant policy data, not
  // mutable last-used timestamps or cosmetic token names.
  const pin=(id,policy)=>{
@@ -206,13 +204,13 @@ export function createM4cCustodySigner({admission,trustedAdmissionSha256,private
  return {issue,publicKey,publicKeySha256:hashBytes(publicKey.export({type:'spki',format:'der'}))};
 }
 
-// Native user-owned policy observation. The policy-read credential is separate
+// Native account-owned policy observation. The policy-read credential is separate
 // from the two runtime credentials and is supplied only by the admitted
 // Founder custodian. This is a fixed GET-only transport, not a token issuer.
-export function createM4cUserPolicyMetadataReader({policyReadToken,readerId,writerId,fetchImpl=globalThis.fetch}){
+export function createM4cAccountPolicyMetadataReader({accountId,policyReadToken,readerId,writerId,fetchImpl=globalThis.fetch}){
  const credential=validateNativeReadToken(policyReadToken);
- check(tokenId(readerId)&&tokenId(writerId)&&readerId!==writerId&&typeof fetchImpl==='function','M4C_POLICY_READ_CONFIGURATION');
- const root='https://api.cloudflare.com/client/v4/user/tokens/';
+ check(tokenId(accountId)&&tokenId(readerId)&&tokenId(writerId)&&readerId!==writerId&&typeof fetchImpl==='function','M4C_POLICY_READ_CONFIGURATION');
+ const root='https://api.cloudflare.com/client/v4/accounts/'+accountId+'/tokens/';
  let stopped=false;
  async function get(suffix){
   check(!stopped,'M4C_POLICY_READ_STOPPED');
