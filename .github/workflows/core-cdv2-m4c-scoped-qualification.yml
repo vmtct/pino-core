@@ -1,0 +1,212 @@
+name: Core CD V2 M4C scoped identity and policy qualification
+run-name: CDV2 M4C scoped qualification ${{ inputs.operation_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation_id:
+        description: Exact approved read-only scoped qualification
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  verify-runtime-identities:
+    if: >-
+      github.repository == 'vmtct/pino-core' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'vmtct' &&
+      github.triggering_actor == 'vmtct' &&
+      github.run_attempt == '1' &&
+      inputs.operation_id == '67df6b28-389f-4ec7-bfa6-249631caf748'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: core-cdv2-m4c-scoped-rehearsal
+    outputs:
+      reader_id_hash: ${{ steps.verify.outputs.reader_id_hash }}
+      writer_id_hash: ${{ steps.verify.outputs.writer_id_hash }}
+    steps:
+      - name: Verify scoped runtime secret identities
+        id: verify
+        shell: bash
+        env:
+          OPERATION_ID: ${{ inputs.operation_id }}
+          M4C_SCOPED_READER_TOKEN: ${{ secrets.CDV2_M4C_SCOPED_READER_TOKEN }}
+          M4C_SCOPED_WRITER_TOKEN: ${{ secrets.CDV2_M4C_SCOPED_WRITER_TOKEN }}
+        run: |
+          node <<'NODE'
+          const {request}=require('node:https');
+          const {createHash}=require('node:crypto');
+          const {appendFileSync}=require('node:fs');
+          const OP='67df6b28-389f-4ec7-bfa6-249631caf748';
+          const identity=(role,id)=>createHash('sha256').update('PINO_M4C_SCOPED_ID_V1:'+OP+':'+role+':'+id).digest('hex');
+          const valid=t=>typeof t==='string'&&t.length>=8&&t.length<=4096&&!/[\x00-\x20\x7f]/.test(t);
+          function verify(token){
+           return new Promise((resolve,reject)=>{
+            let settled=false,timer;
+            const done=(code,value)=>{if(settled)return;settled=true;clearTimeout(timer);code?reject(Error(code)):resolve(value)};
+            const req=request({hostname:'api.cloudflare.com',port:443,path:'/client/v4/user/tokens/verify',method:'GET',headers:{authorization:'Bearer '+token,accept:'application/json'},agent:false,rejectUnauthorized:true},res=>{
+             res.on('error',()=>done('SCOPED_AUTH_TRANSPORT_HOLD'));
+             if(res.statusCode!==200){done([401,403].includes(res.statusCode)?'SCOPED_AUTH_PROVIDER_STOP':'SCOPED_AUTH_HTTP_HOLD');res.destroy();return}
+             let size=0;const chunks=[];
+             res.on('data',b=>{if(settled)return;size+=b.length;if(size>16384){done('SCOPED_AUTH_RESPONSE_HOLD');res.destroy();return}chunks.push(b)});
+             res.on('end',()=>{if(settled)return;try{
+              const x=JSON.parse(Buffer.concat(chunks).toString('utf8')),r=x?.result;
+              if(x?.success!==true||!Array.isArray(x.errors)||x.errors.length||r?.status!=='active'||typeof r.id!=='string'||!/^[a-f0-9]{32}$/.test(r.id)||(r.expires_on!=null&&!(Date.parse(r.expires_on)>Date.now()))||(r.not_before!=null&&!(Date.parse(r.not_before)<=Date.now()))){done('SCOPED_AUTH_RESPONSE_HOLD');return}
+              done(null,r.id);
+             }catch{done('SCOPED_AUTH_RESPONSE_HOLD')}});
+            });
+            timer=setTimeout(()=>{done('SCOPED_AUTH_TRANSPORT_HOLD');req.destroy()},10000);
+            req.on('error',()=>done('SCOPED_AUTH_TRANSPORT_HOLD'));req.end();
+           });
+          }
+          async function main(){
+           const {OPERATION_ID,M4C_SCOPED_READER_TOKEN:reader,M4C_SCOPED_WRITER_TOKEN:writer,GITHUB_OUTPUT:output}=process.env;
+           if(OPERATION_ID!==OP||!valid(reader)||!valid(writer)||reader===writer||typeof output!=='string'||!output)throw Error('SCOPED_AUTH_PREFLIGHT_HOLD');
+           const rid=await verify(reader);
+           console.log('SCOPED_READER_AUTH_ACTIVE');
+           const wid=await verify(writer);
+           if(rid===wid)throw Error('SCOPED_AUTH_ID_COLLISION');
+           appendFileSync(output,'reader_id_hash='+identity('reader',rid)+'\nwriter_id_hash='+identity('writer',wid)+'\n',{encoding:'utf8'});
+           console.log('SCOPED_RUNTIME_IDENTITIES_OBSERVED');
+          }
+          main().catch(e=>{const safe=new Set(['SCOPED_AUTH_TRANSPORT_HOLD','SCOPED_AUTH_PROVIDER_STOP','SCOPED_AUTH_HTTP_HOLD','SCOPED_AUTH_RESPONSE_HOLD','SCOPED_AUTH_PREFLIGHT_HOLD','SCOPED_AUTH_ID_COLLISION']);console.log(safe.has(e?.message)?e.message:'SCOPED_AUTH_HOLD');process.exitCode=1});
+          NODE
+  review-scoped-policies:
+    needs: verify-runtime-identities
+    if: >-
+      github.repository == 'vmtct/pino-core' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == 'vmtct' &&
+      github.triggering_actor == 'vmtct' &&
+      github.run_attempt == '1' &&
+      inputs.operation_id == '67df6b28-389f-4ec7-bfa6-249631caf748'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: core-cdv2-m4c-policy-review
+    steps:
+      - name: Bind actual scoped secret identities to named policies
+        shell: bash
+        env:
+          OPERATION_ID: ${{ inputs.operation_id }}
+          M4C_POLICY_READER_TOKEN: ${{ secrets.CDV2_M4C_POLICY_READER_TOKEN }}
+          READER_ID_HASH: ${{ needs.verify-runtime-identities.outputs.reader_id_hash }}
+          WRITER_ID_HASH: ${{ needs.verify-runtime-identities.outputs.writer_id_hash }}
+        run: |
+          node <<'NODE'
+          const {request}=require('node:https');
+          const {createHash}=require('node:crypto');
+          const OP='67df6b28-389f-4ec7-bfa6-249631caf748';
+          const account='952c3c8a236f8e4cbcf6ee10b86ad70c',worker='6a46a0f0cb274407bdb511190318336b';
+          const names=['cdv2-m4c-policy-reader-20261213','cdv2-m4c-scoped-reader-20261213','cdv2-m4c-scoped-writer-20261213'];
+          const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
+          const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+          const fail=code=>{throw Error(code)};
+          const check=(ok,code)=>{if(!ok)fail(code)};
+          const safeCodes=new Set(['POLICY_PREFLIGHT_HOLD','POLICY_PROVIDER_DENIED','POLICY_NATIVE_HTTP_HOLD','POLICY_NATIVE_RESPONSE_HOLD','POLICY_TOKEN_AUTH_HOLD','POLICY_TOKEN_LIST_INCOMPLETE','POLICY_TOKEN_NAME_OR_ID_HOLD','POLICY_DETAIL_ID_HOLD','POLICY_CATALOG_HOLD','POLICY_CREDENTIAL_ROLE_HOLD','POLICY_WINDOW_HOLD','POLICY_SHAPE_HOLD','POLICY_NATIVE_TRANSPORT_HOLD']);
+          const canonical=x=>Array.isArray(x)?x.map(canonical):object(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+          const hash=x=>createHash('sha256').update(JSON.stringify(canonical(x))).digest('hex');
+          const knownRoles=new Set(['API Tokens Read','API Tokens Write','Workers Metadata Read-Only','Workers Content Read-Only','Workers Editor','Workers Scripts Write','Workers Scripts Read','Workers Admin','Individual Workers Editor','Individual Workers Admin','Individual Workers Content Read-Only','Individual Workers Metadata Read-Only','D1 Read','D1 Metadata Read','D1 Write','Workers R2 Storage Read','Workers R2 Storage Metadata Read','Workers R2 Storage Write','Zone Read','Zone Zone Read','Workers Routes Read','Workers Routes Write']);
+          const zone='48b2809afabf3d65d30f80f346126213';
+          const identity=(role,id)=>createHash('sha256').update('PINO_M4C_SCOPED_ID_V1:'+OP+':'+role+':'+id).digest('hex');
+          const scopes={ACCOUNT:'com.cloudflare.api.account.'+account,WORKER:'com.cloudflare.api.account.'+account+'.worker.'+worker,ZONE:'com.cloudflare.api.account.zone.'+zone};
+          function exactScope(resources){
+           if(!object(resources)||Object.keys(resources).length!==1)return 'UNQUALIFIED';
+           for(const [name,key] of Object.entries(scopes))if(Object.hasOwn(resources,key)&&resources[key]==='*')return name;
+           return 'UNQUALIFIED';
+          }
+          function shapeQualified(role,s){
+           if(s.conditionPresent)return false;
+           const expected=role==='writer'?[['WORKER',['Individual Workers Editor']]]:[
+           ['ACCOUNT',['Workers Metadata Read-Only','D1 Metadata Read','Workers R2 Storage Metadata Read']],
+           ['WORKER',['Individual Workers Content Read-Only']],['ZONE',['Zone Read','Workers Routes Read']]];
+           if(s.policies.length!==expected.length)return false;
+           return expected.every(([scope,groups])=>s.policies.filter(p=>p.effect==='allow'&&p.exactScope===scope&&JSON.stringify(p.groups)===JSON.stringify([...groups].sort())).length===1);
+          }
+          let count=0;
+          function get(token,suffix,limit){
+           return new Promise((resolve,reject)=>{
+            let settled=false,timer;
+            const done=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);error?reject(Error(error)):resolve(value)};
+            if(++count>6||!(/^verify$|^permission_groups$|^[a-f0-9]{32}$|^\?page=1&per_page=100&include_expired=false$/.test(suffix))){done('POLICY_PREFLIGHT_HOLD');return}
+            const path='/client/v4/user/tokens'+(suffix.startsWith('?')?suffix:'/'+suffix);
+            const req=request({hostname:'api.cloudflare.com',port:443,path,method:'GET',
+             headers:{authorization:'Bearer '+token,accept:'application/json'},agent:false,rejectUnauthorized:true},res=>{
+             res.on('error',()=>done('POLICY_NATIVE_TRANSPORT_HOLD'));
+             if(res.statusCode!==200){done([401,403].includes(res.statusCode)?'POLICY_PROVIDER_DENIED':'POLICY_NATIVE_HTTP_HOLD');res.destroy();return}
+             let size=0;const chunks=[];
+             res.on('data',chunk=>{if(settled)return;size+=chunk.length;if(size>limit){done('POLICY_NATIVE_RESPONSE_HOLD');res.destroy();return}chunks.push(chunk)});
+             res.on('end',()=>{if(settled)return;try{
+               const x=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+               if(x?.success!==true||!Array.isArray(x.errors)||x.errors.length||!Object.hasOwn(x,'result')){done('POLICY_NATIVE_RESPONSE_HOLD');return}
+               done(null,x);
+              }catch{done('POLICY_NATIVE_RESPONSE_HOLD')}});
+            });
+            timer=setTimeout(()=>{done('POLICY_NATIVE_TRANSPORT_HOLD');req.destroy()},12000);
+            req.on('error',()=>done('POLICY_NATIVE_TRANSPORT_HOLD'));req.end();
+           });
+          }
+          function complete(x,requireInfo){
+           const a=x.result,i=x.result_info;
+           return Array.isArray(a)&&(!requireInfo&&!i||i&&i.page===1&&i.count===a.length&&i.total_count===a.length&&(i.total_pages===undefined||i.total_pages===1)&&!i.cursor);
+          }
+          function resourcesSummary(resources){
+           check(object(resources)&&Object.keys(resources).length>0,'POLICY_SHAPE_HOLD');
+           return Object.entries(resources).map(([k,v])=>{
+            const family=k.startsWith('com.cloudflare.api.account.zone.')?'ZONE':k.startsWith('com.cloudflare.api.account.')?'ACCOUNT':k.startsWith('com.cloudflare.api.user.')?'USER':'OTHER';
+            const leaf=object(v)?Object.entries(v):[];
+            check(typeof v==='string'||object(v)&&leaf.every(([,value])=>typeof value==='string'),'POLICY_SHAPE_HOLD');
+            const all=[k,...leaf.map(([key])=>key)];
+            const targetWorker=all.some(key=>key.split('.').includes(worker)||key.split('.').includes('pino-core-cdv2-m4-20261212'));
+            const exactAccount=k==='com.cloudflare.api.account.'+account;
+            return {family,keyWildcard:k.endsWith('.*'),exactAccount,targetWorker,shape:object(v)?'NESTED':'STRING',wildcardValue:v==='*',nestedEntries:leaf.length,nestedWildcard:leaf.some(([key,value])=>key==='*'||key.endsWith('.*')&&value==='*')};
+           });
+          }
+          function analyze(p,catalog){
+           check(Array.isArray(p.policies)&&p.policies.length>0&&p.policies.length<=30,'POLICY_SHAPE_HOLD');
+           const pins=[],rows=[];
+           for(const q of p.policies){
+            check(id(q.id)&&['allow','deny'].includes(q.effect)&&Array.isArray(q.permission_groups)&&q.permission_groups.length>0&&q.permission_groups.length<=50,'POLICY_SHAPE_HOLD');
+            const groups=q.permission_groups.map(g=>{check(id(g.id)&&catalog.has(g.id),'POLICY_CATALOG_HOLD');const n=catalog.get(g.id);check(g.name===undefined||g.name===n,'POLICY_CATALOG_HOLD');return n});
+            check(new Set(q.permission_groups.map(g=>g.id)).size===q.permission_groups.length,'POLICY_SHAPE_HOLD');
+            rows.push({effect:q.effect,groups:groups.map(g=>knownRoles.has(g)?g:'OTHER_GROUP').sort(),exactScope:exactScope(q.resources),resources:resourcesSummary(q.resources)});
+            pins.push({id:q.id,effect:q.effect,groups:q.permission_groups.map(g=>g.id).sort(),resources:q.resources});
+           }
+           check(new Set(pins.map(q=>q.id)).size===pins.length,'POLICY_SHAPE_HOLD');
+           check(p.status==='active'&&Number.isFinite(Date.parse(p.expires_on))&&Date.parse(p.expires_on)>Date.now()&&(p.not_before==null||Date.parse(p.not_before)<=Date.now()),'POLICY_WINDOW_HOLD');
+           return {expiresAt:new Date(p.expires_on).toISOString(),conditionPresent:p.condition!=null&&Object.keys(p.condition).length>0,policySha256:hash({id:p.id,expiresAt:new Date(p.expires_on).toISOString(),notBefore:p.not_before??null,condition:p.condition??null,policies:pins.sort((a,b)=>a.id.localeCompare(b.id))}),policies:rows};
+          }
+          async function main(){
+           const token=process.env.M4C_POLICY_READER_TOKEN;
+           check(process.env.OPERATION_ID===OP&&/^[a-f0-9]{64}$/.test(process.env.READER_ID_HASH??'')&&/^[a-f0-9]{64}$/.test(process.env.WRITER_ID_HASH??'')&&typeof token==='string'&&token.length>=8&&token.length<=4096&&!/[\x00-\x20\x7f]/.test(token),'POLICY_PREFLIGHT_HOLD');
+           const auth=(await get(token,'verify',16384)).result;
+           check(id(auth?.id)&&auth.status==='active'&&(auth.expires_on==null||Date.parse(auth.expires_on)>Date.now())&&(auth.not_before==null||Date.parse(auth.not_before)<=Date.now()),'POLICY_TOKEN_AUTH_HOLD');
+           console.log('POLICY_READER_AUTH_ACTIVE');
+           const list=await get(token,'?page=1&per_page=100&include_expired=false',2*1024*1024);
+           check(complete(list,true),'POLICY_TOKEN_LIST_INCOMPLETE');
+           const selected=names.map(name=>{const a=list.result.filter(t=>t?.name===name);check(a.length===1&&id(a[0].id)&&a[0].status==='active','POLICY_TOKEN_NAME_OR_ID_HOLD');return a[0]});
+           check(selected[0].id===auth.id&&new Set(selected.map(t=>t.id)).size===3&&identity('reader',selected[1].id)===process.env.READER_ID_HASH&&identity('writer',selected[2].id)===process.env.WRITER_ID_HASH,'POLICY_TOKEN_NAME_OR_ID_HOLD');
+           // Check this independently issued credential's own metadata before using it
+           // to inspect the two named runtime policies. No token prefix/suffix is emitted.
+           const self=(await get(token,selected[0].id,131072)).result;
+           check(self?.id===selected[0].id&&self.name===names[0],'POLICY_DETAIL_ID_HOLD');
+           const raw=await get(token,'permission_groups',2*1024*1024);
+           check(complete(raw,false)&&raw.result.every(g=>id(g?.id)&&typeof g.name==='string')&&new Set(raw.result.map(g=>g.id)).size===raw.result.length,'POLICY_CATALOG_HOLD');
+           const catalog=new Map(raw.result.map(g=>[g.id,g.name]));
+           const own=analyze(self,catalog);
+           check(own.policies.length===1&&own.policies[0].effect==='allow'&&JSON.stringify(own.policies[0].groups)===JSON.stringify(['API Tokens Read'])&&!own.conditionPresent,'POLICY_CREDENTIAL_ROLE_HOLD');
+           console.log('POLICY_METADATA_ACCESS_QUALIFIED');
+           const summaries=[];
+           for(let i=1;i<3;i++){
+            const p=(await get(token,selected[i].id,131072)).result;
+            check(p?.id===selected[i].id&&p.name===names[i],'POLICY_DETAIL_ID_HOLD');
+            const role=i===1?'reader':'writer',summary=analyze(p,catalog);summaries.push({role,...summary,policyShapeQualified:shapeQualified(role,summary)});
+           }
+           console.log('SCOPED_TOKEN_POLICY_REVIEW '+JSON.stringify({kind:'M4C_SCOPED_TOKEN_POLICY_REVIEW_V1',operationId:OP,requests:count,runtimeSecretIdentityBound:true,policyShapeQualified:summaries.every(s=>s.policyShapeQualified),hostedPermissionQualified:false,cleanupCustodyQualified:false,mutationAuthorized:false,tokens:summaries}));
+           console.log('SCOPED_TOKEN_POLICY_METADATA_OBSERVED');
+          }
+          main().catch(e=>{console.log(safeCodes.has(e?.message)?e.message:'POLICY_NATIVE_RESPONSE_HOLD');process.exitCode=1});
+          NODE

@@ -33,8 +33,8 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const dir=new URL('../../.github/workflows/',import.meta.url);
  const files=readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>({name:x.name,bytes:read('.github/workflows/'+x.name)}));
  // Preserve the historical baseline and pin the separate credential workflows.
- const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml']);
- assert.equal(files.length,175);
+ const addedNames=new Set(['core-cdv2-m4-bootstrap.yml','core-cdv2-m4c-rehearsal.yml','core-cdv2-m4c-user-auth-check.yml','core-cdv2-m4c-policy-review.yml','core-cdv2-m4c-scoped-qualification.yml']);
+ assert.equal(files.length,176);
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
@@ -43,6 +43,7 @@ test('pinned workflow census exactly regenerates all source files',()=>{
   {name:'core-cdv2-m4-bootstrap.yml',sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-policy-review.yml',sha256:'2155e66ee8aadf3709a3c1495f7aca005120bfaad1dc2d8c47f7b062c1da6890',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-rehearsal.yml',sha256:'66aa1239acc94e94fcb08bfcfe466ad8ef4db101ea36eb1ce7fe2b7fd0a908d9',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
+  {name:'core-cdv2-m4c-scoped-qualification.yml',sha256:'ce5470eadddd074f42e207cec6bbd4fb228c3cfdaf700c17ebcae1545e0e27cc',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-user-auth-check.yml',sha256:'1554e851ce914db9c2bb16e1cb2e27232f88a46885f3b60256437a01db13efb2',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
  ]);
  assert.ok(inv.rows.find(x=>x.name==='core-production-release.yml').tags.includes('OLD_D1'));
@@ -294,4 +295,57 @@ test('policy recovery refuses incomplete list, wrong own identity, extra own per
   [2,x=>x.body.result.policies[0].permission_groups.push({id:'b'.repeat(32),name:'Workers Metadata Read-Only'}),4],
   [4,x=>x.body.result.policies[0].permission_groups[0]={id:'e'.repeat(32),name:'Workers Metadata Read-Only'},5]
  ]){const responses=policyFixture();mutate(responses[idx]);const r=await simulatePolicyReview({responses});assert.equal(r.exitCode,1);assert.equal(r.calls.length,count);assert.ok(!r.logs.some(x=>x.startsWith('NAMED_TOKEN_POLICY_REVIEW ')))}
+});
+
+// PAP-2702: distinct protected runtime identity and policy metadata jobs.
+const scopedWorkflow='core-cdv2-m4c-scoped-qualification.yml';
+const scopedOp='67df6b28-389f-4ec7-bfa6-249631caf748';
+const scopedIdentity=(role,id)=>createHash('sha256').update('PINO_M4C_SCOPED_ID_V1:'+scopedOp+':'+role+':'+id).digest('hex');
+const scopedBodies=()=>[...read('.github/workflows/'+scopedWorkflow).toString('utf8').matchAll(/\n          node <<'NODE'\n([\s\S]+?)\n          NODE\n/g)].map(m=>m[1].split('\n').map(s=>s.replace(/^ {10}/,'')).join('\n'));
+function scopedFixture(){
+ const roleNames=['API Tokens Read','Workers Metadata Read-Only','D1 Metadata Read','Workers R2 Storage Metadata Read','Individual Workers Content Read-Only','Zone Read','Workers Routes Read','Individual Workers Editor','Workers Editor'];
+ const catalog=roleNames.map((name,i)=>({id:(i+1).toString(16).repeat(32),name}));
+ const account='952c3c8a236f8e4cbcf6ee10b86ad70c',worker='6a46a0f0cb274407bdb511190318336b',zone='48b2809afabf3d65d30f80f346126213';
+ const pol=(i,scope,groups)=>({id:String(i).repeat(32),effect:'allow',permission_groups:groups.map(j=>catalog[j]),resources:{[scope]:'*'}});
+ const tokens=['cdv2-m4c-policy-reader-20261213','cdv2-m4c-scoped-reader-20261213','cdv2-m4c-scoped-writer-20261213'].map((name,i)=>({id:['a','b','c'][i].repeat(32),name,status:'active',expires_on:'2099-12-19T16:59:59Z',policies:[]}));
+ tokens[0].policies=[pol(1,'com.cloudflare.api.user.'+'a'.repeat(32),[0])];
+ tokens[1].policies=[pol(2,'com.cloudflare.api.account.'+account,[1,2,3]),pol(3,'com.cloudflare.api.account.'+account+'.worker.'+worker,[4]),pol(4,'com.cloudflare.api.account.zone.'+zone,[5,6])];
+ tokens[2].policies=[pol(5,'com.cloudflare.api.account.'+account+'.worker.'+worker,[7])];
+ const ok=(result,info)=>({status:200,body:{success:true,errors:[],result,...(info?{result_info:info}:{})}});
+ return {auth:[ok({id:tokens[1].id,status:'active'}),ok({id:tokens[2].id,status:'active'})],policy:[ok({id:tokens[0].id,status:'active'}),ok(tokens,{page:1,count:3,total_count:3}),ok(tokens[0]),ok(catalog),ok(tokens[1]),ok(tokens[2])]};
+}
+async function simulateScoped(i,responses,envPatch={}){
+ const calls=[],logs=[],writes=[],proc={env:{OPERATION_ID:scopedOp,M4C_SCOPED_READER_TOKEN:'fixture-reader',M4C_SCOPED_WRITER_TOKEN:'fixture-writer',M4C_POLICY_READER_TOKEN:'fixture-policy',GITHUB_OUTPUT:'fixture-output',READER_ID_HASH:scopedIdentity('reader','b'.repeat(32)),WRITER_ID_HASH:scopedIdentity('writer','c'.repeat(32)),...envPatch},exitCode:0};
+ const request=(options,callback)=>{calls.push(options);const req=new EventEmitter();req.destroy=()=>{};req.end=()=>{const next=responses[calls.length-1];if(!next||next.error){req.emit('error',Error('fixture'));return}const res=new EventEmitter();res.statusCode=next.status;res.destroy=()=>{};callback(res);if(next.status===200){res.emit('data',Buffer.from(JSON.stringify(next.body)));res.emit('end')}};return req};
+ const bodies=scopedBodies();assert.equal(bodies.length,2);
+ await runInNewContext(bodies[i],{require:n=>n==='node:https'?{request}:n==='node:crypto'?{createHash}:n==='node:fs'?{appendFileSync:(p,s,o)=>writes.push([p,s,o])}:assert.fail(n),process:proc,console:{log:s=>logs.push(s)},Buffer,setTimeout,clearTimeout});
+ return {calls,logs,writes,exitCode:proc.exitCode};
+}
+test('scoped qualification binds the actual distinct runtime identities to exact policy metadata without sharing secrets',async()=>{
+ const f=scopedFixture(),a=await simulateScoped(0,f.auth),p=await simulateScoped(1,f.policy);
+ assert.equal(a.exitCode,0);assert.equal(a.calls.length,2);assert.equal(a.writes.length,1);
+ assert.equal(a.writes[0][1],'reader_id_hash='+scopedIdentity('reader','b'.repeat(32))+'\nwriter_id_hash='+scopedIdentity('writer','c'.repeat(32))+'\n');
+ assert.equal(p.exitCode,0);assert.equal(p.calls.length,6);assert.equal(p.writes.length,0);
+ const r=JSON.parse(p.logs.find(x=>x.startsWith('SCOPED_TOKEN_POLICY_REVIEW ')).slice('SCOPED_TOKEN_POLICY_REVIEW '.length));
+ assert.equal(r.runtimeSecretIdentityBound,true);assert.equal(r.policyShapeQualified,true);assert.equal(r.hostedPermissionQualified,false);assert.equal(r.cleanupCustodyQualified,false);assert.equal(r.mutationAuthorized,false);
+ for(const c of [...a.calls,...p.calls]){assert.equal(c.method,'GET');assert.equal(c.hostname,'api.cloudflare.com');assert.equal(c.rejectUnauthorized,true)}
+ for(const c of p.calls)assert.equal(c.headers.authorization,'Bearer fixture-policy');
+ assert.ok(![...a.logs,...p.logs,a.writes[0][1]].join(' ').includes('b'.repeat(32)));
+});
+test('scoped policy observation refuses identity drift before either target policy detail read',async()=>{
+ const r=await simulateScoped(1,scopedFixture().policy,{WRITER_ID_HASH:'0'.repeat(64)});
+ assert.equal(r.exitCode,1);assert.equal(r.calls.length,2);assert.ok(!r.logs.some(x=>x.startsWith('SCOPED_TOKEN_POLICY_REVIEW ')));
+});
+test('scoped qualification preserves observed metadata but refuses to qualify an account-wide writer or unknown selector',async()=>{
+ for(const resources of [{'com.cloudflare.api.account.*':'*'},{'unknown':{'another':'*'}}]){
+  const f=scopedFixture();f.policy[5].body.result.policies[0].resources=resources;
+  const p=await simulateScoped(1,f.policy);assert.equal(p.exitCode,0);
+  const r=JSON.parse(p.logs.find(x=>x.startsWith('SCOPED_TOKEN_POLICY_REVIEW ')).slice('SCOPED_TOKEN_POLICY_REVIEW '.length));
+  assert.equal(r.runtimeSecretIdentityBound,true);assert.equal(r.policyShapeQualified,false);assert.equal(r.mutationAuthorized,false);
+ }
+});
+test('scoped qualification stops on auth or policy denial and rejects wrong operation',async()=>{
+ const f=scopedFixture();f.auth[0]={status:403};f.policy[1]={status:403};
+ for(const [i,rs,count] of [[0,f.auth,1],[1,f.policy,2]]){const r=await simulateScoped(i,rs);assert.equal(r.exitCode,1);assert.equal(r.calls.length,count);assert.equal(r.writes.length,0)}
+ for(const i of [0,1]){const r=await simulateScoped(i,[],{OPERATION_ID:'wrong'});assert.equal(r.exitCode,1);assert.equal(r.calls.length,0)}
 });
