@@ -1,10 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer as createNetServer } from 'node:net';
 import { createM4cCustodyHttpsServer, createM4cCustodyHttpsClient, runM4cProtectedHostWithCustodyTransport } from './core-cd-v2-m4c-custody-transport.mjs';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, verify, X509Certificate } from 'node:crypto';
-import { mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -751,26 +750,49 @@ test('Founder custody signer checks exact native Worker selectors and independen
  }finally{checkpoints.close()}
 });
 
-// All TLS material below is generated only inside the offline QA fixture.
-async function createM4cTlsFixture(t,{admission,signer}){
- const folder=mkdtempSync(join(tmpdir(),'pino-m4c-mtls-test-'));
- t.after(()=>rmSync(folder,{recursive:true,force:true}));
- const openssl=process.platform==='win32'?join(process.env.ProgramFiles,'Git','usr','bin','openssl.exe'):'openssl';
- const run=(...args)=>execFileSync(openssl,args,{cwd:folder,stdio:'ignore',windowsHide:true});
- run('req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-sha256',
-   '-days','2','-subj','/CN=PINO Offline Fixture CA','-keyout','ca.key','-out','ca.crt',
-   '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign');
- for(const [name,usage,serial] of [['server','serverAuth','101'],['client','clientAuth','102'],['other','clientAuth','103']]){
-   run('req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-sha256',
-     '-subj','/CN='+name,'-keyout',name+'.key','-out',name+'.csr');
-   writeFileSync(join(folder,name+'.ext'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage='+usage+
-     (name==='server'?'\nsubjectAltName=IP:127.0.0.1':'')+'\n');
-   run('x509','-req','-in',name+'.csr','-CA','ca.crt','-CAkey','ca.key','-set_serial',serial,
-     '-days','2','-sha256','-extfile',name+'.ext','-out',name+'.crt');
+// Minimal fixture-only X.509 construction using Node Crypto. Ephemeral keys
+// stay in this process; no external tools, certificates, files or launch rights.
+function fixtureTlsMaterials(){
+ const der=(tag,...parts)=>{
+  const body=Buffer.concat(parts);
+  const size=body.length;
+  const length=size<128?Buffer.from([size]):size<=255?Buffer.from([129,size]):Buffer.from([130,size>>8,size&255]);
+  return Buffer.concat([Buffer.from([tag]),length,body]);
+ };
+ const seq=(...p)=>der(0x30,...p), oid=hex=>der(0x06,Buffer.from(hex,'hex'));
+ const integer=n=>der(0x02,Buffer.from([n]));
+ const bool=der(0x01,Buffer.from([255]));
+ const oct=b=>der(0x04,b);
+ const bits=(unused,b)=>der(0x03,Buffer.from([unused]),b);
+ const name=cn=>seq(der(0x31,seq(oid('550403'),der(0x0c,Buffer.from(cn)))));
+ const alg=seq(oid('2a8648ce3d040302')); // ECDSA with SHA-256
+ const time=ms=>der(0x18,Buffer.from(new Date(ms).toISOString().replace(/[-:]/g,'').replace('T','').replace(/\.\d{3}Z$/,'Z')));
+ const extension=(id,value,critical=false)=>seq(oid(id),...(critical?[bool]:[]),oct(value));
+ const start=Date.now()-86400000,end=start+3*86400000;
+ const caKeys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+ const caName=name('PINO Offline Fixture CA');
+ function cert(keys,subject,serial,usage){
+  const extensions=[
+   extension('551d13',usage==='ca'?seq(bool):seq(),true),
+   extension('551d0f',usage==='ca'?bits(1,Buffer.from([0x06])):bits(7,Buffer.from([0x80])),true),
+   ...(usage==='ca'?[]:[extension('551d25',seq(oid(usage==='server'?'2b06010505070301':'2b06010505070302')))]),
+   ...(usage==='server'?[extension('551d11',seq(der(0x87,Buffer.from([127,0,0,1]))))]:[])
+  ];
+  const tbs=seq(der(0xa0,integer(2)),integer(serial),alg,caName,seq(time(start),time(end)),subject,
+   keys.publicKey.export({type:'spki',format:'der'}),der(0xa3,seq(...extensions)));
+  const signed=seq(tbs,alg,bits(0,sign('sha256',tbs,caKeys.privateKey)));
+  return '-----BEGIN CERTIFICATE-----\n'+signed.toString('base64').match(/.{1,64}/g).join('\n')+'\n-----END CERTIFICATE-----\n';
  }
- const material=name=>({key:readFileSync(join(folder,name+'.key')),cert:readFileSync(join(folder,name+'.crt')),
-    ca:readFileSync(join(folder,'ca.crt'))});
- const serverTls=material('server'),clientTls=material('client'),otherTls=material('other');
+ const ca=cert(caKeys,caName,1,'ca');
+ function leaf(cn,serial,usage){
+  const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  return {key:keys.privateKey.export({type:'pkcs8',format:'pem'}),cert:cert(keys,name(cn),serial,usage),ca};
+ }
+ return {serverTls:leaf('server',2,'server'),clientTls:leaf('client',3,'client'),otherTls:leaf('other',4,'client')};
+}
+
+async function createM4cTlsFixture(t,{admission,signer}){
+ const {serverTls,clientTls,otherTls}=fixtureTlsMaterials();
  const certDigest=tls=>hashBytes(new X509Certificate(tls.cert).raw);
  const temporary=createNetServer();
  temporary.listen(0,'127.0.0.1');await once(temporary,'listening');
