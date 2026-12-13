@@ -11,6 +11,7 @@ import {getPermissionDefinition} from '../src/modules/access-control/domain/perm
 import {evaluateFeatureAuthorization} from '../src/modules/access-control/domain/authorization';
 function setup(){
  const s=new DatabaseSync(':memory:');
+ s.exec("CREATE TABLE path_programs(id TEXT PRIMARY KEY,code TEXT NOT NULL UNIQUE,status TEXT NOT NULL CHECK(status IN ('ACTIVE','INACTIVE','ARCHIVED')));");
  s.exec(readFileSync(new URL('../migrations/0117_learning_mission_catalog_greenfield.sql',import.meta.url),'utf8'));
  s.exec(readFileSync(new URL('../migrations/0212_learning_mission_category_metadata.sql',import.meta.url),'utf8'));
  s.exec('CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER); CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));');
@@ -288,5 +289,71 @@ describe('PAP-2394 supplemental URL — native Founder transport',()=>{
   expect(x.s.prepare('SELECT COUNT(*) n FROM command_receipts').get()).toMatchObject({n:3});
   const omitted=await x.call('POST','learning/missions',{...body,code:'URL-OMITTED'},'url-omitted');
   expect(omitted.body).toMatchObject({data:{supplementalUrl:null}});
+ });
+});
+
+
+describe('PAP-1206 exact canonical Path reconciliation',()=>{
+ function seedPath(x:ReturnType<typeof setup>,status:'ACTIVE'|'INACTIVE'|'ARCHIVED'='ACTIVE',code='artchitect'){
+  const id=createCanonicalId<'path_program'>();
+  x.s.prepare('INSERT INTO path_programs(id,code,status) VALUES(?,?,?)').run(id,code,status);
+  return id;
+ }
+ it('creates READY only after exact active Path proof; persists audit and replays the same identity',async()=>{
+  const x=setup(),pathId=seedPath(x);
+  const input={...x.mission,plsValue:0,pathProgramId:pathId,pathKeySnapshot:'artchitect'};
+  const r=await x.svc.create(x.ctx,input);
+  expect(r).toMatchObject({pathProgramId:pathId,pathKeySnapshot:'artchitect',reconciliation:'READY',diagnostics:[],version:1,plsValue:0});
+  expect((await x.svc.create(x.ctx,input)).id).toBe(r.id);
+  expect(x.s.prepare('SELECT reconciliation_status,reconciliation_diagnostics_json FROM learning_missions WHERE id=?').get(r.id)).toMatchObject({reconciliation_status:'READY',reconciliation_diagnostics_json:'[]'});
+  const a=x.s.prepare('SELECT payload_json FROM audit_events').get()!;
+  expect(JSON.parse(String(a.payload_json))).toMatchObject({after:{reconciliation:'READY',diagnostics:[],pathProgramId:pathId}});
+  expect(x.s.prepare('SELECT count(*) n FROM command_receipts').get()).toMatchObject({n:1});
+ });
+ it('accepts an exact active Path ID with no optional snapshot without inventing a snapshot',async()=>{
+  const x=setup(),pathId=seedPath(x);
+  expect(await x.svc.create(x.ctx,{...x.mission,pathProgramId:pathId})).toMatchObject({pathProgramId:pathId,pathKeySnapshot:null,reconciliation:'READY',diagnostics:[]});
+ });
+ it.each(['INACTIVE','ARCHIVED'] as const)('persists %s Path as unresolved',async(status)=>{
+  const x=setup(),pathId=seedPath(x,status);
+  expect(await x.svc.create(x.ctx,{...x.mission,pathProgramId:pathId,pathKeySnapshot:'artchitect'})).toMatchObject({reconciliation:'PENDING',diagnostics:['PATH_UNRESOLVED']});
+ });
+ it('does not bind snapshot-only, unknown or mismatched Paths',async()=>{
+  const x=setup(),pathId=seedPath(x);
+  const wrong=seedPath(x,'ACTIVE','pianohouse');
+  const variants=[
+   {pathKeySnapshot:'artchitect'},
+   {pathProgramId:createCanonicalId<'path_program'>(),pathKeySnapshot:'artchitect'},
+   {pathProgramId:pathId,pathKeySnapshot:'pianohouse'},
+   {pathProgramId:wrong,pathKeySnapshot:'artchitect'},
+  ];
+  for(let i=0;i<variants.length;i++){
+   const r=await x.svc.create(x.ctx,{...x.mission,...x.key(String(i+1)),code:'QA-PATH-'+i,...variants[i]});
+   expect(r).toMatchObject({reconciliation:'PENDING',diagnostics:['PATH_UNRESOLVED']});
+  }
+ });
+ it('preserves unresolved prerequisite and self-prerequisite checks after valid Path proof',async()=>{
+  const x=setup(),pathId=seedPath(x);
+  const r=await x.svc.create(x.ctx,{...x.mission,pathProgramId:pathId,pathKeySnapshot:'artchitect',prerequisiteCodeSnapshot:'M-001'});
+  expect(r).toMatchObject({reconciliation:'PENDING',diagnostics:['PREREQUISITE_UNRESOLVED','SELF_PREREQUISITE_SUSPECTED']});
+ });
+ it('keeps write-first behavior if Path lookup is unavailable',async()=>{
+  const x=setup(),pathId=seedPath(x);
+  x.s.exec('DROP TABLE path_programs');
+  expect(await x.svc.create(x.ctx,{...x.mission,pathProgramId:pathId,pathKeySnapshot:'artchitect'})).toMatchObject({reconciliation:'PENDING',diagnostics:['PATH_UNRESOLVED'],version:1});
+ });
+ it('reconciles via authorized versioned update, preserves identity and reverts readiness when Path becomes invalid',async()=>{
+  const x=setup(),pathId=seedPath(x,'INACTIVE');
+  const input={...x.mission,pathProgramId:pathId,pathKeySnapshot:'artchitect'};
+  const r=await x.svc.create(x.ctx,input);
+  expect(r.reconciliation).toBe('PENDING');
+  x.s.prepare("UPDATE path_programs SET status='ACTIVE' WHERE id=?").run(pathId);
+  const ready=await x.svc.update(x.ctx,r.id as never,{...input,...x.key('b'),expectedVersion:1});
+  expect(ready).toMatchObject({id:r.id,version:2,reconciliation:'READY',diagnostics:[]});
+  x.s.prepare("UPDATE path_programs SET status='ARCHIVED' WHERE id=?").run(pathId);
+  const pending=await x.svc.update(x.ctx,r.id as never,{...input,...x.key('c'),expectedVersion:2});
+  expect(pending).toMatchObject({id:r.id,version:3,reconciliation:'PENDING',diagnostics:['PATH_UNRESOLVED']});
+  expect(x.s.prepare('SELECT count(*) n FROM audit_events').get()).toMatchObject({n:3});
+  await expect(x.svc.update(x.ctx,r.id as never,{...input,...x.key('d'),expectedVersion:1})).rejects.toThrow('MISSION_VERSION_CONFLICT');
  });
 });
