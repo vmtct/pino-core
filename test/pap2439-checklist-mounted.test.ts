@@ -58,13 +58,13 @@ it("separates actual Founder HO catalog and Center-only BO assignment through mo
  expect((await bo(create,founder.token)).status).not.toBe(201);
  expect((await ho(assignmentRequest)).status).toBe(404);
  expect(await ho(catalog)).toMatchObject({status:200,body:{data:[]}});
- const bridge={...e,CLASS_OPENING_CHECKLIST_MODE:"BRIDGE"} as Env;
+ const bridge={...e,CLASS_OPENING_CHECKLIST_MODE:"BRIDGE"} as unknown as Env;
  const hoCapabilities={method:"GET",path:"ho/checklist/capabilities"},boCapabilities={...assignmentRequest,path:assignmentRequest.path+"/capabilities"};
  const founderCapability={surface:"HO",actorId:founder.principal.userId,environment:"staging",mode:"CHECKLIST_V1",permissionKeys:[permissions.catalogView,permissions.catalogManage]};
  const managerCapability={surface:"BO",actorId:manager.principal.userId,environment:"staging",mode:"CHECKLIST_V1",permissionKeys:[permissions.assignmentView,permissions.assignmentManage],scope:{centerId:center,runningClassId:klass}};
  expect(await ho(hoCapabilities)).toMatchObject({status:200,body:{data:founderCapability}});
  expect(await executeHoChecklistPasswordSession(bridge,hoCapabilities,founder.token)).toMatchObject({status:200,body:{data:{...founderCapability,mode:"BRIDGE"}}});
- expect(await executeHoChecklistPasswordSession({...e,CLASS_OPENING_CHECKLIST_MODE:"invalid"} as Env,hoCapabilities,founder.token)).toMatchObject({status:200,body:{data:{...founderCapability,mode:"HOLD"}}});
+ expect(await executeHoChecklistPasswordSession({...e,CLASS_OPENING_CHECKLIST_MODE:"invalid"} as unknown as Env,hoCapabilities,founder.token)).toMatchObject({status:200,body:{data:{...founderCapability,mode:"HOLD"}}});
  expect((await ho(hoCapabilities,manager.token)).status).toBe(403);
  expect((await ho({...hoCapabilities,method:"PATCH"})).status).toBe(404);
  expect((await ho({...hoCapabilities,body:{}})).status).toBe(400);

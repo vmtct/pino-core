@@ -5,6 +5,7 @@ import {check,sha,digest,uuid,positive,exactKeys,hashBytes,hashCanonical,canonic
 import {BASELINE,assertCanonicalTarget} from './core-cd-v2-baseline.mjs';
 import {parseRuntimePack} from './core-cd-v2-artifact.mjs';
 import {validateCandidate} from './core-cd-v2-manifest.mjs';
+import {readStagingMode} from '../pap2484-checklist-cutover-preflight.mjs';
 const flags={...noAuthority,sendable:false,providerMetadataQualified:false,transportAuthenticated:false};
 const repo='vmtct/pino-core',ciPath='.github/workflows/ci.yml',cdPath='.github/workflows/candidate-staging-deploy.yml';
 const stageWorker='pino-core-staging',stageDb='a1eb92f1-66b8-4f03-a01b-73dfec1480f4';
@@ -63,7 +64,12 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  check(Array.isArray(s.d1_databases)&&s.d1_databases.length===1&&s.d1_databases[0].binding==='DB'&&s.d1_databases[0].database_id===db,'UPLOAD_D1_DRIFT');
  check(Array.isArray(s.r2_buckets)&&s.r2_buckets.length===3&&unique(s.r2_buckets.map(x=>x.binding))&&s.r2_buckets.every(x=>buckets[x.binding]===x.bucket_name&&Object.hasOwn(buckets,x.binding)),'UPLOAD_R2_DRIFT');
  check(same(s.version_metadata,{binding:'CF_VERSION_METADATA'}),'UPLOAD_VERSION_METADATA');
- const vs=stage?stageVars:Object.keys(BASELINE.vars),ss=stage?stageSecrets:BASELINE.requiredSecretNames;
+ // PAP-2484 / PAP-2702: admit only the canonical optional Staging mode.
+ // Initial mode transitions remain subject to their own native CD guard.
+ // The exact predecessor observation below must still match every binding.
+ if(stage)readStagingMode(c);
+ const hasChecklistMode=stage&&Object.hasOwn(s.vars,'CLASS_OPENING_CHECKLIST_MODE');
+ const vs=stage?(hasChecklistMode?[...stageVars,'CLASS_OPENING_CHECKLIST_MODE']:stageVars):Object.keys(BASELINE.vars),ss=stage?stageSecrets:BASELINE.requiredSecretNames;
  check(same(sorted(Object.keys(s.vars)),sorted(vs))&&Object.values(s.vars).every(x=>typeof x==='string')&&same(sorted(s.secrets.required),sorted(ss)),'UPLOAD_CONFIG_BINDING_NAMES');
  if(stage)check(s.vars.MEMBER_MEDIA_BUCKET_IDENTITY===stageBuckets.MEMBER_MEDIA,'UPLOAD_STAGE_MEMBER_MEDIA');
  const direct=[{name:'DB',type:'d1',database_id:db},...Object.entries(buckets).map(([name,bucket_name])=>({name,type:'r2_bucket',bucket_name})),{name:'CF_VERSION_METADATA',type:'version_metadata'},...Object.entries(s.vars).map(([name,text])=>({name,type:'plain_text',text}))];
@@ -75,7 +81,7 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  const inherited=[...ss,...(stage?extraStage:[])].map(name=>({name,type:'secret_text'}));
  if(!stage)inherited.push({name:'ZALO_APP_ID',type:'plain_text'});
  const expected=ordered([...direct,...inherited]);
- check(unique(expected.map(x=>x.name))&&expected.length===(stage?33:19),'UPLOAD_BINDING_CONTRACT');
+ check(unique(expected.map(x=>x.name))&&expected.length===(stage?(hasChecklistMode?34:33):19),'UPLOAD_BINDING_CONTRACT');
  for(const rows of [o.versionBindings,o.settingsBindings]){
   check(Array.isArray(rows)&&rows.length===expected.length&&same(ordered(rows),expected),'UPLOAD_EFFECTIVE_BINDING_DRIFT');
  }

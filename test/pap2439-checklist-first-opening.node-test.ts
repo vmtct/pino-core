@@ -718,7 +718,7 @@ void test("rollout bridge preserves legacy wire, pauses new checklist writes, re
    const requirements=await f.configure(configured?[item(a)]:[]);
    const env={DB:f.db,APP_ENV:"development",MEMBER_MEDIA:f.bucket,MEMBER_MEDIA_BUCKET_IDENTITY:"private"} as unknown as Env;
    const active={...env,CLASS_OPENING_CHECKLIST_MODE:"CHECKLIST_V1"} as Env;
-   const hold={...env,CLASS_OPENING_CHECKLIST_MODE:"unexpected"} as Env;
+   const hold={...env,CLASS_OPENING_CHECKLIST_MODE:"unexpected"} as unknown as Env;
    const invoke=(e:Env,method:string,body:Record<string,unknown>={})=>dispatchClassOpening(e,access,principal,method,"class-opening",{...scope,...body});
    const photo={mimeType:upload.mimeType,base64:Buffer.from(upload.bytes).toString("base64")},req={fingerprint:requirements.fingerprint,answers:configured?[{itemId:a,checked:true}]:[]};
    const status=(n:number)=>(e:unknown)=>e instanceof DomainError&&e.httpStatus===n;
