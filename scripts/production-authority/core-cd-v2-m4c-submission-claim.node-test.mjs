@@ -1,6 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer as createNetServer } from 'node:net';
+import { createM4cCustodyHttpsServer, createM4cCustodyHttpsClient, runM4cProtectedHostWithCustodyTransport } from './core-cd-v2-m4c-custody-transport.mjs';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign, verify } from 'node:crypto';
-import { mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { generateKeyPairSync, sign, verify, X509Certificate } from 'node:crypto';
+import { mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -747,7 +751,47 @@ test('Founder custody signer checks exact native Worker selectors and independen
  }finally{checkpoints.close()}
 });
 
-test('real custody issuer composes with the protected host for three exact synthetic effects', async t=>{
+// All TLS material below is generated only inside the offline QA fixture.
+async function createM4cTlsFixture(t,{admission,signer}){
+ const folder=mkdtempSync(join(tmpdir(),'pino-m4c-mtls-test-'));
+ t.after(()=>rmSync(folder,{recursive:true,force:true}));
+ const openssl=process.platform==='win32'?join(process.env.ProgramFiles,'Git','usr','bin','openssl.exe'):'openssl';
+ const run=(...args)=>execFileSync(openssl,args,{cwd:folder,stdio:'ignore',windowsHide:true});
+ run('req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-sha256',
+   '-days','2','-subj','/CN=PINO Offline Fixture CA','-keyout','ca.key','-out','ca.crt',
+   '-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign');
+ for(const [name,usage,serial] of [['server','serverAuth','101'],['client','clientAuth','102'],['other','clientAuth','103']]){
+   run('req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-sha256',
+     '-subj','/CN='+name,'-keyout',name+'.key','-out',name+'.csr');
+   writeFileSync(join(folder,name+'.ext'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage='+usage+
+     (name==='server'?'\nsubjectAltName=IP:127.0.0.1':'')+'\n');
+   run('x509','-req','-in',name+'.csr','-CA','ca.crt','-CAkey','ca.key','-set_serial',serial,
+     '-days','2','-sha256','-extfile',name+'.ext','-out',name+'.crt');
+ }
+ const material=name=>({key:readFileSync(join(folder,name+'.key')),cert:readFileSync(join(folder,name+'.crt')),
+    ca:readFileSync(join(folder,'ca.crt'))});
+ const serverTls=material('server'),clientTls=material('client'),otherTls=material('other');
+ const certDigest=tls=>hashBytes(new X509Certificate(tls.cert).raw);
+ const temporary=createNetServer();
+ temporary.listen(0,'127.0.0.1');await once(temporary,'listening');
+ const port=temporary.address().port;
+ await new Promise((resolve,reject)=>temporary.close(e=>e?reject(e):resolve()));
+ const trustedAdmissionSha256=hashCanonical(admission);
+ const link={kind:'PINO_CDV2_M4C_CUSTODY_LINK_V1',admissionSha256:trustedAdmissionSha256,
+    controlSha:admission.authority.controlSha,operationId:admission.authority.operationId,
+    signerPublicKeySha256:hashBytes(signer.publicKey.export({type:'spki',format:'der'})),
+    clientCertificateSha256:certDigest(clientTls),serverCertificateSha256:certDigest(serverTls),
+    endpoint:'https://127.0.0.1:'+port+'/v1/m4c/custody'};
+ const trustedLinkSha256=hashCanonical(link);
+ const common={admission,trustedAdmissionSha256,link,trustedLinkSha256};
+ const server=createM4cCustodyHttpsServer({...common,signer,tls:serverTls});
+ server.listen(port,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(()=>resolve());}));
+ return {link,trustedLinkSha256,tls:clientTls,otherTls,certDigest,
+   client:(changes={})=>createM4cCustodyHttpsClient({...common,custodyPublicKey:signer.publicKey,tls:clientTls,...changes})};
+}
+
+async function exerciseRealCustodyIssuer(t,overTls){
  const f=hostFixture(t),{host,cloudflare,initial,access,authority}=f;
  const target=host.admission.manifest.target,account=target.accountId,worker=target.workerId,zone='a'.repeat(32);
  const expiresAt='2026-12-12T10:00:00.000Z';
@@ -786,15 +830,60 @@ test('real custody issuer composes with the protected host for three exact synth
    return jsonResponse(cloudflare.envelope({id:versionId}),201);
   },true)};
  try {
-  const result=await runM4cProtectedHost(wired);
+  let run=()=>runM4cProtectedHost(wired);
+  if(overTls){
+   const transport=await createM4cTlsFixture(t,{admission,signer:{publicKey,async issue(q){
+     const receipt=await signer.issue(q);signatures.push(q.phase);return receipt;
+   }}});
+   const transportHost={...wired}; delete transportHost.readSignedCustody;
+   run=()=>runM4cProtectedHostWithCustodyTransport({host:transportHost,...transport});
+  }
+  const result=await run();
   assert.deepEqual(signatures,[null,'predecessor','distractor','candidate']);
   assert.deepEqual(deploys,[true,false,false]);
   assert.deepEqual(access,{reader:1,writer:3,post:3});
   assert.equal(result.status,'M4C_READBACK_COMPLETE_CLEANUP_PENDING');
   assert.equal(result.releaseAuthorized,false);
-  await assert.rejects(runM4cProtectedHost(wired),/INDEPENDENT_INVENTORY|ALREADY_CLAIMED/);
+  await assert.rejects(run(),overTls?/M4C_LINK_STOP_RECONCILE_ONLY/:/INDEPENDENT_INVENTORY|ALREADY_CLAIMED/);
   assert.equal(access.post,3);
  }finally{checkpoints.close()}
+}
+
+test('real custody issuer composes with the protected host for three exact synthetic effects', t=>exerciseRealCustodyIssuer(t,false));
+test('real custody issuer over mutually authenticated TLS composes for exactly three synthetic effects', t=>exerciseRealCustodyIssuer(t,true));
+
+test('custody transport rejects wrong peer pins, drift, and replay without opening provider credentials',async t=>{
+ const f=hostFixture(t),{host,access}=f;
+ const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+ const admission=host.admission;
+ let issued=0;
+ const signer={publicKey,async issue(q){
+  issued++;
+  const payload={kind:'PINO_CDV2_M4C_SIGNED_CUSTODY_V1',
+   claimStoreIdentitySha256:q.claimStoreIdentitySha256,evidence:f.readCustody(q)};
+  return {...payload,signature:sign(null,Buffer.from(canonicalJson(payload)),privateKey).toString('base64url')};
+ }};
+ const tls=await createM4cTlsFixture(t,{admission,signer});
+ const q={operationId:admission.authority.operationId,manifestSha256:admission.authority.manifestSha256,
+   intentSha256:null,target:admission.manifest.target,claimStore:admission.authority.claimStore,
+   claimStoreIdentitySha256:admission.claimStoreIdentitySha256,phase:null,intent:null,observation:null};
+ const badServer={...tls.link,serverCertificateSha256:'0'.repeat(64)};
+ let c=tls.client({link:badServer,trustedLinkSha256:hashCanonical(badServer)});
+ await assert.rejects(c(q),/STOP_RECONCILE_ONLY/);await assert.rejects(c(q),/M4C_LINK_STOPPED/);
+ const badClient={...tls.link,clientCertificateSha256:tls.certDigest(tls.otherTls)};
+ c=tls.client({link:badClient,trustedLinkSha256:hashCanonical(badClient),tls:tls.otherTls});
+ await assert.rejects(c(q),/STOP_RECONCILE_ONLY/);
+ c=tls.client();await assert.rejects(c({...q,operationId:id(999)}),/STOP_RECONCILE_ONLY/);
+ c=tls.client();await assert.rejects(c({...q,phase:'candidate'}),/STOP_RECONCILE_ONLY/);
+ assert.equal(issued,0);
+ assert.throws(()=>tls.client({trustedLinkSha256:'0'.repeat(64)}),/LINK_PIN_DRIFT/);
+ assert.throws(()=>tls.client({custodyPublicKey:generateKeyPairSync('ed25519').publicKey}),/LINK_PIN_DRIFT/);
+ assert.throws(()=>runM4cProtectedHostWithCustodyTransport({host,...tls}),/NO_CALLBACK_FALLBACK/);
+ c=tls.client();
+ const r=await c(q);assert.equal(r.evidence.operationId,q.operationId);
+ await assert.rejects(c(q),/STOP_RECONCILE_ONLY/);await assert.rejects(c(q),/M4C_LINK_STOPPED/);
+ assert.equal(issued,1);
+ assert.deepEqual(access,{reader:0,writer:0,post:0});
 });
 
 test('Founder policy metadata reader pins all GETs to the account and stops after denial', async()=>{

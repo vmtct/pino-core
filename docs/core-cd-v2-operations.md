@@ -268,3 +268,37 @@ readback, durable journal identity, external STOP and authenticated transport.
 No private key may be generated or exported into the executor's custody.
 No live signer endpoint, protected rehearsal activation, token access or
 provider mutation follows from source tests.
+
+### M4C protected-host custody link (source-only)
+
+The protected runner and Founder-held signer use the same immutable admission
+but separate credential stores. The link configuration is separately pinned
+by SHA-256 and binds the admission digest, control commit, operation UUID,
+Ed25519 public-key digest, exact HTTPS endpoint and both leaf certificate
+digests. The custodian creates a TLS 1.3 server object; no listener is started
+by the transport module. Only the exact POST /v1/m4c/custody route with a
+canonical bounded JSON request and the independently admitted client
+certificate can reach the signer. The client validates the TLS chain,
+hostname, server certificate and returned signature. Both peers enforce the
+same target, operation, manifest and claim-store identities. The host's native
+admission and independent inventory checks still apply before credentials
+or effects. The signer reserves each checkpoint before issuing its signature.
+
+The only ordered requests are preflight, predecessor, distractor and candidate.
+There is no redirect, transport fallback, credential discovery, implicit
+retry or journal reset. A refusal, invalid response or timeout stops that
+client instance; reconcile the independent journal before any further
+operation. A historical enrollment or cleanup policy receipt authenticates
+evidence from its original source and operation only. It is not a live cleanup
+grant, proof of a separate host principal, writer exclusivity or provider
+permission for a new operation. Fresh native policy/inventory readback,
+independently held cleanup authority, actual writer lease, journal identity,
+STOP status, separately admitted TLS material and protected native run
+identity remain mandatory.
+
+Offline tests use generated fixture-only TLS material on loopback and
+synthetic provider I/O. They cover the real signer and runner through the
+four checkpoints, three bounded synthetic effects, wrong peer pins, source
+and intent drift, and replay. This source change neither modifies a workflow
+nor starts a signer on i3, provisions credentials, opens any live provider
+connection, deploys a version or relaxes Production HOLD.
