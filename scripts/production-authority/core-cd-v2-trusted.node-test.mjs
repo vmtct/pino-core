@@ -191,21 +191,62 @@ test('pre-Staging build requires no completed Staging run, version or receipt',(
  const {input}=stagingIntentFixture(),r=reviewPreStagingBuildIntent({intent:input.build,observation:input.buildObservation,now:NOW});
  assert.equal(r.status,'PRE_STAGING_BUILD_INTENT_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.buildIntentSha256,hashCanonical(input.build));
 });
-test('two-phase Staging request preserves exact bytes and all 33 typed bindings without authority',()=>{
+test('two-phase Staging request preserves exact bytes and typed bindings without authority',()=>{
  const x=stagingIntentFixture(),u=makeStageIntent(x),r=prepareExactVersionUpload(x.input);
  assert.equal(r.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);assert.equal(r.transportAuthenticated,false);assert.equal(r.providerMetadataQualified,false);
  assert.deepEqual(r.request,{method:'POST',path:'/accounts/'+BASELINE.accountId+'/workers/workers/pino-core-staging/versions',query:{deploy:false},bodySha256:hashBytes(r.bodyBytes)});
  assert.equal(r.requestSha256,hashCanonical(r.request));assert.equal(r.admissionSha256,u.intentSha256);
- const b=JSON.parse(r.bodyBytes);assert.equal(b.bindings.length,33);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,16);
+ const b=JSON.parse(r.bodyBytes),vars=JSON.parse(x.input.configBytes).env.staging.vars,mode=vars.CLASS_OPENING_CHECKLIST_MODE;
+ assert.equal(b.bindings.length,Object.hasOwn(vars,'CLASS_OPENING_CHECKLIST_MODE')?34:33);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,16);
+ assert.deepEqual(b.bindings.find(y=>y.name==='CLASS_OPENING_CHECKLIST_MODE'),mode===undefined?undefined:{name:'CLASS_OPENING_CHECKLIST_MODE',type:'plain_text',text:mode});
  assert.ok(b.bindings.filter(x=>x.type==='inherit').every(y=>y.version_id===x.input.build.target.predecessorVersionId&&Object.keys(y).length===3));
  assert.deepEqual(b.modules.map(y=>[y.name,y.content_type,hashBytes(Buffer.from(y.content_base64,'base64'))]),x.pack.index.modules.map(y=>[y.name,y.contentType,y.sha256]));
  assert.equal(b.main_module,'index.js');assert.equal(b.bindings.find(y=>y.name==='DB').database_id,'a1eb92f1-66b8-4f03-a01b-73dfec1480f4');assert.equal(b.bindings.find(y=>y.name==='WEBSITE_SYNTHETIC_RATE_LIMIT').simple.limit,10);
  const link=reviewStagingFinalLink({build:x.input.build,uploadIntent:u.intent,manifest:x.manifest,receipt:x.receipt,packBytes:x.input.packBytes});assert.equal(link.status,'STAGING_FINAL_LINK_REVIEW_ONLY',link.reason);closed(link);
 });
+function checklistModeFixture(mode,mutate=()=>{}){
+ const x=stagingIntentFixture(),c=JSON.parse(x.input.configBytes),vars=c.env.staging.vars;
+ if(mode===undefined)delete vars.CLASS_OPENING_CHECKLIST_MODE;else vars.CLASS_OPENING_CHECKLIST_MODE=mode;
+ mutate(c);
+ x.input.configBytes=Buffer.from(JSON.stringify(c));
+ x.input.build.inputs.configSha256=hashBytes(x.input.configBytes);
+ x.input.observation=effectiveFixture(x.input.configBytes,'staging',x.input.build.target);
+ return x;
+}
+for(const mode of [undefined,'BRIDGE','CHECKLIST_V1','HOLD'])test('exact Staging Checklist mode metadata: '+String(mode),()=>{
+ const x=checklistModeFixture(mode);
+ makeStageIntent(x);
+ const r=prepareExactVersionUpload(x.input);
+ assert.equal(r.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);
+ const bindings=JSON.parse(r.bodyBytes).bindings;
+ assert.equal(bindings.length,mode===undefined?33:34);
+ assert.deepEqual(bindings.find(b=>b.name==='CLASS_OPENING_CHECKLIST_MODE'),mode===undefined?undefined:{name:'CLASS_OPENING_CHECKLIST_MODE',type:'plain_text',text:mode});
+});
+test('Staging Checklist review rejects unknown mode, unknown var and non-Staging mode',()=>{
+ for(const x of [
+  checklistModeFixture('unexpected'),
+  checklistModeFixture('CHECKLIST_V1',c=>c.env.staging.vars.UNREVIEWED_FEATURE='enabled'),
+  checklistModeFixture('CHECKLIST_V1',c=>c.vars.CLASS_OPENING_CHECKLIST_MODE='CHECKLIST_V1'),
+  checklistModeFixture('CHECKLIST_V1',c=>c.env.production.vars.CLASS_OPENING_CHECKLIST_MODE='CHECKLIST_V1')
+ ])hold(prepareStagingUploadIntent(x.input));
+});
+test('Staging Checklist review still rejects a missing, stale or mismatched predecessor mode',()=>{
+ for(const mutate of [
+  o=>{o.versionBindings=o.versionBindings.filter(b=>b.name!=='CLASS_OPENING_CHECKLIST_MODE')},
+  o=>{o.settingsBindings.find(b=>b.name==='CLASS_OPENING_CHECKLIST_MODE').text='BRIDGE'},
+  o=>{o.versionBindings.find(b=>b.name==='CLASS_OPENING_CHECKLIST_MODE').type='secret_text'}
+ ]){
+  const x=checklistModeFixture('CHECKLIST_V1');mutate(x.input.observation);
+  hold(prepareStagingUploadIntent(x.input));
+ }
+ const x=checklistModeFixture(undefined);x.input.observation.versionBindings.push({name:'CLASS_OPENING_CHECKLIST_MODE',type:'plain_text',text:'CHECKLIST_V1'});
+ hold(prepareStagingUploadIntent(x.input));
+});
+
 test('production request has 19 bindings and exact predecessor inheritance, no Staging transfer',()=>{
  const x=stagingIntentFixture(),m=x.manifest,r=prepareExactVersionUpload({environment:'production',manifest:m,packBytes:x.input.packBytes,configBytes:x.productionConfigBytes,observation:effectiveFixture(x.productionConfigBytes,'production',m.target),now:NOW});
  assert.equal(r.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);assert.equal(r.request.query.deploy,false);assert.ok(r.request.path.endsWith('/workers/pino-core/versions'));
- const b=JSON.parse(r.bodyBytes);assert.equal(b.bindings.length,19);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,8);assert.ok(b.bindings.filter(x=>x.type==='inherit').every(x=>x.version_id===m.target.predecessorVersionId));assert.equal(b.bindings.find(x=>x.name==='ZALO_APP_ID').type,'inherit');assert.equal(b.bindings.find(x=>x.name==='DB').database_id,BASELINE.d1.id);assert.ok(!b.bindings.some(x=>x.name==='AFTERSCHOOL_PIN_BFF_SERVICE_KEY'));
+ const b=JSON.parse(r.bodyBytes);assert.equal(b.bindings.length,19);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,8);assert.ok(b.bindings.filter(x=>x.type==='inherit').every(x=>x.version_id===m.target.predecessorVersionId));assert.equal(b.bindings.find(x=>x.name==='ZALO_APP_ID').type,'inherit');assert.equal(b.bindings.find(x=>x.name==='DB').database_id,BASELINE.d1.id);assert.ok(!b.bindings.some(x=>x.name==='AFTERSCHOOL_PIN_BFF_SERVICE_KEY'||x.name==='CLASS_OPENING_CHECKLIST_MODE'));
 });
 for(const [name,mut] of [
  ['wrong main',x=>x.input.buildObservation.currentMainSha=S('f')],
@@ -419,7 +460,7 @@ test('native raw metadata derives complete production binding and decimal policy
 });
 test('native raw Staging binding and schedule contract feeds pre-Staging upload intent',()=>{
  const {x,input}=nativeMetadataFixture('staging'),r=reviewedNative(input);
- assert.equal(r.observation.versionBindings.length,33);assert.equal(r.observation.cronSchedules.length,1);
+ assert.equal(r.observation.versionBindings.length,Object.hasOwn(JSON.parse(input.configBytes).env.staging.vars,'CLASS_OPENING_CHECKLIST_MODE')?34:33);assert.equal(r.observation.cronSchedules.length,1);
  x.input.observation=r.observation;makeStageIntent(x);const u=prepareExactVersionUpload(x.input);assert.equal(u.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',u.reason);closed(u);
 });
 test('native decimal policy distinguishes precise decimals but treats equivalent lexemes identically',()=>{

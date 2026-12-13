@@ -58,6 +58,7 @@
       },
       "vars": {
         "APP_ENV": "staging",
+        "CLASS_OPENING_CHECKLIST_MODE": "CHECKLIST_V1",
         "WEBSITE_SYNTHETIC_ENABLED": "false",
         "AFTERSCHOOL_PIN_BFF_ENABLED": "true",
         "AFTERSCHOOL_PINORIA_READ_ENABLED": "true",
