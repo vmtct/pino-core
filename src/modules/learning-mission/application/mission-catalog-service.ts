@@ -59,6 +59,24 @@ export class MissionCatalogService {
   await this.access.authorize(permission,context.actor.actorId);return context.actor.actorId;
  }
  private async raw(id:string){return this.db.prepare('SELECT * FROM learning_missions WHERE id=?').bind(id).first<Row>();}
+ /**
+  * PAP-1206: resolve only an exact, active canonical Path at authoring time.
+  * A snapshot alone cannot bind a Mission to a Path. Keep soft diagnostics
+  * on missing, inactive, mismatched or temporarily unreadable references;
+  * never infer prerequisite readiness or change the supplied identity.
+  */
+ private async reconcilePath(data:CategorizedDefinition):Promise<CategorizedDefinition>{
+  if(!data.pathProgramId||!data.diagnostics.includes('PATH_UNRESOLVED'))return data;
+  let path:{id:string;code:string}|null;
+  try{
+   path=await this.db.prepare("SELECT id,code FROM path_programs WHERE id=? AND status='ACTIVE'").bind(data.pathProgramId).first<{id:string;code:string}>();
+  }catch{
+   return data;
+  }
+  if(!path||path.id!==data.pathProgramId||(data.pathKeySnapshot!==null&&data.pathKeySnapshot!==path.code))return data;
+  const diagnostics=data.diagnostics.filter(d=>d!=='PATH_UNRESOLVED');
+  return {...data,diagnostics,reconciliation:diagnostics.length?'PENDING':'READY'};
+ }
  async get(context:RequestContext,id:CanonicalId<'learning_mission'>,consumerCategory?:MissionCategory):Promise<MissionRecord|null>{
   await this.require(context,'READ');
   if(consumerCategory!==undefined&&!isMissionCategory(consumerCategory))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');
@@ -109,7 +127,7 @@ export class MissionCatalogService {
   const actor=await this.require(context,'MANAGE');validateReplay(input);
   const scope='learning.mission.create',prior=await replay<{id:string}>(this.db,scope,input);
   if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
-  const data=categorize(input,{kind:'create'}),id=createCanonicalId<'learning_mission'>(),at=this.clock().toISOString();
+  const data=await this.reconcilePath(categorize(input,{kind:'create'})),id=createCanonicalId<'learning_mission'>(),at=this.clock().toISOString();
   const sql='INSERT INTO learning_missions(id,code,name,level,status,description,guideline,pls_value,paper_size,path_program_id,path_key_snapshot,prerequisite_mission_id,prerequisite_code_snapshot,reconciliation_status,reconciliation_diagnostics_json,category,supplemental_url,created_at,updated_at,created_by_user_id,updated_by_user_id,version) VALUES('+Array(21).fill('?').join(',')+',1)';
   const statements=[
    this.db.prepare(sql).bind(id,...vals(data),at,at,actor,actor),
@@ -126,7 +144,7 @@ export class MissionCatalogService {
   if(prior){const r=await this.raw(prior.id);if(!r)throw new MissionDefinitionError('MISSION_REPLAY_MISSING');return map(r);}
   const existing=await this.raw(id);if(!existing)throw new MissionDefinitionError('MISSION_NOT_FOUND');
   assertMissionVersion(input.expectedVersion,existing.version);
-  const data=categorize(input,{kind:'update',existing:map(existing).category},existing.supplemental_url??null),at=this.clock().toISOString();
+  const data=await this.reconcilePath(categorize(input,{kind:'update',existing:map(existing).category},existing.supplemental_url??null)),at=this.clock().toISOString();
   const statements=[
    this.db.prepare('UPDATE learning_missions SET '+fields+',updated_at=?,updated_by_user_id=?,version=version+1 WHERE id=? AND version=?').bind(...vals(data),at,actor,id,existing.version),
    guardedMissionAudit(this.db,participationAudit(context,'learning.mission_updated','learning_mission',id,{before:map(existing),after:data},at),id,existing.version+1,at),
