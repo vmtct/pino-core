@@ -14,7 +14,7 @@ import { createM4cNativeAdmissionVerifier } from './core-cd-v2-m4c-native-admiss
 import { createM4cProtectedRunner, identifyM4cClaimStore, runM4cProtectedHost } from './core-cd-v2-m4c-protected-runner.mjs';
 import { prepareOperatorAbiStep } from './core-cd-v2-m4b-operator-abi.mjs';
 import { CONTROL } from './core-cd-v2-m4a-native-preflight.mjs';
-import { reviewM4cEffectivePermissions, initializeM4cCustodyCheckpoints, openM4cCustodyCheckpoints, createM4cCustodySigner, createM4cUserPolicyMetadataReader } from './core-cd-v2-m4c-custody-signer.mjs';
+import { reviewM4cEffectivePermissions, initializeM4cCustodyCheckpoints, openM4cCustodyCheckpoints, createM4cCustodySigner, createM4cAccountPolicyMetadataReader } from './core-cd-v2-m4c-custody-signer.mjs';
 
 const now = '2026-12-12T09:01:00.000Z';
 const phases = ['predecessor', 'distractor', 'candidate'];
@@ -646,19 +646,31 @@ test('the host fails before credentials if the native Founder reviewer is remove
   assert.deepEqual(access, { reader: 0, writer: 0, post: 0 });
 });
 
-test('Founder custody signer checks provider role scope and independent inventory, never signs a broad writer', async t=>{
+const accountPolicyScope='com.cloudflare.api.account';
+const workerPolicyScope='com.cloudflare.edge.worker.script';
+const zonePolicyScope='com.cloudflare.api.account.zone';
+const custodyGroupCatalog=[
+ ['Workers Metadata Read-Only',accountPolicyScope],
+ ['D1 Metadata Read',accountPolicyScope],
+ ['Workers R2 Storage Metadata Read',accountPolicyScope],
+ ['Individual Workers Content Read-Only',workerPolicyScope],
+ ['Zone Read',zonePolicyScope],
+ ['Workers Routes Read',zonePolicyScope],
+ ['Individual Workers Editor',workerPolicyScope]
+].map(([name,scope],i)=>({name,id:(i+1).toString(16).repeat(32),scopes:[scope]}));
+
+test('Founder custody signer checks exact native Worker selectors and independent inventory', async t=>{
  const f=hostFixture(t);
  const {host,initial,authority}=f;
  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
  const target=host.admission.manifest.target, account=target.accountId, worker=target.workerId;
- const groupNames=['Workers Metadata Read-Only','D1 Metadata Read','Workers R2 Storage Metadata Read','Individual Workers Content Read-Only','Zone Read','Workers Routes Read','Individual Workers Editor'];
- const groupCatalog=groupNames.map((name,i)=>({name,id:(i+1).toString(16).repeat(32)}));
+ const groupCatalog=structuredClone(custodyGroupCatalog);
  const policy=(indexes,resources)=>({effect:'allow',permission_groups:indexes.map(i=>groupCatalog[i]),resources});
  const zone='e'.repeat(32), expiresAt='2026-12-12T10:00:00.000Z';
  const token=(id,policies)=>({verified:{id,status:'active',expires_on:expiresAt},policy:{id,status:'active',expires_on:expiresAt,policies}});
- // The explicit selectors are synthetic examples; actual provider encoding
- // must be observed and qualified before this adapter is eligible.
- const workerSelector={['com.cloudflare.api.account.'+account+'.worker.'+worker]:'*'};
+ const accountKey=accountPolicyScope+'.'+account;
+ const workerKey=workerPolicyScope+'.'+worker;
+ const workerSelector={[accountKey]:{[workerKey]:'*'}};
  const reader=token('8'.repeat(32),[
    policy([0,1,2],{['com.cloudflare.api.account.'+account]:'*'}),policy([3],workerSelector),
    policy([4,5],{['com.cloudflare.api.account.zone.'+zone]:'*'})
@@ -672,10 +684,23 @@ test('Founder custody signer checks provider role scope and independent inventor
  used.writer.policy.last_used_on='2026-12-12T09:00:40Z';
  used.reader.policy.policies.reverse();
  assert.deepEqual(reviewM4cEffectivePermissions({...used,target,now,expiresAt:authority.expiresAt}),grants);
- assert.throws(()=>reviewM4cEffectivePermissions({...permissionEvidence,target,now,expiresAt:authority.expiresAt,
-   writer:token('9'.repeat(32),[policy([6],{['com.cloudflare.api.account.'+account+'.other.'+worker]:'*'})])}),/M4C_POLICY_RESOURCE_SCOPE/);
- assert.throws(()=>reviewM4cEffectivePermissions({...permissionEvidence,target,now,expiresAt:authority.expiresAt,
-   writer:token('9'.repeat(32),[policy([6],{['com.cloudflare.api.account.'+account]:'*'})])}),/M4C_POLICY_RESOURCE_SCOPE/);
+ for(const resources of [
+   {[accountKey]:'*'},
+   {[accountKey+'.worker.'+worker]:'*'},
+   {[accountKey]:{[workerPolicyScope+'.*']:'*'}},
+   {[accountKey]:{[workerPolicyScope+'.'+id(3)]:'*'}},
+   {[accountKey]:{[workerKey]:'*',[workerPolicyScope+'.'+id(3)]:'*'}},
+   {[accountPolicyScope+'.'+'f'.repeat(32)]:{[workerKey]:'*'}},
+ ]){
+  assert.throws(()=>reviewM4cEffectivePermissions({...permissionEvidence,target,now,expiresAt:authority.expiresAt,
+    writer:token('9'.repeat(32),[policy([6],resources)])}),/M4C_POLICY_RESOURCE_SCOPE/);
+ }
+ const wrongReader=structuredClone(permissionEvidence);
+ wrongReader.reader.policy.policies[1].resources={[accountKey]:{[workerPolicyScope+'.*']:'*'}};
+ assert.throws(()=>reviewM4cEffectivePermissions({...wrongReader,target,now,expiresAt:authority.expiresAt}),/M4C_READER_RESOURCE_SCOPE/);
+ const wrongCatalog=structuredClone(permissionEvidence);
+ wrongCatalog.groupCatalog[6].scopes=[workerPolicyScope,accountPolicyScope];
+ assert.throws(()=>reviewM4cEffectivePermissions({...wrongCatalog,target,now,expiresAt:authority.expiresAt}),/M4C_POLICY_GROUP_CATALOG_SCOPE/);
  assert.throws(()=>reviewM4cEffectivePermissions({...permissionEvidence,target,now,expiresAt:authority.expiresAt,
    reader:token('8'.repeat(32),reader.policy.policies.slice(0,2))}),/M4C_READER_POLICY_COUNT/);
  const cleanupGrant={kind:'M4C_FOUNDER_CLEANUP_GRANT_V1',custodian:'FOUNDER',credentialIdentitySha256:'7'.repeat(64),target,
@@ -726,11 +751,10 @@ test('real custody issuer composes with the protected host for three exact synth
  const f=hostFixture(t),{host,cloudflare,initial,access,authority}=f;
  const target=host.admission.manifest.target,account=target.accountId,worker=target.workerId,zone='a'.repeat(32);
  const expiresAt='2026-12-12T10:00:00.000Z';
- const groupCatalog=['Workers Metadata Read-Only','D1 Metadata Read','Workers R2 Storage Metadata Read','Individual Workers Content Read-Only','Zone Read','Workers Routes Read','Individual Workers Editor']
-   .map((name,i)=>({id:(i+1).toString(16).repeat(32),name}));
+ const groupCatalog=structuredClone(custodyGroupCatalog);
  const policy=(groups,resources)=>({effect:'allow',resources,permission_groups:groups.map(i=>groupCatalog[i])});
  const token=(id,policies)=>({verified:{id,status:'active',expires_on:expiresAt},policy:{id,status:'active',expires_on:expiresAt,policies}});
- const workerSelector={['com.cloudflare.api.account.'+account+'.worker.'+worker]:'*'};
+ const workerSelector={[accountPolicyScope+'.'+account]:{[workerPolicyScope+'.'+worker]:'*'}};
  const permissionEvidence={groupCatalog,zoneIds:[zone],reader:token('8'.repeat(32),[
    policy([0,1,2],{['com.cloudflare.api.account.'+account]:'*'}),policy([3],workerSelector),policy([4,5],{['com.cloudflare.api.account.zone.'+zone]:'*'})]),
    writer:token('9'.repeat(32),[policy([6],workerSelector)])};
@@ -773,24 +797,28 @@ test('real custody issuer composes with the protected host for three exact synth
  }finally{checkpoints.close()}
 });
 
-test('Founder policy metadata reader uses fixed authenticated GETs, with no retry after denial', async()=>{
- const readerId='8'.repeat(32),writerId='9'.repeat(32),calls=[];
- const groupCatalog=[{id:'a'.repeat(32),name:'Individual Workers Editor'}];
+test('Founder policy metadata reader pins all GETs to the account and stops after denial', async()=>{
+ const accountId='7'.repeat(32),readerId='8'.repeat(32),writerId='9'.repeat(32),calls=[];
+ const groupCatalog=[{id:'a'.repeat(32),name:'Individual Workers Editor',scopes:[workerPolicyScope]}];
  const transport=(url,request)=>{
   calls.push({url,method:request.method,redirect:request.redirect});
   assert.equal(request.headers.Authorization,'Bearer fixture-policy-read');
   const last=url.split('/').at(-1);
   return jsonResponse({success:true,errors:[],result:last==='permission_groups'?groupCatalog:{id:last,status:'active'}});
  };
- const read=createM4cUserPolicyMetadataReader({policyReadToken:'fixture-policy-read',readerId,writerId,fetchImpl:transport});
+ const config={accountId,policyReadToken:'fixture-policy-read',readerId,writerId,fetchImpl:transport};
+ assert.throws(()=>createM4cAccountPolicyMetadataReader({...config,accountId:accountId+'/tokens'}),/M4C_POLICY_READ_CONFIGURATION/);
+ assert.equal(calls.length,0);
+ const read=createM4cAccountPolicyMetadataReader(config);
  const evidence=await read();
  assert.equal(evidence.reader.id,readerId);
  assert.equal(evidence.writer.id,writerId);
  assert.equal(canonicalJson(evidence.groupCatalog),canonicalJson(groupCatalog));
- assert.deepEqual(calls.map(c=>c.url.split('/').at(-1)),[readerId,writerId,'permission_groups']);
- assert.ok(calls.every(c=>c.method==='GET'&&c.redirect==='error'&&c.url.startsWith('https://api.cloudflare.com/client/v4/user/tokens/')));
+ const root='https://api.cloudflare.com/client/v4/accounts/'+accountId+'/tokens/';
+ assert.deepEqual(calls.map(c=>c.url),[readerId,writerId,'permission_groups'].map(path=>root+path));
+ assert.ok(calls.every(c=>c.method==='GET'&&c.redirect==='error'));
  let denied=0;
- const blocked=createM4cUserPolicyMetadataReader({policyReadToken:'fixture-policy-read',readerId,writerId,
+ const blocked=createM4cAccountPolicyMetadataReader({...config,
    fetchImpl:()=>{denied++;return jsonResponse({success:false,errors:[]},403)}});
  await assert.rejects(blocked(),/M4C_POLICY_PROVIDER_STOP/);
  await assert.rejects(blocked(),/M4C_POLICY_READ_STOPPED/);
