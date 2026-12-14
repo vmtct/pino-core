@@ -56,6 +56,40 @@ describe("B1 pause, renewal grace, and Specialty Entitlement",()=>{
 
 describe("B1 audit and boundary",()=>{it("records all canonical B1 actions without Enrollment or digital-access side effects",async()=>{const actions=(await db.prepare(`SELECT DISTINCT action FROM audit_events WHERE action LIKE 'membership.%'`).all<{action:string}>()).results.map(row=>row.action);expect(actions).toEqual(expect.arrayContaining(["membership.subscription_created","membership.subscription_activated","membership.subscription_completed","membership.subscription_cancelled","membership.subscription_superseded","membership.service_unit_purchased","membership.service_unit_carried_in","membership.service_unit_granted","membership.service_unit_consumed","membership.subscription_pause_created","membership.subscription_pause_cancelled","membership.renewal_grace_authorized","membership.renewal_grace_revoked","membership.specialty_entitlement_granted","membership.specialty_entitlement_revoked"]));expect(Number((await db.prepare(`SELECT count(*) count FROM enrollments`).first<{count:number}>())?.count)).toBe(0);expect(await tableExists("content_access_grants")).toBe(false);expect(await count("open_studio_passes")).toBe(0);});});
 
+describe("PAP-2794 candidate retired Service Unit commands",()=>{
+  it("preserves exact historical commands while denying every fresh legacy unit writer without mutation",async()=>{
+    const acquire=acquisition("pap2794-retire-original",4);
+    const base=await subscriptions.createAndActivate(context(),acquire);
+    const firstSession=await standalone(pathId,"2026-12-01"),secondSession=await standalone(pathId,"2026-12-02");
+    const used=await subscriptions.consumeForSession(context(),base.id,firstSession);
+    const renew={predecessorSubscriptionId:base.id,weeklyCommitment:2,purchasedUnits:24,createdByUserId:userId,idempotencyKeyHash:hash("pap2794-retire-renew-k"),requestFingerprint:hash("pap2794-retire-renew-f")};
+    const renewed=await subscriptions.createRenewal(context(),renew);
+    const other=await subscriptions.createAndActivate(context(),acquisition("pap2794-retire-supersede-base",3));
+    const supersede={predecessorSubscriptionId:other.id,transitionType:"UPGRADE" as const,serviceStartsOn:"2026-09-08",weeklyCommitment:3,purchasedUnits:6,createdByUserId:userId,idempotencyKeyHash:hash("pap2794-retire-supersede-k"),requestFingerprint:hash("pap2794-retire-supersede-f")};
+    const successor=await subscriptions.supersede(context(),supersede);
+    const tables=["subscriptions","service_unit_movements","command_receipts","audit_events","bills","bill_items","payment_transactions","enrollments","specialty_entitlements"];
+    const snapshot=()=>Promise.all(tables.map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
+    const before=await snapshot();
+    // Reject any balance dependency or mutation in the retired composition.
+    const guarded={prepare:(sql:string)=>{if(/sum\s*\(\s*quantity_delta\s*\)|^\s*(INSERT|UPDATE|DELETE)/i.test(sql))throw new Error("Retired command must not consult balance or mutate");return db.prepare(sql);},batch:()=>{throw new Error("Retired command must not batch writes");}} as unknown as D1Database;
+    const retired=new SubscriptionService(guarded,clock,"RETIRED");
+    expect(await retired.createAndActivate(context(),acquire)).toEqual(base);
+    expect(await retired.createRenewal(context(),renew)).toEqual(renewed);
+    expect(await retired.supersede(context(),supersede)).toEqual(successor);
+    expect(await retired.consumeForSession(context(),base.id,firstSession)).toEqual(used);
+    await expect(retired.createAndActivate(context(),{...acquire,requestFingerprint:hash("pap2794-conflicting-replay")})).rejects.toMatchObject({code:ErrorCode.Conflict});
+    const denied={code:ErrorCode.MembershipSubscriptionInvalidState,message:"Legacy Service Unit command retired; use independent Sale or an audited contract date edit"};
+    await expect(retired.createAndActivate(context(),acquisition("pap2794-retire-fresh",3))).rejects.toMatchObject(denied);
+    await expect(retired.createRenewal(context(),{...renew,idempotencyKeyHash:hash("pap2794-retire-renew-fresh")})).rejects.toMatchObject(denied);
+    await expect(retired.supersede(context(),{...supersede,idempotencyKeyHash:hash("pap2794-retire-supersede-fresh")})).rejects.toMatchObject(denied);
+    await expect(retired.grantServiceUnits(context(),base.id,{quantity:1,reasonCode:"SERVICE_RECOVERY",grantedByUserId:userId})).rejects.toMatchObject(denied);
+    await expect(retired.consumeForSession(context(),base.id,secondSession)).rejects.toMatchObject(denied);
+    await expect(retired.planConsumptions(context(),base.id,[secondSession],userId,clock().toISOString())).rejects.toMatchObject(denied);
+    expect(await snapshot()).toEqual(before);
+    expect((await retired.get(base.id))?.lifecycle).toBe("ACTIVE");
+  });
+});
+
 function acquisition(seed:string,units:number){return{studentProfileId:studentId,pathProgramId:pathId,serviceStartsOn:"2026-09-01",contractualEndsOn:"2026-12-31",weeklyCommitment:2,purchasedUnits:units,commercialReference:seed,createdByUserId:userId,idempotencyKeyHash:hash(`${seed}k`),requestFingerprint:hash(`${seed}f`)};}
 function hash(seed:string){return Array.from({length:64},(_,i)=>"0123456789abcdef"[(seed.charCodeAt(i%seed.length)+i)%16]).join("");}
 async function standalone(pathProgramId:CanonicalId<"path_program">,localDate:string){return (await sessions.createStandalone(context(),{centerId,pathProgramId,localDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",createdByUserId:userId})).id;}
