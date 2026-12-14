@@ -242,6 +242,8 @@ Recurring attendance source-only candidate: keep the exact Enrollment, Student, 
 
 The local compatibility rehearsal now covers the complete six-table FK closure for Participation and its dependent Attendance, Diary, Piano and Pinoria evidence. The internal recurring candidate shares the established atomic settlement, Diary, Energy Seed and exact receipt replay path. A historical consumed ABSENT source remains valid for Make-up; a new proved contractual RECURRING ABSENT source is also eligible with the same Center and original Path guards, without a unit movement. Free-event and recursive Make-up sources remain invalid. This is a source-only rehearsal; the exact numbered SQL and other legacy bases remain pending, no public route switched.
 
+Legacy Specialty V1 compatibility candidate: in retired composition do not consult or display an invented source Subscription balance. Preserve independent allocation purchases/claims, permanent grants, existing receipt replays, and exact existing historical movement links. A new V1 purchase requiring sufficient source units or a new coupled claim requiring a new source movement fails explicitly; do not silently relax Specialty pricing/settlement policy or revoke an entitlement. Before cutover, census any existing such outstanding allocations and reconcile their product contract separately if present. Permanent Specialty Unlock V2 (PAP-1491) and Open Studio remain distinct; this source candidate does not change their policy or runtime.
+
 ## Related implementation authority
 
 - `docs/features/approved/recurring-learning-commercial-spine-runtime-handoff-v1.md`
