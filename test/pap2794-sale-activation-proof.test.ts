@@ -5,6 +5,7 @@ import {serviceUnitWriteFenceDraft,serviceUnitWriteFenceRollbackDraft} from "../
 import {SessionService} from "../src/modules/delivery/application/session-service";
 import {createRequestContext} from "../src/app/request-context";
 import {BillingService} from "../src/modules/billing/application/billing-service";
+import {SubscriptionContractEndService} from "../src/modules/membership/application/subscription-contract-end-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
@@ -170,5 +171,55 @@ describe("PAP-2796 local-only historical ledger write fence",()=>{
     expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
     const resumed=await billing.createSale(ctx(),legacyInput("a"));
     expect(resumed.purchasedUnits).toBe(24);
+  },120_000);
+});
+
+describe("PAP-1352 audited same-record contract end edit",()=>{
+  it("preserves financial and placement truth, historical original Sale and exact replay across repeated date edits",async()=>{
+    const key=()=>createCanonicalId().replace(/-/g,"").repeat(2);
+    const saleInput={...legacyInput("d"),idempotencyKeyHash:key()};
+    const sale=await billing.createContractualSale(ctx(),saleInput);
+    const operator={...ctx(),actor:{actorType:"user" as const,actorId:actor,subject:"pap1352-local-operator"}};
+    const current=()=>db.prepare("SELECT * FROM subscriptions WHERE id=?").bind(sale.subscriptionId).first<Record<string,unknown>>();
+    const tables=["bills","bill_items","payment_transactions","service_unit_movements","enrollments","learning_path_diaries","session_participations","specialty_entitlements"];
+    const snapshot=()=>Promise.all(tables.map(async table=>(await db.prepare("SELECT * FROM "+table+" ORDER BY 1").all()).results));
+    const original=await current(),protectedBefore=await snapshot();
+    const writer=new SubscriptionContractEndService(db,clock);
+    const input={subscriptionId:sale.subscriptionId,centerId:center,expectedVersion:Number(original!.version),contractualEndsOn:"2027-01-15",reason:"Agreed contract extension",idempotencyKeyHash:key(),requestFingerprint:key()};
+    const result=await writer.edit(operator,input);
+    expect(result).toMatchObject({subscriptionId:sale.subscriptionId,centerId:center,previousContractualEndsOn:original!.contractual_ends_on,contractualEndsOn:input.contractualEndsOn,version:input.expectedVersion+1,editedAt:at});
+    expect(await current()).toEqual({...original,contractual_ends_on:input.contractualEndsOn,version:result.version,updated_at:at});
+    const auditRows=()=>db.prepare("SELECT actor_id,payload_json FROM audit_events WHERE subject_id=? AND action='membership.subscription_contractual_end_changed' ORDER BY id").bind(sale.subscriptionId).all<{actor_id:string;payload_json:string}>();
+    const first=(await auditRows()).results;
+    expect(first).toHaveLength(1);expect(first[0]?.actor_id).toBe(actor);expect(JSON.parse(first[0]!.payload_json)).toMatchObject({...result,reason:input.reason,previousVersion:input.expectedVersion});
+    expect(await writer.edit(operator,input)).toEqual(result);
+    const subsequent={...input,expectedVersion:result.version,contractualEndsOn:"2027-02-01",idempotencyKeyHash:key(),requestFingerprint:key()};
+    const next=await writer.edit(operator,subsequent);
+    expect(next.version).toBe(result.version+1);
+    expect(await writer.edit(operator,input)).toEqual(result);
+    expect((await auditRows()).results).toHaveLength(2);
+    expect(await snapshot()).toEqual(protectedBefore);
+    expect(await current()).toEqual({...original,contractual_ends_on:next.contractualEndsOn,version:next.version,updated_at:at});
+    expect((await billing.createContractualSale(ctx(),saleInput)).saleContract).toEqual(sale.saleContract);
+    const before=await counts();
+    const fresh={...subsequent,expectedVersion:next.version,contractualEndsOn:"2027-03-01",idempotencyKeyHash:key(),requestFingerprint:key()};
+    await expect(writer.edit(operator,{...fresh,centerId:createCanonicalId<"center">()})).rejects.toMatchObject({httpStatus:404});
+    await expect(writer.edit(ctx(),fresh)).rejects.toMatchObject({httpStatus:403});
+    await expect(writer.edit(operator,{...fresh,expectedVersion:result.version})).rejects.toMatchObject({httpStatus:409});
+    await expect(writer.edit(operator,{...fresh,contractualEndsOn:"2027-02-30"})).rejects.toMatchObject({httpStatus:400});
+    await expect(writer.edit(operator,{...fresh,contractualEndsOn:"2026-09-30"})).rejects.toMatchObject({httpStatus:400});
+    await expect(writer.edit(operator,{...fresh,idempotencyKeyHash:input.idempotencyKeyHash})).rejects.toMatchObject({httpStatus:409});
+    await expect(new SubscriptionContractEndService(db,()=>new Date("2027-02-02T00:00:00.000Z")).edit(operator,fresh)).rejects.toMatchObject({httpStatus:409});
+    expect(await counts()).toEqual(before);
+    expect(await snapshot()).toEqual(protectedBefore);
+    expect((await auditRows()).results).toHaveLength(2);
+    // Two different exact commands racing for one version: one succeeds, one stale.
+    const competing={...fresh,contractualEndsOn:"2027-04-01",idempotencyKeyHash:key(),requestFingerprint:key()};
+    const race=await Promise.allSettled([writer.edit(operator,fresh),writer.edit(operator,competing)]);
+    expect(race.filter(r=>r.status==="fulfilled")).toHaveLength(1);
+    expect(race.filter(r=>r.status==="rejected")).toHaveLength(1);
+    expect((await auditRows()).results).toHaveLength(3);
+    expect(await snapshot()).toEqual(protectedBefore);
+    expect((await current())?.version).toBe(next.version+1);
   },120_000);
 });
