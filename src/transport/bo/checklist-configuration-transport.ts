@@ -68,11 +68,20 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
    await admitHo();
    if(!read&&checklistRuntimeMode(env)!=="CHECKLIST_V1")conflict();
    if(create){
-    const body=fields(req.body,["label","mode","status"]),label=body.label,mode=body.mode,status=body.status;
+    const scoped=typeof req.body==="object"&&req.body!==null&&Object.hasOwn(req.body,"qaOnly");
+    const body=fields(req.body,scoped?["label","mode","status","qaOnly"]:["label","mode","status"]);
+    const {label,mode,status}=body;
+    let qaCenterId:string|undefined;
+    if(scoped){
+     if(body.qaOnly!==true||context.environment!=="staging")invalid();
+     const qaCenter=await env.DB.prepare("SELECT id FROM centers WHERE center_key='qa' AND status='active'").first<{id:string}>();
+     if(!qaCenter||!isCanonicalId(qaCenter.id))missing();
+     qaCenterId=qaCenter.id;
+    }
     if(typeof label!=="string"||!label.trim()||label.trim().length>200||[...label].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127)||!(mode==="CHECK"||mode==="CHECK_PHOTO")||!(status==="DRAFT"||status==="PUBLISHED"))invalid();
-    const evidence=await commandReplayEvidence({method,path,idempotencyKey:req.idempotencyKey,body:{actorId:current.userId,label:label.trim(),mode,status}});
+    const evidence=await commandReplayEvidence({method,path,idempotencyKey:req.idempotencyKey,body:{actorId:current.userId,label:label.trim(),mode,status,...(qaCenterId?{qaCenterId}:{})}});
     await admitHo();
-    const result=await store.createItem({label,mode,status},{userId:current.userId,changedAt:new Date().toISOString()},evidence,commitGuard(env.DB,current.userId,null,true));
+    const result=await store.createItem({label,mode,status},{userId:current.userId,changedAt:new Date().toISOString()},evidence,commitGuard(env.DB,current.userId,null,true),qaCenterId);
     return {status:201,body:{data:result.item}};
    }
    const rows=await store.readCatalog();
@@ -128,7 +137,7 @@ export async function dispatchChecklistConfiguration(env:Pick<Env,"DB">,context:
    if(["STALE_ITEM","STALE_ASSIGNMENT","UNAVAILABLE_ITEM","RETIRED_ITEM","INVALID_ITEM_LIFECYCLE","DUPLICATE_OR_INVALID_ITEM","CHECKLIST_CREATE_REPLAY_CONFLICT","CHECKLIST_PHOTO_CAPACITY_EXCEEDED"].includes(error.code))conflict();
   }
   if(error instanceof Error&&/integer overflow/i.test(error.message))denied();
-  if(error instanceof Error&&/CHECKLIST_(ITEM_STALE|ITEM_LIFECYCLE|ASSIGNMENT_STALE|ASSIGNMENT_UNAVAILABLE_ITEM|PHOTO_CAPACITY_EXCEEDED)/.test(error.message))conflict();
+  if(error instanceof Error&&/CHECKLIST_(ITEM_STALE|ITEM_LIFECYCLE|ASSIGNMENT_STALE|ASSIGNMENT_UNAVAILABLE_ITEM|PHOTO_CAPACITY_EXCEEDED|QA_SCOPE_INVALID)/.test(error.message))conflict();
   throw error;
  }
 }

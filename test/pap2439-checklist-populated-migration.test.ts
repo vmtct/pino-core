@@ -68,6 +68,10 @@ it("applies exact numbered MIG-0217 to populated D1, preserves legacy CLASS/RECE
  const reads=new OpeningEvidenceReadService(db),filter={centerId:center,offset:0,limit:25};
  expect((await reads.listOccurrenceLedger(filter,reviewer)).rows.map(r=>r.review?.status)).toEqual(["APPROVED","APPROVED"]);
  expect(await reads.detailClassOccurrence({centerId:center,runningClassId:klass,localDate:day},reviewer)).toMatchObject({audit:{openingReceiptId:old,bypassCount:0},evidence:{row:{status:"APPROVED",version:2},history:[{occurredAt:legacySubmittedAt,privateAssetId:oldPhoto[1]},{occurredAt:later,kind:"REVIEW"}]},checklist:null});
+ const scopedIndex=rehearsal.TEST_MIGRATIONS.findIndex(m=>m.name==="0222_delivery_checklist_qa_catalog_scope.sql");
+ expect(scopedIndex).toBeGreaterThan(index);
+ await applyD1Migrations(db,rehearsal.TEST_MIGRATIONS.slice(index+1,scopedIndex+1));
+ expect(await capture()).toEqual(before);
  const config=new OpeningChecklistConfigurationStore(db),itemId=createCanonicalId();
  await config.saveItem({itemId,label:"Prepare desk",mode:"CHECK",status:"PUBLISHED"},0,{userId:user,changedAt:at});
  await config.saveAssignment(center,klass,[itemId],0,{userId:user,changedAt:at});

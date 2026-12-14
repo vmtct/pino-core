@@ -18,10 +18,11 @@ const time="2026-11-30T00:40:00.000Z",actor={userId:user,changedAt:time};
 const occurrence:ChecklistOccurrence={status:"PROJECTED",centerId:center,runningClassId:klass,localDate:"2026-11-30",occurrenceKey:klass+":2026-11-30",runningClassVersion:1};
 type Stmt={statement:string;args:SQLInputValue[]};
 function fixture(){
- const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT NOT NULL REFERENCES centers(id),version INTEGER,status TEXT);CREATE TABLE access_users(id TEXT PRIMARY KEY,status TEXT);");
+ const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE centers(id TEXT PRIMARY KEY,status TEXT,center_key TEXT);CREATE TABLE running_classes(id TEXT PRIMARY KEY,center_id TEXT NOT NULL REFERENCES centers(id),version INTEGER,status TEXT);CREATE TABLE access_users(id TEXT PRIMARY KEY,status TEXT);");
  sql.exec(readFileSync(new URL("./fixtures/pap2439-checklist-configuration-schema.sql",import.meta.url),"utf8"));
  const run=(statement:string,...args:SQLInputValue[])=>sql.prepare(statement).run(...args);
- run("INSERT INTO centers VALUES(?,'active'),(?,'active')",center,other);
+ sql.exec(readFileSync(new URL("../migrations/0222_delivery_checklist_qa_catalog_scope.sql",import.meta.url),"utf8"));
+ run("INSERT INTO centers(id,status,center_key) VALUES(?,'active','qa'),(?,'active','can-tho')",center,other);
  run("INSERT INTO running_classes VALUES(?,?,1,'ACTIVE')",klass,center);
  run("INSERT INTO access_users VALUES(?,'active'),(?,'inactive')",user,inactive);
  let beforeBatch:(()=>void)|null=null,failRead=false;
@@ -197,5 +198,31 @@ void test("existing ten-photo round capacity is enforced on assignment and later
   assert.equal(latest.requirements.filter(r=>r.mode==="CHECK_PHOTO").length,10);
   assert.equal(latest.requirements.length,11);
   assert.equal(current.requirements.length,12); // previously resolved snapshot is unchanged.
+ }finally{f.sql.close();}
+});
+
+void test("PAP-2774: QA catalog is published only for its own Center and invisible to old catalog readers",async()=>{
+ const f=fixture();try{
+  const ddl="CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));";
+  f.sql.exec(ddl);
+  const pilotClass=id(200);
+  f.run("INSERT INTO running_classes VALUES(?,?,1,'ACTIVE')",pilotClass,other);
+  const evidence={idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)};
+  const input={label:"Synthetic QA",mode:"CHECK_PHOTO",status:"DRAFT"} as const;
+  const guard=f.db.prepare("SELECT 1");
+  const created=await f.store.createItem(input,actor,evidence,guard,center);
+  const {itemId}=created.item;
+  assert.equal(created.outcome,"CREATED");
+  assert.deepEqual(await f.store.createItem(input,actor,evidence,guard,center),{outcome:"REPLAYED",item:created.item});
+  await assert.rejects(f.store.createItem(input,actor,evidence,guard),/CHECKLIST_CREATE_REPLAY_CONFLICT/);
+  await f.store.saveItem({...input,itemId,status:"PUBLISHED"},1,actor);
+  assert.equal(f.count("delivery_checklist_item_revisions"),0);
+  assert.deepEqual((await f.store.readAssignmentConfiguration(other,pilotClass)).catalog,[]);
+  await assert.rejects(f.store.saveAssignment(other,pilotClass,[itemId],0,actor),/UNAVAILABLE_ITEM/);
+  assert.throws(()=>f.run("INSERT INTO delivery_running_class_checklist_revisions VALUES(?,?,1,?,?,?)",pilotClass,other,JSON.stringify([itemId]),user,time),/CHECKLIST_ASSIGNMENT_UNAVAILABLE_ITEM/);
+  await f.store.saveAssignment(center,klass,[itemId],0,actor);
+  assert.equal((await f.store.readRequirements(occurrence)).requirements[0]?.itemId,itemId);
+  await f.store.saveItem({...input,itemId,status:"RETIRED"},2,actor);
+  assert.deepEqual((await f.store.readRequirements(occurrence)).requirements,[]);
  }finally{f.sql.close();}
 });
