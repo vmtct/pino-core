@@ -23,12 +23,12 @@ describe("PAP-2781 Parent Directory real migrated D1 bind budget", () => {
     const email = (i:number) => "pap2781-"+String(i).padStart(3,"0")+"@example.invalid";
     const ids: string[] = [];
     for (let i=0;i<106;i++) {
-      const key = ("2781"+i.toString(16)).padEnd(64,"a");
+      const key = ("2781"+i.toString(16).padStart(4,"0")).padEnd(64,"a");
       const result = await service.createStandalone(context, {
         displayName: i<105 ? "PAP2781 QA "+String(i).padStart(3,"0") : "PAP2781 Other Parent",
         contacts: [{identifierType:"EMAIL",value:email(i),isPrimary:true}],
         initiatedForCenterId:i<105?qa:other,idempotencyKeyHash:key,
-        requestFingerprint:("2781"+i.toString(16)).padEnd(64,"b"),
+        requestFingerprint:("2781"+i.toString(16).padStart(4,"0")).padEnd(64,"b"),
       });
       expect(result.version).toBe(1);
       ids.push(result.parentUserId);
