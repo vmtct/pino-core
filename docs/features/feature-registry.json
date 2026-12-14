@@ -203,15 +203,26 @@
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": ["docs/features/approved/bill-table-read-projection.md"],
+      "foundationReviewEvidence": [
+        "docs/features/approved/bill-table-read-projection.md"
+      ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/bill-table-read-projection-handoff.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
-        {"featureId": "recurring-learning-product-plan-billing", "requiredRuntimeState": "LOCAL_INTEGRATED"},
-        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+        {
+          "featureId": "recurring-learning-product-plan-billing",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
       ],
-      "surfaces": ["pino-core", "pino-team-os"]
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
     },
     {
       "featureCode": "PLT-SPEC-UNLOCK",
@@ -224,15 +235,26 @@
       "implementationStatus": "NOT_STARTED",
       "governanceMode": "STANDARD_V1_IN_PROGRESS",
       "foundationReviewStatus": "IN_PROGRESS",
-      "foundationReviewEvidence": ["docs/features/proposals/specialty-unlock-v2.md"],
+      "foundationReviewEvidence": [
+        "docs/features/proposals/specialty-unlock-v2.md"
+      ],
       "readinessStatus": "PROPOSAL_ONLY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [
-        {"featureId": "center-identity", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
-        {"featureId": "tos-student-mission-assignment", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-student-mission-assignment",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
       ],
-      "surfaces": ["pino-core", "pino-team-os"],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
       "scopeNote": "Epic PAP-1491 / SPEC-UNLOCK; Founder approved i5 prototype in PAP-1492. V2 permanent grant and derived completion are not existing Specialty V1 commercial purchase/completion facts. Pending PAP-1204 authoritative Result and three explicit product decisions before runtime."
     },
     {
@@ -246,15 +268,26 @@
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": ["docs/features/approved/tos-student-mission-assignment.md"],
+      "foundationReviewEvidence": [
+        "docs/features/approved/tos-student-mission-assignment.md"
+      ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/tos-student-mission-assignment-handoff.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
-        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
-        {"featureId": "participation-attendance-visit-diary", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
       ],
-      "surfaces": ["pino-core", "pino-team-os"],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
       "scopeNote": "PAP-1487 / Epic PAP-1188 MISSION, explicit Founder instruction 2026-11-05. Bounded transport only; prerequisite Missions fail closed, no grants or BO cutover."
     },
     {
@@ -2923,6 +2956,47 @@
       ],
       "featureKind": "LEGACY_SNAPSHOT",
       "scopeNote": "Historical facts-only coordination identity. Care records do not grant/block migrated source authority; Jira Job + Directives and live ownership facts govern execution."
+    },
+    {
+      "featureCode": "SCH-OPENING-EVIDENCE-QA",
+      "featureId": "school-class-opening-checklist-qa-isolation",
+      "domain": "SCHOOL",
+      "title": "Class Opening Checklist QA Catalog Isolation",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "PAP-759 Class Opening Evidence / PAP-2774. Dedicated Staging QA catalog isolation only. Existing Delivery owns occurrence semantics.",
+      "specPath": "docs/features/approved/school-class-opening-checklist-qa-isolation.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/school-class-opening-checklist-qa-isolation.md",
+        "docs/platform-foundations.md",
+        "docs/features/approved/center-identity.md",
+        "docs/features/approved/delivery-occurrence-capacity.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/school-class-opening-checklist-qa-isolation-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
     }
   ]
 }
