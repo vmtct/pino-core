@@ -27,13 +27,34 @@ Founder can explicitly choose QA scope when creating a new draft through the exi
 
 ## Platform Foundations Review
 
-1. **F1. Domain Authority and Canonical Identity.** Core Delivery owns item identity, immutable revisions, assignment eligibility and snapshots. Core Center supplies the canonical Center ID. Team renders the private contract.
-2. **F2. Access Control, Actor Context, and Trust Zone.** Existing Founder HO, Center-scoped BO and assigned Staff TOS enforcement remains authoritative. Scope is determined by Core and checked at write and read boundaries.
-3. **F3. Lifecycle and Time.** QA scope is immutable from DRAFT through PUBLISHED and RETIRED. It applies to future resolutions, with no rewrite of historical occurrences, dates or evidence.
-4. **F4. Mutation Safety, Idempotency, and Concurrency.** Scope participates in create idempotency. The database enforces scope, append-only revision CAS, valid item assignments and photo limits. Any failed scope check aborts the write.
-5. **F5. Audit and Change Provenance.** Verified actor, Center, item ID, revision and replay receipt remain attributable. Existing Opening Evidence/R2 custody and audit contract applies.
-6. **F6. Policy, Configuration, and Decision Ownership.** Restricting QA items to their Center is an invariant. Founder creation and retirement are operational decisions. Staging enablement and the approved QA Center are deployment admission. This adds no Policy Center surface.
-7. **F7. Errors, Observability, and Operational Failure.** Missing or inactive QA Center, stale writes and foreign IDs fail closed under existing errors. Reconcile ambiguous write effects before retry. Evidence contains synthetic data only.
+### F1. Domain Authority and Canonical Identity
+
+Core Delivery owns item identity, immutable revisions, assignment eligibility and snapshots. Core Center supplies the canonical Center ID. Team renders the private contract.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+Existing Founder HO, Center-scoped BO and assigned Staff TOS enforcement remains authoritative. Scope is determined by Core and checked at write and read boundaries.
+
+### F3. Lifecycle and Time
+
+QA scope is immutable from DRAFT through PUBLISHED and RETIRED. It applies to future resolutions, with no rewrite of historical occurrences, dates or evidence.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+Scope participates in create idempotency. The database enforces scope, append-only revision CAS, valid item assignments and photo limits. Any failed scope check aborts the write.
+
+### F5. Audit and Change Provenance
+
+Verified actor, Center, item ID, revision and replay receipt remain attributable. Existing Opening Evidence/R2 custody and audit contract applies.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+Restricting QA items to their Center is an invariant. Founder creation and retirement are operational decisions. Staging enablement and the approved QA Center are deployment admission. This adds no Policy Center surface.
+
+### F7. Errors, Observability, and Operational Failure
+
+Missing or inactive QA Center, stale writes and foreign IDs fail closed under existing errors. Reconcile ambiguous write effects before retry. Evidence contains synthetic data only.
+
 
 ## Non-goals
 
