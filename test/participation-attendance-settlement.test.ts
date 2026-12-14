@@ -196,7 +196,7 @@ describe("PAP-2794 local populated participation FK-closure rehearsal",()=>{
     expect(await snapshot()).toEqual(before);
     expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
     const afterSchema=(await db.prepare("SELECT type,name,tbl_name FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name").all()).results;
-    expect(afterSchema.filter(x=>x.name!=="participation_contractual_recurring_guard")).toEqual(schemaBefore);
+    expect(afterSchema.filter(x=>x.name!=="participation_contractual_recurring_guard"&&x.name!=="participation_contractual_swap_guard")).toEqual(schemaBefore);
     expect(await rawSettlements.getAttendance(old.attendance.id)).toEqual(old.attendance);
     expect(await rawSettlements.getParticipation(makeup.participation.id)).toEqual(makeup.participation);
     const input:SettlementInput={...replay(),studentProfileId:f.studentId,sessionId:f.sessionId,basis:"RECURRING",attendanceStatus:"ABSENT",recordedAt:f.recordedAt,recordedByUserId:f.userId,subscriptionId:f.subscriptionId,enrollmentId:f.enrollmentId};
@@ -232,6 +232,27 @@ describe("PAP-2794 local populated participation FK-closure rehearsal",()=>{
     // One additional PURCHASED movement belongs solely to the new local fixture, not settlement.
     expect(await count("service_unit_movements")).toBe(unitsBefore+1);
     expect(await subscriptions.get(f.subscriptionId)).toEqual(contractBefore);
+    const swapSource=await fixture("pap2794-contractual-swap",1,"2026-12-01"),swapTarget=await additionalSession(swapSource,"2026-09-09",2),swapBooking=await confirmedBooking(swapTarget,"OCCURRENCE_SWAP",swapSource.sessionId);
+    const retired=new ParticipationSettlementService(db,clock,"RETIRED");
+    const swapInput:SettlementInput={...replay(),studentProfileId:swapSource.studentId,sessionId:swapTarget.sessionId,basis:"OCCURRENCE_SWAP",attendanceStatus:"ABSENT",recordedAt:swapTarget.recordedAt,recordedByUserId:swapSource.userId,subscriptionId:swapSource.subscriptionId,bookingId:swapBooking,sourceSessionId:swapSource.sessionId};
+    const beforeSwap=await snapshot();
+    expect((await roster.project(swapSource.sessionId)).entries).toHaveLength(0);
+    await expect(retired.settle(ctx(),{...swapInput,subscriptionId:f.subscriptionId})).rejects.toMatchObject({code:"PARTICIPATION_SOURCE_CONFLICT"});
+    await expect(retired.settle(ctx(),{...swapInput,sourceSessionId:f.sessionId})).rejects.toMatchObject({code:"PARTICIPATION_SOURCE_CONFLICT"});
+    await expect(retired.planSettlement(ctx(),{...swapInput,basis:"ADVANCE_UNIT"})).rejects.toThrow("Legacy unit-dependent participation command is retired");
+    await expect(retired.planSettlement(ctx(),{...swapInput,basis:"RENEWAL_GRACE"})).rejects.toThrow("Legacy unit-dependent participation command is retired");
+    await expect(retired.planSettlement(ctx(),{...swapInput,basis:"AUTHORIZED_EXCEPTION",authorizedConsequence:"CONSUME_SERVICE_UNIT"})).rejects.toThrow("Legacy unit-dependent participation command is retired");
+    await expect(retired.settleOutstandingRenewalGrace(ctx(),swapSource.subscriptionId,{...replay(),actorUserId:swapSource.userId})).rejects.toThrow("Legacy unit-dependent participation command is retired");
+    expect(await snapshot()).toEqual(beforeSwap);
+    const swapped=await retired.settle(ctx(),swapInput);
+    expect(swapped.participation).toMatchObject({basis:"OCCURRENCE_SWAP",commercialConsequence:"NO_SERVICE_UNIT",sourceSessionId:swapSource.sessionId});
+    const afterSwap=await snapshot();
+    expect(await retired.settle(ctx(),swapInput)).toEqual(swapped);
+    expect(await snapshot()).toEqual(afterSwap);
+    const swapMakeupTarget=await additionalSession(swapSource,"2026-09-16",3),swapMakeupBooking=await confirmedBooking(swapMakeupTarget,"MAKE_UP");
+    const swapMakeup=await retired.settle(ctx(),{...replay(),studentProfileId:swapSource.studentId,sessionId:swapMakeupTarget.sessionId,basis:"MAKE_UP",attendanceStatus:"ABSENT",recordedAt:swapMakeupTarget.recordedAt,recordedByUserId:swapSource.userId,bookingId:swapMakeupBooking,sourceAttendanceId:swapped.attendance.id});
+    expect(swapMakeup.participation).toMatchObject({basis:"MAKE_UP",commercialConsequence:"NO_SERVICE_UNIT",sourceAttendanceId:swapped.attendance.id});
+    expect((await snapshot())[tables.indexOf("service_unit_movements")]).toEqual(beforeSwap[tables.indexOf("service_unit_movements")]);
     expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
     const sourceGuard=await db.prepare("SELECT sql FROM sqlite_schema WHERE name='participation_contractual_recurring_guard'").first<{sql:string}>();
     expect(sourceGuard?.sql).toContain("sub.center_id=s.center_id");

@@ -1,4 +1,5 @@
 import {contractualRecurringSourceSql} from "../src/modules/participation/application/contractual-recurring-admission";
+import {contractualSwapSourceSql} from "../src/modules/participation/application/contractual-occurrence-swap-admission";
 
 // PAP-2794 / PAP-2796 local migration REHEARSAL ONLY.
 // Never execute against a hosted binding. The resulting exact SQL, FK closure,
@@ -54,6 +55,7 @@ export async function planParticipationRebuildRehearsal(db:D1Database){
     }
     if(table.name===root){
       sql=exactReplace(sql,/participation_basis='RECURRING' AND commercial_consequence='CONSUME_SERVICE_UNIT'/,"participation_basis='RECURRING' AND commercial_consequence IN ('CONSUME_SERVICE_UNIT','NO_SERVICE_UNIT')");
+      sql=exactReplace(sql,/participation_basis='OCCURRENCE_SWAP' AND commercial_consequence='CONSUME_SERVICE_UNIT'/,"participation_basis='OCCURRENCE_SWAP' AND commercial_consequence IN ('CONSUME_SERVICE_UNIT','NO_SERVICE_UNIT')");
     }
     statements.push(sql);
   }
@@ -71,9 +73,10 @@ export async function planParticipationRebuildRehearsal(db:D1Database){
       // Historical consumed ABSENT sources remain valid. A newly admitted
       // contractual RECURRING ABSENT source is equivalent for make-up,
       // never a recursive make-up or an unrelated free event.
-      statements.push(exactReplace(s.sql,/source\.commercial_consequence=\x27CONSUME_SERVICE_UNIT\x27/,"(source.commercial_consequence='CONSUME_SERVICE_UNIT' OR (source.participation_basis='RECURRING' AND source.commercial_consequence='NO_SERVICE_UNIT' AND source.subscription_id IS NOT NULL AND source.enrollment_id IS NOT NULL AND source_session.center_id=target.center_id))"));
+      statements.push(exactReplace(s.sql,/source\.commercial_consequence=\x27CONSUME_SERVICE_UNIT\x27/,"(source.commercial_consequence='CONSUME_SERVICE_UNIT' OR (source.commercial_consequence='NO_SERVICE_UNIT' AND source.subscription_id IS NOT NULL AND ((source.participation_basis='RECURRING' AND source.enrollment_id IS NOT NULL) OR (source.participation_basis='OCCURRENCE_SWAP' AND source.booking_id IS NOT NULL AND source.source_session_id IS NOT NULL)) AND source_session.center_id=target.center_id))"));
     }else statements.push(s.sql);
   }
   statements.push("CREATE TRIGGER participation_contractual_recurring_guard BEFORE INSERT ON session_participations WHEN NEW.participation_basis='RECURRING' AND NEW.commercial_consequence='NO_SERVICE_UNIT' AND NOT EXISTS("+contractualRecurringSourceSql("TRIGGER")+") BEGIN SELECT RAISE(ABORT,'PARTICIPATION_SOURCE_CONFLICT'); END");
+  statements.push("CREATE TRIGGER participation_contractual_swap_guard BEFORE INSERT ON session_participations WHEN NEW.participation_basis='OCCURRENCE_SWAP' AND NEW.commercial_consequence='NO_SERVICE_UNIT' AND NOT EXISTS("+contractualSwapSourceSql("TRIGGER")+") BEGIN SELECT RAISE(ABORT,'PARTICIPATION_SOURCE_CONFLICT'); END");
   return {tables:[...closure].sort(),views:views.map(v=>v.name).sort(),triggers:triggers.map(t=>t.name).sort(),indexes:indexes.map(i=>i.name).sort(),statements};
 }
