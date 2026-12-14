@@ -1,6 +1,8 @@
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {saleActivationGuardDraft} from "../ops/pap2794-sale-activation-guard-draft";
+import {serviceUnitWriteFenceDraft,serviceUnitWriteFenceRollbackDraft} from "../ops/pap2796-service-unit-write-fence-draft";
+import {SessionService} from "../src/modules/delivery/application/session-service";
 import {createRequestContext} from "../src/app/request-context";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
@@ -125,4 +127,48 @@ describe("PAP-2794 MIG-TBD no-unit independent Sale activation proof",()=>{
     expect(await db.prepare("SELECT id FROM bills WHERE id=?").bind(c.billId).first()).toBeNull();
     expect(await db.prepare("SELECT id FROM subscriptions WHERE id=?").bind(c.subscriptionId).first()).toBeNull();
   });
+});
+
+describe("PAP-2796 local-only historical ledger write fence",()=>{
+  it("preserves exact populated rows and replay, rejects all four fresh movement types, and admits independent Sale",async()=>{
+    const tables=["subscriptions","bills","bill_items","payment_transactions","service_unit_movements","specialty_unit_claims","audit_events","command_receipts","toppi_service_unit_movements"];
+    const snapshot=()=>Promise.all(tables.map(async table=>(await db.prepare("SELECT * FROM "+table+" ORDER BY 1").all()).results));
+    const schema=()=>db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND (tbl_name IN ('service_unit_movements','toppi_service_unit_movements','specialty_unit_claims') OR name='subscription_activate_guard') ORDER BY type,name").all();
+    const session=(await new SessionService(db,undefined,clock).createStandalone(ctx(),{centerId:center,pathProgramId:path,localDate:"2026-10-02",windowStartsLocal:"18:00",windowEndsLocal:"19:00",createdByUserId:actor})).id;
+    const oldSale=await billing.createContractualSale(ctx(),legacyInput("1"));
+    const original=await snapshot(),originalSchema=(await schema()).results;
+    const oldMovement=await db.prepare("SELECT id FROM service_unit_movements WHERE subscription_id=? AND movement_type='PURCHASED'").bind(legacyId).first<{id:string}>();
+    expect(oldMovement?.id).toBeTruthy();
+    await db.prepare(serviceUnitWriteFenceDraft).run();
+    try{
+      expect(await snapshot()).toEqual(original);
+      expect(await billing.createContractualSale(ctx(),legacyInput("1"))).toEqual(oldSale);
+      const movement=(type:string,id:string,delta:number,source:string|null=null,sessionId:string|null=null,reason:string|null=null)=>db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,source_subscription_id,session_id,reason_code,actor_user_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(createCanonicalId<"service_unit_movement">(),id,type,delta,source,sessionId,reason,actor,at);
+      const draftId=createCanonicalId<"subscription">();
+      const draft=db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_ends_on,weekly_session_commitment,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,2,?,?,1)").bind(draftId,student,path,starts,ends,at,at);
+      const successorId=createCanonicalId<"subscription">();
+      const successor=db.prepare("INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_ends_on,weekly_session_commitment,predecessor_subscription_id,transition_kind,created_at,updated_at,version) VALUES(?,?,?,'DRAFT',?,?,2,?,'UPGRADE',?,?,1)").bind(successorId,student,path,starts,ends,legacyId,at,at);
+      await expect(db.batch([draft,movement("PURCHASED",draftId,24)])).rejects.toThrow(/MEMBERSHIP_SERVICE_UNIT_WRITES_RETIRED/);
+      await expect(db.batch([successor,movement("CARRY_IN",successorId,24,legacyId)])).rejects.toThrow(/MEMBERSHIP_SERVICE_UNIT_WRITES_RETIRED/);
+      await expect(movement("SERVICE_GRANT",legacyId,1,null,null,"SERVICE_RECOVERY").run()).rejects.toThrow(/MEMBERSHIP_SERVICE_UNIT_WRITES_RETIRED/);
+      await expect(movement("CONSUME",legacyId,-1,null,session).run()).rejects.toThrow(/MEMBERSHIP_SERVICE_UNIT_WRITES_RETIRED/);
+      await expect(db.prepare("UPDATE service_unit_movements SET quantity_delta=25 WHERE id=?").bind(oldMovement!.id).run()).rejects.toThrow(/MEMBERSHIP_SERVICE_UNIT_HISTORY_IMMUTABLE/);
+      await expect(db.prepare("DELETE FROM service_unit_movements WHERE id=?").bind(oldMovement!.id).run()).rejects.toThrow(/MEMBERSHIP_SERVICE_UNIT_HISTORY_IMMUTABLE/);
+      await expect(billing.createSale(ctx(),legacyInput("a"))).rejects.toThrow("Legacy Service Unit writes are retired");
+      expect(await snapshot()).toEqual(original);
+      const fresh=await billing.createContractualSale(ctx(),legacyInput("b"));
+      expect(fresh).toMatchObject({purchasedUnits:null,saleContract:{cadence:2,termWeeks:12,plannedSessions:24}});
+      expect(await billing.createContractualSale(ctx(),legacyInput("b"))).toEqual(fresh);
+      const after=await snapshot();
+      for(const i of [3,4,5,8])expect(after[i]).toEqual(original[i]);
+      expect((await db.prepare("SELECT lifecycle FROM subscriptions WHERE id=?").bind(fresh.subscriptionId).first())?.lifecycle).toBe("ACTIVE");
+      expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+      expect((await schema()).results.filter((r:Record<string,unknown>)=>r.name!=="service_unit_retired_insert_guard")).toEqual(originalSchema);
+    }finally{await db.prepare(serviceUnitWriteFenceRollbackDraft).run();}
+    expect((await schema()).results).toEqual(originalSchema);
+    expect((await db.prepare("SELECT * FROM service_unit_movements ORDER BY 1").all()).results).toEqual(original[4]);
+    expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+    const resumed=await billing.createSale(ctx(),legacyInput("a"));
+    expect(resumed.purchasedUnits).toBe(24);
+  },120_000);
 });

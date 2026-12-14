@@ -591,6 +591,7 @@ function mapBillingError(error:unknown):never {
   const text=String(error);
   if(text.includes("SUBSCRIPTION_SALE_CENTER_STUDENT_PROOF_REQUIRED")||text.includes("SUBSCRIPTION_CENTER_INVALID"))
     throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"PAP1350_SUBSCRIPTION_CENTER_PROOF_STALE",category:"forbidden",httpStatus:403});
+  if(text.includes("MEMBERSHIP_SERVICE_UNIT_WRITES_RETIRED"))financial("Legacy Service Unit writes are retired");
   if(text.includes("MEMBERSHIP_SUBSCRIPTION_ACTIVATION_PROOF_REQUIRED")||text.includes("MEMBERSHIP_SUBSCRIPTION_PURCHASE_REQUIRED"))financial("Contractual Sale activation proof was not admitted");
   if(text.includes("BILLING_SALE_PLAN_STALE"))unavailable("Product Plan changed before sale commit");
   if(text.includes("BILLING_SALE_AUTHORITY_STALE"))authority("Sale authority changed before commit");
