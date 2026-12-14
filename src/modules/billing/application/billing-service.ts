@@ -169,6 +169,17 @@ export class BillingService {
   }
 
   async createSale(context:RequestContext,input:CreateSaleInput):Promise<SaleResult> {
+    return this.createSaleInternal(context,input,"LEGACY_UNIT");
+  }
+
+  /** PAP-2794: candidate internal contract; no public route or request flag until
+   * Core/Team compatibility and the numbered activation migration are admitted.
+   * Exact legacy command receipts retain their original replay semantics. */
+  async createContractualSale(context:RequestContext,input:CreateSaleInput):Promise<SaleResult> {
+    return this.createSaleInternal(context,input,"CONTRACTUAL");
+  }
+
+  private async createSaleInternal(context:RequestContext,input:CreateSaleInput,mode:"LEGACY_UNIT"|"CONTRACTUAL"):Promise<SaleResult> {
     validateReplay(input);
     const replay=await this.replay("billing.sale.create",input.idempotencyKeyHash,input.requestFingerprint);
     if(replay)return this.saleResult(replay.billId,replay.subscriptionId);
@@ -176,6 +187,7 @@ export class BillingService {
     if(!plan.enabled)unavailable("Product Plan is disabled");
     const starts=localDate(input.contractualStartsOn,"contractualStartsOn"),ends=input.contractualEndsOn===undefined?addCalendarWeeks(starts,plan.termWeeks):input.contractualEndsOn===null?null:localDate(input.contractualEndsOn,"contractualEndsOn"),activateImmediately=input.deferActivation!==true;
     if(ends!==null&&ends<starts)financial("Contractual end precedes contractual start");
+    if(mode==="CONTRACTUAL"&&(!activateImmediately||ends===null))financial("Contractual Sale requires an explicit or derived end date and immediate independent activation");
     const itemDiscount=money(input.itemDiscountMinor??0,"itemDiscountMinor"),billDiscount=money(input.billDiscountMinor??0,"billDiscountMinor");
     if(itemDiscount>plan.listPriceMinor)financial("Item discount exceeds item price");
     if(billDiscount>plan.listPriceMinor-itemDiscount)financial("Bill discount exceeds item net amount");
@@ -183,7 +195,7 @@ export class BillingService {
     await this.requireSaleAuthority(input.payerParentUserId,input.studentProfileId,input.pathProgramId);
     await this.requireSaleCenterProof(input.centerId,input.studentProfileId);
     const at=this.clock().toISOString(),billId=createCanonicalId<"bill">(),itemId=createCanonicalId<"bill_item">(),
-      subscriptionId=createCanonicalId<"subscription">(),movementId=createCanonicalId<"service_unit_movement">();
+      subscriptionId=createCanonicalId<"subscription">(),movementId=mode==="LEGACY_UNIT"?createCanonicalId<"service_unit_movement">():null;
     const campaign=optionalText(input.campaignReference,200),description=plan.cadence+" session/week · "+plan.termWeeks+" weeks";
     const commercialReference="bill:"+billId;
     const statements:D1PreparedStatement[]=[
@@ -191,32 +203,33 @@ export class BillingService {
         .bind(billId,input.payerParentUserId,plan.currency,billDiscount,input.dueOn??null,campaign,at,at),
       this.db.prepare("INSERT INTO subscriptions(id,center_id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,1)")
         .bind(subscriptionId,input.centerId,input.studentProfileId,input.pathProgramId,starts,starts,ends,plan.cadence,commercialReference,plan.id,plan.termWeeks,activateImmediately?0:1,at,at),
-      this.db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES(?,?,'PURCHASED',?,?,?)")
-        .bind(movementId,subscriptionId,plan.purchasedUnits,input.createdByUserId,at),
+      ...(movementId?[this.db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES(?,?,'PURCHASED',?,?,?)")
+        .bind(movementId,subscriptionId,plan.purchasedUnits,input.createdByUserId,at)]:[]),
       // PAP-2364: recheck the exact catalog snapshot inside the same atomic sale batch.
       // NULL deliberately fails the existing sale authority trigger and NOT NULL constraint;
       // a fresh direct Sale has no Bill Draft pricing authorization.
       this.db.prepare("INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) VALUES(?,?,?,?,?,1,CASE WHEN EXISTS (SELECT 1 FROM product_plans WHERE id=? AND version=? AND cadence=? AND term_weeks=? AND list_price_minor=? AND currency=? AND enabled=1) THEN ? ELSE NULL END,?,?,?)")
         .bind(itemId,billId,plan.id,input.studentProfileId,subscriptionId,plan.id,plan.version,plan.cadence,plan.termWeeks,plan.listPriceMinor,plan.currency,plan.listPriceMinor,itemDiscount,description,at),
-      ...(activateImmediately?[this.db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'")
-        .bind(at,at,subscriptionId)]:[]),
+      ...(activateImmediately&&mode==="LEGACY_UNIT"?[this.db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'").bind(at,at,subscriptionId)]:[]),
       audit(this.db,context,"billing.sale_created","bill",billId,{
         centerId:input.centerId,payerParentUserId:input.payerParentUserId,studentProfileId:input.studentProfileId,
         pathProgramId:input.pathProgramId,productPlanId:plan.id,subscriptionId,
         listPriceMinor:plan.listPriceMinor,itemDiscountMinor:itemDiscount,billDiscountMinor:billDiscount,
-        cadence:plan.cadence,termWeeks:plan.termWeeks,purchasedUnits:plan.purchasedUnits,
+        cadence:plan.cadence,termWeeks:plan.termWeeks,purchasedUnits:movementId?plan.purchasedUnits:null,
         contractualStartsOn:starts,contractualEndsOn:ends
       },at),
       audit(this.db,context,"membership.subscription_created","subscription",subscriptionId,{
         centerId:input.centerId,studentProfileId:input.studentProfileId,pathProgramId:input.pathProgramId,productPlanId:plan.id
       },at),
-      audit(this.db,context,"membership.service_unit_purchased","service_unit_movement",movementId,{
+      ...(movementId?[audit(this.db,context,"membership.service_unit_purchased","service_unit_movement",movementId,{
         subscriptionId,quantity:plan.purchasedUnits,productPlanId:plan.id
-      },at),
-      ...(activateImmediately?[audit(this.db,context,"membership.subscription_activated","subscription",subscriptionId,{serviceStartsOn:starts},at)]:[]),
+      },at)]:[]),
+      ...(activateImmediately&&mode==="LEGACY_UNIT"?[audit(this.db,context,"membership.subscription_activated","subscription",subscriptionId,{serviceStartsOn:starts},at)]:[]),
       receipt(this.db,"billing.sale.create",input.idempotencyKeyHash,input.requestFingerprint,billId,{
         billId,subscriptionId
       },at),
+      // The no-unit activation guard sees the exact Bill Item, audit and receipt.
+      ...(mode==="CONTRACTUAL"?[this.db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'").bind(at,at,subscriptionId),audit(this.db,context,"membership.subscription_activated","subscription",subscriptionId,{serviceStartsOn:starts},at)]:[]),
     ];
     try {await new D1AtomicWriter(this.db).commit(statements);}
     catch(error){
@@ -578,6 +591,7 @@ function mapBillingError(error:unknown):never {
   const text=String(error);
   if(text.includes("SUBSCRIPTION_SALE_CENTER_STUDENT_PROOF_REQUIRED")||text.includes("SUBSCRIPTION_CENTER_INVALID"))
     throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"PAP1350_SUBSCRIPTION_CENTER_PROOF_STALE",category:"forbidden",httpStatus:403});
+  if(text.includes("MEMBERSHIP_SUBSCRIPTION_ACTIVATION_PROOF_REQUIRED")||text.includes("MEMBERSHIP_SUBSCRIPTION_PURCHASE_REQUIRED"))financial("Contractual Sale activation proof was not admitted");
   if(text.includes("BILLING_SALE_PLAN_STALE"))unavailable("Product Plan changed before sale commit");
   if(text.includes("BILLING_SALE_AUTHORITY_STALE"))authority("Sale authority changed before commit");
   if(text.includes("BILLING_BILL_HAS_CONFIRMED_TRANSACTIONS"))financial("Bill with confirmed financial transactions cannot be voided");

@@ -236,6 +236,8 @@ Gate1B of the native Subscription retirement UX was approved against Staging Tea
 
 Core remains canonical for Subscription identity, Center/Path, lifecycle, contract and audit. This read introduces no writes, permission, policy or schema changes. Sale/participation writer retirement and populated migration validation remain separate implementation steps under PAP-2794/PAP-2796. Keep the current CRM migration contract until the coordinated cutover, preserve existing Bill/Payment snapshots, Note requirement, Specialty Unlock and Open Studio Pass. Production HOLD.
 
+The candidate internal contractual Sale path shares the existing commercial authority, Center proof, pricing CAS and idempotency boundary. For fresh independent Sale it requires a real contract end date, creates the Bill, BillItem, Subscription, original Sale audit and command receipt atomically, and activates only after those facts exist, with no purchased movement or unit audit. Existing legacy replay and currently served legacy writer remain intact until the coordinated migration and compatible Team/CRM cutover. The candidate rejects deferred/no-end new Sale rather than silently fabricating an end or bypassing placement; legacy deferred records remain on their historical contract pending dedicated reconciliation. No public mode flag or route switch is introduced.
+
 ## Related implementation authority
 
 - `docs/features/approved/recurring-learning-commercial-spine-runtime-handoff-v1.md`

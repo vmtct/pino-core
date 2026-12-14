@@ -1,0 +1,128 @@
+import {env} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import {saleActivationGuardDraft} from "../ops/pap2794-sale-activation-guard-draft";
+import {createRequestContext} from "../src/app/request-context";
+import {BillingService} from "../src/modules/billing/application/billing-service";
+import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
+import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
+import {AuditRepository} from "../src/platform/audit/audit-repository";
+import {createAuditEvent} from "../src/platform/audit/audit-factory";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import type {ProductPlan} from "../src/modules/billing/domain/billing";
+
+const db=env.DB,at="2026-09-23T05:00:00.000Z",clock=()=>new Date(at),ctx=()=>createRequestContext("development");
+const actor=createCanonicalId<"access_user">(),center=createCanonicalId<"center">(),parent=createCanonicalId<"parent_user">();
+const starts="2026-10-01",ends="2026-12-24";
+let student:CanonicalId<"student_profile">,path:CanonicalId<"path_program">,plan:ProductPlan;
+let legacyId:CanonicalId<"subscription">;
+const billing=new BillingService(db,clock);
+const legacyInput=(key:string)=>({centerId:center,payerParentUserId:parent,studentProfileId:student,pathProgramId:path,productPlanId:plan.id,contractualStartsOn:starts,createdByUserId:actor,idempotencyKeyHash:key.repeat(64),requestFingerprint:"a".repeat(64)});
+const counts=async()=>Promise.all(["subscriptions","bills","bill_items","service_unit_movements","audit_events","command_receipts","payment_transactions"].map(async table=>Number((await db.prepare("SELECT count(*) AS n FROM "+table).first<{n:number}>())?.n)));
+
+beforeAll(async()=>{
+  await db.batch([db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(actor,at,at),...canonicalParentFixtureStatements(db,{parentUserId:parent,fullName:"PAP2794 Synthetic Parent",createdAt:at}).statements]);
+  student=(await new StudentProfileService(db,clock).create(ctx(),{displayName:"PAP2794 Synthetic Student",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+  path=(await new PathProgramService(db,clock).create(ctx(),{code:"pap2794-activation-path",displayName:"PAP2794 Synthetic Path"})).id;
+  await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(center,"pap2794-activation-center","PAP2794 Synthetic Center",at,at).run();
+  await db.prepare("INSERT INTO student_center_affiliations(student_profile_id,center_id,source,source_reference,assigned_at,assigned_by_user_id,version) VALUES(?,?,'INTAKE',?,?,?,1)").bind(student,center,"PAP2794-LOCAL",at,actor).run();
+  await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)").bind(createCanonicalId<"guardian_relationship">(),student,parent,at,at,at).run();
+  plan=(await billing.listProductPlans()).find(x=>x.cadence===2&&x.termWeeks===12)!;
+  legacyId=(await billing.createSale(ctx(),legacyInput("1"))).subscriptionId;
+  const before=await counts();
+  await db.batch(saleActivationGuardDraft.map(sql=>db.prepare(sql)));
+  expect(await counts()).toEqual(before);
+  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+},120_000);
+
+type Fault="missing-audit"|"missing-receipt"|"wrong-center"|"wrong-student"|"wrong-path"|"wrong-plan"|"wrong-price"|"wrong-receipt"|"unit-claim"|"missing-end"|"duplicate-audit"|"void-bill";
+function candidate(fault?:Fault){
+  const billId=createCanonicalId<"bill">(),subscriptionId=createCanonicalId<"subscription">(),itemId=createCanonicalId<"bill_item">();
+  const audit={centerId:center,payerParentUserId:parent,studentProfileId:student,pathProgramId:path,productPlanId:plan.id,subscriptionId,listPriceMinor:plan.listPriceMinor,itemDiscountMinor:0,billDiscountMinor:0,cadence:plan.cadence,termWeeks:plan.termWeeks,purchasedUnits:null as number|null,contractualStartsOn:starts,contractualEndsOn:fault==="missing-end"?null:ends};
+  if(fault==="wrong-center")audit.centerId=createCanonicalId<"center">();
+  if(fault==="wrong-student")audit.studentProfileId=createCanonicalId<"student_profile">();
+  if(fault==="wrong-path")audit.pathProgramId=createCanonicalId<"path_program">();
+  if(fault==="wrong-plan")audit.productPlanId=createCanonicalId<"product_plan">();
+  if(fault==="wrong-price")audit.listPriceMinor++;
+  if(fault==="unit-claim")audit.purchasedUnits=24;
+  const ar=new AuditRepository(db);
+  const event=()=>ar.prepareAppend(createAuditEvent(ctx(),"billing.sale_created","bill",billId,audit,undefined,at));
+  const receiptId=createCanonicalId<"command_receipt">();
+  const key=(receiptId.replace(/-/g,"")+"0".repeat(64)).slice(0,64),fingerprint="b".repeat(64);
+  const statements=[db.prepare("INSERT INTO bills(id,payer_parent_user_id,currency,bill_discount_minor,created_at,updated_at,version) VALUES(?,?,?,0,?,?,1)").bind(billId,parent,plan.currency,at,at),
+    db.prepare("INSERT INTO subscriptions(id,center_id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,?,'DRAFT',?,?,?,?,?,?,?,0,?,?,1)").bind(subscriptionId,center,student,path,starts,starts,audit.contractualEndsOn,plan.cadence,"bill:"+billId,plan.id,plan.termWeeks,at,at),
+    db.prepare("INSERT INTO bill_items(id,bill_id,product_plan_id,student_profile_id,subscription_id,quantity,unit_price_minor,discount_amount_minor,description_snapshot,created_at) VALUES(?,?,?,?,?,1,?,0,?,?)").bind(itemId,billId,plan.id,student,subscriptionId,plan.listPriceMinor,"PAP2794 original contract",at),
+    ...(fault==="missing-audit"?[]:[event()]),...(fault==="duplicate-audit"?[event()]:[]),
+    ...(fault==="missing-receipt"?[]:[db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,'billing.sale.create',?,?,?,?,?)").bind(receiptId,key,fingerprint,billId,JSON.stringify({billId,subscriptionId:fault==="wrong-receipt"?createCanonicalId<"subscription">():subscriptionId}),at)]),
+    ...(fault==="void-bill"?[db.prepare("UPDATE bills SET voided_by_user_id=?,voided_at=?,void_reason='QA void',updated_at=?,version=version+1 WHERE id=?").bind(actor,at,at,billId)]:[]),
+    db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=version+1 WHERE id=? AND lifecycle='DRAFT'").bind(at,at,subscriptionId)];
+  return {billId,subscriptionId,key,fingerprint,statements};
+}
+
+describe("PAP-2794 MIG-TBD no-unit independent Sale activation proof",()=>{
+  it("keeps populated legacy Sale and exact replay unchanged",async()=>{
+    expect((await billing.createSale(ctx(),legacyInput("1"))).subscriptionId).toBe(legacyId);
+    expect((await db.prepare("SELECT count(*) n FROM service_unit_movements WHERE subscription_id=?").bind(legacyId).first<{n:number}>())?.n).toBe(1);
+    const sale=await billing.createSale(ctx(),legacyInput("2"));
+    expect(sale.purchasedUnits).toBe(24);
+  });
+  it("admits atomic exact contract, audit and receipt with zero unit writes and exact replay",async()=>{
+    const c=candidate(),before=await counts();
+    await db.batch(c.statements);
+    const after=await counts();
+    expect(after).toEqual(before.map((n,i)=>n+([0,1,2,4,5].includes(i)?1:0)));
+    const row=await db.prepare("SELECT lifecycle,contractual_starts_on,contractual_ends_on FROM subscriptions WHERE id=?").bind(c.subscriptionId).first();
+    expect(row).toMatchObject({lifecycle:"ACTIVE",contractual_starts_on:starts,contractual_ends_on:ends});
+    expect((await db.prepare("SELECT count(*) n FROM service_unit_movements WHERE subscription_id=?").bind(c.subscriptionId).first<{n:number}>())?.n).toBe(0);
+    const replay=await billing.createSale(ctx(),{...legacyInput("3"),idempotencyKeyHash:c.key,requestFingerprint:c.fingerprint});
+    expect(replay).toMatchObject({subscriptionId:c.subscriptionId,purchasedUnits:null,saleContract:{cadence:2,termWeeks:12,plannedSessions:24},bill:{collectedAmountMinor:0}});
+    expect(await counts()).toEqual(after);
+  });
+  it("service candidate creates one independent Sale and replays without any new unit movement",async()=>{
+    const input={...legacyInput("4"),itemDiscountMinor:100000,billDiscountMinor:100000};
+    const before=await counts();
+    const sale=await billing.createContractualSale(ctx(),input);
+    expect(sale).toMatchObject({purchasedUnits:null,saleContract:{cadence:2,termWeeks:12,plannedSessions:24},bill:{grossAmountMinor:plan.listPriceMinor,netAmountMinor:plan.listPriceMinor-200000,collectedAmountMinor:0}});
+    const after=await counts();
+    expect(after.slice(0,4)).toEqual([before[0]!+1,before[1]!+1,before[2]!+1,before[3]]);
+    expect(after[4]).toBe(before[4]!+3);
+    expect(after[5]).toBe(before[5]!+1);
+    expect(after[6]).toBe(before[6]);
+    expect(await db.prepare("SELECT lifecycle,center_id,contractual_ends_on FROM subscriptions WHERE id=?").bind(sale.subscriptionId).first()).toMatchObject({lifecycle:"ACTIVE",center_id:center,contractual_ends_on:ends});
+    expect((await db.prepare("SELECT count(*) n FROM enrollments WHERE subscription_id=?").bind(sale.subscriptionId).first<{n:number}>())?.n).toBe(0);
+    expect(await billing.createContractualSale(ctx(),input)).toEqual(sale);
+    await expect(billing.createContractualSale(ctx(),{...input,requestFingerprint:"e".repeat(64)})).rejects.toThrow("Idempotency key was reused");
+    expect(await counts()).toEqual(after);
+  });
+  it("keeps exact legacy replay across the internal cutover",async()=>{
+    const before=await counts();
+    const old=await billing.createContractualSale(ctx(),legacyInput("1"));
+    expect(old).toMatchObject({subscriptionId:legacyId,purchasedUnits:24});
+    expect(await counts()).toEqual(before);
+  });
+  it("does not fabricate a date, allow deferred placement, or bypass commercial authority",async()=>{
+    const before=await counts();
+    await expect(billing.createContractualSale(ctx(),{...legacyInput("5"),contractualEndsOn:null})).rejects.toThrow("Contractual Sale requires");
+    await expect(billing.createContractualSale(ctx(),{...legacyInput("6"),deferActivation:true})).rejects.toThrow("Contractual Sale requires");
+    await expect(billing.createContractualSale(ctx(),{...legacyInput("7"),centerId:createCanonicalId<"center">()})).rejects.toBeDefined();
+    await expect(billing.createContractualSale(ctx(),{...legacyInput("8"),payerParentUserId:createCanonicalId<"parent_user">()})).rejects.toBeDefined();
+    expect(await counts()).toEqual(before);
+  });
+  it("rejects stale catalog CAS and rolls back the candidate Sale",async()=>{
+    const before=await counts();
+    let pending=true;
+    const intercepted={prepare:db.prepare.bind(db),batch:async(statements:D1PreparedStatement[])=>{
+      if(pending){pending=false;await db.prepare("UPDATE product_plans SET version=version+1 WHERE id=?").bind(plan.id).run();}
+      return db.batch(statements);
+    }} as unknown as D1Database;
+    await expect(new BillingService(intercepted,clock).createContractualSale(ctx(),legacyInput("9"))).rejects.toThrow();
+    expect(await counts()).toEqual(before);
+  });
+  it.each(["missing-audit","missing-receipt","wrong-center","wrong-student","wrong-path","wrong-plan","wrong-price","wrong-receipt","unit-claim","missing-end","duplicate-audit","void-bill"] as const)("rejects %s and rolls back every fact",async fault=>{
+    const c=candidate(fault),before=await counts();
+    await expect(db.batch(c.statements)).rejects.toThrow(/MEMBERSHIP_SUBSCRIPTION_ACTIVATION_PROOF_REQUIRED/);
+    expect(await counts()).toEqual(before);
+    expect(await db.prepare("SELECT id FROM bills WHERE id=?").bind(c.billId).first()).toBeNull();
+    expect(await db.prepare("SELECT id FROM subscriptions WHERE id=?").bind(c.subscriptionId).first()).toBeNull();
+  });
+});
