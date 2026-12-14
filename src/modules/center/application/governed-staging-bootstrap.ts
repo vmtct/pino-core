@@ -22,6 +22,34 @@ const AUTHORIZATION_ACTOR = "vmtct";
 const AUTHORIZATION_TITLE = "[GPT] Staging initial Center bootstrap";
 const AUTHORIZATION_TOKEN = "CONFIRM: BOOTSTRAP_STAGING_INITIAL_CENTER";
 
+// PAP-2760: fixed one-shot target; no arbitrary Center CRUD or rename authority.
+export const STAGING_THN_CENTER_COMMAND_SCOPE = "platform.staging.center.bootstrap.thn.v1";
+export const STAGING_THN_CENTER_AUDIT_ACTION = "PLT_STAGING_THN_CENTER_BOOTSTRAPPED";
+const THN_CENTER_MEANING = { key: "thn", displayName: "THN", timeZone: "Asia/Ho_Chi_Minh", status: "active" } as const;
+const THN_AUTHORIZATION_TITLE = "[GPT] Staging THN Center bootstrap";
+const THN_AUTHORIZATION_TOKEN = "CONFIRM: BOOTSTRAP_STAGING_THN_CENTER";
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+type BootstrapOperation = {
+  meaning: Pick<Center, "key" | "displayName" | "timeZone" | "status">;
+  commandScope: string;
+  auditAction: string;
+  expectedCurrentCenterId?: string;
+};
+const INITIAL_OPERATION: BootstrapOperation = {
+  meaning: INITIAL_CENTER_MEANING, commandScope: STAGING_INITIAL_CENTER_COMMAND_SCOPE, auditAction: STAGING_INITIAL_CENTER_AUDIT_ACTION,
+};
+const THN_OPERATION: BootstrapOperation = {
+  meaning: THN_CENTER_MEANING, commandScope: STAGING_THN_CENTER_COMMAND_SCOPE, auditAction: STAGING_THN_CENTER_AUDIT_ACTION,
+};
+
+export interface GovernedStagingThnCenterBootstrapInput extends GovernedStagingInitialCenterBootstrapInput {
+  expectedCurrentCenterId: string;
+}
+export interface GovernedStagingThnCenterBootstrapResult extends GovernedStagingInitialCenterBootstrapResult {
+  expectedCurrentCenterId: string;
+}
+
 export interface GovernedStagingInitialCenterBootstrapInput {
   coreSha: string;
   founderIssueNumber: number;
@@ -82,6 +110,42 @@ export async function bootstrapGovernedStagingInitialCenter(
   );
 }
 
+/**
+ * Create/replay exactly THN. Verify the old Center by immutable ID and original
+ * meaning; never rename, transfer data, widen ACL or attach devices in this step.
+ * The caller must supply independently authorized Staging storage and writer custody.
+ */
+export async function bootstrapGovernedStagingThnCenter(
+  db: D1Database,
+  input: GovernedStagingThnCenterBootstrapInput,
+): Promise<GovernedStagingThnCenterBootstrapResult> {
+  const normalized = validateInput(input);
+  const oldId = String(input.expectedCurrentCenterId).trim().toLowerCase();
+  if (!UUID_V7.test(oldId)) invalidInput("expectedCurrentCenterId");
+  const centers = new D1CenterRepository(db);
+  const assertBaseline = async () => {
+    const old = await centers.findByKey(INITIAL_CENTER_MEANING.key);
+    if (!old || old.id !== oldId || !matchesInitialCenterMeaning(old)) {
+      stateConflict("THN bootstrap requires the exact unchanged original Center");
+    }
+    const duplicate = await db.prepare("SELECT id FROM centers WHERE lower(trim(display_name)) = 'thn' AND center_key <> 'thn' LIMIT 1").first();
+    if (duplicate) stateConflict("THN display name already belongs to another Center key");
+  };
+  await assertBaseline();
+  const identity = await stagingThnCenterBootstrapIdentity(normalized.coreSha, normalized.founderIssueNumber, oldId);
+  const governedCenters = new GovernedStagingCenterRepository(db, normalized, identity, { ...THN_OPERATION, expectedCurrentCenterId: oldId });
+  const at = normalized.now.toISOString();
+  const candidate: Center = {
+    id: createCanonicalId<"center">(normalized.now.getTime()), ...THN_CENTER_MEANING, createdAt: at, updatedAt: at,
+  };
+  await governedCenters.insertIfMissing(candidate);
+  const center = await governedCenters.findByKey(THN_CENTER_MEANING.key);
+  if (!center || center.id === oldId) stateConflict("THN identity was not independently established");
+  await assertBaseline();
+  const transition = governedCenters.requireTransition();
+  return { ...resultFromCenter(center, normalized, transition, transition === "EXISTING" ? null : identity.idempotencyKeyHash), expectedCurrentCenterId: oldId };
+}
+
 class GovernedStagingCenterRepository implements CenterRepository {
   private readonly centers: D1CenterRepository;
   private transition: Transition | null = null;
@@ -90,6 +154,7 @@ class GovernedStagingCenterRepository implements CenterRepository {
     private readonly db: D1Database,
     private readonly input: NormalizedInput,
     private readonly identity: BootstrapIdentity,
+    private readonly operation: BootstrapOperation = INITIAL_OPERATION,
   ) {
     this.centers = new D1CenterRepository(db);
   }
@@ -107,19 +172,19 @@ class GovernedStagingCenterRepository implements CenterRepository {
   }
 
   async insertIfMissing(candidate: Center): Promise<void> {
-    if (!matchesInitialCenterMeaning(candidate)) {
+    if (!matchesOperationMeaning(candidate, this.operation)) {
       stateConflict("Center owner supplied a non-canonical initial Center candidate");
     }
 
-    const existingReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash);
+    const existingReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash, this.operation.commandScope);
     if (existingReceipt) {
       await this.acceptReceiptReplay(existingReceipt);
       return;
     }
 
-    const existingCenter = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
+    const existingCenter = await this.centers.findByKey(this.operation.meaning.key);
     if (existingCenter) {
-      assertInitialMeaning(existingCenter);
+      this.assertOperationMeaning(existingCenter);
       this.transition = "EXISTING";
       return;
     }
@@ -128,7 +193,7 @@ class GovernedStagingCenterRepository implements CenterRepository {
     const context = createRequestContext("staging");
     const audit = createAuditEvent(
       context,
-      STAGING_INITIAL_CENTER_AUDIT_ACTION,
+      this.operation.auditAction,
       "center",
       candidate.id,
       {
@@ -138,11 +203,12 @@ class GovernedStagingCenterRepository implements CenterRepository {
         coreSha: this.input.coreSha,
         workflowRunId: this.input.workflowRunId,
         beforeState: "ABSENT",
+        ...(this.operation.expectedCurrentCenterId ? { expectedCurrentCenterId: this.operation.expectedCurrentCenterId } : {}),
         centerKey: candidate.key,
         displayName: candidate.displayName,
         timeZone: candidate.timeZone,
         status: candidate.status,
-        commandScope: STAGING_INITIAL_CENTER_COMMAND_SCOPE,
+        commandScope: this.operation.commandScope,
         idempotencyKeyHash: this.identity.idempotencyKeyHash,
         requestFingerprint: this.identity.requestFingerprint,
       },
@@ -156,7 +222,7 @@ class GovernedStagingCenterRepository implements CenterRepository {
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `).bind(
       createCanonicalId<"command_receipt">(this.input.now.getTime()),
-      STAGING_INITIAL_CENTER_COMMAND_SCOPE,
+      this.operation.commandScope,
       this.identity.idempotencyKeyHash,
       this.identity.requestFingerprint,
       candidate.id,
@@ -175,14 +241,22 @@ class GovernedStagingCenterRepository implements CenterRepository {
       return;
     }
 
-    const committedCenter = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
-    const committedReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash);
+    const committedCenter = await this.centers.findByKey(this.operation.meaning.key);
+    const committedReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash, this.operation.commandScope);
     if (!committedCenter || !committedReceipt) {
       stateConflict("Bootstrap winner did not persist its complete atomic state");
     }
-    assertInitialMeaning(committedCenter);
+    this.assertOperationMeaning(committedCenter);
     assertReceipt(committedReceipt, this.identity.requestFingerprint, this.input, committedCenter);
     this.transition = "CREATED";
+  }
+
+  private assertOperationMeaning(center: Center): void {
+    if (this.operation === INITIAL_OPERATION) {
+      assertInitialMeaning(center);
+    } else if (!matchesOperationMeaning(center, this.operation)) {
+      stateConflict("THN Center conflicts with exact approved meaning");
+    }
   }
 
   requireTransition(): Transition {
@@ -191,15 +265,15 @@ class GovernedStagingCenterRepository implements CenterRepository {
   }
 
   private async reconcileAfterFailedWinner(cause: unknown): Promise<void> {
-    const racedReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash);
+    const racedReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash, this.operation.commandScope);
     if (racedReceipt) {
       await this.acceptReceiptReplay(racedReceipt);
       return;
     }
 
-    const racedCenter = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
+    const racedCenter = await this.centers.findByKey(this.operation.meaning.key);
     if (racedCenter) {
-      assertInitialMeaning(racedCenter);
+      this.assertOperationMeaning(racedCenter);
       this.transition = "EXISTING";
       return;
     }
@@ -210,9 +284,9 @@ class GovernedStagingCenterRepository implements CenterRepository {
     if (receipt.request_fingerprint !== this.identity.requestFingerprint) {
       stateConflict("Staging Center bootstrap receipt was reused with a different request fingerprint");
     }
-    const center = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
+    const center = await this.centers.findByKey(this.operation.meaning.key);
     if (!center) stateConflict("Staging Center bootstrap receipt exists without its canonical Center");
-    assertInitialMeaning(center);
+    this.assertOperationMeaning(center);
     assertReceipt(receipt, this.identity.requestFingerprint, this.input, center);
     this.transition = "REPLAYED";
   }
@@ -234,6 +308,27 @@ export async function stagingInitialCenterBootstrapIdentity(coreSha: string, fou
     center: INITIAL_CENTER_MEANING,
   }));
   return { idempotencyKeyHash, requestFingerprint };
+}
+
+export async function stagingThnCenterBootstrapIdentity(coreSha: string, founderIssueNumber: number, expectedCurrentCenterId: string): Promise<BootstrapIdentity> {
+  const normalizedSha = normalizeCoreSha(coreSha);
+  const issue = positiveInteger(founderIssueNumber, "founderIssueNumber");
+  const oldId = String(expectedCurrentCenterId).trim().toLowerCase();
+  if (!UUID_V7.test(oldId)) invalidInput("expectedCurrentCenterId");
+  const idempotencyKeyHash = await sha256Hex(["v1-thn", normalizedSha, String(issue)].join("\n"));
+  const requestFingerprint = await sha256Hex(JSON.stringify({
+    schemaVersion: 1, repository: AUTHORIZATION_REPOSITORY, actor: AUTHORIZATION_ACTOR,
+    title: THN_AUTHORIZATION_TITLE, confirmationToken: THN_AUTHORIZATION_TOKEN,
+    coreSha: normalizedSha, founderIssueNumber: issue, environment: "staging",
+    expectedCurrentCenterId: oldId, center: THN_CENTER_MEANING,
+  }));
+  return { idempotencyKeyHash, requestFingerprint };
+}
+
+function matchesOperationMeaning(center: Center, operation: BootstrapOperation): boolean {
+  const meaning = operation.meaning;
+  return center.key === meaning.key && center.displayName === meaning.displayName
+    && center.timeZone === meaning.timeZone && center.status === meaning.status;
 }
 
 function receiptResultFromCenter(center: Center, input: NormalizedInput): ReceiptResult {
@@ -276,12 +371,12 @@ function assertReceipt(
   }
 }
 
-async function readReceipt(db: D1Database, idempotencyKeyHash: string): Promise<ReceiptRow | null> {
+async function readReceipt(db: D1Database, idempotencyKeyHash: string, commandScope = STAGING_INITIAL_CENTER_COMMAND_SCOPE): Promise<ReceiptRow | null> {
   return db.prepare(`
     SELECT request_fingerprint, subject_id, result_json
     FROM command_receipts
     WHERE command_scope = ? AND idempotency_key_hash = ?
-  `).bind(STAGING_INITIAL_CENTER_COMMAND_SCOPE, idempotencyKeyHash).first<ReceiptRow>();
+  `).bind(commandScope, idempotencyKeyHash).first<ReceiptRow>();
 }
 
 function assertInitialMeaning(center: Center): void {
