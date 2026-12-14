@@ -7,6 +7,7 @@ const CENTER = Object.freeze({
   timeZone: "Asia/Ho_Chi_Minh",
   status: "active",
 });
+const QA = Object.freeze({ key: "qa", displayName: "QA", timeZone: "Asia/Ho_Chi_Minh", status: "active" });
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export class StagingInitialCenterResultError extends Error {
@@ -21,6 +22,11 @@ export function validateStagingInitialCenterBootstrapOutput(rawOutput, expected)
   const reject = (code, message) => { throw new StagingInitialCenterResultError(code, message); };
   const coreSha = String(expected?.coreSha ?? "").trim().toLowerCase();
   const founderIssueNumber = Number(expected?.founderIssueNumber);
+  const operation = expected?.operation ?? "INITIAL";
+  if (operation !== "INITIAL" && operation !== "QA") reject("EXPECTED_OPERATION_INVALID", "Unknown fixed bootstrap operation");
+  const meaning = operation === "QA" ? QA : CENTER;
+  const oldId = String(expected?.expectedCurrentCenterId ?? "").trim().toLowerCase();
+  if (operation === "QA" && !UUID_V7.test(oldId)) reject("EXPECTED_CURRENT_CENTER_ID_INVALID", "Expected original Center UUID is invalid");
   if (!/^[0-9a-f]{40}$/.test(coreSha)) reject("EXPECTED_CORE_SHA_INVALID", "Expected Core SHA is invalid");
   if (!Number.isSafeInteger(founderIssueNumber) || founderIssueNumber <= 0) reject("EXPECTED_ISSUE_INVALID", "Expected Founder issue number is invalid");
 
@@ -32,9 +38,10 @@ export function validateStagingInitialCenterBootstrapOutput(rawOutput, expected)
   if (value.status !== "PASS") reject("RESULT_STATUS_INVALID", "Operator result is not PASS");
   if (!new Set(["CREATED", "REPLAYED", "EXISTING"]).has(value.transition)) reject("RESULT_TRANSITION_INVALID", "Operator transition is invalid");
   if (!UUID_V7.test(String(value.centerId ?? ""))) reject("RESULT_CENTER_ID_INVALID", "Operator Center id is invalid");
-  if (value.centerKey !== CENTER.key || value.displayName !== CENTER.displayName || value.timeZone !== CENTER.timeZone || value.centerStatus !== CENTER.status) {
+  if (value.centerKey !== meaning.key || value.displayName !== meaning.displayName || value.timeZone !== meaning.timeZone || value.centerStatus !== meaning.status) {
     reject("RESULT_CENTER_MEANING_INVALID", "Operator result does not match canonical Center meaning");
   }
+  if (operation === "QA" && (value.expectedCurrentCenterId !== oldId || value.centerId === oldId)) reject("RESULT_BASELINE_MISMATCH", "QA result is not bound to the original Center identity");
   if (String(value.coreSha ?? "").toLowerCase() !== coreSha) reject("RESULT_CORE_SHA_MISMATCH", "Operator result Core SHA does not match authorization");
   if (Number(value.founderIssueNumber) !== founderIssueNumber) reject("RESULT_ISSUE_MISMATCH", "Operator result Founder issue does not match authorization");
   const receiptHash = value.idempotencyKeyHash;
@@ -51,6 +58,8 @@ function parseArgs(values) {
   for (let i = 0; i < values.length; i += 1) {
     if (values[i] === "--core-sha") parsed.coreSha = values[++i];
     else if (values[i] === "--issue") parsed.founderIssueNumber = Number(values[++i]);
+    else if (values[i] === "--operation") parsed.operation = values[++i];
+    else if (values[i] === "--expected-current-center-id") parsed.expectedCurrentCenterId = values[++i];
     else throw new StagingInitialCenterResultError("ARGUMENT_INVALID", `Unknown argument ${values[i]}`);
   }
   return parsed;

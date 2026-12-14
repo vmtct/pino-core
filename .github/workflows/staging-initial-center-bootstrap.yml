@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   bootstrap:
-    if: github.event.issue.title == '[GPT] Staging initial Center bootstrap'
+    if: github.event.issue.title == '[GPT] Staging initial Center bootstrap' || github.event.issue.title == '[GPT] Staging QA Center bootstrap'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -24,6 +24,7 @@ jobs:
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       EVENT_ACTOR: ${{ github.actor }}
       EVENT_ACTION: ${{ github.event.action }}
+      EVENT_TITLE: ${{ github.event.issue.title }}
     steps:
       - name: Check out current main authorization tooling
         uses: actions/checkout@v4
@@ -54,12 +55,13 @@ jobs:
           evidence="$(jq -cn \
             --arg repository "$GITHUB_REPOSITORY" \
             --arg eventAction "$EVENT_ACTION" \
+            --arg eventTitle "$EVENT_TITLE" \
             --arg eventActor "$EVENT_ACTOR" \
             --argjson issue "$issue_json" \
             --arg mainSha "$main_sha" \
             --argjson mergedPullRequests "$prs" \
             --argjson ci "$ci" \
-            '{repository:$repository,eventAction:$eventAction,eventActor:$eventActor,issue:$issue,mainSha:$mainSha,mergedPullRequests:$mergedPullRequests,ci:$ci}')"
+            '{repository:$repository,eventAction:$eventAction,eventActor:$eventActor,eventTitle:$eventTitle,issue:$issue,mainSha:$mainSha,mergedPullRequests:$mergedPullRequests,ci:$ci}')"
           if ! gate_result="$(node scripts/staging-initial-center-bootstrap-authorization.mjs <<<"$evidence")"; then
             reject "Executable Founder authorization contract rejected this request."
           fi
@@ -67,6 +69,15 @@ jobs:
           [ "$core_sha" = "$main_sha" ] || reject "Executable authorization returned a non-current SHA."
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
           echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          bootstrap_operation="$(jq -r '.operation // "INITIAL"' <<<"$gate_result")"
+          expected_current_center_id="$(jq -r '.expectedCurrentCenterId // ""' <<<"$gate_result")"
+          case "$bootstrap_operation" in
+            INITIAL) [ -z "$expected_current_center_id" ] || reject "Unexpected baseline for initial Center." ;;
+            QA) [ -n "$expected_current_center_id" ] || reject "Missing QA baseline Center identity." ;;
+            *) reject "Unknown fixed bootstrap operation." ;;
+          esac
+          echo "BOOTSTRAP_OPERATION=$bootstrap_operation" >> "$GITHUB_ENV"
+          echo "EXPECTED_CURRENT_CENTER_ID=$expected_current_center_id" >> "$GITHUB_ENV"
 
       - name: Check out exact merged Core SHA
         uses: actions/checkout@v4
@@ -93,18 +104,21 @@ jobs:
           evidence="$(jq -cn \
             --arg repository "$GITHUB_REPOSITORY" \
             --arg eventAction "$EVENT_ACTION" \
+            --arg eventTitle "$EVENT_TITLE" \
             --arg eventActor "$EVENT_ACTOR" \
             --argjson issue "$issue_json" \
             --arg mainSha "$main_sha" \
             --argjson mergedPullRequests "$prs" \
             --argjson ci "$ci" \
-            '{repository:$repository,eventAction:$eventAction,eventActor:$eventActor,issue:$issue,mainSha:$mainSha,mergedPullRequests:$mergedPullRequests,ci:$ci}')"
+            '{repository:$repository,eventAction:$eventAction,eventActor:$eventActor,eventTitle:$eventTitle,issue:$issue,mainSha:$mainSha,mergedPullRequests:$mergedPullRequests,ci:$ci}')"
           if ! gate_result="$(node scripts/staging-initial-center-bootstrap-authorization.mjs <<<"$evidence")"; then
             reject "Executable Founder authorization contract no longer passes."
           fi
           requested_sha="$(jq -r '.coreSha' <<<"$gate_result")"
           [ "$requested_sha" = "$CORE_SHA" ] || reject "Authorized CORE_SHA changed."
           [ "$main_sha" = "$CORE_SHA" ] || reject "Main advanced after authorization gate."
+          [ "$(jq -r '.operation // "INITIAL"' <<<"$gate_result")" = "$BOOTSTRAP_OPERATION" ] || reject "Authorized operation changed."
+          [ "$(jq -r '.expectedCurrentCenterId // ""' <<<"$gate_result")" = "$EXPECTED_CURRENT_CENTER_ID" ] || reject "Authorized baseline Center identity changed."
 
       - name: Bootstrap canonical staging Center atomically
         env:
@@ -119,7 +133,7 @@ jobs:
             gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
             exit 1
           fi
-          if ! output="$(printf '%s\n' "$raw_output" | node scripts/staging-initial-center-bootstrap-result.mjs --core-sha "$CORE_SHA" --issue "$ISSUE_NUMBER")"; then
+          if ! output="$(printf '%s\n' "$raw_output" | node scripts/staging-initial-center-bootstrap-result.mjs --core-sha "$CORE_SHA" --issue "$ISSUE_NUMBER" --operation "$BOOTSTRAP_OPERATION" --expected-current-center-id "$EXPECTED_CURRENT_CENTER_ID")"; then
             body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: HOLD\n\n%s' 'The operator completed but result evidence was not machine-readable or semantically valid. Staging mutation may already have completed; reconcile D1 state before any retry. No production mutation was authorized.')"
             gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
             exit 1
@@ -127,5 +141,9 @@ jobs:
           center_id="$(jq -r '.centerId' <<<"$output")"
           transition="$(jq -r '.transition' <<<"$output")"
           receipt_hash="$(jq -r '.idempotencyKeyHash // "none"' <<<"$output")"
-          body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: PASS\n\nCore source: %s\nWorkflow run: %s\nCenter key: can-tho\nCenter ID: %s\nDisplay name: Cần Thơ\nTimezone: Asia/Ho_Chi_Minh\nStatus: active\nTransition: %s\nReceipt hash: %s\n\nThe CREATED transition atomically persists Center + command receipt + PLT_STAGING_INITIAL_CENTER_BOOTSTRAPPED audit. REPLAYED/EXISTING are non-mutating idempotent outcomes. No production mutation was authorized.' "$CORE_SHA" "$GITHUB_RUN_ID" "$center_id" "$transition" "$receipt_hash")"
+          if [ "$BOOTSTRAP_OPERATION" = QA ]; then
+            body="$(printf 'STAGING_QA_CENTER_BOOTSTRAP: PASS\n\nCore source: %s\nWorkflow run: %s\nCenter key: qa\nCenter ID: %s\nDisplay name: QA\nOriginal Center ID (preserved): %s\nTimezone: Asia/Ho_Chi_Minh\nStatus: active\nTransition: %s\nReceipt hash: %s\nNo rename, ACL, device, existing business data or production mutation was authorized.' "$CORE_SHA" "$GITHUB_RUN_ID" "$center_id" "$EXPECTED_CURRENT_CENTER_ID" "$transition" "$receipt_hash")"
+          else
+            body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: PASS\n\nCore source: %s\nWorkflow run: %s\nCenter key: can-tho\nCenter ID: %s\nDisplay name: Cần Thơ\nTimezone: Asia/Ho_Chi_Minh\nStatus: active\nTransition: %s\nReceipt hash: %s\n\nThe CREATED transition atomically persists Center + command receipt + PLT_STAGING_INITIAL_CENTER_BOOTSTRAPPED audit. REPLAYED/EXISTING are non-mutating idempotent outcomes. No production mutation was authorized.' "$CORE_SHA" "$GITHUB_RUN_ID" "$center_id" "$transition" "$receipt_hash")"
+          fi
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"

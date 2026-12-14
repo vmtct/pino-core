@@ -8,6 +8,13 @@ export const STAGING_INITIAL_CENTER_AUTH = Object.freeze({
   token: "CONFIRM: BOOTSTRAP_STAGING_INITIAL_CENTER",
 });
 
+export const STAGING_QA_CENTER_AUTH = Object.freeze({
+  ...STAGING_INITIAL_CENTER_AUTH,
+  title: "[GPT] Staging QA Center bootstrap",
+  token: "CONFIRM: BOOTSTRAP_STAGING_QA_CENTER",
+});
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 export class StagingInitialCenterAuthorizationError extends Error {
   constructor(code, message) {
     super(message);
@@ -17,16 +24,34 @@ export class StagingInitialCenterAuthorizationError extends Error {
 }
 
 export function validateStagingInitialCenterAuthorization(evidence) {
+  return validateAuthorization(evidence, STAGING_INITIAL_CENTER_AUTH);
+}
+
+export function validateStagingQaCenterAuthorization(evidence) {
+  const result = validateAuthorization(evidence, STAGING_QA_CENTER_AUTH);
+  if (evidence.eventTitle !== STAGING_QA_CENTER_AUTH.title) {
+    throw new StagingInitialCenterAuthorizationError("EVENT_TITLE_UNAUTHORIZED", "Original QA issue title does not match");
+  }
+  const declarations = evidence.issue.body.split(/\r?\n/).filter(line => /^EXPECTED_CURRENT_CENTER_ID:/.test(line));
+  const oldId = declarations.length === 1 ? declarations[0].slice("EXPECTED_CURRENT_CENTER_ID:".length).trim().toLowerCase() : "";
+  if (!UUID_V7.test(oldId)) {
+    throw new StagingInitialCenterAuthorizationError("EXPECTED_CURRENT_CENTER_ID_INVALID", "Exactly one canonical original Center UUIDv7 is required");
+  }
+  return { ...result, operation: "QA", expectedCurrentCenterId: oldId };
+}
+
+function validateAuthorization(evidence, authorization) {
   const reject = (code, message) => { throw new StagingInitialCenterAuthorizationError(code, message); };
   if (!evidence || typeof evidence !== "object") reject("EVIDENCE_INVALID", "Authorization evidence is missing");
-  if (evidence.repository !== STAGING_INITIAL_CENTER_AUTH.repository) reject("REPOSITORY_UNAUTHORIZED", "Repository identity is not authorized");
+  if (evidence.repository !== authorization.repository) reject("REPOSITORY_UNAUTHORIZED", "Repository identity is not authorized");
   if (evidence.eventAction !== "opened") reject("EVENT_NOT_NEWLY_OPENED", "Authorization must come from a newly opened issue event");
-  if (evidence.eventActor !== STAGING_INITIAL_CENTER_AUTH.actor) reject("ACTOR_UNAUTHORIZED", "Initiating actor is not authorized");
+  if (evidence.eventActor !== authorization.actor) reject("ACTOR_UNAUTHORIZED", "Initiating actor is not authorized");
 
   const issue = evidence.issue;
   if (!issue || typeof issue !== "object") reject("ISSUE_UNRESOLVED", "Founder authorization issue is missing");
-  if (issue?.user?.login !== STAGING_INITIAL_CENTER_AUTH.actor) reject("ISSUE_CREATOR_UNAUTHORIZED", "Issue creator is not authorized");
-  if (issue.title !== STAGING_INITIAL_CENTER_AUTH.title) reject("TITLE_UNAUTHORIZED", "Issue title is not authorized");
+  if (issue?.user?.login !== authorization.actor) reject("ISSUE_CREATOR_UNAUTHORIZED", "Issue creator is not authorized");
+  if (issue.title !== authorization.title) reject("TITLE_UNAUTHORIZED", "Issue title is not authorized");
+  if (evidence.eventTitle !== undefined && evidence.eventTitle !== authorization.title) reject("EVENT_TITLE_UNAUTHORIZED", "Original event title is not authorized");
   if (issue.state !== "open") reject("ISSUE_NOT_OPEN", "Authorization issue is not open");
 
   const body = typeof issue.body === "string" ? issue.body : "";
@@ -39,7 +64,8 @@ export function validateStagingInitialCenterAuthorization(evidence) {
 
   const confirmDeclarations = lines.filter((line) => /^CONFIRM:/.test(line));
   if (confirmDeclarations.length !== 1) reject("CONFIRM_CARDINALITY", "Issue body must contain exactly one CONFIRM declaration");
-  if (!/^CONFIRM:\s*BOOTSTRAP_STAGING_INITIAL_CENTER\s*$/.test(confirmDeclarations[0])) reject("CONFIRM_TOKEN_INVALID", "Wrong staging Center bootstrap confirmation token");
+  const token = confirmDeclarations[0].match(/^CONFIRM:\s*([A-Z_]+)\s*$/);
+  if (!token || "CONFIRM: " + token[1] !== authorization.token) reject("CONFIRM_TOKEN_INVALID", "Wrong staging Center bootstrap confirmation token");
 
   const mainSha = String(evidence.mainSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40}$/.test(mainSha)) reject("MAIN_SHA_INVALID", "Current main SHA is invalid");
@@ -64,7 +90,8 @@ async function main() {
   const input = fs.readFileSync(0, "utf8");
   let evidence;
   try { evidence = JSON.parse(input); } catch { throw new StagingInitialCenterAuthorizationError("EVIDENCE_JSON_INVALID", "Authorization evidence is not valid JSON"); }
-  const result = validateStagingInitialCenterAuthorization(evidence);
+  const result = evidence?.issue?.title === STAGING_QA_CENTER_AUTH.title
+    ? validateStagingQaCenterAuthorization(evidence) : validateStagingInitialCenterAuthorization(evidence);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
