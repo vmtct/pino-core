@@ -230,6 +230,12 @@ Current learner/delivery D1 rows are Founder-approved mock/dev and may be erased
 - `specialty_entitlements` records narrow grant/revoke history and never owns price, units, or delivery.
 - `membership.renewal_grace.v1` is the only new commercial Policy payload in this V1; unapproved Pause/grant/package limits are not invented as editable policy.
 
+## Current Founder-approved amendment - PAP-1100 / PAP-2794 (14 December 2026)
+
+Gate1B of the native Subscription retirement UX was approved against Staging Team SHA 97046423. The general Subscription contract is date-based. The legacy quantity-based completion forecast is superseded: the existing projected-completion read returns CONTRACTUAL with the persisted contractual end date for ACTIVE records, ACTUAL with the original completed timestamp for historically completed records, or UNAVAILABLE for non-active records or unknown contractual end. No remaining units, simulated occurrence, synthetic date, automatic lifecycle transition, or mutable plan inference is returned. Existing transport authorization is unchanged. The retired forecast implementation is retained temporarily as local historical regression evidence until the coordinated Core/Team consumer retirement; it is not used by the candidate runtime route.
+
+Core remains canonical for Subscription identity, Center/Path, lifecycle, contract and audit. This read introduces no writes, permission, policy or schema changes. Sale/participation writer retirement and populated migration validation remain separate implementation steps under PAP-2794/PAP-2796. Keep the current CRM migration contract until the coordinated cutover, preserve existing Bill/Payment snapshots, Note requirement, Specialty Unlock and Open Studio Pass. Production HOLD.
+
 ## Related implementation authority
 
 - `docs/features/approved/recurring-learning-commercial-spine-runtime-handoff-v1.md`

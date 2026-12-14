@@ -22,7 +22,7 @@ import {EnrollmentService} from "../../modules/membership/application/enrollment
 import {HouseMembershipService} from "../../modules/membership/application/house-membership-service";
 import {LearnerLifecycleReadService} from "../../modules/membership/application/learner-lifecycle-read-service";
 import {OpenStudioEligibilityMembershipReader,OpenStudioMembershipReader} from "../../modules/membership/application/open-studio-membership-reader";
-import {SubscriptionProjectedCompletionService} from "../../modules/membership/application/subscription-projected-completion-service";
+import {resolveContractualCompletion} from "../../modules/membership/application/subscription-contractual-completion";
 import {SubscriptionNeutralizationService} from "../../modules/membership/application/subscription-neutralization-service";
 import {SubscriptionService} from "../../modules/membership/application/subscription-service";
 import type {ServiceGrantReason,SpecialtyEntitlementSource} from "../../modules/membership/domain/commercial";
@@ -50,7 +50,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const customValue=await dispatchCustomAttributeValueTransport(env,principal,request);
   if(customValue)return customValue;
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
-  const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
+  const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
   // PAP-1768: distinct Center-only authenticated mutation; no name-only edit reuse.
@@ -358,7 +358,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     }
     await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
     if(method==="GET"&&(action===""||action==="summary"))return ok(action==="summary"?await subscriptions.summary(subscriptionId,string(body.localDate)):subscription);
-    if(method==="GET"&&action==="projected-completion")return ok(await completion.resolveProjectedCompletion(subscriptionId,string(body.effectiveAt)));
+    if(method==="GET"&&action==="projected-completion")return ok(resolveContractualCompletion(subscription,string(body.effectiveAt)));
     if(method==="GET"&&action==="renewal-grace")return ok(await overlays.resolveRenewalGrace(subscription.studentProfileId,subscription.pathProgramId,string(body.localDate)));
     if(method==="POST"&&action==="activate")return ok(await subscriptions.activateDraft(context,subscriptionId,{serviceStartsOn:string(body.serviceStartsOn),expectedVersion:integer(body.expectedVersion,1),activatedByUserId:principal.userId}));
     if(method==="POST"&&action==="renew"){const replay=await replayEvidence(request,body);return created(await subscriptions.createRenewal(context,{...replay,predecessorSubscriptionId:subscriptionId,...(body.serviceStartsOn===undefined?{}:{serviceStartsOn:nullableString(body.serviceStartsOn)}),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
