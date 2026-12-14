@@ -6,6 +6,7 @@ import { BookingService } from "../src/modules/participation/application/booking
 import { ExpectedRosterService } from "../src/modules/participation/application/expected-roster-service";
 import { ParticipationSettlementService } from "../src/modules/participation/application/participation-settlement-service";
 import { contractualRecurringSourceSql } from "../src/modules/participation/application/contractual-recurring-admission";
+import { planParticipationRebuildRehearsal } from "../ops/pap2794-participation-rebuild-rehearsal";
 import { FounderEnergySeedCorrectionService, type EnergySeedCorrectionResult } from "../src/modules/wish/application/founder-energy-seed-correction-service";
 import { SubscriptionService } from "../src/modules/membership/application/subscription-service";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -175,6 +176,68 @@ describe("PAP-2794 recurring contractual settlement candidate",()=>{
       await expect(service.planContractualRecurringSettlement(ctx(),input)).rejects.toThrow("source is unavailable");
     }
   });
+});
+
+describe("PAP-2794 local populated participation FK-closure rehearsal",()=>{
+  it("preserves historical participation, linked attendance, Diary and make-up; admits only proved no-unit recurring",async()=>{
+    const source=await fixture("pap2794-fk-legacy",4,"2026-12-01");
+    const old=await settlements.settle(ctx(),{...replay(),studentProfileId:source.studentId,sessionId:source.sessionId,basis:"RECURRING",attendanceStatus:"ABSENT",recordedAt:source.recordedAt,recordedByUserId:source.userId,subscriptionId:source.subscriptionId,enrollmentId:source.enrollmentId});
+    const target=await additionalSession(source,"2026-09-09",2),booking=await confirmedBooking(target,"MAKE_UP");
+    const makeup=await settlements.settle(ctx(),{...replay(),studentProfileId:source.studentId,sessionId:target.sessionId,basis:"MAKE_UP",attendanceStatus:"PRESENT",recordedAt:target.recordedAt,recordedByUserId:source.userId,bookingId:booking,sourceAttendanceId:old.attendance.id});
+    expect(makeup.participation.sourceAttendanceId).toBe(old.attendance.id);
+    const f=await fixture("pap2794-fk-fresh",1,"2026-12-01");
+    const plan=await planParticipationRebuildRehearsal(db);
+    console.log("PAP2794_FK_CLOSURE",JSON.stringify({tables:plan.tables,views:plan.views,triggers:plan.triggers,indexes:plan.indexes,statements:plan.statements.length}));
+    const tables=[...new Set([...plan.tables,"subscriptions","service_unit_movements","bills","bill_items","payment_transactions","audit_events","command_receipts","pinoria_resource_ledger"])];
+    const snapshot=()=>Promise.all(tables.map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
+    const before=await snapshot();
+    const schemaBefore=(await db.prepare("SELECT type,name,tbl_name FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name").all()).results;
+    await db.batch(plan.statements.map(sql=>db.prepare(sql)));
+    expect(await snapshot()).toEqual(before);
+    expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+    const afterSchema=(await db.prepare("SELECT type,name,tbl_name FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name").all()).results;
+    expect(afterSchema.filter(x=>x.name!=="participation_contractual_recurring_guard")).toEqual(schemaBefore);
+    expect(await rawSettlements.getAttendance(old.attendance.id)).toEqual(old.attendance);
+    expect(await rawSettlements.getParticipation(makeup.participation.id)).toEqual(makeup.participation);
+    const input:SettlementInput={...replay(),studentProfileId:f.studentId,sessionId:f.sessionId,basis:"RECURRING",attendanceStatus:"ABSENT",recordedAt:f.recordedAt,recordedByUserId:f.userId,subscriptionId:f.subscriptionId,enrollmentId:f.enrollmentId};
+    const unitsBefore=await count("service_unit_movements"),contractBefore=await subscriptions.get(f.subscriptionId);
+    if(unitsBefore===null)throw new Error("Missing unit count");
+    const freshResult=await rawSettlements.settleContractualRecurring(ctx(),input);
+    const fresh={participationId:freshResult.participation.id,attendanceId:freshResult.attendance.id};
+    expect(freshResult.participation.commercialConsequence).toBe("NO_SERVICE_UNIT");
+    expect(freshResult.attendance.status).toBe("ABSENT");
+    const afterFresh=await snapshot();
+    expect(await rawSettlements.settleContractualRecurring(ctx(),input)).toEqual(freshResult);
+    await expect(rawSettlements.settleContractualRecurring(ctx(),{...input,requestFingerprint:"f".repeat(64)})).rejects.toThrow("Idempotency key was reused");
+    expect(await snapshot()).toEqual(afterFresh);
+    const makeUpTarget=await additionalSession(f,"2026-09-09",2),makeUpBooking=await confirmedBooking(makeUpTarget,"MAKE_UP");
+    const noUnitMakeUp=await settlements.settle(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:makeUpTarget.sessionId,basis:"MAKE_UP",attendanceStatus:"ABSENT",recordedAt:makeUpTarget.recordedAt,recordedByUserId:f.userId,bookingId:makeUpBooking,sourceAttendanceId:fresh.attendanceId});
+    expect(noUnitMakeUp.participation).toMatchObject({basis:"MAKE_UP",commercialConsequence:"NO_SERVICE_UNIT",sourceAttendanceId:fresh.attendanceId});
+    const recursive=await additionalSession(f,"2026-09-16",3),recursiveBooking=await confirmedBooking(recursive,"MAKE_UP");
+    await expect(settlements.settle(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:recursive.sessionId,basis:"MAKE_UP",attendanceStatus:"ABSENT",recordedAt:recursive.recordedAt,recordedByUserId:f.userId,bookingId:recursiveBooking,sourceAttendanceId:noUnitMakeUp.attendance.id})).rejects.toBeDefined();
+    const present=await fixture("pap2794-fk-present",1,"2026-12-01"),authority=await diaryAuthority(present.sessionId);
+    const presentInput={...replay(),studentProfileId:present.studentId,sessionId:present.sessionId,basis:"RECURRING" as const,attendanceStatus:"PRESENT" as const,recordedAt:present.recordedAt,recordedByUserId:present.userId,subscriptionId:present.subscriptionId,enrollmentId:present.enrollmentId,diary:{syllabusId:authority.syllabusId,learningOwnerStaffId:authority.staffId}};
+    const beforePresentUnits=await count("service_unit_movements");
+    await expect(rawSettlements.settleContractualRecurring(ctx(),presentInput)).rejects.toThrow("requires a Classroom Diary");
+    const done=await rawSettlements.settleContractualRecurringWithDiary(ctx(),presentInput);
+    expect(done.participation.commercialConsequence).toBe("NO_SERVICE_UNIT");
+    expect(done.attendance.status).toBe("PRESENT");
+    expect(done.diary).toMatchObject({sessionParticipationId:done.participation.id,recordState:"ACTIVE"});
+    expect(await energySeeds(present.studentId)).toBe(1);
+    expect(await attendanceSeedGrants(done.attendance.id)).toBe(1);
+    const afterPresent=await snapshot();
+    expect(await rawSettlements.settleContractualRecurringWithDiary(ctx(),presentInput)).toEqual(done);
+    expect(await snapshot()).toEqual(afterPresent);
+    expect(await count("service_unit_movements")).toBe(beforePresentUnits);
+    // One additional PURCHASED movement belongs solely to the new local fixture, not settlement.
+    expect(await count("service_unit_movements")).toBe(unitsBefore+1);
+    expect(await subscriptions.get(f.subscriptionId)).toEqual(contractBefore);
+    expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+    const sourceGuard=await db.prepare("SELECT sql FROM sqlite_schema WHERE name='participation_contractual_recurring_guard'").first<{sql:string}>();
+    expect(sourceGuard?.sql).toContain("sub.center_id=s.center_id");
+    await expect(db.prepare("DELETE FROM session_participations WHERE id=?").bind(fresh.participationId).run()).rejects.toThrow(/HISTORY_IMMUTABLE/);
+    await expect(db.prepare("UPDATE session_participations SET commercial_consequence='CONSUME_SERVICE_UNIT' WHERE id=?").bind(fresh.participationId).run()).rejects.toThrow(/HISTORY_IMMUTABLE/);
+  },120_000);
 });
 
 interface Fixture{centerId:CanonicalId<"center">;userId:CanonicalId<"access_user">;studentId:CanonicalId<"student_profile">;pathId:CanonicalId<"path_program">;spaceId:CanonicalId<"learning_space">;classId:CanonicalId<"running_class">;subscriptionId:CanonicalId<"subscription">;enrollmentId:CanonicalId<"enrollment">;sessionId:CanonicalId<"session">;recordedAt:string}
