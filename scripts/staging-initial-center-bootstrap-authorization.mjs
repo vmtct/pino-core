@@ -8,10 +8,10 @@ export const STAGING_INITIAL_CENTER_AUTH = Object.freeze({
   token: "CONFIRM: BOOTSTRAP_STAGING_INITIAL_CENTER",
 });
 
-export const STAGING_THN_CENTER_AUTH = Object.freeze({
+export const STAGING_QA_CENTER_AUTH = Object.freeze({
   ...STAGING_INITIAL_CENTER_AUTH,
-  title: "[GPT] Staging THN Center bootstrap",
-  token: "CONFIRM: BOOTSTRAP_STAGING_THN_CENTER",
+  title: "[GPT] Staging QA Center bootstrap",
+  token: "CONFIRM: BOOTSTRAP_STAGING_QA_CENTER",
 });
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -27,17 +27,17 @@ export function validateStagingInitialCenterAuthorization(evidence) {
   return validateAuthorization(evidence, STAGING_INITIAL_CENTER_AUTH);
 }
 
-export function validateStagingThnCenterAuthorization(evidence) {
-  const result = validateAuthorization(evidence, STAGING_THN_CENTER_AUTH);
-  if (evidence.eventTitle !== STAGING_THN_CENTER_AUTH.title) {
-    throw new StagingInitialCenterAuthorizationError("EVENT_TITLE_UNAUTHORIZED", "Original THN issue title does not match");
+export function validateStagingQaCenterAuthorization(evidence) {
+  const result = validateAuthorization(evidence, STAGING_QA_CENTER_AUTH);
+  if (evidence.eventTitle !== STAGING_QA_CENTER_AUTH.title) {
+    throw new StagingInitialCenterAuthorizationError("EVENT_TITLE_UNAUTHORIZED", "Original QA issue title does not match");
   }
   const declarations = evidence.issue.body.split(/\r?\n/).filter(line => /^EXPECTED_CURRENT_CENTER_ID:/.test(line));
   const oldId = declarations.length === 1 ? declarations[0].slice("EXPECTED_CURRENT_CENTER_ID:".length).trim().toLowerCase() : "";
   if (!UUID_V7.test(oldId)) {
     throw new StagingInitialCenterAuthorizationError("EXPECTED_CURRENT_CENTER_ID_INVALID", "Exactly one canonical original Center UUIDv7 is required");
   }
-  return { ...result, operation: "THN", expectedCurrentCenterId: oldId };
+  return { ...result, operation: "QA", expectedCurrentCenterId: oldId };
 }
 
 function validateAuthorization(evidence, authorization) {
@@ -90,8 +90,8 @@ async function main() {
   const input = fs.readFileSync(0, "utf8");
   let evidence;
   try { evidence = JSON.parse(input); } catch { throw new StagingInitialCenterAuthorizationError("EVIDENCE_JSON_INVALID", "Authorization evidence is not valid JSON"); }
-  const result = evidence?.issue?.title === STAGING_THN_CENTER_AUTH.title
-    ? validateStagingThnCenterAuthorization(evidence) : validateStagingInitialCenterAuthorization(evidence);
+  const result = evidence?.issue?.title === STAGING_QA_CENTER_AUTH.title
+    ? validateStagingQaCenterAuthorization(evidence) : validateStagingInitialCenterAuthorization(evidence);
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 

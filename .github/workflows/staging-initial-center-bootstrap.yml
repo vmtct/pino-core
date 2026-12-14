@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   bootstrap:
-    if: github.event.issue.title == '[GPT] Staging initial Center bootstrap' || github.event.issue.title == '[GPT] Staging THN Center bootstrap'
+    if: github.event.issue.title == '[GPT] Staging initial Center bootstrap' || github.event.issue.title == '[GPT] Staging QA Center bootstrap'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -73,7 +73,7 @@ jobs:
           expected_current_center_id="$(jq -r '.expectedCurrentCenterId // ""' <<<"$gate_result")"
           case "$bootstrap_operation" in
             INITIAL) [ -z "$expected_current_center_id" ] || reject "Unexpected baseline for initial Center." ;;
-            THN) [ -n "$expected_current_center_id" ] || reject "Missing THN baseline Center identity." ;;
+            QA) [ -n "$expected_current_center_id" ] || reject "Missing QA baseline Center identity." ;;
             *) reject "Unknown fixed bootstrap operation." ;;
           esac
           echo "BOOTSTRAP_OPERATION=$bootstrap_operation" >> "$GITHUB_ENV"
@@ -141,8 +141,8 @@ jobs:
           center_id="$(jq -r '.centerId' <<<"$output")"
           transition="$(jq -r '.transition' <<<"$output")"
           receipt_hash="$(jq -r '.idempotencyKeyHash // "none"' <<<"$output")"
-          if [ "$BOOTSTRAP_OPERATION" = THN ]; then
-            body="$(printf 'STAGING_THN_CENTER_BOOTSTRAP: PASS\n\nCore source: %s\nWorkflow run: %s\nCenter key: thn\nCenter ID: %s\nDisplay name: THN\nOriginal Center ID (preserved): %s\nTimezone: Asia/Ho_Chi_Minh\nStatus: active\nTransition: %s\nReceipt hash: %s\nNo rename, ACL, device, existing business data or production mutation was authorized.' "$CORE_SHA" "$GITHUB_RUN_ID" "$center_id" "$EXPECTED_CURRENT_CENTER_ID" "$transition" "$receipt_hash")"
+          if [ "$BOOTSTRAP_OPERATION" = QA ]; then
+            body="$(printf 'STAGING_QA_CENTER_BOOTSTRAP: PASS\n\nCore source: %s\nWorkflow run: %s\nCenter key: qa\nCenter ID: %s\nDisplay name: QA\nOriginal Center ID (preserved): %s\nTimezone: Asia/Ho_Chi_Minh\nStatus: active\nTransition: %s\nReceipt hash: %s\nNo rename, ACL, device, existing business data or production mutation was authorized.' "$CORE_SHA" "$GITHUB_RUN_ID" "$center_id" "$EXPECTED_CURRENT_CENTER_ID" "$transition" "$receipt_hash")"
           else
             body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: PASS\n\nCore source: %s\nWorkflow run: %s\nCenter key: can-tho\nCenter ID: %s\nDisplay name: Cần Thơ\nTimezone: Asia/Ho_Chi_Minh\nStatus: active\nTransition: %s\nReceipt hash: %s\n\nThe CREATED transition atomically persists Center + command receipt + PLT_STAGING_INITIAL_CENTER_BOOTSTRAPPED audit. REPLAYED/EXISTING are non-mutating idempotent outcomes. No production mutation was authorized.' "$CORE_SHA" "$GITHUB_RUN_ID" "$center_id" "$transition" "$receipt_hash")"
           fi

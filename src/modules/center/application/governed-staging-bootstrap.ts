@@ -23,11 +23,11 @@ const AUTHORIZATION_TITLE = "[GPT] Staging initial Center bootstrap";
 const AUTHORIZATION_TOKEN = "CONFIRM: BOOTSTRAP_STAGING_INITIAL_CENTER";
 
 // PAP-2760: fixed one-shot target; no arbitrary Center CRUD or rename authority.
-export const STAGING_THN_CENTER_COMMAND_SCOPE = "platform.staging.center.bootstrap.thn.v1";
-export const STAGING_THN_CENTER_AUDIT_ACTION = "PLT_STAGING_THN_CENTER_BOOTSTRAPPED";
-const THN_CENTER_MEANING = { key: "thn", displayName: "THN", timeZone: "Asia/Ho_Chi_Minh", status: "active" } as const;
-const THN_AUTHORIZATION_TITLE = "[GPT] Staging THN Center bootstrap";
-const THN_AUTHORIZATION_TOKEN = "CONFIRM: BOOTSTRAP_STAGING_THN_CENTER";
+export const STAGING_QA_CENTER_COMMAND_SCOPE = "platform.staging.center.bootstrap.qa.v1";
+export const STAGING_QA_CENTER_AUDIT_ACTION = "PLT_STAGING_QA_CENTER_BOOTSTRAPPED";
+const QA_CENTER_MEANING = { key: "qa", displayName: "QA", timeZone: "Asia/Ho_Chi_Minh", status: "active" } as const;
+const QA_AUTHORIZATION_TITLE = "[GPT] Staging QA Center bootstrap";
+const QA_AUTHORIZATION_TOKEN = "CONFIRM: BOOTSTRAP_STAGING_QA_CENTER";
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type BootstrapOperation = {
@@ -39,14 +39,14 @@ type BootstrapOperation = {
 const INITIAL_OPERATION: BootstrapOperation = {
   meaning: INITIAL_CENTER_MEANING, commandScope: STAGING_INITIAL_CENTER_COMMAND_SCOPE, auditAction: STAGING_INITIAL_CENTER_AUDIT_ACTION,
 };
-const THN_OPERATION: BootstrapOperation = {
-  meaning: THN_CENTER_MEANING, commandScope: STAGING_THN_CENTER_COMMAND_SCOPE, auditAction: STAGING_THN_CENTER_AUDIT_ACTION,
+const QA_OPERATION: BootstrapOperation = {
+  meaning: QA_CENTER_MEANING, commandScope: STAGING_QA_CENTER_COMMAND_SCOPE, auditAction: STAGING_QA_CENTER_AUDIT_ACTION,
 };
 
-export interface GovernedStagingThnCenterBootstrapInput extends GovernedStagingInitialCenterBootstrapInput {
+export interface GovernedStagingQaCenterBootstrapInput extends GovernedStagingInitialCenterBootstrapInput {
   expectedCurrentCenterId: string;
 }
-export interface GovernedStagingThnCenterBootstrapResult extends GovernedStagingInitialCenterBootstrapResult {
+export interface GovernedStagingQaCenterBootstrapResult extends GovernedStagingInitialCenterBootstrapResult {
   expectedCurrentCenterId: string;
 }
 
@@ -111,14 +111,14 @@ export async function bootstrapGovernedStagingInitialCenter(
 }
 
 /**
- * Create/replay exactly THN. Verify the old Center by immutable ID and original
+ * Create/replay exactly QA. Verify the old Center by immutable ID and original
  * meaning; never rename, transfer data, widen ACL or attach devices in this step.
  * The caller must supply independently authorized Staging storage and writer custody.
  */
-export async function bootstrapGovernedStagingThnCenter(
+export async function bootstrapGovernedStagingQaCenter(
   db: D1Database,
-  input: GovernedStagingThnCenterBootstrapInput,
-): Promise<GovernedStagingThnCenterBootstrapResult> {
+  input: GovernedStagingQaCenterBootstrapInput,
+): Promise<GovernedStagingQaCenterBootstrapResult> {
   const normalized = validateInput(input);
   const oldId = String(input.expectedCurrentCenterId).trim().toLowerCase();
   if (!UUID_V7.test(oldId)) invalidInput("expectedCurrentCenterId");
@@ -126,21 +126,21 @@ export async function bootstrapGovernedStagingThnCenter(
   const assertBaseline = async () => {
     const old = await centers.findByKey(INITIAL_CENTER_MEANING.key);
     if (!old || old.id !== oldId || !matchesInitialCenterMeaning(old)) {
-      stateConflict("THN bootstrap requires the exact unchanged original Center");
+      stateConflict("QA bootstrap requires the exact unchanged original Center");
     }
-    const duplicate = await db.prepare("SELECT id FROM centers WHERE lower(trim(display_name)) = 'thn' AND center_key <> 'thn' LIMIT 1").first();
-    if (duplicate) stateConflict("THN display name already belongs to another Center key");
+    const duplicate = await db.prepare("SELECT id FROM centers WHERE lower(trim(display_name)) = 'qa' AND center_key <> 'qa' LIMIT 1").first();
+    if (duplicate) stateConflict("QA display name already belongs to another Center key");
   };
   await assertBaseline();
-  const identity = await stagingThnCenterBootstrapIdentity(normalized.coreSha, normalized.founderIssueNumber, oldId);
-  const governedCenters = new GovernedStagingCenterRepository(db, normalized, identity, { ...THN_OPERATION, expectedCurrentCenterId: oldId });
+  const identity = await stagingQaCenterBootstrapIdentity(normalized.coreSha, normalized.founderIssueNumber, oldId);
+  const governedCenters = new GovernedStagingCenterRepository(db, normalized, identity, { ...QA_OPERATION, expectedCurrentCenterId: oldId });
   const at = normalized.now.toISOString();
   const candidate: Center = {
-    id: createCanonicalId<"center">(normalized.now.getTime()), ...THN_CENTER_MEANING, createdAt: at, updatedAt: at,
+    id: createCanonicalId<"center">(normalized.now.getTime()), ...QA_CENTER_MEANING, createdAt: at, updatedAt: at,
   };
   await governedCenters.insertIfMissing(candidate);
-  const center = await governedCenters.findByKey(THN_CENTER_MEANING.key);
-  if (!center || center.id === oldId) stateConflict("THN identity was not independently established");
+  const center = await governedCenters.findByKey(QA_CENTER_MEANING.key);
+  if (!center || center.id === oldId) stateConflict("QA identity was not independently established");
   await assertBaseline();
   const transition = governedCenters.requireTransition();
   return { ...resultFromCenter(center, normalized, transition, transition === "EXISTING" ? null : identity.idempotencyKeyHash), expectedCurrentCenterId: oldId };
@@ -255,7 +255,7 @@ class GovernedStagingCenterRepository implements CenterRepository {
     if (this.operation === INITIAL_OPERATION) {
       assertInitialMeaning(center);
     } else if (!matchesOperationMeaning(center, this.operation)) {
-      stateConflict("THN Center conflicts with exact approved meaning");
+      stateConflict("QA Center conflicts with exact approved meaning");
     }
   }
 
@@ -310,17 +310,17 @@ export async function stagingInitialCenterBootstrapIdentity(coreSha: string, fou
   return { idempotencyKeyHash, requestFingerprint };
 }
 
-export async function stagingThnCenterBootstrapIdentity(coreSha: string, founderIssueNumber: number, expectedCurrentCenterId: string): Promise<BootstrapIdentity> {
+export async function stagingQaCenterBootstrapIdentity(coreSha: string, founderIssueNumber: number, expectedCurrentCenterId: string): Promise<BootstrapIdentity> {
   const normalizedSha = normalizeCoreSha(coreSha);
   const issue = positiveInteger(founderIssueNumber, "founderIssueNumber");
   const oldId = String(expectedCurrentCenterId).trim().toLowerCase();
   if (!UUID_V7.test(oldId)) invalidInput("expectedCurrentCenterId");
-  const idempotencyKeyHash = await sha256Hex(["v1-thn", normalizedSha, String(issue)].join("\n"));
+  const idempotencyKeyHash = await sha256Hex(["v1-qa", normalizedSha, String(issue)].join("\n"));
   const requestFingerprint = await sha256Hex(JSON.stringify({
     schemaVersion: 1, repository: AUTHORIZATION_REPOSITORY, actor: AUTHORIZATION_ACTOR,
-    title: THN_AUTHORIZATION_TITLE, confirmationToken: THN_AUTHORIZATION_TOKEN,
+    title: QA_AUTHORIZATION_TITLE, confirmationToken: QA_AUTHORIZATION_TOKEN,
     coreSha: normalizedSha, founderIssueNumber: issue, environment: "staging",
-    expectedCurrentCenterId: oldId, center: THN_CENTER_MEANING,
+    expectedCurrentCenterId: oldId, center: QA_CENTER_MEANING,
   }));
   return { idempotencyKeyHash, requestFingerprint };
 }

@@ -1,9 +1,9 @@
 import { getPlatformProxy } from "wrangler";
 import {
   bootstrapGovernedStagingInitialCenter,
-  bootstrapGovernedStagingThnCenter,
+  bootstrapGovernedStagingQaCenter,
   type GovernedStagingInitialCenterBootstrapInput,
-  type GovernedStagingThnCenterBootstrapInput,
+  type GovernedStagingQaCenterBootstrapInput,
 } from "../src/modules/center/application/governed-staging-bootstrap";
 
 interface BootstrapEnv { DB: D1Database }
@@ -18,8 +18,8 @@ export async function bootstrapStagingInitialCenter(dependencies: BootstrapDepen
   return withStagingDb(dependencies.getPlatformProxy ?? getPlatformProxy, db => bootstrapGovernedStagingInitialCenter(db, input));
 }
 
-export async function bootstrapStagingThnCenter(input: GovernedStagingThnCenterBootstrapInput, createProxy = getPlatformProxy) {
-  return withStagingDb(createProxy, db => bootstrapGovernedStagingThnCenter(db, input));
+export async function bootstrapStagingQaCenter(input: GovernedStagingQaCenterBootstrapInput, createProxy = getPlatformProxy) {
+  return withStagingDb(createProxy, db => bootstrapGovernedStagingQaCenter(db, input));
 }
 
 async function withStagingDb<T>(createProxy: typeof getPlatformProxy, run: (db: D1Database) => Promise<T>): Promise<T> {
@@ -55,8 +55,8 @@ function requiredEnvironment(name: string): string {
 async function executeAuthorizedOperation() {
   const operation = process.env.BOOTSTRAP_OPERATION ?? "INITIAL";
   if (operation === "INITIAL") return bootstrapStagingInitialCenter();
-  if (operation === "THN") {
-    return bootstrapStagingThnCenter({ ...executionInputFromEnvironment(), expectedCurrentCenterId: requiredEnvironment("EXPECTED_CURRENT_CENTER_ID") });
+  if (operation === "QA") {
+    return bootstrapStagingQaCenter({ ...executionInputFromEnvironment(), expectedCurrentCenterId: requiredEnvironment("EXPECTED_CURRENT_CENTER_ID") });
   }
   throw new Error("UNAUTHORIZED_BOOTSTRAP_OPERATION");
 }
