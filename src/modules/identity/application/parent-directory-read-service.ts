@@ -59,6 +59,11 @@ export class ParentDirectoryReadService {
       throw new Error("Invalid bounded Parent Directory page");
     }
     const centerIds = input.centerIds ?? null;
+    // PAP-2781: D1 caps parameters at 100. Keep the single-Center plan,
+    // but bind larger authorized Center sets as one JSON list; the SQL
+    // predicate is constant and the existing null/empty scope semantics stay intact.
+    const centerSetSql = centerIds?.length === 1 ? "?" : "SELECT value FROM json_each(?)";
+    const centerSetBindings = centerIds?.length ? [centerIds.length === 1 ? centerIds[0]! : JSON.stringify(centerIds)] : [];
     const displayCenter=centerIds?.length===1&&input.contactDisplayCenterId===centerIds[0]?input.contactDisplayCenterId:undefined;
     // PAP-1752 / Epic PAP-1384 SCH-PARENTS-GUARDIANS:
     // A globally entitled Founder may query any real Center, but an unknown
@@ -82,17 +87,17 @@ export class ParentDirectoryReadService {
     // not make their Parent disappear from center-scoped BO.
     const centerJoin = centerIds === null ? "" :
       centerIds.length === 0 ? " AND 1=0" :
-      " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id IN (" + centerIds.map(() => "?").join(",") + "))" +
-      " OR EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
+      " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id IN (" + centerSetSql + "))" +
+      " OR EXISTS (SELECT 1 FROM subscriptions sb JOIN enrollments en ON en.subscription_id=sb.id JOIN running_classes rc ON rc.id=en.running_class_id WHERE sb.student_profile_id=gr.student_id AND sb.lifecycle='ACTIVE' AND en.effective_from_local_date<=? AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id IN (" + centerSetSql + ")))";
     const currentRelationship = "gr.status='ACTIVE' AND gr.effective_from<=? AND (gr.effective_until_exclusive IS NULL OR ?<gr.effective_until_exclusive)";
     // PAP-1725: an authorized Center sees a Parent through either a current
     // eligible Guardian link OR its explicit administrative affiliation. The
     // latter does not create a fake student/Guardian relation.
     const parentScope = centerIds === null ? "" : centerIds.length === 0 ? " AND 1=0" :
       " AND (EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profile_identity_view active_student ON active_student.id=gr.student_id AND active_student.status='ACTIVE' WHERE gr.parent_user_id=p.id AND " + currentRelationship + centerJoin + ")" +
-      " OR EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers ac ON ac.id=pa.center_id AND ac.status='active' WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id IN (" + centerIds.map(() => "?").join(",") + ")))";
-    const centerBindings = centerIds === null || centerIds.length === 0 ? [] : [...centerIds, localDate, localDate, ...centerIds];
-    const scopeBindings = centerIds === null || centerIds.length === 0 ? [] : [now, now, ...centerBindings, ...centerIds];
+      " OR EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers ac ON ac.id=pa.center_id AND ac.status='active' WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id IN (" + centerSetSql + ")))";
+    const centerBindings = centerSetBindings.length ? [...centerSetBindings, localDate, localDate, ...centerSetBindings] : [];
+    const scopeBindings = centerSetBindings.length ? [now, now, ...centerBindings, ...centerSetBindings] : [];
     const totalRow = await this.db.prepare(
       "SELECT COUNT(*) total FROM parent_user_identity_view p WHERE p.status='ACTIVE'" + parentScope
     ).bind(...scopeBindings).first<{ total: number }>();
@@ -108,19 +113,22 @@ export class ParentDirectoryReadService {
     const ids = pageRows.map(row => row.id);
     const centers = new Map<string, string[]>();
     if (ids.length) {
+      // The page remains bounded to 100 rows, not 100 SQL variables.
+      // Both enrichment reads use the exact selected page IDs as one bind.
+      const pageIdsJson = JSON.stringify(ids);
       const allowed = centerIds === null ? "" : centerIds.length === 0 ? " AND 1=0" :
-        " AND c.id IN (" + centerIds.map(() => "?").join(",") + ")";
+        " AND c.id IN (" + centerSetSql + ")";
       const rows = (await this.db.prepare(
         "SELECT DISTINCT gr.parent_user_id,c.display_name center_name FROM guardian_relationships gr " +
         "JOIN student_profile_identity_view sp ON sp.id=gr.student_id AND sp.status='ACTIVE' " +
         "JOIN centers c ON c.status='active' " +
-        "WHERE gr.parent_user_id IN (" + ids.map(() => "?").join(",") + ") AND " + currentRelationship +
+        "WHERE gr.parent_user_id IN (SELECT value FROM json_each(?)) AND " + currentRelationship +
         " AND (EXISTS (SELECT 1 FROM student_center_affiliations a WHERE a.student_profile_id=gr.student_id AND a.center_id=c.id)" +
         " OR EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id " +
         "WHERE s.student_profile_id=gr.student_id AND s.lifecycle='ACTIVE' AND e.effective_from_local_date<=? " +
         "AND (e.effective_until_exclusive_local_date IS NULL OR e.effective_until_exclusive_local_date>?) AND rc.center_id=c.id))" +
         allowed + " ORDER BY gr.parent_user_id,c.display_name"
-      ).bind(...ids, now, now, localDate, localDate, ...(centerIds ?? [])).all<CenterRow>()).results;
+      ).bind(pageIdsJson, now, now, localDate, localDate, ...centerSetBindings).all<CenterRow>()).results;
       const addCenter=(parentId:string,name:string)=> {
         const values=centers.get(parentId)??[];
         if(!values.includes(name))centers.set(parentId,[...values,name]);
@@ -129,13 +137,13 @@ export class ParentDirectoryReadService {
       // Merge direct administrative affiliations without exposing other
       // Centers to a scoped Manager and without duplicating Parent rows.
       const directScope=centerIds===null?"":centerIds.length===0?" AND 1=0":
-        " AND c.id IN ("+centerIds.map(()=>"?").join(",")+")";
+        " AND c.id IN ("+centerSetSql+")";
       const directRows=(await this.db.prepare(
         "SELECT pa.parent_user_id,c.display_name center_name FROM parent_center_affiliations pa " +
         "JOIN centers c ON c.id=pa.center_id AND c.status='active' " +
-        "WHERE pa.status='ACTIVE' AND pa.parent_user_id IN ("+ids.map(()=>"?").join(",")+")" +
+        "WHERE pa.status='ACTIVE' AND pa.parent_user_id IN (SELECT value FROM json_each(?))" +
         directScope+" ORDER BY pa.parent_user_id,c.display_name"
-      ).bind(...ids,...(centerIds??[])).all<CenterRow>()).results;
+      ).bind(pageIdsJson,...centerSetBindings).all<CenterRow>()).results;
       for(const row of directRows)addCenter(row.parent_user_id,row.center_name);
     }
     return {
