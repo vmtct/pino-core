@@ -32,9 +32,9 @@ describe("Pinoria World BO transport ACL",()=>{
    for(const actor of [founder,manager])for(const [method,path] of routes)expect(await executeBoAccessAsPrincipal(env,{method,path,body:{key:"blocked-world",displayName:"Blocked",worldType:"CORE"},idempotencyKey:"blocked-world"},actor)).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds"},manager)).status).toBe(200);
  });
- it("preserves separate instance-only read authority",async()=>{
+ it("retires legacy GLOBAL instance-only read authority",async()=>{
    const instanceOnly=await principal("world-instance-only",["team.bo.access","pinoria.world.instance.view"]);
-   expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds/learners"},instanceOnly)).status).toBe(200);
+   expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds/learners"},instanceOnly)).status).toBe(403);
    expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds"},instanceOnly)).toMatchObject({status:403});
  });
 });

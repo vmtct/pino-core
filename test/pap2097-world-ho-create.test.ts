@@ -25,7 +25,7 @@ it("full local D1: actual Founder authorization, create/replay/catalog, immutabl
 it("real ACL non-Founder with same World keys cannot enter private HO; legacy BO writes closed while reads remain",async()=>{
  for(const method of ["GET","POST"])await expect(call(manager,{...post,method})).rejects.toMatchObject({httpStatus:403});
  expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds"},manager)).status).toBe(200);
- expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds/learners"},manager)).status).toBe(200);
+ expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds/learners"},manager)).status).toBe(403);
  for(const p of [founder,manager])for(const [method,path] of [["POST","pinoria/worlds"],["POST","pinoria/worlds/media"],["PATCH","pinoria/worlds/"+p.userId],["DELETE","pinoria/worlds/"+p.userId],["POST","pinoria/worlds/"+p.userId+"/scenes"],["PATCH","pinoria/worlds/scenes/"+p.userId],["POST","pinoria/worlds/scenes/"+p.userId+"/layers"],["DELETE","pinoria/worlds/layers/"+p.userId]] as const){
  expect((await executeBoAccessAsPrincipal(env,{method,path,body:input},p)).status).toBe(403);
  }
