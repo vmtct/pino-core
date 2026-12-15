@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {parseWorldMediaBinding} from "../src/transport/bo/world-avatar-preview-binding.ts";
+import {dispatchAvatarWorldScoped} from "../src/transport/bo/world-avatar-scoped-transport.ts";
+const id=n=>"019a0000-0000-7000-8000-"+String(n).padStart(12,"0");
+const selfId=id(3),centerId=id(2),scope={centerId},path="pinoria/avatars/"+selfId+"/world/preview";
+const binding={revision:{selfId,centerId,selfVersion:3,loadoutVersion:4,setVersion:2,setItemId:null,membershipRevision:null},fingerprint:"a".repeat(64),target:{kind:"slot",slot:"HAIR",itemId:id(4)}};
+const invalid=e=>e.httpStatus===400;
+test("PAP-2186 strict binding has no caller key, actor, Center override or ambiguous target",()=>{
+ assert.deepEqual(parseWorldMediaBinding(binding,selfId,centerId),binding);
+ for(const b of [{...binding,assetKey:"private"},{...binding,revision:{...binding.revision,actor:id(1)}},{...binding,revision:{...binding.revision,centerId:id(9)}},{...binding,revision:{...binding.revision,selfId:id(9)}},{...binding,revision:{...binding.revision,selfVersion:0}},{...binding,revision:{...binding.revision,loadoutVersion:"4"}},{...binding,revision:{...binding.revision,setVersion:1.5}},{...binding,revision:{...binding.revision,membershipRevision:2}},{...binding,fingerprint:"not-a-digest"},{...binding,target:{...binding.target,assetKey:"private"}},{...binding,target:{...binding.target,slot:"BODY"}},{...binding,target:{kind:"setMember",slot:"HAIR",index:0,itemId:id(4)}}])assert.throws(()=>parseWorldMediaBinding(b,selfId,centerId),invalid);
+ const set={...binding,revision:{...binding.revision,setItemId:id(5),membershipRevision:1},target:{...binding.target,kind:"setMember",index:0}};
+ assert.deepEqual(parseWorldMediaBinding(set,selfId,centerId),set);
+ for(const index of [-1,8,0.5,"0"])assert.throws(()=>parseWorldMediaBinding({...set,target:{...set.target,index}},selfId,centerId),invalid);
+});
+test("PAP-2186 preview paths require existing World ACL and exact password actor before data",async()=>{
+ let reads=0,gets=0;const calls=[],principal={externalProvider:"local_password",userId:id(1)},ctx={actor:{actorType:"user",actorId:id(1)}};
+ const env={DB:{prepare(){reads++;throw Error("LOCAL_LEARNER_BOUNDARY")}},MEDIA:{get(){gets++;throw Error("BUCKET_UNEXPECTED")}}};
+ const access={async validatePrincipal(){calls.push("principal")},async authorizeSurface(p,s,r){assert.equal(s,"BO");assert.deepEqual(r,scope);calls.push("BO")},async authorize(p,k,r){assert.deepEqual(r,scope);calls.push(k)}};
+ const policy=async(p,k,r)=>{assert.deepEqual(r,scope);calls.push(k);throw Error("DENIED_WORLD")};
+ const allow=async(p,k,r)=>{assert.deepEqual(r,scope);calls.push(k)};
+ const get={path,method:"GET",resource:scope},media={...get,path:path+"/media",body:binding};
+ const dispatch=(req,policy2=policy,c=ctx,p=principal)=>dispatchAvatarWorldScoped(env,c,access,p,req,policy2);
+ for(const req of [get,media])await assert.rejects(()=>dispatch(req),/DENIED_WORLD/);
+ assert.equal(reads,0);assert.equal(gets,0);
+ assert.deepEqual(calls,["principal","BO","pinoria.avatar.directory.view","pinoria.self.loadout.view","pinoria.world.avatar.view","principal","BO","pinoria.avatar.directory.view","pinoria.self.loadout.view","pinoria.world.avatar.view"]);
+ calls.length=0;
+ for(const req of [{...get,body:{}},{...get,idempotencyKey:"unexpected"},{...media,body:undefined},{...media,body:{...binding,rawKey:"private"}},{...media,resource:{...scope,pathId:id(8)}}])await assert.rejects(()=>dispatch(req,allow),invalid);
+ await assert.rejects(()=>dispatch({...media,method:"POST"},allow),e=>e.httpStatus===405);
+ await assert.rejects(()=>dispatch(media,allow,{actor:{...ctx.actor,support:{}}}),e=>e.httpStatus===403);
+ await assert.rejects(()=>dispatch(media,allow,ctx,{...principal,externalProvider:"staff_pin"}),e=>e.httpStatus===403);
+ assert.equal(calls.length,0);assert.equal(reads,0);assert.equal(gets,0);
+ for(const req of [get,media])await assert.rejects(()=>dispatch(req,allow),/LOCAL_LEARNER_BOUNDARY/);
+ assert.equal(reads,2);assert.equal(gets,0);
+ assert.equal(await dispatch({...get,path:path+"/unexpected"},allow),null);
+});
