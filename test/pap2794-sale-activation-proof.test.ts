@@ -312,6 +312,30 @@ describe("PAP-2794 composed BO Sale cutover",()=>{
    expect(after[0]).toBe(before[0]!+1);expect(after[1]).toBe(before[1]!+1);expect(after[2]).toBe(before[2]!+1);
    expect(after[3]).toBe(before[3]);expect(after[6]).toBe(before[6]);
    expect(await call(fresh)).toEqual(created);expect(await counts()).toEqual(after);
+   // Mounted reads must follow the same durable cutover marker, without
+   // deleting historical movements or widening the selected Center boundary.
+   const oldId=(oldSale!.body as {data:{subscriptionId:string}}).data.subscriptionId;
+   const newId=(created!.body as {data:{subscriptionId:string}}).data.subscriptionId;
+   let denyRead=false;
+   const readAccess={
+    hasFounderCenterAuthority:async()=>false,
+    authorizeSurface:async()=>{},
+    authorize:async(_principal:unknown,permission:string)=>{expect(permission).toBe("membership.subscription.view");if(denyRead)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Fixture read denied",category:"forbidden",httpStatus:403});},
+   } as unknown as AccessService;
+   const read=(input:BoAccessRequest)=>dispatchLearnerLifecycleTransport(env,operator,readAccess,principal,input);
+   const directory=await read({method:"GET",path:"subscriptions/center-directory",resource:{centerId:center}});
+   expect(directory).toMatchObject({status:200,body:{data:{items:expect.arrayContaining([
+    expect.objectContaining({id:oldId,historicalBalance:null,effectiveAvailableUnits:null}),
+    expect.objectContaining({id:newId,historicalBalance:null,effectiveAvailableUnits:null,contractualEndsOn:ends}),
+   ])}}});
+   const detail:BoAccessRequest={method:"GET",path:"subscriptions/"+oldId+"/center-detail",resource:{centerId:center}};
+   expect(await read(detail)).toMatchObject({status:200,body:{data:{id:oldId,effectiveAvailableUnits:null}}});
+   await expect(read({...detail,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:404});
+   denyRead=true;await expect(read(detail)).rejects.toMatchObject({httpStatus:403});denyRead=false;
+   expect(await read({method:"GET",path:"subscriptions/"+oldId+"/summary",body:{localDate:starts}})).toMatchObject({
+    status:200,body:{data:{historicalLedgerBalance:24,effectiveAvailableUnits:null,movements:[expect.objectContaining({movementType:"PURCHASED",quantity:24})]}},
+   });
+   expect(await counts()).toEqual(after);
   }finally{await db.prepare(serviceUnitWriteFenceRollbackDraft).run();}
  },120_000);
 });

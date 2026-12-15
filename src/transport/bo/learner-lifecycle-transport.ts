@@ -56,6 +56,8 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  // Read the same durable schema marker only after the route-specific authorization.
+  const contractualLifecycleReads=async()=>new LearnerLifecycleReadService(db,await readSubscriptionUnitWriteMode(db,context.environment));
   // PAP-1768: distinct Center-only authenticated mutation; no name-only edit reuse.
   const parentCenterMembership=await dispatchParentCenterMembershipTransport(env,context,access,principal,request);
   if(parentCenterMembership)return parentCenterMembership;
@@ -204,7 +206,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
     const centerIds=await learnerReadCenterIds(access,principal,explicitCenterId);
     if(lifecycleMatch[1]){if(explicitCenterId)await authorize(access,principal,"open_studio.manage",{centerId:explicitCenterId});else await requireScopedFeatureCenters(access,principal,"open_studio.manage",centerIds);}
-    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerIds));
+    return ok(await (await contractualLifecycleReads()).lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerIds));
   }
   // PAP-1039: a paginated class-scoped learner read; never enumerate all students.
   const classEnrollmentMatch=/^delivery\/running-classes\/([0-9a-f-]{36})\/enrollments$/.exec(path);
@@ -295,7 +297,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
     if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))
       invalid("Subscription lifecycle filter is invalid");
-    const page=await lifecycleReads.subscriptionsDirectory({
+    const page=await (await contractualLifecycleReads()).subscriptionsDirectory({
       owningCenterId:selectedCenterId,
       ...(typeof body.query==="string"?{query:body.query}:{}),
       ...(lifecycle?{lifecycle}:{}),
@@ -316,7 +318,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
     if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))invalid("Subscription lifecycle filter is invalid");
     const pathProgramId=body.pathProgramId===undefined?undefined:id<"path_program">(body.pathProgramId);
-    return ok(await lifecycleReads.subscriptionsDirectory({
+    return ok(await (await contractualLifecycleReads()).subscriptionsDirectory({
       ...(typeof body.query==="string"?{query:body.query}:{}),
       ...(lifecycle?{lifecycle}:{}),...(pathProgramId?{pathProgramId}:{}),
       ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
@@ -367,7 +369,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
       throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
     if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
       await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId,pathId:subscription.pathProgramId});
-    const projection=await lifecycleReads.centerSubscriptionDetailProjection(subscriptionId,selectedCenterId);
+    const projection=await (await contractualLifecycleReads()).centerSubscriptionDetailProjection(subscriptionId,selectedCenterId);
     if(projection.pathProgramId!==subscription.pathProgramId)
       throw new DomainError({code:ErrorCode.Conflict,message:"Subscription changed while reading detail",
         category:"conflict",httpStatus:409});
@@ -387,7 +389,12 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
         await enrollments.resolveOwnedPlacementState(subscriptionId,string(body.targetLocalDate),owner));
     }
     await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
-    if(method==="GET"&&(action===""||action==="summary"))return ok(action==="summary"?await subscriptions.summary(subscriptionId,string(body.localDate)):subscription);
+    if(method==="GET"&&action==="")return ok(subscription);
+    if(method==="GET"&&action==="summary"){
+      const mode=await readSubscriptionUnitWriteMode(db,context.environment);
+      const summary=await subscriptions.summary(subscriptionId,string(body.localDate));
+      return ok(mode==="RETIRED"?{...summary,effectiveAvailableUnits:null}:summary);
+    }
     if(method==="GET"&&action==="projected-completion")return ok(resolveContractualCompletion(subscription,string(body.effectiveAt)));
     if(method==="GET"&&action==="renewal-grace")return ok(await overlays.resolveRenewalGrace(subscription.studentProfileId,subscription.pathProgramId,string(body.localDate)));
     if(method==="POST"&&action==="activate")return ok(await subscriptions.activateDraft(context,subscriptionId,{serviceStartsOn:string(body.serviceStartsOn),expectedVersion:integer(body.expectedVersion,1),activatedByUserId:principal.userId}));
