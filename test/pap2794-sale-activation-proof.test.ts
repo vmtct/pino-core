@@ -318,16 +318,16 @@ describe("PAP-2794 composed BO Sale cutover",()=>{
    const newId=(created!.body as {data:{subscriptionId:string}}).data.subscriptionId;
    let denyRead=false;
    const readAccess={
-    hasFounderCenterAuthority:async()=>false,
-    authorizeSurface:async()=>{},
-    authorize:async(_principal:unknown,permission:string)=>{expect(permission).toBe("membership.subscription.view");if(denyRead)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Fixture read denied",category:"forbidden",httpStatus:403});},
+    hasFounderCenterAuthority:()=>Promise.resolve(false),
+    authorizeSurface:()=>Promise.resolve(),
+    authorize:(_principal:unknown,permission:string)=>{expect(permission).toBe("membership.subscription.view");if(denyRead)return Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Fixture read denied",category:"forbidden",httpStatus:403}));return Promise.resolve();},
    } as unknown as AccessService;
    const read=(input:BoAccessRequest)=>dispatchLearnerLifecycleTransport(env,operator,readAccess,principal,input);
    const directory=await read({method:"GET",path:"subscriptions/center-directory",resource:{centerId:center}});
-   expect(directory).toMatchObject({status:200,body:{data:{items:expect.arrayContaining([
-    expect.objectContaining({id:oldId,historicalBalance:null,effectiveAvailableUnits:null}),
-    expect.objectContaining({id:newId,historicalBalance:null,effectiveAvailableUnits:null,contractualEndsOn:ends}),
-   ])}}});
+   expect(directory?.status).toBe(200);
+   const rows=(directory!.body as {data:{items:{id:string;historicalBalance:number|null;effectiveAvailableUnits:number|null;contractualEndsOn:string|null}[]}}).data.items;
+   expect(rows.find(row=>row.id===oldId)).toMatchObject({id:oldId,historicalBalance:null,effectiveAvailableUnits:null});
+   expect(rows.find(row=>row.id===newId)).toMatchObject({id:newId,historicalBalance:null,effectiveAvailableUnits:null,contractualEndsOn:ends});
    const detail:BoAccessRequest={method:"GET",path:"subscriptions/"+oldId+"/center-detail",resource:{centerId:center}};
    expect(await read(detail)).toMatchObject({status:200,body:{data:{id:oldId,effectiveAvailableUnits:null}}});
    await expect(read({...detail,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:404});
