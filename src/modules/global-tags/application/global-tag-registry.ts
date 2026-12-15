@@ -44,7 +44,7 @@ function validateContext(ctx: TagCommandContext): void {
     fail("TAG_REPLAY_EVIDENCE_INVALID",400);
 }
 export class GlobalTagRegistry {
-  constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
+  constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date(), private readonly prepareWriteAdmission?: (ctx: TagCommandContext) => D1PreparedStatement) {}
   async get(id: TagId): Promise<TagDefinition | null> {
     const row = await this.db.prepare("SELECT * FROM global_tag_definitions WHERE id=?").bind(id).first<TagRow>();
     return row ? map(row) : null;
@@ -75,7 +75,7 @@ export class GlobalTagRegistry {
     const receipt = this.db.prepare(`INSERT INTO global_tag_command_receipts(actor_user_id,idempotency_key_hash,request_fingerprint,tag_id,audit_event_id,result_json,completed_at)
       VALUES(?,?,?,?,?,?,?)`).bind(ctx.actorId,ctx.replay.idempotencyKeyHash,ctx.replay.requestFingerprint,next.id,auditId,JSON.stringify(next),next.updatedAt);
     try {
-      await new D1AtomicWriter(this.db).commit([statement,audit,receipt]);
+      await new D1AtomicWriter(this.db).commit([...(this.prepareWriteAdmission ? [this.prepareWriteAdmission(ctx)] : []),statement,audit,receipt]);
       return {definition:next,replayed:false};
     } catch (error) {
       const replay = await this.replay(ctx);
