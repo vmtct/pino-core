@@ -27,10 +27,9 @@ describe("PAP-734 bounded Pinoria World instance directory", () => {
     await expect(service.instanceDirectory({sortKey: "wi.id;DROP TABLE student_profiles"})).rejects.toMatchObject({httpStatus: 400});
   });
 
-  it("enforces local BO identity and instance-view ACL at transport", async () => {
-    const success = await executeBoAccessAsPrincipal(env, {method:"GET",path:"pinoria/worlds/instances",body:{limit:25}}, founder);
-    expect(success.status).toBe(200);
-    expect((success.body as {data:{items:unknown[]}}).data.items).toBeInstanceOf(Array);
+  it("retires global BO instance directory even for Founder; service remains intact", async () => {
+    const retired = await executeBoAccessAsPrincipal(env, {method:"GET",path:"pinoria/worlds/instances",body:{limit:25}}, founder);
+    expect(retired.status).toBe(403);
     const denied = await executeBoAccessAsPrincipal(env, {method:"GET",path:"pinoria/worlds/instances",body:{limit:25}},
       {...founder,externalProvider:"cloudflare_access",externalSubject:"not-local"});
     expect(denied.status).toBe(403);
