@@ -1,4 +1,4 @@
--- PAP-2839 candidate DDL. Not a numbered migration: promote only after JIT admission.
+-- PAP-2839 / PAP-2844: additive Global Tag Registry, JIT migration 0224.
 CREATE TABLE global_tag_definitions (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
   tag_key TEXT NOT NULL UNIQUE CHECK (length(tag_key) BETWEEN 1 AND 64

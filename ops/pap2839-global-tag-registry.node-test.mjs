@@ -9,7 +9,7 @@ const actor=uuid(1),other=uuid(2);
 const draft={key:" Fixed ",label:"Fixed",color:"neutral"};
 const proof=(k=1,f=k,a=actor)=>({actorId:a,requestId:uuid(3),environment:"development",replay:{
   idempotencyKeyHash:k.toString(16).padStart(64,"0"),requestFingerprint:f.toString(16).padStart(64,"0")}});
-const schema=readFileSync(new URL("./pap2839-global-tag-schema-candidate.sql",import.meta.url),"utf8");
+const schema=readFileSync(new URL("../migrations/0224_global_tag_registry.sql",import.meta.url),"utf8");
 const base=readFileSync(new URL("../migrations/0001_platform_foundation.sql",import.meta.url),"utf8");
 function setup(t){
  const sqlite=new DatabaseSync(":memory:");

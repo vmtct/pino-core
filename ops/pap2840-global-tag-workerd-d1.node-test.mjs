@@ -26,7 +26,7 @@ async function setup(t){
   try{
     parser.exec(source("../migrations/0001_platform_foundation.sql"));
     parser.exec(source("../migrations/0009_tos_access_control.sql"));
-    parser.exec(source("./pap2839-global-tag-schema-candidate.sql"));
+    parser.exec(source("../migrations/0224_global_tag_registry.sql"));
     statements=parser.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all().map(x=>x.sql);
   }finally{parser.close();}
   await DB.batch(statements.map(sql=>DB.prepare(sql)));

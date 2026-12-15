@@ -34,7 +34,7 @@ src/modules/global-tags owns definition service; existing native Founder Control
 
 ## Persistence and migration
 
-Numbered migration only at JIT, candidate SQL outside migrations until then. Add global_tag_definitions and global_tag_command_receipts. Use existing D1AtomicWriter and audit_events. Actor-scoped unique idempotency key; separate receipt table because current command_receipts has one subject per command scope. Snapshot original response and stable actor/tag IDs; no hard delete. Test supported D1 changes() behavior and transaction rollback on actual guarded local Worker before release.
+PAP-2844 allocates numbered migration migrations/0224_global_tag_registry.sql after PAP-1387 JIT predecessor and collision verification. Recheck before protected merge/CD. Add global_tag_definitions and global_tag_command_receipts. Use existing D1AtomicWriter and audit_events. Actor-scoped unique idempotency key; separate receipt table because current command_receipts has one subject per command scope. Snapshot original response and stable actor/tag IDs; no hard delete. Test supported D1 changes() behavior and transaction rollback on actual guarded local Worker before release.
 
 ## Access and trust boundary
 

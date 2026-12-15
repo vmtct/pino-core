@@ -23,7 +23,7 @@ function setup(t){
  sql.prepare("INSERT INTO access_users VALUES (?,'active',NULL)").run(actor.subject);
  sql.prepare("INSERT INTO access_roles VALUES (?,'founder','system','active')").run(uuid(2));
  sql.prepare("INSERT INTO access_role_assignments VALUES (?,?,?,'GLOBAL',NULL,'active','2000-01-01T00:00:00Z',NULL)").run(uuid(3),actor.subject,uuid(2));
- sql.exec(readFileSync(new URL("./pap2839-global-tag-schema-candidate.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../migrations/0224_global_tag_registry.sql",import.meta.url),"utf8"));
  let beforeBatch=null,queue=Promise.resolve();
  const DB={prepare(query){const stmt=(params)=>({first:async()=>sql.prepare(query).get(...params)??null,all:async()=>({results:sql.prepare(query).all(...params)}),run:()=>sql.prepare(query).run(...params)});return {...stmt([]),bind(...params){return stmt(params)}}},
  batch(statements){const run=()=>{if(beforeBatch){beforeBatch();beforeBatch=null;}sql.exec("BEGIN");try{const r=statements.map(x=>x.run());sql.exec("COMMIT");return r;}catch(e){sql.exec("ROLLBACK");throw e;}};
