@@ -31,7 +31,7 @@ function fixture() {
  CREATE TABLE student_visits(id TEXT PRIMARY KEY,student_profile_id TEXT,center_id TEXT,checked_out_at TEXT);
  CREATE TABLE student_center_affiliations(student_profile_id TEXT,center_id TEXT);
  CREATE TABLE pinoria_selfs(id TEXT PRIMARY KEY,person_id TEXT,status TEXT);
- CREATE TABLE pinoria_items(id TEXT PRIMARY KEY,display_name TEXT,revision INTEGER,asset_key TEXT,asset_mime_type TEXT,asset_byte_size INTEGER,asset_sha256 TEXT,status TEXT,item_type TEXT,check_in_item INTEGER);
+ CREATE TABLE pinoria_items(id TEXT PRIMARY KEY,display_name TEXT,revision INTEGER,asset_key TEXT,asset_mime_type TEXT,asset_byte_size INTEGER,asset_sha256 TEXT,status TEXT,item_type TEXT,check_in_item INTEGER,slot TEXT);
  CREATE TABLE pinoria_self_item_ownership(self_id TEXT,item_id TEXT,status TEXT,PRIMARY KEY(self_id,item_id));
  `);
  db.prepare("INSERT INTO centers VALUES (?,?)").run(id(1),"active");
@@ -44,7 +44,7 @@ function fixture() {
   .run(id(4),id(5),"STUDENT_PINORIA_PROVISIONING",fixtureAt);
  db.prepare("INSERT INTO student_center_affiliations VALUES (?,?)").run(id(4),id(1));
  db.prepare("INSERT INTO pinoria_selfs VALUES (?,?,?)").run(id(6),id(5),"ACTIVE");
- const item=(n,name,status="PUBLISHED",type="WEARABLE",key="item/"+n,hash=sha,check=1)=>db.prepare("INSERT INTO pinoria_items VALUES (?,?,1,?,'image/png',?,?,?,?,?)").run(id(n),name,key,image.length,hash,status,type,check);
+ const item=(n,name,status="PUBLISHED",type="WEARABLE",key="item/"+n,hash=sha,check=1)=>db.prepare("INSERT INTO pinoria_items VALUES (?,?,1,?,'image/png',?,?,?,?,?,'BACK')").run(id(n),name,key,image.length,hash,status,type,check);
  item(10,"A owned");item(11,"B revoked");item(12,"C available");item(13,"D available","PUBLISHED","ACCESSORY");item(14,"E available");item(15,"AA draft","DRAFT");item(16,"AA set","PUBLISHED","SET");item(17,"AA invalid","PUBLISHED","WEARABLE","item/17","bad");item(18,"AA unmarked","PUBLISHED","WEARABLE","item/18",sha,0);item(19,"AA unset","PUBLISHED","WEARABLE","item/19",sha,null);
  db.prepare("INSERT INTO pinoria_self_item_ownership VALUES (?,?,?)").run(id(6),id(10),"ACTIVE");
  db.prepare("INSERT INTO pinoria_self_item_ownership VALUES (?,?,?)").run(id(6),id(11),"REVOKED");
@@ -53,6 +53,7 @@ function fixture() {
  const bucket={async get(key){media++;f.onMedia?.();if(f.missing.has(key))return null;const bytes=f.corrupt.has(key)?Buffer.alloc(image.length):image;return{size:image.length,httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:sha},async arrayBuffer(){return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}}}};
  const svc=new PinoriaDressingAvatarReadService(conn,bucket);
  f.read=(scope=f.scope)=>svc.read(scope,async bound=>{auth++;if(f.denied)throw Error("denied");assert.deepEqual(bound,scope);assert(Object.isFrozen(bound));});
+ f.verify=(includeImages=false)=>svc.verifyGiftOffers(f.scope,async bound=>{auth++;if(f.denied)throw Error("denied");assert.deepEqual(bound,f.scope);assert(Object.isFrozen(bound));},includeImages);
  return f;
 }
 async function withF(run){const f=fixture();try{await run(f)}finally{f.db.close()}}
@@ -110,3 +111,6 @@ test("actual full migrated SQLite schema, canonical fixture and immutable projec
   assert(files.length >= 184);
  }finally{db.close()}
 });
+
+test("Gift offer proof uses same canonical candidates and verified R2 bytes; worker has no encoded media",()=>withF(async f=>{f.missing.add("item/11");const v=await f.verify();assert.deepEqual(v.offers.candidates.map(i=>i.itemId),[id(11),id(12),id(13)]);assert.deepEqual(v.offers.rendered.map(i=>i.itemId),[id(12),id(13)]);assert.deepEqual(v.items,[]);assert.equal(v.offers.rendered[0].slot,"BACK");assert.equal(v.offers.rendered[0].sha,sha);const d=await f.verify(true);assert.deepEqual(d.items.map(i=>i.itemId),[id(12),id(13)]);assert.equal(d.items[0].image.bytesBase64,image.toString("base64"));}));
+test("Gift offer proof rejects whole stale candidate set and late ACL loss",()=>withF(async f=>{f.onMedia=()=>{f.onMedia=null;f.db.prepare("UPDATE pinoria_items SET revision=2 WHERE id=?").run(id(12))};assert.equal(await f.verify(),null);f.onMedia=()=>{f.denied=true};await assert.rejects(f.verify(),/denied/);}));

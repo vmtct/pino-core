@@ -182,3 +182,126 @@ it("candidate additive schema composes with every current numbered migration",as
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check,"ok");
  }finally{db.close()}
 });
+
+import {DomainError} from "../src/platform/errors/domain-error.ts";
+import {ErrorCode} from "../src/platform/errors/error-codes.ts";
+import {StudentHouseGiftRuntime} from "../src/modules/pinoria/application/pinoria-student-house-gift-runtime.ts";
+import {parseStudentHouseGiftStation,STUDENT_HOUSE_GIFT_STATION_PATH} from "../src/transport/tos/tos-student-house-gift.ts";
+function runtimeFixture(f){
+ const scope={centerId:center,visitId:visit,visitVersion:1,policyRef};
+ f.db.exec("CREATE TABLE gift_test_policy(revision INTEGER,enabled INTEGER); INSERT INTO gift_test_policy VALUES(1,1)");
+ const stats={proof:0,images:0,authorize:0},control={mode:"normal",onVerify:null};
+ const runtime=new StudentHouseGiftRuntime(f.wrapper,{
+  async policy(){
+   const p=f.db.prepare("SELECT revision,enabled FROM gift_test_policy").get();
+   if(!p.enabled){const err=new DomainError({code:ErrorCode.AccessPermissionDenied,category:"forbidden",httpStatus:403,message:"Test policy denied"});throw err;}
+   return {guard:f.wrapper.prepare("SELECT CASE WHEN EXISTS(SELECT 1 FROM gift_test_policy WHERE revision=? AND enabled=1) THEN 1 ELSE abs(-9223372036854775808) END").bind(p.revision)};
+  },
+  async verify(actual,authorize,includeImages){
+   assert.equal(actual.selfId,self);assert.equal(actual.visitId,visit);
+   await authorize();stats.proof++;if(includeImages)stats.images++;
+   if(control.mode==="infrastructure")throw Error("Synthetic transient R2 failure");
+   const proof=offers(f.db,control.mode==="missing"?[id(13)]:null);
+   if(control.onVerify)await control.onVerify();
+   await authorize();
+   if(control.mode==="changed")return null;
+   return {offers:proof,items:includeImages?proof.rendered.map(i=>({itemId:i.itemId,displayName:"fixture",image:{mimeType:"image/png",bytesBase64:"eA=="}})):[]};
+  }
+ },clock);
+ const a={context:actorContext,actorId:actor,staffId:staff,authorize:async actual=>{stats.authorize++;assert.equal(actual.centerId,center);assert.equal(actual.visitId,visit);}};
+ const read=()=>runtime.read(scope,a);
+ const submit=(token,overrides={})=>runtime.accept({...scope,action:"SELECT",itemId:gift,offerToken:token,idempotencyKey:"station-fixture-key",...overrides},a);
+ const worker=()=>runtime.runPending(context,4);
+ return {runtime,read,submit,worker,stats,control,a,scope};
+}
+describe("PAP-2768 server-side Station and bounded worker composition",()=>{
+ each("GET presents exact token, POST only accepts, worker commits; exact retry does not re-read R2",async f=>{
+  const x=runtimeFixture(f),before=snapshot(f.db),choice=await x.read();
+  assert.equal(choice.phase,"CHOICE");assert.equal(choice.items.length,3);assert.match(choice.offerToken,/^[0-9a-f]{64}$/);
+  assert.equal((await x.submit(choice.offerToken)).state,"PENDING");assert.deepEqual(snapshot(f.db),before);
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"COMMITTED"}]);
+  assert.equal((await f.loadout.read(self,center)).slots.BACK.itemId,gift);
+  const calls=x.stats.proof,after=snapshot(f.db);
+  assert.equal((await x.submit(choice.offerToken)).state,"COMMITTED");assert.equal(x.stats.proof,calls);assert.deepEqual(snapshot(f.db),after);
+  await assert.rejects(x.submit(choice.offerToken,{idempotencyKey:"different-key"}),status(409));
+  const resolved=await x.read();assert.equal(resolved.phase,"RESOLVED");assert.equal(resolved.receipt.state,"COMMITTED");assert.equal(x.stats.proof,calls);
+  assert.deepEqual(await x.worker(),[]);assert.equal(x.stats.images,1);
+ });
+ each("Station Skip terminates without Grant or pending job",async f=>{const x=runtimeFixture(f),before=snapshot(f.db),choice=await x.read();assert.equal((await x.submit(choice.offerToken,{action:"SKIP",itemId:undefined})).state,"SKIPPED");assert.deepEqual(await x.worker(),[]);assert.deepEqual(snapshot(f.db),before);});
+ each("changed or forged token fails closed; client cannot submit stale offered Item",async f=>{const x=runtimeFixture(f),choice=await x.read();await assert.rejects(x.submit("0".repeat(64)),status(409));f.db.prepare("UPDATE pinoria_items SET revision=2 WHERE id=?").run(gift);await assert.rejects(x.submit(choice.offerToken),status(409));assert.equal(state(f.db),undefined);});
+ each("revoked policy at accept batch boundary rolls back job and audit",async f=>{
+  const x=runtimeFixture(f),choice=await x.read(),before=snapshot(f.db),batch=f.wrapper.batch;
+  f.wrapper.batch=async stmts=>{f.db.exec("UPDATE gift_test_policy SET revision=2,enabled=0");return batch(stmts);};
+  await assert.rejects(x.submit(choice.offerToken),status(409));assert.equal(state(f.db),undefined);assert.deepEqual(snapshot(f.db),before);
+  assert.equal(f.db.prepare("SELECT count(*) n FROM audit_events WHERE action='PINORIA_STUDENT_HOUSE_GIFT_ACCEPTED'").get().n,0);
+ });
+ each("late actor authority loss before media proof prevents admission",async f=>{
+  const x=runtimeFixture(f),choice=await x.read();x.control.onVerify=()=>{f.db.prepare("DELETE FROM access_role_permissions WHERE permission_id=?").run(id(51));};
+  await assert.rejects(x.submit(choice.offerToken),status(403));assert.equal(state(f.db),undefined);
+ });
+ each("closed Visit terminally fails without any media or ownership effect",async f=>{
+  const x=runtimeFixture(f),choice=await x.read();await x.submit(choice.offerToken);const before=snapshot(f.db),calls=x.stats.proof;
+  f.db.prepare("UPDATE student_visits SET checked_out_at=?,version=2 WHERE id=?").run(now,visit);
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"FAILED",failureCode:"CLOSED"}]);assert.equal(x.stats.proof,calls);assert.deepEqual(snapshot(f.db),before);assert.equal(state(f.db).failure_code,"CLOSED");
+ });
+ each("missing selected R2 item fails durable job and cannot equip",async f=>{
+  const x=runtimeFixture(f),choice=await x.read();await x.submit(choice.offerToken);const before=snapshot(f.db);x.control.mode="missing";
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"FAILED",failureCode:"MEDIA_UNAVAILABLE"}]);assert.deepEqual(snapshot(f.db),before);
+ });
+ each("worker provider fault or unstable catalog retains PENDING; subsequent healthy sweep succeeds",async f=>{
+  const x=runtimeFixture(f),choice=await x.read();await x.submit(choice.offerToken);const before=snapshot(f.db);x.control.mode="infrastructure";
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"RETRY"}]);assert.deepEqual(snapshot(f.db),before);assert.equal(state(f.db).state,"PENDING");
+  x.control.mode="changed";assert.deepEqual(await x.worker(),[{visitId:visit,result:"RETRY"}]);assert.equal(state(f.db).state,"PENDING");
+  x.control.mode="normal";assert.deepEqual(await x.worker(),[{visitId:visit,result:"COMMITTED"}]);assert.equal(snapshot(f.db).grants,1);
+ });
+ each("policy revoked at worker batch boundary leaves no partial grant",async f=>{
+  const x=runtimeFixture(f),choice=await x.read();await x.submit(choice.offerToken);const before=snapshot(f.db),batch=f.wrapper.batch;
+  f.wrapper.batch=async stmts=>{f.wrapper.batch=batch;f.db.exec("UPDATE gift_test_policy SET revision=2,enabled=0");return batch(stmts);};
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"RETRY"}]);assert.deepEqual(snapshot(f.db),before);assert.equal(state(f.db).state,"PENDING");
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"FAILED",failureCode:"AUTHORITY_LOST"}]);assert.deepEqual(snapshot(f.db),before);
+ });
+ each("worker rejects operator actor and unbounded scan",async f=>{
+  const x=runtimeFixture(f);await assert.rejects(x.runtime.runPending(actorContext,4),status(403));await assert.rejects(x.runtime.runPending(context,9),status(400));assert.equal(state(f.db),undefined);
+ });
+ it("strict transport parser rejects cross-Center ref, extra actor/Self/proof, invalid method and malformed intent",()=>{
+  const b={centerId:center,visitId:visit,visitVersion:1,policyRef:"tvp2-house-ambient-"+center};
+  const path=STUDENT_HOUSE_GIFT_STATION_PATH,post={...b,action:"SELECT",itemId:gift,offerToken:"a".repeat(64)};
+  assert.equal(parseStudentHouseGiftStation({method:"GET",path,body:b}).method,"GET");
+  assert.equal(parseStudentHouseGiftStation({method:"POST",path,body:post,idempotencyKey:"valid-key"}).command.itemId,gift);
+  assert.equal(parseStudentHouseGiftStation({method:"POST",path:"pinoria/tv-policies/house-ambient/gift",body:post}),null);
+  for(const field of ["selfId","actorId","offers","staffId","worker"])assert.throws(()=>parseStudentHouseGiftStation({method:"POST",path,body:{...post,[field]:self},idempotencyKey:"valid-key"}),status(400));
+  assert.throws(()=>parseStudentHouseGiftStation({method:"GET",path,body:{...b,policyRef:"tvp2-house-ambient-"+id(99)}}),status(403));
+  assert.throws(()=>parseStudentHouseGiftStation({method:"DELETE",path,body:b}),status(405));
+  assert.throws(()=>parseStudentHouseGiftStation({method:"POST",path,body:{...post,action:"SKIP"},idempotencyKey:"valid-key"}),status(400));
+ });
+});
+
+import {Buffer} from "node:buffer";
+import {createHash} from "node:crypto";
+import {createStudentHouseGiftRuntime} from "../src/modules/pinoria/application/pinoria-student-house-gift-runtime.ts";
+function realRuntimeFixture(f){
+ const bytes=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64"),sha=createHash("sha256").update(bytes).digest("hex");
+ f.db.prepare("UPDATE pinoria_items SET asset_byte_size=?,asset_sha256=? WHERE check_in_item=1").run(bytes.length,sha);
+ for(const file of ["0135_pinoria_tv_config_authority.sql","0178_pinoria_tv_logical_visibility.sql"])f.db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
+ f.db.prepare("INSERT INTO pinoria_tv_logical_visibility(policy_ref,display_name,visibility_scope,assigned_center_ids_json,revision,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES('tvp1-default','Synthetic House','CENTER',?,1,?,?,?,?)").run(JSON.stringify([center]),now,now,actor,actor);
+ let mediaReads=0;
+ const runtime=createStudentHouseGiftRuntime({APP_ENV:"staging",DB:f.wrapper,MEDIA:{async get(key){assert.match(key,/^pinoria\/item\/uploads\//);mediaReads++;return{size:bytes.length,httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:sha},async arrayBuffer(){return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}}}}});
+ const scope={centerId:center,visitId:visit,visitVersion:1,policyRef:"tvp2-house-ambient-"+center};
+ const a={context:actorContext,actorId:actor,staffId:staff,authorize:async actual=>assert.deepEqual({centerId:actual.centerId,visitId:actual.visitId},{centerId:center,visitId:visit})};
+ return {runtime,read:()=>runtime.read(scope,a),submit:token=>runtime.accept({...scope,action:"SELECT",itemId:gift,offerToken:token,idempotencyKey:"real-supplier-fixture"},a),worker:()=>runtime.runPending(context,4),get mediaReads(){return mediaReads}};
+}
+describe("PAP-2768 real supplier and canonical policy witness",()=>{
+ each("actual PAP-2041 R2 proof and actual logical visibility schema compose with atomic Gift",async f=>{
+  const x=realRuntimeFixture(f),choice=await x.read();assert.equal(choice.phase,"CHOICE");assert.equal(choice.items.length,3);assert.equal(x.mediaReads,3);
+  assert.equal((await x.submit(choice.offerToken)).state,"PENDING");assert.equal(x.mediaReads,6);
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"COMMITTED"}]);assert.equal(x.mediaReads,9);
+  assert.equal((await f.loadout.read(self,center)).slots.BACK.itemId,gift);
+  assert.equal((await x.submit(choice.offerToken)).state,"COMMITTED");assert.equal(x.mediaReads,9);
+ });
+ each("actual policy assignment CAS at settlement prevents all canonical effects",async f=>{
+  const x=realRuntimeFixture(f),choice=await x.read();await x.submit(choice.offerToken);const before=snapshot(f.db),batch=f.wrapper.batch;
+  f.wrapper.batch=async stmts=>{f.wrapper.batch=batch;f.db.prepare("UPDATE pinoria_tv_logical_visibility SET visibility_scope='DEFAULT',assigned_center_ids_json='[]',revision=revision+1,updated_at=? WHERE policy_ref='tvp1-default'").run(now);return batch(stmts);};
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"RETRY"}]);assert.deepEqual(snapshot(f.db),before);assert.equal(state(f.db).state,"PENDING");
+  assert.deepEqual(await x.worker(),[{visitId:visit,result:"FAILED",failureCode:"AUTHORITY_LOST"}]);assert.deepEqual(snapshot(f.db),before);
+ });
+});

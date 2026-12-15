@@ -2,11 +2,13 @@
  * Integration must supply an actual Center-bound TV audience authorization;
  * this service is not an authorization grant or a public media endpoint.
  */
-import { isCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { isCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { PINORIA_SELF_LOADOUT_SLOTS, type PinoriaSelfLoadoutSlot } from "./pinoria-self-loadout-service";
+import type { GiftOfferStamp, VerifiedGiftOffers } from "./pinoria-student-house-gift-store";
 
 type Scope = Readonly<{ centerId: CanonicalId<"center">; visitId: CanonicalId<"student_visit"> }>;
 type Candidate = { self_id: string; item_id: string; display_name: string; revision: number;
-  asset_key: string; asset_mime_type: "image/png" | "image/webp"; asset_byte_size: number; asset_sha256: string };
+  slot: string; asset_key: string; asset_mime_type: "image/png" | "image/webp"; asset_byte_size: number; asset_sha256: string };
 export type DressingDisplayItem = Readonly<{ itemId: string; displayName: string;
   image: { mimeType: "image/png" | "image/webp"; bytesBase64: string } }>;
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -20,7 +22,7 @@ const SQL = `WITH eligible AS (
  AND EXISTS (SELECT 1 FROM student_center_affiliations a
   WHERE a.student_profile_id=v.student_profile_id AND a.center_id=v.center_id)
 )
-SELECT e.self_id,i.id item_id,i.display_name,i.revision,i.asset_key,i.asset_mime_type,i.asset_byte_size,i.asset_sha256
+SELECT e.self_id,i.id item_id,i.display_name,i.revision,i.slot,i.asset_key,i.asset_mime_type,i.asset_byte_size,i.asset_sha256
 FROM eligible e CROSS JOIN pinoria_items i
 WHERE (SELECT count(*) FROM eligible)=1 AND i.status='PUBLISHED'
  AND i.item_type IN ('WEARABLE','ACCESSORY') AND i.check_in_item=1
@@ -47,6 +49,7 @@ function encode(bytes: Uint8Array): string {
   for (let i=0;i<bytes.length;i+=16384) binary += String.fromCharCode(...bytes.subarray(i,i+16384));
   return btoa(binary);
 }
+export type VerifiedDressingGift = Readonly<{ offers: VerifiedGiftOffers; items: readonly DressingDisplayItem[] }>;
 export class PinoriaDressingAvatarReadService {
   constructor(private readonly db: Pick<D1Database,"prepare">, private readonly bucket: Pick<R2Bucket,"get">) {}
   /** The caller must bind authorize to the actual trusted actor and this exact scope. */
@@ -58,14 +61,8 @@ export class PinoriaDressingAvatarReadService {
     const rendered: { row: Candidate; item: DressingDisplayItem }[] = [];
     for (const row of candidates) {
       if (!valid(row)) continue;
-      const object = await this.bucket.get(row.asset_key);
-      if (!object || object.size !== row.asset_byte_size ||
-        object.httpMetadata?.contentType !== row.asset_mime_type ||
-        object.customMetadata?.source !== "PNR-ITEM/V1" ||
-        object.customMetadata?.contentSha256 !== row.asset_sha256) continue;
-      const bytes = await object.arrayBuffer();
-      if (bytes.byteLength !== row.asset_byte_size ||
-        hex(await crypto.subtle.digest("SHA-256",bytes)) !== row.asset_sha256) continue;
+      const bytes = await this.verifiedBytes(row);
+      if (!bytes) continue;
       rendered.push({row,item:{itemId:row.item_id,displayName:row.display_name,
         image:{mimeType:row.asset_mime_type,bytesBase64:encode(new Uint8Array(bytes))}}});
     }
@@ -77,6 +74,37 @@ export class PinoriaDressingAvatarReadService {
       a.asset_key === b.asset_key && a.asset_mime_type === b.asset_mime_type &&
       a.asset_byte_size === b.asset_byte_size && a.asset_sha256 === b.asset_sha256;
     return rendered.filter(x=>latest.some(row=>same(x.row,row))).map(x=>x.item);
+  }
+  /** Internal Gift supplier. No raw media keys leave this boundary. The exact
+   * ordered DB candidates must remain unchanged across verified media I/O.
+   * Worker calls with includeImages=false avoid re-encoding large payloads. */
+  async verifyGiftOffers(scope: Scope, authorize: (scope: Scope) => Promise<void>, includeImages = false): Promise<VerifiedDressingGift | null> {
+    const bound = Object.freeze({centerId:scope.centerId,visitId:scope.visitId});
+    if (!isCanonicalId(bound.centerId) || !isCanonicalId(bound.visitId)) return null;
+    await authorize(bound);
+    const candidates = await this.candidates(bound);
+    const stamps: GiftOfferStamp[] = [], rendered: GiftOfferStamp[] = [], items: DressingDisplayItem[] = [];
+    for (const row of candidates) {
+      if (!valid(row) || !PINORIA_SELF_LOADOUT_SLOTS.some(slot=>slot===row.slot)) return null;
+      const stamp: GiftOfferStamp = {itemId:parseCanonicalId<"pinoria_item">(row.item_id),revision:row.revision,slot:row.slot as PinoriaSelfLoadoutSlot,sha:row.asset_sha256};
+      stamps.push(stamp);
+      const bytes=await this.verifiedBytes(row);
+      if (!bytes) continue;
+      rendered.push(stamp);
+      if (includeImages) items.push({itemId:row.item_id,displayName:row.display_name,image:{mimeType:row.asset_mime_type,bytesBase64:encode(new Uint8Array(bytes))}});
+    }
+    const latest=await this.candidates(bound);
+    await authorize(bound);
+    if (JSON.stringify(latest)!==JSON.stringify(candidates)) return null;
+    return {offers:{candidates:stamps,rendered},items};
+  }
+  private async verifiedBytes(row: Candidate): Promise<ArrayBuffer|null> {
+    const object = await this.bucket.get(row.asset_key);
+    if (!object || object.size !== row.asset_byte_size || object.httpMetadata?.contentType !== row.asset_mime_type ||
+        object.customMetadata?.source !== "PNR-ITEM/V1" || object.customMetadata?.contentSha256 !== row.asset_sha256) return null;
+    const bytes = await object.arrayBuffer();
+    if (bytes.byteLength !== row.asset_byte_size || hex(await crypto.subtle.digest("SHA-256",bytes)) !== row.asset_sha256) return null;
+    return bytes;
   }
   private async candidates(scope: Scope): Promise<Candidate[]> {
     const result = await this.db.prepare(SQL).bind(scope.visitId,scope.centerId).all<Candidate>();

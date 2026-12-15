@@ -24,9 +24,11 @@ export type GiftOfferStamp = Readonly<{ itemId: ItemId; revision: number; slot: 
 /** Trusted internal proof. Candidate set is the exact ordered database top 3;
  * rendered is its ordered subset after verified R2 metadata/content checks. */
 export type VerifiedGiftOffers = Readonly<{ candidates: readonly GiftOfferStamp[]; rendered: readonly GiftOfferStamp[] }>;
-type Scope = Readonly<{ visitId: VisitId; centerId: CenterId; selfId: SelfId; visitVersion: number; policyRef: string }>;
+export type GiftScope = Readonly<{ visitId: VisitId; centerId: CenterId; selfId: SelfId; visitVersion: number; policyRef: string }>;
+type Scope = GiftScope;
+export type GiftAction = { action: "SELECT"; itemId: ItemId } | { action: "SKIP"; itemId?: never };
 type AdmitInput = Scope & { context: RequestContext; actorId: ActorId; staffId: StaffId; idempotencyKey: string; offers: VerifiedGiftOffers }
- & ({ action: "SELECT"; itemId: ItemId } | { action: "SKIP"; itemId?: never });
+ & GiftAction;
 type Job = {
  visit_id: VisitId; center_id: CenterId; self_id: SelfId; actor_user_id: ActorId; staff_member_id: StaffId;
  visit_version: number; policy_ref: string; command_key_hash: string; request_fingerprint: string;
@@ -63,6 +65,12 @@ function encode(offers:VerifiedGiftOffers) {
  if(JSON.stringify(all.filter(x=>keys.has(JSON.stringify(x))))!==rendered)bad("Rendered Gift offers must be an ordered candidate subset");
  return {candidates,rendered,subset};
 }
+export async function giftOfferToken(s:GiftScope,proof:VerifiedGiftOffers):Promise<string> {
+ validScope(s); const offer=encode(proof);
+ const bytes=new TextEncoder().encode(JSON.stringify({centerId:s.centerId,visitId:s.visitId,selfId:s.selfId,visitVersion:s.visitVersion,policyRef:s.policyRef,candidates:offer.candidates,rendered:offer.rendered}));
+ const digest=await crypto.subtle.digest("SHA-256",bytes);
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+}
 function receipt(j:Job):GiftJobReceipt{return {visitId:j.visit_id,state:j.state,itemId:j.item_id,failureCode:j.failure_code};}
 function isConflict(e:unknown){return /PINORIA_GIFT_|PINORIA_SELF_|UNIQUE constraint|NOT NULL constraint|FOREIGN KEY constraint|CHECK constraint|integer overflow/i.test(String(e));}
 
@@ -73,8 +81,52 @@ export class StudentHouseGiftStore {
   const proof=await this.db.prepare("SELECT 1 ok FROM pinoria_student_house_gift_subjects s JOIN pinoria_student_house_gift_authority a ON a.center_id=s.center_id WHERE s.visit_id=? AND s.center_id=? AND s.self_id=? AND s.visit_version=? AND a.actor_user_id=? AND a.staff_member_id=? AND (SELECT count(*) FROM pinoria_student_house_gift_subjects x WHERE x.visit_id=s.visit_id)=1").bind(s.visitId,s.centerId,s.selfId,s.visitVersion,actorId,staffId).first();
   if(!proof)denied();
  }
+ /** Resolve from the actual open Visit, never a Self ID supplied by a client. */
+ async stationScope(input:Omit<GiftScope,"selfId">,actorId:ActorId,staffId:StaffId):Promise<GiftScope>{
+  if(!isCanonicalId(input.visitId)||!isCanonicalId(input.centerId)||!isCanonicalId(actorId)||!isCanonicalId(staffId))bad("Invalid Gift identity");
+  const row=await this.db.prepare("SELECT self_id,visit_version FROM pinoria_student_house_gift_subjects WHERE visit_id=? AND center_id=? AND (SELECT count(*) FROM pinoria_student_house_gift_subjects x WHERE x.visit_id=?)=1").bind(input.visitId,input.centerId,input.visitId).first<{self_id:SelfId;visit_version:number}>();
+  if(!row)denied(); const scope={...input,selfId:row.self_id}; validScope(scope);
+  if(row.visit_version!==input.visitVersion)conflict("Gift Visit changed");
+  await this.authorized(scope,actorId,staffId); return scope;
+ }
+ async stationStatus(scope:GiftScope,actorId:ActorId,staffId:StaffId):Promise<GiftJobReceipt|null>{
+  await this.authorized(scope,actorId,staffId); const j=await this.job(scope.visitId);
+  if(!j)return null; if(j.center_id!==scope.centerId||j.self_id!==scope.selfId||j.visit_version!==scope.visitVersion||j.policy_ref!==scope.policyRef)conflict("Gift Visit binding changed");
+  return receipt(j);
+ }
+ /** An exact retry remains replayable after the awarded Item leaves discovery.
+  * Stored proof is used ONLY for an already accepted command, never new admission. */
+ async stationReplay(input:Omit<AdmitInput,"offers"|"action"|"itemId"> & GiftAction & {offerToken:string}):Promise<GiftJobReceipt|null>{
+  local(input.context); await this.authorized(input,input.actorId,input.staffId);
+  const j=await this.job(input.visitId); if(!j)return null;
+  if(j.actor_user_id!==input.actorId||j.staff_member_id!==input.staffId||j.center_id!==input.centerId||j.self_id!==input.selfId||j.visit_version!==input.visitVersion||j.policy_ref!==input.policyRef)conflict("Visit Gift already resolved or accepted");
+  const offers:VerifiedGiftOffers={candidates:JSON.parse(j.candidate_manifest) as GiftOfferStamp[],rendered:JSON.parse(j.offer_manifest) as GiftOfferStamp[]};
+  if(await giftOfferToken(input,offers)!==input.offerToken)conflict("Gift offer token changed");
+  return this.accept({...input,offers});
+ }
+ /** Internal pending scan only. No client-provided actor, Visit, or retry cursor. */
+ async pending(limit:number){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>8)bad("Gift worker batch must be 1-8");
+  const rows=await this.db.prepare("SELECT * FROM pinoria_student_house_gift_jobs WHERE state=\x27PENDING\x27 ORDER BY accepted_at,visit_id LIMIT ?").bind(limit).all<Job>();
+  return rows.results;
+ }
+ async checkPending(visitId:VisitId):Promise<"READY"|Failure|"TERMINAL">{
+  const j=await this.job(visitId); if(!j||j.state!=="PENDING")return "TERMINAL";
+  const v=await this.db.prepare("SELECT checked_out_at,center_id,version FROM student_visits WHERE id=?").bind(visitId).first<{checked_out_at:string|null;center_id:CenterId;version:number}>();
+  if(!v||v.checked_out_at!==null)return "CLOSED";
+  if(v.center_id!==j.center_id||v.version!==j.visit_version)return "STALE";
+  const subject=await this.db.prepare("SELECT self_id FROM pinoria_student_house_gift_subjects WHERE visit_id=? AND center_id=? AND (SELECT count(*) FROM pinoria_student_house_gift_subjects WHERE visit_id=?)=1").bind(visitId,j.center_id,visitId).first<{self_id:SelfId}>();
+  if(subject?.self_id!==j.self_id)return "STALE";
+  const authority=await this.db.prepare("SELECT 1 ok FROM pinoria_student_house_gift_authority WHERE actor_user_id=? AND staff_member_id=? AND center_id=?").bind(j.actor_user_id,j.staff_member_id,j.center_id).first();
+  if(!authority)return "AUTHORITY_LOST";
+  const activeSet=await this.db.prepare("SELECT 1 FROM pinoria_self_active_sets WHERE self_id=? AND set_item_id IS NOT NULL").bind(j.self_id).first();
+  if(activeSet)return "NOT_READY";
+  const current=await new PinoriaSelfLoadoutService(this.db,this.clock).read(j.self_id,j.center_id);
+  if(!current.ready)return "NOT_READY";
+  return "READY";
+ }
  /** Internal only; caller has separately checked actual AccessService and TV policy. */
- async accept(input:AdmitInput):Promise<GiftJobReceipt>{
+ async accept(input:AdmitInput,policyGuard?:D1PreparedStatement):Promise<GiftJobReceipt>{
   const {context,actorId,staffId}=input;local(context);validScope(input);
   if(!isCanonicalId(actorId)||!isCanonicalId(staffId)||context.actor?.actorType!=="user"||context.actor.actorId!==actorId||context.actor.support)denied();
   if(typeof input.idempotencyKey!=="string"||input.idempotencyKey.length<8||input.idempotencyKey.length>160||input.idempotencyKey.trim()!==input.idempotencyKey)bad("Invalid Gift idempotency key");
@@ -93,13 +145,13 @@ export class StudentHouseGiftStore {
   const audit=createAuditEvent(context,input.action==="SELECT"?"PINORIA_STUDENT_HOUSE_GIFT_ACCEPTED":"PINORIA_STUDENT_HOUSE_GIFT_SKIPPED","student_visit",input.visitId,{centerId:input.centerId,selfId:input.selfId,itemId:item?.itemId??null,requestFingerprint:ev.requestFingerprint},{type:"user",id:actorId},at);
   const insert=this.db.prepare("INSERT INTO pinoria_student_house_gift_jobs(visit_id,center_id,self_id,actor_user_id,staff_member_id,visit_version,policy_ref,command_key_hash,request_fingerprint,grant_key_hash,wearing_key_hash,candidate_manifest,offer_manifest,action,item_id,item_revision,state,request_id,accepted_at,settled_at,admission_audit_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
    .bind(input.visitId,input.centerId,input.selfId,actorId,staffId,input.visitVersion,input.policyRef,ev.idempotencyKeyHash,ev.requestFingerprint,grant.idempotencyKeyHash,wearing.idempotencyKeyHash,offers.candidates,offers.rendered,input.action,item?.itemId??null,item?.revision??null,state,context.requestId,at,state==="SKIPPED"?at:null,audit.id);
-  try{await this.db.batch([new AuditRepository(this.db).prepareAppend(audit),insert]);}
+  try{await this.db.batch([...(policyGuard?[policyGuard]:[]),new AuditRepository(this.db).prepareAppend(audit),insert]);}
   catch(e){if(!isConflict(e))throw e;await this.authorized(input,actorId,staffId);const replay=await this.job(input.visitId);if(replay)return match(replay);return conflict("Gift admission changed; refresh offers");}
   const saved=await this.job(input.visitId);if(!saved)throw new Error("Gift acceptance receipt absent");return match(saved);
  }
  /** Trusted worker only: fresh policy and server-side media proof required.
   * All canonical effects are one D1 batch; a pending or failed job never equips. */
- async settle(context:RequestContext,visitId:VisitId,proof:VerifiedGiftOffers):Promise<GiftJobReceipt>{
+ async settle(context:RequestContext,visitId:VisitId,proof:VerifiedGiftOffers,policyGuard?:D1PreparedStatement):Promise<GiftJobReceipt>{
   local(context);if(!isCanonicalId(visitId))bad("Invalid Visit");
   const j=await this.job(visitId);if(!j)conflict("Gift job absent");
   if(j.state!=="PENDING")return receipt(j);
@@ -133,7 +185,7 @@ export class StudentHouseGiftStore {
   const audit=createAuditEvent(auditContext,"PINORIA_SELF_ITEM_GRANT","pinoria_self",j.self_id,{visitId,centerId:j.center_id,itemId:row.id,revision,provenance:"SYSTEM"},{type:"user",id:j.actor_user_id},at);
   const loadout=prepareSelfLoadoutWrite(this.db,{context:auditContext,actorId:j.actor_user_id,centerId:j.center_id,selfId:j.self_id,expectedVersion:current.version,itemIdsBySlot,reason,evidence:{idempotencyKeyHash:j.wearing_key_hash,requestFingerprint:j.request_fingerprint}},current,next);
   const finalize=this.db.prepare("UPDATE pinoria_student_house_gift_jobs SET state='COMMITTED',settled_at=?,settlement_audit_id=?,expected_self_version=?,expected_loadout_version=? WHERE visit_id=? AND state='PENDING'").bind(at,audit.id,self.version,current.version,visitId);
-  try{await this.db.batch([guard,grantReceipt,cas,owner,event,new AuditRepository(this.db).prepareAppend(audit),...loadout,finalize]);}
+  try{await this.db.batch([...(policyGuard?[policyGuard]:[]),guard,grantReceipt,cas,owner,event,new AuditRepository(this.db).prepareAppend(audit),...loadout,finalize]);}
   catch(e){if(!isConflict(e))throw e;const replay=await this.job(visitId);if(replay?.state==="COMMITTED")return receipt(replay);conflict("Gift settlement changed; no partial effects");}
   const saved=await this.job(visitId);if(saved?.state!=="COMMITTED")throw new Error("Gift settlement receipt absent");return receipt(saved);
  }
