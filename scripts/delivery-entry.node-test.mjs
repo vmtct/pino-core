@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -60,4 +62,40 @@ test("fails closed with successor guidance for a retired feature", () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /RETIRED/);
   assert.match(result.stderr, /PLT-DELIVERY/);
+});
+
+test("reads delivery checkpoint from the target worktree while keeping canonical drift policy", () => {
+  const parent = mkdtempSync(join(tmpdir(), "pino-delivery-entry-checkpoint-"));
+  const target = join(parent, "target");
+  execFileSync("git", ["worktree", "add", "--detach", target, "HEAD"], { cwd: root, stdio: "ignore" });
+  try {
+    const checkpointPath = join(target, "docs/features/delivery/learning-syllabus-catalog.json");
+    const canonicalCheckpointPath = join(root, "docs/features/delivery/learning-syllabus-catalog.json");
+    const canonicalCheckpointRaw = readFileSync(canonicalCheckpointPath, "utf8");
+    const checkpoint = JSON.parse(readFileSync(checkpointPath, "utf8"));
+    const canonicalEpochs = JSON.parse(readFileSync(join(root, ".pino/contract-epochs.json"), "utf8"));
+    const currentEpochs = Object.fromEntries(canonicalEpochs.contracts.map((contract) => [contract.id, contract.epoch]));
+    for (const key of Object.keys(checkpoint.contractEpochs ?? {})) {
+      if (Number.isInteger(currentEpochs[key])) checkpoint.contractEpochs[key] = currentEpochs[key];
+    }
+    for (const evidence of checkpoint.evidence ?? []) {
+      if (!evidence.sourceSha) continue;
+      evidence.historicalSourceSha = evidence.sourceSha;
+      delete evidence.sourceSha;
+    }
+    writeFileSync(checkpointPath, `${JSON.stringify(checkpoint, null, 2)}\n`);
+
+    const targetEpochPath = join(target, ".pino/contract-epochs.json");
+    const targetEpochs = JSON.parse(readFileSync(targetEpochPath, "utf8"));
+    targetEpochs.contracts.find((contract) => contract.id === "feature-governance").epoch = 999;
+    writeFileSync(targetEpochPath, `${JSON.stringify(targetEpochs, null, 2)}\n`);
+
+    const report = run("--feature", "PLT-SYLLABUS", "--worktree", target);
+    assert.deepEqual(report.checkpoint.epochDrift, []);
+    assert.deepEqual(report.checkpoint.staleEvidence, []);
+    assert.equal(readFileSync(canonicalCheckpointPath, "utf8"), canonicalCheckpointRaw);
+  } finally {
+    execFileSync("git", ["worktree", "remove", "--force", target], { cwd: root, stdio: "ignore" });
+    rmSync(parent, { recursive: true, force: true });
+  }
 });

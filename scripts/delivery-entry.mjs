@@ -16,7 +16,7 @@ const args = parseArgs(process.argv.slice(2));
 const worktree = resolve(args.worktree ?? coreRoot);
 const registry = JSON.parse(readFileSync(join(coreRoot, "docs/features/feature-registry.json"), "utf8"));
 const retiredRegistry = JSON.parse(readFileSync(join(coreRoot, "docs/features/retired-feature-registry.json"), "utf8"));
-const deliveryDir = join(coreRoot, "docs/features/delivery");
+const deliveryDir = join(worktree, "docs/features/delivery");
 const driftProtocol = loadDriftProtocol(coreRoot);
 const features = registry.features ?? [];
 const byId = new Map(features.map((feature) => [feature.featureId, feature]));
