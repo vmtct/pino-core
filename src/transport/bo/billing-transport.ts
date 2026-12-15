@@ -1,3 +1,4 @@
+import {readSubscriptionUnitWriteMode} from "../../modules/membership/application/subscription-unit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
@@ -64,7 +65,9 @@ export async function dispatchBillingTransport(
     // PAP-1350: independent Sale does NOT require RunningClass/Enrollment.
     await access.authorize(principal,"billing.manage",{centerId,pathId:pathProgramId});
     const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
-    return created(await service.createSale(context,{
+    const mode=await readSubscriptionUnitWriteMode(env.DB,context.environment);
+    const createSale=mode==="RETIRED"?service.createContractualSale.bind(service):service.createSale.bind(service);
+    return created(await createSale(context,{
       ...replay,
       payerParentUserId:id<"parent_user">(requiredString(body.payerParentUserId)),
       studentProfileId:id<"student_profile">(requiredString(body.studentProfileId)),

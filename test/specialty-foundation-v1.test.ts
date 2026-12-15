@@ -262,6 +262,40 @@ describe("Specialty Foundation V1 commercial, claims and rewards",()=>{
     expect(replay.id).toBe(standaloneClaim.id);
   });
 
+  it("PAP-2794 fences only unit-dependent legacy V1 transactions and retains independent claims and rights",async()=>{
+    const upgradeOffer=await foundation.createOffer(context(),{specialtyModuleId:moduleId,offerCode:"pap2794-upgrade",offerMode:"UPGRADE",listPriceMinor:690000,currency:"VND",nominalUnits:8,createdByUserId:actor});
+    const standaloneOffer=await foundation.createOffer(context(),{specialtyModuleId:moduleId,offerCode:"pap2794-standalone",offerMode:"STANDALONE",listPriceMinor:2290000,currency:"VND",nominalUnits:8,createdByUserId:actor});
+    const source=await subscriptions.createAndActivate(context(),subscriptionInput("pap2794-source",10));
+    const purchaseKey=purchaseInput("pap2794-original-upgrade",upgradeOffer.id,source.id);
+    const old=await foundation.purchase(context(),purchaseKey);
+    const independent=await foundation.purchase(context(),purchaseInput("pap2794-original-standalone",standaloneOffer.id,null));
+    const first=await session("2026-12-01"),used=await session("2026-12-02"),missing=await session("2026-12-03"),free=await session("2026-12-04");
+    const oldClaimKey=claimInput("pap2794-original-claim",first),oldClaim=await foundation.claim(context(),old.allocation.id,oldClaimKey);
+    const existingMovement=await subscriptions.consumeForSession(context(),source.id,used,actor);
+    const tables=["subscriptions","service_unit_movements","bills","specialty_bill_items","specialty_purchases","specialty_allocations","specialty_unit_claims","specialty_entitlements","audit_events","command_receipts"];
+    const snapshot=()=>Promise.all(tables.map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
+    const before=await snapshot(),beforeSubscription=await subscriptions.get(source.id);
+    const guarded={prepare:(sql:string)=>{if(/sum\s*\(\s*quantity_delta\s*\)|INSERT\s+INTO\s+service_unit_movements/i.test(sql))throw new Error("Retired mode must not consult or produce regular units");return db.prepare(sql);},batch:db.batch.bind(db)} as unknown as D1Database;
+    const retired=new SpecialtyFoundationService(guarded,clock,"RETIRED");
+    const evaluation=await retired.evaluatePurchase(purchaseInput("pap2794-new-upgrade",upgradeOffer.id,source.id));
+    expect(evaluation).toMatchObject({allowed:false,sourceAvailableUnits:null,reasons:["SOURCE_SUBSCRIPTION_UNITS_RETIRED"]});
+    expect(await retired.purchase(context(),purchaseKey)).toEqual(old);
+    expect(await retired.claim(context(),old.allocation.id,oldClaimKey)).toEqual(oldClaim);
+    await expect(retired.purchase(context(),purchaseInput("pap2794-new-upgrade",upgradeOffer.id,source.id))).rejects.toThrow("SOURCE_SUBSCRIPTION_UNITS_RETIRED");
+    await expect(retired.claim(context(),old.allocation.id,claimInput("pap2794-needs-new-movement",missing))).rejects.toThrow("retired source Subscription unit movement");
+    expect(await snapshot()).toEqual(before);
+    const linked=await retired.claim(context(),old.allocation.id,claimInput("pap2794-historical-link",used));
+    expect(linked.sourceServiceUnitMovementId).toBe(existingMovement.id);
+    const independentClaim=await retired.claim(context(),independent.allocation.id,claimInput("pap2794-independent",free));
+    expect(independentClaim.sourceServiceUnitMovementId).toBeNull();
+    const after=await snapshot();
+    for(const idx of [0,1,2,3,4,5,7])expect(after[idx]).toEqual(before[idx]);
+    expect(await subscriptions.get(source.id)).toEqual(beforeSubscription);
+    expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
+    expect(await retired.claim(context(),old.allocation.id,claimInput("pap2794-historical-link",used))).toEqual(linked);
+    expect(await snapshot()).toEqual(after);
+  });
+
   it("SPF-007/008 manual completion grants physical and Pinoria rewards exactly once",async()=>{
     const offer=await foundation.createOffer(context(),{
       specialtyModuleId:moduleId,offerCode:"reward-standalone",offerMode:"STANDALONE",

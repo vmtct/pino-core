@@ -1,3 +1,4 @@
+import {readSubscriptionUnitWriteMode} from "../../modules/membership/application/subscription-unit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import {getPermissionDefinition,isPermissionApplicableToSurface} from "../../modules/access-control/domain/permission-registry";
@@ -22,7 +23,9 @@ import {EnrollmentService} from "../../modules/membership/application/enrollment
 import {HouseMembershipService} from "../../modules/membership/application/house-membership-service";
 import {LearnerLifecycleReadService} from "../../modules/membership/application/learner-lifecycle-read-service";
 import {OpenStudioEligibilityMembershipReader,OpenStudioMembershipReader} from "../../modules/membership/application/open-studio-membership-reader";
-import {SubscriptionProjectedCompletionService} from "../../modules/membership/application/subscription-projected-completion-service";
+import {resolveContractualCompletion} from "../../modules/membership/application/subscription-contractual-completion";
+import {readDiaryConsumption} from "../../modules/membership/application/subscription-diary-consumption";
+import {SubscriptionContractEndService} from "../../modules/membership/application/subscription-contract-end-service";
 import {SubscriptionNeutralizationService} from "../../modules/membership/application/subscription-neutralization-service";
 import {SubscriptionService} from "../../modules/membership/application/subscription-service";
 import type {ServiceGrantReason,SpecialtyEntitlementSource} from "../../modules/membership/domain/commercial";
@@ -40,7 +43,7 @@ import type {BookingBasis,RegistrationSource} from "../../modules/participation/
 import {PolicyResolver} from "../../modules/policy-center/application/policy-resolver";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
-import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
+import {isCanonicalId,parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
 import type {BoAccessRequest} from "./bo-transport";
 import type {BoDispatchResult} from "./learner-delivery-control-plane";
 import {authorizeRunningClassEnrollmentRead,runningClassEnrollmentReadScope} from "./running-class-enrollment-auth";
@@ -50,9 +53,11 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const customValue=await dispatchCustomAttributeValueTransport(env,principal,request);
   if(customValue)return customValue;
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
-  const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
+  const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),neutralizations=new SubscriptionNeutralizationService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  // Read the same durable schema marker only after the route-specific authorization.
+  const contractualLifecycleReads=async()=>new LearnerLifecycleReadService(db,await readSubscriptionUnitWriteMode(db,context.environment));
   // PAP-1768: distinct Center-only authenticated mutation; no name-only edit reuse.
   const parentCenterMembership=await dispatchParentCenterMembershipTransport(env,context,access,principal,request);
   if(parentCenterMembership)return parentCenterMembership;
@@ -201,7 +206,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const explicitCenterId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
     const centerIds=await learnerReadCenterIds(access,principal,explicitCenterId);
     if(lifecycleMatch[1]){if(explicitCenterId)await authorize(access,principal,"open_studio.manage",{centerId:explicitCenterId});else await requireScopedFeatureCenters(access,principal,"open_studio.manage",centerIds);}
-    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerIds));
+    return ok(await (await contractualLifecycleReads()).lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerIds));
   }
   // PAP-1039: a paginated class-scoped learner read; never enumerate all students.
   const classEnrollmentMatch=/^delivery\/running-classes\/([0-9a-f-]{36})\/enrollments$/.exec(path);
@@ -292,7 +297,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
     if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))
       invalid("Subscription lifecycle filter is invalid");
-    const page=await lifecycleReads.subscriptionsDirectory({
+    const page=await (await contractualLifecycleReads()).subscriptionsDirectory({
       owningCenterId:selectedCenterId,
       ...(typeof body.query==="string"?{query:body.query}:{}),
       ...(lifecycle?{lifecycle}:{}),
@@ -313,7 +318,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const lifecycle=body.lifecycle===undefined?"":string(body.lifecycle);
     if(lifecycle!==""&&!["DRAFT","ACTIVE","COMPLETED","SUPERSEDED","CANCELLED"].includes(lifecycle))invalid("Subscription lifecycle filter is invalid");
     const pathProgramId=body.pathProgramId===undefined?undefined:id<"path_program">(body.pathProgramId);
-    return ok(await lifecycleReads.subscriptionsDirectory({
+    return ok(await (await contractualLifecycleReads()).subscriptionsDirectory({
       ...(typeof body.query==="string"?{query:body.query}:{}),
       ...(lifecycle?{lifecycle}:{}),...(pathProgramId?{pathProgramId}:{}),
       ...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),
@@ -322,7 +327,34 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
       centerIds
     }));
   }
-  if(method==="POST"&&path==="subscriptions"){const studentProfileId=id<"student_profile">(body.studentProfileId),pathProgramId=id<"path_program">(body.pathProgramId);await required(await students.get(studentProfileId),"Student Profile");await authorize(access,principal,"membership.subscription.manage",{pathId:pathProgramId});const replay=await replayEvidence(request,body);return created(await subscriptions.createAndActivate(context,{...replay,studentProfileId,pathProgramId,serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
+  if(method==="POST"&&path==="subscriptions"){const studentProfileId=id<"student_profile">(body.studentProfileId),pathProgramId=id<"path_program">(body.pathProgramId);await required(await students.get(studentProfileId),"Student Profile");await authorize(access,principal,"membership.subscription.manage",{pathId:pathProgramId});const replay=await replayEvidence(request,body);return created(await new SubscriptionService(db,undefined,await readSubscriptionUnitWriteMode(db,context.environment)).createAndActivate(context,{...replay,studentProfileId,pathProgramId,serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
+  // PAP-1351 / PAP-1352: explicit Center-owned Diary attribution and same-record
+  // contract-end edit. Authorize the existing feature before readback/replay.
+  // No legacy unscoped fallback, new permission, or unit-ledger dependency.
+  const contractualRoute=/^subscriptions\/([^/]+)\/(diary-consumption|contractual-end)$/.exec(path);
+  if(contractualRoute&&(method==="GET"||(method==="PATCH"&&contractualRoute[2]==="contractual-end"))){
+    if(!request.resource?.centerId||!isCanonicalId(request.resource.centerId)||!contractualRoute[1]||!isCanonicalId(contractualRoute[1]))invalid("Canonical Subscription and selected Center are required");
+    const subscriptionId=id<"subscription">(contractualRoute[1]),centerId=id<"center">(request.resource.centerId);
+    const subscription=await subscriptions.get(subscriptionId);
+    if(!subscription||subscription.centerId!==centerId||(request.resource.pathId!==undefined&&request.resource.pathId!==subscription.pathProgramId))
+      throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
+    const scope={centerId,pathId:subscription.pathProgramId};
+    await authorize(access,principal,"membership.subscription.view",scope);
+    if(method==="GET"){
+      if(Object.keys(body).length!==0)invalid("Contractual read does not accept a body");
+      if(contractualRoute[2]==="diary-consumption")return ok(await readDiaryConsumption(db,subscriptionId,centerId));
+      const canManage=await canAuthorize(access,principal,"membership.subscription.manage",scope);
+      const state=await new SubscriptionContractEndService(db).read(context,{subscriptionId,centerId},canManage);
+      await authorize(access,principal,"membership.subscription.view",scope);
+      if(canManage)await authorize(access,principal,"membership.subscription.manage",scope);
+      return ok(state);
+    }
+    await authorize(access,principal,"membership.subscription.manage",scope);
+    if(Object.keys(body).length!==3||!Object.hasOwn(body,"contractualEndsOn")||!Object.hasOwn(body,"expectedVersion")||!Object.hasOwn(body,"reason"))invalid("Contractual end edit fields are invalid");
+    const replay=await replayEvidence(request,body);
+    return ok(await new SubscriptionContractEndService(db).edit(context,{...replay,subscriptionId,centerId,contractualEndsOn:string(body.contractualEndsOn),expectedVersion:integer(body.expectedVersion,1),reason:string(body.reason)}));
+  }
+
   // PAP-1334 / PAP-1491 SPEC-UNLOCK: the explicit selected-Center BO
   // Subscription detail transport is separate from legacy by-ID semantics.
   // Core derives owning Center from the immutable Subscription, then applies
@@ -337,7 +369,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
       throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
     if(!(await access.hasFounderCenterAuthority(principal,selectedCenterId)))
       await authorize(access,principal,"membership.subscription.view",{centerId:selectedCenterId,pathId:subscription.pathProgramId});
-    const projection=await lifecycleReads.centerSubscriptionDetailProjection(subscriptionId,selectedCenterId);
+    const projection=await (await contractualLifecycleReads()).centerSubscriptionDetailProjection(subscriptionId,selectedCenterId);
     if(projection.pathProgramId!==subscription.pathProgramId)
       throw new DomainError({code:ErrorCode.Conflict,message:"Subscription changed while reading detail",
         category:"conflict",httpStatus:409});
@@ -357,17 +389,22 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
         await enrollments.resolveOwnedPlacementState(subscriptionId,string(body.targetLocalDate),owner));
     }
     await authorize(access,principal,method==="GET"?"membership.subscription.view":"membership.subscription.manage",{pathId:subscription.pathProgramId});
-    if(method==="GET"&&(action===""||action==="summary"))return ok(action==="summary"?await subscriptions.summary(subscriptionId,string(body.localDate)):subscription);
-    if(method==="GET"&&action==="projected-completion")return ok(await completion.resolveProjectedCompletion(subscriptionId,string(body.effectiveAt)));
+    if(method==="GET"&&action==="")return ok(subscription);
+    if(method==="GET"&&action==="summary"){
+      const mode=await readSubscriptionUnitWriteMode(db,context.environment);
+      const summary=await subscriptions.summary(subscriptionId,string(body.localDate));
+      return ok(mode==="RETIRED"?{...summary,effectiveAvailableUnits:null}:summary);
+    }
+    if(method==="GET"&&action==="projected-completion")return ok(resolveContractualCompletion(subscription,string(body.effectiveAt)));
     if(method==="GET"&&action==="renewal-grace")return ok(await overlays.resolveRenewalGrace(subscription.studentProfileId,subscription.pathProgramId,string(body.localDate)));
     if(method==="POST"&&action==="activate")return ok(await subscriptions.activateDraft(context,subscriptionId,{serviceStartsOn:string(body.serviceStartsOn),expectedVersion:integer(body.expectedVersion,1),activatedByUserId:principal.userId}));
-    if(method==="POST"&&action==="renew"){const replay=await replayEvidence(request,body);return created(await subscriptions.createRenewal(context,{...replay,predecessorSubscriptionId:subscriptionId,...(body.serviceStartsOn===undefined?{}:{serviceStartsOn:nullableString(body.serviceStartsOn)}),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
-    if(method==="POST"&&action==="supersede"){const replay=await replayEvidence(request,body);return created(await subscriptions.supersede(context,{...replay,predecessorSubscriptionId:subscriptionId,transitionType:supersession(body.transitionType),serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
+    if(method==="POST"&&action==="renew"){const replay=await replayEvidence(request,body);return created(await new SubscriptionService(db,undefined,await readSubscriptionUnitWriteMode(db,context.environment)).createRenewal(context,{...replay,predecessorSubscriptionId:subscriptionId,...(body.serviceStartsOn===undefined?{}:{serviceStartsOn:nullableString(body.serviceStartsOn)}),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
+    if(method==="POST"&&action==="supersede"){const replay=await replayEvidence(request,body);return created(await new SubscriptionService(db,undefined,await readSubscriptionUnitWriteMode(db,context.environment)).supersede(context,{...replay,predecessorSubscriptionId:subscriptionId,transitionType:supersession(body.transitionType),serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
     if(method==="POST"&&action==="cancel")return ok(await subscriptions.cancel(context,subscriptionId,{expectedVersion:integer(body.expectedVersion,1),reason:string(body.reason),cancelledByUserId:principal.userId}));
     if(method==="POST"&&action==="neutralize"){const replay=await replayEvidence(request,body);return ok(await neutralizations.neutralize(context,subscriptionId,{...replay,expectedVersion:integer(body.expectedVersion,1),releaseLocalDate:string(body.releaseLocalDate),reason:string(body.reason),cancelledByUserId:principal.userId}));}
-    if(method==="POST"&&action==="service-grants")return created(await subscriptions.grantServiceUnits(context,subscriptionId,{quantity:integer(body.quantity,1),reasonCode:serviceGrantReason(body.reasonCode),...(body.reasonDetail===undefined?{}:{reasonDetail:nullableString(body.reasonDetail)}),grantedByUserId:principal.userId}));
+    if(method==="POST"&&action==="service-grants")return created(await new SubscriptionService(db,undefined,await readSubscriptionUnitWriteMode(db,context.environment)).grantServiceUnits(context,subscriptionId,{quantity:integer(body.quantity,1),reasonCode:serviceGrantReason(body.reasonCode),...(body.reasonDetail===undefined?{}:{reasonDetail:nullableString(body.reasonDetail)}),grantedByUserId:principal.userId}));
     if(method==="POST"&&action==="pauses")return created(await overlays.createPause(context,{subscriptionId,startsOnLocalDate:string(body.startsOnLocalDate),endsBeforeLocalDate:string(body.endsBeforeLocalDate),reasonCode:string(body.reasonCode),...(body.reasonDetail===undefined?{}:{reasonDetail:nullableString(body.reasonDetail)}),createdByUserId:principal.userId}));
-    if(method==="POST"&&action==="renewal-grace")return created(await overlays.authorizeRenewalGrace(context,{studentProfileId:subscription.studentProfileId,pathProgramId:subscription.pathProgramId,predecessorSubscriptionId:subscriptionId,validFromLocalDate:string(body.validFromLocalDate),validUntilExclusiveLocalDate:string(body.validUntilExclusiveLocalDate),policyEffectiveAt:string(body.policyEffectiveAt),authorizedByUserId:principal.userId,reason:string(body.reason)}));
+    if(method==="POST"&&action==="renewal-grace")return created(await new CommercialOverlayService(db,undefined,undefined,await readSubscriptionUnitWriteMode(db,context.environment)).authorizeRenewalGrace(context,{studentProfileId:subscription.studentProfileId,pathProgramId:subscription.pathProgramId,predecessorSubscriptionId:subscriptionId,validFromLocalDate:string(body.validFromLocalDate),validUntilExclusiveLocalDate:string(body.validUntilExclusiveLocalDate),policyEffectiveAt:string(body.policyEffectiveAt),authorizedByUserId:principal.userId,reason:string(body.reason)}));
   }
 
   const pauseMatch=/^subscription-pauses\/([0-9a-f-]{36})\/cancel$/.exec(path);
@@ -393,9 +430,9 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const registrationMatch=/^registrations\/([0-9a-f-]{36})(?:\/(confirm|reject|cancel))?$/.exec(path);
   if(registrationMatch){const registrationId=id<"registration">(registrationMatch[1]!),registration=await required(await registrations.get(registrationId),"Registration"),session=await required(await sessions.get(registration.sessionId),"Session"),action=registrationMatch[2]??"";await authorize(access,principal,"session.participation.manage",sessionResource(session));if(method==="GET"&&!action)return ok(registration);if(method==="POST"&&action){const replay=await replayEvidence(request,body),input={...replay,expectedVersion:integer(body.expectedVersion,1),actorUserId:principal.userId,...(body.reason===undefined?{}:{reason:string(body.reason)}),...(body.admissionPolicyVersionId===undefined?{}:{admissionPolicyVersionId:nullableId<"policy_version">(body.admissionPolicyVersionId)})};if(action==="confirm")return ok(await registrations.confirm(context,registrationId,input));if(action==="reject")return ok(await registrations.reject(context,registrationId,input));return ok(await registrations.cancel(context,registrationId,input));}}
 
-  if(method==="POST"&&path==="bookings"){const sessionId=id<"session">(body.sessionId),session=await required(await sessions.get(sessionId),"Session");await authorize(access,principal,"session.participation.manage",sessionResource(session));const basis=bookingBasis(body.bookingBasis),replay=await replayEvidence(request,body);return created(await bookings.create(context,{...replay,studentProfileId:id<"student_profile">(body.studentProfileId),sessionId,bookingBasis:basis,...(body.participationStartsAt===undefined?{}:{participationStartsAt:string(body.participationStartsAt)}),...(body.participationEndsAt===undefined?{}:{participationEndsAt:string(body.participationEndsAt)}),...(body.expiresAt===undefined?{}:{expiresAt:nullableString(body.expiresAt)}),...(body.sourceReference===undefined?{}:{sourceReference:nullableString(body.sourceReference)}),...(body.sourceSessionId===undefined?{}:{sourceSessionId:nullableId<"session">(body.sourceSessionId)}),...(basis==="AUTHORIZED_EXCEPTION"?{authorizedByUserId:principal.userId,authorizationReason:string(body.authorizationReason)}:{})}));}
+  if(method==="POST"&&path==="bookings"){const sessionId=id<"session">(body.sessionId),session=await required(await sessions.get(sessionId),"Session");await authorize(access,principal,"session.participation.manage",sessionResource(session));const basis=bookingBasis(body.bookingBasis),replay=await replayEvidence(request,body);return created(await new BookingService(db,undefined,await readSubscriptionUnitWriteMode(db,context.environment)).create(context,{...replay,studentProfileId:id<"student_profile">(body.studentProfileId),sessionId,bookingBasis:basis,...(body.participationStartsAt===undefined?{}:{participationStartsAt:string(body.participationStartsAt)}),...(body.participationEndsAt===undefined?{}:{participationEndsAt:string(body.participationEndsAt)}),...(body.expiresAt===undefined?{}:{expiresAt:nullableString(body.expiresAt)}),...(body.sourceReference===undefined?{}:{sourceReference:nullableString(body.sourceReference)}),...(body.sourceSessionId===undefined?{}:{sourceSessionId:nullableId<"session">(body.sourceSessionId)}),...(basis==="AUTHORIZED_EXCEPTION"?{authorizedByUserId:principal.userId,authorizationReason:string(body.authorizationReason)}:{})}));}
   const bookingMatch=/^bookings\/([0-9a-f-]{36})(?:\/(confirm|reject|cancel))?$/.exec(path);
-  if(bookingMatch){const bookingId=id<"booking">(bookingMatch[1]!),booking=await required(await bookings.get(bookingId),"Booking"),session=await required(await sessions.get(booking.sessionId),"Session"),action=bookingMatch[2]??"";await authorize(access,principal,"session.participation.manage",sessionResource(session));if(method==="GET"&&!action)return ok(booking);if(method==="POST"&&action){const replay=await replayEvidence(request,body),input={...replay,expectedVersion:integer(body.expectedVersion,1),actorUserId:principal.userId,...(body.reason===undefined?{}:{reason:string(body.reason)}),...(body.admissionPolicyVersionId===undefined?{}:{admissionPolicyVersionId:nullableId<"policy_version">(body.admissionPolicyVersionId)})};if(action==="confirm")return ok(await bookings.confirm(context,bookingId,input));if(action==="reject")return ok(await bookings.reject(context,bookingId,input));return ok(await bookings.cancel(context,bookingId,input));}}
+  if(bookingMatch){const bookingId=id<"booking">(bookingMatch[1]!),booking=await required(await bookings.get(bookingId),"Booking"),session=await required(await sessions.get(booking.sessionId),"Session"),action=bookingMatch[2]??"";await authorize(access,principal,"session.participation.manage",sessionResource(session));if(method==="GET"&&!action)return ok(booking);if(method==="POST"&&action){const replay=await replayEvidence(request,body),input={...replay,expectedVersion:integer(body.expectedVersion,1),actorUserId:principal.userId,...(body.reason===undefined?{}:{reason:string(body.reason)}),...(body.admissionPolicyVersionId===undefined?{}:{admissionPolicyVersionId:nullableId<"policy_version">(body.admissionPolicyVersionId)})};if(action==="confirm")return ok(await new BookingService(db,undefined,await readSubscriptionUnitWriteMode(db,context.environment)).confirm(context,bookingId,input));if(action==="reject")return ok(await bookings.reject(context,bookingId,input));return ok(await bookings.cancel(context,bookingId,input));}}
   if(method==="GET"&&path==="reservations/capacity"){const sessionId=id<"session">(body.sessionId),session=await required(await sessions.get(sessionId),"Session");await authorize(access,principal,"session.participation.manage",sessionResource(session));return ok(await new DatedReservationCapacityService(db).evaluate(sessionId,{startsAt:body.participationStartsAt===undefined?session.scheduledStartsAt:string(body.participationStartsAt),endsAt:body.participationEndsAt===undefined?session.scheduledEndsAt:string(body.participationEndsAt)}));}
 
   const eligibilityMatch=/^open-studio\/passes\/([0-9a-f-]{36})\/claim-eligibility$/.exec(path);

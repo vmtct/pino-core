@@ -12,7 +12,7 @@ import type {
   SpecialtyPhysicalRewardGrantId,SpecialtyRewardDefinitionId,
 } from "../domain/specialty";
 import {SpecialtyPolicyService} from "./specialty-policy-service";
-import {SubscriptionService} from "./subscription-service";
+import {SubscriptionService,type SubscriptionUnitWriteMode} from "./subscription-service";
 
 interface OfferRow{
   id:string;specialty_module_id:string;offer_code:string;offer_mode:string;list_price_minor:number;
@@ -64,9 +64,10 @@ export class SpecialtyFoundationService{
   private readonly policies:SpecialtyPolicyService;
   private readonly subscriptions:SubscriptionService;
   private readonly billing:BillingService;
-  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){
+  // Internal cutover composition only; public transport still uses legacy mode.
+  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date(),private readonly unitWriteMode:SubscriptionUnitWriteMode="LEGACY_COMPATIBILITY"){
     this.policies=new SpecialtyPolicyService(db);
-    this.subscriptions=new SubscriptionService(db,clock);
+    this.subscriptions=new SubscriptionService(db,clock,unitWriteMode);
     this.billing=new BillingService(db,clock);
   }
 
@@ -130,8 +131,13 @@ export class SpecialtyFoundationService{
     if(!policy.value.allowPurchase)reasons.push("POLICY_PURCHASE_DISABLED");
     if(policy.value.requireSourceSubscriptionModes.includes(offer.offerMode)&&!source)reasons.push("SOURCE_SUBSCRIPTION_REQUIRED");
     if(policy.value.requireActiveSourceSubscription&&source&&source.lifecycle!=="ACTIVE")reasons.push("SOURCE_SUBSCRIPTION_NOT_ACTIVE");
-    const available=source?await this.subscriptions.effectiveAvailableUnits(source.id):null;
-    if(policy.value.requireSufficientSourceUnits&&source&&available!==null&&available<offer.nominalUnits)reasons.push("SOURCE_SUBSCRIPTION_UNITS_INSUFFICIENT");
+    // Do not fabricate a zero/remaining balance in retired mode or sell an
+    // allocation whose approved policy would require future regular-unit writes.
+    const available=source&&this.unitWriteMode==="LEGACY_COMPATIBILITY"?await this.subscriptions.effectiveAvailableUnits(source.id):null;
+    if(source&&this.unitWriteMode==="RETIRED"){
+      const sessionPolicy=await this.policies.session(input.centerId??null,input.effectiveAt);
+      if(policy.value.requireSufficientSourceUnits||sessionPolicy.value.consumeSourceSubscriptionUnitModes.includes(offer.offerMode))reasons.push("SOURCE_SUBSCRIPTION_UNITS_RETIRED");
+    }else if(policy.value.requireSufficientSourceUnits&&source&&available!==null&&available<offer.nominalUnits)reasons.push("SOURCE_SUBSCRIPTION_UNITS_INSUFFICIENT");
     return{allowed:reasons.length===0,reasons,offer,studentProfileId:input.studentProfileId,sourceSubscription:source,sourceAvailableUnits:available,policySource:policy.source,policyVersionId:policy.versionId,policy:policy.value};
   }
 
@@ -178,6 +184,7 @@ export class SpecialtyFoundationService{
       const existing=await this.db.prepare("SELECT id FROM service_unit_movements WHERE subscription_id=? AND session_id=? AND movement_type='CONSUME'").bind(allocation.source_subscription_id,input.sessionId).first<{id:string}>();
       if(existing)movementId=parseCanonicalId<"service_unit_movement">(existing.id);
       else{
+        if(this.unitWriteMode==="RETIRED")conflict("Specialty claim requires a retired source Subscription unit movement; reconcile the legacy allocation without changing its entitlement");
         const plan=await this.subscriptions.planConsumptions(context,parseCanonicalId<"subscription">(allocation.source_subscription_id),[input.sessionId],input.claimedByUserId,at);
         statements.push(...plan.statements);movementId=plan.movementIds[0]??null;
       }

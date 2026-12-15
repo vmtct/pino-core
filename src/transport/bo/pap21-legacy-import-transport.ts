@@ -2,6 +2,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { Pap21LegacyImportService, type Pap21Database, type Pap21ImportEnvelope } from "../../modules/legacy-import/application/pap21-legacy-import-service";
+import { readSubscriptionUnitWriteMode } from "../../modules/membership/application/subscription-unit-runtime-mode";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import type { BoAccessRequest } from "./bo-transport";
@@ -22,7 +23,7 @@ export async function dispatchPap21LegacyImportTransport(
   await access.authorizeSurfaceEntry(principal, "BO");
   await requireFounder(env.DB, principal);
   const envelope = request.body as Pap21ImportEnvelope;
-  const service = new Pap21LegacyImportService(env.DB);
+  const service = new Pap21LegacyImportService(env.DB, undefined, await readSubscriptionUnitWriteMode(env.DB, context.environment));
   if (path.endsWith("/dry-run")) return { status: 200, body: { data: await service.dryRun(envelope) } };
   if (!request.idempotencyKey || request.idempotencyKey !== envelope?.bundleDigest) invalid("PAP21 execute idempotency key must equal bundleDigest");
   const applied = await service.execute(context, principal, envelope);
