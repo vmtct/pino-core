@@ -4,6 +4,7 @@ export { WebsiteSyntheticIntakeControlPlane } from "./transport/acquisition/synt
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { dispatchFounderPathDiaryRead } from "./transport/founder/founder-path-diary-read";
 import { dispatchFounderPathDirectoryRead } from "./transport/founder/founder-path-directory-read";
+import { dispatchFounderMissionAssignmentRead } from "./transport/founder/founder-mission-assignment-read";
 import { dispatchFounderTvConfigRead } from "./transport/founder/founder-tv-config-read";
 import { dispatchFounderTvPolicyDirectoryRead } from "./transport/founder/founder-tv-policy-directory-read";
 import { dispatchFounderTvLogicalVisibility } from "./transport/founder/founder-tv-logical-visibility";
@@ -113,6 +114,8 @@ export class FounderControlPlane extends GreenfieldGuardedEntrypoint {
       if (tvHealth) return tvHealth;
       const diary = await dispatchFounderPathDiaryRead(this.env, request, principal, new AccessService(this.env.DB));
       if (diary) return diary;
+      const assignment = await dispatchFounderMissionAssignmentRead(this.env, request, principal, new AccessService(this.env.DB));
+      if (assignment) return assignment;
       const paths = await dispatchFounderPathDirectoryRead(this.env, request, principal, new AccessService(this.env.DB));
       if (paths) return paths;
     } catch (error) {
