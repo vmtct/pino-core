@@ -65,6 +65,9 @@ it("MIG-0222 populated actual local D1: mounted Station ACL, waitUntil, atomic G
  const station=(method:string,body:unknown,idempotencyKey?:string)=>executeTosLearningAsPrincipal(local,{method,path:STUDENT_HOUSE_GIFT_STATION_PATH,body,...(idempotencyKey?{idempotencyKey}:{})},principal,task=>{blockWorker=true;tasks.push(task);});
  const tv=(path=GIFT_TV_WEARING_PATH,body:unknown=scope)=>executeTosLearningAsPrincipal(local,{method:"GET",path,body},principal);
  const old=await tv();expect(old?.status).toBe(200);
+ const discovery={centerId,visitId,policyRef:scope.policyRef};
+ expect(await tv(GIFT_TV_WEARING_PATH,discovery)).toMatchObject({status:200,body:{data:{visitVersion:1,wearing:{selfId,version:1}}}});
+ expect(await tv(GIFT_TV_MEDIA_PATH,{...discovery,wearingVersion:1,itemId:oldBack.id,itemRevision:1})).toMatchObject({status:400});
  expect(await station("GET",scope)).toMatchObject({status:403});
  expect(tasks).toHaveLength(0);
  expect(await executeTosLearningAsPrincipal({...local,APP_ENV:"production"},{method:"GET",path:GIFT_TV_WEARING_PATH,body:scope},principal)).toMatchObject({status:403});

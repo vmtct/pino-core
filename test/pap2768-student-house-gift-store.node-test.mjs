@@ -351,10 +351,25 @@ describe("PAP-2768 authoritative TV Wearing from exact Visit",()=>{
  each("viewer ACL denial prevents any media IO",async f=>{
   const tv=tvFixture(f);tv.state.deny=true;await assert.rejects(tv.read(),/TV denied/);await assert.rejects(tv.media(),/TV denied/);assert.equal(tv.state.reads,0);
  });
+ each("Viewer discovers real current Visit version without Reception permission or guessed revision",async f=>{
+  const tv=tvFixture(f),s={centerId:center,visitId:visit,policyRef:tv.scope.policyRef};let checks=0;
+  const authorize=async actual=>{checks++;assert.deepEqual(actual,s);};
+  const first=await tv.service.read(s,authorize);assert.equal(first.visitVersion,1);assert.equal(first.wearing.selfId,self);assert.equal(checks,2);
+  f.db.prepare("UPDATE student_visits SET version=3 WHERE id=?").run(visit);
+  const current=await tv.service.read(s,authorize);assert.equal(current.visitVersion,3);assert.equal(current.wearing.version,1);
+  assert.equal(await tv.read(),null);
+  assert.equal(await tv.service.media(s,{wearingVersion:1,itemId:oldBack,itemRevision:1},async()=>assert.fail("unpinned media")),null);
+  f.db.prepare("UPDATE student_visits SET checked_out_at=?,version=4 WHERE id=?").run(now,visit);
+  assert.equal(await tv.service.read(s,authorize),null);assert.equal(tv.state.reads,0);
+ });
  it("TV transport is GET-only and never accepts Self, actor or raw asset key",()=>{
   const scope={centerId:center,visitId:visit,visitVersion:1,policyRef:"tvp2-house-ambient-"+center};
   const q={...scope,wearingVersion:2,itemId:gift,itemRevision:1};
   assert.equal(parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_WEARING_PATH,body:scope}).kind,"WEARING");
+  const discover={centerId:scope.centerId,visitId:scope.visitId,policyRef:scope.policyRef};
+  assert.deepEqual(parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_WEARING_PATH,body:discover}),{kind:"WEARING",scope:discover});
+  assert.throws(()=>parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_MEDIA_PATH,body:{...discover,wearingVersion:2,itemId:gift,itemRevision:1}}),status(400));
+  for(const v of [0,-1,1.5,"1",null])assert.throws(()=>parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_WEARING_PATH,body:{...discover,visitVersion:v}}),status(400));
   assert.equal(parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_MEDIA_PATH,body:q}).kind,"MEDIA");
   for(const field of ["selfId","actorId","assetKey","permission"])assert.throws(()=>parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_MEDIA_PATH,body:{...q,[field]:self}}),status(400));
   for(const method of ["POST","PATCH","DELETE"])assert.throws(()=>parseStudentHouseGiftTv({method,path:GIFT_TV_WEARING_PATH,body:scope}),status(405));

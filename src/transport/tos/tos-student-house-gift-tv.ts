@@ -4,7 +4,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
-import { StudentHouseGiftTvReadService, type GiftTvScope } from "../../modules/pinoria/application/pinoria-student-house-gift-tv-read";
+import { StudentHouseGiftTvReadService, type GiftTvScope, type GiftTvReadScope } from "../../modules/pinoria/application/pinoria-student-house-gift-tv-read";
 import { PinoriaTvProjectionPolicyService } from "../../modules/pinoria/application/pinoria-tv-projection-policy-service";
 import { PinoriaTvLogicalVisibilityService } from "../../modules/pinoria/application/pinoria-tv-logical-visibility-service";
 import { readHouseAmbientInstance } from "../../modules/pinoria/application/pinoria-tv-published-policy-read";
@@ -19,17 +19,21 @@ type MediaInput={wearingVersion:number;itemId:CanonicalId<"pinoria_item">;itemRe
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Gift TV viewer denied",category:"forbidden",httpStatus:403});};
 const invalid=():never=>{throw new DomainError({code:ErrorCode.InvalidInput,message:"Exact TV Visit and media revision required",category:"validation",httpStatus:400});};
 const notFound=():never=>{throw new DomainError({code:ErrorCode.NotFound,message:"Current Gift TV Wearing unavailable",category:"not_found",httpStatus:404});};
-export function parseStudentHouseGiftTv(request:TosLearningRequest):{kind:"WEARING";scope:GiftTvScope}|{kind:"MEDIA";scope:GiftTvScope;media:MediaInput}|null{
+export function parseStudentHouseGiftTv(request:TosLearningRequest):{kind:"WEARING";scope:GiftTvReadScope}|{kind:"MEDIA";scope:GiftTvScope;media:MediaInput}|null{
  const path=request.path.replace(/^\/+|\/+$/g,"");
  if(path!==GIFT_TV_WEARING_PATH&&path!==GIFT_TV_MEDIA_PATH)return null;
  if(request.method.toUpperCase()!=="GET")throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Gift TV is read only",category:"validation",httpStatus:405});
  if(request.idempotencyKey!==undefined||!request.body||typeof request.body!=="object"||Array.isArray(request.body))return invalid();
- const q=request.body as Record<string,unknown>,base=["centerId","visitId","visitVersion","policyRef"],keys=path===GIFT_TV_MEDIA_PATH?[...base,"wearingVersion","itemId","itemRevision"]:base;
+ const q=request.body as Record<string,unknown>,base=["centerId","visitId","policyRef"],hasVersion=Object.hasOwn(q,"visitVersion");
+ const keys=path===GIFT_TV_MEDIA_PATH?[...base,"visitVersion","wearingVersion","itemId","itemRevision"]:hasVersion?[...base,"visitVersion"]:base;
  if(Object.keys(q).length!==keys.length||Object.keys(q).some(k=>!keys.includes(k))||typeof q.centerId!=="string"||typeof q.visitId!=="string"||
- !isCanonicalId(q.centerId)||!isCanonicalId(q.visitId)||typeof q.visitVersion!=="number"||!Number.isSafeInteger(q.visitVersion)||q.visitVersion<1||typeof q.policyRef!=="string")return invalid();
+ !isCanonicalId(q.centerId)||!isCanonicalId(q.visitId)||typeof q.policyRef!=="string")return invalid();
+ if((path===GIFT_TV_MEDIA_PATH||hasVersion)&&(typeof q.visitVersion!=="number"||!Number.isSafeInteger(q.visitVersion)||q.visitVersion<1))return invalid();
  if(parseHouseAmbientInstanceRef(q.policyRef)?.centerId!==q.centerId)return denied();
- const scope:GiftTvScope={centerId:parseCanonicalId<"center">(q.centerId),visitId:parseCanonicalId<"student_visit">(q.visitId),visitVersion:q.visitVersion,policyRef:q.policyRef};
- if(path===GIFT_TV_WEARING_PATH)return{kind:"WEARING",scope};
+ const baseScope={centerId:parseCanonicalId<"center">(q.centerId),visitId:parseCanonicalId<"student_visit">(q.visitId),policyRef:q.policyRef};
+ if(path===GIFT_TV_WEARING_PATH)return{kind:"WEARING",scope:{...baseScope,...(typeof q.visitVersion==="number"?{visitVersion:q.visitVersion}:{})}};
+ if(typeof q.visitVersion!=="number")return invalid();
+ const scope:GiftTvScope={...baseScope,visitVersion:q.visitVersion};
  if(typeof q.wearingVersion!=="number"||!Number.isSafeInteger(q.wearingVersion)||q.wearingVersion<1||typeof q.itemRevision!=="number"||!Number.isSafeInteger(q.itemRevision)||q.itemRevision<1||typeof q.itemId!=="string"||!isCanonicalId(q.itemId))return invalid();
  return{kind:"MEDIA",scope,media:{wearingVersion:q.wearingVersion,itemId:parseCanonicalId<"pinoria_item">(q.itemId),itemRevision:q.itemRevision}};
 }
@@ -37,7 +41,7 @@ export async function dispatchStudentHouseGiftTv(env:Env,context:RequestContext,
  const parsed=parseStudentHouseGiftTv(request);if(!parsed)return null;
  if(context.environment!==env.APP_ENV||(env.APP_ENV!=="staging"&&env.APP_ENV!=="development")||principal.externalProvider==="support"||!principal.staffMemberId||context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)return denied();
  const staffId=principal.staffMemberId,staff=new WorkforceStaffMemberAccessProofProvider(env.DB),policies=new PinoriaTvProjectionPolicyService(env.DB),visibility=new PinoriaTvLogicalVisibilityService(env.DB);
- const authorize=async(scope:GiftTvScope)=>{
+ const authorize=async(scope:GiftTvReadScope)=>{
   if(scope.centerId!==parsed.scope.centerId||scope.visitId!==parsed.scope.visitId||scope.visitVersion!==parsed.scope.visitVersion||scope.policyRef!==parsed.scope.policyRef)return denied();
   const current=await access.validatePrincipal(principal);
   if(current.userId!==principal.userId||current.staffMemberId!==staffId||current.externalProvider==="support")return denied();
