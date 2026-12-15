@@ -86,7 +86,7 @@ function fixture() {
 
 
 import { StudentHouseGiftStore, STUDENT_HOUSE_GIFT_PERMISSION } from "../src/modules/pinoria/application/pinoria-student-house-gift-store.ts";
-const schema=readFileSync(new URL("../ops/pap2768-student-house-gift-schema.sql",import.meta.url),"utf8");
+const schema=readFileSync(new URL("../migrations/0222_pinoria_student_house_gift.sql",import.meta.url),"utf8");
 const visit=id(30),center=id(10),self=id(2),actor=id(1),staff=id(31),role=id(32),gift=id(8),oldBack=id(9);
 const actorContext={...context,requestId:id(60),actor:{actorType:"user",actorId:actor,subject:"synthetic-qa"}};
 const policyRef="synthetic-house-ambient";
@@ -172,7 +172,7 @@ it("candidate additive schema composes with every current numbered migration",as
  const {readdirSync}=await import("node:fs");
  const db=new DatabaseSync(":memory:");
  try{
-  const files=readdirSync(new URL("../migrations/",import.meta.url)).filter(x=>x.endsWith(".sql")).sort();
+  const files=readdirSync(new URL("../migrations/",import.meta.url)).filter(x=>x.endsWith(".sql")&&x!=="0222_pinoria_student_house_gift.sql").sort();
   for(const file of files)db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
   const before=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table'").get().n;
   db.exec(schema);
@@ -303,5 +303,60 @@ describe("PAP-2768 real supplier and canonical policy witness",()=>{
   f.wrapper.batch=async stmts=>{f.wrapper.batch=batch;f.db.prepare("UPDATE pinoria_tv_logical_visibility SET visibility_scope='DEFAULT',assigned_center_ids_json='[]',revision=revision+1,updated_at=? WHERE policy_ref='tvp1-default'").run(now);return batch(stmts);};
   assert.deepEqual(await x.worker(),[{visitId:visit,result:"RETRY"}]);assert.deepEqual(snapshot(f.db),before);assert.equal(state(f.db).state,"PENDING");
   assert.deepEqual(await x.worker(),[{visitId:visit,result:"FAILED",failureCode:"AUTHORITY_LOST"}]);assert.deepEqual(snapshot(f.db),before);
+ });
+});
+
+import {StudentHouseGiftTvReadService} from "../src/modules/pinoria/application/pinoria-student-house-gift-tv-read.ts";
+import {parseStudentHouseGiftTv,GIFT_TV_WEARING_PATH,GIFT_TV_MEDIA_PATH} from "../src/transport/tos/tos-student-house-gift-tv.ts";
+function tvFixture(f){
+ const bytes=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64"),sha=createHash("sha256").update(bytes).digest("hex");
+ const scope={centerId:center,visitId:visit,visitVersion:1,policyRef:"tvp2-house-ambient-"+center};
+ const state={reads:0,authorizations:0,deny:false,corrupt:false,onMedia:null};
+ const service=new StudentHouseGiftTvReadService(f.wrapper,{async get(key){state.reads++;assert.equal(key,"pinoria/item/uploads/8.png");if(state.onMedia)await state.onMedia();return{size:bytes.length,httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:sha},async arrayBuffer(){const b=state.corrupt?Buffer.alloc(bytes.length):bytes;return b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)}}}});
+ const authorize=async actual=>{state.authorizations++;assert.deepEqual(actual,scope);if(state.deny)throw Error("TV denied");};
+ return{scope,state,service,authorize,read:()=>service.read(scope,authorize),media:(version=2,revision=1,itemId=gift)=>service.media(scope,{wearingVersion:version,itemId,itemRevision:revision},authorize),sha,bytes};
+}
+describe("PAP-2768 authoritative TV Wearing from exact Visit",()=>{
+ each("pending request ends Choice but cannot change Wearing; committed canonical version replaces only BACK",async f=>{
+  const x=realRuntimeFixture(f),tv=tvFixture(f),before=await tv.read();
+  assert.equal(before.phase,"UNRESOLVED");assert.equal(before.wearing.version,1);assert.equal(before.wearing.slots.BACK,oldBack);
+  assert.equal(Object.keys(before.wearing.slots).length,8);assert.equal(tv.state.reads,0);
+  const choice=await x.read();await x.submit(choice.offerToken);
+  const pending=await tv.read();assert.equal(pending.phase,"AMBIENT");assert.deepEqual(pending.wearing,before.wearing);assert.equal(await tv.media(),null);
+  await x.worker();const committed=await tv.read();assert.equal(committed.phase,"AMBIENT");assert.equal(committed.wearing.version,2);assert.equal(committed.wearing.slots.BACK,gift);
+  for(const k of ["HAIR","FACE","OUTFIT"])assert.equal(committed.wearing.slots[k],before.wearing.slots[k]);
+  assert(!JSON.stringify(committed).includes("asset_key"));assert(!JSON.stringify(committed).includes("pinoria/item/uploads"));
+  assert(!JSON.stringify(committed).includes(actor));assert(!JSON.stringify(committed).includes("COMMITTED"));assert.equal(tv.state.reads,0);
+  const media=await tv.media();assert.equal(media.image.bytesBase64,tv.bytes.toString("base64"));assert.equal(media.sha256,tv.sha);assert.equal(tv.state.reads,1);
+  assert.equal(await tv.media(1),null);assert.equal(await tv.media(2,2),null);assert.equal(await tv.media(2,1,id(15)),null);assert.equal(tv.state.reads,1);
+ });
+ each("Skip and failed Grant preserve original Wearing and resolve Choice",async f=>{
+  const x=runtimeFixture(f),tv=tvFixture(f),before=await tv.read(),choice=await x.read();
+  await x.submit(choice.offerToken);await f.store.fail(context,visit,"MEDIA_UNAVAILABLE");
+  const failed=await tv.read();assert.equal(failed.phase,"AMBIENT");assert.deepEqual(failed.wearing,before.wearing);
+ });
+ each("closed Visit, foreign Center and stale Visit version never return Wearing",async f=>{
+  const tv=tvFixture(f);assert(await tv.read());assert.equal(await tv.service.read({...tv.scope,centerId:id(50)},async()=>assert.fail("mismatched policy must fail before auth")),null);
+  assert.equal(await tv.service.read({...tv.scope,visitVersion:2},async()=>{}),null);
+  f.db.prepare("UPDATE student_visits SET checked_out_at=?,version=2 WHERE id=?").run(now,visit);
+  assert.equal(await tv.read(),null);assert.equal(await tv.media(),null);assert.equal(tv.state.reads,0);
+ });
+ each("R2 digest mismatch and checkout during IO suppress media",async f=>{
+  const x=realRuntimeFixture(f),tv=tvFixture(f),choice=await x.read();await x.submit(choice.offerToken);await x.worker();
+  tv.state.corrupt=true;assert.equal(await tv.media(),null);tv.state.corrupt=false;
+  tv.state.onMedia=()=>f.db.prepare("UPDATE student_visits SET checked_out_at=?,version=2 WHERE id=?").run(now,visit);
+  assert.equal(await tv.media(),null);assert.equal(await tv.read(),null);
+ });
+ each("viewer ACL denial prevents any media IO",async f=>{
+  const tv=tvFixture(f);tv.state.deny=true;await assert.rejects(tv.read(),/TV denied/);await assert.rejects(tv.media(),/TV denied/);assert.equal(tv.state.reads,0);
+ });
+ it("TV transport is GET-only and never accepts Self, actor or raw asset key",()=>{
+  const scope={centerId:center,visitId:visit,visitVersion:1,policyRef:"tvp2-house-ambient-"+center};
+  const q={...scope,wearingVersion:2,itemId:gift,itemRevision:1};
+  assert.equal(parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_WEARING_PATH,body:scope}).kind,"WEARING");
+  assert.equal(parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_MEDIA_PATH,body:q}).kind,"MEDIA");
+  for(const field of ["selfId","actorId","assetKey","permission"])assert.throws(()=>parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_MEDIA_PATH,body:{...q,[field]:self}}),status(400));
+  for(const method of ["POST","PATCH","DELETE"])assert.throws(()=>parseStudentHouseGiftTv({method,path:GIFT_TV_WEARING_PATH,body:scope}),status(405));
+  assert.throws(()=>parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_WEARING_PATH,body:{...scope,policyRef:"tvp2-house-ambient-"+id(50)}}),status(403));
  });
 });

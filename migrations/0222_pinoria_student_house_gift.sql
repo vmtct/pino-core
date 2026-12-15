@@ -1,5 +1,5 @@
--- PAP-2768 / PAP-650. M2 candidate; intentionally NOT in numbered migrations until
--- protected migration slot and actual TOS supplier admission are qualified.
+-- PAP-2768 / PAP-650. MIG-0222 candidate; predecessor 0221_workforce_staff_current_bank_profile.sql.
+-- Forward-only additive Gift jobs, no permission grant or data backfill.
 PRAGMA foreign_keys=ON;
 
 CREATE TABLE pinoria_student_house_gift_jobs (
