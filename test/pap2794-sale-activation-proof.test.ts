@@ -1,9 +1,9 @@
 import {dispatchBillingTransport} from "../src/transport/bo/billing-transport";
 import {readSubscriptionUnitWriteMode} from "../src/modules/membership/application/subscription-unit-runtime-mode";
-import {planParticipationRebuildRehearsal} from "../ops/pap2794-participation-rebuild-rehearsal";
+// Stage 1 is installed by the real numbered migration in test/setup.ts.
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
-import {saleActivationGuardDraft} from "../ops/pap2794-sale-activation-guard-draft";
+
 import {serviceUnitWriteFenceDraft,serviceUnitWriteFenceRollbackDraft} from "../ops/pap2796-service-unit-write-fence-draft";
 import {SessionService} from "../src/modules/delivery/application/session-service";
 import {createRequestContext} from "../src/app/request-context";
@@ -42,7 +42,7 @@ beforeAll(async()=>{
   plan=(await billing.listProductPlans()).find(x=>x.cadence===2&&x.termWeeks===12)!;
   legacyId=(await billing.createSale(ctx(),legacyInput("1"))).subscriptionId;
   const before=await counts();
-  await db.batch(saleActivationGuardDraft.map(sql=>db.prepare(sql)));
+  expect((await db.prepare("SELECT sql FROM sqlite_schema WHERE name='subscription_activate_guard'").first<{sql:string}>())?.sql).toContain("MEMBERSHIP_SUBSCRIPTION_ACTIVATION_PROOF_REQUIRED");
   expect(await counts()).toEqual(before);
   expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
 },120_000);
@@ -295,8 +295,8 @@ describe("PAP-2794 composed BO Sale cutover",()=>{
   const call=(input:BoAccessRequest)=>dispatchBillingTransport(env,operator,access,principal,input);
   expect(await readSubscriptionUnitWriteMode(db,"development")).toBe("LEGACY_COMPATIBILITY");
   const oldSale=await call(request);expect(oldSale).toMatchObject({status:201,body:{data:{purchasedUnits:24}}});
-  const migration=await planParticipationRebuildRehearsal(db);
-  await db.batch(migration.statements.map(sql=>db.prepare(sql)));
+  // Exercise the actual migrated schema, then install the local-only Stage 2 marker.
+  expect((await db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name IN ('participation_contractual_recurring_guard','participation_contractual_swap_guard')").first<{n:number}>())?.n).toBe(2);
   await db.prepare(serviceUnitWriteFenceDraft).run();
   try{
    expect(await readSubscriptionUnitWriteMode(db,"development")).toBe("RETIRED");

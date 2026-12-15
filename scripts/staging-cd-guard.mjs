@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2796: Founder-approved exact Stage 1 compatibility migration; no unit write fence.
+  "0223_subscription_contractual_compatibility.sql": Object.freeze({
+    sha256: "b7116ae1c953710323c8561ac2fd578b9087217fc89e76533755174d47621eaa",
+    previousHead: "0222_pinoria_student_house_gift.sql",
+  }),
   // PAP-2768: exact populated local D1-rehearsed Gift job schema; no generic exception.
   "0222_pinoria_student_house_gift.sql": Object.freeze({
     sha256: "e53b707db34c664beb5b7a87de02deffaaca7e386eb84c554192608035f1119e",
@@ -607,6 +612,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2403: exact Mission SQL and predecessor bytes; never generic admission.
     // PAP-2485: admit only the rehearsed 0217 bytes after exact applied 0216.
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
+    // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
+    if(file==="0223_subscription_contractual_compatibility.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0222_pinoria_student_house_gift.sql"])).digest("hex") === "e53b707db34c664beb5b7a87de02deffaaca7e386eb84c554192608035f1119e") continue;
+      fail("requires exact PAP-2796 0223 contractual compatibility admission: "+file);
+    }
     if(file==="0222_pinoria_student_house_gift.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0221_workforce_staff_current_bank_profile.sql"])).digest("hex") === "965a80a340e1c1cb68d3fe4e3bff83479dcad1a251dcfdc7784903b827131f6b") continue;

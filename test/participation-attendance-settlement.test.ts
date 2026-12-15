@@ -1,5 +1,6 @@
-import "./helpers/enable-legacy-person-actor-fixture-views";
-import { env } from "cloudflare:test";
+import {installPersonActorFixtureViews} from "./helpers/person-actor-fixture-views";
+import { applyD1Migrations,env } from "cloudflare:test";
+import type {D1Migration} from "@cloudflare/vitest-pool-workers";
 import { describe,expect,it } from "vitest";
 import { createFounderRequestContext, createRequestContext } from "../src/app/request-context";
 import { BookingService } from "../src/modules/participation/application/booking-service";
@@ -14,7 +15,14 @@ import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonic
 import type { SettlementInput } from "../src/modules/participation/domain/settlement";
 import { executeFounderRequest } from "../src/transport/founder/founder-transport";
 
-const db=env.DB,ctx=()=>createRequestContext("development"),founderCtx=()=>createFounderRequestContext("development",{actorType:"founder",subject:"jcs06-founder",email:"founder@pino.invalid"}),clock=()=>new Date("2026-08-23T09:00:00.000Z"),rawSettlements=new ParticipationSettlementService(db,clock),settlements={settle:async(context:ReturnType<typeof ctx>,input:SettlementInput)=>{if(input.attendanceStatus==="ABSENT")return rawSettlements.settle(context,input);const authority=await diaryAuthority(input.sessionId);return rawSettlements.settleWithDiary(context,{...input,attendanceStatus:"PRESENT",diary:{syllabusId:authority.syllabusId,learningOwnerStaffId:authority.staffId}});},correctAttendance:rawSettlements.correctAttendance.bind(rawSettlements),correctAttendanceOutcome:rawSettlements.correctAttendanceOutcome.bind(rawSettlements),settleOutstandingRenewalGrace:rawSettlements.settleOutstandingRenewalGrace.bind(rawSettlements)},bookings=new BookingService(db,clock),roster=new ExpectedRosterService(db),subscriptions=new SubscriptionService(db,clock);let sequence=1;
+/** Preserve the pre-0223 legacy upgrade fixture; ordinary TOS/Sale suites use actual migrated DB. */
+const rehearsal=env as typeof env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
+const prior=rehearsal.TEST_MIGRATIONS.findIndex(m=>m.name==="0223_subscription_contractual_compatibility.sql");
+if(prior<1||rehearsal.TEST_MIGRATIONS[prior-1]?.name!=="0222_pinoria_student_house_gift.sql")throw new Error("Missing exact 0222 rehearsal baseline");
+await applyD1Migrations(rehearsal.MIGRATION_REHEARSAL_DB,rehearsal.TEST_MIGRATIONS.slice(0,prior));
+await installPersonActorFixtureViews(rehearsal.MIGRATION_REHEARSAL_DB);
+const localEnv={...env,DB:rehearsal.MIGRATION_REHEARSAL_DB};
+const db=localEnv.DB,ctx=()=>createRequestContext("development"),founderCtx=()=>createFounderRequestContext("development",{actorType:"founder",subject:"jcs06-founder",email:"founder@pino.invalid"}),clock=()=>new Date("2026-08-23T09:00:00.000Z"),rawSettlements=new ParticipationSettlementService(db,clock),settlements={settle:async(context:ReturnType<typeof ctx>,input:SettlementInput)=>{if(input.attendanceStatus==="ABSENT")return rawSettlements.settle(context,input);const authority=await diaryAuthority(input.sessionId);return rawSettlements.settleWithDiary(context,{...input,attendanceStatus:"PRESENT",diary:{syllabusId:authority.syllabusId,learningOwnerStaffId:authority.staffId}});},correctAttendance:rawSettlements.correctAttendance.bind(rawSettlements),correctAttendanceOutcome:rawSettlements.correctAttendanceOutcome.bind(rawSettlements),settleOutstandingRenewalGrace:rawSettlements.settleOutstandingRenewalGrace.bind(rawSettlements)},bookings=new BookingService(db,clock),roster=new ExpectedRosterService(db),subscriptions=new SubscriptionService(db,clock);let sequence=1;
 
 describe("PNR-WISH attendance Energy Seed bridge",()=>{
   it("JCS06-TC01 grants exactly one Seed the first time Attendance becomes PRESENT and never claws it back",async()=>{
@@ -42,10 +50,10 @@ describe("PNR-WISH attendance Energy Seed bridge",()=>{
     const service=new FounderEnergySeedCorrectionService(db,clock),command={...replay(),studentProfileId:f.studentId,earnLedgerId:earn!.id as CanonicalId<"pinoria_resource_ledger">,correctionReason:"Production Golden Journey cleanup"};
     await expect(service.correctAttendanceEarn(ctx(),command)).rejects.toMatchObject({code:"IDENTITY_UNAUTHORIZED"});
     const actor={actorType:"founder" as const,subject:"jcs06-founder",email:"founder@pino.invalid"};
-    const learners=await executeFounderRequest(env,{method:"GET",path:"pinoria/wish/resources/energy-seeds/learners"},actor);
+    const learners=await executeFounderRequest(localEnv,{method:"GET",path:"pinoria/wish/resources/energy-seeds/learners"},actor);
     expect(learners.status).toBe(200);expect((learners.body as {data:{learners:Array<{studentProfileId:string}>}}).data.learners).toContainEqual(expect.objectContaining({studentProfileId:f.studentId}));
     const routeCommand={method:"POST",path:`pinoria/wish/resources/energy-seeds/learners/${f.studentId}/corrections`,idempotencyKey:"jcs06-route-replay",body:{earnLedgerId:earn!.id,correctionReason:"Production Golden Journey cleanup"}};
-    const firstResponse=await executeFounderRequest(env,routeCommand,actor),replayResponse=await executeFounderRequest(env,routeCommand,actor);
+    const firstResponse=await executeFounderRequest(localEnv,routeCommand,actor),replayResponse=await executeFounderRequest(localEnv,routeCommand,actor);
     expect(firstResponse.status).toBe(200);expect(replayResponse.status).toBe(200);
     const first=(firstResponse.body as {data:EnergySeedCorrectionResult}).data,replayed=(replayResponse.body as {data:EnergySeedCorrectionResult}).data;
     expect(replayed).toEqual(first);expect(first.delta).toBe(-1);expect(first.energySeedBalanceAfter).toBe(0);expect(await energySeeds(f.studentId)).toBe(0);

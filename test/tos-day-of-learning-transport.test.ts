@@ -1,7 +1,7 @@
 import {readSubscriptionUnitWriteMode} from "../src/modules/membership/application/subscription-unit-runtime-mode";
-import {saleActivationGuardDraft} from "../ops/pap2794-sale-activation-guard-draft";
+// Stage 1 is installed by the real numbered migration in test/setup.ts.
 import {serviceUnitWriteFenceDraft,serviceUnitWriteFenceRollbackDraft} from "../ops/pap2796-service-unit-write-fence-draft";
-import {planParticipationRebuildRehearsal} from "../ops/pap2794-participation-rebuild-rehearsal";
+
 import {env,SELF} from "cloudflare:test";
 import {canonicalStudentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
 import {beforeAll,describe,expect,it} from "vitest";
@@ -127,8 +127,8 @@ describe("PAP-2794 composed TOS contractual attendance",()=>{
   const f=await recurringFixture(operator.userId,true);
   const before=await consumeCount(f.subscriptionId);
   const request={method:"POST",path:"participation/settle",idempotencyKey:"pap2794-retired-"+f.sessionId,body:{studentProfileId:studentId,sessionId:f.sessionId,basis:"RECURRING",enrollmentId:f.enrollmentId,attendanceStatus:"ABSENT",recordedAt:"2026-09-02T04:00:00.000Z"}} satisfies TosLearningRequest;
-  const migration=await planParticipationRebuildRehearsal(db);
-  await db.batch([...saleActivationGuardDraft,...migration.statements].map(sql=>db.prepare(sql)));
+  expect((await db.prepare("SELECT count(*) n FROM sqlite_schema WHERE name IN ('participation_contractual_recurring_guard','participation_contractual_swap_guard')").first<{n:number}>())?.n).toBe(2);
+  expect(await readSubscriptionUnitWriteMode(db,"development")).toBe("LEGACY_COMPATIBILITY");
   await db.prepare(serviceUnitWriteFenceDraft).run();
   try{
    expect(await readSubscriptionUnitWriteMode(db,"development")).toBe("RETIRED");
