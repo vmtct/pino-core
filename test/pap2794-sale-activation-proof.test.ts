@@ -1,3 +1,6 @@
+import {dispatchBillingTransport} from "../src/transport/bo/billing-transport";
+import {readSubscriptionUnitWriteMode} from "../src/modules/membership/application/subscription-unit-runtime-mode";
+import {planParticipationRebuildRehearsal} from "../ops/pap2794-participation-rebuild-rehearsal";
 import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {saleActivationGuardDraft} from "../ops/pap2794-sale-activation-guard-draft";
@@ -279,4 +282,36 @@ describe("PAP-1351 / PAP-1352 Center-owned BO transport integration",()=>{
     const expired=await new SubscriptionContractEndService(db,()=>new Date("2100-01-01T00:00:00Z")).read(operator,{subscriptionId:sale.subscriptionId,centerId:center},true);
     expect(expired.canEdit).toBe(false);
   },120_000);
+});
+
+describe("PAP-2794 composed BO Sale cutover",()=>{
+ it("uses real schema guards and authenticated Sale, preserves exact pre-cutover replay and emits no new units",async()=>{
+  const operator={...ctx(),actor:{actorType:"user" as const,actorId:actor,subject:"pap2794-composed-sale"}};
+  const principal={userId:actor} as AccessPrincipal;
+  let denied=false;
+  const access={authorizeSurfaceEntry:(_principal:unknown,surface:string)=>{expect(surface).toBe("BO");return Promise.resolve();},
+   authorize:(_principal:unknown,permission:string,scope:unknown)=>{expect(permission).toBe("billing.manage");expect(scope).toEqual({centerId:center,pathId:path});if(denied)return Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Fixture denied",category:"forbidden",httpStatus:403}));return Promise.resolve();}} as unknown as AccessService;
+  const request:BoAccessRequest={method:"POST",path:"billing/sales",idempotencyKey:createCanonicalId(),body:{payerParentUserId:parent,studentProfileId:student,centerId:center,pathProgramId:path,productPlanId:plan.id,contractualStartsOn:starts,contractualEndsOn:ends}};
+  const call=(input:BoAccessRequest)=>dispatchBillingTransport(env,operator,access,principal,input);
+  expect(await readSubscriptionUnitWriteMode(db,"development")).toBe("LEGACY_COMPATIBILITY");
+  const oldSale=await call(request);expect(oldSale).toMatchObject({status:201,body:{data:{purchasedUnits:24}}});
+  const migration=await planParticipationRebuildRehearsal(db);
+  await db.batch(migration.statements.map(sql=>db.prepare(sql)));
+  await db.prepare(serviceUnitWriteFenceDraft).run();
+  try{
+   expect(await readSubscriptionUnitWriteMode(db,"development")).toBe("RETIRED");
+   const before=await counts();
+   expect(await call(request)).toEqual(oldSale);
+   expect(await counts()).toEqual(before);
+   const fresh={...request,idempotencyKey:createCanonicalId()};
+   denied=true;await expect(call(fresh)).rejects.toMatchObject({httpStatus:403});denied=false;
+   expect(await counts()).toEqual(before);
+   const created=await call(fresh);
+   expect(created).toMatchObject({status:201,body:{data:{purchasedUnits:null,saleContract:{contractualStartsOn:starts,contractualEndsOn:ends}}}});
+   const after=await counts();
+   expect(after[0]).toBe(before[0]!+1);expect(after[1]).toBe(before[1]!+1);expect(after[2]).toBe(before[2]!+1);
+   expect(after[3]).toBe(before[3]);expect(after[6]).toBe(before[6]);
+   expect(await call(fresh)).toEqual(created);expect(await counts()).toEqual(after);
+  }finally{await db.prepare(serviceUnitWriteFenceRollbackDraft).run();}
+ },120_000);
 });

@@ -1,3 +1,4 @@
+import {readSubscriptionUnitWriteMode} from "../../modules/membership/application/subscription-unit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal,AccessResourceContext} from "../../modules/access-control/domain/types";
@@ -15,7 +16,7 @@ export async function dispatchSpecialtyFoundationTransport(
 ):Promise<SpecialtyDispatchResult|null>{
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,"");
   if(!path.startsWith("specialty/"))return null;
-  const body=objectBody(request.body),service=new SpecialtyFoundationService(env.DB);
+  const body=objectBody(request.body),service=new SpecialtyFoundationService(env.DB,undefined,await readSubscriptionUnitWriteMode(env.DB,context.environment));
 
   if(method==="GET"&&path==="specialty/catalog"){
     const pathProgramId=body.pathProgramId===undefined?undefined:id<"path_program">(body.pathProgramId);

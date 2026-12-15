@@ -1,3 +1,4 @@
+import {readSubscriptionUnitWriteMode} from "../../modules/membership/application/subscription-unit-runtime-mode";
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal,AccessResourceContext,TeamSurface} from "../../modules/access-control/domain/types";
@@ -239,12 +240,13 @@ export async function dispatchDayOfLearningTransport(env:Env,context:RequestCont
     const basis=participationBasis(body.basis);
     const canonicalBody=await canonicalSettlementBody(db,body,basis);
     const settlement=settlementInput(canonicalBody,replay,principal.userId,basis,status);
+    const contractualSettlements=new ParticipationSettlementService(db,undefined,await readSubscriptionUnitWriteMode(db,context.environment));
     if(status==="PRESENT"){
       const diary=await canonicalDiaryInput(body.diary,session.id,learningOwners,staff);
 
-      return created(await settlements.settleWithDiary(context,{...settlement,attendanceStatus:"PRESENT",diary}));
+      return created(await contractualSettlements.settleWithDiary(context,{...settlement,attendanceStatus:"PRESENT",diary}));
     }
-    return created(await settlements.settle(context,{...settlement,attendanceStatus:"ABSENT"}));
+    return created(await contractualSettlements.settle(context,{...settlement,attendanceStatus:"ABSENT"}));
   }
 
   const attendance=/^attendances\/([0-9a-f-]{36})\/correct$/.exec(path);
