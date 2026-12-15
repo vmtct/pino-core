@@ -23,7 +23,13 @@ void test("PAP-2537 AES-GCM current bank envelope is bound to exact Staff, origi
   for(const changed of [{...binding,staffMemberId:id(9)},{...binding,sourceRegistrationId:id(9)},{...binding,sourceCenterId:id(9)},{...binding,sourceRegistrationVersion:3},{...binding,version:2}])
     await assert.rejects(decryptStaffBankProfile(a,secret,changed));
   await assert.rejects(decryptStaffBankProfile(a,secret+"different",binding));
-  await assert.rejects(decryptStaffBankProfile(a.slice(0,-2)+"AA",secret,binding));
+  // Change an actual ciphertext byte, never just a possibly identical suffix.
+  const [envelopeVersion, nonce, encodedCipher] = a.split(".");
+  const tamperedCipher = Buffer.from(encodedCipher!, "base64url");
+  tamperedCipher[0] = tamperedCipher[0]! ^ 1;
+  const tamperedEnvelope = `${envelopeVersion}.${nonce}.${tamperedCipher.toString("base64url")}`;
+  assert.notEqual(tamperedEnvelope, a);
+  await assert.rejects(decryptStaffBankProfile(tamperedEnvelope,secret,binding));
   await assert.rejects(encryptStaffBankProfile(sample,"short",binding));
 });
 void test("PAP-2537 local schema rehearsal: append-only exact source, consecutive versions and immutable history",async()=>{
