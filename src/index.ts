@@ -285,6 +285,9 @@ export class TosLearningControlPlane extends GreenfieldGuardedEntrypoint{
   async executeWithSupportSession(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningSupportRequest(this.env,request,token);}
 }
 
+// PAP-2831: private, Staging-only Core IAP application admission.
+export { IapApplicationControlPlane } from "./transport/integrations/iap-admission-rpc";
+
 export class StaffPasswordControlPlane extends GreenfieldGuardedEntrypoint{
   async establishFromCloudflare(identity:VerifiedAccessIdentity,input:{password:string}){
     const context=createRequestContext(this.env.APP_ENV);

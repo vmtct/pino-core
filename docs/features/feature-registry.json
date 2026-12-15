@@ -359,7 +359,8 @@
       "title": "TOS Access Control",
       "specPath": "docs/features/approved/tos-access-control.md",
       "supplementalPaths": [
-        "docs/features/approved/tos-access-control-greenfield-bootstrap.md"
+        "docs/features/approved/tos-access-control-greenfield-bootstrap.md",
+        "docs/features/approved/tos-access-control-iap-admission-pap2826.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",

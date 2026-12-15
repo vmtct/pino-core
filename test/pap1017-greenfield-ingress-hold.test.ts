@@ -29,7 +29,7 @@ describe("PAP-1017 exact held Core candidate ingress", () => {
       "AfterschoolPinBffControlPlane", "AiDataProposalControlPlane", "BoAccessControlPlane",
       "DisplayRuntimeControlPlane", "FamilyProgramSummaryControlPlane", "FounderControlPlane",
       "HoChecklistControlPlane", "HoEditorialControlPlane", "HoPinoriaItemControlPlane",
-      "HoWorldControlPlane", "ParentMemberControlPlane", "PinerHandoffControlPlane",
+      "HoWorldControlPlane", "IapApplicationControlPlane", "ParentMemberControlPlane", "PinerHandoffControlPlane",
       "PinoriaTvControlPlane", "PrivatePortfolioReaderControlPlane", "PublicOpenStudioControlPlane",
       "PublicWebCmsControlPlane", "StaffPasswordControlPlane", "StaffRegistrationControlPlane",
       "ToppiRewardControlPlane", "TosLearningControlPlane", "WebsiteSyntheticIntakeControlPlane",
