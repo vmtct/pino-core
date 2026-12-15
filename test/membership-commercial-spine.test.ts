@@ -56,6 +56,23 @@ describe("B1 pause, renewal grace, and Specialty Entitlement",()=>{
 
 describe("B1 audit and boundary",()=>{it("records all canonical B1 actions without Enrollment or digital-access side effects",async()=>{const actions=(await db.prepare(`SELECT DISTINCT action FROM audit_events WHERE action LIKE 'membership.%'`).all<{action:string}>()).results.map(row=>row.action);expect(actions).toEqual(expect.arrayContaining(["membership.subscription_created","membership.subscription_activated","membership.subscription_completed","membership.subscription_cancelled","membership.subscription_superseded","membership.service_unit_purchased","membership.service_unit_carried_in","membership.service_unit_granted","membership.service_unit_consumed","membership.subscription_pause_created","membership.subscription_pause_cancelled","membership.renewal_grace_authorized","membership.renewal_grace_revoked","membership.specialty_entitlement_granted","membership.specialty_entitlement_revoked"]));expect(Number((await db.prepare(`SELECT count(*) count FROM enrollments`).first<{count:number}>())?.count)).toBe(0);expect(await tableExists("content_access_grants")).toBe(false);expect(await count("open_studio_passes")).toBe(0);});});
 
+describe("PAP-2794 retired renewal grace admission",()=>{
+  it("preserves existing authorization and revocation, rejects fresh grace with zero writes",async()=>{
+    const predecessor=await subscriptions.createAndActivate(context(),acquisition("pap2794-grace-retirement",2));
+    const input={studentProfileId:studentId,pathProgramId:pathId,predecessorSubscriptionId:predecessor.id,validFromLocalDate:"2026-11-01",validUntilExclusiveLocalDate:"2026-11-02",policyEffectiveAt:clock().toISOString(),authorizedByUserId:userId,reason:"Historical grace"};
+    const existing=await overlays.authorizeRenewalGrace(context(),input);
+    const retired=new CommercialOverlayService(db,clock,missingResolver(),"RETIRED"),snapshot=()=>Promise.all(["renewal_grace_authorizations","audit_events","service_unit_movements"].map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
+    const before=await snapshot();
+    expect(await retired.authorizeRenewalGrace(context(),input)).toEqual(existing);
+    expect(await snapshot()).toEqual(before);
+    expect((await retired.revokeRenewalGrace(context(),existing.id,{revokedByUserId:userId,reason:"Release legacy grace"})).revokedAt).not.toBeNull();
+    const after=await snapshot();
+    await expect(retired.authorizeRenewalGrace(context(),{...input,validFromLocalDate:"2026-12-01",validUntilExclusiveLocalDate:"2026-12-02"})).rejects.toThrow("Legacy renewal grace authorization is retired");
+    expect(await snapshot()).toEqual(after);
+    expect(after[2]).toEqual(before[2]);
+  });
+});
+
 describe("PAP-2794 candidate retired Service Unit commands",()=>{
   it("preserves exact historical commands while denying every fresh legacy unit writer without mutation",async()=>{
     const acquire=acquisition("pap2794-retire-original",4);

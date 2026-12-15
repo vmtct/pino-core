@@ -179,6 +179,29 @@ describe("PAP-2794 recurring contractual settlement candidate",()=>{
   });
 });
 
+describe("PAP-2794 retired advance-unit booking admission",()=>{
+  it("keeps exact legacy replay and cancellation but rejects new promises without writes",async()=>{
+    const f=await fixture("pap2794-advance-admission",3,"2026-12-01"),second=await additionalSession(f,"2026-09-09",2),third=await additionalSession(f,"2026-09-16",3);
+    const create={...replay(),studentProfileId:f.studentId,sessionId:f.sessionId,bookingBasis:"ADVANCE_UNIT" as const};
+    const requested=await bookings.create(ctx(),create);
+    const confirmation={...replay(),expectedVersion:1,actorUserId:f.userId};
+    const confirmed=await bookings.confirm(ctx(),requested.id,confirmation);
+    const pending=await bookings.create(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:second.sessionId,bookingBasis:"ADVANCE_UNIT"});
+    const retired=new BookingService(db,clock,"RETIRED"),snapshot=()=>Promise.all(["bookings","audit_events","command_receipts","service_unit_movements"].map(async t=>(await db.prepare("SELECT * FROM "+t+" ORDER BY 1").all()).results));
+    const before=await snapshot();
+    expect(await retired.create(ctx(),create)).toEqual(confirmed.booking);
+    expect(await retired.confirm(ctx(),requested.id,confirmation)).toEqual(confirmed);
+    await expect(retired.create(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:third.sessionId,bookingBasis:"ADVANCE_UNIT"})).rejects.toThrow("Legacy advance-unit booking is retired");
+    await expect(retired.confirm(ctx(),pending.id,{...replay(),expectedVersion:1,actorUserId:f.userId})).rejects.toThrow("Legacy advance-unit booking is retired");
+    expect(await snapshot()).toEqual(before);
+    expect((await retired.cancel(ctx(),pending.id,{...replay(),expectedVersion:1,actorUserId:f.userId,reason:"Release historical pending reservation"})).status).toBe("CANCELLED");
+    const independent=await retired.create(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:third.sessionId,bookingBasis:"EXPLORE"});
+    expect(independent.status).toBe("REQUESTED");
+    expect((await retired.confirm(ctx(),independent.id,{...replay(),expectedVersion:1,actorUserId:f.userId})).booking.status).toBe("CONFIRMED");
+    expect((await snapshot())[3]).toEqual(before[3]);
+  });
+});
+
 describe("PAP-2794 local populated participation FK-closure rehearsal",()=>{
   it("preserves historical participation, linked attendance, Diary and make-up; admits only proved no-unit recurring",async()=>{
     const source=await fixture("pap2794-fk-legacy",4,"2026-12-01");
