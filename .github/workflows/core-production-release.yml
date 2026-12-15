@@ -3,6 +3,7 @@ name: Core Production Release
 # PINO_RC_PREDECESSOR_INVENTORY_EVIDENCE: read-only diagnostic path; predecessor fence remains fail-closed.
 # RC remediation: exact-SHA retry predecessor fence remains fail-closed for unrelated versions.
 # Metadata gate uses the canonical PR project registry (PRJ-PLT for Production / Core).
+# PAP-224: bind the release job to the native GitHub production environment for Jira Deployments.
 run-name: "${{ github.event.issue.user.login == 'vmtct' && format('Core production release #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production release #{0} @ {1}', github.event.issue.number, github.sha) }}"
 
 on:
@@ -23,6 +24,7 @@ jobs:
       cancel-in-progress: false
     if: github.event.issue.title == '[GPT] Core production release' && github.event.issue.user.login == 'vmtct'
     runs-on: ubuntu-latest
+    environment: production
     timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
