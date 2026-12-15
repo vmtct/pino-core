@@ -1,4 +1,4 @@
-import {blocksLegacyWorldDefinitionWrite} from "./world-definition-boundary";
+import {blocksLegacyWorldDefinitionWrite,blocksLegacyWorldInstanceAccess} from "./world-definition-boundary";
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
@@ -11,13 +11,12 @@ import { R2MediaStorage } from "../../modules/media/infrastructure/r2/r2-media-s
 
 type Result={status:number;body:{data:unknown}};
 type Permission=
-  |"pinoria.world.view"|"pinoria.world.manage"|"pinoria.world.delete"
-  |"pinoria.world.instance.view"|"pinoria.world.instance.grant"|"pinoria.world.instance.configure"
-  |"pinoria.world.instance.set_live"|"pinoria.world.instance.revoke"|"pinoria.world.instance.delete";
+  |"pinoria.world.view"|"pinoria.world.manage"|"pinoria.world.delete";
 
 export async function dispatchPinoriaWorldTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const path=request.path.replace(/^\/+|\/+$/g,"");if(!path.startsWith("pinoria/worlds"))return null;
   requireLocalPasswordPrincipal(principal);
+  if(blocksLegacyWorldInstanceAccess(path))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Legacy global WorldInstance access is retired; use selected-Center Avatar World",category:"forbidden",httpStatus:403});
   if(blocksLegacyWorldDefinitionWrite(path,request.method.toUpperCase()))throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"World definition writes are restricted to Head Office",category:"forbidden",httpStatus:403});
   const method=request.method.toUpperCase(),body=objectBody(request.body),service=new PinoriaWorldService(env.DB);
 
@@ -39,31 +38,6 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
     await authorize(access,principal,"pinoria.world.manage");
     return created(await service.createWorld(context,principal.userId,{key:string(body.key),displayName:optionalText(body.displayName)??"",descriptionText:optionalText(body.descriptionText)??"",worldType:worldType(body.worldType),thumbnailAssetKey:nullable(body.thumbnailAssetKey),metadata:optionalObject(body.metadata)??{}}));
   }
-  if(path==="pinoria/worlds/instances"&&method==="GET"){
-    await authorize(access,principal,"pinoria.world.instance.view");
-    const status=optionalText(body.status),sortDirection=optionalText(body.sortDirection);
-    if(status&&!["LIVE","INACTIVE","REVOKED"].includes(status))invalid("Invalid status");
-    if(sortDirection&&!["ASC","DESC"].includes(sortDirection))invalid("Invalid sort direction");
-    return ok(await service.instanceDirectory({
-      query:optionalText(body.query)??undefined,worldId:optionalText(body.worldId)??undefined,
-      status:status as "LIVE"|"INACTIVE"|"REVOKED"|undefined,
-      limit:body.limit===undefined?undefined:integer(body.limit),
-      offset:body.offset===undefined?undefined:integer(body.offset),
-      sortKey:optionalText(body.sortKey)??undefined,
-      sortDirection:sortDirection as "ASC"|"DESC"|undefined
-    }));
-  }
-  if(path==="pinoria/worlds/learners"&&method==="GET"){await authorize(access,principal,"pinoria.world.instance.view");return ok(await service.learners());}
-  const learner=/^pinoria\/worlds\/learners\/([0-9a-f-]{36})$/.exec(path);
-  if(learner&&method==="GET"){await authorize(access,principal,"pinoria.world.instance.view");return ok(await service.studentInstances(id<"student_profile">(learner[1])));}
-  const live=/^pinoria\/worlds\/students\/([0-9a-f-]{36})\/live$/.exec(path);
-  if(live&&method==="GET"){await authorize(access,principal,"pinoria.world.instance.view");return ok(await service.liveForStudent(id<"student_profile">(live[1])));}
-  const grant=/^pinoria\/worlds\/learners\/([0-9a-f-]{36})\/instances$/.exec(path);
-  if(grant&&method==="POST"){
-    await authorize(access,principal,"pinoria.world.instance.grant");
-    return created(await service.grantWorld(context,principal.userId,id<"student_profile">(grant[1]),id<"pinoria_world">(body.worldId),optionalText(body.displayLabel)??undefined));
-  }
-
   const world=/^pinoria\/worlds\/([0-9a-f-]{36})$/.exec(path);
   if(world&&method==="PATCH"){
     await authorize(access,principal,"pinoria.world.manage");
@@ -104,24 +78,6 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
     await authorize(access,principal,"pinoria.world.delete");return ok(await service.deleteLayer(context,id<"pinoria_world_scene_layer">(layer[1]),positive(body.expectedVersion)));
   }
 
-  const instance=/^pinoria\/worlds\/instances\/([0-9a-f-]{36})$/.exec(path);
-  if(instance&&method==="GET"){await authorize(access,principal,"pinoria.world.instance.view");return ok(await service.instance(id<"pinoria_world_instance">(instance[1])));}
-  if(instance&&method==="DELETE"){await authorize(access,principal,"pinoria.world.instance.delete");return ok(await service.deleteInstance(context,id<"pinoria_world_instance">(instance[1])));}
-  const command=/^pinoria\/worlds\/instances\/([0-9a-f-]{36})\/(set-live|revoke|reactivate)$/.exec(path);
-  if(command&&method==="POST"){
-    const instanceId=id<"pinoria_world_instance">(command[1]);
-    if(command[2]==="set-live"){await authorize(access,principal,"pinoria.world.instance.set_live");return ok(await service.setLive(context,principal.userId,instanceId));}
-    await authorize(access,principal,"pinoria.world.instance.revoke");
-    return ok(command[2]==="revoke"?await service.revoke(context,principal.userId,instanceId):await service.reactivate(context,principal.userId,instanceId));
-  }
-  const sceneAccess=/^pinoria\/worlds\/instances\/([0-9a-f-]{36})\/scenes\/([0-9a-f-]{36})$/.exec(path);
-  if(sceneAccess&&method==="PUT"){
-    await authorize(access,principal,"pinoria.world.instance.configure");return ok(await service.setSceneAccess(context,principal.userId,id<"pinoria_world_instance">(sceneAccess[1]),id<"pinoria_world_scene">(sceneAccess[2]),boolean(body.accessible)));
-  }
-  const layerUnlock=/^pinoria\/worlds\/instances\/([0-9a-f-]{36})\/layers\/([0-9a-f-]{36})$/.exec(path);
-  if(layerUnlock&&method==="PUT"){
-    await authorize(access,principal,"pinoria.world.instance.configure");return ok(await service.setLayerUnlock(context,principal.userId,id<"pinoria_world_instance">(layerUnlock[1]),id<"pinoria_world_scene_layer">(layerUnlock[2]),boolean(body.unlocked)));
-  }
   return null;
 }
 

@@ -7,3 +7,8 @@ export function blocksLegacyWorldDefinitionWrite(path:string,method:string):bool
  if(!/^pinoria\/worlds(?:\/|$)/.test(path)||["GET","HEAD","OPTIONS"].includes(method))return false;
  return !(method==="POST"&&instancePost.test(path)||method==="PUT"&&instancePut.test(path)||method==="DELETE"&&instanceDelete.test(path));
 }
+
+/** PAP-2838: legacy GLOBAL learner/instance BO routes are retired for every verb. */
+export function blocksLegacyWorldInstanceAccess(path:string):boolean{
+ return /^pinoria\/worlds\/(?:instances|learners|students)(?:\/|$)/.test(path);
+}
