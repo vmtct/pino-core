@@ -22,3 +22,8 @@ Extension of existing PLT-ACCESS / tos-access-control (not another Team surface)
 - F6 Invariants: deny-by-default, fixed Staging host and explicit audience, no Production, no implicit Team or Quote grants. No business policy change.
 - Integration and UX: existing Staging gateway must bind a dedicated Core entrypoint, validate origin/CSRF/rate limit and keep sealed envelope in host-only HttpOnly Secure cookie. Native P30/session transport and explicit Quote authority enforcement remain S04/S05; Public Viewer independent.
 - No live credential provisioning, deployment or grant admitted by isolated candidate. Shared entrypoint integration, runtime key and protected CI/CD require fresh custody and gates. This candidate adds no production runtime path.
+
+
+# PAP-2831 — Core service binding & native IAP Staging admission
+
+Founder approved A1–A7 and exact Gate1A efca5555. Source-only integration: additive private named RPC, deny-by-default Staging, dedicated key configured separately, no public route, existing Team and Founder unchanged. Transport boundary accepts exactly origin/email/password or origin/session; no arbitrary actor, sanitizes all error payloads; no bootstrap or recovery. Source registration extends approved PLT-ACCESS contract. Shared index export requires fresh JIT after current Core writer releases. Runtime binding, key provisioning, protected CI/CD and authenticated positive/negative M1B are separate from local synthetic evidence. No Quote command binding or Production change.
