@@ -154,6 +154,8 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.tv.visibility.list", "pinoria", "List visible logical TVs", "Authenticated Staff TOS Center-scoped metadata only, without Policy config, Player or Display.", "read", "TOS", CENTER_SCOPES),
   // PAP-1650 / PNR-TV: dedicated published-only Center permission; not a physical TV, private config or role grant.
   permission("pinoria.tv.published.view", "pinoria", "View published logical TV Policy", "Read only the active published projection Policy for an explicitly authorized TOS Staff Center, without drafts, private data, Device or Viewer session.", "read", "TOS", CENTER_ONLY),
+  // PAP-2768 / PNR-TV: Station mutation only, independent from BO Manual and TV reads.
+  permission("pinoria.student_house.gift.resolve", "pinoria", "Resolve Student House Gift", "Accept one free eligible Item or Skip for an exact open learner Visit, under an authorized active TOS Staff Center. No BO inventory, PLS or TV mutation authority.", "mutation", "TOS", CENTER_ONLY),
   // PAP-2041 / PNR-TV: supplemental display-only permission, never a role grant.
   permission("pinoria.tv.dressing.view", "pinoria", "View Dressing Avatar suggestions", "Read up to three unowned published renderable Items for the current learner Visit on an authorized logical TV Center.", "read", "TOS", CENTER_ONLY),
   permission("pinoria.tv.config.publish", "pinoria", "Publish Pinoria TV configuration", "Publish or revert validated TV configuration by optimistic revision in authorized scope.", "mutation", "BO", CENTER_SCOPES),

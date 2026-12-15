@@ -2026,3 +2026,21 @@ test("PAP-2538 exact Staff bank structural SQL only after applied 0220; reject d
  const renamed={...sources,"0221_renamed.sql":sql};delete renamed[staffBankMigrationName];
  assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
 });
+
+const giftMigrationName="0222_pinoria_student_house_gift.sql";
+test("PAP-2768 exact Gift structural SQL only after applied 0221; reject drift, rename, and predecessor gap",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=giftMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<giftMigrationName),sql=sources[giftMigrationName],exact=/requires exact PAP-2768 0222 Student House Gift admission/;
+ assert.equal(ledger.at(-1),staffBankMigrationName);
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"e53b707db34c664beb5b7a87de02deffaaca7e386eb84c554192608035f1119e");
+ assert.deepEqual(run(sources,ledger).pending,[giftMigrationName]);
+ assert.equal(run(sources,[...ledger,giftMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[giftMigrationName]:sql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[giftMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[staffBankMigrationName]:sources[staffBankMigrationName]+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0222_renamed.sql":sql};delete renamed[giftMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+});

@@ -41,6 +41,9 @@ import {dispatchTosOpenStudioWalkin} from "./open-studio-walkin-transport";
 import {dispatchTosTvLogicalVisibility} from "./tos-tv-logical-visibility";
 import {dispatchTosTvPublishedPolicyRead} from "./tos-tv-published-policy-read";
 import {dispatchTosTvDressingRead} from "./tos-tv-dressing-read";
+import {dispatchStudentHouseGiftStation} from "./tos-student-house-gift";
+import {dispatchStudentHouseGiftTv} from "./tos-student-house-gift-tv";
+import {runAcceptedStudentHouseGift} from "../../modules/pinoria/application/pinoria-student-house-gift-scheduled";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
@@ -50,24 +53,25 @@ import {DisplayPlatformService} from "../../modules/display/application/display-
 
 export type TosLearningRequest=DayOfLearningRequest;
 export interface TosLearningResponse{status:number;body:unknown;requestId:string}
+type GiftWaitUntil=(task:Promise<void>)=>void;
 
-export async function executeTosLearningRequest(env:Env,request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{
-  return executeWithPrincipal(env,request,access=>access.resolvePrincipal(identity));
+export async function executeTosLearningRequest(env:Env,request:TosLearningRequest,identity:VerifiedAccessIdentity,waitUntil?:GiftWaitUntil):Promise<TosLearningResponse>{
+  return executeWithPrincipal(env,request,access=>access.resolvePrincipal(identity),undefined,waitUntil);
 }
-export async function executeTosLearningAsPrincipal(env:Env,request:TosLearningRequest,principal:AccessPrincipal):Promise<TosLearningResponse>{
-  return executeWithPrincipal(env,request,access=>access.validatePrincipal(principal));
+export async function executeTosLearningAsPrincipal(env:Env,request:TosLearningRequest,principal:AccessPrincipal,waitUntil?:GiftWaitUntil):Promise<TosLearningResponse>{
+  return executeWithPrincipal(env,request,access=>access.validatePrincipal(principal),undefined,waitUntil);
 }
 export async function executeTosLearningStaffPinRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
   return executeWithPrincipal(env,request,async()=>staffPinService(env).resolve(token));
 }
-export async function executeTosLearningPasswordRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
-  return executeWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token));
+export async function executeTosLearningPasswordRequest(env:Env,request:TosLearningRequest,token:string,waitUntil?:GiftWaitUntil):Promise<TosLearningResponse>{
+  return executeWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),undefined,waitUntil);
 }
 export async function executeTosLearningSupportRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
   return executeWithPrincipal(env,request,null,token);
 }
 
-async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,supportToken?:string):Promise<TosLearningResponse>{
+async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,supportToken?:string,waitUntil?:GiftWaitUntil):Promise<TosLearningResponse>{
   let context=createRequestContext(env.APP_ENV);
   try{
     preflightAccessRuntime(env.DB,context);
@@ -87,6 +91,11 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
     if(tvVisibility)return{status:tvVisibility.status,body:tvVisibility.body,requestId:context.requestId};
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    // PAP-2768: exact Station command and TV read routes. Never dispatch a worker from a client route.
+    const giftStation=await dispatchStudentHouseGiftStation(env,operatorContext,access,principal,request,waitUntil?visitId=>waitUntil(runAcceptedStudentHouseGift(env,visitId)):undefined);
+    if(giftStation)return{status:giftStation.status,body:giftStation.body,requestId:context.requestId};
+    const giftTv=await dispatchStudentHouseGiftTv(env,operatorContext,access,principal,request);
+    if(giftTv)return{status:giftTv.status,body:giftTv.body,requestId:context.requestId};
     // PAP-1574: exact Guest namespace; provider-only mode, default Staging OFF.
     const guestPath=request.path.replace(/^\/+|\/+$/g,"");
     if(guestPath===GUEST_HOUSE_VISIT_ROUTE_PREFIX||guestPath.startsWith(GUEST_HOUSE_VISIT_ROUTE_PREFIX+"/")){

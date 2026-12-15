@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2768: exact populated local D1-rehearsed Gift job schema; no generic exception.
+  "0222_pinoria_student_house_gift.sql": Object.freeze({
+    sha256: "e53b707db34c664beb5b7a87de02deffaaca7e386eb84c554192608035f1119e",
+    previousHead: "0221_workforce_staff_current_bank_profile.sql",
+  }),
   // PAP-2538: exact local D1 replay and populated synthetic CAS rehearsal; no generic exception.
   "0221_workforce_staff_current_bank_profile.sql": Object.freeze({
     sha256: "965a80a340e1c1cb68d3fe4e3bff83479dcad1a251dcfdc7784903b827131f6b",
@@ -602,6 +607,11 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2403: exact Mission SQL and predecessor bytes; never generic admission.
     // PAP-2485: admit only the rehearsed 0217 bytes after exact applied 0216.
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
+    if(file==="0222_pinoria_student_house_gift.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0221_workforce_staff_current_bank_profile.sql"])).digest("hex") === "965a80a340e1c1cb68d3fe4e3bff83479dcad1a251dcfdc7784903b827131f6b") continue;
+      fail("requires exact PAP-2768 0222 Student House Gift admission: "+file);
+    }
     if(file==="0221_workforce_staff_current_bank_profile.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0220_staff_custom_role_identity.sql"])).digest("hex") === "a5905a0db0366c549410f5f4ae63c95444ed05952d2a9587a18acabff7612e1e") continue;
