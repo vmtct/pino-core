@@ -15,7 +15,7 @@ code_modules: src/modules/global-tags
 
 # Global Tag Service
 
-Registration candidate only; source authority is DOC-56 (https://app.notion.com/p/4318156e326f81358ba7ff1f20e11218) and PAP-2834. Do not mount consumers or interpret this document as deployment, ACL materialization or FE gate approval.
+Canonical source registration; product authority is DOC-56 (https://app.notion.com/p/4318156e326f81358ba7ff1f20e11218) and PAP-2834. Do not mount consumers or interpret this document as deployment, ACL materialization or FE gate approval.
 
 ## Scope classification
 
@@ -43,17 +43,21 @@ Private authenticated Founder Control Plane, live protected GLOBAL system Founde
 
 Server UTC instant and canonical actor; immutable key/UUID/creation facts; archived metadata frozen and no new links. Existing links/history remain readable only through native ACL, detach separately admitted. Record deletion cleanup atomic; no orphan links.
 
-### F4. Data and Persistence
+### F4. Mutation Safety, Idempotency, and Concurrency
 
 D1 additive definitions and immutable actor-scoped command receipts, existing audit_events, native atomic batch. Normalized unique key includes archived definitions; version CAS and rollback on failed audit/receipt. Published Specialty and Syllabus historical metadata remains frozen; toolTags remain academic semantics until separately reviewed. Single writer per consumer, no inferred legacy classification.
 
-### F5. Contracts and Integration
+### F5. Audit and Change Provenance
 
-Native private API create/list/get/patch/archive; strict payloads, idempotency fingerprint and immutable result snapshots. Explicit approved AC fixed/elective classification maps exact registered UUIDs at import, not prefix or missing tag. Existing Subscription Specialty Grant is sole learning entitlement. No consumer integration in T1/T2.
+Native audit_events persist canonical actor, request, subject, UTC and resulting version with immutable actor-scoped command receipts in the same transaction. Native private API create/list/get/patch/archive; strict payloads, idempotency fingerprint and immutable result snapshots. Explicit approved AC fixed/elective classification maps exact registered UUIDs at import, not prefix or missing tag. Existing Subscription Specialty Grant is sole learning entitlement. No consumer integration in T1/T2.
 
-### F6. Security, Reliability, and Observability
+### F6. Policy, Configuration, and Decision Ownership
 
 Deny absent/revoked/wrong-role/Center-only grants and Production mutation; check Founder at commit. Positive/negative tests, concurrent CAS and replay, fault-injection rollback, source and exact served pins. No secret, private record, or provider diagnostic leakage.
+
+### F7. Errors, Observability, and Operational Failure
+
+Typed validation/conflict/denial and request correlation; generic failure without internal SQL or private data. Failed or ambiguous writes require independent readback before any retry. Unknown authorization, unavailable schema or incompatible release fence fails closed. No provider refusal replay or Production mutation.
 
 ## Release boundary
 

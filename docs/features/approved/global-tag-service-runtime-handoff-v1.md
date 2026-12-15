@@ -14,7 +14,7 @@ parent_spec: docs/features/approved/global-tag-service.md
 
 ## Purpose
 
-T1/T2 bounded backend implementation, dynamic registry management without per-tag deployment. Registration candidate; no runtime grant or delivery approval inferred.
+T1/T2 bounded backend implementation, dynamic registry management without per-tag deployment. Canonical source handoff; no runtime grant or delivery approval inferred.
 
 ## Scope
 
@@ -62,15 +62,15 @@ Typed 400/403/404/405/409/422 and safe 500 on infrastructure failure; request ID
 
 ## Required tests
 
-Local domain, SQLite D1 adapter and native dispatcher tests, then real local Worker/D1 and full repository validation. Positive active Founder management, normalized collision, original replay, concurrent writes, revocation race, rollback faults, wrong role/Center/inactive/expired/mismatched actor, no public route. Authenticated Staging synthetic fixture read/write/reload, no non-Founder or Production access, exact CI/CD/served SHA. No tag-specific PR on later metadata creation. FE tests and M1 gates separate.
+Local domain, SQLite D1 adapter and native dispatcher tests, then real local workerd D1 and full repository validation. Positive active Founder management, normalized collision, original replay, concurrent writes, revocation race, rollback faults, wrong role/Center/inactive/expired/mismatched actor, no public route. Authenticated Staging synthetic fixture read/write/reload, no non-Founder or Production access, exact CI/CD/served SHA. No tag-specific PR on later metadata creation. FE tests and M1 gates separate.
 
 ## Validation commands
 
-Focused ops/pap2839-global-tag-contract.node-test.mjs, ops/pap2839-global-tag-registry.node-test.mjs, ops/pap2840-global-tag-founder-api.node-test.mjs; types/typecheck, lint, verify:feature-contracts, verify:access-registry-control-plane-v2, verify:migrations:portable, native Worker integration, protected PR/Main CI and guarded Staging CD.
+Focused ops/pap2839-global-tag-contract.node-test.mjs, ops/pap2839-global-tag-registry.node-test.mjs, ops/pap2840-global-tag-founder-api.node-test.mjs and ops/pap2840-global-tag-workerd-d1.node-test.mjs; types/typecheck, lint, verify:feature-contracts, verify:access-registry-control-plane-v2, verify:migrations:portable, native Worker integration, protected PR/Main CI and guarded Staging CD.
 
 ## Release risk classification
 
-Proposed Class C P1 due to privileged permission additions and new persisted data. No broadened role grants. Actual source/permission governance and exact release policy validation required.
+Class C P1 due to privileged permission additions and new persisted data. No broadened role grants. Actual source/permission governance and exact release policy validation required.
 
 ## Rollout and rollback safety
 
