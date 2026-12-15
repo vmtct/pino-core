@@ -1,6 +1,7 @@
 import type { FounderActorContext } from "../../app/request-context";
 import {dispatchFounderStaffRate} from "./founder-staff-rate";
 import {dispatchFounderAttributeDefinitions} from "./founder-attribute-definitions";
+import {dispatchFounderGlobalTags} from "./founder-global-tags";
 import {dispatchFounderMission} from "../ho/learning-mission-transport";
 import {dispatchFounderWorkshop} from "../ho/mytime-workshop-transport";
 import {dispatchFounderSpecialtyV2} from "../ho/specialty-v2-founder-transport";
@@ -36,6 +37,8 @@ export interface FounderResponse { status:number;body:unknown;requestId:string }
 export async function executeFounderRequest(env:Env,request:FounderRequest,actor:FounderActorContext):Promise<FounderResponse>{
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
+    const globalTags=await dispatchFounderGlobalTags(env,request,actor,context);
+    if(globalTags)return globalTags;
     const attributes=await dispatchFounderAttributeDefinitions(env,request,actor,context);
     if(attributes)return attributes;
     const specialtyV2=await dispatchFounderSpecialtyV2(env,request,actor,context);

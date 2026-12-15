@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
+import {executeFounderRequest} from "../src/transport/founder/founder-transport.ts";
 import {dispatchFounderGlobalTags} from "../src/transport/founder/founder-global-tags.ts";
 import {getPermissionDefinition} from "../src/modules/access-control/domain/permission-registry.ts";
 const uuid=n=>"019d1000-0001-7000-8000-"+String(n).padStart(12,"0");
@@ -72,4 +73,16 @@ test("production and environment mismatch denied, unknown route unhandled",async
  await assert.rejects(()=>dispatchFounderGlobalTags({...env,APP_ENV:"production"},create,actor,{...context,environment:"production"}),status(403));
  await assert.rejects(()=>call(create,actor,{...context,environment:"staging"}),status(403));
  assert.equal(await call({method:"GET",path:"other/definitions"}),null);assert.equal(count(sql),0);
+});
+
+test("mounted native Founder dispatcher returns typed create/list and denial",async t=>{
+ const {env,sql}=setup(t);
+ const c=await executeFounderRequest(env,create,actor);
+ assert.equal(c.status,201);assert.equal(c.body.data.definition.key,"fixed");
+ const l=await executeFounderRequest(env,{method:"GET",path:root},actor);
+ assert.equal(l.status,200);assert.equal(l.body.data.items.length,1);
+ sql.exec("UPDATE access_role_assignments SET status='removed'");
+ const denied=await executeFounderRequest(env,{method:"GET",path:root},actor);
+ assert.equal(denied.status,403);assert.equal(denied.body.error.code,"ACCESS_PERMISSION_DENIED");
+ assert.equal(count(sql),1);
 });
