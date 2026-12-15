@@ -1,5 +1,5 @@
-/** PAP-2768/PAP-650 M2 internal runtime composition. No mounted route or
- * scheduler in this candidate. Only trusted server-side ports supply proof.
+/** PAP-2768/PAP-650 M2 internal runtime composition.
+ * Only trusted server-side ports supply proof.
  * TV is read-only; a Station acceptance never waits for ownership settlement. */
 import type { RequestContext } from "../../../app/request-context";
 import { createRequestContext } from "../../../app/request-context";
@@ -69,9 +69,9 @@ export class StudentHouseGiftRuntime {
  }
  /** Bounded durable scan: call from trusted scheduled maintenance or internal
   * post-accept processing, never from a client-supplied queue/actor. */
- async runPending(context:RequestContext,limit=4):Promise<readonly WorkerOutcome[]>{
+ async runPending(context:RequestContext,limit=4,acceptedVisit?:GiftScope["visitId"]):Promise<readonly WorkerOutcome[]>{
   environment(context);if(context.actor!==undefined)denied();
-  const jobs=await this.store.pending(limit),results:WorkerOutcome[]=[];
+  const jobs=await this.store.pending(limit,acceptedVisit),results:WorkerOutcome[]=[];
   for(const j of jobs){
    const visitId=j.visit_id;
    const failed=async(code:TerminalFailure):Promise<WorkerOutcome>=>{

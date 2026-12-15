@@ -1,4 +1,4 @@
-/** PAP-2768/PAP-650: canonical Student Visit TV Wearing, unmounted read-only.
+/** PAP-2768/PAP-650: canonical Student Visit TV Wearing, read-only.
  * A receipt changes ritual phase, NEVER the selected slot projection.
  * Media is fetched for one equipped immutable revision to avoid repeatedly
  * transporting the entire sprite during ambient polling. */

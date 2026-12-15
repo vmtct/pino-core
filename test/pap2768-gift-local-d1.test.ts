@@ -4,16 +4,16 @@ import type {D1Migration} from "@cloudflare/vitest-pool-workers";
 import {expect,it} from "vitest";
 import {createCanonicalId} from "../src/platform/ids/canonical-id";
 import {createRequestContext,type RequestContext} from "../src/app/request-context";
-import {AccessService} from "../src/modules/access-control/application/access-service";
+import {executeTosLearningAsPrincipal} from "../src/transport/tos/tos-transport";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import {PERMISSION_REGISTRY} from "../src/modules/access-control/domain/permission-registry";
 import {PinoriaSelfLoadoutService,type ItemIdsBySlot} from "../src/modules/pinoria/application/pinoria-self-loadout-service";
 import {createStudentHouseGiftRuntime} from "../src/modules/pinoria/application/pinoria-student-house-gift-runtime";
 import {STUDENT_HOUSE_GIFT_PERMISSION} from "../src/modules/pinoria/application/pinoria-student-house-gift-store";
-import {dispatchStudentHouseGiftStation,STUDENT_HOUSE_GIFT_STATION_PATH} from "../src/transport/tos/tos-student-house-gift";
-import {dispatchStudentHouseGiftTv,GIFT_TV_WEARING_PATH,GIFT_TV_MEDIA_PATH} from "../src/transport/tos/tos-student-house-gift-tv";
+import {STUDENT_HOUSE_GIFT_STATION_PATH} from "../src/transport/tos/tos-student-house-gift";
+import {GIFT_TV_WEARING_PATH,GIFT_TV_MEDIA_PATH} from "../src/transport/tos/tos-student-house-gift-tv";
 
-it("MIG-0222 populated actual local D1: Station ACL, atomic async Gift, TV wearing and replay",async()=>{
+it("MIG-0222 populated actual local D1: mounted Station ACL, waitUntil, atomic Gift, TV wearing and replay",async()=>{
  const e=env as typeof env&{TEST_MIGRATIONS:D1Migration[];MIGRATION_REHEARSAL_DB:D1Database};
  const db=e.MIGRATION_REHEARSAL_DB,index=e.TEST_MIGRATIONS.findIndex(m=>m.name==="0222_pinoria_student_house_gift.sql");
  expect(index).toBeGreaterThan(0);expect(e.TEST_MIGRATIONS[index-1]?.name).toBe("0221_workforce_staff_current_bank_profile.sql");
@@ -57,11 +57,17 @@ it("MIG-0222 populated actual local D1: Station ACL, atomic async Gift, TV weari
  await applyD1Migrations(db,[e.TEST_MIGRATIONS[index]!]);expect(await snapshot()).toEqual(before);
  await applyD1Migrations(db,[e.TEST_MIGRATIONS[index]!]);expect(await snapshot()).toEqual(before);
  expect((await db.prepare("PRAGMA foreign_key_check").all()).results).toEqual([]);
- const local={...env,DB:db,APP_ENV:"development"} as Env,access=new AccessService(db),scope={centerId,visitId,visitVersion:1,policyRef:"tvp2-house-ambient-"+centerId};
- const station=(method:string,body:unknown,idempotencyKey?:string)=>dispatchStudentHouseGiftStation(local,ctx,access,principal,{method,path:STUDENT_HOUSE_GIFT_STATION_PATH,body,...(idempotencyKey?{idempotencyKey}:{})});
- const tv=async(path=GIFT_TV_WEARING_PATH,body:unknown=scope)=>dispatchStudentHouseGiftTv(local,ctx,access,principal,{method:"GET",path,body});
+ let blockWorker=false,unblock=()=>{};
+ const mediaGate=new Promise<void>(resolve=>{unblock=resolve;});
+ const media={async get(key:string){if(blockWorker)await mediaGate;return env.MEDIA.get(key);}} as R2Bucket;
+ const local={...env,DB:db,MEDIA:media,APP_ENV:"development"} as Env,scope={centerId,visitId,visitVersion:1,policyRef:"tvp2-house-ambient-"+centerId};
+ const tasks:Promise<void>[]=[];
+ const station=(method:string,body:unknown,idempotencyKey?:string)=>executeTosLearningAsPrincipal(local,{method,path:STUDENT_HOUSE_GIFT_STATION_PATH,body,...(idempotencyKey?{idempotencyKey}:{})},principal,task=>{blockWorker=true;tasks.push(task);});
+ const tv=(path=GIFT_TV_WEARING_PATH,body:unknown=scope)=>executeTosLearningAsPrincipal(local,{method:"GET",path,body},principal);
  const old=await tv();expect(old?.status).toBe(200);
- await expect(station("GET",scope)).rejects.toMatchObject({httpStatus:403});
+ expect(await station("GET",scope)).toMatchObject({status:403});
+ expect(tasks).toHaveLength(0);
+ expect(await executeTosLearningAsPrincipal({...local,APP_ENV:"production"},{method:"GET",path:GIFT_TV_WEARING_PATH,body:scope},principal)).toMatchObject({status:403});
  await db.prepare("INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key=?").bind(role,at,STUDENT_HOUSE_GIFT_PERMISSION).run();
  const result=await station("GET",scope),choice=(result?.body as {data:{offerToken:string;items:{itemId:string}[]}}).data;
  expect(choice.items.map(i=>i.itemId)).toEqual([gift.id]);
@@ -69,11 +75,14 @@ it("MIG-0222 populated actual local D1: Station ACL, atomic async Gift, TV weari
  expect(await station("POST",cmd,"pap2768-local-exact-key")).toMatchObject({status:202,body:{data:{state:"PENDING"}}});
  expect((await loadout.read(selfId,centerId)).version).toBe(1);
  expect(await tv()).toMatchObject({status:200,body:{data:{phase:"AMBIENT",wearing:{version:1,slots:{BACK:oldBack.id}}}}});
+ expect(tasks).toHaveLength(1);
+ unblock();await Promise.all(tasks);blockWorker=false;
  const worker=createStudentHouseGiftRuntime(local);
- expect(await worker.runPending(createRequestContext("development"),4)).toEqual([{visitId,result:"COMMITTED"}]);
  expect(await tv()).toMatchObject({status:200,body:{data:{phase:"AMBIENT",wearing:{version:2,slots:{...selections,BACK:gift.id}}}}});
  expect(await tv(GIFT_TV_MEDIA_PATH,{...scope,wearingVersion:2,itemId:gift.id,itemRevision:1})).toMatchObject({status:200,body:{data:{sha256:sha,itemId:gift.id}}});
  expect(await station("POST",cmd,"pap2768-local-exact-key")).toMatchObject({status:202,body:{data:{state:"COMMITTED"}}});
+ expect(tasks).toHaveLength(1);
+ expect(await executeTosLearningAsPrincipal(local,{method:"POST",path:GIFT_TV_WEARING_PATH,body:scope},principal)).toMatchObject({status:405});
  expect(await worker.runPending(createRequestContext("development"),4)).toEqual([]);
  expect(await db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership WHERE self_id=? AND status='ACTIVE'").bind(selfId).first()).toEqual({n:5});
  expect(await db.prepare("SELECT count(*) n FROM pinoria_self_item_ownership_events WHERE self_id=? AND provenance='SYSTEM'").bind(selfId).first()).toEqual({n:1});

@@ -1,4 +1,4 @@
-/** PAP-2768/PAP-650 — unmounted Station-only transport. No TV mutation,
+/** PAP-2768/PAP-650 — Station-only transport. No TV mutation,
  * no caller-provided Self, actor, media proof or worker control. */
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
@@ -35,7 +35,7 @@ export function parseStudentHouseGiftStation(request:TosLearningRequest):{method
  else return invalid();
  return {method,command:{...scope,...action,offerToken:b.offerToken,idempotencyKey:request.idempotencyKey}};
 }
-export async function dispatchStudentHouseGiftStation(env:Env,context:RequestContext,access:Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize">,principal:AccessPrincipal,request:TosLearningRequest):Promise<{status:number;body:unknown}|null>{
+export async function dispatchStudentHouseGiftStation(env:Env,context:RequestContext,access:Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize">,principal:AccessPrincipal,request:TosLearningRequest,onAccepted?:(visitId:Scope["visitId"])=>void):Promise<{status:number;body:unknown}|null>{
  const parsed=parseStudentHouseGiftStation(request);if(!parsed)return null;
  if(context.environment!==env.APP_ENV||(env.APP_ENV!=="staging"&&env.APP_ENV!=="development")||principal.externalProvider==="support"||!principal.staffMemberId||context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)return denied();
  const staffId=principal.staffMemberId;
@@ -52,5 +52,9 @@ export async function dispatchStudentHouseGiftStation(env:Env,context:RequestCon
  };
  const runtime=createStudentHouseGiftRuntime(env),actor={context,actorId:principal.userId,staffId,authorize};
  if(parsed.method==="GET")return {status:200,body:{data:await runtime.read(parsed.scope,actor)}};
- return {status:202,body:{data:await runtime.accept(parsed.command,actor)}};
+ const accepted=await runtime.accept(parsed.command,actor);
+ // The durable acceptance is already committed. A failure to enqueue fast-path
+ // processing cannot change its receipt; the existing cron recovers PENDING.
+ if(accepted.state==="PENDING"&&onAccepted){try{onAccepted(accepted.visitId);}catch{/* recovery remains durable */}}
+ return {status:202,body:{data:accepted}};
 }

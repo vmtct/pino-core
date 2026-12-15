@@ -105,9 +105,10 @@ export class StudentHouseGiftStore {
   return this.accept({...input,offers});
  }
  /** Internal pending scan only. No client-provided actor, Visit, or retry cursor. */
- async pending(limit:number){
+ async pending(limit:number,visitId?:VisitId){
   if(!Number.isSafeInteger(limit)||limit<1||limit>8)bad("Gift worker batch must be 1-8");
-  const rows=await this.db.prepare("SELECT * FROM pinoria_student_house_gift_jobs WHERE state=\x27PENDING\x27 ORDER BY accepted_at,visit_id LIMIT ?").bind(limit).all<Job>();
+  if(visitId!==undefined&&!isCanonicalId(visitId))bad("Invalid Gift recovery Visit");
+  const rows=visitId===undefined?await this.db.prepare("SELECT * FROM pinoria_student_house_gift_jobs WHERE state=\x27PENDING\x27 ORDER BY accepted_at,visit_id LIMIT ?").bind(limit).all<Job>():await this.db.prepare("SELECT * FROM pinoria_student_house_gift_jobs WHERE state=\x27PENDING\x27 AND visit_id=? LIMIT ?").bind(visitId,limit).all<Job>();
   return rows.results;
  }
  async checkPending(visitId:VisitId):Promise<"READY"|Failure|"TERMINAL">{

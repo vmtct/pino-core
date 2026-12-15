@@ -60,6 +60,7 @@ import { bindTvRuntimeObservation, mayPersistTvRuntimeSource } from "./modules/d
 import {runScheduledPostCleanup} from "./modules/piner-post/application/post-attachment-cleanup-scheduled";
 import {runScheduledPhotoLifecycle} from "./modules/workforce/application/timekeeping-photo-lifecycle-scheduled";
 import {runScheduledMaintenance} from "./app/scheduled-maintenance";
+import {runScheduledStudentHouseGiftRecovery} from "./modules/pinoria/application/pinoria-student-house-gift-scheduled";
 
 export default {
   async scheduled(controller, env): Promise<void> {
@@ -67,6 +68,7 @@ export default {
     await runScheduledMaintenance(
       () => runScheduledPostCleanup(controller.cron, env),
       () => runScheduledPhotoLifecycle(controller.cron, env),
+      () => runScheduledStudentHouseGiftRecovery(controller.cron, env),
     );
   },
   async fetch(request, env): Promise<Response> {
@@ -278,8 +280,8 @@ export class HoChecklistControlPlane extends GreenfieldGuardedEntrypoint{
 }
 
 export class TosLearningControlPlane extends GreenfieldGuardedEntrypoint{
-  async execute(request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{return executeTosLearningRequest(this.env,request,identity);}
-  async executeWithStaffPassword(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningPasswordRequest(this.env,request,token);}
+  async execute(request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{return executeTosLearningRequest(this.env,request,identity,task=>this.ctx.waitUntil(task));}
+  async executeWithStaffPassword(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningPasswordRequest(this.env,request,token,task=>this.ctx.waitUntil(task));}
   async executeWithSupportSession(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningSupportRequest(this.env,request,token);}
 }
 

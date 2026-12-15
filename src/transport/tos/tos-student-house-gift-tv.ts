@@ -1,4 +1,4 @@
-/** PAP-2768/PAP-650 — unmounted published TV read-only transport.
+/** PAP-2768/PAP-650 — published TV read-only transport.
  * No operator permission, raw asset key, arbitrary Self or worker control. */
 import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";

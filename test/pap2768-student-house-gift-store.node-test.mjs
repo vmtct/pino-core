@@ -285,10 +285,11 @@ function realRuntimeFixture(f){
  for(const file of ["0135_pinoria_tv_config_authority.sql","0178_pinoria_tv_logical_visibility.sql"])f.db.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
  f.db.prepare("INSERT INTO pinoria_tv_logical_visibility(policy_ref,display_name,visibility_scope,assigned_center_ids_json,revision,created_at,updated_at,created_by_user_id,updated_by_user_id) VALUES('tvp1-default','Synthetic House','CENTER',?,1,?,?,?,?)").run(JSON.stringify([center]),now,now,actor,actor);
  let mediaReads=0;
- const runtime=createStudentHouseGiftRuntime({APP_ENV:"staging",DB:f.wrapper,MEDIA:{async get(key){assert.match(key,/^pinoria\/item\/uploads\//);mediaReads++;return{size:bytes.length,httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:sha},async arrayBuffer(){return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}}}}});
+ const runtimeEnv={APP_ENV:"staging",DB:f.wrapper,MEDIA:{async get(key){assert.match(key,/^pinoria\/item\/uploads\//);mediaReads++;return{size:bytes.length,httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:sha},async arrayBuffer(){return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)}}}}};
+ const runtime=createStudentHouseGiftRuntime(runtimeEnv);
  const scope={centerId:center,visitId:visit,visitVersion:1,policyRef:"tvp2-house-ambient-"+center};
  const a={context:actorContext,actorId:actor,staffId:staff,authorize:async actual=>assert.deepEqual({centerId:actual.centerId,visitId:actual.visitId},{centerId:center,visitId:visit})};
- return {runtime,read:()=>runtime.read(scope,a),submit:token=>runtime.accept({...scope,action:"SELECT",itemId:gift,offerToken:token,idempotencyKey:"real-supplier-fixture"},a),worker:()=>runtime.runPending(context,4),get mediaReads(){return mediaReads}};
+ return {runtime,runtimeEnv,read:()=>runtime.read(scope,a),submit:token=>runtime.accept({...scope,action:"SELECT",itemId:gift,offerToken:token,idempotencyKey:"real-supplier-fixture"},a),worker:()=>runtime.runPending(context,4),get mediaReads(){return mediaReads}};
 }
 describe("PAP-2768 real supplier and canonical policy witness",()=>{
  each("actual PAP-2041 R2 proof and actual logical visibility schema compose with atomic Gift",async f=>{
@@ -358,5 +359,40 @@ describe("PAP-2768 authoritative TV Wearing from exact Visit",()=>{
   for(const field of ["selfId","actorId","assetKey","permission"])assert.throws(()=>parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_MEDIA_PATH,body:{...q,[field]:self}}),status(400));
   for(const method of ["POST","PATCH","DELETE"])assert.throws(()=>parseStudentHouseGiftTv({method,path:GIFT_TV_WEARING_PATH,body:scope}),status(405));
   assert.throws(()=>parseStudentHouseGiftTv({method:"GET",path:GIFT_TV_WEARING_PATH,body:{...scope,policyRef:"tvp2-house-ambient-"+id(50)}}),status(403));
+ });
+});
+
+import {runAcceptedStudentHouseGift,runScheduledStudentHouseGiftRecovery,STUDENT_HOUSE_GIFT_RECOVERY_CRON} from "../src/modules/pinoria/application/pinoria-student-house-gift-scheduled.ts";
+import {runScheduledMaintenance} from "../src/app/scheduled-maintenance.ts";
+describe("PAP-2768 durable async dispatch and recovery",()=>{
+ each("exact fast-path Visit only; concurrent recovery is idempotent",async f=>{
+  const x=realRuntimeFixture(f),choice=await x.read();await x.submit(choice.offerToken);
+  await runAcceptedStudentHouseGift(x.runtimeEnv,id(99));assert.equal(state(f.db).state,"PENDING");
+  await Promise.all([runAcceptedStudentHouseGift(x.runtimeEnv,visit),runScheduledStudentHouseGiftRecovery(STUDENT_HOUSE_GIFT_RECOVERY_CRON,x.runtimeEnv)]);
+  assert.equal(state(f.db).state,"COMMITTED");assert.equal(snapshot(f.db).grants,1);assert.equal(snapshot(f.db).loadout,2);
+  await runAcceptedStudentHouseGift(x.runtimeEnv,visit);assert.equal(snapshot(f.db).grants,1);
+ });
+ each("durable recovery survives fast-path R2 transient failure",async f=>{
+  const x=realRuntimeFixture(f),choice=await x.read();await x.submit(choice.offerToken);
+  const broken={...x.runtimeEnv,MEDIA:{get:async()=>{throw new Error("Synthetic transient");}}};
+  const before=snapshot(f.db);await assert.rejects(runAcceptedStudentHouseGift(broken,visit),/retained pending/);
+  assert.equal(state(f.db).state,"PENDING");assert.deepEqual(snapshot(f.db),before);
+  await assert.rejects(runScheduledStudentHouseGiftRecovery(STUDENT_HOUSE_GIFT_RECOVERY_CRON,broken),/retained pending/);
+  await runScheduledStudentHouseGiftRecovery(STUDENT_HOUSE_GIFT_RECOVERY_CRON,x.runtimeEnv);
+  assert.equal(state(f.db).state,"COMMITTED");assert.equal(snapshot(f.db).grants,1);
+ });
+ it("wrong cron and non-Staging scheduled recovery do no database or media work",async()=>{
+  const denied={prepare(){assert.fail("Unexpected D1 access");}},MEDIA={get(){assert.fail("Unexpected R2 access");}};
+  await runScheduledStudentHouseGiftRecovery("1 * * * *",{APP_ENV:"staging",DB:denied,MEDIA});
+  await runScheduledStudentHouseGiftRecovery(STUDENT_HOUSE_GIFT_RECOVERY_CRON,{APP_ENV:"production",DB:denied,MEDIA});
+  await runScheduledStudentHouseGiftRecovery(STUDENT_HOUSE_GIFT_RECOVERY_CRON,{APP_ENV:"development",DB:denied,MEDIA});
+  await runAcceptedStudentHouseGift({APP_ENV:"production",DB:denied,MEDIA},visit);
+ });
+ it("Gift recovery failures never suppress Camera or Post cleanup siblings",async()=>{
+  const calls=[],post=async()=>{calls.push("post");},photo=async()=>{calls.push("photo");},gift=async()=>{calls.push("gift");throw Error("synthetic gift failure");};
+  await assert.rejects(runScheduledMaintenance(post,photo,gift),/synthetic gift failure/);
+  assert.deepEqual(calls,["post","photo","gift"]);calls.length=0;
+  await assert.rejects(runScheduledMaintenance(async()=>{calls.push("post");throw Error("synthetic post");},photo,gift),/Multiple scheduled maintenance/);
+  assert.deepEqual(calls,["post","photo","gift"]);
  });
 });
