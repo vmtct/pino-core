@@ -38,7 +38,13 @@ test('pinned workflow census exactly regenerates all source files',()=>{
  const added=files.filter(f=>addedNames.has(f.name));
  const inv=buildWorkflowInventory('d19408beaf13deaa66b873160b38f27dbabd7eb2',files.filter(f=>!addedNames.has(f.name)));
  assert.equal(inv.rows.length,171);
- assert.deepEqual(inv,JSON.parse(read('ops/core-cd-v2/source-workflow-census.json')));
+ // PAP-2831: the historical baseline remains immutable. Pin the exact additive
+ // Staging-only bootstrap revision; all other historical workflow rows stay exact.
+ const historical=JSON.parse(read('ops/core-cd-v2/source-workflow-census.json'));
+ const oldBootstrap={name:'staging-runtime-secret-bootstrap.yml',sha256:'d47bfdfb03cd9ef43aefa640751b5a3fab3dd6a08fa726f986d20844ba5fa39e',tags:['EFFECT','INDIRECT'],reviewClass:'STAGING_CI_REVIEW'};
+ const newBootstrap={...oldBootstrap,sha256:'4b6c19d88845d4741612f9b953d016fd2b28b3da583b3f943c8783829d0bdc9c'};
+ assert.deepEqual(historical.rows.filter(x=>x.name===oldBootstrap.name),[oldBootstrap]);
+ assert.deepEqual(inv,{...historical,rows:historical.rows.map(x=>x.name===oldBootstrap.name?newBootstrap:x)});
  assert.deepEqual(buildWorkflowInventory(S(),added).rows,[
   {name:'core-cdv2-m4-bootstrap.yml',sha256:'283861d1ac2b423fecdc43dc8aecda583ee46284b155b62cb6a546b48524b612',tags:['EFFECT','INDIRECT'],reviewClass:'CREDENTIAL_SEPARATE'},
   {name:'core-cdv2-m4c-policy-review.yml',sha256:'2155e66ee8aadf3709a3c1495f7aca005120bfaad1dc2d8c47f7b062c1da6890',tags:[],reviewClass:'CREDENTIAL_SEPARATE'},
