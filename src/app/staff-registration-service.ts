@@ -337,6 +337,19 @@ export class StaffRegistrationService {
     const at = new Date().toISOString();
     const assignmentIds = input.assignments.map(() => createCanonicalId<"access_role_assignment">());
     const linkingExisting = Boolean(input.existingStaffMemberId);
+    // PAP-2444: the existing Founder GLOBAL approval can review a Center-selected request.
+    // Its Workforce relationship comes from the persisted intake Center, never an Access grant.
+    let founderSelectedCenter: CanonicalId<"center"> | null = null;
+    if (!scoped && !linkingExisting && (context.environment === "staging" || context.environment === "development")) {
+      const selected = await this.db.prepare("SELECT r.selected_center_id,c.status AS center_status FROM workforce_staff_registration_requests r LEFT JOIN centers c ON c.id=r.selected_center_id WHERE r.id=? AND r.status='PENDING' AND r.version=?")
+        .bind(requestId, request.version).first<{ selected_center_id: string | null; center_status: string | null }>();
+      if (!selected) fail(ErrorCode.Conflict, "Staff registration version changed", 409, "conflict");
+      // Historical requests without an explicit intake Center are not backfilled.
+      if (selected.selected_center_id !== null) {
+        founderSelectedCenter = registrationCenter(selected.selected_center_id);
+        if (selected.center_status !== "active") fail(ErrorCode.CenterInactive, "Selected Center is unavailable", 409, "conflict");
+      }
+    }
     let staffMemberId: CanonicalId<"staff_member">;
     let userId: CanonicalId<"access_user">;
     let accessStatements: D1PreparedStatement[];
@@ -414,17 +427,23 @@ export class StaffRegistrationService {
 
     // PAP-2444: the explicit selected-Center approval creates the separate Workforce affiliation.
     // Scoped review already forbids linking an existing Staff; never infer a legacy membership from Access.
-    const centerMembership = scoped && !linkingExisting ? {
-      id: createCanonicalId<"staff_center_membership">(), centerId: scoped.centerId,
+    const membershipCenter = scoped?.centerId ?? founderSelectedCenter;
+    const centerMembership = membershipCenter && !linkingExisting ? {
+      id: createCanonicalId<"staff_center_membership">(), centerId: membershipCenter,
     } : null;
     const statements: D1PreparedStatement[] = [
       ...(scoped ? [centerPolicy.prepareReviewCommitGuard(principal, scoped.centerId, requestId, scoped.expectedVersion, {roleId:input.assignments[0]!.roleId, permissionKeys:scopedRoleKeys})] : []),
       ...setupStatements,
       ...identity.statements,
-      ...(centerMembership ? [this.db.prepare(
+      ...(centerMembership ? [scoped ? this.db.prepare(
         "INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) " +
         "VALUES(?,?,?,'ACTIVE','AUTHORIZED_ASSIGNMENT',?,?,?,?,?)",
-      ).bind(centerMembership.id,staffMemberId,centerMembership.centerId,requestId,at,principal.userId,at,principal.userId)] : []),
+      ).bind(centerMembership.id,staffMemberId,centerMembership.centerId,requestId,at,principal.userId,at,principal.userId) : this.db.prepare(
+        // A drifted request/Center yields NULL, violating the canonical NOT NULL membership fence.
+        // This rolls back the whole original approval batch, not just the affiliation.
+        "INSERT INTO workforce_staff_center_memberships(id,staff_member_id,center_id,status,source,source_reference,created_at,created_by_user_id,updated_at,updated_by_user_id) " +
+        "VALUES(?,?,(SELECT c.id FROM workforce_staff_registration_requests r JOIN centers c ON c.id=r.selected_center_id AND c.status='active' WHERE r.id=? AND r.status='PENDING' AND r.version=? AND r.selected_center_id=?),'ACTIVE','AUTHORIZED_ASSIGNMENT',?,?,?,?,?)",
+      ).bind(centerMembership.id,staffMemberId,requestId,request.version,centerMembership.centerId,requestId,at,principal.userId,at,principal.userId)] : []),
       ...accessStatements,
       ...postAccessStatements,
       this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at, original),
@@ -438,7 +457,7 @@ export class StaffRegistrationService {
         "WORKFORCE_STAFF_REGISTRATION_APPROVED",
         "workforce_staff_registration_request",
         requestId,
-        { staffMemberId, userId, assignmentIds, linkingExisting, ...(scoped ? {centerId:scoped.centerId} : {}), ...(centerMembership ? {centerMembershipId:centerMembership.id} : {}) },
+        { staffMemberId, userId, assignmentIds, linkingExisting, ...(membershipCenter ? {centerId:membershipCenter} : {}), ...(centerMembership ? {centerMembershipId:centerMembership.id} : {}) },
         { type: "user", id: principal.userId },
         at,
       )),
