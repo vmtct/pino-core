@@ -8,7 +8,7 @@ import { captureWorldFrameRevision, sameWorldFrameRevision, type WorldFrameRevis
 type State = Awaited<ReturnType<PinoriaSelfSetService["read"]>>;
 type Slot = typeof SELF_EQUIPMENT_SLOTS[number];
 type Layer = Readonly<{target:WorldFrameMediaTarget;displayName:string;positionX:number;positionY:number;scale:number;rotationDegrees:number|null}>;
-export type WorldFrameDescriptor = Readonly<{revision:WorldFrameRevision;ready:boolean;layers:readonly Layer[];renderStack:readonly string[]}>;
+export type WorldFrameDescriptor = Readonly<{revision:WorldFrameRevision;ready:boolean;layers:readonly Layer[];renderStack:readonly string[];fingerprint:string}>;
 const finite=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v);
 function snapshot(m:Record<string,unknown>,target:WorldFrameMediaTarget){
   const {displayName,positionX,positionY,scale,rotationDegrees,itemRevision,assetKey,assetSha256,assetMimeType}=m;
@@ -40,8 +40,20 @@ function capture(s:State,centerId:string){
   }
   const active=revision.setItemId!==null;
   const ordered=(active?members:base).sort((a,b)=>SELF_COMPOSITE_LAYER_ORDER.indexOf(a.target.slot)-SELF_COMPOSITE_LAYER_ORDER.indexOf(b.target.slot));
-  const descriptor:WorldFrameDescriptor=Object.freeze({revision,ready:s.ready,layers:Object.freeze(ordered),renderStack:Object.freeze([...SELF_COMPOSITE_LAYER_ORDER])});
+  const descriptor=Object.freeze({revision,ready:s.ready,layers:Object.freeze(ordered),renderStack:Object.freeze([...SELF_COMPOSITE_LAYER_ORDER])});
   return {descriptor,stamp:JSON.stringify([s.ready,s.base.ready,baseStamps,memberStamps])};
+}
+/** The fingerprint is an opaque consistency validator, NOT an authorization token.
+ * It covers the complete persisted snapshot including private media provenance, but
+ * exposes only a SHA-256 digest, never storage keys or raw asset hashes.
+ */
+async function seal(captured:NonNullable<ReturnType<typeof capture>>):Promise<WorldFrameDescriptor>{
+ const bytes=new TextEncoder().encode(JSON.stringify([captured.descriptor.revision,captured.stamp]));
+ const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+ return Object.freeze({...captured.descriptor,fingerprint});
+}
+export async function describeWorldFrameSnapshot(state:State,centerId:string):Promise<WorldFrameDescriptor|null>{
+ const captured=capture(state,centerId);return captured?seal(captured):null;
 }
 /** Exactly two bounded reads; on drift the caller returns stale/unavailable and
  * refreshes explicitly, never retries automatically or returns partial media.
@@ -51,5 +63,5 @@ export async function readStableWorldFrame(readAuthorized:()=>Promise<State>,cen
   if(!first)return null;
   const last=capture(await readAuthorized(),centerId);
   if(!last||!sameWorldFrameRevision(first.descriptor.revision,last.descriptor.revision)||first.stamp!==last.stamp)return null;
-  return last.descriptor;
+  return seal(last);
 }
