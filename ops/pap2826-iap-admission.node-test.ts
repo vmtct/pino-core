@@ -16,11 +16,11 @@ async function fixture(environment = "staging", expiry = start + 30 * day) {
   let reads = 0, revokes = 0;
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const password = {
-    async login() { calls++; return { token, principal, expiresAt: new Date(expiry).toISOString(), passwordChangeRequired: change }; },
-    async status(t: string) { reads++; assert.equal(t, token); if (revoked || !active || now >= expiry) throw Error("Core denied"); return { principal, passwordChangeRequired: change }; },
-    async revoke(t: string) { assert.equal(t, token); revokes++; revoked = true; },
+    login() { calls++; return Promise.resolve({ token, principal, expiresAt: new Date(expiry).toISOString(), passwordChangeRequired: change }); },
+    status(t: string) { reads++; assert.equal(t, token); if (revoked || !active || now >= expiry) return Promise.reject(Error("Core denied")); return Promise.resolve({ principal, passwordChangeRequired: change }); },
+    revoke(t: string) { assert.equal(t, token); revokes++; revoked = true; return Promise.resolve(); },
   };
-  const auth = { async authorizeFounderHo(p: AccessPrincipal) { assert.equal(p, principal); if (!founder) throw Error("Founder denied"); } };
+  const auth = { authorizeFounderHo(p: AccessPrincipal) { assert.equal(p, principal); return founder ? Promise.resolve() : Promise.reject(Error("Founder denied")); } };
   const app = new IapApplicationAdmission(environment, password, auth, key, () => new Date(now));
   return { app, login: () => app.login(origin, { email: principal.email, password: "synthetic fixture only" }),
     now: (n: number) => { now = n; }, active: (b: boolean) => { active = b; },
@@ -28,7 +28,7 @@ async function fixture(environment = "staging", expiry = start + 30 * day) {
     counts: () => ({ calls, reads, revokes }), key };
 }
 
-test("Founder login issues only sealed IAP envelope, status is read-only", async () => {
+void test("Founder login issues only sealed IAP envelope, status is read-only", async () => {
   const f = await fixture(); const v = await f.login();
   assert.equal(v.userId, principal.userId); assert.equal(v.expiresAt, new Date(start + day).toISOString());
   assert.match(v.session, /^iap1\./); assert.ok(!v.session.includes(token)); assert.equal("token" in v, false);
@@ -36,19 +36,19 @@ test("Founder login issues only sealed IAP envelope, status is read-only", async
   assert.deepEqual(status, { userId: v.userId, email: v.email, expiresAt: v.expiresAt });
   assert.deepEqual(f.counts(), { calls: 1, reads: 1, revokes: 0 });
 });
-test("Core shorter expiry caps IAP expiry", async () => {
+void test("Core shorter expiry caps IAP expiry", async () => {
   const f = await fixture("staging", start + 60000); const v = await f.login();
   assert.equal(v.expiresAt, new Date(start + 60000).toISOString());
 });
-test("wrong environment and origin deny before credentials", async () => {
+void test("wrong environment and origin deny before credentials", async () => {
   const p = await fixture("production"); await assert.rejects(p.login()); assert.equal(p.counts().calls, 0);
   const f = await fixture(); await assert.rejects(f.app.login("https://founder.pinohouse.art", {email:"fixture@example.invalid",password:"fixture"})); assert.equal(f.counts().calls,0);
 });
-test("non-Founder or forced-change issuance revokes newly issued session", async () => {
+void test("non-Founder or forced-change issuance revokes newly issued session", async () => {
   const f = await fixture(); f.founder(false); await assert.rejects(f.login()); assert.equal(f.counts().revokes,1);
   const p = await fixture(); p.change(true); await assert.rejects(p.login()); assert.equal(p.counts().revokes,1);
 });
-test("direct Team bearer, wrong audience/origin, tamper and distinct key deny", async () => {
+void test("direct Team bearer, wrong audience/origin, tamper and distinct key deny", async () => {
   const f = await fixture(); const v = await f.login(); const parts=v.session.split(".");
   const tampered=parts[0]+"."+parts[1]+"."+(parts[2]![0]==="A"?"B":"A")+parts[2]!.slice(1);
   for (const [o,t] of [[origin,token],["https://founder.pinohouse.art",v.session],[origin,tampered],[origin,"iap2."+parts.slice(1).join(".")]]) {
@@ -57,7 +57,7 @@ test("direct Team bearer, wrong audience/origin, tamper and distinct key deny", 
   const other = await fixture(); await assert.rejects(other.app.status(origin,v.session));
   assert.equal(f.counts().reads,0); assert.equal(other.counts().reads,0);
 });
-test("fresh Founder, active user, forced change and expiry checks", async () => {
+void test("fresh Founder, active user, forced change and expiry checks", async () => {
   const f = await fixture(); const v = await f.login();
   f.founder(false); await assert.rejects(f.app.status(origin,v.session)); f.founder(true);
   f.active(false); await assert.rejects(f.app.status(origin,v.session)); f.active(true);
@@ -65,13 +65,13 @@ test("fresh Founder, active user, forced change and expiry checks", async () => 
   f.now(start+day); await assert.rejects(f.app.status(origin,v.session));
   assert.equal(f.counts().revokes,0);
 });
-test("logout revokes canonical session and prevents reuse", async () => {
+void test("logout revokes canonical session and prevents reuse", async () => {
   const f = await fixture(); const v=await f.login(); f.founder(false);
   assert.deepEqual(await f.app.logout(origin,v.session),{revoked:true});
   f.founder(true); await assert.rejects(f.app.status(origin,v.session));
   assert.equal(f.counts().revokes,1);
 });
-test("expired envelope can revoke its underlying Core session but never authorize", async () => {
+void test("expired envelope can revoke its underlying Core session but never authorize", async () => {
   const f = await fixture(); const v=await f.login(); f.now(start+day+1);
   await assert.rejects(f.app.status(origin,v.session));
   await f.app.logout(origin,v.session); assert.equal(f.counts().revokes,1);

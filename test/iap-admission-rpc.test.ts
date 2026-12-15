@@ -7,10 +7,10 @@ import { DomainError } from "../src/platform/errors/domain-error";
 
 const payload={origin,email:"founder@example.invalid",password:"synthetic-fixture"};
 const value={userId:"fixture",email:payload.email,expiresAt:"2030-01-01T00:00:00.000Z",session:"iap1.synthetic.envelope"};
-function fixture(error?:unknown){
+function fixture(error?: Error){
   const calls:string[]=[];
-  const fake={async login(){calls.push("login");if(error)throw error;return value;},async status(){calls.push("status");if(error)throw error;return {userId:value.userId,email:value.email,expiresAt:value.expiresAt};},async logout(){calls.push("logout");if(error)throw error;return {revoked:true};}};
-  return {calls,rpc:new IapAdmissionRpc(async()=>fake as unknown as IapApplicationAdmission)};
+  const fake={login(){calls.push("login");return error ? Promise.reject(error) : Promise.resolve(value);},status(){calls.push("status");return error ? Promise.reject(error) : Promise.resolve({userId:value.userId,email:value.email,expiresAt:value.expiresAt});},logout(){calls.push("logout");return error ? Promise.reject(error) : Promise.resolve({revoked:true});}};
+  return {calls,rpc:new IapAdmissionRpc(()=>Promise.resolve(fake as unknown as IapApplicationAdmission))};
 }
 describe("PAP-2831 private IAP RPC contract",()=>{
   it("validates host, exact payload and bounds before authority calls",async()=>{
@@ -35,7 +35,7 @@ describe("PAP-2831 private IAP RPC contract",()=>{
   it("no key or wrong environment fails closed before any database work",async()=>{
     const cfg: Parameters<typeof iapAdmissionForEnv>[0]={DB:env.DB,APP_ENV:"staging",STAFF_PASSWORD_PEPPER:"local-synthetic-iap-contract-pepper-not-a-real-secret"};
     for(const c of [cfg,{...cfg,APP_ENV:"production" as const,IAP_SESSION_ENVELOPE_KEY:"A".repeat(43)},{...cfg,IAP_SESSION_ENVELOPE_KEY:"wrong"},{...cfg,STAFF_PASSWORD_PEPPER:"",IAP_SESSION_ENVELOPE_KEY:"A".repeat(43)}]) expect(await iapAdmissionForEnv(c)).toBeNull();
-    expect(await new IapAdmissionRpc(async()=>null).login(payload)).toEqual({ok:false,code:"unavailable"});
+    expect(await new IapAdmissionRpc(()=>Promise.resolve(null)).login(payload)).toEqual({ok:false,code:"unavailable"});
     expect(await iapAdmissionForEnv({...cfg,IAP_SESSION_ENVELOPE_KEY:"A".repeat(43)})).toBeInstanceOf(IapApplicationAdmission);
   });
 });
