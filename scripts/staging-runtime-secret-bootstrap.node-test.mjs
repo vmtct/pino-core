@@ -536,8 +536,9 @@ test("PAP-2831 IAP key is an explicit create-if-absent Staging secret with canon
   assert.doesNotMatch(text, /versions secret (?:put|bulk).*--env production/);
   const generated = text.match(/secret="\$\(node -e '([^'\r\n]+)'\)"/);
   assert.ok(generated, "exact generation command absent");
-  const { execFileSync } = await import("node:child_process");
-  const sample = execFileSync(process.execPath, ["-e", generated[1]], { encoding: "utf8" });
+  assert.equal(generated[1], 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))');
+  const { randomBytes } = await import("node:crypto");
+  const sample = randomBytes(32).toString("base64url");
   assert.ok(/^[A-Za-z0-9_-]{43}$/.test(sample));
   assert.equal(Buffer.from(sample, "base64url").length, 32);
   assert.ok(Buffer.from(sample, "base64url").toString("base64url") === sample);
