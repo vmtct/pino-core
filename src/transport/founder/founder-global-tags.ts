@@ -92,7 +92,7 @@ export async function dispatchFounderGlobalTags(env:Pick<Env,"DB"|"APP_ENV">,req
   const ctx={actorId:principal.userId,requestId:context.requestId,environment:env.APP_ENV,replay} as const;
   try {
     const result=create?await service.create(ctx,body):retire?
-      await service.archive(ctx,parseCanonicalId<"global_tag">(id!),body):
+      await service.archive(ctx,parseCanonicalId<"global_tag">(id),body):
       await service.patch(ctx,parseCanonicalId<"global_tag">(id!),body);
     await principalFor(env.DB,actor,context);
     return reply(result,create&&!result.replayed?201:200);

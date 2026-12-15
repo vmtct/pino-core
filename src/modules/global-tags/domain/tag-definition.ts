@@ -51,7 +51,7 @@ function object(raw: unknown, fields: readonly string[]): Record<string, unknown
 function cleanText(raw: unknown, max: number, code: string): string {
   if (typeof raw !== "string") reject(code);
   const value = raw.trim().normalize("NFC");
-  if (value.length === 0 || [...value].length > max || /[\u0000-\u001f\u007f]/u.test(value)) reject(code);
+  if (value.length === 0 || [...value].length > max || [...value].some(character => { const point = character.charCodeAt(0); return point <= 31 || point === 127; })) reject(code);
   return value;
 }
 export function normalizeTagKey(raw: unknown): string {
