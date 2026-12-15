@@ -1,4 +1,4 @@
--- PAP-2846 candidate only. NOT an allocated migration. Local qualification only.
+-- PAP-2864 MIG-0225: Global Tag typed record associations and immutable command receipts.
 -- The owning record adapter supplies actual record ACL, lifecycle and CAS,
 -- and removes its associations in the same transaction as native record deletion.
 CREATE TABLE global_tag_associations (

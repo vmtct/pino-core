@@ -29,7 +29,7 @@ async function setup(t){
     parser.exec(source("../migrations/0001_platform_foundation.sql"));
     parser.exec("CREATE TABLE access_users(id TEXT PRIMARY KEY);");
     parser.exec(source("../migrations/0224_global_tag_registry.sql"));
-    parser.exec(source("./pap2846-tag-association-schema.candidate.sql"));
+    parser.exec(source("../migrations/0225_global_tag_associations.sql"));
     parser.exec("CREATE TABLE synthetic_records(kind TEXT,id TEXT,center TEXT,status TEXT,version INTEGER,PRIMARY KEY(kind,id));"+
       "CREATE TABLE synthetic_acl(actor TEXT,center TEXT,can_manage INTEGER,PRIMARY KEY(actor,center));"+
       "CREATE TABLE synthetic_events(kind TEXT,id TEXT,version INTEGER,payload TEXT CHECK(json_valid(payload)));"+

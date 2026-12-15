@@ -20,7 +20,7 @@ function setup(t) {
  sqlite.exec("CREATE TABLE access_users(id TEXT PRIMARY KEY);");
  sqlite.prepare("INSERT INTO access_users VALUES (?),(?)").run(actor,other);
  sqlite.exec(source("../migrations/0224_global_tag_registry.sql"));
- sqlite.exec(source("./pap2846-tag-association-schema.candidate.sql"));
+ sqlite.exec(source("../migrations/0225_global_tag_associations.sql"));
  sqlite.exec(`CREATE TABLE synthetic_records(kind TEXT,id TEXT,center TEXT,status TEXT,version INTEGER,PRIMARY KEY(kind,id));
   CREATE TABLE synthetic_acl(actor TEXT,center TEXT,can_manage INTEGER,PRIMARY KEY(actor,center));
   CREATE TABLE synthetic_events(kind TEXT,id TEXT,version INTEGER,payload TEXT CHECK(json_valid(payload)));

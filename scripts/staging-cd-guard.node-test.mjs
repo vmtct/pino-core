@@ -2084,3 +2084,22 @@ test("PAP-2850 exact Global Tag structural migration requires the applied exact 
  const unrelated={...sources,"0225_unrelated_trigger.sql":"CREATE TRIGGER unrelated BEFORE INSERT ON access_users BEGIN SELECT RAISE(ABORT,'unrelated'); END;"};
  assert.throws(()=>run(unrelated,[...ledger,globalTagMigrationName]),/requires explicit migration admission/);
 });
+
+const tagAssociationMigrationName="0225_global_tag_associations.sql";
+test("PAP-2864 exact Global Tag association migration requires applied exact 0224 predecessor",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=tagAssociationMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<tagAssociationMigrationName),sql=sources[tagAssociationMigrationName],exact=/requires exact PAP-2864 0225 Global Tag associations admission/;
+ assert.equal(ledger.at(-1),globalTagMigrationName);
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"81f420bcbbb611b2c0bee018f72a5dd14c144be00f992c33f059900389db94f0");
+ assert.deepEqual(run(sources,ledger).pending,[tagAssociationMigrationName]);
+ assert.equal(run(sources,[...ledger,tagAssociationMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[tagAssociationMigrationName]:sql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[tagAssociationMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[globalTagMigrationName]:sources[globalTagMigrationName]+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,[...ledger.slice(0,-1),tagAssociationMigrationName]),/non-prefix ledger divergence/);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0225_renamed.sql":sql};delete renamed[tagAssociationMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+});
