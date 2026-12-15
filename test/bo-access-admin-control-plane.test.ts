@@ -109,3 +109,23 @@ describe("private BO access administration control plane", () => {
     expect(selfAssignment.body).toMatchObject({ error: { code: "ACCESS_PROTECTED_FOUNDER" } });
   });
 });
+
+  it("denies authenticated ordinary Staff BO role mutation before creating a role", async () => {
+    const staffUserId = createCanonicalId<"access_user">();
+    const now = new Date().toISOString();
+    await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)")
+      .bind(staffUserId, now, now).run();
+    const staff: AccessPrincipal = {
+      userId: staffUserId, staffMemberId: null, externalProvider: "local_password",
+      externalSubject: `local-password:${staffUserId}`, email: "ordinary-staff-pap57@pino.invalid",
+    };
+    const roleKey = `pap57-denied-${createCanonicalId<"access_role">().slice(-8)}`;
+    const result = await executeBoAccessAsPrincipal(env, {
+      method: "POST", path: "access/roles",
+      body: { roleKey, displayName: "Must Never Be Created", permissionKeys: [] },
+    }, staff);
+    expect(result.status).toBe(403);
+    expect(result.body).toMatchObject({ error: { code: "ACCESS_SURFACE_DENIED" } });
+    const row = await db.prepare("SELECT id FROM access_roles WHERE role_key=?").bind(roleKey).first();
+    expect(row).toBeNull();
+  });
