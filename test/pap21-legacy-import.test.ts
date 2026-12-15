@@ -65,6 +65,9 @@ describe("PAP-21 governed legacy import", () => {
     const envelope = await syntheticEnvelope();
     const service = new Pap21LegacyImportService(db, envelope.bundleDigest);
 
+    const retired = new Pap21LegacyImportService(db, envelope.bundleDigest, "RETIRED");
+    await expect(retired.dryRun(envelope)).rejects.toThrow("PAP21_LEGACY_SERVICE_UNIT_IMPORT_RETIRED");
+    await expect(retired.execute(createRequestContext("development"), founder, envelope)).rejects.toThrow("PAP21_LEGACY_SERVICE_UNIT_IMPORT_RETIRED");
     const dry = await service.dryRun(envelope);
     expect(dry).toMatchObject({
       status: "READY",
@@ -134,7 +137,9 @@ describe("PAP-21 governed legacy import", () => {
       birth_precision: "YEAR_ONLY", mobile: null,
     });
 
-    const replay = await service.execute(createRequestContext("development"), founder, envelope);
+    const retiredDry = await retired.dryRun(envelope);
+    expect(retiredDry).toMatchObject({ status: "IDEMPOTENT_RETRY", target: { existingMappings: 351, mode: "REPLAY" } });
+    const replay = await retired.execute(createRequestContext("development"), founder, envelope);
     expect(replay).toMatchObject({ imported: false, status: "IDEMPOTENT_RETRY", target: { existingMappings: 351, mode: "REPLAY" } });
     const receipts = await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='PAP21_LEGACY_IMPORT_APPLIED'`).first<{count:number}>();
     expect(Number(receipts?.count)).toBe(1);

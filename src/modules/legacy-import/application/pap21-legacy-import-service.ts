@@ -61,12 +61,18 @@ export type Pap21DryRunResult = {
 };
 
 export class Pap21LegacyImportService {
-  constructor(private readonly db: Pap21Database, private readonly expectedBundleDigest = PAP21_BUNDLE_DIGEST) {}
+  constructor(private readonly db: Pap21Database, private readonly expectedBundleDigest = PAP21_BUNDLE_DIGEST,
+    private readonly unitWriteMode: "LEGACY_COMPATIBILITY" | "RETIRED" = "LEGACY_COMPATIBILITY") {}
+
+  private assertFreshImportAdmitted(): void {
+    if (this.unitWriteMode === "RETIRED") conflict("PAP21_LEGACY_SERVICE_UNIT_IMPORT_RETIRED");
+  }
 
   async dryRun(envelope: Pap21ImportEnvelope): Promise<Pap21DryRunResult> {
     const prepared = await prepare(envelope, this.expectedBundleDigest);
     const existing = await this.existingMappings();
     if (existing.length === 0) {
+      this.assertFreshImportAdmitted();
       await this.assertFreshTargetSafe(prepared);
       return result(prepared, 0, "READY");
     }
@@ -81,6 +87,7 @@ export class Pap21LegacyImportService {
       await this.assertReplayExact(prepared, existing);
       return { ...result(prepared, existing.length, "IDEMPOTENT_RETRY"), receipt: `audit:PAP21:${envelope.bundleDigest}:replay`, imported: false };
     }
+    this.assertFreshImportAdmitted();
     await this.assertFreshTargetSafe(prepared);
     const at = new Date().toISOString();
     const statements: Pap21Statement[] = [];
