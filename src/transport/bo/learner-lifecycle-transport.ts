@@ -329,7 +329,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   // contract-end edit. Authorize the existing feature before readback/replay.
   // No legacy unscoped fallback, new permission, or unit-ledger dependency.
   const contractualRoute=/^subscriptions\/([^/]+)\/(diary-consumption|contractual-end)$/.exec(path);
-  if(contractualRoute&&((method==="GET"&&contractualRoute[2]==="diary-consumption")||(method==="PATCH"&&contractualRoute[2]==="contractual-end"))){
+  if(contractualRoute&&(method==="GET"||(method==="PATCH"&&contractualRoute[2]==="contractual-end"))){
     if(!request.resource?.centerId||!isCanonicalId(request.resource.centerId)||!contractualRoute[1]||!isCanonicalId(contractualRoute[1]))invalid("Canonical Subscription and selected Center are required");
     const subscriptionId=id<"subscription">(contractualRoute[1]),centerId=id<"center">(request.resource.centerId);
     const subscription=await subscriptions.get(subscriptionId);
@@ -338,8 +338,13 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const scope={centerId,pathId:subscription.pathProgramId};
     await authorize(access,principal,"membership.subscription.view",scope);
     if(method==="GET"){
-      if(Object.keys(body).length!==0)invalid("Diary consumption read does not accept a body");
-      return ok(await readDiaryConsumption(db,subscriptionId,centerId));
+      if(Object.keys(body).length!==0)invalid("Contractual read does not accept a body");
+      if(contractualRoute[2]==="diary-consumption")return ok(await readDiaryConsumption(db,subscriptionId,centerId));
+      const canManage=await canAuthorize(access,principal,"membership.subscription.manage",scope);
+      const state=await new SubscriptionContractEndService(db).read(context,{subscriptionId,centerId},canManage);
+      await authorize(access,principal,"membership.subscription.view",scope);
+      if(canManage)await authorize(access,principal,"membership.subscription.manage",scope);
+      return ok(state);
     }
     await authorize(access,principal,"membership.subscription.manage",scope);
     if(Object.keys(body).length!==3||!Object.hasOwn(body,"contractualEndsOn")||!Object.hasOwn(body,"expectedVersion")||!Object.hasOwn(body,"reason"))invalid("Contractual end edit fields are invalid");
