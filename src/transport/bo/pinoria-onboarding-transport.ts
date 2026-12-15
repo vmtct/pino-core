@@ -67,8 +67,8 @@ async function requireRecipientCenter(
           SELECT 1 FROM house_memberships h
           JOIN open_studio_member_center_assignments a ON a.house_membership_id=h.id
           WHERE h.student_id=s.id AND a.center_id=?
-            AND a.effective_from<=datetime('now')
-            AND (a.effective_until_exclusive IS NULL OR a.effective_until_exclusive>datetime('now'))
+            AND a.effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            AND (a.effective_until_exclusive IS NULL OR a.effective_until_exclusive>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         )
         OR EXISTS(
           SELECT 1 FROM subscriptions sub
@@ -87,8 +87,8 @@ async function requireRecipientCenter(
           JOIN access_roles r ON r.id=a.role_id
           WHERE u.staff_member_id=s.id AND u.status='active'
             AND a.scope_type='CENTER' AND a.scope_id=? AND a.status='active'
-            AND a.effective_from<=datetime('now')
-            AND (a.effective_until IS NULL OR a.effective_until>datetime('now'))
+            AND a.effective_from<=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            AND (a.effective_until IS NULL OR a.effective_until>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             AND r.status='active'
             AND EXISTS(SELECT 1 FROM access_role_permissions rp WHERE rp.role_id=r.id)
         )
