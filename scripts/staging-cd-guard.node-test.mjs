@@ -2063,3 +2063,24 @@ test("PAP-2796 exact Stage 1 compatibility SQL only after applied 0222; no fence
  const renamed={...sources,"0223_renamed.sql":sql};delete renamed[subscriptionCompatibilityMigrationName];
  assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
 });
+
+const globalTagMigrationName="0224_global_tag_registry.sql";
+test("PAP-2850 exact Global Tag structural migration requires the applied exact 0223 predecessor",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=globalTagMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<globalTagMigrationName),sql=sources[globalTagMigrationName],exact=/requires exact PAP-2850 0224 Global Tag registry admission/;
+ assert.equal(ledger.at(-1),subscriptionCompatibilityMigrationName);
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"8ba1beadc9d1b03188745cc5bd974a6a01a9413069e66f477eadda21f38dc26d");
+ assert.deepEqual(run(sources,ledger).pending,[globalTagMigrationName]);
+ assert.equal(run(sources,[...ledger,globalTagMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[globalTagMigrationName]:sql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[globalTagMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[subscriptionCompatibilityMigrationName]:sources[subscriptionCompatibilityMigrationName]+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,[...ledger.slice(0,-1),globalTagMigrationName]),/non-prefix ledger divergence/);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0224_renamed.sql":sql};delete renamed[globalTagMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+ const unrelated={...sources,"0225_unrelated_trigger.sql":"CREATE TRIGGER unrelated BEFORE INSERT ON access_users BEGIN SELECT RAISE(ABORT,'unrelated'); END;"};
+ assert.throws(()=>run(unrelated,[...ledger,globalTagMigrationName]),/requires explicit migration admission/);
+});

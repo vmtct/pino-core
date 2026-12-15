@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2850 / PAP-2844: exact Founder-approved additive Global Tag registry admission.
+  "0224_global_tag_registry.sql": Object.freeze({
+    sha256: "8ba1beadc9d1b03188745cc5bd974a6a01a9413069e66f477eadda21f38dc26d",
+    previousHead: "0223_subscription_contractual_compatibility.sql",
+  }),
   // PAP-2796: Founder-approved exact Stage 1 compatibility migration; no unit write fence.
   "0223_subscription_contractual_compatibility.sql": Object.freeze({
     sha256: "b7116ae1c953710323c8561ac2fd578b9087217fc89e76533755174d47621eaa",
@@ -613,6 +618,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2485: admit only the rehearsed 0217 bytes after exact applied 0216.
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
+    // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if(file==="0224_global_tag_registry.sql") {
+      if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
+        createHash("sha256").update(String(migrationSources["0223_subscription_contractual_compatibility.sql"])).digest("hex") === "b7116ae1c953710323c8561ac2fd578b9087217fc89e76533755174d47621eaa") continue;
+      fail("requires exact PAP-2850 0224 Global Tag registry admission: "+file);
+    }
     if(file==="0223_subscription_contractual_compatibility.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0222_pinoria_student_house_gift.sql"])).digest("hex") === "e53b707db34c664beb5b7a87de02deffaaca7e386eb84c554192608035f1119e") continue;
