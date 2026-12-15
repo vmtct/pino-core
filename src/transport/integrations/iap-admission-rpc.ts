@@ -78,7 +78,7 @@ export class IapAdmissionRpc {
   }
 }
 
-/** Not exported from src/index.ts until shared Core admission is obtained. No public fetch. */
+/** Private named entrypoint, Staging only, no public fetch. No runtime binding or key is admitted by source export. */
 export class IapApplicationControlPlane extends GreenfieldGuardedEntrypoint {
   private rpc() { return new IapAdmissionRpc(() => iapAdmissionForEnv(this.env as IapEnv)); }
   async login(input: unknown) { return this.rpc().login(input); }
