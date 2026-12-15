@@ -518,3 +518,32 @@ test("paginated receipt history selects a newer HOLD after a page-1 PASS", () =>
     .at(-1);
   assert.match(selected?.body ?? "", /^STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD/);
 });
+
+
+test("PAP-2831 IAP key is an explicit create-if-absent Staging secret with canonical AES-256 encoding", async () => {
+  const text = await source();
+  assert.match(text, /IAP_SESSION_ENVELOPE_KEY\) target_iap=true ;;/);
+  assert.match(text, /echo "target_iap=\$target_iap" >> "\$GITHUB_OUTPUT"/);
+  assert.match(text, /for binding in STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN IAP_SESSION_ENVELOPE_KEY; do/);
+  assert.match(text, /if \[ "\$\{\{ steps\.gate\.outputs\.target_iap \}\}" = "true" \] && \[ "\$\{\{ steps\.preflight\.outputs\.iap_session_envelope_key \}\}" = "false" \]; then\s+add_generated IAP_SESSION_ENVELOPE_KEY\s+fi/);
+  assert.match(text, /IAP_SESSION_ENVELOPE_KEY:\$\{\{ steps\.gate\.outputs\.target_iap \}\}/);
+  assert.match(text, /IAP_SESSION_ENVELOPE_KEY: \$\{iap_state\}/);
+  assert.match(text, /echo "::add-mask::\$secret"/);
+  assert.match(text, /assert-live-issue-authority\.sh/);
+  assert.match(text, /assert-pre-ga-resettable\.sh/);
+  assert.match(text, /versions secret bulk "\$file" --env staging/);
+  assert.match(text, /Staging deployment changed during secret bootstrap/);
+  assert.doesNotMatch(text, /versions secret (?:put|bulk).*--env production/);
+  const generated = text.match(/secret="\$\(node -e '([^'\r\n]+)'\)"/);
+  assert.ok(generated, "exact generation command absent");
+  const { execFileSync } = await import("node:child_process");
+  const sample = execFileSync(process.execPath, ["-e", generated[1]], { encoding: "utf8" });
+  assert.ok(/^[A-Za-z0-9_-]{43}$/.test(sample));
+  assert.equal(Buffer.from(sample, "base64url").length, 32);
+  assert.ok(Buffer.from(sample, "base64url").toString("base64url") === sample);
+  const cfg = JSON.parse(await readFile("wrangler.jsonc", "utf8"));
+  for (const e of [cfg, cfg.env.staging, cfg.env.production]) {
+    assert.ok(!Object.hasOwn(e.vars ?? {}, "IAP_SESSION_ENVELOPE_KEY"), "no plaintext key");
+  }
+  assert.ok(!(cfg.env.production.secrets?.required ?? []).includes("IAP_SESSION_ENVELOPE_KEY"), "no production key");
+});
