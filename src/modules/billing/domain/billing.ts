@@ -117,5 +117,8 @@ export interface SaleResult {
   subscriptionId:CanonicalId<"subscription">;
   contractualStartsOn:string;
   contractualEndsOn:string|null;
-  purchasedUnits:number;
+  /** Actual historical purchased quantity only; null for a no-unit Sale. */
+  purchasedUnits:number|null;
+  /** Immutable original commercial terms, independent of current Product Plan. */
+  saleContract:{cadence:number;termWeeks:12|24|48;plannedSessions:number;contractualStartsOn:string;contractualEndsOn:string|null};
 }

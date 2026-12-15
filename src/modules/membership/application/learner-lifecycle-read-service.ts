@@ -1,6 +1,7 @@
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import type { SubscriptionUnitWriteMode } from "./subscription-service";
 
 interface StudentRow {
   id: string; gender?: "MALE" | "FEMALE" | null; display_name: string; birth_year: number | null; birth_month: number | null;
@@ -12,7 +13,7 @@ interface SubscriptionRow {
   lifecycle: string; service_starts_on: string | null; contractual_starts_on: string | null; contractual_ends_on: string | null; product_plan_id: string | null; term_weeks: number | null; weekly_session_commitment: number;
   predecessor_subscription_id: string | null; transition_kind: string | null;
   commercial_reference: string | null; completed_at: string | null; version: number;
-  historical_balance: number;
+  historical_balance: number | null;
 }
 interface EnrollmentRow {
   id: string; subscription_id: string; running_class_id: string; operational_name: string;
@@ -35,7 +36,7 @@ interface SubscriptionDirectoryRow {
   lifecycle:string;service_starts_on:string|null;contractual_ends_on:string|null;weekly_session_commitment:number;
   term_weeks:number|null;commercial_reference:string|null;created_at:string;updated_at:string;version:number;
   product_plan_id:string|null;list_price_minor:number|null;item_discount_minor:number|null;bill_discount_minor:number|null;
-  unit_balance:number;
+  unit_balance:number|null;
 }
 export interface SubscriptionDirectoryItem {
   id:CanonicalId<"subscription">;studentProfileId:CanonicalId<"student_profile">;studentDisplayName:string;
@@ -43,7 +44,7 @@ export interface SubscriptionDirectoryItem {
   serviceStartsOn:string|null;contractualEndsOn:string|null;weeklyCommitment:number;termWeeks:number|null;
   commercialReference:string|null;productPlanId:CanonicalId<"product_plan">|null;
   listPriceMinor:number|null;itemDiscountMinor:number;billDiscountMinor:number;finalAmountMinor:number|null;
-  historicalBalance:number;effectiveAvailableUnits:number;createdAt:string;updatedAt:string;version:number;
+  historicalBalance:number|null;effectiveAvailableUnits:number|null;createdAt:string;updatedAt:string;version:number;
 }
 export interface SubscriptionDirectoryPage {
   items:SubscriptionDirectoryItem[];limit:number;total:number;
@@ -83,7 +84,14 @@ interface RunningClassEnrollmentDirectoryRow {
 }
 
 export class LearnerLifecycleReadService {
-  constructor(private readonly db: D1Database) {}
+  constructor(private readonly db: D1Database, private readonly unitWriteMode: SubscriptionUnitWriteMode = "LEGACY_COMPATIBILITY") {}
+
+  // Operational projections never present a retired ledger as an entitlement.
+  // Historical movements remain available through the separate audit summary.
+  private unitBalanceSql(): string {
+    return this.unitWriteMode === "RETIRED" ? "NULL" :
+      "COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0)";
+  }
 
   /** PAP-1039: bounded Class directory ordered by stable Center-local membership state. */
   async runningClassEnrollments(input: {
@@ -158,21 +166,21 @@ export class LearnerLifecycleReadService {
    */
   async centerSubscriptionDetailProjection(
     subscriptionId:CanonicalId<"subscription">,centerId:CanonicalId<"center">,
-  ):Promise<{pathProgramId:CanonicalId<"path_program">;pathDisplayName:string;effectiveAvailableUnits:number}>{
+  ):Promise<{pathProgramId:CanonicalId<"path_program">;pathDisplayName:string;effectiveAvailableUnits:number|null}>{
     const row=await this.db.prepare(`SELECT s.path_program_id,p.display_name path_display_name,s.lifecycle,
-      COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) unit_balance
+      ${this.unitBalanceSql()} unit_balance
       FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id
       WHERE s.id=? AND s.center_id=?`)
       .bind(subscriptionId,centerId)
-      .first<{path_program_id:string;path_display_name:string;lifecycle:string;unit_balance:number}>();
+      .first<{path_program_id:string;path_display_name:string;lifecycle:string;unit_balance:number|null}>();
     if(!row)throw new DomainError({code:ErrorCode.NotFound,
       message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
-    const balance=Number(row.unit_balance??0);
-    if(!row.path_display_name.trim()||!Number.isSafeInteger(balance))
+    const balance=row.unit_balance===null?null:Number(row.unit_balance);
+    if(!row.path_display_name.trim()||(balance!==null&&!Number.isSafeInteger(balance)))
       throw new Error("Invalid Center Subscription projection");
     return {pathProgramId:parseCanonicalId<"path_program">(row.path_program_id),
       pathDisplayName:row.path_display_name,
-      effectiveAvailableUnits:row.lifecycle==="ACTIVE"?balance:0};
+      effectiveAvailableUnits:balance===null?null:row.lifecycle==="ACTIVE"?balance:0};
   }
 
   async subscriptionsDirectory(input:{
@@ -210,19 +218,19 @@ export class LearnerLifecycleReadService {
         (SELECT pp.list_price_minor FROM product_plans pp WHERE pp.id=s.product_plan_id)) list_price_minor,
       COALESCE((SELECT bi.discount_amount_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) item_discount_minor,
       COALESCE((SELECT b.bill_discount_minor FROM bill_items bi JOIN bills b ON b.id=bi.bill_id WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) bill_discount_minor,
-      COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) unit_balance
+      ${this.unitBalanceSql()} unit_balance
       FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id
       WHERE ${filterWhere} AND ${cursorClause} ORDER BY s.created_at DESC,s.id DESC LIMIT ?`)
       .bind(...pageParams).all<SubscriptionDirectoryRow>()).results;
     const hasMore=rows.length>limit,selected=rows.slice(0,limit);
     const items=selected.map(row=>{
-      const list=row.list_price_minor===null?null:Number(row.list_price_minor),itemDiscount=Number(row.item_discount_minor??0),billDiscount=Number(row.bill_discount_minor??0),balance=Number(row.unit_balance??0);
+      const list=row.list_price_minor===null?null:Number(row.list_price_minor),itemDiscount=Number(row.item_discount_minor??0),billDiscount=Number(row.bill_discount_minor??0),balance=row.unit_balance===null?null:Number(row.unit_balance);
       return{id:parseCanonicalId<"subscription">(row.id),studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),studentDisplayName:row.student_display_name,
         pathProgramId:parseCanonicalId<"path_program">(row.path_program_id),pathDisplayName:row.path_display_name,lifecycle:row.lifecycle,
         serviceStartsOn:row.service_starts_on,contractualEndsOn:row.contractual_ends_on,weeklyCommitment:row.weekly_session_commitment,termWeeks:row.term_weeks,
         commercialReference:row.commercial_reference,productPlanId:row.product_plan_id?parseCanonicalId<"product_plan">(row.product_plan_id):null,
         listPriceMinor:list,itemDiscountMinor:itemDiscount,billDiscountMinor:billDiscount,finalAmountMinor:list===null?null:Math.max(0,list-itemDiscount-billDiscount),
-        historicalBalance:balance,effectiveAvailableUnits:row.lifecycle==="ACTIVE"?balance:0,createdAt:row.created_at,updatedAt:row.updated_at,version:row.version};
+        historicalBalance:balance,effectiveAvailableUnits:balance===null?null:row.lifecycle==="ACTIVE"?balance:0,createdAt:row.created_at,updatedAt:row.updated_at,version:row.version};
     });
     const last=hasMore?selected[selected.length-1]:undefined;
     return{items,limit,total:Number(totalRow?.total??0),nextCursor:last?{createdAt:last.created_at,id:parseCanonicalId<"subscription">(last.id)}:null};
@@ -238,7 +246,7 @@ export class LearnerLifecycleReadService {
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
     const subscriptionScope = learnerCenterScope("s.student_profile_id","s.id",centerIds);
     const subscriptions = (await this.db.prepare(`SELECT s.id,s.student_profile_id,s.path_program_id,p.display_name path_display_name,s.lifecycle,s.service_starts_on,s.contractual_starts_on,s.contractual_ends_on,s.product_plan_id,s.term_weeks,s.weekly_session_commitment,s.predecessor_subscription_id,s.transition_kind,s.commercial_reference,s.completed_at,s.version,
-      COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) historical_balance
+      ${this.unitBalanceSql()} historical_balance
       FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.student_profile_id=? AND ${subscriptionScope.sql} ORDER BY s.created_at DESC,s.id DESC`)
       .bind(studentId,...subscriptionScope.bindings).all<SubscriptionRow>()).results;
     const subscriptionIds = subscriptions.map((row) => row.id);
@@ -325,7 +333,7 @@ function mapSubscription(row: SubscriptionRow) {
     predecessorSubscriptionId: row.predecessor_subscription_id ? parseCanonicalId<"subscription">(row.predecessor_subscription_id) : null,
     transitionType: row.transition_kind, commercialReference: row.commercial_reference,
     completedAt: row.completed_at, version: row.version,
-    historicalBalance: Number(row.historical_balance), effectiveAvailableUnits: row.lifecycle === "ACTIVE" ? Number(row.historical_balance) : 0,
+    historicalBalance: row.historical_balance === null ? null : Number(row.historical_balance), effectiveAvailableUnits: row.historical_balance === null ? null : row.lifecycle === "ACTIVE" ? Number(row.historical_balance) : 0,
   };
 }
 

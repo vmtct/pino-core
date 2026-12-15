@@ -42,6 +42,20 @@ describe("Subscription directory read model",()=>{
     const after=await db.prepare("SELECT count(*) total FROM audit_events").first<{total:number}>();
     expect(after?.total).toBe(before?.total);
   });
+  it("PAP-2794 retired projections return null, preserving legacy history and dates",async()=>{
+    const retired=new LearnerLifecycleReadService(db,"RETIRED");
+    const before=await db.prepare("SELECT count(*) total FROM service_unit_movements").first<{total:number}>();
+    const page=await retired.subscriptionsDirectory({query:"LP Directory Student"});
+    expect(page.total).toBe(3);
+    expect(page.items.every(item=>item.historicalBalance===null&&item.effectiveAvailableUnits===null)).toBe(true);
+    expect(page.items.map(item=>item.contractualEndsOn)).toContain("2027-01-01");
+    const detail=await retired.lifecycle(student);
+    expect(detail.subscriptions).toHaveLength(3);
+    expect(detail.subscriptions.every(({subscription})=>subscription.historicalBalance===null&&subscription.effectiveAvailableUnits===null)).toBe(true);
+    const legacy=await reads.subscriptionsDirectory({lifecycle:"ACTIVE"});
+    expect(legacy.items.every(item=>item.historicalBalance===12&&item.effectiveAvailableUnits===12)).toBe(true);
+    expect(await db.prepare("SELECT count(*) total FROM service_unit_movements").first<{total:number}>()).toEqual(before);
+  });
   it("rejects incomplete cursor pairs and clamps requested page size",async()=>{
     await expect(reads.subscriptionsDirectory({beforeCreatedAt:"2026-10-16T00:00:00.000Z"})).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
     expect((await reads.subscriptionsDirectory({limit:1000})).limit).toBe(100);
