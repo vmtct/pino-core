@@ -142,6 +142,31 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const audit=raw.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='WORKFORCE_STAFF_REGISTRATION_APPROVED'").get(requestId);
     const auditPayload=JSON.parse(String(audit?.payload_json)) as {centerId:string;centerMembershipId:string};
     assert.equal(auditPayload.centerId,a);assert.equal(auditPayload.centerMembershipId,membership?.id);
+    // PAP-2444 regression: explicit selected Center remains authoritative for Founder approval.
+    // All records here are isolated in-memory SQLite fixtures, no live data or network.
+    const founderRequestId=parseCanonicalId<"workforce_staff_registration_request">(String(other?.id));
+    const founderApproval={idempotencyKey:"local-founder-affiliation-"+founderRequestId,assignments:[{roleId:staffRole,scopeType:"CENTER" as const,scopeId:b}],pinoriaIdentity:{mode:"CREATE_STAFF_ONLY_PERSON" as const}};
+    const founderBefore=tables.map(count);
+    injectBeforeNextBatch(()=>{raw.prepare("UPDATE workforce_staff_registration_requests SET selected_center_id=? WHERE id=?").run(a,founderRequestId)});
+    await assert.rejects(service.approve(dev(),founder,founderRequestId,founderApproval));
+    assert.deepEqual(tables.map(count),founderBefore);
+    assert.equal(raw.prepare("SELECT status FROM workforce_staff_registration_requests WHERE id=?").get(founderRequestId)?.status,"PENDING");
+    raw.prepare("UPDATE workforce_staff_registration_requests SET selected_center_id=? WHERE id=?").run(b,founderRequestId);
+    injectBeforeNextBatch(()=>{raw.prepare("UPDATE centers SET status='inactive' WHERE id=?").run(b)});
+    await assert.rejects(service.approve(dev(),founder,founderRequestId,founderApproval));
+    assert.deepEqual(tables.map(count),founderBefore);
+    raw.prepare("UPDATE centers SET status='active' WHERE id=?").run(b);
+    const founderApproved=await service.approve(dev(),founder,founderRequestId,founderApproval);
+    assert.equal(founderApproved.status,"APPROVED");
+    const founderMembership=raw.prepare("SELECT count(*) n FROM workforce_staff_center_memberships WHERE staff_member_id=? AND center_id=? AND status='ACTIVE'").get(founderApproved.staffMemberId,b);
+    assert.equal(founderMembership?.n,1,"PAP-2444 Founder selected-Center approval must persist one explicit Workforce affiliation");
+    assert.deepEqual(await service.approve(dev(),founder,founderRequestId,founderApproval),founderApproved);
+    const founderRow=raw.prepare("SELECT id,source,source_reference,created_by_user_id,version FROM workforce_staff_center_memberships WHERE staff_member_id=? AND center_id=?").get(founderApproved.staffMemberId,b);
+    assert.equal(founderRow?.source,"AUTHORIZED_ASSIGNMENT");assert.equal(founderRow?.source_reference,founderRequestId);assert.equal(founderRow?.created_by_user_id,founder.userId);assert.equal(founderRow?.version,1);
+    assert.equal(raw.prepare("SELECT count(*) n FROM workforce_staff_center_memberships WHERE staff_member_id=?").get(founderApproved.staffMemberId)?.n,1);
+    const founderAudit=raw.prepare("SELECT payload_json FROM audit_events WHERE subject_id=? AND action='WORKFORCE_STAFF_REGISTRATION_APPROVED'").get(founderRequestId);
+    const founderAuditPayload=JSON.parse(String(founderAudit?.payload_json)) as {centerId:string;centerMembershipId:string};
+    assert.equal(founderAuditPayload.centerId,b);assert.equal(founderAuditPayload.centerMembershipId,founderRow?.id);
     await service.submitPublic(publicCtx(),makeSubmission(a,"reject-local@pino.invalid"));
     const rejectId=parseCanonicalId<"workforce_staff_registration_request">((await policy.list(manager,a))[0]!.id);
     const rejection={idempotencyKey:"local-reject-"+rejectId,reason:"QA no longer requires",centerReview:{centerId:a,expectedVersion:1}};
