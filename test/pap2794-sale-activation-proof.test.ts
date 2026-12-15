@@ -6,6 +6,12 @@ import {SessionService} from "../src/modules/delivery/application/session-servic
 import {createRequestContext} from "../src/app/request-context";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {SubscriptionContractEndService} from "../src/modules/membership/application/subscription-contract-end-service";
+import {dispatchLearnerLifecycleTransport} from "../src/transport/bo/learner-lifecycle-transport";
+import type {AccessService} from "../src/modules/access-control/application/access-service";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
+import type {BoAccessRequest} from "../src/transport/bo/bo-transport";
+import {DomainError} from "../src/platform/errors/domain-error";
+import {ErrorCode} from "../src/platform/errors/error-codes";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {canonicalParentFixtureStatements} from "./helpers/canonical-person-actor-fixtures";
@@ -221,5 +227,44 @@ describe("PAP-1352 audited same-record contract end edit",()=>{
     expect((await auditRows()).results).toHaveLength(3);
     expect(await snapshot()).toEqual(protectedBefore);
     expect((await current())?.version).toBe(next.version+1);
+  },120_000);
+});
+
+describe("PAP-1351 / PAP-1352 Center-owned BO transport integration",()=>{
+  it("uses exact durable Center/Path and the existing read/manage permissions, including replay",async()=>{
+    const sale=await billing.createContractualSale(ctx(),{...legacyInput("e"),idempotencyKeyHash:createCanonicalId().replace(/-/g,"").repeat(2),contractualEndsOn:"2099-12-31"});
+    const original=await db.prepare("SELECT version FROM subscriptions WHERE id=?").bind(sale.subscriptionId).first<{version:number}>();
+    const operator={...ctx(),actor:{actorType:"user" as const,actorId:actor,subject:"pap1352-transport-operator"}};
+    const principal={userId:actor} as AccessPrincipal;
+    const authorizations:Array<{permission:string;resource:unknown}>=[];
+    let deny:string|null=null;
+    const access={authorizeSurface:(_principal:unknown,surface:string,resource:unknown)=>{expect(surface).toBe("BO");expect(resource).toEqual({centerId:center,pathId:path});return Promise.resolve();},
+      authorize:(_principal:unknown,permission:string,resource:unknown)=>{authorizations.push({permission,resource});if(deny===permission)return Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Denied fixture",category:"forbidden",httpStatus:403}));return Promise.resolve();}} as unknown as AccessService;
+    const call=(request:BoAccessRequest)=>dispatchLearnerLifecycleTransport(env,operator,access,principal,request);
+    const read:BoAccessRequest={method:"GET",path:"subscriptions/"+sale.subscriptionId+"/diary-consumption",resource:{centerId:center}};
+    const patch:BoAccessRequest={method:"PATCH",path:"subscriptions/"+sale.subscriptionId+"/contractual-end",resource:{centerId:center},idempotencyKey:createCanonicalId(),body:{contractualEndsOn:"2099-12-30",expectedVersion:original!.version,reason:"Transport integration fixture"}};
+    const before=await counts();
+    expect(await call(read)).toMatchObject({status:200,body:{data:{status:"AVAILABLE",subscriptionId:sale.subscriptionId,consumedSessions:0}}});
+    expect(authorizations).toEqual([{permission:"membership.subscription.view",resource:{centerId:center,pathId:path}}]);
+    authorizations.length=0;
+    await expect(call({method:read.method,path:read.path})).rejects.toMatchObject({httpStatus:400});
+    await expect(call({...read,path:"subscriptions/not-a-canonical-id/diary-consumption"})).rejects.toMatchObject({httpStatus:400});
+    await expect(call({...read,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:404});
+    await expect(call({...patch,resource:{centerId:center,pathId:createCanonicalId<"path_program">()}})).rejects.toMatchObject({httpStatus:404});
+    expect(authorizations).toHaveLength(0);
+    deny="membership.subscription.view";await expect(call(read)).rejects.toMatchObject({httpStatus:403});
+    deny="membership.subscription.manage";await expect(call(patch)).rejects.toMatchObject({httpStatus:403});
+    deny=null;
+    await expect(call({method:"PATCH",path:patch.path,resource:{centerId:center},body:patch.body})).rejects.toMatchObject({httpStatus:400});
+    await expect(call({...patch,body:{...(patch.body as Record<string,unknown>),purchasedUnits:1}})).rejects.toMatchObject({httpStatus:400});
+    expect(await counts()).toEqual(before);
+    authorizations.length=0;
+    const response=await call(patch);
+    expect(response).toMatchObject({status:200,body:{data:{subscriptionId:sale.subscriptionId,centerId:center,previousContractualEndsOn:"2099-12-31",contractualEndsOn:"2099-12-30",version:original!.version+1}}});
+    expect(authorizations).toEqual([{permission:"membership.subscription.view",resource:{centerId:center,pathId:path}},{permission:"membership.subscription.manage",resource:{centerId:center,pathId:path}}]);
+    const after=await counts();expect(after).toEqual(before.map((n,i)=>n+([4,5].includes(i)?1:0)));
+    expect(await call(patch)).toEqual(response);
+    deny="membership.subscription.manage";await expect(call(patch)).rejects.toMatchObject({httpStatus:403});
+    expect(await counts()).toEqual(after);
   },120_000);
 });

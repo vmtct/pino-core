@@ -23,6 +23,8 @@ import {HouseMembershipService} from "../../modules/membership/application/house
 import {LearnerLifecycleReadService} from "../../modules/membership/application/learner-lifecycle-read-service";
 import {OpenStudioEligibilityMembershipReader,OpenStudioMembershipReader} from "../../modules/membership/application/open-studio-membership-reader";
 import {resolveContractualCompletion} from "../../modules/membership/application/subscription-contractual-completion";
+import {readDiaryConsumption} from "../../modules/membership/application/subscription-diary-consumption";
+import {SubscriptionContractEndService} from "../../modules/membership/application/subscription-contract-end-service";
 import {SubscriptionNeutralizationService} from "../../modules/membership/application/subscription-neutralization-service";
 import {SubscriptionService} from "../../modules/membership/application/subscription-service";
 import type {ServiceGrantReason,SpecialtyEntitlementSource} from "../../modules/membership/domain/commercial";
@@ -40,7 +42,7 @@ import type {BookingBasis,RegistrationSource} from "../../modules/participation/
 import {PolicyResolver} from "../../modules/policy-center/application/policy-resolver";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
-import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
+import {isCanonicalId,parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
 import type {BoAccessRequest} from "./bo-transport";
 import type {BoDispatchResult} from "./learner-delivery-control-plane";
 import {authorizeRunningClassEnrollmentRead,runningClassEnrollmentReadScope} from "./running-class-enrollment-auth";
@@ -323,6 +325,28 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     }));
   }
   if(method==="POST"&&path==="subscriptions"){const studentProfileId=id<"student_profile">(body.studentProfileId),pathProgramId=id<"path_program">(body.pathProgramId);await required(await students.get(studentProfileId),"Student Profile");await authorize(access,principal,"membership.subscription.manage",{pathId:pathProgramId});const replay=await replayEvidence(request,body);return created(await subscriptions.createAndActivate(context,{...replay,studentProfileId,pathProgramId,serviceStartsOn:string(body.serviceStartsOn),...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),weeklyCommitment:integer(body.weeklyCommitment,1),purchasedUnits:integer(body.purchasedUnits,1),...(body.commercialReference===undefined?{}:{commercialReference:nullableString(body.commercialReference)}),createdByUserId:principal.userId}));}
+  // PAP-1351 / PAP-1352: explicit Center-owned Diary attribution and same-record
+  // contract-end edit. Authorize the existing feature before readback/replay.
+  // No legacy unscoped fallback, new permission, or unit-ledger dependency.
+  const contractualRoute=/^subscriptions\/([^/]+)\/(diary-consumption|contractual-end)$/.exec(path);
+  if(contractualRoute&&((method==="GET"&&contractualRoute[2]==="diary-consumption")||(method==="PATCH"&&contractualRoute[2]==="contractual-end"))){
+    if(!request.resource?.centerId||!isCanonicalId(request.resource.centerId)||!contractualRoute[1]||!isCanonicalId(contractualRoute[1]))invalid("Canonical Subscription and selected Center are required");
+    const subscriptionId=id<"subscription">(contractualRoute[1]),centerId=id<"center">(request.resource.centerId);
+    const subscription=await subscriptions.get(subscriptionId);
+    if(!subscription||subscription.centerId!==centerId||(request.resource.pathId!==undefined&&request.resource.pathId!==subscription.pathProgramId))
+      throw new DomainError({code:ErrorCode.NotFound,message:"Subscription not found in selected Center",category:"not_found",httpStatus:404});
+    const scope={centerId,pathId:subscription.pathProgramId};
+    await authorize(access,principal,"membership.subscription.view",scope);
+    if(method==="GET"){
+      if(Object.keys(body).length!==0)invalid("Diary consumption read does not accept a body");
+      return ok(await readDiaryConsumption(db,subscriptionId,centerId));
+    }
+    await authorize(access,principal,"membership.subscription.manage",scope);
+    if(Object.keys(body).length!==3||!Object.hasOwn(body,"contractualEndsOn")||!Object.hasOwn(body,"expectedVersion")||!Object.hasOwn(body,"reason"))invalid("Contractual end edit fields are invalid");
+    const replay=await replayEvidence(request,body);
+    return ok(await new SubscriptionContractEndService(db).edit(context,{...replay,subscriptionId,centerId,contractualEndsOn:string(body.contractualEndsOn),expectedVersion:integer(body.expectedVersion,1),reason:string(body.reason)}));
+  }
+
   // PAP-1334 / PAP-1491 SPEC-UNLOCK: the explicit selected-Center BO
   // Subscription detail transport is separate from legacy by-ID semantics.
   // Core derives owning Center from the immutable Subscription, then applies
