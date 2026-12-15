@@ -3,6 +3,51 @@
   "governanceVersion": "2026-09-07-v1",
   "features": [
     {
+      "featureCode": "PLT-TAG",
+      "featureId": "global-tag-service",
+      "domain": "PLATFORM",
+      "title": "Global Tag Service",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "PAP-2834 Global Tag Service; PAP-2835 ADR A1-A7 Founder-approved 2026-12-15 14:40 ICT. PAP-2839 Registry and PAP-2840 native management API only; T3-T6 typed associations, shared UI and consumer pilots separately gated. No runtime grant or activation.",
+      "specPath": "docs/features/approved/global-tag-service.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/global-tag-service.md",
+        "docs/platform-foundations.md",
+        "docs/access-control-doctrine.md",
+        "docs/features/approved/tos-access-control.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/global-tag-service-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "releasePolicy": {
+        "riskClass": "C",
+        "riskSignals": [
+          "DATABASE_OR_DATA_MIGRATION",
+          "AUTHN_OR_AUTHZ"
+        ],
+        "rationale": "Additive global metadata registry and private privileged definition authority require guarded Staging migration and native positive/negative ACL evidence. No Production authority."
+      }
+    },
+    {
       "featureCode": "SCH-STUDENT-DOB",
       "featureId": "school-student-birth-date",
       "domain": "SCHOOL",
