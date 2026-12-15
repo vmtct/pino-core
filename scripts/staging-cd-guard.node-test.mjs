@@ -2044,3 +2044,22 @@ test("PAP-2768 exact Gift structural SQL only after applied 0221; reject drift, 
  const renamed={...sources,"0222_renamed.sql":sql};delete renamed[giftMigrationName];
  assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
 });
+
+const subscriptionCompatibilityMigrationName="0223_subscription_contractual_compatibility.sql";
+test("PAP-2796 exact Stage 1 compatibility SQL only after applied 0222; no fence, drift, rename, or predecessor gap",()=>{
+ const dir=new URL("../migrations/",import.meta.url);
+ const sources=Object.fromEntries(readdirSync(dir).filter(n=>n.endsWith(".sql")&&n<=subscriptionCompatibilityMigrationName).map(n=>[n,readFileSync(new URL(n,dir),"utf8")]));
+ const ledger=Object.keys(sources).sort().filter(n=>n<subscriptionCompatibilityMigrationName),sql=sources[subscriptionCompatibilityMigrationName],exact=/requires exact PAP-2796 0223 contractual compatibility admission/;
+ assert.equal(ledger.at(-1),giftMigrationName);
+ assert.equal(createHash("sha256").update(sql).digest("hex"),"b7116ae1c953710323c8561ac2fd578b9087217fc89e76533755174d47621eaa");
+ assert.doesNotMatch(sql,/CREATE\s+TRIGGER\s+service_unit_retired_insert_guard/i);
+ assert.deepEqual(run(sources,ledger).pending,[subscriptionCompatibilityMigrationName]);
+ assert.equal(run(sources,[...ledger,subscriptionCompatibilityMigrationName],"after").result,"PASS");
+ assert.throws(()=>run({...sources,[subscriptionCompatibilityMigrationName]:sql+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run({...sources,[subscriptionCompatibilityMigrationName]:"CREATE TABLE unrelated (id TEXT);"},ledger),exact);
+ assert.throws(()=>run({...sources,[giftMigrationName]:sources[giftMigrationName]+"\n-- drift"},ledger),exact);
+ assert.throws(()=>run(sources,ledger.slice(0,-1)),exact);
+ assert.throws(()=>run(sources,ledger,"after"),/not all migrations applied/);
+ const renamed={...sources,"0223_renamed.sql":sql};delete renamed[subscriptionCompatibilityMigrationName];
+ assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
+});

@@ -123,6 +123,27 @@ describe("PLT-BILLING atomic sale",()=>{
     });
   });
 
+  it("PAP-2794 replays original terms without consulting the historical Service Unit ledger",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const input=saleInput("pap2794-contract-replay",plan.id,0,0);
+    const original=await billing.createSale(context(),input);
+    expect(original.saleContract).toEqual({cadence:2,termWeeks:12,plannedSessions:24,contractualStartsOn:"2026-10-01",contractualEndsOn:"2026-12-24"});
+    await db.prepare("UPDATE subscriptions SET contractual_ends_on=?,version=version+1 WHERE id=?").bind("2027-01-07",original.subscriptionId).run();
+    const readsOnly={prepare:(sql:string)=>{
+      if(/service_unit_movements|^\s*(INSERT|UPDATE|DELETE)/i.test(sql))throw new Error("Replay must not use unit history or write");
+      return db.prepare(sql);
+    },batch:()=>{throw new Error("Replay must not batch writes");}} as unknown as D1Database;
+    const replay=await new BillingService(readsOnly,clock).createSale(context(),input);
+    expect(replay.subscriptionId).toBe(original.subscriptionId);
+    expect(replay.billItem).toEqual(original.billItem);
+    expect(replay.saleContract).toEqual(original.saleContract);
+    expect(replay.contractualEndsOn).toBe("2026-12-24");
+    expect(replay.purchasedUnits).toBe(24);
+    expect((await subscriptions.get(original.subscriptionId))?.contractualEndsOn).toBe("2027-01-07");
+    expect(await countWhere("bill_items","subscription_id",original.subscriptionId)).toBe(1);
+    expect(await auditCount("billing.sale_created",original.bill.bill.id)).toBe(1);
+  });
+
   it("PAP-1350 denies sale for unrelated active Center with no Student affiliation and no writes",async()=>{
     const unrelated=createCanonicalId<"center">(),at="2026-01-01T00:00:00.000Z";
     await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
