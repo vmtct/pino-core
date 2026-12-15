@@ -9,6 +9,10 @@ import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id
 import {resolveAvatarWorldLearner} from "../../modules/pinoria/application/world-avatar-learner-eligibility";
 import {executeAvatarWorldCommand,type AvatarWorldCommand} from "../../modules/pinoria/application/world-avatar-command-service";
 import {readAvatarWorld} from "../../modules/pinoria/application/world-avatar-read-service";
+import {PinoriaSelfSetService} from "../../modules/pinoria/application/pinoria-self-set-service";
+import {readStableWorldFrame} from "../../modules/pinoria/application/world-avatar-stable-frame";
+import {parseWorldMediaBinding} from "./world-avatar-preview-binding";
+import {readAuthorizedWorldFrameMedia} from "./world-avatar-preview-media";
 type WorldPermission="pinoria.world.avatar.view"|"pinoria.world.avatar.grant"|"pinoria.world.avatar.configure"|"pinoria.world.avatar.set_live";
 type WorldAuthorize=(principal:AccessPrincipal,key:WorldPermission,scope:{centerId:CanonicalId<"center">})=>Promise<void>;
 function invalid():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Invalid selected-Center Avatar World request",category:"validation",httpStatus:400})}
@@ -37,15 +41,18 @@ export async function projectAvatarWorldCapabilities(principal:AccessPrincipal,s
  return {grant:await allowed("pinoria.world.avatar.grant"),configure:await allowed("pinoria.world.avatar.configure"),setLive:await allowed("pinoria.world.avatar.set_live")};
 }
 export async function dispatchAvatarWorldScoped(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest,authorizeWorld?:WorldAuthorize){
- const match=/^pinoria\/avatars\/([a-f0-9-]{36})\/world(\/commands)?$/.exec(request.path);
+ const match=/^pinoria\/avatars\/([a-f0-9-]{36})\/world(\/commands|\/preview(?:\/media)?)?$/.exec(request.path);
  if(!match)return null;
  if(!authorizeWorld||principal.externalProvider!=="local_password"||context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId||context.actor.support)denied();
  if(!request.resource||Object.keys(request.resource).join(",")!=="centerId")invalid();
  const centerId=id<"center">(request.resource.centerId),selfId=id<"pinoria_self">(match[1]),scope={centerId};
  const method=request.method.toUpperCase();
- if(match[2]?method!=="POST":method!=="GET")throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported method",category:"validation",httpStatus:405});
- const command=match[2]?parseAvatarWorldCommand(request.body):null;
- if(!command&&request.body!==undefined)invalid();
+ const isCommand=match[2]==="/commands",preview=match[2]==="/preview",media=match[2]==="/preview/media";
+ if(isCommand?method!=="POST":method!=="GET")throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Unsupported method",category:"validation",httpStatus:405});
+ const command=isCommand?parseAvatarWorldCommand(request.body):null;
+ const binding=media?parseWorldMediaBinding(request.body,selfId,centerId):null;
+ if(!command&&!media&&request.body!==undefined)invalid();
+ if((preview||media)&&request.idempotencyKey!==undefined)invalid();
  const permission:WorldPermission=command?.kind==="grant"?"pinoria.world.avatar.grant":command?.kind==="live"?"pinoria.world.avatar.set_live":"pinoria.world.avatar.configure";
  const authorize=async()=>{await access.validatePrincipal(principal);await access.authorizeSurface(principal,"BO",scope);
   await access.authorize(principal,"pinoria.avatar.directory.view",scope);await access.authorize(principal,"pinoria.self.loadout.view",scope);
@@ -53,6 +60,27 @@ export async function dispatchAvatarWorldScoped(env:Env,context:RequestContext,a
  };
  await authorize();
  const subject=await resolveAvatarWorldLearner(env.DB,selfId,centerId);
+ if(preview||media){
+  const service=new PinoriaSelfSetService(env.DB);
+  const authorizePreview=async()=>{
+   await authorize();
+   const current=await resolveAvatarWorldLearner(env.DB,selfId,centerId);
+   if(current.studentProfileId!==subject.studentProfileId||current.personId!==subject.personId||
+      current.selfVersion!==subject.selfVersion||current.affiliationVersion!==subject.affiliationVersion)denied();
+  };
+  const read=async()=>{
+   await authorizePreview();
+   const snapshot=await service.read(selfId,centerId);
+   if(snapshot.selfId!==selfId||snapshot.selfVersion!==subject.selfVersion)denied();
+   await authorizePreview();
+   return snapshot;
+  };
+  if(binding){const data=await readAuthorizedWorldFrameMedia(binding,centerId,read,authorizePreview,env.MEDIA);return {status:200,body:{data}};}
+  const data=await readStableWorldFrame(read,centerId);
+  if(!data)throw new DomainError({code:ErrorCode.NotFound,message:"World Avatar frame unavailable; refresh",category:"not_found",httpStatus:404});
+  await authorizePreview();
+  return {status:200,body:{data}};
+ }
  if(!command){const data=await readAvatarWorld(env.DB,subject,authorize);const capabilities=await projectAvatarWorldCapabilities(principal,scope,authorizeWorld);await authorize();return {status:200,body:{data:{...data,capabilities}}};}
  const key=request.idempotencyKey?.trim();if(!key||key.length>200)invalid();
  await authorize();
