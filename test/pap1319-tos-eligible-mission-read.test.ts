@@ -21,8 +21,16 @@ const row={id:id(10),code:"ART-1",name:"Artist Mission",level:1,assignment_id:id
  prerequisite_mission_id:null as string|null,prerequisite_code_snapshot:null as string|null};
 const rejected=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403});
 function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurrence?:boolean;studentId?:string;contextKey?:string;pathId?:string;noSurface?:boolean;noFeature?:boolean;noGrant?:boolean;ambiguous?:boolean;missingPrerequisite?:boolean}={}){
- const calls:string[]=[];let queries=0;
+ const calls:string[]=[];let queries=0,pageSize=0;
  const fakeDb={prepare:(sql:string)=>{queries++;return {bind:(...params:unknown[])=>{calls.push("SQL:"+params.length);
+   if(sql.includes("FROM global_tag_associations")){
+    expect(params[0]).toBe("learning_mission");
+    const visible=JSON.parse(String(params[1])) as string[];
+    expect(visible).toEqual((options.missionRows??[row]).slice(0,pageSize).map(m=>m.id));
+    return {all:async()=>({results:visible.includes(row.id)?[
+     {recordId:row.id,id:id(55),key:"qa",label:"QA tag",status:"ACTIVE",color:"neutral",version:1}
+    ]:[]})};
+   }
    if(sql.startsWith("WITH scope AS")){
     expect(params.slice(0,4)).toEqual([center,student,path,date]);
     const wanted=JSON.parse(String(params[4])) as string[];
@@ -41,6 +49,7 @@ function setup(options:{empty?:boolean;missionRows?:Array<typeof row>;noOccurren
    expect(sql).toContain("a.status='ASSIGNED'");
    expect(params.slice(0,2)).toEqual([center,student]);
    expect(params.slice(4,6)).toEqual([path,path]);
+   pageSize=Number(params.at(-2))-1;
    return {all:async()=>({results:options.empty?[]:options.missionRows??[row]})};
   }};}} as unknown as D1Database;
  const fakeAccess={
@@ -72,7 +81,8 @@ describe("PAP-1319 TOS Mission eligible read: authorized Staff and scoped projec
     items:[{missionId:row.id,code:row.code,name:row.name,assignmentId:row.assignment_id,
       assignmentDefinitionEligible:true,assignmentDefinitionBlockReason:null,available:true,lockReasons:[]}]});
   expect(result).not.toHaveProperty("description");
-  expect(s.calls).toEqual(["surface","project","feature","SQL:8","SQL:5"]);
+  expect(result.items[0]?.tags).toEqual([{id:id(55),key:"qa",label:"QA tag",status:"ACTIVE",color:"neutral",version:1}]);
+  expect(s.calls).toEqual(["surface","project","feature","SQL:8","SQL:2","SQL:5"]);
  });
  it("PAP-1529 retains Diary choices but explains canonical Assignment CREATE readiness",async()=>{
   const prereq={...row,id:id(20),prerequisite_mission_id:id(21)};
@@ -89,7 +99,7 @@ describe("PAP-1319 TOS Mission eligible read: authorized Staff and scoped projec
     {id:snapshotOnly.id,allowed:false,reason:"MISSION_INELIGIBLE"},
    ]);
   expect(choices[0]?.assignmentId).toBe(row.assignment_id); // persisted Assignment still rendered
-  expect(s.queries).toBe(2);
+  expect(s.queries).toBe(3);
  });
  it("PAP-1494 exposes locked and available rows without cross-Subscription inheritance",async()=>{
   for(const options of [{noGrant:true},{ambiguous:true}]){
