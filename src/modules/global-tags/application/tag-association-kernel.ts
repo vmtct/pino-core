@@ -10,7 +10,7 @@ type ReadContext = Pick<TagCommandContext, "actorId" | "requestId" | "environmen
 type Mode = "view" | "manage";
 export interface AssociationSnapshot { readonly record: TagRecordRef; readonly version: number; readonly tagIds: readonly string[] }
 export interface AssociationResult { readonly snapshot: AssociationSnapshot; readonly replayed: boolean }
-export interface AssociatedTag { id: string; key: string; label: string; color: TagColor; status: TagStatus }
+export interface AssociatedTag { id: string; key: string; label: string; color: TagColor; status: TagStatus; version: number }
 type Command = { operation: "attach" | "detach"; expectedVersion: number; tagId: string } |
   { operation: "replace"; expectedVersion: number; tagIds: string[] };
 interface Receipt { request_fingerprint: string; record_kind: string; record_id: string; result_json: string }
@@ -139,7 +139,7 @@ export class TagAssociationKernel {
   }
   async read(ctx:ReadContext,target:TagRecordRef):Promise<{version:number;tags:AssociatedTag[]}> {
     checkContext(ctx);const ref=record(target),a=this.adapter(ref);
-    const result=await this.db.batch([a.authorizedRecord(this.db,ctx,ref,"view"),this.db.prepare(`SELECT t.id,t.tag_key AS key,t.label,t.color,t.status
+    const result=await this.db.batch([a.authorizedRecord(this.db,ctx,ref,"view"),this.db.prepare(`SELECT t.id,t.tag_key AS key,t.label,t.color,t.status,t.version
       FROM global_tag_associations l JOIN global_tag_definitions t ON t.id=l.tag_id
       WHERE l.record_kind=? AND l.record_id=? ORDER BY t.tag_key,t.id`).bind(ref.kind,ref.id)]);
     const allowed=rows<AuthorizedRecord>(result[0]);

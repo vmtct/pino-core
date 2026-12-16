@@ -1,4 +1,5 @@
 import type {RequestContext} from '../../../app/request-context';
+import {tagRecordFilter} from '../../global-tags/application/tag-association-kernel';
 import {createCanonicalId,type CanonicalId} from '../../../platform/ids/canonical-id';
 import {AuditRepository} from '../../../platform/audit/audit-repository';
 import {D1AtomicWriter} from '../../../platform/persistence/atomic-writer';
@@ -83,7 +84,7 @@ export class MissionCatalogService {
   const row=consumerCategory===undefined?await this.raw(id):await this.db.prepare('SELECT * FROM learning_missions WHERE id=? AND (category IS NULL OR category=?)').bind(id,consumerCategory).first<Row>();
   return row?map(row):null;
  }
- async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string;category?:string;consumerCategory?:MissionCategory}={}):Promise<MissionRecord[]>{
+ async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string;category?:string;consumerCategory?:MissionCategory;tagIds?:readonly string[]}={}):Promise<MissionRecord[]>{
   await this.require(context,'READ');
   if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)throw new MissionDefinitionError('MISSION_PAGE_INVALID');
   const where:string[]=[],args:unknown[]=[];
@@ -96,7 +97,11 @@ export class MissionCatalogService {
   if(filters.pathProgramId){where.push('path_program_id=?');args.push(filters.pathProgramId);}
   if(filters.category!==undefined){if(!isMissionCategory(filters.category))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');where.push('category=?');args.push(filters.category);}
   if(filters.consumerCategory!==undefined){if(!isMissionCategory(filters.consumerCategory))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');where.push('(category IS NULL OR category=?)');args.push(filters.consumerCategory);}
-  const prefix='SELECT * FROM learning_missions'+(where.length?' WHERE '+where.join(' AND '):'');
+  for(const id of filters.tagIds??[]){
+   const filter=tagRecordFilter('learning_mission',id);
+   where.push(filter.sql);args.push(...filter.params);
+  }
+  const prefix='SELECT tag_record.* FROM learning_missions AS tag_record'+(where.length?' WHERE '+where.join(' AND '):'');
   if(!search){
    const r=await this.db.prepare(prefix+' ORDER BY code,id LIMIT ? OFFSET ?').bind(...args,limit,offset).all<Row>();
    return r.results.map(map);
@@ -110,7 +115,7 @@ export class MissionCatalogService {
   for(;;){
    const predicates=[...where],values=[...args];
    if(cursor){predicates.push('(code > ? OR (code = ? AND id > ?))');values.push(cursor.code,cursor.code,cursor.id);}
-   const sql='SELECT * FROM learning_missions'+(predicates.length?' WHERE '+predicates.join(' AND '):'')+' ORDER BY code,id LIMIT ?';
+   const sql='SELECT tag_record.* FROM learning_missions AS tag_record'+(predicates.length?' WHERE '+predicates.join(' AND '):'')+' ORDER BY code,id LIMIT ?';
    const r=await this.db.prepare(sql).bind(...values,batchSize).all<Row>();
    for(const row of r.results){
     if(!foldMissionSearch(row.code).includes(search)&&!foldMissionSearch(row.name).includes(search))continue;
