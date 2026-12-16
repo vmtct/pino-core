@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import test from "node:test";
+import {Miniflare, convertV4MiniflareOptions} from "miniflare";
+import {resolveFounderTagRecord} from "../src/app/founder-tag-record-resolver.ts";
+
+const id = n => "019d1000-0001-7000-8000-" + String(n).padStart(12, "0");
+const [founder, scoped, disabled, miss, draft, archived, published, inactive, role, path, center] =
+  [1,2,3,4,5,6,7,8,9,10,11].map(id);
+const at = "2000-01-01T00:00:00.000Z";
+const replay = {idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)};
+const ctx = subject => ({environment: "staging", requestId: id(30), actor: {actorType: "founder", subject}});
+const mission = "learning_mission";
+const specialty = "learning_specialty_v2";
+const source = name => readFileSync(new URL("../migrations/" + name, import.meta.url), "utf8");
+
+test("the resolver validates trust, environment, kind and canonical identity before preparing statements", () => {
+  assert.throws(() => resolveFounderTagRecord({...ctx(founder), environment: "production"}, mission, miss), {code: "TAG_RECORD_FOUNDER_REQUIRED"});
+  assert.throws(() => resolveFounderTagRecord({...ctx(founder), actor: {actorType: "user", actorId: founder}}, mission, miss),
+    {code: "TAG_RECORD_FOUNDER_REQUIRED"});
+  assert.throws(() => resolveFounderTagRecord(ctx(founder), "constructor", miss), {code: "TAG_RECORD_KIND_UNADMITTED"});
+  assert.throws(() => resolveFounderTagRecord(ctx(founder), specialty, "arbitrary-id"), {code: "TAG_ASSOCIATION_ID_INVALID"});
+});
+
+test("workerd D1 rechecks Founder authority and native lifecycle on both record kinds", async t => {
+  const worker = new Miniflare(convertV4MiniflareOptions({
+    modules: true, script: "export default {fetch(){return new Response('local-only')}}",
+    compatibilityDate: "2025-01-01", d1Databases: {DB: "pap2874-synthetic-local-only"},
+    d1Persist: false, host: "127.0.0.1", port: 0,
+  }));
+  t.after(() => worker.dispose());
+  const db = await worker.getD1Database("DB");
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    sqlite.exec(`CREATE TABLE access_users(id TEXT PRIMARY KEY,status TEXT);
+      CREATE TABLE access_roles(id TEXT PRIMARY KEY,status TEXT,role_key TEXT,role_type TEXT);
+      CREATE TABLE access_role_assignments(user_id TEXT,role_id TEXT,status TEXT,scope_type TEXT,
+        scope_id TEXT,effective_from TEXT,effective_until TEXT);
+      CREATE TABLE path_programs(id TEXT PRIMARY KEY,status TEXT);
+      CREATE TABLE probe_effects(id TEXT PRIMARY KEY);`);
+    sqlite.exec(source("0117_learning_mission_catalog_greenfield.sql"));
+    sqlite.exec(source("0170_specialty_unlock_v2_catalog.sql"));
+    const schema=sqlite.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
+    await db.batch(schema.map(row => db.prepare(row.sql)));
+  } finally {
+    sqlite.close();
+  }
+  const run = (sql, ...args) => db.prepare(sql).bind(...args).run();
+  await run("INSERT INTO access_users VALUES (?,'active'),(?,'active'),(?,'disabled')", founder, scoped, disabled);
+  await run("INSERT INTO access_roles VALUES (?,'active','founder','system')", role);
+  for (const actor of [founder, disabled, scoped]) {
+    await run("INSERT INTO access_role_assignments VALUES (?,?,'active',?,?,?,NULL)", actor, role,
+      actor === scoped ? "CENTER" : "GLOBAL", actor === scoped ? center : null, at);
+  }
+  await run("INSERT INTO path_programs VALUES (?,'ACTIVE')", path);
+  for (const [record, status] of [[miss,"ACTIVE"],[inactive,"INACTIVE"]]) {
+    await run(`INSERT INTO learning_missions (id,code,name,level,status,created_at,updated_at,created_by_user_id,updated_by_user_id)
+      VALUES (?,?,'Fixture',1,?,?,?,?,?)`,record,record,status,at,at,founder,founder);
+  }
+  for (const [record, status] of [[draft,"DRAFT"],[published,"ACTIVE"],[archived,"ARCHIVED"]]) {
+    await run(`INSERT INTO learning_specialties_v2 (id,path_program_id,name,status,created_at,updated_at,created_by_user_id,updated_by_user_id)
+      VALUES (?,?,'Fixture',?,?,?,?,?)`,record,path,status,at,at,founder,founder);
+  }
+  const pick = (k, record, actor=founder) => resolveFounderTagRecord(ctx(actor),k,record);
+  for (const [k, record] of [[mission, miss], [specialty, draft]]) {
+    const authority=pick(k,record);
+    assert.equal((await authority.authorizedRecord(db,"view").first()).version,1);
+    assert.equal((await authority.authorizedRecord(db,"manage").first()).version,1);
+    await authority.commitFence(db,replay).first();
+    assert.equal(await pick(k,record,scoped).authorizedRecord(db,"view").first(),null);
+    assert.equal(await pick(k,record,disabled).authorizedRecord(db,"manage").first(),null);
+    await assert.rejects(pick(k,id(99)).commitFence(db,replay).first(), /overflow/i);
+  }
+  for (const [k, record] of [[mission,inactive],[specialty,published],[specialty,archived]]) {
+    const authority=pick(k,record);
+    assert.ok(await authority.authorizedRecord(db,"view").first());
+    assert.equal(await authority.authorizedRecord(db,"manage").first(),null);
+    await assert.rejects(authority.commitFence(db,replay).first(), /overflow/i);
+  }
+  await assert.rejects(run("DELETE FROM learning_missions WHERE id=?", miss), /MISSION_DELETE_NOT_ALLOWED/);
+  await assert.rejects(run("DELETE FROM learning_specialties_v2 WHERE id=?", draft), /SPECIALTY_V2_DELETE_NOT_ALLOWED/);
+  const queued=pick(specialty,draft);
+  assert.ok(await queued.authorizedRecord(db,"manage").first());
+  await assert.rejects(db.batch([
+    db.prepare("INSERT INTO probe_effects VALUES (?)").bind(id(29)),
+    db.prepare("UPDATE learning_specialties_v2 SET status='ACTIVE' WHERE id=?").bind(draft),
+    queued.commitFence(db,replay),
+  ]),/overflow/i);
+  assert.equal(await db.prepare("SELECT id FROM probe_effects").first(),null);
+  assert.ok(await queued.authorizedRecord(db,"manage").first());
+  await run("UPDATE access_role_assignments SET effective_until=? WHERE user_id=?",at,founder);
+  await assert.rejects(queued.commitFence(db,replay).first(),/overflow/i);
+  await assert.rejects(pick(mission,miss).commitFence(db,replay).first(),/overflow/i);
+});
