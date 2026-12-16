@@ -15,7 +15,7 @@ function selector(value: unknown): readonly [string, string] {
     const entry = value as Record<string, unknown>;
     if (Object.keys(entry).length === 1) {
       if (Object.hasOwn(entry, "key")) return ["key", normalizeTagKey(entry.key)];
-      if (Object.hasOwn(entry, "id") && isCanonicalId(entry.id)) return ["id", entry.id];
+      if (typeof entry.id === "string" && isCanonicalId(entry.id)) return ["id", entry.id];
     }
   }
   throw new TagAssociationError("TAG_QUERY_SELECTOR_INVALID", 400);
