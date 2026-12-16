@@ -10,6 +10,7 @@ import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id
 import { commandReplayEvidence } from "../command-replay-evidence";
 
 import { TagAssociationError, TagAssociationKernel, type TagRecordRef } from "../../modules/global-tags/application/tag-association-kernel";
+import { syllabusTagResource } from "../../modules/catalog/application/syllabus-tag-authority";
 import { centralTagWriterInstalled } from "../../modules/global-tags/application/association-cutover";
 import { resolveFounderTagRecord, type ResolvedFounderTagRecord } from "../../app/founder-tag-record-resolver";
 
@@ -121,6 +122,13 @@ async function dispatchAssociations(
   const access = new AccessService(env.DB);
   await access.authorize(principal,"global_tag.association.manage",{});
   async function authorizeNative(target: TagRecordRef, mode: "view" | "manage") {
+    if (target.kind === "learning_syllabus" || target.kind === "learning_syllabus_version") {
+      const resource = await syllabusTagResource(env.DB,target);
+      await access.authorizeSurface(principal,"BO",resource);
+      await access.authorize(principal,"catalog.learning.view",resource);
+      if (mode === "manage") await access.authorize(principal,"catalog.learning.manage",resource);
+      return;
+    }
     if (target.kind !== "mytime_workshop_event") return;
     await access.authorizeFounderHo(principal);
     await access.authorize(principal,"learning.mytime_workshop.ho_view",{});
