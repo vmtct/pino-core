@@ -9,6 +9,10 @@ import { ErrorCode } from "../../platform/errors/error-codes";
 import { isCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 import { commandReplayEvidence } from "../command-replay-evidence";
 
+import { TagAssociationError, TagAssociationKernel, type TagRecordRef } from "../../modules/global-tags/application/tag-association-kernel";
+import { centralTagWriterInstalled } from "../../modules/global-tags/application/association-cutover";
+import { resolveFounderTagRecord, type ResolvedFounderTagRecord } from "../../app/founder-tag-record-resolver";
+
 export const GLOBAL_TAG_VIEW = "global_tag.definition.view";
 export const GLOBAL_TAG_MANAGE = "global_tag.definition.manage";
 const activeFounderSql = `SELECT u.staff_member_id FROM access_users u
@@ -46,11 +50,13 @@ export async function dispatchFounderGlobalTags(env:Pick<Env,"DB"|"APP_ENV">,req
   const url=new URL(request.path.replace(/^\/+/, ""),"https://internal.invalid/");
   const path=url.pathname.replace(/^\/+|\/+$/g,"");
   const root="global-tags/definitions";
-  if(path!==root&&!path.startsWith(root+"/"))return null;
+  const associations=path==="global-tags/associations"||path.startsWith("global-tags/associations/");
+  if(!associations&&path!==root&&!path.startsWith(root+"/"))return null;
   if((env.APP_ENV!=="development"&&env.APP_ENV!=="staging")||context.environment!==env.APP_ENV)
     fail("TAG_ENVIRONMENT_DENIED",403);
   if(url.origin!=="https://internal.invalid"||url.hash)fail("TAG_PATH_INVALID",400);
   const principal=await principalFor(env.DB,actor,context);
+  if(associations)return dispatchAssociations(env,request,context,principal,url,path);
   const access=new AccessService(env.DB);
   const method=request.method.toUpperCase();
   await access.authorize(principal,method==="GET"?GLOBAL_TAG_VIEW:GLOBAL_TAG_MANAGE,{});
@@ -101,5 +107,64 @@ export async function dispatchFounderGlobalTags(env:Pick<Env,"DB"|"APP_ENV">,req
     // not an infrastructure error or a stale success. No second mutation.
     await principalFor(env.DB,actor,context);
     throw error;
+  }
+}
+
+async function dispatchAssociations(
+  env:Pick<Env,"DB"|"APP_ENV">,request:FounderRequest,context:RequestContext,
+  principal:AccessPrincipal,url:URL,path:string,
+):Promise<FounderResponse>{
+  const method=request.method.toUpperCase(),root="global-tags/associations";
+  if(url.search)fail("TAG_QUERY_NOT_SUPPORTED",400);
+  const reading=method==="GET" && path!==root && path.split("/").length===4;
+  if(!reading && !(method==="POST"&&path===root))fail("TAG_METHOD_NOT_ALLOWED",405);
+  await new AccessService(env.DB).authorize(principal,"global_tag.association.manage",{});
+  if(!await centralTagWriterInstalled(env.DB))
+    throw new DomainError({code:ErrorCode.DatabaseUnavailable,message:"TAG_CENTRAL_WRITER_NOT_ADMITTED",category:"infrastructure",httpStatus:503});
+  const environment=env.APP_ENV;
+  if(environment!=="staging"&&environment!=="development")fail("TAG_ENVIRONMENT_DENIED",403);
+  const current={actorId:principal.userId,requestId:context.requestId,environment} as const;
+  const reply=(data:unknown):FounderResponse=>({status:200,body:{data},requestId:context.requestId});
+
+  function kernel(entries:readonly ResolvedFounderTagRecord[]){
+    const key=(ref:TagRecordRef)=>ref.kind+":"+ref.id;
+    const byRecord=new Map(entries.map(entry=>[key(entry.target),entry]));
+    const kinds=[...new Set(entries.map(entry=>entry.target.kind))];
+    return new TagAssociationKernel(env.DB,kinds.map(kind=>({
+      kind,
+      authorizedRecord:(db,_ctx,target,mode)=>byRecord.get(key(target))!.authorizedRecord(db,mode),
+      commitFence:(db,ctx,target)=>byRecord.get(key(target))!.commitFence(db,ctx.replay),
+      prepareRecordMutation:()=>{throw new Error("Central Tag writer cannot mutate a business record");},
+    })),undefined,"association-set");
+  }
+  try{
+    if(reading){
+      const [, , kind,id]=path.split("/");
+      const target=resolveFounderTagRecord(context,kind,id);
+      return reply(await kernel([target]).read(current,target.target));
+    }
+    const body=request.body;
+    if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).length!==1||
+       !("items" in body)||!Array.isArray(body.items)||body.items.length<1||body.items.length>8)
+      fail("TAG_ASSOCIATION_BULK_SIZE_INVALID",400);
+    const key=request.idempotencyKey?.trim();
+    if(!key||key.length>128)fail("TAG_IDEMPOTENCY_KEY_INVALID",400);
+    const items:unknown[]=body.items;
+    const parsed=items.map(raw=>{
+      if(!raw||typeof raw!=="object"||Array.isArray(raw))fail("TAG_ASSOCIATION_COMMAND_INVALID",400);
+      const {kind,id,...command}=raw as Record<string,unknown>;
+      return {authority:resolveFounderTagRecord(context,kind,id),command};
+    });
+    const replay=await commandReplayEvidence({method,path,idempotencyKey:key,body:{}});
+    const writer=kernel(parsed.map(item=>item.authority));
+    return reply({items:await writer.executeBulk({...current,replay},
+      parsed.map(item=>({target:item.authority.target,command:item.command})))});
+  }catch(error){
+    if(!(error instanceof TagAssociationError))throw error;
+    throw new DomainError({
+      code:error.httpStatus===403?ErrorCode.AccessPermissionDenied:error.httpStatus===409?ErrorCode.Conflict:ErrorCode.InvalidInput,
+      message:error.code,httpStatus:error.httpStatus,
+      category:error.httpStatus===403?"forbidden":error.httpStatus===409?"conflict":"validation",cause:error,
+    });
   }
 }

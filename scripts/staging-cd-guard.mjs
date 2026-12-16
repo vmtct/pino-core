@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-2877: exact Staging writer cutover after the applied 0225.
+  "0226_global_tag_association_cutover.sql": Object.freeze({
+    sha256: "d4c7e71b964f16ae0bdce41d60188c530d3c539f66bd1e4870b53c0c8d89f5b9",
+    previousHead: "0225_global_tag_associations.sql",
+  }),
   // PAP-2864: exact additive association migration; no generic admission.
   "0225_global_tag_associations.sql": Object.freeze({
     sha256: "81f420bcbbb611b2c0bee018f72a5dd14c144be00f992c33f059900389db94f0",
@@ -624,6 +629,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
     // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if (file === "0226_global_tag_association_cutover.sql") {
+      if (isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+        createHash("sha256").update(String(migrationSources["0225_global_tag_associations.sql"])).digest("hex") ===
+          "81f420bcbbb611b2c0bee018f72a5dd14c144be00f992c33f059900389db94f0") continue;
+      fail("requires exact PAP-2877 0226 Global Tag writer cutover admission: " + file);
+    }
     if(file==="0225_global_tag_associations.sql") {
       if(isAdmittedStructuralMigration(file,contents,appliedNames,pending) &&
         createHash("sha256").update(String(migrationSources["0224_global_tag_registry.sql"])).digest("hex") === "8ba1beadc9d1b03188745cc5bd974a6a01a9413069e66f477eadda21f38dc26d") continue;

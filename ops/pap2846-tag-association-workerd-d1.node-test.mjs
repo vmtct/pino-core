@@ -17,7 +17,7 @@ const detach=(expectedVersion=2,tagId=tag)=>({operation:"detach",expectedVersion
 const err=(code,httpStatus=409)=>e=>e.code===code&&e.httpStatus===httpStatus;
 const source=p=>readFileSync(new URL(p,import.meta.url),"utf8");
 
-async function setup(t,associationSet=false){
+async function setup(t,associationSet=false,central=false){
   const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:"export default {fetch(){return new Response('local-only')}}",
     compatibilityDate:"2025-01-01",d1Databases:{DB:"pap2846-synthetic-local-only"},d1Persist:false,host:"127.0.0.1",port:0}));
   t.after(async()=>await mf.dispose());
@@ -31,6 +31,7 @@ async function setup(t,associationSet=false){
     parser.exec(source("../migrations/0224_global_tag_registry.sql"));
     parser.exec(source("../migrations/0225_global_tag_associations.sql"));
     if(associationSet)parser.exec(source("./pap2873-association-version-candidate.sql"));
+    if(central)parser.exec(source("./pap2876-single-writer-candidate.sql"));
     parser.exec("CREATE TABLE synthetic_records(kind TEXT,id TEXT,center TEXT,status TEXT,version INTEGER,PRIMARY KEY(kind,id));"+
       "CREATE TABLE synthetic_acl(actor TEXT,center TEXT,can_manage INTEGER,PRIMARY KEY(actor,center));"+
       "CREATE TABLE synthetic_events(kind TEXT,id TEXT,version INTEGER,payload TEXT CHECK(json_valid(payload)));"+
@@ -221,4 +222,41 @@ test("V2 tag revision survives a concurrent business edit and stays isolated by 
   assert.equal((await kernel.read(proof(),other)).version,1);
   assert.equal(await version(other),31);
   assert.deepEqual((await kernel.read(proof(),r)).tags.map(x=>x.id),[tag]);
+});
+
+test("central bulk writes two kinds atomically and replays with one receipt per item",async t=>{
+  const {kernel,legacy,first,version,counts}=await setup(t,true,true);
+  const m=mission(20), s=specialty(22);
+  const request=[{target:m,command:attach(0)},{target:s,command:attach(0,tag2)}];
+  const both=await Promise.all([kernel.executeBulk(proof(80),request),kernel.executeBulk(proof(80),request)]);
+  assert.deepEqual(both.map(batch=>batch.map(item=>item.replayed)).sort(),[[false,false],[true,true]]);
+  assert.deepEqual(both[0].map(item=>item.snapshot.tagIds),[[tag],[tag2]]);
+  assert.deepEqual(await counts(),[2,2,2,0]);
+  assert.equal(await version(m),1);
+  assert.equal(await version(s),1);
+  assert.equal((await first("SELECT count(*) AS n FROM global_tag_write_permits")).n,0);
+  await assert.rejects(kernel.executeBulk(proof(80),request.slice(0,1)),err("TAG_ASSOCIATION_IDEMPOTENCY_CONFLICT"));
+  await assert.rejects(kernel.executeBulk(proof(81),[request[0],request[0]]),err("TAG_ASSOCIATION_BULK_DUPLICATE_RECORD",400));
+  await assert.rejects(kernel.executeBulk(proof(81),Array(9).fill(request[0])),err("TAG_ASSOCIATION_BULK_SIZE_INVALID",400));
+  await assert.rejects(legacy.execute(proof(82),m,attach(1,tag3)),/GLOBAL_TAG_CENTRAL_WRITER_REQUIRED/);
+  assert.equal(await version(m),1);
+  assert.deepEqual(await counts(),[2,2,2,0]);
+});
+
+test("a denied or failed later bulk item rolls back earlier links, receipts and revisions",async t=>{
+  const {kernel,run,first,counts}=await setup(t,true,true);
+  const m=mission(20), s=specialty(22), request=[{target:m,command:attach(0)},{target:s,command:attach(0,tag2)}];
+  await assert.rejects(kernel.executeBulk(proof(90),[request[0],{target:mission(21),command:attach(0)}]),err("TAG_RECORD_DENIED",403));
+  await run("CREATE TRIGGER reject_second_bulk_receipt BEFORE INSERT ON global_tag_association_receipts WHEN NEW.record_kind='learning_specialty_v2' BEGIN SELECT RAISE(ABORT,'BULK_TEST_ROLLBACK'); END");
+  await assert.rejects(kernel.executeBulk(proof(90),request),/BULK_TEST_ROLLBACK/);
+  assert.deepEqual(await counts(),[0,0,0,0]);
+  assert.equal((await kernel.read(proof(),m)).version,0);
+  assert.equal((await kernel.read(proof(),s)).version,0);
+  assert.equal((await first("SELECT count(*) AS n FROM global_tag_write_permits")).n,0);
+  await run("DROP TRIGGER reject_second_bulk_receipt");
+  assert.equal((await kernel.executeBulk(proof(90),request)).length,2);
+  await assert.rejects(kernel.executeBulk(proof(91),[
+    {target:m,command:detach(1)},{target:s,command:detach(0,tag2)},
+  ]),err("TAG_RECORD_VERSION_CONFLICT"));
+  assert.deepEqual(await counts(),[2,2,2,0]);
 });
