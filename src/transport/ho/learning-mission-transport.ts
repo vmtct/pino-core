@@ -3,6 +3,7 @@ import {AccessService} from '../../modules/access-control/application/access-ser
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {MissionCatalogService} from '../../modules/learning-mission/application/mission-catalog-service';
 import {TagAssociationError,TagAssociationKernel} from '../../modules/global-tags/application/tag-association-kernel';
+import {centralTagWriterInstalled} from '../../modules/global-tags/application/association-cutover';
 import {missionTagAssociationAdapter} from '../../modules/learning-mission/application/mission-tag-association-adapter';
 import {projectMissionTags} from '../../modules/learning-mission/application/mission-tag-projection';
 import {MissionHistoryReader,parseMissionHistoryQuery} from '../../platform/audit/mission-history-reader';
@@ -57,6 +58,7 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
    const target={kind:'learning_mission',id:detail} as const;
    const tagContext={actorId:principal.userId,requestId:context.requestId,environment:context.environment};
    if(method==='GET')return {status:200,body:{data:await kernel.read(tagContext,target)}};
+   if(await centralTagWriterInstalled(env.DB))throw new TagAssociationError('TAG_CENTRAL_WRITER_REQUIRED',409);
    if(!key||key.length>128)throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_TAG_KEY_INVALID',category:'validation',httpStatus:400});
    const proof=await commandReplayEvidence({method,path,idempotencyKey:key,body});
    const data=await kernel.execute({...tagContext,replay:proof},target,body);

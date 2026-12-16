@@ -9,6 +9,7 @@ const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 const CENTER_ONLY = ["CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
+  permission("global_tag.association.manage", "global_tag", "Manage Global Tag associations", "Change tags on authorized records through the private Founder control plane.", "mutation", "BO", GLOBAL_ONLY),
   // PAP-2840: private GLOBAL definition admission, no record or UI permission.
   permission("global_tag.definition.view", "global_tag", "View Global Tag definitions", "Read approved global definition metadata through the private Founder control plane.", "read", "BO", GLOBAL_ONLY),
   permission("global_tag.definition.manage", "global_tag", "Manage Global Tag definitions", "Create, update display metadata and archive global definitions through the private Founder control plane; no record access or entitlement.", "mutation", "BO", GLOBAL_ONLY),

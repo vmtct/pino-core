@@ -2103,3 +2103,19 @@ test("PAP-2864 exact Global Tag association migration requires applied exact 022
  const renamed={...sources,"0225_renamed.sql":sql};delete renamed[tagAssociationMigrationName];
  assert.throws(()=>run(renamed,ledger),/requires explicit migration admission/);
 });
+
+test("PAP-2877 admits only the exact Global Tag writer cutover after the exact applied predecessor", () => {
+  const dir = new URL("../migrations/", import.meta.url);
+  const name = "0226_global_tag_association_cutover.sql";
+  const sources = Object.fromEntries(readdirSync(dir).filter(file => file.endsWith(".sql") && file <= name)
+    .map(file => [file, readFileSync(new URL(file, dir), "utf8")]));
+  const ledger = Object.keys(sources).sort().filter(file => file < name);
+  const predecessor = ledger.at(-1);
+  const exact = /requires exact PAP-2877 0226 Global Tag writer cutover admission/;
+  assert.equal(predecessor, "0225_global_tag_associations.sql");
+  assert.deepEqual(run(sources, ledger).pending, [name]);
+  assert.equal(run(sources, [...ledger, name], "after").result, "PASS");
+  assert.throws(() => run({ ...sources, [name]: sources[name] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run({ ...sources, [predecessor]: sources[predecessor] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
+});
