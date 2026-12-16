@@ -2,6 +2,9 @@ import type {FounderActorContext,RequestContext} from '../../app/request-context
 import {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {MissionCatalogService} from '../../modules/learning-mission/application/mission-catalog-service';
+import {TagAssociationError,TagAssociationKernel} from '../../modules/global-tags/application/tag-association-kernel';
+import {missionTagAssociationAdapter} from '../../modules/learning-mission/application/mission-tag-association-adapter';
+import {projectMissionTags} from '../../modules/learning-mission/application/mission-tag-projection';
 import {MissionHistoryReader,parseMissionHistoryQuery} from '../../platform/audit/mission-history-reader';
 import {MissionDefinitionError,type MissionDefinitionInput} from '../../modules/learning-mission/domain/mission-definition';
 import {DomainError} from '../../platform/errors/domain-error';
@@ -15,7 +18,7 @@ interface Result{status:number;body:{data:unknown}}
 export async function dispatchFounderMission(env:Env,request:FounderRequest,actor:FounderActorContext,context:RequestContext):Promise<Result|null>{
  const url=new URL(request.path.replace(/^\/+/,''),'https://local.invalid/');
  const path=url.pathname.replace(/^\/+|\/+$/g,'');
- if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/history)?$/.test(path))return null;
+ if(path!=='learning/missions'&&!/^learning\/missions\/[0-9a-f-]{36}(?:\/(?:history|tags))?$/.test(path))return null;
  // Recheck the live protected role even when called below the RPC boundary.
  if(actor.actorType!=='founder'||!isCanonicalId(actor.subject)||context.actor?.actorType!=='founder'||context.actor.subject!==actor.subject)deny();
  const at=new Date().toISOString();
@@ -40,13 +43,33 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
  const body=typeof request.body==='object'&&request.body&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
  const segment=path==='learning/missions'?null:path.split('/')[2]!;
  const history=path.endsWith('/history');
+ const tags=path.endsWith('/tags');
  if(segment&&!isCanonicalId(segment))throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_ID_INVALID',category:'validation',httpStatus:400});
  const detail=segment?parseCanonicalId<'learning_mission'>(segment):null;
  try{
+  if(detail&&tags){
+   if(context.environment!=='staging'&&context.environment!=='development')deny();
+   if(env.APP_ENV!==context.environment||url.origin!=='https://local.invalid'||url.search||url.hash)
+    throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_TAG_PATH_INVALID',category:'validation',httpStatus:400});
+   if(method!=='GET'&&method!=='PUT')throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
+   await access.authorize(principal,method==='GET'?'catalog.learning.view':'learning.mission.manage',{});
+   const kernel=new TagAssociationKernel(env.DB,[missionTagAssociationAdapter]);
+   const target={kind:'learning_mission',id:detail} as const;
+   const tagContext={actorId:principal.userId,requestId:context.requestId,environment:context.environment};
+   if(method==='GET')return {status:200,body:{data:await kernel.read(tagContext,target)}};
+   if(!key||key.length>128)throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_TAG_KEY_INVALID',category:'validation',httpStatus:400});
+   const proof=await commandReplayEvidence({method,path,idempotencyKey:key,body});
+   const data=await kernel.execute({...tagContext,replay:proof},target,body);
+   return {status:200,body:{data}};
+  }
   if(!detail&&method==='GET'){
+   const tagIds=url.searchParams.getAll('tagId');
+   if(tagIds.length>20||new Set(tagIds).size!==tagIds.length)
+    throw new DomainError({code:ErrorCode.InvalidInput,message:'MISSION_TAG_FILTER_INVALID',category:'validation',httpStatus:400});
+   if(tagIds.length&&context.environment!=='staging'&&context.environment!=='development')deny();
    const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
    if(url.searchParams.getAll('category').length>1)throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');
-   return {status:200,body:{data:await service.list(actorContext,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{}),...(url.searchParams.has('category')?{category:url.searchParams.get('category')!}:{})})}};
+   return {status:200,body:{data:await projectMissionTags(env.DB,context.environment,await service.list(actorContext,limit,offset,{tagIds,...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{}),...(url.searchParams.has('category')?{category:url.searchParams.get('category')!}:{})}))}};
   }
   if(detail&&history&&method==='GET'){
    const query=parseMissionHistoryQuery(url.searchParams);
@@ -83,6 +106,13 @@ export async function dispatchFounderMission(env:Env,request:FounderRequest,acto
   }
   throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
  }catch(error){
+  if(error instanceof TagAssociationError){
+   const status=error.httpStatus;
+   throw new DomainError({
+    code:status===403?ErrorCode.AccessPermissionDenied:status===409?ErrorCode.Conflict:ErrorCode.InvalidInput,
+    message:error.code,category:status===403?'forbidden':status===409?'conflict':'validation',httpStatus:status,cause:error,
+   });
+  }
   if(!(error instanceof MissionDefinitionError))throw error;
   const conflict=['MISSION_CODE_DUPLICATE','MISSION_VERSION_CONFLICT','MISSION_REPLAY_MISSING'].includes(error.code);
   const notFound=error.code==='MISSION_NOT_FOUND';

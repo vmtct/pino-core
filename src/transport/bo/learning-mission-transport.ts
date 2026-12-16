@@ -2,6 +2,7 @@ import type {RequestContext} from '../../app/request-context';
 import type {AccessService} from '../../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../../modules/access-control/domain/types';
 import {MissionCatalogService} from '../../modules/learning-mission/application/mission-catalog-service';
+import {projectMissionTags} from '../../modules/learning-mission/application/mission-tag-projection';
 import {MissionDefinitionError} from '../../modules/learning-mission/domain/mission-definition';
 import {DomainError} from '../../platform/errors/domain-error';
 import {ErrorCode} from '../../platform/errors/error-codes';
@@ -45,9 +46,9 @@ export async function dispatchLearningMissionTransport(env:Env,context:RequestCo
   if(!detail&&method==='GET'){
    if(url.searchParams.getAll('category').length>1)throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');
    const limit=url.searchParams.has('limit')?Number(url.searchParams.get('limit')):50,offset=url.searchParams.has('offset')?Number(url.searchParams.get('offset')):0;
-   return {status:200,body:{data:await service.list(context,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{}),...(url.searchParams.has('category')?{category:url.searchParams.get('category')!}:{}),...(consumerCategory?{consumerCategory}:{})})}};
+   return {status:200,body:{data:await projectMissionTags(env.DB,context.environment,await service.list(context,limit,offset,{...(url.searchParams.has('search')?{search:url.searchParams.get('search')!}:{}),...(url.searchParams.has('status')?{status:url.searchParams.get('status') as 'ACTIVE'|'INACTIVE'}:{}),...(url.searchParams.has('level')?{level:Number(url.searchParams.get('level'))}:{}),...(url.searchParams.has('pathProgramId')?{pathProgramId:url.searchParams.get('pathProgramId')!}:{}),...(url.searchParams.has('category')?{category:url.searchParams.get('category')!}:{}),...(consumerCategory?{consumerCategory}:{})}))}};
   }
-  if(detail&&method==='GET'){const value=await service.get(context,detail,consumerCategory);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:value}};}
+  if(detail&&method==='GET'){const value=await service.get(context,detail,consumerCategory);if(!value)throw new MissionDefinitionError('MISSION_NOT_FOUND');return {status:200,body:{data:(await projectMissionTags(env.DB,context.environment,[value]))[0]}};}
   throw new MissionDefinitionError('MISSION_METHOD_NOT_ALLOWED');
  }catch(error){
   if(!(error instanceof MissionDefinitionError))throw error;

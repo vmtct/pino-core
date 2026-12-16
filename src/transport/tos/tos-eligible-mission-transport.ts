@@ -9,6 +9,7 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import type {RequestContext} from "../../app/request-context";
+import {projectMissionTags} from "../../modules/learning-mission/application/mission-tag-projection";
 import {missionAssignmentDefinitionReadiness,type MissionAssignmentDefinitionEvidence} from "../../modules/learning-mission/application/tos-mission-assignment-authority";
 
 import {readSubscriptionSpecialtyMissionGates} from "../../modules/learning-mission/application/subscription-specialty-mission-eligibility";
@@ -58,7 +59,7 @@ export async function projectTosEligibleMissions(
    "AND (m.path_program_id=? OR m.path_key_snapshot=?) ORDER BY m.code,m.id LIMIT ? OFFSET ?";
  const rows=await db.prepare(sql).bind(centerId,studentId,input.teachingContextKey,input.teachingContextKey,
   pathId,pathId,input.limit+1,input.offset).all<MissionRow>();
- const page=rows.results.slice(0,input.limit);
+ const page=await projectMissionTags(db,ctx.environment,rows.results.slice(0,input.limit));
  // PAP-1494: read only after authorized actual occurrence, keep pagination stable.
  // Do not release this wire extension independently of source-owned writer guards.
  const gates=new Map((await readSubscriptionSpecialtyMissionGates(db,{
@@ -80,6 +81,7 @@ export async function projectTosEligibleMissions(
     lockReasons.push({code:"NO_EFFECTIVE_SPECIALTY_GRANT"});
    return {missionId:m.id,code:m.code,name:m.name,level:m.level,assignmentId:m.assignment_id,
     assignmentDefinitionEligible:admission.allowed,assignmentDefinitionBlockReason:admission.reason,
+    ...(m.tags?{tags:m.tags}:{}),
     available:gate?.specialtyAvailable===true&&admission.allowed&&lockReasons.length===0,lockReasons};
   }),
   hasMore:rows.results.length>input.limit};
