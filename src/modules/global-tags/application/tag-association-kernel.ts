@@ -4,7 +4,7 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { TagCommandContext } from "./global-tag-registry";
 import type { TagColor, TagStatus } from "../domain/tag-definition";
 import { associationSetVersions } from "./association-set-versions";
-export const TAG_RECORD_KINDS = ["learning_mission", "learning_specialty_v2"] as const;
+export const TAG_RECORD_KINDS = ["learning_mission", "learning_specialty_v2", "mytime_workshop_event"] as const;
 export type TagRecordKind = typeof TAG_RECORD_KINDS[number];
 export interface TagRecordRef { readonly kind: TagRecordKind; readonly id: CanonicalId }
 type ReadContext = Pick<TagCommandContext, "actorId" | "requestId" | "environment">;

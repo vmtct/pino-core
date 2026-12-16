@@ -14,6 +14,8 @@ const replay = {idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(
 const ctx = subject => ({environment: "staging", requestId: id(30), actor: {actorType: "founder", subject}});
 const mission = "learning_mission";
 const specialty = "learning_specialty_v2";
+const workshop = "mytime_workshop_event";
+const scheduled = id(12), cancelled = id(13);
 const source = name => readFileSync(new URL("../migrations/" + name, import.meta.url), "utf8");
 
 test("the resolver validates trust, environment, kind and canonical identity before preparing statements", () => {
@@ -40,9 +42,12 @@ test("workerd D1 keeps central tag authority across native lifecycle states and 
       CREATE TABLE access_role_assignments(user_id TEXT,role_id TEXT,status TEXT,scope_type TEXT,
         scope_id TEXT,effective_from TEXT,effective_until TEXT);
       CREATE TABLE path_programs(id TEXT PRIMARY KEY,status TEXT);
+      CREATE TABLE centers(id TEXT PRIMARY KEY);
+      CREATE TABLE workforce_staff_members(id TEXT PRIMARY KEY);
       CREATE TABLE probe_effects(id TEXT PRIMARY KEY);`);
     sqlite.exec(source("0117_learning_mission_catalog_greenfield.sql"));
     sqlite.exec(source("0170_specialty_unlock_v2_catalog.sql"));
+    sqlite.exec(source("0194_mytime_workshop_events.sql"));
     sqlite.exec(source("0224_global_tag_registry.sql"));
     sqlite.exec(source("0225_global_tag_associations.sql"));
     sqlite.exec(source("0226_global_tag_association_cutover.sql"));
@@ -67,7 +72,22 @@ test("workerd D1 keeps central tag authority across native lifecycle states and 
     await run(`INSERT INTO learning_specialties_v2 (id,path_program_id,name,status,created_at,updated_at,created_by_user_id,updated_by_user_id)
       VALUES (?,?,'Fixture',?,?,?,?,?)`,record,path,status,at,at,founder,founder);
   }
+  await run("INSERT INTO centers VALUES (?)", center);
+  for (const record of [scheduled,cancelled]) {
+    await run("INSERT INTO mytime_workshop_events (id,name,center_id,start_at,end_at,created_at,updated_at,created_by_user_id,updated_by_user_id,last_audit_event_id) VALUES (?,'QA Workshop',?,'2030-01-01T08:00:00.000Z','2030-01-01T09:00:00.000Z',?,?,?,?,?)",
+      record,center,at,at,founder,founder,record);
+  }
+  await run("UPDATE mytime_workshop_events SET status='CANCELLED',version=2,last_audit_event_id=? WHERE id=?",id(14),cancelled);
   const pick = (k, record, actor=founder) => resolveFounderTagRecord(ctx(actor),k,record);
+  for (const [record, version] of [[scheduled,1],[cancelled,2]]) {
+    const authority=pick(workshop,record);
+    assert.equal((await authority.authorizedRecord(db,"view").first()).version,version);
+    assert.equal((await authority.authorizedRecord(db,"manage").first()).version,version);
+    await authority.commitFence(db,replay).first();
+    assert.equal(await pick(workshop,record,scoped).authorizedRecord(db,"manage").first(),null);
+    assert.equal(await pick(workshop,record,disabled).authorizedRecord(db,"view").first(),null);
+  }
+  await assert.rejects(pick(workshop,id(99)).commitFence(db,replay).first(),/overflow/i);
   for (const [k, record] of [[mission, miss], [specialty, draft]]) {
     const authority=pick(k,record);
     assert.equal((await authority.authorizedRecord(db,"view").first()).version,1);
@@ -86,12 +106,12 @@ test("workerd D1 keeps central tag authority across native lifecycle states and 
   const tag = id(25);
   await run("INSERT INTO global_tag_definitions VALUES (?,'qa-lifecycle','QA tag',NULL,'neutral','ACTIVE',1,?,?,?,?)",
     tag,at,founder,at,founder);
-  const recordKinds = [[mission, miss], [mission, inactive], [specialty, draft], [specialty, published], [specialty, archived]];
-  const native = [[mission,"learning_missions"],[specialty,"learning_specialties_v2"]];
+  const recordKinds = [[mission, miss], [mission, inactive], [specialty, draft], [specialty, published], [specialty, archived], [workshop,scheduled], [workshop,cancelled]];
+  const native = [[mission,"learning_missions"],[specialty,"learning_specialties_v2"],[workshop,"mytime_workshop_events"]];
   const readBusiness = async () => Promise.all(native.map(([,table])=>
     db.prepare("SELECT id, status, version, updated_at FROM " + table + " ORDER BY id").all().then(result=>result.results)));
   const original = await readBusiness();
-  const writer = new TagAssociationKernel(db,[mission,specialty].map(kind=>({
+  const writer = new TagAssociationKernel(db,[mission,specialty,workshop].map(kind=>({
     kind,
     authorizedRecord: (connection, context, ref, mode) => pick(kind,ref.id,context.actorId).authorizedRecord(connection,mode),
     commitFence: (connection, context, ref) => pick(kind,ref.id,context.actorId).commitFence(connection,context.replay),
@@ -105,8 +125,22 @@ test("workerd D1 keeps central tag authority across native lifecycle states and 
   assert.deepEqual(await readBusiness(),original);
   assert.equal((await db.prepare("SELECT count(*) AS n FROM global_tag_association_receipts").first()).n,recordKinds.length);
   assert.equal((await db.prepare("SELECT count(*) AS n FROM global_tag_write_permits").first()).n,0);
+  const remove = [scheduled,cancelled].map((id,index)=>({target:{kind:workshop,id},command:index ?
+    {operation:"replace",expectedVersion:1,tagIds:[]} : {operation:"detach",expectedVersion:1,tagId:tag}}));
+  const removeContext={...command,replay:{idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)}};
+  const stale=remove.map((item,index)=> index ? {...item,command:{...item.command,expectedVersion:0}} : item);
+  await assert.rejects(writer.executeBulk(removeContext,stale),{code:"TAG_RECORD_VERSION_CONFLICT"});
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM global_tag_associations WHERE record_kind=?").bind(workshop).first()).n,2);
+  const removed=await writer.executeBulk(removeContext,remove);
+  assert.deepEqual(removed.map(r=>[r.snapshot.version,r.snapshot.tagIds]),[[2,[]],[2,[]]]);
+  assert.deepEqual((await writer.executeBulk(removeContext,remove)).map(r=>r.replayed),[true,true]);
+  assert.deepEqual(await readBusiness(),original);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM global_tag_association_receipts").first()).n,recordKinds.length+2);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM global_tag_write_permits").first()).n,0);
   await assert.rejects(run("DELETE FROM learning_missions WHERE id=?", miss), /MISSION_DELETE_NOT_ALLOWED/);
   await assert.rejects(run("DELETE FROM learning_specialties_v2 WHERE id=?", draft), /SPECIALTY_V2_DELETE_NOT_ALLOWED/);
+  await assert.rejects(run("DELETE FROM mytime_workshop_events WHERE id=?", scheduled), /WORKSHOP_DELETE_NOT_ALLOWED/);
+  await assert.rejects(run("DELETE FROM mytime_workshop_events WHERE id=?", cancelled), /WORKSHOP_DELETE_NOT_ALLOWED/);
   const queued=pick(specialty,draft);
   assert.ok(await queued.authorizedRecord(db,"manage").first());
   await run("UPDATE learning_specialties_v2 SET status='ACTIVE' WHERE id=?",draft);
@@ -121,4 +155,5 @@ test("workerd D1 keeps central tag authority across native lifecycle states and 
   await run("UPDATE access_role_assignments SET effective_until=? WHERE user_id=?",at,founder);
   await assert.rejects(queued.commitFence(db,replay).first(),/overflow/i);
   await assert.rejects(pick(mission,miss).commitFence(db,replay).first(),/overflow/i);
+  await assert.rejects(pick(workshop,cancelled).commitFence(db,replay).first(),/overflow/i);
 });
