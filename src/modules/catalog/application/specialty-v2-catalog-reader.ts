@@ -2,6 +2,8 @@
  * Requires reserved MIG-0170 to have been legitimately applied first.
  * No commercial V1 writer, Mission Result writer, or hidden fixture fallback.
  */
+import { authorizedTagPredicate, type AuthorizedTagQuery } from '../../global-tags/application/authorized-tag-query';
+
 export interface SpecialtyV2Summary {
   id:string;pathProgramId:string;name:string;description:string|null;
   status:'DRAFT'|'ACTIVE'|'ARCHIVED';tags:string[];version:number;
@@ -21,7 +23,7 @@ interface SpecialtyRow {
 }
 export interface SpecialtyV2ListFilter {
   search?:string;pathProgramId?:string;status?:'DRAFT'|'ACTIVE'|'ARCHIVED';
-  limit?:number;offset?:number;
+  limit?:number;offset?:number;tagQuery?:AuthorizedTagQuery;
 }
 function map(row:SpecialtyRow):SpecialtyV2Summary {
   const tags=JSON.parse(row.tags_json) as unknown;
@@ -59,6 +61,10 @@ export class SpecialtyV2CatalogReader {
         conditions.push("s.name LIKE ? ESCAPE '\\'");
         params.push('%'+literal+'%');
       }
+    }
+    if(filter.tagQuery){
+      const tag=authorizedTagPredicate('learning_specialty_v2',filter.tagQuery,'s');
+      conditions.push(tag.sql);params.push(...tag.params);
     }
     const where=conditions.length?' WHERE '+conditions.join(' AND '):'';
     const result=await this.db.prepare(
