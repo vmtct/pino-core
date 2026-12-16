@@ -1,4 +1,5 @@
 import type {RequestContext} from '../../../app/request-context';
+import { authorizedTagPredicate, type AuthorizedTagQuery } from '../../global-tags/application/authorized-tag-query';
 import {tagRecordFilter} from '../../global-tags/application/tag-association-kernel';
 import {createCanonicalId,type CanonicalId} from '../../../platform/ids/canonical-id';
 import {AuditRepository} from '../../../platform/audit/audit-repository';
@@ -84,7 +85,7 @@ export class MissionCatalogService {
   const row=consumerCategory===undefined?await this.raw(id):await this.db.prepare('SELECT * FROM learning_missions WHERE id=? AND (category IS NULL OR category=?)').bind(id,consumerCategory).first<Row>();
   return row?map(row):null;
  }
- async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string;category?:string;consumerCategory?:MissionCategory;tagIds?:readonly string[]}={}):Promise<MissionRecord[]>{
+ async list(context:RequestContext,limit=50,offset=0,filters:{search?:string;status?:'ACTIVE'|'INACTIVE';level?:number;pathProgramId?:string;category?:string;consumerCategory?:MissionCategory;tagIds?:readonly string[];tagQuery?:AuthorizedTagQuery}={}):Promise<MissionRecord[]>{
   await this.require(context,'READ');
   if(!Number.isInteger(limit)||limit<1||limit>100||!Number.isInteger(offset)||offset<0)throw new MissionDefinitionError('MISSION_PAGE_INVALID');
   const where:string[]=[],args:unknown[]=[];
@@ -99,6 +100,10 @@ export class MissionCatalogService {
   if(filters.consumerCategory!==undefined){if(!isMissionCategory(filters.consumerCategory))throw new MissionDefinitionError('MISSION_CATEGORY_INVALID');where.push('(category IS NULL OR category=?)');args.push(filters.consumerCategory);}
   for(const id of filters.tagIds??[]){
    const filter=tagRecordFilter('learning_mission',id);
+   where.push(filter.sql);args.push(...filter.params);
+  }
+  if(filters.tagQuery){
+   const filter=authorizedTagPredicate('learning_mission',filters.tagQuery);
    where.push(filter.sql);args.push(...filter.params);
   }
   const prefix='SELECT tag_record.* FROM learning_missions AS tag_record'+(where.length?' WHERE '+where.join(' AND '):'');
