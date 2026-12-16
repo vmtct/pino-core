@@ -1,5 +1,6 @@
 import type {RequestContext} from "./request-context";
 import {specialtyV2TagAuthority} from "../modules/catalog/application/specialty-v2-tag-authority";
+import {mytimeWorkshopTagAuthority} from "../modules/learning-mission/application/mytime-workshop-tag-authority";
 import {
   TagAssociationError, type TagRecordAdapter, type TagRecordKind, type TagRecordRef,
 } from "../modules/global-tags/application/tag-association-kernel";
@@ -11,6 +12,7 @@ type RecordAuthority = Pick<TagRecordAdapter, "kind" | "authorizedRecord" | "com
 const authorities = {
   learning_mission: missionTagAssociationAuthority,
   learning_specialty_v2: specialtyV2TagAuthority,
+  mytime_workshop_event: mytimeWorkshopTagAuthority,
 } as const satisfies Record<TagRecordKind, RecordAuthority>;
 
 export interface ResolvedFounderTagRecord {

@@ -118,7 +118,14 @@ async function dispatchAssociations(
   if(url.search)fail("TAG_QUERY_NOT_SUPPORTED",400);
   const reading=method==="GET" && path!==root && path.split("/").length===4;
   if(!reading && !(method==="POST"&&path===root))fail("TAG_METHOD_NOT_ALLOWED",405);
-  await new AccessService(env.DB).authorize(principal,"global_tag.association.manage",{});
+  const access = new AccessService(env.DB);
+  await access.authorize(principal,"global_tag.association.manage",{});
+  async function authorizeNative(target: TagRecordRef, mode: "view" | "manage") {
+    if (target.kind !== "mytime_workshop_event") return;
+    await access.authorizeFounderHo(principal);
+    await access.authorize(principal,"learning.mytime_workshop.ho_view",{});
+    if (mode === "manage") await access.authorize(principal,"learning.mytime_workshop.ho_manage",{});
+  }
   if(!await centralTagWriterInstalled(env.DB))
     throw new DomainError({code:ErrorCode.DatabaseUnavailable,message:"TAG_CENTRAL_WRITER_NOT_ADMITTED",category:"infrastructure",httpStatus:503});
   const environment=env.APP_ENV;
@@ -141,6 +148,7 @@ async function dispatchAssociations(
     if(reading){
       const [, , kind,id]=path.split("/");
       const target=resolveFounderTagRecord(context,kind,id);
+      await authorizeNative(target.target,"view");
       return reply(await kernel([target]).read(current,target.target));
     }
     const body=request.body;
@@ -155,6 +163,7 @@ async function dispatchAssociations(
       const {kind,id,...command}=raw as Record<string,unknown>;
       return {authority:resolveFounderTagRecord(context,kind,id),command};
     });
+    for (const item of parsed) await authorizeNative(item.authority.target,"manage");
     const replay=await commandReplayEvidence({method,path,idempotencyKey:key,body:{}});
     const writer=kernel(parsed.map(item=>item.authority));
     return reply({items:await writer.executeBulk({...current,replay},
