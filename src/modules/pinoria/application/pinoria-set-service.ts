@@ -1,5 +1,6 @@
 /** PAP-1226 / PAP-1120: SET is an Item with revision-bound references, never a second catalog. */
 import type { RequestContext } from "../../../app/request-context";
+import {preparePinoriaItemTombstoneCleanup,prepareTagRecordCasFence} from "../../global-tags/application/pinoria-item-tombstone-cleanup";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -200,9 +201,11 @@ export class PinoriaSetService {
       evidence.requestFingerprint,JSON.stringify({id,revision,status:action}),actor,context.requestId,at);
     const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,auditAction,"pinoria_item",id,
       {revision,commandScope:scope,itemType:"SET"},{type:"user",id:actor},at));
-    try{await this.db.batch([write,revisionWrite,...memberWrites,receipt,audit]);}
+    const deleting=auditAction==="PINORIA_ITEM_DRAFT_DELETED";
+    const cleanup=deleting?await preparePinoriaItemTombstoneCleanup(this.db,context,actor,id,revision,at):[];
+    try{await this.db.batch([write,...(deleting?[prepareTagRecordCasFence(this.db)]:[]),revisionWrite,...memberWrites,...cleanup,receipt,audit]);}
     catch(error){const e=String(error);
-      if(/PINORIA_ITEM_STALE_REVISION|UNIQUE constraint failed|PINORIA_ITEM_VARIANT_CYCLE|NOT NULL constraint failed: pinoria_item_revisions.snapshot_json/.test(e))conflict("SET revision, relation or receipt conflict");
+      if(/integer overflow|PINORIA_ITEM_STALE_REVISION|UNIQUE constraint failed|PINORIA_ITEM_VARIANT_CYCLE|NOT NULL constraint failed: pinoria_item_revisions.snapshot_json/.test(e))conflict("SET revision, relation or receipt conflict");
       if(/FOREIGN KEY constraint failed|PINORIA_SET_|CHECK constraint failed/.test(e))invalid("SET membership or publication invalid");
       throw error;
     }
