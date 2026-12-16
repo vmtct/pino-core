@@ -3,13 +3,13 @@ import {specialtyV2TagAuthority} from "../modules/catalog/application/specialty-
 import {
   TagAssociationError, type TagRecordAdapter, type TagRecordKind, type TagRecordRef,
 } from "../modules/global-tags/application/tag-association-kernel";
-import {missionTagAssociationAdapter} from "../modules/learning-mission/application/mission-tag-association-adapter";
+import {missionTagAssociationAuthority} from "../modules/learning-mission/application/mission-tag-association-adapter";
 import {isCanonicalId, parseCanonicalId} from "../platform/ids/canonical-id";
 import type {TagCommandContext} from "../modules/global-tags/application/global-tag-registry";
 
 type RecordAuthority = Pick<TagRecordAdapter, "kind" | "authorizedRecord" | "commitFence">;
 const authorities = {
-  learning_mission: missionTagAssociationAdapter,
+  learning_mission: missionTagAssociationAuthority,
   learning_specialty_v2: specialtyV2TagAuthority,
 } as const satisfies Record<TagRecordKind, RecordAuthority>;
 
@@ -20,7 +20,7 @@ export interface ResolvedFounderTagRecord {
 }
 
 /** Use after the private Founder entrance and command permission check.
- * The native record policy is verified at read time and again at commit.
+ * Record existence and live Founder scope are verified at admission and again at commit.
  */
 export function resolveFounderTagRecord(
   context: RequestContext, kind: unknown, id: unknown,
