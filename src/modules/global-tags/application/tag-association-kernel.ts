@@ -3,6 +3,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { TagCommandContext } from "./global-tag-registry";
 import type { TagColor, TagStatus } from "../domain/tag-definition";
+import { associationSetVersions } from "./association-set-versions";
 export const TAG_RECORD_KINDS = ["learning_mission", "learning_specialty_v2"] as const;
 export type TagRecordKind = typeof TAG_RECORD_KINDS[number];
 export interface TagRecordRef { readonly kind: TagRecordKind; readonly id: CanonicalId }
@@ -18,11 +19,11 @@ interface AuthorizedRecord { version: number }
 /**
  * Trusted server-registered record owner, never selected from a client table/path.
  * authorizedRecord returns one current authorized record/version or no rows.
- * commitFence MUST abort on revoked permission/existence/lifecycle. recordCas
- * MUST update exactly one native record with expected version and owning-record
+ * commitFence MUST abort on revoked permission/existence/lifecycle. In native-record mode,
+ * recordCas MUST update exactly one native record with expected version and owning-record
  * constraints. afterCas contains native audit/event statements immediately
  * following CAS and its SELECT guard. All statements run in the SAME D1 batch.
- * Preparation itself has no side effects. No adapter is mounted by this slice.
+ * Association-set mode advances only its own version. Preparation has no side effects.
  */
 export interface TagRecordAdapter {
   readonly kind: TagRecordKind;
@@ -51,15 +52,15 @@ function checkContext(ctx: ReadContext): void {
   if (ctx.environment!=="development" && ctx.environment!=="staging") fail("TAG_ASSOCIATION_ENVIRONMENT_DENIED",403);
   id(ctx.actorId); id(ctx.requestId);
 }
-function version(value: unknown): number {
-  if (typeof value!=="number" || !Number.isSafeInteger(value) || value<1 || value>=Number.MAX_SAFE_INTEGER)
+function version(value: unknown, minimum: number): number {
+  if (typeof value!=="number" || !Number.isSafeInteger(value) || value<minimum || value>=Number.MAX_SAFE_INTEGER)
     fail("TAG_RECORD_VERSION_INVALID",400);
   return value;
 }
-function command(raw: unknown): Command {
+function command(raw: unknown, minimumVersion: number): Command {
   if (!raw || typeof raw!=="object" || Array.isArray(raw)) fail("TAG_ASSOCIATION_COMMAND_INVALID",400);
   const x=raw as Record<string,unknown>;
-  const expectedVersion=version(x.expectedVersion);
+  const expectedVersion=version(x.expectedVersion,minimumVersion);
   if (x.operation==="attach" || x.operation==="detach") {
     if (Object.keys(x).some(k=>!["operation","expectedVersion","tagId"].includes(k))) fail("TAG_ASSOCIATION_COMMAND_INVALID",400);
     return {operation:x.operation,expectedVersion,tagId:id(x.tagId)};
@@ -88,10 +89,10 @@ function plan(before: AssociationSnapshot, c: Command): AssociationSnapshot {
   if (JSON.stringify(next)===JSON.stringify(before.tagIds)) fail("TAG_ASSOCIATION_NO_CHANGE",409);
   return {record:before.record,version:before.version+1,tagIds:next};
 }
-async function fingerprint(ctx: TagCommandContext, ref: TagRecordRef, c: Command): Promise<string> {
+async function fingerprint(ctx: TagCommandContext, ref: TagRecordRef, c: Command, associationSet: boolean): Promise<string> {
   if (!/^[a-f0-9]{64}$/.test(ctx.replay?.idempotencyKeyHash??"") ||
       !/^[a-f0-9]{64}$/.test(ctx.replay?.requestFingerprint??"")) fail("TAG_ASSOCIATION_REPLAY_INVALID",400);
-  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify({native:ctx.replay.requestFingerprint,ref,c})));
+  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify({native:ctx.replay.requestFingerprint,ref,c,...(associationSet?{versionKind:"association-set"}:{})})));
   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
 }
 function rows<T>(result: D1Result<unknown> | undefined): T[] {
@@ -122,7 +123,8 @@ export function tagRecordFilter(recordKind:TagRecordKind, tagId:unknown) {
 }
 export class TagAssociationKernel {
   private readonly adapters = new Map<TagRecordKind,TagRecordAdapter>();
-  constructor(private readonly db:D1Database, adapters:readonly TagRecordAdapter[], private readonly clock=()=>new Date()) {
+  constructor(private readonly db:D1Database, adapters:readonly TagRecordAdapter[], private readonly clock=()=>new Date(),
+    private readonly versionKind:"native-record"|"association-set"="native-record") {
     for(const adapter of adapters) {
       const k=kind(adapter.kind);
       if(this.adapters.has(k)) fail("TAG_RECORD_ADAPTER_DUPLICATE",400);
@@ -134,6 +136,17 @@ export class TagAssociationKernel {
     if(!a) fail("TAG_RECORD_KIND_UNADMITTED",400);
     return a;
   }
+  private get associationSet():boolean { return this.versionKind==="association-set"; }
+  private versionRead(ref:TagRecordRef):D1PreparedStatement[] {
+    return this.associationSet?[associationSetVersions.read(this.db,ref)]:[];
+  }
+  private readVersion(native:AuthorizedRecord,result:D1Result<unknown>|undefined):number {
+    if(!this.associationSet)return native.version;
+    const found=rows<AuthorizedRecord>(result);
+    if(found.length!==1||!Number.isSafeInteger(found[0]!.version)||found[0]!.version<0)
+      throw new Error("TAG_ASSOCIATION_VERSION_UNVERIFIED");
+    return found[0]!.version;
+  }
   private links(ref:TagRecordRef):D1PreparedStatement {
     return this.db.prepare("SELECT tag_id FROM global_tag_associations WHERE record_kind=? AND record_id=? ORDER BY tag_id").bind(ref.kind,ref.id);
   }
@@ -141,18 +154,18 @@ export class TagAssociationKernel {
     checkContext(ctx);const ref=record(target),a=this.adapter(ref);
     const result=await this.db.batch([a.authorizedRecord(this.db,ctx,ref,"view"),this.db.prepare(`SELECT t.id,t.tag_key AS key,t.label,t.color,t.status,t.version
       FROM global_tag_associations l JOIN global_tag_definitions t ON t.id=l.tag_id
-      WHERE l.record_kind=? AND l.record_id=? ORDER BY t.tag_key,t.id`).bind(ref.kind,ref.id)]);
+      WHERE l.record_kind=? AND l.record_id=? ORDER BY t.tag_key,t.id`).bind(ref.kind,ref.id),...this.versionRead(ref)]);
     const allowed=rows<AuthorizedRecord>(result[0]);
     if(allowed.length!==1) fail("TAG_RECORD_DENIED",403);
-    return {version:allowed[0]!.version,tags:rows<AssociatedTag>(result[1])};
+    return {version:this.readVersion(allowed[0]!,result[2]),tags:rows<AssociatedTag>(result[1])};
   }
   private async snapshot(ctx:TagCommandContext,ref:TagRecordRef,fp:string):Promise<{before:AssociationSnapshot; replay:AssociationResult|null}> {
     const result=await this.db.batch([this.adapter(ref).authorizedRecord(this.db,ctx,ref,"manage"),this.links(ref),
       this.db.prepare(`SELECT request_fingerprint,record_kind,record_id,result_json FROM global_tag_association_receipts
-        WHERE actor_user_id=? AND idempotency_key_hash=?`).bind(ctx.actorId,ctx.replay.idempotencyKeyHash)]);
+        WHERE actor_user_id=? AND idempotency_key_hash=?`).bind(ctx.actorId,ctx.replay.idempotencyKeyHash),...this.versionRead(ref)]);
     const allowed=rows<AuthorizedRecord>(result[0]);
     if(allowed.length!==1) fail("TAG_RECORD_DENIED",403);
-    const before={record:ref,version:allowed[0]!.version,tagIds:rows<{tag_id:string}>(result[1]).map(r=>r.tag_id)};
+    const before={record:ref,version:this.readVersion(allowed[0]!,result[3]),tagIds:rows<{tag_id:string}>(result[1]).map(r=>r.tag_id)};
     const prior=rows<Receipt>(result[2])[0];
     if(!prior) return {before,replay:null};
     if(prior.request_fingerprint!==fp || prior.record_kind!==ref.kind || prior.record_id!==ref.id)
@@ -166,13 +179,16 @@ export class TagAssociationKernel {
     if(result?.n!==ids.length) fail("TAG_ASSOCIATION_TAG_NOT_ACTIVE",409);
   }
   async execute(ctx:TagCommandContext,target:TagRecordRef,raw:unknown):Promise<AssociationResult> {
-    checkContext(ctx);const ref=record(target),a=this.adapter(ref),c=command(raw),fp=await fingerprint(ctx,ref,c);
+    checkContext(ctx);const ref=record(target),a=this.adapter(ref),c=command(raw,this.associationSet?0:1),fp=await fingerprint(ctx,ref,c,this.associationSet);
     const {before,replay}=await this.snapshot(ctx,ref,fp);
     if(replay) return replay;
     const after=plan(before,c),added=after.tagIds.filter(t=>!before.tagIds.includes(t));
     await this.checkNewTags(added);
     const at=this.clock().toISOString(),auditId=createCanonicalId<"audit_event">();
-    const own=a.prepareRecordMutation(this.db,ctx,before,after,at),tags=JSON.stringify(after.tagIds);
+    const own=this.associationSet
+      ? {recordCas:associationSetVersions.advance(this.db,ref,before.version),afterCas:[]}
+      : a.prepareRecordMutation(this.db,ctx,before,after,at);
+    const tags=JSON.stringify(after.tagIds);
     const remove=this.db.prepare(`DELETE FROM global_tag_associations WHERE record_kind=? AND record_id=?
       AND tag_id NOT IN(SELECT value FROM json_each(?))`).bind(ref.kind,ref.id,tags);
     const insert=this.db.prepare(`INSERT INTO global_tag_associations(record_kind,record_id,tag_id,created_at,created_by_user_id)
@@ -180,7 +196,7 @@ export class TagAssociationKernel {
       WHERE l.record_kind=? AND l.record_id=? AND l.tag_id=j.value)`).bind(ref.kind,ref.id,at,ctx.actorId,tags,ref.kind,ref.id);
     const audit=this.db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
       VALUES(?,?,?,'user',?,'global_tag.associations_changed',?,?,'succeeded',?,?,1)`).bind(auditId,at,ctx.requestId,ctx.actorId,ref.kind,ref.id,ctx.environment,
-      JSON.stringify({previousVersion:before.version,resultingVersion:after.version,before:before.tagIds,after:after.tagIds}));
+      JSON.stringify({previousVersion:before.version,resultingVersion:after.version,before:before.tagIds,after:after.tagIds,...(this.associationSet?{versionKind:"association-set"}:{})}));
     const receipt=this.db.prepare(`INSERT INTO global_tag_association_receipts(actor_user_id,idempotency_key_hash,request_fingerprint,record_kind,record_id,audit_event_id,result_json,completed_at)
       VALUES(?,?,?,?,?,?,?,?)`).bind(ctx.actorId,ctx.replay.idempotencyKeyHash,fp,ref.kind,ref.id,auditId,JSON.stringify(after),at);
     try {

@@ -17,7 +17,7 @@ const detach=(expectedVersion=2,tagId=tag)=>({operation:"detach",expectedVersion
 const err=(code,httpStatus=409)=>e=>e.code===code&&e.httpStatus===httpStatus;
 const source=p=>readFileSync(new URL(p,import.meta.url),"utf8");
 
-async function setup(t){
+async function setup(t,associationSet=false){
   const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:"export default {fetch(){return new Response('local-only')}}",
     compatibilityDate:"2025-01-01",d1Databases:{DB:"pap2846-synthetic-local-only"},d1Persist:false,host:"127.0.0.1",port:0}));
   t.after(async()=>await mf.dispose());
@@ -30,6 +30,7 @@ async function setup(t){
     parser.exec("CREATE TABLE access_users(id TEXT PRIMARY KEY);");
     parser.exec(source("../migrations/0224_global_tag_registry.sql"));
     parser.exec(source("../migrations/0225_global_tag_associations.sql"));
+    if(associationSet)parser.exec(source("./pap2873-association-version-candidate.sql"));
     parser.exec("CREATE TABLE synthetic_records(kind TEXT,id TEXT,center TEXT,status TEXT,version INTEGER,PRIMARY KEY(kind,id));"+
       "CREATE TABLE synthetic_acl(actor TEXT,center TEXT,can_manage INTEGER,PRIMARY KEY(actor,center));"+
       "CREATE TABLE synthetic_events(kind TEXT,id TEXT,version INTEGER,payload TEXT CHECK(json_valid(payload)));"+
@@ -60,10 +61,12 @@ async function setup(t){
       recordCas:db.prepare("UPDATE synthetic_records AS r SET version=version+1 WHERE kind=? AND id=? AND version=? AND "+condition("manage")).bind(k,before.record.id,before.version,ctx.actorId),
       afterCas:[db.prepare("INSERT INTO synthetic_events VALUES(?,?,?,CASE WHEN changes()=1 THEN ? ELSE '!' END)").bind(k,before.record.id,after.version,JSON.stringify(after.tagIds))]
     })});
-  const kernel=new TagAssociationKernel(db,[adapter("learning_mission"),adapter("learning_specialty_v2")]);
+  const adapters=[adapter("learning_mission"),adapter("learning_specialty_v2")];
+  const legacy=new TagAssociationKernel(db,adapters);
+  const kernel=associationSet?new TagAssociationKernel(db,adapters,undefined,"association-set"):legacy;
   const counts=()=>Promise.all(["global_tag_associations","global_tag_association_receipts","audit_events","synthetic_events"].map(async n=>(await first("SELECT count(*) n FROM "+n)).n));
   const version=async r=>(await first("SELECT version FROM synthetic_records WHERE kind=? AND id=?",r.kind,r.id))?.version;
-  return {DB,db,kernel,adapter,run,first,counts,version,race:fn=>{hook=fn;}};
+  return {DB,db,kernel,legacy,adapter,run,first,counts,version,race:fn=>{hook=fn;}};
 }
 
 test("workerd D1: native typed links, idempotent replay, CAS and record ACL",async t=>{
@@ -146,4 +149,76 @@ test("workerd D1: archive history, owner cleanup, ACL filter and publication sna
     prepareTagRecordCasFence(db),prepareTagRecordDeleteCleanup(db,otherR)]);
   assert.deepEqual(await counts(),[1,4,4,4]);
   await assert.rejects(()=>kernel.read(proof(7,7,other),otherR),err("TAG_RECORD_DENIED",403));
+});
+
+test("V2 tag-set CAS migrates legacy links without changing the business record",async t=>{
+ const {kernel,legacy,DB,version,counts}=await setup(t,true);const r=mission(20);
+ const old=await legacy.execute(proof(1),r,attach());
+ await DB.prepare(source("./pap2873-association-version-candidate.sql")).run();
+ // Rehearse reversing the additive schema before any V2 writer is enabled.
+ await DB.prepare("DROP TABLE global_tag_association_versions").run();
+ assert.deepEqual((await legacy.read(proof(),r)).tags.map(x=>x.id),[tag]);
+ assert.deepEqual(await legacy.execute(proof(1),r,attach()),{snapshot:old.snapshot,replayed:true});
+ await DB.prepare(source("./pap2873-association-version-candidate.sql")).run();
+ assert.deepEqual((await kernel.read(proof(),r)).tags.map(x=>x.id),[tag]);
+ assert.equal((await kernel.read(proof(),r)).version,0);
+ assert.equal(await version(r),2);
+ await assert.rejects(()=>kernel.execute(proof(1),r,attach(0,tag2)),err("TAG_ASSOCIATION_IDEMPOTENCY_CONFLICT"));
+ const [first,second]=await Promise.all([
+   kernel.execute(proof(2),r,attach(0,tag2)),kernel.execute(proof(2),r,attach(0,tag2)),
+ ]);
+ assert.equal(first.snapshot.version,1);
+ assert.deepEqual(first.snapshot.tagIds,[tag,tag2]);
+ assert.deepEqual(second.snapshot,first.snapshot);
+ assert.deepEqual([first.replayed,second.replayed].sort(),[false,true]);
+ assert.equal(await version(r),2);
+ assert.deepEqual(await counts(),[2,2,2,1]);
+ await assert.rejects(()=>kernel.execute(proof(3),r,attach(0,tag3)),err("TAG_RECORD_VERSION_CONFLICT"));
+ await assert.rejects(()=>kernel.execute(proof(2,4),r,attach(1,tag3)),err("TAG_ASSOCIATION_IDEMPOTENCY_CONFLICT"));
+ const prior=await DB.prepare("SELECT result_json FROM global_tag_association_receipts WHERE idempotency_key_hash=?")
+   .bind(proof(1).replay.idempotencyKeyHash).first();
+ assert.deepEqual(JSON.parse(prior.result_json),old.snapshot);
+});
+
+test("V2 keeps tag-set CAS atomic with audit, receipts and revocation fences",async t=>{
+ const {kernel,run,version,counts,race}=await setup(t,true);const r=mission(20);
+ await run("CREATE TRIGGER v2_receipt_fault BEFORE INSERT ON global_tag_association_receipts BEGIN SELECT RAISE(ABORT,'V2_RECEIPT_FAULT'); END");
+ await assert.rejects(()=>kernel.execute(proof(1),r,attach(0)),/V2_RECEIPT_FAULT/);
+ assert.equal((await kernel.read(proof(),r)).version,0);
+ assert.deepEqual(await counts(),[0,0,0,0]);
+ await run("DROP TRIGGER v2_receipt_fault");
+ race(()=>run("DELETE FROM synthetic_acl WHERE actor=?",actor));
+ await assert.rejects(()=>kernel.execute(proof(1),r,attach(0)),err("TAG_RECORD_DENIED",403));
+ await run("INSERT INTO synthetic_acl VALUES(?,'QA',1)",actor);
+ const competing=await Promise.allSettled([kernel.execute(proof(1),r,attach(0)),kernel.execute(proof(2),r,attach(0,tag2))]);
+ assert.equal(competing.filter(x=>x.status==="fulfilled").length,1);
+ assert.equal(competing.find(x=>x.status==="rejected").reason.code,"TAG_RECORD_VERSION_CONFLICT");
+ const saved=await kernel.read(proof(),r);
+ await run("UPDATE global_tag_definitions SET status='ARCHIVED',version=version+1 WHERE id=?",saved.tags[0].id);
+ assert.equal((await kernel.read(proof(),r)).tags[0].status,"ARCHIVED");
+ await kernel.execute(proof(3),r,detach(1,saved.tags[0].id));
+ assert.equal((await kernel.read(proof(),r)).version,2);
+ assert.equal(await version(r),1);
+ assert.deepEqual(await counts(),[0,2,2,0]);
+ await assert.rejects(()=>kernel.execute(proof(4),r,attach(2,saved.tags[0].id)),err("TAG_ASSOCIATION_TAG_NOT_ACTIVE"));
+ await assert.rejects(()=>kernel.execute(proof(5),r,{operation:"replace",expectedVersion:2,tagIds:[]}),err("TAG_ASSOCIATION_NO_CHANGE"));
+ const disappearing=specialty(22);
+ race(()=>run("DELETE FROM synthetic_records WHERE kind=? AND id=?",disappearing.kind,disappearing.id));
+ await assert.rejects(()=>kernel.execute(proof(6),disappearing,attach(0,tag3)),err("TAG_RECORD_DENIED",403));
+ assert.deepEqual(await counts(),[0,2,2,0]);
+});
+
+test("V2 tag revision survives a concurrent business edit and stays isolated by record kind",async t=>{
+  const {kernel,run,version,race}=await setup(t,true);const r=mission(20),other=specialty(20);
+  await run("INSERT INTO synthetic_records VALUES(?,?,?,'DRAFT',31)",other.kind,other.id,"QA");
+  race(()=>run("UPDATE synthetic_records SET version=version+1 WHERE kind=? AND id=?",r.kind,r.id));
+  const changed=await kernel.execute(proof(1),r,attach(0));
+  assert.equal(changed.snapshot.version,1);
+  assert.equal(await version(r),2);
+  assert.equal((await kernel.read(proof(),other)).version,0);
+  assert.deepEqual((await kernel.read(proof(),other)).tags,[]);
+  await kernel.execute(proof(2),other,attach(0,tag2));
+  assert.equal((await kernel.read(proof(),other)).version,1);
+  assert.equal(await version(other),31);
+  assert.deepEqual((await kernel.read(proof(),r)).tags.map(x=>x.id),[tag]);
 });
