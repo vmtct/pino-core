@@ -1,4 +1,5 @@
 import type {RequestContext} from "./request-context";
+import {pinoriaItemTagAuthority} from "../modules/pinoria/application/pinoria-item-tag-authority";
 import {syllabusTagAuthority,syllabusVersionTagAuthority} from "../modules/catalog/application/syllabus-tag-authority";
 import {specialtyV2TagAuthority} from "../modules/catalog/application/specialty-v2-tag-authority";
 import {mytimeWorkshopTagAuthority} from "../modules/learning-mission/application/mytime-workshop-tag-authority";
@@ -16,6 +17,7 @@ const authorities = {
   mytime_workshop_event: mytimeWorkshopTagAuthority,
   learning_syllabus: syllabusTagAuthority,
   learning_syllabus_version: syllabusVersionTagAuthority,
+  pinoria_item: pinoriaItemTagAuthority,
 } as const satisfies Record<TagRecordKind, RecordAuthority>;
 
 export interface ResolvedFounderTagRecord {

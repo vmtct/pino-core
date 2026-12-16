@@ -129,6 +129,12 @@ async function dispatchAssociations(
       if (mode === "manage") await access.authorize(principal,"catalog.learning.manage",resource);
       return;
     }
+    if (target.kind === "pinoria_item") {
+      await access.authorizeFounderHo(principal);
+      await access.authorize(principal,"pinoria.item.view",{});
+      if (mode === "manage") await access.authorize(principal,"pinoria.item.manage",{});
+      return;
+    }
     if (target.kind !== "mytime_workshop_event") return;
     await access.authorizeFounderHo(principal);
     await access.authorize(principal,"learning.mytime_workshop.ho_view",{});
