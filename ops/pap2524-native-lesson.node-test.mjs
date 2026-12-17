@@ -1,0 +1,47 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {createCoreMissionLessonReader,dispatchCoreMissionLessonCandidate,dispatchCoreMissionLessonRpcCandidate} from "../src/modules/learning-mission/application/lesson-reader-native.ts";
+
+const id=n=>"01900000-0000-7000-8000-"+String(n).padStart(12,"0");
+const C=id(1),S=id(2),M=id(3),U=id(4),T=id(5),R=id(6),PATH=id(7),A=id(8),B="4398156e-326f-818f-b5fd-ee8985581e43",mediaId="4398156e-326f-818f-b5fd-ee8985581e44",date="2026-12-17";
+const scope={centerId:C,studentId:S,runningClassId:R,localDate:date,teachingContextKey:R+":"+date};
+const ctx={requestId:id(10),environment:"development",actor:{actorType:"user",actorId:U,subject:"synthetic"}};
+const principal={userId:U,staffMemberId:T,externalProvider:"local_password",externalSubject:"synthetic",email:"synthetic@example.invalid"};
+const route=(patch={})=>"learning/mission-assignments/"+A+"/lesson-plan?"+new URLSearchParams({...scope,missionId:M,...patch});
+function setup(){
+ const dbNative=new DatabaseSync(":memory:");dbNative.exec("CREATE TABLE student_mission_assignments(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,mission_id TEXT,mission_code_snapshot TEXT,mission_name_snapshot TEXT,context_key TEXT,context_label TEXT,status TEXT,assigned_at TEXT,assigned_by_user_id TEXT,updated_at TEXT,updated_by_user_id TEXT,cancelled_at TEXT,cancelled_reason TEXT,version INTEGER)");
+ dbNative.prepare("INSERT INTO student_mission_assignments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(A,C,S,M,"SYN","Synthetic",scope.teachingContextKey,null,"ASSIGNED",date,U,date,U,null,null,1);
+ const db={prepare:q=>({bind:(...args)=>({first:async()=>dbNative.prepare(q).get(...args)??null})})};
+ let active=true,feature=true,roster=true,mapping=true,proofCalls=0,providerCalls=0,mediaCalls=0;
+ const denied=()=>{throw Error("synthetic denial");};
+ const access={validatePrincipal:async()=>{if(!active)denied();return principal;},
+  authorizeSurface:async(p,s,r,proof)=>{if(s!=="TOS"||r.centerId!==C||!proof?.active)denied();},
+  getAuthorizedCenterScope:async()=>({global:false,centerIds:[C]}),
+  authorize:async(_p,key,r)=>{if(key!=="session.roster.view"||r.centerId!==C||r.runningClassId!==R||r.pathId!==PATH)denied();}};
+ const projector={projectDay:async()=>({centerId:C,localDate:date,occurrences:[{runningClassId:R,teachingContextKey:scope.teachingContextKey,occurrence:{status:"PROJECTED",centerId:C,runningClassId:R,localDate:date,pathProgramId:PATH},roster:roster?[{studentProfileId:S,status:"CANDIDATE"}]:[]}]})};
+ const reader=createCoreMissionLessonReader({db,access,projector,getProof:async()=>{proofCalls++;return {staffMemberId:T,active};},authorizeLessonRead:async(p,s,m)=>{if(!feature||p.userId!==U||s.centerId!==C||m!==M)denied();},
+  getEditorialMapping:async m=>mapping?{missionId:m,reference:B,revision:"R1",admitted:true}:null,allowedRoots:[B],client:{
+   page:async p=>{providerCalls++;return {id:p};},children:async()=>{providerCalls++;return {results:[{id:mediaId,type:"image",image:{type:"file",file:{url:"https://assets.example.test/private"}}}],has_more:false};}},
+  allowedMediaHosts:["assets.example.test"],fetchMedia:async()=>{mediaCalls++;return new Response(Uint8Array.from([137,80,78,71,13,10,26,10]),{headers:{"content-type":"image/png"}});}});
+ const dispatch=(path=route(),method="GET",c=ctx,p=principal)=>dispatchCoreMissionLessonCandidate(reader,c,p,{path,method});
+ return {dbNative,reader,dispatch,setActive:v=>active=v,setFeature:v=>feature=v,setRoster:v=>roster=v,setMapping:v=>mapping=v,stats:()=>({proofCalls,providerCalls,mediaCalls})};
+}
+test("native Core authorization + actual AssignmentService SQLite read, private JSON and media",async()=>{const x=setup();try{
+ const r=await x.dispatch();assert.equal(r.status,200);assert.equal(r.headers.get("cache-control"),"private, no-store");const data=await r.json();assert.ok(data.data.blocks[0].mediaPath);assert.ok(!JSON.stringify(data).includes("assets.example"));assert.equal(x.stats().providerCalls,2);assert.ok(x.stats().proofCalls>=2);
+ const u=route().replace("/lesson-plan?","/lesson-plan/media/"+mediaId+"?");const m=await x.dispatch(u);assert.equal(m.status,200);assert.equal(m.headers.get("content-type"),"image/png");assert.equal(x.stats().mediaCalls,1);
+}finally{x.dbNative.close();}});
+test("native Core denies wrong Center / occurrence or noncandidate student before provider",async()=>{for(const patch of [{centerId:id(99)},{runningClassId:id(98),teachingContextKey:id(98)+":"+date},{studentId:id(97)}]){const x=setup();try{const r=await x.dispatch(route(patch)).catch(e=>e);assert.ok(r.status===403||r.status===503||r.httpStatus===403);assert.equal(x.stats().providerCalls,0);}finally{x.dbNative.close();}}});
+test("canonical Assignment mismatched Mission/status fails before provider",async()=>{const x=setup();try{let r=await x.dispatch(route({missionId:id(99)}));assert.ok([403,503].includes(r.status));x.dbNative.exec("UPDATE student_mission_assignments SET status='CANCELLED'");r=await x.dispatch();assert.equal(r.status,403);assert.equal(x.stats().providerCalls,0);}finally{x.dbNative.close();}});
+test("stale or revoked staff/feature, fresh admission on cache hit",async()=>{const x=setup();try{assert.equal((await x.dispatch()).status,200);x.setActive(false);let r=await x.dispatch().catch(e=>e);assert.notEqual(r.status,200);assert.equal(x.stats().providerCalls,2);x.setActive(true);x.setFeature(false);r=await x.dispatch().catch(e=>e);assert.notEqual(r.status,200);assert.equal(x.stats().providerCalls,2);}finally{x.dbNative.close();}});
+test("mapping revoked, media copied across block, no production/support/anonymous",async()=>{const x=setup();try{x.setMapping(false);assert.equal((await x.dispatch()).status,404);x.setMapping(true);const url=route().replace("/lesson-plan?","/lesson-plan/media/"+id(99)+"?");assert.equal((await x.dispatch(url)).status,404);assert.equal(x.stats().mediaCalls,0);
+ for(const bad of [{...ctx,environment:"production"},{...ctx,actor:{actorType:"public_anonymous"}},{...ctx,actor:{...ctx.actor,support:{mode:"VIEW"}}}])await assert.rejects(x.dispatch(route(),"GET",bad),e=>e.httpStatus===403);
+}finally{x.dbNative.close();}});
+test("exact candidate route: reject POST, duplicate queries and arbitrary source URL",async()=>{const x=setup();try{assert.equal(await x.dispatch("learning/mission-assignments"),null);for(const [url,method] of [[route(),"POST"],[route()+"&centerId="+C,"GET"],[route()+"&url=https://evil.test","GET"]])await assert.rejects(x.dispatch(url,method),e=>e.httpStatus===400);assert.equal(x.stats().providerCalls,0);}finally{x.dbNative.close();}});
+
+test("Core RPC candidate emits bounded binary ABI, not raw provider URL",async()=>{const x=setup();try{
+ const url=route().replace("/lesson-plan?","/lesson-plan/media/"+mediaId+"?");
+ const r=await dispatchCoreMissionLessonRpcCandidate(x.reader,ctx,principal,{method:"GET",path:url});
+ assert.equal(r.status,200);assert.equal(r.body.kind,"PAP2524_PRIVATE_MEDIA_V1");assert.equal(r.body.base64,"iVBORw0KGgo=");assert.equal(r.body.contentType,"image/png");assert.ok(!JSON.stringify(r).includes("assets.example"));
+ const json=await dispatchCoreMissionLessonRpcCandidate(x.reader,ctx,principal,{method:"GET",path:route()});assert.equal(json.status,200);assert.ok(json.body.data.blocks.length);
+}finally{x.dbNative.close();}});
