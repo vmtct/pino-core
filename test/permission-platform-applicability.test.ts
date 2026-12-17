@@ -75,8 +75,8 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
   });
   it("PAP-2524 registers two Center-only private lesson capabilities without speculative UI classification", () => {
     const catalog = projectPermissionCatalog(PERMISSION_REGISTRY);
-    const keys = ["learning.mission.lesson_mapping.edit", "learning.mission.lesson.read"];
-    for (const [key, surface, accessKind] of [[keys[0], "BO", "mutation"], [keys[1], "TOS", "read"]]) {
+    const keys = ["learning.mission.lesson_mapping.edit", "learning.mission.lesson.read"] as const;
+    for (const [key, surface, accessKind] of [[keys[0], "BO", "mutation"], [keys[1], "TOS", "read"]] as const) {
       expect(catalog.filter(p => p.key === key)).toHaveLength(1);
       expect(catalog.find(p => p.key === key)).toMatchObject({domain:"learning", surfaceApplicability:surface, allowedScopes:["CENTER"], accessKind, applicablePlatforms:null});
       expect(Object.values(verifiedPlatformCatalogKeys()).flat()).not.toContain(key);
