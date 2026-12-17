@@ -36,7 +36,7 @@ export function createCoreMissionLessonReader(deps:NativeLessonDependencies){
   const {ctx,principal:p,scope:s,missionId}=c.native;
   const requireOccurrence=async()=>{
    if(!p.staffMemberId)deny();
-   const proof=await deps.getProof(p.staffMemberId!);
+   const proof=await deps.getProof(p.staffMemberId);
    const authority=new TosMissionAssignmentAuthority(deps.db,deps.access,p,proof,deps.projector);
    await authority.authorize(ctx,s,{operation:'READ'});
   };

@@ -28,7 +28,7 @@ export async function dispatchBoMissionLessonMappingCandidate(
  if(Object.keys(b).length!==3||!['centerId','reference','expectedVersion'].every(k=>Object.hasOwn(b,k))||
   b.reference!==null&&typeof b.reference!=='string'||typeof b.expectedVersion!=='number'||!Number.isSafeInteger(b.expectedVersion)||b.expectedVersion<0)return invalid();
  const centerId=id(b.centerId),expectedVersion=b.expectedVersion;
- const reference=b.reference as string|null;
+ const reference=b.reference;
  const evidence=await commandReplayEvidence({method,path:url.pathname,idempotencyKey:request.idempotencyKey,body:{centerId,missionId,reference,expectedVersion,actorUserId:principal.userId}});
  const data=await repo.update(ctx,principal,centerId,missionId,{reference,expectedVersion,...evidence});
  return {status:200,body:{data:{missionId:data.missionId,reference:data.reference,version:data.version}}};
