@@ -7,7 +7,7 @@ import {StudentMissionAssignmentService} from './student-mission-assignment-serv
 import {parseCanonicalId} from '../../../platform/ids/canonical-id';
 import {DomainError} from '../../../platform/errors/domain-error';
 import {ErrorCode} from '../../../platform/errors/error-codes';
-import {createMissionLessonAuthority,createMissionLessonService,type Mapping,type LessonContext,type ProviderClient} from './mission-lesson-service.mjs';
+import {createMissionLessonAuthority,createMissionLessonService,type Mapping,type LessonContext,type ProviderClient} from './mission-lesson-service';
 
 type NativeRequest = {ctx:RequestContext;principal:AccessPrincipal;scope:TosAssignmentScope;assignmentId:string;missionId:string};
 type InternalContext = LessonContext & {native:NativeRequest};

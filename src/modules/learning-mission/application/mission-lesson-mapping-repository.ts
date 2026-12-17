@@ -6,8 +6,8 @@ import {D1AtomicWriter} from '../../../platform/persistence/atomic-writer';
 import {participationAudit,receipt,replay,validateReplay} from '../../participation/application/participation-support';
 import {DomainError} from '../../../platform/errors/domain-error';
 import {ErrorCode} from '../../../platform/errors/error-codes';
-import {parseNotionReference} from './notion-private-reader.mjs';
-import type {Mapping} from './mission-lesson-service.mjs';
+import {parseNotionReference} from './notion-private-reader';
+import type {Mapping} from './mission-lesson-service';
 
 const namespace='learning.mission.lesson_mapping';
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:'LESSON_MAPPING_FORBIDDEN',category:'forbidden',httpStatus:403});};
