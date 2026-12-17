@@ -173,23 +173,13 @@ export class WorkforceOperationalShiftPlanningService {
     const newResponsibilities:RunningClassResponsibilityRow[]=[];
     let sequence=0;
     for(const runningClassId of [...byRunningClass.keys()].sort()){
-      const otherLegacyRows=(await this.db.prepare(`SELECT legacy.* FROM workforce_shift_role_assignments legacy
-        JOIN workforce_shift_assignments other_assignment ON other_assignment.id=legacy.shift_assignment_id
-        WHERE legacy.status='ACTIVE' AND legacy.role_type='TEACHER' AND legacy.target_type='SESSION'
-          AND other_assignment.status='ACTIVE' AND other_assignment.id<>?
-          AND other_assignment.center_id=? AND other_assignment.work_date=?
-        ORDER BY legacy.assigned_at,legacy.id`).bind(assignmentId,assignment.centerId,assignment.workDate).all<RoleRow>()).results;
-      for(const other of otherLegacyRows){
-        const otherContext=await this.operationalSessions.resolveRootContextForSession(parseCanonicalId<"session">(other.target_id));
-        if(otherContext?.runningClassId===runningClassId)conflict("Legacy Teacher authority conflicts with another active ShiftAssignment for the RunningClass");
-      }
+      // PAP-2910: bridge each Staff assignment independently. Never attach
+      // another Teacher's responsibility or legacy lineage to this assignment.
       const current=(await this.db.prepare(`SELECT r.* FROM workforce_running_class_responsibilities r
-        JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id
         WHERE r.status='ACTIVE' AND r.role_type='TEACHER' AND r.running_class_id=?
-          AND a.status='ACTIVE' AND a.center_id=? AND a.work_date=? ORDER BY r.assigned_at,r.id`)
-        .bind(runningClassId,assignment.centerId,assignment.workDate).all<RunningClassResponsibilityRow>()).results;
-      if(current.some(row=>row.shift_assignment_id!==assignmentId))conflict("Canonical Teacher responsibility conflicts with another active ShiftAssignment for the RunningClass");
-      if(current.length>1)conflict("Canonical Teacher responsibility is ambiguous for the RunningClass");
+          AND r.shift_assignment_id=? ORDER BY r.assigned_at,r.id`)
+        .bind(runningClassId,assignmentId).all<RunningClassResponsibilityRow>()).results;
+      if(current.length>1)conflict("Canonical Teacher responsibility is ambiguous for this ShiftAssignment");
       const existing=current[0];
       if(existing){targetByRunningClass.set(runningClassId,existing);continue;}
       const created:RunningClassResponsibilityRow={
