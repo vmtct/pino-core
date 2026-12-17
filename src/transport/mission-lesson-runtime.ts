@@ -34,7 +34,7 @@ export function isLessonNamespace(surface:'BO'|'TOS',request:Request){
 export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:RuntimeEnv,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:Request){
  if(!isLessonNamespace(surface,request))return null;
  const config=lessonRuntimeConfig(env);
- if(!config||ctx.environment!=='staging'||ctx.actor?.support||ctx.actor?.actorType!=='user'||ctx.actor.actorId!==principal.userId||!principal.staffMemberId)return missing(ctx);
+ if(!config||ctx.environment!=='staging'||ctx.actor?.actorType!=='user'||ctx.actor.support||ctx.actor.actorId!==principal.userId||!principal.staffMemberId)return missing(ctx);
  const repo=new MissionLessonMappingRepository({db:env.DB,allowedRoots:[config.root],authorizeMappingEdit:async(_ctx,p,center,mission)=>{
   if(p.userId!==config.manager||center!==config.center||mission!==config.mission)deny();
   const centerId=parseCanonicalId<'center'>(center);
