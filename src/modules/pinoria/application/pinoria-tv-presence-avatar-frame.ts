@@ -26,7 +26,7 @@ function valid(scope: TvPresenceAvatarScope) {
   ((scope.actorType === "LEARNER" && scope.sourceType === "STUDENT_VISIT") ||
    (scope.actorType === "STAFF" && scope.sourceType === "TIMEKEEPING_SESSION"));
 }
-function hasSource(snapshot: PinoriaPresenceSnapshot, scope: TvPresenceAvatarScope): boolean {
+export function hasTvPresenceAvatarSource(snapshot: PinoriaPresenceSnapshot, scope: TvPresenceAvatarScope): boolean {
  if (snapshot.centerId !== scope.centerId) return false;
  const holders = snapshot.actors.filter(actor => actor.sources.some(source =>
   source.sourceType === scope.sourceType && source.sourceId === scope.sourceId));
@@ -44,7 +44,7 @@ export async function readTvPresenceAvatarFrame(input: TvPresenceAvatarScope, po
  if (!valid(scope)) return null;
  const verify = async () => {
   await port.authorize(scope);
-  if (!hasSource(await port.snapshot(scope.centerId), scope)) throw new BindingChanged();
+  if (!hasTvPresenceAvatarSource(await port.snapshot(scope.centerId), scope)) throw new BindingChanged();
  };
  try {
   const frame = await readStableWorldFrame(async () => {

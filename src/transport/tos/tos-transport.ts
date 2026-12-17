@@ -43,6 +43,7 @@ import {dispatchTosTvPublishedPolicyRead} from "./tos-tv-published-policy-read";
 import {dispatchTosTvDressingRead} from "./tos-tv-dressing-read";
 import {dispatchStudentHouseGiftStation} from "./tos-student-house-gift";
 import {dispatchStudentHouseGiftTv} from "./tos-student-house-gift-tv";
+import {dispatchTvPresenceAvatar} from "./tos-tv-presence-avatar";
 import {runAcceptedStudentHouseGift} from "../../modules/pinoria/application/pinoria-student-house-gift-scheduled";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
@@ -91,6 +92,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const tvVisibility=await dispatchTosTvLogicalVisibility(env,access,principal,request,proof);
     if(tvVisibility)return{status:tvVisibility.status,body:tvVisibility.body,requestId:context.requestId};
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const tvAvatar=await dispatchTvPresenceAvatar(env,operatorContext,access,principal,request);
+    if(tvAvatar)return{status:tvAvatar.status,body:tvAvatar.body,requestId:context.requestId};
     // PAP-2768: exact Station command and TV read routes. Never dispatch a worker from a client route.
     const giftStation=await dispatchStudentHouseGiftStation(env,operatorContext,access,principal,request,waitUntil?visitId=>waitUntil(runAcceptedStudentHouseGift(env,visitId)):undefined);
     if(giftStation)return{status:giftStation.status,body:giftStation.body,requestId:context.requestId};
