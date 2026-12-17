@@ -55,14 +55,29 @@ jobs:
       - run: node --test scripts/staging-cd-guard.node-test.mjs scripts/verify-staging-term-week-rhythms.node-test.mjs scripts/core-staging-deployment-attestation.node-test.mjs scripts/pap2484-checklist-cd-guard.node-test.mjs scripts/pap2484-checklist-cutover-preflight.node-test.mjs scripts/pap1574-guest-cd-guard.node-test.mjs
       - name: PAP-1349 governed comparator Center positive/negative tests
         run: node --import tsx --test ops/pap1349-comparator-center-staging.node-test.ts && node --test scripts/pap1349-comparator-workflow.node-test.mjs
-      - name: Assert exact canonical verify partition
-        run: node --test scripts/run-ci-core-gates.node-test.mjs
-      - name: Run all original verification gates (excluding only final sharded Vitest)
+      - name: Assert exact canonical verify and Vitest partition contracts
+        run: node --test scripts/run-ci-core-gates.node-test.mjs scripts/verify-ci-vitest-partitions.node-test.mjs
+      - name: Run all original verification gates (excluding final composite test command)
         run: |
           set -euo pipefail
           gates="$(node scripts/run-ci-core-gates.mjs)"
           test -n "$gates"
           bash -euo pipefail -c "$gates"
+      # PAP-2907: the trailing npm test includes non-Vitest suites; retain them
+      # exactly once here, outside the four Vitest shards.
+      - name: Run mandatory Core Node tests
+        run: npm run test:node
+      - name: Discover exact unsharded Vitest file census
+        run: |
+          set -euo pipefail
+          npm exec -- vitest list --filesOnly --json="$RUNNER_TEMP/vitest-all.json"
+          node scripts/verify-ci-vitest-partitions.mjs census "$RUNNER_TEMP/vitest-all.json" "$RUNNER_TEMP/census.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-ci-partition-census
+          path: ${{ runner.temp }}/census.json
+          if-no-files-found: error
+          overwrite: true
 
   core-vitest:
     name: Core Vitest shard ${{ matrix.shard }}/4
@@ -81,7 +96,15 @@ jobs:
       # Cloudflare Workers/D1 fixtures are local to each runner and test file.
       # Vitest sharding partitions files; it must never suppress test assertions.
       - name: Run complete Core Vitest file partition
-        run: npm test -- --shard=${{ matrix.shard }}/4
+        run: npm run test:vitest -- --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-shard.json"
+      - name: Attest actual executed file partition
+        run: node scripts/verify-ci-vitest-partitions.mjs shard "$RUNNER_TEMP/vitest-shard.json" "$RUNNER_TEMP/shard.json" ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-ci-partition-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard.json
+          if-no-files-found: error
+          overwrite: true
 
   validate:
     name: validate
@@ -99,4 +122,18 @@ jobs:
           test "$FAST_RESULT" = "success"
           test "$GATES_RESULT" = "success"
           test "$TESTS_RESULT" = "success"
-          echo "PAP-1860 PLT-CI-ACCEL: all original gates and four Vitest partitions passed."
+      # Same run, same SHA: require actual shard reports and exact file union,
+      # never infer full coverage from the matrix job names or exit codes alone.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-ci-partition-*
+          path: ${{ runner.temp }}/core-ci-partitions
+      - name: Exact-HEAD non-overlap and full Vitest coverage admission
+        run: |
+          set -euo pipefail
+          node scripts/verify-ci-vitest-partitions.mjs verify "$RUNNER_TEMP/core-ci-partitions"
+          echo "PAP-2907 PLT-CI-ACCEL: every original gate, Node test and exact Vitest partition passed."
