@@ -8,7 +8,7 @@ const principal={userId:U,staffMemberId:T,externalProvider:"local_password",exte
 const ctx={requestId:id(5),environment:"development",actor:{actorType:"user",actorId:U,subject:"synthetic"}};
 function setup(){
  const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE learning_missions(id TEXT PRIMARY KEY,name TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER); CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));");
- sql.exec(readFileSync(new URL("./pap2524-lesson-mapping-schema.candidate.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../migrations/0228_learning_mission_lesson_sources.sql",import.meta.url),"utf8"));
  sql.prepare("INSERT INTO learning_missions VALUES (?,?)").run(M,"Synthetic");sql.prepare("INSERT INTO access_users VALUES (?)").run(U);
  let hook=null,allowed=true;
  class Statement{constructor(q,args=[]){this.q=q;this.args=args;}bind(...a){return new Statement(this.q,a);}first(){return Promise.resolve(sql.prepare(this.q).get(...this.args)??null);}run(){return Promise.resolve(sql.prepare(this.q).run(...this.args));}}

@@ -1,4 +1,4 @@
--- PAP-2524 SOURCE-ONLY schema candidate. Not numbered or admitted into the live migration queue.
+-- PAP-2524 Private TOS Notion Block Reader
 -- Single row per canonical Mission. This is distinct private lesson metadata, not supplemental URL.
 CREATE TABLE learning_mission_lesson_sources (
  mission_id TEXT PRIMARY KEY REFERENCES learning_missions(id) ON DELETE RESTRICT,
