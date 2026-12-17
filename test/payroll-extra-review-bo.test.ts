@@ -36,11 +36,11 @@ async function user(permissions:string[]):Promise<AccessPrincipal>{
   return {userId:id,staffMemberId:null,externalProvider:"local_password",
     externalSubject:"local-password:"+id,email:"pap803-"+id+"@pino.invalid"};
 }
-async function fixture(options?:{lock?:boolean;from?:string;to?:string}):Promise<{
+async function fixture(options?:{lock?:boolean;from?:string;to?:string;staffId?:CanonicalId<"staff_member">}):Promise<{
   staff:string;request:string;assignment:string;session:string;
 }>{
   const index=++seq;
-  const staff=createCanonicalId<"staff_member">();
+  const staff=options?.staffId??createCanonicalId<"staff_member">();
   await db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)"+
     " VALUES(?,?,'active',?,?)").bind(staff,"PAP803 staff "+index,now,now).run();
   const template=createCanonicalId<"shift_template">(),assignment=createCanonicalId<"shift_assignment">();
@@ -156,7 +156,9 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
     expect(data(await call(founder,"GET",route))).toMatchObject({reviewEligibility:{centerId,requestId:f.request,canReview:false}});
   });
   it("approves partial interval at historical hourly rate, audits and replays idempotently",async()=>{
-    const f=await fixture();
+    // PAP-2907: reproduce the audit false-positive with a valid UUID ending in the amount text.
+    const staffId=(createCanonicalId<"staff_member">().slice(0,-4)+"2500") as CanonicalId<"staff_member">;
+    const f=await fixture({staffId});
     const original=await db.prepare("SELECT check_in_at,check_out_at FROM workforce_timekeeping_sessions WHERE id=?")
       .bind(f.session).first();
     const created=await review(founder,f,action(f),"pay803-partial-001");
@@ -187,8 +189,14 @@ describe("PAP-803 BO extra-time review, immutable D1 decisions",()=>{
       .bind(f.session).first()).toEqual(original);
     const audit=await db.prepare("SELECT payload_json FROM audit_events WHERE action='PAYROLL_EXTRA_TIME_REVIEWED'"+
       " AND subject_id=?").bind(row.decision!.id).first<{payload_json:string}>();
-    expect(audit!.payload_json).not.toContain("2500");
-    expect(audit!.payload_json).not.toContain("Manager verified");
+    expect(audit).not.toBeNull();
+    const payload:unknown=JSON.parse(audit!.payload_json);
+    // The UUID may contain the amount text; only the exact approved audit fields are allowed.
+    expect(f.staff.endsWith("2500")).toBe(true);
+    expect(payload).toStrictEqual({
+      centerId,requestId:f.request,staffMemberId:f.staff,workDate:day,decision:"APPROVED",
+      actorSubject:founder.externalSubject,actorEmail:founder.email,
+    });
     await expect(db.prepare("UPDATE payroll_extra_time_decisions SET amount_minor=1 WHERE id=?")
       .bind(row.decision!.id).run()).rejects.toThrow();
     await expect(db.prepare("DELETE FROM payroll_extra_time_decisions WHERE id=?")
