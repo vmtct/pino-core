@@ -171,3 +171,13 @@ Migration 0163 preserves original IDs/columns and all child facts with exact-cop
 and FK assertions. Core/HO/BO consumers change together; assignment visibility and
 publish semantics are unchanged. No new template management in TOS. Source/CI is
 separate from merge, Staging rehearsal/deployment/E2E and manual Production release.
+
+
+## Founder amendment — 2026-12-17 (PAP-2910 / PAP-2911)
+
+Multiple distinct Staff may have ACTIVE TEACHER responsibilities on the same
+eligible RunningClass occurrence, Center and date, including the same shift.
+The role fact stays keyed by ShiftAssignment, role and RunningClass; no change
+to uniqueness of Shift Leader, Staff overlap, coverage, authority, audit,
+cancellation, idempotency or SessionLearningOwner. Legacy Session lineage
+bridges only within its own ShiftAssignment, never across staff.

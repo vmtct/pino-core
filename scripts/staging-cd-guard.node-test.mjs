@@ -2119,3 +2119,19 @@ test("PAP-2877 admits only the exact Global Tag writer cutover after the exact a
   assert.throws(() => run({ ...sources, [predecessor]: sources[predecessor] + "\n-- drift" }, ledger), exact);
   assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
 });
+
+test("PAP-2911 admits only exact multi-Teacher migration after exact 0226", () => {
+  const dir = new URL("../migrations/", import.meta.url);
+  const name = "0227_workforce_multi_teacher_responsibility.sql";
+  const sources = Object.fromEntries(readdirSync(dir).filter(file => file.endsWith(".sql") && file <= name)
+    .map(file => [file, readFileSync(new URL(file, dir), "utf8")]));
+  const ledger = Object.keys(sources).sort().filter(file => file < name);
+  const predecessor = ledger.at(-1);
+  const exact = /requires exact PAP-2911 0227 multi-Teacher admission/;
+  assert.equal(predecessor, "0226_global_tag_association_cutover.sql");
+  assert.deepEqual(run(sources, ledger).pending, [name]);
+  assert.equal(run(sources, [...ledger, name], "after").result, "PASS");
+  assert.throws(() => run({ ...sources, [name]: sources[name] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run({ ...sources, [predecessor]: sources[predecessor] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
+});

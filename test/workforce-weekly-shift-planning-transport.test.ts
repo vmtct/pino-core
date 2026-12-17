@@ -187,11 +187,20 @@ describe("private Workforce weekly planning transport", () => {
     const otherStaff=await insertStaff("PAP1744 competing Teacher","active");
     const overlap=await executeWorkforcePlanningAsPrincipal(env,{...request,idempotencyKey:"pap1744-overlap-"+runningClassId,
       body:{...body,staffMemberId:otherStaff}},principal);
-    expect(overlap.status).toBe(409);
+    expect(overlap.status).toBe(201);
+    const second=(overlap.body as {data:{assignment:{id:string}}}).data.assignment;
+    expect(second.id).not.toBe(data.assignment.id);
+    const duplicate=await executeWorkforcePlanningAsPrincipal(env,{...request,idempotencyKey:"pap2910-same-staff-"+runningClassId},principal);
+    expect(duplicate.status).toBe(409);
     const cancelled=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:"assignment/cancel",
       idempotencyKey:"pap1744-cancel-"+runningClassId,
       body:{assignmentId:data.assignment.id,reason:"PAP1744 test cleanup"}},principal);
     expect(cancelled.status).toBe(200);
+    expect(await db.prepare("SELECT status FROM workforce_shift_assignments WHERE id=?").bind(second.id).first()).toEqual({status:"ACTIVE"});
+    expect(await db.prepare("SELECT count(*) n FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? AND running_class_id=? AND status='ACTIVE'").bind(second.id,runningClassId).first()).toEqual({n:1});
+    const cancelledSecond=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:"assignment/cancel",
+      idempotencyKey:"pap2910-cancel-second-"+runningClassId,body:{assignmentId:second.id,reason:"PAP2910 test cleanup"}},principal);
+    expect(cancelledSecond.status).toBe(200);
     const unsupportedClassroom=await executeWorkforcePlanningAsPrincipal(env,{...request,idempotencyKey:"pap1744-session-free-classroom-mode-"+runningClassId,
       body:{...body,coverageMode:"CLASSROOM_TIME",customStartLocal:undefined,customEndLocal:undefined}},principal);
     expect(unsupportedClassroom.status).toBe(409);
@@ -1036,7 +1045,7 @@ describe("private Workforce weekly planning transport", () => {
     expect(new Set(projectedDuty?.sources.map((source)=>`${source.responsibilityId}:${source.sessionId}`))).toEqual(new Set(planned.runningClassResponsibilities.map((responsibility)=>`${responsibility.id}:${isolated.sessionId}`)));
     expect(projection.dutyPlanning.warnings.filter((warning)=>warning.code==="LEGACY_TEACHER_AUTHORITY_MISMATCH")).toEqual([]);
 
-    const overlappingTeacher = await executeWorkforcePlanningAsPrincipal(env, { ...request, idempotencyKey:`wsra-running-class-overlap-${createCanonicalId()}`, body:{...request.body,staffMemberId:draftStaffId,roles:[{roleType:"TEACHER",runningClassId:isolated.runningClassId}]} }, principal);
+    const overlappingTeacher = await executeWorkforcePlanningAsPrincipal(env, { ...request, idempotencyKey:`wsra-running-class-overlap-${createCanonicalId()}`, body:{...request.body,staffMemberId:availableStaffId,roles:[{roleType:"TEACHER",runningClassId:isolated.runningClassId}]} }, principal);
     expect(overlappingTeacher.status).toBe(409);
     const learningOwnerEscalation = await executeWorkforcePlanningAsPrincipal(env, { ...request, idempotencyKey:`wsra-running-class-owner-${createCanonicalId()}`, body:{...request.body,roles:[{roleType:"TEACHER",runningClassId:isolated.runningClassId,makeLearningOwner:true}]} }, principal);
     expect(learningOwnerEscalation.status).toBe(400);
@@ -1329,44 +1338,56 @@ describe("private Workforce weekly planning transport", () => {
     expect(Number(roleCount?.count??0)).toBe(0);
   });
 
-  it("PAP467 enforces legacy/canonical Teacher exclusivity at both D1 insertion boundaries", async () => {
-    const fixture=await insertBridgeSession("PAP467 conflict", "2037-10-10");
-    const makeLegacy=async(label:string)=>{
-      const staffId=await insertStaff(label,"active");
-      const response=await executeWorkforcePlanningAsPrincipal(env,{
-        method:"POST",path:"operational-assignment",idempotencyKey:`pap467-conflict-plan-${createCanonicalId()}`,
-        body:{staffMemberId:staffId,centerId,workDate:"2037-10-10",shiftTemplateId:templateId,termWeekId,coverageMode:"FULL_SHIFT",roles:[{roleType:"TEACHER",sessionId:fixture.sessionId,makeLearningOwner:false}]},
-      },principal);
-      return response;
-    };
+  it("PAP2910 admits concurrent distinct Teachers, independently bridges legacy Teachers, and preserves cancellation and provenance", async () => {
+    const fixture=await insertBridgeSession("PAP2910 multi-teacher", "2037-10-10");
+    const staffA=await insertStaff("PAP2910 Teacher A","active");
+    const staffB=await insertStaff("PAP2910 Teacher B","active");
+    const staffC=await insertStaff("PAP2910 Teacher C","active");
+    const makeRequest=(staffMemberId:string,legacy=false)=>({
+      method:"POST",path:"operational-assignment",idempotencyKey:"pap2910-"+createCanonicalId(),
+      body:{staffMemberId,centerId,workDate:"2037-10-10",shiftTemplateId:templateId,termWeekId,coverageMode:"FULL_SHIFT",
+        roles:legacy?[{roleType:"TEACHER",sessionId:fixture.sessionId,makeLearningOwner:false}]:[{roleType:"TEACHER",runningClassId:fixture.runningClassId}]},
+    });
+    const aRequest=makeRequest(staffA), bRequest=makeRequest(staffB);
+    const [a,b]=await Promise.all([executeWorkforcePlanningAsPrincipal(env,aRequest,principal),executeWorkforcePlanningAsPrincipal(env,bRequest,principal)]);
+    expect([a.status,b.status]).toEqual([201,201]);
+    type Assigned={assignment:{id:CanonicalId<"shift_assignment">};runningClassResponsibilities:Array<{id:string}>;roleAssignments:Array<{id:string}>};
+    const ad=(a.body as {data:Assigned}).data, bd=(b.body as {data:Assigned}).data;
+    expect(ad.assignment.id).not.toBe(bd.assignment.id);
+    expect(ad.runningClassResponsibilities[0]!.id).not.toBe(bd.runningClassResponsibilities[0]!.id);
+    const replay=await executeWorkforcePlanningAsPrincipal(env,aRequest,principal);
+    expect((replay.body as {data:Assigned}).data.assignment.id).toBe(ad.assignment.id);
+    const duplicate=await executeWorkforcePlanningAsPrincipal(env,makeRequest(staffA),principal);
+    expect(duplicate.status).toBe(409);
 
-    const firstResponse=await makeLegacy("PAP467 Conflict A");
-    const secondResponse=await makeLegacy("PAP467 Conflict B");
-    expect(firstResponse.status).toBe(201);
-    expect(secondResponse.status).toBe(201);
-    const firstPlan=(firstResponse.body as {data:{assignment:{id:CanonicalId<"shift_assignment">};roleAssignments:Array<{id:string}>}}).data;
-    const secondPlan=(secondResponse.body as {data:{assignment:{id:CanonicalId<"shift_assignment">};roleAssignments:Array<{id:string}>}}).data;
-
-    await expect(db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHER',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`)
-      .bind(createCanonicalId(),firstPlan.assignment.id,fixture.runningClassId,principal.userId,"2037-10-10T12:00:00.000Z","2037-10-10T12:00:00.000Z","2037-10-10T12:00:00.000Z").run()).rejects.toThrow(/WORKFORCE_RUNNING_CLASS_TEACHER_CONFLICT/);
-
-    const cancelledSecond=await executeWorkforcePlanningAsPrincipal(env,{
-      method:"POST",path:"assignment/cancel",idempotencyKey:`pap467-conflict-cancel-${createCanonicalId()}`,
-      body:{assignmentId:secondPlan.assignment.id,reason:"Remove competing legacy Teacher before governed bridge"},
-    },principal);
-    expect(cancelledSecond.status).toBe(200);
-
-    const firstBridge=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:`operational-assignment/${firstPlan.assignment.id}/bridge-legacy-teacher`,idempotencyKey:`pap467-conflict-bridge-a-${createCanonicalId()}`,body:{}},principal);
-    expect(firstBridge.status).toBe(200);
-    const canonicalResponsibility=(firstBridge.body as {data:{responsibilities:Array<{id:string}>}}).data.responsibilities[0]!;
-
-    const thirdResponse=await makeLegacy("PAP467 Conflict C");
-    expect(thirdResponse.status).toBe(409);
-    const thirdCount=await db.prepare(`SELECT count(*) count FROM workforce_shift_role_assignments r JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id WHERE a.staff_member_id=(SELECT id FROM workforce_staff_members WHERE display_label='PAP467 Conflict C') AND r.status='ACTIVE' AND r.role_type='TEACHER'`).first<{count:number}>();
-    expect(Number(thirdCount?.count??0)).toBe(0);
-
-    await expect(db.prepare(`INSERT INTO workforce_running_class_responsibility_legacy_sources(legacy_role_assignment_id,responsibility_id,migrated_by_user_id,migrated_at) VALUES(?,?,?,?)`)
-      .bind(secondPlan.roleAssignments[0]!.id,canonicalResponsibility.id,principal.userId,"2037-10-10T12:05:00.000Z").run()).rejects.toThrow(/WORKFORCE_LEGACY_TEACHER_BRIDGE_CONTEXT_INVALID/);
+    // Reverse boundary: legacy Session Teacher may coexist with canonical Teachers.
+    const c=await executeWorkforcePlanningAsPrincipal(env,makeRequest(staffC,true),principal);
+    expect(c.status).toBe(201);
+    const cd=(c.body as {data:Assigned}).data;
+    // A different Teacher's canonical responsibility is never valid provenance.
+    await expect(db.prepare("INSERT INTO workforce_running_class_responsibility_legacy_sources(legacy_role_assignment_id,responsibility_id,migrated_by_user_id,migrated_at) VALUES(?,?,?,?)")
+      .bind(cd.roleAssignments[0]!.id,ad.runningClassResponsibilities[0]!.id,principal.userId,"2037-10-10T12:05:00.000Z").run()).rejects.toThrow(/WORKFORCE_LEGACY_TEACHER_BRIDGE_CONTEXT_INVALID/);
+    // DB uniqueness still protects role duplication even outside API validation.
+    await expect(db.prepare("INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHER',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)")
+      .bind(createCanonicalId(),bd.assignment.id,fixture.runningClassId,principal.userId,"2037-10-10T12:00:00.000Z","2037-10-10T12:00:00.000Z","2037-10-10T12:00:00.000Z").run()).rejects.toThrow(/UNIQUE constraint failed/);
+    const bridgeRequest={method:"POST",path:"operational-assignment/"+cd.assignment.id+"/bridge-legacy-teacher",idempotencyKey:"pap2910-bridge-"+createCanonicalId(),body:{}};
+    const bridge=await executeWorkforcePlanningAsPrincipal(env,bridgeRequest,principal);
+    expect(bridge.status).toBe(200);
+    const bridged=(bridge.body as {data:{responsibilities:Array<{id:string}>}}).data.responsibilities[0]!;
+    expect(bridged.id).not.toBe(ad.runningClassResponsibilities[0]!.id);
+    expect(bridged.id).not.toBe(bd.runningClassResponsibilities[0]!.id);
+    const raw=await db.prepare("SELECT responsibility_id FROM workforce_running_class_responsibility_legacy_sources WHERE legacy_role_assignment_id=?").bind(cd.roleAssignments[0]!.id).first<{responsibility_id:string}>();
+    expect(raw?.responsibility_id).toBe(bridged.id);
+    const weekly=await executeWorkforcePlanningAsPrincipal(env,{method:"GET",path:"weekly",body:{centerId,termWeekId}},principal);
+    expect(weekly.status).toBe(200);
+    const projected=(weekly.body as {data:{runningClassResponsibilities:Array<{shiftAssignmentId:string;runningClassId:string;roleType:string}>}}).data.runningClassResponsibilities;
+    expect(new Set(projected.filter(row=>row.runningClassId===fixture.runningClassId&&row.roleType==="TEACHER").map(row=>row.shiftAssignmentId))).toEqual(new Set([ad.assignment.id,bd.assignment.id,cd.assignment.id]));
+    const cancel=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:"assignment/cancel",idempotencyKey:"pap2910-cancel-"+createCanonicalId(),body:{assignmentId:ad.assignment.id,reason:"Independent Teacher cancellation"}},principal);
+    expect(cancel.status).toBe(200);
+    const active=await db.prepare("SELECT shift_assignment_id FROM workforce_running_class_responsibilities WHERE running_class_id=? AND role_type='TEACHER' AND status='ACTIVE'").bind(fixture.runningClassId).all<{shift_assignment_id:string}>();
+    expect(new Set(active.results.map(row=>row.shift_assignment_id))).toEqual(new Set([bd.assignment.id,cd.assignment.id]));
+    const duplicateRole=await db.prepare("SELECT id FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? AND status='ACTIVE'").bind(bd.assignment.id).first<{id:string}>();
+    expect(duplicateRole?.id).toBe(bd.runningClassResponsibilities[0]!.id);
   });
 
   it("requires Idempotency-Key for every assignment mutation", async () => {
