@@ -153,16 +153,35 @@ describe("PLT-ACCESS Staff forgot-password recovery", () => {
   });
 });
 
-it("requires a matching bound Access identity before issuing a Staging challenge", async () => {
-  const target = await seedPasswordUser("bound-reset@pino.invalid", "sfp-original-password");
+it("Staging requires a unique matching Staff email at issuance and redemption", async () => {
+  const target = await seedPasswordUser("match-reset@pino.invalid", "sfp-original-password");
+  const other = await seedPasswordUser("other-reset@pino.invalid", "sfp-original-password");
   const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
-  const request = () => recovery.request(createRequestContext("staging"), target.email);
+  const ctx = () => createRequestContext("staging");
+  const request = () => recovery.request(ctx(), target.email);
+  const change = (id: string | null, email: string) =>
+    db.prepare("UPDATE workforce_staff_members SET email=? WHERE id=?").bind(email, id).run();
+  await change(target.staffMemberId, "changed@pino.invalid");
   expect((await request()).delivery).toBeNull();
-  await db.prepare(`INSERT INTO access_user_external_identities
-    (id,user_id,provider,normalized_email,created_at) VALUES(?,?,'cloudflare_access',?,?)`)
-    .bind(createCanonicalId(), target.userId, target.email, now).run();
+  await change(target.staffMemberId, target.email);
+  await change(other.staffMemberId, target.email.toUpperCase());
   expect((await request()).delivery).toBeNull();
-  await db.prepare(`UPDATE access_user_external_identities SET provider_subject=?,bound_at=? WHERE user_id=?`)
-    .bind("qa-bound-reset", now, target.userId).run();
-  expect((await request()).delivery?.stagingAccessVerified).toBe(true);
+  await change(other.staffMemberId, other.email);
+  const delivery = (await request()).delivery!;
+  expect(delivery.stagingAccessVerified).toBe(true);
+  expect(delivery.email).toBe(target.email);
+  await change(target.staffMemberId, "changed@pino.invalid");
+  await expect(recovery.reset(ctx(), delivery.token, "new-reset-password-value"))
+    .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+});
+
+it("Staging accepts a matching Staff reset link only once", async () => {
+  const target = await seedPasswordUser("once-reset@pino.invalid", "sfp-original-password");
+  const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
+  const ctx = () => createRequestContext("staging");
+  const { delivery } = await recovery.request(ctx(), target.email);
+  await expect(recovery.reset(ctx(), delivery!.token, "new-reset-password-value"))
+    .resolves.toMatchObject({ userId: target.userId });
+  await expect(recovery.reset(ctx(), delivery!.token, "another-reset-password"))
+    .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
 });
