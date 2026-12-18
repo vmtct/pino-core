@@ -67,15 +67,8 @@ export class StaffPasswordRecoveryService {
     catch { return { delivery: null }; }
 
     const staging = context.environment === "staging";
-    if (staging) {
-      const proof = await this.db.prepare(`SELECT 1 AS verified
-        FROM access_user_external_identities
-        WHERE provider='cloudflare_access' AND user_id=? AND normalized_email=?
-          AND length(trim(provider_subject))>0 AND datetime(bound_at) IS NOT NULL
-          AND datetime(bound_at)<=datetime(?)`)
-        .bind(row.user_id, loginIdentifier, at).first<{verified:number}>();
-      if (proof?.verified !== 1) return { delivery: null };
-    }
+    if (staging && !await this.db.prepare(STAGING_RECIPIENT)
+      .bind(row.user_id, staffMemberId, loginIdentifier).first()) return { delivery: null };
 
     const active = await this.db.prepare(`SELECT id,issued_at,expires_at,version
       FROM access_staff_password_reset_challenges
@@ -104,6 +97,7 @@ export class StaffPasswordRecoveryService {
       credentialGuard(this.db, row.user_id, row.version, row.password_hash),
       accessEligibilityGuard(this.db, row.user_id, row.staff_member_id),
       this.targetGuard.prepareCommitGuard(staffMemberId),
+      ...(staging ? [recipientGuard(this.db, row.user_id, staffMemberId, row.login_identifier)] : []),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(
         context,
         "ACCESS_STAFF_PASSWORD_RESET_REQUESTED",
@@ -194,6 +188,10 @@ export class StaffPasswordRecoveryService {
     try { await this.targetGuard.assertActive(staffMemberId); }
     catch { resetTokenInvalid(); }
 
+    const staging = context.environment === "staging";
+    if (staging && !await this.db.prepare(STAGING_RECIPIENT)
+      .bind(row.user_id, staffMemberId, row.login_identifier).first()) resetTokenInvalid();
+
     const normalizedPassword = validPassword(newPassword);
     if (await matchesPassword(normalizedPassword, this.pepper, row.password_salt, row.password_hash)) {
       invalidNewPassword();
@@ -209,6 +207,7 @@ export class StaffPasswordRecoveryService {
         ),
         accessEligibilityGuard(this.db, row.user_id, row.staff_member_id),
         this.targetGuard.prepareCommitGuard(staffMemberId),
+        ...(staging ? [recipientGuard(this.db, row.user_id, staffMemberId, row.login_identifier)] : []),
         this.db.prepare(`UPDATE access_staff_password_credentials
           SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,
               failed_attempt_count=0,locked_until=NULL,password_change_required=0,updated_at=?,version=?
@@ -267,6 +266,24 @@ function credentialGuard(
       SELECT 1 FROM access_staff_password_credentials
       WHERE user_id=? AND version=? AND password_hash=?
     )`).bind(userId, userId, version, expectedHash);
+}
+
+const STAGING_RECIPIENT = `SELECT 1 FROM access_staff_password_credentials c
+  JOIN access_users u ON u.id=c.user_id
+  JOIN workforce_staff_members s ON s.id=u.staff_member_id
+  WHERE c.user_id=? AND s.id=? AND c.login_identifier=?
+    AND u.status='active' AND s.status='active'
+    AND lower(trim(s.email))=c.login_identifier
+    AND NOT EXISTS (SELECT 1 FROM access_staff_password_credentials other
+      WHERE other.user_id<>c.user_id AND lower(trim(other.login_identifier))=c.login_identifier)
+    AND NOT EXISTS (SELECT 1 FROM access_users other JOIN workforce_staff_members profile
+      ON profile.id=other.staff_member_id
+      WHERE other.id<>u.id AND lower(trim(profile.email))=c.login_identifier)`;
+
+// Use the same atomic constraint guard as accessEligibilityGuard if eligibility changes mid-request.
+function recipientGuard(db: D1Database, userId: string, staffId: string, email: string) {
+  return db.prepare(`UPDATE access_staff_password_credentials SET pepper_version=2
+    WHERE user_id=? AND NOT EXISTS (${STAGING_RECIPIENT})`).bind(userId, userId, staffId, email);
 }
 
 function accessEligibilityGuard(
