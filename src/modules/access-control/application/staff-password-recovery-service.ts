@@ -12,6 +12,7 @@ const RESET_TTL_MS = 30 * 60 * 1000;
 const RESET_COOLDOWN_MS = 60 * 1000;
 
 export interface StaffPasswordResetDelivery {
+  stagingAccessVerified?: true;
   email: string;
   token: string;
   expiresAt: string;
@@ -65,6 +66,17 @@ export class StaffPasswordRecoveryService {
     try { await this.targetGuard.assertActive(staffMemberId); }
     catch { return { delivery: null }; }
 
+    const staging = context.environment === "staging";
+    if (staging) {
+      const proof = await this.db.prepare(`SELECT 1 AS verified
+        FROM access_user_external_identities
+        WHERE provider='cloudflare_access' AND user_id=? AND normalized_email=?
+          AND length(trim(provider_subject))>0 AND datetime(bound_at) IS NOT NULL
+          AND datetime(bound_at)<=datetime(?)`)
+        .bind(row.user_id, loginIdentifier, at).first<{verified:number}>();
+      if (proof?.verified !== 1) return { delivery: null };
+    }
+
     const active = await this.db.prepare(`SELECT id,issued_at,expires_at,version
       FROM access_staff_password_reset_challenges
       WHERE user_id=? AND consumed_at IS NULL AND revoked_at IS NULL
@@ -108,7 +120,7 @@ export class StaffPasswordRecoveryService {
       if (isRecoveryRace(cause)) return { delivery: null };
       throw cause;
     }
-    return { delivery: { email: loginIdentifier, token, expiresAt } };
+    return { delivery: { email: loginIdentifier, token, expiresAt, ...(staging ? { stagingAccessVerified: true as const } : {}) } };
   }
   async cancelDelivery(
     context: RequestContext,
