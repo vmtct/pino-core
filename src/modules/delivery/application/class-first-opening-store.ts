@@ -28,8 +28,7 @@ const eligible=`
    AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=c.id))
    AND rc.window_starts_local>=t.start_local_time AND rc.window_ends_local<=t.end_local_time
    AND (a.coverage_mode='FULL_SHIFT' OR (a.coverage_mode='CUSTOM_RANGE'
-      AND a.effective_start_local<=a.work_date||'T'||rc.window_starts_local
-      AND a.effective_end_local>=a.work_date||'T'||rc.window_ends_local))
+      AND a.effective_start_local IS NOT NULL AND a.effective_end_local>a.effective_start_local))
    AND NOT EXISTS (SELECT 1 FROM calendar_exclusions e WHERE e.center_id=c.id
       AND e.status='ACTIVE' AND e.starts_on_local_date<=a.work_date AND e.ends_before_local_date>a.work_date
       AND (e.scope_type='HOUSE' OR (e.scope_type='PATH' AND e.path_program_id=rc.path_program_id)
@@ -60,8 +59,7 @@ const denialSql=`WITH requested AS (SELECT ? class_id,? center_id,? version,? pa
  ), checked AS (
  SELECT a.id, CASE WHEN t.start_local_time<=a.window_starts_local AND t.end_local_time>=a.window_ends_local
  AND (a.coverage_mode='FULL_SHIFT' OR (a.coverage_mode='CUSTOM_RANGE'
- AND a.effective_start_local<=a.work_date||'T'||a.window_starts_local
- AND a.effective_end_local>=a.work_date||'T'||a.window_ends_local)) THEN 1 ELSE 0 END covered
+ AND a.effective_start_local IS NOT NULL AND a.effective_end_local>a.effective_start_local)) THEN 1 ELSE 0 END covered
  FROM assigned a JOIN workforce_shift_templates t ON t.id=a.shift_template_id AND t.status='ACTIVE'
  AND (t.scope_type='GLOBAL' OR (t.scope_type='CENTER' AND t.center_id=a.center_id))
  WHERE a.coverage_mode='FULL_SHIFT' OR (a.coverage_mode='CUSTOM_RANGE'

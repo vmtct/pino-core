@@ -388,10 +388,7 @@ export class WorkforceOperationalShiftPlanningService {
     }
     const startTime=localTime(input.customStartLocal,"customStartLocal"),endTime=localTime(input.customEndLocal,"customEndLocal");
     if(endTime<=startTime) invalid("Custom time range end must be after start");
-    if(startTime<template.start_local_time||endTime>template.end_local_time) conflict("Custom time range must be fully contained by the selected ShiftTemplate");
     const start=`${input.workDate}T${startTime}`,end=`${input.workDate}T${endTime}`;
-    const clipped=classroomSessions.find(row=>row.scheduled_starts_local<start||row.scheduled_ends_local>end);
-    if(clipped) conflict("Custom time range must cover every assigned classroom obligation");
     return{coverageMode:mode,effectiveStartLocal:start,effectiveEndLocal:end,coverageSource:{sourceType:"MANAGER_CUSTOM",sessionIds:classroomSessions.flatMap(row=>row.id?[row.id]:[]),occurrenceKeys:classroomSessions.flatMap(row=>row.occurrenceKey?[row.occurrenceKey]:[]),runningClassIds:[...new Set(classroomSessions.flatMap(row=>row.running_class_id?[row.running_class_id]:[]))]},timeBasis:"SHIFT_TEMPLATE"};
   }
 

@@ -80,7 +80,7 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     await expect(db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,'TA_SPACE_SETUP','SPACE',?,'SHIFT_SPACE',?,?)`).bind(bad,f.assignmentId,createCanonicalId<"staff_member">(),f.centerId,workDate,f.spaceA,f.userId,at).run()).rejects.toThrow("WORKFORCE_STAFF_DUTY_SHIFT_CONTEXT_INVALID");
   });
 
-  it("excludes replacement Sessions outside finalized CUSTOM_RANGE coverage even when inside ShiftTemplate",async()=>{
+  it("keeps assigned replacement Sessions inside ShiftTemplate when outside CUSTOM_RANGE",async()=>{
     const f=await setupFixture(true),context=createRequestContext("development");
     const custom=await createCustomCoverageAssignment(f,workDate+"T18:00",workDate+"T20:00");
     const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:45:00.000Z"));
@@ -88,13 +88,14 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     const replacement=await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceB,localDate:workDate,windowStartsLocal:"20:00",windowEndsLocal:"20:30",replacementForSessionId:f.sessionB,createdByUserId:f.userId});
     const resolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
     const resolution=await resolver.resolve(custom.responsibilityId);
-    expect(resolution.targets).toHaveLength(0);
-    expect(resolution.exclusions).toContainEqual({sessionId:replacement.id,rootSessionId:f.sessionB,reason:"OUTSIDE_ASSIGNMENT_COVERAGE"});
+    expect(resolution.targets).toHaveLength(1);
+    expect(resolution.targets[0]).toMatchObject({sessionId:replacement.id,rootSessionId:f.sessionB});
+    expect(resolution.exclusions).not.toContainEqual({sessionId:replacement.id,rootSessionId:f.sessionB,reason:"OUTSIDE_ASSIGNMENT_COVERAGE"});
     const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
-    await expect(service.materialize(context,{shiftAssignmentId:custom.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId})).resolves.toEqual([]);
+    await expect(service.materialize(context,{shiftAssignmentId:custom.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId})).resolves.toHaveLength(1);
   });
 
-  it("rejects persisted DutyInstance sources outside finalized assignment coverage even if resolver data is stale",async()=>{
+  it("persists an authorized DutyInstance outside custom hours without extending the assignment",async()=>{
     const f=await setupFixture(true),context=createRequestContext("development");
     const custom=await createCustomCoverageAssignment(f,workDate+"T18:00",workDate+"T20:00");
     const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:46:00.000Z"));
@@ -110,9 +111,11 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     } as unknown as WorkforceOperationalSpaceTargetResolver;
     const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
     await expect(service.materialize(context,{shiftAssignmentId:custom.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId}))
-      .rejects.toThrow("WORKFORCE_STAFF_DUTY_SOURCE_OUTSIDE_ASSIGNMENT_COVERAGE");
+      .resolves.toHaveLength(1);
     const count=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=?`).bind(custom.assignmentId).first<{count:number}>();
-    expect(Number(count!.count)).toBe(0);
+    expect(Number(count!.count)).toBe(1);
+    const hours=await db.prepare("SELECT effective_start_local,effective_end_local FROM workforce_shift_assignments WHERE id=?").bind(custom.assignmentId).first();
+    expect(hours).toMatchObject({effective_start_local:workDate+"T18:00",effective_end_local:workDate+"T20:00"});
   });
 
   it("rolls back when replacement lineage becomes ambiguous after resolution but before persistence",async()=>{

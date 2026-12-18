@@ -870,12 +870,20 @@ describe("private Workforce weekly planning transport", () => {
       method:"POST",path:"operational-assignment",idempotencyKey:`pap485-outside-${createCanonicalId()}`,
       body:{staffMemberId:invalidStaff,centerId,workDate:"2037-10-06",shiftTemplateId:templateId,coverageMode:"CUSTOM_RANGE",customStartLocal:"17:00",customEndLocal:"20:00",termWeekId,roles:[{roleType:"FRONT_DESK"}]},
     },principal);
-    expect(outside.status).toBe(409);
+    expect(outside.status).toBe(201);
+    const outsideId=(outside.body as {data:{assignment:{id:CanonicalId<"shift_assignment">}}}).data.assignment.id;
+    expect(await new WorkforceEffectiveWorkWindowService(db).resolve(outsideId)).toMatchObject({windows:[{startsLocal:"2037-10-06T17:00",endsLocal:"2037-10-06T20:00",sourceType:"CUSTOM_RANGE"}]});
+    const outsideCancel=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:"assignment/cancel",idempotencyKey:`pap2913-outside-cancel-${createCanonicalId()}`,body:{assignmentId:outsideId,reason:"PAP2913 cleanup"}},principal);
+    expect(outsideCancel.status).toBeLessThan(300);
     const clipped=await executeWorkforcePlanningAsPrincipal(env,{
       method:"POST",path:"operational-assignment",idempotencyKey:`pap485-clipped-${createCanonicalId()}`,
       body:{staffMemberId:invalidStaff,centerId,workDate:"2037-10-06",shiftTemplateId:templateId,coverageMode:"CUSTOM_RANGE",customStartLocal:"18:15",customEndLocal:"19:00",termWeekId,roles:[{roleType:"TEACHER",sessionId:teachingSessionId,makeLearningOwner:false}]},
     },principal);
-    expect(clipped.status).toBe(409);
+    expect(clipped.status).toBe(201);
+    const clippedId=(clipped.body as {data:{assignment:{id:CanonicalId<"shift_assignment">}}}).data.assignment.id;
+    expect(await new WorkforceEffectiveWorkWindowService(db).resolve(clippedId)).toMatchObject({windows:[{startsLocal:"2037-10-06T18:15",endsLocal:"2037-10-06T19:00",sourceType:"CUSTOM_RANGE"}]});
+    const clippedCancel=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:"assignment/cancel",idempotencyKey:`pap2913-clipped-cancel-${createCanonicalId()}`,body:{assignmentId:clippedId,reason:"PAP2913 cleanup"}},principal);
+    expect(clippedCancel.status).toBeLessThan(300);
     const reversed=await executeWorkforcePlanningAsPrincipal(env,{
       method:"POST",path:"operational-assignment",idempotencyKey:`pap485-reversed-${createCanonicalId()}`,
       body:{staffMemberId:invalidStaff,centerId,workDate:"2037-10-06",shiftTemplateId:templateId,coverageMode:"CUSTOM_RANGE",customStartLocal:"20:00",customEndLocal:"19:00",termWeekId,roles:[{roleType:"FRONT_DESK"}]},
