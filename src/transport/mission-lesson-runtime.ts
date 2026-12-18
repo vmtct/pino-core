@@ -1,0 +1,62 @@
+/** PAP-2524: private Staging QA lesson runtime. Default off, exact fixture, separate ACL. */
+import type {RequestContext} from '../app/request-context';
+import type {AccessService} from '../modules/access-control/application/access-service';
+import type {AccessPrincipal} from '../modules/access-control/domain/types';
+import {WorkforceStaffMemberAccessProofProvider} from '../modules/workforce/application/staff-member-access-proof-provider';
+import {parseCanonicalId} from '../platform/ids/canonical-id';
+import {createBoundedNotionClient} from '../modules/learning-mission/application/mission-lesson-service';
+import {parseNotionReference} from '../modules/learning-mission/application/notion-private-reader';
+import {MissionLessonMappingRepository} from '../modules/learning-mission/application/mission-lesson-mapping-repository';
+import {createCoreMissionLessonReader,dispatchCoreMissionLessonRpcCandidate} from '../modules/learning-mission/application/lesson-reader-native';
+import {dispatchBoMissionLessonMappingCandidate} from './bo/mission-lesson-mapping-candidate';
+import {DomainError} from '../platform/errors/domain-error';
+import {ErrorCode} from '../platform/errors/error-codes';
+type RuntimeEnv=Pick<Env,'DB'|'APP_ENV'>&Partial<Record<'LESSON_M2_RUNTIME'|'LESSON_M2_NOTION_TOKEN'|'LESSON_M2_NOTION_VERSION'|'LESSON_M2_ROOT'|'LESSON_M2_MEDIA_HOSTS'|'LESSON_M2_QA_CENTER'|'LESSON_M2_QA_MISSION'|'LESSON_M2_QA_ASSIGNMENT'|'LESSON_M2_QA_STAFF'|'LESSON_M2_QA_MANAGER',string>>;
+type Request={method:string;path:string;body?:unknown;idempotencyKey?:string};
+const missing=(ctx:RequestContext)=>({status:404,body:{error:{code:'LESSON_UNAVAILABLE'}},requestId:ctx.requestId});
+const deny=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:'LESSON_FORBIDDEN',category:'forbidden',httpStatus:403});};
+const validId=(v:unknown):v is string=>typeof v==='string'&&parseNotionReference(v)===v;
+export function lessonRuntimeConfig(env:RuntimeEnv){
+ if(env.APP_ENV!=='staging'||env.LESSON_M2_RUNTIME!=='qa-private')return null;
+ const center=env.LESSON_M2_QA_CENTER,mission=env.LESSON_M2_QA_MISSION,assignment=env.LESSON_M2_QA_ASSIGNMENT,staff=env.LESSON_M2_QA_STAFF,manager=env.LESSON_M2_QA_MANAGER,root=env.LESSON_M2_ROOT;
+ if(!validId(center)||!validId(mission)||!validId(assignment)||!validId(staff)||!validId(manager)||!validId(root)||staff===manager)return null;
+ const version=env.LESSON_M2_NOTION_VERSION,token=env.LESSON_M2_NOTION_TOKEN;
+ if(!token?.trim()||!version||!/^\d{4}-\d{2}-\d{2}$/.test(version))return null;
+ const hosts=(env.LESSON_M2_MEDIA_HOSTS??'').split(',').map(x=>x.trim()).filter(Boolean);
+ if(hosts.some(h=>!['prod-files-secure.s3.us-west-2.amazonaws.com','prod-files-secure.s3.amazonaws.com'].includes(h)))return null;
+ return {center,mission,assignment,staff,manager,root,version,hosts};
+}
+function pathOf(request:Request){return new URL(request.path.replace(/^\/+/,''),'https://local.invalid/').pathname;}
+export function isLessonNamespace(surface:'BO'|'TOS',request:Request){
+ const path=pathOf(request);
+ return surface==='BO'?/^\/learning\/missions\/[^/]+\/lesson-source(?:\/.*)?$/.test(path):/^\/learning\/mission-assignments\/[^/]+\/lesson-plan(?:\/.*)?$/.test(path);
+}
+export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:RuntimeEnv,ctx:RequestContext,access:AccessService,principal:AccessPrincipal,request:Request){
+ if(!isLessonNamespace(surface,request))return null;
+ const config=lessonRuntimeConfig(env);
+ if(!config||ctx.environment!=='staging'||ctx.actor?.actorType!=='user'||ctx.actor.support||ctx.actor.actorId!==principal.userId||!principal.staffMemberId)return missing(ctx);
+ const repo=new MissionLessonMappingRepository({db:env.DB,allowedRoots:[config.root],authorizeMappingEdit:async(_ctx,p,center,mission)=>{
+  if(p.userId!==config.manager||center!==config.center||mission!==config.mission)deny();
+  const centerId=parseCanonicalId<'center'>(center);
+  await access.authorizeSurface(p,'BO',{centerId});
+  await access.authorize(p,'learning.mission.lesson_mapping.edit',{centerId});
+ }});
+ if(surface==='BO'){
+  if(principal.userId!==config.manager||pathOf(request)!=='/learning/missions/'+config.mission+'/lesson-source')return missing(ctx);
+  const response=await dispatchBoMissionLessonMappingCandidate(repo,ctx,access,principal,request);
+  return response?{...response,requestId:ctx.requestId}:missing(ctx);
+ }
+ if(principal.userId!==config.staff||request.method.toUpperCase()!=='GET')return missing(ctx);
+ const path=pathOf(request),base='/learning/mission-assignments/'+config.assignment+'/lesson-plan';
+ if(path!==base&&!path.startsWith(base+'/media/'))return missing(ctx);
+ const reader=createCoreMissionLessonReader({db:env.DB,access,allowedRoots:[config.root],allowedMediaHosts:config.hosts,ttlMs:0,
+  client:createBoundedNotionClient({token:env.LESSON_M2_NOTION_TOKEN??'',version:config.version}),
+  getProof:id=>new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(id),
+  authorizeLessonRead:async(p,scope,mission)=>{
+   if(p.userId!==config.staff||scope.centerId!==config.center||mission!==config.mission)deny();
+   await access.authorize(p,'learning.mission.lesson.read',{centerId:parseCanonicalId<'center'>(scope.centerId)});
+  },
+  getEditorialMapping:id=>repo.getEditorialMapping(id)
+ });
+ return await dispatchCoreMissionLessonRpcCandidate(reader,ctx,principal,request)??missing(ctx);
+}
