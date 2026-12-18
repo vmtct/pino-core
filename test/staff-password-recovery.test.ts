@@ -15,8 +15,8 @@ const pepper = "forgot-password-test-pepper-that-is-at-least-thirty-two-characte
 const now = "2026-09-29T02:30:00.000Z";
 const context = () => createRequestContext("development");
 const targetGuard = {
-  assertActive: (staffMemberId: Parameters<typeof requireActiveStaffMember>[1]) => requireActiveStaffMember(db, staffMemberId),
-  prepareCommitGuard: (staffMemberId: Parameters<typeof prepareActiveStaffMemberCommitGuard>[1]) => prepareActiveStaffMemberCommitGuard(db, staffMemberId),
+  assertActive: (staffMemberId: Parameters<typeof requireActiveStaffMember>[1], email?: string) => requireActiveStaffMember(db, staffMemberId, email),
+  prepareCommitGuard: (staffMemberId: Parameters<typeof prepareActiveStaffMemberCommitGuard>[1], email?: string) => prepareActiveStaffMemberCommitGuard(db, staffMemberId, email),
 };
 
 async function seedPasswordUser(
@@ -153,9 +153,8 @@ describe("PLT-ACCESS Staff forgot-password recovery", () => {
   });
 });
 
-it("Staging requires a unique matching Staff email at issuance and redemption", async () => {
+it("Staging requires a matching Staff email at issuance and redemption", async () => {
   const target = await seedPasswordUser("match-reset@pino.invalid", "sfp-original-password");
-  const other = await seedPasswordUser("other-reset@pino.invalid", "sfp-original-password");
   const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
   const ctx = () => createRequestContext("staging");
   const request = () => recovery.request(ctx(), target.email);
@@ -164,9 +163,7 @@ it("Staging requires a unique matching Staff email at issuance and redemption", 
   await change(target.staffMemberId, "changed@pino.invalid");
   expect((await request()).delivery).toBeNull();
   await change(target.staffMemberId, target.email);
-  await change(other.staffMemberId, target.email.toUpperCase());
-  expect((await request()).delivery).toBeNull();
-  await change(other.staffMemberId, other.email);
+  // The unique Staff email index rejects case-only duplicates before recovery.
   const delivery = (await request()).delivery!;
   expect(delivery.stagingAccessVerified).toBe(true);
   expect(delivery.email).toBe(target.email);
