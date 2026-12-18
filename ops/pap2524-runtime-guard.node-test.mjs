@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {lessonRuntimeConfig,dispatchMissionLessonRuntime,isLessonNamespace} from '../src/transport/mission-lesson-runtime.ts';
+const id=n=>'12345678-1234-4234-8234-'+String(n).padStart(12,'0');
+const env={APP_ENV:'staging',DB:new Proxy({}, {get(){throw new Error('DB must not be touched')}}),LESSON_M2_RUNTIME:'qa-private',LESSON_M2_QA_CENTER:id(1),LESSON_M2_QA_MISSION:id(2),LESSON_M2_QA_ASSIGNMENT:id(3),LESSON_M2_QA_STAFF:id(4),LESSON_M2_QA_MANAGER:id(5),LESSON_M2_ROOT:id(6),LESSON_M2_NOTION_VERSION:'2022-06-28',LESSON_M2_NOTION_TOKEN:'synthetic-test-only',LESSON_M2_MEDIA_HOSTS:'prod-files-secure.s3.us-west-2.amazonaws.com'};
+const ctx={environment:'staging',requestId:'test',actor:{actorType:'user',actorId:id(4)}};
+const staff={userId:id(4),staffMemberId:id(7)};
+const access=new Proxy({}, {get(){throw new Error('ACL must not be touched')}});
+const base='learning/mission-assignments/'+id(3)+'/lesson-plan';
+test('disabled, production, missing or malformed config fails closed; config never exposes token',()=>{
+ assert.equal(lessonRuntimeConfig({...env,LESSON_M2_RUNTIME:undefined}),null);
+ for(const patch of [{APP_ENV:'production'},{LESSON_M2_ROOT:'https://notion.so/'+id(6)},{LESSON_M2_NOTION_TOKEN:''},{LESSON_M2_MEDIA_HOSTS:'attacker.example'},{LESSON_M2_QA_MANAGER:id(4)}])assert.equal(lessonRuntimeConfig({...env,...patch}),null);
+ const c=lessonRuntimeConfig(env);assert.equal(c.root,id(6));assert(!JSON.stringify(c).includes(env.LESSON_M2_NOTION_TOKEN));
+});
+test('only the private namespace is intercepted; malformed path descendants cannot fall through',async()=>{
+ assert(isLessonNamespace('TOS',{path:base+'/unexpected',method:'GET'}));
+ assert(isLessonNamespace('BO',{path:'learning/missions/'+id(2)+'/lesson-source/foo',method:'GET'}));
+ assert.equal(await dispatchMissionLessonRuntime('TOS',env,ctx,access,staff,{path:'learning/mission-assignments',method:'GET'}),null);
+});
+test('default-off, unsupported actor, alternate assignment and POST do not reach provider, DB or ACL',async()=>{
+ for(const [e,c,p,r] of [
+  [{...env,LESSON_M2_RUNTIME:undefined},ctx,staff,{path:base,method:'GET'}],
+  [env,{...ctx,actor:{...ctx.actor,support:{}}},staff,{path:base,method:'GET'}],
+  [env,ctx,{...staff,userId:id(88)},{path:base,method:'GET'}],
+  [env,ctx,staff,{path:'learning/mission-assignments/'+id(99)+'/lesson-plan',method:'GET'}],
+  [env,ctx,staff,{path:base,method:'POST'}]]) {
+  const result=await dispatchMissionLessonRuntime('TOS',e,c,access,p,r);assert.equal(result.status,404);
+ }
+ const result=await dispatchMissionLessonRuntime('BO',env,ctx,access,staff,{path:'learning/missions/'+id(2)+'/lesson-source',method:'PATCH'});assert.equal(result.status,404);
+});

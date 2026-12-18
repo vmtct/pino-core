@@ -1,3 +1,4 @@
+import {dispatchMissionLessonRuntime} from "../mission-lesson-runtime";
 import {dispatchBoPlsWishEvent} from "./pls-wish-event-transport";
 import { dispatchBoPostDraft } from "./piner-post-draft-transport";
 import { dispatchBoMyTimeGuest } from "./mytime-guest-transport";
@@ -284,6 +285,8 @@ async function executeBoWithPrincipal(
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
     const pathDiary=await dispatchBoPathDiaryRead(env,actorContext,access,principal,request);
     if(pathDiary)return{status:pathDiary.status,body:pathDiary.body,requestId:context.requestId};
+    const lesson=await dispatchMissionLessonRuntime("BO",env,actorContext,access,principal,request);
+    if(lesson)return lesson;
     const mission=await dispatchLearningMissionTransport(env,actorContext,access,principal,request);
     if(mission)return{status:mission.status,body:mission.body,requestId:context.requestId};
     const missionCompletion=await dispatchBoMissionCompletion(env,actorContext,access,principal,request);

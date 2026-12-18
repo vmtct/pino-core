@@ -1,3 +1,4 @@
+import {dispatchMissionLessonRuntime} from "../mission-lesson-runtime";
 import {dispatchTosPlsWishRuntime} from "./pls-wish-runtime";
 import {dispatchGuestHouseVisitCandidate,GUEST_HOUSE_VISIT_ROUTE_PREFIX} from "./guest-house-visit-transport-candidate";
 import {guestHouseRuntimeMode} from "../../modules/pinoria/application/guest-house-visit-runtime-mode";
@@ -120,6 +121,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(extraTime)return{status:extraTime.status,body:extraTime.body,requestId:context.requestId};
     const completion=await dispatchTosStudentMissionCompletion(env,operatorContext,access,principal,request,proof);
     if(completion)return{status:completion.status,body:completion.body,requestId:context.requestId};
+    const lesson=await dispatchMissionLessonRuntime("TOS",env,operatorContext,access,principal,request);
+    if(lesson)return lesson;
     const assignments=await dispatchTosStudentMissionAssignments(env,operatorContext,access,principal,request,proof);
     if(assignments)return{status:assignments.status,body:assignments.body,requestId:context.requestId};
     const missionRead=await dispatchTosMissionRead(env,operatorContext,access,principal,request,proof);
