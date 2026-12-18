@@ -152,3 +152,17 @@ describe("PLT-ACCESS Staff forgot-password recovery", () => {
       .bind(sameTarget.userId).first<{version:number}>()).toEqual({ version: 1 });
   });
 });
+
+it("requires a matching bound Access identity before issuing a Staging challenge", async () => {
+  const target = await seedPasswordUser("bound-reset@pino.invalid", "sfp-original-password");
+  const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
+  const request = () => recovery.request(createRequestContext("staging"), target.email);
+  expect((await request()).delivery).toBeNull();
+  await db.prepare(`INSERT INTO access_user_external_identities
+    (id,user_id,provider,normalized_email,created_at) VALUES(?,?,'cloudflare_access',?,?)`)
+    .bind(createCanonicalId(), target.userId, target.email, now).run();
+  expect((await request()).delivery).toBeNull();
+  await db.prepare(`UPDATE access_user_external_identities SET provider_subject=?,bound_at=? WHERE user_id=?`)
+    .bind("qa-bound-reset", now, target.userId).run();
+  expect((await request()).delivery?.stagingAccessVerified).toBe(true);
+});
