@@ -3,7 +3,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import type { PinoriaPresenceActor, PinoriaPresenceActorType, PinoriaPresenceExperience, PinoriaPresenceSnapshot, PinoriaPresenceSourceType } from "../domain/pinoria-presence";
 import type { PinoriaSelfId } from "../domain/pinoria-self";
-import {PinoriaPlsLedgerService} from "./pinoria-pls-ledger-service";
+
 
 interface SourceRow {
   cursor: number;
@@ -140,20 +140,24 @@ export class PinoriaPresenceService {
   }
 
   async snapshot(centerId: CanonicalId<"center">,environment?:string): Promise<PinoriaPresenceSnapshot> {
-    const ledger=new PinoriaPlsLedgerService(this.db);
-    const mode=await ledger.cutoverMode();
-    if(mode==="DRAIN")throw Error("PLS_CUTOVER_DRAIN");
-    if(mode==="PERSON"&&environment!=="development"&&environment!=="staging")throw Error("PLS_PERSON_READ_ENVIRONMENT_DENIED");
-    const plsSql=mode==="PERSON"?
-      `(SELECT b.balance FROM candidate_person_pls_balances b WHERE b.person_id=pl.person_id AND s.person_id=pl.person_id AND s.status='ACTIVE'
-        AND (SELECT COUNT(*) FROM (SELECT student_profile_id,person_id FROM person_student_profile_links UNION ALL SELECT student_profile_id,person_id FROM person_student_profile_explicit_links) x WHERE x.student_profile_id=v.student_profile_id)=1
-        AND EXISTS(SELECT 1 FROM candidate_person_pls_cutover_control WHERE id=1 AND mode='PERSON'))`:
-      "COALESCE((SELECT b.balance FROM pinoria_pls_balances b WHERE b.student_profile_id=v.student_profile_id),0)";
-    const rows = (await this.db.prepare(`
+    // A legacy database cannot prepare SQL referencing the optional Person tables.
+    // Skip the whole legacy result when installed. Never combine rows from two reads.
+    const legacy = "COALESCE((SELECT b.balance FROM pinoria_pls_balances b WHERE b.student_profile_id=v.student_profile_id),0)";
+    const person = `(SELECT b.balance FROM candidate_person_pls_balances b WHERE b.person_id=pl.person_id AND s.person_id=pl.person_id AND s.status='ACTIVE'
+      AND (SELECT COUNT(*) FROM (SELECT student_profile_id,person_id FROM person_student_profile_links UNION ALL SELECT student_profile_id,person_id FROM person_student_profile_explicit_links) x WHERE x.student_profile_id=v.student_profile_id)=1)`;
+    const readSnapshot = async (installed: boolean) => {
+      const modeSql = installed
+        ? "(SELECT mode FROM candidate_person_pls_cutover_control WHERE id=1 AND typeof(epoch)='integer' AND epoch BETWEEN 1 AND 9007199254740991)"
+        : "'ABSENT'";
+      const plsSql = installed
+        ? `CASE ${modeSql} WHEN 'LEGACY' THEN ${legacy} WHEN 'PERSON' THEN ${person} END`
+        : legacy;
+      return (await this.db.prepare(`
       WITH projection_cursor AS (
-        SELECT COALESCE(MAX(sequence),0) cursor
+        SELECT COALESCE(MAX(sequence),0) cursor, ${modeSql} AS ledger_mode
         FROM pinoria_presence_projection_stream
         WHERE center_id=?
+        ${installed ? "" : "HAVING NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidate_person_pls_cutover_control')"}
       ), ward_set_catalog AS (
         SELECT COALESCE(json_group_array(json_object(
           'id',ws.id,'webmAssetKey',ws.webm_asset_key,
@@ -301,12 +305,18 @@ export class PinoriaPresenceService {
         LEFT JOIN pinoria_character_loadouts l ON l.character_id=c.id
         WHERE t.center_id=? AND t.status='OPEN'
       )
-      SELECT projection_cursor.cursor,active_sources.*
+      SELECT projection_cursor.cursor,projection_cursor.ledger_mode,active_sources.*
       FROM projection_cursor
       LEFT JOIN active_sources ON 1=1
       ORDER BY active_sources.opened_at,active_sources.source_id
-    `).bind(centerId, centerId, centerId).all<SourceRow>()).results;
-    if(await ledger.cutoverMode()!==mode)throw Error("PLS_CUTOVER_READ_CHANGED");
+      `).bind(centerId, centerId, centerId).all<SourceRow & {ledger_mode: string | null}>()).results;
+    };
+    const legacyRows = await readSnapshot(false);
+    const rows = legacyRows.length ? legacyRows : await readSnapshot(true);
+    const mode = rows[0]?.ledger_mode;
+    if (mode === "DRAIN") throw Error("PLS_CUTOVER_DRAIN");
+    if (mode !== "ABSENT" && mode !== "LEGACY" && mode !== "PERSON") throw Error("PLS_CUTOVER_CONTROL_UNAVAILABLE");
+    if (mode === "PERSON" && environment !== "development" && environment !== "staging") throw Error("PLS_PERSON_READ_ENVIRONMENT_DENIED");
     const cursor = Number(rows[0]?.cursor ?? 0);
     const actors = new Map<string, PinoriaPresenceActor>();
     for (const row of rows) {
