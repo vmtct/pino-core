@@ -15,8 +15,8 @@ const pepper = "forgot-password-test-pepper-that-is-at-least-thirty-two-characte
 const now = "2026-09-29T02:30:00.000Z";
 const context = () => createRequestContext("development");
 const targetGuard = {
-  assertActive: (staffMemberId: Parameters<typeof requireActiveStaffMember>[1]) => requireActiveStaffMember(db, staffMemberId),
-  prepareCommitGuard: (staffMemberId: Parameters<typeof prepareActiveStaffMemberCommitGuard>[1]) => prepareActiveStaffMemberCommitGuard(db, staffMemberId),
+  assertActive: (staffMemberId: Parameters<typeof requireActiveStaffMember>[1], email?: string) => requireActiveStaffMember(db, staffMemberId, email),
+  prepareCommitGuard: (staffMemberId: Parameters<typeof prepareActiveStaffMemberCommitGuard>[1], email?: string) => prepareActiveStaffMemberCommitGuard(db, staffMemberId, email),
 };
 
 async function seedPasswordUser(
@@ -151,4 +151,34 @@ describe("PLT-ACCESS Staff forgot-password recovery", () => {
     expect(await db.prepare(`SELECT version FROM access_staff_password_credentials WHERE user_id=?`)
       .bind(sameTarget.userId).first<{version:number}>()).toEqual({ version: 1 });
   });
+});
+
+it("Staging requires a matching Staff email at issuance and redemption", async () => {
+  const target = await seedPasswordUser("match-reset@pino.invalid", "sfp-original-password");
+  const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
+  const ctx = () => createRequestContext("staging");
+  const request = () => recovery.request(ctx(), target.email);
+  const change = (id: string | null, email: string) =>
+    db.prepare("UPDATE workforce_staff_members SET email=? WHERE id=?").bind(email, id).run();
+  await change(target.staffMemberId, "changed@pino.invalid");
+  expect((await request()).delivery).toBeNull();
+  await change(target.staffMemberId, target.email);
+  // The unique Staff email index rejects case-only duplicates before recovery.
+  const delivery = (await request()).delivery!;
+  expect(delivery.stagingAccessVerified).toBe(true);
+  expect(delivery.email).toBe(target.email);
+  await change(target.staffMemberId, "changed@pino.invalid");
+  await expect(recovery.reset(ctx(), delivery.token, "new-reset-password-value"))
+    .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+});
+
+it("Staging accepts a matching Staff reset link only once", async () => {
+  const target = await seedPasswordUser("once-reset@pino.invalid", "sfp-original-password");
+  const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
+  const ctx = () => createRequestContext("staging");
+  const { delivery } = await recovery.request(ctx(), target.email);
+  await expect(recovery.reset(ctx(), delivery!.token, "new-reset-password-value"))
+    .resolves.toMatchObject({ userId: target.userId });
+  await expect(recovery.reset(ctx(), delivery!.token, "another-reset-password"))
+    .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
 });
