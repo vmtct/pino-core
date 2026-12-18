@@ -52,7 +52,17 @@ export function prepareStaffRecordCreation(
   };
 }
 
-export async function requireActiveStaffMember(db: D1Database, staffMemberId: CanonicalId<"staff_member">): Promise<void> {
+const RECOVERY_EMAIL_MATCH = `lower(trim(email))=? AND NOT EXISTS (
+  SELECT 1 FROM workforce_staff_members other WHERE other.id<>? AND lower(trim(other.email))=?
+)`;
+
+export async function requireActiveStaffMember(db: D1Database, staffMemberId: CanonicalId<"staff_member">, recoveryEmail?: string): Promise<void> {
+  if (recoveryEmail !== undefined) {
+    const match = await db.prepare(`SELECT 1 FROM workforce_staff_members WHERE id=? AND status='active' AND ${RECOVERY_EMAIL_MATCH}`)
+      .bind(staffMemberId, recoveryEmail, staffMemberId, recoveryEmail).first();
+    if (!match) throw new Error("WORKFORCE_RECOVERY_EMAIL_MISMATCH");
+    return;
+  }
   const row = await db.prepare(`SELECT status FROM workforce_staff_members WHERE id=?`).bind(staffMemberId).first<{ status: string }>();
   if (!row) throw new Error("WORKFORCE_STAFF_MEMBER_NOT_FOUND");
   if (row.status !== "active") throw new Error("WORKFORCE_STAFF_MEMBER_INACTIVE");
@@ -67,7 +77,15 @@ export async function requireActiveStaffMember(db: D1Database, staffMemberId: Ca
 export function prepareActiveStaffMemberCommitGuard(
   db: D1Database,
   staffMemberId: CanonicalId<"staff_member">,
+  recoveryEmail?: string,
 ): D1PreparedStatement {
+  if (recoveryEmail !== undefined) {
+    return db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)
+      SELECT ?,'Staff recovery commit guard','__commit_guard_failure__','',''
+      WHERE NOT EXISTS (
+        SELECT 1 FROM workforce_staff_members WHERE id=? AND status='active' AND ${RECOVERY_EMAIL_MATCH}
+      )`).bind(staffMemberId, staffMemberId, recoveryEmail, staffMemberId, recoveryEmail);
+  }
   return db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)
     SELECT ?,'Staff onboarding commit guard','__commit_guard_failure__','',''
     WHERE NOT EXISTS (

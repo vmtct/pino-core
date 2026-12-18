@@ -312,8 +312,8 @@ export class StaffPasswordControlPlane extends GreenfieldGuardedEntrypoint{
   async changePassword(token:string,input:{password:string}){const result=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").changePassword(createRequestContext(this.env.APP_ENV),token,input.password);return {token:result.token,expiresAt:result.expiresAt,userId:result.principal.userId,staffMemberId:result.principal.staffMemberId,email:result.principal.email,passwordChangeRequired:false};}
 
   private recovery(){return new StaffPasswordRecoveryService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"",{
-    assertActive:(staffMemberId)=>requireActiveStaffMember(this.env.DB,staffMemberId),
-    prepareCommitGuard:(staffMemberId)=>prepareActiveStaffMemberCommitGuard(this.env.DB,staffMemberId),
+    assertActive:(staffMemberId,email)=>requireActiveStaffMember(this.env.DB,staffMemberId,email),
+    prepareCommitGuard:(staffMemberId,email)=>prepareActiveStaffMemberCommitGuard(this.env.DB,staffMemberId,email),
   });}
   async requestPasswordReset(input:{email:string}){return this.recovery().request(createRequestContext(this.env.APP_ENV),input.email);}
   async cancelPasswordReset(input:{token:string}){return this.recovery().cancelDelivery(createRequestContext(this.env.APP_ENV),input.token);}
