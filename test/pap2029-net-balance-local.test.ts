@@ -186,8 +186,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  expect(await quote.quote(staffContext,staffPrincipal,proof,{centerId,learnerId:learner})).toMatchObject({balance:100,status:"READY",visitId:arrived.visit.id,banners:[{bannerRevisionId:banner.revisionId,policyRevisionId:policy.revisionId,unitCost:10,maxCount:10,pity:{since4:0,since5:0,guarantee:false}}]});
  const runtimeQuote=await dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{method:"GET",path:"pinoria/pls-wish/quote",body:{centerId,learnerId:learner}});
  expect(runtimeQuote).toMatchObject({status:200,body:{data:{balance:100}}});
- // Native routes are deliberately unmounted in the isolated settlement slice.
- expect(await dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{method:"GET",path:"pinoria/person-pls-wish/eligibility",body:{centerId,personId:learner}})).toBeNull();
+ await expect(dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{method:"GET",path:"pinoria/person-pls-wish/eligibility",body:{centerId,personId:learner}})).rejects.toMatchObject({httpStatus:409});
  await expect(dispatchTosPlsWishRuntime(env,{...staffContext,environment:"production"},access,staffPrincipal,proof,{method:"GET",path:"pinoria/pls-wish/quote",body:{centerId,learnerId:learner}})).rejects.toMatchObject({httpStatus:403});
  await expect(quote.quote(staffContext,staffPrincipal,proof,{centerId:createCanonicalId<"center">(),learnerId:learner})).rejects.toMatchObject({httpStatus:403});
  await expect(quote.quote(staffContext,staffPrincipal,null,{centerId,learnerId:learner})).rejects.toMatchObject({httpStatus:403});
@@ -258,10 +257,20 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const reversalLoader=new PlsWishReversalSnapshotLoader(db),reverse=new PlsWishAtomicReversalRepository(db,clock);
  const bo=new PlsWishBoEventAdmission(db,access,read,reverse,reversalLoader);
  const boPrincipal:AccessPrincipal={...staffPrincipal,externalProvider:"local_password"};
+ const economyRequest={method:"GET",path:"pinoria/pls-wish/economy-mode",resource:{centerId}};
+ const economy=()=>dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,economyRequest);
+ await expect(economy()).rejects.toMatchObject({httpStatus:403});
  await expect(bo.list(staffContext,staffPrincipal,centerId,{limit:10})).rejects.toMatchObject({httpStatus:403});
  await expect(bo.list(staffContext,boPrincipal,centerId,{limit:10})).rejects.toMatchObject({httpStatus:403});
  const boRole=await access.createRole(context,principal,{roleKey:"pap2092-bo-reader",displayName:"QA BO Wish Reader",permissionKeys:["team.bo.access","pinoria.wish_event.view"]});
  await access.assignRole(context,principal,{userId:staffUserId,roleId:boRole,scopeType:"CENTER",scopeId:centerId});
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"ABSENT",epoch:0}}});
+ expect(await executeBoAccessAsPrincipal(env,economyRequest,principal)).toMatchObject({status:200,body:{data:{centerId,mode:"ABSENT",epoch:0}}});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,staffPrincipal,economyRequest)).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,body:{mode:"PERSON"}})).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,idempotencyKey:"invalid-mode-key"})).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{...economyRequest,method:"POST"})).rejects.toMatchObject({httpStatus:405});
  expect(await bo.list(staffContext,boPrincipal,centerId,{limit:10})).toMatchObject([{eventId:draw.eventId}]);
  expect(await bo.detail(staffContext,boPrincipal,centerId,draw.eventId)).toMatchObject({eventId:draw.eventId,status:"COMMITTED"});
  await expect(bo.detail(context,boPrincipal,centerId,draw.eventId)).rejects.toMatchObject({httpStatus:403});
@@ -269,8 +278,7 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(bo.detail(staffContext,boPrincipal,centerId,createCanonicalId<"pinoria_wish_debit">())).rejects.toMatchObject({httpStatus:404});
  await expect(bo.invalidate(staffContext,boPrincipal,reverseKey)).rejects.toMatchObject({httpStatus:403});
  expect(await bo.list(context,principal,centerId,{limit:10})).toMatchObject([{eventId:draw.eventId}]);
- // Native routes are deliberately unmounted in the isolated settlement slice.
- expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/person-pls-wish/events",resource:{centerId},body:{}})).toBeNull();
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/person-pls-wish/events",resource:{centerId},body:{}})).rejects.toMatchObject({httpStatus:409});
  expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/pls-wish/events",resource:{centerId},body:{limit:10}},principal)).toMatchObject({status:200,body:{data:[{eventId:draw.eventId}]}});
  const rewardPath="pinoria/pls-wish/events/"+draw.eventId+"/reward-media/1",rewardRequest={method:"GET",path:rewardPath,resource:{centerId}};
  const firstReward=event?.outcomes[0];expect(firstReward).toBeDefined();
@@ -647,7 +655,14 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  const fenceSql=fenceCandidateSql.trim().split(/;\s*\n(?=CREATE |INSERT INTO )/).map(s=>s.trim()).filter(Boolean);
  await db.batch(fenceSql.map(s=>db.prepare(s)));
  expect(await db.prepare("SELECT mode,epoch FROM candidate_person_pls_cutover_control").first()).toMatchObject({mode:"LEGACY",epoch:1});
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"LEGACY",epoch:1}}});
  await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='DRAIN',epoch=2 WHERE id=1 AND mode='LEGACY' AND epoch=1").run();
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"DRAIN",epoch:2}}});
+ const mounted=(path:string,method:string,body:unknown)=>dispatchTosPlsWishRuntime(env,staffContext,access,staffPrincipal,proof,{path,method,body});
+ for(const path of ["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reception-count","pinoria/person-pls-wish/eligibility"])await expect(mounted(path,"GET",{})).rejects.toMatchObject({httpStatus:409});
+ for(const path of ["pinoria/pls-wish/events","pinoria/person-pls-wish/events"])await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path,resource:{centerId},body:{}})).rejects.toMatchObject({httpStatus:409});
+ await expect(ledger.balance(learner,"staging")).rejects.toThrow("PLS_CUTOVER_DRAIN");
+ await expect(new PinoriaPresenceService(db).snapshot(centerId,"staging")).rejects.toThrow("PLS_CUTOVER_DRAIN");
  const countReceipts=async()=>db.prepare("SELECT COUNT(*) n FROM command_receipts WHERE command_scope='pinoria.pls.toppi_practice.v1'").first();
  const beforeFence=await countReceipts();
  const fencedEarn={studentProfileId:learner,sourceReceiptId:"qa-fenced-new",sourceLearnerRef:"qa-fenced",rewardCode:"PLS" as const,amount:10,earnedAt:at};
@@ -657,5 +672,28 @@ it("PAP-2029 full local D1 Wish configuration, draw, duplicate, replay, reversal
  await expect(db.prepare("INSERT INTO candidate_person_pls_events VALUES(?,?,?,?,?,?,?,?,?)").bind(newEvent,personId,centerId,actorUserId,"STAFF_TRAINING",newEvent,10,null,at).run()).rejects.toThrow("PLS_PERSON_WRITE_FENCED");
  expect(await personBalance()).toMatchObject({balance:70});
  expect(await db.prepare(unifiedSql).bind(context.environment).first()).toMatchObject({reconciliation_clean:0});
+ // Isolated mode-routing proof only: intentionally contaminated fixture lacks the empty-activation guard.
+ await db.prepare("UPDATE candidate_person_pls_cutover_control SET mode='PERSON',epoch=3 WHERE id=1 AND mode='DRAIN' AND epoch=2").run();
+ expect(await economy()).toEqual({status:200,body:{data:{centerId,mode:"PERSON",epoch:3}}});
+ for(const path of ["pinoria/pls-wish/quote","pinoria/pls-wish/draw","pinoria/pls-wish/reveal"])await expect(mounted(path,"GET",{})).rejects.toMatchObject({httpStatus:409});
+ await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{centerId,personId})).rejects.toMatchObject({httpStatus:404});
+ await expect(mounted("pinoria/person-pls-wish/eligibility","GET",{})).rejects.toMatchObject({httpStatus:400});
+ await expect(mounted("pinoria/pls-wish/reception-count","GET",{})).rejects.toMatchObject({httpStatus:400});
+ await expect(ledger.balance(learner)).rejects.toThrow("PLS_PERSON_READ_ENVIRONMENT_DENIED");
+ await expect(new PinoriaPresenceService(db).snapshot(centerId)).rejects.toThrow("PLS_PERSON_READ_ENVIRONMENT_DENIED");
+ expect(await ledger.balance(learner,"staging")).toMatchObject({balance:70});
+ const closedVisitSnapshot=await new PinoriaPresenceService(db).snapshot(centerId,"staging");
+ expect(closedVisitSnapshot.actors.some(a=>a.sources.some(s=>s.sourceId===arrived.visit.id))).toBe(false);
+ const nativeEventPath="pinoria/person-pls-wish/events",staffEventPath=nativeEventPath+"/"+nextDraw.eventId;
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:"pinoria/pls-wish/events",resource:{centerId},body:{}})).rejects.toMatchObject({httpStatus:409});
+ expect(await dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:nativeEventPath,resource:{centerId},body:{personId,limit:1}})).toMatchObject({status:200,body:{data:[{eventId:nextDraw.eventId,status:"INVALIDATED"}]}});
+ expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:staffEventPath,resource:{centerId},body:{}},principal)).toMatchObject({status:200,body:{data:{eventId:nextDraw.eventId,personId,status:"INVALIDATED"}}});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:nativeEventPath,resource:{centerId},body:{learnerId:learner}})).rejects.toMatchObject({httpStatus:400});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"POST",path:staffEventPath+"/invalidate",resource:{centerId},body:{reason:"New attempt"},idempotencyKey:"qa-native-bo-route"})).rejects.toMatchObject({httpStatus:403});
+ await expect(dispatchBoPlsWishEvent(env,staffContext,access,boPrincipal,{method:"GET",path:staffEventPath+"/reward-media/1",resource:{centerId}})).rejects.toMatchObject({httpStatus:404});
+ expect(await personBalance()).toMatchObject({balance:70});
+
+
+
 
 },120000);

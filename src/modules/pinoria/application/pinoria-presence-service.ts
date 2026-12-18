@@ -3,6 +3,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import type { PinoriaPresenceActor, PinoriaPresenceActorType, PinoriaPresenceExperience, PinoriaPresenceSnapshot, PinoriaPresenceSourceType } from "../domain/pinoria-presence";
 import type { PinoriaSelfId } from "../domain/pinoria-self";
+import {PinoriaPlsLedgerService} from "./pinoria-pls-ledger-service";
 
 interface SourceRow {
   cursor: number;
@@ -138,7 +139,16 @@ export class PinoriaPresenceService {
     });
   }
 
-  async snapshot(centerId: CanonicalId<"center">): Promise<PinoriaPresenceSnapshot> {
+  async snapshot(centerId: CanonicalId<"center">,environment?:string): Promise<PinoriaPresenceSnapshot> {
+    const ledger=new PinoriaPlsLedgerService(this.db);
+    const mode=await ledger.cutoverMode();
+    if(mode==="DRAIN")throw Error("PLS_CUTOVER_DRAIN");
+    if(mode==="PERSON"&&environment!=="development"&&environment!=="staging")throw Error("PLS_PERSON_READ_ENVIRONMENT_DENIED");
+    const plsSql=mode==="PERSON"?
+      `(SELECT b.balance FROM candidate_person_pls_balances b WHERE b.person_id=pl.person_id AND s.person_id=pl.person_id AND s.status='ACTIVE'
+        AND (SELECT COUNT(*) FROM (SELECT student_profile_id,person_id FROM person_student_profile_links UNION ALL SELECT student_profile_id,person_id FROM person_student_profile_explicit_links) x WHERE x.student_profile_id=v.student_profile_id)=1
+        AND EXISTS(SELECT 1 FROM candidate_person_pls_cutover_control WHERE id=1 AND mode='PERSON'))`:
+      "COALESCE((SELECT b.balance FROM pinoria_pls_balances b WHERE b.student_profile_id=v.student_profile_id),0)";
     const rows = (await this.db.prepare(`
       WITH projection_cursor AS (
         SELECT COALESCE(MAX(sequence),0) cursor
@@ -255,7 +265,7 @@ export class PinoriaPresenceService {
             'learningSpace',CASE WHEN lc.context_json IS NULL THEN NULL ELSE json_extract(lc.context_json,'$.learningSpace') END,
             'companion',CASE WHEN lco.companion_json IS NULL THEN NULL ELSE json(lco.companion_json) END,
             'resources',json_object(
-              'plsBalance',COALESCE((SELECT b.balance FROM pinoria_pls_balances b WHERE b.student_profile_id=v.student_profile_id),0),
+              'plsBalance',${plsSql},
               'fruitBalance',COALESCE((SELECT rw.balance FROM pinoria_resource_wallets rw WHERE rw.student_profile_id=v.student_profile_id AND rw.resource_type='FRUIT'),0)
             )
           ) experience_json
@@ -296,6 +306,7 @@ export class PinoriaPresenceService {
       LEFT JOIN active_sources ON 1=1
       ORDER BY active_sources.opened_at,active_sources.source_id
     `).bind(centerId, centerId, centerId).all<SourceRow>()).results;
+    if(await ledger.cutoverMode()!==mode)throw Error("PLS_CUTOVER_READ_CHANGED");
     const cursor = Number(rows[0]?.cursor ?? 0);
     const actors = new Map<string, PinoriaPresenceActor>();
     for (const row of rows) {
@@ -303,7 +314,7 @@ export class PinoriaPresenceService {
       if (!row.actor_type || !row.source_type || !row.source_id || !row.opened_at || row.display_name === null || row.loadout_slots_json === null || row.ward_render_variants_json === null || row.ward_active_sets_json === null) invalid("Presence snapshot source is incomplete");
       const pinoriaSelfId = parseCanonicalId<"pinoria_self">(row.pinoria_self_id);
       const source = { actorType: row.actor_type, sourceType: row.source_type, sourceId: parseCanonicalId(row.source_id), openedAt: row.opened_at };
-      const experience = row.experience_json ? parseExperience(row.experience_json) : null;
+      const experience = row.experience_json ? parseExperience(row.experience_json,mode==="PERSON") : null;
       const existing = actors.get(row.pinoria_self_id);
       if (!existing) {
         actors.set(row.pinoria_self_id, {
@@ -417,13 +428,13 @@ function presenceEvent(row: StreamRow) {
 }
 function requiredMutation(value: CanonicalId<"workforce_mutation"> | undefined): CanonicalId<"workforce_mutation"> { if (!value) invalid("Close mutation is required for Staff departure"); return value; }
 function parseJson(value: string): unknown { return JSON.parse(value) as unknown; }
-function parseExperience(value: string): PinoriaPresenceExperience {
+function parseExperience(value: string,signedPls:boolean): PinoriaPresenceExperience {
   const raw = parseJson(value);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalid("Presence learner experience projection is invalid");
   const row = raw as Record<string, unknown>;
   if (row.schemaVersion !== 1 || typeof row.studentProfileId !== "string") invalid("Presence learner experience projection is invalid");
   const resources = requiredObject(row.resources, "Presence learner resource projection is invalid");
-  const plsBalance = resourceBalance(resources.plsBalance);
+  const plsBalance = resourceBalance(resources.plsBalance,signedPls);
   const fruitBalance = resourceBalance(resources.fruitBalance);
   return {
     schemaVersion: 1,
@@ -481,8 +492,8 @@ function requiredObject(value: unknown, message: string): Record<string, unknown
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid(message);
   return value as Record<string, unknown>;
 }
-function resourceBalance(value: unknown): number {
-  if (!Number.isSafeInteger(value) || Number(value) < 0) invalid("Presence learner resource projection is invalid");
+function resourceBalance(value: unknown,signed=false): number {
+  if (!Number.isSafeInteger(value) || (!signed&&Number(value) < 0)) invalid("Presence learner resource projection is invalid");
   return Number(value);
 }function parseLoadoutSlots(value: string): Record<string, CanonicalId<"pinoria_wearable_variant">> {
   const parsed = parseJson(value);

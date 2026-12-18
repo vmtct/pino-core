@@ -57,9 +57,9 @@ export async function dispatchTvPresenceAvatar(env:Env,context:RequestContext,ac
   await access.authorize(current,"pinoria.tv.published.view",{centerId:scope.centerId});
   await readHouseAmbientInstance(policies,visibility,parsed.policyRef,scope.centerId);
  };
- const boundAuthorize=async()=>{await authorize();if(!hasTvPresenceAvatarSource(await presence.snapshot(scope.centerId),scope))return unavailable();};
+ const boundAuthorize=async()=>{await authorize();if(!hasTvPresenceAvatarSource(await presence.snapshot(scope.centerId,env.APP_ENV),scope))return unavailable();};
  const readSelf=async()=>{await boundAuthorize();const s=await set.read(scope.selfId,scope.centerId);if(s.selfId!==scope.selfId||s.base.selfId!==scope.selfId)return unavailable();return s;};
- const frame=await readTvPresenceAvatarFrame(scope,{authorize,snapshot:center=>presence.snapshot(center),readSelf:()=>set.read(scope.selfId,scope.centerId)});
+ const frame=await readTvPresenceAvatarFrame(scope,{authorize,snapshot:center=>presence.snapshot(center,env.APP_ENV),readSelf:()=>set.read(scope.selfId,scope.centerId)});
  if(!frame)return unavailable();
  if(!parsed.media){
   // Only visual transforms and opaque revision fingerprint cross the viewer boundary.

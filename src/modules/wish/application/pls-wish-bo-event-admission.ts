@@ -6,6 +6,7 @@ import {parseCanonicalId} from "../../../platform/ids/canonical-id";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import type {PlsWishEventReadRepository} from "./pls-wish-event-read-repository";
+import {PinoriaPlsLedgerService} from "../../pinoria/application/pinoria-pls-ledger-service";
 import type {PlsWishAtomicReversalRepository,PlsWishReverseKey} from "./pls-wish-atomic-reversal-repository";
 import type {PlsWishReversalSnapshotLoader} from "./pls-wish-reversal-snapshot-loader";
 const deny=()=>new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Wish BO access denied",category:"forbidden",httpStatus:403});
@@ -13,12 +14,12 @@ const absent=()=>new DomainError({code:ErrorCode.NotFound,message:"Wish record u
 const invalid=()=>new DomainError({code:ErrorCode.InvalidInput,message:"Invalid Wish BO scope",category:"validation",httpStatus:400});
 function id<K extends string>(v:string){try{return parseCanonicalId<K>(v);}catch{throw invalid();}}
 // Only known business conflicts cross the transport as 409; corruption remains 500.
-const reversalConflicts=new Set(["WISH_REVERSAL_SCOPE_CONFLICT","WISH_ALREADY_REVERSED","WISH_REVERSAL_PITY_DEPENDENCY","WISH_REVERSAL_OWNERSHIP_DEPENDENCY","WISH_REPLAY_CONFLICT","WISH_REVERSE_SCOPE","WISH_REVERSE_PITY_DEPENDENCY","WISH_REVERSE_OWNERSHIP_DEPENDENCY","WISH_REVERSE_LOADOUT_DEPENDENCY","WISH_REVERSE_LATER_OUTCOME"]);
+const reversalConflicts=new Set(["WISH_REVERSAL_SCOPE_CONFLICT","WISH_ALREADY_REVERSED","WISH_REVERSAL_PITY_DEPENDENCY","WISH_REVERSAL_OWNERSHIP_DEPENDENCY","WISH_REPLAY_CONFLICT","WISH_REVERSE_SCOPE","WISH_REVERSE_PITY_DEPENDENCY","WISH_REVERSE_OWNERSHIP_DEPENDENCY","WISH_REVERSE_LOADOUT_DEPENDENCY","WISH_REVERSE_LATER_OUTCOME","WISH_NATIVE_REVERSE_DUPLICATE","WISH_NATIVE_REVERSE_SCOPE","WISH_NATIVE_REVERSE_SOURCE_CHANGED","WISH_NATIVE_REVERSE_ACL_CHANGED","WISH_NATIVE_REVERSE_PITY_DEPENDENCY","WISH_NATIVE_REVERSE_OWNERSHIP_DEPENDENCY","WISH_NATIVE_REVERSE_LOADOUT_DEPENDENCY","WISH_NATIVE_REVERSE_LATER_OUTCOME"]);
 export function wishReversalConflict(error:unknown){
  if(!(error instanceof Error))return false;
  const message=error.message;
  if(reversalConflicts.has(message))return true;
- const sqlite=/^(?:D1_ERROR: )?(WISH_REVERSE_[A-Z_]+)(?:: SQLITE_CONSTRAINT(?:_TRIGGER| \(extended: SQLITE_CONSTRAINT_TRIGGER\))?)?$/.exec(message);
+ const sqlite=/^(?:D1_ERROR: )?(WISH_(?:NATIVE_)?REVERSE_[A-Z_]+)(?:: SQLITE_CONSTRAINT(?:_TRIGGER| \(extended: SQLITE_CONSTRAINT_TRIGGER\))?)?$/.exec(message);
  return !!sqlite&&reversalConflicts.has(sqlite[1]!);
 }
 type ListOptions=Omit<Parameters<PlsWishEventReadRepository["list"]>[1],"currentAffiliationOnly">;
@@ -42,6 +43,10 @@ export class PlsWishBoEventAdmission{
    JOIN centers ce ON ce.id=a.center_id AND ce.status='active'
    WHERE s.center_id=? AND s.debit_id=?`).bind(centerId,eventId).first();
   if(!match)throw absent();
+ }
+ async economyMode(c:RequestContext,p:AccessPrincipal,selectedCenter:string){
+  const centerId=await this.admit(c,p,selectedCenter);
+  return {centerId,...await new PinoriaPlsLedgerService(this.db).cutoverState()};
  }
  async list(c:RequestContext,p:AccessPrincipal,selectedCenter:string,options:ListOptions){
   const centerId=await this.admit(c,p,selectedCenter);
