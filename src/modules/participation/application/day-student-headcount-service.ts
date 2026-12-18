@@ -45,11 +45,33 @@ export function summarizeDayHeadcounts(
     .sort((a, b) => a.pathDisplayName.localeCompare(b.pathDisplayName, "vi") || a.pathProgramId.localeCompare(b.pathProgramId));
 }
 
+export function hourlyForecast(date: string, entries: readonly (Occurrence & { occurrence: { localInterval: { startsAt: string; endsAt: string } | null } })[], genders: ReadonlyMap<string,string|null>, names: ReadonlyMap<string,string>) {
+  const prefix = date + "T";
+  const seconds = (value: string) => {
+    if (!value.startsWith(prefix)) return NaN;
+    const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d(?:\.\d+)?))?(?:Z|[+-]\d\d:\d\d)?$/.exec(value.slice(prefix.length));
+    return match ? Number(match[1])*3600 + Number(match[2])*60 + Number(match[3] ?? 0) : NaN;
+  };
+  const timed = entries.flatMap(entry => {
+    const interval = entry.occurrence.localInterval;
+    if (!interval) return [];
+    const start = seconds(interval.startsAt), end = seconds(interval.endsAt);
+    return start < end ? [{ ...entry, start, end }] : [];
+  });
+  return {
+    incomplete: timed.length !== entries.length,
+    slots: [18,19,20].map(hour => ({
+      hour,
+      rows: summarizeDayHeadcounts(timed.filter(({start, end}) => start < (hour+1)*3600 && end > hour*3600), genders, names),
+    })),
+  };
+}
+
 async function lookup<T extends { id: string }>(
   db: D1Database,
   ids: readonly string[],
   table: "student_profile_identity_view" | "path_programs",
-  columns: "id,gender" | "id,display_name",
+  columns: "id,gender" | "id,code,display_name",
 ): Promise<T[]> {
   const rows: T[] = [];
   for (let offset = 0; offset < ids.length; offset += 100) {
@@ -71,16 +93,24 @@ export class DayStudentHeadcountService {
     const pathIds = [...new Set(authorizedOccurrences.map(item => item.occurrence.pathProgramId))];
     const [students, paths] = await Promise.all([
       lookup<{ id: string; gender: string | null }>(this.db, studentIds, "student_profile_identity_view", "id,gender"),
-      lookup<{ id: string; display_name: string }>(this.db, pathIds, "path_programs", "id,display_name"),
+      lookup<{ id: string; code: string; display_name: string }>(this.db, pathIds, "path_programs", "id,code,display_name"),
     ]);
     const genders = new Map(students.map(student => [student.id, student.gender]));
     const names = new Map(paths.map(path => [path.id, path.display_name]));
+    const branch = new Map([["artchitect","AC"],["pianohouse","PH"],["little-piner-art","LP"],["little-piner-piano","LP"]]);
+    const codes = new Map(paths.map(p => [p.id, branch.get(p.code)]));
+    const grouped = authorizedOccurrences.map(({occurrence,roster}) => {
+      const pathProgramId = codes.get(occurrence.pathProgramId);
+      return {roster,occurrence:{pathProgramId:pathProgramId??"",localInterval:pathProgramId?occurrence.localInterval:null}};
+    });
     return {
       centerId,
       localDate: day.localDate,
+      hourly: hourlyForecast(day.localDate, grouped, genders, new Map([["AC","Artchitect"],["PH","PianoHouse"],["LP","Little Piner"]])),
       rows: summarizeDayHeadcounts(authorizedOccurrences, genders, names),
       coverage: "PROJECTED_ENROLLMENTS_GRACE_AND_MANUAL_ONLY" as const,
       diagnostics: [...day.diagnostics, ...(day.occurrences.length !== authorizedOccurrences.length ? ["SCOPE_FILTERED_OCCURRENCES"] : [])],
     };
   }
 }
+
