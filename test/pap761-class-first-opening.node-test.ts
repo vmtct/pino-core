@@ -146,10 +146,31 @@ void test("PAP-2156 diagnostic reason is self-scoped and never grants admission"
   assert.equal(await store.denialReason(projected,staff,"2026-11-13T01:00:00.000Z"),null);
   run("UPDATE workforce_running_class_responsibilities SET status='ACTIVE' WHERE shift_assignment_id=?",assignment);
   run("UPDATE workforce_shift_assignments SET coverage_mode='CUSTOM_RANGE',effective_end_local=? WHERE id=?",day+"T09:00",assignment);
+  assert.equal(await store.canPersistAdmitted(projected,staff,at),true);
+  assert.equal(await store.denialReason(projected,staff,at),null);
+  run("UPDATE workforce_shift_assignments SET effective_end_local=effective_start_local WHERE id=?",assignment);
   assert.equal(await store.canPersistAdmitted(projected,staff,at),false);
   assert.equal(await store.denialReason(projected,staff,at),"CLASS_OPENING_SHIFT_COVERAGE");
-  run("UPDATE workforce_shift_assignments SET coverage_mode='CLASSROOM_TIME' WHERE id=?",assignment);
+  run("UPDATE workforce_shift_assignments SET coverage_mode='CLASSROOM_TIME',effective_end_local=work_date||'T12:00' WHERE id=?",assignment);
   assert.equal(await store.denialReason(projected,staff,at),null);
   assert.equal(count(),0);assert.equal(events(),0);assert.equal(puts(),0);
  }finally{sql.close();}
+});
+
+void test("PAP-2913 custom hours outside class do not replace active Teacher authorization",async()=>{
+  const {sql,run,store,build,count,events,puts}=fixture();
+  try{
+    run("UPDATE workforce_shift_assignments SET coverage_mode='CUSTOM_RANGE',effective_start_local=?,effective_end_local=? WHERE id=?",day+"T13:00",day+"T14:00",assignment);
+    assert.equal(await store.canPersistAdmitted(projected,staff,at),true);
+    assert.equal(await store.denialReason(projected,staff,at),null);
+    run("UPDATE workforce_running_class_responsibilities SET status='CANCELLED' WHERE shift_assignment_id=?",assignment);
+    assert.equal(await store.canPersistAdmitted(projected,staff,at),false);
+    assert.equal(await store.denialReason(projected,staff,at),"CLASS_OPENING_NOT_ASSIGNED");
+    assert.equal(await build().confirm(principal,{...input,photo:upload}),null);
+    assert.equal(count(),0);assert.equal(puts(),0);
+    run("UPDATE workforce_running_class_responsibilities SET status='ACTIVE' WHERE shift_assignment_id=?",assignment);
+    const result=await build().confirm(principal,{...input,photo:upload});
+    assert.equal(result?.outcome,"CREATED");
+    assert.equal(count(),1);assert.equal(events(),1);assert.equal(puts(),1);
+  }finally{sql.close();}
 });
