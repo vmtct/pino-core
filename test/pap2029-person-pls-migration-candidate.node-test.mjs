@@ -1,4 +1,5 @@
 // Full protected predecessor chain, isolated in-memory SQLite, no live environment.
+import process from "node:process";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
