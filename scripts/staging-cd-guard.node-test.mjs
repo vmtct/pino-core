@@ -2135,3 +2135,20 @@ test("PAP-2911 admits only exact multi-Teacher migration after exact 0226", () =
   assert.throws(() => run({ ...sources, [predecessor]: sources[predecessor] + "\n-- drift" }, ledger), exact);
   assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
 });
+
+
+test("PAP-2920 admits only exact custom hours migration after exact 0228", () => {
+  const dir = new URL("../migrations/", import.meta.url);
+  const name = "0229_workforce_custom_effective_hours.sql";
+  const sources = Object.fromEntries(readdirSync(dir).filter(file => file.endsWith(".sql") && file <= name)
+    .map(file => [file, readFileSync(new URL(file, dir), "utf8")]));
+  const ledger = Object.keys(sources).sort().filter(file => file < name);
+  const predecessor = ledger.at(-1);
+  const exact = /requires exact PAP-2920 0229 custom hours admission/;
+  assert.equal(predecessor, "0228_learning_mission_lesson_sources.sql");
+  assert.deepEqual(run(sources, ledger).pending, [name]);
+  assert.equal(run(sources, [...ledger, name], "after").result, "PASS");
+  assert.throws(() => run({ ...sources, [name]: sources[name] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run({ ...sources, [predecessor]: sources[predecessor] + "\n-- drift" }, ledger), exact);
+  assert.throws(() => run(sources, ledger.slice(0, -1)), exact);
+});
