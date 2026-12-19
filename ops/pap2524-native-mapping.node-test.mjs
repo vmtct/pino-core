@@ -7,7 +7,10 @@ const id=n=>"01900000-0000-7000-8000-"+String(n).padStart(12,"0"),M=id(1),U=id(2
 const principal={userId:U,staffMemberId:T,externalProvider:"local_password",externalSubject:"synthetic",email:"qa@example.invalid"};
 const ctx={requestId:id(5),environment:"development",actor:{actorType:"user",actorId:U,subject:"synthetic"}};
 function setup(){
- const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE learning_missions(id TEXT PRIMARY KEY,name TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER); CREATE TABLE command_receipts(id TEXT PRIMARY KEY,command_scope TEXT,idempotency_key_hash TEXT,request_fingerprint TEXT,subject_id TEXT,result_json TEXT,completed_at TEXT,UNIQUE(command_scope,idempotency_key_hash));");
+ const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE learning_missions(id TEXT PRIMARY KEY,name TEXT); CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE audit_events(id TEXT PRIMARY KEY,occurred_at TEXT,request_id TEXT,actor_type TEXT,actor_id TEXT,action TEXT,subject_type TEXT,subject_id TEXT,outcome TEXT,environment TEXT,payload_json TEXT CHECK(json_valid(payload_json)),schema_version INTEGER);");
+ const receiptSchema=readFileSync(new URL("../migrations/0003_open_studio_delivery_foundation.sql",import.meta.url),"utf8").match(/CREATE TABLE command_receipts \([\s\S]*?\n\);/)?.[0];
+ assert.ok(receiptSchema,"canonical command receipt table must be present");
+ sql.exec(receiptSchema);
  sql.exec(readFileSync(new URL("../migrations/0228_learning_mission_lesson_sources.sql",import.meta.url),"utf8"));
  sql.prepare("INSERT INTO learning_missions VALUES (?,?)").run(M,"Synthetic");sql.prepare("INSERT INTO access_users VALUES (?)").run(U);
  let hook=null,allowed=true;
@@ -22,6 +25,9 @@ function setup(){
 test("native CAS create mapping, exact replay and unlink; single canonical record and mandatory audit",async()=>{const x=setup();try{
  assert.equal((await x.repo.readForEditor(ctx,principal,C,M)).version,0);assert.equal(await x.repo.getEditorialMapping(M),null);
  const result=await x.update();assert.equal(result.version,1);assert.equal(result.auditVerified,true);assert.equal((await x.repo.getEditorialMapping(M)).reference,P);
+ const scope=x.sql.prepare("SELECT command_scope FROM command_receipts").get().command_scope;
+ const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(["learning.mission.lesson_mapping",U,C,M])));
+ assert.equal(scope,Buffer.from(digest).toString("hex"));assert.match(scope,/^[0-9a-f]{64}$/);
  assert.deepEqual(await x.update(),result);assert.equal(x.count("audit_events"),1);assert.equal(x.count("command_receipts"),1);
  assert.ok(!JSON.stringify(x.sql.prepare("SELECT payload_json FROM audit_events").all()).includes(P));
  assert.equal((await x.update(x.cmd(null,1,"c","d"))).version,2);assert.equal(await x.repo.getEditorialMapping(M),null);assert.equal(x.count("learning_mission_lesson_sources"),1);assert.equal(x.count("audit_events"),2);assert.equal(x.count("command_receipts"),2);assert.equal(x.sql.prepare("SELECT name FROM learning_missions").get().name,"Synthetic");
