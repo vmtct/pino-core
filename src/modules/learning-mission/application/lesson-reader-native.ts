@@ -85,6 +85,9 @@ export async function dispatchCoreMissionLessonCandidate(reader:CoreMissionLesso
  }catch(e){
   if(e instanceof DomainError)throw e;
   const code=e instanceof Error&&'code' in e?String(e.code):'LESSON_UNAVAILABLE';
+  // Only fixed diagnostic categories; never emit the raw exception, URL, payload or token.
+  const known=new Set(['LESSON_FORBIDDEN','LESSON_AUTHORITY_CHANGED','LESSON_MEDIA_UNAVAILABLE','LESSON_SOURCE_UNAVAILABLE','LESSON_RATE_LIMITED','LESSON_PROVIDER_BUSY','LESSON_PROVIDER_UNAVAILABLE','LESSON_INVALID_PROVIDER_RESPONSE','LESSON_COMPLEXITY_LIMIT','LESSON_SIZE_LIMIT','LESSON_PROVIDER_NOT_CONFIGURED','LESSON_NOT_CONFIGURED','LESSON_REFERENCE_INVALID']);
+  if(ctx.environment==='staging')console.warn('PAP2524_PRIVATE_READ_FAILURE',match[2]?'media':'document',known.has(code)?code:'UNCLASSIFIED');
   const status=code==='LESSON_FORBIDDEN'||code==='LESSON_AUTHORITY_CHANGED'?403:code==='LESSON_MEDIA_UNAVAILABLE'||code==='LESSON_SOURCE_UNAVAILABLE'?404:code==='LESSON_RATE_LIMITED'||code==='LESSON_PROVIDER_BUSY'?429:503;
   // No provider URL, token, raw response/exception or media byte leakage in errors.
   return new Response(JSON.stringify({error:{code:status===403?'LESSON_FORBIDDEN':status===404?'LESSON_UNAVAILABLE':status===429?'LESSON_RATE_LIMITED':'LESSON_UNAVAILABLE'}}),{status,headers:{'cache-control':'private, no-store','content-type':'application/json; charset=utf-8','x-content-type-options':'nosniff'}});

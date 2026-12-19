@@ -50,7 +50,7 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
  const path=pathOf(request),base='/learning/mission-assignments/'+config.assignment+'/lesson-plan';
  if(path!==base&&!path.startsWith(base+'/media/'))return missing(ctx);
  const reader=createCoreMissionLessonReader({db:env.DB,access,allowedRoots:[config.root],allowedMediaHosts:config.hosts,ttlMs:0,
-  client:createBoundedNotionClient({token:env.LESSON_M2_NOTION_TOKEN??'',version:config.version}),
+  client:createBoundedNotionClient({token:env.LESSON_M2_NOTION_TOKEN??'',version:config.version,onFailure:(operation,reason,status)=>console.warn('PAP2524_PRIVATE_PROVIDER_FAILURE',operation,reason,status??0)}),
   getProof:id=>new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(id),
   authorizeLessonRead:async(p,scope,mission)=>{
    if(p.userId!==config.staff||scope.centerId!==config.center||mission!==config.mission)deny();

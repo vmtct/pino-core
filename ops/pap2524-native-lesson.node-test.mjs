@@ -45,3 +45,14 @@ test("Core RPC candidate emits bounded binary ABI, not raw provider URL",async()
  assert.equal(r.status,200);assert.equal(r.body.kind,"PAP2524_PRIVATE_MEDIA_V1");assert.equal(r.body.base64,"iVBORw0KGgo=");assert.equal(r.body.contentType,"image/png");assert.ok(!JSON.stringify(r).includes("assets.example"));
  const json=await dispatchCoreMissionLessonRpcCandidate(x.reader,ctx,principal,{method:"GET",path:route()});assert.equal(json.status,200);assert.ok(json.body.data.blocks.length);
 }finally{x.dbNative.close();}});
+
+test("bounded Notion diagnostics use fixed categories without provider URL, payload or token",async()=>{
+ const {createBoundedNotionClient}=await import("../src/modules/learning-mission/application/mission-lesson-service.ts");
+ const cases=[
+  {fetcher:async()=>{throw Error("SENSITIVE_PROVIDER_URL");},expected:"LESSON_PROVIDER_UNAVAILABLE",signal:["page","network",undefined]},
+  {fetcher:async()=>new Response("SENSITIVE_PAYLOAD",{status:503}),expected:"LESSON_PROVIDER_UNAVAILABLE",signal:["page","http",503]},
+  {fetcher:async()=>new Response("SENSITIVE_PAYLOAD",{status:403}),expected:"LESSON_SOURCE_UNAVAILABLE",signal:["page","http",403]},
+  {fetcher:async()=>new Response("SENSITIVE_PAYLOAD",{status:200}),expected:"LESSON_INVALID_PROVIDER_RESPONSE",signal:["page","payload",200]},
+ ];
+ for(const c of cases){const signals=[],client=createBoundedNotionClient({token:"SENSITIVE_TOKEN",version:"2022-06-28",fetcher:c.fetcher,onFailure:(...args)=>signals.push(args)});await assert.rejects(client.page(B),e=>e.code===c.expected);assert.deepEqual(signals,[c.signal]);assert.ok(!JSON.stringify(signals).includes("SENSITIVE"));}
+});
