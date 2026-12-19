@@ -56,7 +56,11 @@ export class MissionLessonMappingRepository{
   const normalized=input.reference===null?null:parseNotionReference(input.reference);
   if(input.reference!==null&&(!normalized||!this.roots.has(normalized)))return invalid();
   const db=this.deps.db;
-  const scope=namespace+':'+p.userId+':'+centerId+':'+missionId;
+  // command_receipts.command_scope is limited to 64 characters. Preserve the full
+  // namespace/actor/Center/Mission isolation without widening canonical storage.
+  const scopeBytes=new TextEncoder().encode(JSON.stringify([namespace,p.userId,centerId,missionId]));
+  const scopeDigest=await crypto.subtle.digest('SHA-256',scopeBytes);
+  const scope=Array.from(new Uint8Array(scopeDigest),byte=>byte.toString(16).padStart(2,'0')).join('');
   const prior=await replay<Receipt>(db,scope,input);
   const verify=async(result:Receipt)=>{
    if(result.missionId!==missionId||result.version!==input.expectedVersion+1)return conflict();
