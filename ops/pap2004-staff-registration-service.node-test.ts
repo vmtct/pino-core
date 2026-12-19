@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { StaffRegistrationService } from "../src/app/staff-registration-service";
 import { StaffPrivateDataService } from "../src/app/staff-private-data-service";
 import { decryptStaffRegistrationPii, encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
-import { StaffRegistrationCenterPolicy } from "../src/app/staff-registration-selected-center-policy";
+import { StaffRegistrationCenterPolicy, PA_REGISTRATION_PERMISSION_KEYS } from "../src/app/staff-registration-selected-center-policy";
 import { StaffCenterDirectoryReadService } from "../src/app/staff-center-directory-read-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -48,7 +48,7 @@ const makeSubmission=(selectedCenterId:string|undefined,email:string):StaffRegis
   ...(selectedCenterId===undefined?{}:{selectedCenterId}),displayLabel:"Local QA Applicant",email,password:"Local-Only-Test-Password-1!",
   mobile:null,dateOfBirth:null,currentAddress:null,governmentIdNumber:null,bankName:null,bankAccountNumber:null,bankAccountHolder:null,bankBranch:null,governmentIdFront:null,governmentIdBack:null
 });
-void test("actual local service: explicit Center intake, minimal scoped queue, real guarded review and replay",async()=>{
+for (const target of ["Staff","PA"] as const) void test("actual local service: explicit Center intake, minimal scoped queue, real guarded review and replay: "+target,async()=>{
   const {raw,db,injectBeforeNextBatch}=inMemory();
   try{
     const at=new Date().toISOString(),a=createCanonicalId<"center">(),b=createCanonicalId<"center">(),inactive=createCanonicalId<"center">();
@@ -60,7 +60,7 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     const access=new AccessService(db),service=new StaffRegistrationService(db,"local-only-test-password-pepper-at-least-32-chars",localPiiKey);
     const policy=new StaffRegistrationCenterPolicy(db,access);
     const managerRole=await access.createRole(dev(),founder,{roleKey:"local-manager-review",displayName:"Local Manager",permissionKeys:["team.bo.access","staff.registration.view","staff.registration.review","staff.record.view"]});
-    const staffRole=await access.createRole(dev(),founder,{roleKey:"local-staff-review",displayName:"Local Staff",permissionKeys:["staff.schedule.view_self","session.roster.view","session.evidence.submit","delivery.class_opening.confirm_self"]});
+    const staffRole=await access.createRole(dev(),founder,{roleKey:target==="PA"?"pa-staff":"local-staff-review",displayName:"Local "+target,permissionKeys:target==="PA"?[...PA_REGISTRATION_PERMISSION_KEYS]:["staff.schedule.view_self","session.roster.view","session.evidence.submit","delivery.class_opening.confirm_self"]});
     const managerId=createCanonicalId<"access_user">();
     raw.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)").run(managerId,at,at);
     const manager:AccessPrincipal={userId:managerId,staffMemberId:null,externalProvider:"local_password",externalSubject:"local-manager",email:"manager-local-only@pino.invalid"};
@@ -77,7 +77,7 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     await service.submitPublic(publicCtx(),{...makeSubmission(b,"applicant-a@pino.invalid"),gender:"FEMALE"});
     const legacy=createCanonicalId<"workforce_staff_registration_request">();
     raw.prepare("INSERT INTO workforce_staff_registration_requests(id,status,display_label,email_normalized,pending_email_key,submitted_at) VALUES(?,'PENDING','Legacy',?, ?,?)").run(legacy,"legacy@pino.invalid","legacy@pino.invalid",at);
-    assert.deepEqual(await policy.listEligibleRoles(manager,a),[{id:staffRole,displayName:"Local Staff"}]);
+    assert.deepEqual(await policy.listEligibleRoles(manager,a),[{id:staffRole,displayName:"Local "+target}]);
     await assert.rejects(policy.listEligibleRoles(manager,b));
     const own=await policy.list(manager,a);
     assert.equal(own.length,1);assert.deepEqual(Object.keys(own[0]!).sort(),["centerId","displayLabel","id","submittedAt","version"]);
@@ -118,6 +118,8 @@ void test("actual local service: explicit Center intake, minimal scoped queue, r
     raw.exec("DROP TRIGGER local_affiliation_failure");
     const approved=await service.approve(dev(),manager,requestId,approval);
     assert.equal(approved.status,"APPROVED");
+    const grants=raw.prepare("SELECT a.role_id,a.scope_type,a.scope_id,a.status FROM access_role_assignments a JOIN access_users u ON u.id=a.user_id WHERE u.staff_member_id=?").all(approved.staffMemberId);
+    assert.deepEqual(grants.map(row=>({...row})),[{role_id:staffRole,scope_type:"CENTER",scope_id:a,status:"active"}]);
     assert.deepEqual(await service.approve(dev(),manager,requestId,approval),approved);
     const person=raw.prepare("SELECT p.gender FROM persons p JOIN person_staff_member_links l ON l.person_id=p.id WHERE l.staff_member_id=?").get(approved.staffMemberId);
     assert.equal(person?.gender,"MALE");
