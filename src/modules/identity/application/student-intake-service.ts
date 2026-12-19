@@ -13,6 +13,7 @@ export interface StudentIntakeReplay { idempotencyKeyHash: string; requestFinger
 export interface CreateStudentIntakeInput extends StudentIntakeReplay {
   displayName: string;
   mobile?: string | null;
+  gender?: "MALE" | "FEMALE" | null;
   birthYear: number | null;
   birthMonth: number | null;
   birthDay: number | null;
@@ -71,6 +72,10 @@ export class StudentIntakeService {
 
     const birth = validateBirthProfile(input, this.clock().getUTCFullYear());
     const displayName = studentDisplayName(input.displayName);
+    const gender = input.gender ?? null;
+    if (gender !== null && gender !== "MALE" && gender !== "FEMALE") {
+      throw new DomainError({ code: ErrorCode.InvalidInput, message: "Student gender must be MALE, FEMALE or null", category: "validation", httpStatus: 400 });
+    }
     const effectiveFrom = canonicalEffectiveInstant(input.effectiveFrom, "effectiveFrom");
     const at = this.clock().toISOString();
     const selectedParentId = input.existingParentUserId ?? null;
@@ -137,7 +142,7 @@ export class StudentIntakeService {
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
     const statements: D1PreparedStatement[] = [];
     const createdContactIdentifierId = existingParent ? null : createCanonicalId<"parent_contact_identifier">();
-    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at, studentMobile, { fullName: displayName, gender: null, ...birth });
+    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at, studentMobile, { fullName: displayName, gender, ...birth });
     const parentPerson = existingParent ? null : preparePersonBootstrap(this.db, context, { kind: "PARENT", actorId: parentUserId }, at, parentMobile, { fullName: guardianDisplayName });
 
     if (!existingParent) {

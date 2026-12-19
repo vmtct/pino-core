@@ -46,6 +46,15 @@ describe("PAP-1844 / SCH-STUDENT-MGMT Center-only Student Intake", () => {
     expect(await db.prepare("SELECT count(*) count FROM command_receipts WHERE command_scope='identity.student_intake.create_center' AND idempotency_key_hash=?").bind(input.idempotencyKeyHash).first()).toMatchObject({count:1});
     expect(await db.prepare("SELECT count(*) count FROM student_center_affiliations WHERE student_profile_id=?").bind(a.studentProfileId).first()).toMatchObject({count:1});
   });
+  it("PAP-2939 persists optional gender atomically and rejects invalid gender", async () => {
+    const input={...make("pap2939-gender","pap2939-gender@example.test"),gender:"FEMALE" as const};
+    const result=await svc.createInCenter(context(),input,centerOne,actor);
+    expect(await db.prepare("SELECT gender FROM student_profile_identity_view WHERE id=?").bind(result.studentProfileId).first()).toMatchObject({gender:"FEMALE"});
+    expect(await svc.createInCenter(context(),input,centerOne,actor)).toEqual(result);
+    const invalid={...make("pap2939-invalid","pap2939-invalid@example.test"),gender:"OTHER" as unknown as "MALE"};
+    await expect(svc.createInCenter(context(),invalid,centerOne,actor)).rejects.toMatchObject({httpStatus:400});
+    expect(await db.prepare("SELECT count(*) count FROM command_receipts WHERE idempotency_key_hash=?").bind(invalid.idempotencyKeyHash).first()).toMatchObject({count:0});
+  });
   it("permits existing Parent only after same-Center evidence and rejects foreign Parent", async () => {
     const first=await svc.createInCenter(context(),make("center-parent-02","pap1844-parent-02@example.test"),centerOne,actor);
     const existing=existingParentRequest("center-child-03",first.parentUserId);
