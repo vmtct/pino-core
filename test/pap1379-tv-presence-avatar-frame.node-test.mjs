@@ -1,4 +1,5 @@
 import {test} from "node:test";
+import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 import {captureTvAvatarV2,readStableTvAvatarV2,readAuthorizedTvCloseEye} from "../src/modules/pinoria/application/pinoria-tv-avatar-v2.ts";
 import {readTvPresenceAvatarFrame} from "../src/modules/pinoria/application/pinoria-tv-presence-avatar-frame.ts";
@@ -37,7 +38,7 @@ test("PAP-2936 uses current published alternate only when exact frozen Default m
  let n=0;assert.equal(await readStableTvAvatarV2(async()=>++n===1?c:clear),null);
 });
 test("PAP-2936 alternate R2 provenance, exact hash, final binding and permission",async()=>{
- const s=state(),w=s.base.slots.FACE,bytes=new Uint8Array([7]),sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+ const s=state(),w=s.base.slots.FACE,bytes=new Uint8Array([7]),sha=createHash("sha256").update(bytes).digest("hex");
  const c=await captureTvAvatarV2(s,center,async()=>published(w,{...closeEye,sha256:sha}));assert(c.closeEye);let auth=0,reads=0,bucketCalls=0;
  const bucket={get:async k=>{bucketCalls++;assert.equal(k,closeEye.key);return {size:1,httpMetadata:{contentType:"image/png"},customMetadata:{source:"PNR-ITEM/V1",contentSha256:sha},arrayBuffer:async()=>bytes.buffer};}};
  const result=await readAuthorizedTvCloseEye(c,async()=>{reads++;return c;},async()=>{auth++},bucket);assert.equal(result.bytesBase64,"Bw==");assert.deepEqual([auth,reads,bucketCalls],[2,2,1]);
