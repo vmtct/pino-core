@@ -1,0 +1,113 @@
+name: PAP-1768 Parent Center Membership Staging Exact-One Permission Identity
+
+# Founder standing Staging ACL-for-testing authorization; scope PAP-1768 only. Manual, staging-only, no role grants; Student and Avatar permissions must remain intact.
+on:
+  workflow_dispatch:
+    inputs:
+      core_sha:
+        description: Exact current Core main SHA, successful Main CI and Staging CD
+        required: true
+        type: string
+      admission:
+        description: Exact scoped PAP-1768 testing ACL one-key admission
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pino-core-staging-worker-mutation
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CORE_SHA: ${{ inputs.core_sha }}
+      ADMISSION_INPUT: ${{ inputs.admission }}
+      EXPECTED_ADMISSION: RECONCILE_PAP1768_STAGING_EXACT_ONE_PARENT_CENTER_MEMBERSHIP_IDENTITY_ONLY
+    steps:
+      - name: Validate authorized GitHub Founder actor, exact current Main, successful Main CI and official Staging CD
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          cd="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/candidate-staging-deploy.yml/runs?head_sha=$CORE_SHA&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .name=="Staging CD")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$cd" >/dev/null
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.core_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Compile and verify exact-one tests and no Production writer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci --no-audit --no-fund
+          npm run types
+          npm run typecheck
+          node --import tsx --test ops/pap1768-parent-staging-exactone-permission.node-test.mjs
+
+      - name: Recheck exact Main, successful CI+Staging CD and authorized GitHub Founder actor immediately before D1 mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTOR" = "vmtct"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$ADMISSION_INPUT" = "$EXPECTED_ADMISSION"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$ci" >/dev/null
+          cd="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/candidate-staging-deploy.yml/runs?head_sha=$CORE_SHA&per_page=20")"
+          jq -e --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .name=="Staging CD")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | (.head_sha==$sha and .status=="completed" and .conclusion=="success")' <<<"$cd" >/dev/null
+
+      - name: Append ONE Parent Center Membership permission identity, scope revision and audit to Staging D1
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          PINO_TARGET_ENV: staging
+          PAP1768_STAGING_PERMISSION_ADMISSION: RECONCILE_PAP1768_STAGING_EXACT_ONE_PARENT_CENTER_MEMBERSHIP_IDENTITY_ONLY
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          node --import tsx ops/pap1768-parent-staging-exactone-permission.ts | tee "$RUNNER_TEMP/pap1768-receipt.json"
+
+      - name: Publish exact-one Staging D1 audit/readback receipt
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pap1768-receipt.json"
+          {
+            echo 'PAP-1768 EXACT ONE PARENT_CENTER_MEMBERSHIP PERMISSION IDENTITY: PASS'
+            echo "Core SHA: $CORE_SHA"
+            echo "GitHub run: $GITHUB_RUN_ID"
+            echo
+            cat "$RUNNER_TEMP/pap1768-receipt.json"
+            echo
+            echo 'Student and Avatar keys preserved; role grants/assignments unchanged; Production untouched. Manager role grant/G4 remains separate PAP-1768 gate.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail-safe report (never assume D1 rolled back)
+        if: failure()
+        shell: bash
+        run: |
+          echo 'PAP-1768 FAIL_SAFE_OR_READBACK_UNVERIFIED. Inspect current D1 identity, revision, audit and role grants before retry.' >> "$GITHUB_STEP_SUMMARY"
