@@ -99,6 +99,15 @@ jobs:
           guest_pre="$(node scripts/pap1574-guest-cd-guard.mjs pre "$previous")"
           echo "GUEST_INITIAL_ACTIVATION=$(jq -er 'if .initial==true then "true" elif .initial==false then "false" else error("Guest preflight missing") end' <<<"$guest_pre")" >> "$GITHUB_ENV"
           echo "GUEST_TEAM_VERSION=$(jq -r '.teamVersionId // ""' <<<"$guest_pre")" >> "$GITHUB_ENV"
+      - name: Verify private QA lesson access before Staging activation
+        if: vars.LESSON_M2_QA_ACTIVATE == '1'
+        env:
+          LESSON_M2_NOTION_TOKEN: ${{ secrets.LESSON_M2_NOTION_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          node scripts/pap2524-qa-secret.mjs
       - name: Prepare D1 Time Travel recovery and apply safe Staging migrations
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
@@ -154,6 +163,7 @@ jobs:
             '{kind:"CORE_STAGING_MIGRATION_PASS",sourceSha:$sha,runId:$run,startingHead:$before,terminalHead:$after,productionMutation:false}' > staging-migration-receipt.json
       - name: Deploy Core Staging and verify exact version
         env:
+          LESSON_QA_ENABLED: ${{ vars.LESSON_M2_QA_ACTIVATE }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
           GH_TOKEN: ${{ github.token }}
@@ -185,7 +195,14 @@ jobs:
           message="staging sha=$CORE_SHA run=$GITHUB_RUN_ID"
           short_sha="${CORE_SHA:0:12}"
           # PAP-2209: bounded readback of the exact newly uploaded version, never a stale receipt.
-          npx wrangler deploy --env staging --tag "staging-${short_sha}" --message "$message" | tee staging-deploy-output.log
+          lesson_args=()
+          lesson_file="$RUNNER_TEMP/pap2524-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          trap 'rm -f -- "$lesson_file"' EXIT
+          if [[ "$LESSON_QA_ENABLED" == "1" ]]; then
+            test -s "$lesson_file"
+            lesson_args=(--secrets-file "$lesson_file" --var LESSON_M2_RUNTIME:qa-private)
+          fi
+          npx wrangler deploy --env staging "${lesson_args[@]}" --tag "staging-${short_sha}" --message "$message" | tee staging-deploy-output.log
           deployed="$(node scripts/core-staging-deployment-attestation.mjs staging-deploy-output.log "$PREVIOUS_VERSION" "$message" "staging-${short_sha}")"
           smoke_ok=true
           if ! npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT 1 AS ok" --json > smoke.json; then
@@ -214,6 +231,10 @@ jobs:
             --arg prev "$PREVIOUS_VERSION" --arg version "$deployed" \
             '{kind:"CORE_STAGING_CD_PASS",sourceSha:$sha,runId:$run,previousVersionId:$prev,
               activeVersionId:$version,trafficPercent:100,productionMutation:false}' > staging-release-receipt.json
+      - name: Remove temporary QA secret file
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/pap2524-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

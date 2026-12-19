@@ -33,7 +33,7 @@
     },
     {
       "name": "candidate-staging-deploy.yml",
-      "sha256": "c1e478d9b1a53c663c1da65e0095dde6b2ec99c3bb05ca9d79d46ad8ef41ba35",
+      "sha256": "66980d8246b5c212713aa99966e3dd6ba572f6d1601c006c1369ae9e19cadf18",
       "tags": [
         "EFFECT"
       ],

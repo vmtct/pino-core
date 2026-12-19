@@ -197,7 +197,7 @@ test('two-phase Staging request preserves exact bytes and typed bindings without
  assert.deepEqual(r.request,{method:'POST',path:'/accounts/'+BASELINE.accountId+'/workers/workers/pino-core-staging/versions',query:{deploy:false},bodySha256:hashBytes(r.bodyBytes)});
  assert.equal(r.requestSha256,hashCanonical(r.request));assert.equal(r.admissionSha256,u.intentSha256);
  const b=JSON.parse(r.bodyBytes),vars=JSON.parse(x.input.configBytes).env.staging.vars,mode=vars.CLASS_OPENING_CHECKLIST_MODE;
- assert.equal(b.bindings.length,Object.hasOwn(vars,'CLASS_OPENING_CHECKLIST_MODE')?34:33);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,16);
+ assert.equal(b.bindings.length,Object.hasOwn(vars,'CLASS_OPENING_CHECKLIST_MODE')?42:41);assert.equal(b.bindings.filter(x=>x.type==='inherit').length,16);
  assert.deepEqual(b.bindings.find(y=>y.name==='CLASS_OPENING_CHECKLIST_MODE'),mode===undefined?undefined:{name:'CLASS_OPENING_CHECKLIST_MODE',type:'plain_text',text:mode});
  assert.ok(b.bindings.filter(x=>x.type==='inherit').every(y=>y.version_id===x.input.build.target.predecessorVersionId&&Object.keys(y).length===3));
  assert.deepEqual(b.modules.map(y=>[y.name,y.content_type,hashBytes(Buffer.from(y.content_base64,'base64'))]),x.pack.index.modules.map(y=>[y.name,y.contentType,y.sha256]));
@@ -219,11 +219,13 @@ for(const mode of [undefined,'BRIDGE','CHECKLIST_V1','HOLD'])test('exact Staging
  const r=prepareExactVersionUpload(x.input);
  assert.equal(r.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',r.reason);closed(r);assert.equal(r.sendable,false);
  const bindings=JSON.parse(r.bodyBytes).bindings;
- assert.equal(bindings.length,mode===undefined?33:34);
+ assert.equal(bindings.length,mode===undefined?41:42);
  assert.deepEqual(bindings.find(b=>b.name==='CLASS_OPENING_CHECKLIST_MODE'),mode===undefined?undefined:{name:'CLASS_OPENING_CHECKLIST_MODE',type:'plain_text',text:mode});
 });
 test('Staging Checklist review rejects unknown mode, unknown var and non-Staging mode',()=>{
  for(const x of [
+  checklistModeFixture('CHECKLIST_V1',c=>c.vars.LESSON_M2_ROOT='other'),
+  checklistModeFixture('CHECKLIST_V1',c=>c.env.staging.vars.LESSON_M2_ROOT='other'),
   checklistModeFixture('unexpected'),
   checklistModeFixture('CHECKLIST_V1',c=>c.env.staging.vars.UNREVIEWED_FEATURE='enabled'),
   checklistModeFixture('CHECKLIST_V1',c=>c.vars.CLASS_OPENING_CHECKLIST_MODE='CHECKLIST_V1'),
@@ -460,7 +462,7 @@ test('native raw metadata derives complete production binding and decimal policy
 });
 test('native raw Staging binding and schedule contract feeds pre-Staging upload intent',()=>{
  const {x,input}=nativeMetadataFixture('staging'),r=reviewedNative(input);
- assert.equal(r.observation.versionBindings.length,Object.hasOwn(JSON.parse(input.configBytes).env.staging.vars,'CLASS_OPENING_CHECKLIST_MODE')?34:33);assert.equal(r.observation.cronSchedules.length,1);
+ assert.equal(r.observation.versionBindings.length,Object.hasOwn(JSON.parse(input.configBytes).env.staging.vars,'CLASS_OPENING_CHECKLIST_MODE')?42:41);assert.equal(r.observation.cronSchedules.length,1);
  x.input.observation=r.observation;makeStageIntent(x);const u=prepareExactVersionUpload(x.input);assert.equal(u.status,'EXACT_VERSION_UPLOAD_REVIEW_ONLY',u.reason);closed(u);
 });
 test('native decimal policy distinguishes precise decimals but treats equivalent lexemes identically',()=>{

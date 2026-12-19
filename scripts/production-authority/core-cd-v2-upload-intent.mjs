@@ -12,7 +12,17 @@ const stageWorker='pino-core-staging',stageDb='a1eb92f1-66b8-4f03-a01b-73dfec148
 const stageBuckets={MEDIA:'pino-media-staging',STAFF_DOCUMENTS:'pino-staff-documents-staging',MEMBER_MEDIA:'pino-member-media-staging'};
 const extraStage=['AFTERSCHOOL_PIN_BFF_SERVICE_KEY','PINER_AUTH_CORE_SERVICE_KEY','PINER_ZBS_AUTH_TEST_PHONE','PRIVATE_PORTFOLIO_READER_SERVICE_KEY','STAFF_CENTER_REGISTRATION_SIGNING_KEY'];
 const stageSecrets=['ZALO_APP_SECRET','ZALO_TOKEN_ENCRYPTION_KEY','SPEEDSMS_ACCESS_TOKEN','PARENT_PIN_PEPPER','STAFF_PIN_PEPPER','STAFF_PASSWORD_PEPPER','PINO_BOOTSTRAP_FOUNDER_EMAIL','PINO_BOOTSTRAP_FOUNDER_PASSWORD','STAFF_REGISTRATION_PII_KEY','PRACTICE_PUBLICATION_HMAC_KEY_V1','CENTER_NETWORK_AGENT_TOKEN'];
-const stageVars=['APP_ENV','WEBSITE_SYNTHETIC_ENABLED','AFTERSCHOOL_PIN_BFF_ENABLED','AFTERSCHOOL_PINORIA_READ_ENABLED','PRIVATE_PORTFOLIO_READER_ENABLED','PINER_HANDOFF_BASE_URL','PARENT_OTP_PROVIDER','MEMBER_MEDIA_BUCKET_IDENTITY','ZALO_APP_ID','ZALO_PARENT_OTP_TEMPLATE_ID','CENTER_NETWORK_AGENT_CENTER_KEY'];
+const lessonQA={
+  "LESSON_M2_QA_CENTER": "01a2724a-8c36-7c8f-ad95-d9e3521fff6d",
+  "LESSON_M2_QA_MISSION": "01a27008-94ea-760b-a781-02caee54fc9c",
+  "LESSON_M2_QA_ASSIGNMENT": "01a27886-4c5d-7df2-9585-11cdfbc6d930",
+  "LESSON_M2_QA_STAFF": "01a21b6c-af68-774c-9007-3f9b964ca440",
+  "LESSON_M2_QA_MANAGER": "01a21b74-8bb2-7e6e-b9e7-80f5adb8c2b8",
+  "LESSON_M2_ROOT": "4398156e-326f-818f-b5fd-ee8985581e43",
+  "LESSON_M2_NOTION_VERSION": "2022-06-28",
+  "LESSON_M2_MEDIA_HOSTS": "prod-files-secure.s3.us-west-2.amazonaws.com,prod-files-secure.s3.amazonaws.com"
+};
+const stageVars=[...Object.keys(lessonQA),'APP_ENV','WEBSITE_SYNTHETIC_ENABLED','AFTERSCHOOL_PIN_BFF_ENABLED','AFTERSCHOOL_PINORIA_READ_ENABLED','PRIVATE_PORTFOLIO_READER_ENABLED','PINER_HANDOFF_BASE_URL','PARENT_OTP_PROVIDER','MEMBER_MEDIA_BUCKET_IDENTITY','ZALO_APP_ID','ZALO_PARENT_OTP_TEMPLATE_ID','CENTER_NETWORK_AGENT_CENTER_KEY'];
 const iso=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString()===x;
 const t=x=>Date.parse(x);
 const keys=(o,s,c)=>exactKeys(o,s.split(' '),c);
@@ -67,7 +77,7 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  // PAP-2484 / PAP-2702: admit only the canonical optional Staging mode.
  // Initial mode transitions remain subject to their own native CD guard.
  // The exact predecessor observation below must still match every binding.
- if(stage)readStagingMode(c);
+ if(stage){readStagingMode(c);check([c.vars,c.env.production.vars].every(vars=>!Object.keys(vars).some(k=>k.startsWith('LESSON_M2_'))),'LESSON_OUTSIDE_STAGING');check(Object.entries(lessonQA).every(([k,v])=>s.vars[k]===v),'UPLOAD_QA_LESSON_DRIFT');}
  const hasChecklistMode=stage&&Object.hasOwn(s.vars,'CLASS_OPENING_CHECKLIST_MODE');
  const vs=stage?(hasChecklistMode?[...stageVars,'CLASS_OPENING_CHECKLIST_MODE']:stageVars):Object.keys(BASELINE.vars),ss=stage?stageSecrets:BASELINE.requiredSecretNames;
  check(same(sorted(Object.keys(s.vars)),sorted(vs))&&Object.values(s.vars).every(x=>typeof x==='string')&&same(sorted(s.secrets.required),sorted(ss)),'UPLOAD_CONFIG_BINDING_NAMES');
@@ -81,7 +91,7 @@ function targetMetadata({environment,configBytes,target,observation,now}){
  const inherited=[...ss,...(stage?extraStage:[])].map(name=>({name,type:'secret_text'}));
  if(!stage)inherited.push({name:'ZALO_APP_ID',type:'plain_text'});
  const expected=ordered([...direct,...inherited]);
- check(unique(expected.map(x=>x.name))&&expected.length===(stage?(hasChecklistMode?34:33):19),'UPLOAD_BINDING_CONTRACT');
+ check(unique(expected.map(x=>x.name))&&expected.length===(stage?(hasChecklistMode?42:41):19),'UPLOAD_BINDING_CONTRACT');
  for(const rows of [o.versionBindings,o.settingsBindings]){
   check(Array.isArray(rows)&&rows.length===expected.length&&same(ordered(rows),expected),'UPLOAD_EFFECTIVE_BINDING_DRIFT');
  }
