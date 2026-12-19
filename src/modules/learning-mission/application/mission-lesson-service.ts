@@ -29,20 +29,22 @@ export function createMissionLessonAuthority<C extends LessonContext>({authorize
   return {missionId,reference,revision:m.revision,assignmentVersion:a.version,admitted:true,...(m.title!==undefined?{title:m.title}:{})};
  };
 }
-export function createBoundedNotionClient({token,version,fetcher=fetch,timeoutMs=8000,maxPending=32,maxJsonBytes=2097152}:{token:string;version:string;fetcher?:typeof fetch;timeoutMs?:number;maxPending?:number;maxJsonBytes?:number}):ProviderClient{
+export function createBoundedNotionClient({token,version,fetcher=fetch,timeoutMs=8000,maxPending=32,maxJsonBytes=2097152,onFailure}:{token:string;version:string;fetcher?:typeof fetch;timeoutMs?:number;maxPending?:number;maxJsonBytes?:number;onFailure?:(operation:"page"|"children",reason:"network"|"http"|"payload",status?:number)=>void}):ProviderClient{
  if(typeof token!=="string"||!token.trim()||typeof version!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(version))reject("LESSON_PROVIDER_NOT_CONFIGURED");
  let tail:Promise<unknown>=Promise.resolve(),pending=0;
  const request=(path:string):Promise<unknown>=>{
   if(pending>=maxPending)reject("LESSON_PROVIDER_BUSY");pending++;
+  const report=(reason:"network"|"http"|"payload",status?:number)=>{try{onFailure?.(path.startsWith("pages/")?"page":"children",reason,status);}catch{/* diagnostics cannot alter the private read result */}};
   const task=tail.then(async():Promise<unknown>=>{
    let response:Response;const headers={Authorization:"Bearer "+token,"Notion-Version":version,Accept:"application/json"};
-   try{response=await fetcher("https://api.notion.com/v1/"+path,{method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(timeoutMs)});}catch{reject("LESSON_PROVIDER_UNAVAILABLE");}
+   try{response=await fetcher("https://api.notion.com/v1/"+path,{method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(timeoutMs)});}catch{report("network");reject("LESSON_PROVIDER_UNAVAILABLE");}
+   if(!response.ok)report("http",response.status);
    if(response.status===429)reject("LESSON_RATE_LIMITED");
    if([401,403,404].includes(response.status))reject("LESSON_SOURCE_UNAVAILABLE");
    if(!response.ok)reject("LESSON_PROVIDER_UNAVAILABLE");
    let bytes:Uint8Array;
-   try{bytes=await readBytes(response,maxJsonBytes);}catch{reject("LESSON_INVALID_PROVIDER_RESPONSE");}
-   try{return JSON.parse(new TextDecoder().decode(bytes)) as unknown;}catch{reject("LESSON_INVALID_PROVIDER_RESPONSE");}
+   try{bytes=await readBytes(response,maxJsonBytes);}catch{report("payload",response.status);reject("LESSON_INVALID_PROVIDER_RESPONSE");}
+   try{return JSON.parse(new TextDecoder().decode(bytes)) as unknown;}catch{report("payload",response.status);reject("LESSON_INVALID_PROVIDER_RESPONSE");}
   });
   tail=task.catch(()=>undefined).finally(()=>{pending--;});return task;
  };
