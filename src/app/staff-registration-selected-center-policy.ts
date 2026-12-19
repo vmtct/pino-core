@@ -21,8 +21,72 @@ function denied(): never {
   throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Staff registration is outside authorized Center or Staff role scope",category:"forbidden",httpStatus:403});
 }
 
-/** Eligibility is determined by effective permission composition, never by name/prefix alone. */
+// PAP-2943: exact founder-admitted PA capability snapshot. Fail closed on any role drift.
+export const PA_REGISTRATION_ROLE_KEY = "pa-staff";
+export const PA_REGISTRATION_PERMISSION_KEYS = [
+  "billing.manage",
+  "open_studio.manage",
+  "open_studio.walkin_pass.consume",
+  "open_studio.walkin_pass.view",
+  "payroll.extra_time.request",
+  "payroll.extra_time.view_own",
+  "payroll.income.view_own",
+  "pinoria.activity.view",
+  "pinoria.companion.feed",
+  "pinoria.companion.hatch",
+  "pinoria.companion.ritual",
+  "pinoria.competency.award",
+  "pinoria.onboarding.run",
+  "pinoria.presentation.control",
+  "pinoria.presentation.view",
+  "pinoria.reward.grant",
+  "pinoria.shop.purchase",
+  "pinoria.shop.view",
+  "pinoria.tv.published.view",
+  "pinoria.tv.visibility.list",
+  "pinoria.wardrobe.grant",
+  "pinoria.wardrobe.manage",
+  "pinoria.wardrobe.view",
+  "pinoria.wish.draw",
+  "pinoria.wish.view",
+  "session.attendance.submit",
+  "session.evidence.submit",
+  "session.learning_owner.manage",
+  "session.participation.manage",
+  "session.roster.view",
+  "staff.profile.update_self",
+  "staff.profile.view_self",
+  "staff.schedule.view_self",
+  "staff.timekeeping.record_self",
+  "staff.timekeeping.view_self",
+  "student.arrival.manage",
+  "student.content_preview.manage",
+  "student.mission_assignment.execute",
+  "student.profile.view",
+  "toppi.attendance.manage",
+  "toppi.attendance.view",
+  "tv.launch",
+  "workforce.absence.report",
+  "workforce.availability.submit",
+  "workforce.preference.submit",
+  "workforce.reception.ready.append_self",
+  "workforce.reception.ready.confirm_self",
+  "workforce.reception.ready.view_self",
+  "workforce.support.request",
+  "workforce.training.progress_self",
+  "workforce.training.view_self",
+] as const;
+const paPermissionSet: ReadonlySet<string> = new Set(PA_REGISTRATION_PERMISSION_KEYS);
+function exactPaPermissions(keys: readonly string[]): boolean {
+  return keys.length === paPermissionSet.size && new Set(keys).size === paPermissionSet.size
+    && keys.every(key => paPermissionSet.has(key) && getPermissionDefinition(key)?.allowedScopes.includes("CENTER"));
+}
+
+/** Legacy Staff composition or the exact explicitly admitted PA role; never a role-name prefix. */
 export function eligibleRegistrationStaffRole(role: { roleKey: string; status: string; permissionKeys: readonly string[] }): boolean {
+  if (role.roleKey === PA_REGISTRATION_ROLE_KEY) {
+    return role.status === "active" && exactPaPermissions(role.permissionKeys);
+  }
   return role.status === "active" && role.roleKey !== "founder"
     && role.permissionKeys.includes("staff.schedule.view_self")
     && role.permissionKeys.every(key => {
@@ -71,9 +135,13 @@ export class StaffRegistrationCenterPolicy {
     approval?:{roleId:string; permissionKeys:readonly string[]}):D1PreparedStatement {
     if (principal.externalProvider==="support" || !isCanonicalId(requestId) ||
       !Number.isSafeInteger(expectedVersion) || expectedVersion<1) denied();
-    if (approval && (!isCanonicalId(approval.roleId) || !eligibleRegistrationStaffRole({roleKey:"candidate",status:"active",permissionKeys:approval.permissionKeys}))) denied();
+    const exactPa = approval !== undefined && exactPaPermissions(approval.permissionKeys);
+    if (approval && (!isCanonicalId(approval.roleId) || !eligibleRegistrationStaffRole({
+      roleKey: exactPa ? PA_REGISTRATION_ROLE_KEY : "candidate", status:"active", permissionKeys:approval.permissionKeys
+    }))) denied();
     const eligibleRoleSql = approval ? `AND EXISTS (
       SELECT 1 FROM access_roles r WHERE r.id=? AND r.role_key<>'founder' AND r.status='active'
+      AND r.role_key ${exactPa ? "=" : "<>"} 'pa-staff'
       AND (SELECT COUNT(*) FROM access_role_permissions rp WHERE rp.role_id=r.id)=json_array_length(?)
       AND NOT EXISTS (SELECT 1 FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id
         WHERE rp.role_id=r.id AND p.permission_key NOT IN (SELECT value FROM json_each(?)))
