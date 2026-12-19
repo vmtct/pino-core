@@ -15,7 +15,8 @@ export interface TosAssignmentCreate extends TosAssignmentScope {missionId:strin
 export interface TosAssignmentContextChange extends TosAssignmentScope {expectedVersion:number;contextLabel:string|null}
 export interface TosAssignmentCancel extends TosAssignmentScope {expectedVersion:number;reason:string}
 export interface TosAssignmentList extends TosAssignmentScope {status?:'ASSIGNED'|'CANCELLED';limit?:number;offset?:number}
-export interface TosAssignmentResponse {status:number;body:{data:StudentMissionAssignmentRecord|StudentMissionAssignmentRecord[]}}
+type TosAssignmentRecord = StudentMissionAssignmentRecord & {missionDefinitionPathId?:string|null};
+export interface TosAssignmentResponse {status:number;body:{data:TosAssignmentRecord|TosAssignmentRecord[]}}
 const scopeKeys=['studentId','centerId','runningClassId','localDate','teachingContextKey'];
 const invalid=(message:string):never=>{throw new DomainError({code:ErrorCode.InvalidInput,message,category:'validation',httpStatus:400});};
 function string(value:unknown):string{
@@ -38,6 +39,21 @@ function mapError(error:unknown):never{
  throw new DomainError({code:forbidden?ErrorCode.AccessPermissionDenied:missing?ErrorCode.NotFound:conflict?ErrorCode.Conflict:ErrorCode.InvalidInput,
   message:error.code,category:forbidden?'forbidden':missing?'not_found':conflict?'conflict':'validation',
   httpStatus:forbidden?403:missing?404:conflict?409:400,cause:error});
+}
+
+/** PAP-1933: enrich only records in the authorized occurrence. */
+async function withDefinitionPaths(
+ db:D1Database,rows:StudentMissionAssignmentRecord[],scope:TosAssignmentScope,
+):Promise<TosAssignmentRecord[]>{
+ const missionIds=[...new Set(rows.filter(row=>row.contextKey===scope.teachingContextKey).map(row=>row.missionId))];
+ if(!missionIds.length)return rows;
+ const definitions=await db.prepare(
+  'SELECT id,path_program_id FROM learning_missions WHERE id IN ('+missionIds.map(()=>'?').join(',')+')',
+ ).bind(...missionIds).all<{id:string;path_program_id:string|null}>();
+ const paths=new Map(definitions.results.map(row=>[row.id,row.path_program_id]));
+ return rows.map(row=>row.contextKey===scope.teachingContextKey
+  ?{...row,missionDefinitionPathId:paths.get(row.missionId)??null}
+  :row);
 }
 
 /** PAP-1487: same Core IDs/writer as BO; independent TOS Staff and Center authorization. */
@@ -80,7 +96,7 @@ export async function dispatchTosStudentMissionAssignments(
   if(!guard)throw new StudentMissionAssignmentError('MISSION_ASSIGNMENT_MISSION_UNAVAILABLE');
   return guard;
  }});
- const ok=(data:StudentMissionAssignmentRecord|StudentMissionAssignmentRecord[],status=200):TosAssignmentResponse=>({status,body:{data}});
+ const ok=(data:TosAssignmentRecord|TosAssignmentRecord[],status=200):TosAssignmentResponse=>({status,body:{data}});
  try{
   if(read){
    if(assignmentId)return ok(bounded(await service.get(ctx,scope.centerId,assignmentId),scope));
@@ -88,8 +104,9 @@ export async function dispatchTosStudentMissionAssignments(
    if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>10000)
     return invalid('Invalid assignment page');
    if(body.status!==undefined&&body.status!=='ASSIGNED'&&body.status!=='CANCELLED')return invalid('Invalid assignment status');
-   return ok(await service.list(ctx,scope.centerId,{studentId:scope.studentId,limit,offset,
-    ...(body.status===undefined?{}:{status:body.status})}));
+   const rows=await service.list(ctx,scope.centerId,{studentId:scope.studentId,limit,offset,
+    ...(body.status===undefined?{}:{status:body.status})});
+   return ok(await withDefinitionPaths(env.DB,rows,scope));
   }
   if(!Number.isSafeInteger(body.expectedVersion)||(create?body.expectedVersion!==0:(body.expectedVersion as number)<1))
    return invalid('Expected assignment version required');

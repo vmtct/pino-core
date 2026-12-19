@@ -139,7 +139,7 @@ void describe('PAP-1487 / PAP-1188 TOS Assignment transport',()=>{
    assert.equal((await x.row()).id,a.id);
    await assert.rejects(x.create({contextLabel:'Changed fingerprint'}),status(409));
    await assert.rejects(x.create({},'different-create'),status(409));
-   assert.deepEqual((await x.request('GET'))?.body.data,[a]);
+   assert.deepEqual((await x.request('GET'))?.body.data,[{...a,missionDefinitionPathId:path}]);
    assert.equal(((await x.request('GET','/'+a.id))?.body.data as StudentMissionAssignmentRecord).id,a.id);
    const boAccess={authorizeSurfaceEntry:()=>Promise.resolve(),authorize:(_p:unknown,key:string,r:AccessResourceContext)=>{
     assert.equal(key,'student.mission_assignment.view');assert.equal(r.centerId,center);return Promise.resolve();
