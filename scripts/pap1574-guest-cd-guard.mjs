@@ -1,6 +1,7 @@
 /** PAP-1574: guarded Staging mode fence. No grant, activation, deployment or
  * D1 write authority. Only a protected exact-main release may use this proof. */
 import assert from "node:assert/strict";
+import {assertTeamStaffRecoveryMail} from "./pap2931-staff-recovery-mail-metadata.mjs";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 const ACCOUNT="952c3c8a236f8e4cbcf6ee10b86ad70c",CORE="pino-core-staging",TEAM="pino-team-os-staging",DB="a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
@@ -31,7 +32,8 @@ function team(e,id,initial){
  const {b,annotation}=serving(e,id);assert.ok(/^team-cd-guarded staging sha=[0-9a-f]{40} run=[1-9][0-9]*$/.test(annotation??""),"Guarded Team provenance required");
  text(b,"APP_ENV","staging");text(b,"BO_UI_ONLY","enabled");
  for(const [name,entrypoint] of [["PINO_TOS_LEARNING_CORE","TosLearningControlPlane"],["PINO_STAFF_PASSWORD_CORE","StaffPasswordControlPlane"]]){const x=b.get(name);assert.ok(x?.type==="service"&&x.service===CORE&&x.entrypoint===entrypoint,"Invalid private Guest supplier");}
- assert.ok([...b.values()].every(x=>x.type!=="send_email"&&!/BYPASS|INGRESS/i.test(x.name)&&(x.type!=="service"||x.service===CORE))&&!b.has(MODE),"Unsafe Team metadata");
+ assertTeamStaffRecoveryMail(b);
+ assert.ok([...b.values()].every(x=>!/BYPASS|INGRESS/i.test(x.name)&&(x.type!=="service"||x.service===CORE))&&!b.has(MODE),"Unsafe Team metadata");
  if(initial||!b.has(TMODE)){assert.ok(!b.has(TMODE)&&!b.has(PIN),"Initial Guest activation requires dormant Team");}
  else{ text(b,TMODE,"GUEST_V1");assert.ok(b.get(PIN)?.type==="plain_text"&&uuid.test(b.get(PIN).text),"Missing Team activation pin");}
 }

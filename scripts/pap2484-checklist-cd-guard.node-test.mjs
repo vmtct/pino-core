@@ -41,3 +41,25 @@ test("workflow pre before D1 writes, post within existing rollback smoke fence",
 });
 test("HOLD recovery requires explicit BRIDGE, not omission or direct active",()=>{assert.equal(pre(cfg("BRIDGE"),core("HOLD")).to,"BRIDGE");assert.throws(()=>pre(cfg(),core("HOLD")),/Explicit tracked/);assert.throws(()=>pre(cfg("CHECKLIST_V1"),core("HOLD"),team()),/Unsupported/)});
 test("mandatory existing CI and CD run both Checklist guard suites",()=>{for(const path of ["ci.yml","candidate-staging-deploy.yml"]){const w=readFileSync(new URL("../.github/workflows/"+path,import.meta.url),"utf8");assert.ok(w.split("\n").some(line=>line.includes("node --test scripts/staging-cd-guard.node-test.mjs")&&line.includes("scripts/pap2484-checklist-cd-guard.node-test.mjs")&&line.includes("scripts/pap2484-checklist-cutover-preflight.node-test.mjs")))}});
+
+// PAP-2931: exact approved restricted sender may coexist with the original fences.
+function recoveryMail(teamBindings) {
+  teamBindings.push({name:"PINO_STAFF_PASSWORD_EMAIL",type:"send_email",allowed_sender_addresses:["no-reply@pinohouse.art"]},{name:"STAFF_PASSWORD_RESET_FROM_EMAIL",type:"plain_text",text:"no-reply@pinohouse.art"});
+  if(!teamBindings.some(b=>b.name==="PINO_STAFF_PASSWORD_CORE")) teamBindings.push({name:"PINO_STAFF_PASSWORD_CORE",type:"service",service:"pino-core-staging",entrypoint:"StaffPasswordControlPlane"});
+  return teamBindings;
+}
+const recoveryVariations = [
+  ["missing restriction",b=>delete b.find(x=>x.type==="send_email").allowed_sender_addresses],
+  ["foreign sender",b=>b.find(x=>x.type==="send_email").allowed_sender_addresses=["other@example.invalid"]],
+  ["multiple senders",b=>b.find(x=>x.type==="send_email").allowed_sender_addresses.push("other@example.invalid")],
+  ["extra mail binding",b=>b.push({name:"UNRELATED_EMAIL",type:"send_email",allowed_sender_addresses:["no-reply@pinohouse.art"]})],
+  ["missing sender config",b=>b.splice(b.findIndex(x=>x.name==="STAFF_PASSWORD_RESET_FROM_EMAIL"),1)],
+  ["missing mail binding",b=>b.splice(b.findIndex(x=>x.type==="send_email"),1)],
+  ["wrong sender config",b=>b.find(x=>x.name==="STAFF_PASSWORD_RESET_FROM_EMAIL").text="other@example.invalid"],
+  ["wrong mail binding type",b=>b.find(x=>x.type==="send_email").type="plain_text"],
+  ["wrong recovery entrypoint",b=>b.find(x=>x.name==="PINO_STAFF_PASSWORD_CORE").entrypoint="FounderControlPlane"],
+  ["unrelated bypass",b=>b.push({name:"AUTH_BYPASS",type:"plain_text",text:"true"})],
+];
+
+test("PAP-2931 exact recovery mail passes steady Checklist and initial cutover",()=>{for(const prior of [undefined,"CHECKLIST_V1"]){const t=team();recoveryMail(t.version.result.resources.bindings);assert.equal(pre(cfg("CHECKLIST_V1"),core(prior),t).to,"CHECKLIST_V1")}});
+for(const [name,edit] of recoveryVariations)test("PAP-2931 Checklist rejects "+name,()=>{const t=team(), b=recoveryMail(t.version.result.resources.bindings);edit(b);assert.throws(()=>pre(cfg("CHECKLIST_V1"),core("CHECKLIST_V1"),t));});

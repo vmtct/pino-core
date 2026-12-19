@@ -4,6 +4,7 @@
  * This verifier does not authorize, deploy, or mutate anything.
  */
 import assert from "node:assert/strict";
+import {assertTeamStaffRecoveryMail} from "./pap2931-staff-recovery-mail-metadata.mjs";
 
 const sha = /^[0-9a-f]{40}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -69,8 +70,9 @@ export function assertChecklistTeamCutoverMetadata(coreEvidence, coreExpected, t
   requireService(bindings, "PINO_HO_CHECKLIST_CORE", "HoChecklistControlPlane");
   requireService(bindings, "PINO_BO_CORE", "BoAccessControlPlane");
   requireService(bindings, "PINO_TOS_LEARNING_CORE", "TosLearningControlPlane");
+  assertTeamStaffRecoveryMail(bindings);
   for (const binding of bindings.values()) {
-    assert.ok(binding.type !== "send_email" && !/BYPASS|INGRESS/.test(binding.name),
+    assert.ok(!/BYPASS|INGRESS/.test(binding.name),
       "Unsafe Team Staging binding");
     if (binding.type === "service") assert.equal(binding.service, coreName, "Foreign service target");
   }

@@ -28,3 +28,25 @@ test("protected CI/CD includes exact initial read-only QA and both mode fences",
  assert.ok(cd.includes('case "$GUEST_INITIAL_ACTIVATION" in')&&cd.includes('"$GUEST_TEAM_VERSION"'));
  assert.ok(cd.includes('node scripts/pap2484-checklist-cd-guard.mjs pre "$previous"')&&cd.includes('if ! node scripts/pap2484-checklist-cd-guard.mjs post "$deployed"'));
 });
+
+// PAP-2931: exact approved restricted sender may coexist with the original fences.
+function recoveryMail(teamBindings) {
+  teamBindings.push({name:"PINO_STAFF_PASSWORD_EMAIL",type:"send_email",allowed_sender_addresses:["no-reply@pinohouse.art"]},{name:"STAFF_PASSWORD_RESET_FROM_EMAIL",type:"plain_text",text:"no-reply@pinohouse.art"});
+  if(!teamBindings.some(b=>b.name==="PINO_STAFF_PASSWORD_CORE")) teamBindings.push({name:"PINO_STAFF_PASSWORD_CORE",type:"service",service:"pino-core-staging",entrypoint:"StaffPasswordControlPlane"});
+  return teamBindings;
+}
+const recoveryVariations = [
+  ["missing restriction",b=>delete b.find(x=>x.type==="send_email").allowed_sender_addresses],
+  ["foreign sender",b=>b.find(x=>x.type==="send_email").allowed_sender_addresses=["other@example.invalid"]],
+  ["multiple senders",b=>b.find(x=>x.type==="send_email").allowed_sender_addresses.push("other@example.invalid")],
+  ["extra mail binding",b=>b.push({name:"UNRELATED_EMAIL",type:"send_email",allowed_sender_addresses:["no-reply@pinohouse.art"]})],
+  ["missing sender config",b=>b.splice(b.findIndex(x=>x.name==="STAFF_PASSWORD_RESET_FROM_EMAIL"),1)],
+  ["missing mail binding",b=>b.splice(b.findIndex(x=>x.type==="send_email"),1)],
+  ["wrong sender config",b=>b.find(x=>x.name==="STAFF_PASSWORD_RESET_FROM_EMAIL").text="other@example.invalid"],
+  ["wrong mail binding type",b=>b.find(x=>x.type==="send_email").type="plain_text"],
+  ["wrong recovery entrypoint",b=>b.find(x=>x.name==="PINO_STAFF_PASSWORD_CORE").entrypoint="FounderControlPlane"],
+  ["unrelated bypass",b=>b.push({name:"AUTH_BYPASS",type:"plain_text",text:"true"})],
+];
+
+test("PAP-2931 exact recovery mail passes Guest metadata guard",()=>{const x=p("ABSENT","GUEST_V1");recoveryMail(x.teamEvidence.version.result.resources.bindings);assert.equal(pre(x).initial,true);});
+for(const [name,edit] of recoveryVariations)test("PAP-2931 Guest rejects "+name,()=>{const x=p("ABSENT","GUEST_V1");edit(recoveryMail(x.teamEvidence.version.result.resources.bindings));assert.throws(()=>pre(x));});

@@ -3,6 +3,7 @@
  * retains the exact-main/CI checks and serialized staging mutation locks.
  */
 import assert from "node:assert/strict";
+import {assertTeamStaffRecoveryMail} from "./pap2931-staff-recovery-mail-metadata.mjs";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {readStagingMode,assertChecklistTeamCutoverMetadata} from "./pap2484-checklist-cutover-preflight.mjs";
@@ -44,8 +45,9 @@ function teamActive(evidence,versionId){
   for(const [name,entrypoint] of [["PINO_HO_CHECKLIST_CORE","HoChecklistControlPlane"],["PINO_BO_CORE","BoAccessControlPlane"],["PINO_TOS_LEARNING_CORE","TosLearningControlPlane"]]){
     const x=b.get(name);assert.ok(x?.type==="service"&&x.service===coreWorker&&x.entrypoint===entrypoint,"Invalid Team private supplier "+name);
   }
+  assertTeamStaffRecoveryMail(b);
   for(const x of b.values()){
-    assert.ok(x.type!=="send_email"&&!/BYPASS|INGRESS/.test(x.name),"Unsafe Team binding");
+    assert.ok(!/BYPASS|INGRESS/.test(x.name),"Unsafe Team binding");
     if(x.type==="service")assert.equal(x.service,coreWorker,"Foreign Team service");
   }
 }
