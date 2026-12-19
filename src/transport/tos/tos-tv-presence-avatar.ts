@@ -7,6 +7,8 @@ import type { AccessPrincipal } from "../../modules/access-control/domain/types"
 import type { RequestContext } from "../../app/request-context";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { PinoriaPresenceService } from "../../modules/pinoria/application/pinoria-presence-service";
+import { PinoriaItemService } from "../../modules/pinoria/application/pinoria-item-service";
+import {captureTvAvatarV2,readStableTvAvatarV2,readAuthorizedTvCloseEye} from "../../modules/pinoria/application/pinoria-tv-avatar-v2";
 import { PinoriaSelfSetService } from "../../modules/pinoria/application/pinoria-self-set-service";
 import { readTvPresenceAvatarFrame, hasTvPresenceAvatarSource, type TvPresenceAvatarScope } from "../../modules/pinoria/application/pinoria-tv-presence-avatar-frame";
 import { PinoriaTvProjectionPolicyService } from "../../modules/pinoria/application/pinoria-tv-projection-policy-service";
@@ -22,27 +24,32 @@ import type { TosLearningRequest } from "./tos-transport";
 
 export const TV_AVATAR_FRAME="pinoria/tv-policies/house-ambient/avatar-frame";
 export const TV_AVATAR_MEDIA="pinoria/tv-policies/house-ambient/avatar-frame/media";
+export const TV_AVATAR_FRAME_V2=TV_AVATAR_FRAME+"/v2";
+export const TV_AVATAR_MEDIA_V2=TV_AVATAR_FRAME_V2+"/media";
 const CANTHO_QA_CENTER="01a208c1-8909-7aee-891b-109558e986f9";
 type Slot=typeof SELF_EQUIPMENT_SLOTS[number];
 const denied=():never=>{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"TV avatar viewer denied",category:"forbidden",httpStatus:403});};
 const invalid=():never=>{throw new DomainError({code:ErrorCode.InvalidInput,message:"Exact TV presence and frame required",category:"validation",httpStatus:400});};
 const unavailable=():never=>{throw new DomainError({code:ErrorCode.NotFound,message:"Current TV avatar unavailable",category:"not_found",httpStatus:404});};
-type Parsed={scope:TvPresenceAvatarScope;policyRef:string;media:null|{fingerprint:string;slot:Slot}};
+type Parsed={scope:TvPresenceAvatarScope;policyRef:string;version?:2;media:null|{fingerprint:string;slot:Slot;variant?:"DEFAULT"|"CLOSE_EYE"}};
 export function parseTvPresenceAvatar(request:TosLearningRequest):Parsed|null {
  const path=request.path.replace(/^\/+|\/+$/g,"");
- if(path!==TV_AVATAR_FRAME&&path!==TV_AVATAR_MEDIA)return null;
+ const v2=path===TV_AVATAR_FRAME_V2||path===TV_AVATAR_MEDIA_V2;
+ const media=path===TV_AVATAR_MEDIA||path===TV_AVATAR_MEDIA_V2;
+ if(path!==TV_AVATAR_FRAME&&path!==TV_AVATAR_MEDIA&&!v2)return null;
  if(request.method.toUpperCase()!=="GET")throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"TV avatar is read only",category:"validation",httpStatus:405});
  if(request.idempotencyKey!==undefined||!request.body||typeof request.body!=="object"||Array.isArray(request.body))return invalid();
- const q=request.body as Record<string,unknown>,keys=["centerId","policyRef","selfId","actorType","sourceType","sourceId",...(path===TV_AVATAR_MEDIA?["fingerprint","slot"]:[])];
+ const q=request.body as Record<string,unknown>,keys=["centerId","policyRef","selfId","actorType","sourceType","sourceId",...(media?["fingerprint","slot",...(v2?["variant"]:[])]:[])];
  if(Object.keys(q).length!==keys.length||Object.keys(q).some(k=>!keys.includes(k))||
   typeof q.centerId!=="string"||!isCanonicalId(q.centerId)||typeof q.selfId!=="string"||!isCanonicalId(q.selfId)||
   typeof q.sourceId!=="string"||!isCanonicalId(q.sourceId)||typeof q.policyRef!=="string")return invalid();
  if(q.centerId!==CANTHO_QA_CENTER||parseHouseAmbientInstanceRef(q.policyRef)?.centerId!==q.centerId)return denied();
  if(!((q.actorType==="LEARNER"&&q.sourceType==="STUDENT_VISIT")||(q.actorType==="STAFF"&&q.sourceType==="TIMEKEEPING_SESSION")))return invalid();
  const scope:TvPresenceAvatarScope={centerId:parseCanonicalId<"center">(q.centerId),selfId:parseCanonicalId<"pinoria_self">(q.selfId),sourceId:parseCanonicalId(q.sourceId),actorType:q.actorType,sourceType:q.sourceType};
- if(path===TV_AVATAR_FRAME)return{scope,policyRef:q.policyRef,media:null};
+ if(!media)return{scope,policyRef:q.policyRef,...(v2?{version:2 as const}:{}),media:null};
  if(typeof q.fingerprint!=="string"||!/^[0-9a-f]{64}$/.test(q.fingerprint)||typeof q.slot!=="string"||!(SELF_EQUIPMENT_SLOTS as readonly string[]).includes(q.slot))return invalid();
- return{scope,policyRef:q.policyRef,media:{fingerprint:q.fingerprint,slot:q.slot as Slot}};
+ if(v2&&!(q.variant==="DEFAULT"||(q.variant==="CLOSE_EYE"&&q.slot==="FACE")))return invalid();
+ return{scope,policyRef:q.policyRef,...(v2?{version:2 as const}:{}),media:{fingerprint:q.fingerprint,slot:q.slot as Slot,...(v2?{variant:q.variant as "DEFAULT"|"CLOSE_EYE"}:{})}};
 }
 export async function dispatchTvPresenceAvatar(env:Env,context:RequestContext,access:Pick<AccessService,"validatePrincipal"|"authorizeSurface"|"authorize">,principal:AccessPrincipal,request:TosLearningRequest):Promise<{status:number;body:unknown}|null>{
  const parsed=parseTvPresenceAvatar(request);if(!parsed)return null;
@@ -59,6 +66,21 @@ export async function dispatchTvPresenceAvatar(env:Env,context:RequestContext,ac
  };
  const boundAuthorize=async()=>{await authorize();if(!hasTvPresenceAvatarSource(await presence.snapshot(scope.centerId),scope))return unavailable();};
  const readSelf=async()=>{await boundAuthorize();const s=await set.read(scope.selfId,scope.centerId);if(s.selfId!==scope.selfId||s.base.selfId!==scope.selfId)return unavailable();return s;};
+ if(parsed.version===2){
+  const items=new PinoriaItemService(env.DB);
+  const readItem=async(id:string)=>{try{return await items.get(parseCanonicalId<"pinoria_item">(id));}catch(e){if(e instanceof DomainError&&e.httpStatus===404)return null;throw e;}};
+  const capture=async(state:Awaited<ReturnType<typeof readSelf>>)=>captureTvAvatarV2(state,scope.centerId,readItem);
+  const read=async()=>capture(await readSelf());
+  const current=await readStableTvAvatarV2(read);if(!current)return unavailable();await boundAuthorize();
+  if(!parsed.media)return{status:200,body:{data:{contractVersion:2,fingerprint:current.fingerprint,closeEyeAvailable:!!current.closeEye,layers:current.frame.layers.map(l=>({slot:l.target.slot,positionX:l.positionX,positionY:l.positionY,scale:l.scale,rotationDegrees:l.rotationDegrees}))}}};
+  if(parsed.media.fingerprint!==current.fingerprint)return unavailable();
+  const target=current.frame.layers.find(l=>l.target.slot===parsed.media?.slot)?.target;if(!target)return unavailable();
+  const variant=parsed.media.variant;
+  if(!variant)return invalid();
+  const checkedState=async()=>{const state=await readSelf();const now=await capture(state);if(now?.fingerprint!==current.fingerprint)return unavailable();return state;};
+  const image=variant==="CLOSE_EYE"?await readAuthorizedTvCloseEye(current,read,boundAuthorize,env.MEDIA):await readAuthorizedWorldFrameMedia({revision:current.frame.revision,fingerprint:current.frame.fingerprint,target},scope.centerId,checkedState,boundAuthorize,env.MEDIA);
+  return{status:200,body:{data:{contractVersion:2,fingerprint:current.fingerprint,slot:target.slot,variant,image}}};
+ }
  const frame=await readTvPresenceAvatarFrame(scope,{authorize,snapshot:center=>presence.snapshot(center),readSelf:()=>set.read(scope.selfId,scope.centerId)});
  if(!frame)return unavailable();
  if(!parsed.media){
