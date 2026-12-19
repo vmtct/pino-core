@@ -31,6 +31,7 @@ export function createMissionLessonAuthority<C extends LessonContext>({authorize
 }
 // Preserve the receiver required by the Workers global fetch implementation.
 const workerFetch:typeof fetch=(...args)=>globalThis.fetch(...args);
+// workerd accepts manual, not error. Non-2xx responses are rejected below; never follow Location.
 export function createBoundedNotionClient({token,version,fetcher=workerFetch,timeoutMs=8000,maxPending=32,maxJsonBytes=2097152,onFailure}:{token:string;version:string;fetcher?:typeof fetch;timeoutMs?:number;maxPending?:number;maxJsonBytes?:number;onFailure?:(operation:"page"|"children",reason:"network"|"http"|"payload",status?:number)=>void}):ProviderClient{
  if(typeof token!=="string"||!token.trim()||typeof version!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(version))reject("LESSON_PROVIDER_NOT_CONFIGURED");
  let tail:Promise<unknown>=Promise.resolve(),pending=0;
@@ -39,7 +40,7 @@ export function createBoundedNotionClient({token,version,fetcher=workerFetch,tim
   const report=(reason:"network"|"http"|"payload",status?:number)=>{try{onFailure?.(path.startsWith("pages/")?"page":"children",reason,status);}catch{/* diagnostics cannot alter the private read result */}};
   const task=tail.then(async():Promise<unknown>=>{
    let response:Response;const headers={Authorization:"Bearer "+token,"Notion-Version":version,Accept:"application/json"};
-   try{response=await fetcher("https://api.notion.com/v1/"+path,{method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(timeoutMs)});}catch{report("network");reject("LESSON_PROVIDER_UNAVAILABLE");}
+   try{response=await fetcher("https://api.notion.com/v1/"+path,{method:"GET",headers,redirect:"manual",signal:AbortSignal.timeout(timeoutMs)});}catch{report("network");reject("LESSON_PROVIDER_UNAVAILABLE");}
    if(!response.ok)report("http",response.status);
    if(response.status===429)reject("LESSON_RATE_LIMITED");
    if([401,403,404].includes(response.status))reject("LESSON_SOURCE_UNAVAILABLE");
@@ -109,7 +110,7 @@ export function createMissionLessonService<C extends LessonContext>({authorize,c
   async media(ctx:C,blockId:string){
    if(!isId(blockId))reject("LESSON_MEDIA_UNAVAILABLE");
    const grant=await requireGrant(ctx),{media}=await fresh(ctx,grant),url=media.get(blockId);if(!url)reject("LESSON_MEDIA_UNAVAILABLE");
-   let res:Response;try{res=await fetchMedia(url,{method:"GET",redirect:"error",signal:AbortSignal.timeout(8000)});}catch{reject("LESSON_MEDIA_UNAVAILABLE");}
+   let res:Response;try{res=await fetchMedia(url,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(8000)});}catch{reject("LESSON_MEDIA_UNAVAILABLE");}
    if(!res.ok)reject("LESSON_MEDIA_UNAVAILABLE");
    const contentType=(res.headers.get("content-type")??"").split(";")[0]?.trim().toLowerCase()??"",signature=signatures[contentType];
    if(!signature)reject("LESSON_MEDIA_UNAVAILABLE");
