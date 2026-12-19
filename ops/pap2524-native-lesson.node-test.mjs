@@ -68,7 +68,7 @@ test("default Notion transport preserves Workers global fetch receiver",async()=
   const client=createBoundedNotionClient({token:"synthetic-test-token",version:"2022-06-28",onFailure:(...args)=>signals.push(args)});
   assert.deepEqual(await client.page(B),{ok:true});
   assert.deepEqual(await client.children(B),{ok:true});
-  assert.deepEqual(calls,[["https://api.notion.com/v1/pages/"+B,"GET","2022-06-28","error"],["https://api.notion.com/v1/blocks/"+B+"/children?page_size=100","GET","2022-06-28","error"]]);
+  assert.deepEqual(calls,[["https://api.notion.com/v1/pages/"+B,"GET","2022-06-28","manual"],["https://api.notion.com/v1/blocks/"+B+"/children?page_size=100","GET","2022-06-28","manual"]]);
   assert.deepEqual(signals,[]);
  }finally{globalThis.fetch=original;}
 });
@@ -86,6 +86,27 @@ test("default private media transport preserves receiver and sends no provider t
   const url=route().replace("/lesson-plan?","/lesson-plan/media/"+mediaId+"?");
   const result=await x.dispatch(url);
   assert.equal(result.status,200);
-  assert.deepEqual(calls,[["https://assets.example.test/private","GET","error"]]);
+  assert.deepEqual(calls,[["https://assets.example.test/private","GET","manual"]]);
+ }finally{globalThis.fetch=original;x?.dbNative.close();}
+});
+
+test("Notion transport never follows redirects or discloses redirect target",async()=>{
+ const {createBoundedNotionClient}=await import("../src/modules/learning-mission/application/mission-lesson-service.ts");
+ for(const status of [301,302,303,307,308]){
+  const calls=[],signals=[],client=createBoundedNotionClient({token:"synthetic",version:"2022-06-28",fetcher:async(url,init)=>{
+   calls.push(url);assert.equal(init.redirect,"manual");
+   return new Response(null,{status,headers:{location:"https://untrusted.invalid/redirect"}});
+  },onFailure:(...args)=>signals.push(args)});
+  await assert.rejects(client.page(B),e=>e.code==="LESSON_PROVIDER_UNAVAILABLE");
+  assert.deepEqual(calls,["https://api.notion.com/v1/pages/"+B]);assert.deepEqual(signals,[["page","http",status]]);
+ }
+});
+test("private media never follows redirects or returns redirected bytes",async()=>{
+ const original=globalThis.fetch;let x;
+ try{
+  const calls=[];globalThis.fetch=async function(url,init){calls.push([url,init.redirect,init.headers]);return new Response(null,{status:302,headers:{location:"https://untrusted.invalid/redirect"}});};
+  x=setup(true);
+  const result=await x.dispatch(route().replace("/lesson-plan?","/lesson-plan/media/"+mediaId+"?"));
+  assert.equal(result.status,404);assert.deepEqual(calls,[["https://assets.example.test/private","manual",undefined]]);
  }finally{globalThis.fetch=original;x?.dbNative.close();}
 });
