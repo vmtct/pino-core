@@ -345,6 +345,7 @@ export class StudentIntakeService {
       parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
       guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
       createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
+      ...(typeof value.createdContactChannelId === "string" ? { createdContactChannelId: parseCanonicalId<"parent_contact_channel">(value.createdContactChannelId) } : {}),
       parentReused: value.parentReused === true,
     };
   }
@@ -387,6 +388,7 @@ export class StudentIntakeService {
       parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
       guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
       createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
+      ...(typeof value.createdContactChannelId === "string" ? { createdContactChannelId: parseCanonicalId<"parent_contact_channel">(value.createdContactChannelId) } : {}),
       parentReused: value.parentReused === true,
     };
   }
