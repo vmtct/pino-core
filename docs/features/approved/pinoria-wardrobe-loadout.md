@@ -10,6 +10,41 @@ canonical_repo: pino-core
 surfaces: pino-core, pino-team-os
 ---
 
+## PAP-2935 — Close Eye authoring (Founder approval 2026-12-19)
+
+PNR-WARD extends canonical S2 FACE Item only. `closeEyeAsset` is an optional
+second validated private PNG/WebP asset; it shares the Default canvas size,
+calibration, transform and item identity. Core owns both media references in
+the same immutable `pinoria_item_revisions.snapshot_json`. No schema migration,
+new item, grant, permission, or SET member/storage is introduced.
+
+- Create accepts an optional pair; PATCH omission preserves the current draft
+  pair only when Default asset identity is unchanged and slot is FACE. Explicit
+  null clears it. Changing Default or slot without a new pair clears the old
+  alternate, rather than silently animating mismatched artwork.
+- Existing upload provenance and private Founder HO view/manage authorization
+  apply. Validate actual stored hashes and equal PNG/WebP canvas headers for
+  paired media at create, update and publish. Header checks are not full pixel
+  decoding; clients must decode before showing the alternate, falling back to
+  Default on failure. The private `close-eye-media` and
+  `draft-close-eye-media` routes mirror existing effective/pending media scope.
+- Publish, CAS, command replay and audit remain one existing transaction. A
+  published pair stays effective while a replacement/clear is pending. Old
+  records omit the optional field in the effective projection; no backfill.
+- Foundation review F1–F7: same canonical Item; same private Founder permission
+  and actor; same draft/publish lifecycle; same revision CAS and idempotency;
+  same atomic revision/receipt/audit; no new policy; invalid pairs fail 400,
+  missing media 404 and stale revisions 409. Staging only; no production action.
+- This authoring packet does not change strict v1 TV frame descriptors or
+  published gift/loadout projection. A separate opt-in transport revision and
+  protected consumer media access are required before live blink is enabled.
+  The shared renderer has Lean and Aura modes; BACK Wing is part of Lean,
+  AURA_BACK/AURA_GROUND are independent effects. The future valid full-avatar
+  SET WebM replaces all layered wearables and authored wing/blink, not just
+  STANDARD slots. Current SET has no video asset; no playback/storage is
+  authorized in this packet.
+
+
 ## Current S2/S4/S5/S6 authority ? PAP-1484 / PAP-1097, 2026-11-05
 
 This amendment supersedes Variant/WEBM, derived equipped-Set completion,
