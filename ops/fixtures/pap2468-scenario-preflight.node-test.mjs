@@ -92,3 +92,53 @@ test('no unnecessary visit or purchase prerequisite for MyTime',()=>{
 
 
 test('center object must equal the actual target center',()=>assert.equal(get(evaluate(change('center',{objectId:ids['house-student']})),'center').disposition,'RELATION_MISMATCH'));
+
+test('Pinoria Avatar reusable independently of World admission and reviewer',()=>{
+  const obs=all().map(o=>o.key==='pinoria-world-admission'?{...o,status:'HELD'}:o.key==='pinoria-house-reviewer'?{...o,status:'ABSENT'}:o.key==='pinoria-world-scene'?{...o,state:'TRANSPORT_ONLY'}:o.key==='pinoria-world-instance'?{...o,status:'ABSENT'}:o);
+  const avatar=evaluate(obs,'pinoria-avatar-fixtures'), profile=evaluate(obs,'pinoria-house-profile');
+  assert.equal(avatar.disposition,'PREFLIGHT_CANDIDATE_READY');
+  assert.equal(profile.disposition,'PREFLIGHT_BLOCKED');
+  assert.equal(get(profile,'pinoria-loadout').disposition,'READY_CANDIDATE');
+  assert.equal(get(profile,'pinoria-world-admission').disposition,'HELD');
+  assert.equal(get(profile,'pinoria-world-scene').disposition,'WRITER_OR_STATE_MISMATCH');
+  assert.equal(get(profile,'pinoria-house-reviewer').disposition,'MISSING');
+  assert.equal(get(profile,'pinoria-world-instance').disposition,'NOT_RUN_DEPENDENCY');
+  assert.equal(profile.e2e,'NOT_RUN');assert.equal(profile.mutationAuthorized,false);
+});
+test('Pinoria catalog does not require a Person or reviewer',()=>{
+  const r=evaluate(all().filter(o=>['pinoria-hair','pinoria-face','pinoria-outfit','pinoria-starter'].includes(o.key)),'pinoria-catalog-fixtures');
+  assert.equal(r.disposition,'PREFLIGHT_CANDIDATE_READY');
+  assert.equal(r.nodes.length,4);
+});
+test('Starter claim requires the exact Avatar and published Set',()=>{
+  const o=all().find(o=>o.key==='pinoria-starter-claim');
+  const r=evaluate(change(o.key,{links:{...o.links,'self-id':ids['house-student']}}),'pinoria-avatar-fixtures');
+  assert.equal(get(r,o.key).disposition,'RELATION_MISMATCH');
+  assert.equal(get(r,'pinoria-loadout').disposition,'NOT_RUN_DEPENDENCY');
+});
+test('LOADOUT cannot accept a foreign slot or active overlay instead',()=>{
+  const o=all().find(o=>o.key==='pinoria-loadout');
+  const wrong=evaluate(change(o.key,{links:{...o.links,'hair-id':ids['pinoria-face']}}),'pinoria-avatar-fixtures');
+  assert.equal(get(wrong,o.key).disposition,'RELATION_MISMATCH');
+  assert.equal(get(evaluate(change(o.key,{state:'ACTIVE_SET_OVERLAY'}),'pinoria-avatar-fixtures'),o.key).disposition,'WRITER_OR_STATE_MISMATCH');
+});
+test('World scene transport alone is not visual-ready and historical reviewer is stale',()=>{
+  const obs=all().map(o=>o.key==='pinoria-world-scene'?{...o,state:'TRANSPORT_ONLY'}:o.key==='pinoria-house-reviewer'?{...o,status:'HISTORICAL'}:o);
+  const r=evaluate(obs,'pinoria-house-profile');
+  assert.equal(get(r,'pinoria-world-scene').disposition,'WRITER_OR_STATE_MISMATCH');
+  assert.equal(get(r,'pinoria-house-reviewer').disposition,'STALE_REVALIDATE');
+  assert.equal(get(r,'pinoria-world-instance').disposition,'NOT_RUN_DEPENDENCY');
+});
+test('World can be planned without member reviewer but not without current scoped authority',()=>{
+  const r=evaluate(all().filter(o=>o.key!=='pinoria-house-reviewer'),'pinoria-world-fixtures');
+  assert.equal(r.disposition,'PREFLIGHT_CANDIDATE_READY');
+  const h=evaluate(change('pinoria-world-admission',{status:'HELD'}),'pinoria-world-fixtures');
+  assert.equal(h.disposition,'PREFLIGHT_BLOCKED');
+  assert.equal(get(h,'pinoria-world-instance').disposition,'NOT_RUN_DEPENDENCY');
+});
+test('Pinoria House profile summaries do not grant real session, mutation or E2E',()=>{
+  const r=evaluate(all(),'pinoria-house-profile');
+  assert.equal(r.disposition,'PREFLIGHT_CANDIDATE_READY');
+  assert.equal(r.e2e,'NOT_RUN');assert.equal(r.mutationAuthorized,false);
+  assert.equal(r.evidenceClass,'CALLER_SUPPLIED_SUMMARIES_NOT_INDEPENDENT_LIVE_PROOF');
+});
