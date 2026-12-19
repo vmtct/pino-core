@@ -55,6 +55,20 @@ describe("PAP-1844 / SCH-STUDENT-MGMT Center-only Student Intake", () => {
     await expect(svc.createInCenter(context(),invalid,centerOne,actor)).rejects.toMatchObject({httpStatus:400});
     expect(await db.prepare("SELECT count(*) count FROM command_receipts WHERE idempotency_key_hash=?").bind(invalid.idempotencyKeyHash).first()).toMatchObject({count:0});
   });
+  it("PAP-2940 social channels persist without inferring authentication identity or reusing a free-text name", async () => {
+    const first={...make("pap2940-fb-1","unused@example.test"),contactType:"FACEBOOK" as const,contactValue:"QA Facebook handle"};
+    const a=await svc.createInCenter(context(),first,centerOne,actor);
+    expect(await svc.createInCenter(context(),first,centerOne,actor)).toEqual(a);
+    const b=await svc.createInCenter(context(),{...make("pap2940-fb-2","unused@example.test"),contactType:"FACEBOOK",contactValue:"QA Facebook handle"},centerOne,actor);
+    expect(b.parentUserId).not.toEqual(a.parentUserId);
+    expect(a.createdContactIdentifierId).toBeNull();
+    const read=await new ParentUserService(db).searchActiveInCenter("QA Facebook handle",centerOne,now);
+    expect(read.find(p=>p.parent.id===a.parentUserId)).toMatchObject({contacts:[],contactChannels:[{type:"FACEBOOK",value:"QA Facebook handle"}]});
+    expect(await new ParentUserService(db).searchActiveInCenter("QA Facebook handle",centerTwo,now)).toHaveLength(0);
+    const zalo=await svc.createInCenter(context(),{...make("pap2940-zalo-1","unused@example.test"),contactType:"ZALO",contactValue:"0901234567"},centerOne,actor);
+    expect(await db.prepare("SELECT channel_type,contact_value FROM parent_contact_channels WHERE parent_user_id=?").bind(zalo.parentUserId).first()).toMatchObject({channel_type:"ZALO",contact_value:"+84901234567"});
+    await expect(svc.createInCenter(context(),{...make("pap2940-zalo-invalid","unused@example.test"),contactType:"ZALO",contactValue:"not a phone"},centerOne,actor)).rejects.toMatchObject({httpStatus:400});
+  });
   it("permits existing Parent only after same-Center evidence and rejects foreign Parent", async () => {
     const first=await svc.createInCenter(context(),make("center-parent-02","pap1844-parent-02@example.test"),centerOne,actor);
     const existing=existingParentRequest("center-child-03",first.parentUserId);

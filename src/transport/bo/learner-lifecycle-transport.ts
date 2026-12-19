@@ -183,7 +183,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     const replay=await replayEvidence(request,{...body,__authorizedCenterForReplay:centerId});
     const existingParentUserId=body.existingParentUserId==null?null:id<"parent_user">(body.existingParentUserId);
     if(existingParentUserId&&(body.guardianDisplayName!==undefined||body.contactType!==undefined||body.contactValue!==undefined))invalid("Existing Parent selection cannot include new Parent fields");
-    const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue)};
+    const parentInput=existingParentUserId?{existingParentUserId}:{existingParentUserId:null,guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:studentIntakeContactType(body.contactType),contactValue:string(body.contactValue)};
     return created(await new StudentIntakeService(db).createInCenter(context,{
       ...replay,...parentInput,displayName:string(body.displayName),mobile:body.mobile===undefined?null:nullableString(body.mobile),gender:studentIntakeGender(body.gender),
       birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),
@@ -473,6 +473,7 @@ function id<T extends string>(value:unknown):CanonicalId<T>{return parseCanonica
 function nullableId<T extends string>(value:unknown):CanonicalId<T>|null{return value===null?null:id<T>(value);}
 function birthPrecision(value:unknown):BirthPrecision{if(value!=="YEAR_MONTH"&&value!=="FULL_DATE")invalid("Birth precision is invalid");return value;}
 function studentIntakeGender(value:unknown):"MALE"|"FEMALE"|null{if(value===undefined||value===null)return null;if(value!=="MALE"&&value!=="FEMALE")invalid("Student gender must be MALE, FEMALE or null");return value;}
+function studentIntakeContactType(value:unknown):"PHONE"|"EMAIL"|"FACEBOOK"|"ZALO"{if(value==="FACEBOOK"||value==="ZALO")return value;return contactType(value);}
 function contactType(value:unknown):ParentContactIdentifierType{if(value!=="PHONE"&&value!=="EMAIL")invalid("Contact type is invalid");return value;}
 function staffRegistrationSource(value:unknown):RegistrationSource{if(!["STAFF_INTAKE","CAMPAIGN","SIBLING","BRING_A_FRIEND"].includes(String(value)))invalid("Registration source is not available to staff transport");return value as RegistrationSource;}
 function bookingBasis(value:unknown):BookingBasis{if(!["EXPLORE","MAKE_UP","PAID_EXTRA","CAMPAIGN_EVENT","AUTHORIZED_EXCEPTION","OCCURRENCE_SWAP","ADVANCE_UNIT"].includes(String(value)))invalid("Booking basis is invalid");return value as BookingBasis;}
