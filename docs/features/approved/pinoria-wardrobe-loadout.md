@@ -45,6 +45,31 @@ new item, grant, permission, or SET member/storage is introduced.
   authorized in this packet.
 
 
+## PAP-2936 - Opt-in TV avatar v2 (Staging candidate)
+
+The existing PNR-WARD Self snapshot and exact Center QA active-presence TV
+viewer authority remain unchanged. v1 descriptors/media stay strict and
+unchanged. v2 uses separate read-only frame and media paths; the descriptor
+contains only contractVersion=2, an opaque fingerprint, the unchanged layers
+and closeEyeAvailable. A media request selects exact fingerprint, slot and
+DEFAULT or CLOSE_EYE (FACE only). No caller-supplied item or R2 key.
+
+The FACE alternate derives from the **current effective Published** Item pair
+only when its Default key, SHA and MIME match the frozen visible worn FACE
+snapshot (base slot or active SET member). Never use pending drafts, hidden
+base slots, or a mismatched replacement Default. This permits a blink-only
+published revision to animate existing matching worn assets without re-equip
+or geometry changes; a nonmatching Default remains open. v2 fingerprint binds
+both the original stable frame and the optional alternate identity. Verify
+stable reads before returning the descriptor; every media read rechecks exact
+active presence, permissions, fingerprint and stored byte provenance/hash
+before and after R2. A failed optional decode uses the existing Default.
+No new authorization grant, schema, data writes, SET WebM or Production.
+Foundation review: existing canonical Self/Item, permission and actor remain;
+read-only stable revision, exact scope, no new policy, and existing 400/403/404
+failure boundaries. Activation and gift path parity are separate integration
+and QA steps; the v1 reader stays unchanged.
+
 ## Current S2/S4/S5/S6 authority ? PAP-1484 / PAP-1097, 2026-11-05
 
 This amendment supersedes Variant/WEBM, derived equipped-Set completion,
