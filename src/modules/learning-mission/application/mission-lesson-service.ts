@@ -29,7 +29,9 @@ export function createMissionLessonAuthority<C extends LessonContext>({authorize
   return {missionId,reference,revision:m.revision,assignmentVersion:a.version,admitted:true,...(m.title!==undefined?{title:m.title}:{})};
  };
 }
-export function createBoundedNotionClient({token,version,fetcher=fetch,timeoutMs=8000,maxPending=32,maxJsonBytes=2097152,onFailure}:{token:string;version:string;fetcher?:typeof fetch;timeoutMs?:number;maxPending?:number;maxJsonBytes?:number;onFailure?:(operation:"page"|"children",reason:"network"|"http"|"payload",status?:number)=>void}):ProviderClient{
+// Preserve the receiver required by the Workers global fetch implementation.
+const workerFetch:typeof fetch=(...args)=>globalThis.fetch(...args);
+export function createBoundedNotionClient({token,version,fetcher=workerFetch,timeoutMs=8000,maxPending=32,maxJsonBytes=2097152,onFailure}:{token:string;version:string;fetcher?:typeof fetch;timeoutMs?:number;maxPending?:number;maxJsonBytes?:number;onFailure?:(operation:"page"|"children",reason:"network"|"http"|"payload",status?:number)=>void}):ProviderClient{
  if(typeof token!=="string"||!token.trim()||typeof version!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(version))reject("LESSON_PROVIDER_NOT_CONFIGURED");
  let tail:Promise<unknown>=Promise.resolve(),pending=0;
  const request=(path:string):Promise<unknown>=>{
@@ -76,7 +78,7 @@ function stripUnavailableMedia(blocks:NormalizedBlock[],media:Map<string,string>
  for(const b of blocks){if(b.mediaPath&&!media.has(b.id))delete b.mediaPath;if(b.children)stripUnavailableMedia(b.children,media);if(b.columns)for(const c of b.columns)stripUnavailableMedia(c.children,media);}
 }
 interface ServiceOptions<C extends LessonContext>{authorize:(context:C)=>Promise<Grant>;client:ProviderClient;allowedMediaHosts?:readonly string[];fetchMedia?:typeof fetch;ttlMs?:number;maxEntries?:number;maxMediaBytes?:number;clock?:()=>number}
-export function createMissionLessonService<C extends LessonContext>({authorize,client,allowedMediaHosts=[],fetchMedia=fetch,ttlMs=15000,maxEntries=32,maxMediaBytes=8388608,clock=Date.now}:ServiceOptions<C>){
+export function createMissionLessonService<C extends LessonContext>({authorize,client,allowedMediaHosts=[],fetchMedia=workerFetch,ttlMs=15000,maxEntries=32,maxMediaBytes=8388608,clock=Date.now}:ServiceOptions<C>){
  if(typeof authorize!=="function"||!client||!Number.isSafeInteger(ttlMs)||ttlMs<0||ttlMs>30000||!Number.isSafeInteger(maxEntries)||maxEntries<1||maxEntries>128)reject("LESSON_NOT_CONFIGURED");
  const hosts=new Set(allowedMediaHosts);
  if([...hosts].some(h=>typeof h!=="string"||!(/^[a-z0-9.-]+$/.test(h))||!h.includes(".")||/^[\d.]+$/.test(h)))reject("LESSON_NOT_CONFIGURED");
