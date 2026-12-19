@@ -363,7 +363,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
       await access.authorize(principal,"pinoria.shop.view",{centerId});
       await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
-      return{status:200,body:{data:{offers:await new PinoriaShopService(env.DB).activeOffers(studentProfileId),plsBalance:await new PinoriaPlsLedgerService(env.DB).balance(studentProfileId)}},requestId:context.requestId};
+      return{status:200,body:{data:{offers:await new PinoriaShopService(env.DB).activeOffers(studentProfileId),plsBalance:await new PinoriaPlsLedgerService(env.DB).balance(studentProfileId,env.APP_ENV)}},requestId:context.requestId};
     }
     if(method==="POST"&&path==="pinoria/shop/purchases"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
