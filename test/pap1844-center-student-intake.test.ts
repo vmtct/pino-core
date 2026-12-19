@@ -46,6 +46,12 @@ describe("PAP-1844 / SCH-STUDENT-MGMT Center-only Student Intake", () => {
     expect(await db.prepare("SELECT count(*) count FROM command_receipts WHERE command_scope='identity.student_intake.create_center' AND idempotency_key_hash=?").bind(input.idempotencyKeyHash).first()).toMatchObject({count:1});
     expect(await db.prepare("SELECT count(*) count FROM student_center_affiliations WHERE student_profile_id=?").bind(a.studentProfileId).first()).toMatchObject({count:1});
   });
+  it("PAP-2940 immediate Center Intake uses Core clock when no client effectiveFrom is supplied and replays exactly", async () => {
+    const {effectiveFrom: _ignored, ...input}=make("pap2940-server-now","pap2940-server-now@example.test");
+    const saved=await svc.createInCenter(context(),input,centerOne,actor);
+    expect(await db.prepare("SELECT effective_from FROM guardian_relationships WHERE id=?").bind(saved.guardianRelationshipId).first()).toMatchObject({effective_from:now});
+    expect(await svc.createInCenter(context(),input,centerOne,actor)).toEqual(saved);
+  });
   it("PAP-2939 persists optional gender atomically and rejects invalid gender", async () => {
     const input={...make("pap2939-gender","pap2939-gender@example.test"),gender:"FEMALE" as const};
     const result=await svc.createInCenter(context(),input,centerOne,actor);

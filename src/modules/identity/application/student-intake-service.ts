@@ -63,8 +63,8 @@ export class StudentIntakeService {
   }
 
   /** PAP-1844: independent CENTER-only create; GLOBAL Intake and void are unchanged. */
-  async createInCenter(context: RequestContext, input: CreateStudentIntakeInput, centerId: CanonicalId<"center">, actorUserId: CanonicalId<"access_user">): Promise<StudentIntakeResult> {
-    return this.createInternal(context, input, { centerId, actorUserId });
+  async createInCenter(context: RequestContext, input: Omit<CreateStudentIntakeInput, "effectiveFrom"> & { effectiveFrom?: string }, centerId: CanonicalId<"center">, actorUserId: CanonicalId<"access_user">): Promise<StudentIntakeResult> {
+    return this.createInternal(context, { ...input, effectiveFrom: input.effectiveFrom ?? this.clock().toISOString() }, { centerId, actorUserId });
   }
 
   private async createInternal(context: RequestContext, input: CreateStudentIntakeInput, center: { centerId: CanonicalId<"center">; actorUserId: CanonicalId<"access_user"> } | null): Promise<StudentIntakeResult> {
