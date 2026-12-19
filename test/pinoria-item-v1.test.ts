@@ -35,6 +35,43 @@ describe("PNR-ITEM/V1",()=>{
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? ORDER BY occurred_at,id`).bind(item.id).all<{action:string}>();expect(audits.results.map(x=>x.action)).toEqual(expect.arrayContaining(["PINORIA_ITEM_CREATED","PINORIA_ITEM_PUBLISHED","PINORIA_ITEM_UNPUBLISHED"]));
     const columns=await db.prepare(`PRAGMA table_info(pinoria_items)`).all<{name:string}>();expect(columns.results.map(x=>x.name)).not.toContain("z_index");
   });
+  it("PAP-2935 pairs private FACE media with atomic draft and published revisions",async()=>{
+    const fixture=(width:number,height:number)=>{const b=new Uint8Array(33);b.set([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);const v=new DataView(b.buffer);v.setUint32(16,width);v.setUint32(20,height);b[24]=8;b[25]=6;return b.buffer;};
+    const upload=async(key:string,bytes:ArrayBuffer)=>{const r=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap2935-upload-"+key,body:{fileName:key+".png",mimeType:"image/png",bytes}});expect(r.status).toBe(201);return (r.body as {data:{key:string;mimeType:string;byteSize:number;sha256:string}}).data;};
+    const open=await upload("open",fixture(540,540)),close=await upload("close",fixture(540,540)),replacement=await upload("replace",fixture(540,540)),wrong=await upload("wrong",fixture(2048,2048));
+    const input={key:"pap2935-pair",displayName:"Close Eye QA",type:"WEARABLE",slot:"FACE",asset:open,positionX:0,positionY:0,scale:1,rotationDegrees:null};
+    const create=(key:string,delta:Record<string,unknown>)=>call(founder,{method:"POST",path:"pinoria/items",idempotencyKey:"pap2935-"+key,body:{...input,...delta}});
+    expect(await create("bad-slot",{slot:"HAIR",closeEyeAsset:close})).toMatchObject({status:400});
+    expect(await create("bad-size",{closeEyeAsset:wrong})).toMatchObject({status:400});
+    expect(await create("bad-provenance",{closeEyeAsset:{...close,sha256:"0".repeat(64)}})).toMatchObject({status:400});
+    const created=await create("create",{closeEyeAsset:close});expect(created).toMatchObject({status:201,body:{data:{revision:1,closeEyeAsset:close}}});
+    const id=(created.body as {data:{id:string}}).data.id;
+    const path="pinoria/items/"+id;
+    const get=(suffix="")=>call(founder,{method:"GET",path:path+suffix});
+    const patch=(revision:number,key:string,delta:Record<string,unknown>)=>call(founder,{method:"PATCH",path,idempotencyKey:"pap2935-"+key,body:{...input,expectedRevision:revision,...delta}});
+    const publish=(revision:number,key:string)=>call(founder,{method:"POST",path:path+"/publish",idempotencyKey:"pap2935-"+key,body:{expectedRevision:revision}});
+    expect(await get("/close-eye-media")).toMatchObject({status:200,body:{data:{mimeType:"image/png",byteSize:33}}});
+    expect(await get("/draft-close-eye-media")).toMatchObject({status:404});
+    expect(await publish(1,"pub1")).toMatchObject({status:200,body:{data:{revision:2,closeEyeAsset:close}}});
+    expect(await patch(2,"replace",{closeEyeAsset:replacement})).toMatchObject({status:200,body:{data:{revision:3,closeEyeAsset:close,pendingDraft:{closeEyeAsset:replacement}}}});
+    expect(await patch(2,"stale",{closeEyeAsset:null})).toMatchObject({status:409});
+    expect(await patch(3,"calibration-only",{positionX:.2})).toMatchObject({status:200,body:{data:{revision:4,closeEyeAsset:close,pendingDraft:{closeEyeAsset:replacement,positionX:.2}}}});
+    expect(await get("/draft-close-eye-media")).toMatchObject({status:200});
+    expect(await publish(3,"stale-publish")).toMatchObject({status:409});
+    expect(await publish(4,"pub2")).toMatchObject({status:200,body:{data:{revision:5,closeEyeAsset:replacement,positionX:.2}}});
+    expect(await patch(5,"clear",{closeEyeAsset:null})).toMatchObject({status:200,body:{data:{revision:6,closeEyeAsset:replacement,pendingDraft:{closeEyeAsset:null}}}});
+    expect(await get("/draft-close-eye-media")).toMatchObject({status:404});
+    expect(await publish(6,"pub3")).toMatchObject({status:200,body:{data:{revision:7}}});
+    expect((await get()).body).not.toHaveProperty("data.closeEyeAsset");
+    expect(await get("/close-eye-media")).toMatchObject({status:404});
+    expect(await patch(7,"restore",{closeEyeAsset:close})).toMatchObject({status:200,body:{data:{revision:8,pendingDraft:{closeEyeAsset:close}}}});
+    expect(await patch(8,"base-replace",{asset:wrong})).toMatchObject({status:200,body:{data:{revision:9,pendingDraft:{closeEyeAsset:null,asset:wrong}}}});
+    expect(await publish(9,"pub4")).toMatchObject({status:200,body:{data:{revision:10,asset:wrong}}});
+    expect((await get()).body).not.toHaveProperty("data.closeEyeAsset");
+    const legacy=await create("legacy",{key:"pap2935-legacy"});
+    expect(legacy.status).toBe(201);expect(legacy.body).not.toHaveProperty("data.closeEyeAsset");
+  });
+
   it("PAP-2087 persists nullable rarity in the canonical revision ledger without changing effective published metadata",async()=>{
     const upload=await call(founder,{method:"POST",path:"pinoria/items/uploads",idempotencyKey:"pap2087-upload",body:{fileName:"rarity.png",mimeType:"image/png",bytes:png}});
     expect(upload.status).toBe(201);const asset=(upload.body as {data:unknown}).data;
