@@ -4,7 +4,8 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
-import { normalizeParentContact, parentDisplayName, type ParentContactIdentifierType } from "../domain/parent-user";
+import { parentDisplayName } from "../domain/parent-user";
+import { normalizeIntakeParentContact, type IntakeParentContactType } from "../domain/parent-contact-channel";
 import { studentDisplayName, validateBirthProfile, type StudentBirthPrecision } from "../domain/student-profile";
 import { canonicalEffectiveInstant, conditionalIdentityAudit, identityAudit, mapIdentityError } from "./identity-support";
 import { normalizePersonMobile, preparePersonBootstrap } from "./person-actor-bootstrap";
@@ -13,6 +14,7 @@ export interface StudentIntakeReplay { idempotencyKeyHash: string; requestFinger
 export interface CreateStudentIntakeInput extends StudentIntakeReplay {
   displayName: string;
   mobile?: string | null;
+  gender?: "MALE" | "FEMALE" | null;
   birthYear: number | null;
   birthMonth: number | null;
   birthDay: number | null;
@@ -21,7 +23,7 @@ export interface CreateStudentIntakeInput extends StudentIntakeReplay {
   effectiveFrom: string;
   existingParentUserId?: CanonicalId<"parent_user"> | null;
   guardianDisplayName?: string | null;
-  contactType?: ParentContactIdentifierType;
+  contactType?: IntakeParentContactType;
   contactValue?: string;
 }
 export interface StudentIntakeResult {
@@ -29,6 +31,7 @@ export interface StudentIntakeResult {
   parentUserId: CanonicalId<"parent_user">;
   guardianRelationshipId: CanonicalId<"guardian_relationship">;
   createdContactIdentifierId: CanonicalId<"parent_contact_identifier"> | null;
+  createdContactChannelId?: CanonicalId<"parent_contact_channel"> | null;
   parentReused: boolean;
 }
 export interface VoidStudentIntakeInput extends StudentIntakeReplay {
@@ -71,6 +74,10 @@ export class StudentIntakeService {
 
     const birth = validateBirthProfile(input, this.clock().getUTCFullYear());
     const displayName = studentDisplayName(input.displayName);
+    const gender = input.gender ?? null;
+    if (gender !== null && gender !== "MALE" && gender !== "FEMALE") {
+      throw new DomainError({ code: ErrorCode.InvalidInput, message: "Student gender must be MALE, FEMALE or null", category: "validation", httpStatus: 400 });
+    }
     const effectiveFrom = canonicalEffectiveInstant(input.effectiveFrom, "effectiveFrom");
     const at = this.clock().toISOString();
     const selectedParentId = input.existingParentUserId ?? null;
@@ -80,15 +87,16 @@ export class StudentIntakeService {
     if (!selectedParentId && (!input.contactType || typeof input.contactValue !== "string")) {
       throw new DomainError({ code: ErrorCode.InvalidInput, message: "New Parent contact is required", category: "validation", httpStatus: 400 });
     }
-    const contactType = selectedParentId ? null : input.contactType!;
-    const contactValue = selectedParentId ? null : input.contactValue!;
+    const contact = selectedParentId ? null : normalizeIntakeParentContact(input.contactType!, input.contactValue!);
+    const contactType = contact?.type ?? null;
+    const socialContact = contact?.kind === "CHANNEL" ? contact : null;
     const guardianDisplayName = selectedParentId ? null : parentDisplayName(input.guardianDisplayName);
-    const normalizedContact = selectedParentId ? null : normalizeParentContact(contactType!, contactValue!);
+    const normalizedContact = contact?.value ?? null;
     const studentMobile = normalizePersonMobile(input.mobile);
 
     const existingParent = selectedParentId
       ? await this.db.prepare(`SELECT id,status,person_id FROM parent_user_identity_view WHERE id=? LIMIT 1`).bind(selectedParentId).first<ParentRow>()
-      : await this.db.prepare(`
+      : socialContact ? null : await this.db.prepare(`
           SELECT p.id,p.status,p.person_id FROM parent_user_identity_view p
           JOIN parent_contact_identifiers c ON c.parent_user_id=p.id
           WHERE c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL
@@ -136,26 +144,27 @@ export class StudentIntakeService {
     const studentProfileId = createCanonicalId<"student_profile">();
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
     const statements: D1PreparedStatement[] = [];
-    const createdContactIdentifierId = existingParent ? null : createCanonicalId<"parent_contact_identifier">();
-    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at, studentMobile, { fullName: displayName, gender: null, ...birth });
+    const createdContactIdentifierId = existingParent || socialContact ? null : createCanonicalId<"parent_contact_identifier">();
+    const createdContactChannelId = socialContact ? createCanonicalId<"parent_contact_channel">() : null;
+    const studentPerson = preparePersonBootstrap(this.db, context, { kind: "STUDENT", actorId: studentProfileId }, at, studentMobile, { fullName: displayName, gender, ...birth });
     const parentPerson = existingParent ? null : preparePersonBootstrap(this.db, context, { kind: "PARENT", actorId: parentUserId }, at, parentMobile, { fullName: guardianDisplayName });
 
     if (!existingParent) {
       const contactId = createdContactIdentifierId!;
       statements.push(
         this.db.prepare(`INSERT INTO parent_users(id,status,created_at,updated_at,version) VALUES(?,'ACTIVE',?,?,1)`).bind(parentUserId, at, at),
-        this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, contactType, normalizedContact, at),
+        ...(socialContact ? [this.db.prepare(`INSERT INTO parent_contact_channels(id,parent_user_id,channel_type,contact_value,created_at,retired_at,version) VALUES(?,?,?,?,?,NULL,1)`).bind(createdContactChannelId, parentUserId, socialContact.type, socialContact.value, at)] : [this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, contactType, normalizedContact, at)]),
         new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_user_created", "parent_user", parentUserId, {}, at)),
-        new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_contact_identifier_added", "parent_contact_identifier", contactId, { parentUserId, identifierType: contactType, isPrimary: true }, at)),
+        socialContact ? new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_contact_channel_added", "parent_contact_channel", createdContactChannelId!, { parentUserId, channelType: socialContact.type }, at)) : new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_contact_identifier_added", "parent_contact_identifier", contactId, { parentUserId, identifierType: contactType, isPrimary: true }, at)),
         ...(parentPerson?.statements ?? []),
       );
     }
 
     const parentGuard = existingParent && center ? parentCenterPredicate : "";
-    const parentReferenceSql = selectedParentId
+    const parentReferenceSql = selectedParentId || socialContact
       ? `(SELECT p.id FROM parent_user_identity_view p WHERE p.id=? AND p.status='ACTIVE' ${parentGuard} LIMIT 1)`
       : `(SELECT p.id FROM parent_user_identity_view p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL ${parentGuard} LIMIT 1)`;
-    const parentReferenceArgs = [...(selectedParentId ? [parentUserId] : [parentUserId, contactType, normalizedContact]), ...(existingParent && center ? parentCenterArgs : [])];
+    const parentReferenceArgs = [...(selectedParentId || socialContact ? [parentUserId] : [parentUserId, contactType, normalizedContact]), ...(existingParent && center ? parentCenterArgs : [])];
 
     const studentInsert = center
       ? this.db.prepare("INSERT INTO student_profiles(id,status,source_registration_id,created_at,updated_at,version) SELECT ?,'ACTIVE',NULL,?,?,1 FROM centers WHERE id=? AND status='active'")
@@ -173,7 +182,7 @@ export class StudentIntakeService {
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_created", "student_profile", studentProfileId, { birthPrecision: birth.birthPrecision, sourceRegistrationId: null, source: center ? "BO_STUDENT_INTAKE_CENTER" : "BO_STUDENT_INTAKE", ...(center ? { centerId: center.centerId } : {}) }, at)),
       this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,${parentReferenceSql},?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, ...parentReferenceArgs, input.relationshipType, effectiveFrom, at, at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.guardian_relationship_created", "guardian_relationship", guardianRelationshipId, { studentId: studentProfileId, parentUserId, relationshipType: input.relationshipType, isPrimaryGuardian: true, effectiveFrom, sourceRegistrationId: null, parentSelection: selectedParentId ? "EXPLICIT_EXISTING" : "CONTACT_RESOLUTION" }, at)),
-      receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) }, at),
+      receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, ...(createdContactChannelId ? { createdContactChannelId } : {}), parentReused: Boolean(existingParent) }, at),
     );
 
     try {
@@ -183,7 +192,7 @@ export class StudentIntakeService {
       if (raced) return raced;
       mapStudentIntakeError(error);
     }
-    return { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) };
+    return { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, ...(createdContactChannelId ? { createdContactChannelId } : {}), parentReused: Boolean(existingParent) };
   }
 
 
@@ -336,6 +345,7 @@ export class StudentIntakeService {
       parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
       guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
       createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
+      ...(typeof value.createdContactChannelId === "string" ? { createdContactChannelId: parseCanonicalId<"parent_contact_channel">(value.createdContactChannelId) } : {}),
       parentReused: value.parentReused === true,
     };
   }
@@ -378,6 +388,7 @@ export class StudentIntakeService {
       parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
       guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
       createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
+      ...(typeof value.createdContactChannelId === "string" ? { createdContactChannelId: parseCanonicalId<"parent_contact_channel">(value.createdContactChannelId) } : {}),
       parentReused: value.parentReused === true,
     };
   }

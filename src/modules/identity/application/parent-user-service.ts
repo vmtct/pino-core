@@ -12,7 +12,7 @@ import { normalizePersonMobile, preparePersonBootstrap } from "./person-actor-bo
 interface ParentRow{id:string;person_id:string|null;person_version:number|null;display_name:string|null;status:ParentUserStatus;created_at:string;updated_at:string;version:number}
 interface ContactRow{id:string;parent_user_id:string;identifier_type:ParentContactIdentifierType;normalized_value:string;is_primary:number;verified_at:string|null;created_at:string;retired_at:string|null}
 export interface ParentContactInput{identifierType:ParentContactIdentifierType;value:string;isPrimary?:boolean;verified?:boolean}
-export interface ParentSearchResult{parent:ParentUser;contacts:ParentContactIdentifier[]}
+export interface ParentSearchResult{parent:ParentUser;contacts:ParentContactIdentifier[];contactChannels?: Array<{id:string;type:"FACEBOOK"|"ZALO";value:string}>}
 
 export interface StandaloneParentCreateInput {
   displayName: string;
@@ -240,8 +240,9 @@ export class ParentUserService{
     const rows=await this.db.prepare(`
       SELECT DISTINCT p.* FROM parent_user_identity_view p
       LEFT JOIN parent_contact_identifiers i ON i.parent_user_id=p.id AND i.retired_at IS NULL
+      LEFT JOIN parent_contact_channels ch ON ch.parent_user_id=p.id AND ch.retired_at IS NULL
       WHERE p.status='ACTIVE'
-        AND (?='' OR lower(coalesce(p.display_name,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ?)
+        AND (?='' OR lower(coalesce(p.display_name,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ? OR lower(coalesce(i.normalized_value,'')) LIKE ? OR lower(coalesce(ch.contact_value,'')) LIKE ? OR lower(coalesce(ch.contact_value,'')) LIKE ?)
         AND (EXISTS (SELECT 1 FROM parent_center_affiliations pa JOIN centers c ON c.id=pa.center_id AND c.status='active'
           WHERE pa.parent_user_id=p.id AND pa.status='ACTIVE' AND pa.center_id=?)
           OR EXISTS (SELECT 1 FROM guardian_relationships gr JOIN student_profiles sp ON sp.id=gr.student_id AND sp.status='ACTIVE'
@@ -253,8 +254,8 @@ export class ParentUserService{
                   WHERE su.student_profile_id=sp.id AND su.lifecycle='ACTIVE' AND en.effective_from_local_date<=?
                     AND (en.effective_until_exclusive_local_date IS NULL OR en.effective_until_exclusive_local_date>?) AND rc.center_id=?))))
       ORDER BY lower(coalesce(p.display_name,'')),p.id LIMIT ?
-    `).bind(term,like,like,phoneLike,centerId,now,now,centerId,date,date,centerId,Math.max(1,Math.min(25,limit))).all<ParentRow>();
-    return Promise.all(rows.results.map(async row=>({parent:mapParent(row),contacts:(await this.listContacts(parseCanonicalId<"parent_user">(row.id))).filter(contact=>contact.retiredAt===null)})));
+    `).bind(term,like,like,phoneLike,like,phoneLike,centerId,now,now,centerId,date,date,centerId,Math.max(1,Math.min(25,limit))).all<ParentRow>();
+    return Promise.all(rows.results.map(async row=>({parent:mapParent(row),contacts:(await this.listContacts(parseCanonicalId<"parent_user">(row.id))).filter(contact=>contact.retiredAt===null),contactChannels:(await this.db.prepare("SELECT id,channel_type AS type,contact_value AS value FROM parent_contact_channels WHERE parent_user_id=? AND retired_at IS NULL ORDER BY channel_type,id").bind(row.id).all<{id:string;type:"FACEBOOK"|"ZALO";value:string}>()).results})));
   }
   async listContacts(parentUserId:ParentUserId):Promise<ParentContactIdentifier[]>{const rows=await this.db.prepare(`SELECT * FROM parent_contact_identifiers WHERE parent_user_id=? ORDER BY created_at,id`).bind(parentUserId).all<ContactRow>();return rows.results.map(mapContact);}
   private contactInsertStatements(context:RequestContext,parentUserId:ParentUserId,input:ParentContactInput,at:string):{id:ParentContactIdentifierId;statements:D1PreparedStatement[]}{const id=createCanonicalId<"parent_contact_identifier">(),normalized=normalizeParentContact(input.identifierType,input.value),verifiedAt=input.verified?at:null,statement=this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,?,?,?,NULL)`).bind(id,parentUserId,input.identifierType,normalized,input.isPrimary?1:0,verifiedAt,at),audit=new AuditRepository(this.db).prepareAppend(identityAudit(context,"identity.parent_contact_identifier_added","parent_contact_identifier",id,{parentUserId,identifierType:input.identifierType,isPrimary:Boolean(input.isPrimary)},at));return{id,statements:[statement,audit]};}
