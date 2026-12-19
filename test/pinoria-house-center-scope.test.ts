@@ -2,6 +2,7 @@ import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
+import {PinoriaPresenceService} from "../src/modules/pinoria/application/pinoria-presence-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 /** PAP-1249: scoped operator may not enumerate or check-in an unassociated learner. */
@@ -45,6 +46,26 @@ describe("PAP-1249 Pinoria House Center-bound learner scope",()=>{
     const person=await db.prepare("SELECT COUNT(*) n FROM person_student_profile_links WHERE student_profile_id=?").bind(studentA).first<{n:number}>();
     expect(person?.n).toBe(1);
     expect((await db.prepare("SELECT COUNT(*) n FROM pinoria_selfs WHERE person_id=?").bind(personA).first<{n:number}>())?.n).toBe(0);
+  });
+  it("PAP-1967 keeps check-in and check-out presence on the source Center",async()=>{
+    const house=new PinoriaHouseService(db,()=>new Date(at));
+    const presence=new PinoriaPresenceService(db);
+    for(const [student,center,other,digit] of [[studentA,centerA,centerB,"1"],[studentB,centerB,centerA,"3"]] as const){
+      const before=await presence.snapshot(center);
+      const otherBefore=await presence.snapshot(other);
+      const arrival=await house.checkIn(context,{
+        studentProfileId:student,centerId:center,checkedInAt:at,actorUserId:actor,
+        idempotencyKeyHash:digit.repeat(64),requestFingerprint:digit.repeat(64),
+      });
+      await house.checkOut(context,{
+        studentProfileId:student,centerId:center,expectedVersion:arrival.visit.version,
+        checkedOutAt:"2026-10-31T00:10:00.000Z",actorUserId:actor,reason:"QA isolation",
+        idempotencyKeyHash:String(Number(digit)+1).repeat(64),requestFingerprint:digit.repeat(64),
+      });
+      const source=await presence.events(center,before.cursor);
+      expect(source.events.filter(event=>event.sourceId===arrival.visit.id)).toHaveLength(2);
+      expect((await presence.events(other,otherBefore.cursor)).events).toEqual([]);
+    }
   });
   it("preserves valid Center A physical check-in and unified Presence with nullable Character",async()=>{
     const result=await new PinoriaHouseService(db,()=>new Date(at)).checkIn(context,{
