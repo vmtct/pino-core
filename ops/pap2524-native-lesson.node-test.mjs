@@ -9,7 +9,7 @@ const scope={centerId:C,studentId:S,runningClassId:R,localDate:date,teachingCont
 const ctx={requestId:id(10),environment:"development",actor:{actorType:"user",actorId:U,subject:"synthetic"}};
 const principal={userId:U,staffMemberId:T,externalProvider:"local_password",externalSubject:"synthetic",email:"synthetic@example.invalid"};
 const route=(patch={})=>"learning/mission-assignments/"+A+"/lesson-plan?"+new URLSearchParams({...scope,missionId:M,...patch});
-function setup(){
+function setup(useDefaultMedia=false){
  const dbNative=new DatabaseSync(":memory:");dbNative.exec("CREATE TABLE student_mission_assignments(id TEXT PRIMARY KEY,center_id TEXT,student_profile_id TEXT,mission_id TEXT,mission_code_snapshot TEXT,mission_name_snapshot TEXT,context_key TEXT,context_label TEXT,status TEXT,assigned_at TEXT,assigned_by_user_id TEXT,updated_at TEXT,updated_by_user_id TEXT,cancelled_at TEXT,cancelled_reason TEXT,version INTEGER)");
  dbNative.prepare("INSERT INTO student_mission_assignments VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(A,C,S,M,"SYN","Synthetic",scope.teachingContextKey,null,"ASSIGNED",date,U,date,U,null,null,1);
  const db={prepare:q=>({bind:(...args)=>({first:async()=>dbNative.prepare(q).get(...args)??null})})};
@@ -23,7 +23,7 @@ function setup(){
  const reader=createCoreMissionLessonReader({db,access,projector,getProof:async()=>{proofCalls++;return {staffMemberId:T,active};},authorizeLessonRead:async(p,s,m)=>{if(!feature||p.userId!==U||s.centerId!==C||m!==M)denied();},
   getEditorialMapping:async m=>mapping?{missionId:m,reference:B,revision:"R1",admitted:true}:null,allowedRoots:[B],client:{
    page:async p=>{providerCalls++;return {id:p};},children:async()=>{providerCalls++;return {results:[{id:mediaId,type:"image",image:{type:"file",file:{url:"https://assets.example.test/private"}}}],has_more:false};}},
-  allowedMediaHosts:["assets.example.test"],fetchMedia:async()=>{mediaCalls++;return new Response(Uint8Array.from([137,80,78,71,13,10,26,10]),{headers:{"content-type":"image/png"}});}});
+  allowedMediaHosts:["assets.example.test"],...(useDefaultMedia?{}:{fetchMedia:async()=>{mediaCalls++;return new Response(Uint8Array.from([137,80,78,71,13,10,26,10]),{headers:{"content-type":"image/png"}});}})});
  const dispatch=(path=route(),method="GET",c=ctx,p=principal)=>dispatchCoreMissionLessonCandidate(reader,c,p,{path,method});
  return {dbNative,reader,dispatch,setActive:v=>active=v,setFeature:v=>feature=v,setRoster:v=>roster=v,setMapping:v=>mapping=v,stats:()=>({proofCalls,providerCalls,mediaCalls})};
 }
@@ -55,4 +55,37 @@ test("bounded Notion diagnostics use fixed categories without provider URL, payl
   {fetcher:async()=>new Response("SENSITIVE_PAYLOAD",{status:200}),expected:"LESSON_INVALID_PROVIDER_RESPONSE",signal:["page","payload",200]},
  ];
  for(const c of cases){const signals=[],client=createBoundedNotionClient({token:"SENSITIVE_TOKEN",version:"2022-06-28",fetcher:c.fetcher,onFailure:(...args)=>signals.push(args)});await assert.rejects(client.page(B),e=>e.code===c.expected);assert.deepEqual(signals,[c.signal]);assert.ok(!JSON.stringify(signals).includes("SENSITIVE"));}
+});
+test("default Notion transport preserves Workers global fetch receiver",async()=>{
+ const {createBoundedNotionClient}=await import("../src/modules/learning-mission/application/mission-lesson-service.ts");
+ const original=globalThis.fetch,calls=[],signals=[];
+ try{
+  globalThis.fetch=async function(url,init){
+   assert.equal(this,globalThis,"Workers fetch receiver must be globalThis");
+   calls.push([url,init.method,init.headers["Notion-Version"],init.redirect]);
+   return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json"}});
+  };
+  const client=createBoundedNotionClient({token:"synthetic-test-token",version:"2022-06-28",onFailure:(...args)=>signals.push(args)});
+  assert.deepEqual(await client.page(B),{ok:true});
+  assert.deepEqual(await client.children(B),{ok:true});
+  assert.deepEqual(calls,[["https://api.notion.com/v1/pages/"+B,"GET","2022-06-28","error"],["https://api.notion.com/v1/blocks/"+B+"/children?page_size=100","GET","2022-06-28","error"]]);
+  assert.deepEqual(signals,[]);
+ }finally{globalThis.fetch=original;}
+});
+
+test("default private media transport preserves receiver and sends no provider token",async()=>{
+ const original=globalThis.fetch,calls=[];let x;
+ try{
+  globalThis.fetch=async function(url,init){
+   assert.equal(this,globalThis);
+   assert.equal(init.headers,undefined);
+   calls.push([url,init.method,init.redirect]);
+   return new Response(Uint8Array.from([137,80,78,71,13,10,26,10]),{headers:{"content-type":"image/png"}});
+  };
+  x=setup(true);
+  const url=route().replace("/lesson-plan?","/lesson-plan/media/"+mediaId+"?");
+  const result=await x.dispatch(url);
+  assert.equal(result.status,200);
+  assert.deepEqual(calls,[["https://assets.example.test/private","GET","error"]]);
+ }finally{globalThis.fetch=original;x?.dbNative.close();}
 });
