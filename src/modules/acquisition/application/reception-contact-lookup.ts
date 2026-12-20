@@ -12,13 +12,18 @@ interface ReceptionLookupAuthority {
 }
 
 export async function lookupReceptionContact(
-  db:D1Database, authority:ReceptionLookupAuthority, raw:string,
+  db:D1Database, authority:ReceptionLookupAuthority, input:unknown,
 ):Promise<Match> {
-  const centerId = await authority.requireCurrentCenter();
-  if (typeof raw !== "string" || raw.length > 15 || !/^0[0-9 .-]+$/.test(raw)) {
-    throw new TypeError("Invalid reception contact");
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).length !== 2 || !Object.hasOwn(input,"consent") ||
+      !("consent" in input) || input.consent !== true ||
+      !Object.hasOwn(input,"phone") || !("phone" in input) ||
+      typeof input.phone !== "string" || input.phone.length > 15 ||
+      !/^0[35789][0-9]{8}$/.test(input.phone.replace(/[ .-]/g,""))) {
+    throw new TypeError("Invalid reception lookup");
   }
-  const phone = normalizeAcquisitionPhone(raw);
+  const centerId = await authority.requireCurrentCenter();
+  const phone = normalizeAcquisitionPhone(input.phone);
   const scope = leadAggregateScopeSql({global:false,centerIds:[centerId]});
   const {results} = await db.prepare(`
     SELECT l.id, l.version FROM acquisition_leads l
