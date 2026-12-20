@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { dispatchReceptionLookup } from "../src/transport/workforce/reception-lookup-transport";
@@ -12,15 +11,16 @@ it("PAP-2958 passes only contact and consent to lookup and keeps scope in server
   };
   const contact = {phone:"0903456789", consent:true};
   const principal = {staffMemberId:createCanonicalId<"staff_member">()} as Args[2];
+  const db = {} as D1Database;
   const access = {} as Args[1];
   const match = {kind:"found" as const, masked:"******6789", token:"opaque"};
   const lookup = vi.fn<NonNullable<Args[6]>>().mockResolvedValueOnce(match);
   const response = await dispatchReceptionLookup(
-    {...env, DB:env.DB, APP_ENV:"development", RECEPTION_CONFIRMATION_SECRET:"test-only-".repeat(4)},
+    {DB:db, APP_ENV:"development", RECEPTION_CONFIRMATION_SECRET:"test-only-".repeat(4)} as Args[0],
     access, principal, {} as Args[3], "POST", {...scope,...contact}, lookup,
   );
   expect(response).toEqual({data:match});
   expect(lookup).toHaveBeenCalledWith(
-    env.DB, access, expect.objectContaining({scope, principal}), contact,
+    db, access, expect.objectContaining({scope, principal}), contact,
   );
 });
