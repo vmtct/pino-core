@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit && wrangler types --check",
     "test": "npm run test:vitest && npm run test:node",
     "test:vitest": "vitest run",
-    "test:node": "node --import tsx --test test/pap1379-tv-presence-avatar-frame.node-test.mjs test/pap1379-tv-presence-avatar-transport.node-test.mjs",
+    "test:node": "node --import tsx --test test/pap1379-tv-presence-avatar-frame.node-test.mjs test/pap1379-tv-presence-avatar-transport.node-test.mjs test/pap1527-bill-table-read.node-test.mjs test/pap2806-independent-sale-center.node-test.mjs test/pap2806-issued-bill-table.node-test.mjs test/pap2942-subscription-bill-relation.node-test.mjs",
     "test:workforce-staff-records": "vitest run test/workforce-identity-foundation.test.ts test/workforce-staff-records-transport.test.ts test/bo-staff-onboarding-support-reads.test.ts test/bo-staff-management.test.ts",
     "test:workforce-onboarding-staging-registration": "vitest run --config ops/vitest.workforce-onboarding-staging-registration.config.ts",
     "verify:piner-open-studio-live-staging-enablement": "vitest run --config ops/vitest.piner-open-studio-live-staging.config.ts",

@@ -5,6 +5,9 @@ import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {BillingService} from "../../modules/billing/application/billing-service";
 import {BillDraftService} from "../../modules/billing/application/bill-draft-service";
 import {BillIssueService} from "../../modules/billing/application/bill-issue-service";
+import {independentSaleBillCenter} from "../../modules/billing/application/independent-sale-bill-center";
+import {IssuedBillTableReadService,issuedBillTablePage} from "../../modules/billing/application/issued-bill-table-read-service";
+import {subscriptionBillRelation} from "../../modules/billing/application/subscription-bill-relation";
 import {BillTableReadService,billTablePage,matchBillLinkedRecord} from "../../modules/billing/application/bill-table-read-service";
 import type {PaymentMethod,PaymentTransactionKind} from "../../modules/billing/domain/billing";
 import {DomainError} from "../../platform/errors/domain-error";
@@ -26,6 +29,30 @@ export async function dispatchBillingTransport(
   if(!path.startsWith("billing/"))return null;
   await access.authorizeSurfaceEntry(principal,"BO");
   const body=objectBody(request.body),service=new BillingService(env.DB);
+  const subscriptionBills=/^billing\/subscription-bills\/center\/([0-9a-f-]{36})\/subscription\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="GET"&&subscriptionBills){
+    const centerId=id<"center">(subscriptionBills[1]!),subscriptionId=id<"subscription">(subscriptionBills[2]!);
+    if(request.resource?.centerId&&request.resource.centerId!==centerId)invalid("Bill relation Center mismatch");
+    await access.authorizeSurface(principal,"BO",{centerId});
+    await access.authorize(principal,"billing.view",{centerId});
+    await access.authorize(principal,"membership.subscription.view",{centerId});
+    return ok(await subscriptionBillRelation(env.DB,centerId,subscriptionId));
+  }
+  const issuedTable=/^billing\/issued-bill-table\/center\/([0-9a-f-]{36})(?:\/bill\/([0-9a-f-]{36}))?(?:\?.*)?$/.exec(path);
+  if(method==="GET"&&issuedTable){
+    const centerId=id<"center">(issuedTable[1]!);
+    if(request.resource?.centerId&&request.resource.centerId!==centerId)invalid("Bill Table Center mismatch");
+    await access.authorizeSurface(principal,"BO",{centerId});
+    await access.authorize(principal,"billing.view",{centerId});
+    const canReadIdentity=async(permission:string)=>{
+      try{await access.authorize(principal,permission,{centerId});return true;}
+      catch(error){if(error instanceof DomainError&&error.httpStatus===403)return false;throw error;}
+    };
+    const [parent,student]=await Promise.all([canReadIdentity("identity.parent_directory.view"),canReadIdentity("student.profile.view")]);
+    const projection=new IssuedBillTableReadService(env.DB);
+    if(issuedTable[2]){if(path.includes("?"))invalid("Unexpected exact Bill query");const row=await projection.exact(centerId,id<"bill">(issuedTable[2]),{parent,student});if(!row)notFound();return ok(row);}
+    return ok(await projection.page(centerId,issuedBillTablePage(path),{parent,student}));
+  }
   const table=/^billing\/bill-table\/center\/([0-9a-f-]{36})(?:\?.*)?$/.exec(path);
   if(method==="GET"&&table){
     const centerId=id<"center">(table[1]!);
@@ -218,8 +245,18 @@ export async function dispatchBillingTransport(
       walkin?{centerId:id<"center">(walkin.center_id)}:{};
     if(method==="GET"&&!action){
       if(issuedDraft&&request.resource?.centerId&&request.resource.centerId!==issuedDraft.center_id)invalid("Bill Center mismatch");
-      await access.authorize(principal,"billing.view",scope);
+      // PAP-2806: independently issued subscription Bills derive READ scope
+      // only from the immutable Sale line/Subscription owner, never from the
+      // caller's selected Center or current Student affiliation. Leave writes unchanged.
+      const saleCenter=!issuedDraft&&!walkin?await independentSaleBillCenter(env.DB,billId):null;
+      if(saleCenter&&request.resource?.centerId&&request.resource.centerId!==saleCenter)invalid("Bill Center mismatch");
+      if(!issuedDraft&&!walkin&&!saleCenter){
+        const subscriptionBill=await env.DB.prepare("SELECT 1 ok FROM bill_items WHERE bill_id=? LIMIT 1").bind(billId).first<{ok:number}>();
+        if(subscriptionBill)notFound();
+      }
+      await access.authorize(principal,"billing.view",saleCenter?{centerId:saleCenter}:scope);
       const summary=await service.billSummary(billId,body.asOfLocalDate===undefined?undefined:requiredString(body.asOfLocalDate));
+      if(saleCenter&&await independentSaleBillCenter(env.DB,billId)!==saleCenter)notFound();
       if(!issuedDraft)return ok(summary);
       const centerId=id<"center">(issuedDraft.center_id),draftId=id<"bill_draft">(issuedDraft.id);
       const linkedIdentity=matchBillLinkedRecord(
