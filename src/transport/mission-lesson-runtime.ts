@@ -1,5 +1,5 @@
 /** PAP-2524: private Staging QA lesson runtime. Default off, exact fixture, separate ACL. */
-import {editorTarget} from './mission-lesson-pilots';
+import {editorTarget,readerTarget} from './mission-lesson-pilots';
 import type {RequestContext} from '../app/request-context';
 import type {AccessService} from '../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../modules/access-control/domain/types';
@@ -36,7 +36,8 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
  if(!isLessonNamespace(surface,request))return null;
  const config=lessonRuntimeConfig(env);
  if(!config||ctx.environment!=='staging'||ctx.actor?.actorType!=='user'||ctx.actor.support||ctx.actor.actorId!==principal.userId||!principal.staffMemberId)return missing(ctx);
- const target=surface==='BO'?editorTarget(config,pathOf(request)):config;
+ const readerScope=surface==='TOS'?readerTarget(config,new URL(request.path.replace(/^\/+/,''),'https://local.invalid/')):null;
+ const target=surface==='BO'?editorTarget(config,pathOf(request)):readerScope;
  if(!target)return missing(ctx);
  const repo=new MissionLessonMappingRepository({db:env.DB,allowedRoots:[target.root],authorizeMappingEdit:async(_ctx,p,center,mission)=>{
   if(p.userId!==config.manager||center!==config.center||mission!==target.mission)deny();
@@ -49,14 +50,14 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
   const response=await dispatchBoMissionLessonMappingCandidate(repo,ctx,access,principal,request);
   return response?{...response,requestId:ctx.requestId}:missing(ctx);
  }
- if(principal.userId!==config.staff||request.method.toUpperCase()!=='GET')return missing(ctx);
- const path=pathOf(request),base='/learning/mission-assignments/'+config.assignment+'/lesson-plan';
+ if(!readerScope||principal.userId!==config.staff||request.method.toUpperCase()!=='GET')return missing(ctx);
+ const path=pathOf(request),base='/learning/mission-assignments/'+readerScope.assignment+'/lesson-plan';
  if(path!==base&&!path.startsWith(base+'/media/'))return missing(ctx);
- const reader=createCoreMissionLessonReader({db:env.DB,access,allowedRoots:[config.root],allowedMediaHosts:config.hosts,ttlMs:0,
+ const reader=createCoreMissionLessonReader({db:env.DB,access,allowedRoots:[readerScope.root],allowedMediaHosts:config.hosts,ttlMs:0,
   client:createBoundedNotionClient({token:env.LESSON_M2_NOTION_TOKEN??'',version:config.version,onFailure:(operation,reason,status)=>console.warn('PAP2524_PRIVATE_PROVIDER_FAILURE',operation,reason,status??0)}),
   getProof:id=>new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(id),
   authorizeLessonRead:async(p,scope,mission)=>{
-   if(p.userId!==config.staff||scope.centerId!==config.center||mission!==config.mission)deny();
+   if(p.userId!==config.staff||scope.centerId!==config.center||mission!==readerScope.mission)deny();
    await access.authorize(p,'learning.mission.lesson.read',{centerId:parseCanonicalId<'center'>(scope.centerId)});
   },
   getEditorialMapping:id=>repo.getEditorialMapping(id)
