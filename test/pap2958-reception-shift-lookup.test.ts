@@ -19,14 +19,14 @@ it("PAP-2958 confirms a consented match during the staff member's effective shif
   const scope = {centerId, workDate:"2026-12-21", shiftTemplateId:"day", assignmentId:"shift"} as Context["scope"];
   const principal = {staffMemberId:"staff"} as Context["principal"];
   const proof = receptionConfirmation("test-only-".repeat(4));
-  const canLookupReceptionContact = vi.fn(async () => true);
+  const canLookupReceptionContact = vi.fn(() => Promise.resolve(true));
   const result = await lookupOnReceptionShift(env.DB, {
     principal, scope, proof, canLookupReceptionContact,
     centerLocalMinute: () => "2026-12-21T09:00",
-    slots: {resolveOwnFrontDeskAssignment: async () => ({
+    slots: {resolveOwnFrontDeskAssignment: () => Promise.resolve({
       assignmentId: scope.assignmentId, slot:{key:scope},
     })} as unknown as Context["slots"],
-    work: {resolve: async assignmentId => ({
+    work: {resolve: assignmentId => Promise.resolve<Awaited<ReturnType<Context["work"]["resolve"]>>>({
       assignmentId, reconciliationRequired:false, timeBasis:"SHIFT_TEMPLATE", coverageMode:"CUSTOM_RANGE",
       windows:[{startsLocal:"2026-12-21T08:00", endsLocal:"2026-12-21T10:00", sourceType:"CUSTOM_RANGE", sourceIds:[]}],
     })},
