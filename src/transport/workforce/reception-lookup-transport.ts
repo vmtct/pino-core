@@ -23,6 +23,7 @@ export async function dispatchReceptionLookup(
   access: AccessService, principal: AccessPrincipal,
   shifts: Pick<WorkforceShiftOperationsService,"listOwnAssignments">,
   method: string, input: Record<string,unknown>,
+  lookup: typeof lookupStaffedReceptionContact = lookupStaffedReceptionContact,
 ) {
   const secret = env.RECEPTION_CONFIRMATION_SECRET;
   if ((env.APP_ENV !== "staging" && env.APP_ENV !== "development") ||
@@ -45,7 +46,7 @@ export async function dispatchReceptionLookup(
     assignmentId: parseCanonicalId<"shift_assignment">(assignmentId),
   };
   try {
-    const data = await lookupStaffedReceptionContact(env.DB, access, {
+    const data = await lookup(env.DB, access, {
       principal, scope, centerLocalMinute:localMinute, proof:receptionConfirmation(secret),
       slots:new ReceptionScheduledSlotReader(env.DB, shifts),
       work:new WorkforceEffectiveWorkWindowService(env.DB),
