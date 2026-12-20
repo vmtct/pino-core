@@ -32,6 +32,7 @@ interface ContactRow {
 }
 
 interface SubscriptionDirectoryRow {
+  purchased_sessions:number|null;consumed_sessions:number;remaining_sessions:number|null;
   id:string;student_profile_id:string;student_display_name:string;path_program_id:string;path_display_name:string;
   lifecycle:string;service_starts_on:string|null;contractual_ends_on:string|null;weekly_session_commitment:number;
   term_weeks:number|null;commercial_reference:string|null;created_at:string;updated_at:string;version:number;
@@ -39,6 +40,7 @@ interface SubscriptionDirectoryRow {
   unit_balance:number|null;
 }
 export interface SubscriptionDirectoryItem {
+  diaryUsage?:{purchasedSessions:number|null;consumedSessions:number;remainingSessions:number|null};
   id:CanonicalId<"subscription">;studentProfileId:CanonicalId<"student_profile">;studentDisplayName:string;
   pathProgramId:CanonicalId<"path_program">;pathDisplayName:string;lifecycle:string;
   serviceStartsOn:string|null;contractualEndsOn:string|null;weeklyCommitment:number;termWeeks:number|null;
@@ -213,6 +215,7 @@ export class LearnerLifecycleReadService {
     const pageParams:(string|number|null)[]=[...filterParams,beforeCreatedAt,beforeCreatedAt,beforeCreatedAt,beforeSubscriptionId,limit+1];
     const rows=(await this.db.prepare(`SELECT s.id,s.student_profile_id,sp.display_name student_display_name,s.path_program_id,p.display_name path_display_name,
       s.lifecycle,s.service_starts_on,s.contractual_ends_on,s.weekly_session_commitment,s.term_weeks,s.commercial_reference,
+      ${input.owningCenterId?"usage.purchased_sessions,usage.consumed_sessions,usage.remaining_sessions,":""}
       s.product_plan_id,s.created_at,s.updated_at,s.version,
       COALESCE((SELECT bi.unit_price_minor FROM bill_items bi WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),
         (SELECT pp.list_price_minor FROM product_plans pp WHERE pp.id=s.product_plan_id)) list_price_minor,
@@ -220,6 +223,7 @@ export class LearnerLifecycleReadService {
       COALESCE((SELECT b.bill_discount_minor FROM bill_items bi JOIN bills b ON b.id=bi.bill_id WHERE bi.subscription_id=s.id ORDER BY bi.created_at DESC LIMIT 1),0) bill_discount_minor,
       ${this.unitBalanceSql()} unit_balance
       FROM subscriptions s JOIN student_profile_identity_view sp ON sp.id=s.student_profile_id JOIN path_programs p ON p.id=s.path_program_id
+      ${input.owningCenterId?"JOIN subscription_diary_usage usage ON usage.id=s.id AND usage.center_id=s.center_id":""}
       WHERE ${filterWhere} AND ${cursorClause} ORDER BY s.created_at DESC,s.id DESC LIMIT ?`)
       .bind(...pageParams).all<SubscriptionDirectoryRow>()).results;
     const hasMore=rows.length>limit,selected=rows.slice(0,limit);
@@ -228,6 +232,7 @@ export class LearnerLifecycleReadService {
       return{id:parseCanonicalId<"subscription">(row.id),studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),studentDisplayName:row.student_display_name,
         pathProgramId:parseCanonicalId<"path_program">(row.path_program_id),pathDisplayName:row.path_display_name,lifecycle:row.lifecycle,
         serviceStartsOn:row.service_starts_on,contractualEndsOn:row.contractual_ends_on,weeklyCommitment:row.weekly_session_commitment,termWeeks:row.term_weeks,
+        ...(input.owningCenterId?{diaryUsage:{purchasedSessions:row.purchased_sessions,consumedSessions:row.consumed_sessions,remainingSessions:row.remaining_sessions}}:{}),
         commercialReference:row.commercial_reference,productPlanId:row.product_plan_id?parseCanonicalId<"product_plan">(row.product_plan_id):null,
         listPriceMinor:list,itemDiscountMinor:itemDiscount,billDiscountMinor:billDiscount,finalAmountMinor:list===null?null:Math.max(0,list-itemDiscount-billDiscount),
         historicalBalance:balance,effectiveAvailableUnits:balance===null?null:row.lifecycle==="ACTIVE"?balance:0,createdAt:row.created_at,updatedAt:row.updated_at,version:row.version};

@@ -59,6 +59,8 @@ export interface CatalogProductPlanPatch {
   badge?:ProductPlanBadge;
 }
 export interface CreateSaleInput {
+  /** Explicit contract count. Omitted when no commercial evidence was supplied. */
+  purchasedSessions?:number;
   /** PAP-1350: immutable owning Center, never inferred from current UI selection. */
   centerId:CanonicalId<"center">;
   payerParentUserId:CanonicalId<"parent_user">;
@@ -181,6 +183,9 @@ export class BillingService {
 
   private async createSaleInternal(context:RequestContext,input:CreateSaleInput,mode:"LEGACY_UNIT"|"CONTRACTUAL"):Promise<SaleResult> {
     validateReplay(input);
+    if(input.purchasedSessions!==undefined && (mode!=="CONTRACTUAL" ||
+      !Number.isSafeInteger(input.purchasedSessions) || input.purchasedSessions<1))
+      invalid("Purchased sessions require a positive contractual count");
     const replay=await this.replay("billing.sale.create",input.idempotencyKeyHash,input.requestFingerprint);
     if(replay)return this.saleResult(replay.billId,replay.subscriptionId);
     const plan=await this.requireProductPlan(input.productPlanId);
@@ -203,6 +208,11 @@ export class BillingService {
         .bind(billId,input.payerParentUserId,plan.currency,billDiscount,input.dueOn??null,campaign,at,at),
       this.db.prepare("INSERT INTO subscriptions(id,center_id,student_profile_id,path_program_id,lifecycle,service_starts_on,contractual_starts_on,contractual_ends_on,weekly_session_commitment,commercial_reference,product_plan_id,term_weeks,activation_requires_placement,created_at,updated_at,version) VALUES(?,?,?,?,'DRAFT',?,?,?,?,?,?,?,?,?,?,1)")
         .bind(subscriptionId,input.centerId,input.studentProfileId,input.pathProgramId,starts,starts,ends,plan.cadence,commercialReference,plan.id,plan.termWeeks,activateImmediately?0:1,at,at),
+      // Snapshot only within this new Sale batch, before activation. Never modify on replay.
+      ...(input.purchasedSessions===undefined ? [] : [
+        this.db.prepare("UPDATE subscriptions SET purchased_sessions=? WHERE id=? AND lifecycle='DRAFT'")
+          .bind(input.purchasedSessions,subscriptionId)
+      ]),
       ...(movementId?[this.db.prepare("INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES(?,?,'PURCHASED',?,?,?)")
         .bind(movementId,subscriptionId,plan.purchasedUnits,input.createdByUserId,at)]:[]),
       // PAP-2364: recheck the exact catalog snapshot inside the same atomic sale batch.
@@ -215,6 +225,7 @@ export class BillingService {
         centerId:input.centerId,payerParentUserId:input.payerParentUserId,studentProfileId:input.studentProfileId,
         pathProgramId:input.pathProgramId,productPlanId:plan.id,subscriptionId,
         listPriceMinor:plan.listPriceMinor,itemDiscountMinor:itemDiscount,billDiscountMinor:billDiscount,
+        ...(input.purchasedSessions===undefined?{}:{purchasedSessions:input.purchasedSessions}),
         cadence:plan.cadence,termWeeks:plan.termWeeks,purchasedUnits:movementId?plan.purchasedUnits:null,
         contractualStartsOn:starts,contractualEndsOn:ends
       },at),

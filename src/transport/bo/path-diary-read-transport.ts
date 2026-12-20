@@ -105,7 +105,7 @@ export async function dispatchBoPathDiaryRead(
  }
  if(detail){
   const diaryId=parseCanonicalId<'learning_path_diary'>(detail[1]!);
-  const value=await service.get(ctx,diaryId,centerId);
+  const value=await service.get(ctx,diaryId,centerId,true);
   if(!value)throw new DomainError({code:ErrorCode.NotFound,message:'Path Diary not found',category:'not_found',httpStatus:404});
   return {status:200,body:{data:await projectDiary(value,centerId)}};
  }
@@ -132,7 +132,7 @@ export async function dispatchBoPathDiaryRead(
    rawOffset+=rows.length;
    for(const row of rows){
     try{
-     const data=await service.get(ctx,row.id,centerId);
+     const data=await service.get(ctx,row.id,centerId,true);
      if(!data||String(data.studentId)!==String(studentId))continue;
      if(skipAuthorized>0){skipAuthorized--;continue;}
      const diaryId=parseCanonicalId<'learning_path_diary'>(row.id);
@@ -178,7 +178,7 @@ export async function dispatchBoPathDiaryRead(
   rawOffset+=rows.length;
   for(const row of rows){
    try {
-    const data=await service.get(ctx,row.id,centerId);
+    const data=await service.get(ctx,row.id,centerId,true);
     if(!data)continue;
     if(skipAuthorized>0){skipAuthorized--;continue;}
     visible.push(await projectDiary(data,centerId));

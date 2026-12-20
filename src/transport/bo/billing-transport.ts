@@ -100,6 +100,7 @@ export async function dispatchBillingTransport(
       studentProfileId:id<"student_profile">(requiredString(body.studentProfileId)),
       centerId,pathProgramId,
       productPlanId:id<"product_plan">(requiredString(body.productPlanId)),
+      ...(body.purchasedSessions===undefined?{}:{purchasedSessions:integer(body.purchasedSessions,1)}),
       contractualStartsOn:requiredString(body.contractualStartsOn),
       ...(body.contractualEndsOn===undefined?{}:{contractualEndsOn:nullableString(body.contractualEndsOn)}),
       deferActivation:false, // PAP-1350: immediate usable Sale; no placement gate.

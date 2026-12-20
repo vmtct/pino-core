@@ -11,6 +11,11 @@ function fail(message) { throw new Error("STAGING_CD_HOLD: " + message); }
 // PAP-1061: explicit, immutable admission after a real staging-data clone rehearsal.
 // Never broaden the generic additive-only allowlist. Any SQL content drift is denied.
 const STRUCTURAL_MIGRATION_ADMISSIONS = Object.freeze({
+  // PAP-1351 Subscription consumption. Staging clone rehearsal: 29 subscriptions, 2 Diaries, zero FK violations.
+  "0231_subscription_diary_consumption.sql": Object.freeze({
+    sha256: "325bf9a4372ca382c42f131ee826ced46ad924fb08f09c899f99671c342e63be",
+    previousHead: "0230_parent_contact_channels.sql",
+  }),
   // PAP-2920: exact custom hours trigger upgrade; predecessor and SQL pinned.
   "0229_workforce_custom_effective_hours.sql": Object.freeze({
     sha256: "b9c46743022fce2e4c57d072c66c96168d3657c1f8888ce11c4abcd85cf15ff4",
@@ -639,6 +644,12 @@ export function verifyStagingMigrationLedger({ mode, appliedNames, migrationSour
     // PAP-2474: exact migration and predecessor bytes; never generic DDL admission.
     // PAP-2796: pin exact Stage 1 SQL and predecessor; no generic admission.
     // PAP-2850: preserve the exact applied predecessor and immutable SQL bytes.
+    if (file === "0231_subscription_diary_consumption.sql") {
+      if (pending.length === 1 && isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
+          createHash("sha256").update(String(migrationSources["0230_parent_contact_channels.sql"])).digest("hex") ===
+            "e57ebba786a6b71d4b8845092de1bb06dfddf7c32993b800609dc099d821ed64") continue;
+      fail("requires exact PAP-1351 0231 subscription consumption admission: " + file);
+    }
     if (file === "0229_workforce_custom_effective_hours.sql") {
       if (isAdmittedStructuralMigration(file, contents, appliedNames, pending) &&
         createHash("sha256").update(String(migrationSources["0228_learning_mission_lesson_sources.sql"])).digest("hex") ===
