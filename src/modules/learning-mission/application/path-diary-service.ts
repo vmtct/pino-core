@@ -10,6 +10,7 @@ import {
 } from '../domain/path-diary';
 
 interface DiaryRow {
+ subscription_id?:string|null;
  id:string;center_id:string;student_id:string;teaching_context_key:string;path_key:string;running_class_id:string|null;
  status:'REGISTERED'|'CLOSED';interest:number|null;notes:string|null;difficulty:string|null;
  draft_saved_at:string|null;draft_saved_by_user_id:string|null;registered_at:string;registered_by_user_id:string;closed_at:string|null;closed_by_user_id:string|null;updated_at:string;version:number;
@@ -84,10 +85,12 @@ export class PathDiaryService {
   const m=await this.db.prepare('SELECT * FROM learning_path_diary_missions WHERE diary_id=? ORDER BY ordinal,id').bind(row.id).all<ChildRow>();
   return mapped(row,m.results);
  }
- async get(ctx:RequestContext,id:string,centerId:string):Promise<PathDiary|null> {
+ async get(ctx:RequestContext,id:string,centerId:string,includeAllocation=false):Promise<(PathDiary & {subscriptionLinked?:boolean})|null> {
   actor(ctx);const r=await this.raw(id,centerId);if(!r)return null;
   await this.auth.authorize(ctx,'READ',scopeOf(r));
-  return this.hydrate(r);
+  const diary=await this.hydrate(r);
+  if(!includeAllocation||r.subscription_id===undefined)return diary;
+  return {...diary,subscriptionLinked:r.subscription_id!==null};
  }
  async resolveByOccurrence(ctx:RequestContext,input:DiaryOccurrenceQuery):Promise<DiaryOccurrenceResolution> {
   actor(ctx);await this.auth.authorize(ctx,'READ',input);
