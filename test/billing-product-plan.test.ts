@@ -569,6 +569,57 @@ describe("PAP-1424 / PLT-BILL-HO — HO-only Subscription Bill void",()=>{
   });
 });
 
+describe("PAP-2806 independent Sale Bill read scope",()=>{
+  it("authorizes assigned Center read without granting cross-Center or write access",async()=>{
+    const bootstrap=await ensureFounderBootstrap(db,context(),"pap2806-founder@pino.invalid");
+    await ensurePermissionRegistry(db,context());
+    const access=new AccessService(db);
+    const founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:`local-password:${bootstrap.founderUserId}`,email:bootstrap.normalizedEmail};
+    const otherCenter=createCanonicalId<"center">(),at=clock().toISOString();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(otherCenter,"pap2806-other","Other",at,at).run();
+    const actor=async(c:CanonicalId<"center">,keys:string[])=>{
+      const uid=createCanonicalId<"access_user">();
+      await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(uid,at,at).run();
+      const role=await access.createRole(context(),founder,{roleKey:"pap2806-"+uid,displayName:"Synthetic read",permissionKeys:keys});
+      await access.assignRole(context(),founder,{userId:uid,roleId:role,scopeType:"CENTER",scopeId:c});
+      return {userId:uid,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:"local-password:"+uid,email:"pap2806@pino.invalid"};
+    };
+    const reader=await actor(centerId,["team.bo.access","billing.view","membership.subscription.view"]);
+    const foreign=await actor(otherCenter,["team.bo.access","billing.view","membership.subscription.view"]);
+    const noBilling=await actor(centerId,["team.bo.access"]);
+    const plan=(await billing.listProductPlans()).find(x=>x.enabled&&x.cadence===2&&x.termWeeks===12)!;
+    const sale=await billing.createSale(context(),saleInput("pap2806-scope-read",plan.id,0,0));
+    const p=`billing/bills/${sale.bill.bill.id}`;
+    const req={method:"GET" as const,path:p,resource:{centerId}};
+    expect(await executeBoAccessAsPrincipal(env,req,reader)).toMatchObject({status:200,body:{data:{bill:{id:sale.bill.bill.id}}}});
+    expect((await executeBoAccessAsPrincipal(env,req,foreign)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,req,noBilling)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,{...req,resource:{centerId:otherCenter}},reader)).status).toBe(400);
+    const table={method:"GET" as const,path:`billing/issued-bill-table/center/${centerId}?limit=100`,resource:{centerId}};
+    const listed=await executeBoAccessAsPrincipal(env,table,reader);
+    expect(listed.status).toBe(200);
+    const data=(listed.body as {data?:{coverage?:unknown;items?:unknown[]}}).data;
+    expect(data?.coverage).toBe("CENTER_BOUND_ISSUED_SUBSCRIPTION_BILLS");
+    const listedBill=data?.items?.find(row=>typeof row==="object"&&row!==null&&"billId" in row&&row.billId===sale.bill.bill.id);
+    expect(listedBill).toMatchObject({billId:sale.bill.bill.id,draftId:null,creationSource:"INDEPENDENT_SALE",payerDisplay:{state:"REDACTED",label:null},collectedAmountMinor:0});
+    expect((await executeBoAccessAsPrincipal(env,table,foreign)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,table,noBilling)).status).toBe(403);
+    const exact={method:"GET" as const,path:`billing/issued-bill-table/center/${centerId}/bill/${sale.bill.bill.id}`,resource:{centerId}};
+    expect(await executeBoAccessAsPrincipal(env,exact,reader)).toMatchObject({status:200,body:{data:{billId:sale.bill.bill.id,draftId:null,centerId}}});
+    expect((await executeBoAccessAsPrincipal(env,exact,foreign)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,{...exact,path:exact.path+"?limit=1"},reader)).status).toBe(400);
+    const exactItem=sale.bill.items[0]!;
+    const reverse={method:"GET" as const,path:`billing/subscription-bills/center/${centerId}/subscription/${exactItem.subscriptionId}`,resource:{centerId}};
+    expect(await executeBoAccessAsPrincipal(env,reverse,reader)).toMatchObject({status:200,body:{data:{subscriptionId:exactItem.subscriptionId,scopeCenterId:centerId,items:[{itemId:exactItem.id,billId:sale.bill.bill.id,subscriptionId:exactItem.subscriptionId}]}}});
+    expect((await executeBoAccessAsPrincipal(env,reverse,foreign)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,reverse,noBilling)).status).toBe(403);
+    const billOnly=await actor(centerId,["team.bo.access","billing.view"]);
+    expect((await executeBoAccessAsPrincipal(env,reverse,billOnly)).status).toBe(403);
+
+    expect((await executeBoAccessAsPrincipal(env,{method:"POST",path:p+"/void",body:{expectedVersion:sale.bill.bill.version,reason:"denied"}},reader)).status).toBe(403);
+  });
+});
+
 function saleInput(seed:string,productPlanId:CanonicalId<"product_plan">,itemDiscountMinor=100000,billDiscountMinor=100000){
   return {
     centerId,payerParentUserId:parentId,
