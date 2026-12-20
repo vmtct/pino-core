@@ -1,4 +1,5 @@
 /** PAP-2524: private Staging QA lesson runtime. Default off, exact fixture, separate ACL. */
+import {editorTarget} from './mission-lesson-pilots';
 import type {RequestContext} from '../app/request-context';
 import type {AccessService} from '../modules/access-control/application/access-service';
 import type {AccessPrincipal} from '../modules/access-control/domain/types';
@@ -35,14 +36,16 @@ export async function dispatchMissionLessonRuntime(surface:'BO'|'TOS',env:Runtim
  if(!isLessonNamespace(surface,request))return null;
  const config=lessonRuntimeConfig(env);
  if(!config||ctx.environment!=='staging'||ctx.actor?.actorType!=='user'||ctx.actor.support||ctx.actor.actorId!==principal.userId||!principal.staffMemberId)return missing(ctx);
- const repo=new MissionLessonMappingRepository({db:env.DB,allowedRoots:[config.root],authorizeMappingEdit:async(_ctx,p,center,mission)=>{
-  if(p.userId!==config.manager||center!==config.center||mission!==config.mission)deny();
+ const target=surface==='BO'?editorTarget(config,pathOf(request)):config;
+ if(!target)return missing(ctx);
+ const repo=new MissionLessonMappingRepository({db:env.DB,allowedRoots:[target.root],authorizeMappingEdit:async(_ctx,p,center,mission)=>{
+  if(p.userId!==config.manager||center!==config.center||mission!==target.mission)deny();
   const centerId=parseCanonicalId<'center'>(center);
   await access.authorizeSurface(p,'BO',{centerId});
   await access.authorize(p,'learning.mission.lesson_mapping.edit',{centerId});
  }});
  if(surface==='BO'){
-  if(principal.userId!==config.manager||pathOf(request)!=='/learning/missions/'+config.mission+'/lesson-source')return missing(ctx);
+  if(principal.userId!==config.manager)return missing(ctx);
   const response=await dispatchBoMissionLessonMappingCandidate(repo,ctx,access,principal,request);
   return response?{...response,requestId:ctx.requestId}:missing(ctx);
  }
