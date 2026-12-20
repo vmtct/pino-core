@@ -24,7 +24,7 @@ import {HouseMembershipService} from "../../modules/membership/application/house
 import {LearnerLifecycleReadService} from "../../modules/membership/application/learner-lifecycle-read-service";
 import {OpenStudioEligibilityMembershipReader,OpenStudioMembershipReader} from "../../modules/membership/application/open-studio-membership-reader";
 import {resolveContractualCompletion} from "../../modules/membership/application/subscription-contractual-completion";
-import {readDiaryConsumption} from "../../modules/membership/application/subscription-diary-consumption";
+import {readDiaryConsumption,readDiarySources} from "../../modules/membership/application/subscription-diary-consumption";
 import {SubscriptionContractEndService} from "../../modules/membership/application/subscription-contract-end-service";
 import {SubscriptionNeutralizationService} from "../../modules/membership/application/subscription-neutralization-service";
 import {SubscriptionService} from "../../modules/membership/application/subscription-service";
@@ -342,7 +342,15 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     await authorize(access,principal,"membership.subscription.view",scope);
     if(method==="GET"){
       if(Object.keys(body).length!==0)invalid("Contractual read does not accept a body");
-      if(contractualRoute[2]==="diary-consumption")return ok(await readDiaryConsumption(db,subscriptionId,centerId));
+      if(contractualRoute[2]==="diary-consumption"){
+        const totals=await readDiaryConsumption(db,subscriptionId,centerId);
+        if(!totals.consumedSessions)return ok({...totals,sources:[]});
+        if(context.actor?.actorType!=="user"||context.actor.actorId!==principal.userId)return ok(totals);
+        await access.authorizeSurfaceEntry(principal,"BO");
+        const sources=await readDiarySources(db,subscriptionId,centerId,async key=>
+          isCanonicalId(key)&&await canAuthorize(access,principal,"session.roster.view",{...scope,runningClassId:id<"running_class">(key)}));
+        return ok({...totals,sources});
+      }
       const canManage=await canAuthorize(access,principal,"membership.subscription.manage",scope);
       const state=await new SubscriptionContractEndService(db).read(context,{subscriptionId,centerId},canManage);
       await authorize(access,principal,"membership.subscription.view",scope);

@@ -39,3 +39,27 @@ export async function readDiaryConsumption(
     provenance: "DIRECT_DIARY_LINK"
   };
 }
+
+// Source previews are narrower than the all-Center count. Do not project notes or media.
+export async function readDiarySources(
+  db:D1Database, subscriptionId:CanonicalId<"subscription">, centerId:CanonicalId<"center">,
+  canReadClass:(classId:string)=>Promise<boolean>
+){
+  const {results}=await db.prepare(`
+    SELECT d.id,substr(d.teaching_context_key,-10) AS day,d.status,d.running_class_id
+    FROM learning_path_diaries d JOIN subscriptions s ON s.id=d.subscription_id
+    WHERE s.id=? AND s.center_id=? AND d.center_id=s.center_id
+      AND d.student_id=s.student_profile_id AND d.path_key=s.path_program_id
+      AND d.status IN ('REGISTERED','CLOSED') AND d.running_class_id IS NOT NULL
+      AND d.teaching_context_key=d.running_class_id||':'||substr(d.teaching_context_key,-10)
+    ORDER BY day DESC,d.id DESC LIMIT 30
+  `).bind(subscriptionId,centerId).all<{id:string;day:string;status:string;running_class_id:string}>();
+  const grants=new Map<string,boolean>();
+  const sources:{id:string;day:string;status:string}[]=[];
+  for(const row of results){
+    const key=row.running_class_id;
+    if(!grants.has(key))grants.set(key,await canReadClass(key));
+    if(grants.get(key))sources.push({id:row.id,day:row.day,status:row.status});
+  }
+  return sources;
+}

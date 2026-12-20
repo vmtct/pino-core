@@ -10,7 +10,7 @@ import { contractualRecurringSourceSql } from "../src/modules/participation/appl
 import { planParticipationRebuildRehearsal } from "../ops/pap2794-participation-rebuild-rehearsal";
 import { FounderEnergySeedCorrectionService, type EnergySeedCorrectionResult } from "../src/modules/wish/application/founder-energy-seed-correction-service";
 import { SubscriptionService } from "../src/modules/membership/application/subscription-service";
-import { readDiaryConsumption } from "../src/modules/membership/application/subscription-diary-consumption";
+import { readDiaryConsumption, readDiarySources } from "../src/modules/membership/application/subscription-diary-consumption";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import type { SettlementInput } from "../src/modules/participation/domain/settlement";
 import { executeFounderRequest } from "../src/transport/founder/founder-transport";
@@ -347,6 +347,9 @@ describe("PAP-1351 direct Diary consumption",()=>{
       db.prepare("UPDATE subscriptions SET lifecycle='ACTIVE',activated_at=?,updated_at=?,version=2 WHERE id=?").bind(at,at,second),
       db.prepare("INSERT INTO enrollments(id,subscription_id,running_class_id,effective_from_local_date,seat_continuity_key,created_at,updated_at,version) VALUES(?,?,?,'2026-09-08',?,?,?,1)").bind(createCanonicalId<"enrollment">(),second,nextClass,createCanonicalId<"seat_continuity">(),at,at)
     ]);
+    const sources=await readDiarySources(readOnly,f.subscriptionId,f.centerId,()=>Promise.resolve(true));
+    expect(sources.map(s=>s.day)).toEqual(["2026-09-08","2026-09-08","2026-09-07","2026-09-07","2026-09-01"]);
+    expect(sources.at(-1)?.id).toBe(start.id);
     const ambiguousBefore=await snapshot();
     expect(await projection()).toMatchObject({consumedSessions:6,remainingSessions:-1,overage:true});
     expect(await readDiaryConsumption(readOnly,second,f.centerId)).toMatchObject({consumedSessions:0,purchasedSessions:null,remainingSessions:null,overage:null});
