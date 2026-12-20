@@ -318,6 +318,10 @@ describe("PAP-1351 direct Diary consumption",()=>{
     ]);
     const diary=(cls:string|null,key:string,student=f.studentId,center=f.centerId,path=f.pathId)=>{const id=createCanonicalId<"learning_path_diary">();return{id,statement:db.prepare("INSERT INTO learning_path_diaries(id,center_id,student_id,teaching_context_key,path_key,running_class_id,registered_at,registered_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(id,center,student,key,path,cls,at,f.userId,at,at)};};
     const start=diary(f.classId,f.classId+":2026-09-01");
+    // This suite rehearses 0222. Apply the real additive migration only inside this isolated test.
+    const consumption=rehearsal.TEST_MIGRATIONS.filter(m=>m.name==="0231_subscription_diary_consumption.sql");
+    expect(consumption).toHaveLength(1);
+    await applyD1Migrations(db,consumption);
     await db.prepare("UPDATE subscriptions SET purchased_sessions=5 WHERE id=?").bind(f.subscriptionId).run();
     const rows=[start,diary(f.classId,f.classId+":2026-09-07"),diary(nextClass,nextClass+":2026-09-08"),diary(nextClass,nextClass+":2026-09-20"),
       diary(f.classId,f.classId+":2026-08-31"),diary(f.classId,f.classId+":2026-09-08"),diary(nextClass,nextClass+":2026-09-07"),
