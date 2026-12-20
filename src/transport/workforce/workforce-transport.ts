@@ -1,3 +1,4 @@
+import { dispatchReceptionLookup } from "./reception-lookup-transport";
 import { StaffCenterAssignmentReader } from "../../modules/access-control/application/staff-center-assignment";
 import { BoStudentVisitReadService } from "../../modules/participation/application/bo-student-visit-read-service";
 import { createRequestContext } from "../../app/request-context";
@@ -72,6 +73,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
     if(support){
       const photoPath=request.path.replace(/^\/+|\/+$/g,"");
+      if(photoPath==="reception/intake/lookup") throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Reception lookup unavailable in support sessions",category:"forbidden",httpStatus:403});
       if(photoPath.startsWith("timekeeping/photo/"))
         throw new DomainError({code:ErrorCode.AccessSupportSessionReadOnly,message:"Staff camera evidence is unavailable in support sessions",category:"forbidden",httpStatus:403});
       assertSupportRequestAllowed(support.mode,request.method,request.path,"WORKFORCE");
@@ -94,6 +96,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeSelfProfileMutation: access.authorizeSelfProfileMutation.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
+  if(path==="reception/intake/lookup") return dispatchReceptionLookup(env,access,principal,shifts,method,input);
   const receptionReady=await dispatchReceptionReady(env,access,principal,shifts,method,path,input);
   if(receptionReady) return receptionReady;
   const classOpening=await dispatchClassOpening(env,access,principal,method,path,input);
