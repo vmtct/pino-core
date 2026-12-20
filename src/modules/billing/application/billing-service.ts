@@ -183,8 +183,7 @@ export class BillingService {
 
   private async createSaleInternal(context:RequestContext,input:CreateSaleInput,mode:"LEGACY_UNIT"|"CONTRACTUAL"):Promise<SaleResult> {
     validateReplay(input);
-    if(input.purchasedSessions!==undefined && (mode!=="CONTRACTUAL" ||
-      !Number.isSafeInteger(input.purchasedSessions) || input.purchasedSessions<1))
+    if(input.purchasedSessions!==undefined && (!Number.isSafeInteger(input.purchasedSessions) || input.purchasedSessions<1))
       invalid("Purchased sessions require a positive contractual count");
     const replay=await this.replay("billing.sale.create",input.idempotencyKeyHash,input.requestFingerprint);
     if(replay)return this.saleResult(replay.billId,replay.subscriptionId);
