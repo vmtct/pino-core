@@ -338,7 +338,7 @@ describe("PAP-2794 composed BO Sale cutover",()=>{
    expect(directory?.status).toBe(200);
    const rows=(directory!.body as {data:{items:{id:string;historicalBalance:number|null;effectiveAvailableUnits:number|null;contractualEndsOn:string|null}[]}}).data.items;
    expect(rows.find(row=>row.id===oldId)).toMatchObject({id:oldId,historicalBalance:null,effectiveAvailableUnits:null});
-   expect(rows.find(row=>row.id===newId)).toMatchObject({id:newId,historicalBalance:null,effectiveAvailableUnits:null,contractualEndsOn:ends});
+   expect(rows.find(row=>row.id===newId)).toMatchObject({id:newId,historicalBalance:null,effectiveAvailableUnits:null,contractualEndsOn:ends,diaryUsage:{purchasedSessions:null,consumedSessions:0,remainingSessions:null}});
    const detail:BoAccessRequest={method:"GET",path:"subscriptions/"+oldId+"/center-detail",resource:{centerId:center}};
    expect(await read(detail)).toMatchObject({status:200,body:{data:{id:oldId,effectiveAvailableUnits:null}}});
    await expect(read({...detail,resource:{centerId:createCanonicalId<"center">()}})).rejects.toMatchObject({httpStatus:404});
