@@ -1,4 +1,4 @@
--- PAP-1351 Subscription consumption. Isolated rehearsal, outside the migration runner.
+-- PAP-1351 Subscription consumption. Attribute each new Diary once.
 -- Missing commercial evidence must stay unknown. Never reconstruct from service units.
 ALTER TABLE subscriptions ADD COLUMN purchased_sessions INTEGER
  CHECK (purchased_sessions IS NULL OR

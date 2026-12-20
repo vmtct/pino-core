@@ -9,7 +9,7 @@ function fixture(t) {
   db.exec(`CREATE TABLE subscriptions(id TEXT PRIMARY KEY,student_profile_id TEXT,
     path_program_id TEXT,center_id TEXT,lifecycle TEXT,service_starts_on TEXT,
     contractual_ends_on TEXT,created_at TEXT);`);
-  for (const path of ['migrations/0152_learning_path_diaries_v18b.sql','candidates/pap1351/direct-link.sql']) {
+  for (const path of ['migrations/0152_learning_path_diaries_v18b.sql','migrations/0231_subscription_diary_consumption.sql']) {
     db.exec(readFileSync(new URL('../' + path, import.meta.url), 'utf8'));
   }
   function sale(id, end, count, state='ACTIVE') {
@@ -71,4 +71,14 @@ test('retry, note change, closing and later purchase preserve the original link'
   assert.equal(log('one'),'A');
   assert.equal(usage('A').consumed_sessions,1);
   assert.equal(usage('B').consumed_sessions,0);
+});
+
+test('equal end dates use purchase time then stable id', t => {
+  const {db,sale,log}=fixture(t);
+  for (const id of ['Z','B','A']) sale(id,'2026-12-31',1);
+  db.exec("UPDATE subscriptions SET created_at='2026-11-01' WHERE id='Z'");
+  assert.equal(log('first'),'Z');
+  assert.equal(log('second'),'A');
+  assert.equal(log('third'),'B');
+  assert.equal(log('extra'),'Z');
 });

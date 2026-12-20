@@ -91,10 +91,6 @@ describe("PAP-2794 MIG-TBD no-unit independent Sale activation proof",()=>{
     expect(await counts()).toEqual(after);
   });
   it("PAP-1351 snapshots actual purchased sessions independently from schedule and replay",async()=>{
-    // Candidate column only in this isolated D1 fixture until migration admission.
-    if(!await db.prepare("SELECT 1 FROM pragma_table_info('subscriptions') WHERE name='purchased_sessions'").first()){
-      await db.prepare("ALTER TABLE subscriptions ADD COLUMN purchased_sessions INTEGER").run();
-    }
     const input={...legacyInput("c"),idempotencyKeyHash:"c5".repeat(32),purchasedSessions:19};
     for(const purchasedSessions of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1]){
       await expect(billing.createContractualSale(ctx(),{...input,purchasedSessions})).rejects.toThrow("positive contractual count");
