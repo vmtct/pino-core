@@ -78,6 +78,15 @@ describe("PAP-2794 MIG-TBD no-unit independent Sale activation proof",()=>{
     const sale=await billing.createSale(ctx(),legacyInput("2"));
     expect(sale.purchasedUnits).toBe(24);
   });
+  it("PAP-1351 keeps explicit sessions independent of compatibility units",async()=>{
+    const input={...legacyInput("2"),idempotencyKeyHash:"d5".repeat(32),purchasedSessions:19};
+    await expect(billing.createSale(ctx(),{...input,purchasedSessions:0})).rejects.toThrow("positive contractual count");
+    const sale=await billing.createSale(ctx(),input);
+    expect(sale.purchasedUnits).toBe(24);
+    expect((await billing.createSale(ctx(),input)).subscriptionId).toBe(sale.subscriptionId);
+    expect(await db.prepare("SELECT purchased_sessions,consumed_sessions,remaining_sessions FROM subscription_diary_usage WHERE id=?")
+      .bind(sale.subscriptionId).first()).toMatchObject({purchased_sessions:19,consumed_sessions:0,remaining_sessions:19});
+  });
   it("admits atomic exact contract, audit and receipt with zero unit writes and exact replay",async()=>{
     const c=candidate(),before=await counts();
     await db.batch(c.statements);
