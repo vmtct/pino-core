@@ -207,3 +207,17 @@ describe("PAP-1506 / PLT-ACCESS platform catalog projection", () => {
     expect(catalog[0]?.allowedScopes).not.toBe(PERMISSION_REGISTRY[0]?.allowedScopes);
   });
 });
+
+it("PAP-2946 scopes Sky Garden operations to BO Center without advertising an unmounted UI", () => {
+  for (const action of ["view", "initialize", "grant", "unlock", "window"]) {
+    const key = "pinoria.garden." + action;
+    expect(PERMISSION_REGISTRY.filter(entry => entry.key === key)).toEqual([
+      expect.objectContaining({
+        allowedScopes: ["CENTER"],
+        surfaceApplicability: "BO",
+        accessKind: action === "view" ? "read" : "mutation",
+      }),
+    ]);
+    expect(applicablePlatformsForKey(key)).toBeNull();
+  }
+});
