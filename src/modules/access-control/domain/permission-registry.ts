@@ -212,6 +212,7 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.garden.grant", "pinoria", "Grant Sky Garden inventory", "Grant inventory to an eligible learner garden in the authorized selected Center.", "mutation", "BO", CENTER_ONLY),
   permission("pinoria.garden.unlock", "pinoria", "Unlock Sky Garden capacity", "Unlock garden lanes and planting slots in the authorized selected Center.", "mutation", "BO", CENTER_ONLY),
   permission("pinoria.garden.window", "pinoria", "Manage Sky Garden activity windows", "Manage allowed activities and time windows in the authorized selected Center.", "mutation", "BO", CENTER_ONLY),
+  permission("pinoria.garden.execute", "pinoria", "Execute Sky Garden activities", "Perform allowed activities for an assigned learner during an active Garden window in the selected Center.", "mutation", "TOS", CENTER_ONLY),
   permission("pinoria.onboarding.manage", "pinoria", "Manage Pinoria onboarding", "Enable reusable Starter Sets and grant or revoke one-time Pinoria onboarding ceremony authority within Global or authorized Center scope.", "mutation", "BO", CENTER_SCOPES),
   permission("pinoria.onboarding.run", "pinoria", "Run Pinoria onboarding", "Run one granted Pinoria onboarding ceremony for a present Pinoria Self within authorized Center scope.", "mutation", "TOS", CENTER_ONLY),
   permission("pinoria.activity.view", "pinoria", "View Pinoria activities", "View Core-projected Pinoria activities and eligibility for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),
