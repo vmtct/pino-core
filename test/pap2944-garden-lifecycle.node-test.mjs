@@ -161,13 +161,23 @@ test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, repl
  const harvest={kind:"harvest",slot:"1.2"};
  await assert.rejects(run(harvest));time=210;
  await assert.rejects(run(harvest),/ACTIVITY_DENIED/);
+ // A PA receipt belongs to the original active window, even on retry.
+ await assert.rejects(pa(planting),/unavailable/);
  const another=await ops(otherCenter).change({...open,endMs:null,requestKey:"other"});
  await assert.rejects(run(harvest,{windowId:another.id}),/ACTIVITY_DENIED/);
  windowId=(await ops().change({...open,expected:1,endMs:null,requestKey:"renew"})).id;
+ const renewed={...planting,body:{...planting.body,windowId}};
+ await assert.rejects(pa(renewed),/unavailable/);
+ const swapped=paRequest({kind:"swap",slot:"1.2",to:"1.1"},"open-swap");
+ const swapReceipt=await pa(swapped);
+ assert.deepEqual(await pa(swapped),swapReceipt);
+ await pa(paRequest({kind:"swap",slot:"1.1",to:"1.2"},"restore-swap"));
  await ops().change({rootId:draft.itemId,revision:2,expected:2,enabled:false,reason:"stop",requestKey:"stop"});
  await assert.rejects(run(harvest),/ACTIVITY_DENIED/);
+ await assert.rejects(pa(swapped),/unavailable/);
  assert.equal(qty(db,crop),6);
  windowId=(await ops().change({...open,expected:3,endMs:null,requestKey:"resume"})).id;
+ await assert.rejects(pa(swapped),/unavailable/);
  await pa(paRequest(harvest,"harvest-pa"));
  assert.equal(qty(db,crop),8);assert.deepEqual(state(),{});
  await assert.rejects(run(harvest));db.close();

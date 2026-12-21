@@ -41,8 +41,22 @@ export async function executeGardenLifecycle(db:D1Database,ctx:RequestContext,s:
  const key=c.kind==="arrival"?"visit:"+c.visit:"manual:"+c.key;
  const fingerprint=JSON.stringify([s.centerId,c.world,c.kind==="arrival"?[c.visit,at]:[actor.actorId,c]]);
  async function replay(){
-   const r=await db.prepare("SELECT id,fingerprint,expected,outcomes FROM pinoria_garden_actions WHERE self_id=? AND operation_key=?").bind(s.selfId,key).first<{id:string;fingerprint:string;expected:number;outcomes:string}>();
+   const r=await db.prepare("SELECT id,fingerprint,expected,window_id,outcomes FROM pinoria_garden_actions WHERE self_id=? AND operation_key=?").bind(s.selfId,key).first<{id:string;fingerprint:string;expected:number;window_id:string|null;outcomes:string}>();
    if(!r)return null;
+   // The insert trigger checks new actions. Replays must still belong to the
+   // same live activity, even after BO replaces or closes a window.
+   if(a.surface==="TOS"){
+     const active=await db.prepare(`
+       SELECT 1 AS active FROM pinoria_garden_windows w
+       WHERE w.id=? AND w.center_id=? AND w.enabled=1
+         AND w.start_ms<=? AND (w.end_ms IS NULL OR ?<w.end_ms)
+         AND NOT EXISTS (
+           SELECT 1 FROM pinoria_garden_windows newer
+           WHERE newer.center_id=w.center_id AND newer.root_id=w.root_id
+             AND newer.version>w.version
+         )`).bind(a.windowId,s.centerId,now,now).first();
+     if(!active||r.window_id!==a.windowId)throw new Error("GARDEN_ACTIVITY_DENIED");
+   }
    check(r.fingerprint===fingerprint);
    return {id:r.id,version:r.expected+1,outcomes:JSON.parse(r.outcomes) as typeof outcomes};
  }
