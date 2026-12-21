@@ -208,3 +208,31 @@ test("B2.2 duplicate experts bank constellation credits exactly once",()=>{
  assert.equal(db.prepare("SELECT duplicate_credits FROM pinoria_garden_expert_credits").get().duplicate_credits,3);
  assert.equal(v(db),3); db.close();
 });
+
+test("PAP-2946 BO Center Operations and PAP-2947 TOS PA Execution reject invalid sessions before host or storage access",async()=>{
+ const {dispatchPrivateGarden}=await import("../src/transport/bo/pinoria-garden-private.ts");
+ const {dispatchPaGarden}=await import("../src/transport/tos/pinoria-garden-execution.ts");
+ const principal={externalProvider:"local_password",userId:actor};
+ const ctx={environment:"staging",actor:{actorType:"user",actorId:actor}};
+ const path="pinoria/garden/learners/"+self+"/worlds/"+instance;
+ const resource={centerId:center};
+ const unexpected=()=>assert.fail("Invalid session reached host or database");
+ const db=new Proxy({},{get:unexpected});
+ const bo=(context,user,enabled)=>dispatchPrivateGarden(db,context,user,
+  {method:"GET",path,resource},{operations:unexpected},enabled);
+ const tos=(context,user,enabled)=>dispatchPaGarden(db,context,user,
+  {method:"POST",path:path+"/execute",resource},unexpected,enabled);
+ for(const dispatch of [bo,tos]){
+  assert.equal(await dispatch(ctx,principal,false),null);
+  assert.equal(await dispatch({...ctx,environment:"production"},principal,true),null);
+  for(const [context,user] of [
+   [ctx,{...principal,externalProvider:"other"}],
+   [{...ctx,actor:undefined},principal],
+   [{...ctx,actor:{...ctx.actor,actorId:id(999)}},principal],
+   [{...ctx,actor:{...ctx.actor,support:true}},principal],
+   [{...ctx,actor:{...ctx.actor,actorType:"system"}},principal]
+  ]){
+   await assert.rejects(dispatch(context,user,true),{httpStatus:403});
+  }
+ }
+});
