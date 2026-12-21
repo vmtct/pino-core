@@ -155,7 +155,7 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   const snapshot=(classId:string=runningClassId)=>executeTosLearningPasswordRequest(staging,{
     method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/snapshot",
     body:{centerId,runningClassId:classId,teachingContextKey:lesson.teachingContextKey}},token);
-  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:7,potStock:[{itemId:pot,quantity:2}],pots:{},emptySlots:["1.1","1.2"],seeds:[{itemId:seed,name:"SEED",quantity:2,revision:1}],placements:[],windows:[{windowId:opened.id}]}}});
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:7,team:{unlocked:[1],experts:[{id:expert}],formation:{version:0,lanes:[]}},potStock:[{itemId:pot,quantity:2}],pots:{},emptySlots:["1.1","1.2"],seeds:[{itemId:seed,name:"SEED",quantity:2,revision:1}],placements:[],windows:[{windowId:opened.id}]}}});
   expect((await snapshot(createCanonicalId())).status).toBe(403);
   const mount=(idempotencyKey="garden-mount",patch:Record<string,unknown>={})=>executeTosLearningPasswordRequest(staging,{method:"POST",path:"pinoria/garden/learners/"+selfId+"/worlds/"+instance+"/execute",idempotencyKey,body:{...body,runningClassId,teachingContextKey:lesson.teachingContextKey,windowId:opened.id,version:7,...patch}},token);
   expect((await mount()).status).toBe(200);
@@ -185,7 +185,7 @@ it("PAP-2947 TOS PA Execution Center "+assignedCenterLabel+" rechecks Center, as
   expect((await act(8,"formation",{expectedFormation:0,desired:[{lane:1,expertId:expert}]})).status).toBe(200);
   expect((await act(9,"plant",{slot:"1.1",seed,revision:1})).status).toBe(200);
   expect((await act(10,"swap",{slot:"1.1",to:"1.2"})).status).toBe(200);
-  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,potStock:[{itemId:pot,quantity:1}],pots:{"1.1":{itemId:pot,revision:1}},emptySlots:["1.1"],seeds:[{itemId:seed,quantity:1}],placements:[{slot:"1.2",seed,canHarvest:false}]}}});
+  expect(await snapshot()).toMatchObject({status:200,body:{data:{version:11,team:{formation:{version:1,lanes:[{lane:1,expertId:expert}]}},potStock:[{itemId:pot,quantity:1}],pots:{"1.1":{itemId:pot,revision:1}},emptySlots:["1.1"],seeds:[{itemId:seed,quantity:1}],placements:[{slot:"1.2",seed,canHarvest:false}]}}});
   expect((await act(11,"replace",{slot:"1.2",seed,revision:1,confirmLoss:true})).status).toBe(200);
   vi.setSystemTime(activeTime+2000);
   expect(await snapshot()).toMatchObject({status:200,body:{data:{version:12,placements:[{slot:"1.2",canHarvest:true}]}}});
