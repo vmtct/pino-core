@@ -120,6 +120,26 @@ export class AccessService {
     return Boolean(center?.present);
   }
 
+  // PAP-2946 BO Center Operations. Require the action on the Manager assignment itself.
+  async authorizeGardenOperation(principal: AccessPrincipal, centerId: CanonicalId<"center">,
+    action: "view" | "initialize" | "grant" | "unlock" | "window"): Promise<"Founder" | "Manager"> {
+    const at = new Date().toISOString();
+    const scope = { centerId };
+    await this.validatePrincipal(principal);
+    await this.authorizeSurface(principal, "BO", scope, null, at);
+    if (await this.hasFounderCenterAuthority(principal, centerId)) return "Founder";
+    const key = "pinoria.garden." + action;
+    await this.authorize(principal, key, scope, at);
+    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    if (principal.staffMemberId && grants.some(g =>
+      g.roleId === "01a1813f-8cb2-7d42-98e8-0a6ba576af92" && g.roleType === "custom" &&
+      g.scopeType === "CENTER" && g.scopeId === centerId && g.permissionKey === key
+    ) && await this.db.prepare("SELECT 1 FROM centers WHERE id=? AND status='active'").bind(centerId).first()) {
+      return "Manager";
+    }
+    throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Garden operation denied",category:"forbidden",httpStatus:403});
+  }
+
   async authorizeSurface(
     principal: AccessPrincipal,
     surface: TeamSurface,

@@ -1,4 +1,4 @@
-// PAP-2946 Sky Garden. Private adapter, inactive until the BO host registers Garden permissions.
+// PAP-2946 Sky Garden. BO operations require explicit Staging password-session admission.
 import type {RequestContext} from "../../app/request-context";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {gardenActivities} from "../../modules/pinoria/application/pinoria-garden-activity";

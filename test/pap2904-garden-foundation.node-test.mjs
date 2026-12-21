@@ -236,3 +236,23 @@ test("PAP-2946 BO Center Operations and PAP-2947 TOS PA Execution reject invalid
   }
  }
 });
+
+test("PAP-2946 BO Center Operations requires a matching Manager action and active Center",async()=>{
+ const {AccessService}=await import("../src/modules/access-control/application/access-service.ts");
+ const principal={userId:actor,staffMemberId:id(88)};
+ const grant={roleId:"01a1813f-8cb2-7d42-98e8-0a6ba576af92",roleType:"custom",scopeType:"CENTER",scopeId:center,permissionKey:"pinoria.garden.grant"};
+ const check=(override={},active=true,founder=false)=>AccessService.prototype.authorizeGardenOperation.call({
+  validatePrincipal:async p=>assert.equal(p,principal),
+  authorizeSurface:async(p,s,r)=>{assert.equal(s,"BO");assert.equal(r.centerId,center);},
+  hasFounderCenterAuthority:async()=>founder,
+  authorize:async(p,key,r)=>{assert.equal(key,grant.permissionKey);assert.equal(r.centerId,center);},
+  repository:{listEffectiveGrants:async()=>[{...grant,...override}]},
+  db:{prepare:()=>({bind:c=>({first:async()=>active&&c===center?{present:1}:null})})}
+ },principal,center,"grant");
+ assert.equal(await check(),"Manager");
+ assert.equal(await check({},true,true),"Founder");
+ for(const change of [{scopeId:otherCenter},{scopeType:"GLOBAL"},{permissionKey:"pinoria.garden.view"},{roleId:id(99)}]){
+  await assert.rejects(check(change),{httpStatus:403});
+ }
+ await assert.rejects(check({},false),{httpStatus:403});
+});
