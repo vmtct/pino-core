@@ -53,7 +53,7 @@ export class DisplayPlatformService {
       current=await find();
     }
     if(!current || current.scope_id!==centerId) conflict("Invalid Reception Pinoria scope");
-    this.checkReception(current!);
+    this.checkReception(current);
   }
 
   private checkReception(row:DisplayRow) {
