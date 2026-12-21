@@ -189,3 +189,25 @@ test("B2.2 D1 batch: PA window, capacity, lock, swap, replace, final yield, repl
  assert.equal(qty(db,crop),8);assert.deepEqual(state(),{});
  await assert.rejects(run(harvest));db.close();
 });
+
+test("PAP-2947 TOS PA Execution requires active staff, PA and Garden grants in the same Center",async()=>{
+ const {AccessService}=await import("../src/modules/access-control/application/access-service.ts");
+ const user={userId:actor,staffMemberId:id(90),externalProvider:"local_password"};
+ const proof={staffMemberId:user.staffMemberId,active:true};
+ const pa={roleKey:"pa-staff",scopeType:"CENTER",scopeId:center,permissionKey:"team.tos.access"};
+ const garden={...pa,roleKey:"garden-action",permissionKey:"pinoria.garden.execute"};
+ const check=(grants,p=proof,active=true)=>AccessService.prototype.authorizeGardenPaActor.call({
+  validatePrincipal:async principal=>assert.equal(principal,user),
+  authorizeSurface:async(_,surface,scope)=>{assert.equal(surface,"TOS");assert.equal(scope.centerId,center);},
+  authorize:async(_,key,scope)=>{assert.equal(key,garden.permissionKey);assert.equal(scope.centerId,center);},
+  repository:{listEffectiveGrants:async()=>grants},
+  db:{prepare:()=>({bind:c=>({first:async()=>active&&c===center?{present:1}:null})})}
+ },user,center,p);
+ await check([pa,garden]);
+ for(const grants of [[pa],[garden],[{...pa,scopeId:otherCenter},garden],[pa,{...garden,scopeId:otherCenter}],[pa,{...garden,scopeType:"GLOBAL"}]]){
+  await assert.rejects(check(grants),{httpStatus:403});
+ }
+ await assert.rejects(check([pa,garden],{...proof,active:false}),{httpStatus:403});
+ await assert.rejects(check([pa,garden],{...proof,staffMemberId:id(91)}),{httpStatus:403});
+ await assert.rejects(check([pa,garden],proof,false),{httpStatus:403});
+});

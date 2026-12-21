@@ -121,6 +121,25 @@ export class AccessService {
   }
 
   // PAP-2946 BO Center Operations. Require the action on the Manager assignment itself.
+  // PAP-2947 TOS PA Execution. Classroom and learner checks remain mandatory at the caller.
+  async authorizeGardenPaActor(principal: AccessPrincipal, centerId: CanonicalId<"center">,
+    proof: StaffMemberAccessProof | null): Promise<void> {
+    const at = new Date().toISOString();
+    const deny = (): never => {
+      throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Garden PA access denied",category:"forbidden",httpStatus:403});
+    };
+    if (principal.externalProvider !== "local_password" || !principal.staffMemberId ||
+        !proof?.active || proof.staffMemberId !== principal.staffMemberId) return deny();
+    await this.validatePrincipal(principal);
+    await this.authorizeSurface(principal, "TOS", {centerId,targetStaffMemberId:principal.staffMemberId}, proof, at);
+    await this.authorize(principal, "pinoria.garden.execute", {centerId}, at);
+    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const scoped = grants.filter(g => g.scopeType === "CENTER" && g.scopeId === centerId);
+    if (!scoped.some(g => g.roleKey === "pa-staff") ||
+        !scoped.some(g => g.permissionKey === "pinoria.garden.execute") ||
+        !await this.db.prepare("SELECT 1 FROM centers WHERE id=? AND status='active'").bind(centerId).first()) deny();
+  }
+
   async authorizeGardenOperation(principal: AccessPrincipal, centerId: CanonicalId<"center">,
     action: "view" | "initialize" | "grant" | "unlock" | "window"): Promise<"Founder" | "Manager"> {
     const at = new Date().toISOString();
