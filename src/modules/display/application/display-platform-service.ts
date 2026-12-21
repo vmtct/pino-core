@@ -31,41 +31,45 @@ type DeviceRow = {
 export class DisplayPlatformService {
   constructor(private readonly db: D1Database) {}
 
-  async ensureCanonicalDefinitions(): Promise<void> {
-    const center = await this.db.prepare(`SELECT id FROM centers WHERE center_key='can-tho' AND status='active' LIMIT 1`).first<{id:string}>();
-    if (!center) return;
-    const current = await this.db.prepare(`SELECT * FROM display_definitions WHERE display_key='reception-pinoria' LIMIT 1`).first<DisplayRow>();
-    const expected = {
-      runtimeType: "PINORIA_HOUSE",
-      scopeType: "CENTER" as const,
-      scopeId: center.id,
-      orientation: "LANDSCAPE" as const,
-      targetAspectRatio: "16:9" as const,
-      definitionVersion: 1,
-    };
-    if (!current) {
-      const id=createCanonicalId<"display_definition">(), now=new Date().toISOString();
+  private async ensureReception(centerId:CanonicalId<"center">) {
+    const key="reception-pinoria-"+centerId;
+    const find=()=>this.db.prepare(`
+      SELECT * FROM display_definitions
+      WHERE display_key=? OR (display_key='reception-pinoria' AND scope_id=?)
+      LIMIT 1
+    `).bind(key,centerId).first<DisplayRow>();
+    let current=await find();
+    if(!current){
+      const now=new Date().toISOString();
       await this.db.prepare(`
         INSERT INTO display_definitions(
           id,display_key,display_name,description,runtime_type,scope_type,scope_id,
           orientation,target_aspect_ratio,definition_version,status,config_json,sort_order,created_at,updated_at
-        ) VALUES(?, 'reception-pinoria', 'Reception Pinoria',
+        ) VALUES(?, ?, 'Reception Pinoria',
           'Pinoria House presence, arrival, Ward and ritual presentation runtime.',
-          ?,?,?,?,?,?,'ACTIVE','{}',10,?,?)
-      `).bind(id,expected.runtimeType,expected.scopeType,expected.scopeId,expected.orientation,expected.targetAspectRatio,expected.definitionVersion,now,now).run();
-      return;
+          'PINORIA_HOUSE','CENTER',?,'LANDSCAPE','16:9',1,'ACTIVE','{}',10,?,?)
+        ON CONFLICT(display_key) DO NOTHING
+      `).bind(createCanonicalId<"display_definition">(),key,centerId,now,now).run();
+      current=await find();
     }
-    if (
-      current.runtime_type!==expected.runtimeType || current.scope_type!==expected.scopeType ||
-      current.scope_id!==expected.scopeId || current.orientation!==expected.orientation ||
-      current.target_aspect_ratio!==expected.targetAspectRatio || current.definition_version!==expected.definitionVersion
-    ) {
+    if(!current || current.scope_id!==centerId) conflict("Invalid Reception Pinoria scope");
+    this.checkReception(current);
+  }
+
+  private checkReception(row:DisplayRow) {
+    if(row.display_key!=="reception-pinoria" && row.display_key!=="reception-pinoria-"+row.scope_id) return;
+    if(row.runtime_type!=="PINORIA_HOUSE" || row.scope_type!=="CENTER" || !row.scope_id ||
+       row.orientation!=="LANDSCAPE" || row.target_aspect_ratio!=="16:9" || row.definition_version!==1){
       conflict("Canonical Reception Pinoria definition drifted from code");
     }
   }
 
   async listAuthorized(access: AccessService, principal: AccessPrincipal, permission: "tv.view" | "tv.launch", requireBoSurface = false) {
-    await this.ensureCanonicalDefinitions();
+    const centers=await this.db.prepare("SELECT id FROM centers WHERE status='active'").all<{id:string}>();
+    for(const center of centers.results){
+      const centerId=parseCanonicalId<"center">(center.id);
+      if(await this.allowed(access,principal,permission,{centerId},requireBoSurface)) await this.ensureReception(centerId);
+    }
     const rows=await this.db.prepare(`
       SELECT d.*,c.display_name center_name FROM display_definitions d
       LEFT JOIN centers c ON c.id=d.scope_id
@@ -155,10 +159,10 @@ export class DisplayPlatformService {
   }
 
   async launch(access: AccessService, principal: AccessPrincipal, displayId: CanonicalId<"display_definition">, deviceId?:CanonicalId<"display_device">|null, context: RequestContext = createRequestContext("development")) {
-    await this.ensureCanonicalDefinitions();
     const display=await this.display(displayId);
     if(display.status!=="ACTIVE") conflict("TV is not active");
     await access.authorize(principal,"tv.launch",resource(display));
+    this.checkReception(display);
     if(deviceId){
       const device=await this.device(deviceId);
       if(device.status!=="ACTIVE") conflict("Display device is not active");

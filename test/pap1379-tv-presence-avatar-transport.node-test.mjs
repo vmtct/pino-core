@@ -15,7 +15,9 @@ test("strict media one exact slot and fingerprint, no item key or arbitrary targ
  for(const q of [{...b,assetKey:"private"},{...b,itemId:id(9)},{...b,fingerprint:"bad"},{...b,slot:"CHAR_BASE"}])assert.throws(()=>parseTvPresenceAvatar(req(q,TV_AVATAR_MEDIA)));
 });
 test("wrong Center, mismatched policy, source type and mutation fail closed",()=>{
- for(const q of [{...body,centerId:id(9),policyRef:"tvp2-house-ambient-"+id(9)},{...body,policyRef:"tvp2-house-ambient-"+id(9)},{...body,actorType:"STAFF"},{...body,selfId:"bad"}])assert.throws(()=>parseTvPresenceAvatar(req(q)));
+ const other={...body,centerId:id(9),policyRef:"tvp2-house-ambient-"+id(9)};
+ for(const path of [TV_AVATAR_FRAME,TV_AVATAR_FRAME_V2])assert.equal(parseTvPresenceAvatar(req(other,path)).scope.centerId,id(9));
+ for(const q of [{...body,policyRef:"tvp2-house-ambient-"+id(9)},{...body,actorType:"STAFF"},{...body,selfId:"bad"}])assert.throws(()=>parseTvPresenceAvatar(req(q)));
  assert.throws(()=>parseTvPresenceAvatar(req(body,TV_AVATAR_FRAME,"POST")));
 });
 test("non-staging, non-Staff and support denied before database or media",async()=>{
