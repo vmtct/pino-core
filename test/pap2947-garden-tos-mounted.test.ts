@@ -14,9 +14,14 @@ import {WorkforceStaffMemberAccessProofProvider} from "../src/modules/workforce/
 afterEach(()=>{vi.useRealTimers();});
 
 it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in one password session",async()=>{
+
+  const db=env.DB;
+  // Revision timestamps come from SQLite's clock. Use the next Tuesday after today.
+  const workDate=await db.prepare("SELECT date('now','+7 hours','+1 day','weekday 2') AS day").first<string>("day");
+  if(!workDate)throw new Error("Missing local D1 fixture date");
   vi.useFakeTimers({toFake:["Date"]});
-  vi.setSystemTime(new Date("2026-10-13T11:30:00.000Z"));
-  const db=env.DB, context=createRequestContext("development");
+  vi.setSystemTime(new Date(workDate+"T11:30:00.000Z"));
+  const context=createRequestContext("development");
   const pepper="synthetic-PAP2947-pa-fixture-pepper-32", password="QA-Garden-Synthetic-password!";
   await ensurePermissionRegistry(db,context);
   const staffMemberId=createCanonicalId<"staff_member">(), userId=createCanonicalId<"access_user">();
@@ -49,7 +54,7 @@ it("PAP-2947 TOS PA Execution rechecks Center, assignment and Garden grant in on
   const submit=(centerId:string)=>executeTosLearningPasswordRequest(staging,{method:"POST",path,idempotencyKey:"garden-qa",body:{...body,centerId}},token);
   expect((await submit(other)).status).toBe(403);
   expect((await submit(center)).status).toBe(403);
-  const centerId=center, staffId=staffMemberId, at=now, workDate="2026-10-13";
+  const centerId=center, staffId=staffMemberId, at=now;
   const pathId=createCanonicalId<"path_program">(), spaceA=createCanonicalId<"learning_space">();
   const templateId=createCanonicalId<"shift_template">();
   const assignmentId=createCanonicalId<"shift_assignment">(), responsibilityId=createCanonicalId<"running_class_responsibility">();
