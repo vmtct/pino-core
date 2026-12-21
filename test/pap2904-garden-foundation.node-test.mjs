@@ -122,7 +122,7 @@ test("PAP-2946 BO Center operations: Manager grants once and Founder reads the s
  const {dispatchPrivateGarden}=await import("../src/transport/bo/pinoria-garden-private.ts");
  const {db,d1}=commandFixture();
  t.after(()=>db.close());
- const route=(role,user,body,key)=>{
+ const route=(role,user,body,key,proof={})=>{
   const principal={externalProvider:"local_password",userId:user};
   const ctx={requestId:id(62),environment:"staging",actor:{actorType:"user",actorId:user}};
   const request={method:body?"POST":"GET",path:"pinoria/garden/learners/"+self+"/worlds/"+instance,
@@ -130,7 +130,7 @@ test("PAP-2946 BO Center operations: Manager grants once and Founder reads the s
   const host={operations:async(p,c,action,target)=>{
    assert.equal(p.userId,user);assert.equal(c,center);assert.equal(target,self);
    assert.equal(action,body?.kind??"read");
-   return {surface:"BO",role,actorId:user,centerId:center};
+   return {surface:"BO",role,actorId:user,centerId:center,...proof};
   }};
   return dispatchPrivateGarden(d1,ctx,principal,request,host,true);
  };
@@ -140,6 +140,14 @@ test("PAP-2946 BO Center operations: Manager grants once and Founder reads the s
  const grant={kind:"GRANT",expectedVersion:1,itemId:seed,itemRevision:1,quantity:3};
  const receipt=await writeBo(grant,"qa-seeds");
  assert.deepEqual(await writeBo(grant,"qa-seeds"),receipt);
+ // Recheck the current BO authority even when the grant receipt already exists.
+ for(const proof of [{centerId:otherCenter},{actorId:id(63)},{role:"Staff"},{surface:"TOS"}]){
+  await assert.rejects(route("Manager",actor,undefined,undefined,proof),/Garden operation denied/);
+  const body={worldVersion:1,reason:"QA Center",...grant};
+  await assert.rejects(route("Manager",actor,body,"qa-seeds",proof),/Garden operation denied/);
+  await assert.rejects(route("Manager",actor,{...body,expectedVersion:2},"qa-new",proof),/Garden operation denied/);
+ }
+ assert.equal(count(db,"pinoria_garden_commands"),2);
  await writeBo({kind:"UNLOCK",expectedVersion:2,lane:4,slot:0},"qa-lane");
  await writeBo({kind:"UNLOCK",expectedVersion:3,lane:4,slot:5},"qa-slot");
  const manager=await route("Manager",actor);
